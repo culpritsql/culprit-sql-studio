@@ -38,7 +38,7 @@ pub async fn changed_tvp_proof_or_module_metadata_cannot_be_repaired_by_a_native
             )
             .await
             .unwrap_err();
-        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)), "{pointer}");
+        assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)), "{pointer}");
         assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opens);
     }
 }

@@ -1,8 +1,9 @@
 //! Local sealed-file preparation; the shared crate owns immutable manifest and receipt semantics.
 use crate::failure::{io_failure, io_failure_at};
-use culprit_core::locate_error;
-use culprit_core::{Result, telemetry::*};
+use culprit_core::telemetry::*;
 use culprit_evidence::delivery::{contract::*, evidence::*};
+use culprit_model::Result;
+use culprit_model::locate_error;
 use std::{
     io::{BufRead, BufReader, Read},
     path::{Path, PathBuf},

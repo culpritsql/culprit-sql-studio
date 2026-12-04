@@ -46,7 +46,11 @@ pub async fn readable_recovery_preserves_native_partiality_and_exact_private_con
                 )
                 .await
                 .unwrap_err();
-            assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)), "{case:?}");
+            assert_eq!(
+                error.detail,
+                Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
+                "{case:?}"
+            );
             assert_eq!(
                 fixture.recovery.object_reads.load(Ordering::SeqCst),
                 opens,

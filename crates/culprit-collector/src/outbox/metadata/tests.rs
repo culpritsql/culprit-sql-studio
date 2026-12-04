@@ -4,7 +4,7 @@ use crate::{
     analytical::test_support::{LocalCaptureFixture, SourceAcquisitionCase},
     collection_files::ObservationFiles,
 };
-use culprit_core::{ErrorDetail, limits::OperationGuard};
+use culprit_model::{ErrorDetail, limits::OperationGuard};
 use std::{
     sync::{
         Arc,
@@ -121,7 +121,7 @@ async fn original_connection_and_byte_deadline_budgets_apply_without_payload_rea
         inspect(&fixture.directory, "local-evidence", id, CompletedCaptureBudget::default()).await.unwrap().is_some()
     );
     assert_eq!(
-        Outbox::open(&fixture.directory).err().unwrap().detail,
+        Outbox::open(crate::capture::test_capture_admission(), &fixture.directory).err().unwrap().detail,
         Some(ErrorDetail::Outbox(OutboxProblem::Locked))
     );
 }
@@ -129,7 +129,7 @@ async fn original_connection_and_byte_deadline_budgets_apply_without_payload_rea
 async fn initial_absence_and_active_provisional_metadata_remain_unknown_and_cancellation_never_projects() {
     let root = tempfile::tempdir().unwrap();
     let directory = root.path().join("outbox");
-    let mut outbox = Outbox::create(&directory, Default::default()).unwrap();
+    let mut outbox = Outbox::create(crate::capture::test_capture_admission(), &directory, Default::default()).unwrap();
     let lease = outbox
         .reserve_saved(
             "local-evidence",
@@ -159,6 +159,7 @@ async fn initial_absence_and_active_provisional_metadata_remain_unknown_and_canc
     assert!(inspect(&directory, "local-evidence", &id, Default::default()).await.unwrap().is_none());
     assert_unsealed_is_hidden().await;
     let files = ObservationFiles::create_bound(
+        crate::capture::test_capture_admission(),
         lease.directory(),
         request(),
         lease.identity().clone(),
@@ -229,7 +230,7 @@ async fn terminal_failure_seal_refuses_changed_bytes_and_cannot_be_reused_to_fin
 async fn sealing_and_journal_route_changes_between_original_read_and_recheck_refuse_without_retry() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("outbox");
-    let mut outbox = Outbox::create(&path, Default::default()).unwrap();
+    let mut outbox = Outbox::create(crate::capture::test_capture_admission(), &path, Default::default()).unwrap();
     let lease = outbox
         .reserve_saved(
             "local-evidence",
@@ -240,9 +241,15 @@ async fn sealing_and_journal_route_changes_between_original_read_and_recheck_ref
         .unwrap();
     let id = lease.identity().observation_id.clone();
     let directory = lease.directory().to_owned();
-    let files =
-        ObservationFiles::create_bound(&directory, request(), lease.identity().clone(), None, lease.binding_seal())
-            .unwrap();
+    let files = ObservationFiles::create_bound(
+        crate::capture::test_capture_admission(),
+        &directory,
+        request(),
+        lease.identity().clone(),
+        None,
+        lease.binding_seal(),
+    )
+    .unwrap();
     let identity = read_identity(&path).unwrap();
     let journal = journal::Journal::open(&path.join("journal.sqlite3"), &identity.id, false).unwrap();
     let before = journal.capture(&id).unwrap();

@@ -18,7 +18,7 @@ pub async fn configured_connection_history_keeps_original_failure_unknown_and_se
         assert_eq!(capture.source(), &source);
         assert!(capture.source().target.database().is_none());
         assert!(!capture.source().is_partition_qualified());
-        assert_eq!(capture.source().target.measurement_scope(), culprit_core::MeasurementScope::Unknown);
+        assert_eq!(capture.source().target.measurement_scope(), culprit_model::MeasurementScope::Unknown);
         assert_eq!(capture.captured_rows(TelemetryStream::CollectorConnections), Some(1));
         assert_eq!(
             capture.records()[0].row(),

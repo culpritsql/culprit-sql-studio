@@ -55,7 +55,7 @@ pub async fn altered_grant_identity_counters_payload_source_and_scope_fail_the_o
         let error = fixture.reader().read_capture(&fixture.range, FAMILY, grant_budget(), None).await.unwrap_err();
         assert_eq!(
             error.detail,
-            Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
+            Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
             "{column}{pointer}"
         );
         assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), before);

@@ -1,6 +1,6 @@
 //! A second native question starts from the sealed page and original actor frame, never a later same-ID actor.
 use super::*;
-use culprit_core::locate_error;
+use culprit_model::locate_error;
 
 impl EvidencePlanner<'_> {
     pub(super) async fn focus(

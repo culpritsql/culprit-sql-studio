@@ -285,7 +285,7 @@ async fn captured_event_rejects_wrong_native_digest_or_absent_or_numerically_equ
         assert!(event.is_valid(), "the event is structurally valid; native archive binding must reject it");
         let prepared = fixture.revision(event);
         let error = fixture.commit(&prepared).await.err().expect(mismatch);
-        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)), "{mismatch}");
+        assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)), "{mismatch}");
         assert_eq!(fixture.store.checkpoint_head().await.unwrap(), Some(fixture.native.range_id.clone()));
     }
 }
@@ -330,7 +330,7 @@ async fn owned_report_rejects_replaced_lineage_even_when_native_payload_and_rece
     assert_eq!(replaced.capture_manifest_sha256, fixture.native.capture_manifest_sha256);
     assert_eq!(capture_reference(&replaced).unwrap(), capture_reference(&fixture.native).unwrap());
     let error = authenticate_owned_report(&fixture.store, &replaced, &episode, &mut BTreeSet::new()).await.unwrap_err();
-    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+    assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
 }
 
 #[tokio::test]

@@ -3,11 +3,11 @@ use super::*;
 use crate::delivery::file_store::FileRecoveryStore;
 use crate::delivery::recovery::*;
 use crate::delivery::sink::PublishedRange;
-use culprit_core::{ErrorDetail, Result};
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::evidence::RangeManifest;
 use culprit_evidence::delivery::heads::DiagnosticHeadPage;
 use culprit_evidence::delivery::{mutations::*, recovery::*};
+use culprit_model::{ErrorDetail, Result};
 use culprit_read::cancellation::CollectionCancellation;
 use std::{path::Path, sync::atomic::AtomicUsize};
 

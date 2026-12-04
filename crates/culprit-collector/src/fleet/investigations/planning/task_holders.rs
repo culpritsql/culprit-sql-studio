@@ -1,6 +1,6 @@
 //! The task question retains the exact paired originals. A later same-ID Activity row is not a prerequisite.
 use super::*;
-use culprit_core::locate_error;
+use culprit_model::locate_error;
 
 impl EvidencePlanner<'_> {
     pub(super) async fn task_holders(

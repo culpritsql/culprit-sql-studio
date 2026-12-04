@@ -4,11 +4,12 @@ use super::sink::*;
 use crate::collection_files::ObservationFiles;
 use crate::delivery::evidence::PreparedRange;
 use async_trait::async_trait;
-use culprit_core::{Result, telemetry::*};
+use culprit_core::telemetry::*;
 use culprit_evidence::delivery::contract::*;
 use culprit_evidence::delivery::evidence::*;
 use culprit_evidence::delivery::receipts::ReceiptPage;
 use culprit_evidence::delivery::{mutations::*, recovery::*};
+use culprit_model::Result;
 use std::sync::Mutex;
 pub(super) fn contract() -> Contract {
     Contract::new("pipeline".into(), "shard-0".into(), "file:warehouse".into(), digest(b"schema")).unwrap()
@@ -27,7 +28,7 @@ fn prepared_database(root: &std::path::Path, sequence: u64, database: &str) -> P
     };
     let source = CollectionDescription {
         partition: culprit_core::telemetry::SourcePartition::Target,
-        target: culprit_core::DatabaseIdentity::server(
+        target: culprit_model::DatabaseIdentity::server(
             culprit_core::engine_ids::MSSQL,
             database,
             "fixture.invalid",
@@ -67,7 +68,7 @@ fn prepared_database(root: &std::path::Path, sequence: u64, database: &str) -> P
         metrics: vec![ResourceMetricSample {
             key: "cpu".into(),
             unit: ResourceUnit::Percent,
-            scope: culprit_core::MeasurementScope::Database,
+            scope: culprit_model::MeasurementScope::Database,
             statistic: ResourceStatistic::Mean,
             period_ms: Some(15000),
             limit_basis: ResourceLimitBasis::DatabaseLimit,
@@ -115,9 +116,9 @@ async fn pending_commit_order_is_independent_of_how_many_distinct_native_ranges_
     }
     assert_eq!(actual, expected);
 }
-pub(super) fn problem(error: culprit_core::Error) -> DeliveryProblem {
+pub(super) fn problem(error: culprit_model::Error) -> DeliveryProblem {
     match error.detail {
-        Some(culprit_core::ErrorDetail::Delivery(problem)) => problem,
+        Some(culprit_model::ErrorDetail::Delivery(problem)) => problem,
         _ => panic!("typed delivery failure"),
     }
 }
@@ -280,7 +281,7 @@ async fn a_mismatched_receipt_quarantines_the_range_and_reports_the_rule() {
 
     let result = driver.step(id, owner.fence(), waiting.retry_at_ms.parse().unwrap()).await;
     let error = result.as_ref().unwrap_err();
-    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+    assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
     assert_eq!(error.diagnostic().unwrap().locator(), Some("delivery.receipt.matches_manifest"));
     let status = journal.status(id).await.unwrap();
     assert_eq!(status.phase, DeliveryPhase::Quarantined);

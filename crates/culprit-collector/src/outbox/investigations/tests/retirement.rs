@@ -22,7 +22,13 @@ impl Fixture {
         let contract = Contract::new("pipeline".into(), "shard".into(), "file:test".into(), digest(b"schema")).unwrap();
         let store = FileRecoveryStore::create(&root.path().join("recovery"), contract.clone()).unwrap();
         let owner = store.acquire().await.unwrap();
-        let mut files = Files::create_remote(&root.path().join("outbox"), OutboxLimits::default(), store.id()).unwrap();
+        let mut files = Files::create_remote(
+            crate::capture::test_capture_admission(),
+            &root.path().join("outbox"),
+            OutboxLimits::default(),
+            store.id(),
+        )
+        .unwrap();
         files.recover().unwrap();
         files.begin_remote_epoch(owner.fence(), 0).unwrap();
         Self { root, files, store, owner, contract, head: None }
@@ -53,7 +59,7 @@ impl Fixture {
         drop(owner);
         let owner = store.acquire().await.unwrap();
         let high = store.recover(None, 1).await.unwrap().high_sequence;
-        let mut files = Files::open(&root.path().join("outbox")).unwrap();
+        let mut files = Files::open(crate::capture::test_capture_admission(), &root.path().join("outbox")).unwrap();
         files.recover().unwrap();
         files.begin_remote_epoch(owner.fence(), high).unwrap();
         Self { root, files, store, owner, contract, head }
@@ -129,7 +135,13 @@ async fn archived_metadata_stays_bounded_across_restarts_without_closing_an_unkn
     assert_eq!(full_updates, 0);
     assert!(fixture.store.diagnostic_input_pending(&older.parent, DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap());
     let cold_path = fixture.root.path().join("never-local");
-    let mut cold = Outbox::create_remote(&cold_path, OutboxLimits::default(), fixture.store.id()).unwrap();
+    let mut cold = Outbox::create_remote(
+        crate::capture::test_capture_admission(),
+        &cold_path,
+        OutboxLimits::default(),
+        fixture.store.id(),
+    )
+    .unwrap();
     cold.recover().await.unwrap();
     let head = fixture.store.diagnostic_heads(None, 1).await.unwrap().heads.remove(0);
     cold.restore_diagnostics(load_diagnostic_checkpoint(&fixture.store, &head).await.unwrap()).await.unwrap();
@@ -211,7 +223,7 @@ async fn a_stale_pending_proof_cannot_install_work_after_metadata_retirement() {
     assert!(fixture.files.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).unwrap().is_none());
     let Fixture { root, files, store, owner: _owner, .. } = fixture;
     drop(files);
-    let mut outbox = Outbox::open(&root.path().join("outbox")).unwrap();
+    let mut outbox = Outbox::open(crate::capture::test_capture_admission(), &root.path().join("outbox")).unwrap();
     outbox.recover().await.unwrap();
     outbox
         .restore_diagnostic_input(
@@ -233,8 +245,13 @@ async fn acknowledged_evidence_cache_reclaims_its_charge_once_without_becoming_p
     let (first, native) = fixture.native(vec![activity("42")], 0).await;
     let original = first.rows[0].reference.clone();
     // This evidence-only cache belongs to a separate cold namespace and owns no queued analysis obligation.
-    let mut cold =
-        Files::create_remote(&fixture.root.path().join("cache"), OutboxLimits::default(), fixture.store.id()).unwrap();
+    let mut cold = Files::create_remote(
+        crate::capture::test_capture_admission(),
+        &fixture.root.path().join("cache"),
+        OutboxLimits::default(),
+        fixture.store.id(),
+    )
+    .unwrap();
     cold.recover().unwrap();
     let recovered = load_diagnostic_input(&fixture.store, &native.manifest().range_id).await.unwrap();
     let (range, rows) = recovered.into_parts();

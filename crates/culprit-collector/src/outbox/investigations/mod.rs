@@ -10,8 +10,9 @@ mod tests;
 mod writer;
 
 use super::{Files, artifacts::ValidatedCapture, problem, storage};
-use culprit_core::locate_error;
-use culprit_core::{Result, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::Result;
+use culprit_model::locate_error;
 use rusqlite::{OptionalExtension, Transaction, params};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -282,7 +283,7 @@ fn restored_checksum(
 ) -> Result<String> {
     Ok(digest(encode(&(parent, source, investigation, rows))?.as_bytes()))
 }
-fn integrity() -> culprit_core::Error {
+fn integrity() -> culprit_model::Error {
     problem(OutboxProblem::Integrity)
 }
 fn controller_key(parent: &DiagnosticCaptureRef, target: &CollectionTarget, version: u32) -> Result<String> {

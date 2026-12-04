@@ -24,7 +24,7 @@ pub(in crate::fleet::investigations::tests) async fn restart(runtime: Runtime, e
     let Harness { _directory, inventory, outbox, journal, bindings, backend } = runtime.fixture;
     drop(outbox);
     drop(journal);
-    let mut outbox = Outbox::open(&_directory.path().join("outbox")).unwrap();
+    let mut outbox = Outbox::open(crate::capture::test_capture_admission(), &_directory.path().join("outbox")).unwrap();
     let recovered = outbox.recover().await.unwrap();
     assert_eq!((recovered.interrupted, recovered.quarantined, recovered.source_debts), (0, 0, expected_source_debts));
     let journal = FleetJournal::open(&_directory.path().join("fleet"), &inventory, "one").await.unwrap();
@@ -136,8 +136,13 @@ async fn cold_pending_control_replays_exact_original_and_gateway_proofs_with_no_
     let heads = store.diagnostic_heads(None, 10).await.unwrap();
     assert_eq!(heads.heads.len(), 1);
     let directory = tempfile::tempdir().unwrap();
-    let mut cold =
-        Outbox::create_remote(&directory.path().join("outbox"), OutboxLimits::default(), store.id()).unwrap();
+    let mut cold = Outbox::create_remote(
+        crate::capture::test_capture_admission(),
+        &directory.path().join("outbox"),
+        OutboxLimits::default(),
+        store.id(),
+    )
+    .unwrap();
     cold.recover().await.unwrap();
     cold.restore_diagnostics(load_diagnostic_checkpoint(&store, &heads.heads[0]).await.unwrap()).await.unwrap();
     let recovered = load_diagnostic_input(&store, result_range).await.unwrap();

@@ -12,7 +12,12 @@ struct MemoryInvestigation {
 impl MemoryInvestigation {
     fn new(peers: usize) -> Self {
         let root = tempfile::tempdir().unwrap();
-        let mut files = Files::create(&root.path().join("outbox"), OutboxLimits::default()).unwrap();
+        let mut files = Files::create(
+            crate::capture::test_capture_admission(),
+            &root.path().join("outbox"),
+            OutboxLimits::default(),
+        )
+        .unwrap();
         let fixture = request_memory_investigation_fixture();
         let baseline = seal(
             &mut files,
@@ -178,7 +183,7 @@ fn an_omitted_or_substituted_peer_cannot_be_committed_as_a_complete_analysis() {
         update.checkpoint.episodes = vec![revision.episode.clone()];
         let before = fixture.input.checkpoint.clone();
         let error = fixture.files.commit_diagnostics(fixture.input.clone(), update).unwrap_err();
-        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Outbox(OutboxProblem::Integrity)));
+        assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Outbox(OutboxProblem::Integrity)));
         let current = fixture
             .files
             .diagnostic_input(&fixture.input.parent.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION)

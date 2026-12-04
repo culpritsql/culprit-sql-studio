@@ -3,8 +3,9 @@ use super::{
     OutboxDelivery,
     completed_capture::{CaptureLookup, CompletedCapture, CompletedCaptureBudget, CompletedCaptureRead},
 };
-use culprit_core::locate_error;
-use culprit_core::{Result, limits::OperationHandle, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::locate_error;
+use culprit_model::{Result, limits::OperationHandle};
 use culprit_read::cancellation::CollectionCancellation;
 #[derive(Debug)]
 pub struct CompletedResourceSamples {

@@ -8,10 +8,10 @@ use crate::delivery::sink::*;
 use crate::delivery::worker::DeliveryJournals;
 use crate::delivery::worker::DeliveryWorker;
 use async_trait::async_trait;
-use culprit_core::error::{FailureClass, IoFailure, StorageCode, local_operation_error_detail};
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::receipts::ReceiptPage;
 use culprit_evidence::delivery::recovery::*;
+use culprit_model::error::{FailureClass, IoFailure, StorageCode, local_operation_error_detail};
 use std::sync::{
     Arc,
     atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -63,7 +63,7 @@ impl crate::service::ServiceReporter for Quiet {
     fn collection(&self, _: &FleetCollectionEvent) -> Result<()> {
         unreachable!()
     }
-    fn source_paused(&self, _: &culprit_core::Error) -> Result<()> {
+    fn source_paused(&self, _: &culprit_model::Error) -> Result<()> {
         unreachable!()
     }
     fn delivery(&self, _: Option<&DeliveryEntry>, _: Result<DeliveryEntry>) -> Result<()> {
@@ -76,7 +76,7 @@ enum WorkerFault {
     MissingArchiveCapture,
 }
 
-async fn run_worker_with_fault(fault: WorkerFault) -> (culprit_core::Error, Vec<(bool, culprit_core::Error)>) {
+async fn run_worker_with_fault(fault: WorkerFault) -> (culprit_model::Error, Vec<(bool, culprit_model::Error)>) {
     use culprit_read::cancellation::CollectionCancellation;
     use std::{fs, sync::Mutex, time::Duration};
 
@@ -85,7 +85,13 @@ async fn run_worker_with_fault(fault: WorkerFault) -> (culprit_core::Error, Vec<
     let store = Arc::new(FileRecoveryStore::create(&root.path().join("recovery"), contract.clone()).unwrap());
     let owner = store.acquire().await.unwrap();
     let outbox_path = root.path().join("private-worker-artifact-canary");
-    let mut outbox = Outbox::create_remote(&outbox_path, OutboxLimits::default(), store.id()).unwrap();
+    let mut outbox = Outbox::create_remote(
+        crate::capture::test_capture_admission(),
+        &outbox_path,
+        OutboxLimits::default(),
+        store.id(),
+    )
+    .unwrap();
     outbox.recover().await.unwrap();
     outbox.begin_remote_epoch(owner.fence(), 0).await.unwrap();
     let manifest = complete(&mut outbox).await;
@@ -147,7 +153,7 @@ async fn run_worker_with_fault(fault: WorkerFault) -> (culprit_core::Error, Vec<
 #[tokio::test]
 async fn an_early_analytical_journal_error_is_clean_at_the_range_reporter_and_worker_exit() {
     let (error, reports) = run_worker_with_fault(WorkerFault::CorruptAnalyticalManifest).await;
-    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Storage)));
+    assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Storage)));
     let Some(FailureClass::Io { kind: IoFailure::Corrupt, code: Some(code) }) = error.diagnostic().unwrap().class
     else {
         panic!("expected a corruption failure with a storage code");
@@ -161,7 +167,7 @@ async fn an_early_analytical_journal_error_is_clean_at_the_range_reporter_and_wo
 #[tokio::test]
 async fn a_removed_archive_artifact_keeps_its_os_code_after_the_worker_reports_and_exits() {
     let (error, reports) = run_worker_with_fault(WorkerFault::MissingArchiveCapture).await;
-    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Outbox(OutboxProblem::Integrity)));
+    assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Outbox(OutboxProblem::Integrity)));
     assert!(matches!(
         error.diagnostic().unwrap().class,
         Some(FailureClass::Io { kind: IoFailure::NotFound, code: Some(StorageCode::Os(code)) }) if code > 0
@@ -182,7 +188,13 @@ async fn a_stalled_analytical_readback_does_not_block_new_native_archive_commits
     let contract = Contract::new("pipeline".into(), "shard-0".into(), "file:test".into(), digest(b"schema")).unwrap();
     let store = Arc::new(FileRecoveryStore::create(&root.path().join("recovery"), contract.clone()).unwrap());
     let owner = store.acquire().await.unwrap();
-    let mut outbox = Outbox::create_remote(&root.path().join("outbox"), OutboxLimits::default(), store.id()).unwrap();
+    let mut outbox = Outbox::create_remote(
+        crate::capture::test_capture_admission(),
+        &root.path().join("outbox"),
+        OutboxLimits::default(),
+        store.id(),
+    )
+    .unwrap();
     outbox.recover().await.unwrap();
     outbox.begin_remote_epoch(owner.fence(), 0).await.unwrap();
     complete(&mut outbox).await;
@@ -218,7 +230,8 @@ async fn a_stalled_analytical_readback_does_not_block_new_native_archive_commits
         loop {
             match store.load(&range_id).await {
                 Ok(manifest) => return manifest == *prepared.manifest(),
-                Err(error) if error.detail == Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::NotReady)) => {}
+                Err(error) if error.detail == Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::NotReady)) => {
+                }
                 Err(error) => panic!("unexpected native recovery error: {error:?}"),
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
@@ -267,6 +280,7 @@ async fn destination_outage_does_not_prevent_remote_commit_eviction_or_more_sour
     let store = Arc::new(FileRecoveryStore::create(&root.path().join("recovery"), contract.clone()).unwrap());
     let owner = store.acquire().await.unwrap();
     let mut outbox = Outbox::create_remote(
+        crate::capture::test_capture_admission(),
         &root.path().join("outbox"),
         OutboxLimits { max_captures: 1, ..Default::default() },
         store.id(),
@@ -299,7 +313,7 @@ async fn destination_outage_does_not_prevent_remote_commit_eviction_or_more_sour
         worker
             .work_once(now, &culprit_read::cancellation::CollectionCancellation::default(), |_, result| {
                 if let Err(error) = result {
-                    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Transport)));
+                    assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Transport)));
                 }
                 Ok(())
             })
@@ -323,7 +337,7 @@ async fn destination_outage_does_not_prevent_remote_commit_eviction_or_more_sour
         .work_once(now, &culprit_read::cancellation::CollectionCancellation::default(), |_, result| {
             assert_eq!(
                 result.err().unwrap().detail,
-                Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Transport))
+                Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Transport))
             );
             errors += 1;
             Ok(())
@@ -363,7 +377,7 @@ async fn destination_outage_does_not_prevent_remote_commit_eviction_or_more_sour
     assert!(journal.pending(0, 50).await.unwrap().0.is_empty());
     assert_eq!(health.backlog().await.unwrap(), DeliveryBacklog::default());
     let error = journal.status(&first_id).await.err().unwrap();
-    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::NotReady)));
+    assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::NotReady)));
     assert_eq!(
         sink.inner.physical_rows(&first_id).await.unwrap(),
         3,

@@ -1,6 +1,7 @@
 use super::*;
 use crate::synthesis::{SynthesisInput, SynthesisRequest, Synthesizer};
-use culprit_core::{AnalysisOrigin, ComponentVersion, limits::OperationGuard};
+use culprit_core::{AnalysisOrigin, ComponentVersion};
+use culprit_model::limits::OperationGuard;
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, Ordering},
@@ -150,7 +151,7 @@ async fn synthesis_seals_real_canonical_output_without_native_work_and_replays_t
     assert_eq!(outbox.status(10, None).await.unwrap().source_debts, 0);
     assert_eq!(outbox.status(10, None).await.unwrap().captures, 2);
     drop(outbox);
-    let outbox = Outbox::open(&root).unwrap();
+    let outbox = Outbox::open(crate::capture::test_capture_admission(), &root).unwrap();
     let replay =
         outbox.delivery().synthesize(selected(parent, vec![]), operation.handle(), (), analyzer()).await.unwrap();
     assert_eq!(replay, output, "restart and a new synthesis timestamp must not duplicate the diagnosis");
@@ -236,7 +237,7 @@ async fn a_delivery_synthesis_handle_never_recovers_or_interrupts_a_live_native_
     let operation = OperationGuard::new(CompletedCaptureBudget::default().timeout).unwrap();
     let error =
         delivery.synthesize(selected(parent.clone(), vec![]), operation.handle(), (), analyzer()).await.unwrap_err();
-    assert!(matches!(error.detail, Some(culprit_core::ErrorDetail::Outbox(OutboxProblem::RecoveryRequired))));
+    assert!(matches!(error.detail, Some(culprit_model::ErrorDetail::Outbox(OutboxProblem::RecoveryRequired))));
     let status = delivery.status(10, None).await.unwrap();
     let owner = status.entries.iter().find(|entry| entry.capture == *live.identity()).unwrap();
     assert_eq!(owner.state, OutboxCaptureState::Capturing);
@@ -367,7 +368,7 @@ async fn individually_valid_rows_over_the_aggregate_allowance_are_rejected_befor
         .synthesize(selected(original(&root, &native), vec![]), operation.handle(), (), Arc::new(OversizedAnalysis))
         .await
         .unwrap_err();
-    assert!(matches!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Capacity))));
+    assert!(matches!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Capacity))));
     assert_eq!(outbox.status(10, None).await.unwrap().captures, 1);
 }
 

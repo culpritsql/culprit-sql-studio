@@ -186,7 +186,8 @@ async fn an_admitted_memory_question_is_captured_consumed_and_replayed_without_r
     let Harness { _directory: directory, outbox, journal, .. } = runtime.fixture;
     drop(outbox);
     drop(journal);
-    let mut reopened = Outbox::open(&directory.path().join("outbox")).unwrap();
+    let mut reopened =
+        Outbox::open(crate::capture::test_capture_admission(), &directory.path().join("outbox")).unwrap();
     let recovered = reopened.recover().await.unwrap();
     assert_eq!(recovered.source_debts, 0);
     let restored =

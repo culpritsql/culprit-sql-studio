@@ -94,11 +94,17 @@ async fn volume_loss_restores_native_episode_history_and_a_complete_empty_succes
         DiagnosticFocusPlan::Ready(focus) if matches!(focus.as_ref(), DiagnosticFocus::CurrentRequestWork { .. })
     ));
     let destination = root.path().join("replacement");
-    let mut outbox = Outbox::create_remote(&destination, OutboxLimits::default(), store.id()).unwrap();
+    let mut outbox = Outbox::create_remote(
+        crate::capture::test_capture_admission(),
+        &destination,
+        OutboxLimits::default(),
+        store.id(),
+    )
+    .unwrap();
     outbox.recover().await.unwrap();
     outbox.restore_diagnostics(first).await.unwrap();
     drop(outbox);
-    let mut outbox = Outbox::open(&destination).unwrap();
+    let mut outbox = Outbox::open(crate::capture::test_capture_admission(), &destination).unwrap();
     outbox.recover().await.unwrap();
     let restored = outbox.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 10).await.unwrap();
     assert_eq!(restored.checkpoints[0].episodes[0], prior);
@@ -122,8 +128,13 @@ async fn interrupted_checkpoint_installation_keeps_the_previous_working_set_and_
     let (store, owner, contract, mut original) = super::eviction::remote_box(root.path()).await;
     super::eviction::activity(&mut original, "2020-01-01T06:00:00Z", Some(observation())).await;
     archive_input_and_update(&mut original, &store, owner.fence(), &contract).await;
-    let mut outbox =
-        Outbox::create_remote(&root.path().join("replacement"), OutboxLimits::default(), store.id()).unwrap();
+    let mut outbox = Outbox::create_remote(
+        crate::capture::test_capture_admission(),
+        &root.path().join("replacement"),
+        OutboxLimits::default(),
+        store.id(),
+    )
+    .unwrap();
     outbox.recover().await.unwrap();
     outbox.restore_diagnostics(checkpoint(&store).await).await.unwrap();
     let before = outbox.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 10).await.unwrap().checkpoints;
@@ -172,8 +183,13 @@ async fn exact_checkpoint_identity_complete_object_eof_and_restored_input_checks
     std::fs::write(&path, body).unwrap();
     let original = original.delivery().prepare(&native.capture.observation_id, contract, vec![]).await.unwrap();
     let recovered = load_diagnostic_input(&store, &original.manifest().range_id).await.unwrap();
-    let mut outbox =
-        Outbox::create_remote(&root.path().join("replacement"), OutboxLimits::default(), store.id()).unwrap();
+    let mut outbox = Outbox::create_remote(
+        crate::capture::test_capture_admission(),
+        &root.path().join("replacement"),
+        OutboxLimits::default(),
+        store.id(),
+    )
+    .unwrap();
     outbox.recover().await.unwrap();
     let reference = checkpoint(&store).await.checkpoint().episodes[0].first.clone();
     outbox.cache_diagnostic_evidence("renamed", recovered).await.unwrap();
@@ -213,8 +229,13 @@ async fn volume_loss_preserves_uncertain_signal_without_freshening_last_positive
     assert_eq!(next.id, previous[0].id);
     assert_eq!(next.last_seen_at, previous[0].last_seen_at);
     assert_eq!(next.latest, previous[0].latest);
-    let mut restored =
-        Outbox::create_remote(&root.path().join("replacement"), OutboxLimits::default(), store.id()).unwrap();
+    let mut restored = Outbox::create_remote(
+        crate::capture::test_capture_admission(),
+        &root.path().join("replacement"),
+        OutboxLimits::default(),
+        store.id(),
+    )
+    .unwrap();
     restored.recover().await.unwrap();
     restored.restore_diagnostics(recovered).await.unwrap();
     assert_eq!(

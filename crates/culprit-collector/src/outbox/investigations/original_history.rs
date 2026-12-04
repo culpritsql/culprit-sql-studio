@@ -1,8 +1,8 @@
 //! Native-group hints and selected reconciliation reuse the current journal and immutable artifact reader.
 use super::*;
 use crate::failure::sqlite_failure;
-use culprit_core::locate_error;
 use culprit_evidence::delivery::originals::original_revision;
+use culprit_model::locate_error;
 
 const ORIGINAL_INDEX_CHARGE: u32 = 128;
 

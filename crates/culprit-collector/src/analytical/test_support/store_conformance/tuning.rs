@@ -51,7 +51,7 @@ pub async fn changed_tuning_scopes_plan_ids_counts_keys_or_source_fail_the_origi
         let error = fixture.reader().read_capture(&fixture.range, FAMILIES, tuning_budget(), None).await.unwrap_err();
         assert_eq!(
             error.detail,
-            Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
+            Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
             "{column}{pointer}"
         );
     }

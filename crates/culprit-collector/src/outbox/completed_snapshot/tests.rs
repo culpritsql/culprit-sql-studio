@@ -1,10 +1,10 @@
 use super::*;
 use crate::capture;
 use crate::capture::SourceFactory;
-use culprit_core::ErrorDetail;
+use culprit_admission::SourceGate;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_evidence::analytical::test_support::cached_runtime_evidence_cases;
-use culprit_read::admission::SourceGate;
+use culprit_model::ErrorDetail;
 use culprit_read::cancellation::CollectionCancellation;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -20,6 +20,10 @@ struct FixtureSource {
 }
 #[async_trait::async_trait]
 impl SourceFactory for FixtureSource {
+    fn capture_admission(&self) -> std::sync::Arc<dyn crate::capture::CaptureAdmission> {
+        crate::capture::test_capture_admission()
+    }
+
     async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
         assert!(self.source.matches_request(request).is_ok());
         Ok(Box::new(self.clone()))
@@ -60,7 +64,12 @@ impl Fixture {
     }
     async fn with_shutdown(rows: u32, partial: bool, shutdown: SourceShutdown) -> Self {
         let temp = tempfile::tempdir().unwrap();
-        let mut outbox = super::super::Outbox::create(&temp.path().join("outbox"), OutboxLimits::default()).unwrap();
+        let mut outbox = super::super::Outbox::create(
+            crate::capture::test_capture_admission(),
+            &temp.path().join("outbox"),
+            OutboxLimits::default(),
+        )
+        .unwrap();
         let (mut source, first) = cached_runtime_evidence_cases().pop().unwrap();
         let records = (0..rows)
             .map(|index| {
@@ -172,7 +181,7 @@ async fn a_fully_read_partial_native_population_is_not_a_missing_local_body_or_a
     assert!(read.is_read_complete());
     let header = read.source().observation.snapshot().unwrap();
     assert_eq!(header.records, 1);
-    assert_eq!(header.sources[0].state, culprit_core::SourceState::Partial);
+    assert_eq!(header.sources[0].state, culprit_model::SourceState::Partial);
     assert!(!header.sources[0].complete_scope);
     let carrier = read.into_cached_runtime_read().unwrap();
     assert!(carrier.read_complete && carrier.is_valid());

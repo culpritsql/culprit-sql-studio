@@ -1,5 +1,7 @@
 use super::*;
-use culprit_core::{CleanupHolder, DatabaseIdentity, MeasurementScope, TransactionActivity};
+use culprit_core::{CleanupHolder, TransactionActivity};
+use culprit_model::DatabaseIdentity;
+use culprit_model::MeasurementScope;
 
 const OBSERVED: &str = "2020-01-01T12:00:00.5Z";
 const NATIVE: [&str; 3] = ["pg_replication_slots", "pg_stat_activity", "pg_prepared_xacts"];

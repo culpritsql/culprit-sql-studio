@@ -74,7 +74,7 @@ pub async fn edited_cache_status_database_scope_or_native_xmin_cannot_borrow_the
             )
             .await
             .unwrap_err();
-        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+        assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
     }
 }
 

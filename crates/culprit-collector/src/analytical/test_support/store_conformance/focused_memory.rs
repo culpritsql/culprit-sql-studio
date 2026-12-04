@@ -85,7 +85,7 @@ pub async fn another_valid_focus_key_cannot_replace_the_original_grant_receipt_e
         )
         .await
         .unwrap_err();
-    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+    assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
     assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), before);
 }
 
@@ -124,7 +124,7 @@ pub async fn an_omitted_original_or_peer_preserves_the_frozen_roster_and_explici
         assert_eq!(capture.gaps()[0].row_ordinal, Some((missing + 1) as u32));
         let (snapshot, result) = capture.source().observation.focused_request_memory_result().unwrap();
         assert_eq!(snapshot.records, 4);
-        assert_eq!(snapshot.sources[0].state, culprit_core::SourceState::Collected);
+        assert_eq!(snapshot.sources[0].state, culprit_model::SourceState::Collected);
         assert_eq!(result.peers.len(), 3);
         let grants = decoded_grants(&capture);
         assert!(grants.iter().all(|row| result.accepts_observation(row)));
@@ -167,7 +167,7 @@ pub async fn peer_identity_resource_queue_and_request_proof_cannot_be_substitute
             )
             .await
             .unwrap_err();
-        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)), "{pointer}");
+        assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)), "{pointer}");
         assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), before, "{pointer}");
     }
 }

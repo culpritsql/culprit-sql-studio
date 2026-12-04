@@ -41,7 +41,7 @@ pub async fn diagnostic_revisions_keep_private_targets_out_of_warehouse_rows_and
                 .read_capture(&fixture.range, &[EvidenceFamily::OperationalSamples], budget(), None)
                 .await
                 .unwrap_err();
-            assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)), "{field}");
+            assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)), "{field}");
             assert!(matches!(*fixture.recovery.fault.lock().unwrap(), Fault::Stall));
         }
     }

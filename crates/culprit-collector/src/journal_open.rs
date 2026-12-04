@@ -3,7 +3,7 @@ use crate::{
     durable_fs,
     failure::{io_failure, io_failure_at, sqlite_failure},
 };
-use culprit_core::{Error, Result, locate_error};
+use culprit_model::{Error, Result, locate_error};
 use rusqlite::{Connection, OpenFlags};
 use std::{
     fs::File,

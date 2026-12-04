@@ -74,7 +74,7 @@ pub async fn changing_completed_spill_totals_or_native_incarnation_fails_the_ori
             .read_capture(&fixture.range, &[EvidenceFamily::OperationalSamples], budget(), None)
             .await
             .unwrap_err();
-        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+        assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
         assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opens);
     }
 }

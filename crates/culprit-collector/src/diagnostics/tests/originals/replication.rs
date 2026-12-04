@@ -1,6 +1,8 @@
 use super::*;
 use culprit_core::engine_ids;
-use culprit_core::{DatabaseIdentity, EngineId, MeasurementScope};
+use culprit_model::DatabaseIdentity;
+use culprit_model::EngineId;
+use culprit_model::MeasurementScope;
 
 fn source(engine: EngineId, input: &str, physical: &str, second: u32, rows: u32) -> CollectionDescription {
     let member = SharedResourceIdentity {

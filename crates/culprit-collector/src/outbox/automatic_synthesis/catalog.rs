@@ -1,7 +1,7 @@
 //! Bounded retained catalog heads are acquisition-time context, never proof of a historical executor or DDL continuity.
 use super::*;
 use crate::synthesis::MAX_SYNTHESIS_RETAINED_VERSIONS;
-use culprit_core::locate_error;
+use culprit_model::locate_error;
 use rusqlite::{Connection, Transaction};
 
 fn dataset(source: &CollectionDescription) -> Option<SnapshotDataset> {

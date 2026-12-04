@@ -1,24 +1,15 @@
 //! Remote archive acknowledgement is independent of publication and remains durable while a baseline stays local.
 use super::*;
 use crate::failure::sqlite_failure;
-use culprit_core::locate_error;
 use culprit_evidence::delivery::recovery::CommittedRange;
-use rusqlite::{OptionalExtension, params};
+use culprit_model::locate_error;
 impl Files {
     pub(super) fn next_archive(&mut self) -> Result<Option<String>> {
         self.materialize_connection_control()?;
-        self.journal.conn.query_row("SELECT observation_id FROM captures WHERE state=?1 AND archive_range IS NULL ORDER BY epoch,sequence LIMIT 1",
-            [journal::encode(&OutboxCaptureState::Ready)?],|row|row.get(0)).optional().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))
+        self.journal.next_archive()
     }
     pub(super) fn archive_range(&self, id: &str) -> Result<Option<String>> {
-        self.journal
-            .conn
-            .query_row("SELECT archive_range FROM captures WHERE observation_id=?1", [id], |row| {
-                row.get::<_, Option<String>>(0)
-            })
-            .optional()
-            .map(|row| row.flatten())
-            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))
+        self.journal.archive_range(id)
     }
     pub(super) fn mark_archived(&mut self, committed: &CommittedRange) -> Result<()> {
         if !matches!(&self.authority,RevisionAuthority::Recovery{store_id} if store_id==committed.store_id()) {
@@ -27,7 +18,7 @@ impl Files {
         let manifest = committed.manifest();
         let capture = match self.journal.capture(&manifest.capture.observation_id) {
             Ok(capture) => capture,
-            Err(error) if error.detail == Some(culprit_core::ErrorDetail::Outbox(OutboxProblem::MissingCapture)) => {
+            Err(error) if error.detail == Some(culprit_model::ErrorDetail::Outbox(OutboxProblem::MissingCapture)) => {
                 return Ok(());
             }
             Err(error) => return Err(error),
@@ -45,16 +36,12 @@ impl Files {
         }
         let empty_candidate = self.connection_original_expiry_candidate(manifest)?;
         let tx = self.journal.conn.transaction().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
-        tx.execute(
-            "UPDATE captures SET archive_range=?1,archive_digest=?2 WHERE observation_id=?3 AND state=?4",
-            params![
-                manifest.range_id,
-                committed.manifest_digest(),
-                capture.identity.observation_id,
-                journal::encode(&OutboxCaptureState::Ready)?
-            ],
-        )
-        .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        journal::Journal::record_archive(
+            &tx,
+            &capture.identity.observation_id,
+            &manifest.range_id,
+            committed.manifest_digest(),
+        )?;
         if capture.request.collection() == TelemetryCollection::Diagnostics {
             tx.execute("DELETE FROM diagnostic_pins WHERE owner IN (SELECT 'head:' || controller_key FROM diagnostic_heads WHERE observation_id=?1)", [&capture.identity.observation_id]).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         }
@@ -76,7 +63,11 @@ impl Files {
         self.evict_prepared(committed, expected)?;
         Ok(())
     }
-    pub(super) fn quarantine_archive(&mut self, id: &str, rule: Option<&culprit_core::error::NamedRule>) -> Result<()> {
+    pub(super) fn quarantine_archive(
+        &mut self,
+        id: &str,
+        rule: Option<&culprit_model::error::NamedRule>,
+    ) -> Result<()> {
         let capture = self.journal.capture(id)?;
         if capture.source_work != SourceWorkState::Quiescent {
             return Err(locate_error!(problem(OutboxProblem::SourceUnconfirmed)));
@@ -84,6 +75,6 @@ impl Files {
         if capture.state == OutboxCaptureState::Quarantined {
             return Ok(());
         }
-        self.journal.quarantine(&capture, capture.charged_bytes, rule)
+        self.quarantine_capture(&capture, capture.charged_bytes, rule)
     }
 }

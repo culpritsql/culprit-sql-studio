@@ -1,7 +1,7 @@
 //! Original counter movements must survive pinning, delayed analysis and authenticated archive replay.
 use super::*;
 use crate::delivery::{file_store::FileRecoveryStore, recovery::RecoveryStore};
-use culprit_core::ResetMarker;
+use culprit_model::ResetMarker;
 
 fn errors(error: PostgresReplicationError, second: u32, count: u64, member: &str) -> Frame {
     let source_name = error.native_source();

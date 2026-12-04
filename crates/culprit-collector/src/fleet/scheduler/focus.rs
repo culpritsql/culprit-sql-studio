@@ -1,7 +1,7 @@
 //! Compact scheduler metadata references one immutable, independently validated diagnostic intent.
 use super::*;
 use chrono::{DateTime, Utc};
-use culprit_core::locate_error;
+use culprit_model::locate_error;
 use serde::{Deserialize, Serialize};
 
 pub(in crate::fleet) const MAX_FOCUSED_JOBS: usize = 256;

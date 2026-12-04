@@ -1,9 +1,10 @@
 //! Exact native ancestry and bounded catalog hints share the original EOF verifier and cumulative read allowance.
 use super::*;
 use crate::failure::sqlite_failure;
-use culprit_core::locate_error;
-use culprit_core::{DiagnosticAncestryTarget, ResolvedEngine, Roster};
-use rusqlite::{Connection, OptionalExtension};
+use culprit_core::DiagnosticAncestryTarget;
+use culprit_model::locate_error;
+use culprit_model::{ResolvedEngine, Roster};
+use rusqlite::Connection;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -63,22 +64,17 @@ enum Availability {
     Unavailable,
 }
 fn availability(conn: &Connection, original: &DiagnosticCaptureRef) -> Result<Availability> {
-    let current: Option<(String, String, Option<String>, Option<String>)> = conn
-        .query_row(
-            "SELECT state,source_work,manifest_sha,range_json FROM captures WHERE observation_id=?1",
-            [&original.capture.observation_id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
-        )
-        .optional()
-        .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
-    let Some((state, work, manifest, range)) = current else { return Ok(Availability::Missing) };
-    if capture_journal::decode::<OutboxCaptureState>(&state)? != OutboxCaptureState::Ready
-        || capture_journal::decode::<SourceWorkState>(&work)? != SourceWorkState::Quiescent
+    let Some(current) = capture_journal::capture_receipt_columns(conn, &original.capture.observation_id)? else {
+        return Ok(Availability::Missing);
+    };
+    if capture_journal::decode::<OutboxCaptureState>(&current.state)? != OutboxCaptureState::Ready
+        || capture_journal::decode::<SourceWorkState>(&current.source_work)? != SourceWorkState::Quiescent
     {
         return Ok(Availability::Unavailable);
     }
-    let range: CapturedRange = capture_journal::decode(&range.ok_or_else(|| locate_error!(integrity()))?)?;
-    if manifest.as_deref() != Some(&original.manifest_sha256) || range.scope_id != original.source_scope_id {
+    let range: CapturedRange = capture_journal::decode(&current.range_json.ok_or_else(|| locate_error!(integrity()))?)?;
+    if current.manifest_sha.as_deref() != Some(&original.manifest_sha256) || range.scope_id != original.source_scope_id
+    {
         return Err(locate_error!(integrity()));
     }
     Ok(Availability::Ready)

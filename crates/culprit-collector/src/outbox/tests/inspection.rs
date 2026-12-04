@@ -4,7 +4,7 @@ use super::*;
 async fn metadata_inspection_keeps_the_active_owner_and_unfinished_or_unconfirmed_native_state() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("outbox");
-    let mut outbox = Outbox::create(&path, OutboxLimits::default()).unwrap();
+    let mut outbox = Outbox::create(crate::capture::test_capture_admission(), &path, OutboxLimits::default()).unwrap();
     let mut lease = outbox.reserve("fixture", &request()).await.unwrap();
     let identity = lease.identity().clone();
     assert!(Outbox::inspect_manifest(&path, &identity.observation_id).await.unwrap().is_none());
@@ -16,7 +16,10 @@ async fn metadata_inspection_keeps_the_active_owner_and_unfinished_or_unconfirme
     assert!(recorded.finished_at.is_none());
     assert!(recorded.description.is_none());
     assert!(recorded.read_metrics.is_none());
-    assert_eq!(kind(&Outbox::open(&path).err().unwrap()), OutboxProblem::Locked);
+    assert_eq!(
+        kind(&Outbox::open(crate::capture::test_capture_admission(), &path).err().unwrap()),
+        OutboxProblem::Locked
+    );
     files.invalidate(CollectionStop::CancellationUnconfirmed, None);
     files.finish(0).unwrap();
     lease.source_closed(SourceShutdown::Unconfirmed).await.unwrap();
@@ -36,7 +39,7 @@ async fn metadata_inspection_keeps_the_active_owner_and_unfinished_or_unconfirme
 async fn metadata_does_not_open_result_payloads_or_replace_the_sealed_manifest_receipt() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("outbox");
-    let mut outbox = Outbox::create(&path, OutboxLimits::default()).unwrap();
+    let mut outbox = Outbox::create(crate::capture::test_capture_admission(), &path, OutboxLimits::default()).unwrap();
     let original = complete(&mut outbox).await;
     let directory = path.join("captures").join(&original.capture.observation_id);
     std::fs::remove_file(directory.join(&original.files[0].file)).unwrap();
@@ -61,7 +64,7 @@ async fn metadata_does_not_open_result_payloads_or_replace_the_sealed_manifest_r
 async fn local_metadata_rejects_foreign_ids_changed_request_noncanonical_and_oversized_files() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("outbox");
-    let mut outbox = Outbox::create(&path, OutboxLimits::default()).unwrap();
+    let mut outbox = Outbox::create(crate::capture::test_capture_admission(), &path, OutboxLimits::default()).unwrap();
     let lease = outbox.reserve("fixture", &request()).await.unwrap();
     let identity = lease.identity().clone();
     let directory = lease.directory().to_owned();
@@ -106,7 +109,7 @@ async fn metadata_refuses_symlinked_manifests_and_capture_directories() {
     use std::os::unix::fs::symlink;
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("outbox");
-    let mut outbox = Outbox::create(&path, OutboxLimits::default()).unwrap();
+    let mut outbox = Outbox::create(crate::capture::test_capture_admission(), &path, OutboxLimits::default()).unwrap();
     let original = complete(&mut outbox).await;
     let directory = path.join("captures").join(&original.capture.observation_id);
     let manifest = directory.join("manifest.json");

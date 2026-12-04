@@ -1,10 +1,10 @@
 use super::super::completed_capture::{CompletedCaptureLookup, ReadControl};
 use super::*;
 use crate::analytical::test_support::LocalCaptureFixture;
-use culprit_core::{ErrorDetail, limits::OperationGuard};
 use culprit_evidence::analytical::test_support::BlockingCase;
 use culprit_evidence::analytical::test_support::blocking_evidence;
 use culprit_evidence::analytical::test_support::blocking_evidence_cases;
+use culprit_model::{ErrorDetail, limits::OperationGuard};
 use std::path::PathBuf;
 
 async fn read(fixture: &LocalCaptureFixture, budget: CompletedCaptureBudget) -> Result<CompletedBlocking> {
@@ -136,7 +136,8 @@ async fn a_cold_missing_or_changed_original_cannot_be_substituted_by_a_valid_fol
             std::fs::write(body, forged).unwrap();
         }
         drop(fixture.outbox.take());
-        fixture.outbox = Some(super::super::Outbox::open(&fixture.directory).unwrap());
+        fixture.outbox =
+            Some(super::super::Outbox::open(crate::capture::test_capture_admission(), &fixture.directory).unwrap());
         let error = read(&fixture, CompletedCaptureBudget::default()).await.unwrap_err();
         assert_eq!(error.detail, Some(ErrorDetail::Outbox(OutboxProblem::Integrity)));
     }

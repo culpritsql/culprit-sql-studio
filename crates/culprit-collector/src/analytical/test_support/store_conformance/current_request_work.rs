@@ -86,7 +86,7 @@ pub async fn actor_event_stage_parent_scope_and_exact_counter_tampering_fail_bef
         rows[0][details] = json!(serde_json::to_string(&body).unwrap());
         fixture.replies(vec![rows]);
         let error = read(&fixture, true).await.unwrap_err();
-        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)), "{pointer}");
+        assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)), "{pointer}");
         assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opens);
     }
     for field in ["SourceId", "LogicalSourceId"] {
@@ -96,7 +96,7 @@ pub async fn actor_event_stage_parent_scope_and_exact_counter_tampering_fail_bef
         fixture.replies(vec![rows]);
         assert_eq!(
             read(&fixture, true).await.unwrap_err().detail,
-            Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity))
+            Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity))
         );
     }
     let inventory = schema.columns().iter().position(|column| column.name == "DefinitionPayloads").unwrap();
@@ -108,7 +108,7 @@ pub async fn actor_event_stage_parent_scope_and_exact_counter_tampering_fail_bef
     fixture.replies(vec![rows]);
     assert_eq!(
         read(&fixture, true).await.unwrap_err().detail,
-        Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity))
+        Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity))
     );
     assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opens);
 }
@@ -138,7 +138,7 @@ pub async fn changed_public_focus_membership_role_or_count_cannot_replace_the_au
         fixture.replies(vec![fixture.rows.clone()]);
         assert_eq!(
             read(&fixture, false).await.unwrap_err().detail,
-            Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
+            Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
             "{pointer}"
         );
         assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opens);
@@ -157,7 +157,7 @@ pub async fn corrupt_truncated_or_late_failing_native_payloads_never_release_a_r
     }
 }
 
-async fn read(fixture: &Fixture, recovery: bool) -> culprit_core::Result<EvidenceCapture> {
+async fn read(fixture: &Fixture, recovery: bool) -> culprit_model::Result<EvidenceCapture> {
     fixture
         .reader()
         .read_capture(
@@ -231,7 +231,7 @@ pub async fn copy_native_kind_and_exact_counters_cannot_be_replaced_before_authe
     fixture.replies(vec![rows]);
     assert_eq!(
         read(&fixture, true).await.unwrap_err().detail,
-        Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity))
+        Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity))
     );
     assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opens);
     for (pointer, value) in [
@@ -247,7 +247,7 @@ pub async fn copy_native_kind_and_exact_counters_cannot_be_replaced_before_authe
         fixture.replies(vec![rows]);
         assert_eq!(
             read(&fixture, true).await.unwrap_err().detail,
-            Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
+            Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
             "{pointer}"
         );
         assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opens);
@@ -280,7 +280,7 @@ pub async fn public_copy_profile_is_explicit_authenticated_semantics_even_withou
         fixture.replies(vec![fixture.rows.clone()]);
         assert_eq!(
             read(&fixture, false).await.unwrap_err().detail,
-            Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
+            Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
             "{replacement:?}"
         );
         assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opens);
@@ -312,7 +312,7 @@ pub async fn mssql_current_request_and_cache_generation_share_the_canonical_read
         fixture.replies(vec![rows]);
         assert_eq!(
             read(&fixture, true).await.unwrap_err().detail,
-            Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
+            Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
             "{pointer}"
         );
         assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opens);
@@ -366,7 +366,7 @@ pub async fn public_profile_counter_plan_or_focus_tamper_refuses_before_recovery
         fixture.replies(vec![rows]);
         assert_eq!(
             read(&fixture, true).await.unwrap_err().detail,
-            Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
+            Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
             "{pointer}"
         );
         assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opens);

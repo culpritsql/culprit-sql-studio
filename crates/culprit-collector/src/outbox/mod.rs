@@ -59,13 +59,16 @@ pub(crate) struct OutboxQuarantines {
 #[cfg(test)]
 mod tests;
 
+use crate::capture::CaptureAdmission;
 use crate::durable_fs;
 use crate::failure::{io_failure, io_failure_at, sqlite_failure};
-use culprit_core::locate_error;
-use culprit_core::{Error, ErrorCode, Result, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::locate_error;
+use culprit_model::{Error, ErrorCode, Result};
 use std::{
     fs,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 const IDENTITY_VERSION: u32 = 6;
@@ -90,6 +93,7 @@ enum RevisionAuthority {
 }
 
 struct Files {
+    capture_admission: Arc<dyn CaptureAdmission>,
     root: PathBuf,
     journal: journal::Journal,
     // Declared before the lock so live approvals are fenced before another process can own this directory.
@@ -120,6 +124,41 @@ struct Reservation {
     directory: PathBuf,
 }
 
+fn reserve_capture(
+    journal: &mut journal::Journal,
+    connection: &str,
+    request: &CollectionRequest,
+    owner_epoch: &mut Option<i64>,
+    control: Option<&connection_control::Registration>,
+    binding: Option<&completed_capture::CaptureBinding>,
+) -> Result<journal::Capture> {
+    let limits = journal.limits.clone();
+    let outbox_id = journal.id.clone();
+    let (tx, space) = journal.prepare_reservation(request)?;
+    automatic_synthesis::reserve_allowance(&tx, request, space.count, space.used, space.charge, &limits)?;
+    connection_control::reserve_allowance(&tx, request, control, space.count, space.used, space.charge, &limits)?;
+    let (capture, epoch) =
+        journal::Journal::allocate(&tx, &outbox_id, connection, request, *owner_epoch, space, binding)?;
+    let identity = &capture.identity;
+    if let Some(control) = control {
+        journal::Journal::set_connection_enrollment(
+            &tx,
+            &identity.observation_id,
+            &connection_control::enrolled(control)?,
+        )?;
+        connection_control::pin(&tx, &identity.observation_id)?;
+    }
+    connection_control::allocated_output(&tx, request, identity)?;
+    investigations::journal::pin_focus(
+        &tx,
+        &identity.observation_id,
+        saved_binding::prerequisites(&request.selection),
+    )?;
+    tx.commit().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+    *owner_epoch = Some(epoch);
+    Ok(capture)
+}
+
 fn preflight_seal(journal: &journal::Journal, capture: &journal::Capture) -> Result<Option<String>> {
     if capture.binding.is_none() {
         return Ok(None);
@@ -131,18 +170,25 @@ fn preflight_seal(journal: &journal::Journal, capture: &journal::Capture) -> Res
 }
 
 impl Files {
-    pub fn create(path: &Path, limits: OutboxLimits) -> Result<Self> {
+    pub fn create(capture_admission: Arc<dyn CaptureAdmission>, path: &Path, limits: OutboxLimits) -> Result<Self> {
         Self::create_with_identity(
+            capture_admission,
             path,
             limits,
             Identity { version: IDENTITY_VERSION, id: durable_fs::random_id()?, authority: RevisionAuthority::Local },
         )
     }
-    fn create_remote(path: &Path, limits: OutboxLimits, store_id: &str) -> Result<Self> {
+    fn create_remote(
+        capture_admission: Arc<dyn CaptureAdmission>,
+        path: &Path,
+        limits: OutboxLimits,
+        store_id: &str,
+    ) -> Result<Self> {
         if !culprit_evidence::delivery::contract::valid_digest(store_id) {
             return Err(locate_error!(problem(OutboxProblem::Integrity)));
         }
         Self::create_with_identity(
+            capture_admission,
             path,
             limits,
             Identity {
@@ -152,7 +198,12 @@ impl Files {
             },
         )
     }
-    fn create_with_identity(path: &Path, limits: OutboxLimits, identity: Identity) -> Result<Self> {
+    fn create_with_identity(
+        capture_admission: Arc<dyn CaptureAdmission>,
+        path: &Path,
+        limits: OutboxLimits,
+        identity: Identity,
+    ) -> Result<Self> {
         validate_limits(&limits)?;
         durable_fs::create_directory(path).map_err(|io| io_failure_at(locate_error!(storage()), &io, path))?;
         let owner_path = path.join("owner.lock");
@@ -178,6 +229,7 @@ impl Files {
         )
         .map_err(|io| io_failure_at(locate_error!(storage()), &io, &identity_path))?;
         Ok(Self {
+            capture_admission,
             root: path.into(),
             journal,
             qualification_leases: Default::default(),
@@ -190,11 +242,12 @@ impl Files {
             authority: identity.authority,
         })
     }
-    pub fn open(path: &Path) -> Result<Self> {
+    pub fn open(capture_admission: Arc<dyn CaptureAdmission>, path: &Path) -> Result<Self> {
         let owner = lock(&path.join("owner.lock"))?;
         let identity = read_identity(path)?;
         let journal = journal::Journal::open(&path.join("journal.sqlite3"), &identity.id, true)?;
         Ok(Self {
+            capture_admission,
             root: path.into(),
             journal,
             qualification_leases: Default::default(),
@@ -219,14 +272,14 @@ impl Files {
         self.recovered = false;
         self.check_inventory()?;
         self.resume_eviction()?;
+        self.resume_discard()?;
         let mut report = OutboxRecovery::default();
         for capture in self.journal.unfinished()? {
             let directory = self.directory(&capture.identity.observation_id);
             if capture.source_work == SourceWorkState::Quiescent && directory.join("manifest.json").is_file() {
                 match artifacts::validate(&directory, &capture, None) {
                     Ok(validated) => {
-                        self.journal
-                            .prepare_commit(&capture, &validated)?
+                        self.prepare_capture_commit(&capture, &validated)?
                             .commit()
                             .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
                         report.committed += 1;
@@ -238,7 +291,7 @@ impl Files {
                         }) => {}
                     Err(error) => {
                         let rule = crate::quarantine::code_rule(&error);
-                        self.journal.quarantine(
+                        self.quarantine_capture(
                             &capture,
                             capture.charge_artifacts(measure(&directory)?)?,
                             rule.as_ref(),
@@ -262,7 +315,7 @@ impl Files {
             } else {
                 None
             };
-            self.journal.fail_with_manifest(
+            self.fail_capture(
                 &capture,
                 OutboxCaptureState::Interrupted,
                 None,
@@ -325,11 +378,7 @@ impl Files {
             Ok(validated) => Ok(validated),
             Err(error) if observer.caller_refused(&error) => Err(error),
             Err(error) => {
-                self.journal.quarantine(
-                    capture,
-                    capture.charged_bytes,
-                    crate::quarantine::code_rule(&error).as_ref(),
-                )?;
+                self.quarantine_capture(capture, capture.charged_bytes, crate::quarantine::code_rule(&error).as_ref())?;
                 Err(error)
             }
         }
@@ -428,7 +477,8 @@ impl Files {
         {
             self.verify_focus_parent(focus)?;
         }
-        let capture = self.journal.reserve(connection, request, &mut self.epoch, control, binding.as_ref())?;
+        let capture =
+            reserve_capture(&mut self.journal, connection, request, &mut self.epoch, control, binding.as_ref())?;
         if !request.collection().is_local_output() {
             self.native_reservation_started = true;
         }
@@ -509,6 +559,82 @@ impl Files {
 }
 
 impl Files {
+    fn quarantine_capture(
+        &mut self,
+        capture: &journal::Capture,
+        bytes: u64,
+        rule: Option<&culprit_model::error::NamedRule>,
+    ) -> Result<()> {
+        self.record_terminal(
+            capture,
+            OutboxCaptureState::Quarantined,
+            Some(OutboxProblem::Integrity),
+            bytes,
+            None,
+            rule,
+        )
+    }
+
+    fn fail_capture(
+        &mut self,
+        capture: &journal::Capture,
+        state: OutboxCaptureState,
+        reason: Option<OutboxProblem>,
+        bytes: u64,
+        terminal_manifest: Option<(&CollectionManifest, &str, bool)>,
+    ) -> Result<()> {
+        self.record_terminal(capture, state, reason, bytes, terminal_manifest, None)
+    }
+
+    fn record_terminal(
+        &mut self,
+        capture: &journal::Capture,
+        state: OutboxCaptureState,
+        reason: Option<OutboxProblem>,
+        bytes: u64,
+        terminal_manifest: Option<(&CollectionManifest, &str, bool)>,
+        rule: Option<&culprit_model::error::NamedRule>,
+    ) -> Result<()> {
+        let tx = self.journal.prepare_terminal(
+            capture,
+            state,
+            reason,
+            bytes,
+            terminal_manifest.map(|(_, sha, _)| sha),
+            rule,
+        )?;
+        connection_control::seal(&tx, capture, state, terminal_manifest)?;
+        if matches!(
+            state,
+            OutboxCaptureState::Incomplete | OutboxCaptureState::Interrupted | OutboxCaptureState::Quarantined
+        ) {
+            journal::Journal::release_terminal_focus(&tx, &capture.identity.observation_id)?;
+            file_feeds::abandon(&tx, &capture.identity.observation_id)?;
+        }
+        tx.commit().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))
+    }
+
+    fn prepare_capture_commit<'a>(
+        &'a mut self,
+        capture: &journal::Capture,
+        validated: &artifacts::ValidatedCapture,
+    ) -> Result<rusqlite::Transaction<'a>> {
+        let max_bytes = self.journal.limits.max_bytes;
+        let (tx, current) = self.journal.prepare_commit(capture, validated)?;
+        investigations::journal::prepare_commit(&tx, capture, validated)?;
+        synthesized_output::complete_output(&tx, validated)?;
+        file_feeds::accept(&tx, &validated.manifest)?;
+        connection_control::seal(
+            &tx,
+            &current,
+            OutboxCaptureState::Ready,
+            Some((&validated.manifest, &validated.manifest_sha, false)),
+        )?;
+        connection_control::complete_output(&tx, validated)?;
+        automatic_synthesis::committed(&tx, capture, validated)?;
+        journal::Journal::check_commit_capacity(&tx, max_bytes)?;
+        Ok(tx)
+    }
     fn finish(&mut self, reservation: Reservation) -> Result<()> {
         self.finish_with_connection(reservation, None)
     }
@@ -517,7 +643,7 @@ impl Files {
         if capture.identity != entry.identity || capture.state != OutboxCaptureState::Capturing {
             return Err(locate_error!(DeliveryProblem::Conflict.error()));
         }
-        self.journal.fail_with_manifest(&capture, OutboxCaptureState::Incomplete, None, capture.charged_bytes, None)
+        self.fail_capture(&capture, OutboxCaptureState::Incomplete, None, capture.charged_bytes, None)
     }
 
     fn finish_with_connection(
@@ -542,7 +668,7 @@ impl Files {
             // ObservationFiles::finish consumes the writer and durably publishes its terminal manifest.
             // A seal attests these bytes only; failure/native cancellation debt never becomes Ready/quiescent.
             let terminal = recorded.ok().flatten().filter(|recorded| recorded.manifest.finished_at.is_some());
-            return self.journal.fail_with_manifest(
+            return self.fail_capture(
                 &capture,
                 OutboxCaptureState::Incomplete,
                 None,
@@ -568,13 +694,12 @@ impl Files {
                     // Authenticate both exact originals before the queue/pin/Ready transaction becomes visible.
                     self.verify_investigation_intent(&intent)?;
                 }
-                self.journal
-                    .prepare_commit(&capture, &validated)?
+                self.prepare_capture_commit(&capture, &validated)?
                     .commit()
                     .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))
             }
             Err(error) => {
-                self.journal.quarantine(
+                self.quarantine_capture(
                     &capture,
                     capture.charge_artifacts(measure(&directory)?)?,
                     crate::quarantine::code_rule(&error).as_ref(),
@@ -666,17 +791,17 @@ fn validate_limits(limits: &OutboxLimits) -> Result<()> {
 }
 fn problem(kind: OutboxProblem) -> Error {
     let message = match kind {
-        OutboxProblem::Locked => culprit_core::t!("outbox.locked"),
-        OutboxProblem::Capacity => culprit_core::t!("outbox.capacity"),
-        OutboxProblem::RecoveryRequired => culprit_core::t!("outbox.recovery_required"),
-        OutboxProblem::SourceUnconfirmed => culprit_core::t!("outbox.source_unconfirmed"),
-        OutboxProblem::Integrity => culprit_core::t!("outbox.integrity"),
-        OutboxProblem::UnsupportedFormat => culprit_core::t!("outbox.unsupported_format"),
-        OutboxProblem::MissingCapture => culprit_core::t!("outbox.missing_capture"),
-        OutboxProblem::Storage => culprit_core::t!("outbox.storage"),
-        OutboxProblem::InvalidLimits => culprit_core::t!("outbox.invalid_limits"),
+        OutboxProblem::Locked => culprit_model::t!("outbox.locked"),
+        OutboxProblem::Capacity => culprit_model::t!("outbox.capacity"),
+        OutboxProblem::RecoveryRequired => culprit_model::t!("outbox.recovery_required"),
+        OutboxProblem::SourceUnconfirmed => culprit_model::t!("outbox.source_unconfirmed"),
+        OutboxProblem::Integrity => culprit_model::t!("outbox.integrity"),
+        OutboxProblem::UnsupportedFormat => culprit_model::t!("outbox.unsupported_format"),
+        OutboxProblem::MissingCapture => culprit_model::t!("outbox.missing_capture"),
+        OutboxProblem::Storage => culprit_model::t!("outbox.storage"),
+        OutboxProblem::InvalidLimits => culprit_model::t!("outbox.invalid_limits"),
     };
-    locate_error!(Error::new(ErrorCode::QueryFailed, message)).with_detail(culprit_core::ErrorDetail::Outbox(kind))
+    locate_error!(Error::new(ErrorCode::QueryFailed, message)).with_detail(culprit_model::ErrorDetail::Outbox(kind))
 }
 fn storage() -> Error {
     problem(OutboxProblem::Storage)

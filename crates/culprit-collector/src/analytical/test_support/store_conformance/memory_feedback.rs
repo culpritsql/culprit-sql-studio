@@ -83,7 +83,7 @@ pub async fn changed_retained_feedback_identity_version_or_native_payload_digest
         let error = read(&fixture, true).await.unwrap_err();
         assert_eq!(
             error.detail,
-            Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
+            Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
             "{column}{pointer}"
         );
         assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opens);
@@ -102,7 +102,7 @@ pub async fn feedback_native_tail_must_verify_through_eof_before_any_record_is_r
     assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst) - opens, 3);
 }
 
-async fn read(fixture: &Fixture, recovery: bool) -> culprit_core::Result<EvidenceCapture> {
+async fn read(fixture: &Fixture, recovery: bool) -> culprit_model::Result<EvidenceCapture> {
     fixture
         .reader()
         .read_capture(

@@ -3,8 +3,9 @@ use super::{
     Files, OutboxDelivery,
     completed_capture::{CaptureLookup, CompletedCapture, CompletedCaptureBudget, CompletedCaptureRead, ReadRequest},
 };
-use culprit_core::locate_error;
-use culprit_core::{Result, limits::OperationHandle, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::locate_error;
+use culprit_model::{Result, limits::OperationHandle};
 
 /// Only the canonical Outbox worker constructs these original Activity bytes and positions.
 #[derive(Debug)]
@@ -178,7 +179,7 @@ impl OutboxDelivery {
         budget: CompletedCaptureBudget,
         operation: OperationHandle,
         worker_guard: impl Send + 'static,
-        engine: culprit_core::ResolvedEngine,
+        engine: culprit_model::ResolvedEngine,
         project: impl FnOnce(CompletedBlocking) -> Result<T> + Send + 'static,
     ) -> Result<T> {
         self.read_blocking(lookup.into(), budget, operation, worker_guard, Some(engine), project).await
@@ -190,7 +191,7 @@ impl OutboxDelivery {
         budget: CompletedCaptureBudget,
         operation: OperationHandle,
         worker_guard: impl Send + 'static,
-        engine: Option<culprit_core::ResolvedEngine>,
+        engine: Option<culprit_model::ResolvedEngine>,
         project: impl FnOnce(CompletedBlocking) -> Result<T> + Send + 'static,
     ) -> Result<T> {
         let read = CompletedCaptureRead::activity_lookup(lookup, budget, operation)?;
@@ -215,7 +216,7 @@ impl Files {
     fn scoped_blocking(
         &mut self,
         read: &mut CompletedCaptureRead,
-        engine: Option<culprit_core::ResolvedEngine>,
+        engine: Option<culprit_model::ResolvedEngine>,
     ) -> Result<CompletedBlocking> {
         let (followup, followup_manifest) = self.authenticate_completed_capture(read)?;
         read.select_activity_reference(parent_reference(&followup_manifest)?)?;
@@ -256,7 +257,7 @@ pub(super) fn parent_reference(manifest: &super::artifacts::AuthenticatedManifes
         .ok_or_else(|| locate_error!(DeliveryProblem::UnsupportedSchema.error()))
 }
 
-fn invalid() -> culprit_core::Error {
+fn invalid() -> culprit_model::Error {
     DeliveryProblem::Integrity.error()
 }
 

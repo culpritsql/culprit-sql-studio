@@ -5,6 +5,7 @@ use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::recovery::RecoveryRead as _;
 mod attempts;
 mod delivery_worker;
+mod discard;
 pub(super) mod eviction;
 mod informational;
 mod inspection;
@@ -24,7 +25,7 @@ pub(super) fn request() -> CollectionRequest {
 }
 pub(super) fn source() -> CollectionDescription {
     let mut database =
-        culprit_core::DatabaseIdentity::server(engine_ids::MSSQL, "fixture", "fixture.invalid", 1433, None);
+        culprit_model::DatabaseIdentity::server(engine_ids::MSSQL, "fixture", "fixture.invalid", 1433, None);
     database.incarnation = Some("native-fixture-guid".into());
     CollectionDescription {
         partition: culprit_core::telemetry::SourcePartition::Target,
@@ -190,7 +191,7 @@ pub(super) async fn complete(outbox: &mut Outbox) -> CollectionManifest {
 }
 pub(super) fn box_at(temp: &tempfile::TempDir) -> (PathBuf, Outbox) {
     let path = temp.path().join("outbox");
-    let outbox = Outbox::create(&path, OutboxLimits::default()).unwrap();
+    let outbox = Outbox::create(crate::capture::test_capture_admission(), &path, OutboxLimits::default()).unwrap();
     (path, outbox)
 }
 async fn journal_fault(outbox: &Outbox, sql: &'static str) {
@@ -208,11 +209,11 @@ async fn journal_fault(outbox: &Outbox, sql: &'static str) {
 
 #[tokio::test]
 async fn outbox_reservation_releases_sqlite_detail_only_to_the_local_presenter() {
-    use culprit_core::error::{FailureClass, IoFailure, local_operation_error_detail};
+    use culprit_model::error::{FailureClass, IoFailure, local_operation_error_detail};
 
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join("private-path-canary");
-    let mut outbox = Outbox::create(&path, OutboxLimits::default()).unwrap();
+    let mut outbox = Outbox::create(crate::capture::test_capture_admission(), &path, OutboxLimits::default()).unwrap();
     let native_text = outbox
         .files
         .run(|| {
@@ -229,7 +230,7 @@ async fn outbox_reservation_releases_sqlite_detail_only_to_the_local_presenter()
 
     let error = outbox.reserve("fixture", &request()).await.err().unwrap();
 
-    assert_eq!(error.code, culprit_core::ErrorCode::QueryFailed);
+    assert_eq!(error.code, culprit_model::ErrorCode::QueryFailed);
     assert_eq!(kind(&error), OutboxProblem::Storage);
     assert_eq!(error.message, problem(OutboxProblem::Storage).message);
     assert_eq!(error.hint, None);
@@ -259,7 +260,7 @@ async fn outbox_reservation_releases_sqlite_detail_only_to_the_local_presenter()
 async fn delivery_prepares_sealed_data_during_capture_and_retains_the_single_filesystem_owner() {
     let root = tempfile::TempDir::new().unwrap();
     let path = root.path().join("outbox");
-    let mut outbox = Outbox::create(&path, OutboxLimits::default()).unwrap();
+    let mut outbox = Outbox::create(crate::capture::test_capture_admission(), &path, OutboxLimits::default()).unwrap();
     outbox.recover().await.unwrap();
     let first = complete(&mut outbox).await;
     let delivery = outbox.delivery();
@@ -281,11 +282,11 @@ async fn delivery_prepares_sealed_data_during_capture_and_retains_the_single_fil
     active.finish().await.unwrap();
     drop(outbox);
     assert_eq!(
-        Outbox::open(&path).err().unwrap().detail,
-        Some(culprit_core::ErrorDetail::Outbox(OutboxProblem::Locked))
+        Outbox::open(crate::capture::test_capture_admission(), &path).err().unwrap().detail,
+        Some(culprit_model::ErrorDetail::Outbox(OutboxProblem::Locked))
     );
     drop(delivery);
-    Outbox::open(&path).unwrap();
+    Outbox::open(crate::capture::test_capture_admission(), &path).unwrap();
 }
 
 #[tokio::test]
@@ -299,8 +300,13 @@ async fn volume_loss_preserves_the_remote_namespace_and_advances_epoch_and_seque
     let store = FileRecoveryStore::create(&remote.path().join("recovery"), contract.clone()).unwrap();
     let owner = store.acquire().await.unwrap();
     let original = tempfile::TempDir::new().unwrap();
-    let mut outbox =
-        Outbox::create_remote(&original.path().join("outbox"), OutboxLimits::default(), store.id()).unwrap();
+    let mut outbox = Outbox::create_remote(
+        crate::capture::test_capture_admission(),
+        &original.path().join("outbox"),
+        OutboxLimits::default(),
+        store.id(),
+    )
+    .unwrap();
     assert_eq!(kind(&outbox.reserve("fixture", &request()).await.err().unwrap()), OutboxProblem::RecoveryRequired);
     outbox.recover().await.unwrap();
     outbox.begin_remote_epoch(owner.fence(), 0).await.unwrap();
@@ -314,8 +320,13 @@ async fn volume_loss_preserves_the_remote_namespace_and_advances_epoch_and_seque
     let replacement = tempfile::TempDir::new().unwrap();
     let owner = store.acquire().await.unwrap();
     let recovered = store.recover(None, 1).await.unwrap();
-    let mut outbox =
-        Outbox::create_remote(&replacement.path().join("outbox"), OutboxLimits::default(), store.id()).unwrap();
+    let mut outbox = Outbox::create_remote(
+        crate::capture::test_capture_admission(),
+        &replacement.path().join("outbox"),
+        OutboxLimits::default(),
+        store.id(),
+    )
+    .unwrap();
     outbox.recover().await.unwrap();
     outbox.begin_remote_epoch(owner.fence(), recovered.high_sequence).await.unwrap();
     let second = complete(&mut outbox).await;
@@ -333,7 +344,9 @@ async fn remote_epoch_activation_refuses_wrong_store_reused_owners_and_unconfirm
     let store_id = digest(b"recovery store");
     let fence = Fence::issued(7, "owner".into(), store_id.clone()).unwrap();
     let path = root.path().join("outbox");
-    let mut outbox = Outbox::create_remote(&path, OutboxLimits::default(), &store_id).unwrap();
+    let mut outbox =
+        Outbox::create_remote(crate::capture::test_capture_admission(), &path, OutboxLimits::default(), &store_id)
+            .unwrap();
     outbox.recover().await.unwrap();
     let wrong = Fence::issued(7, "owner".into(), digest(b"other store")).unwrap();
     assert!(outbox.begin_remote_epoch(&wrong, 80).await.is_err());
@@ -342,7 +355,7 @@ async fn remote_epoch_activation_refuses_wrong_store_reused_owners_and_unconfirm
     let first = complete(&mut outbox).await;
     assert_eq!(first.capture.revision.unwrap().sequence, "81");
     drop(outbox);
-    let mut outbox = Outbox::open(&path).unwrap();
+    let mut outbox = Outbox::open(crate::capture::test_capture_admission(), &path).unwrap();
     outbox.recover().await.unwrap();
     assert!(outbox.begin_remote_epoch(&fence, 1).await.is_err());
     let next = Fence::issued(8, "next-owner".into(), store_id.clone()).unwrap();
@@ -352,7 +365,7 @@ async fn remote_epoch_activation_refuses_wrong_store_reused_owners_and_unconfirm
     active.source_started().await.unwrap();
     drop(active);
     drop(outbox);
-    let mut outbox = Outbox::open(&path).unwrap();
+    let mut outbox = Outbox::open(crate::capture::test_capture_admission(), &path).unwrap();
     let report = outbox.recover().await.unwrap();
     assert_eq!(report.source_debts, 1);
     let future = Fence::issued(9, "future-owner".into(), store_id).unwrap();
@@ -370,6 +383,7 @@ async fn verified_remote_eviction_reclaims_payload_and_metadata_quota_without_re
     let store = FileRecoveryStore::create(&root.path().join("recovery"), contract.clone()).unwrap();
     let owner = store.acquire().await.unwrap();
     let mut outbox = Outbox::create_remote(
+        crate::capture::test_capture_admission(),
         &root.path().join("outbox"),
         OutboxLimits { max_captures: 1, ..Default::default() },
         store.id(),
@@ -396,12 +410,16 @@ async fn verified_remote_eviction_reclaims_payload_and_metadata_quota_without_re
         assert!(std::fs::read_dir(root.path().join("outbox/captures")).unwrap().next().is_none());
     }
     drop(outbox);
-    Outbox::open(&root.path().join("outbox")).unwrap().recover().await.unwrap();
+    Outbox::open(crate::capture::test_capture_admission(), &root.path().join("outbox"))
+        .unwrap()
+        .recover()
+        .await
+        .unwrap();
 }
 
 fn kind(error: &Error) -> OutboxProblem {
     match error.detail {
-        Some(culprit_core::ErrorDetail::Outbox(kind)) => kind,
+        Some(culprit_model::ErrorDetail::Outbox(kind)) => kind,
         _ => panic!("expected an outbox problem"),
     }
 }
@@ -417,7 +435,7 @@ async fn revisions_are_ordered_and_allocations_are_not_reused_after_reopening() 
     assert_eq!(a.owner_epoch, b.owner_epoch);
     assert_eq!((a.sequence.as_str(), b.sequence.as_str()), ("1", "2"));
     drop(outbox);
-    let mut outbox = Outbox::open(&path).unwrap();
+    let mut outbox = Outbox::open(crate::capture::test_capture_admission(), &path).unwrap();
     let third = complete(&mut outbox).await.capture.revision.unwrap();
     assert_eq!(third.outbox_id, a.outbox_id);
     assert_eq!(third.owner_epoch, "2");
@@ -454,10 +472,13 @@ async fn quota_is_reserved_before_work_and_status_is_readable_while_owner_holds_
     let temp = tempfile::TempDir::new().unwrap();
     let path = temp.path().join("outbox");
     let limits = OutboxLimits { max_bytes: 1024 * 1024, max_captures: 1 };
-    let mut outbox = Outbox::create(&path, limits).unwrap();
+    let mut outbox = Outbox::create(crate::capture::test_capture_admission(), &path, limits).unwrap();
     assert_eq!(kind(&outbox.reserve("fixture", &request()).await.err().unwrap()), OutboxProblem::Capacity);
     assert_eq!(Outbox::inspect(&path, 10, None).await.unwrap().captures, 0);
-    assert_eq!(kind(&Outbox::open(&path).err().unwrap()), OutboxProblem::Locked);
+    assert_eq!(
+        kind(&Outbox::open(crate::capture::test_capture_admission(), &path).err().unwrap()),
+        OutboxProblem::Locked
+    );
     let mut small = request();
     small.budget.page_bytes = 1024;
     small.budget.total_bytes = 1024;
@@ -549,7 +570,7 @@ async fn status_pages_across_owner_epochs_without_repeating_entries() {
     let first = complete(&mut outbox).await;
     let second = complete(&mut outbox).await;
     drop(outbox);
-    let mut outbox = Outbox::open(&path).unwrap();
+    let mut outbox = Outbox::open(crate::capture::test_capture_admission(), &path).unwrap();
     let third = complete(&mut outbox).await;
     let mut cursor = None;
     let mut observations = Vec::new();
@@ -597,10 +618,10 @@ async fn missing_journal_or_unknown_capture_data_never_reinitializes_history() {
     let (path, outbox) = box_at(&temp);
     drop(outbox);
     fs::remove_file(path.join("journal.sqlite3")).unwrap();
-    assert!(Outbox::open(&path).is_err());
+    assert!(Outbox::open(crate::capture::test_capture_admission(), &path).is_err());
     assert!(!path.join("journal.sqlite3").exists());
     let other = temp.path().join("other");
-    let mut outbox = Outbox::create(&other, OutboxLimits::default()).unwrap();
+    let mut outbox = Outbox::create(crate::capture::test_capture_admission(), &other, OutboxLimits::default()).unwrap();
     fs::create_dir(other.join("captures").join("unknown")).unwrap();
     assert_eq!(kind(&outbox.recover().await.unwrap_err()), OutboxProblem::Integrity);
 }
@@ -611,7 +632,7 @@ async fn crash_child() {
         return;
     };
     let path = PathBuf::from(std::env::var_os("CULPRIT_OUTBOX_CRASH_PATH").unwrap());
-    let mut outbox = Outbox::open(&path).unwrap();
+    let mut outbox = Outbox::open(crate::capture::test_capture_admission(), &path).unwrap();
     let mut lease = outbox.reserve("fixture", &request()).await.unwrap();
     if phase == "reserved" {
         std::process::exit(73);
@@ -633,7 +654,7 @@ async fn crash_child() {
                 move |files| -> Result<()> {
                     let capture = files.journal.capture(&manifest.capture.observation_id).unwrap();
                     let validated = artifacts::validate(&directory, &capture, None).unwrap();
-                    let _transaction = files.journal.prepare_commit(&capture, &validated).unwrap();
+                    let _transaction = files.prepare_capture_commit(&capture, &validated).unwrap();
                     std::process::exit(73);
                 }
             })
@@ -656,7 +677,7 @@ async fn process_death_at_each_commit_boundary_recovers_without_a_source_read() 
             .output()
             .unwrap();
         assert_eq!(child.status.code(), Some(73), "{}", String::from_utf8_lossy(&child.stderr));
-        let mut outbox = Outbox::open(&path).unwrap();
+        let mut outbox = Outbox::open(crate::capture::test_capture_admission(), &path).unwrap();
         let report = outbox.recover().await.unwrap();
         let status = outbox.status(20, None).await.unwrap();
         assert_eq!(status.captures, 1);
@@ -734,7 +755,7 @@ async fn startup_reports_existing_and_new_outbox_quarantines_once() {
         fn delivery(&self, _: Option<&DeliveryEntry>, _: Result<DeliveryEntry>) -> Result<()> {
             unreachable!("saved status is not a live delivery event")
         }
-        fn source_paused(&self, _: &culprit_core::Error) -> Result<()> {
+        fn source_paused(&self, _: &culprit_model::Error) -> Result<()> {
             unreachable!()
         }
     }
@@ -751,7 +772,7 @@ async fn startup_reports_existing_and_new_outbox_quarantines_once() {
     drop(outbox);
 
     let reporter = Reporter(std::sync::Mutex::default());
-    let mut outbox = Outbox::open(&path).unwrap();
+    let mut outbox = Outbox::open(crate::capture::test_capture_admission(), &path).unwrap();
     let recovery = crate::service::recover_outbox(&mut outbox, &reporter).await.unwrap();
     assert_eq!(recovery.quarantined, 1);
     assert_eq!(recovery.quarantine_details[0].observation_id, new);
@@ -802,7 +823,7 @@ async fn forged_quarantine_rows_are_validated_and_distinct_rule_counts_are_bound
 async fn the_previous_journal_format_is_refused_before_any_capture_read() {
     let home = tempfile::tempdir().unwrap();
     let path = home.path().join("outbox");
-    drop(Outbox::create(&path, OutboxLimits::default()).unwrap());
+    drop(Outbox::create(crate::capture::test_capture_admission(), &path, OutboxLimits::default()).unwrap());
     let database = path.join("journal.sqlite3");
     fs::remove_file(&database).unwrap();
     let identity = super::read_identity(&path).unwrap();
@@ -830,7 +851,10 @@ async fn the_previous_journal_format_is_refused_before_any_capture_read() {
     drop(writer);
 
     let before = fs::read(&database).unwrap();
-    assert_eq!(kind(&Outbox::open(&path).err().unwrap()), OutboxProblem::UnsupportedFormat);
+    assert_eq!(
+        kind(&Outbox::open(crate::capture::test_capture_admission(), &path).err().unwrap()),
+        OutboxProblem::UnsupportedFormat
+    );
     assert_eq!(kind(&Outbox::inspect(&path, 1, None).await.unwrap_err()), OutboxProblem::UnsupportedFormat);
     assert_eq!(fs::read(database).unwrap(), before);
 }

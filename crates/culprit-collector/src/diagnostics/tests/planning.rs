@@ -67,7 +67,7 @@ async fn recovery_and_restart_keep_deferred_analysis_and_the_original_native_rec
     let calls = harness.calls.counts();
     let count = harness.outbox.status(50, None).await.unwrap().captures;
     drop(harness.outbox);
-    let mut outbox = Outbox::open(&harness.path).unwrap();
+    let mut outbox = Outbox::open(crate::capture::test_capture_admission(), &harness.path).unwrap();
     outbox.recover().await.unwrap();
     assert_eq!(
         analyze_pending(&mut outbox, &harness.policies, &CollectionCancellation::default(), 10, None).await.unwrap(),

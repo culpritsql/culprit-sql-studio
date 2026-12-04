@@ -92,7 +92,7 @@ pub async fn rewritten_feature_bytes_scope_or_native_clock_cannot_borrow_the_ori
             .read_capture(&fixture.range, &[EvidenceFamily::OperationalSamples], EvidenceReadBudget::default(), None)
             .await
             .unwrap_err();
-        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)), "{pointer}");
+        assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)), "{pointer}");
         assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opened);
     }
 }

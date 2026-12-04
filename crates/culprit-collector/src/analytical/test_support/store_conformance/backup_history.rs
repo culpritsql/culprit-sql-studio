@@ -39,6 +39,6 @@ pub async fn altered_native_backup_scope_or_exact_lsn_cannot_reuse_an_original_r
             .read_capture(&fixture.range, FAMILY, EvidenceReadBudget::default(), None)
             .await
             .unwrap_err();
-        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)), "{pointer}");
+        assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)), "{pointer}");
     }
 }

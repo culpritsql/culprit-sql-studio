@@ -1,7 +1,7 @@
 //! The selected original body comes from the same canonical verification pass, before any receipt is returned.
 use super::*;
 use crate::outbox::artifacts::{CanonicalRows, MAX_CANONICAL_ROWS, VerificationObserver};
-use culprit_core::locate_error;
+use culprit_model::locate_error;
 
 pub(in crate::outbox::investigations) enum RowSelection {
     All,
@@ -171,7 +171,7 @@ mod tests {
             .await
             .unwrap_err();
 
-        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Outbox(OutboxProblem::Integrity)));
+        assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Outbox(OutboxProblem::Integrity)));
         assert_eq!(error.diagnostic().unwrap().locator(), Some("outbox.diagnostic_rows.source_present"));
         let status = outbox.status(1, None).await.unwrap();
         assert_eq!(status.entries[0].capture.observation_id, id);

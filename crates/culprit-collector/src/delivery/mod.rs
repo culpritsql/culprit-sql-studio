@@ -22,6 +22,7 @@ mod tests;
 pub mod driver;
 pub mod journal;
 
+#[cfg(any(test, feature = "test-support"))]
 pub mod file_sink;
 
 #[cfg(test)]

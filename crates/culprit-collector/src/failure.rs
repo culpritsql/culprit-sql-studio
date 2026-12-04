@@ -1,4 +1,4 @@
-use culprit_core::{
+use culprit_model::{
     Error,
     error::{FailureClass, IoFailure, StorageCode},
 };
@@ -38,8 +38,9 @@ pub(crate) fn sqlite_failure(error: Error, cause: &rusqlite::Error) -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_core::error::local_operation_error_detail;
-    use culprit_core::{locate_error, telemetry::DeliveryProblem};
+    use culprit_model::error::local_operation_error_detail;
+    use culprit_model::error_detail::DeliveryProblem;
+    use culprit_model::locate_error;
     use rusqlite::{Error as SqliteError, ffi, types::Type};
 
     #[test]

@@ -1,8 +1,9 @@
 //! Bounded process-local capabilities. Every cache miss reopens the authoritative recovery store.
 use super::recovery::RecoveryStore;
-use culprit_core::locate_error;
-use culprit_core::{Result, telemetry::DeliveryProblem};
 use culprit_evidence::delivery::recovery::CommittedRange;
+use culprit_model::Result;
+use culprit_model::error_detail::DeliveryProblem;
+use culprit_model::locate_error;
 use std::collections::BTreeMap;
 
 const MAX_ENTRIES: usize = 64;

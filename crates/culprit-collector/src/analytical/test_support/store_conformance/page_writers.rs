@@ -80,7 +80,7 @@ pub async fn changed_writer_generation_parent_proof_or_focus_cannot_borrow_the_o
         rows[0][column] = json!(serde_json::to_string(&details).unwrap());
         fixture.replies(vec![rows]);
         let error = read(&fixture, true).await.unwrap_err();
-        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)), "{pointer}");
+        assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)), "{pointer}");
         assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opens);
     }
 }
@@ -116,7 +116,7 @@ async fn make_fixture<H: StoreEvidenceHarness>(
 fn native_rows(fixture: &Fixture) -> Vec<Vec<Value>> {
     fixture.rows_for(EvidenceFamily::OperationalSamples)
 }
-async fn read(fixture: &Fixture, recovery: bool) -> culprit_core::Result<EvidenceCapture> {
+async fn read(fixture: &Fixture, recovery: bool) -> culprit_model::Result<EvidenceCapture> {
     fixture
         .reader()
         .read_capture(

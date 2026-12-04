@@ -2,8 +2,9 @@
 use super::{scheduler::state_failed, work::Checkpoint};
 use crate::failure::{io_failure, io_failure_at, ownership_failure, sqlite_failure};
 use crate::{blocking_state::BlockingState, durable_fs};
-use culprit_core::locate_error;
-use culprit_core::{Result, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::Result;
+use culprit_model::locate_error;
 use rusqlite::{Connection, OptionalExtension, params};
 use std::path::Path;
 mod investigations;
@@ -29,15 +30,17 @@ impl FleetJournal {
         let assignment = digest(&serde_json::to_vec(&(shard, inventory)).map_err(|_| locate_error!(state_failed()))?);
         let directory = directory.to_owned();
         let stored_assignment = assignment.clone();
-        let files = tokio::task::spawn_blocking(move || Files::open(&directory, &stored_assignment))
-            .await
-            .map_err(|_| locate_error!(state_failed()))??;
+        let files = tokio::task::spawn_blocking(move || {
+            Files::open(crate::capture::test_capture_admission(), &directory, &stored_assignment)
+        })
+        .await
+        .map_err(|_| locate_error!(state_failed()))??;
         Ok(Self { files: BlockingState::new(files, state_failed), assignment })
     }
     pub(super) fn validate_assignment(&self, inventory: &FleetInventory, shard: &str) -> Result<()> {
         let wanted = digest(&serde_json::to_vec(&(shard, inventory)).map_err(|_| locate_error!(state_failed()))?);
         if wanted != self.assignment {
-            return Err(locate_error!(culprit_core::Error::invalid(culprit_core::t!("fleet.assignment_changed"))));
+            return Err(locate_error!(culprit_model::Error::invalid(culprit_model::t!("fleet.assignment_changed"))));
         }
         Ok(())
     }
@@ -147,7 +150,7 @@ impl Files {
             .collect::<std::result::Result<_, _>>()
             .map_err(|sqlite| sqlite_failure(locate_error!(state_failed()), &sqlite))?;
         if version != JOURNAL_VERSION || stored != [assignment] {
-            return Err(locate_error!(culprit_core::Error::invalid(culprit_core::t!("fleet.assignment_changed"))));
+            return Err(locate_error!(culprit_model::Error::invalid(culprit_model::t!("fleet.assignment_changed"))));
         }
         Ok(Self { connection, _owner: owner })
     }

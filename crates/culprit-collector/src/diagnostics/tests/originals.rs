@@ -277,7 +277,7 @@ async fn actual_original_queue_commits_classified_facts_once_and_preserves_resol
     assert_eq!(harness.work(1).await, 0);
     let original_evidence = harness.outbox.diagnostic_evidence(&first.first).await.unwrap();
     drop(harness.outbox);
-    let mut reopened = Outbox::open(&harness.path).unwrap();
+    let mut reopened = Outbox::open(crate::capture::test_capture_admission(), &harness.path).unwrap();
     assert_eq!(reopened.recover().await.unwrap().source_debts, 0);
     assert_eq!(reopened.diagnostic_evidence(&first.first).await.unwrap(), original_evidence);
     assert_eq!(
@@ -442,7 +442,7 @@ fn shared_failures_require_the_exact_original_instance_member_and_epoch_while_po
     let original = observe(&source, &rows, None, "shared-instance-original");
     for episode in &original.checkpoint.episodes {
         assert_eq!(episode.scope.target, source.target);
-        assert_eq!(episode.scope.measurement_scope, culprit_core::MeasurementScope::Server);
+        assert_eq!(episode.scope.measurement_scope, culprit_model::MeasurementScope::Server);
     }
     for case in ["target-only", "missing-epoch", "foreign-member", "foreign-target"] {
         let mut changed = source.clone();
@@ -621,7 +621,7 @@ fn ysql_termination_replays_as_one_historical_observation_without_contacting_a_n
         assert_eq!(update.revisions.len(), 1);
         let episode = &update.revisions[0].episode;
         assert!(episode.original_observation_matches(&source, &rows[0]));
-        assert_eq!(episode.scope.measurement_scope, culprit_core::MeasurementScope::Node);
+        assert_eq!(episode.scope.measurement_scope, culprit_model::MeasurementScope::Node);
         assert!(episode.recovery.is_none());
         assert!(update.focuses.is_empty());
         let mut later = source.clone();
@@ -636,7 +636,7 @@ fn ysql_termination_replays_as_one_historical_observation_without_contacting_a_n
 
 fn ysql_source(node: &str, input: &str) -> CollectionDescription {
     CollectionDescription {
-        target: culprit_core::DatabaseIdentity::server(
+        target: culprit_model::DatabaseIdentity::server(
             culprit_core::engine_ids::YUGABYTE,
             "app",
             "route.invalid",
@@ -659,7 +659,7 @@ fn ysql_source(node: &str, input: &str) -> CollectionDescription {
 
 #[test]
 fn tserver_limit_requires_the_same_node_clock_and_numeric_root_tracker_limit() {
-    use culprit_core::MeasurementScope::Node;
+    use culprit_model::MeasurementScope::Node;
     let node = "0123456789abcdef0123456789abcdef";
     let source = ysql_source(node, "yb_servers_metrics");
     for (owner, used, limit, at, expected) in [

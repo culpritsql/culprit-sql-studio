@@ -4,8 +4,8 @@ use super::{
     *,
 };
 use chrono::Timelike;
-use culprit_core::DatabaseIdentity;
 use culprit_core::engine_ids;
+use culprit_model::DatabaseIdentity;
 use std::sync::Mutex;
 
 pub(super) struct Backend {
@@ -209,7 +209,7 @@ pub(super) fn now() -> chrono::DateTime<chrono::Utc> {
     work::parse_time("2026-11-10T12:00:00Z").unwrap()
 }
 pub(super) async fn outbox(path: &std::path::Path) -> Outbox {
-    let mut value = Outbox::create(path, OutboxLimits::default()).unwrap();
+    let mut value = Outbox::create(crate::capture::test_capture_admission(), path, OutboxLimits::default()).unwrap();
     value.recover().await.unwrap();
     value
 }

@@ -5,8 +5,6 @@ use super::{
 };
 use crate::delivery::sink::*;
 use async_trait::async_trait;
-use culprit_core::locate_error;
-use culprit_core::{Result, telemetry::DeliveryProblem};
 use culprit_evidence::analytical::{
     indexes::ProjectionIndexWriter, read_store::AnalyticalReadStore, receipts::ReceiptReader,
 };
@@ -14,6 +12,9 @@ use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::receipts::ReceiptPage;
 use culprit_evidence::delivery::recovery::CommittedRange;
 use culprit_evidence::delivery::recovery::RecoveryRead;
+use culprit_model::Result;
+use culprit_model::error_detail::DeliveryProblem;
+use culprit_model::locate_error;
 use std::{path::Path, sync::Arc};
 
 /// Native warehouse operations. Implementations own wire/query details; no lifecycle or receipt policy is delegated.

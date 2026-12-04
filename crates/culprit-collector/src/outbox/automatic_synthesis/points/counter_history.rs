@@ -1,7 +1,7 @@
 //! A database key discovers adjacent operational captures. Only their signed rows prove a common counter owner.
 use super::*;
 use crate::failure::sqlite_failure;
-use culprit_core::locate_error;
+use culprit_model::locate_error;
 
 pub(super) fn pin_and_retain(
     tx: &Transaction<'_>,

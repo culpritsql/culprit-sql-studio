@@ -55,7 +55,12 @@ fn original(files: &mut Files, missing: Option<&str>) -> DiagnosticInput {
 fn paired_population_authenticates_actual_original_manifest_and_native_scope_before_reserving_or_dispatching() {
     for missing in ["manifest", "role", "owner"] {
         let root = tempfile::tempdir().unwrap();
-        let mut files = Files::create(&root.path().join("outbox"), OutboxLimits::default()).unwrap();
+        let mut files = Files::create(
+            crate::capture::test_capture_admission(),
+            &root.path().join("outbox"),
+            OutboxLimits::default(),
+        )
+        .unwrap();
         let input = original(&mut files, (missing != "manifest").then_some(missing));
         let mut reference = input.parent.clone();
         if missing == "manifest" {
@@ -75,7 +80,7 @@ fn paired_population_authenticates_actual_original_manifest_and_native_scope_bef
         };
         assert_eq!(files.journal.ids().unwrap(), before, "{missing}: no native reservation was installed");
         if missing != "manifest" {
-            assert_eq!(error.detail, Some(culprit_core::ErrorDetail::CollectionStopped(CollectionStop::InvalidPage)));
+            assert_eq!(error.detail, Some(culprit_model::ErrorDetail::CollectionStopped(CollectionStop::InvalidPage)));
         }
     }
 }
@@ -84,7 +89,7 @@ fn paired_population_authenticates_actual_original_manifest_and_native_scope_bef
 fn paired_population_pins_its_original_before_native_start_and_keeps_the_pin_for_unconfirmed_work_after_restart() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("outbox");
-    let mut files = Files::create(&path, OutboxLimits::default()).unwrap();
+    let mut files = Files::create(crate::capture::test_capture_admission(), &path, OutboxLimits::default()).unwrap();
     let input = original(&mut files, None);
     let request = request(
         input.parent.clone(),
@@ -107,7 +112,7 @@ fn paired_population_pins_its_original_before_native_start_and_keeps_the_pin_for
     drop(writer);
     drop(reservation);
     drop(files);
-    let mut reopened = Files::open(&path).unwrap();
+    let mut reopened = Files::open(crate::capture::test_capture_admission(), &path).unwrap();
     reopened.recover().unwrap();
     assert!(super::focus::pin(&reopened, &owner));
     assert_eq!(reopened.journal.capture(&capture.observation_id).unwrap().source_work, SourceWorkState::Unconfirmed);
@@ -116,7 +121,9 @@ fn paired_population_pins_its_original_before_native_start_and_keeps_the_pin_for
 #[test]
 fn holder_native_reservation_pins_both_exact_original_captures_and_rejects_a_substituted_page_receipt() {
     let root = tempfile::tempdir().unwrap();
-    let mut files = Files::create(&root.path().join("outbox"), OutboxLimits::default()).unwrap();
+    let mut files =
+        Files::create(crate::capture::test_capture_admission(), &root.path().join("outbox"), OutboxLimits::default())
+            .unwrap();
     let input = original(&mut files, None);
     let mut fixture = page_task_holder_fixture(PageTaskHolderCase::QualifiedBoth);
     let SourceObservation::Snapshot {
@@ -204,7 +211,9 @@ fn holder_native_reservation_pins_both_exact_original_captures_and_rejects_a_sub
 #[test]
 fn paired_population_cannot_substitute_original_context_even_when_every_field_is_structurally_valid() {
     let root = tempfile::tempdir().unwrap();
-    let mut files = Files::create(&root.path().join("outbox"), OutboxLimits::default()).unwrap();
+    let mut files =
+        Files::create(crate::capture::test_capture_admission(), &root.path().join("outbox"), OutboxLimits::default())
+            .unwrap();
     let input = original(&mut files, None);
     let context = input.activity_frame().unwrap().context();
     for field in ["target", "member", "epoch", "role", "from", "until"] {
@@ -240,7 +249,9 @@ fn paired_population_cannot_substitute_original_context_even_when_every_field_is
 #[test]
 fn paired_reservation_rejects_omitted_injected_or_changed_original_requests_before_creating_native_work() {
     let root = tempfile::tempdir().unwrap();
-    let mut files = Files::create(&root.path().join("outbox"), OutboxLimits::default()).unwrap();
+    let mut files =
+        Files::create(crate::capture::test_capture_admission(), &root.path().join("outbox"), OutboxLimits::default())
+            .unwrap();
     let input = original(&mut files, None);
     let frame = input.activity_frame().unwrap();
     let expected = frame.page_wait_task_requests().unwrap();
@@ -273,7 +284,9 @@ fn paired_reservation_rejects_omitted_injected_or_changed_original_requests_befo
 #[test]
 fn an_oversized_complete_original_roster_is_refused_before_reservation_without_trimming_or_new_limits() {
     let root = tempfile::tempdir().unwrap();
-    let mut files = Files::create(&root.path().join("outbox"), OutboxLimits::default()).unwrap();
+    let mut files =
+        Files::create(crate::capture::test_capture_admission(), &root.path().join("outbox"), OutboxLimits::default())
+            .unwrap();
     let fixture = page_task_holder_fixture(PageTaskHolderCase::QualifiedBoth);
     let mut source = fixture.activity_source;
     let TelemetryRecord::Activity(actor) = &fixture.activity_rows[0] else { panic!() };
@@ -323,7 +336,7 @@ fn an_oversized_complete_original_roster_is_refused_before_reservation_without_t
         Err(error) => error,
         Ok(_) => panic!("oversized full roster cannot create native source work"),
     };
-    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Outbox(OutboxProblem::Capacity)));
+    assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Outbox(OutboxProblem::Capacity)));
     assert_eq!(files.journal.ids().unwrap(), before);
     assert_eq!(
         files.diagnostic_input(&parent.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).unwrap().rows.len(),

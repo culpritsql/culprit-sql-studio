@@ -1,7 +1,7 @@
 use super::super::tests::support::*;
 use super::*;
 use crate::fleet::scheduler::{FocusEnrollment, Scheduler};
-use culprit_core::ErrorDetail;
+use culprit_model::ErrorDetail;
 use culprit_read::cancellation::CollectionCancellation;
 use std::sync::atomic::Ordering;
 mod optional_evidence;

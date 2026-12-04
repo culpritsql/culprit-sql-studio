@@ -9,7 +9,13 @@ pub(in crate::outbox) async fn remote_box(root: &Path) -> (FileRecoveryStore, Fi
     let contract = Contract::new("pipeline".into(), "shard-0".into(), "file:test".into(), digest(b"schema")).unwrap();
     let store = FileRecoveryStore::create(&root.join("recovery"), contract.clone()).unwrap();
     let owner = store.acquire().await.unwrap();
-    let mut outbox = Outbox::create_remote(&root.join("outbox"), OutboxLimits::default(), store.id()).unwrap();
+    let mut outbox = Outbox::create_remote(
+        crate::capture::test_capture_admission(),
+        &root.join("outbox"),
+        OutboxLimits::default(),
+        store.id(),
+    )
+    .unwrap();
     outbox.recover().await.unwrap();
     outbox.begin_remote_epoch(owner.fence(), 0).await.unwrap();
     (store, owner, contract, outbox)
@@ -36,7 +42,7 @@ async fn failure_after_unlink_resumes_from_durable_intent_without_clearing_sourc
     journal_fault(&outbox, "DROP TRIGGER fail_evict").await;
     drop(delivery);
     drop(outbox);
-    let mut outbox = Outbox::open(&root.path().join("outbox")).unwrap();
+    let mut outbox = Outbox::open(crate::capture::test_capture_admission(), &root.path().join("outbox")).unwrap();
     outbox.recover().await.unwrap();
     assert_eq!(outbox.status(50, None).await.unwrap().captures, 0);
     assert_eq!(store.load(&committed.manifest().range_id).await.unwrap(), *committed.manifest());
@@ -54,7 +60,7 @@ async fn wrong_recovery_store_and_unconfirmed_work_never_authorize_deletion() {
     let foreign = stage_and_commit(&other, other_owner.fence(), None, &prepared).await.unwrap();
     assert_eq!(
         delivery.evict(&foreign).await.err().unwrap().detail,
-        Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::DestinationChanged))
+        Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::DestinationChanged))
     );
     let committed = stage_and_commit(&store, owner.fence(), None, &prepared).await.unwrap();
     journal_fault(&outbox, r#"UPDATE captures SET source_work='"unconfirmed"'"#).await;
@@ -99,7 +105,7 @@ pub(super) async fn activity_in_partition(
         observed_from: at.into(),
         observed_until: at.into(),
         at: at.into(),
-        scope: culprit_core::MeasurementScope::Database,
+        scope: culprit_model::MeasurementScope::Database,
         native_rows: u32::from(observation.is_some()),
         observations: u32::from(observation.is_some()),
         coverage: StateSourceCoverage::collected("live_requests".into(), u32::from(observation.is_some())),
@@ -157,7 +163,7 @@ async fn archived_baseline_markers_survive_restart_and_do_not_rearchive_the_prot
     assert_eq!(outbox.status(50, None).await.unwrap().captures, 1, "latest complete baseline stays local");
     drop(delivery);
     drop(outbox);
-    let mut outbox = Outbox::open(&root.path().join("outbox")).unwrap();
+    let mut outbox = Outbox::open(crate::capture::test_capture_admission(), &root.path().join("outbox")).unwrap();
     outbox.recover().await.unwrap();
     let delivery = outbox.delivery();
     assert!(delivery.next_archive().await.unwrap().is_none());
@@ -202,7 +208,7 @@ async fn an_archive_handoff_interrupted_after_the_marker_keeps_its_commit_and_fi
     journal_fault(&outbox, "DROP TRIGGER fail_archive_evict").await;
     drop(delivery);
     drop(outbox);
-    let mut outbox = Outbox::open(&root.path().join("outbox")).unwrap();
+    let mut outbox = Outbox::open(crate::capture::test_capture_admission(), &root.path().join("outbox")).unwrap();
     outbox.recover().await.unwrap();
     assert_eq!(outbox.status(50, None).await.unwrap().captures, 0);
     let committed = reopen(&store, &committed.manifest().range_id).await.unwrap();

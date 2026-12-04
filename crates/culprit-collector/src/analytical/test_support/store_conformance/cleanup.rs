@@ -37,7 +37,7 @@ pub async fn native_counter_clock_generation_or_horizon_changes_fail_the_origina
         let error = fixture.reader().read_capture(&fixture.range, FAMILY, budget(), None).await.unwrap_err();
         assert_eq!(
             error.detail,
-            Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
+            Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
             "{kind}{pointer}"
         );
     }

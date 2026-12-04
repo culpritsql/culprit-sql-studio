@@ -1,10 +1,11 @@
 //! Recovery scheduling and publication obligations, separate from shared read and mutation capabilities.
 use crate::delivery::evidence::PreparedRange;
 use async_trait::async_trait;
-use culprit_core::locate_error;
-use culprit_core::{Result, telemetry::DeliveryProblem};
 use culprit_evidence::delivery::heads::DiagnosticHeadPage;
 use culprit_evidence::delivery::{mutations::*, recovery::*};
+use culprit_model::Result;
+use culprit_model::error_detail::DeliveryProblem;
+use culprit_model::locate_error;
 #[cfg(test)]
 mod tests;
 #[async_trait]
@@ -14,7 +15,7 @@ pub trait RecoveryStore: RecoveryWrite {
     async fn captured_range(
         &self,
         range: &culprit_core::telemetry::CapturedRange,
-    ) -> Result<Option<culprit_core::telemetry::CaptureIdentity>>;
+    ) -> Result<Option<culprit_model::CaptureIdentity>>;
 
     async fn recover(&self, cursor: Option<&str>, limit: u32) -> Result<RecoveryPage>;
     /// Cold recovery enumerates unpublished work, rather than replaying the entire retained history.

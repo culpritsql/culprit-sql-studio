@@ -6,8 +6,9 @@ use super::journal as capture_journal;
 use super::{Files, Outbox, OutboxDelivery, problem, storage};
 use crate::failure::sqlite_failure;
 use crate::synthesis::*;
-use culprit_core::locate_error;
-use culprit_core::{Result, limits::OperationHandle, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::locate_error;
+use culprit_model::{Result, limits::OperationHandle};
 use tokio::time::Instant;
 mod catalog;
 mod context;
@@ -114,7 +115,7 @@ impl OutboxDelivery {
                     }
                     let stopped = control.check().err();
                     if stopped.is_none()
-                        && error.detail == Some(culprit_core::ErrorDetail::Outbox(OutboxProblem::RecoveryRequired))
+                        && error.detail == Some(culprit_model::ErrorDetail::Outbox(OutboxProblem::RecoveryRequired))
                     {
                         return Ok(CaptureWork::Read(SynthesisTurn::Deferred {
                             reason: SynthesisDeferral::NativeCaptureOwned,
@@ -126,7 +127,7 @@ impl OutboxDelivery {
                         return Err(stopped.unwrap_or(error));
                     }
                     if stopped.is_none()
-                        && error.detail == Some(culprit_core::ErrorDetail::Outbox(OutboxProblem::Capacity))
+                        && error.detail == Some(culprit_model::ErrorDetail::Outbox(OutboxProblem::Capacity))
                     {
                         return Ok(CaptureWork::Read(SynthesisTurn::Deferred {
                             reason: SynthesisDeferral::QueueBackpressure,
@@ -195,6 +196,6 @@ impl Files {
     }
 }
 
-fn integrity() -> culprit_core::Error {
+fn integrity() -> culprit_model::Error {
     DeliveryProblem::Integrity.error()
 }

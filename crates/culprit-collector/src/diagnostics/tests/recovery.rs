@@ -7,11 +7,11 @@ use crate::delivery::file_store::FileRecoveryStore;
 use crate::delivery::recovery::*;
 use crate::delivery::sink::PublishedRange;
 use crate::outbox::DiagnosticInputState;
-use culprit_core::{ErrorCode, ErrorDetail};
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::evidence::RangeManifest;
 use culprit_evidence::delivery::heads::DiagnosticHeadPage;
 use culprit_evidence::delivery::{mutations::*, recovery::*};
+use culprit_model::{ErrorCode, ErrorDetail};
 use culprit_read::cancellation::CollectionCancellation;
 use std::{
     pin::Pin,
@@ -285,7 +285,7 @@ async fn an_archived_already_analyzed_parent_is_hydrated_exactly_without_requeue
     );
     let path = cold.harness.path.clone();
     drop(cold.harness.outbox);
-    let mut reopened = Outbox::open(&path).unwrap();
+    let mut reopened = Outbox::open(crate::capture::test_capture_admission(), &path).unwrap();
     assert_eq!(reopened.recover().await.unwrap().source_debts, 0);
     assert_eq!(reopened.diagnostic_evidence(&cold.focus.participant().parent).await.unwrap(), cold.original);
     assert!(reopened.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap().is_none());

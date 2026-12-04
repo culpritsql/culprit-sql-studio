@@ -4,10 +4,11 @@ use super::diagnostic_recovery::load_diagnostic_input;
 use super::journal::DeliveryJournal;
 use super::journal::HydrationPriority;
 use super::recovery::RecoveryStore;
-use culprit_core::locate_error;
-use culprit_core::{Result, telemetry::DeliveryProblem};
 use culprit_evidence::delivery::recovery::RecoveryOrder;
 use culprit_evidence::delivery::recovery::RecoveryPage;
+use culprit_model::Result;
+use culprit_model::error_detail::DeliveryProblem;
+use culprit_model::locate_error;
 #[cfg(test)]
 mod tests;
 

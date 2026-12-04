@@ -224,7 +224,8 @@ impl LocalCaptureFixture {
         let records = vec![];
         let temporary = tempfile::tempdir().unwrap();
         let directory = temporary.path().join("outbox");
-        let mut outbox = Outbox::create(&directory, OutboxLimits::default()).unwrap();
+        let mut outbox =
+            Outbox::create(crate::capture::test_capture_admission(), &directory, OutboxLimits::default()).unwrap();
         let selection = selection(&source);
         // This metadata-only fixture uses the same capture/lease/close owner as every ordinary local corpus.
         let (capture_directory, manifest) = collect_original_mode(
@@ -322,10 +323,11 @@ impl LocalCaptureFixture {
     ) -> Self {
         let temporary = tempfile::tempdir().unwrap();
         let directory = temporary.path().join("outbox");
-        let mut outbox = Outbox::create(&directory, OutboxLimits::default()).unwrap();
+        let mut outbox =
+            Outbox::create(crate::capture::test_capture_admission(), &directory, OutboxLimits::default()).unwrap();
         if let Some(automatic) = automatic {
             let operation =
-                culprit_core::limits::OperationGuard::new(crate::outbox::CompletedCaptureBudget::default().timeout)
+                culprit_model::limits::OperationGuard::new(crate::outbox::CompletedCaptureBudget::default().timeout)
                     .unwrap();
             outbox.register_automatic_synthesis(automatic, operation.handle(), ()).await.unwrap();
         }
@@ -516,7 +518,7 @@ async fn collect_original_mode(
     .unwrap();
     let capture_directory = lease.directory().to_owned();
     let result = capture::collect(
-        &culprit_read::admission::SourceGate::default(),
+        &culprit_admission::SourceGate::default(),
         &factory,
         request,
         &capture_directory,
@@ -527,7 +529,7 @@ async fn collect_original_mode(
     .await;
     assert!(closed.load(Ordering::SeqCst));
     if acquisition == Some(SourceAcquisitionCase::Failed) {
-        assert_eq!(result.unwrap_err().code, culprit_core::ErrorCode::PermissionDenied);
+        assert_eq!(result.unwrap_err().code, culprit_model::ErrorCode::PermissionDenied);
     } else {
         result.unwrap();
     }
@@ -591,7 +593,7 @@ async fn retain_focused_parent_on(
             observed_from: focus.original_observed_at.clone(),
             observed_until: focus.original_observed_at.clone(),
             at: focus.original_observed_at.clone(),
-            scope: culprit_core::MeasurementScope::Database,
+            scope: culprit_model::MeasurementScope::Database,
             population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
             native_rows: 1,
             observations: 1,
@@ -650,17 +652,21 @@ struct OriginalSource {
 }
 #[async_trait::async_trait]
 impl SourceFactory for OriginalSource {
-    async fn open(&self, request: &CollectionRequest) -> culprit_core::Result<Box<dyn TelemetrySource>> {
+    fn capture_admission(&self) -> std::sync::Arc<dyn crate::capture::CaptureAdmission> {
+        crate::capture::test_capture_admission()
+    }
+
+    async fn open(&self, request: &CollectionRequest) -> culprit_model::Result<Box<dyn TelemetrySource>> {
         assert!(self.source.matches_request(request).is_ok());
         Ok(Box::new(self.clone()))
     }
 }
 #[async_trait::async_trait]
 impl TelemetrySource for OriginalSource {
-    async fn describe(&mut self) -> culprit_core::Result<CollectionDescription> {
+    async fn describe(&mut self) -> culprit_model::Result<CollectionDescription> {
         if self.acquisition.is_some_and(|case| case != SourceAcquisitionCase::Complete) {
-            return Err(culprit_core::Error::new(
-                culprit_core::ErrorCode::PermissionDenied,
+            return Err(culprit_model::Error::new(
+                culprit_model::ErrorCode::PermissionDenied,
                 "controlled metadata refusal",
             ));
         }
@@ -689,14 +695,14 @@ impl TelemetrySource for OriginalSource {
         &mut self,
         stream: TelemetryStream,
         cursor: Option<&str>,
-    ) -> culprit_core::Result<CollectionRead> {
+    ) -> culprit_model::Result<CollectionRead> {
         assert!(cursor.is_none());
         Ok(CollectionRead::Page {
             records: self.records.iter().filter(|row| row.stream() == stream).cloned().collect(),
             next_cursor: None,
         })
     }
-    async fn finish(&mut self) -> culprit_core::Result<SourceCompletion> {
+    async fn finish(&mut self) -> culprit_model::Result<SourceCompletion> {
         Ok(match &self.source.observation {
             // History with a retained acquisition owner requires the typed final confirmation, even
             // when this controlled source's original owner and final observed bounds are unchanged.

@@ -1,10 +1,9 @@
 //! Capture ownership and exact committed-range receipts, independent of provider connections.
 use crate::{delivery::recovery::RecoveryStore, outbox::Outbox};
-use culprit_core::locate_error;
-use culprit_core::{
-    Result,
-    telemetry::{CapturedRange, DeliveryProblem},
-};
+use culprit_core::telemetry::CapturedRange;
+use culprit_model::Result;
+use culprit_model::error_detail::DeliveryProblem;
+use culprit_model::locate_error;
 
 pub(super) struct CaptureStorage<'a> {
     pub outbox: &'a mut Outbox,

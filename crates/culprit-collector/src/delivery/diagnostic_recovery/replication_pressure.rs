@@ -1,6 +1,6 @@
 //! Rebuild all three opening measurements from the original capture bodies, including their scopes and clocks.
 use super::*;
-use culprit_core::locate_error;
+use culprit_model::locate_error;
 
 pub(super) async fn authenticate_opening(
     store: &dyn RecoveryRead,

@@ -39,7 +39,7 @@ pub async fn changed_enabled_flag_cannot_borrow_an_original_table_row_receipt<H:
     fixture.replies(vec![rows]);
     let error =
         fixture.reader().read_capture(&fixture.range, FAMILY, EvidenceReadBudget::default(), None).await.unwrap_err();
-    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+    assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
 }
 
 pub async fn a_changed_durability_pair_cannot_borrow_the_original_native_table_receipt<H: StoreEvidenceHarness>() {
@@ -58,7 +58,7 @@ pub async fn a_changed_durability_pair_cannot_borrow_the_original_native_table_r
         .read_capture(&fixture.range, FAMILY, EvidenceReadBudget { page_rows: 1, ..Default::default() }, None)
         .await
         .unwrap_err();
-    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+    assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
 }
 
 pub async fn changed_temporal_retention_cannot_borrow_the_original_table_receipt<H: StoreEvidenceHarness>() {
@@ -76,7 +76,7 @@ pub async fn changed_temporal_retention_cannot_borrow_the_original_table_receipt
         .read_capture(&fixture.range, FAMILY, EvidenceReadBudget { page_rows: 1, ..Default::default() }, None)
         .await
         .unwrap_err();
-    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+    assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
 }
 
 pub async fn changed_partition_compression_cannot_borrow_the_original_index_receipt<H: StoreEvidenceHarness>() {
@@ -95,7 +95,7 @@ pub async fn changed_partition_compression_cannot_borrow_the_original_index_rece
         .read_capture(&fixture.range, FAMILY, EvidenceReadBudget { page_rows: 1, ..Default::default() }, None)
         .await
         .unwrap_err();
-    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+    assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
 }
 
 pub async fn changed_native_view_parent_kind_cannot_borrow_the_original_index_receipt<H: StoreEvidenceHarness>() {
@@ -112,5 +112,5 @@ pub async fn changed_native_view_parent_kind_cannot_borrow_the_original_index_re
     fixture.replies(vec![rows]);
     let error =
         fixture.reader().read_capture(&fixture.range, FAMILY, EvidenceReadBudget::default(), None).await.unwrap_err();
-    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+    assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
 }

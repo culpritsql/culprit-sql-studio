@@ -46,7 +46,7 @@ fn original(qualified: bool) -> Frame {
     });
     let mut frame = baseline(0, vec![waiter]);
     frame.source.target =
-        culprit_core::DatabaseIdentity::server(engine_ids::POSTGRES, "db", "fixture.invalid", 5432, None).into();
+        culprit_model::DatabaseIdentity::server(engine_ids::POSTGRES, "db", "fixture.invalid", 5432, None).into();
     frame.source.partition = if qualified { local_partition() } else { SourcePartition::Target };
     frame.source.source = "pg_stat_activity".into();
     let SourceObservation::Activity { snapshot: native, header: None, scope: None } = &mut frame.source.observation
@@ -136,7 +136,7 @@ fn observed(focus: ActivityRequestFocus, end: BlockingRequestState) -> Frame {
                     observed_from: clock(10),
                     observed_until: clock(11),
                     at: clock(10),
-                    scope: culprit_core::MeasurementScope::Database,
+                    scope: culprit_model::MeasurementScope::Database,
                     population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
                     native_rows: 2,
                     observations: 2,
@@ -206,7 +206,7 @@ async fn a_real_sealed_qualified_parent_defers_cost_then_a_single_explicit_closu
     let calls = harness.calls.counts();
     assert_eq!(harness.work(10).await, 0);
     drop(harness.outbox);
-    let mut outbox = Outbox::open(&harness.path).unwrap();
+    let mut outbox = Outbox::open(crate::capture::test_capture_admission(), &harness.path).unwrap();
     outbox.recover().await.unwrap();
     assert_eq!(
         analyze_pending(&mut outbox, &harness.policies, &CollectionCancellation::default(), 10, None).await.unwrap(),

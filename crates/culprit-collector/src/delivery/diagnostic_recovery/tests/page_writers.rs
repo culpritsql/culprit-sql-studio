@@ -208,7 +208,7 @@ async fn archive_authenticates_the_writer_roster_and_every_original_role_without
         let error = authenticate_report_participants(&fixture.store, &fixture.native, &episode, &mut BTreeMap::new())
             .await
             .unwrap_err();
-        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)), "{role}");
+        assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)), "{role}");
     }
 }
 

@@ -162,7 +162,7 @@ async fn manual_synthesis_cannot_publish_an_invented_reference_to_an_authenticat
         .synthesize(selected(original(&root, &manifest), vec![]), operation.handle(), (), invented_analysis())
         .await
         .unwrap_err();
-    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+    assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
     assert_eq!(outbox.status(10, None).await.unwrap().captures, 1);
     assert_eq!(outbox.status(10, None).await.unwrap().ready, 1);
 }

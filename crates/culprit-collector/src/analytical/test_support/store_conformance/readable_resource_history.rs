@@ -26,7 +26,7 @@ pub async fn readable_member_same_clock_captures_keep_observation_ids_through_th
         assert!(sample.replica_id.is_none());
         assert_eq!(
             captured.source().observation.native_coverage_state().unwrap(),
-            Some(culprit_core::SourceState::Partial)
+            Some(culprit_model::SourceState::Partial)
         );
         assert_eq!(captured.metrics().recovery_objects, 0);
         // Each read authenticates one exact RangeId/BatchId/ordinal. It does not pool these rows by DB/time.

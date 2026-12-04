@@ -24,7 +24,13 @@ impl ArchivedFocus {
         let contract = Contract::new("pipeline".into(), "shard".into(), "file:test".into(), digest(b"schema")).unwrap();
         let store = FileRecoveryStore::create(&root.path().join("recovery"), contract.clone()).unwrap();
         let owner = store.acquire().await.unwrap();
-        let mut files = Files::create_remote(&root.path().join("outbox"), OutboxLimits::default(), store.id()).unwrap();
+        let mut files = Files::create_remote(
+            crate::capture::test_capture_admission(),
+            &root.path().join("outbox"),
+            OutboxLimits::default(),
+            store.id(),
+        )
+        .unwrap();
         files.recover().unwrap();
         files.begin_remote_epoch(owner.fence(), 0).unwrap();
         let request = qualified_request(&mut files, compiler_admission_investigation_fixture());
@@ -57,6 +63,7 @@ impl ArchivedFocus {
 
     fn cold(&self, name: &str, max_bytes: u64) -> Files {
         let mut files = Files::create_remote(
+            crate::capture::test_capture_admission(),
             &self.root.path().join(name),
             OutboxLimits { max_bytes, ..OutboxLimits::default() },
             self.store.id(),

@@ -1,7 +1,8 @@
 use super::*;
 use crate::analytical::test_support::QualificationFixture;
 use crate::analytical::test_support::QualificationFixtureCase;
-use culprit_core::{ErrorDetail, RecipeQualificationState};
+use culprit_core::RecipeQualificationState;
+use culprit_model::ErrorDetail;
 use culprit_read::cancellation::CollectionCancellation;
 
 fn route() -> String {
@@ -65,7 +66,7 @@ async fn fault(outbox: &Outbox, sql: &str) {
 async fn trusted_live_issuance_is_atomic_pinned_and_restored_under_the_same_exclusive_owner() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("outbox");
-    let mut outbox = Outbox::create(&path, Default::default()).unwrap();
+    let mut outbox = Outbox::create(crate::capture::test_capture_admission(), &path, Default::default()).unwrap();
     let fixture = QualificationFixture::new(QualificationFixtureCase::Approve);
     let summary = qualify(&mut outbox, &fixture).await.unwrap();
     assert_eq!(summary.state, RecipeQualificationState::Installed);
@@ -75,15 +76,18 @@ async fn trusted_live_issuance_is_atomic_pinned_and_restored_under_the_same_excl
     let id = issued.receipt().evidence.capture.observation_id.clone();
     assert_eq!(owners(&outbox, &id).await, [format!("qualification:{}", issued.id().unwrap())]);
     assert!(!reclaimable(&outbox, &id).await);
-    assert!(Outbox::open(&path).is_err(), "another process/Files owner cannot mutate the live daemon journal");
+    assert!(
+        Outbox::open(crate::capture::test_capture_admission(), &path).is_err(),
+        "another process/Files owner cannot mutate the live daemon journal"
+    );
     let delivery = outbox.delivery();
     drop(outbox);
     assert!(issued.is_active(), "delivery retains the actual exclusive owner");
-    assert!(Outbox::open(&path).is_err());
+    assert!(Outbox::open(crate::capture::test_capture_admission(), &path).is_err());
     drop(delivery);
     assert!(!issued.is_active(), "closing the owner fences cached handles before unlocking");
 
-    let mut restarted = Outbox::open(&path).unwrap();
+    let mut restarted = Outbox::open(crate::capture::test_capture_admission(), &path).unwrap();
     restarted.recover().await.unwrap();
     let restored = bindings(&restarted).await.pop().unwrap();
     assert_eq!(restored.id().unwrap(), issued.id().unwrap());
@@ -109,7 +113,9 @@ async fn trusted_live_issuance_is_atomic_pinned_and_restored_under_the_same_excl
 #[tokio::test]
 async fn revoke_fences_an_already_verified_restore_before_publication_and_releases_only_its_own_pin() {
     let root = tempfile::tempdir().unwrap();
-    let mut outbox = Outbox::create(&root.path().join("outbox"), Default::default()).unwrap();
+    let mut outbox =
+        Outbox::create(crate::capture::test_capture_admission(), &root.path().join("outbox"), Default::default())
+            .unwrap();
     let fixture = QualificationFixture::new(QualificationFixtureCase::Approve);
     qualify(&mut outbox, &fixture).await.unwrap();
     let verified_for_restore = bindings(&outbox).await.pop().unwrap();
@@ -145,7 +151,9 @@ async fn revoke_fences_an_already_verified_restore_before_publication_and_releas
 #[tokio::test]
 async fn replacing_or_revoking_cannot_publish_half_a_transaction_or_resurrect_an_old_live_token() {
     let root = tempfile::tempdir().unwrap();
-    let mut outbox = Outbox::create(&root.path().join("outbox"), Default::default()).unwrap();
+    let mut outbox =
+        Outbox::create(crate::capture::test_capture_admission(), &root.path().join("outbox"), Default::default())
+            .unwrap();
     let fixture = QualificationFixture::new(QualificationFixtureCase::Approve);
     qualify(&mut outbox, &fixture).await.unwrap();
     let old = bindings(&outbox).await.pop().unwrap();
@@ -173,14 +181,18 @@ async fn imported_cost_json_or_an_untrusted_wrong_original_never_installs_an_app
         QualificationFixtureCase::WrongBudget,
     ] {
         let root = tempfile::tempdir().unwrap();
-        let mut outbox = Outbox::create(&root.path().join("outbox"), Default::default()).unwrap();
+        let mut outbox =
+            Outbox::create(crate::capture::test_capture_admission(), &root.path().join("outbox"), Default::default())
+                .unwrap();
         let fixture = QualificationFixture::new(case);
         assert!(qualify(&mut outbox, &fixture).await.is_err());
         assert!(bindings(&outbox).await.is_empty());
         assert!(fixture.closed());
     }
     let root = tempfile::tempdir().unwrap();
-    let mut outbox = Outbox::create(&root.path().join("outbox"), Default::default()).unwrap();
+    let mut outbox =
+        Outbox::create(crate::capture::test_capture_admission(), &root.path().join("outbox"), Default::default())
+            .unwrap();
     let fixture = QualificationFixture::new(QualificationFixtureCase::Approve);
     let request = fixture.request();
     let mut lease = outbox.reserve("owned-source", &request).await.unwrap();
@@ -212,7 +224,9 @@ async fn refusal_cancel_and_unconfirmed_shutdown_keep_the_original_attempt_witho
         [QualificationFixtureCase::Refuse, QualificationFixtureCase::Cancelled, QualificationFixtureCase::Unconfirmed]
     {
         let root = tempfile::tempdir().unwrap();
-        let mut outbox = Outbox::create(&root.path().join("outbox"), Default::default()).unwrap();
+        let mut outbox =
+            Outbox::create(crate::capture::test_capture_admission(), &root.path().join("outbox"), Default::default())
+                .unwrap();
         let fixture = QualificationFixture::new(case);
         let result = qualify(&mut outbox, &fixture).await;
         if matches!(case, QualificationFixtureCase::Cancelled) {
@@ -245,7 +259,9 @@ async fn refusal_cancel_and_unconfirmed_shutdown_keep_the_original_attempt_witho
 #[tokio::test]
 async fn caller_cancellation_and_lookup_limits_refuse_before_source_creation_or_partial_restoration() {
     let root = tempfile::tempdir().unwrap();
-    let mut outbox = Outbox::create(&root.path().join("outbox"), Default::default()).unwrap();
+    let mut outbox =
+        Outbox::create(crate::capture::test_capture_admission(), &root.path().join("outbox"), Default::default())
+            .unwrap();
     let fixture = QualificationFixture::new(QualificationFixtureCase::Approve);
     let cancelled = CollectionCancellation::default();
     cancelled.cancel();
@@ -288,7 +304,9 @@ async fn caller_cancellation_and_lookup_limits_refuse_before_source_creation_or_
 #[tokio::test]
 async fn queued_metadata_lookup_observes_cancellation_and_deadline_without_starting_a_replacement_worker() {
     let root = tempfile::tempdir().unwrap();
-    let mut outbox = Outbox::create(&root.path().join("outbox"), Default::default()).unwrap();
+    let mut outbox =
+        Outbox::create(crate::capture::test_capture_admission(), &root.path().join("outbox"), Default::default())
+            .unwrap();
     let fixture = QualificationFixture::new(QualificationFixtureCase::Approve);
     qualify(&mut outbox, &fixture).await.unwrap();
     let access = outbox.files.acquire().await;
@@ -321,7 +339,9 @@ async fn queued_metadata_lookup_observes_cancellation_and_deadline_without_start
 async fn baseline_issuance_pins_the_actual_source_profile_without_creating_an_episode_or_investigation() {
     let root = tempfile::tempdir().unwrap();
     let fixture = QualificationFixture::baseline(QualificationFixtureCase::Approve);
-    let mut outbox = Outbox::create(&root.path().join("outbox"), Default::default()).unwrap();
+    let mut outbox =
+        Outbox::create(crate::capture::test_capture_admission(), &root.path().join("outbox"), Default::default())
+            .unwrap();
     let summary = qualify(&mut outbox, &fixture).await.unwrap();
     assert_eq!(summary.state, RecipeQualificationState::Installed);
     assert_eq!((fixture.opens(), fixture.assessments()), (1, 1));

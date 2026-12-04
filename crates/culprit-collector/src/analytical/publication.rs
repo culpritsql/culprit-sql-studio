@@ -3,12 +3,13 @@ use super::sink::AnalyticalStore;
 use crate::delivery::sink::DeliveryAttempt;
 use crate::delivery::sink::Publication;
 use crate::delivery::sink::VerifiedRange;
-use culprit_core::locate_error;
-use culprit_core::{Result, telemetry::DeliveryProblem};
 use culprit_evidence::analytical::{
     ProjectionCatalog, projection, publication::input, read_store::MAX_READ_RESPONSE_BYTES,
 };
 use culprit_evidence::delivery::recovery::CommittedRange;
+use culprit_model::Result;
+use culprit_model::error_detail::DeliveryProblem;
+use culprit_model::locate_error;
 use serde_json::Value;
 use std::sync::Arc;
 pub struct ControlPublisher {
@@ -75,6 +76,6 @@ impl ControlPublisher {
     }
 }
 /// The expected completion row is the same for publishing and read-only evidence validation.
-fn invalid() -> culprit_core::Error {
+fn invalid() -> culprit_model::Error {
     DeliveryProblem::Integrity.error()
 }

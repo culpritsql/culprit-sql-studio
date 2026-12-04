@@ -2,12 +2,13 @@
 use super::saved_binding::{ManifestRead, SavedBindingSeal, sealed_manifest_value};
 use super::{MANIFEST_LIMIT, journal::Capture, problem, storage};
 use crate::failure::{io_failure, io_failure_at};
-use culprit_core::locate_error;
+use culprit_model::locate_error;
 mod read;
 use crate::durable_fs;
 pub(super) use crate::record_verification::{NoObservation, VerificationObserver};
 use crate::record_verification::{ObservedFile, RecordFileErrors, RecordVerification, read_error};
-use culprit_core::{Result, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::Result;
 pub(super) use read::{CanonicalRows, MAX_CANONICAL_ROWS};
 use std::{collections::HashSet, io::Read, path::Path};
 
@@ -181,7 +182,7 @@ pub(super) fn validate_authenticated_payload(
         manifest.description.as_ref().ok_or_else(|| locate_error!(integrity(), "outbox.manifest.source_exists"))?;
     source.matches_request(&manifest.request).map_err(|mismatch| integrity().with_diagnostic_from(&mismatch))?;
     let id = source.target.engine();
-    culprit_core::OwnerVisitor::walk(source, &mut |owner| owner == &id)
+    culprit_model::OwnerVisitor::walk(source, &mut |owner| owner == &id)
         .map_err(|_| locate_error!(integrity(), "outbox.manifest.owner_matches_target"))?;
     let owner = culprit_portable_roster::builtin_roster().require(&id)?;
     if !source.observation.covers_request() {
@@ -241,6 +242,6 @@ pub(super) fn validate_authenticated_payload(
     })
 }
 
-fn integrity() -> culprit_core::Error {
+fn integrity() -> culprit_model::Error {
     problem(OutboxProblem::Integrity)
 }

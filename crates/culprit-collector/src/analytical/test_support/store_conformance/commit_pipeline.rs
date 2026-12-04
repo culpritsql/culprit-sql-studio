@@ -77,7 +77,7 @@ pub async fn changed_transaction_byte_or_native_clock_cannot_reuse_original_cano
             .read_capture(&fixture.range, &[family], EvidenceReadBudget::default(), None)
             .await
             .unwrap_err();
-        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)), "{pointer}");
+        assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)), "{pointer}");
     }
 }
 pub async fn missing_file_row_preserves_original_census_count_instead_of_an_empty_or_complete_allocation_verdict<

@@ -54,7 +54,7 @@ fn event(status: CollectionStatus) -> FleetCollectionEvent {
 
 #[test]
 fn storage_codes_separate_series_by_namespace_and_number() {
-    use culprit_core::error::{FailureClass, IoFailure, StorageCode};
+    use culprit_model::error::{FailureClass, IoFailure, StorageCode};
 
     let health = health();
     let mut event = event(CollectionStatus::Incomplete(CollectionStop::StorageFailed));
@@ -130,11 +130,11 @@ fn database_and_pool_jobs_on_one_connection_keep_independent_health() {
     let mut pool = database.clone();
     pool.id = "pool-owner".into();
     pool.subject = culprit_core::telemetry::CollectionSubject::Shared {
-        resource: culprit_core::telemetry::SharedResourceIdentity {
+        resource: culprit_model::SharedResourceIdentity {
             engine: culprit_core::engine_ids::MSSQL,
-            kind: culprit_core::telemetry::SharedResourceKind::Pool,
-            namespace: culprit_core::telemetry::NativeIdentity::new("fixture-server"),
-            native: culprit_core::telemetry::NativeIdentity::new("fixture-pool"),
+            kind: culprit_model::SharedResourceKind::Pool,
+            namespace: culprit_model::NativeIdentity::new("fixture-server"),
+            native: culprit_model::NativeIdentity::new("fixture-pool"),
         },
     };
     let health = CollectorHealth::new(&FleetInventory { targets: vec![database, pool] }, "alpha").unwrap();

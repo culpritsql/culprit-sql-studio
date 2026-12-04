@@ -4,9 +4,10 @@ use culprit_core::telemetry::MssqlDataset;
 use culprit_read::cancellation::CollectionCancellation;
 mod hyperscale_log_components;
 use crate::analytical::test_support::LocalCaptureFixture;
-use culprit_core::{SourceState, limits::OperationGuard};
 use culprit_evidence::analytical::test_support::MemoryClerkCase;
 use culprit_evidence::analytical::test_support::memory_clerk_evidence;
+use culprit_model::SourceState;
+use culprit_model::limits::OperationGuard;
 
 async fn original() -> LocalCaptureFixture {
     let (source, rows) = memory_clerk_evidence(MemoryClerkCase::SharedInstance);

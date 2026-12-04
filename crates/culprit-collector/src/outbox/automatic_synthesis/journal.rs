@@ -1,7 +1,7 @@
 //! Queue metadata shares the canonical Ready transaction and the existing original-pin owner.
 use super::*;
 use crate::failure::sqlite_failure;
-use culprit_core::locate_error;
+use culprit_model::locate_error;
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
 pub(in crate::outbox) const SCHEMA: &str = "
@@ -23,7 +23,7 @@ pub(super) struct Job {
 #[serde(tag = "outcome", rename_all = "kebab-case", deny_unknown_fields)]
 enum Terminal {
     Committed { output: DiagnosticCaptureRef },
-    Failed { code: culprit_core::ErrorCode },
+    Failed { code: culprit_model::ErrorCode },
 }
 
 pub(super) fn registration(conn: &Connection) -> Result<Option<SynthesisRegistration>> {
@@ -326,7 +326,7 @@ pub(super) fn store_plan(conn: &mut Connection, job: &Job, plan: &ContextPlan) -
 pub(super) fn complete(conn: &mut Connection, job: &Job, output: &DiagnosticCaptureRef) -> Result<()> {
     finish(conn, job, &Terminal::Committed { output: output.clone() })
 }
-pub(super) fn failed(conn: &mut Connection, job: &Job, code: culprit_core::ErrorCode) -> Result<()> {
+pub(super) fn failed(conn: &mut Connection, job: &Job, code: culprit_model::ErrorCode) -> Result<()> {
     finish(conn, job, &Terminal::Failed { code })
 }
 fn finish(conn: &mut Connection, job: &Job, terminal: &Terminal) -> Result<()> {
@@ -469,7 +469,7 @@ fn failure_watermark(conn: &Connection) -> Result<SynthesisFailureWatermark> {
     }
     Ok(watermark)
 }
-fn record_failure(tx: &Transaction<'_>, primary: &DiagnosticCaptureRef, code: culprit_core::ErrorCode) -> Result<()> {
+fn record_failure(tx: &Transaction<'_>, primary: &DiagnosticCaptureRef, code: culprit_model::ErrorCode) -> Result<()> {
     let previous = failure_watermark(tx)?;
     let total = previous
         .total

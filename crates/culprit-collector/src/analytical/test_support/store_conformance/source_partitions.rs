@@ -80,7 +80,7 @@ pub async fn replicated_history_uses_the_same_native_rows_across_read_members_an
             .read_capture(&fixture.range, &[EvidenceFamily::ActivityObservations], budget(), None)
             .await
             .unwrap_err();
-        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)), "{field}");
+        assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)), "{field}");
     }
 }
 

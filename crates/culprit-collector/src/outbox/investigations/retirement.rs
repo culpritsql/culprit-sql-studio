@@ -1,7 +1,7 @@
 //! Archive acknowledgement retires local replay metadata; the recovery pending index owns old work admission.
 use super::*;
 use crate::failure::sqlite_failure;
-use culprit_core::locate_error;
+use culprit_model::locate_error;
 use rusqlite::Connection;
 
 pub(in crate::outbox) fn generation(conn: &Connection) -> Result<i64> {
@@ -96,17 +96,7 @@ fn protected_captures(conn: &Connection) -> Result<BTreeSet<String>> {
             .collect::<rusqlite::Result<BTreeSet<_>>>()
             .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?
     };
-    let mut debts = conn
-        .prepare("SELECT observation_id FROM captures WHERE source_work IN(?1,?2)")
-        .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
-    for id in debts
-        .query_map(params![encode(&SourceWorkState::Active)?, encode(&SourceWorkState::Unconfirmed)?], |row| {
-            row.get::<_, String>(0)
-        })
-        .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?
-    {
-        protected.insert(id.map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?);
-    }
+    protected.extend(crate::outbox::journal::unsettled_capture_ids(conn)?);
     let mut query = conn
         .prepare("SELECT observation_id,checkpoint_json FROM diagnostic_heads")
         .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;

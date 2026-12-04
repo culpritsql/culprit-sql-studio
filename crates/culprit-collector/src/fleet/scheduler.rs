@@ -1,6 +1,7 @@
 //! Fair, serial source admission. A completed read schedules future work from completion, never from missed ticks.
-use culprit_core::locate_error;
-use culprit_core::{Result, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::Result;
+use culprit_model::locate_error;
 use std::{collections::BTreeMap, time::Duration};
 mod catalog;
 mod checkpoint;
@@ -401,8 +402,8 @@ fn failure_delay(period_seconds: u32, failures: u32) -> Duration {
     let multiplier = 1u32 << failures.saturating_sub(1).min(10);
     period.saturating_mul(multiplier).min(MAX_FAILURE_DELAY.max(period))
 }
-pub(super) fn state_failed() -> culprit_core::Error {
-    culprit_core::Error::internal(culprit_core::t!("fleet.state_failed"))
+pub(super) fn state_failed() -> culprit_model::Error {
+    culprit_model::Error::internal(culprit_model::t!("fleet.state_failed"))
 }
 
 #[cfg(test)]

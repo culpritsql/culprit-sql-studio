@@ -185,7 +185,7 @@ async fn finish_retained(runtime: &mut Runtime) -> DiagnosticEpisode {
     };
     let SourceReadAnswer::Mssql(MssqlAnswer::RelationalInputs(answer)) = answer.as_ref() else { panic!() };
     assert_eq!(answer.selection, RelationalInputSelection::NotObserved);
-    assert_eq!(answer.source_state, culprit_core::SourceState::Partial);
+    assert_eq!(answer.source_state, culprit_model::SourceState::Partial);
     episode
 }
 fn assert_one_capture(before: [usize; 5], after: [usize; 5]) {
@@ -391,8 +391,13 @@ async fn cold_archived_pending_profile_authenticates_originals_to_eof_and_retain
     let heads = store.diagnostic_heads(None, 10).await.unwrap();
     assert_eq!(heads.heads.len(), 1);
     let directory = tempfile::tempdir().unwrap();
-    let mut cold =
-        Outbox::create_remote(&directory.path().join("outbox"), OutboxLimits::default(), store.id()).unwrap();
+    let mut cold = Outbox::create_remote(
+        crate::capture::test_capture_admission(),
+        &directory.path().join("outbox"),
+        OutboxLimits::default(),
+        store.id(),
+    )
+    .unwrap();
     cold.recover().await.unwrap();
     cold.restore_diagnostics(load_diagnostic_checkpoint(&store, &heads.heads[0]).await.unwrap()).await.unwrap();
     cold.restore_diagnostic_input("saved-source", load_diagnostic_input(&store, range).await.unwrap(), &store)

@@ -11,10 +11,11 @@ mod task_holders;
 mod transition;
 use crate::capture::SourceFactory;
 use crate::capture::collect;
+use culprit_admission::SourceGate;
+use culprit_core::read_adapter::{FrozenObservation, FrozenSource, ObservationReader};
 use culprit_core::{ObservedWaitResource, WaitResourceKind};
 use culprit_evidence::analytical::test_support::activity_evidence_cases;
 use culprit_evidence::analytical::test_support::activity_observation;
-use culprit_read::{FrozenObservation, FrozenSource, ObservationReader, admission::SourceGate};
 use std::{
     path::{Path, PathBuf},
     sync::{
@@ -52,6 +53,10 @@ struct Reader {
 }
 #[async_trait::async_trait]
 impl SourceFactory for Factory {
+    fn capture_admission(&self) -> std::sync::Arc<dyn crate::capture::CaptureAdmission> {
+        crate::capture::test_capture_admission()
+    }
+
     async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
         self.calls.opened.fetch_add(1, Ordering::SeqCst);
         Ok(Box::new(FrozenSource::new(
@@ -100,8 +105,10 @@ impl Harness {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("outbox");
         let mut outbox = match store_id {
-            Some(id) => Outbox::create_remote(&path, OutboxLimits::default(), id),
-            None => Outbox::create(&path, OutboxLimits::default()),
+            Some(id) => {
+                Outbox::create_remote(crate::capture::test_capture_admission(), &path, OutboxLimits::default(), id)
+            }
+            None => Outbox::create(crate::capture::test_capture_admission(), &path, OutboxLimits::default()),
         }
         .unwrap();
         outbox.recover().await.unwrap();
@@ -426,7 +433,7 @@ async fn a_missing_focused_participant_keeps_original_evidence_and_unresolved_hi
     assert_eq!(harness.calls.counts(), [2, 2, 2, 2]);
     let count = harness.outbox.status(50, None).await.unwrap().captures;
     drop(harness.outbox);
-    let mut reopened = Outbox::open(&harness.path).unwrap();
+    let mut reopened = Outbox::open(crate::capture::test_capture_admission(), &harness.path).unwrap();
     let recovery = reopened.recover().await.unwrap();
     assert_eq!((recovery.interrupted, recovery.quarantined, recovery.source_debts), (0, 0, 0));
     assert_eq!(reopened.diagnostic_evidence(&focus.participant().parent).await.unwrap(), original);

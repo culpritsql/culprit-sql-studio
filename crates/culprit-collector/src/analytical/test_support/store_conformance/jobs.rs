@@ -70,7 +70,7 @@ pub async fn altered_native_outcome_clock_or_reported_label_is_rejected_before_a
             .read_capture(&fixture.range, FAMILY, EvidenceReadBudget::default(), None)
             .await
             .unwrap_err();
-        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)), "{pointer}");
+        assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)), "{pointer}");
         assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opened);
     }
 }
@@ -117,6 +117,6 @@ pub async fn agent_job_guid_local_time_and_history_status_tamper_fail_before_rec
             .read_capture(&fixture.range, FAMILY, EvidenceReadBudget::default(), None)
             .await
             .unwrap_err();
-        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)), "{pointer}");
+        assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)), "{pointer}");
     }
 }

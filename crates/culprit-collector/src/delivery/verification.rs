@@ -1,14 +1,13 @@
 //! Durable, bounded verification pages. A private progress record is never an externally deserializable proof.
 use super::sink::TelemetrySink;
 use super::sink::VerificationBudget;
-use culprit_core::locate_error;
-use culprit_core::{
-    Result,
-    telemetry::{DeliveryProblem, MAX_CURSOR_BYTES},
-};
 use culprit_evidence::delivery::contract::MAX_RANGE_RECORDS;
 use culprit_evidence::delivery::receipts::ReceiptPage;
 use culprit_evidence::delivery::recovery::CommittedRange;
+use culprit_model::Result;
+use culprit_model::error_detail::DeliveryProblem;
+use culprit_model::locate_error;
+use culprit_protocol::MAX_CURSOR_BYTES;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -144,7 +143,7 @@ impl VerificationProgress {
                 .copied()
                 .ok_or_else(|| locate_error!(invalid(), "delivery.receipt.key_in_manifest"))?;
             if *wanted != actual {
-                return Err(culprit_core::locate_error!(invalid(), "delivery.receipt.matches_manifest"));
+                return Err(culprit_model::locate_error!(invalid(), "delivery.receipt.matches_manifest"));
             }
             let byte = &mut self.seen[ordinal / 8];
             let mask = 1u8 << (ordinal % 8);
@@ -187,6 +186,6 @@ pub async fn verify(
         }
     }
 }
-fn invalid() -> culprit_core::Error {
+fn invalid() -> culprit_model::Error {
     DeliveryProblem::Integrity.error()
 }

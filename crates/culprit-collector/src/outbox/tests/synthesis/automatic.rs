@@ -381,7 +381,7 @@ async fn scoped_worker_binds_incident_callers_to_authenticated_activity() {
                 panic!("expected a context refusal: {state:?}")
             };
             assert_eq!(primary.capture, diagnostic);
-            assert_eq!(code, culprit_core::Error::from(EngineRefusal::InvalidSource).code);
+            assert_eq!(code, culprit_model::Error::from(EngineRefusal::InvalidSource).code);
             assert_eq!(counts(&outbox).await, (0, 2, 1, 0));
             assert_eq!(outbox.status(20, None).await.unwrap().captures, 3);
         } else {
@@ -419,7 +419,7 @@ async fn automatic_jobs_pin_committed_originals_survive_restart_and_never_enroll
     assert_eq!((health.pending, health.failed), (1, 0));
     assert_eq!(health.oldest_pending.unwrap().primary, primary);
     drop(outbox);
-    let mut outbox = Outbox::open(&root).unwrap();
+    let mut outbox = Outbox::open(crate::capture::test_capture_admission(), &root).unwrap();
     assert!(
         outbox.reserve("fixture", &request()).await.is_err(),
         "a persisted host policy cannot run with no installed callback"
@@ -530,8 +530,12 @@ async fn registration_is_before_sources_and_input_backpressure_preserves_a_real_
     let operation = OperationGuard::new(CompletedCaptureBudget::default().timeout).unwrap();
     assert!(late.register_automatic_synthesis(&observer, operation.handle(), ()).await.is_err());
     let temp = tempfile::tempdir().unwrap();
-    let mut outbox =
-        Outbox::create(&temp.path().join("bounded"), OutboxLimits { max_captures: 3, ..Default::default() }).unwrap();
+    let mut outbox = Outbox::create(
+        crate::capture::test_capture_admission(),
+        &temp.path().join("bounded"),
+        OutboxLimits { max_captures: 3, ..Default::default() },
+    )
+    .unwrap();
     install(&mut outbox, &observer).await;
     complete(&mut outbox).await;
     complete(&mut outbox).await;
@@ -677,7 +681,7 @@ async fn selected_catalog_context_keeps_exact_incarnation_partial_coverage_and_i
     assert!(!result.issues.contains(&SynthesisContextIssue::CatalogNotRetainedAsOf));
     assert_eq!(
         catalog.description.unwrap().observation.snapshot().unwrap().sources[0].state,
-        culprit_core::SourceState::Partial
+        culprit_model::SourceState::Partial
     );
     assert!(
         chrono::DateTime::parse_from_rfc3339(catalog.finished_at.as_ref().unwrap()).unwrap()
@@ -771,7 +775,7 @@ async fn a_failed_queue_acknowledgement_returns_the_known_commit_and_restart_reu
     assert_eq!(counts(&outbox).await, (1, 0, 1, 1));
     journal_fault(&outbox, "DROP TRIGGER fail_synthesis_ack").await;
     drop(outbox);
-    let mut outbox = Outbox::open(&root).unwrap();
+    let mut outbox = Outbox::open(crate::capture::test_capture_admission(), &root).unwrap();
     install(&mut outbox, &observer).await;
     let SynthesisTurn::Committed { output: replayed, queue_retired, .. } = turn(&outbox, &observer).await else {
         panic!()

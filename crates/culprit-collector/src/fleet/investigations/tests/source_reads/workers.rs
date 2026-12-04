@@ -57,7 +57,7 @@ async fn answered(runtime: &Runtime) -> DiagnosticEpisode {
         .filter(|entry| entry.request.collection() == TelemetryCollection::Diagnostics)
         .max_by_key(|entry| entry.capture.revision.as_ref().unwrap().sequence.parse::<u64>().unwrap())
         .unwrap();
-    let operation = culprit_core::limits::OperationGuard::new(std::time::Duration::from_secs(5)).unwrap();
+    let operation = culprit_model::limits::OperationGuard::new(std::time::Duration::from_secs(5)).unwrap();
     runtime
         .fixture
         .outbox

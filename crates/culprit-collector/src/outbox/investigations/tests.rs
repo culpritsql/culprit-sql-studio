@@ -61,7 +61,7 @@ pub(super) fn baseline(
     files.journal.source_work(&reservation.entry, SourceWorkState::Active).unwrap();
     let source = CollectionDescription {
         partition: culprit_core::telemetry::SourcePartition::Target,
-        target: culprit_core::DatabaseIdentity::server(
+        target: culprit_model::DatabaseIdentity::server(
             culprit_core::engine_ids::MSSQL,
             "db",
             "fixture.invalid",
@@ -78,7 +78,7 @@ pub(super) fn baseline(
             observed_from: format!("2026-11-14T08:00:{second:02}Z"),
             observed_until: format!("2026-11-14T08:00:{:02}Z", second + 1),
             at: format!("2026-11-14T08:00:{second:02}Z"),
-            scope: culprit_core::MeasurementScope::Database,
+            scope: culprit_model::MeasurementScope::Database,
             native_rows: rows.len() as u32,
             observations: rows.len() as u32,
             coverage: StateSourceCoverage::observed("activity".into(), rows.len() as u32, complete),
@@ -161,7 +161,9 @@ fn update(
 #[test]
 fn only_exact_committed_analysis_acknowledgement_establishes_input_consumption() {
     let root = tempfile::tempdir().unwrap();
-    let mut files = Files::create(&root.path().join("outbox"), OutboxLimits::default()).unwrap();
+    let mut files =
+        Files::create(crate::capture::test_capture_admission(), &root.path().join("outbox"), OutboxLimits::default())
+            .unwrap();
     baseline(&mut files, vec![activity("42")], true, 0);
     let input = files.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).unwrap().unwrap();
     assert_eq!(
@@ -203,7 +205,7 @@ fn only_exact_committed_analysis_acknowledgement_establishes_input_consumption()
 fn ready_input_and_derived_revision_acknowledgement_are_durable_and_idempotent() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("outbox");
-    let mut files = Files::create(&path, OutboxLimits::default()).unwrap();
+    let mut files = Files::create(crate::capture::test_capture_admission(), &path, OutboxLimits::default()).unwrap();
     let native = baseline(&mut files, vec![activity("42")], true, 0);
     assert!(super::journal::is_pinned(&files.journal.conn, &native.observation_id).unwrap());
     let input = files.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).unwrap().unwrap();
@@ -219,7 +221,7 @@ fn ready_input_and_derived_revision_acknowledgement_are_durable_and_idempotent()
         "lost acknowledgement cannot allocate another revision"
     );
     drop(files);
-    let mut files = Files::open(&path).unwrap();
+    let mut files = Files::open(crate::capture::test_capture_admission(), &path).unwrap();
     files.recover().unwrap();
     assert_eq!(
         files.diagnostic_input(&native.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).unwrap().checkpoint,
@@ -230,7 +232,9 @@ fn ready_input_and_derived_revision_acknowledgement_are_durable_and_idempotent()
 #[test]
 fn a_partial_or_empty_later_population_cannot_silently_drop_old_episodes() {
     let root = tempfile::tempdir().unwrap();
-    let mut files = Files::create(&root.path().join("outbox"), OutboxLimits::default()).unwrap();
+    let mut files =
+        Files::create(crate::capture::test_capture_admission(), &root.path().join("outbox"), OutboxLimits::default())
+            .unwrap();
     baseline(&mut files, vec![activity("42")], true, 0);
     let input = files.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).unwrap().unwrap();
     files.commit_diagnostics(input.clone(), start(&input)).unwrap();
@@ -261,7 +265,7 @@ fn a_partial_or_empty_later_population_cannot_silently_drop_old_episodes() {
 fn a_crash_after_local_sealing_replays_cas_and_ack_without_creating_native_debt() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("outbox");
-    let mut files = Files::create(&path, OutboxLimits::default()).unwrap();
+    let mut files = Files::create(crate::capture::test_capture_admission(), &path, OutboxLimits::default()).unwrap();
     baseline(&mut files, vec![activity("42")], true, 0);
     let input = files.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).unwrap().unwrap();
     files
@@ -276,7 +280,7 @@ fn a_crash_after_local_sealing_replays_cas_and_ack_without_creating_native_debt(
     assert_eq!(files.journal.debts().unwrap(), 0);
     files.journal.conn.execute_batch("DROP TRIGGER injected").unwrap();
     drop(files);
-    let mut files = Files::open(&path).unwrap();
+    let mut files = Files::open(crate::capture::test_capture_admission(), &path).unwrap();
     let recovery = files.recover().unwrap();
     assert_eq!(recovery.committed, 1);
     assert_eq!(recovery.source_debts, 0);
@@ -286,7 +290,8 @@ fn a_crash_after_local_sealing_replays_cas_and_ack_without_creating_native_debt(
 fn quota_backpressure_keeps_the_native_input_pending_and_pinned() {
     let root = tempfile::tempdir().unwrap();
     let limits = OutboxLimits { max_bytes: 8 * 1024 * 1024, ..Default::default() };
-    let mut files = Files::create(&root.path().join("outbox"), limits).unwrap();
+    let mut files =
+        Files::create(crate::capture::test_capture_admission(), &root.path().join("outbox"), limits).unwrap();
     let native = baseline(&mut files, vec![activity("42")], true, 0);
     let input = files.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).unwrap().unwrap();
     assert!(files.commit_diagnostics(input.clone(), start(&input)).is_err());
@@ -315,7 +320,13 @@ async fn publication_before_analysis_survives_volume_loss_and_preserves_the_full
         store.clone(),
     )
     .unwrap();
-    let mut files = Files::create_remote(&root.path().join("first"), OutboxLimits::default(), store.id()).unwrap();
+    let mut files = Files::create_remote(
+        crate::capture::test_capture_admission(),
+        &root.path().join("first"),
+        OutboxLimits::default(),
+        store.id(),
+    )
+    .unwrap();
     files.recover().unwrap();
     files.begin_remote_epoch(owner.fence(), 0).unwrap();
     let native = baseline(&mut files, vec![activity("42"), activity("43")], true, 0);
@@ -346,7 +357,13 @@ async fn publication_before_analysis_survives_volume_loss_and_preserves_the_full
         "publication cannot erase an uncheckpointed transient baseline"
     );
     drop(files);
-    let mut cold = Files::create_remote(&root.path().join("cold"), OutboxLimits::default(), store.id()).unwrap();
+    let mut cold = Files::create_remote(
+        crate::capture::test_capture_admission(),
+        &root.path().join("cold"),
+        OutboxLimits::default(),
+        store.id(),
+    )
+    .unwrap();
     cold.recover().unwrap();
     let recovered =
         crate::delivery::diagnostic_recovery::load_diagnostic_input(store.as_ref(), &committed.manifest().range_id)
@@ -388,8 +405,13 @@ async fn publication_before_analysis_survives_volume_loss_and_preserves_the_full
         .await
         .unwrap();
     assert_eq!(recovered.checkpoint(), &expected);
-    let mut cold_again =
-        Files::create_remote(&root.path().join("cold-again"), OutboxLimits::default(), store.id()).unwrap();
+    let mut cold_again = Files::create_remote(
+        crate::capture::test_capture_admission(),
+        &root.path().join("cold-again"),
+        OutboxLimits::default(),
+        store.id(),
+    )
+    .unwrap();
     cold_again.recover().unwrap();
     cold_again.restore_diagnostic_checkpoint(recovered).unwrap();
     let count: i64 =
@@ -400,7 +422,9 @@ async fn publication_before_analysis_survives_volume_loss_and_preserves_the_full
 #[test]
 fn recovery_before_enrichment_retains_pending_analysis_and_a_later_result_does_not_reopen_the_episode() {
     let root = tempfile::tempdir().unwrap();
-    let mut files = Files::create(&root.path().join("outbox"), OutboxLimits::default()).unwrap();
+    let mut files =
+        Files::create(crate::capture::test_capture_admission(), &root.path().join("outbox"), OutboxLimits::default())
+            .unwrap();
     baseline(&mut files, vec![activity("42")], true, 0);
     let input = files.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).unwrap().unwrap();
     files.commit_diagnostics(input.clone(), start(&input)).unwrap();
@@ -438,7 +462,9 @@ fn recovery_before_enrichment_retains_pending_analysis_and_a_later_result_does_n
 #[test]
 fn stale_head_cas_cannot_replace_a_newer_episode_working_set() {
     let root = tempfile::tempdir().unwrap();
-    let mut files = Files::create(&root.path().join("outbox"), OutboxLimits::default()).unwrap();
+    let mut files =
+        Files::create(crate::capture::test_capture_admission(), &root.path().join("outbox"), OutboxLimits::default())
+            .unwrap();
     baseline(&mut files, vec![activity("42")], true, 0);
     let stale = files.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).unwrap().unwrap();
     files.commit_diagnostics(stale.clone(), start(&stale)).unwrap();
@@ -451,7 +477,9 @@ fn stale_head_cas_cannot_replace_a_newer_episode_working_set() {
 #[test]
 fn a_large_checkpoint_is_packed_as_bounded_complete_parts_instead_of_one_oversized_record() {
     let root = tempfile::tempdir().unwrap();
-    let mut files = Files::create(&root.path().join("outbox"), OutboxLimits::default()).unwrap();
+    let mut files =
+        Files::create(crate::capture::test_capture_admission(), &root.path().join("outbox"), OutboxLimits::default())
+            .unwrap();
     baseline(&mut files, vec![activity("42")], true, 0);
     let input = files.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).unwrap().unwrap();
     let original = start(&input).checkpoint.episodes.remove(0);
@@ -487,7 +515,8 @@ fn offline_diagnostic_authority_does_not_clear_native_debt_or_enable_source_rese
     let path = root.path().join("outbox");
     let store = digest(b"recovery-store");
     let first = Fence::issued(1, "first".into(), store.clone()).unwrap();
-    let mut files = Files::create_remote(&path, OutboxLimits::default(), &store).unwrap();
+    let mut files =
+        Files::create_remote(crate::capture::test_capture_admission(), &path, OutboxLimits::default(), &store).unwrap();
     files.recover().unwrap();
     files.begin_remote_epoch(&first, 0).unwrap();
     baseline(&mut files, vec![activity("42")], true, 0);
@@ -509,7 +538,7 @@ fn offline_diagnostic_authority_does_not_clear_native_debt_or_enable_source_rese
         )
         .unwrap();
     drop(files);
-    let mut files = Files::open(&path).unwrap();
+    let mut files = Files::open(crate::capture::test_capture_admission(), &path).unwrap();
     files.recover().unwrap();
     let fence = Fence::issued(2, "next".into(), store).unwrap();
     assert!(files.begin_remote_epoch(&fence, 2).is_err());
@@ -526,7 +555,9 @@ fn offline_diagnostic_authority_does_not_clear_native_debt_or_enable_source_rese
 #[test]
 fn a_complete_inventory_cannot_resolve_a_present_actor_whose_required_measurements_are_unknown() {
     let root = tempfile::tempdir().unwrap();
-    let mut files = Files::create(&root.path().join("outbox"), OutboxLimits::default()).unwrap();
+    let mut files =
+        Files::create(crate::capture::test_capture_admission(), &root.path().join("outbox"), OutboxLimits::default())
+            .unwrap();
     baseline(&mut files, vec![activity("42")], true, 0);
     let first = files.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).unwrap().unwrap();
     files.commit_diagnostics(first.clone(), start(&first)).unwrap();
@@ -564,8 +595,13 @@ async fn caching_unknown_authenticated_history_after_epoch_binding_does_not_enqu
     let store = crate::delivery::file_store::FileRecoveryStore::create(&root.path().join("recovery"), contract.clone())
         .unwrap();
     let owner = store.acquire().await.unwrap();
-    let mut original =
-        Files::create_remote(&root.path().join("original"), OutboxLimits::default(), store.id()).unwrap();
+    let mut original = Files::create_remote(
+        crate::capture::test_capture_admission(),
+        &root.path().join("original"),
+        OutboxLimits::default(),
+        store.id(),
+    )
+    .unwrap();
     original.recover().unwrap();
     original.begin_remote_epoch(owner.fence(), 0).unwrap();
     let first = baseline(&mut original, vec![activity("42")], true, 0);
@@ -580,7 +616,13 @@ async fn caching_unknown_authenticated_history_after_epoch_binding_does_not_enqu
     let prepared = original.prepare_delivery(&second.observation_id, contract, vec![]).unwrap();
     let second_commit =
         stage_and_commit(&store, owner.fence(), Some(&initial_commit.manifest().range_id), &prepared).await.unwrap();
-    let mut cold = Files::create_remote(&root.path().join("cold"), OutboxLimits::default(), store.id()).unwrap();
+    let mut cold = Files::create_remote(
+        crate::capture::test_capture_admission(),
+        &root.path().join("cold"),
+        OutboxLimits::default(),
+        store.id(),
+    )
+    .unwrap();
     cold.recover().unwrap();
     let pending =
         crate::delivery::diagnostic_recovery::load_diagnostic_input(&store, &second_commit.manifest().range_id)

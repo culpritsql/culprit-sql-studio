@@ -121,7 +121,7 @@ pub async fn changed_native_counter_position_generation_scope_or_context_fails_p
                 .unwrap_err();
             assert_eq!(
                 error.detail,
-                Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
+                Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
                 "{case:?}: {pointer}"
             );
             assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opened);
@@ -141,7 +141,7 @@ pub async fn changed_native_counter_position_generation_scope_or_context_fails_p
                 .unwrap_err();
             assert_eq!(
                 error.detail,
-                Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
+                Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
                 "{case:?}: {name}"
             );
         }

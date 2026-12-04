@@ -1,7 +1,7 @@
 use super::*;
 use crate::diagnostics::planning::{declared_issue, rebuild_revisions, source_read};
-use culprit_core::locate_error;
 use culprit_core::telemetry::MssqlFocusedRecipeKind;
+use culprit_model::locate_error;
 
 pub(in crate::diagnostics) fn qualify(
     fact: &culprit_core::facts::MssqlFact,

@@ -1,6 +1,6 @@
 //! Recipe declarations explain withheld native questions; they never open a source or grant admission.
 use super::*;
-use culprit_core::locate_error;
+use culprit_model::locate_error;
 use std::collections::BTreeMap;
 pub(super) mod source_read;
 pub(crate) use source_read::continuation_due;

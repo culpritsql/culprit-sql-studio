@@ -1,5 +1,5 @@
 use super::*;
-use culprit_core::locate_error;
+use culprit_model::locate_error;
 
 use culprit_core::telemetry::MssqlDiagnosticFocus;
 pub(super) enum RecoveryFocus<'a> {

@@ -1,8 +1,9 @@
 //! Pure borrowed analysis adapter over the existing canonical Outbox proof carrier.
 use crate::outbox::SynthesisCapture;
-use culprit_core::locate_error;
-use culprit_core::{Result, collected_analysis::EvidenceGap, telemetry::*};
+use culprit_core::{collected_analysis::EvidenceGap, telemetry::*};
 use culprit_evidence::original_projection::{OriginalProjection, OriginalProjectionRecord};
+use culprit_model::Result;
+use culprit_model::locate_error;
 pub struct LocalOriginalProjection<'a> {
     capture: &'a SynthesisCapture,
     rows: Vec<OriginalProjectionRecord<'a>>,

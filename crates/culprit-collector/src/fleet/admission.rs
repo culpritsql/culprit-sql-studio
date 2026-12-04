@@ -2,8 +2,9 @@
 use super::{FleetBackend, FleetSourceAdmission, scheduler::ADMISSION_START_WINDOW};
 use crate::capture::{CaptureResult, CollectionAdmissionWindow};
 use crate::outbox::Outbox;
-use culprit_core::locate_error;
-use culprit_core::{Result, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::Result;
+use culprit_model::locate_error;
 use culprit_read::cancellation::CollectionCancellation;
 use std::sync::{
     Mutex, OnceLock,
@@ -129,7 +130,7 @@ impl<'a> AdmittedBackend<'a> {
             || outcome.result.is_ok() && outcome.source_work != SourceWorkState::Quiescent
             || outcome.result.as_ref().is_err_and(|error| {
                 error.detail
-                    == Some(culprit_core::ErrorDetail::CollectionStopped(CollectionStop::CancellationUnconfirmed))
+                    == Some(culprit_model::ErrorDetail::CollectionStopped(CollectionStop::CancellationUnconfirmed))
             })
             || outcome.result.as_ref().is_ok_and(|manifest| {
                 manifest.status == CollectionStatus::Incomplete(CollectionStop::CancellationUnconfirmed)
@@ -151,7 +152,7 @@ impl<'a> AdmittedBackend<'a> {
                 }
                 Err(error)
                     if error.detail
-                        == Some(culprit_core::ErrorDetail::CollectionStopped(
+                        == Some(culprit_model::ErrorDetail::CollectionStopped(
                             CollectionStop::CancellationUnconfirmed,
                         )) =>
                 {

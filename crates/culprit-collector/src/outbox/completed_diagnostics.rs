@@ -3,7 +3,8 @@ use super::{
     OutboxDelivery,
     completed_capture::{CaptureLookup, CompletedCapture, CompletedCaptureBudget, CompletedCaptureRead},
 };
-use culprit_core::{Result, limits::OperationHandle, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::{Result, limits::OperationHandle};
 
 #[derive(Debug)]
 pub struct CompletedDiagnostics {
@@ -55,7 +56,8 @@ mod tests {
     use super::*;
     use crate::analytical::test_support::{LocalCaptureFixture, fixture_capture_route};
     use crate::outbox::{CaptureRoute, CompletedCaptureLookup, ScopedCaptureLookup};
-    use culprit_core::{ErrorDetail, limits::OperationGuard, telemetry::OutboxProblem};
+    use culprit_model::error_detail::OutboxProblem;
+    use culprit_model::{ErrorDetail, limits::OperationGuard};
 
     #[tokio::test]
     async fn derived_capture_owner_intersects_every_original() {
@@ -113,7 +115,7 @@ mod saved_binding_tests {
         analytical::test_support::{LocalCaptureFixture, fixture_capture_route},
         outbox::{CaptureLookup, ScopedCaptureLookup, artifacts, is_capture_binding_mismatch},
     };
-    use culprit_core::limits::OperationGuard;
+    use culprit_model::limits::OperationGuard;
 
     #[tokio::test]
     async fn changing_only_the_journal_association_does_not_authorize_an_original_or_derived_capture() {
@@ -201,7 +203,7 @@ async fn a_revoked_capture_read_rechecks_on_the_worker_before_opening_the_origin
         analytical::test_support::{LocalCaptureFixture, fixture_capture_route},
         outbox::ScopedCaptureLookup,
     };
-    use culprit_core::limits::OperationGuard;
+    use culprit_model::limits::OperationGuard;
     use std::{
         future::{Future, poll_fn},
         sync::{
@@ -223,7 +225,7 @@ async fn a_revoked_capture_read_rechecks_on_the_worker_before_opening_the_origin
         let revoked = revoked.clone();
         move || {
             if revoked.load(Ordering::Acquire) {
-                Err(culprit_core::Error::not_found("revoked fixture grant"))
+                Err(culprit_model::Error::not_found("revoked fixture grant"))
             } else {
                 Ok(())
             }

@@ -2,8 +2,9 @@
 use super::{Files, Outbox, Reservation, journal, storage};
 use crate::collection_files::ObservationFiles;
 use crate::failure::sqlite_failure;
-use culprit_core::locate_error;
-use culprit_core::{Result, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::Result;
+use culprit_model::locate_error;
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
 pub(super) const SCHEMA: &str = "
@@ -87,10 +88,7 @@ impl Files {
             params![id, journal::encode(&archived)?],
         )
         .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
-        let capture_bytes: i64 = tx
-            .query_row("SELECT coalesce(sum(charged_bytes),0) FROM captures", [], |row| row.get(0))
-            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
-        if journal::bytes_from_sql(capture_bytes)?
+        if journal::capture_bytes(&tx)?
             .checked_add(journal::metadata_bytes(&tx)?)
             .is_none_or(|bytes| bytes > self.journal.limits.max_bytes)
         {
@@ -138,22 +136,12 @@ impl Files {
             return Err(locate_error!(DeliveryProblem::Conflict.error()));
         }
         // All file handles were closed by the reader before the page reached this worker.
-        let updated = tx
-            .execute(
-                "UPDATE captures SET source_work=?1 WHERE observation_id=?2 AND state=?3 AND source_work=?4",
-                params![
-                    journal::encode(&SourceWorkState::Quiescent)?,
-                    capture.identity.observation_id,
-                    journal::encode(&OutboxCaptureState::Capturing)?,
-                    journal::encode(&SourceWorkState::NotStarted)?
-                ],
-            )
-            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
-        if updated != 1 {
+        if !journal::Journal::settle_file_capture(&tx, &capture.identity.observation_id)? {
             return Err(locate_error!(DeliveryProblem::Conflict.error()));
         }
         tx.commit().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         let mut files = ObservationFiles::create_bound(
+            self.capture_admission.clone(),
             &reservation.directory,
             capture.request.clone(),
             capture.identity.clone(),
@@ -261,7 +249,7 @@ mod tests {
     fn older_outbox_is_refused_without_changing_the_journal() {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("outbox");
-        let files = Files::create(&path, OutboxLimits::default()).unwrap();
+        let files = Files::create(crate::capture::test_capture_admission(), &path, OutboxLimits::default()).unwrap();
         let id = files.journal.id.clone();
         let journal_path = path.join("journal.sqlite3");
         files.journal.conn.execute_batch("ALTER TABLE captures DROP COLUMN quarantine_rule;").unwrap();
@@ -274,7 +262,7 @@ mod tests {
             let before = std::fs::read(&journal_path).unwrap();
             for owner in [false, true] {
                 let error = journal::Journal::open(&journal_path, &id, owner).err().unwrap();
-                assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Outbox(OutboxProblem::UnsupportedFormat)));
+                assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Outbox(OutboxProblem::UnsupportedFormat)));
                 assert_eq!(error.diagnostic().unwrap().locator(), Some("outbox.journal.format_supported"));
             }
             assert_eq!(std::fs::read(&journal_path).unwrap(), before);
@@ -289,7 +277,8 @@ mod tests {
         for installed in [false, true] {
             let root = tempfile::tempdir().unwrap();
             let path = root.path().join("outbox");
-            let files = Files::create(&path, OutboxLimits::default()).unwrap();
+            let files =
+                Files::create(crate::capture::test_capture_admission(), &path, OutboxLimits::default()).unwrap();
             let connection = &files.journal.conn;
             if installed {
                 let key = digest(format!(r#"["automatic-synthesis-policy-v1",{REGISTRATION}]"#).as_bytes());
@@ -313,7 +302,7 @@ mod tests {
                 let error = if inspect {
                     Files::inspect(&path, 1, None).err().unwrap()
                 } else {
-                    Files::open(&path).err().unwrap()
+                    Files::open(crate::capture::test_capture_admission(), &path).err().unwrap()
                 };
                 assert_eq!(error.code, expected.code);
                 assert_eq!(error.detail, expected.detail);
@@ -331,13 +320,16 @@ mod tests {
         for inspect in [true, false] {
             let root = tempfile::tempdir().unwrap();
             let path = root.path().join("outbox");
-            drop(Files::create(&path, OutboxLimits::default()).unwrap());
+            drop(Files::create(crate::capture::test_capture_admission(), &path, OutboxLimits::default()).unwrap());
             let database = path.join("journal.sqlite3");
             leave_abandoned_wal(&database, 37);
             let before = sidecars(&database);
-            let error =
-                if inspect { Files::inspect(&path, 1, None).err().unwrap() } else { Files::open(&path).err().unwrap() };
-            assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Outbox(OutboxProblem::UnsupportedFormat)));
+            let error = if inspect {
+                Files::inspect(&path, 1, None).err().unwrap()
+            } else {
+                Files::open(crate::capture::test_capture_admission(), &path).err().unwrap()
+            };
+            assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Outbox(OutboxProblem::UnsupportedFormat)));
             assert_eq!(error.diagnostic().unwrap().locator(), Some("outbox.journal.format_supported"));
             assert_eq!(error.message, "This Outbox journal uses an unsupported format.");
             assert_wal_preserved(&before, &sidecars(&database));
@@ -349,7 +341,7 @@ mod tests {
         use crate::journal_open::tests::sidecars;
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("outbox with # and %");
-        let files = Files::create(&path, OutboxLimits::default()).unwrap();
+        let files = Files::create(crate::capture::test_capture_admission(), &path, OutboxLimits::default()).unwrap();
         let id = files.journal.id.clone();
         drop(files);
         let database = path.join("journal.sqlite3");
@@ -364,7 +356,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("outbox");
         let (request, source, range) = original_fixture();
-        let mut files = Files::create(&path, OutboxLimits::default()).unwrap();
+        let mut files =
+            Files::create(crate::capture::test_capture_admission(), &path, OutboxLimits::default()).unwrap();
         files.recover().unwrap();
         let reservation = files.reserve("route", &request).unwrap();
         let manifest = files.write_reserved_file_page(&reservation, source.clone(), &[]).unwrap().manifest;
@@ -379,7 +372,7 @@ mod tests {
         tx.rollback().unwrap();
         assert!(position(&files.journal.conn, &range.feed_id).unwrap().is_none());
         drop(files);
-        let mut files = Files::open(&path).unwrap();
+        let mut files = Files::open(crate::capture::test_capture_admission(), &path).unwrap();
         files.recover().unwrap();
         assert_eq!(position(&files.journal.conn, &range.feed_id).unwrap(), Some(range.end.clone()));
         let committed = files.journal.capture(&manifest.capture.observation_id).unwrap();
@@ -401,8 +394,13 @@ mod tests {
         let store =
             ObjectRecoveryStore::create(std::sync::Arc::new(MemoryBlobs::default()), contract.clone()).await.unwrap();
         let fence = store.acquire().await.unwrap();
-        let mut original =
-            Outbox::create_remote(&temp.path().join("original"), OutboxLimits::default(), store.id()).unwrap();
+        let mut original = Outbox::create_remote(
+            crate::capture::test_capture_admission(),
+            &temp.path().join("original"),
+            OutboxLimits::default(),
+            store.id(),
+        )
+        .unwrap();
         original.recover().await.unwrap();
         original.begin_remote_epoch(&fence, 0).await.unwrap();
         let (request, source, range) = original_fixture();
@@ -427,8 +425,13 @@ mod tests {
         assert!(!public.to_string().contains(&range.end.anchor));
         assert!(!public.to_string().contains(&range.end.file_id));
         assert_eq!(store.checkpoint(&advance.stream_key).await.unwrap(), Some(advance.next));
-        let mut fresh =
-            Outbox::create_remote(&temp.path().join("replacement"), OutboxLimits::default(), store.id()).unwrap();
+        let mut fresh = Outbox::create_remote(
+            crate::capture::test_capture_admission(),
+            &temp.path().join("replacement"),
+            OutboxLimits::default(),
+            store.id(),
+        )
+        .unwrap();
         fresh.recover().await.unwrap();
         fresh.restore_file_feed(&range.feed_id, &store).await.unwrap();
         assert_eq!(fresh.file_feed_position(&range.feed_id).await.unwrap(), Some(range.end));

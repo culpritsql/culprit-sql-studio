@@ -88,7 +88,7 @@ pub(super) fn admitted_intent(input: &DiagnosticInput) -> DiagnosticInvestigatio
 fn failed_owned_attempt_retains_exact_intent_before_description_and_rejects_foreign_owner_or_budget() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("outbox");
-    let mut files = Files::create(&path, OutboxLimits::default()).unwrap();
+    let mut files = Files::create(crate::capture::test_capture_admission(), &path, OutboxLimits::default()).unwrap();
     baseline(&mut files, vec![page_activity()], true, 0);
     let input = files.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).unwrap().unwrap();
     let mut intent = admitted_intent(&input);
@@ -122,7 +122,7 @@ fn failed_owned_attempt_retains_exact_intent_before_description_and_rejects_fore
     let final_bytes = std::fs::read(&manifest_path).unwrap();
     files.finish(reservation).unwrap();
     drop(files);
-    let files = Files::open(&path).unwrap();
+    let files = Files::open(crate::capture::test_capture_admission(), &path).unwrap();
     assert_eq!(files.attempt_receipt(&identity, Some(&owner)).unwrap().manifest_sha256, Some(digest(&final_bytes)));
     stopped.request.budget.total_timeout_ms += 1;
     assert!(stopped.request.validate().is_ok());
@@ -133,7 +133,9 @@ fn failed_owned_attempt_retains_exact_intent_before_description_and_rejects_fore
 #[tokio::test]
 async fn complete_recovery_range_preserves_owner_without_claiming_incomplete_native_work_complete() {
     let root = tempfile::tempdir().unwrap();
-    let mut files = Files::create(&root.path().join("outbox"), OutboxLimits::default()).unwrap();
+    let mut files =
+        Files::create(crate::capture::test_capture_admission(), &root.path().join("outbox"), OutboxLimits::default())
+            .unwrap();
     baseline(&mut files, vec![page_activity()], true, 0);
     let input = files.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).unwrap().unwrap();
     let intent = admitted_intent(&input);
@@ -214,7 +216,7 @@ async fn complete_recovery_range_preserves_owner_without_claiming_incomplete_nat
     };
     assert_eq!(retained.reconstruct(&result.focus.clone().into()).unwrap().key().unwrap(), intent.key().unwrap());
     let mut wrong_source = reopened.manifest().clone();
-    wrong_source.source.target = culprit_core::DatabaseIdentity::server(
+    wrong_source.source.target = culprit_model::DatabaseIdentity::server(
         culprit_core::engine_ids::MSSQL,
         "different",
         "foreign.invalid",
@@ -240,7 +242,7 @@ async fn complete_recovery_range_preserves_owner_without_claiming_incomplete_nat
 fn queued_investigation_parent_is_authenticated_idempotent_and_preserved_across_restart() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("outbox");
-    let mut files = Files::create(&path, OutboxLimits::default()).unwrap();
+    let mut files = Files::create(crate::capture::test_capture_admission(), &path, OutboxLimits::default()).unwrap();
     baseline(&mut files, vec![page_activity()], true, 0);
     let first = files.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).unwrap().unwrap();
     let intent = admitted_intent(&first);
@@ -285,7 +287,7 @@ fn queued_investigation_parent_is_authenticated_idempotent_and_preserved_across_
         )
         .unwrap();
     drop(files);
-    let mut files = Files::open(&path).unwrap();
+    let mut files = Files::open(crate::capture::test_capture_admission(), &path).unwrap();
     files.recover().unwrap();
     assert_eq!(files.investigation_parent_keys().unwrap().as_slice(), std::slice::from_ref(&key));
     files.pin_investigation_parent(&intent).unwrap();
@@ -302,7 +304,7 @@ fn queued_investigation_parent_is_authenticated_idempotent_and_preserved_across_
 fn releasing_a_queued_parent_never_clears_unconfirmed_native_focus_pins_or_source_debt() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("outbox");
-    let mut files = Files::create(&path, OutboxLimits::default()).unwrap();
+    let mut files = Files::create(crate::capture::test_capture_admission(), &path, OutboxLimits::default()).unwrap();
     baseline(&mut files, vec![page_activity()], true, 0);
     let input = files.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).unwrap().unwrap();
     let question = focus(&input);
@@ -314,7 +316,7 @@ fn releasing_a_queued_parent_never_clears_unconfirmed_native_focus_pins_or_sourc
     let native_owner = format!("focus:{id}");
     files.journal.source_work(&reservation.entry, SourceWorkState::Active).unwrap();
     drop(files);
-    let mut files = Files::open(&path).unwrap();
+    let mut files = Files::open(crate::capture::test_capture_admission(), &path).unwrap();
     assert_eq!(files.recover().unwrap().source_debts, 1);
     files.release_investigation_parent(&key).unwrap();
     assert!(pin(&files, &native_owner));
@@ -328,7 +330,9 @@ fn releasing_a_queued_parent_never_clears_unconfirmed_native_focus_pins_or_sourc
 #[test]
 fn queued_parent_inventory_is_complete_and_capacity_never_drops_an_existing_owner() {
     let root = tempfile::tempdir().unwrap();
-    let mut files = Files::create(&root.path().join("outbox"), OutboxLimits::default()).unwrap();
+    let mut files =
+        Files::create(crate::capture::test_capture_admission(), &root.path().join("outbox"), OutboxLimits::default())
+            .unwrap();
     baseline(&mut files, vec![page_activity()], true, 0);
     let input = files.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).unwrap().unwrap();
     let transaction = files.journal.conn.transaction().unwrap();
@@ -358,7 +362,7 @@ fn queued_parent_inventory_is_complete_and_capacity_never_drops_an_existing_owne
 fn focus_reservation_authenticates_parent_before_creating_a_native_attempt_and_releases_never_started_work() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("outbox");
-    let mut files = Files::create(&path, OutboxLimits::default()).unwrap();
+    let mut files = Files::create(crate::capture::test_capture_admission(), &path, OutboxLimits::default()).unwrap();
     baseline(&mut files, vec![page_activity()], true, 0);
     let input = files.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).unwrap().unwrap();
     let mut forged = focus(&input);
@@ -369,7 +373,7 @@ fn focus_reservation_authenticates_parent_before_creating_a_native_attempt_and_r
     let owner = format!("focus:{}", reservation.entry.identity.observation_id);
     assert!(pin(&files, &owner));
     drop(files);
-    let mut files = Files::open(&path).unwrap();
+    let mut files = Files::open(crate::capture::test_capture_admission(), &path).unwrap();
     let report = files.recover().unwrap();
     assert_eq!(report.interrupted, 1);
     assert_eq!(report.source_debts, 0);
@@ -379,7 +383,7 @@ fn focus_reservation_authenticates_parent_before_creating_a_native_attempt_and_r
 fn unconfirmed_focused_work_keeps_its_parent_pin_until_explicit_quiescence_acknowledgement() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("outbox");
-    let mut files = Files::create(&path, OutboxLimits::default()).unwrap();
+    let mut files = Files::create(crate::capture::test_capture_admission(), &path, OutboxLimits::default()).unwrap();
     baseline(&mut files, vec![page_activity()], true, 0);
     let input = files.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).unwrap().unwrap();
     let reservation = files.reserve("fixture", &request(focus(&input))).unwrap();
@@ -387,7 +391,7 @@ fn unconfirmed_focused_work_keeps_its_parent_pin_until_explicit_quiescence_ackno
     let owner = format!("focus:{id}");
     files.journal.source_work(&reservation.entry, SourceWorkState::Active).unwrap();
     drop(files);
-    let mut files = Files::open(&path).unwrap();
+    let mut files = Files::open(crate::capture::test_capture_admission(), &path).unwrap();
     assert_eq!(files.recover().unwrap().source_debts, 1);
     assert!(pin(&files, &owner));
     files.acknowledge_source_quiescence(&id).unwrap();
@@ -397,7 +401,9 @@ fn unconfirmed_focused_work_keeps_its_parent_pin_until_explicit_quiescence_ackno
 #[test]
 fn confirmed_cancelled_or_incomplete_focus_releases_its_pin_without_authorizing_a_successful_result() {
     let root = tempfile::tempdir().unwrap();
-    let mut files = Files::create(&root.path().join("outbox"), OutboxLimits::default()).unwrap();
+    let mut files =
+        Files::create(crate::capture::test_capture_admission(), &root.path().join("outbox"), OutboxLimits::default())
+            .unwrap();
     baseline(&mut files, vec![page_activity()], true, 0);
     let input = files.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).unwrap().unwrap();
     let reservation = files.reserve("fixture", &request(focus(&input))).unwrap();
@@ -440,7 +446,9 @@ fn attach_page_report(input: &DiagnosticInput, episode_id: &str, focus: &Activit
 #[test]
 fn a_valid_page_report_cannot_be_attached_to_another_native_actor_in_the_same_database() {
     let root = tempfile::tempdir().unwrap();
-    let mut files = Files::create(&root.path().join("outbox"), OutboxLimits::default()).unwrap();
+    let mut files =
+        Files::create(crate::capture::test_capture_admission(), &root.path().join("outbox"), OutboxLimits::default())
+            .unwrap();
     let first = page_activity();
     let mut second = first.clone();
     second.key.session.id = "43".into();
@@ -550,7 +558,13 @@ async fn parent_pin_survives_checkpoint_eviction_race_and_transfers_until_result
     let store = crate::delivery::file_store::FileRecoveryStore::create(&root.path().join("recovery"), contract.clone())
         .unwrap();
     let owner = store.acquire().await.unwrap();
-    let mut files = Files::create_remote(&root.path().join("outbox"), OutboxLimits::default(), store.id()).unwrap();
+    let mut files = Files::create_remote(
+        crate::capture::test_capture_admission(),
+        &root.path().join("outbox"),
+        OutboxLimits::default(),
+        store.id(),
+    )
+    .unwrap();
     files.recover().unwrap();
     files.begin_remote_epoch(owner.fence(), 0).unwrap();
     let native = baseline(&mut files, vec![page_activity()], true, 0);

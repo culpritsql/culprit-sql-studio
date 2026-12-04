@@ -1,9 +1,10 @@
 //! One bounded canonical file proof shared by capture finalization, Outbox publication and replay.
 use crate::durable_fs;
 use crate::failure::{io_failure, io_failure_at};
-use culprit_core::locate_error;
-use culprit_core::{Error, Result, telemetry::*};
+use culprit_core::telemetry::*;
 use culprit_evidence::collection_references::ObservationReferences;
+use culprit_model::locate_error;
+use culprit_model::{Error, Result};
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use std::fs::File;
@@ -43,13 +44,13 @@ pub(crate) struct NoObservation;
 impl VerificationObserver for NoObservation {}
 
 pub(crate) struct RecordVerification {
-    owner: culprit_core::ResolvedEngine,
+    owner: culprit_model::ResolvedEngine,
     references: ObservationReferences,
     native: HashSet<NativeRecordIdentity>,
     semantic: HashSet<String>,
 }
 impl RecordVerification {
-    pub fn new(owner: culprit_core::ResolvedEngine) -> Self {
+    pub fn new(owner: culprit_model::ResolvedEngine) -> Self {
         Self { owner, references: ObservationReferences::default(), native: HashSet::new(), semantic: HashSet::new() }
     }
 

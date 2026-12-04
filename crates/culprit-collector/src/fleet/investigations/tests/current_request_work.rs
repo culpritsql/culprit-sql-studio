@@ -10,8 +10,9 @@ use crate::outbox::DiagnosticInputState;
 use crate::outbox::DiagnosticUpdate;
 use crate::outbox::Outbox;
 use culprit_core::engine_ids;
-use culprit_core::{DatabaseIdentity, telemetry::*};
+use culprit_core::telemetry::*;
 use culprit_evidence::analytical::test_support::investigation_fixture;
+use culprit_model::DatabaseIdentity;
 use culprit_read::cancellation::CollectionCancellation;
 use std::sync::atomic::Ordering;
 
@@ -249,7 +250,7 @@ async fn missing_current_work_after_symptom_recovery_retains_debt_history_and_on
     let journal_path = _directory.path().join("fleet");
     drop(outbox);
     drop(journal);
-    let mut outbox = Outbox::open(&path).unwrap();
+    let mut outbox = Outbox::open(crate::capture::test_capture_admission(), &path).unwrap();
     outbox.recover().await.unwrap();
     let journal = crate::fleet::FleetJournal::open(&journal_path, &inventory, "one").await.unwrap();
     let mut restarted = Harness { _directory, inventory, outbox, journal, bindings, backend };
@@ -348,7 +349,7 @@ async fn a_caller_cannot_commit_partial_current_work_as_a_completed_native_expla
         checkpoint: analysis.checkpoint,
     };
     let error = runtime.fixture.outbox.commit_diagnostics(input, update).await.unwrap_err();
-    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Outbox(OutboxProblem::Integrity)));
+    assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Outbox(OutboxProblem::Integrity)));
     assert_eq!(
         runtime.fixture.outbox.diagnostic_input_state(&capture, DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap(),
         DiagnosticInputState::Pending

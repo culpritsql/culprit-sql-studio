@@ -1,7 +1,7 @@
 use super::*;
 use async_trait::async_trait;
-use culprit_core::locate_error;
 use culprit_evidence::delivery::heads::DiagnosticHeadPage;
+use culprit_model::locate_error;
 
 #[async_trait]
 impl RecoveryStore for ObjectRecoveryStore {
@@ -11,7 +11,7 @@ impl RecoveryStore for ObjectRecoveryStore {
     async fn captured_range(
         &self,
         range: &culprit_core::telemetry::CapturedRange,
-    ) -> Result<Option<culprit_core::telemetry::CaptureIdentity>> {
+    ) -> Result<Option<culprit_model::CaptureIdentity>> {
         let Some(range_key) = coverage_key(range)? else {
             return Ok(None);
         };
@@ -191,7 +191,7 @@ impl culprit_evidence::delivery::recovery::RecoveryRead for ObjectRecoveryStore 
     async fn load(&self, id: &str) -> Result<RangeManifest> {
         self.reader.load(id).await
     }
-    async fn capture_manifest(&self, capture: &culprit_core::telemetry::CaptureIdentity) -> Result<RangeManifest> {
+    async fn capture_manifest(&self, capture: &culprit_model::CaptureIdentity) -> Result<RangeManifest> {
         self.reader.capture_manifest(capture).await
     }
     async fn open_object(&self, batch: &PayloadObject) -> Result<RecoveryReader> {

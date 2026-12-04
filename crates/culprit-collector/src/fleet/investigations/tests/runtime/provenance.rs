@@ -84,7 +84,7 @@ async fn authentication_and_description_failures_recover_full_owner_history_with
         assert_eq!(stopped.intent.key().unwrap(), intent.key().unwrap());
         assert_eq!(stopped.attempt.as_ref().unwrap().capture, attempt);
         assert!(stopped.attempt.as_ref().unwrap().manifest_sha256.is_some());
-        let expected_code = authentication.then_some(culprit_core::ErrorCode::AuthFailed);
+        let expected_code = authentication.then_some(culprit_model::ErrorCode::AuthFailed);
         assert!(matches!(&stopped.outcome, DiagnosticInvestigationOutcome::Stopped {
             issue: DiagnosticAnalysisIssue::SourceUnavailable { code, .. }
         } if *code == expected_code));
@@ -114,9 +114,13 @@ async fn authentication_and_description_failures_recover_full_owner_history_with
         let heads = recovery.diagnostic_heads(None, 10).await.unwrap();
         assert_eq!(heads.heads.len(), 1);
         let cold_directory = tempfile::tempdir().unwrap();
-        let mut cold =
-            Outbox::create_remote(&cold_directory.path().join("outbox"), OutboxLimits::default(), recovery.id())
-                .unwrap();
+        let mut cold = Outbox::create_remote(
+            crate::capture::test_capture_admission(),
+            &cold_directory.path().join("outbox"),
+            OutboxLimits::default(),
+            recovery.id(),
+        )
+        .unwrap();
         cold.recover().await.unwrap();
         cold.restore_diagnostics(load_diagnostic_checkpoint(&recovery, &heads.heads[0]).await.unwrap()).await.unwrap();
         let restored = cold.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 10).await.unwrap();

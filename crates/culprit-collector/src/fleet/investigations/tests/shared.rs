@@ -437,7 +437,7 @@ async fn a_shared_only_runner_retires_consumed_completed_work_after_its_first_fr
     drop(outbox);
     drop(journal);
     elapse_quiet_scheduler_downtime(&directory.path().join("fleet/schedule.sqlite3"));
-    let mut outbox = Outbox::open(&directory.path().join("outbox")).unwrap();
+    let mut outbox = Outbox::open(crate::capture::test_capture_admission(), &directory.path().join("outbox")).unwrap();
     let recovered = outbox.recover().await.unwrap();
     assert_eq!((recovered.interrupted, recovered.quarantined, recovered.source_debts), (0, 0, 0));
     let journal = FleetJournal::open(&directory.path().join("fleet"), &inventory, "one").await.unwrap();

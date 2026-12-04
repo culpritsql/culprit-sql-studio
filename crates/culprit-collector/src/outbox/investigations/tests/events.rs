@@ -13,7 +13,12 @@ struct Harness {
 impl Harness {
     fn new() -> Self {
         let root = tempfile::tempdir().unwrap();
-        let mut files = Files::create(&root.path().join("outbox"), OutboxLimits::default()).unwrap();
+        let mut files = Files::create(
+            crate::capture::test_capture_admission(),
+            &root.path().join("outbox"),
+            OutboxLimits::default(),
+        )
+        .unwrap();
         let original = baseline(&mut files, vec![page_activity()], true, 0);
         let input = files.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).unwrap().unwrap();
         let episode = page_episode(&input, &focus(&input));
@@ -161,7 +166,7 @@ impl Harness {
         let count = self.capture_count();
         let (input, proposed) = self.proposal(revision);
         let error = self.files.commit_diagnostics(input, proposed).unwrap_err();
-        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Outbox(problem)));
+        assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Outbox(problem)));
         assert_eq!(self.episode(), before);
         assert_eq!(self.capture_count(), count, "refusal happens before reserving or writing derived history");
         assert_eq!(self.files.journal.debts().unwrap(), 0);
@@ -244,7 +249,9 @@ fn events_must_refer_to_an_existing_episode_revision_not_the_revision_they_are_c
     harness.reject(raw_revision(&before, next, Some(event)));
 
     let root = tempfile::tempdir().unwrap();
-    let mut files = Files::create(&root.path().join("outbox"), OutboxLimits::default()).unwrap();
+    let mut files =
+        Files::create(crate::capture::test_capture_admission(), &root.path().join("outbox"), OutboxLimits::default())
+            .unwrap();
     baseline(&mut files, vec![page_activity()], true, 0);
     let input = files.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).unwrap().unwrap();
     let intent = admitted_intent(&input);
@@ -322,7 +329,7 @@ fn sealed_event_replay_is_idempotent_but_a_distinct_failed_attempt_creates_same_
 
     let path = harness.root.path().join("outbox");
     drop(harness.files);
-    let mut reopened = Files::open(&path).unwrap();
+    let mut reopened = Files::open(crate::capture::test_capture_admission(), &path).unwrap();
     reopened.recover().unwrap();
     assert_eq!(
         reopened.commit_diagnostics(input, proposed).unwrap(),

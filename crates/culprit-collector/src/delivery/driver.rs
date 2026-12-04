@@ -6,13 +6,12 @@ use super::recovery::RecoveryStore;
 use super::sink::*;
 use super::verification::PageVerification;
 use super::verification::VerificationProgress;
-use culprit_core::locate_error;
-use culprit_core::{
-    Result,
-    telemetry::{DeliveryEntry, DeliveryPhase, DeliveryProblem},
-};
+use culprit_core::telemetry::{DeliveryEntry, DeliveryPhase};
 use culprit_evidence::delivery::mutations::Fence;
 use culprit_evidence::delivery::recovery::CommittedRange;
+use culprit_model::Result;
+use culprit_model::error_detail::DeliveryProblem;
+use culprit_model::locate_error;
 use std::time::Duration;
 
 #[derive(Clone, Copy)]
@@ -78,15 +77,24 @@ impl<'a> DeliveryDriver<'a> {
     pub async fn step(&mut self, id: &str, fence: &Fence, now_ms: i64) -> Result<DeliveryEntry> {
         self.journal.bind_store(self.store.id()).await?;
         let mut entry = self.journal.load(id).await?;
-        if entry.state.retry_at_ms > now_ms && !entry.state.reconcile {
+        if entry.state.retry_at_ms > now_ms && (!entry.state.reconcile || entry.state.problem.is_some()) {
             return Ok(entry.status());
         }
+        let started = tokio::time::Instant::now();
         let operation = tokio::time::timeout(
             Duration::from_millis(u64::from(self.policy.request_timeout_ms)),
             self.advance(&mut entry, fence, now_ms),
         )
         .await;
-        super::operation::finish(self.journal, id, entry, operation, now_ms, self.policy).await
+        super::operation::finish(
+            self.journal,
+            id,
+            entry,
+            operation,
+            super::operation::after_elapsed(now_ms, started),
+            self.policy,
+        )
+        .await
     }
 
     async fn advance(&mut self, entry: &mut PendingRange, fence: &Fence, now: i64) -> Result<()> {
@@ -139,7 +147,7 @@ impl<'a> DeliveryDriver<'a> {
                     Ok(Some(_)) => self.attempt(entry, DeliveryPhase::PublicationPending, now).await?,
                     Ok(None) => (),
                     Err(error)
-                        if error.detail == Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::NotReady)) =>
+                        if error.detail == Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::NotReady)) =>
                     {
                         self.retry_visibility(entry, DeliveryPhase::DispatchPending, now).await?
                     }
@@ -175,7 +183,8 @@ impl<'a> DeliveryDriver<'a> {
                         }
                         Ok(None) => (),
                         Err(error)
-                            if error.detail == Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::NotReady)) =>
+                            if error.detail
+                                == Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::NotReady)) =>
                         {
                             self.attempt(entry, DeliveryPhase::DispatchPending, now).await?
                         }
@@ -264,13 +273,13 @@ impl<'a> DeliveryDriver<'a> {
         if phase == DeliveryPhase::DispatchPending {
             entry.state.dispatched_batches = 0;
         }
-        let ordinal = entry.state.attempt.as_ref().map_or(1, |attempt| attempt.ordinal.saturating_add(1));
-        if ordinal > self.policy.max_attempts {
+        let ordinal = entry.state.attempt.as_ref().map_or(Some(1), |attempt| attempt.ordinal.checked_add(1));
+        let Some(ordinal) = ordinal.filter(|ordinal| *ordinal <= self.policy.max_attempts) else {
             let error = locate_error!(DeliveryProblem::Capacity.error(), "delivery.attempt.limit");
             entry.state.phase = DeliveryPhase::Quarantined;
             entry.state.quarantine_rule = crate::quarantine::code_rule(&error);
             return Err(error);
-        }
+        };
         entry.state.attempt = Some(DeliveryAttempt::new(ordinal)?);
         self.transition(entry, phase, now).await
     }

@@ -20,7 +20,12 @@ pub(super) struct WriterInvestigation {
 impl WriterInvestigation {
     fn new() -> Self {
         let root = tempfile::tempdir().unwrap();
-        let files = Files::create(&root.path().join("outbox"), OutboxLimits::default()).unwrap();
+        let files = Files::create(
+            crate::capture::test_capture_admission(),
+            &root.path().join("outbox"),
+            OutboxLimits::default(),
+        )
+        .unwrap();
         Self::from_files(root, files)
     }
 
@@ -395,7 +400,7 @@ fn durable_writer_reports_keep_page_candidates_and_all_historical_contexts_witho
     assert!(pins(&fixture.files, &format!("investigation:{key}")).is_empty());
     let path = fixture.root.path().join("outbox");
     drop(fixture.files);
-    let mut files = Files::open(&path).unwrap();
+    let mut files = Files::open(crate::capture::test_capture_admission(), &path).unwrap();
     files.recover().unwrap();
     let current = files.diagnostic_input(&native.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).unwrap();
     assert_eq!(
@@ -501,7 +506,7 @@ fn failed_pre_authentication_writer_attempt_retains_full_question_and_both_paren
     let key = fixture.intent.key().unwrap();
     let path = fixture.root.path().join("outbox");
     drop(fixture.files);
-    let mut files = Files::open(&path).unwrap();
+    let mut files = Files::open(crate::capture::test_capture_admission(), &path).unwrap();
     files.recover().unwrap();
     assert_eq!(files.attempt_receipt(&capture, Some(&owner)).unwrap(), receipt);
     assert_eq!(files.investigation_parent_keys().unwrap().as_slice(), std::slice::from_ref(&key));
@@ -534,7 +539,13 @@ async fn cold_recovery_caches_the_focused_page_and_original_roster_without_resur
             .unwrap();
     let store = FileRecoveryStore::create(&root.path().join("recovery"), contract.clone()).unwrap();
     let owner = store.acquire().await.unwrap();
-    let mut files = Files::create_remote(&root.path().join("outbox"), OutboxLimits::default(), store.id()).unwrap();
+    let mut files = Files::create_remote(
+        crate::capture::test_capture_admission(),
+        &root.path().join("outbox"),
+        OutboxLimits::default(),
+        store.id(),
+    )
+    .unwrap();
     files.recover().unwrap();
     files.begin_remote_epoch(owner.fence(), 0).unwrap();
     let mut fixture = WriterInvestigation::from_files(root, files);
@@ -546,8 +557,13 @@ async fn cold_recovery_caches_the_focused_page_and_original_roster_without_resur
         let head = store.checkpoint_head().await.unwrap();
         stage_and_commit(&store, owner.fence(), head.as_deref(), &prepared).await.unwrap();
     }
-    let mut cold =
-        Outbox::create_remote(&fixture.root.path().join("cold"), OutboxLimits::default(), store.id()).unwrap();
+    let mut cold = Outbox::create_remote(
+        crate::capture::test_capture_admission(),
+        &fixture.root.path().join("cold"),
+        OutboxLimits::default(),
+        store.id(),
+    )
+    .unwrap();
     cold.recover().await.unwrap();
     let head = store.diagnostic_heads(None, 10).await.unwrap().heads.remove(0);
     cold.restore_diagnostics(load_diagnostic_checkpoint(&store, &head).await.unwrap()).await.unwrap();

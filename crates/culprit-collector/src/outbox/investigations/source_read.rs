@@ -1,7 +1,7 @@
 //! One authenticated result retains bounded original rows only for closed answer families.
 use super::*;
 use crate::failure::sqlite_failure;
-use culprit_core::locate_error;
+use culprit_model::locate_error;
 
 impl Files {
     /// Exact saved-lineage lookup only. The caller still authenticates canonical result bytes and consumption

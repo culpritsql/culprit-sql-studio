@@ -85,7 +85,7 @@ pub async fn a_missing_waiter_or_gateway_keeps_the_original_roster_and_an_explic
             panic!()
         };
         assert_eq!(snapshot.records, 3);
-        assert_eq!(snapshot.sources[0].state, culprit_core::SourceState::Collected);
+        assert_eq!(snapshot.sources[0].state, culprit_model::SourceState::Collected);
         assert_eq!(result.gateways.len(), 2);
         assert_eq!(result.membership, CompilationAdmissionMembership::Observed);
         let observations = decoded_observations(&capture);
@@ -133,7 +133,7 @@ pub async fn changed_focus_request_generation_gateway_identity_or_counter_fails_
             )
             .await
             .unwrap_err();
-        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)), "{pointer:?}");
+        assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)), "{pointer:?}");
         assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), before, "{pointer:?}");
     }
 }

@@ -80,7 +80,7 @@ pub async fn scalar_proof_receipts_reject_replaced_node_comparison_source_native
         let error = read(&fixture, true).await.unwrap_err();
         assert_eq!(
             error.detail,
-            Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
+            Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
             "{column}{pointer}"
         );
         assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opens);
@@ -106,7 +106,7 @@ pub async fn missing_membership_and_unverified_native_tail_never_return_a_scalar
     assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst) - opens, 3);
 }
 
-async fn read(fixture: &Fixture, recovery: bool) -> culprit_core::Result<EvidenceCapture> {
+async fn read(fixture: &Fixture, recovery: bool) -> culprit_model::Result<EvidenceCapture> {
     fixture
         .reader()
         .read_capture(

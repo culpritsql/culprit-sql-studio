@@ -1,5 +1,5 @@
 use super::*;
-use culprit_core::locate_error;
+use culprit_model::locate_error;
 impl Files {
     pub(super) fn authenticate_page_selection(&mut self, selection: &CollectionSelection) -> Result<bool> {
         if let CollectionSelection::Snapshot { target: Some(target), .. } = selection

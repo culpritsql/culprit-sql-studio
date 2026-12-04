@@ -7,8 +7,9 @@ use crate::{
     outbox::artifacts::VerificationObserver,
     synthesis::{SynthesisInput, SynthesisRequest, Synthesizer},
 };
-use culprit_core::locate_error;
-use culprit_core::{Result, limits::OperationHandle, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::locate_error;
+use culprit_model::{Result, limits::OperationHandle};
 use std::sync::Arc;
 
 /// Immutable native evidence. Only the serialized Outbox verifier creates this owner.
@@ -130,14 +131,14 @@ impl Files {
         input: SynthesisInput,
         synthesizer: &dyn Synthesizer,
         registration: Option<&crate::synthesis::SynthesisRegistration>,
-        roster: Option<&culprit_core::Roster>,
+        roster: Option<&culprit_model::Roster>,
     ) -> Result<DiagnosticCaptureRef> {
         if registration.is_some_and(|identity| !identity.matches(synthesizer)) {
             return Err(locate_error!(DeliveryProblem::Conflict.error()));
         }
         let analyzer = synthesizer.analyzer();
         let rules_version = synthesizer.rules_version().to_owned();
-        let diagnosis = culprit_core::i18n::scope("en", || synthesizer.synthesize(&input))?;
+        let diagnosis = culprit_model::i18n::scope("en", || synthesizer.synthesize(&input))?;
         if diagnosis.description.rules_version != rules_version
             || synthesizer.analyzer() != analyzer
             || synthesizer.rules_version() != rules_version
@@ -150,6 +151,6 @@ impl Files {
     }
 }
 
-fn integrity() -> culprit_core::Error {
+fn integrity() -> culprit_model::Error {
     DeliveryProblem::Integrity.error()
 }

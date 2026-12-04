@@ -4,10 +4,11 @@ use super::journal::DeliveryJournal;
 use super::journal::HydrationPriority;
 use super::recovery::RecoveryStore;
 use super::worker::fatal;
-use culprit_core::locate_error;
-use culprit_core::{Result, telemetry::DeliveryProblem};
 use culprit_evidence::delivery::recovery::CommittedRange;
 use culprit_evidence::delivery::recovery::RecoveryOrder;
+use culprit_model::Result;
+use culprit_model::error_detail::DeliveryProblem;
+use culprit_model::locate_error;
 
 const DISCOVERY_INTERVAL_MS: i64 = 60_000;
 const CURRENT_DISCOVERY_WINDOW: u32 = 32;
@@ -105,7 +106,8 @@ impl Lane {
         for manifest in &page.ranges {
             match journal.status(&manifest.range_id).await {
                 Ok(_) => continue,
-                Err(error) if error.detail == Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::NotReady)) => {}
+                Err(error) if error.detail == Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::NotReady)) => {
+                }
                 Err(error) => return Err(error),
             }
             let committed = culprit_evidence::delivery::recovery::reopen(store, &manifest.range_id).await?;
@@ -123,7 +125,7 @@ impl Lane {
         let candidate = self.candidate.as_ref().ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
         match journal.restore(&candidate.committed, self.priority).await {
             Ok(()) => (),
-            Err(error) if error.detail == Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Capacity)) => {
+            Err(error) if error.detail == Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Capacity)) => {
                 self.next_attempt = now.saturating_add(i64::from(policy.retry_delay_ms));
                 return Ok(());
             }

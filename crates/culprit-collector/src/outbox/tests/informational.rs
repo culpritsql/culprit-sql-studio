@@ -32,6 +32,10 @@ struct NativeFixture {
 }
 #[async_trait::async_trait]
 impl SourceFactory for NativeFixture {
+    fn capture_admission(&self) -> std::sync::Arc<dyn crate::capture::CaptureAdmission> {
+        crate::capture::test_capture_admission()
+    }
+
     async fn open(&self, _: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
         Ok(Box::new(Self { source: self.source.clone(), records: self.records.clone(), closed: self.closed.clone() }))
     }
@@ -82,7 +86,7 @@ async fn collect_into(
     let directory = lease.directory().to_owned();
     let identity = lease.identity().clone();
     let manifest = collect(
-        &culprit_read::admission::SourceGate::default(),
+        &culprit_admission::SourceGate::default(),
         &factory,
         request,
         &directory,
@@ -113,7 +117,9 @@ async fn unresolved_rows_survive_real_capture_restart_commit_readback_and_commit
     let store = Arc::new(FileRecoveryStore::create(&root.path().join("recovery"), contract.clone()).unwrap());
     let owner = store.acquire().await.unwrap();
     let path = root.path().join("outbox");
-    let mut outbox = Outbox::create_remote(&path, OutboxLimits::default(), store.id()).unwrap();
+    let mut outbox =
+        Outbox::create_remote(crate::capture::test_capture_admission(), &path, OutboxLimits::default(), store.id())
+            .unwrap();
     outbox.recover().await.unwrap();
     outbox.begin_remote_epoch(owner.fence(), 0).await.unwrap();
     let (source, records) = test_support::informational_query_evidence();
@@ -129,7 +135,7 @@ async fn unresolved_rows_survive_real_capture_restart_commit_readback_and_commit
     assert!(charged > 0);
     assert!(outbox.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap().is_none());
     drop(outbox);
-    let mut outbox = Outbox::open(&path).unwrap();
+    let mut outbox = Outbox::open(crate::capture::test_capture_admission(), &path).unwrap();
     outbox.recover().await.unwrap();
     assert_eq!(outbox.status(20, None).await.unwrap().charged_bytes, charged);
     let native_range = source.captured_range().unwrap();
@@ -277,7 +283,7 @@ async fn original_artifact_admission_rejects_duplicate_unidentified_rows_forged_
         file.sha256 = Some(digest(&changed));
         std::fs::write(lease.directory().join("manifest.json"), serde_json::to_vec(&manifest).unwrap()).unwrap();
         let error = lease.finish().await.unwrap_err();
-        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Outbox(OutboxProblem::Integrity)), "{change}");
+        assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Outbox(OutboxProblem::Integrity)), "{change}");
         assert_eq!(outbox.status(20, None).await.unwrap().entries[0].state, OutboxCaptureState::Quarantined);
     }
 }

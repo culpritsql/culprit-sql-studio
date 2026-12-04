@@ -1,7 +1,7 @@
 //! Durable admission stores remaining monotonic delays, anchored to a bounded wall clock for restart only.
 use super::*;
 use chrono::{DateTime, Datelike, Utc};
-use culprit_core::locate_error;
+use culprit_model::locate_error;
 use serde::{Deserialize, Serialize};
 
 pub(in crate::fleet) const MAX_SCHEDULED_JOBS: usize = MAX_FLEET_TARGETS * MAX_TARGET_SCHEDULES * 2;

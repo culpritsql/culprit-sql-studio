@@ -66,7 +66,9 @@ fn request() -> CollectionRequest {
 #[tokio::test]
 async fn only_the_returned_owners_closure_proof_settles_a_failed_capture() {
     let directory = tempfile::tempdir().unwrap();
-    let mut outbox = Outbox::create(&directory.path().join("outbox"), Default::default()).unwrap();
+    let mut outbox =
+        Outbox::create(crate::capture::test_capture_admission(), &directory.path().join("outbox"), Default::default())
+            .unwrap();
     for source_work in
         [SourceWorkState::NotStarted, SourceWorkState::Quiescent, SourceWorkState::Active, SourceWorkState::Unconfirmed]
     {
@@ -92,7 +94,9 @@ async fn only_the_returned_owners_closure_proof_settles_a_failed_capture() {
 #[tokio::test(start_paused = true)]
 async fn expired_dispatch_has_explicit_never_started_ownership() {
     let directory = tempfile::tempdir().unwrap();
-    let mut outbox = Outbox::create(&directory.path().join("outbox"), Default::default()).unwrap();
+    let mut outbox =
+        Outbox::create(crate::capture::test_capture_admission(), &directory.path().join("outbox"), Default::default())
+            .unwrap();
     let backend = Backend {
         source_work: SourceWorkState::Quiescent,
         manifest_unconfirmed: false,
@@ -111,7 +115,9 @@ async fn expired_dispatch_has_explicit_never_started_ownership() {
 #[tokio::test]
 async fn unconfirmed_native_evidence_cannot_be_overridden_by_a_claimed_quiet_receipt() {
     let directory = tempfile::tempdir().unwrap();
-    let mut outbox = Outbox::create(&directory.path().join("outbox"), Default::default()).unwrap();
+    let mut outbox =
+        Outbox::create(crate::capture::test_capture_admission(), &directory.path().join("outbox"), Default::default())
+            .unwrap();
     for (manifest_unconfirmed, error_unconfirmed) in [(true, false), (false, true)] {
         let backend = Backend {
             source_work: SourceWorkState::Quiescent,

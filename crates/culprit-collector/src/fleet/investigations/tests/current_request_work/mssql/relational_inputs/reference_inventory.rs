@@ -111,7 +111,7 @@ async fn middle_basis_prerequisite_and_answer_refs_remain_known_after_archive_ev
 async fn require_evicted(runtime: &Runtime, reference: &DiagnosticEvidenceRef) {
     assert_eq!(
         runtime.fixture.outbox.diagnostic_evidence(reference).await.unwrap_err().detail,
-        Some(culprit_core::ErrorDetail::Outbox(OutboxProblem::MissingCapture)),
+        Some(culprit_model::ErrorDetail::Outbox(OutboxProblem::MissingCapture)),
         "the archived body must remain absent from the local cache: {reference:?}"
     );
 }

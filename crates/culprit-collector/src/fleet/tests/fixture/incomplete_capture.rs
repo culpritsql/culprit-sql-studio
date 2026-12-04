@@ -3,7 +3,7 @@ use crate::{
     capture::{SourceFactory, collect_diagnosed},
     health::CollectorHealth,
 };
-use culprit_read::admission::SourceGate;
+use culprit_admission::SourceGate;
 use std::path::PathBuf;
 
 #[derive(Clone, Copy)]
@@ -25,6 +25,10 @@ struct Reader {
 }
 #[async_trait]
 impl SourceFactory for FixtureSource {
+    fn capture_admission(&self) -> std::sync::Arc<dyn crate::capture::CaptureAdmission> {
+        crate::capture::test_capture_admission()
+    }
+
     async fn open(&self, _: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
         let (mut description, records) =
             culprit_evidence::analytical::test_support::statement_work_evidence_cases().remove(0);

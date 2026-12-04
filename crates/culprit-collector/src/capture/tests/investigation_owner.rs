@@ -66,6 +66,10 @@ fn request(question: &DiagnosticInvestigationIntent) -> CollectionRequest {
 }
 #[async_trait::async_trait]
 impl SourceFactory for AdmittedQuestion {
+    fn capture_admission(&self) -> std::sync::Arc<dyn crate::capture::CaptureAdmission> {
+        crate::capture::test_capture_admission()
+    }
+
     fn admission_window(&self) -> Option<CollectionAdmissionWindow> {
         self.window
     }
@@ -85,7 +89,7 @@ impl SourceFactory for AdmittedQuestion {
                 std::future::pending().await
             }
             FailureStage::AuthenticationFailed => {
-                Err(Error::new(culprit_core::ErrorCode::AuthFailed, "fixture authentication denied"))
+                Err(Error::new(culprit_model::ErrorCode::AuthFailed, "fixture authentication denied"))
             }
             FailureStage::DescribeBlocked | FailureStage::DescribeFailed => Ok(Box::new(FailingSource {
                 question: self.intent.clone(),
@@ -107,7 +111,7 @@ impl TelemetrySource for FailingSource {
         if matches!(self.stage, FailureStage::DescribeBlocked) {
             std::future::pending().await
         } else {
-            Err(Error::new(culprit_core::ErrorCode::PermissionDenied, "fixture native metadata denied"))
+            Err(Error::new(culprit_model::ErrorCode::PermissionDenied, "fixture native metadata denied"))
         }
     }
     fn query_count(&self) -> u32 {
@@ -166,7 +170,7 @@ async fn authentication_error_preserves_the_exact_admitted_question_without_inve
     )
     .await
     .unwrap_err();
-    assert_eq!(error.code, culprit_core::ErrorCode::AuthFailed);
+    assert_eq!(error.code, culprit_model::ErrorCode::AuthFailed);
     let manifest = initial_manifest(&factory.output);
     assert_owner(&manifest, &factory.intent);
     assert!(manifest.description.is_none());
@@ -194,7 +198,7 @@ async fn native_describe_error_or_cancellation_keeps_owner_lineage_and_confirms_
             cancellation.cancel();
             assert_eq!(capture.await.unwrap().status, CollectionStatus::Incomplete(CollectionStop::Cancelled));
         } else {
-            assert_eq!(capture.await.unwrap_err().code, culprit_core::ErrorCode::PermissionDenied);
+            assert_eq!(capture.await.unwrap_err().code, culprit_model::ErrorCode::PermissionDenied);
         }
         let manifest = initial_manifest(&factory.output);
         assert_owner(&manifest, &factory.intent);
@@ -315,9 +319,10 @@ async fn alternate_writer_callers_share_request_validation_before_creating_initi
     };
     let output = root.path().join("capture");
     let error = ObservationWriter::create(
+        crate::capture::test_capture_admission(),
         output.clone(),
         unrelated,
-        culprit_read::admission::observation_identity().unwrap(),
+        culprit_admission::observation_identity().unwrap(),
         Some(owner),
         None,
     )

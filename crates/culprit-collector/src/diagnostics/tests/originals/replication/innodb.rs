@@ -1,6 +1,6 @@
 //! Scheduled InnoDB counters belong to an instance and to one native metric window.
 use super::*;
-use culprit_core::ResetMarker;
+use culprit_model::ResetMarker;
 
 const ENABLED: &str = "2020-01-01T08:00:00Z";
 const RESET: &str = "2020-01-01T09:00:00Z";

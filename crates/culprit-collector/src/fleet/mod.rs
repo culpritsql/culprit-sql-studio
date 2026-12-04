@@ -18,8 +18,9 @@ pub use scheduler::{MIN_RESOURCE_GAP_SECONDS, minimum_collection_slot};
 use crate::capture::CollectionAdmissionWindow;
 use crate::outbox::Outbox;
 use async_trait::async_trait;
-use culprit_core::locate_error;
-use culprit_core::{Result, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::Result;
+use culprit_model::locate_error;
 use culprit_read::cancellation::CollectionCancellation;
 use scheduler::Scheduler;
 use std::time::Duration;
@@ -38,7 +39,7 @@ pub struct FleetSourceAdmission {
 /// The capture owner returns native closure independently of success, storage failures or translated errors.
 pub struct FleetCaptureOutcome {
     pub result: Result<CollectionManifest>,
-    pub diagnostic: Option<Box<culprit_core::error::ErrorDiagnostic>>,
+    pub diagnostic: Option<Box<culprit_model::error::ErrorDiagnostic>>,
     pub source_work: SourceWorkState,
     /// Allocation belongs to the owner, independently of authentication, native description or capture success.
     pub attempt: Option<DiagnosticAttemptReceipt>,

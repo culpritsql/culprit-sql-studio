@@ -26,10 +26,11 @@ async fn cold_canonical_originals_keep_raw_peers_but_refuse_positive_row_authori
     ] {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("outbox");
-        let mut files = Files::create(&path, OutboxLimits::default()).unwrap();
+        let mut files =
+            Files::create(crate::capture::test_capture_admission(), &path, OutboxLimits::default()).unwrap();
         let capture = baseline(&mut files, vec![focus::page_activity(), peer(lifecycle)], true, 0);
         drop(files);
-        let mut files = Files::open(&path).unwrap();
+        let mut files = Files::open(crate::capture::test_capture_admission(), &path).unwrap();
         let input = files.diagnostic_input(&capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).unwrap();
         assert_eq!(input.rows.len(), 2);
         let selected = focus::focus_at(&input, 0);
@@ -57,11 +58,11 @@ async fn cold_canonical_originals_keep_raw_peers_but_refuse_positive_row_authori
 async fn another_real_capture_cannot_lend_its_positive_peer_population_to_a_genuine_original_row() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("outbox");
-    let mut files = Files::create(&path, OutboxLimits::default()).unwrap();
+    let mut files = Files::create(crate::capture::test_capture_admission(), &path, OutboxLimits::default()).unwrap();
     let refused = baseline(&mut files, vec![focus::page_activity(), peer(Some(SessionLifecycle::Connecting))], true, 0);
     let allowed = baseline(&mut files, vec![focus::page_activity(), peer(None)], true, 2);
     drop(files);
-    let mut files = Files::open(&path).unwrap();
+    let mut files = Files::open(crate::capture::test_capture_admission(), &path).unwrap();
     let bad = files.diagnostic_input(&refused.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).unwrap();
     let good = files.diagnostic_input(&allowed.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).unwrap();
     let mut selected = focus::focus_at(&good, 0);

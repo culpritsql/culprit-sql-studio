@@ -1,6 +1,6 @@
 //! A population question uses its first authenticated frame once per bounded planning pass.
 use super::*;
-use culprit_core::locate_error;
+use culprit_model::locate_error;
 
 impl EvidencePlanner<'_> {
     pub(super) async fn page_tasks(

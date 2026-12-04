@@ -8,8 +8,9 @@ use super::{
 };
 use crate::capture::CaptureResult;
 use chrono::{DateTime, Utc};
-use culprit_core::locate_error;
-use culprit_core::{Error, ErrorCode, ErrorDetail, Result, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::locate_error;
+use culprit_model::{Error, ErrorCode, ErrorDetail, Result};
 use culprit_read::cancellation::CollectionCancellation;
 use serde::{Deserialize, Serialize};
 
@@ -91,7 +92,7 @@ pub(super) async fn execute(
         return failure(
             job,
             FleetWork::Capture,
-            culprit_core::locate_error!(CollectionStop::InvalidPage.error(), "fleet.capture.manifest_matches_request"),
+            culprit_model::locate_error!(CollectionStop::InvalidPage.error(), "fleet.capture.manifest_matches_request"),
             gap,
         );
     }
@@ -172,7 +173,7 @@ impl Checkpoint {
         let current = target.telemetry_id()?;
         let previous = self.target.as_ref().map(CollectionTarget::telemetry_id).transpose()?;
         if previous.is_some_and(|before| before != current) {
-            return Err(locate_error!(Error::invalid(culprit_core::t!("fleet.assignment_changed"))));
+            return Err(locate_error!(Error::invalid(culprit_model::t!("fleet.assignment_changed"))));
         }
         self.target = Some(target.clone());
         Ok(())
@@ -215,9 +216,9 @@ pub(super) fn completed_for(
         .flatten()
         .map(|coverage| {
             if manifest.status != CollectionStatus::Complete
-                && matches!(coverage, culprit_core::SourceState::Collected | culprit_core::SourceState::Empty)
+                && matches!(coverage, culprit_model::SourceState::Collected | culprit_model::SourceState::Empty)
             {
-                culprit_core::SourceState::Partial
+                culprit_model::SourceState::Partial
             } else {
                 coverage
             }
@@ -326,7 +327,7 @@ mod tests {
             let result = failure_for(
                 WorkIdentity { target: "target", connection: "source", schedule: "recipe" },
                 FleetWork::Capture,
-                culprit_core::limits::timeout_error(),
+                culprit_model::limits::timeout_error(),
                 None,
                 source_work,
             );
@@ -385,7 +386,7 @@ mod tests {
     fn native_database_identity_survives_a_rename_without_permitting_a_recreated_database() {
         let mut checkpoint = Checkpoint::default();
         let mut database =
-            culprit_core::DatabaseIdentity::server(engine_ids::POSTGRES, "app", "first.invalid", 5432, None);
+            culprit_model::DatabaseIdentity::server(engine_ids::POSTGRES, "app", "first.invalid", 5432, None);
         database.incarnation = Some("native-resource".into());
         checkpoint.pin_target(&database.clone().into()).unwrap();
         database.database = "renamed".into();

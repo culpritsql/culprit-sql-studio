@@ -170,13 +170,13 @@ async fn a_stale_never_started_route_cancels_durably_without_changing_native_res
 
 #[tokio::test]
 async fn declared_missing_metadata_cancels_only_the_queued_stage_and_keeps_periodic_work_runnable() {
-    for code in [culprit_core::ErrorCode::NotFound, culprit_core::ErrorCode::Unsupported] {
+    for code in [culprit_model::ErrorCode::NotFound, culprit_model::ErrorCode::Unsupported] {
         let mut harness = Harness::new(1).await;
         let mut scheduler = scheduler(&harness).await;
         let intent = enqueue(&mut harness, &mut scheduler).await;
         let mut manager = investigations(&mut harness);
         let jobs = harness.journal.scheduler().await.unwrap().unwrap().jobs.keys().cloned().collect::<BTreeSet<_>>();
-        harness.backend.route_error = Some(culprit_core::Error::new(code, String::new()));
+        harness.backend.route_error = Some(culprit_model::Error::new(code, String::new()));
         let opened = harness.backend.calls.opened.load(std::sync::atomic::Ordering::SeqCst);
         manager
             .reconcile(
@@ -240,7 +240,7 @@ async fn typed_integrity_and_storage_metadata_errors_preserve_the_queued_stage_a
             )
             .await
             .unwrap_err();
-        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(problem)));
+        assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(problem)));
         assert_eq!(harness.journal.focused_intent(&intent.key().unwrap()).await.unwrap(), Some(intent.clone()));
         assert_eq!(harness.outbox.investigation_parent_keys().await.unwrap(), [intent.key().unwrap()]);
         assert_eq!(harness.backend.calls.captured.load(std::sync::atomic::Ordering::SeqCst), 0);
@@ -256,7 +256,7 @@ async fn metadata_removed_after_admission_withholds_execution_without_opening_a_
     let Work::Focused(job) = scheduler.take(Duration::from_secs(60)).unwrap().unwrap() else { panic!() };
     let update = scheduler.admission_checkpoint(Duration::from_secs(60), chrono::Utc::now()).unwrap();
     scheduler.persisted(harness.journal.update_scheduler(update).await.unwrap()).unwrap();
-    harness.backend.route_error = Some(culprit_core::Error::new(culprit_core::ErrorCode::NotFound, String::new()));
+    harness.backend.route_error = Some(culprit_model::Error::new(culprit_model::ErrorCode::NotFound, String::new()));
     let admitted = AdmittedBackend::new(&harness.backend, tokio::time::Instant::now());
     let result = manager
         .execute(
@@ -484,7 +484,7 @@ async fn remote_retirement_waits_for_exact_result_and_analysis_archive_then_acce
             .await
             .unwrap_err()
             .detail,
-        Some(culprit_core::ErrorDetail::Outbox(OutboxProblem::MissingCapture)),
+        Some(culprit_model::ErrorDetail::Outbox(OutboxProblem::MissingCapture)),
         "archive acknowledgement already evicted the native payload before the derived archive acknowledgement",
     );
     manager
@@ -528,9 +528,13 @@ async fn remote_retirement_waits_for_exact_result_and_analysis_archive_then_acce
     let heads = recovery.diagnostic_heads(None, 10).await.unwrap();
     assert_eq!(heads.heads.len(), 1);
     let cold_root = tempfile::tempdir().unwrap();
-    let mut cold =
-        crate::outbox::Outbox::create_remote(&cold_root.path().join("outbox"), OutboxLimits::default(), recovery.id())
-            .unwrap();
+    let mut cold = crate::outbox::Outbox::create_remote(
+        crate::capture::test_capture_admission(),
+        &cold_root.path().join("outbox"),
+        OutboxLimits::default(),
+        recovery.id(),
+    )
+    .unwrap();
     cold.recover().await.unwrap();
     cold.restore_diagnostics(load_diagnostic_checkpoint(&recovery, &heads.heads[0]).await.unwrap()).await.unwrap();
     let native = recovery.capture_manifest(&capture.capture).await.unwrap();

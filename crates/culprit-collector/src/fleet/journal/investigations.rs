@@ -4,7 +4,7 @@ use crate::failure::sqlite_failure;
 use crate::fleet::scheduler::{
     FocusMutation, FocusState, FocusStatus, MAX_FOCUSED_JOBS, ScheduleClock, ScheduleUpdate,
 };
-use culprit_core::locate_error;
+use culprit_model::locate_error;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -446,7 +446,7 @@ fn decode_receipt(json: &str) -> Result<FocusedReceipt> {
     }
     Ok(receipt)
 }
-fn capacity() -> culprit_core::Error {
+fn capacity() -> culprit_model::Error {
     DeliveryProblem::Capacity.error()
 }
 

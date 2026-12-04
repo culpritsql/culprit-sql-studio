@@ -1,12 +1,11 @@
 //! The local association lives in the same authenticated manifest as the artifact list.
-use culprit_core::{
-    Error, Result, locate_error,
-    telemetry::{CaptureIdentity, CollectionManifest},
-};
+use culprit_core::telemetry::CollectionManifest;
+use culprit_model::CaptureIdentity;
+use culprit_model::{Error, Result, locate_error};
 use serde::{Deserialize, Serialize};
 
 use super::{completed_capture::CaptureBinding, journal::Capture, problem};
-use culprit_core::telemetry::OutboxProblem;
+use culprit_model::error_detail::OutboxProblem;
 
 pub(super) const MISMATCH: &str = "outbox.receipt.saved_binding_matches";
 
@@ -121,7 +120,7 @@ impl super::Files {
     fn authenticated_binding(&self, observation: &str) -> Result<Option<CaptureBinding>> {
         let capture = match self.journal.capture(observation) {
             Ok(capture) => capture,
-            Err(error) if error.detail == Some(culprit_core::ErrorDetail::Outbox(OutboxProblem::MissingCapture)) => {
+            Err(error) if error.detail == Some(culprit_model::ErrorDetail::Outbox(OutboxProblem::MissingCapture)) => {
                 return Ok(None);
             }
             Err(error) => return Err(error),

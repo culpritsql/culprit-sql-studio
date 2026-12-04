@@ -45,7 +45,7 @@ pub async fn native_file_counters_catalog_gauges_accounting_and_source_visibilit
         assert_eq!(capture.metrics().pages as usize, records.len());
         for row in capture.records() {
             let native = counters(&row.row().record);
-            assert_eq!(native.reset, culprit_core::ResetMarker::Unknown);
+            assert_eq!(native.reset, culprit_model::ResetMarker::Unknown);
             assert!(native.sample_uptime_ms.is_none(), "no counter lifetime is invented from capture bounds");
             let original = records
                 .iter()
@@ -132,7 +132,7 @@ pub async fn altered_queue_gauges_native_scope_or_read_counts_fail_receipts_befo
             )
             .await
             .unwrap_err();
-        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)), "{pointer}");
+        assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)), "{pointer}");
         assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opened, "{pointer}");
     }
 }

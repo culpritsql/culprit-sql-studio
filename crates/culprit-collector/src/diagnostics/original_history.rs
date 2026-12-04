@@ -1,8 +1,8 @@
 //! Reconcile historical native groups before a new original observation can enroll a follow-up.
 use super::*;
 use crate::delivery::diagnostic_recovery::authenticate_original_capture;
-use culprit_core::locate_error;
 use culprit_evidence::delivery::originals::MAX_ORIGINAL_HISTORY_LOOKUP_GROUPS;
+use culprit_model::locate_error;
 use culprit_read::cancellation::CollectionCancellation;
 
 pub(super) async fn reconcile(
@@ -61,7 +61,7 @@ fn deferred(error: Error) -> Error {
     if matches!(stop, CollectionStop::Cancelled | CollectionStop::TimedOut) {
         return error;
     }
-    locate_error!(Error::new(error.code, culprit_core::t!("diagnostic.history.reconciliation_deferred")))
+    locate_error!(Error::new(error.code, culprit_model::t!("diagnostic.history.reconciliation_deferred")))
         .with_detail(error.detail.unwrap_or(ErrorDetail::CollectionStopped(CollectionStop::SourceUnavailable)))
 }
 

@@ -1,7 +1,7 @@
 //! Nearby native point context is selected by original identity and UTC, never by display name or current lookup.
 use super::*;
 use crate::failure::sqlite_failure;
-use culprit_core::locate_error;
+use culprit_model::locate_error;
 use rusqlite::{Connection, Transaction};
 use std::collections::BTreeMap;
 mod counter_history;
@@ -213,7 +213,7 @@ impl FrozenPoint {
     pub fn matches_native_purpose(
         &self,
         original: &SynthesisCapture,
-        owner: Option<culprit_core::ResolvedEngine>,
+        owner: Option<culprit_model::ResolvedEngine>,
     ) -> Result<bool> {
         match &self.witness {
             PointWitness::CommitWait { row } => Ok(self.wait(original, row)?.is_some_and(|wait| {
@@ -276,12 +276,12 @@ fn activity_purpose(row: &TelemetryRecord, is_commit_wait: impl FnOnce(&str) -> 
         || wait.native_type.as_deref().is_some_and(is_commit_wait))
     .then_some(Purpose::CommitPipeline)
 }
-fn commit_wait(capture: &SynthesisCapture, owner: Option<culprit_core::ResolvedEngine>, native: &str) -> bool {
+fn commit_wait(capture: &SynthesisCapture, owner: Option<culprit_model::ResolvedEngine>, native: &str) -> bool {
     let owner =
         owner.or_else(|| culprit_portable_roster::builtin_roster().resolve(&capture.source().target.engine()).ok());
     owner.is_some_and(|owner| culprit_core::native_spec(owner).commit_wait_stage(native).is_some())
 }
-fn anchor(capture: &SynthesisCapture, owner: Option<culprit_core::ResolvedEngine>) -> Result<AnchorSelection> {
+fn anchor(capture: &SynthesisCapture, owner: Option<culprit_model::ResolvedEngine>) -> Result<AnchorSelection> {
     let is_commit_wait = |native: &str| commit_wait(capture, owner, native);
     anchor_with(capture, |row| activity_purpose(row, is_commit_wait))
 }
@@ -360,7 +360,7 @@ pub(super) struct FrozenPointSelection {
 pub(super) fn select(
     conn: &Connection,
     capture: &SynthesisCapture,
-    owner: Option<culprit_core::ResolvedEngine>,
+    owner: Option<culprit_model::ResolvedEngine>,
 ) -> Result<FrozenPointSelection> {
     let replication = replication_trend_context(capture.source());
     let chosen = if let Some(context) = &replication {

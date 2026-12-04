@@ -3,7 +3,8 @@ use crate::delivery::{journal::DeliveryJournal, worker::DeliveryWorker};
 use crate::fleet::FleetRunner;
 use crate::lifecycle::with_background;
 use crate::outbox::Outbox;
-use culprit_core::{Error, Result, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::{Error, Result};
 use culprit_read::cancellation::CollectionCancellation;
 use std::future::Future;
 
@@ -42,7 +43,7 @@ pub trait ServiceReporter: Sync {
     }
     fn collection(&self, event: &FleetCollectionEvent) -> Result<()>;
     fn delivery(&self, previous: Option<&DeliveryEntry>, result: Result<DeliveryEntry>) -> Result<()>;
-    fn source_paused(&self, error: &culprit_core::Error) -> Result<()>;
+    fn source_paused(&self, error: &culprit_model::Error) -> Result<()>;
 }
 
 /// Report durable state without calling the reporter that counts live operations.
@@ -126,8 +127,8 @@ async fn source_lifetime<T>(
         && matches!(
             error.detail,
             Some(
-                culprit_core::ErrorDetail::CollectionStopped(CollectionStop::CancellationUnconfirmed)
-                    | culprit_core::ErrorDetail::Outbox(OutboxProblem::SourceUnconfirmed)
+                culprit_model::ErrorDetail::CollectionStopped(CollectionStop::CancellationUnconfirmed)
+                    | culprit_model::ErrorDetail::Outbox(OutboxProblem::SourceUnconfirmed)
             )
         )
     {
@@ -154,7 +155,7 @@ mod tests {
         fn delivery(&self, _: Option<&DeliveryEntry>, _: Result<DeliveryEntry>) -> Result<()> {
             unreachable!()
         }
-        fn source_paused(&self, _: &culprit_core::Error) -> Result<()> {
+        fn source_paused(&self, _: &culprit_model::Error) -> Result<()> {
             self.0.notify_one();
             Ok(())
         }
@@ -179,7 +180,7 @@ mod tests {
         assert!(delivered.load(Ordering::Acquire));
         assert_eq!(
             result.unwrap_err().detail,
-            Some(culprit_core::ErrorDetail::CollectionStopped(CollectionStop::CancellationUnconfirmed))
+            Some(culprit_model::ErrorDetail::CollectionStopped(CollectionStop::CancellationUnconfirmed))
         );
         let result = source_lifetime(&CollectionCancellation::default(), &paused, Some(1), async {
             Err::<(), _>(CollectionStop::CancellationUnconfirmed.error())
@@ -202,7 +203,7 @@ mod tests {
         assert!(stopped.load(Ordering::Acquire));
         assert_eq!(
             result.unwrap_err().detail,
-            Some(culprit_core::ErrorDetail::CollectionStopped(CollectionStop::CancellationUnconfirmed))
+            Some(culprit_model::ErrorDetail::CollectionStopped(CollectionStop::CancellationUnconfirmed))
         );
     }
 

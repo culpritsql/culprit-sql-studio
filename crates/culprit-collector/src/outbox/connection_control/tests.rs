@@ -1,8 +1,9 @@
 use super::*;
 use crate::capture::{self, SourceFactory};
 use crate::collection_files::ObservationFiles;
+use culprit_admission::SourceGate;
 use culprit_core::engine_ids;
-use culprit_read::{admission::SourceGate, cancellation::CollectionCancellation};
+use culprit_read::cancellation::CollectionCancellation;
 use std::sync::{
     Arc,
     atomic::{AtomicU32, Ordering},
@@ -37,10 +38,17 @@ fn original_request() -> CollectionRequest {
 }
 #[async_trait::async_trait]
 impl SourceFactory for AttemptFactory {
+    fn capture_admission(&self) -> std::sync::Arc<dyn crate::capture::CaptureAdmission> {
+        crate::capture::test_capture_admission()
+    }
+
     async fn open(&self, _: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
         self.calls.opens.fetch_add(1, Ordering::SeqCst);
         if self.case == Case::FactoryFailure {
-            return Err(culprit_core::Error::new(culprit_core::ErrorCode::AuthFailed, "private-password-token-canary"));
+            return Err(culprit_model::Error::new(
+                culprit_model::ErrorCode::AuthFailed,
+                "private-password-token-canary",
+            ));
         }
         Ok(Box::new(AttemptSource { case: self.case, calls: self.calls.clone(), recorder: Default::default() }))
     }
@@ -50,7 +58,10 @@ impl TelemetrySource for AttemptSource {
     async fn describe(&mut self) -> Result<CollectionDescription> {
         self.calls.describes.fetch_add(1, Ordering::SeqCst);
         if self.case == Case::MissingRecorder {
-            return Err(culprit_core::Error::new(culprit_core::ErrorCode::QueryFailed, "private-query-failure-canary"));
+            return Err(culprit_model::Error::new(
+                culprit_model::ErrorCode::QueryFailed,
+                "private-query-failure-canary",
+            ));
         }
         let attempt = self.recorder.begin();
         attempt.connection_use(ReadConnectionUse::FreshConnection);
@@ -61,21 +72,27 @@ impl TelemetrySource for AttemptSource {
         }
         if self.case == Case::ChargedConnectionFailure {
             attempt.phase(ReadConnectionStage::Transport, None).finish(ReadConnectionOutcome::Failed {
-                code: culprit_core::ErrorCode::ConnectionFailed,
+                code: culprit_model::ErrorCode::ConnectionFailed,
                 native_code: None,
             });
             phase.finish(ReadConnectionOutcome::Failed {
-                code: culprit_core::ErrorCode::ConnectionFailed,
+                code: culprit_model::ErrorCode::ConnectionFailed,
                 native_code: None,
             });
-            return Err(culprit_core::Error::new(culprit_core::ErrorCode::ConnectionFailed, "private-endpoint-canary"));
+            return Err(culprit_model::Error::new(
+                culprit_model::ErrorCode::ConnectionFailed,
+                "private-endpoint-canary",
+            ));
         }
         if self.case == Case::ConnectionFailure {
             phase.finish(ReadConnectionOutcome::Failed {
-                code: culprit_core::ErrorCode::AuthFailed,
+                code: culprit_model::ErrorCode::AuthFailed,
                 native_code: Some(18456),
             });
-            return Err(culprit_core::Error::new(culprit_core::ErrorCode::AuthFailed, "private-password-token-canary"));
+            return Err(culprit_model::Error::new(
+                culprit_model::ErrorCode::AuthFailed,
+                "private-password-token-canary",
+            ));
         }
         attempt.acquired(1);
         phase.finish(ReadConnectionOutcome::Completed);
@@ -166,7 +183,8 @@ async fn real_preidentity_failure_and_unhooked_reader_keep_exact_failure_unknown
     for case in [Case::FactoryFailure, Case::ConnectionFailure, Case::MissingRecorder] {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("outbox");
-        let mut outbox = Outbox::create(&path, OutboxLimits::default()).unwrap();
+        let mut outbox =
+            Outbox::create(crate::capture::test_capture_admission(), &path, OutboxLimits::default()).unwrap();
         let (original, calls) = attempt(&mut outbox, case).await;
         assert_eq!(outbox.status(10, None).await.unwrap().connection_controls_pending, 1);
         let output = materialized(&outbox).await;
@@ -196,7 +214,7 @@ async fn real_preidentity_failure_and_unhooked_reader_keep_exact_failure_unknown
 async fn interrupted_original_without_manifest_freezes_unknown_once_and_replays_the_same_output_allocation() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("outbox");
-    let mut outbox = Outbox::create(&path, OutboxLimits::default()).unwrap();
+    let mut outbox = Outbox::create(crate::capture::test_capture_admission(), &path, OutboxLimits::default()).unwrap();
     let mut lease = outbox
         .reserve_connection("configured-route", &original_request(), &digest(b"route"), engine_ids::MSSQL)
         .await
@@ -205,7 +223,7 @@ async fn interrupted_original_without_manifest_freezes_unknown_once_and_replays_
     lease.source_started().await.unwrap();
     drop(lease);
     drop(outbox);
-    let mut outbox = Outbox::open(&path).unwrap();
+    let mut outbox = Outbox::open(crate::capture::test_capture_admission(), &path).unwrap();
     outbox.recover().await.unwrap();
     let id = original.observation_id.clone();
     let (snapshot, output) = outbox
@@ -230,7 +248,7 @@ async fn interrupted_original_without_manifest_freezes_unknown_once_and_replays_
     assert!(snapshot.connections.is_none());
     assert!(snapshot.native.is_none());
     drop(outbox);
-    let mut outbox = Outbox::open(&path).unwrap();
+    let mut outbox = Outbox::open(crate::capture::test_capture_admission(), &path).unwrap();
     outbox.recover().await.unwrap();
     let output_id = output.observation_id.clone();
     let (marker, pending_path) = outbox
@@ -277,7 +295,7 @@ async fn interrupted_original_without_manifest_freezes_unknown_once_and_replays_
 async fn live_capture_is_not_recovered_by_delivery_and_unconfirmed_settlement_stays_debt() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("outbox");
-    let mut outbox = Outbox::create(&path, OutboxLimits::default()).unwrap();
+    let mut outbox = Outbox::create(crate::capture::test_capture_admission(), &path, OutboxLimits::default()).unwrap();
     outbox.recover().await.unwrap();
     let delivery = outbox.delivery();
     let mut lease = outbox
@@ -294,7 +312,7 @@ async fn live_capture_is_not_recovered_by_delivery_and_unconfirmed_settlement_st
     files.finish(0).unwrap();
     lease.source_closed(SourceShutdown::Quiescent).await.unwrap();
     lease
-        .finish_observed(CollectorCaptureOutcome::Failed { code: culprit_core::ErrorCode::QueryFailed }, 1.0)
+        .finish_observed(CollectorCaptureOutcome::Failed { code: culprit_model::ErrorCode::QueryFailed }, 1.0)
         .await
         .unwrap();
     materialized(&outbox).await;
@@ -338,18 +356,23 @@ async fn control_archive_expires_only_positively_empty_preidentity_and_keeps_par
 async fn output_headroom_refuses_before_native_open_and_pending_metadata_remains_charged_and_pinned() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("outbox");
-    let mut outbox = Outbox::create(&path, OutboxLimits { max_captures: 1, ..Default::default() }).unwrap();
+    let mut outbox = Outbox::create(
+        crate::capture::test_capture_admission(),
+        &path,
+        OutboxLimits { max_captures: 1, ..Default::default() },
+    )
+    .unwrap();
     let error = outbox
         .reserve_connection("configured-route", &original_request(), &digest(b"route"), engine_ids::MSSQL)
         .await
         .err()
         .unwrap();
-    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Outbox(OutboxProblem::Capacity)));
+    assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Outbox(OutboxProblem::Capacity)));
     assert_eq!(outbox.status(10, None).await.unwrap().captures, 0);
     drop(outbox);
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("outbox");
-    let mut outbox = Outbox::create(&path, OutboxLimits::default()).unwrap();
+    let mut outbox = Outbox::create(crate::capture::test_capture_admission(), &path, OutboxLimits::default()).unwrap();
     let (original, _) = attempt(&mut outbox, Case::FactoryFailure).await;
     assert_eq!(outbox.delivery().eviction_candidate(&original.observation_id).await.unwrap(), Some(false));
     let id = original.observation_id;
@@ -370,7 +393,7 @@ async fn output_headroom_refuses_before_native_open_and_pending_metadata_remains
 async fn cancelled_baseline_records_the_existing_stop_without_opening_any_native_factory() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("outbox");
-    let mut outbox = Outbox::create(&path, OutboxLimits::default()).unwrap();
+    let mut outbox = Outbox::create(crate::capture::test_capture_admission(), &path, OutboxLimits::default()).unwrap();
     let calls = Arc::new(Calls::default());
     let factory = AttemptFactory { case: Case::FactoryFailure, calls: calls.clone() };
     let request = original_request();
@@ -449,7 +472,7 @@ async fn acknowledged_zero_evidence_expiry_resumes_after_unlink_without_replayin
         .await
         .unwrap();
     drop(outbox);
-    let mut reopened = Outbox::open(&root.path().join("outbox")).unwrap();
+    let mut reopened = Outbox::open(crate::capture::test_capture_admission(), &root.path().join("outbox")).unwrap();
     reopened.recover().await.unwrap();
     assert_eq!(calls.opens.load(Ordering::SeqCst), 1);
     assert!(!reopened.status(10, None).await.unwrap().entries.iter().any(|entry| entry.capture == original));
@@ -484,13 +507,13 @@ async fn a_charged_failed_fresh_acquisition_expires_after_exact_control_archive_
         .await
         .unwrap();
     drop(outbox);
-    let mut outbox = Outbox::open(&path).unwrap();
+    let mut outbox = Outbox::open(crate::capture::test_capture_admission(), &path).unwrap();
     outbox.recover().await.unwrap();
     // Recovery authenticates settled originals; allocation still needs a fresh remote ownership claim.
     let error = outbox.files.run(|| |files| files.materialize_connection_control()).await.unwrap_err();
-    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Outbox(OutboxProblem::RecoveryRequired)));
+    assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Outbox(OutboxProblem::RecoveryRequired)));
     let stale = outbox.begin_diagnostic_epoch(owner.fence(), 0).await.unwrap_err();
-    assert_eq!(stale.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Fenced)));
+    assert_eq!(stale.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Fenced)));
     assert_eq!(outbox.status(10, None).await.unwrap().captures, 1);
     assert_eq!(outbox.status(10, None).await.unwrap().connection_controls_pending, 1);
     drop(owner);
@@ -498,7 +521,7 @@ async fn a_charged_failed_fresh_acquisition_expires_after_exact_control_archive_
     let high_sequence = store.recover(None, 1).await.unwrap().high_sequence;
     outbox.begin_diagnostic_epoch(owner.fence(), high_sequence).await.unwrap();
     let error = outbox.reserve("native-stays-fenced", &original_request()).await.err().unwrap();
-    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Outbox(OutboxProblem::RecoveryRequired)));
+    assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Outbox(OutboxProblem::RecoveryRequired)));
     let output = materialized(&outbox).await;
     let row = record(&mut outbox, &path, &output).await;
     assert_eq!(row, frozen, "restart must retain the exact sealed snapshot, including original clocks");
@@ -518,7 +541,7 @@ async fn a_charged_failed_fresh_acquisition_expires_after_exact_control_archive_
     assert_eq!(outbox.status(10, None).await.unwrap().captures, 0);
     assert!(!directory.exists());
     drop(outbox);
-    let mut outbox = Outbox::open(&path).unwrap();
+    let mut outbox = Outbox::open(crate::capture::test_capture_admission(), &path).unwrap();
     outbox.recover().await.unwrap();
     let status = outbox.status(10, None).await.unwrap();
     assert_eq!(status.captures, 0);

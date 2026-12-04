@@ -1,7 +1,7 @@
 //! Analysis health stays distinct from source, archive and analytical transport health.
 use super::*;
 use crate::synthesis::{SynthesisBacklog, SynthesisDeferral, SynthesisFailureWatermark, SynthesisTurn};
-use culprit_core::locate_error;
+use culprit_model::locate_error;
 use std::io::Write;
 
 #[derive(Clone, Default)]
@@ -224,7 +224,7 @@ mod failure_tests {
         let (_, diagnosis) = culprit_evidence::analytical::test_support::derived_diagnosis_output(false, false);
         SynthesisFailure {
             primary: diagnosis.description.inputs[0].capture.clone(),
-            code: culprit_core::ErrorCode::Timeout,
+            code: culprit_model::ErrorCode::Timeout,
             failed_at: canonical_time(&chrono::Utc::now().to_rfc3339()).unwrap(),
         }
     }
@@ -256,7 +256,7 @@ mod failure_tests {
         assert!(!body.contains(&failure.primary.manifest_sha256));
         assert!(health.synthesis_backlog(&empty()).is_err());
         let mut changed = state;
-        changed.failure_watermark.latest.as_mut().unwrap().code = culprit_core::ErrorCode::QueryFailed;
+        changed.failure_watermark.latest.as_mut().unwrap().code = culprit_model::ErrorCode::QueryFailed;
         assert!(health.synthesis_backlog(&changed).is_err());
         assert!(!health.ready().unwrap());
     }

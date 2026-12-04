@@ -1,8 +1,8 @@
 //! Bound the rule cardinality even when a journal contains forged, well-formed names.
-use culprit_core::{
+use culprit_core::telemetry::QuarantineCounts;
+use culprit_model::{
     Error,
     error::{ErrorDiagnostic, NamedRule},
-    telemetry::QuarantineCounts,
 };
 use rusqlite::types::ValueRef;
 use serde::Deserialize;

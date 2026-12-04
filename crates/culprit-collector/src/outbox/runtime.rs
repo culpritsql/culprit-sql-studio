@@ -2,10 +2,13 @@
 use super::{Files, OutboxQuarantines, Reservation, problem};
 use crate::{
     blocking_state::{BlockingAccess, BlockingState},
+    capture::CaptureAdmission,
     delivery,
 };
-use culprit_core::locate_error;
-use culprit_core::{Result, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::Result;
+use culprit_model::locate_error;
+use culprit_protocol::SourceShutdown;
 use std::{path::Path, sync::Arc};
 
 pub struct Outbox {
@@ -31,11 +34,16 @@ pub struct CaptureLease<'a> {
     reservation: Reservation,
 }
 impl Outbox {
-    pub fn create(path: &Path, limits: OutboxLimits) -> Result<Self> {
-        Ok(Self::from_files(Files::create(path, limits)?))
+    pub fn create(capture_admission: Arc<dyn CaptureAdmission>, path: &Path, limits: OutboxLimits) -> Result<Self> {
+        Ok(Self::from_files(Files::create(capture_admission, path, limits)?))
     }
-    pub fn create_remote(path: &Path, limits: OutboxLimits, store_id: &str) -> Result<Self> {
-        Ok(Self::from_files(Files::create_remote(path, limits, store_id)?))
+    pub fn create_remote(
+        capture_admission: Arc<dyn CaptureAdmission>,
+        path: &Path,
+        limits: OutboxLimits,
+        store_id: &str,
+    ) -> Result<Self> {
+        Ok(Self::from_files(Files::create_remote(capture_admission, path, limits, store_id)?))
     }
     /// Initialize allocation from a freshly acquired remote epoch and the recovered sequence high-water mark.
     /// The caller must establish source quiescence separately before resuming after volume loss. This method
@@ -288,8 +296,8 @@ impl Outbox {
     ) -> Result<CaptureIdentity> {
         self.files.run(|| move |files| files.commit_diagnostics(input, update)).await
     }
-    pub fn open(path: &Path) -> Result<Self> {
-        Ok(Self::from_files(Files::open(path)?))
+    pub fn open(capture_admission: Arc<dyn CaptureAdmission>, path: &Path) -> Result<Self> {
+        Ok(Self::from_files(Files::open(capture_admission, path)?))
     }
     fn from_files(files: Files) -> Self {
         let recovery_store_id = match &files.authority {
@@ -358,6 +366,12 @@ impl Outbox {
     pub async fn recover(&mut self) -> Result<OutboxRecovery> {
         self.files.run(|| |files| files.recover()).await
     }
+    /// Explicitly reclaim an unpublished failed capture. An unsettled source or a referenced
+    /// capture cannot be discarded. Recovery completes a deletion after its intent is durable.
+    pub async fn discard_incomplete(&mut self, observation_id: &str) -> Result<()> {
+        let id = observation_id.to_owned();
+        self.files.run(|| move |files| files.discard_incomplete(&id)).await
+    }
     pub(crate) async fn saved_quarantines(&self) -> Result<OutboxQuarantines> {
         self.files.run(|| |files| files.journal.saved_quarantines()).await
     }
@@ -391,7 +405,7 @@ impl Outbox {
         label: &str,
         request: &CollectionRequest,
         route_revision: &str,
-        engine: culprit_core::EngineId,
+        engine: culprit_model::EngineId,
     ) -> Result<CaptureLease<'_>> {
         self.reserve_bound(label, request, None, Some((route_revision, engine))).await
     }
@@ -402,7 +416,7 @@ impl Outbox {
         request: &CollectionRequest,
         route: super::CaptureRoute<'_>,
         native_revision: &str,
-        engine: culprit_core::EngineId,
+        engine: culprit_model::EngineId,
     ) -> Result<CaptureLease<'_>> {
         self.reserve_bound(label, request, Some(route), Some((native_revision, engine))).await
     }
@@ -422,7 +436,7 @@ impl Outbox {
         label: &str,
         request: &CollectionRequest,
         route: Option<super::CaptureRoute<'_>>,
-        control: Option<(&str, culprit_core::EngineId)>,
+        control: Option<(&str, culprit_model::EngineId)>,
     ) -> Result<CaptureLease<'_>> {
         let label = label.to_owned();
         let request = request.clone();
@@ -437,7 +451,7 @@ impl Outbox {
                         .map(|(id, generation)| {
                             let route = super::CaptureRoute { id, generation };
                             route.validate()?;
-                            Ok::<_, culprit_core::Error>(super::completed_capture::CaptureBinding::from(route))
+                            Ok::<_, culprit_model::Error>(super::completed_capture::CaptureBinding::from(route))
                         })
                         .transpose()?;
                     let control = control
@@ -499,7 +513,7 @@ impl OutboxDelivery {
     pub(crate) async fn quarantine_archive(
         &self,
         id: &str,
-        rule: Option<culprit_core::error::NamedRule>,
+        rule: Option<culprit_model::error::NamedRule>,
     ) -> Result<()> {
         self.files
             .run(|| {

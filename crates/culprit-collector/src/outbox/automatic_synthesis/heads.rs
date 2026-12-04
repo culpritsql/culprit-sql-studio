@@ -2,7 +2,7 @@
 use super::*;
 use crate::failure::sqlite_failure;
 use crate::synthesis::{MAX_SYNTHESIS_RETAINED_HEADS, MAX_SYNTHESIS_RETAINED_VERSIONS};
-use culprit_core::locate_error;
+use culprit_model::locate_error;
 use rusqlite::{Connection, Transaction, params};
 
 pub(super) struct Hint {

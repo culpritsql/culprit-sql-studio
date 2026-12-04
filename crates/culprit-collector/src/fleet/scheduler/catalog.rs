@@ -1,6 +1,6 @@
 //! Stable catalog deadlines may yield briefly to admitted focused work; live observations remain hard.
 use super::*;
-use culprit_core::locate_error;
+use culprit_model::locate_error;
 
 const MAX_CATALOG_GRACE: Duration = Duration::from_secs(300);
 

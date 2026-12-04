@@ -93,7 +93,7 @@ pub async fn changed_definition_incarnation_origin_or_sql_cannot_borrow_the_orig
             .read_capture(&fixture.range, &[family], options, Some(fixture.recovery.as_ref()))
             .await
             .unwrap_err();
-        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)), "{field}");
+        assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)), "{field}");
         assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opens, "{field}");
     }
 }

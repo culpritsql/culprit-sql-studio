@@ -1,9 +1,10 @@
 //! Scripted native lifecycle only; owned provider fixtures separately establish live compatibility.
 use super::*;
 use crate::outbox::{CapturePublication, Outbox};
+use culprit_core::read_adapter::{SnapshotReader, SnapshotRecheck, SnapshotRecord, SnapshotScope, SnapshotSource};
 use culprit_evidence::analytical::test_support;
+use culprit_read::ReadBatch;
 use culprit_read::cancellation::CollectionCancellation;
-use culprit_read::{ReadBatch, SnapshotReader, SnapshotRecheck, SnapshotRecord, SnapshotScope, SnapshotSource};
 use std::{collections::VecDeque, path::PathBuf, sync::Mutex};
 
 #[derive(Clone, Copy)]
@@ -36,6 +37,10 @@ impl Reader {
 }
 #[async_trait::async_trait]
 impl SourceFactory for Arc<Script> {
+    fn capture_admission(&self) -> std::sync::Arc<dyn crate::capture::CaptureAdmission> {
+        crate::capture::test_capture_admission()
+    }
+
     fn authorize_observation(&self) -> Result<()> {
         if matches!(self.mode, Mode::RevokedBeforeObservation) {
             assert!(self.calls.lock().unwrap().is_empty());
@@ -150,7 +155,10 @@ impl CapturePublication for Publication {
 
 async fn capture(mode: Mode, into_outbox: bool) -> Captured {
     let root = tempfile::tempdir().unwrap();
-    let mut outbox = into_outbox.then(|| Outbox::create(&root.path().join("outbox"), OutboxLimits::default()).unwrap());
+    let mut outbox = into_outbox.then(|| {
+        Outbox::create(crate::capture::test_capture_admission(), &root.path().join("outbox"), OutboxLimits::default())
+            .unwrap()
+    });
     let mut lease = match outbox.as_mut() {
         Some(outbox) => Some(outbox.reserve("fixture", &request()).await.unwrap()),
         None => None,
@@ -158,7 +166,7 @@ async fn capture(mode: Mode, into_outbox: bool) -> Captured {
     let directory = lease.as_ref().map_or_else(|| root.path().join("capture"), |lease| lease.directory().to_owned());
     let identity = lease
         .as_ref()
-        .map_or_else(|| culprit_read::admission::observation_identity().unwrap(), |lease| lease.identity().clone());
+        .map_or_else(|| culprit_admission::observation_identity().unwrap(), |lease| lease.identity().clone());
     let (source, mut rows) = test_support::statement_work_evidence_cases().remove(0);
     if matches!(mode, Mode::LateClock) {
         let TelemetryRecord::Operational(row) = &mut rows[0] else { panic!() };
@@ -267,6 +275,7 @@ async fn revoked_capture_authority_prevents_native_start_or_publication_without_
     assert_eq!(capture_at_close.calls, ["describe", "begin", "next", "next", "recheck", "close"]);
     assert_eq!(capture_at_close.manifest.status, CollectionStatus::Complete);
     assert_eq!(capture_at_close.ready, Some(0));
-    let outbox = Outbox::open(&capture_at_close._root.path().join("outbox")).unwrap();
+    let outbox =
+        Outbox::open(crate::capture::test_capture_admission(), &capture_at_close._root.path().join("outbox")).unwrap();
     assert!(outbox.delivery().next_archive().await.unwrap().is_none());
 }

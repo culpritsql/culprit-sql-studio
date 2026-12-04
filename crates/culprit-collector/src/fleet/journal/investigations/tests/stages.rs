@@ -1,6 +1,6 @@
 //! Persisted synthetic stages exercise journal ownership, never source permission or production cost qualification.
 use super::*;
-use culprit_core::MeasurementScope;
+use culprit_model::MeasurementScope;
 
 fn paired_intents() -> (DiagnosticInvestigationIntent, DiagnosticInvestigationIntent) {
     let fixture = investigation_fixture();
@@ -293,7 +293,7 @@ async fn an_episode_stage_capacity_refusal_cannot_partially_enroll_or_advance_ad
     let receipts_before = receipts(&connection).unwrap();
     let update = enrollment(&mut scheduler, fixture.focused_job(&intent), 0);
     let error = journal.enqueue_focused(intent, update).await.unwrap_err();
-    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Capacity)));
+    assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Capacity)));
     let after = journal.scheduler().await.unwrap().unwrap();
     assert_eq!(after.clock.revision, before.clock.revision);
     assert!(after.focused.is_empty() && after.focused_families.is_empty());
@@ -399,7 +399,7 @@ async fn a_closed_source_question_keeps_its_stage_and_all_sibling_receipts_acros
     let before_state = journal.scheduler().await.unwrap().unwrap();
     let update = enrollment(&mut scheduler, fixture.focused_job(&newer), 0);
     let error = journal.enqueue_focused(newer, update).await.unwrap_err();
-    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Conflict)));
+    assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Conflict)));
     assert_eq!(journal.scheduler().await.unwrap().unwrap().clock.revision, before_state.clock.revision);
     assert!(journal.focused_intents().await.unwrap().is_empty());
     assert_eq!(receipts(&fixture.connection()).unwrap(), before);

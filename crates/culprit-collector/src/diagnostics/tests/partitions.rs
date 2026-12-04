@@ -45,7 +45,7 @@ async fn repeated_unknown_local_points_preserve_raw_evidence_and_known_episodes_
             harness.outbox.diagnostic_input(&capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap();
         assert_eq!(input.rows.len(), 1, "missing authority must retain a readable positive native point");
         let native = input.source.observation.activity().unwrap();
-        assert_eq!(native.coverage.state, culprit_core::SourceState::Partial);
+        assert_eq!(native.coverage.state, culprit_model::SourceState::Partial);
         assert!(!native.coverage.complete_scope);
         assert!(!input.source.is_partition_qualified());
 

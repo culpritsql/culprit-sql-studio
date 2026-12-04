@@ -9,10 +9,11 @@ use super::recovery::RecoveryStore;
 use super::sink::TelemetrySink;
 use crate::lifecycle::with_background;
 use crate::outbox::OutboxDelivery;
-use culprit_core::locate_error;
-use culprit_core::{Error, Result, telemetry::*};
+use culprit_core::telemetry::*;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::mutations::Fence;
+use culprit_model::locate_error;
+use culprit_model::{Error, Result};
 use culprit_read::cancellation::CollectionCancellation;
 use std::{sync::Arc, time::Duration};
 use tokio::sync::Notify;
@@ -95,22 +96,28 @@ impl<'a> DeliveryWorker<'a> {
     pub async fn run(&mut self, cancellation: &CollectionCancellation, report: &ReportDelivery<'_>) -> Result<()> {
         let report = Report(report);
         let archive = async {
+            let mut failed_turns = 0;
             while !cancellation.is_cancelled() {
                 let delay = handle_turn(
                     self.archive.work_once(chrono::Utc::now().timestamp_millis(), cancellation, &report).await,
                     &report,
-                    self.archive.policy.retry_delay_ms,
+                    self.archive.policy,
+                    "archive",
+                    &mut failed_turns,
                 )?;
                 wait(cancellation, delay).await;
             }
             Ok(())
         };
         let analytical = async {
+            let mut failed_turns = 0;
             while !cancellation.is_cancelled() {
                 let delay = handle_turn(
                     self.analytical.work_once(chrono::Utc::now().timestamp_millis(), cancellation, &report).await,
                     &report,
-                    self.analytical.policy.retry_delay_ms,
+                    self.analytical.policy,
+                    "analytical",
+                    &mut failed_turns,
                 )?;
                 wait(cancellation, delay).await;
             }
@@ -133,12 +140,16 @@ impl<'a> DeliveryWorker<'a> {
         handle_turn(
             self.archive.work_once(now, cancellation, &report).await,
             &report,
-            self.archive.policy.retry_delay_ms,
+            self.archive.policy,
+            "archive",
+            &mut 0,
         )?;
         handle_turn(
             self.analytical.work_once(now, cancellation, &report).await,
             &report,
-            self.analytical.policy.retry_delay_ms,
+            self.analytical.policy,
+            "analytical",
+            &mut 0,
         )
         .map(|_| ())
     }
@@ -187,24 +198,37 @@ impl AnalyticalWorker<'_> {
         hydration
     }
 }
-fn handle_turn(result: Result<()>, report: &Report<'_>, retry_delay_ms: u32) -> Result<Duration> {
+fn handle_turn(
+    result: Result<()>,
+    report: &Report<'_>,
+    policy: DeliveryPolicy,
+    worker: &str,
+    failed_turns: &mut u32,
+) -> Result<Duration> {
     if let Err(error) = result {
         let error = error.without_native_detail();
         report.emit(None, Err(error.clone()))?;
         if fatal(&error) {
             return Err(error);
         }
-        return Ok(Duration::from_millis(u64::from(retry_delay_ms)).max(TURN_DELAY));
+        // Supervisor failures have no retained range. Range retries have their own journal budget.
+        *failed_turns = failed_turns.saturating_add(1);
+        if *failed_turns >= policy.max_attempts {
+            return Err(locate_error!(DeliveryProblem::Capacity.error(), "delivery.worker.retry_limit"));
+        }
+        let delay = super::operation::retry_delay_ms(worker, *failed_turns, policy.retry_delay_ms, &error);
+        return Ok(Duration::from_millis(delay as u64).max(TURN_DELAY));
     }
+    *failed_turns = 0;
     Ok(TURN_DELAY)
 }
 async fn wait(cancellation: &CollectionCancellation, delay: Duration) {
     tokio::select! {biased;_=cancellation.cancelled()=>{},_=tokio::time::sleep(delay)=>{}}
 }
-pub(super) fn fatal(error: &culprit_core::Error) -> bool {
+pub(super) fn fatal(error: &culprit_model::Error) -> bool {
     !matches!(
         error.detail,
-        Some(culprit_core::ErrorDetail::Delivery(
+        Some(culprit_model::ErrorDetail::Delivery(
             DeliveryProblem::Transport
                 | DeliveryProblem::NotReady
                 | DeliveryProblem::Capacity

@@ -1,6 +1,6 @@
 //! Exact original capture authority is recovered once, separately from the current execution route and cost proof.
 use super::*;
-use culprit_core::locate_error;
+use culprit_model::locate_error;
 
 impl EvidencePlanner<'_> {
     pub(super) async fn source_read(

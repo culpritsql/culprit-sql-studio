@@ -4,12 +4,11 @@ use super::journal::DeliveryJournal;
 use super::journal::PendingRange;
 use super::operation;
 use super::recovery::RecoveryStore;
-use culprit_core::locate_error;
-use culprit_core::{
-    Result,
-    telemetry::{DeliveryEntry, DeliveryPhase, DeliveryProblem},
-};
+use culprit_core::telemetry::{DeliveryEntry, DeliveryPhase};
 use culprit_evidence::delivery::mutations::Fence;
+use culprit_model::Result;
+use culprit_model::error_detail::DeliveryProblem;
+use culprit_model::locate_error;
 use std::time::Duration;
 
 pub(super) struct ArchiveDriver<'a> {
@@ -25,15 +24,19 @@ impl<'a> ArchiveDriver<'a> {
     pub async fn step(&mut self, id: &str, fence: &Fence, now: i64) -> Result<DeliveryEntry> {
         self.journal.bind_store(self.store.id()).await?;
         let mut entry = self.journal.load(id).await?;
-        if entry.state.phase != DeliveryPhase::Captured || entry.state.retry_at_ms > now && !entry.state.reconcile {
+        if entry.state.phase != DeliveryPhase::Captured
+            || entry.state.retry_at_ms > now && (!entry.state.reconcile || entry.state.problem.is_some())
+        {
             return Ok(entry.status());
         }
+        let started = tokio::time::Instant::now();
         let result = tokio::time::timeout(
             Duration::from_millis(u64::from(self.policy.request_timeout_ms)),
             advance(self.journal, self.store, &mut entry, fence, now),
         )
         .await;
-        operation::finish(self.journal, id, entry, result, now, self.policy).await
+        operation::finish(self.journal, id, entry, result, super::operation::after_elapsed(now, started), self.policy)
+            .await
     }
 }
 
@@ -46,7 +49,7 @@ pub(super) async fn advance(
 ) -> Result<()> {
     match culprit_evidence::delivery::recovery::reopen(store, entry.id()).await {
         Ok(committed) => check(entry, &committed)?,
-        Err(error) if error.detail == Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::NotReady)) => {
+        Err(error) if error.detail == Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::NotReady)) => {
             if !entry.state.head_known {
                 entry.state.expected_head = store.checkpoint_head().await?;
                 entry.state.head_known = true;

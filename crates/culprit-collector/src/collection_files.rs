@@ -1,4 +1,5 @@
 //! Local observation artifacts. A manifest is incomplete until source verification and file sealing finish.
+use crate::capture::CaptureAdmission;
 use crate::failure::{io_failure, io_failure_at};
 use crate::record_verification::NoObservation;
 use crate::record_verification::RecordFileErrors;
@@ -8,18 +9,16 @@ use crate::{
     durable_fs,
 };
 use chrono::Utc;
-use culprit_core::locate_error;
-use culprit_core::{
-    Error, Result,
-    error::ErrorDiagnostic,
-    t,
-    telemetry::{
-        CaptureIdentity, CollectedFile, CollectionDescription, CollectionManifest, CollectionRequest, CollectionStatus,
-        CollectionStop, DiagnosticInvestigationLineage, EXPORT_FORMAT_VERSION, ExportedRecord, NativeRecordIdentity,
-        ReferenceCoverage, TelemetryRecord,
-    },
+use culprit_core::telemetry::{
+    CollectedFile, CollectionDescription, CollectionManifest, CollectionRequest, CollectionStatus,
+    DiagnosticInvestigationLineage, EXPORT_FORMAT_VERSION, ExportedRecord, NativeRecordIdentity, ReferenceCoverage,
+    TelemetryRecord,
 };
 use culprit_evidence::collection_references::ObservationReferences;
+use culprit_model::CaptureIdentity;
+use culprit_model::error_detail::CollectionStop;
+use culprit_model::locate_error;
+use culprit_model::{Error, Result, error::ErrorDiagnostic, t};
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use std::fs;
@@ -27,6 +26,7 @@ use std::fs::File;
 use std::io::Write;
 use std::path::Path;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 struct OutputFile {
     handle: Option<File>,
@@ -48,7 +48,8 @@ pub(crate) struct ObservationFiles {
     local_saved_binding: Option<crate::outbox::saved_binding::SavedBindingSeal>,
     outputs: Vec<OutputFile>,
     source_rechecked: bool,
-    owner: Option<culprit_core::ResolvedEngine>,
+    owner: Option<culprit_model::ResolvedEngine>,
+    admission: Arc<dyn CaptureAdmission>,
     references: ObservationReferences,
 }
 
@@ -60,10 +61,11 @@ impl ObservationFiles {
         capture: CaptureIdentity,
         investigation: Option<DiagnosticInvestigationLineage>,
     ) -> Result<Self> {
-        Self::create_bound(directory, request, capture, investigation, None)
+        Self::create_bound(crate::capture::test_capture_admission(), directory, request, capture, investigation, None)
     }
 
     pub(crate) fn create_bound(
+        admission: Arc<dyn CaptureAdmission>,
         directory: &Path,
         request: CollectionRequest,
         capture: CaptureIdentity,
@@ -111,6 +113,7 @@ impl ObservationFiles {
             outputs: vec![],
             source_rechecked: false,
             owner: None,
+            admission,
             references: ObservationReferences::default(),
         };
         let initial_manifest = writer.manifest_bytes()?;
@@ -135,8 +138,8 @@ impl ObservationFiles {
     }
     pub(crate) fn describe(&mut self, description: CollectionDescription) -> Result<()> {
         let owner = self.check_description(&description).map_err(|mismatch| {
-            Error::new(culprit_core::ErrorCode::QueryFailed, t!("collection.invalid_source"))
-                .with_detail(culprit_core::ErrorDetail::CollectionStopped(CollectionStop::InvalidPage))
+            Error::new(culprit_model::ErrorCode::QueryFailed, t!("collection.invalid_source"))
+                .with_detail(culprit_model::ErrorDetail::CollectionStopped(CollectionStop::InvalidPage))
                 .with_diagnostic_from(&mismatch)
         })?;
         self.manifest.description = Some(description);
@@ -144,16 +147,20 @@ impl ObservationFiles {
         self.persist()
     }
 
-    fn check_description(&self, description: &CollectionDescription) -> Result<culprit_core::ResolvedEngine> {
+    fn check_description(&self, description: &CollectionDescription) -> Result<culprit_model::ResolvedEngine> {
         description.matches_request(&self.manifest.request)?;
         let id = self.owner.map_or_else(|| description.target.engine(), |owner| owner.id());
-        culprit_core::OwnerVisitor::walk(description, &mut |owner| *owner == id).map_err(|_| {
+        culprit_model::OwnerVisitor::walk(description, &mut |owner| *owner == id).map_err(|_| {
             locate_error!(CollectionStop::InvalidPage.error(), "capture.description.owner_matches_target")
         })?;
-        match self.owner {
-            Some(owner) => Ok(owner),
-            None => culprit_portable_roster::builtin_roster().require(&id),
+        let owner = match self.owner {
+            Some(owner) => owner,
+            None => self.admission.require(&id)?,
+        };
+        if owner.id() != id {
+            return Err(locate_error!(CollectionStop::InvalidPage.error(), "capture.description.owner_matches_target"));
         }
+        Ok(owner)
     }
 
     pub(crate) fn write_stream(&mut self, index: usize, records: &[TelemetryRecord]) -> Result<()> {
@@ -472,14 +479,14 @@ impl ObservationFiles {
 
 fn file_error() -> Error {
     Error::internal(t!("collection.file_error"))
-        .with_detail(culprit_core::ErrorDetail::CollectionStopped(CollectionStop::StorageFailed))
+        .with_detail(culprit_model::ErrorDetail::CollectionStopped(CollectionStop::StorageFailed))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use culprit_core::engine_ids;
-    use culprit_core::telemetry::CollectionBudget;
+    use culprit_protocol::CollectionBudget;
 
     fn request() -> CollectionRequest {
         CollectionRequest {
@@ -490,6 +497,30 @@ mod tests {
             },
             budget: CollectionBudget::default(),
         }
+    }
+
+    #[test]
+    fn a_valid_header_cannot_fall_back_to_a_builtin_outside_the_supplied_roster() {
+        use culprit_core::telemetry::*;
+
+        let (source, _) = culprit_evidence::analytical::test_support::runtime_distribution_evidence_cases().remove(2);
+        let request = CollectionRequest {
+            subject: CollectionSubject::Database,
+            selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mysql(MysqlDataset::RuntimeDistributions)),
+            budget: CollectionBudget::default(),
+        };
+        source.matches_request(&request).unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let directory = root.path().join("capture");
+        let capture = CaptureIdentity { observation_id: "excluded-runtime-fixture".into(), revision: None };
+        let roster = culprit_model::Roster::new([], &[]).unwrap();
+        let mut files =
+            ObservationFiles::create_bound(Arc::new(roster), &directory, request, capture, None, None).unwrap();
+        let manifest = fs::read(directory.join("manifest.json")).unwrap();
+        let error = files.describe(source).unwrap_err();
+        assert_eq!(error.detail, Some(culprit_model::ErrorDetail::CollectionStopped(CollectionStop::InvalidPage)));
+        assert_eq!(fs::read(directory.join("manifest.json")).unwrap(), manifest);
+        assert!(files.owner.is_none());
     }
 
     #[test]
@@ -513,8 +544,8 @@ mod tests {
         let manifest_path = directory.join("manifest.json");
         let original_manifest = fs::read(&manifest_path).unwrap();
         let error = files.describe(foreign).expect_err("an empty capture still has an owner-bearing header");
-        assert_eq!(error.code, culprit_core::ErrorCode::QueryFailed);
-        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::CollectionStopped(CollectionStop::InvalidPage)));
+        assert_eq!(error.code, culprit_model::ErrorCode::QueryFailed);
+        assert_eq!(error.detail, Some(culprit_model::ErrorDetail::CollectionStopped(CollectionStop::InvalidPage)));
         assert_eq!(error.diagnostic().unwrap().locator(), Some("capture.description.owner_matches_target"));
         assert_eq!(fs::read(manifest_path).unwrap(), original_manifest);
         assert!(files.manifest.description.is_none());
@@ -588,7 +619,7 @@ mod tests {
 
     #[test]
     fn export_creation_keeps_the_io_class_without_exposing_the_path() {
-        use culprit_core::error::{FailureClass, IoFailure, StorageCode, local_operation_error_detail};
+        use culprit_model::error::{FailureClass, IoFailure, StorageCode, local_operation_error_detail};
 
         let temporary = tempfile::tempdir().unwrap();
         let directory = temporary.path().join("private-path-canary").join("observation");
@@ -596,7 +627,7 @@ mod tests {
 
         let error = ObservationFiles::create(&directory, request(), capture, None).err().unwrap();
 
-        assert_eq!(error.code, culprit_core::ErrorCode::Internal);
+        assert_eq!(error.code, culprit_model::ErrorCode::Internal);
         assert_eq!(CollectionStop::from_error(&error), CollectionStop::StorageFailed);
         assert_eq!(error.message, t!("collection.file_error"));
         assert_eq!(error.hint, None);
@@ -702,7 +733,7 @@ mod tests {
             files
                 .describe(CollectionDescription {
                     partition: culprit_core::telemetry::SourcePartition::Target,
-                    target: culprit_core::DatabaseIdentity::server(
+                    target: culprit_model::DatabaseIdentity::server(
                         engine_ids::MSSQL,
                         "sample",
                         "fixture.invalid",
@@ -727,7 +758,7 @@ mod tests {
                         key,
                         7,
                         CounterUnit::Count,
-                        culprit_core::MeasurementScope::Database,
+                        culprit_model::MeasurementScope::Database,
                         "native",
                         "count",
                     )),
@@ -814,7 +845,7 @@ mod tests {
             files
                 .describe(CollectionDescription {
                     partition: culprit_core::telemetry::SourcePartition::Target,
-                    target: culprit_core::DatabaseIdentity::server(
+                    target: culprit_model::DatabaseIdentity::server(
                         engine_ids::MSSQL,
                         "db",
                         "fixture.invalid",
@@ -874,7 +905,7 @@ mod tests {
         files
             .describe(CollectionDescription {
                 partition: culprit_core::telemetry::SourcePartition::Target,
-                target: culprit_core::DatabaseIdentity::server(
+                target: culprit_model::DatabaseIdentity::server(
                     engine_ids::MSSQL,
                     "sample",
                     "fixture.invalid",
@@ -889,7 +920,7 @@ mod tests {
                         population_binding: culprit_core::telemetry::QueryHistoryPopulationBinding::Unknown,
                         population_catalog: None,
                         waits: None,
-                        interval: culprit_core::telemetry::TelemetryInterval {
+                        interval: culprit_model::TelemetryInterval {
                             native_id: "1".into(),
                             from: request().bounds().unwrap().0.to_rfc3339(),
                             until: request().bounds().unwrap().1.to_rfc3339(),
@@ -902,7 +933,7 @@ mod tests {
                         .into(),
                     },
                 ),
-                continuity: culprit_core::telemetry::SourceContinuity::Unverified,
+                continuity: culprit_model::SourceContinuity::Unverified,
             })
             .unwrap();
         files.confirm_source(culprit_core::telemetry::SourceCompletion::Verified).unwrap();

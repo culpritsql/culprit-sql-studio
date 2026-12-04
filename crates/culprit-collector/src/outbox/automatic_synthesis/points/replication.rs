@@ -1,6 +1,6 @@
 //! The collector pins the same consecutive predecessors that archive replay will accept.
 use super::*;
-use culprit_core::locate_error;
+use culprit_model::locate_error;
 
 pub(super) fn select(
     conn: &Connection,

@@ -15,8 +15,9 @@ use super::{
     scheduler::{FocusedJob, Job},
     work::WorkResult,
 };
-use culprit_core::locate_error;
-use culprit_core::{Result, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::Result;
+use culprit_model::locate_error;
 
 pub(super) struct Investigations {
     targets: Vec<FleetTarget>,

@@ -261,7 +261,7 @@ async fn an_empty_partial_population_keeps_its_header_original_and_unresolved_in
     };
     snapshot.records = 0;
     snapshot.sources[0].records = 0;
-    assert_eq!(snapshot.sources[0].state, culprit_core::SourceState::Partial);
+    assert_eq!(snapshot.sources[0].state, culprit_model::SourceState::Partial);
     runtime.fixture.backend.page_tasks = Some(empty);
     let job = runtime.take_focus().await;
     let result = runtime.execute(&job).await;
@@ -338,7 +338,7 @@ async fn pending_question_reopens_with_its_exact_first_frame_context_and_pin_wit
     let journal_path = _directory.path().join("fleet");
     drop(outbox);
     drop(journal);
-    let mut outbox = Outbox::open(&path).unwrap();
+    let mut outbox = Outbox::open(crate::capture::test_capture_admission(), &path).unwrap();
     outbox.recover().await.unwrap();
     let journal = crate::fleet::FleetJournal::open(&journal_path, &inventory, "one").await.unwrap();
     assert_eq!(journal.focused_intents().await.unwrap(), vec![intent.clone()]);

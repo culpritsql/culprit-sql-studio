@@ -2,7 +2,7 @@
 use super::*;
 use crate::collection_files::ObservationFiles;
 use crate::failure::sqlite_failure;
-use culprit_core::locate_error;
+use culprit_model::locate_error;
 
 pub(super) fn request(pending: &Pending) -> Result<CollectionRequest> {
     let snapshot = pending.snapshot.as_ref().ok_or_else(|| locate_error!(integrity()))?;
@@ -26,10 +26,7 @@ impl Files {
         if !self.local_output_mutation_ready()? {
             return Ok(None);
         }
-        let id: Option<String> = self.journal.conn.query_row(
-            "SELECT observation_id FROM captures WHERE connection_pending_json IS NOT NULL AND state<>?1 ORDER BY epoch,sequence LIMIT 1",
-            [journal::encode(&OutboxCaptureState::Capturing)?], |row| row.get(0),
-        ).optional().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        let id = Journal::next_connection_control(&self.journal.conn)?;
         let Some(id) = id else { return Ok(None) };
         let pending = read_pending(&self.journal.conn, &id)?.ok_or_else(|| locate_error!(integrity()))?;
         let snapshot = pending.snapshot.as_ref().ok_or_else(|| locate_error!(integrity()))?.clone();
@@ -46,6 +43,7 @@ impl Files {
         };
         let identity = reservation.entry.identity.clone();
         let mut files = ObservationFiles::create_bound(
+            self.capture_admission.clone(),
             &reservation.directory,
             request,
             identity.clone(),
@@ -105,13 +103,9 @@ impl Files {
         self.remove_capture_files(&identity.observation_id)?;
         let charge = capture.reservation_charge()?;
         let tx = self.journal.conn.transaction().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
-        let (count, used): (u32, i64) = tx
-            .query_row("SELECT count(*),coalesce(sum(charged_bytes),0) FROM captures", [], |row| {
-                Ok((row.get(0)?, row.get(1)?))
-            })
-            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        let (count, used) = journal::capture_usage(&tx)?;
         let metadata = journal::metadata_bytes(&tx)?;
-        let used = journal::bytes_from_sql(used)?
+        let used = used
             .checked_sub(capture.charged_bytes)
             .and_then(|bytes| bytes.checked_add(charge))
             .and_then(|bytes| bytes.checked_add(metadata))
@@ -119,9 +113,7 @@ impl Files {
         if count > self.journal.limits.max_captures || used > self.journal.limits.max_bytes {
             return Err(locate_error!(problem(OutboxProblem::Capacity)));
         }
-        if tx.execute("UPDATE captures SET state=?1,charged_bytes=?2,problem=NULL,manifest_sha=NULL WHERE observation_id=?3 AND state=?4 AND source_work=?5", params![journal::encode(&OutboxCaptureState::Capturing)?,journal::bytes_to_sql(charge)?,identity.observation_id,journal::encode(&capture.state)?,journal::encode(&SourceWorkState::Quiescent)?]).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))? != 1 {
-        return Err(locate_error!(DeliveryProblem::Conflict.error()));
-    }
+        Journal::retry_connection_control(&tx, &identity.observation_id, capture.state, charge)?;
         tx.commit().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         let entry = self.journal.capture(&identity.observation_id)?;
         Ok(Reservation { entry, directory: self.directory(&identity.observation_id) })
@@ -151,9 +143,7 @@ pub(in crate::outbox) fn complete_output(
         snapshot_sha256: header.snapshot_sha256.clone(),
         archive: None,
     };
-    if tx.execute("UPDATE captures SET connection_result_json=?1,connection_pending_json=NULL WHERE observation_id=?2 AND connection_pending_json IS NOT NULL AND connection_result_json IS NULL",params![encode(&receipt)?,id]).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))? != 1 {
-        return Err(locate_error!(DeliveryProblem::Conflict.error()));
-    }
+    Journal::complete_connection_control(tx, id, &encode(&receipt)?)?;
     tx.execute(
         "DELETE FROM diagnostic_pins WHERE owner=?1 AND observation_id=?2",
         params![format!("connection-control:{id}"), id],
@@ -171,26 +161,16 @@ pub(in crate::outbox) fn archived(
 ) -> Result<Option<String>> {
     let SourceObservation::CollectorConnection(header) = &manifest.source.observation else { return Ok(None) };
     let id = &header.attempt.observation_id;
-    let row: Option<(Option<String>, String, String)> = tx
-        .query_row(
-            "SELECT connection_result_json,state,source_work FROM captures WHERE observation_id=?1",
-            [id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        )
-        .optional()
-        .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+    let row = Journal::connection_control_state(tx, id)?;
     let Some((Some(encoded), state, work)) = row else { return Ok(None) };
     let mut receipt: Receipt = journal::decode(&encoded)?;
     if receipt.output != manifest.capture || receipt.snapshot_sha256 != header.snapshot_sha256 {
         return Err(locate_error!(integrity()));
     }
     receipt.archive = Some(ArchiveReceipt { range_id: manifest.range_id.clone(), manifest_sha256: digest.into() });
-    tx.execute("UPDATE captures SET connection_result_json=?1 WHERE observation_id=?2", params![encode(&receipt)?, id])
-        .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+    Journal::save_connection_control_receipt(tx, id, &encode(&receipt)?)?;
     // Only an original positively proven empty at freeze can retire. No manifest/unknown/partial is never eligible.
-    let eligible: bool = tx
-        .query_row("SELECT connection_empty_original FROM captures WHERE observation_id=?1", [id], |row| row.get(0))
-        .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+    let eligible = Journal::is_frozen_empty_original(tx, id)?;
     let state: OutboxCaptureState = journal::decode(&state)?;
     let work: SourceWorkState = journal::decode(&work)?;
     if empty_candidate != Some(id.as_str())
@@ -201,11 +181,7 @@ pub(in crate::outbox) fn archived(
     {
         return Ok(None);
     }
-    tx.execute(
-        "UPDATE captures SET state=?1 WHERE observation_id=?2 AND state=?3",
-        params![journal::encode(&OutboxCaptureState::Evicting)?, id, journal::encode(&state)?],
-    )
-    .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+    Journal::retire_empty_connection_original(tx, id, state)?;
     Ok(Some(id.clone()))
 }
 
@@ -215,13 +191,7 @@ pub(in crate::outbox) fn preidentity_expiry(conn: &Connection, capture: &journal
     {
         return Ok(false);
     }
-    let row: (bool, Option<String>) = conn
-        .query_row(
-            "SELECT connection_empty_original,connection_result_json FROM captures WHERE observation_id=?1",
-            [&capture.identity.observation_id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+    let row = Journal::empty_connection_original_receipt(conn, &capture.identity.observation_id)?;
     let Some(encoded) = row.1 else { return Ok(false) };
     let receipt: Receipt = journal::decode(&encoded)?;
     Ok(row.0
@@ -240,7 +210,7 @@ impl Files {
         let SourceObservation::CollectorConnection(header) = &manifest.source.observation else { return Ok(None) };
         let original = match self.journal.capture(&header.attempt.observation_id) {
             Ok(original) => original,
-            Err(error) if error.detail == Some(culprit_core::ErrorDetail::Outbox(OutboxProblem::MissingCapture)) => {
+            Err(error) if error.detail == Some(culprit_model::ErrorDetail::Outbox(OutboxProblem::MissingCapture)) => {
                 return Ok(None);
             }
             Err(error) => return Err(error),
@@ -256,11 +226,7 @@ impl Files {
         Ok(Some(original.identity.observation_id))
     }
     pub(in crate::outbox) fn connection_original_is_empty(&self, id: &str) -> Result<bool> {
-        let frozen: bool = self
-            .journal
-            .conn
-            .query_row("SELECT connection_empty_original FROM captures WHERE observation_id=?1", [id], |row| row.get(0))
-            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        let frozen = Journal::is_frozen_empty_original(&self.journal.conn, id)?;
         if !frozen {
             return Ok(false);
         }

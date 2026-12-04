@@ -1,5 +1,5 @@
 use super::*;
-use culprit_core::locate_error;
+use culprit_model::locate_error;
 
 impl CompletedSnapshot {
     /// Move the original rows once into the shared model; no fake native read or warehouse wrapper is introduced.

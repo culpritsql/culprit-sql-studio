@@ -6,9 +6,10 @@ use super::{
 };
 #[cfg(test)]
 use super::{artifacts, completed_capture::ReadControl};
-use culprit_core::locate_error;
+use culprit_model::locate_error;
 mod mssql;
-use culprit_core::{Error, Result, limits::OperationHandle, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::{Error, Result, limits::OperationHandle};
 use culprit_read::cancellation::CollectionCancellation;
 
 /// Authenticated local originals, deliberately distinct from an archive EvidenceCapture. Construction is private;

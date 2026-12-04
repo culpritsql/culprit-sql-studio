@@ -89,7 +89,7 @@ pub async fn missing_stored_body_is_an_independent_gap_and_recovery_never_fills_
         assert_eq!(capture.gaps()[0].reason, EvidenceGapReason::MissingRows);
         assert_eq!(capture.source(), &source);
         assert_eq!(source.observation.snapshot().unwrap().records, 1);
-        assert_eq!(source.observation.snapshot().unwrap().sources[0].state, culprit_core::SourceState::Partial);
+        assert_eq!(source.observation.snapshot().unwrap().sources[0].state, culprit_model::SourceState::Partial);
         assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opens);
     }
 }
@@ -176,7 +176,7 @@ pub async fn insufficient_recovery_budget_and_corrupt_truncated_or_late_failing_
     fixture.replies(vec![native_rows(&fixture)]);
     let bytes = fixture.range.manifest().batches[0].bytes;
     let error = read(&fixture, Some(RecoveryPayloadBudget { max_objects: 1, max_bytes: bytes - 1 })).await.unwrap_err();
-    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Capacity)));
+    assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Capacity)));
     assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opens);
     for fault in [Fault::Corrupt, Fault::Truncate, Fault::LateError] {
         *fixture.recovery.fault.lock().unwrap() = fault;
@@ -186,14 +186,14 @@ pub async fn insufficient_recovery_budget_and_corrupt_truncated_or_late_failing_
     assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst) - opens, 3);
 }
 
-fn assert_integrity(error: culprit_core::Error, field: &str) {
-    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)), "{field}");
+fn assert_integrity(error: culprit_model::Error, field: &str) {
+    assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)), "{field}");
 }
 
 fn native_rows(fixture: &Fixture) -> Vec<Vec<Value>> {
     fixture.rows_for(EvidenceFamily::OperationalSamples)
 }
-async fn read(fixture: &Fixture, recovery: Option<RecoveryPayloadBudget>) -> culprit_core::Result<EvidenceCapture> {
+async fn read(fixture: &Fixture, recovery: Option<RecoveryPayloadBudget>) -> culprit_model::Result<EvidenceCapture> {
     let enabled = recovery.is_some();
     fixture
         .reader()

@@ -3,15 +3,14 @@ use super::sink::*;
 use crate::delivery::evidence::PreparedRange;
 use crate::failure::{io_failure, io_failure_at, sqlite_failure};
 use crate::{blocking_state::BlockingState, durable_fs, quarantine};
-use culprit_core::error::NamedRule;
-use culprit_core::locate_error;
-use culprit_core::{
-    Result,
-    telemetry::{DeliveryBacklog, DeliveryEntry, DeliveryPhase, DeliveryProblem, digest},
-};
+use culprit_core::telemetry::{DeliveryBacklog, DeliveryEntry, DeliveryPhase, digest};
 use culprit_evidence::delivery::contract::*;
 use culprit_evidence::delivery::evidence::*;
 use culprit_evidence::delivery::recovery::CommittedRange;
+use culprit_model::Result;
+use culprit_model::error::NamedRule;
+use culprit_model::error_detail::DeliveryProblem;
+use culprit_model::locate_error;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -19,7 +18,7 @@ use std::{
     sync::Arc,
 };
 
-const JOURNAL_VERSION: i64 = 1;
+const JOURNAL_VERSION: i64 = 2;
 const QUARANTINE_PAGE_ROWS: u32 = 32;
 const MAX_PENDING: u32 = 100_000;
 const JOURNAL_PAGES: u32 = 131_072;
@@ -50,10 +49,10 @@ impl HydrationPriority {
     }
 }
 const BACKLOG_QUERY: &str = "SELECT phase,count(*),min(captured_at) FROM deliveries GROUP BY phase";
-fn storage() -> culprit_core::Error {
+fn storage() -> culprit_model::Error {
     DeliveryProblem::Storage.error()
 }
-fn integrity() -> culprit_core::Error {
+fn integrity() -> culprit_model::Error {
     DeliveryProblem::Integrity.error()
 }
 fn encode(value: &impl Serialize) -> Result<String> {
@@ -69,6 +68,7 @@ pub(crate) struct State {
     pub phase: DeliveryPhase,
     pub attempt: Option<DeliveryAttempt>,
     pub retry_at_ms: i64,
+    pub retry_failures: u32,
     pub visibility_deadline_ms: Option<i64>,
     pub expected_head: Option<String>,
     pub head_known: bool,
@@ -86,6 +86,7 @@ impl Default for State {
             phase: DeliveryPhase::Captured,
             attempt: None,
             retry_at_ms: 0,
+            retry_failures: 0,
             visibility_deadline_ms: None,
             expected_head: None,
             head_known: false,
@@ -172,7 +173,7 @@ impl Journal {
             .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         if version != JOURNAL_VERSION {
             let problem = DeliveryProblem::UnsupportedSchema;
-            let error = problem.error().with_message(culprit_core::t!("delivery.journal.unsupported_format"));
+            let error = problem.error().with_message(culprit_model::t!("delivery.journal.unsupported_format"));
             return Err(locate_error!(error, "delivery.journal.format_supported"));
         }
         drop(preflight);
@@ -474,9 +475,7 @@ impl Journal {
             .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))
     }
     pub fn apply_updates(&mut self, updates: &DeliveryUpdates) -> Result<()> {
-        if updates.updates.len() > MAX_UPDATE_PAGE
-            || updates.next_cursor.len() > culprit_core::telemetry::MAX_CURSOR_BYTES
-        {
+        if updates.updates.len() > MAX_UPDATE_PAGE || updates.next_cursor.len() > culprit_protocol::MAX_CURSOR_BYTES {
             return Err(locate_error!(DeliveryProblem::Capacity.error()));
         }
         let tx = self.connection.transaction().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
@@ -752,7 +751,7 @@ mod health_tests {
             .execute("UPDATE delivery_manifests SET bytes=?1", [HydrationPriority::Historical.metadata_limit() as i64])
             .unwrap();
         let error = journal.restore(&committed[1], HydrationPriority::Historical).unwrap_err();
-        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Capacity)));
+        assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Capacity)));
         journal.restore(&committed[2], HydrationPriority::Current).unwrap();
         assert_eq!(
             journal.load(&committed[2].manifest().range_id).unwrap().manifest_digest,
@@ -834,7 +833,7 @@ mod quarantine_tests {
         drop(connection);
         let before = std::fs::read(&path).unwrap();
         let error = Journal::open(root.path(), contract()).err().unwrap();
-        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::UnsupportedSchema)));
+        assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::UnsupportedSchema)));
         assert_eq!(error.diagnostic().unwrap().locator(), Some("delivery.journal.format_supported"));
         assert_eq!(error.message, "This delivery journal uses an unsupported format.");
         assert_eq!(std::fs::read(&path).unwrap(), before);
@@ -851,7 +850,7 @@ mod quarantine_tests {
         leave_abandoned_wal(&database, 0);
         let before = sidecars(&database);
         let error = DeliveryJournal::open(&path, contract()).err().unwrap();
-        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::UnsupportedSchema)));
+        assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::UnsupportedSchema)));
         assert_eq!(error.diagnostic().unwrap().locator(), Some("delivery.journal.format_supported"));
         assert_wal_preserved(&before, &sidecars(&database));
     }
@@ -867,7 +866,7 @@ mod quarantine_tests {
         let failed_file = root.path().join("private-delivery-path-canary").join("missing");
         let cause = std::fs::File::open(&failed_file).unwrap_err();
         let error = io_failure_at(locate_error!(integrity()), &cause, &failed_file);
-        let detail = culprit_core::error::local_operation_error_detail(&error).unwrap();
+        let detail = culprit_model::error::local_operation_error_detail(&error).unwrap();
         assert!(detail.contains("private-delivery-path-canary"));
         let line = error.diagnostic().unwrap().locator().unwrap().to_owned();
         assert!(line.contains(':'));
@@ -875,10 +874,10 @@ mod quarantine_tests {
         let reported =
             operation::finish(&journal, id, entry, Ok(Err(error)), 0, DeliveryPolicy::default()).await.unwrap_err();
         assert_eq!(
-            reported.diagnostic().unwrap().class.and_then(culprit_core::error::FailureClass::storage_code),
-            cause.raw_os_error().map(culprit_core::error::StorageCode::Os)
+            reported.diagnostic().unwrap().class.and_then(culprit_model::error::FailureClass::storage_code),
+            cause.raw_os_error().map(culprit_model::error::StorageCode::Os)
         );
-        assert!(culprit_core::error::local_operation_error_detail(&reported).is_none());
+        assert!(culprit_model::error::local_operation_error_detail(&reported).is_none());
         assert!(journal.status(id).await.unwrap().quarantine_rule.is_none());
         let connection = Connection::open(path.join("delivery.sqlite3")).unwrap();
         let saved: String = connection.query_row("SELECT state FROM deliveries", [], |row| row.get(0)).unwrap();
@@ -912,7 +911,7 @@ mod quarantine_tests {
             fn delivery(&self, _: Option<&DeliveryEntry>, _: Result<DeliveryEntry>) -> Result<()> {
                 panic!("persisted quarantines are not live delivery events")
             }
-            fn source_paused(&self, _: &culprit_core::Error) -> Result<()> {
+            fn source_paused(&self, _: &culprit_model::Error) -> Result<()> {
                 unreachable!()
             }
             fn saved_quarantines(

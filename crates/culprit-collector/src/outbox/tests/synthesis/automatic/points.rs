@@ -38,7 +38,7 @@ async fn context_selection_refuses_the_excluded_original_before_pure_analysis() 
         panic!("expected an excluded original to stop automatic synthesis");
     };
     assert_eq!(primary, expected);
-    assert_eq!(code, culprit_core::ErrorCode::InvalidInput);
+    assert_eq!(code, culprit_model::ErrorCode::InvalidInput);
     assert!(seen.lock().unwrap().is_empty());
 }
 
@@ -97,7 +97,7 @@ async fn partial_originals_remain_explicit_and_changed_transaction_role_does_not
                     .unwrap()
                     .sources
                     .iter()
-                    .any(|source| source.state == culprit_core::SourceState::Partial)
+                    .any(|source| source.state == culprit_model::SourceState::Partial)
             );
         } else {
             assert!(!selected.context.contains(&original(&root, &manifests[2])), "{case:?}");
@@ -190,7 +190,7 @@ async fn cancelled_plan_replays_the_exact_point_refs_after_restart() {
     let expected = seen.lock().unwrap()[0].context.clone();
     assert_eq!(expected.len(), 4);
     drop(outbox);
-    let mut outbox = Outbox::open(&root).unwrap();
+    let mut outbox = Outbox::open(crate::capture::test_capture_admission(), &root).unwrap();
     outbox.register_automatic_synthesis(&observer, owner.handle(), ()).await.unwrap();
     let replayed = outbox.delivery().synthesize_pending(&observer, owner.handle(), ()).await.unwrap();
     assert!(matches!(replayed, SynthesisTurn::Committed { .. }));
@@ -322,7 +322,7 @@ async fn a_route_without_a_qualified_native_database_epoch_retains_no_cross_capt
             // A genuine unresolved original can retain its rows with a partial scope; it cannot lend
             // independent points a missing native recovery/process generation through the route name.
             header.epoch = None;
-            header.coverage.state = culprit_core::SourceState::Partial;
+            header.coverage.state = culprit_model::SourceState::Partial;
             header.coverage.complete_scope = false;
             let SourcePartition::InstanceLocal { epoch, .. } = &mut fixture.source.partition else { panic!() };
             *epoch = None;
@@ -451,8 +451,8 @@ async fn unrelated_commit_wait_does_not_import_transaction_metadata_actor_or_xmi
 
 #[tokio::test]
 async fn worker_admits_the_authenticated_catalog_rows_before_calling_the_analyzer() {
-    use culprit_core::DatabaseIdentity;
     use culprit_evidence::analytical::test_support::{MssqlSchemaCatalogCase, mssql_schema_catalog_evidence};
+    use culprit_model::DatabaseIdentity;
 
     let full = culprit_portable_roster::builtin_roster;
     for (foreign, roster) in [
@@ -549,10 +549,10 @@ async fn narrowed_worker_cannot_retire_the_installed_full_roster_job() {
     assert!(seen.lock().unwrap().is_empty());
 
     drop(outbox);
-    let mut outbox = Outbox::open(&root).unwrap();
+    let mut outbox = Outbox::open(crate::capture::test_capture_admission(), &root).unwrap();
     let owner = OperationGuard::new(budget.timeout).unwrap();
     let error = outbox.register_automatic_synthesis(&narrow, owner.handle(), ()).await.unwrap_err();
-    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Conflict)));
+    assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Conflict)));
     assert_eq!(counts(&outbox).await, queued);
     install(&mut outbox, &full).await;
     let SynthesisTurn::Committed { primary, queue_retired: true, .. } = turn(&outbox, &full).await else {
@@ -777,7 +777,7 @@ async fn frozen_plan_checks_the_later_eof_before_disclosing_the_first_owner() {
     assert_eq!(corrupt_frozen_plan(Some(Arc::new(roster))).await, saved);
 }
 
-async fn corrupt_frozen_plan(roster: Option<Arc<culprit_core::Roster>>) -> culprit_core::ErrorCode {
+async fn corrupt_frozen_plan(roster: Option<Arc<culprit_model::Roster>>) -> culprit_model::ErrorCode {
     use culprit_evidence::analytical::test_support::{self, QueryCohortCase};
     let temporary = tempfile::tempdir().unwrap();
     let (root, mut outbox) = box_at(&temporary);
@@ -894,7 +894,7 @@ async fn fresh_context_checks_verified_row_links_before_disclosing_the_primary_o
     let revision = DiagnosticRevision::between(None, episode, at).unwrap().unwrap();
     assert!(matches!(
         turn(&outbox, &observer).await,
-        SynthesisTurn::Failed { code: culprit_core::ErrorCode::InvalidInput, .. }
+        SynthesisTurn::Failed { code: culprit_model::ErrorCode::InvalidInput, .. }
     ));
 
     let step = digest(b"synthetic missing original row");

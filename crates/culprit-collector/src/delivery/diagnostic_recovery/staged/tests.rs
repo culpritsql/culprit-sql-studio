@@ -19,7 +19,7 @@ fn staged_refusals_distinguish_manifest_checkpoint_intent_and_transition_rules()
     source.observation = SourceObservation::Diagnostics(description.clone());
     let mut references = ObservationReferences::default();
     let mut seen = BTreeSet::new();
-    let mut check = |error: culprit_core::Error, expected| {
+    let mut check = |error: culprit_model::Error, expected| {
         let rule = error.diagnostic().unwrap().locator().unwrap();
         assert_eq!(rule, expected);
         assert!(seen.insert(rule.to_owned()), "{rule}");
@@ -99,9 +99,14 @@ fn staged_refusals_distinguish_manifest_checkpoint_intent_and_transition_rules()
         "delivery.staged_diagnostics.source_read_intent_focus",
     );
     let mut wrong_namespace = source.clone();
-    wrong_namespace.target =
-        culprit_core::DatabaseIdentity::server(source.target.engine(), "other_database", "fixture.invalid", 1433, None)
-            .into();
+    wrong_namespace.target = culprit_model::DatabaseIdentity::server(
+        source.target.engine(),
+        "other_database",
+        "fixture.invalid",
+        1433,
+        None,
+    )
+    .into();
     check(
         validate_foreign_parent_intent(&fixture.intent, &wrong_namespace).unwrap_err(),
         "delivery.staged_diagnostics.foreign_parent_namespace_matches",
@@ -149,7 +154,7 @@ fn staged_refusals_distinguish_manifest_checkpoint_intent_and_transition_rules()
     }
 }
 
-fn assert_rule(error: culprit_core::Error, expected: &str) {
+fn assert_rule(error: culprit_model::Error, expected: &str) {
     assert_eq!(error.diagnostic().and_then(|diagnostic| diagnostic.locator()), Some(expected));
 }
 

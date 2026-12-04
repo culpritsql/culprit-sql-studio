@@ -10,8 +10,9 @@ use super::work::Checkpoint;
 use super::work::WorkResult;
 use super::work::parse_time;
 use chrono::{DateTime, TimeDelta, Utc};
-use culprit_core::locate_error;
-use culprit_core::{Result, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::Result;
+use culprit_model::locate_error;
 use culprit_read::cancellation::CollectionCancellation;
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
@@ -124,7 +125,7 @@ pub(super) async fn step(
     work::completed(job, capture, None, more)
 }
 impl Scan {
-    fn validate(&self, job: &Job, database: Option<&culprit_core::DatabaseIdentity>, policy: &Policy) -> Result<()> {
+    fn validate(&self, job: &Job, database: Option<&culprit_model::DatabaseIdentity>, policy: &Policy) -> Result<()> {
         let (from, until) = self.request.bounds()?;
         if self.request.budget != job.schedule.budget
             || self.request.limit != DISCOVERY_PAGE_ROWS.min(job.schedule.budget.page_rows)

@@ -47,7 +47,11 @@ pub async fn absent_finding_or_change_rows_remain_missing_and_changed_details_or
             }
             fixture.replies(vec![rows]);
             let error = fixture.reader().read_capture(&fixture.range, &[family], budget(), None).await.unwrap_err();
-            assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)), "{column}");
+            assert_eq!(
+                error.detail,
+                Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
+                "{column}"
+            );
         }
     }
 }

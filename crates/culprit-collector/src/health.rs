@@ -3,11 +3,12 @@ mod http;
 mod synthesis;
 #[cfg(test)]
 pub(crate) mod tests;
-use culprit_core::locate_error;
-use culprit_core::{
-    Result, SourceState,
+use culprit_core::telemetry::*;
+use culprit_model::SourceState;
+use culprit_model::locate_error;
+use culprit_model::{
+    Result,
     error::{ErrorDiagnostic, FailureClass, StorageCode},
-    telemetry::*,
 };
 pub use http::HealthServer;
 use std::{
@@ -194,7 +195,7 @@ impl CollectorHealth {
     pub fn source_paused(&self) -> Result<()> {
         self.with(|state| state.source_fenced = true)
     }
-    pub fn source_refused(&self, error: &culprit_core::Error) -> Result<()> {
+    pub fn source_refused(&self, error: &culprit_model::Error) -> Result<()> {
         self.with(|state| {
             state.source_fenced = true;
             state.record_failure("collection", error.diagnostic());
@@ -222,7 +223,7 @@ impl CollectorHealth {
             Ok(_) => state.deliveries = state.deliveries.saturating_add(1),
             Err(error) => {
                 let name = match error.detail {
-                    Some(culprit_core::ErrorDetail::Delivery(problem)) => serde_json::to_value(problem)
+                    Some(culprit_model::ErrorDetail::Delivery(problem)) => serde_json::to_value(problem)
                         .ok()
                         .and_then(|v| v.as_str().map(str::to_owned))
                         .unwrap_or_else(|| "unknown".into()),
@@ -426,6 +427,6 @@ fn write_quarantines(body: &mut impl std::io::Write, owner: &str, counts: &Quara
     Ok(())
 }
 
-fn metric_error() -> culprit_core::Error {
+fn metric_error() -> culprit_model::Error {
     DeliveryProblem::Capacity.error()
 }

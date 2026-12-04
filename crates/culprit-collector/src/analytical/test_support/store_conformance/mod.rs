@@ -37,7 +37,7 @@ impl CatalogView {
         self.0.digest()
     }
 
-    pub fn get(&self, stream: TelemetryStream) -> culprit_core::Result<&dyn RowProjection> {
+    pub fn get(&self, stream: TelemetryStream) -> culprit_model::Result<&dyn RowProjection> {
         self.0.schema(stream)
     }
 

@@ -10,7 +10,7 @@ use crate::fleet::scheduler::FocusedJob;
 use crate::fleet::scheduler::Outcome;
 use crate::fleet::storage::CaptureStorage;
 use crate::fleet::work;
-use culprit_core::locate_error;
+use culprit_model::locate_error;
 use culprit_read::cancellation::CollectionCancellation;
 
 struct ReadyInvestigation {
@@ -114,7 +114,7 @@ impl Investigations {
                 let issue = stopped_issue(
                     CollectionStop::from_error(&error),
                     Some(error.code),
-                    error.detail == Some(culprit_core::ErrorDetail::Outbox(OutboxProblem::Capacity)),
+                    error.detail == Some(culprit_model::ErrorDetail::Outbox(OutboxProblem::Capacity)),
                 );
                 // Persist the owner receipt before failure classification can stop the fleet for uncertain closure.
                 record_attempt(
@@ -362,7 +362,7 @@ async fn record_attempt(
 
 fn stopped_issue(
     stopped: CollectionStop,
-    code: Option<culprit_core::ErrorCode>,
+    code: Option<culprit_model::ErrorCode>,
     capacity: bool,
 ) -> DiagnosticAnalysisIssue {
     if capacity {
@@ -392,7 +392,7 @@ fn withheld(job: &FocusedJob, issue: &DiagnosticAnalysisIssue) -> Result<WorkRes
 
 fn failed(
     job: &FocusedJob,
-    error: culprit_core::Error,
+    error: culprit_model::Error,
     attempt: Option<CaptureIdentity>,
     source_work: SourceWorkState,
 ) -> Result<WorkResult> {

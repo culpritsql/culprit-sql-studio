@@ -1,6 +1,6 @@
 use super::*;
 use crate::failure::sqlite_failure;
-use culprit_core::locate_error;
+use culprit_model::locate_error;
 mod rows;
 pub(super) use rows::RowSelection;
 use rows::referenced_rows;
@@ -432,13 +432,13 @@ impl Files {
         let context = frame.context();
         if !context.has_qualified_local_owner()
             || frame.native().database_writable.is_none()
-            || frame.native().scope != culprit_core::MeasurementScope::Database
+            || frame.native().scope != culprit_model::MeasurementScope::Database
             || original.source.target.database().is_none()
             || original.source.target.engine() != culprit_core::engine_ids::MSSQL
             || original.source.source != culprit_core::source_id::SESSIONS
         {
-            return Err(locate_error!(culprit_core::Error::new(
-                culprit_core::ErrorCode::Unsupported,
+            return Err(locate_error!(culprit_model::Error::new(
+                culprit_model::ErrorCode::Unsupported,
                 culprit_core::message!("collection.unsupported"),
             )));
         }
@@ -574,7 +574,7 @@ impl Files {
                     && coverage.records > 0
                     && matches!(
                         coverage.state,
-                        culprit_core::SourceState::Collected | culprit_core::SourceState::Partial
+                        culprit_model::SourceState::Collected | culprit_model::SourceState::Partial
                     )
             });
             positive.then(|| (row.reference, source.clone(), row.row))

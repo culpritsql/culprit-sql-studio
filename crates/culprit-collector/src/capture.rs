@@ -1,19 +1,18 @@
 //! One bounded observation. Source ownership, cancellation and file completion have one controller.
-use culprit_core::locate_error;
+use culprit_model::locate_error;
 use culprit_read::cancellation::CollectionCancellation;
 mod writer;
 use crate::outbox::CaptureLease;
-use culprit_core::{
-    Error, Result,
-    error::ErrorDiagnostic,
-    telemetry::{
-        CaptureIdentity, CollectionBudget, CollectionManifest, CollectionRead, CollectionRequest, CollectionStatus,
-        CollectionStop, DiagnosticInvestigationIntent, DiagnosticInvestigationLineage, SourceShutdown, TelemetrySource,
-        TelemetryStream,
-    },
+use culprit_admission::SourceGate;
+use culprit_core::telemetry::{
+    CollectionManifest, CollectionRead, CollectionRequest, CollectionStatus, DiagnosticInvestigationIntent,
+    DiagnosticInvestigationLineage, TelemetrySource,
 };
-use culprit_read::admission::SourceGate;
-use std::{collections::HashSet, path::Path, time::Duration};
+use culprit_model::CaptureIdentity;
+use culprit_model::error_detail::CollectionStop;
+use culprit_model::{Error, Result, error::ErrorDiagnostic};
+use culprit_protocol::{CollectionBudget, SourceShutdown, TelemetryStream};
+use std::{collections::HashSet, path::Path, sync::Arc, time::Duration};
 use tokio::time::Instant;
 use writer::ObservationWriter;
 
@@ -94,8 +93,26 @@ impl CollectionAdmissionWindow {
     }
 }
 
+/// Composition supplies the roster that can admit the source of a capture.
+pub trait CaptureAdmission: Send + Sync {
+    fn require(&self, id: &culprit_model::EngineId) -> Result<culprit_model::Engine>;
+}
+
+impl CaptureAdmission for culprit_model::Roster {
+    fn require(&self, id: &culprit_model::EngineId) -> Result<culprit_model::Engine> {
+        Self::require(self, id)
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn test_capture_admission() -> Arc<dyn CaptureAdmission> {
+    Arc::new(culprit_portable_roster::builtin_roster())
+}
+
 #[async_trait::async_trait]
 pub trait SourceFactory: Send + Sync {
+    fn capture_admission(&self) -> Arc<dyn CaptureAdmission>;
+
     /// Manual captures have no fleet reservation. An admitted factory retains its original absolute bounds.
     fn admission_window(&self) -> Option<CollectionAdmissionWindow> {
         None
@@ -120,7 +137,7 @@ pub async fn collect_once(
     output: &Path,
     cancellation: &CollectionCancellation,
 ) -> Result<CollectionManifest> {
-    let capture = culprit_read::admission::observation_identity()?;
+    let capture = culprit_admission::observation_identity()?;
     collect(admission, factory, request, output, capture, cancellation, None).await
 }
 
@@ -154,7 +171,15 @@ pub async fn collect_diagnosed(
     }
     let window = factory.admission_window();
     let binding = lease.as_deref().and_then(CaptureLease::binding_seal);
-    let files = ObservationWriter::create(output.to_owned(), request.clone(), capture, investigation, binding).await?;
+    let files = ObservationWriter::create(
+        factory.capture_admission(),
+        output.to_owned(),
+        request.clone(),
+        capture,
+        investigation,
+        binding,
+    )
+    .await?;
     collect_prepared(admission, factory, request, files, cancellation, lease, window).await
 }
 
@@ -237,8 +262,8 @@ async fn collect_prepared(
         }
         Err(error) => {
             let manifest = files.finish(queries, metrics, Some(CaptureStop::from_error(error.clone()))).await?;
-            if matches!(error.code, culprit_core::ErrorCode::Timeout | culprit_core::ErrorCode::QueryFailed)
-                && matches!(error.detail, Some(culprit_core::ErrorDetail::CollectionStopped(_)))
+            if matches!(error.code, culprit_model::ErrorCode::Timeout | culprit_model::ErrorCode::QueryFailed)
+                && matches!(error.detail, Some(culprit_model::ErrorDetail::CollectionStopped(_)))
             {
                 Ok(manifest)
             } else {
@@ -343,7 +368,7 @@ async fn collect_stream(
                 let invalid = CollectionStop::InvalidPage;
                 let error = if next.is_empty() {
                     Some(locate_error!(invalid.error(), "capture.stream.cursor_present"))
-                } else if next.len() > culprit_core::telemetry::MAX_CURSOR_BYTES {
+                } else if next.len() > culprit_protocol::MAX_CURSOR_BYTES {
                     Some(locate_error!(invalid.error(), "capture.stream.cursor_bounded"))
                 } else if !visited.insert(next.clone()) {
                     Some(locate_error!(invalid.error(), "capture.stream.cursor_advances"))

@@ -1,28 +1,27 @@
 //! Existing fenced recovery writer, composed over the sole immutable recovery reader.
-use culprit_core::locate_error;
 use culprit_evidence::delivery::{mutations::*, recovery::*};
+use culprit_model::locate_error;
 pub mod provider;
 mod recovery;
 #[cfg(test)]
 pub(crate) mod tests;
 use super::recovery::*;
-use culprit_core::{
-    Result,
-    telemetry::{DeliveryProblem, digest},
-};
+use culprit_core::telemetry::digest;
 use culprit_evidence::delivery::{
     contract::*,
     coverage::coverage_key,
     evidence::*,
     object_store::{ObjectRecoveryReader, encode, read_bytes, state::*, transport::*, validate_payload},
 };
+use culprit_model::Result;
+use culprit_model::error_detail::DeliveryProblem;
 use sha2::{Digest, Sha256};
 use std::{path::Path, sync::Arc};
 use tokio::io::AsyncReadExt;
-fn integrity() -> culprit_core::Error {
+fn integrity() -> culprit_model::Error {
     DeliveryProblem::Integrity.error()
 }
-fn transport_error() -> culprit_core::Error {
+fn transport_error() -> culprit_model::Error {
     DeliveryProblem::Transport.error()
 }
 pub struct ObjectRecoveryStore {

@@ -1,6 +1,6 @@
 mod planning;
 use super::*;
-use culprit_core::locate_error;
+use culprit_model::locate_error;
 pub(super) use planning::qualify;
 mod tasks;
 mod writers;

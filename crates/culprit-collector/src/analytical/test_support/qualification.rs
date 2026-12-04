@@ -6,7 +6,8 @@ use crate::{
 };
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::telemetry::MssqlQuestion;
-use culprit_core::{ComponentVersion, RecipeQualificationGap, Result};
+use culprit_core::{ComponentVersion, RecipeQualificationGap};
+use culprit_model::Result;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -158,6 +159,10 @@ impl NativeQualificationSource for QualificationFixture {
 }
 #[async_trait::async_trait]
 impl SourceFactory for QualificationFixture {
+    fn capture_admission(&self) -> std::sync::Arc<dyn crate::capture::CaptureAdmission> {
+        crate::capture::test_capture_admission()
+    }
+
     async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
         assert!(self.source.matches_request(request).is_ok());
         Ok(self.telemetry_source())

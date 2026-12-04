@@ -1,6 +1,6 @@
 //! Original incident evidence can owe independent finite questions, even after its wait is quiet.
 use super::*;
-use culprit_core::locate_error;
+use culprit_model::locate_error;
 
 pub(in crate::diagnostics) fn qualify(
     input: &DiagnosticInput,

@@ -2,7 +2,7 @@
 use super::*;
 use crate::failure::sqlite_failure;
 use crate::outbox::{Files, RevisionAuthority, investigations};
-use culprit_core::locate_error;
+use culprit_model::locate_error;
 use rusqlite::{Connection, OptionalExtension, params};
 
 const MAX_QUALIFICATION_BINDINGS: u32 = 256;
@@ -35,15 +35,7 @@ impl Files {
         {
             return Err(locate_error!(integrity()));
         }
-        let manifest_sha: Option<String> = self
-            .journal
-            .conn
-            .query_row(
-                "SELECT manifest_sha FROM captures WHERE observation_id=?1",
-                [&capture.identity.observation_id],
-                |row| row.get(0),
-            )
-            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        let manifest_sha = self.journal.manifest_seal(&capture.identity.observation_id)?;
         if capture.identity != captured.capture().capture
             || manifest_sha.as_deref() != Some(captured.capture().manifest_sha256.as_str())
         {
@@ -191,10 +183,7 @@ fn save_binding(conn: &Connection, binding: &Binding) -> Result<()> {
     Ok(())
 }
 fn enforce_capacity(conn: &Connection, max_bytes: u64) -> Result<()> {
-    let captures: i64 = conn
-        .query_row("SELECT coalesce(sum(charged_bytes),0) FROM captures", [], |row| row.get(0))
-        .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
-    let total = crate::outbox::journal::bytes_from_sql(captures)?
+    let total = crate::outbox::journal::capture_bytes(conn)?
         .checked_add(crate::outbox::journal::metadata_bytes(conn)?)
         .ok_or_else(|| locate_error!(capacity()))?;
     if total > max_bytes {
@@ -227,6 +216,10 @@ fn decode(json: &str) -> Result<Binding> {
     binding.id()?;
     Ok(binding)
 }
-fn capacity() -> culprit_core::Error {
+fn capacity() -> culprit_model::Error {
     problem(OutboxProblem::Capacity)
 }
+
+pub(in crate::outbox) const SCHEMA: &str = "
+CREATE TABLE qualifications(connection TEXT NOT NULL,recipe_id TEXT NOT NULL,binding_json TEXT NOT NULL,charged_bytes INTEGER NOT NULL CHECK(charged_bytes>=0),PRIMARY KEY(connection,recipe_id));
+";

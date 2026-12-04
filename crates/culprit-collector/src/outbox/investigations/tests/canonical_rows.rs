@@ -74,7 +74,12 @@ fn activity_inputs_and_direct_references_use_verified_originals_when_same_length
     for partial in [false, true] {
         for direct_reference in [false, true] {
             let root = tempfile::tempdir().unwrap();
-            let mut files = Files::create(&root.path().join("outbox"), Default::default()).unwrap();
+            let mut files = Files::create(
+                crate::capture::test_capture_admission(),
+                &root.path().join("outbox"),
+                Default::default(),
+            )
+            .unwrap();
             let capture = baseline(&mut files, vec![activity("42")], !partial, 0);
             let original = files.diagnostic_input(&capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).unwrap();
             assert_eq!(original.rows.len(), 1);
@@ -96,7 +101,7 @@ fn activity_inputs_and_direct_references_use_verified_originals_when_same_length
             assert!(fired.load(Ordering::SeqCst), "the actual post-hash journal boundary must be exercised");
             stop_rewriting(&mut files);
             let error = files.diagnostic_input(&capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).unwrap_err();
-            assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Outbox(OutboxProblem::Integrity)));
+            assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Outbox(OutboxProblem::Integrity)));
             assert_eq!(files.journal.capture(&capture.observation_id).unwrap().state, OutboxCaptureState::Quarantined);
         }
     }
@@ -105,7 +110,9 @@ fn activity_inputs_and_direct_references_use_verified_originals_when_same_length
 #[test]
 fn a_shared_owner_never_resigns_a_changed_counter_under_the_original_manifest_receipt() {
     let root = tempfile::tempdir().unwrap();
-    let mut files = Files::create(&root.path().join("outbox"), Default::default()).unwrap();
+    let mut files =
+        Files::create(crate::capture::test_capture_admission(), &root.path().join("outbox"), Default::default())
+            .unwrap();
     let fixture = culprit_evidence::analytical::test_support::shared_investigation_fixture();
     let CollectionTarget::Shared(resource) = fixture.owner_source.target.clone() else { panic!() };
     let capture = shared::seal(
@@ -219,7 +226,9 @@ fn focused(files: &mut Files, request_state: PageWaitRequestState, with_row: boo
 #[test]
 fn a_focused_partial_point_keeps_its_original_body_and_parent_after_the_post_hash_race() {
     let root = tempfile::tempdir().unwrap();
-    let mut files = Files::create(&root.path().join("outbox"), Default::default()).unwrap();
+    let mut files =
+        Files::create(crate::capture::test_capture_admission(), &root.path().join("outbox"), Default::default())
+            .unwrap();
     let capture = focused(&mut files, PageWaitRequestState::SameStatement, true);
     let original = files.diagnostic_input(&capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).unwrap();
     let path = body(&files, &capture);
@@ -227,7 +236,7 @@ fn a_focused_partial_point_keeps_its_original_body_and_parent_after_the_post_has
     let replay = files.diagnostic_input(&capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).unwrap();
     assert!(fired.load(Ordering::SeqCst));
     assert_eq!(replay.source, original.source);
-    assert_eq!(replay.source.observation.snapshot().unwrap().sources[0].state, culprit_core::SourceState::Partial);
+    assert_eq!(replay.source.observation.snapshot().unwrap().sources[0].state, culprit_model::SourceState::Partial);
     assert_original(&replay.rows[0], &original.rows[0], &changed);
     stop_rewriting(&mut files);
     assert!(files.diagnostic_reference(&original.rows[0].reference).is_err());
@@ -238,7 +247,9 @@ fn a_focused_partial_point_keeps_its_original_body_and_parent_after_the_post_has
 fn missing_changed_and_empty_focus_results_remain_exact_empty_points_not_original_rows() {
     for request in [PageWaitRequestState::Missing, PageWaitRequestState::Changed, PageWaitRequestState::Unverified] {
         let root = tempfile::tempdir().unwrap();
-        let mut files = Files::create(&root.path().join("outbox"), Default::default()).unwrap();
+        let mut files =
+            Files::create(crate::capture::test_capture_admission(), &root.path().join("outbox"), Default::default())
+                .unwrap();
         let capture = focused(&mut files, request, false);
         let input = files.diagnostic_input(&capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).unwrap();
         assert!(input.rows.is_empty());
@@ -263,11 +274,19 @@ fn missing_changed_and_empty_focus_results_remain_exact_empty_points_not_origina
 #[test]
 fn restored_originals_stay_on_their_checksummed_journal_path_without_reopening_local_artifacts() {
     let root = tempfile::tempdir().unwrap();
-    let mut original = Files::create(&root.path().join("original"), Default::default()).unwrap();
+    let mut original =
+        Files::create(crate::capture::test_capture_admission(), &root.path().join("original"), Default::default())
+            .unwrap();
     let capture = baseline(&mut original, vec![activity("42")], false, 0);
     let input = original.diagnostic_input(&capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).unwrap();
     let store = digest(b"controlled-recovery-owner");
-    let mut restored = Files::create_remote(&root.path().join("cold"), Default::default(), &store).unwrap();
+    let mut restored = Files::create_remote(
+        crate::capture::test_capture_admission(),
+        &root.path().join("cold"),
+        Default::default(),
+        &store,
+    )
+    .unwrap();
     restored
         .restore_diagnostic_input(RestoredInput {
             store_id: store,
@@ -308,7 +327,9 @@ fn restored_originals_stay_on_their_checksummed_journal_path_without_reopening_l
 #[test]
 fn unconfirmed_native_work_cannot_publish_a_buffer_and_generic_cached_runtime_cannot_enter_the_question_queue() {
     let root = tempfile::tempdir().unwrap();
-    let mut files = Files::create(&root.path().join("outbox"), Default::default()).unwrap();
+    let mut files =
+        Files::create(crate::capture::test_capture_admission(), &root.path().join("outbox"), Default::default())
+            .unwrap();
     let capture = baseline(&mut files, vec![activity("42")], true, 0);
     files
         .journal
@@ -326,7 +347,9 @@ fn unconfirmed_native_work_cannot_publish_a_buffer_and_generic_cached_runtime_ca
     assert_eq!(state.source_work, SourceWorkState::Unconfirmed);
     assert_eq!(state.state, OutboxCaptureState::Quarantined);
 
-    let mut unrelated = Files::create(&root.path().join("unrelated"), Default::default()).unwrap();
+    let mut unrelated =
+        Files::create(crate::capture::test_capture_admission(), &root.path().join("unrelated"), Default::default())
+            .unwrap();
     let (source, rows) = culprit_evidence::analytical::test_support::cached_runtime_evidence_cases().pop().unwrap();
     let capture = shared::seal(
         &mut unrelated,

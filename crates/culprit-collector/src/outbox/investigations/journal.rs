@@ -1,6 +1,19 @@
 use super::*;
 use crate::failure::sqlite_failure;
-use culprit_core::locate_error;
+use culprit_model::locate_error;
+
+pub(in crate::outbox) fn pin_focus(
+    tx: &Transaction<'_>,
+    capture: &str,
+    prerequisites: impl IntoIterator<Item = String>,
+) -> Result<()> {
+    let owner = format!("focus:{capture}");
+    for parent in prerequisites {
+        tx.execute("INSERT INTO diagnostic_pins VALUES(?1,?2)", params![owner, parent])
+            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+    }
+    Ok(())
+}
 
 pub(in crate::outbox) fn prepare_commit(
     tx: &Transaction<'_>,
@@ -181,10 +194,7 @@ fn complete_step(
         .query_row("SELECT limits_json FROM metadata", [], |row| row.get::<_, String>(0))
         .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))
         .and_then(|json| decode(&json))?;
-    let captures: i64 = tx
-        .query_row("SELECT coalesce(sum(charged_bytes),0) FROM captures", [], |row| row.get(0))
-        .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
-    let bytes = super::super::journal::bytes_from_sql(captures)?
+    let bytes = super::super::journal::capture_bytes(tx)?
         .checked_add(super::super::journal::metadata_bytes(tx)?)
         .ok_or_else(|| locate_error!(problem(OutboxProblem::Capacity)))?;
     if bytes > limits.max_bytes {
@@ -350,3 +360,13 @@ pub(in crate::outbox) fn is_pinned(conn: &rusqlite::Connection, observation_id: 
     })
     .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))
 }
+
+pub(in crate::outbox) const SCHEMA: &str = "
+CREATE TABLE diagnostic_inputs(observation_id TEXT PRIMARY KEY,controller_version INTEGER NOT NULL,parent_json TEXT NOT NULL,source_json TEXT NOT NULL,connection TEXT NOT NULL,acknowledged INTEGER NOT NULL CHECK(acknowledged IN(0,1)),restored_json TEXT,charged_bytes INTEGER NOT NULL CHECK(charged_bytes>=0),restored_sha TEXT,evidence_only INTEGER NOT NULL DEFAULT 0 CHECK(evidence_only IN(0,1)),lineage_json TEXT,original_history_json TEXT);
+CREATE TABLE diagnostic_heads(controller_key TEXT PRIMARY KEY,controller_version INTEGER NOT NULL,observation_id TEXT NOT NULL,checkpoint_json TEXT NOT NULL,capture_json TEXT NOT NULL);
+CREATE TABLE diagnostic_original_groups(group_key TEXT PRIMARY KEY,observation_id TEXT NOT NULL,row_ordinal INTEGER NOT NULL CHECK(row_ordinal>=0),charged_bytes INTEGER NOT NULL CHECK(charged_bytes>=0));
+CREATE TABLE diagnostic_episodes(controller_key TEXT NOT NULL,episode_id TEXT NOT NULL,revision TEXT NOT NULL,episode_json TEXT NOT NULL,PRIMARY KEY(controller_key,episode_id));
+CREATE TABLE diagnostic_pins(owner TEXT NOT NULL,observation_id TEXT NOT NULL,PRIMARY KEY(owner,observation_id));
+CREATE INDEX diagnostic_pin_capture ON diagnostic_pins(observation_id);
+CREATE TABLE diagnostic_steps(observation_id TEXT PRIMARY KEY,input_id TEXT NOT NULL,controller_key TEXT NOT NULL,expected_head TEXT,step_id TEXT NOT NULL,update_json TEXT,update_digest TEXT NOT NULL,result_json TEXT,archived INTEGER NOT NULL DEFAULT 0 CHECK(archived IN(0,1)),UNIQUE(input_id,step_id));
+";

@@ -12,12 +12,13 @@ use crate::collection_files::ObservationFiles;
 use crate::delivery::evidence::PreparedRange;
 use async_trait::async_trait;
 use culprit_core::engine_ids;
-use culprit_core::{Result, telemetry::*};
+use culprit_core::telemetry::*;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::evidence::*;
 use culprit_evidence::delivery::receipts::ReceiptPage;
 use culprit_evidence::delivery::recovery::RecoveryRead as _;
 use culprit_evidence::delivery::{mutations::*, recovery::*};
+use culprit_model::Result;
 use std::{
     path::Path,
     sync::{
@@ -88,7 +89,7 @@ impl culprit_evidence::delivery::recovery::RecoveryRead for Transfers {
     async fn load(&self, id: &str) -> Result<RangeManifest> {
         self.store.load(id).await
     }
-    async fn capture_manifest(&self, capture: &culprit_core::telemetry::CaptureIdentity) -> Result<RangeManifest> {
+    async fn capture_manifest(&self, capture: &culprit_model::CaptureIdentity) -> Result<RangeManifest> {
         self.store.capture_manifest(capture).await
     }
     async fn open_object(&self, batch: &PayloadObject) -> Result<RecoveryReader> {
@@ -148,7 +149,7 @@ pub(super) fn quiet_activity(root: &Path) -> PreparedRange {
     };
     let source = CollectionDescription {
         partition: culprit_core::telemetry::SourcePartition::Target,
-        target: culprit_core::DatabaseIdentity::server(engine_ids::MSSQL, "db", "fixture.invalid", 1433, None).into(),
+        target: culprit_model::DatabaseIdentity::server(engine_ids::MSSQL, "db", "fixture.invalid", 1433, None).into(),
         source: "activity".into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::plain_activity(ActivitySnapshotDescription {
@@ -158,7 +159,7 @@ pub(super) fn quiet_activity(root: &Path) -> PreparedRange {
             observed_from: "2020-01-01T06:00:00Z".into(),
             observed_until: "2020-01-01T06:00:01Z".into(),
             at: "2020-01-01T06:00:00Z".into(),
-            scope: culprit_core::MeasurementScope::Database,
+            scope: culprit_model::MeasurementScope::Database,
             native_rows: 0,
             observations: 0,
             coverage: StateSourceCoverage::collected("activity".into(), 0),
@@ -185,7 +186,7 @@ fn empty_query_history(root: &Path) -> PreparedRange {
     };
     let source = CollectionDescription {
         partition: culprit_core::telemetry::SourcePartition::Target,
-        target: culprit_core::DatabaseIdentity::server(engine_ids::MSSQL, "db", "fixture.invalid", 1433, None).into(),
+        target: culprit_model::DatabaseIdentity::server(engine_ids::MSSQL, "db", "fixture.invalid", 1433, None).into(),
         source: "query-store".into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::QueryHistory(QueryHistoryDescription {
@@ -241,7 +242,7 @@ pub(super) fn empty_diagnostics_for_version(
     };
     let source = CollectionDescription {
         partition: culprit_core::telemetry::SourcePartition::Target,
-        target: culprit_core::DatabaseIdentity::server(engine_ids::MSSQL, "db", "fixture.invalid", 1433, None).into(),
+        target: culprit_model::DatabaseIdentity::server(engine_ids::MSSQL, "db", "fixture.invalid", 1433, None).into(),
         source: DIAGNOSTICS_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::Diagnostics(DiagnosticCaptureDescription {
@@ -353,7 +354,13 @@ async fn an_unavailable_pending_index_does_not_block_already_committed_analytica
         pending_unavailable: AtomicBool::new(true),
         pending_calls: AtomicUsize::new(0),
     };
-    let mut outbox = Outbox::create_remote(&root.path().join("outbox"), OutboxLimits::default(), store.id()).unwrap();
+    let mut outbox = Outbox::create_remote(
+        crate::capture::test_capture_admission(),
+        &root.path().join("outbox"),
+        OutboxLimits::default(),
+        store.id(),
+    )
+    .unwrap();
     outbox.recover().await.unwrap();
     let mut archive = DeliveryJournal::create(&root.path().join("archive"), contract()).unwrap();
     let mut analytical = DeliveryJournal::create(&root.path().join("analytical"), contract()).unwrap();
@@ -375,7 +382,7 @@ async fn an_unavailable_pending_index_does_not_block_already_committed_analytica
                 match result {
                     Ok(entry) => published |= matches!(entry.phase, DeliveryPhase::Published | DeliveryPhase::Retired),
                     Err(error) => {
-                        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Transport)))
+                        assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Transport)))
                     }
                 }
                 Ok(())
@@ -414,7 +421,13 @@ async fn metadata_backpressure_keeps_bounded_verified_candidates_without_repeate
         pending_unavailable: AtomicBool::new(false),
         pending_calls: AtomicUsize::new(0),
     };
-    let mut outbox = Outbox::create_remote(&root.path().join("outbox"), OutboxLimits::default(), store.id()).unwrap();
+    let mut outbox = Outbox::create_remote(
+        crate::capture::test_capture_admission(),
+        &root.path().join("outbox"),
+        OutboxLimits::default(),
+        store.id(),
+    )
+    .unwrap();
     outbox.recover().await.unwrap();
     let mut archive = DeliveryJournal::create(&root.path().join("archive"), contract()).unwrap();
     let mut analytical = DeliveryJournal::create(&root.path().join("analytical"), contract()).unwrap();
@@ -484,7 +497,13 @@ async fn cold_recovery_admits_fresh_commits_without_traversing_the_historical_ba
     }
     let newest = head.unwrap();
     let sink = FileTelemetrySink::create(&root.path().join("sink"), contract(), store.clone()).unwrap();
-    let mut outbox = Outbox::create_remote(&root.path().join("outbox"), OutboxLimits::default(), store.id()).unwrap();
+    let mut outbox = Outbox::create_remote(
+        crate::capture::test_capture_admission(),
+        &root.path().join("outbox"),
+        OutboxLimits::default(),
+        store.id(),
+    )
+    .unwrap();
     outbox.recover().await.unwrap();
     let mut archive = DeliveryJournal::create(&root.path().join("archive"), contract()).unwrap();
     let mut analytical = DeliveryJournal::create(&root.path().join("analytical"), contract()).unwrap();

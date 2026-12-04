@@ -86,7 +86,7 @@ pub async fn changed_native_handles_module_metadata_fingerprints_versions_or_key
         let error = fixture.reader().read_capture(&fixture.range, FAMILY, budget(), None).await.unwrap_err();
         assert_eq!(
             error.detail,
-            Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
+            Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
             "{column}{pointer}"
         );
         assert!(matches!(*fixture.recovery.fault.lock().unwrap(), Fault::Stall));
@@ -188,7 +188,7 @@ pub async fn recovery_hydration_cannot_repair_a_changed_native_definition_receip
             )
             .await
             .unwrap_err();
-        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+        assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
         assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), reads_before);
         assert!(matches!(*fixture.recovery.fault.lock().unwrap(), Fault::None));
     }

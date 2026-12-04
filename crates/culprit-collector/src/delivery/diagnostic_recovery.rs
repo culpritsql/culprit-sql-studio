@@ -1,12 +1,13 @@
 //! Diagnostic recovery retains the entire working set and exact original receipt references, not one latest episode.
 use super::recovery::RecoveryStore;
-use culprit_core::locate_error;
-use culprit_core::{Result, telemetry::*};
+use culprit_core::telemetry::*;
 use culprit_evidence::delivery::evidence::RangeManifest;
 use culprit_evidence::delivery::evidence::range_id_for;
 use culprit_evidence::delivery::recovery::CommittedRange;
 use culprit_evidence::delivery::recovery::RecoveryRead;
 use culprit_evidence::delivery::recovery::RecoveryRecords;
+use culprit_model::Result;
+use culprit_model::locate_error;
 use std::collections::{BTreeMap, BTreeSet};
 mod originals;
 mod replication_pressure;
@@ -581,7 +582,7 @@ async fn read_positions(
     Ok((output, references))
 }
 
-fn invalid() -> culprit_core::Error {
+fn invalid() -> culprit_model::Error {
     DeliveryProblem::Integrity.error()
 }
 

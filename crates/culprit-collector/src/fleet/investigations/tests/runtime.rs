@@ -168,7 +168,7 @@ impl Runtime {
         self.try_execute(job).await.unwrap()
     }
 
-    pub(super) async fn try_execute(&mut self, job: &FocusedJob) -> culprit_core::Result<WorkResult> {
+    pub(super) async fn try_execute(&mut self, job: &FocusedJob) -> culprit_model::Result<WorkResult> {
         let admitted = AdmittedBackend::new(&self.fixture.backend, Instant::now());
         self.investigations
             .execute(
@@ -346,7 +346,8 @@ async fn admitted_missing_focus_keeps_lineage_and_original_after_terminal_retire
     let Harness { _directory: directory, inventory, outbox, journal, backend, .. } = runtime.fixture;
     drop(outbox);
     drop(journal);
-    let mut reopened = Outbox::open(&directory.path().join("outbox")).unwrap();
+    let mut reopened =
+        Outbox::open(crate::capture::test_capture_admission(), &directory.path().join("outbox")).unwrap();
     let recovered = reopened.recover().await.unwrap();
     assert_eq!((recovered.interrupted, recovered.quarantined, recovered.source_debts), (0, 0, 0));
     assert_eq!(reopened.diagnostic_evidence(intent.focus.parent()).await.unwrap(), original);

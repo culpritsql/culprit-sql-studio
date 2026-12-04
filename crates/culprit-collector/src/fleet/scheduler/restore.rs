@@ -2,7 +2,7 @@
 use super::checkpoint::{maximum_focus_delay, maximum_job_delay, valid_wall};
 use super::*;
 use chrono::{DateTime, Utc};
-use culprit_core::locate_error;
+use culprit_model::locate_error;
 use std::collections::BTreeSet;
 
 #[derive(Default)]

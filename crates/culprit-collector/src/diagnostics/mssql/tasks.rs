@@ -1,7 +1,7 @@
 //! Paired populations name their exact original frame in the authenticated source manifest before acquisition.
 use super::*;
-use culprit_core::locate_error;
 use culprit_core::telemetry::MssqlDiagnosticFocus;
+use culprit_model::locate_error;
 use culprit_read::cancellation::CollectionCancellation;
 
 pub(crate) async fn resolve_original_activity(

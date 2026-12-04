@@ -49,13 +49,13 @@ pub async fn exact_shared_native_counter_inputs_keep_scope_instances_clocks_and_
             else {
                 panic!()
             };
-            assert_eq!(set.scope, culprit_core::MeasurementScope::Server);
+            assert_eq!(set.scope, culprit_model::MeasurementScope::Server);
             let field = &set.counters[0];
             assert_eq!(
                 field.value.integer(),
                 Some(if case == PerformanceCounterCase::MeasuredZero { 0 } else { 9_007_199_254_740_993 })
             );
-            assert_eq!(field.reset, culprit_core::ResetMarker::Unknown);
+            assert_eq!(field.reset, culprit_model::ResetMarker::Unknown);
             assert_eq!(set.ratios.len(), 2);
             assert_ne!(set.ratios[0].numerator, set.ratios[1].numerator);
             assert_eq!(set.ratios[0].observed_at.is_none(), case == PerformanceCounterCase::ClockUnavailable);
@@ -132,7 +132,7 @@ pub async fn changed_value_native_type_instance_or_read_clock_cannot_borrow_orig
             )
             .await
             .unwrap_err();
-        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)), "{pointer}");
+        assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)), "{pointer}");
         assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opened);
     }
 }
@@ -190,7 +190,7 @@ pub async fn selected_database_counters_restore_only_original_native_database_pr
                 panic!()
             };
             assert_eq!(set.identity.qualifiers["database_guid"], "private-database-guid-canary");
-            assert_eq!(set.scope, culprit_core::MeasurementScope::Database);
+            assert_eq!(set.scope, culprit_model::MeasurementScope::Database);
             assert_eq!(set.counters[0].value.integer(), Some(9_007_199_254_740_993));
         }
         assert_eq!(capture.metrics().recovery_objects, 0);
@@ -236,7 +236,7 @@ pub async fn original_governor_sets_roundtrip_native_ids_nullable_context_and_ex
             assert!(resource_governor_fits_source(set, &source));
             let metadata = MssqlResourceGovernorCounterSet::from_sample(set).unwrap().context();
             assert_eq!(metadata.native_pool_id.as_deref(), if case == Case::Unmapped { None } else { Some("2") });
-            assert!(set.counters.iter().all(|counter| counter.reset == culprit_core::ResetMarker::Unknown));
+            assert!(set.counters.iter().all(|counter| counter.reset == culprit_model::ResetMarker::Unknown));
             if !matches!(case, Case::Zero | Case::UnknownNativeType) {
                 assert!(set.counters.iter().any(|counter| counter.value.integer() == Some(9_007_199_254_740_993)));
             }
@@ -298,6 +298,6 @@ pub async fn changed_common_base_cannot_reinterpret_an_authenticated_original_fr
         )
         .await
         .unwrap_err();
-    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+    assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
     assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opened);
 }

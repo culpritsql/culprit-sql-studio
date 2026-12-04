@@ -41,7 +41,7 @@ async fn a_complete_original_history_prefix_cannot_skip_its_unread_suffix() {
     .await
     .unwrap();
     assert_eq!(first.event.status, CollectionStatus::Complete);
-    assert_eq!(first.event.native_coverage, Some(culprit_core::SourceState::Partial));
+    assert_eq!(first.event.native_coverage, Some(culprit_model::SourceState::Partial));
     assert!(matches!(first.outcome, scheduler::Outcome::Failed));
     assert_eq!(first.source, Some(original.clone()));
     let checkpoint = journal.load(&job.key).await.unwrap();
@@ -73,7 +73,7 @@ async fn a_complete_original_history_prefix_cannot_skip_its_unread_suffix() {
     .await
     .unwrap();
     assert!(matches!(retry.outcome, scheduler::Outcome::Complete));
-    assert_eq!(retry.event.native_coverage, Some(culprit_core::SourceState::Collected));
+    assert_eq!(retry.event.native_coverage, Some(culprit_model::SourceState::Collected));
     let checkpoint = journal.load(&job.key).await.unwrap();
     assert!(checkpoint.pending.is_none());
     assert_eq!(checkpoint.last_until.as_deref(), Some("2020-01-01T06:01:00+00:00"));

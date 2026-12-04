@@ -326,6 +326,7 @@ async fn large_pending_original_cold_restore_keeps_selected_ordinal_and_cancelle
     let head = store.diagnostic_heads(None, 10).await.unwrap().heads.remove(0);
     let cold_directory = tempfile::tempdir().unwrap();
     let mut cold = crate::outbox::Outbox::create_remote(
+        crate::capture::test_capture_admission(),
         &cold_directory.path().join("outbox"),
         OutboxLimits::default(),
         store.id(),

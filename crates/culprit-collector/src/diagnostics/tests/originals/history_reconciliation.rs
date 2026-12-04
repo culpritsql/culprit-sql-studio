@@ -182,7 +182,7 @@ async fn more_than_4096_groups_across_intervals_archive_restart_and_reconcile_th
     drop(harness.outbox);
     drop(owner);
     let owner = store.acquire().await.unwrap();
-    harness.outbox = Outbox::open(&harness.path).unwrap();
+    harness.outbox = Outbox::open(crate::capture::test_capture_admission(), &harness.path).unwrap();
     assert_eq!(harness.outbox.recover().await.unwrap().source_debts, 0);
     let high = store.recover(None, 1).await.unwrap().high_sequence;
     harness.outbox.begin_remote_epoch(owner.fence(), high).await.unwrap();
@@ -405,7 +405,7 @@ async fn archive_acknowledgement_between_absence_snapshot_and_commit_defers_then
     let absent = [(key, None)].into_iter().collect();
     let error =
         fixture.harness.outbox.complete_original_history(&capture.observation_id, absent, witness).await.unwrap_err();
-    assert!(matches!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Conflict))));
+    assert!(matches!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Conflict))));
     let pending = fixture.harness.outbox.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap().unwrap();
     assert_eq!(pending.parent.capture, capture);
     assert!(pending.original_history.is_none());
@@ -466,7 +466,7 @@ async fn a_new_committed_group_invalidates_older_absence_even_while_local_histor
     let absent = [(key, None)].into_iter().collect();
     let error =
         fixture.harness.outbox.complete_original_history(&capture.observation_id, absent, witness).await.unwrap_err();
-    assert!(matches!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Conflict))));
+    assert!(matches!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Conflict))));
     let pending = fixture.harness.outbox.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap().unwrap();
     assert_eq!(pending.parent.capture, capture);
     assert!(pending.original_history.is_none());
@@ -533,7 +533,7 @@ async fn only_authenticated_retired_priors_supply_old_first_identity_to_a_new_re
     edited_update.historical_episodes = edited.historical_episodes.clone();
     let captures = fixture.harness.outbox.status(20, None).await.unwrap().captures;
     let error = fixture.harness.outbox.commit_diagnostics(edited, edited_update).await.unwrap_err();
-    assert!(matches!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Conflict))));
+    assert!(matches!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Conflict))));
     assert_eq!(fixture.harness.outbox.status(20, None).await.unwrap().captures, captures);
     fixture.harness.outbox.commit_diagnostics(*input, update).await.unwrap();
     let next = fixture.harness.revisions(&capture).await.remove(0).episode;

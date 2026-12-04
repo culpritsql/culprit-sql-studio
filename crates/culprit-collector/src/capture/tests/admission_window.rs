@@ -43,6 +43,10 @@ impl Drop for ActiveRead {
 }
 #[async_trait::async_trait]
 impl SourceFactory for AdmittedFactory {
+    fn capture_admission(&self) -> std::sync::Arc<dyn crate::capture::CaptureAdmission> {
+        crate::capture::test_capture_admission()
+    }
+
     fn admission_window(&self) -> Option<CollectionAdmissionWindow> {
         Some(self.window)
     }
@@ -112,9 +116,10 @@ fn factory(request: &CollectionRequest, authentication_delay: Duration, close: C
 }
 async fn prepared(path: &Path, request: &CollectionRequest) -> ObservationWriter {
     ObservationWriter::create(
+        crate::capture::test_capture_admission(),
         path.into(),
         request.clone(),
-        culprit_read::admission::observation_identity().unwrap(),
+        culprit_admission::observation_identity().unwrap(),
         None,
         None,
     )
@@ -210,13 +215,23 @@ fn late_source_lease_write_withholds_observe_and_closes_the_created_source_once(
     storage_runtime().block_on(async {
         let directory = tempfile::tempdir().unwrap();
         let request = request();
-        let mut outbox =
-            crate::outbox::Outbox::create(&directory.path().join("outbox"), OutboxLimits::default()).unwrap();
+        let mut outbox = crate::outbox::Outbox::create(
+            crate::capture::test_capture_admission(),
+            &directory.path().join("outbox"),
+            OutboxLimits::default(),
+        )
+        .unwrap();
         let mut lease = outbox.reserve("fixture", &request).await.unwrap();
-        let files =
-            ObservationWriter::create(lease.directory().into(), request.clone(), lease.identity().clone(), None, None)
-                .await
-                .unwrap();
+        let files = ObservationWriter::create(
+            crate::capture::test_capture_admission(),
+            lease.directory().into(),
+            request.clone(),
+            lease.identity().clone(),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
         let factory = factory(&request, Duration::ZERO, Close::QuietAfter(Duration::ZERO));
         let probe = factory.probe.clone();
         let gate = SourceGate::default();

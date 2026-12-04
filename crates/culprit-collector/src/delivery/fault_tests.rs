@@ -9,13 +9,12 @@ use super::tests::contract;
 use super::tests::prepared;
 use super::tests::problem;
 use async_trait::async_trait;
-use culprit_core::{
-    Result,
-    telemetry::{DeliveryPhase, DeliveryProblem},
-};
+use culprit_core::telemetry::DeliveryPhase;
 use culprit_evidence::delivery::evidence::RangeManifest;
 use culprit_evidence::delivery::receipts::ReceiptPage;
 use culprit_evidence::delivery::{mutations::*, recovery::*};
+use culprit_model::Result;
+use culprit_model::error_detail::DeliveryProblem;
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
@@ -71,7 +70,7 @@ impl RecoveryStore for CrashStore {
     async fn captured_range(
         &self,
         range: &culprit_core::telemetry::CapturedRange,
-    ) -> Result<Option<culprit_core::telemetry::CaptureIdentity>> {
+    ) -> Result<Option<culprit_model::CaptureIdentity>> {
         self.inner.captured_range(range).await
     }
 
@@ -88,7 +87,7 @@ impl culprit_evidence::delivery::recovery::RecoveryRead for CrashStore {
     async fn load(&self, id: &str) -> Result<culprit_evidence::delivery::evidence::RangeManifest> {
         self.inner.load(id).await
     }
-    async fn capture_manifest(&self, capture: &culprit_core::telemetry::CaptureIdentity) -> Result<RangeManifest> {
+    async fn capture_manifest(&self, capture: &culprit_model::CaptureIdentity) -> Result<RangeManifest> {
         self.inner.capture_manifest(capture).await
     }
     async fn open_object(
@@ -523,7 +522,7 @@ fn quarantine_crash_child() {
     tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
         let journal = DeliveryJournal::open(&path, contract()).unwrap();
         let entry = journal.load(&id).await.unwrap();
-        let error = culprit_core::locate_error!(DeliveryProblem::Integrity.error(), "delivery.test.receipt_matches");
+        let error = culprit_model::locate_error!(DeliveryProblem::Integrity.error(), "delivery.test.receipt_matches");
         let failure = super::operation::finish(&journal, &id, entry, Ok(Err(error)), 0, DeliveryPolicy::default())
             .await
             .unwrap_err();

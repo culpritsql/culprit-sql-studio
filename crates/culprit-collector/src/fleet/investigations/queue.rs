@@ -9,7 +9,7 @@ use crate::fleet::scheduler::Scheduler;
 use crate::fleet::scheduler::state_failed;
 use crate::fleet::storage::CaptureStorage;
 use crate::outbox::DiagnosticInputState;
-use culprit_core::locate_error;
+use culprit_model::locate_error;
 use culprit_read::cancellation::CollectionCancellation;
 use std::{collections::BTreeSet, time::Duration};
 
@@ -396,7 +396,7 @@ impl Investigations {
                         Err(error)
                             if storage.recovery.is_some()
                                 && error.detail
-                                    == Some(culprit_core::ErrorDetail::Outbox(OutboxProblem::MissingCapture)) =>
+                                    == Some(culprit_model::ErrorDetail::Outbox(OutboxProblem::MissingCapture)) =>
                         {
                             false
                         }

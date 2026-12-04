@@ -1,14 +1,14 @@
 //! The same executable recovery contract runs against every native object provider.
 use super::ObjectRecoveryStore;
 use crate::delivery::recovery::RecoveryStore;
-use culprit_core::telemetry::DeliveryProblem;
 use culprit_evidence::delivery::object_store::transport::*;
 use culprit_evidence::delivery::{mutations::RecoveryWrite as _, recovery::RecoveryRead as _};
+use culprit_model::error_detail::DeliveryProblem;
 use std::sync::Arc;
 use tokio::io::AsyncReadExt;
 const DOWNLOAD_CHUNK_BYTES: usize = culprit_evidence::delivery::object_store::bridge::DOWNLOAD_CHUNK_BYTES;
-fn typed(error: culprit_core::Error) -> DeliveryProblem {
-    let Some(culprit_core::ErrorDetail::Delivery(problem)) = error.detail else { panic!("typed delivery failure") };
+fn typed(error: culprit_model::Error) -> DeliveryProblem {
+    let Some(culprit_model::ErrorDetail::Delivery(problem)) = error.detail else { panic!("typed delivery failure") };
     problem
 }
 pub async fn verify_recovery_contract(transport: Arc<dyn ObjectTransport>) {
@@ -89,7 +89,7 @@ fn empty_range(
     };
     let source = CollectionDescription {
         partition: culprit_core::telemetry::SourcePartition::Target,
-        target: culprit_core::DatabaseIdentity::server(
+        target: culprit_model::DatabaseIdentity::server(
             culprit_core::engine_ids::MSSQL,
             "db",
             "fixture.invalid",

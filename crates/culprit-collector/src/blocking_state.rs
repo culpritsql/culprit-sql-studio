@@ -1,6 +1,6 @@
 //! A stateful blocking operation keeps its ownership until its worker ends, even when its caller is retired.
-use culprit_core::locate_error;
-use culprit_core::{Error, Result};
+use culprit_model::locate_error;
+use culprit_model::{Error, Result};
 use std::sync::Arc;
 use tokio::sync::{Mutex, OwnedMutexGuard};
 pub(crate) struct BlockingState<S> {
@@ -51,7 +51,7 @@ impl<S: Send + 'static> BlockingAccess<S> {
         T: Send + 'static,
     {
         let worker_failure = self.worker_failure;
-        let language = culprit_core::i18n::current();
+        let language = culprit_model::i18n::current();
         let ownership = WorkerOwnership { access: self, _guard: guard };
         // Consume the whole ownership value; disjoint closure capture must not strand the guard outside the worker.
         tokio::task::spawn_blocking(move || ownership.execute(&language.code, operation))
@@ -67,7 +67,7 @@ struct WorkerOwnership<S, G> {
 }
 impl<S, G> WorkerOwnership<S, G> {
     fn execute<T>(mut self, language: &str, operation: impl FnOnce(&mut S) -> Result<T>) -> Result<T> {
-        culprit_core::i18n::scope(language, || operation(&mut self.access.state))
+        culprit_model::i18n::scope(language, || operation(&mut self.access.state))
     }
 }
 
@@ -77,7 +77,9 @@ mod tests {
 
     #[tokio::test]
     async fn worker_results_and_errors_inherit_the_scoped_callers_language() {
-        use culprit_core::{ErrorDetail, i18n, telemetry::DeliveryProblem};
+        use culprit_core::i18n;
+        use culprit_model::ErrorDetail;
+        use culprit_model::error_detail::DeliveryProblem;
         let state = BlockingState::new((), || DeliveryProblem::Storage.error());
         let language =
             i18n::scope_async("fr", state.run(|| |_: &mut ()| Ok(i18n::current().code.clone()))).await.unwrap();
@@ -94,7 +96,7 @@ mod tests {
     #[tokio::test(flavor = "current_thread")]
     async fn a_retired_caller_cannot_block_timers_or_let_a_later_operation_overtake_its_worker() {
         let state = BlockingState::new(Vec::<&'static str>::new(), || {
-            culprit_core::telemetry::DeliveryProblem::Storage.error()
+            culprit_model::error_detail::DeliveryProblem::Storage.error()
         });
         let (entered, started) = tokio::sync::oneshot::channel();
         let (release, waiting) = std::sync::mpsc::channel();

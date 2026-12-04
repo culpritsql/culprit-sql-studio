@@ -28,7 +28,7 @@ pub async fn separate_compilation_reads_preserve_exact_counters_native_namespace
             rows[0][column] = json!(details.to_string());
             fixture.replies(vec![rows]);
             let error = fixture.reader().read_capture(&fixture.range, FAMILY, budget(), None).await.unwrap_err();
-            assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+            assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
         }
     }
 }
@@ -83,6 +83,6 @@ pub async fn compilation_policy_requires_complete_authenticated_sql_and_rejects_
         .read_capture(&fixture.range, FAMILY, options, Some(fixture.recovery.as_ref()))
         .await
         .unwrap_err();
-    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+    assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
     assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), before);
 }

@@ -3,11 +3,10 @@ use super::completed_capture::ReadControl;
 use super::{CompletedCaptureBudget, CompletedQualificationOriginal, Outbox, OutboxDelivery, problem, storage};
 use crate::capture;
 use crate::capture::SourceFactory;
-use culprit_core::locate_error;
-use culprit_core::{
-    RecipeQualificationGap, RecipeQualificationState, RecipeQualificationSummary, Result, telemetry::*,
-};
-use culprit_read::admission::SourceGate;
+use culprit_admission::SourceGate;
+use culprit_core::{RecipeQualificationGap, RecipeQualificationState, RecipeQualificationSummary, telemetry::*};
+use culprit_model::Result;
+use culprit_model::locate_error;
 use culprit_read::cancellation::CollectionCancellation;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -358,6 +357,6 @@ fn summary(recipe: &RecipeDescriptor, manifest: &CollectionManifest) -> Result<R
         gaps: vec![],
     })
 }
-fn integrity() -> culprit_core::Error {
+fn integrity() -> culprit_model::Error {
     problem(OutboxProblem::Integrity)
 }

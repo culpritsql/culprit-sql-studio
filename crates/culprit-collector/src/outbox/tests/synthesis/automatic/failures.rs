@@ -65,7 +65,7 @@ async fn a_roster_only_change_keeps_committed_analysis_and_does_not_run_new_asse
     assert_eq!(seen.lock().unwrap().len(), 1);
     drop(outbox);
 
-    let mut outbox = Outbox::open(&root).unwrap();
+    let mut outbox = Outbox::open(crate::capture::test_capture_admission(), &root).unwrap();
     install(&mut outbox, &narrow).await;
     assert!(matches!(turn(&outbox, &narrow).await, SynthesisTurn::Idle));
     assert_eq!(seen.lock().unwrap().len(), 1);
@@ -194,7 +194,7 @@ async fn an_actual_local_deadline_is_a_durable_failed_job_without_expiring_the_o
     }
     let SynthesisTurn::Failed { primary, code } = synthesis.await.unwrap() else { panic!() };
     assert_eq!(primary, original(&root, &first));
-    assert_eq!(code, culprit_core::ErrorCode::Timeout);
+    assert_eq!(code, culprit_model::ErrorCode::Timeout);
     assert!(!owner.handle().is_cancelled());
     assert!(!owner.handle().remaining().is_zero());
     assert_eq!(delivery.synthesis_backlog(owner.handle(), ()).await.unwrap().failure_watermark.total, 1);
@@ -257,7 +257,7 @@ async fn failed_original_archival_and_restart_retire_capture_markers_without_era
     assert_eq!(state.failure_watermark.latest.as_ref().unwrap().primary, original);
     assert!(matches!(turn(&outbox, &automatic).await, SynthesisTurn::Idle));
     drop(outbox);
-    let mut outbox = Outbox::open(&root).unwrap();
+    let mut outbox = Outbox::open(crate::capture::test_capture_admission(), &root).unwrap();
     let changed = AutomaticSynthesis::new(
         Arc::new(NewRules(QueueAnalysis { seen: Arc::new(Mutex::new(vec![])), cancel: None })),
         CompletedCaptureBudget::default(),

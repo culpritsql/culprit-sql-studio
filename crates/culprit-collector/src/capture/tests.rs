@@ -16,6 +16,10 @@ struct Source(Arc<Lifecycle>);
 
 #[async_trait::async_trait]
 impl SourceFactory for Factory {
+    fn capture_admission(&self) -> std::sync::Arc<dyn crate::capture::CaptureAdmission> {
+        crate::capture::test_capture_admission()
+    }
+
     async fn open(&self, _: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
         Ok(Box::new(Source(self.0.clone())))
     }
@@ -26,7 +30,7 @@ impl TelemetrySource for Source {
         self.0.entered.notify_one();
         Ok(CollectionDescription {
             partition: culprit_core::telemetry::SourcePartition::Target,
-            target: culprit_core::DatabaseIdentity::server(
+            target: culprit_model::DatabaseIdentity::server(
                 culprit_core::engine_ids::MSSQL,
                 "fixture",
                 "localhost",
@@ -67,9 +71,10 @@ async fn cancellation_closes_native_work_before_waiting_for_stalled_artifact_io(
         budget: CollectionBudget::default(),
     };
     let files = ObservationWriter::create(
+        crate::capture::test_capture_admission(),
         directory.path().join("capture"),
         request.clone(),
-        culprit_read::admission::observation_identity().unwrap(),
+        culprit_admission::observation_identity().unwrap(),
         None,
         None,
     )

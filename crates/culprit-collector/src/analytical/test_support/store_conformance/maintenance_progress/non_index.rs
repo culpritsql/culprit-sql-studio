@@ -80,7 +80,7 @@ pub async fn non_index_command_work_counter_and_original_request_tampering_fail_
                 .unwrap_err();
             assert_eq!(
                 error.detail,
-                Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
+                Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
                 "{pointer}"
             );
             assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), before);
@@ -116,7 +116,7 @@ pub async fn non_index_public_header_cannot_replace_original_count_focus_role_or
             .read_capture(&fixture.range, FAMILY, EvidenceReadBudget::default(), None)
             .await
             .unwrap_err();
-        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)), "{pointer}");
+        assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)), "{pointer}");
         assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), before);
     }
 }

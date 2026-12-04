@@ -1,11 +1,11 @@
 //! Blocking artifact I/O has one owner and cannot occupy the runtime that cancels native source work.
 use super::{CaptureResult, CaptureStop};
 use crate::collection_files::ObservationFiles;
-use culprit_core::locate_error;
-use culprit_core::{
-    Result,
-    telemetry::{CaptureIdentity, CollectionRequest, CollectionStop, DiagnosticInvestigationLineage, ReadWorkMetrics},
-};
+use culprit_core::telemetry::{CollectionRequest, DiagnosticInvestigationLineage, ReadWorkMetrics};
+use culprit_model::CaptureIdentity;
+use culprit_model::Result;
+use culprit_model::error_detail::CollectionStop;
+use culprit_model::locate_error;
 use std::{path::PathBuf, sync::Arc};
 use tokio::sync::Mutex;
 
@@ -15,6 +15,7 @@ pub(super) struct ObservationWriter {
 }
 impl ObservationWriter {
     pub async fn create(
+        admission: Arc<dyn super::CaptureAdmission>,
         directory: PathBuf,
         request: CollectionRequest,
         capture: CaptureIdentity,
@@ -22,7 +23,7 @@ impl ObservationWriter {
         binding: Option<crate::outbox::saved_binding::SavedBindingSeal>,
     ) -> Result<Self> {
         let files = tokio::task::spawn_blocking(move || {
-            ObservationFiles::create_bound(&directory, request, capture, investigation, binding)
+            ObservationFiles::create_bound(admission, &directory, request, capture, investigation, binding)
         })
         .await
         .map_err(|_| locate_error!(CollectionStop::StorageFailed.error()))??;
@@ -63,7 +64,8 @@ impl ObservationWriter {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_core::telemetry::{CollectionBudget, CollectionSelection, CollectionStatus};
+    use culprit_core::telemetry::{CollectionSelection, CollectionStatus};
+    use culprit_protocol::CollectionBudget;
 
     #[tokio::test(flavor = "current_thread")]
     async fn stalled_storage_keeps_cancellation_timers_live_and_cannot_write_after_finalization() {
@@ -77,9 +79,10 @@ mod tests {
             budget: CollectionBudget::default(),
         };
         let writer = ObservationWriter::create(
+            crate::capture::test_capture_admission(),
             directory.path().join("capture"),
             request,
-            culprit_read::admission::observation_identity().unwrap(),
+            culprit_admission::observation_identity().unwrap(),
             None,
             None,
         )

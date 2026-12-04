@@ -18,12 +18,23 @@ struct SharedInvestigation {
 impl SharedInvestigation {
     fn new() -> Self {
         let root = tempfile::tempdir().unwrap();
-        let files = Files::create(&root.path().join("outbox"), OutboxLimits::default()).unwrap();
+        let files = Files::create(
+            crate::capture::test_capture_admission(),
+            &root.path().join("outbox"),
+            OutboxLimits::default(),
+        )
+        .unwrap();
         Self::from_files(root, files)
     }
 
     fn with_recovery(root: tempfile::TempDir, store: &dyn RecoveryStore, fence: &Fence) -> Self {
-        let mut files = Files::create_remote(&root.path().join("outbox"), OutboxLimits::default(), store.id()).unwrap();
+        let mut files = Files::create_remote(
+            crate::capture::test_capture_admission(),
+            &root.path().join("outbox"),
+            OutboxLimits::default(),
+            store.id(),
+        )
+        .unwrap();
         files.recover().unwrap();
         files.begin_remote_epoch(fence, 0).unwrap();
         Self::from_files(root, files)
@@ -264,7 +275,7 @@ fn shared_input_keeps_immutable_lineage_and_the_original_database_head_after_res
     let expected = input.checkpoint.clone();
     let path = fixture.root.path().join("outbox");
     drop(fixture.files);
-    let mut reopened = Files::open(&path).unwrap();
+    let mut reopened = Files::open(crate::capture::test_capture_admission(), &path).unwrap();
     reopened.recover().unwrap();
     let input = reopened.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).unwrap().unwrap();
     assert_eq!(input.parent.capture, focused);
@@ -340,7 +351,7 @@ async fn offline_shared_result_updates_only_the_original_database_checkpoint() {
         fixture.files.diagnostic_input(&focused.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).unwrap().source;
     let path = fixture.root.path().join("outbox");
     drop(fixture.files);
-    let mut outbox = crate::outbox::Outbox::open(&path).unwrap();
+    let mut outbox = crate::outbox::Outbox::open(crate::capture::test_capture_admission(), &path).unwrap();
     outbox.recover().await.unwrap();
     let policy = crate::diagnostics::DiagnosticPolicies::for_activity(
         "fixture",
@@ -504,7 +515,13 @@ async fn cold_shared_inputs_authenticate_and_cache_both_originals_without_revivi
         stage_and_commit(&store, ownership.fence(), head.as_deref(), &prepared).await.unwrap();
     }
     let cold_path = fixture.root.path().join("cold");
-    let mut cold = crate::outbox::Outbox::create_remote(&cold_path, OutboxLimits::default(), store.id()).unwrap();
+    let mut cold = crate::outbox::Outbox::create_remote(
+        crate::capture::test_capture_admission(),
+        &cold_path,
+        OutboxLimits::default(),
+        store.id(),
+    )
+    .unwrap();
     cold.recover().await.unwrap();
     let head = original_database_head(store.diagnostic_heads(None, 10).await.unwrap(), fixture.intent.focus.target());
     cold.restore_diagnostics(
@@ -532,7 +549,7 @@ async fn cold_shared_inputs_authenticate_and_cache_both_originals_without_revivi
     for reference in [fixture.intent.focus.parent(), owner] {
         assert_eq!(
             cold.diagnostic_evidence(reference).await.unwrap_err().detail,
-            Some(culprit_core::ErrorDetail::Outbox(OutboxProblem::MissingCapture))
+            Some(culprit_model::ErrorDetail::Outbox(OutboxProblem::MissingCapture))
         );
     }
     let policies = crate::diagnostics::DiagnosticPolicies::for_activity(
@@ -585,7 +602,7 @@ async fn cold_shared_inputs_authenticate_and_cache_both_originals_without_revivi
     assert_eq!(head.range_id, committed.manifest().range_id);
     assert!(!store.diagnostic_input_pending(&pending.parent, DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap());
     drop(cold);
-    let mut reopened = crate::outbox::Outbox::open(&cold_path).unwrap();
+    let mut reopened = crate::outbox::Outbox::open(crate::capture::test_capture_admission(), &cold_path).unwrap();
     reopened.recover().await.unwrap();
     assert!(reopened.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap().is_none());
     assert_eq!(

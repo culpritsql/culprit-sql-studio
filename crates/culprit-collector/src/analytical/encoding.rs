@@ -1,7 +1,5 @@
 //! One bounded temporary batch at a time. Only complete native EOF verification creates an upload capability.
 use crate::failure::{io_failure, io_failure_at, ownership_failure};
-use culprit_core::locate_error;
-use culprit_core::{Result, telemetry::DeliveryProblem};
 use culprit_evidence::analytical::{
     ProjectionCatalog,
     envelope::Envelope,
@@ -12,6 +10,9 @@ use culprit_evidence::delivery::contract::MAX_RANGE_BYTES;
 use culprit_evidence::delivery::recovery::CommittedRange;
 use culprit_evidence::delivery::recovery::RecoveryRead;
 use culprit_evidence::delivery::recovery::RecoveryRecords;
+use culprit_model::Result;
+use culprit_model::error_detail::DeliveryProblem;
+use culprit_model::locate_error;
 use sha2::{Digest, Sha256};
 use std::{
     fs,
@@ -181,17 +182,17 @@ impl EncodedBatch {
         &self.path
     }
 }
-fn invalid() -> culprit_core::Error {
+fn invalid() -> culprit_model::Error {
     DeliveryProblem::Integrity.error()
 }
-fn storage() -> culprit_core::Error {
+fn storage() -> culprit_model::Error {
     DeliveryProblem::Storage.error()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_core::error::{FailureClass, IoFailure, StorageCode, local_operation_error_detail};
+    use culprit_model::error::{FailureClass, IoFailure, StorageCode, local_operation_error_detail};
 
     #[test]
     fn a_failed_spool_file_create_keeps_the_native_error() {

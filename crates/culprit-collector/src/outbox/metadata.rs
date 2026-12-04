@@ -8,9 +8,9 @@ use super::{
     },
     journal, problem, read_identity,
 };
-use crate::failure::sqlite_failure;
-use culprit_core::locate_error;
-use culprit_core::{Result, limits::OperationHandle, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::locate_error;
+use culprit_model::{Result, limits::OperationHandle};
 use std::path::Path;
 
 /// Only the original journal/manifest owner may construct this value. It carries no native result rows.
@@ -53,9 +53,9 @@ impl Outbox {
             return Err(locate_error!(DeliveryProblem::InvalidContract.error()));
         }
         let directory = directory.to_owned();
-        let language = culprit_core::i18n::current();
+        let language = culprit_model::i18n::current();
         tokio::task::spawn_blocking(move || {
-            culprit_core::i18n::scope(&language.code, || {
+            culprit_model::i18n::scope(&language.code, || {
                 read.check_worker_authority()?;
                 let identity = read_identity(&directory)?;
                 let journal = journal::Journal::open_scoped(&directory.join("journal.sqlite3"), &identity.id)?;
@@ -91,10 +91,10 @@ impl Outbox {
         let mut read = CompletedCaptureRead::source_overhead(lookup.into(), budget, operation)?;
         read.check()?;
         let directory = directory.to_owned();
-        let language = culprit_core::i18n::current();
+        let language = culprit_model::i18n::current();
         tokio::task::spawn_blocking(move || {
             let _guard = worker_guard;
-            culprit_core::i18n::scope(&language.code, || {
+            culprit_model::i18n::scope(&language.code, || {
                 read.check_worker_authority()?;
                 let identity = read_identity(&directory)?;
                 let journal = journal::Journal::open(&directory.join("journal.sqlite3"), &identity.id, false)?;
@@ -192,10 +192,7 @@ fn recheck(journal: &journal::Journal, before: &journal::Capture, before_seal: O
     Ok(())
 }
 fn manifest_seal(journal: &journal::Journal, id: &str) -> Result<Option<String>> {
-    journal
-        .conn
-        .query_row("SELECT manifest_sha FROM captures WHERE observation_id=?1", [id], |row| row.get(0))
-        .map_err(|sqlite| sqlite_failure(locate_error!(super::storage()), &sqlite))
+    journal.manifest_seal(id)
 }
 #[cfg(test)]
 mod tests;

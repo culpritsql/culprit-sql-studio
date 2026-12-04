@@ -11,8 +11,9 @@ use crate::fleet::journal::FocusedStage;
 use crate::fleet::scheduler::FocusedJob;
 use crate::outbox::DiagnosticInput;
 use crate::outbox::Outbox;
-use culprit_core::locate_error;
-use culprit_core::{ComponentVersion, ErrorCode, Result, telemetry::*};
+use culprit_core::{ComponentVersion, telemetry::*};
+use culprit_model::locate_error;
+use culprit_model::{ErrorCode, Result};
 use culprit_read::cancellation::CollectionCancellation;
 use std::{
     collections::{BTreeMap, BTreeSet},

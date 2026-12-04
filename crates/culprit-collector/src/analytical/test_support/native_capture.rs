@@ -4,8 +4,10 @@ use crate::{
     capture::{SourceFactory, collect},
     outbox::Outbox,
 };
-use culprit_core::{Result, telemetry::*};
-use culprit_read::{admission::SourceGate, cancellation::CollectionCancellation};
+use culprit_admission::SourceGate;
+use culprit_core::telemetry::*;
+use culprit_model::Result;
+use culprit_read::cancellation::CollectionCancellation;
 use std::{
     io::Read,
     path::{Path, PathBuf},
@@ -31,7 +33,11 @@ pub struct Captured {
 impl OwnedCaptures {
     pub fn new() -> Result<Self> {
         let directory = tempfile::tempdir().map_err(|_| invalid("owned artifact directory could not be created"))?;
-        let outbox = Outbox::create(&directory.path().join("outbox"), OutboxLimits::default())?;
+        let outbox = Outbox::create(
+            crate::capture::test_capture_admission(),
+            &directory.path().join("outbox"),
+            OutboxLimits::default(),
+        )?;
         Ok(Self { outbox, _directory: directory, gate: SourceGate::default() })
     }
 
@@ -193,11 +199,11 @@ fn bounded_read(path: &Path, limit: usize) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-fn invalid(reason: &str) -> culprit_core::Error {
-    culprit_core::Error::new(culprit_core::ErrorCode::InvalidInput, reason)
+fn invalid(reason: &str) -> culprit_model::Error {
+    culprit_model::Error::new(culprit_model::ErrorCode::InvalidInput, reason)
 }
 
-pub fn report_failure(stage: &str, error: &culprit_core::Error) {
+pub fn report_failure(stage: &str, error: &culprit_model::Error) {
     eprintln!(
         "owned capture boundary failure: {}",
         serde_json::json!({"stage":stage,"code":error.code,"stop":CollectionStop::from_error(error)})

@@ -3,10 +3,39 @@ use super::{
     driver::DeliveryPolicy,
     journal::{DeliveryJournal, PendingRange},
 };
-use culprit_core::{
-    Result,
-    telemetry::{DeliveryEntry, DeliveryPhase, DeliveryProblem},
+use culprit_core::telemetry::{DeliveryEntry, DeliveryPhase};
+use culprit_model::{
+    Error, ErrorDetail, Result,
+    error::{FailureClass, HttpFailure},
+    error_detail::DeliveryProblem,
+    locate_error,
 };
+use sha2::{Digest, Sha256};
+
+const MAX_BACKOFF_MS: u32 = 5 * 60 * 1_000;
+
+pub(super) fn after_elapsed(now: i64, started: tokio::time::Instant) -> i64 {
+    now.saturating_add(i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX))
+}
+
+pub(super) fn retry_delay_ms(id: &str, failures: u32, base_ms: u32, error: &Error) -> i64 {
+    let ceiling = u64::from(MAX_BACKOFF_MS.max(base_ms));
+    let window = (u64::from(base_ms) << failures.saturating_sub(1).min(31)).min(ceiling);
+    let minimum = u64::from(base_ms).max(window / 2);
+    let spread = (window + window / 2).min(ceiling) - minimum;
+    let mut hash = Sha256::new();
+    hash.update(id.as_bytes());
+    hash.update(failures.to_le_bytes());
+    let jitter = u64::from_le_bytes(hash.finalize()[..8].try_into().expect("SHA-256 has 32 bytes"));
+    let server_delay = match error.diagnostic().and_then(|diagnostic| diagnostic.class.as_ref()) {
+        Some(FailureClass::Http(HttpFailure::Throttled { retry_after_seconds: Some(seconds) })) => {
+            u64::from((*seconds).min(HttpFailure::MAX_RETRY_AFTER_SECONDS)) * 1_000
+        }
+        _ => 0,
+    };
+    (minimum + jitter % (spread + 1)).max(server_delay) as i64
+}
+
 pub(super) async fn finish(
     journal: &DeliveryJournal,
     id: &str,
@@ -20,27 +49,42 @@ pub(super) async fn finish(
         Err(_) => {
             // Loading waits behind an outstanding blocking write and obtains its durable revision.
             entry = journal.load(id).await?;
-            Err(culprit_core::locate_error!(DeliveryProblem::Transport.error(), "delivery.operation.deadline"))
+            Err(locate_error!(DeliveryProblem::Transport.error(), "delivery.operation.deadline"))
         }
     };
-    if let Err(error) = result {
-        let problem = match error.detail {
-            Some(culprit_core::ErrorDetail::Delivery(problem)) => problem,
+    if let Err(mut error) = result {
+        let mut problem = match error.detail {
+            Some(ErrorDetail::Delivery(problem)) => problem,
             _ => DeliveryProblem::Transport,
         };
-        entry.state.problem = Some(problem);
-        entry.state.retry_at_ms = now.saturating_add(i64::from(policy.retry_delay_ms));
-        if matches!(
+        let permanent = matches!(
             problem,
             DeliveryProblem::Integrity
                 | DeliveryProblem::InvalidContract
                 | DeliveryProblem::DestinationChanged
                 | DeliveryProblem::UnsupportedSchema
-        ) {
-            if entry.state.phase != DeliveryPhase::Quarantined {
+        );
+        if entry.state.phase != DeliveryPhase::Quarantined {
+            if permanent {
+                entry.state.phase = DeliveryPhase::Quarantined;
+            } else {
+                entry.state.retry_failures = entry.state.retry_failures.saturating_add(1);
+                if entry.state.retry_failures >= policy.max_attempts {
+                    entry.state.phase = DeliveryPhase::Quarantined;
+                    problem = DeliveryProblem::Capacity;
+                    error = locate_error!(problem.error(), "delivery.retry.limit");
+                }
+            }
+            if entry.state.phase == DeliveryPhase::Quarantined {
                 entry.state.quarantine_rule = crate::quarantine::code_rule(&error);
             }
-            entry.state.phase = DeliveryPhase::Quarantined;
+        }
+        entry.state.problem = Some(problem);
+        if entry.state.phase == DeliveryPhase::Quarantined {
+            entry.state.retry_at_ms = 0;
+        } else {
+            entry.state.retry_at_ms =
+                now.saturating_add(retry_delay_ms(id, entry.state.retry_failures, policy.retry_delay_ms, &error));
         }
         if problem == DeliveryProblem::Conflict {
             entry.state.head_known = false;
@@ -49,4 +93,50 @@ pub(super) async fn finish(
         return Err(problem.error().with_diagnostic_from(&error));
     }
     Ok(entry.status())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::delivery::tests::{contract, prepared};
+
+    #[test]
+    fn retry_windows_are_jittered_bounded_and_honor_retry_after() {
+        let error = DeliveryProblem::Transport.error();
+        let delays: std::collections::BTreeSet<_> =
+            (0..32).map(|range| retry_delay_ms(&range.to_string(), 1, 5_000, &error)).collect();
+        assert!(delays.len() > 1);
+        assert!(delays.iter().all(|delay| (5_000..=7_500).contains(delay)));
+        assert!((10_000..=30_000).contains(&retry_delay_ms("range", 3, 5_000, &error)));
+        assert!((150_000..=300_000).contains(&retry_delay_ms("range", u32::MAX, 5_000, &error)));
+        let throttled = error.with_class(FailureClass::Http(HttpFailure::Throttled { retry_after_seconds: Some(50) }));
+        assert_eq!(retry_delay_ms("range", 1, 5_000, &throttled), 50_000);
+    }
+
+    #[tokio::test]
+    async fn transport_failures_exhaust_the_durable_retry_budget_after_reopen() {
+        let root = tempfile::tempdir().unwrap();
+        let delivery = root.path().join("delivery");
+        let prepared = prepared(root.path(), 1);
+        let id = &prepared.manifest().range_id;
+        let journal = DeliveryJournal::create(&delivery, contract()).unwrap();
+        journal.register(&prepared).await.unwrap();
+        let policy = DeliveryPolicy { max_attempts: 2, ..DeliveryPolicy::default() };
+        let fail = || {
+            Ok(Err(DeliveryProblem::Transport
+                .error()
+                .with_class(FailureClass::Http(HttpFailure::Throttled { retry_after_seconds: Some(50) }))))
+        };
+        let entry = journal.load(id).await.unwrap();
+        assert!(finish(&journal, id, entry, fail(), 100, policy).await.is_err());
+        assert_eq!(journal.status(id).await.unwrap().retry_at_ms, "50100");
+        drop(journal);
+        let journal = DeliveryJournal::open(&delivery, contract()).unwrap();
+        let entry = journal.load(id).await.unwrap();
+        let error = finish(&journal, id, entry, fail(), 50_100, policy).await.unwrap_err();
+        assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Capacity)));
+        let stopped = journal.status(id).await.unwrap();
+        assert_eq!(stopped.phase, DeliveryPhase::Quarantined);
+        assert_eq!(stopped.attempt, 0, "pre-submission failures also exhaust the budget");
+    }
 }

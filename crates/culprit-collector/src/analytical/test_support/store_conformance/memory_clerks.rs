@@ -63,13 +63,13 @@ pub async fn original_clerk_groups_keep_exact_independent_allocations_scope_cove
             assert_eq!(clerks.len(), 2);
             assert_ne!(clerks[0].identity, clerks[1].identity);
             for set in clerks {
-                assert_eq!(set.scope, culprit_core::MeasurementScope::Server);
+                assert_eq!(set.scope, culprit_model::MeasurementScope::Server);
                 assert_eq!(
                     set.counters.iter().find(|counter| counter.key == "pages_kb").unwrap().value.integer(),
                     Some(9_007_199_254_740_993)
                 );
                 assert!(set.counters.iter().all(|counter| counter.nature == CounterNature::Gauge
-                    && counter.reset == culprit_core::ResetMarker::Unknown));
+                    && counter.reset == culprit_model::ResetMarker::Unknown));
                 assert!(!set.counters.iter().any(|counter| counter.key == "shared_memory_reserved_kb"));
                 assert_eq!(
                     set.counters
@@ -152,7 +152,7 @@ pub async fn changed_allocation_node_scope_reset_or_missing_details_cannot_borro
             )
             .await
             .unwrap_err();
-        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)), "{pointer}");
+        assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)), "{pointer}");
         assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opened);
     }
     let (fixture, _, _) = collected::<H>(MemoryClerkCase::Exact).await;

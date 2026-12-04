@@ -17,7 +17,7 @@ fn original_activity() -> Frame {
             observed_until: focus.original_observed_at.clone(),
             epoch: Some(focus.epoch.clone()),
             database_writable: focus.database_writable,
-            scope: culprit_core::MeasurementScope::Database,
+            scope: culprit_model::MeasurementScope::Database,
             population: ActivityPopulation::DefaultDatabaseConnections,
             native_rows: 1,
             observations: 1,

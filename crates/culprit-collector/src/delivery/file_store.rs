@@ -3,14 +3,13 @@ use super::recovery::*;
 use crate::failure::{io_failure, io_failure_at, sqlite_failure};
 use crate::{blocking_state::BlockingState, durable_fs};
 use async_trait::async_trait;
-use culprit_core::locate_error;
-use culprit_core::{
-    Result,
-    telemetry::{DeliveryProblem, digest},
-};
+use culprit_core::telemetry::digest;
 use culprit_evidence::delivery::evidence::*;
 use culprit_evidence::delivery::{contract::*, coverage::coverage_key};
 use culprit_evidence::delivery::{mutations::*, recovery::*};
+use culprit_model::Result;
+use culprit_model::error_detail::DeliveryProblem;
+use culprit_model::locate_error;
 use rusqlite::{Connection, OptionalExtension, params};
 use sha2::{Digest, Sha256};
 use std::{
@@ -22,10 +21,10 @@ use std::{
 const RECOVERY_PAGE_LIMIT: u32 = 128;
 const COPY_BUFFER_BYTES: usize = 64 * 1024;
 const JOURNAL_PAGE_LIMIT: u32 = 524_288;
-fn storage() -> culprit_core::Error {
+fn storage() -> culprit_model::Error {
     DeliveryProblem::Storage.error()
 }
-fn integrity() -> culprit_core::Error {
+fn integrity() -> culprit_model::Error {
     DeliveryProblem::Integrity.error()
 }
 
@@ -784,7 +783,7 @@ impl RecoveryStore for FileRecoveryStore {
     async fn captured_range(
         &self,
         range: &culprit_core::telemetry::CapturedRange,
-    ) -> Result<Option<culprit_core::telemetry::CaptureIdentity>> {
+    ) -> Result<Option<culprit_model::CaptureIdentity>> {
         let Some(key) = coverage_key(range)? else {
             return Ok(None);
         };
@@ -833,7 +832,7 @@ impl culprit_evidence::delivery::recovery::RecoveryRead for FileRecoveryStore {
             })
             .await
     }
-    async fn capture_manifest(&self, capture: &culprit_core::telemetry::CaptureIdentity) -> Result<RangeManifest> {
+    async fn capture_manifest(&self, capture: &culprit_model::CaptureIdentity) -> Result<RangeManifest> {
         self.files
             .run(|| {
                 let capture = capture.clone();

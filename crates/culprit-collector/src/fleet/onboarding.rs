@@ -6,14 +6,13 @@
 //! `FleetInventory::validate_assignments` and `MonitoringPolicy::Standard` never split shared-host
 //! admission across independent collector processes.
 
-use culprit_core::locate_error;
 use culprit_core::{
-    AuthKind, EngineId, Environment, Error, Result, Roster, t,
-    telemetry::{
-        CollectionBudget, CollectionSubject, FleetInventory, FleetSchedule, FleetTarget, MonitoringPolicy,
-        ScheduledCollection,
-    },
+    AuthKind, Environment,
+    telemetry::{CollectionSubject, FleetInventory, FleetSchedule, FleetTarget, MonitoringPolicy, ScheduledCollection},
 };
+use culprit_model::locate_error;
+use culprit_model::{EngineId, Error, Result, Roster, t};
+use culprit_protocol::CollectionBudget;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};

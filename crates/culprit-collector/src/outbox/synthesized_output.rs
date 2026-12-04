@@ -2,9 +2,10 @@
 use super::{Files, problem, storage};
 use crate::failure::sqlite_failure;
 use crate::{collection_files::ObservationFiles, synthesis::SynthesisInput};
-use culprit_core::locate_error;
 use culprit_core::serialization::{JsonSizeError, json_size};
-use culprit_core::{ComponentVersion, Result, telemetry::*};
+use culprit_core::{ComponentVersion, telemetry::*};
+use culprit_model::Result;
+use culprit_model::locate_error;
 use rusqlite::{OptionalExtension, Transaction, params};
 
 const OUTPUT_PAGE_BYTES: u32 = 512 * 1024;
@@ -22,7 +23,7 @@ impl Files {
         input: &SynthesisInput,
         diagnosis: DerivedDiagnosis,
         analyzer: &ComponentVersion,
-        roster: Option<&culprit_core::Roster>,
+        roster: Option<&culprit_model::Roster>,
         check: &dyn Fn() -> Result<()>,
     ) -> Result<DiagnosticCaptureRef> {
         check()?;
@@ -99,6 +100,7 @@ impl Files {
             params![analysis_id, input.primary().original().capture.observation_id, identity.observation_id, output_digest],
         ).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         let mut files = ObservationFiles::create_bound(
+            self.capture_admission.clone(),
             &reservation.directory,
             request,
             identity.clone(),
@@ -198,7 +200,7 @@ fn content_digest(diagnosis: &DerivedDiagnosis) -> Result<String> {
     Ok(digest(&buffer.into_bytes()))
 }
 
-fn output_size_error(error: JsonSizeError) -> culprit_core::Error {
+fn output_size_error(error: JsonSizeError) -> culprit_model::Error {
     match error {
         JsonSizeError::LimitExceeded => locate_error!(DeliveryProblem::Capacity.error()),
         JsonSizeError::Serialization => locate_error!(integrity()),
@@ -231,7 +233,7 @@ pub(super) fn complete_output(tx: &Transaction<'_>, validated: &super::artifacts
     Ok(())
 }
 
-fn integrity() -> culprit_core::Error {
+fn integrity() -> culprit_model::Error {
     DeliveryProblem::Integrity.error()
 }
 
@@ -242,3 +244,7 @@ pub(super) fn charged_bytes(conn: &rusqlite::Connection) -> Result<u64> {
     ).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
     super::journal::bytes_from_sql(bytes)
 }
+
+pub(in crate::outbox) const SCHEMA: &str = "
+CREATE TABLE synthesized_outputs(analysis_id TEXT PRIMARY KEY,primary_observation_id TEXT NOT NULL,observation_id TEXT NOT NULL UNIQUE,output_digest TEXT NOT NULL,result_json TEXT);
+";

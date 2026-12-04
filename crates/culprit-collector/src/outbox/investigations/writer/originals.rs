@@ -1,7 +1,7 @@
 //! Exact originals live only through one serialized writer validation; no trust survives the call.
 use super::super::input::DiagnosticReferenceRows;
 use super::*;
-use culprit_core::locate_error;
+use culprit_model::locate_error;
 use std::rc::Rc;
 
 pub(super) struct CommitOriginals {

@@ -1,7 +1,8 @@
 //! Minimal bounded probe server. No database, destination, credential or filesystem calls on request paths.
 use super::CollectorHealth;
-use culprit_core::locate_error;
-use culprit_core::{Result, telemetry::DeliveryProblem};
+use culprit_model::Result;
+use culprit_model::error_detail::DeliveryProblem;
+use culprit_model::locate_error;
 use culprit_read::cancellation::CollectionCancellation;
 use std::{net::SocketAddr, time::Duration};
 use tokio::{
@@ -101,7 +102,7 @@ async fn response(request: &str, health: CollectorHealth) -> Result<(&'static st
         _ => ("404 Not Found", "text/plain", b"not found\n".to_vec()),
     })
 }
-fn failed() -> culprit_core::Error {
+fn failed() -> culprit_model::Error {
     DeliveryProblem::Storage.error()
 }
 

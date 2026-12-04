@@ -1,7 +1,7 @@
 //! Authentication remains with the original local canonical recovery owner.
 use super::*;
-use culprit_core::locate_error;
 use culprit_evidence::delivery::recovery::RecoveryRead;
+use culprit_model::locate_error;
 /// Authentication reuses the current recovery reader, complete original row receipt and native scope checks.
 /// This does not authorize source work and never labels an absent/partial lookup healthy or recovered.
 pub async fn authenticate_original_history(

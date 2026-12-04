@@ -1,8 +1,9 @@
 //! One bounded collector observation per real baseline attempt; no driver, retry loop or native availability claim.
+use super::journal::Journal;
 use super::*;
 use crate::failure::sqlite_failure;
-use culprit_core::locate_error;
-use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use culprit_model::locate_error;
+use rusqlite::{Connection, Transaction, params};
 use serde::{Deserialize, Serialize};
 
 mod writer;
@@ -61,7 +62,7 @@ pub(super) fn registration(
     namespace: &str,
     revision: &str,
     name: &str,
-    engine: culprit_core::EngineId,
+    engine: culprit_model::EngineId,
 ) -> Result<Registration> {
     Ok(Registration {
         target: ConfiguredConnectionIdentity::new(namespace, revision, name, engine)?,
@@ -78,9 +79,7 @@ fn encode(value: &impl Serialize) -> Result<String> {
     String::from_utf8(buffer.into_bytes()).map_err(|_| locate_error!(integrity()))
 }
 fn read_pending(conn: &Connection, id: &str) -> Result<Option<Pending>> {
-    let encoded: Option<String> = conn
-        .query_row("SELECT connection_pending_json FROM captures WHERE observation_id=?1", [id], |row| row.get(0))
-        .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+    let encoded = Journal::pending_connection_control(conn, id)?;
     encoded
         .map(|value| {
             if value.len() > METADATA_BYTES {
@@ -107,10 +106,7 @@ fn read_pending(conn: &Connection, id: &str) -> Result<Option<Pending>> {
         .transpose()
 }
 fn save_pending(conn: &Connection, id: &str, pending: &Pending) -> Result<()> {
-    if conn.execute("UPDATE captures SET connection_pending_json=?1 WHERE observation_id=?2 AND connection_result_json IS NULL AND connection_pending_json IS NOT NULL", params![encode(pending)?, id]).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))? != 1 {
-        return Err(locate_error!(DeliveryProblem::Conflict.error()));
-    }
-    Ok(())
+    Journal::save_pending_connection_control(conn, id, &encode(pending)?)
 }
 pub(super) fn complete_attempt(conn: &Connection, capture: &journal::Capture, completion: &Completion) -> Result<()> {
     let Some(mut pending) = read_pending(conn, &capture.identity.observation_id)? else { return Ok(()) };
@@ -176,11 +172,7 @@ pub(super) fn seal(
     if snapshot.original_evidence == CollectorConnectionOriginalEvidence::NoNativeEvidence
         && matches!(snapshot.source_work, SourceWorkState::NotStarted | SourceWorkState::Quiescent)
     {
-        tx.execute(
-            "UPDATE captures SET connection_empty_original=1 WHERE observation_id=?1",
-            [&capture.identity.observation_id],
-        )
-        .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        Journal::mark_empty_connection_original(tx, &capture.identity.observation_id)?;
     }
     pending.snapshot = Some(snapshot);
     save_pending(tx, &capture.identity.observation_id, &pending)
@@ -195,9 +187,7 @@ pub(super) fn reserve_allowance(
     charge: u64,
     limits: &OutboxLimits,
 ) -> Result<()> {
-    let mut pending: u32 = conn
-        .query_row("SELECT count(*) FROM captures WHERE connection_pending_json IS NOT NULL", [], |row| row.get(0))
-        .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+    let mut pending = Journal::pending_connection_controls(conn)?;
     if let CollectionSelection::CollectorConnection { attempt } = &request.selection {
         let control = read_pending(conn, &attempt.observation_id)?.ok_or_else(|| locate_error!(integrity()))?;
         if control.snapshot.as_ref().is_none_or(|snapshot| snapshot.original.capture != *attempt)
@@ -229,10 +219,9 @@ pub(super) fn pin(tx: &Transaction<'_>, id: &str) -> Result<()> {
     Ok(())
 }
 pub(super) fn charged_bytes(conn: &Connection) -> Result<u64> {
-    let bytes: i64 = conn.query_row("SELECT coalesce(sum(length(CAST(coalesce(connection_pending_json,'') AS BLOB))+length(CAST(coalesce(connection_result_json,'') AS BLOB))),0) FROM captures", [], |row| row.get(0)).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
-    journal::bytes_from_sql(bytes)
+    Journal::connection_control_bytes(conn)
 }
-fn integrity() -> culprit_core::Error {
+fn integrity() -> culprit_model::Error {
     problem(OutboxProblem::Integrity)
 }
 

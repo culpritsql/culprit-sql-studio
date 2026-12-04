@@ -13,13 +13,16 @@ use crate::fleet::FleetCaptureOutcome;
 use crate::fleet::FleetJournal;
 use crate::fleet::FleetSourceAdmission;
 use crate::outbox::Outbox;
+use culprit_admission::SourceGate;
+use culprit_core::read_adapter::{FrozenObservation, FrozenSource, ObservationReader};
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::telemetry::{MssqlQuestion, MysqlQuestion, PostgresQuestion};
-use culprit_core::{ComponentVersion, MeasurementScope, Result, telemetry::*};
+use culprit_core::{ComponentVersion, telemetry::*};
 use culprit_evidence::analytical::test_support::investigation_fixture;
 use culprit_evidence::delivery::mutations::Fence;
+use culprit_model::MeasurementScope;
+use culprit_model::Result;
 use culprit_read::cancellation::CollectionCancellation;
-use culprit_read::{FrozenObservation, FrozenSource, ObservationReader, admission::SourceGate};
 use std::sync::{
     Arc,
     atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -59,6 +62,10 @@ struct Reader {
 }
 #[async_trait::async_trait]
 impl SourceFactory for Factory {
+    fn capture_admission(&self) -> std::sync::Arc<dyn crate::capture::CaptureAdmission> {
+        crate::capture::test_capture_admission()
+    }
+
     fn admission_window(&self) -> Option<CollectionAdmissionWindow> {
         self.admission
     }
@@ -68,8 +75,8 @@ impl SourceFactory for Factory {
     async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
         self.calls.opened.fetch_add(1, Ordering::SeqCst);
         if self.auth_failure {
-            return Err(culprit_core::Error::new(
-                culprit_core::ErrorCode::AuthFailed,
+            return Err(culprit_model::Error::new(
+                culprit_model::ErrorCode::AuthFailed,
                 "fixture authentication rejected",
             ));
         }
@@ -123,7 +130,7 @@ pub(in crate::fleet::investigations) struct Backend {
     pub(in crate::fleet::investigations) fail: bool,
     pub(in crate::fleet::investigations) cancel: Option<CollectionCancellation>,
     pub(in crate::fleet::investigations) changed: AtomicBool,
-    pub(in crate::fleet::investigations) route_error: Option<culprit_core::Error>,
+    pub(in crate::fleet::investigations) route_error: Option<culprit_model::Error>,
     pub(in crate::fleet::investigations) activity: Frame,
     pub(in crate::fleet::investigations) shared: Option<Frame>,
     pub(in crate::fleet::investigations) current_work: Option<Frame>,
@@ -550,8 +557,13 @@ impl Harness {
         };
         let path = directory.path().join("outbox");
         let mut outbox = match fence {
-            Some(fence) => Outbox::create_remote(&path, OutboxLimits::default(), fence.store_id()),
-            None => Outbox::create(&path, OutboxLimits::default()),
+            Some(fence) => Outbox::create_remote(
+                crate::capture::test_capture_admission(),
+                &path,
+                OutboxLimits::default(),
+                fence.store_id(),
+            ),
+            None => Outbox::create(crate::capture::test_capture_admission(), &path, OutboxLimits::default()),
         }
         .unwrap();
         outbox.recover().await.unwrap();

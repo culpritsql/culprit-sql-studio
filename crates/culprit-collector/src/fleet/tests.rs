@@ -7,7 +7,7 @@ mod scheduler_persistence;
 
 #[tokio::test]
 async fn complete_snapshot_operations_keep_unavailable_partial_and_empty_native_coverage_distinct() {
-    use culprit_core::SourceState;
+    use culprit_model::SourceState;
     let root = tempfile::tempdir().unwrap();
     let inventory = inventory(ScheduledCollection::Snapshot { dataset: SnapshotDataset::Operational });
     let job = job(&inventory);
@@ -16,7 +16,7 @@ async fn complete_snapshot_operations_keep_unavailable_partial_and_empty_native_
     let backend = Backend::new();
     for (sources, expected) in [
         (
-            vec![StateSourceCoverage::unavailable("native".into(), culprit_core::ErrorCode::PermissionDenied, None)],
+            vec![StateSourceCoverage::unavailable("native".into(), culprit_model::ErrorCode::PermissionDenied, None)],
             SourceState::Unavailable,
         ),
         (vec![StateSourceCoverage::not_applicable("native".into())], SourceState::NotApplicable),
@@ -128,7 +128,7 @@ async fn a_wrong_native_pool_result_cannot_pin_or_advance_the_expected_subject()
 #[tokio::test]
 async fn a_capture_file_failure_shares_its_os_code_without_its_path_or_sentence() {
     use crate::collection_files::ObservationFiles;
-    use culprit_core::error::{FailureClass, IoFailure, StorageCode, local_operation_error_detail};
+    use culprit_model::error::{FailureClass, IoFailure, StorageCode, local_operation_error_detail};
 
     const MARKER: &str = "private-capture-directory-canary";
     let root = tempfile::tempdir().unwrap();
@@ -347,7 +347,7 @@ async fn an_uncertain_native_shutdown_stops_the_runner_before_any_other_source_i
     let error = runner.run(&CollectionCancellation::default(), Some(3), |_| Ok(())).await.unwrap_err();
     assert_eq!(
         error.detail,
-        Some(culprit_core::ErrorDetail::CollectionStopped(CollectionStop::CancellationUnconfirmed))
+        Some(culprit_model::ErrorDetail::CollectionStopped(CollectionStop::CancellationUnconfirmed))
     );
     assert_eq!(backend.requests.lock().unwrap().len(), 1);
 }

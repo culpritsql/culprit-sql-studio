@@ -4,7 +4,7 @@ use super::*;
 async fn allocated_attempt_without_a_manifest_keeps_identity_without_inventing_a_digest_or_acknowledgement() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("outbox");
-    let mut outbox = Outbox::create(&path, OutboxLimits::default()).unwrap();
+    let mut outbox = Outbox::create(crate::capture::test_capture_admission(), &path, OutboxLimits::default()).unwrap();
     let lease = outbox.reserve("fixture", &request()).await.unwrap();
     let identity = lease.identity().clone();
     lease.finish().await.unwrap();
@@ -20,14 +20,16 @@ async fn allocated_attempt_without_a_manifest_keeps_identity_without_inventing_a
     foreign.revision.as_mut().unwrap().sequence = "999".into();
     assert_eq!(kind(&outbox.attempt_receipt(&foreign, None).await.unwrap_err()), OutboxProblem::Integrity);
     drop(outbox);
-    let outbox = Outbox::open(&path).unwrap();
+    let outbox = Outbox::open(crate::capture::test_capture_admission(), &path).unwrap();
     assert_eq!(outbox.attempt_receipt(&identity, None).await.unwrap(), receipt);
 }
 
 #[tokio::test]
 async fn incomplete_attempt_digest_attests_actual_bytes_and_never_clears_unconfirmed_work() {
     let root = tempfile::tempdir().unwrap();
-    let mut outbox = Outbox::create(&root.path().join("outbox"), OutboxLimits::default()).unwrap();
+    let mut outbox =
+        Outbox::create(crate::capture::test_capture_admission(), &root.path().join("outbox"), OutboxLimits::default())
+            .unwrap();
     let mut lease = outbox.reserve("fixture", &request()).await.unwrap();
     let identity = lease.identity().clone();
     let directory = lease.directory().to_owned();
@@ -62,7 +64,9 @@ async fn incomplete_attempt_digest_attests_actual_bytes_and_never_clears_unconfi
 #[tokio::test]
 async fn sealed_attempt_rejects_changed_bytes_wrong_request_foreign_capture_and_missing_manifest() {
     let root = tempfile::tempdir().unwrap();
-    let mut outbox = Outbox::create(&root.path().join("outbox"), OutboxLimits::default()).unwrap();
+    let mut outbox =
+        Outbox::create(crate::capture::test_capture_admission(), &root.path().join("outbox"), OutboxLimits::default())
+            .unwrap();
     let manifest = complete(&mut outbox).await;
     let identity = manifest.capture.clone();
     let manifest_path = root.path().join("outbox/captures").join(&identity.observation_id).join("manifest.json");

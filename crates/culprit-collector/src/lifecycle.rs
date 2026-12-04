@@ -1,5 +1,5 @@
 //! Await owned operations through cancellation; neither lifetime is abandoned.
-use culprit_core::Result;
+use culprit_model::Result;
 use culprit_read::cancellation::CollectionCancellation;
 use std::future::Future;
 

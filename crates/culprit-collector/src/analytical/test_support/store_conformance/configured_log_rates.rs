@@ -94,7 +94,7 @@ pub async fn altered_configuration_rates_native_namespace_or_clock_fail_original
             )
             .await
             .unwrap_err();
-        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)), "{field}");
+        assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)), "{field}");
         assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opened, "{field}");
     }
 }

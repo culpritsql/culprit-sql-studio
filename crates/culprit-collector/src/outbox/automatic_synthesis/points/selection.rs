@@ -1,6 +1,6 @@
 //! Finite endpoint selection follows exact native owner/clock/role checks. Ties stay explicitly ambiguous.
 use super::*;
-use culprit_core::locate_error;
+use culprit_model::locate_error;
 
 pub(super) fn select(conn: &Connection, anchor: &Anchor) -> Result<PointSelection> {
     let Some(database_scope) = scope(&anchor.context)? else {

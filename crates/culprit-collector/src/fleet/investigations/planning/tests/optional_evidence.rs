@@ -1,8 +1,9 @@
 use super::*;
 use crate::delivery::file_store::FileRecoveryStore;
-use culprit_core::telemetry::{OutboxProblem, batch_id, digest};
+use culprit_core::telemetry::{batch_id, digest};
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::recovery::RecoveryRead;
+use culprit_model::error_detail::OutboxProblem;
 use culprit_read::cancellation::CollectionCancellation;
 
 fn absent(reference: &DiagnosticEvidenceRef) -> DiagnosticEvidenceRef {

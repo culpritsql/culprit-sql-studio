@@ -1,7 +1,7 @@
 //! Queued investigation parents share the existing capture pin owner; they never authorize native work.
 use super::*;
 use crate::failure::sqlite_failure;
-use culprit_core::locate_error;
+use culprit_model::locate_error;
 
 const OWNER_PREFIX: &str = "investigation:";
 

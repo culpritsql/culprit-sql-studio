@@ -1,16 +1,35 @@
-//! A durable deletion intent is written only after an exact remote commit. Source debt is never discarded.
+//! Archive eviction and operator discard have independent durable intents. Neither clears source debt.
 use super::*;
 use crate::delivery::evidence::PreparedRange;
 use crate::failure::{io_failure, io_failure_at, sqlite_failure};
-use culprit_core::locate_error;
 use culprit_evidence::delivery::recovery::CommittedRange;
-use rusqlite::params;
+use culprit_model::locate_error;
 
 impl Files {
+    pub(super) fn discard_incomplete(&mut self, id: &str) -> Result<()> {
+        self.check_inventory()?;
+        if self.journal.pending_discard()?.as_deref() == Some(id) {
+            return self.resume_discard();
+        }
+        self.journal.check_discard(id)?;
+        // Check the whole directory before persisting an intent, even if none of its files has been sealed.
+        measure(&self.directory(id))?;
+        self.resume_discard()?;
+        self.journal.record_discard(id)?;
+        self.resume_discard()
+    }
+
+    pub(super) fn resume_discard(&mut self) -> Result<()> {
+        let Some(id) = self.journal.pending_discard()? else { return Ok(()) };
+        self.journal.check_discard(&id)?;
+        self.remove_capture_files(&id)?;
+        self.journal.complete_discard(&id)
+    }
+
     pub(super) fn eviction_candidate(&self, id: &str) -> Result<Option<bool>> {
         match self.journal.capture(id) {
             Ok(_) => (),
-            Err(error) if error.detail == Some(culprit_core::ErrorDetail::Outbox(OutboxProblem::MissingCapture)) => {
+            Err(error) if error.detail == Some(culprit_model::ErrorDetail::Outbox(OutboxProblem::MissingCapture)) => {
                 return Ok(None);
             }
             Err(error) => return Err(error),
@@ -36,7 +55,7 @@ impl Files {
         let manifest = committed.manifest();
         let capture = match self.journal.capture(&manifest.capture.observation_id) {
             Ok(capture) => capture,
-            Err(error) if error.detail == Some(culprit_core::ErrorDetail::Outbox(OutboxProblem::MissingCapture)) => {
+            Err(error) if error.detail == Some(culprit_model::ErrorDetail::Outbox(OutboxProblem::MissingCapture)) => {
                 return Ok(true);
             }
             Err(error) => return Err(error),
@@ -69,42 +88,19 @@ impl Files {
             return Err(locate_error!(problem(OutboxProblem::Integrity)));
         }
         let tx = self.journal.conn.transaction().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
-        let changed = tx
-            .execute(
-                "UPDATE captures SET state=?1 WHERE observation_id=?2 AND state=?3",
-                params![
-                    journal::encode(&OutboxCaptureState::Evicting)?,
-                    capture.identity.observation_id,
-                    journal::encode(&OutboxCaptureState::Ready)?
-                ],
-            )
-            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
-        if changed != 1 {
-            return Err(locate_error!(problem(OutboxProblem::Integrity)));
-        }
-        tx.execute(
-            "UPDATE captures SET archive_range=?1,archive_digest=?2 WHERE observation_id=?3",
-            params![manifest.range_id, committed.manifest_digest(), capture.identity.observation_id],
-        )
-        .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        journal::Journal::begin_eviction(
+            &tx,
+            &capture.identity.observation_id,
+            &manifest.range_id,
+            committed.manifest_digest(),
+        )?;
         investigations::retirement::archived(&tx, &capture.identity.observation_id)?;
         tx.commit().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         self.remove_capture(&capture.identity.observation_id)?;
         Ok(true)
     }
     pub(super) fn resume_eviction(&mut self) -> Result<()> {
-        let ids = {
-            let mut query = self
-                .journal
-                .conn
-                .prepare("SELECT observation_id FROM captures WHERE state=?1 LIMIT 2")
-                .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
-            query
-                .query_map([journal::encode(&OutboxCaptureState::Evicting)?], |row| row.get::<_, String>(0))
-                .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?
-                .collect::<rusqlite::Result<Vec<_>>>()
-                .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?
-        };
+        let ids = self.journal.evicting()?;
         if ids.len() > 1 {
             return Err(locate_error!(problem(OutboxProblem::Integrity)));
         }
@@ -132,29 +128,15 @@ impl Files {
                 fs::remove_file(&path).map_err(|io| io_failure_at(locate_error!(storage()), &io, &path))?;
             }
             fs::remove_dir(&directory).map_err(|io| io_failure_at(locate_error!(storage()), &io, &directory))?;
-            let captures = self.root.join("captures");
-            durable_fs::sync_directory(&captures)
-                .map_err(|io| io_failure_at(locate_error!(storage()), &io, &captures))?;
         }
-        Ok(())
+        let captures = self.root.join("captures");
+        durable_fs::sync_directory(&captures).map_err(|io| io_failure_at(locate_error!(storage()), &io, &captures))
     }
     pub(super) fn remove_capture(&mut self, id: &str) -> Result<()> {
         self.remove_capture_files(id)?;
         let tx = self.journal.conn.transaction().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         super::automatic_synthesis::before_remove(&tx, id)?;
-        tx.execute("DELETE FROM range_heads WHERE observation_id=?1", [id])
-            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
-        tx.execute("DELETE FROM batches WHERE observation_id=?1", [id])
-            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
-        let changed = tx
-            .execute(
-                "DELETE FROM captures WHERE observation_id=?1 AND state=?2",
-                params![id, journal::encode(&OutboxCaptureState::Evicting)?],
-            )
-            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
-        if changed != 1 {
-            return Err(locate_error!(problem(OutboxProblem::Integrity)));
-        }
+        journal::Journal::remove_evicted(&tx, id)?;
         investigations::retirement::compact(&tx)?;
         tx.commit().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))
     }

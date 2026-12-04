@@ -1,8 +1,9 @@
 //! The existing manifest attests an allocated attempt independently of native success or diagnostic consumption.
 use super::{Files, artifacts, journal, problem, read_identity, storage};
-use crate::failure::{io_failure, io_failure_at, sqlite_failure};
-use culprit_core::locate_error;
-use culprit_core::{Result, telemetry::*};
+use crate::failure::{io_failure, io_failure_at};
+use culprit_core::telemetry::*;
+use culprit_model::Result;
+use culprit_model::locate_error;
 use std::path::Path;
 
 impl Files {
@@ -65,14 +66,7 @@ pub(super) fn read_manifest_observed(
 ) -> Result<Option<RecordedManifest>> {
     observer.check()?;
     capture.request.validate().map_err(|_| locate_error!(integrity()))?;
-    let sealed_sha: Option<String> = journal
-        .conn
-        .query_row(
-            "SELECT manifest_sha FROM captures WHERE observation_id=?1",
-            [&capture.identity.observation_id],
-            |row| row.get(0),
-        )
-        .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+    let sealed_sha = journal.manifest_seal(&capture.identity.observation_id)?;
     if capture.state == OutboxCaptureState::Ready && sealed_sha.is_none() {
         return Err(locate_error!(integrity()));
     }
@@ -134,6 +128,6 @@ fn validate_initial_manifest_absence(directory: &std::path::Path) -> Result<()> 
     Ok(())
 }
 
-fn integrity() -> culprit_core::Error {
+fn integrity() -> culprit_model::Error {
     problem(OutboxProblem::Integrity)
 }

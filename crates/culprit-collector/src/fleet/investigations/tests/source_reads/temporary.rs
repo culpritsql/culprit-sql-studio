@@ -7,7 +7,7 @@ use culprit_evidence::analytical::test_support::temporary_resource_result;
 use culprit_read::cancellation::CollectionCancellation;
 
 pub(in crate::fleet::investigations) fn frame(focus: &SourceReadFocus, execution: &SourceReadExecutionScope) -> Frame {
-    let (source, records) = temporary_resource_result(focus, execution, culprit_core::SourceState::Collected);
+    let (source, records) = temporary_resource_result(focus, execution, culprit_model::SourceState::Collected);
     Frame { source, records }
 }
 async fn fixture(qualified: bool, boundary: bool) -> Harness {
@@ -103,7 +103,7 @@ pub(in crate::fleet::investigations) async fn latest_history_episode(
         .filter(|entry| entry.request.collection() == TelemetryCollection::Diagnostics)
         .max_by_key(|entry| entry.capture.revision.as_ref().unwrap().sequence.parse::<u64>().unwrap())
         .unwrap();
-    let operation = culprit_core::limits::OperationGuard::new(std::time::Duration::from_secs(5)).unwrap();
+    let operation = culprit_model::limits::OperationGuard::new(std::time::Duration::from_secs(5)).unwrap();
     let expected = episode_id.to_owned();
     runtime
         .fixture
@@ -270,7 +270,7 @@ async fn partial_native_allocations_answer_only_context_and_preserve_missing_com
         &NativeReadContext::from_snapshot(&runtime.fixture.backend.activity.source).unwrap(),
     )
     .unwrap();
-    let (source, records) = temporary_resource_result(focus, &execution, culprit_core::SourceState::Partial);
+    let (source, records) = temporary_resource_result(focus, &execution, culprit_model::SourceState::Partial);
     runtime.fixture.backend.source_read_result = Some(Frame { source, records });
     let (_, answered) = complete(&mut runtime).await;
     let SourceReadStageState::Answered { answer } =
@@ -281,7 +281,7 @@ async fn partial_native_allocations_answer_only_context_and_preserve_missing_com
     let SourceReadAnswer::Mssql(MssqlAnswer::TemporaryResources(answer)) = answer.as_ref() else {
         panic!("temporary resource answer")
     };
-    assert_eq!(answer.source_state, culprit_core::SourceState::Partial);
+    assert_eq!(answer.source_state, culprit_model::SourceState::Partial);
     assert_eq!(answer.observed_tasks, 5);
     assert_eq!(answer.checked_task_context_count, 2);
     assert_eq!(answered.lifecycle, DiagnosticLifecycle::Active);

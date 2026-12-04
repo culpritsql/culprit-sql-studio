@@ -1,6 +1,6 @@
 //! Host registration and bounded, source-free automatic work. None of these values admits native SQL.
 use super::*;
-use culprit_core::locate_error;
+use culprit_model::locate_error;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
@@ -68,7 +68,7 @@ pub struct AutomaticSynthesis {
     registration: SynthesisRegistration,
     synthesizer: Arc<dyn Synthesizer>,
     budget: CompletedCaptureBudget,
-    roster: Option<Arc<culprit_core::Roster>>,
+    roster: Option<Arc<culprit_model::Roster>>,
 }
 impl AutomaticSynthesis {
     pub fn new(synthesizer: Arc<dyn Synthesizer>, budget: CompletedCaptureBudget) -> Result<Self> {
@@ -78,7 +78,7 @@ impl AutomaticSynthesis {
     pub fn new_in(
         synthesizer: Arc<dyn Synthesizer>,
         budget: CompletedCaptureBudget,
-        roster: Arc<culprit_core::Roster>,
+        roster: Arc<culprit_model::Roster>,
     ) -> Result<Self> {
         Self::with_roster(synthesizer, budget, Some(roster))
     }
@@ -86,7 +86,7 @@ impl AutomaticSynthesis {
     fn with_roster(
         synthesizer: Arc<dyn Synthesizer>,
         budget: CompletedCaptureBudget,
-        roster: Option<Arc<culprit_core::Roster>>,
+        roster: Option<Arc<culprit_model::Roster>>,
     ) -> Result<Self> {
         budget.validate()?;
         let registration = SynthesisRegistration {
@@ -110,7 +110,7 @@ impl AutomaticSynthesis {
     pub(crate) fn budget(&self) -> CompletedCaptureBudget {
         self.budget
     }
-    pub(crate) fn roster(&self) -> Option<&Arc<culprit_core::Roster>> {
+    pub(crate) fn roster(&self) -> Option<&Arc<culprit_model::Roster>> {
         self.roster.as_ref()
     }
 
@@ -127,7 +127,7 @@ pub enum SynthesisTurn {
     Idle,
     Deferred { reason: SynthesisDeferral },
     Committed { primary: DiagnosticCaptureRef, output: DiagnosticCaptureRef, queue_retired: bool },
-    Failed { primary: DiagnosticCaptureRef, code: culprit_core::ErrorCode },
+    Failed { primary: DiagnosticCaptureRef, code: culprit_model::ErrorCode },
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SynthesisDeferral {
@@ -162,7 +162,7 @@ pub struct SynthesisFailureWatermark {
 #[serde(deny_unknown_fields)]
 pub struct SynthesisFailure {
     pub primary: DiagnosticCaptureRef,
-    pub code: culprit_core::ErrorCode,
+    pub code: culprit_model::ErrorCode,
     /// UTC local failure settlement time, distinct from every original/native observation clock.
     pub failed_at: String,
 }

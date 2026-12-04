@@ -57,7 +57,9 @@ fn observation(input: &DiagnosticInput) -> DiagnosticUpdate {
 fn every_original_report_reuses_one_fresh_canonical_input_and_preserves_the_published_revisions() {
     for (case, reports) in [(DiagnosticOriginalCase::Memory, 2), (DiagnosticOriginalCase::MysqlError, 4)] {
         let root = tempfile::tempdir().unwrap();
-        let mut files = Files::create(&root.path().join("outbox"), Default::default()).unwrap();
+        let mut files =
+            Files::create(crate::capture::test_capture_admission(), &root.path().join("outbox"), Default::default())
+                .unwrap();
         let input = original(&mut files, case);
         let update = observation(&input);
         assert_eq!(update.revisions.len(), reports);
@@ -82,14 +84,16 @@ fn every_original_report_reuses_one_fresh_canonical_input_and_preserves_the_publ
         let mut stale = update;
         stale.step_id = digest(b"another step with the old controller head");
         let error = files.commit_diagnostics(input, stale).unwrap_err();
-        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Conflict)));
+        assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Conflict)));
     }
 }
 
 #[test]
 fn other_report_references_and_their_input_share_one_canonical_body_with_exact_receipts() {
     let root = tempfile::tempdir().unwrap();
-    let mut files = Files::create(&root.path().join("outbox"), Default::default()).unwrap();
+    let mut files =
+        Files::create(crate::capture::test_capture_admission(), &root.path().join("outbox"), Default::default())
+            .unwrap();
     let current = baseline(&mut files, vec![activity("42")], true, 0);
     let other = baseline(&mut files, vec![activity("43"), activity("44")], true, 2);
     let current = files.diagnostic_input(&current.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).unwrap();
@@ -137,7 +141,9 @@ fn other_report_references_and_their_input_share_one_canonical_body_with_exact_r
 #[test]
 fn a_verified_view_preserves_original_bytes_but_a_new_commit_rejects_same_length_tampering() {
     let root = tempfile::tempdir().unwrap();
-    let mut files = Files::create(&root.path().join("outbox"), Default::default()).unwrap();
+    let mut files =
+        Files::create(crate::capture::test_capture_admission(), &root.path().join("outbox"), Default::default())
+            .unwrap();
     let capture = baseline(&mut files, vec![activity("42")], true, 0);
     let current = files.diagnostic_input(&capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).unwrap();
     let expected = current.rows[0].clone();
@@ -159,7 +165,9 @@ fn a_verified_view_preserves_original_bytes_but_a_new_commit_rejects_same_length
 fn uncached_partial_and_missing_original_bodies_refuse_before_any_view_is_admitted() {
     for missing in [false, true] {
         let root = tempfile::tempdir().unwrap();
-        let mut files = Files::create(&root.path().join("outbox"), Default::default()).unwrap();
+        let mut files =
+            Files::create(crate::capture::test_capture_admission(), &root.path().join("outbox"), Default::default())
+                .unwrap();
         let current = baseline(&mut files, vec![activity("42")], true, 0);
         let other = baseline(&mut files, vec![activity("43")], true, 2);
         let current = files.diagnostic_input(&current.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).unwrap();
@@ -183,7 +191,9 @@ fn uncached_partial_and_missing_original_bodies_refuse_before_any_view_is_admitt
 fn a_reused_body_cannot_replace_the_inputs_recorded_scope_or_role() {
     for change in ["database-incarnation", "epoch", "role"] {
         let root = tempfile::tempdir().unwrap();
-        let mut files = Files::create(&root.path().join("outbox"), Default::default()).unwrap();
+        let mut files =
+            Files::create(crate::capture::test_capture_admission(), &root.path().join("outbox"), Default::default())
+                .unwrap();
         let current = baseline(&mut files, vec![activity("42")], true, 0);
         let other = baseline(&mut files, vec![activity("43")], true, 2);
         let current = files.diagnostic_input(&current.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).unwrap();
@@ -221,7 +231,9 @@ fn a_reused_body_cannot_replace_the_inputs_recorded_scope_or_role() {
 #[test]
 fn changing_foreign_captures_releases_the_previous_input_and_returning_revalidates_it() {
     let root = tempfile::tempdir().unwrap();
-    let mut files = Files::create(&root.path().join("outbox"), Default::default()).unwrap();
+    let mut files =
+        Files::create(crate::capture::test_capture_admission(), &root.path().join("outbox"), Default::default())
+            .unwrap();
     let current = baseline(&mut files, vec![activity("42")], true, 0);
     let first = baseline(&mut files, vec![activity("43")], true, 2);
     let second = baseline(&mut files, vec![activity("44")], true, 4);
@@ -244,13 +256,21 @@ fn changing_foreign_captures_releases_the_previous_input_and_returning_revalidat
 #[test]
 fn restored_foreign_rows_reuse_their_verified_checksum_and_a_new_scope_refuses_tampering() {
     let root = tempfile::tempdir().unwrap();
-    let mut local = Files::create(&root.path().join("local"), Default::default()).unwrap();
+    let mut local =
+        Files::create(crate::capture::test_capture_admission(), &root.path().join("local"), Default::default())
+            .unwrap();
     let current = baseline(&mut local, vec![activity("42")], true, 0);
     let other = baseline(&mut local, vec![activity("43")], true, 2);
     let current = local.diagnostic_input(&current.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).unwrap();
     let other = local.diagnostic_input(&other.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).unwrap();
     let store = digest(b"controlled-commit-reuse-recovery");
-    let mut cold = Files::create_remote(&root.path().join("cold"), Default::default(), &store).unwrap();
+    let mut cold = Files::create_remote(
+        crate::capture::test_capture_admission(),
+        &root.path().join("cold"),
+        Default::default(),
+        &store,
+    )
+    .unwrap();
     for input in [&current, &other] {
         cold.restore_diagnostic_input(RestoredInput {
             store_id: store.clone(),

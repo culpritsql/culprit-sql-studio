@@ -1,8 +1,8 @@
 use super::*;
 use crate::analytical::test_support::LocalCaptureFixture;
 use crate::outbox::CompletedCaptureLookup;
-use culprit_core::{ErrorDetail, limits::OperationGuard};
 use culprit_evidence::analytical::test_support::page_server_read_evidence_cases;
+use culprit_model::{ErrorDetail, limits::OperationGuard};
 use std::time::Duration;
 
 async fn fixture(case: &str) -> LocalCaptureFixture {
