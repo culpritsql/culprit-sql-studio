@@ -171,7 +171,15 @@ pub(super) fn records(stream: TelemetryStream) -> Vec<TelemetryRecord> {
     }
 }
 async fn sealed(lease: &mut CaptureLease<'_>) -> CollectionManifest {
-    let mut files = ObservationFiles::create(lease.directory(), request(), lease.identity().clone(), None).unwrap();
+    let mut files = ObservationFiles::create_bound(
+        crate::capture::test_capture_admission(),
+        lease.directory(),
+        request(),
+        lease.identity().clone(),
+        None,
+        lease.binding_seal(),
+    )
+    .unwrap();
     lease.source_started().await.unwrap();
     files.describe(source()).unwrap();
     for (index, stream) in request().collection().streams().iter().copied().enumerate() {
@@ -188,6 +196,53 @@ pub(super) async fn complete(outbox: &mut Outbox) -> CollectionManifest {
     let manifest = sealed(&mut lease).await;
     lease.finish().await.unwrap();
     manifest
+}
+
+#[tokio::test]
+async fn sealed_capture_and_native_rows_round_trip_through_protocol_without_changing_original_bytes() {
+    type ProtocolManifest = culprit_protocol::CollectionManifest<
+        CollectionRequest,
+        DiagnosticInvestigationLineage,
+        CollectionDescription,
+        ReadWorkMetrics,
+    >;
+
+    for saved in [false, true] {
+        let temp = tempfile::tempdir().unwrap();
+        let (path, mut outbox) = box_at(&temp);
+        let manifest = if saved {
+            let route = crate::analytical::test_support::fixture_capture_route("fixture");
+            let mut lease = outbox.reserve_saved("fixture", &request(), route).await.unwrap();
+            let manifest = sealed(&mut lease).await;
+            lease.finish().await.unwrap();
+            manifest
+        } else {
+            complete(&mut outbox).await
+        };
+        let capture = path.join("captures").join(&manifest.capture.observation_id);
+        let bytes = fs::read(capture.join("manifest.json")).unwrap();
+        let lowered: saved_binding::ManifestRead<ProtocolManifest> = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(lowered.local_saved_binding.is_some(), saved);
+        let sealed = saved_binding::ManifestWithBinding {
+            manifest: &lowered.manifest,
+            local_saved_binding: lowered.local_saved_binding.as_ref(),
+        };
+        assert_eq!(serde_json::to_vec(&sealed).unwrap(), bytes);
+        for file in &manifest.files {
+            let bytes = fs::read(capture.join(&file.file)).unwrap();
+            if file.rows == 0 {
+                assert!(bytes.is_empty());
+                continue;
+            }
+            let rows = bytes.strip_suffix(b"\n").unwrap().split(|byte| *byte == b'\n');
+            for line in rows {
+                let native: ExportedRecord = serde_json::from_slice(line).unwrap();
+                let lowered: culprit_protocol::ExportedRecord<TelemetryRecord> = serde_json::from_slice(line).unwrap();
+                assert_eq!(serde_json::to_vec(&lowered).unwrap(), line);
+                assert_eq!(lowered.payload_sha256().unwrap(), native.payload_sha256().unwrap());
+            }
+        }
+    }
 }
 pub(super) fn box_at(temp: &tempfile::TempDir) -> (PathBuf, Outbox) {
     let path = temp.path().join("outbox");

@@ -31,8 +31,8 @@ impl Contract {
             destination,
             schema_digest,
             schema_version: DELIVERY_SCHEMA_VERSION,
-            export_format: culprit_core::telemetry::EXPORT_FORMAT_VERSION,
-            representation_version: culprit_core::telemetry::REPRESENTATION_VERSION,
+            export_format: culprit_protocol::EXPORT_FORMAT_VERSION,
+            representation_version: culprit_protocol::REPRESENTATION_VERSION,
         };
         value.validate()?;
         Ok(value)
@@ -51,8 +51,8 @@ impl Contract {
             return Err(locate_error!(DeliveryProblem::InvalidContract.error(), "evidence.contract.identity"));
         }
         if self.schema_version != DELIVERY_SCHEMA_VERSION
-            || self.export_format != culprit_core::telemetry::EXPORT_FORMAT_VERSION
-            || self.representation_version != culprit_core::telemetry::REPRESENTATION_VERSION
+            || self.export_format != culprit_protocol::EXPORT_FORMAT_VERSION
+            || self.representation_version != culprit_protocol::REPRESENTATION_VERSION
         {
             return Err(locate_error!(DeliveryProblem::UnsupportedSchema.error(), "evidence.contract.versions"));
         }

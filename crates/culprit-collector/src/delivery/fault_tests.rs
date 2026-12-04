@@ -69,7 +69,7 @@ impl RecoveryStore for CrashStore {
     }
     async fn captured_range(
         &self,
-        range: &culprit_core::telemetry::CapturedRange,
+        range: &culprit_protocol::CapturedRange,
     ) -> Result<Option<culprit_model::CaptureIdentity>> {
         self.inner.captured_range(range).await
     }

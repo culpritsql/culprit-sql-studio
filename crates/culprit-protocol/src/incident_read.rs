@@ -1,0 +1,75 @@
+//! Bounded incident reads over exact original locators and caller-owned native reports.
+use crate::{
+    CollectedEvidenceMetrics, DiagnosticCaptureRef, DiagnosticEvidenceRef, EvidenceGap, IncidentDatabaseSelector,
+};
+use serde::Serialize;
+use ts_rs::TS;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(tag = "state", rename_all = "kebab-case")]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub enum IncidentEvidenceAvailability {
+    Authenticated,
+    /// No row is invented from a public key or a neighboring capture. These are archive read gaps only.
+    Unavailable {
+        gaps: Vec<EvidenceGap>,
+    },
+    LimitReached,
+}
+#[derive(Clone, Debug, Serialize, TS, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub struct IncidentEvidenceRelationship<Role, Catalog> {
+    pub revision: DiagnosticEvidenceRef,
+    pub role: Role,
+    pub capture: DiagnosticCaptureRef,
+    pub reference: Option<DiagnosticEvidenceRef>,
+    /// Historical input catalog clock, never an assignment of current ownership or time basis.
+    pub catalog: Option<Catalog>,
+    pub availability: IncidentEvidenceAvailability,
+}
+#[derive(Clone, Debug, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub enum IncidentReadGap {
+    CandidateLimit,
+    CandidateClockBoundary { range_id: String, batch_id: String, row_ordinal: u32 },
+    EpisodeLimit,
+    CaptureLimit,
+    CandidateUnavailable { range_id: String, batch_id: String, row_ordinal: u32, gaps: Vec<EvidenceGap> },
+    CaptureUnavailable { capture: DiagnosticCaptureRef, gaps: Vec<EvidenceGap> },
+    OriginalUnavailable { reference: Box<DiagnosticEvidenceRef>, gaps: Vec<EvidenceGap> },
+    PredecessorNotSelected { episode_id: String, controller_version: u32, revision: String },
+}
+#[derive(Clone, Debug, Serialize, TS, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub struct IncidentAnalysisContext<Description> {
+    pub capture: DiagnosticCaptureRef,
+    pub description: Description,
+}
+
+#[derive(Clone, Debug, Serialize, TS, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub struct IncidentReadReport<Incident, Description, History, Role, Catalog> {
+    /// Route-only candidate selector. It is not a historical database incarnation/member identity.
+    pub database: IncidentDatabaseSelector,
+    pub from: String,
+    pub until: String,
+    /// Fixed discovery cutoff, not a native source watermark or complete-history claim.
+    pub recorded_before: String,
+    /// Completion of this bounded Gold/ancestry read; never complete native history or population coverage.
+    pub discovery_complete: bool,
+    /// The same canonical derived contract used by synthesis, CLI, MCP and desktop.
+    pub incidents: Vec<Incident>,
+    /// Original synthesis metadata preserves independent input completeness, clocks and rules per capture.
+    pub analyses: Vec<IncidentAnalysisContext<Description>>,
+    pub history: History,
+    /// These links exist only because immutable native/capture receipts name their endpoints. Time adds no edge.
+    pub relationships: Vec<IncidentEvidenceRelationship<Role, Catalog>>,
+    pub gaps: Vec<IncidentReadGap>,
+    /// Existing warehouse/selected-payload metrics. Per-object recovery metadata transport retains its own bounds;
+    /// this is not a complete measurement of remote CPU/I/O or native source cost.
+    pub archive_work: CollectedEvidenceMetrics,
+    pub candidate_rows: u32,
+}

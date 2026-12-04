@@ -10,8 +10,7 @@ use crate::{
 };
 use chrono::Utc;
 use culprit_core::telemetry::{
-    CollectedFile, CollectionDescription, CollectionManifest, CollectionRequest, CollectionStatus,
-    DiagnosticInvestigationLineage, EXPORT_FORMAT_VERSION, ExportedRecord, NativeRecordIdentity, ReferenceCoverage,
+    CollectionDescription, CollectionManifest, CollectionRequest, DiagnosticInvestigationLineage, ExportedRecord,
     TelemetryRecord,
 };
 use culprit_evidence::collection_references::ObservationReferences;
@@ -19,6 +18,9 @@ use culprit_model::CaptureIdentity;
 use culprit_model::error_detail::CollectionStop;
 use culprit_model::locate_error;
 use culprit_model::{Error, Result, error::ErrorDiagnostic, t};
+use culprit_protocol::{
+    CollectedFile, CollectionStatus, EXPORT_FORMAT_VERSION, NativeRecordIdentity, ReferenceCoverage,
+};
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use std::fs;
@@ -95,7 +97,7 @@ impl ObservationFiles {
                     .iter()
                     .map(|&stream| {
                         Ok(CollectedFile {
-                            batch_id: culprit_core::telemetry::batch_id(&capture.observation_id, stream)?,
+                            batch_id: culprit_protocol::batch_id(&capture.observation_id, stream)?,
                             stream,
                             semantics: stream.semantics(),
                             file: format!("{}.part", stream.file_name()),

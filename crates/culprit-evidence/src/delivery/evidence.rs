@@ -8,6 +8,9 @@ use culprit_model::locate_error;
 use culprit_model::plan::digest;
 use culprit_model::{CaptureIdentity, valid_digest};
 use culprit_protocol::TelemetryStream;
+use culprit_protocol::{
+    CapturedRange, EXPORT_FORMAT_VERSION, NativeRecordIdentity, REPRESENTATION_VERSION, ReferenceCoverage, batch_id,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 

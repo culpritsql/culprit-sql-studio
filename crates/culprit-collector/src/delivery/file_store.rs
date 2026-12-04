@@ -782,7 +782,7 @@ impl RecoveryStore for FileRecoveryStore {
     }
     async fn captured_range(
         &self,
-        range: &culprit_core::telemetry::CapturedRange,
+        range: &culprit_protocol::CapturedRange,
     ) -> Result<Option<culprit_model::CaptureIdentity>> {
         let Some(key) = coverage_key(range)? else {
             return Ok(None);

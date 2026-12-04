@@ -7,9 +7,10 @@ use culprit_model::locate_error;
 mod tests;
 use crate::delivery::evidence::{BatchManifest, RangeManifest};
 use crate::delivery::recovery::CommittedRange;
-use culprit_core::telemetry::{CollectionDescription, ExportedRecord, TelemetryRange};
+use culprit_core::telemetry::{CollectionDescription, ExportedRecord};
 use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
+use culprit_protocol::TelemetryRange;
 use serde_json::{Value, json};
 
 pub const COMMON: &[Field] = &[

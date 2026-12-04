@@ -318,13 +318,3 @@ pub mod cancellation;
 pub mod durable_fs;
 #[cfg(feature = "telemetry")]
 pub mod recovery_config;
-#[cfg(feature = "telemetry")]
-pub mod warehouse_fleet;
-#[cfg(feature = "telemetry")]
-pub mod warehouse_incidents;
-#[cfg(feature = "telemetry")]
-pub use warehouse_fleet::{WarehouseFleetReader, WarehouseFleetTask};
-#[cfg(feature = "telemetry")]
-pub use warehouse_incidents::{
-    WarehouseArtifactsTask, WarehouseIncidentReader, WarehouseIncidentTask, WarehouseResourcesTask, WarehouseWindowTask,
-};

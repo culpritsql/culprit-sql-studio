@@ -30,17 +30,17 @@ impl SavedBindingSeal {
 }
 
 #[derive(Serialize)]
-pub(crate) struct ManifestWithBinding<'a> {
+pub(crate) struct ManifestWithBinding<'a, Manifest = CollectionManifest> {
     #[serde(flatten)]
-    pub manifest: &'a CollectionManifest,
+    pub manifest: &'a Manifest,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub local_saved_binding: Option<&'a SavedBindingSeal>,
 }
 
 #[derive(Deserialize)]
-pub(crate) struct ManifestRead {
+pub(crate) struct ManifestRead<Manifest = CollectionManifest> {
     #[serde(flatten)]
-    pub manifest: CollectionManifest,
+    pub manifest: Manifest,
     pub local_saved_binding: Option<SavedBindingSeal>,
 }
 

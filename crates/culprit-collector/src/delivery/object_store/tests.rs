@@ -380,7 +380,7 @@ async fn a_late_commit_from_a_replaced_owner_loses_the_checkpoint_compare_and_sw
 #[tokio::test]
 async fn exact_native_range_receipts_survive_interrupted_indexing_without_claiming_current_or_other_database_coverage()
 {
-    use culprit_core::telemetry::{CapturedRange, TelemetryRange};
+    use culprit_protocol::{CapturedRange, TelemetryRange};
     let temp = tempfile::TempDir::new().unwrap();
     let (blobs, store, fence) = fixture().await;
     let first = prepared(temp.path(), 1);

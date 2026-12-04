@@ -96,7 +96,7 @@ impl ObjectRecoveryReader {
     pub async fn capture_for_index(
         &self,
         index: &CommitIndex,
-        requested: &culprit_core::telemetry::CapturedRange,
+        requested: &culprit_protocol::CapturedRange,
         root: &Root,
     ) -> Result<culprit_model::CaptureIdentity> {
         let committed = self

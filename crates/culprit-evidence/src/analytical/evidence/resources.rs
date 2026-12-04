@@ -1,13 +1,12 @@
 //! Publication search yields opaque hints. Only the existing committed-manifest/publication verifier grants labels.
 use super::{EvidenceReadBudget, EvidenceReadMetrics};
 use crate::delivery::{contract::Contract, recovery::CommittedRange};
-use culprit_core::{
-    IncidentDatabaseSelector, PublishedResourceCursor, PublishedResourcePosition, PublishedResourceRequest,
-};
+use culprit_core::IncidentDatabaseSelector;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
 use culprit_model::plan::digest;
 use culprit_model::{Result, valid_digest};
+use culprit_protocol::{PublishedResourceCursor, PublishedResourcePosition, PublishedResourceRequest};
 use serde_json::{Map, Value};
 
 /// Opaque consistency identity of the selected read contract and the actually opened recovery namespace.
@@ -139,7 +138,7 @@ impl PublishedResourceQuery {
 #[derive(Clone, Debug)]
 pub struct PublishedResourceHint {
     pub database: Option<IncidentDatabaseSelector>,
-    pub interval: Option<culprit_core::PublishedResourceWindow>,
+    pub interval: Option<culprit_protocol::PublishedResourceWindow>,
     pub position: PublishedResourcePosition,
     pub logical_source_id: String,
     pub manifest_sha256: String,
@@ -155,7 +154,7 @@ impl PublishedResourceHint {
         let interval = match (nullable_text(values, "IntervalFrom")?, nullable_text(values, "IntervalUntil")?) {
             (None, None) => None,
             (Some(from), Some(until)) => {
-                Some(culprit_core::PublishedResourceWindow { from: from.into(), until: until.into() })
+                Some(culprit_protocol::PublishedResourceWindow { from: from.into(), until: until.into() })
             }
             _ => return Err(locate_error!(invalid())),
         };
@@ -239,7 +238,7 @@ pub(super) fn page(
     Ok(ResourceDiscoveryPage { candidates, next, charged_candidate_rows, metrics })
 }
 
-fn overlaps(a: &culprit_core::PublishedResourceWindow, b: &culprit_core::PublishedResourceWindow) -> bool {
+fn overlaps(a: &culprit_protocol::PublishedResourceWindow, b: &culprit_protocol::PublishedResourceWindow) -> bool {
     let at = |value: &str| chrono::DateTime::parse_from_rfc3339(value).ok();
     at(&a.from)
         .zip(at(&a.until))

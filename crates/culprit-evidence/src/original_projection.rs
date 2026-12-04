@@ -1,19 +1,22 @@
 //! Borrowed analysis input and the privately constructed warehouse adapter.
 //! The public projection interface is not a proof/capability and invents no warehouse range.
 use crate::analytical::evidence::EvidenceCapture;
-use culprit_core::{collected_analysis::EvidenceGap, telemetry::*};
+use culprit_core::telemetry::*;
 use culprit_model::locate_error;
 use culprit_model::{
     CaptureIdentity, EngineId, EngineOwners, EngineRefusal, OwnerVisitor, OwnerWalkError, Result, Roster,
     error_detail::DeliveryProblem,
 };
+use culprit_protocol::EvidenceGap;
 use culprit_protocol::TelemetryStream;
+use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef, ReferenceCoverage};
 
 mod domain;
 mod legacy;
 pub(crate) use domain::authenticate_row;
 pub use domain::{CaptureDomain, RecordBinding};
 pub(crate) use legacy::LegacyCapture;
+pub use legacy::LegacyProjection;
 
 #[derive(culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, owner = Self::admission_owner)]
@@ -129,29 +132,32 @@ where
     Ok(())
 }
 
-pub struct OriginalProjectionRecord<'a> {
-    row: &'a ExportedRecord,
+pub struct OriginalProjectionRecord<'a, Row = ExportedRecord> {
+    row: &'a Row,
     original_ordinal: u32,
     payload_sha256: String,
 }
-impl<'a> OriginalProjectionRecord<'a> {
+impl<'a, Row> OriginalProjectionRecord<'a, Row> {
     /// A pure borrowed analysis row. This constructor confers no source or read-proof authority.
-    pub fn new(row: &'a ExportedRecord, original_ordinal: u32, payload_sha256: String) -> Self {
+    pub fn new(row: &'a Row, original_ordinal: u32, payload_sha256: String) -> Self {
         Self { row, original_ordinal, payload_sha256 }
     }
-    pub fn row(&self) -> &'a ExportedRecord {
+    pub fn row(&self) -> &'a Row {
         self.row
     }
     pub fn row_ordinal(&self) -> u32 {
         self.original_ordinal
     }
-    pub fn batch_id(&self) -> &str {
-        &self.row.batch_id
-    }
     pub fn native_payload_sha256(&self) -> &str {
         &self.payload_sha256
     }
 }
+impl OriginalProjectionRecord<'_, ExportedRecord> {
+    pub fn batch_id(&self) -> &str {
+        &self.row.batch_id
+    }
+}
+
 /// Structural row qualification remains below the transport-specific proof wrappers. Every ordinal here is
 /// zero-based in its original stream; destination RowReceipt ordinals are converted once by the warehouse adapter.
 pub struct VerifiedOriginal<'a> {
@@ -164,12 +170,30 @@ pub struct VerifiedOriginal<'a> {
     collected_until: &'a str,
     gaps: &'a [EvidenceGap],
 }
-/// Borrowed pure-analysis input, not an authenticated read or source capability.
-/// Engine's generic projector is private; public entry points require the existing verified carriers.
-pub trait OriginalProjection {
-    fn source(&self) -> &CollectionDescription;
+/// Native interpretation for a borrowed projection. The authenticated reference stays portable.
+pub trait OriginalProjectionTypes {
+    type Source;
+    type Row;
+    type OperationalRead;
+
+    fn reference(
+        source: &Self::Source,
+        original: &DiagnosticCaptureRef,
+        row: &OriginalProjectionRecord<'_, Self::Row>,
+    ) -> Result<DiagnosticEvidenceRef>;
+    fn operational_read(
+        source: &Self::Source,
+        original: &DiagnosticCaptureRef,
+        records: &[OriginalProjectionRecord<'_, Self::Row>],
+        complete: bool,
+    ) -> Result<Self::OperationalRead>;
+}
+
+/// Borrowed pure-analysis input. Only the existing custody carriers establish original-read authority.
+pub trait OriginalProjection<D: OriginalProjectionTypes = LegacyProjection> {
+    fn source(&self) -> &D::Source;
     fn original(&self) -> &DiagnosticCaptureRef;
-    fn records(&self) -> &[OriginalProjectionRecord<'_>];
+    fn records(&self) -> &[OriginalProjectionRecord<'_, D::Row>];
     fn reference_coverage(&self) -> &ReferenceCoverage;
     fn captured_rows(&self, stream: TelemetryStream) -> Option<u32>;
     fn selected_streams(&self) -> Box<dyn Iterator<Item = TelemetryStream> + '_>;
@@ -187,31 +211,10 @@ pub trait OriginalProjection {
     }
     fn reference(&self, position: usize) -> Result<DiagnosticEvidenceRef> {
         let row = self.records().get(position).ok_or_else(|| locate_error!(invalid()))?;
-        DiagnosticEvidenceRef::from_export(self.source(), self.capture_manifest_sha256(), row.row, row.original_ordinal)
+        D::reference(self.source(), self.original(), row)
     }
-    fn operational_read(&self) -> Result<CapturedOperationalRead> {
-        let mut positions = Vec::new();
-        let mut observations = Vec::new();
-        let mut selected = self
-            .records()
-            .iter()
-            .filter(|row| matches!(row.row.record, TelemetryRecord::Operational(_)))
-            .collect::<Vec<_>>();
-        selected.sort_by_key(|row| row.original_ordinal);
-        for row in selected {
-            let TelemetryRecord::Operational(observation) = &row.row.record else {
-                return Err(locate_error!(invalid()));
-            };
-            positions.push(CapturedSnapshotPosition::from_export(row.row, row.original_ordinal)?);
-            observations.push(observation.clone());
-        }
-        CapturedOperationalRead::captured(
-            self.source().clone(),
-            self.original().clone(),
-            positions,
-            observations,
-            self.is_read_complete(),
-        )
+    fn operational_read(&self) -> Result<D::OperationalRead> {
+        D::operational_read(self.source(), self.original(), self.records(), self.is_read_complete())
     }
 }
 impl OriginalProjection for VerifiedOriginal<'_> {

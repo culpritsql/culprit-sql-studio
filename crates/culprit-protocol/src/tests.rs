@@ -1,0 +1,280 @@
+use std::{
+    cell::Cell,
+    task::{Context, Poll, Waker},
+};
+
+use culprit_model::{
+    EngineId, EngineOwners, Error, OwnerVisitor, OwnerWalkError, OwnerWalkResult, UtcInstant,
+    coverage::StateSourceCoverage, identity::DatabaseIdentity, time::SourceContinuity,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use ts_rs::{Config, TS};
+
+use super::*;
+
+const FIRST: EngineId = EngineId::from_static("fixture-first");
+const SECOND: EngineId = EngineId::from_static("fixture-second");
+
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize, TS, EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = FIRST)]
+struct FirstRow {
+    rows_read: u32,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize, TS, EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = SECOND)]
+struct SecondRow {
+    completed: bool,
+}
+
+struct First;
+struct Second;
+
+impl EngineTypes for First {
+    type Row = FirstRow;
+    type Scope = ();
+    type Target = ();
+    type Dataset = String;
+}
+
+impl EngineTypes for Second {
+    type Row = SecondRow;
+    type Scope = bool;
+    type Target = u32;
+    type Dataset = u32;
+}
+
+// If the read aliases can carry the other marker's fields, trait resolution becomes ambiguous.
+const _: fn() = || {
+    trait RowCheck<Marker> {
+        fn check() {}
+    }
+    impl<T> RowCheck<()> for T {}
+    impl<Scope> RowCheck<u8> for CapturedReadFields<SecondRow, Scope> {}
+    let _ = <CapturedRead<First> as RowCheck<_>>::check;
+
+    trait SelectionCheck<Marker> {
+        fn check() {}
+    }
+    impl<T> SelectionCheck<()> for T {}
+    impl SelectionCheck<u8> for SelectionFields<(), String> {}
+    let _ = <Selection<Second> as SelectionCheck<_>>::check;
+};
+
+fn instant(value: &str) -> UtcInstant {
+    UtcInstant::parse(value).unwrap()
+}
+
+fn coverage(source: &str, records: u32) -> StateSourceCoverage {
+    serde_json::from_value(json!({
+        "source": source, "state": "collected", "records": records, "complete_scope": true,
+        "error_code": null, "stopped": null,
+    }))
+    .unwrap()
+}
+
+fn description<Scope>(engine: EngineId, scope: Scope, records: u32) -> CollectionDescriptionFields<Scope> {
+    CollectionDescriptionFields {
+        target: CollectionTarget::Database(DatabaseIdentity::server(engine, "orders", "db.example.test", 1000, None)),
+        partition: SourcePartition::Target,
+        source: SourceId::parse("orders-capture").unwrap(),
+        observation: ObservationFrame::Snapshot {
+            observed_from: instant("2026-01-01T10:00:00Z"),
+            observed_until: instant("2026-01-01T10:00:01Z"),
+            records,
+            sources: vec![coverage("orders read", records)],
+        },
+        continuity: SourceContinuity::Unverified,
+        scope,
+    }
+}
+
+fn sample<Row>(row: Row) -> Sample<Row> {
+    Sample {
+        source: SourceId::parse("orders read").unwrap(),
+        key: "first-row".into(),
+        observed_at: instant("2026-01-01T10:00:01Z"),
+        row,
+    }
+}
+
+#[test]
+fn the_two_owner_types_admit_and_decode_their_own_rows() {
+    let first: CapturedRead<First> = CapturedReadFields {
+        description: description(FIRST, (), 1),
+        rows: vec![sample(FirstRow { rows_read: 0 })],
+        read_complete: true,
+    };
+    let second: CapturedRead<Second> = CapturedReadFields {
+        description: description(SECOND, true, 1),
+        rows: vec![sample(SecondRow { completed: true })],
+        read_complete: true,
+    };
+    assert!(OwnerVisitor::walk(&first, &mut |id| id == &FIRST).is_ok());
+    assert!(OwnerVisitor::walk(&second, &mut |id| id == &SECOND).is_ok());
+
+    let encoded = serde_json::to_value(&first).unwrap();
+    assert_eq!(encoded["description"]["observation"]["kind"], "snapshot");
+    assert_eq!(encoded["rows"][0]["source"], "orders read");
+    assert_eq!(serde_json::from_value::<CapturedRead<First>>(encoded).unwrap(), first);
+    let encoded = serde_json::to_value(&second).unwrap();
+    assert_eq!(encoded["description"]["scope"], true);
+    assert_eq!(serde_json::from_value::<CapturedRead<Second>>(encoded).unwrap(), second);
+}
+
+#[test]
+fn a_foreign_fixed_owner_is_structurally_invalid_even_if_both_ids_are_admitted() {
+    let wrong = CapturedReadFields {
+        description: description(FIRST, (), 1),
+        rows: vec![sample(SecondRow { completed: true })],
+        read_complete: true,
+    };
+    assert_eq!(
+        OwnerVisitor::walk(&wrong, &mut |_| panic!("a foreign row must fail before policy")),
+        Err(OwnerWalkError::InvalidContext),
+    );
+    let empty = culprit_model::Roster::new(std::iter::empty(), &[]).unwrap();
+    let error = wrong.admit_in(&empty).unwrap_err();
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::InvalidPage);
+}
+
+struct VisitedRow<'a>(&'a Cell<u32>);
+
+impl EngineOwners<EngineId> for VisitedRow<'_> {
+    fn visit_engine_owners(&self, visitor: &mut OwnerVisitor<'_, EngineId>) -> OwnerWalkResult {
+        self.0.set(self.0.get() + 1);
+        visitor.check_context(|id| id == &FIRST)
+    }
+}
+
+#[test]
+fn malformed_frames_are_refused_before_visiting_native_rows_or_admission() {
+    let visits = Cell::new(0);
+    for failure in ["duplicate-key", "unknown-source", "short-complete", "bad-clock", "observed-after-end", "oversize"]
+    {
+        let mut read = CapturedReadFields {
+            description: description(FIRST, (), 1),
+            rows: vec![sample(VisitedRow(&visits))],
+            read_complete: true,
+        };
+        match failure {
+            "duplicate-key" => {
+                let ObservationFrame::Snapshot { records, sources, .. } = &mut read.description.observation else {
+                    unreachable!();
+                };
+                *records = 2;
+                sources[0].records = 2;
+                read.rows.push(sample(VisitedRow(&visits)));
+            }
+            "unknown-source" => read.rows[0].source = SourceId::parse("different-source").unwrap(),
+            "short-complete" => read.rows.clear(),
+            "bad-clock" => {
+                let ObservationFrame::Snapshot { observed_until, .. } = &mut read.description.observation else {
+                    unreachable!();
+                };
+                *observed_until = instant("2026-01-01T09:00:00Z");
+            }
+            "observed-after-end" => read.rows[0].observed_at = instant("2026-01-01T11:00:00Z"),
+            _ => {
+                let ObservationFrame::Snapshot { records, .. } = &mut read.description.observation else {
+                    unreachable!();
+                };
+                *records = CollectionBudget::upper_limits().max_snapshot_rows + 1;
+            }
+        }
+        assert_eq!(
+            OwnerVisitor::walk(&read, &mut |_| panic!("malformed {failure} must fail before policy")),
+            Err(OwnerWalkError::InvalidContext),
+        );
+        assert_eq!(visits.get(), 0, "{failure}");
+    }
+    let valid = CapturedReadFields {
+        description: description(FIRST, (), 2),
+        rows: vec![sample(VisitedRow(&visits))],
+        read_complete: false,
+    };
+    assert!(OwnerVisitor::walk(&valid, &mut |id| id == &FIRST).is_ok());
+    assert_eq!(visits.get(), 1);
+}
+
+#[test]
+fn selections_use_native_tags_and_omit_the_absent_target() {
+    let request: CollectionRequest<Second> = CollectionRequestFields {
+        subject: CollectionSubject::Database,
+        selection: SelectionFields::Snapshot { dataset: DatasetFields::Native(4), target: None },
+        budget: CollectionBudget::default(),
+    };
+    let value = serde_json::to_value(&request).unwrap();
+    assert_eq!(value["selection"], json!({ "kind": "snapshot", "dataset": { "native": 4 } }));
+    assert!(request.validate().is_ok());
+
+    let history: Selection<First> = SelectionFields::ResourceHistory {
+        from: instant("2026-01-02T10:00:00Z"),
+        until: instant("2026-01-01T10:00:00Z"),
+    };
+    assert!(history.validate().is_err());
+    let oversized: Selection<Second> = SelectionFields::QueryHistory {
+        from: instant("2026-01-01T10:00:00Z"),
+        until: instant("2026-01-02T10:00:00.001Z"),
+    };
+    assert!(oversized.validate().is_err());
+}
+
+#[test]
+fn page_shape_enforces_the_requested_count_and_cursor_limit() {
+    let limits = CollectionBudget { page_rows: 1, ..CollectionBudget::default() };
+    let mut page = CollectionReadFields::Page { records: vec![1], next_cursor: Some("cursor".into()) };
+    let page: &mut CollectionReadFields<u32, String> = &mut page;
+    assert!(page.validate(&limits).is_ok());
+    let CollectionReadFields::Page { next_cursor, .. } = page else { unreachable!() };
+    *next_cursor = Some("x".repeat(MAX_CURSOR_BYTES + 1));
+    assert!(page.validate(&limits).is_err());
+    let page: CollectionReadFields<u32, String> = CollectionReadFields::Page { records: vec![1, 2], next_cursor: None };
+    assert!(page.validate(&limits).is_err());
+}
+
+struct Session(SourceShutdown);
+
+#[async_trait::async_trait]
+impl SettledSession for Session {
+    async fn settle_session(&mut self) -> SourceShutdown {
+        self.0
+    }
+}
+
+#[test]
+fn unconfirmed_settlement_overrides_provisional_success_and_failure() {
+    use std::future::Future;
+    assert_eq!(Session(SourceShutdown::Quiescent).generation(), None);
+    assert_eq!(confirm_shutdown(SourceShutdown::Quiescent, Ok(42)).unwrap(), 42);
+    for provisional in [Ok(42), Err(Error::invalid("fixture failure"))] {
+        let mut future = std::pin::pin!(Session(SourceShutdown::Unconfirmed).finish(provisional));
+        let Poll::Ready(result) = future.as_mut().poll(&mut Context::from_waker(Waker::noop())) else {
+            panic!("the fixture never waits");
+        };
+        assert_eq!(CollectionStop::from_error(&result.unwrap_err()), CollectionStop::CancellationUnconfirmed);
+    }
+}
+
+#[test]
+fn export_protocol_declarations() {
+    let Some(directory) = std::env::var_os("CULPRIT_PROTOCOL_EXPORT_DIR") else { return };
+    let config = Config::from_env().with_out_dir(directory);
+    CapturedReadFields::<(), ()>::export(&config).unwrap();
+    CollectionDescriptionFields::<()>::export(&config).unwrap();
+    Sample::<()>::export(&config).unwrap();
+    ObservationFrame::export(&config).unwrap();
+    DatasetFields::<()>::export(&config).unwrap();
+    SelectionFields::<(), ()>::export(&config).unwrap();
+    CollectionRequestFields::<()>::export(&config).unwrap();
+    CollectionReadFields::<(), ()>::export(&config).unwrap();
+    SourceCompletionFields::<(), (), ()>::export(&config).unwrap();
+    CollectionBudget::export(&config).unwrap();
+    TelemetryStream::export(&config).unwrap();
+    TelemetrySemantics::export(&config).unwrap();
+    ConnectionTestKind::export(&config).unwrap();
+    SourceAdmissionRoute::export(&config).unwrap();
+    CollectionAdmissionRecord::export(&config).unwrap();
+    CollectionAdmissionStatus::export(&config).unwrap();
+}

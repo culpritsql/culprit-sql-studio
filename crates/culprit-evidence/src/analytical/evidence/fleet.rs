@@ -5,11 +5,11 @@ use super::{
     PublishedResourceQuery,
 };
 use crate::delivery::contract::Contract;
-use culprit_core::{PublishedResourceRequest, WarehouseFleetCursor, WarehouseFleetRequest};
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
 use culprit_model::plan::digest;
 use culprit_model::{Result, valid_digest};
+use culprit_protocol::{PublishedResourceRequest, WarehouseFleetCursor, WarehouseFleetRequest};
 use serde_json::{Map, Value};
 
 #[derive(Clone, Debug)]
@@ -71,7 +71,7 @@ impl FleetResourceQuery {
                 as_of: self.selection.as_of.clone(),
                 window: self.selection.window.clone(),
                 after: None,
-                page_rows: self.selection.page_rows.min(culprit_core::MAX_PUBLISHED_RESOURCE_PAGE_ROWS),
+                page_rows: self.selection.page_rows.min(culprit_protocol::MAX_PUBLISHED_RESOURCE_PAGE_ROWS),
             },
             recovery_store_id: self.recovery_store_id.clone(),
             database: None,

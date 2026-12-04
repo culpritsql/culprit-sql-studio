@@ -2,11 +2,11 @@ use super::contract::*;
 use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
-pub fn coverage_key(range: &culprit_core::telemetry::CapturedRange) -> Result<Option<String>> {
+pub fn coverage_key(range: &culprit_protocol::CapturedRange) -> Result<Option<String>> {
     if !valid_digest(&range.scope_id) {
         return Err(locate_error!(DeliveryProblem::Integrity.error(), "evidence.coverage_key.scope_digest"));
     }
-    if matches!(range.range, culprit_core::telemetry::TelemetryRange::Current) {
+    if matches!(range.range, culprit_protocol::TelemetryRange::Current) {
         return Ok(None);
     }
     let canonical = range.range.canonical()?;

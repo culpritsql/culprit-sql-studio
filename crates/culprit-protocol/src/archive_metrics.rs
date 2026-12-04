@@ -1,0 +1,41 @@
+//! Work and gaps of a bounded archive read, distinct from native source coverage.
+use crate::TelemetryStream;
+use serde::Serialize;
+use ts_rs::TS;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "kebab-case")]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub enum EvidenceGapReason {
+    /// A validated current recovery root cannot establish this exact range as committed. No native absence follows.
+    OriginalNotCommitted,
+    NotPublished,
+    FamilyNotCaptured,
+    ProjectionProofUnavailable,
+    MissingRows,
+    DetailInRecovery,
+    NativeRepresentationRequired,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub struct EvidenceGap {
+    pub stream: Option<TelemetryStream>,
+    pub batch_id: Option<String>,
+    pub row_ordinal: Option<u32>,
+    pub reason: EvidenceGapReason,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub struct CollectedEvidenceMetrics {
+    pub selected_rows: u32,
+    pub queries: u32,
+    pub pages: u32,
+    pub returned_rows: u32,
+    pub response_bytes: u64,
+    pub proof_bytes: u64,
+    pub recovery_objects: u32,
+    pub recovery_bytes: u64,
+}

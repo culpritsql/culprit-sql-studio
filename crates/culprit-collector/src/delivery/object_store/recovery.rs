@@ -10,7 +10,7 @@ impl RecoveryStore for ObjectRecoveryStore {
     }
     async fn captured_range(
         &self,
-        range: &culprit_core::telemetry::CapturedRange,
+        range: &culprit_protocol::CapturedRange,
     ) -> Result<Option<culprit_model::CaptureIdentity>> {
         let Some(range_key) = coverage_key(range)? else {
             return Ok(None);

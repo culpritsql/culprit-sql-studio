@@ -1,6 +1,7 @@
 //! Segregated read-only fleet triage interface. Single-resource incident/window readers stay independent (ISP).
-use crate::cancellation::CollectionCancellation;
-use culprit_core::{Error, Result, WarehouseFleetReport, WarehouseFleetRequest};
+use culprit_model::{Error, Result};
+use culprit_protocol::{WarehouseFleetReport, WarehouseFleetRequest};
+use culprit_read::cancellation::CollectionCancellation;
 use std::{future::Future, pin::Pin};
 
 pub type WarehouseFleetTask<'a> = Pin<Box<dyn Future<Output = Result<WarehouseFleetReport>> + Send + 'a>>;

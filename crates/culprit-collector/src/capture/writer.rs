@@ -64,8 +64,9 @@ impl ObservationWriter {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_core::telemetry::{CollectionSelection, CollectionStatus};
+    use culprit_core::telemetry::CollectionSelection;
     use culprit_protocol::CollectionBudget;
+    use culprit_protocol::CollectionStatus;
 
     #[tokio::test(flavor = "current_thread")]
     async fn stalled_storage_keeps_cancellation_timers_live_and_cannot_write_after_finalization() {

@@ -2,10 +2,11 @@
 mod memory;
 mod mssql;
 use culprit_core::telemetry::{
-    CollectionDescription, DIAGNOSTICS_SOURCE, DefinitionCoverage, DiagnosticCheckpoint, DiagnosticCheckpointPart,
-    DiagnosticRevision, NativeDefinitionReference, ReferenceCoverage, SourceObservation, TelemetryRecord,
+    CollectionDescription, DIAGNOSTICS_SOURCE, DiagnosticCheckpoint, DiagnosticCheckpointPart, DiagnosticRevision,
+    NativeDefinitionReference, SourceObservation, TelemetryRecord,
 };
 use culprit_model::NativeIdentity;
+use culprit_protocol::{DefinitionCoverage, ReferenceCoverage};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Default)]

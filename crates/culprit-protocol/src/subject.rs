@@ -1,0 +1,295 @@
+//! Portable scope and acquisition clocks. Native receipt interpretation stays with the producer.
+
+use std::time::SystemTime;
+
+use culprit_model::{
+    EngineId, Error, ErrorCode, MeasurementScope, Result,
+    identity::{ConfiguredConnectionIdentity, DatabaseIdentity, SharedResourceIdentity, SharedResourceKind},
+    parse_utc_instant, t,
+};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+use crate::{invalid_page, valid_key};
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub enum CollectionSubject {
+    Database,
+    Shared { resource: SharedResourceIdentity },
+    ConfiguredConnection { connection: ConfiguredConnectionIdentity },
+}
+
+impl CollectionSubject {
+    pub fn validate(&self) -> Result<()> {
+        if let Self::Shared { resource } = self
+            && !resource.is_valid()
+        {
+            return Err(Error::invalid(t!("collection.invalid_subject")));
+        }
+        if let Self::ConfiguredConnection { connection } = self
+            && !connection.is_valid()
+        {
+            return Err(Error::invalid(t!("collection.invalid_subject")));
+        }
+        Ok(())
+    }
+
+    pub fn accepts(&self, actual: &CollectionTarget) -> bool {
+        match (self, actual) {
+            (Self::Database, CollectionTarget::Database(database)) => !database.database.trim().is_empty(),
+            (Self::Shared { resource }, CollectionTarget::Shared(actual)) => {
+                resource.is_valid() && actual.is_valid() && resource == actual
+            }
+            (Self::ConfiguredConnection { connection }, CollectionTarget::ConfiguredConnection(actual)) => {
+                connection == actual
+            }
+            _ => false,
+        }
+    }
+
+    pub fn require_database(&self) -> Result<()> {
+        match self {
+            Self::Database => Ok(()),
+            Self::Shared { .. } | Self::ConfiguredConnection { .. } => {
+                Err(Error::new(ErrorCode::Unsupported, t!("collection.unsupported")))
+            }
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(tag = "scope", content = "identity", rename_all = "kebab-case")]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub enum CollectionTarget {
+    Database(DatabaseIdentity),
+    Shared(SharedResourceIdentity),
+    ConfiguredConnection(ConfiguredConnectionIdentity),
+}
+
+impl CollectionTarget {
+    pub fn measurement_scope(&self) -> MeasurementScope {
+        match self {
+            Self::Database(_) => MeasurementScope::Database,
+            Self::ConfiguredConnection(_) => MeasurementScope::Unknown,
+            Self::Shared(resource) => match resource.kind {
+                SharedResourceKind::Instance => MeasurementScope::Server,
+                SharedResourceKind::Pool => MeasurementScope::Pool,
+                SharedResourceKind::Cluster => MeasurementScope::Cluster,
+                SharedResourceKind::Node => MeasurementScope::Node,
+            },
+        }
+    }
+
+    pub fn engine(&self) -> EngineId {
+        match self {
+            Self::Database(database) => database.engine.clone(),
+            Self::Shared(resource) => resource.engine.clone(),
+            Self::ConfiguredConnection(connection) => connection.engine.clone(),
+        }
+    }
+
+    pub fn database(&self) -> Option<&DatabaseIdentity> {
+        match self {
+            Self::Database(database) => Some(database),
+            Self::Shared(_) | Self::ConfiguredConnection(_) => None,
+        }
+    }
+
+    pub fn is_valid(&self) -> bool {
+        match self {
+            Self::Database(database) => !database.database.trim().is_empty(),
+            Self::Shared(resource) => resource.is_valid(),
+            Self::ConfiguredConnection(connection) => connection.is_valid(),
+        }
+    }
+}
+
+impl From<DatabaseIdentity> for CollectionTarget {
+    fn from(database: DatabaseIdentity) -> Self {
+        Self::Database(database)
+    }
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub enum SourcePartition {
+    /// The source-owned target namespace. This does not establish a physical compute member.
+    Target,
+    InstanceLocal {
+        member: Option<SharedResourceIdentity>,
+        /// A source-owned native generation, separate from replica role and collector ownership epochs.
+        epoch: Option<String>,
+    },
+}
+
+impl SourcePartition {
+    pub fn is_valid_for(&self, target: &CollectionTarget) -> bool {
+        target.is_valid()
+            && self.has_valid_shape()
+            && match self {
+                Self::Target => true,
+                Self::InstanceLocal { member, .. } => {
+                    !matches!(target, CollectionTarget::ConfiguredConnection(_))
+                        && member.as_ref().is_none_or(|member| member.engine == target.engine())
+                }
+            }
+    }
+
+    pub fn has_valid_shape(&self) -> bool {
+        match self {
+            Self::Target => true,
+            Self::InstanceLocal { member, epoch } => {
+                member.as_ref().is_none_or(|member| {
+                    member.is_valid() && matches!(member.kind, SharedResourceKind::Instance | SharedResourceKind::Node)
+                }) && epoch.as_deref().is_none_or(valid_key)
+            }
+        }
+    }
+
+    /// Only a declared target namespace or a known member and native generation can establish continuity.
+    pub fn is_qualified(&self) -> bool {
+        match self {
+            Self::Target => true,
+            Self::InstanceLocal { member, epoch } => member.is_some() && epoch.is_some(),
+        }
+    }
+
+    /// A native restart remains the same member; two unidentified members never establish equality.
+    pub fn same_member(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Target, Self::Target) => true,
+            (Self::InstanceLocal { member: Some(left), .. }, Self::InstanceLocal { member: Some(right), .. }) => {
+                left.is_valid() && right.is_valid() && left == right
+            }
+            _ => false,
+        }
+    }
+
+    pub fn native_epoch(&self) -> Option<&str> {
+        match self {
+            Self::Target => None,
+            Self::InstanceLocal { epoch, .. } => epoch.as_deref(),
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub struct NativeReadContext {
+    pub target: CollectionTarget,
+    pub partition: SourcePartition,
+    /// Bounds of the retained native observations. They are not counter lifetimes or acquisition-cost measurements.
+    pub observed_from: String,
+    pub observed_until: String,
+    /// Native updateability observed on this connection. It grants no permission to execute a change.
+    pub database_writable: Option<bool>,
+}
+
+impl NativeReadContext {
+    /// Exact known owner/updateability and ordered native observation bounds. Matching endpoints do not prove that the
+    /// process, role or participant remained continuously unchanged between those observations.
+    pub fn matches_earlier_scope(&self, original: &Self) -> bool {
+        self.same_qualified_owner(original) && ordered_bounds(&original.observed_until, &self.observed_from)
+    }
+
+    /// Confirm one already-acquired read owner while preserving its original start. This is neither data
+    /// namespace qualification nor permission to run a source question on that member.
+    pub fn completes_read(&self, original: &Self) -> bool {
+        self.same_qualified_owner(original)
+            && same_time(&self.observed_from, &original.observed_from)
+            && ordered_bounds(&original.observed_until, &self.observed_until)
+    }
+
+    fn same_qualified_owner(&self, original: &Self) -> bool {
+        self.has_qualified_local_owner()
+            && original.has_qualified_local_owner()
+            && original.database_writable.is_some()
+            && self.target == original.target
+            && self.partition == original.partition
+            && self.database_writable == original.database_writable
+    }
+
+    pub fn is_valid(&self) -> bool {
+        self.target.is_valid()
+            && !matches!(self.target, CollectionTarget::ConfiguredConnection(_))
+            && self.partition.is_valid_for(&self.target)
+            && ordered_bounds(&self.observed_from, &self.observed_until)
+    }
+
+    pub fn has_qualified_local_owner(&self) -> bool {
+        self.is_valid()
+            && matches!(self.partition, SourcePartition::InstanceLocal { .. })
+            && self.partition.is_qualified()
+    }
+
+    /// Exact source-owned local database/member/generation, without requiring a globally portable namespace.
+    /// The authenticated source owns the native epoch (including local recovery identity where needed).
+    /// This proves neither role continuity, historical execution ownership nor authority for a new action.
+    pub fn same_local_database_owner(&self, other: &Self) -> bool {
+        self.has_qualified_local_owner()
+            && other.has_qualified_local_owner()
+            && self.target.database().is_some()
+            && self.target == other.target
+            && self.partition == other.partition
+    }
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub enum ObservationReadContext {
+    /// The original source descriptor supplies these native read bounds and its independent scope proof.
+    Native { context: Box<NativeReadContext> },
+    /// Collector-clock read bounds do not establish native event time, member continuity or connection shutdown.
+    Collector { observed_from: String, observed_until: String },
+}
+
+impl ObservationReadContext {
+    pub fn collector(from: SystemTime, until: SystemTime) -> Result<Self> {
+        let context = Self::Collector { observed_from: collector_time(from)?, observed_until: collector_time(until)? };
+        context.is_valid().then_some(context).ok_or_else(|| culprit_model::locate_error!(invalid_page()))
+    }
+
+    pub fn bounds(&self) -> (&str, &str) {
+        match self {
+            Self::Native { context } => (&context.observed_from, &context.observed_until),
+            Self::Collector { observed_from, observed_until } => (observed_from, observed_until),
+        }
+    }
+
+    pub fn native(&self) -> Option<&NativeReadContext> {
+        match self {
+            Self::Native { context } => Some(context),
+            Self::Collector { .. } => None,
+        }
+    }
+
+    pub fn is_valid(&self) -> bool {
+        let (from, until) = self.bounds();
+        ordered_bounds(from, until) && self.native().is_none_or(NativeReadContext::is_valid)
+    }
+}
+
+fn collector_time(value: SystemTime) -> Result<String> {
+    let elapsed =
+        value.duration_since(SystemTime::UNIX_EPOCH).map_err(|_| culprit_model::locate_error!(invalid_page()))?;
+    let seconds = i64::try_from(elapsed.as_secs()).map_err(|_| culprit_model::locate_error!(invalid_page()))?;
+    let value = chrono::DateTime::<chrono::Utc>::from_timestamp(seconds, elapsed.subsec_nanos())
+        .ok_or_else(|| culprit_model::locate_error!(invalid_page()))?;
+    Ok(value.to_rfc3339_opts(chrono::SecondsFormat::Nanos, true))
+}
+
+fn ordered_bounds(from: &str, until: &str) -> bool {
+    matches!((parse_utc_instant(from), parse_utc_instant(until)), (Ok(from), Ok(until)) if from <= until)
+}
+
+fn same_time(first: &str, second: &str) -> bool {
+    matches!((parse_utc_instant(first), parse_utc_instant(second)), (Ok(first), Ok(second)) if first == second)
+}

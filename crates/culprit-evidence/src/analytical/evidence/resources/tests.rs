@@ -1,5 +1,5 @@
 use super::*;
-use culprit_core::{PublishedResourceRequest, PublishedResourceWindow};
+use culprit_protocol::{PublishedResourceRequest, PublishedResourceWindow};
 use serde_json::json;
 fn contract() -> Contract {
     Contract::new("pipeline".into(), "shard".into(), "test:warehouse".into(), "a".repeat(64)).unwrap()

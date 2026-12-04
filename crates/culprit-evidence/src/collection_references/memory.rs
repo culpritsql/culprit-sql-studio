@@ -1,8 +1,7 @@
 //! Individual row admission cannot prove that the original subject and the entire declared peer roster arrived.
-use culprit_core::telemetry::{
-    CollectionDescription, ExecutionGrantObservation, MAX_REQUEST_MEMORY_OBSERVATIONS, canonical_time,
-};
+use culprit_core::telemetry::{CollectionDescription, ExecutionGrantObservation, MAX_REQUEST_MEMORY_OBSERVATIONS};
 use culprit_model::NativeIdentity;
+use culprit_protocol::canonical_time;
 use std::collections::BTreeSet;
 
 #[derive(Default)]

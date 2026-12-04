@@ -1,0 +1,383 @@
+//! Durable capture envelopes. Native admission and record reconstruction belong to the capture domain.
+use crate::{CollectionStop, TelemetrySemantics, TelemetryStream, valid_key};
+use culprit_model::{
+    ActivityKey, CaptureIdentity, Error, ErrorCode, NativeIdentity, Result, TelemetryInterval, parse_utc_instant,
+    plan::digest, valid_digest,
+};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+pub const EXPORT_FORMAT_VERSION: u32 = 92;
+pub const REPRESENTATION_VERSION: u32 = 4;
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(tag = "state", content = "reason", rename_all = "kebab-case")]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub enum CollectionStatus {
+    Complete,
+    Incomplete(CollectionStop),
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug)]
+pub struct CollectedFile {
+    pub batch_id: String,
+    pub stream: TelemetryStream,
+    pub semantics: TelemetrySemantics,
+    pub file: String,
+    pub status: CollectionStatus,
+    pub error_code: Option<ErrorCode>,
+    pub rows: u32,
+    pub bytes: u32,
+    pub pages: u32,
+    pub sha256: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug)]
+pub struct CollectionManifest<Request, Investigation, Description, ReadMetrics> {
+    pub format_version: u32,
+    pub capture: CaptureIdentity,
+    pub started_at: String,
+    pub finished_at: Option<String>,
+    pub request: Request,
+    /// Admitted owner provenance, written before credentials or native source description are requested.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub investigation: Option<Investigation>,
+    pub description: Option<Description>,
+    /// Complete means the declared native streams finished. Reads are reconcilable observations, not an atomic
+    /// snapshot; unavailable definition payloads and unverified continuity still limit analytical use.
+    pub status: CollectionStatus,
+    pub source_queries: u32,
+    pub read_metrics: Option<ReadMetrics>,
+    pub directory_synced: bool,
+    pub files: Vec<CollectedFile>,
+    pub references: ReferenceCoverage,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, Eq, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub struct ReferenceCoverage {
+    pub queries: DefinitionCoverage,
+    pub plans: DefinitionCoverage,
+    pub unavailable_payloads: u32,
+    /// The source was rechecked, its roster is exact, and every supplied definition ID closes exactly.
+    /// Explicitly unresolved native references do not prevent physical retention or transport.
+    pub integrity_complete: bool,
+    /// All required native query and plan references are resolved. This is independent of file membership.
+    pub complete: bool,
+    pub activity: Option<ActivityReferenceCoverage>,
+}
+impl ReferenceCoverage {
+    pub fn is_valid(&self) -> bool {
+        self.queries.is_valid()
+            && self.plans.is_valid()
+            && self.complete == (self.integrity_complete && self.queries.complete() && self.plans.complete())
+            && (!self.integrity_complete || self.activity.as_ref().is_none_or(|activity| activity.complete))
+    }
+}
+
+/// Counts definition references; an unresolved query with no native identity is counted per native measurement.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, Eq, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub struct DefinitionCoverage {
+    pub required: u32,
+    pub resolved: u32,
+    pub unresolved: u32,
+}
+impl DefinitionCoverage {
+    pub fn is_valid(&self) -> bool {
+        self.resolved.checked_add(self.unresolved) == Some(self.required)
+    }
+    pub fn complete(&self) -> bool {
+        self.required == self.resolved && self.unresolved == 0
+    }
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub struct ActivityReferenceCoverage {
+    pub observations: u32,
+    pub complete: bool,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub enum TelemetryRange {
+    NativeInterval {
+        interval: TelemetryInterval,
+    },
+    /// Half-open bounds on native sample/event timestamps, not an invented native interval ID.
+    TimeWindow {
+        from: String,
+        until: String,
+    },
+    /// Latest confirmed current observation. Capture revisions, not clocks, choose its head.
+    Current,
+    /// Exact controller/focus work identity. It does not imply a native time interval or source continuity.
+    Focused {
+        key: String,
+    },
+}
+impl TelemetryRange {
+    pub fn canonical(&self) -> Result<Self> {
+        Ok(match self {
+            Self::NativeInterval { interval } => Self::NativeInterval {
+                interval: TelemetryInterval {
+                    native_id: interval.native_id.clone(),
+                    from: canonical_time(&interval.from)?,
+                    until: canonical_time(&interval.until)?,
+                },
+            },
+            Self::TimeWindow { from, until } => {
+                Self::TimeWindow { from: canonical_time(from)?, until: canonical_time(until)? }
+            }
+            Self::Current => Self::Current,
+            Self::Focused { key } => {
+                if !valid_digest(key) {
+                    return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
+                }
+                Self::Focused { key: key.clone() }
+            }
+        })
+    }
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug)]
+pub struct CapturedRange {
+    pub scope_id: String,
+    pub range: TelemetryRange,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
+pub struct ExportedRecord<Row> {
+    pub format_version: u32,
+    pub representation_version: u32,
+    pub capture: CaptureIdentity,
+    pub batch_id: String,
+    /// Absent when the source could not resolve the native definition. Such rows cannot enter trusted totals.
+    pub record_id: Option<String>,
+    pub record: Row,
+}
+
+impl<Row: Serialize> ExportedRecord<Row> {
+    /// Digest of the canonical exported record, excluding its NDJSON line terminator.
+    pub fn payload_sha256(&self) -> Result<String> {
+        serde_json::to_vec(self)
+            .map(|bytes| digest(&bytes))
+            .map_err(|_| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))
+    }
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, Hash)]
+#[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub enum NativeRecordIdentity {
+    Runtime(NativeIdentity),
+    Waits {
+        key: NativeIdentity,
+        category: String,
+    },
+    QueryDefinition(String),
+    PlanDefinition(String),
+    ResourceSample {
+        at: String,
+        replica_id: Option<String>,
+    },
+    Activity(ActivityKey),
+    DiagnosticCheckpoint(String),
+    Deadlock {
+        position: String,
+        ordinal: u32,
+    },
+    Operational {
+        source: String,
+        key: String,
+    },
+    WaitCounter {
+        source: String,
+        wait_type: String,
+    },
+    Replication {
+        source: String,
+        key: String,
+    },
+    Setting {
+        source: String,
+        namespace: String,
+        name: String,
+    },
+    Tuning {
+        source: String,
+        key: String,
+    },
+    ObjectDefinition {
+        source: String,
+        key: String,
+    },
+    /// Collector control identity is the original allocated attempt, never a native execution or health sample.
+    CollectorConnection {
+        attempt: String,
+    },
+    /// Derived identities never claim to be native DMV row identities.
+    DerivedIncident {
+        analysis_id: String,
+        key: String,
+    },
+    DerivedFinding {
+        analysis_id: String,
+        key: String,
+    },
+    DerivedChange {
+        analysis_id: String,
+        key: String,
+    },
+}
+
+impl NativeRecordIdentity {
+    pub fn stream(&self) -> TelemetryStream {
+        match self {
+            Self::Runtime(_) => TelemetryStream::QueryRuntime,
+            Self::Waits { .. } => TelemetryStream::QueryWaits,
+            Self::QueryDefinition(_) => TelemetryStream::QueryDefinitions,
+            Self::PlanDefinition(_) => TelemetryStream::PlanDefinitions,
+            Self::ResourceSample { .. } => TelemetryStream::ResourceSamples,
+            Self::Activity(_) => TelemetryStream::ActivityObservations,
+            Self::DiagnosticCheckpoint(_) => TelemetryStream::DiagnosticCheckpoints,
+            Self::Deadlock { .. } => TelemetryStream::DeadlockEvents,
+            Self::Operational { .. } => TelemetryStream::OperationalSamples,
+            Self::WaitCounter { .. } => TelemetryStream::WaitCounterSamples,
+            Self::Replication { .. } => TelemetryStream::ReplicationSamples,
+            Self::Setting { .. } => TelemetryStream::SettingObservations,
+            Self::Tuning { .. } => TelemetryStream::TuningObservations,
+            Self::ObjectDefinition { .. } => TelemetryStream::ObjectDefinitions,
+            Self::DerivedIncident { .. } => TelemetryStream::DerivedIncidents,
+            Self::DerivedFinding { .. } => TelemetryStream::DerivedFindings,
+            Self::DerivedChange { .. } => TelemetryStream::DerivedChanges,
+            Self::CollectorConnection { .. } => TelemetryStream::CollectorConnections,
+        }
+    }
+    pub fn is_valid(&self) -> bool {
+        match self {
+            Self::DerivedIncident { analysis_id, key }
+            | Self::DerivedFinding { analysis_id, key }
+            | Self::DerivedChange { analysis_id, key } => valid_digest(analysis_id) && valid_key(key),
+            Self::CollectorConnection { attempt } => valid_key(attempt),
+            Self::Runtime(key) => key.is_valid(),
+            Self::Waits { key, category } => key.is_valid() && valid_key(category),
+            Self::Activity(key) => key.is_valid(),
+            Self::QueryDefinition(key) | Self::PlanDefinition(key) | Self::DiagnosticCheckpoint(key) => {
+                valid_digest(key)
+            }
+            Self::ResourceSample { at, replica_id } => {
+                valid_utc_instant(at) && replica_id.as_deref().is_none_or(valid_key)
+            }
+            Self::Deadlock { position, .. } => valid_key(position),
+            Self::Operational { source, key }
+            | Self::Replication { source, key }
+            | Self::Tuning { source, key }
+            | Self::ObjectDefinition { source, key } => valid_key(source) && valid_key(key),
+            Self::WaitCounter { source, wait_type } => valid_key(source) && valid_key(wait_type),
+            Self::Setting { source, namespace, name } => valid_key(source) && valid_key(namespace) && valid_key(name),
+        }
+    }
+}
+
+pub fn batch_id(observation_id: &str, stream: TelemetryStream) -> Result<String> {
+    let bytes = serde_json::to_vec(&("capture-batch-v1", observation_id, stream))
+        .map_err(|_| Error::internal(culprit_model::t!("collection.invalid_source")))?;
+    Ok(digest(&bytes))
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub struct DiagnosticCaptureRef {
+    pub capture: CaptureIdentity,
+    /// Original local CollectionManifest digest, attested by the recovery manifest when archived.
+    pub manifest_sha256: String,
+    pub source_scope_id: String,
+}
+impl DiagnosticCaptureRef {
+    pub fn is_valid(&self) -> bool {
+        valid_capture(&self.capture) && valid_digest(&self.manifest_sha256) && valid_digest(&self.source_scope_id)
+    }
+    pub fn key(&self) -> Result<String> {
+        if !self.is_valid() {
+            return Err(culprit_model::locate_error!(invalid()));
+        }
+        digest_value(&(&self.capture, &self.manifest_sha256, &self.source_scope_id))
+    }
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub struct DiagnosticEvidenceRef {
+    pub capture: CaptureIdentity,
+    pub manifest_sha256: String,
+    pub source_scope_id: String,
+    pub stream: TelemetryStream,
+    pub native_key: NativeRecordIdentity,
+    pub batch_id: String,
+    pub record_id: String,
+    pub payload_sha256: String,
+    pub representation_version: u32,
+    pub row_ordinal: u32,
+}
+impl DiagnosticEvidenceRef {
+    pub fn capture_ref(&self) -> DiagnosticCaptureRef {
+        DiagnosticCaptureRef {
+            capture: self.capture.clone(),
+            manifest_sha256: self.manifest_sha256.clone(),
+            source_scope_id: self.source_scope_id.clone(),
+        }
+    }
+    pub fn is_valid(&self) -> bool {
+        self.capture_ref().is_valid()
+            && valid_digest(&self.batch_id)
+            && batch_id(&self.capture.observation_id, self.stream).is_ok_and(|expected| expected == self.batch_id)
+            && valid_digest(&self.record_id)
+            && valid_digest(&self.payload_sha256)
+            && self.representation_version == REPRESENTATION_VERSION
+            && self.native_key.stream() == self.stream
+            && self.native_key.is_valid()
+    }
+    pub fn key(&self) -> Result<String> {
+        if !self.is_valid() {
+            return Err(culprit_model::locate_error!(invalid()));
+        }
+        digest_value(self)
+    }
+}
+
+fn valid_capture(capture: &CaptureIdentity) -> bool {
+    valid_key(&capture.observation_id)
+        && capture.revision.as_ref().is_some_and(|revision| {
+            valid_key(&revision.outbox_id)
+                && positive(&revision.owner_epoch).is_some()
+                && positive(&revision.sequence).is_some()
+        })
+}
+fn positive(value: &str) -> Option<u64> {
+    value.parse::<u64>().ok().filter(|parsed| *parsed > 0 && parsed.to_string() == value)
+}
+fn digest_value(value: &impl Serialize) -> Result<String> {
+    serde_json::to_vec(value).map(|bytes| digest(&bytes)).map_err(|_| culprit_model::locate_error!(invalid()))
+}
+fn invalid() -> Error {
+    CollectionStop::InvalidPage.error()
+}
+
+pub fn canonical_time(value: &str) -> Result<String> {
+    parse_utc_instant(value).map(|time| time.to_rfc3339_opts(chrono::SecondsFormat::Nanos, true))
+}
+
+fn valid_utc_instant(value: &str) -> bool {
+    parse_utc_instant(value).is_ok()
+}

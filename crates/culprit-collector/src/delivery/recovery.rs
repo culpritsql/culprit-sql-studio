@@ -14,7 +14,7 @@ pub trait RecoveryStore: RecoveryWrite {
     /// A complete committed capture of this exact native range. Never inferred from a latest-N scan.
     async fn captured_range(
         &self,
-        range: &culprit_core::telemetry::CapturedRange,
+        range: &culprit_protocol::CapturedRange,
     ) -> Result<Option<culprit_model::CaptureIdentity>>;
 
     async fn recover(&self, cursor: Option<&str>, limit: u32) -> Result<RecoveryPage>;

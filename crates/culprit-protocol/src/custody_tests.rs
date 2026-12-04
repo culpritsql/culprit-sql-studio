@@ -1,0 +1,49 @@
+use crate::{CollectionManifest, ExportedRecord, TelemetryRange, TelemetryStream, batch_id, canonical_time};
+use serde_json::Value;
+
+#[test]
+fn original_export_sha256_uses_the_canonical_record_without_a_line_terminator() {
+    let bytes = concat!(
+        r#"{"format_version":92,"representation_version":4,"capture":{"observation_id":"fixture","revision":null},"#,
+        r#""batch_id":"4d0a88c95ae7faee9e32f5a5bdae8c606d36bff61985fb7701ade1f5395b731b","#,
+        r#""record_id":null,"record":{"waiting":null}}"#,
+    );
+    let export: ExportedRecord<Value> = serde_json::from_str(bytes).unwrap();
+    assert_eq!(export.batch_id, batch_id("fixture", TelemetryStream::QueryWaits).unwrap());
+    assert_eq!(serde_json::to_string(&export).unwrap(), bytes);
+    assert_eq!(export.payload_sha256().unwrap(), "2f6521720d2121b6d92f5cb9a379d5fd6c4385f01e905e4fc7a31e07cf410dfc");
+}
+
+#[test]
+fn manifest_keeps_nulls_and_omits_only_absent_investigation_provenance() {
+    let bytes = concat!(
+        r#"{"format_version":92,"capture":{"observation_id":"fixture","revision":null},"#,
+        r#""started_at":"2020-01-01T00:00:00Z","finished_at":null,"request":{"budget":1},"#,
+        r#""description":null,"status":{"state":"incomplete","reason":"pending"},"#,
+        r#""source_queries":0,"read_metrics":null,"directory_synced":false,"files":[],"#,
+        r#""references":{"queries":{"required":0,"resolved":0,"unresolved":0},"#,
+        r#""plans":{"required":0,"resolved":0,"unresolved":0},"unavailable_payloads":0,"#,
+        r#""integrity_complete":false,"complete":false,"activity":null}}"#,
+    );
+    type Manifest = CollectionManifest<Value, Value, Value, Value>;
+    let mut manifest: Manifest = serde_json::from_str(bytes).unwrap();
+    assert!(manifest.references.is_valid());
+    assert_eq!(serde_json::to_string(&manifest).unwrap(), bytes);
+    manifest.investigation = Some(serde_json::json!({ "proof": "fixture" }));
+    let expected =
+        bytes.replacen(r#""description":null"#, r#""investigation":{"proof":"fixture"},"description":null"#, 1);
+    assert_eq!(serde_json::to_string(&manifest).unwrap(), expected);
+}
+
+#[test]
+fn range_keys_keep_the_same_clock_precision_and_focused_key_checks() {
+    let from = "2020-01-01T00:00:00.00123+01:00";
+    let until = "2019-12-31T23:00:00.00123000Z";
+    let range = TelemetryRange::TimeWindow { from: from.into(), until: until.into() };
+    assert_eq!(
+        serde_json::to_string(&range.canonical().unwrap()).unwrap(),
+        r#"{"kind":"time-window","from":"2019-12-31T23:00:00.001230000Z","until":"2019-12-31T23:00:00.001230000Z"}"#,
+    );
+    assert!(canonical_time("2020-01-01T00:00:00.0000000001Z").is_err());
+    assert!(TelemetryRange::Focused { key: "A".repeat(64) }.canonical().is_err());
+}

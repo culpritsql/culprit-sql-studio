@@ -5,12 +5,13 @@ mod writer;
 use crate::outbox::CaptureLease;
 use culprit_admission::SourceGate;
 use culprit_core::telemetry::{
-    CollectionManifest, CollectionRead, CollectionRequest, CollectionStatus, DiagnosticInvestigationIntent,
+    CollectionManifest, CollectionRead, CollectionRequest, DiagnosticInvestigationIntent,
     DiagnosticInvestigationLineage, TelemetrySource,
 };
 use culprit_model::CaptureIdentity;
 use culprit_model::error_detail::CollectionStop;
 use culprit_model::{Error, Result, error::ErrorDiagnostic};
+use culprit_protocol::CollectionStatus;
 use culprit_protocol::{CollectionBudget, SourceShutdown, TelemetryStream};
 use std::{collections::HashSet, path::Path, sync::Arc, time::Duration};
 use tokio::time::Instant;
