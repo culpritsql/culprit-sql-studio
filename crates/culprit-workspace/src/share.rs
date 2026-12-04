@@ -878,6 +878,9 @@ mod context_tests {
             serde_json::from_str(include_str!("../../../fixtures/pg-demo.report.json")).unwrap();
         let mut foreign: culprit_core::Report =
             serde_json::from_str(include_str!("../../../fixtures/mssql-demo.report.json")).unwrap();
+        // The valid report written below must advance the saved route's latest pointer.
+        foreign.snapshot.taken_at = "2026-10-10T12:00:00Z".into();
+        foreign.snapshot.id = "20261010T120000.000Z".into();
         let plan = comparison_plan();
         let save = |report: &mut culprit_core::Report, stored_id| {
             report.snapshot.connection = "saved".into();
@@ -896,6 +899,7 @@ mod context_tests {
         let writer = crate::store::Store::new(workspace.paths());
         crate::reporting::comparison_read_test::replace_once(move || writer.put("saved", replacement).unwrap());
         let selected = workspace.report_service().latest_comparison_report(&route).unwrap().unwrap();
+        assert_eq!(selected.snapshot.id, report.snapshot.id);
         assert_ne!(selected.snapshot.server.database, "replacement");
         let operand = SelectedPlanComparison { route, operand: SelectedOperand::Provider(Box::new(plan.clone())) };
         let pair = [ComparisonOperand::Selected(&operand), ComparisonOperand::Submitted(&plan)];
