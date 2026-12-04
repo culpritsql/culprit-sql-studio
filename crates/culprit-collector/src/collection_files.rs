@@ -1,25 +1,18 @@
 //! Local observation artifacts. A manifest is incomplete until source verification and file sealing finish.
-use crate::capture::CaptureAdmission;
 use crate::failure::{io_failure, io_failure_at};
-use crate::record_verification::RecordFileErrors;
-use crate::record_verification::RecordVerification;
-use crate::record_verification::{AdmittedRecords, NoObservation};
-use crate::{
-    capture::{CaptureResult, CaptureStop},
-    durable_fs,
+use crate::record_file::{
+    self, NoRecordObservation, RecordFileContext, RecordFileErrors, RecordReferences, RecordVerification,
 };
+pub(crate) use crate::record_verification::NativeObservationFiles as ObservationFiles;
+use crate::{capture::CaptureStop, durable_fs};
 use chrono::Utc;
-use culprit_core::telemetry::{
-    CollectionDescription, CollectionManifest, CollectionRequest, DiagnosticInvestigationLineage, ExportedRecord,
-    TelemetryRecord,
-};
-use culprit_evidence::collection_references::ObservationReferences;
 use culprit_model::CaptureIdentity;
 use culprit_model::error_detail::CollectionStop;
 use culprit_model::locate_error;
 use culprit_model::{Error, Result, error::ErrorDiagnostic, t};
 use culprit_protocol::{
-    CollectedFile, CollectionStatus, EXPORT_FORMAT_VERSION, NativeRecordIdentity, ReferenceCoverage,
+    CaptureArtifact, CaptureFileAdmission, CaptureFileDomain, CaptureFileManifest, CollectedFile, CollectionStatus,
+    EXPORT_FORMAT_VERSION, ExportedRecord, NativeRecordIdentity, ReferenceCoverage, RetainedRecord,
 };
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
@@ -37,51 +30,50 @@ struct OutputFile {
     diagnostic: Option<ErrorDiagnostic>,
 }
 
-struct EncodedPage {
+struct EncodedPage<Row> {
     bytes: Vec<u8>,
-    records: Vec<TelemetryRecord>,
+    records: Vec<Row>,
 }
 
 pub(crate) const MAX_MANIFEST_BYTES: usize = 128 * 1024;
 
-pub(crate) struct ObservationFiles {
+pub(crate) trait CaptureReferences<Row: RetainedRecord>: RecordReferences<Row> + Default {
+    fn accepts_page(&self, rows: &[Row]) -> bool;
+    fn coverage(&self, complete: bool, source: Option<&Row::Source>) -> ReferenceCoverage;
+}
+
+pub(crate) struct CaptureFiles<D: CaptureFileDomain, References> {
     directory: PathBuf,
-    pub(crate) manifest: CollectionManifest,
+    pub(crate) manifest: CaptureFileManifest<D>,
     local_saved_binding: Option<crate::outbox::saved_binding::SavedBindingSeal>,
     outputs: Vec<OutputFile>,
     source_rechecked: bool,
     owner: Option<culprit_model::ResolvedEngine>,
-    admission: Arc<dyn CaptureAdmission>,
-    references: ObservationReferences,
+    admission: Arc<dyn CaptureFileAdmission<D::Description, D::Row>>,
+    references: References,
 }
 
-impl ObservationFiles {
-    #[cfg(test)]
-    pub(crate) fn create(
+impl<D, References> CaptureFiles<D, References>
+where
+    D: CaptureFileDomain,
+    References: CaptureReferences<D::Row>,
+{
+    pub(crate) fn create_in(
+        admission: Arc<dyn CaptureFileAdmission<D::Description, D::Row>>,
         directory: &Path,
-        request: CollectionRequest,
+        request: D::Request,
         capture: CaptureIdentity,
-        investigation: Option<DiagnosticInvestigationLineage>,
-    ) -> Result<Self> {
-        Self::create_bound(crate::capture::test_capture_admission(), directory, request, capture, investigation, None)
-    }
-
-    pub(crate) fn create_bound(
-        admission: Arc<dyn CaptureAdmission>,
-        directory: &Path,
-        request: CollectionRequest,
-        capture: CaptureIdentity,
-        investigation: Option<DiagnosticInvestigationLineage>,
+        investigation: Option<D::Investigation>,
         local_saved_binding: Option<crate::outbox::saved_binding::SavedBindingSeal>,
     ) -> Result<Self> {
-        if investigation.as_ref().is_some_and(|lineage| !lineage.matches_request(&request)) {
+        if investigation.as_ref().is_some_and(|lineage| !D::validate_investigation(&request, lineage)) {
             return Err(locate_error!(CollectionStop::InvalidPage.error()));
         }
-        let streams = request.collection().streams();
+        let streams = D::streams(&request);
         let mut writer = Self {
             directory: directory.into(),
             local_saved_binding,
-            manifest: CollectionManifest {
+            manifest: culprit_protocol::CollectionManifest {
                 format_version: EXPORT_FORMAT_VERSION,
                 capture: capture.clone(),
                 started_at: Utc::now().to_rfc3339(),
@@ -116,7 +108,7 @@ impl ObservationFiles {
             source_rechecked: false,
             owner: None,
             admission,
-            references: ObservationReferences::default(),
+            references: References::default(),
         };
         let initial_manifest = writer.manifest_bytes()?;
         durable_fs::create_directory(directory)
@@ -138,7 +130,7 @@ impl ObservationFiles {
             .map_err(|io| io_failure_at(locate_error!(file_error()), &io, directory))?;
         Ok(writer)
     }
-    pub(crate) fn describe(&mut self, description: CollectionDescription) -> Result<()> {
+    pub(crate) fn describe(&mut self, description: D::Description) -> Result<()> {
         let owner = self.check_description(&description).map_err(|mismatch| {
             Error::new(culprit_model::ErrorCode::QueryFailed, t!("collection.invalid_source"))
                 .with_detail(culprit_model::ErrorDetail::CollectionStopped(CollectionStop::InvalidPage))
@@ -149,9 +141,9 @@ impl ObservationFiles {
         self.persist()
     }
 
-    fn check_description(&self, description: &CollectionDescription) -> Result<culprit_model::ResolvedEngine> {
-        description.matches_request(&self.manifest.request)?;
-        let id = self.owner.map_or_else(|| description.target.engine(), |owner| owner.id());
+    fn check_description(&self, description: &D::Description) -> Result<culprit_model::ResolvedEngine> {
+        D::describe(&self.manifest.request, description)?;
+        let id = self.owner.map_or_else(|| D::Row::source_owner(description), |owner| owner.id());
         culprit_model::OwnerVisitor::walk(description, &mut |owner| *owner == id).map_err(|_| {
             locate_error!(CollectionStop::InvalidPage.error(), "capture.description.owner_matches_target")
         })?;
@@ -169,11 +161,11 @@ impl ObservationFiles {
         Ok(owner)
     }
 
-    pub(crate) fn write_stream(&mut self, index: usize, records: &[TelemetryRecord]) -> Result<()> {
+    pub(crate) fn write_stream(&mut self, index: usize, records: &[D::Row]) -> Result<()> {
         let mut offset = 0;
         while offset < records.len() {
             self.begin_page(index).map_err(CaptureStop::into_error)?;
-            let mut end = (offset + self.manifest.request.budget.page_rows as usize).min(records.len());
+            let mut end = (offset + D::budget(&self.manifest.request).page_rows as usize).min(records.len());
             loop {
                 match self.write_page(index, &records[offset..end])? {
                     None => break,
@@ -192,8 +184,8 @@ impl ObservationFiles {
     }
 
     pub(crate) fn begin_page(&mut self, index: usize) -> Result<(), CaptureStop> {
-        let budget = &self.manifest.request.budget;
-        if matches!(self.manifest.request.selection, culprit_core::telemetry::CollectionSelection::Snapshot { .. })
+        let budget = D::budget(&self.manifest.request);
+        if D::is_snapshot(&self.manifest.request)
             && self.manifest.files.iter().map(|file| u64::from(file.rows)).sum::<u64>()
                 >= u64::from(budget.max_snapshot_rows)
         {
@@ -211,7 +203,7 @@ impl ObservationFiles {
         self.manifest.files[index].pages += 1;
         Ok(())
     }
-    pub(crate) fn write_page(&mut self, index: usize, records: &[TelemetryRecord]) -> Result<Option<CaptureStop>> {
+    pub(crate) fn write_page(&mut self, index: usize, records: &[D::Row]) -> Result<Option<CaptureStop>> {
         let page = match self.encode_page(index, records) {
             Ok(page) => page,
             Err(reason) => return Ok(Some(reason)),
@@ -220,9 +212,9 @@ impl ObservationFiles {
         Ok(None)
     }
 
-    fn encode_page(&self, index: usize, records: &[TelemetryRecord]) -> Result<EncodedPage, CaptureStop> {
-        let budget = &self.manifest.request.budget;
-        if matches!(self.manifest.request.selection, culprit_core::telemetry::CollectionSelection::Snapshot { .. })
+    fn encode_page(&self, index: usize, records: &[D::Row]) -> Result<EncodedPage<D::Row>, CaptureStop> {
+        let budget = D::budget(&self.manifest.request);
+        if D::is_snapshot(&self.manifest.request)
             && self.manifest.files.iter().map(|file| u64::from(file.rows)).sum::<u64>() + records.len() as u64
                 > u64::from(budget.max_snapshot_rows)
         {
@@ -287,7 +279,7 @@ impl ObservationFiles {
         Ok(EncodedPage { bytes: buffer.into_bytes(), records: prepared })
     }
 
-    fn append_page(&mut self, index: usize, records: &[TelemetryRecord], bytes: &[u8]) -> Result<()> {
+    fn append_page(&mut self, index: usize, records: &[D::Row], bytes: &[u8]) -> Result<()> {
         let output = &mut self.outputs[index];
         output
             .handle
@@ -296,7 +288,7 @@ impl ObservationFiles {
             .write_all(bytes)
             .map_err(|io| io_failure(locate_error!(file_error()), &io))?;
         output.digest.update(bytes);
-        output.seen_rows.extend(records.iter().map(TelemetryRecord::native_identity));
+        output.seen_rows.extend(records.iter().map(D::Row::native_identity));
         for record in records {
             self.references.record(record);
         }
@@ -334,13 +326,13 @@ impl ObservationFiles {
         self.manifest.files[index].error_code = Some(error.code);
     }
 
-    pub(crate) fn confirm_source(&mut self, completion: culprit_core::telemetry::SourceCompletion) -> Result<()> {
+    pub(crate) fn confirm_source(&mut self, completion: D::Completion) -> Result<()> {
         let initial = self
             .manifest
             .description
             .as_ref()
             .ok_or_else(|| locate_error!(Error::internal(t!("collection.invalid_source"))))?;
-        let Some(description) = initial.completed(completion)? else {
+        let Some(description) = D::complete(initial, completion)? else {
             let error = locate_error!(CollectionStop::SourceChanged.error(), "capture.final_header.completion_present");
             self.invalidate(CollectionStop::SourceChanged, error.diagnostic());
             return Ok(());
@@ -352,23 +344,13 @@ impl ObservationFiles {
             .manifest
             .description
             .as_ref()
-            .is_some_and(|source| source.observation.matches_file_counts(&self.manifest.files))
+            .is_some_and(|source| D::matches_file_counts(source, &self.manifest.files))
         {
             let error = locate_error!(CollectionStop::SourceChanged.error(), "capture.final_header.file_counts_match");
             self.invalidate(CollectionStop::SourceChanged, error.diagnostic());
             return Ok(());
         }
-        if let Some(source) = &self.manifest.description
-            && !source.observation.covers_request()
-        {
-            let reason = if let Some(history) = source.observation.sample_history() {
-                history.coverage_stop().unwrap_or(CollectionStop::InvalidPage)
-            } else {
-                match source.observation {
-                    culprit_core::telemetry::SourceObservation::Activity { .. } => CollectionStop::SourceUnavailable,
-                    _ => CollectionStop::RetentionGap,
-                }
-            };
+        if let Some(reason) = self.manifest.description.as_ref().and_then(D::coverage_stop) {
             let error = locate_error!(reason.error(), "capture.final_header.covers_request");
             self.invalidate(reason, error.diagnostic());
         }
@@ -380,12 +362,12 @@ impl ObservationFiles {
             output.diagnostic = diagnostic.cloned();
         }
     }
-    pub(crate) fn finish(self, queries: u32) -> Result<CollectionManifest> {
+    pub(crate) fn finish(self, queries: u32) -> Result<CaptureFileManifest<D>> {
         self.finish_diagnosed(queries).map(|result| result.manifest)
     }
 
-    pub(crate) fn finish_diagnosed(mut self, queries: u32) -> Result<CaptureResult> {
-        if self.manifest.read_metrics.as_ref().is_some_and(|metrics| !metrics.is_valid()) {
+    pub(crate) fn finish_diagnosed(mut self, queries: u32) -> Result<CaptureArtifact<CaptureFileManifest<D>>> {
+        if self.manifest.read_metrics.as_ref().is_some_and(|metrics| !D::valid_read_metrics(metrics)) {
             self.manifest.read_metrics = None;
             let error = locate_error!(CollectionStop::InvalidPage.error(), "capture.finalize.read_metrics_valid");
             for (file, output) in self.manifest.files.iter_mut().zip(&mut self.outputs) {
@@ -428,43 +410,46 @@ impl ObservationFiles {
         if matches!(self.manifest.status, CollectionStatus::Complete) && !self.manifest.references.integrity_complete {
             let reason = if !self.source_rechecked {
                 CollectionStop::SourceChanged
-            } else if matches!(
-                self.manifest.request.collection(),
-                culprit_core::telemetry::TelemetryCollection::Activity
-                    | culprit_core::telemetry::TelemetryCollection::Diagnostics
-                    | culprit_core::telemetry::TelemetryCollection::Snapshot(_)
-            ) {
-                CollectionStop::InvalidPage
             } else {
-                CollectionStop::MissingDefinitions
+                D::incomplete_references(&self.manifest.request)
             };
             self.manifest.status = CollectionStatus::Incomplete(reason);
             diagnostic =
                 locate_error!(reason.error(), "capture.finalize.reference_coverage_complete").diagnostic().cloned();
         }
         self.persist()?;
-        Ok(CaptureResult { manifest: self.manifest, diagnostic: diagnostic.map(Box::new) })
+        Ok(CaptureArtifact { manifest: self.manifest, diagnostic: diagnostic.map(Box::new) })
     }
     fn verify_source_records(&self) -> Result<()> {
         let bytes = self.manifest.files.iter().map(|file| u64::from(file.bytes)).sum::<u64>();
-        if bytes > u64::from(self.manifest.request.budget.total_bytes) {
+        if bytes > u64::from(D::budget(&self.manifest.request).total_bytes) {
             return Err(locate_error!(CollectionStop::InvalidPage.error(), "capture.finalize.artifact_bytes_bounded"));
         }
         let errors = RecordFileErrors { integrity: || CollectionStop::InvalidPage.error(), storage: file_error };
         let owner = self.owner.ok_or_else(|| locate_error!(CollectionStop::InvalidPage.error()))?;
-        let mut verification = RecordVerification::new(owner);
+        let source = record_file::require_source(self.manifest.description.as_ref(), errors)?;
+        let mut verification = RecordVerification::<D::Row, References>::new(owner);
         for file in &self.manifest.files {
-            crate::record_verification::verify_file(
+            record_file::verify_file(
                 &self.directory,
                 file,
-                AdmittedRecords { manifest: &self.manifest, admission: self.admission.as_ref() },
+                RecordFileContext {
+                    source,
+                    capture: &self.manifest.capture,
+                    max_line_bytes: D::budget(&self.manifest.request).page_bytes,
+                    validate_record: &|row| {
+                        self.admission
+                            .check_record(source, row)
+                            .map_err(|cause| (errors.integrity)().with_diagnostic_from(&cause))
+                    },
+                },
                 None,
                 &mut verification,
-                &mut NoObservation,
+                &mut NoRecordObservation,
                 errors,
             )?;
         }
-        let source = self.manifest.description.as_ref();
+        let source = Some(source);
         if verification.references().coverage(true, source) != self.references.coverage(true, source) {
             return Err(locate_error!(CollectionStop::InvalidPage.error(), "capture.finalize.references_match"));
         }
@@ -495,6 +480,7 @@ fn file_error() -> Error {
 mod tests {
     use super::*;
     use culprit_core::engine_ids;
+    use culprit_core::telemetry::{CollectionDescription, CollectionRequest};
     use culprit_protocol::CollectionBudget;
 
     fn request() -> CollectionRequest {

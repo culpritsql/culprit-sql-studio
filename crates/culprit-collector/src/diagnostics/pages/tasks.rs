@@ -1,7 +1,7 @@
 //! Paired populations name their exact original frame in the authenticated source manifest before acquisition.
 use super::*;
-use culprit_core::telemetry::MssqlDiagnosticFocus;
 use culprit_model::locate_error;
+use culprit_protocol::PagePrerequisite;
 use culprit_read::cancellation::CollectionCancellation;
 
 pub(crate) async fn resolve_original_activity(
@@ -20,7 +20,7 @@ pub(crate) async fn resolve_original_activity(
         let Some(recovery) = recovery else {
             return Err(locate_error!(Error::new(
                 ErrorCode::NotFound,
-                culprit_core::message!("collection.invalid_source")
+                culprit_model::message!("collection.invalid_source")
             ))
             .with_detail(ErrorDetail::Outbox(OutboxProblem::MissingCapture)));
         };
@@ -89,7 +89,7 @@ pub(super) fn analyze(
         checkpoint = update.checkpoint;
     }
     if let Some(intent) = input.investigation_intent()? {
-        if !matches!(intent.focus, DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageWaitTasks { .. }))
+        if !matches!(intent.focus.page_prerequisite(), Some(PagePrerequisite::Tasks { .. }))
             || !intent.matches_result_source(&input.source)
         {
             return Err(locate_error!(DeliveryProblem::Integrity.error()));

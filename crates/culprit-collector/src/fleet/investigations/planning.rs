@@ -296,7 +296,7 @@ fn primary_questions(episode: &DiagnosticEpisode) -> [Option<RecipeSelector>; MA
         DiagnosticSignal::Activity { condition: ActivityCondition::LongRunning, .. } => {
             crate::diagnostics::long_running_selectors().map(Some)
         }
-        _ => mssql::primary_questions(episode),
+        _ => episode.native_primary_questions(),
     }
 }
 
@@ -440,5 +440,3 @@ pub(super) fn metadata<T>(result: Result<T>) -> Result<Option<T>> {
 
 #[cfg(test)]
 mod tests;
-
-mod mssql;

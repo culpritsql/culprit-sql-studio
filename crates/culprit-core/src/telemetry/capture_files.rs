@@ -1,0 +1,73 @@
+//! The built-in union binds captured rows and source policies to portable file framing.
+use super::*;
+use culprit_protocol::CaptureFileDomain;
+
+pub struct BuiltinCaptureFiles;
+
+impl CaptureFileDomain for BuiltinCaptureFiles {
+    type Request = CollectionRequest;
+    type Investigation = DiagnosticInvestigationLineage;
+    type Description = CollectionDescription;
+    type Row = TelemetryRecord;
+    type ReadMetrics = ReadWorkMetrics;
+    type Completion = SourceCompletion;
+
+    fn budget(request: &CollectionRequest) -> &CollectionBudget {
+        &request.budget
+    }
+
+    fn streams(request: &CollectionRequest) -> &'static [TelemetryStream] {
+        request.collection().streams()
+    }
+
+    fn is_snapshot(request: &CollectionRequest) -> bool {
+        matches!(request.selection, CollectionSelection::Snapshot { .. })
+    }
+
+    fn describe(request: &CollectionRequest, description: &CollectionDescription) -> Result<()> {
+        description.matches_request(request)
+    }
+
+    fn validate_investigation(request: &CollectionRequest, investigation: &DiagnosticInvestigationLineage) -> bool {
+        investigation.matches_request(request)
+    }
+
+    fn complete(
+        description: &CollectionDescription,
+        completion: SourceCompletion,
+    ) -> Result<Option<CollectionDescription>> {
+        description.completed(completion)
+    }
+
+    fn matches_file_counts(description: &CollectionDescription, files: &[CollectedFile]) -> bool {
+        description.observation.matches_file_counts(files)
+    }
+
+    fn coverage_stop(description: &CollectionDescription) -> Option<CollectionStop> {
+        if description.observation.covers_request() {
+            return None;
+        }
+        Some(if let Some(history) = description.observation.sample_history() {
+            history.coverage_stop().unwrap_or(CollectionStop::InvalidPage)
+        } else if matches!(description.observation, SourceObservation::Activity { .. }) {
+            CollectionStop::SourceUnavailable
+        } else {
+            CollectionStop::RetentionGap
+        })
+    }
+
+    fn incomplete_references(request: &CollectionRequest) -> CollectionStop {
+        if matches!(
+            request.collection(),
+            TelemetryCollection::Activity | TelemetryCollection::Diagnostics | TelemetryCollection::Snapshot(_)
+        ) {
+            CollectionStop::InvalidPage
+        } else {
+            CollectionStop::MissingDefinitions
+        }
+    }
+
+    fn valid_read_metrics(metrics: &ReadWorkMetrics) -> bool {
+        metrics.is_valid()
+    }
+}

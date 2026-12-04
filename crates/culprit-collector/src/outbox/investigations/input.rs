@@ -430,16 +430,10 @@ impl Files {
         }
         let frame = original.activity_frame()?;
         let context = frame.context();
-        if !context.has_qualified_local_owner()
-            || frame.native().database_writable.is_none()
-            || frame.native().scope != culprit_model::MeasurementScope::Database
-            || original.source.target.database().is_none()
-            || original.source.target.engine() != culprit_core::engine_ids::MSSQL
-            || original.source.source != culprit_core::source_id::SESSIONS
-        {
+        if !frame.supports_page_task_population(&original.source) {
             return Err(locate_error!(culprit_model::Error::new(
                 culprit_model::ErrorCode::Unsupported,
-                culprit_core::message!("collection.unsupported"),
+                culprit_model::message!("collection.unsupported"),
             )));
         }
         let requests = frame.page_wait_task_requests()?;
@@ -519,7 +513,6 @@ impl Files {
             return Err(locate_error!(integrity()));
         }
         match &intent.focus {
-            DiagnosticFocus::Mssql(focus) => self.verify_mssql_focus(focus, intent)?,
             DiagnosticFocus::SourceRead { focus } => {
                 let DiagnosticExecutionBinding::NativeRead { execution } = &intent.execution else {
                     return Err(locate_error!(integrity()));
@@ -532,8 +525,7 @@ impl Files {
                     return Err(locate_error!(integrity()));
                 }
             }
-            _ => self
-                .verify_focus_parent(intent.focus.activity_participant().ok_or_else(|| locate_error!(integrity()))?)?,
+            _ => self.verify_activity_focus(intent)?,
         }
         if let DiagnosticExecutionBinding::Shared { owner } = &intent.execution {
             let (source, row) = self.diagnostic_reference(owner)?;
@@ -919,4 +911,4 @@ impl Files {
     }
 }
 
-mod mssql;
+mod page_focus;

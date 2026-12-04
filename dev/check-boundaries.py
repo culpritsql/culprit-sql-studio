@@ -1278,18 +1278,41 @@ def model_wire_capability_spans(path, code):
     return spans
 
 
+def collector_journal_spans(relative, code):
+    if not relative.is_relative_to(Path("crates/culprit-collector")):
+        return []
+    syntax = mask_tokens(code, literals=True)
+    paths = re.finditer(
+        r"\brusqlite\b(?=\s*::)"
+        r"(?:\s*::\s*(?:Error\s*::\s*SqliteFailure\b|"
+        r"OpenFlags\s*::\s*SQLITE_OPEN_(?:READ_ONLY|READ_WRITE|NO_MUTEX|URI)\b))?",
+        syntax,
+    )
+    spans = [item.span() for item in paths]
+    if relative == Path("crates/culprit-collector/src/journal_open.rs"):
+        for constant, filename in (
+            ("CAPTURE_JOURNAL_FILENAME", "journal.sqlite3"),
+            ("SCHEDULE_JOURNAL_FILENAME", "schedule.sqlite3"),
+        ):
+            spans.extend(
+                item.span(1)
+                for item in re.finditer(rf'\bconst {constant}: &str = ("{re.escape(filename)}");', code)
+            )
+    return spans
+
+
 def foundation_engine_sites(root, directory, rust, *, owner=None, owners=None):
     # The production walk leaves comments, docs and test-only modules outside the boundary.
     allowed = owners if owners is not None else {owner}
     for path, body in rust.under(directory):
         relative = path.relative_to(root)
         code = without_doc_attributes(body)
-        wire_names = model_wire_capability_spans(relative, code)
-        if relative.is_relative_to(Path("crates/culprit-collector")):
-            # The journal's dependency is an embedded storage driver. Ignore only
-            # the exact crate token in a Rust path, keeping capture engine names visible.
-            syntax = mask_tokens(code, literals=True)
-            wire_names = (*wire_names, *(token.span() for token in re.finditer(r"\brusqlite\b(?=\s*::)", syntax)))
+        # A local journal driver, its qualified discriminants and its fixed
+        # filenames never identify a target database.
+        wire_names = (
+            *model_wire_capability_spans(relative, code),
+            *collector_journal_spans(relative, code),
+        )
         for match in ENGINE_NAME.finditer(code):
             if match[0].lower() not in allowed and not any(start <= match.start() < end for start, end in wire_names):
                 yield location(relative, body, match.start(), match[0])

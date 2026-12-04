@@ -1,12 +1,58 @@
 //! Adapt the native capture manifest and reference roster to the record-file verifier.
 use crate::capture::CaptureAdmission;
+use crate::collection_files::{CaptureFiles, CaptureReferences};
 use crate::record_file::{self, ByteObserver, RecordFileContext, RecordObserver, RecordReferences};
 pub(crate) use crate::record_file::{ObservedFile, RecordFileErrors, read_error};
-use culprit_core::telemetry::{CollectionManifest, ExportedRecord, TelemetryRecord};
+use culprit_core::telemetry::{
+    BuiltinCaptureFiles, CollectionDescription, CollectionManifest, CollectionRequest, DiagnosticInvestigationLineage,
+    ExportedRecord, TelemetryRecord,
+};
 use culprit_evidence::collection_references::ObservationReferences;
-use culprit_model::{Error, Result, locate_error};
-use culprit_protocol::CollectedFile;
+use culprit_model::{CaptureIdentity, EngineId, Error, ResolvedEngine, Result};
+use culprit_protocol::{CaptureFileAdmission, CollectedFile, ReferenceCoverage};
 use std::path::Path;
+use std::sync::Arc;
+
+pub(crate) type NativeObservationFiles = CaptureFiles<BuiltinCaptureFiles, ObservationReferences>;
+
+struct NativeAdmission(Arc<dyn CaptureAdmission>);
+
+impl CaptureFileAdmission<CollectionDescription, TelemetryRecord> for NativeAdmission {
+    fn require(&self, id: &EngineId) -> Result<ResolvedEngine> {
+        self.0.require(id)
+    }
+
+    fn check_description(&self, description: &CollectionDescription) -> Result<()> {
+        self.0.check_description(description)
+    }
+
+    fn check_record(&self, description: &CollectionDescription, row: &TelemetryRecord) -> Result<()> {
+        self.0.check_record(description, row)
+    }
+}
+
+impl NativeObservationFiles {
+    #[cfg(test)]
+    pub(crate) fn create(
+        directory: &Path,
+        request: CollectionRequest,
+        capture: CaptureIdentity,
+        investigation: Option<DiagnosticInvestigationLineage>,
+    ) -> Result<Self> {
+        Self::create_bound(crate::capture::test_capture_admission(), directory, request, capture, investigation, None)
+    }
+
+    pub(crate) fn create_bound(
+        admission: Arc<dyn CaptureAdmission>,
+        directory: &Path,
+        request: CollectionRequest,
+        capture: CaptureIdentity,
+        investigation: Option<DiagnosticInvestigationLineage>,
+        binding: Option<crate::outbox::saved_binding::SavedBindingSeal>,
+    ) -> Result<Self> {
+        Self::create_in(Arc::new(NativeAdmission(admission)), directory, request, capture, investigation, binding)
+    }
+}
 
 pub(crate) trait VerificationObserver {
     fn check(&self) -> Result<()> {
@@ -62,6 +108,16 @@ impl RecordReferences<TelemetryRecord> for ObservationReferences {
     }
 }
 
+impl CaptureReferences<TelemetryRecord> for ObservationReferences {
+    fn accepts_page(&self, rows: &[TelemetryRecord]) -> bool {
+        ObservationReferences::accepts_page(self, rows)
+    }
+
+    fn coverage(&self, complete: bool, source: Option<&CollectionDescription>) -> ReferenceCoverage {
+        ObservationReferences::coverage(self, complete, source)
+    }
+}
+
 pub(crate) type RecordVerification = record_file::RecordVerification<TelemetryRecord, ObservationReferences>;
 
 pub(crate) struct AdmittedRecords<'a> {
@@ -79,10 +135,7 @@ pub(crate) fn verify_file(
     errors: RecordFileErrors,
 ) -> Result<()> {
     let AdmittedRecords { manifest, admission } = records;
-    let source = manifest
-        .description
-        .as_ref()
-        .ok_or_else(|| locate_error!((errors.integrity)(), "outbox.record_file.source_exists"))?;
+    let source = record_file::require_source(manifest.description.as_ref(), errors)?;
     record_file::verify_file(
         directory,
         file,
@@ -90,9 +143,7 @@ pub(crate) fn verify_file(
             source,
             capture: &manifest.capture,
             max_line_bytes: manifest.request.budget.page_bytes,
-            validate_record: &|row| {
-                admission.check_record(source, row).map_err(|cause| (errors.integrity)().with_diagnostic_from(&cause))
-            },
+            validate_record: &|row| admission.check_record(source, row),
         },
         destination,
         verification,

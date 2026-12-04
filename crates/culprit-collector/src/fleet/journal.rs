@@ -96,7 +96,7 @@ impl Files {
         }
         let owner = durable_fs::own_file(&owner_path)
             .map_err(|cause| ownership_failure(locate_error!(state_failed()), &cause, &owner_path))?;
-        let path = directory.join("schedule.sqlite3");
+        let path = directory.join(crate::journal_open::SCHEDULE_JOURNAL_FILENAME);
         let created = match durable_fs::create_file(&path) {
             Ok(file) => {
                 file.sync_all().map_err(|io| io_failure(locate_error!(state_failed()), &io))?;

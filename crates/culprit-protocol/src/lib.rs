@@ -5,10 +5,12 @@ mod archive_metrics;
 mod archive_selector;
 mod budget;
 mod capture;
+mod capture_files;
 mod custody;
 mod delivery;
 mod incident_read;
 mod outbox;
+mod page_prerequisite;
 mod published_resources;
 mod request;
 mod session;
@@ -26,10 +28,12 @@ pub use capture::{
     CapturedRead, CapturedReadFields, CollectionDescription, CollectionDescriptionFields, CollectionReadFields,
     EngineTypes, MAX_CURSOR_BYTES, ObservationFrame, Sample, SourceCompletionFields,
 };
+pub use capture_files::{CaptureArtifact, CaptureFileAdmission, CaptureFileDomain, CaptureFileManifest};
 pub use custody::*;
 pub use delivery::{DeliveryBacklog, DeliveryEntry, DeliveryPhase, QuarantineCounts};
 pub use incident_read::*;
 pub use outbox::*;
+pub use page_prerequisite::{PageInvestigation, PagePrerequisite};
 pub use published_resources::*;
 pub use request::{
     CollectionRequest, CollectionRequestFields, Dataset, DatasetFields, MAX_HISTORY_WINDOW_SECONDS, Selection,

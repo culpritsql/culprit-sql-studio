@@ -2,7 +2,7 @@
 mod original_history;
 mod planning;
 pub(crate) use planning::{continuation_due, long_running_question, long_running_selectors};
-mod mssql;
+mod pages;
 mod source_reads;
 mod transition;
 #[cfg(test)]
@@ -205,7 +205,7 @@ async fn native_follow_up(
         return Ok(FollowUp::Standard);
     };
     let context = FollowUpContext { outbox, input, policies, recovery, cancellation };
-    mssql::follow_up(route, context).await
+    pages::follow_up(route, context).await
 }
 
 /// Drain sealed inputs inside an existing host turn. Each batch is bounded and yields; no source is opened.

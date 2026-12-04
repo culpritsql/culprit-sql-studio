@@ -28,7 +28,7 @@ mod eviction;
 mod file_feeds;
 mod investigations;
 mod journal;
-mod mssql;
+mod page_selection;
 mod qualifications;
 #[cfg(test)]
 pub(crate) use investigations::eligible_source as diagnostic_source_eligible;
@@ -216,7 +216,8 @@ impl Files {
         let captures = path.join("captures");
         durable_fs::create_directory(&captures)
             .map_err(|io| io_failure_at(locate_error!(storage()), &io, &captures))?;
-        let journal = journal::Journal::create(&path.join("journal.sqlite3"), &identity.id, limits)?;
+        let journal =
+            journal::Journal::create(&path.join(crate::journal_open::CAPTURE_JOURNAL_FILENAME), &identity.id, limits)?;
         if matches!(&identity.authority, RevisionAuthority::Local) {
             journal
                 .conn
@@ -246,7 +247,8 @@ impl Files {
     pub fn open(capture_admission: Arc<dyn CaptureAdmission>, path: &Path) -> Result<Self> {
         let owner = lock(&path.join("owner.lock"))?;
         let identity = read_identity(path)?;
-        let journal = journal::Journal::open(&path.join("journal.sqlite3"), &identity.id, true)?;
+        let journal =
+            journal::Journal::open(&path.join(crate::journal_open::CAPTURE_JOURNAL_FILENAME), &identity.id, true)?;
         Ok(Self {
             capture_admission,
             root: path.into(),
@@ -263,7 +265,8 @@ impl Files {
     }
     pub fn inspect(path: &Path, limit: u32, cursor: Option<&str>) -> Result<OutboxStatus> {
         let identity = read_identity(path)?;
-        journal::Journal::open(&path.join("journal.sqlite3"), &identity.id, false)?.status(limit, cursor)
+        journal::Journal::open(&path.join(crate::journal_open::CAPTURE_JOURNAL_FILENAME), &identity.id, false)?
+            .status(limit, cursor)
     }
     pub fn status(&self, limit: u32, cursor: Option<&str>) -> Result<OutboxStatus> {
         self.journal.status(limit, cursor)
@@ -429,7 +432,8 @@ impl Files {
         destination: &Path,
     ) -> Result<OutboxReplay> {
         let identity = read_identity(path)?;
-        let journal = journal::Journal::open(&path.join("journal.sqlite3"), &identity.id, false)?;
+        let journal =
+            journal::Journal::open(&path.join(crate::journal_open::CAPTURE_JOURNAL_FILENAME), &identity.id, false)?;
         let capture = journal.capture(observation_id)?;
         if capture.state != OutboxCaptureState::Ready {
             return Err(locate_error!(problem(OutboxProblem::Integrity)));

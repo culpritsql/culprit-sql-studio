@@ -9,7 +9,7 @@ use culprit_core::telemetry::*;
 use culprit_model::Result;
 use culprit_model::error::NamedRule;
 use culprit_model::locate_error;
-use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use std::{collections::BTreeSet, path::Path};
 
 mod archive;
@@ -752,8 +752,11 @@ fn reservation_charge(request: &CollectionRequest, request_bytes: u64) -> Result
 }
 
 fn open_writer(path: &Path) -> Result<Connection> {
-    Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX)
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
+    Connection::open_with_flags(
+        path,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
 }
 fn configure_connection(conn: &Connection) -> Result<()> {
     conn.busy_timeout(std::time::Duration::from_millis(250))

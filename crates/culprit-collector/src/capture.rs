@@ -10,7 +10,7 @@ use culprit_core::telemetry::{
 };
 use culprit_model::CaptureIdentity;
 use culprit_model::error_detail::CollectionStop;
-use culprit_model::{Error, Result, error::ErrorDiagnostic};
+use culprit_model::{Error, Result};
 #[cfg(test)]
 use culprit_protocol::CollectionBudget;
 use culprit_protocol::CollectionStatus;
@@ -22,12 +22,7 @@ use writer::ObservationWriter;
 pub(crate) use crate::admission::{CaptureStop, SOURCE_SHUTDOWN_TIMEOUT};
 pub use crate::admission::{CollectionAdmissionWindow, SOURCE_ADMISSION_START_WINDOW};
 
-/// A sealed artifact and its live diagnostic. Only the manifest goes to disk.
-#[derive(Debug)]
-pub struct CaptureResult {
-    pub manifest: CollectionManifest,
-    pub diagnostic: Option<Box<ErrorDiagnostic>>,
-}
+pub type CaptureResult = culprit_protocol::CaptureArtifact<CollectionManifest>;
 
 /// Composition supplies the roster that can admit the source of a capture.
 pub trait CaptureAdmission: Send + Sync {

@@ -18,6 +18,24 @@ pub const DIAGNOSTICS_SOURCE: &str = "culprit-diagnostics";
 
 pub use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef};
 
+pub type PageSelectionPrerequisite<'a> = culprit_protocol::PagePrerequisite<
+    'a,
+    DiagnosticCaptureRef,
+    NativeReadContext,
+    ActivityRequestSelector,
+    PageWaitWriterFocus,
+    PageTaskHolderFocus,
+>;
+
+pub type PageFocusPrerequisite<'a> = culprit_protocol::PagePrerequisite<
+    'a,
+    DiagnosticEvidenceRef,
+    NativeReadContext,
+    ActivityRequestSelector,
+    PageWaitWriterFocus,
+    PageTaskHolderFocus,
+>;
+
 pub(super) fn evidence_ref_from_export(
     source: &CollectionDescription,
     manifest_sha256: &str,

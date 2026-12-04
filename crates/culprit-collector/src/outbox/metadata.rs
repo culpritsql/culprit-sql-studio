@@ -58,7 +58,10 @@ impl Outbox {
             culprit_model::i18n::scope(&language.code, || {
                 read.check_worker_authority()?;
                 let identity = read_identity(&directory)?;
-                let journal = journal::Journal::open_scoped(&directory.join("journal.sqlite3"), &identity.id)?;
+                let journal = journal::Journal::open_scoped(
+                    &directory.join(crate::journal_open::CAPTURE_JOURNAL_FILENAME),
+                    &identity.id,
+                )?;
                 read.require_owner(&journal)?;
                 if focused {
                     let (_, followup) = authenticate_completed_capture(&directory, &journal, &mut read)?;
@@ -97,7 +100,11 @@ impl Outbox {
             culprit_model::i18n::scope(&language.code, || {
                 read.check_worker_authority()?;
                 let identity = read_identity(&directory)?;
-                let journal = journal::Journal::open(&directory.join("journal.sqlite3"), &identity.id, false)?;
+                let journal = journal::Journal::open(
+                    &directory.join(crate::journal_open::CAPTURE_JOURNAL_FILENAME),
+                    &identity.id,
+                    false,
+                )?;
                 let original = inspect(&directory, &journal, &mut read)?;
                 let value = project(original)?;
                 read.check()?;

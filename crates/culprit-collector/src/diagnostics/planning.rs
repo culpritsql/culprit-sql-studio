@@ -54,7 +54,7 @@ pub(super) fn qualify_questions(
         return source_read::qualify(input, assignment, update);
     }
     if let Some(route) = input.source.observation.retained_diagnostic_route()
-        && let Some(result) = super::mssql::qualify(route, input, assignment, update)
+        && let Some(result) = super::pages::qualify(route, input, assignment, update)
     {
         return result;
     }
@@ -237,5 +237,5 @@ pub(super) fn settle_original_observations(input: &DiagnosticInput, update: &mut
 }
 
 pub(crate) fn long_running_selectors() -> [RecipeSelector; 2] {
-    [RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork), mssql::long_running_population()]
+    [RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork), culprit_protocol::PageInvestigation::Tasks.into()]
 }

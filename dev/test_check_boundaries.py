@@ -863,13 +863,25 @@ class FinalArchitectureTests(unittest.TestCase):
                     'fn route() { let _ = Engine::Sqlite; }\n'
                     'const TEXT: &str = "rusqlite::Connection";\n'
                     'use my_rusqlite::Connection as Other;\n'
+                    'fn flags() { let _ = rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY; }\n'
+                    'fn error() { let _ = rusqlite::Error::SqliteFailure; }\n'
+                    'fn own_flags() { let _ = LocalFlags::SQLITE_OPEN_READ_ONLY; }\n'
+                    'const UNRELATED_PATH: &str = "journal.sqlite3";\n'
                 )
+            (root / "crates/culprit-collector/src/journal_open.rs").write_text(
+                'pub(crate) const CAPTURE_JOURNAL_FILENAME: &str = "journal.sqlite3";\n'
+                'pub(crate) const SCHEDULE_JOURNAL_FILENAME: &str = "schedule.sqlite3";\n'
+                'const TARGET: &str = "sqlite";\n'
+            )
+            with (root / "crates/culprit-collector/src/lib.rs").open("a") as source:
+                source.write("mod journal_open;\n")
             rust = BOUNDARIES.RustSources(root, strict=True)
             collector = list(BOUNDARIES.foundation_engine_sites(root, root / "crates/culprit-collector", rust))
             evidence = list(BOUNDARIES.foundation_engine_sites(root, root / "crates/culprit-evidence", rust))
-            self.assertEqual([site.rsplit(":", 1)[1] for site in collector],
-                             ["2 sqlite", "3 Sqlite", "4 sqlite", "5 sqlite"])
-            self.assertEqual(len(evidence), len(collector) + 1)
+            self.assertEqual(sorted(site.rsplit("/", 1)[1] for site in collector),
+                             ["journal_open.rs:3 sqlite", "lib.rs:2 sqlite", "lib.rs:3 Sqlite",
+                              "lib.rs:4 sqlite", "lib.rs:5 sqlite", "lib.rs:8 SQLITE", "lib.rs:9 sqlite"])
+            self.assertEqual(len(evidence), len(collector) + 4)
 
     def test_final_roots_refuse_core_through_direct_transitive_and_optional_edges(self):
         knowledge = [(tag, f"culprit-{tag}", set(), set())
