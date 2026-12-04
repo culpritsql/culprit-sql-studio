@@ -2,26 +2,25 @@
 //! is missing or signed out, a device-code sign-in (OAuth 2.0 device authorization grant) as a public client. Access tokens
 //! stay in memory; the refresh token goes to the secret store (the OS keychain) and is replaced every time it is used.
 
-use culprit_core::Secret;
+use culprit_model::Secret;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use base64::Engine as _;
-use culprit_core::{
-    ConnectionSpec, Engine, EngineId, Error, ErrorCode, ResolvedConnection, Result,
-    connection::entra_host_allowed_for_suffixes, t,
+use culprit_model::{
+    Error, ErrorCode, ResolvedEngine, Result, authentication_endpoint::entra_host_allowed_for_suffixes, t,
 };
 use serde_json::Value;
 
 use crate::interactive_http::{self as http, OAuthStatus, Reply};
-use culprit_core::error::FailureClass;
+use culprit_model::error::FailureClass;
 
 type BoxFuture<'a, T> = std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send + 'a>>;
 use culprit_auth::{
-    AuthKind, AuthenticationInput, AuthenticationOptions, CommandRunner, DatabaseCredential, DatabaseTokenRequest,
-    DeviceCodePrompt, SecretStore, SignInEvent, SignInHandler,
+    AuthenticationInput, AuthenticationOptions, CommandRunner, DeviceCodePrompt, SecretStore, SignInEvent,
+    SignInHandler,
 };
 
 const LOGIN_HOST: &str = "https://login.microsoftonline.com";
@@ -33,13 +32,8 @@ const EXPIRY_MARGIN: Duration = Duration::from_secs(5 * 60);
 /// Never poll faster than the server asks, nor slower than this.
 const MAX_INTERVAL_SECS: u64 = 30;
 
-/// Token audience per engine: Azure SQL and Azure Database for PostgreSQL / MySQL use different resources.
-fn resource(engine: EngineId) -> &'static str {
-    crate::database_resource(engine).unwrap_or("")
-}
-
-fn scope(engine: EngineId) -> String {
-    format!("{}/.default offline_access", resource(engine).trim_end_matches('/'))
+fn scope(resource: &str) -> String {
+    format!("{}/.default offline_access", resource.trim_end_matches('/'))
 }
 
 /// How the sign-in endpoints are reached; a test double replaces it.
@@ -65,13 +59,9 @@ pub struct Authority {
 impl Authority {
     /// Connection options `entra-tenant` / `entra-client-id`, then `CULPRIT_ENTRA_TENANT` / `CULPRIT_ENTRA_CLIENT_ID`, then
     /// the defaults (`organizations`, the Azure CLI's client id).
-    pub fn for_spec(spec: &ConnectionSpec) -> Result<Authority> {
-        Self::for_options(authentication_options(spec))
-    }
-
-    fn for_options(options: AuthenticationOptions<'_>) -> Result<Self> {
-        let pick = |value: Option<&str>, env: &str, default: &str| {
-            value
+    fn from_options(options: AuthenticationOptions<'_>) -> Result<Authority> {
+        let pick = |option: Option<&str>, env: &str, default: &str| {
+            option
                 .map(str::to_string)
                 .or_else(|| std::env::var(env).ok())
                 .filter(|v| !v.trim().is_empty())
@@ -118,36 +108,14 @@ enum Login {
     DeviceCode,
 }
 
-fn login_mode(login: Option<&str>) -> Result<Login> {
-    let value = login.map(str::to_string).or_else(|| std::env::var("CULPRIT_ENTRA_LOGIN").ok());
+fn login_mode(options: AuthenticationOptions<'_>) -> Result<Login> {
+    let value = options.login.map(str::to_string).or_else(|| std::env::var("CULPRIT_ENTRA_LOGIN").ok());
     match value.as_deref().map(str::to_ascii_lowercase).as_deref() {
         None | Some("") | Some("auto") => Ok(Login::Auto),
         Some("azure-cli" | "az") => Ok(Login::AzureCli),
         Some("device-code") => Ok(Login::DeviceCode),
         Some(other) => Err(Error::invalid(t!("engine.entra.unknown_login", mode = other))
             .with_hint(t!("engine.entra.unknown_login_hint"))),
-    }
-}
-
-fn authentication_options(spec: &ConnectionSpec) -> AuthenticationOptions<'_> {
-    AuthenticationOptions {
-        tenant: spec.option("entra-tenant"),
-        client_id: spec.option("entra-client-id"),
-        login: spec.option("entra-login"),
-    }
-}
-
-fn authentication_input(engine: Engine, spec: &ConnectionSpec) -> AuthenticationInput<'_> {
-    AuthenticationInput {
-        request: DatabaseTokenRequest {
-            engine,
-            host: &spec.host,
-            port: spec.port,
-            username: spec.user.as_deref(),
-            region: spec.option("region"),
-        },
-        kind: spec.auth,
-        options: authentication_options(spec),
     }
 }
 
@@ -238,40 +206,10 @@ impl EntraAuth {
         Ok(removed)
     }
 
-    pub async fn credential(
-        &self,
-        owner: Engine,
-        spec: &ConnectionSpec,
-        secrets: &dyn SecretStore,
-    ) -> Result<culprit_auth::DatabaseCredential> {
-        self.credential_for_input(authentication_input(owner, spec), secrets).await
-    }
-    pub async fn credential_in(
-        &self,
-        connection: ResolvedConnection<'_>,
-        secrets: &dyn SecretStore,
-    ) -> Result<culprit_auth::DatabaseCredential> {
-        self.credential(connection.engine(), connection.wire(), secrets).await
-    }
-
-    async fn credential_for_input(
-        &self,
-        input: AuthenticationInput<'_>,
-        secrets: &dyn SecretStore,
-    ) -> Result<DatabaseCredential> {
-        let engine = input.request.engine.id();
-        let token = self.token_for_input(input, secrets).await?;
-        Ok(crate::database_credential(engine, token))
-    }
-
-    /// A token for `spec`'s host, refused unless the host is an Azure database host for that engine.
-    pub async fn token(&self, owner: Engine, spec: &ConnectionSpec, secrets: &dyn SecretStore) -> Result<Secret> {
-        self.token_for_input(authentication_input(owner, spec), secrets).await
-    }
-
-    async fn token_for_input(&self, input: AuthenticationInput<'_>, secrets: &dyn SecretStore) -> Result<Secret> {
-        let engine = input.request.engine.id();
-        let profile = input.request.engine.spec();
+    /// The host and options were projected from the admitted route by the composition root.
+    async fn token(&self, input: AuthenticationInput<'_>, secrets: &dyn SecretStore) -> Result<Secret> {
+        let engine = input.request.engine;
+        let profile = engine.spec();
         let host = input.request.host;
         if !entra_host_allowed_for_suffixes(host, profile.entra_allowed_host_suffixes()) {
             return Err(Error::new(
@@ -280,17 +218,17 @@ impl EntraAuth {
             )
             .with_hint(t!("engine.entra.host_refused_hint")));
         }
-        let mode = login_mode(input.options.login)?;
+        let mode = login_mode(input.options)?;
         let cli_error = if mode == Login::DeviceCode {
             None
         } else {
-            match azure_cli_token(self.runner.as_ref(), engine.clone()).await {
+            match azure_cli_token(self.runner.as_ref(), engine).await {
                 Ok(token) => return Ok(token),
                 Err(e) if mode == Login::AzureCli => return Err(e),
                 Err(e) => Some(e),
             }
         };
-        let authority = Authority::for_options(input.options)?;
+        let authority = Authority::from_options(input.options)?;
         match self.device_token(engine, &authority, secrets).await {
             Ok(token) => Ok(token),
             Err(e) if e.code == ErrorCode::Unsupported => Err(match cli_error {
@@ -308,13 +246,13 @@ impl EntraAuth {
     /// while a sign-in for the same authority and resource is under way wait for it and use its token, or share its
     /// error, so the person only ever sees one code; and a sign-in that just failed or was cancelled isn't reopened
     /// for a minute.
-    pub async fn device_token(
+    async fn device_token(
         &self,
-        engine: EngineId,
+        engine: ResolvedEngine,
         authority: &Authority,
         secrets: &dyn SecretStore,
     ) -> Result<Secret> {
-        let key = (authority.clone(), resource(engine.clone()));
+        let key = (authority.clone(), crate::database_resource(engine)?);
         if let Some(token) = self.cached(&key) {
             return Ok(token);
         }
@@ -328,7 +266,7 @@ impl EntraAuth {
         {
             return Err(failure);
         }
-        let result = self.refresh_or_sign_in(engine, authority, key, secrets).await;
+        let result = self.refresh_or_sign_in(authority, key, secrets).await;
         if let Ok(mut failure) = flight.failure.lock() {
             *failure = result.as_ref().err().map(|e| (Instant::now(), e.clone()));
         }
@@ -342,7 +280,6 @@ impl EntraAuth {
 
     async fn refresh_or_sign_in(
         &self,
-        engine: EngineId,
         authority: &Authority,
         key: (Authority, &'static str),
         secrets: &dyn SecretStore,
@@ -354,7 +291,7 @@ impl EntraAuth {
                 ("client_id", authority.client_id.as_str().into()),
                 ("grant_type", "refresh_token".into()),
                 ("refresh_token", refresh),
-                ("scope", scope(engine.clone()).into()),
+                ("scope", scope(key.1).into()),
             ];
             let reply = self.endpoint.post_form(authority.url("token"), fields).await?;
             let observed_class = FailureClass::Http(reply.failure);
@@ -374,19 +311,18 @@ impl EntraAuth {
                 None => error,
             });
         }
-        self.sign_in(engine, authority, key, &account, secrets).await
+        self.sign_in(authority, key, &account, secrets).await
     }
 
     async fn sign_in(
         &self,
-        engine: EngineId,
         authority: &Authority,
         key: (Authority, &'static str),
         account: &str,
         secrets: &dyn SecretStore,
     ) -> Result<Secret> {
         let generation = self.generation.load(Ordering::SeqCst);
-        let fields = vec![("client_id", authority.client_id.as_str().into()), ("scope", scope(engine).into())];
+        let fields = vec![("client_id", authority.client_id.as_str().into()), ("scope", scope(key.1).into())];
         let reply = self.endpoint.post_form(authority.url("devicecode"), fields).await?;
         let (prompt, device_code, mut interval) = parse_device_code(reply)?;
         let deadline = Instant::now() + Duration::from_secs(prompt.expires_in_secs);
@@ -521,14 +457,14 @@ pub fn token_user(token: &str) -> Option<String> {
 }
 
 /// A token from the Azure CLI's signed-in account (the CLI caches and refreshes it).
-pub async fn azure_cli_token(runner: &dyn CommandRunner, engine: EngineId) -> Result<Secret> {
+pub async fn azure_cli_token(runner: &dyn CommandRunner, engine: ResolvedEngine) -> Result<Secret> {
     let output = runner
         .output(
             &[
                 "account",
                 "get-access-token",
                 "--resource",
-                resource(engine),
+                crate::database_resource(engine)?,
                 "--query",
                 "accessToken",
                 "--output",
@@ -549,7 +485,7 @@ pub async fn azure_cli_token(runner: &dyn CommandRunner, engine: EngineId) -> Re
         let status = culprit_auth::command_failure_status(output.status);
         return Err(Error::new(
             ErrorCode::AuthFailed,
-            culprit_core::message!("engine.entra.cli_token_failed", status = status),
+            culprit_model::message!("engine.entra.cli_token_failed", status = status),
         )
         .with_hint(t!("engine.entra.cli_token_failed_hint")));
     }
@@ -563,15 +499,16 @@ pub async fn azure_cli_token(runner: &dyn CommandRunner, engine: EngineId) -> Re
 
 #[async_trait::async_trait]
 impl culprit_auth::DatabaseAuthentication for EntraAuth {
-    fn auth_kind(&self) -> AuthKind {
-        AuthKind::Entra
+    fn auth_kind(&self) -> culprit_model::AuthKind {
+        culprit_model::AuthKind::Entra
     }
     async fn credential(
         &self,
         input: AuthenticationInput<'_>,
         secrets: &dyn SecretStore,
-    ) -> Result<DatabaseCredential> {
-        self.credential_for_input(input, secrets).await
+    ) -> Result<culprit_auth::DatabaseCredential> {
+        let engine = input.request.engine;
+        self.token(input, secrets).await.map(|token| crate::database_credential(engine, token))
     }
     fn set_sign_in_handler(&self, handler: Option<SignInHandler>) {
         self.set_handler(handler);
@@ -580,9 +517,9 @@ impl culprit_auth::DatabaseAuthentication for EntraAuth {
         self.cancel();
     }
     fn sign_out(&self, options: &[AuthenticationOptions<'_>], secrets: &dyn SecretStore) -> Result<usize> {
-        let mut authorities = vec![Authority::for_options(AuthenticationOptions::default())?];
+        let mut authorities = vec![Authority::from_options(AuthenticationOptions::default())?];
         for &options in options {
-            if let Ok(authority) = Authority::for_options(options)
+            if let Ok(authority) = Authority::from_options(options)
                 && !authorities.contains(&authority)
             {
                 authorities.push(authority);
@@ -594,7 +531,7 @@ impl culprit_auth::DatabaseAuthentication for EntraAuth {
 
 #[cfg(test)]
 mod tests {
-    use culprit_core::engine_ids;
+    use crate::test_engine;
     use std::collections::VecDeque;
 
     use super::*;
@@ -620,14 +557,14 @@ mod tests {
             let observed = events.clone();
             auth.set_handler(Some(Arc::new(move |event| observed.lock().unwrap().push(event))));
             let error = auth
-                .device_token(engine_ids::MSSQL, &authority(), &Memory::default())
+                .device_token(test_engine("mssql"), &authority(), &Memory::default())
                 .await
                 .err()
                 .expect("credential refused");
             assert!(error.message.contains(safe_status));
             assert!(matches!(
                 error.diagnostic().unwrap().class,
-                Some(FailureClass::Http(culprit_core::error::HttpFailure::Throttled { .. }))
+                Some(FailureClass::Http(culprit_model::error::HttpFailure::Throttled { .. }))
             ));
             assert!(!format!("{error:?}").contains(MARKER));
             let events = events.lock().unwrap();
@@ -653,13 +590,9 @@ mod tests {
             }
         }
 
-        use culprit_core::error::HttpFailure;
-        let spec = ConnectionSpec {
-            host: "db.database.windows.net".into(),
-            options: [("entra-login".into(), "auto".into())].into(),
-            ..Default::default()
-        };
-        let cli_error = azure_cli_token(&MissingCli, engine_ids::MSSQL).await.err().unwrap();
+        use culprit_model::error::HttpFailure;
+
+        let cli_error = azure_cli_token(&MissingCli, test_engine("mssql")).await.err().unwrap();
         let throttled = HttpFailure::Throttled { retry_after_seconds: None };
         for (status, oauth_status, expected, forget_refresh) in [
             (429, "invalid_grant", throttled, true),
@@ -675,7 +608,20 @@ mod tests {
             let account = authority().refresh_account();
             secrets.set(&account, &"fixture-refresh".into()).unwrap();
             let error = auth
-                .token(culprit_portable_roster::builtin_roster().require(&engine_ids::MSSQL).unwrap(), &spec, &secrets)
+                .token(
+                    AuthenticationInput {
+                        request: culprit_auth::DatabaseTokenRequest {
+                            engine: test_engine("mssql"),
+                            host: "db.database.windows.net",
+                            port: None,
+                            username: None,
+                            region: None,
+                        },
+                        kind: culprit_auth::AuthKind::Entra,
+                        options: AuthenticationOptions { login: Some("auto"), ..Default::default() },
+                    },
+                    &secrets,
+                )
                 .await
                 .err()
                 .unwrap();
@@ -750,7 +696,7 @@ mod tests {
         auth.set_handler(Some(Arc::new(move |e| seen.lock().unwrap().push(e))));
         let secrets = Memory::default();
 
-        let token = auth.device_token(engine_ids::MSSQL, &authority(), &secrets).await.unwrap();
+        let token = auth.device_token(test_engine("mssql"), &authority(), &secrets).await.unwrap();
         assert!(token.expose_secret() == "access-1", "credential did not match the fixture");
         assert!(
             secrets.get(&authority().refresh_account()).unwrap().as_ref().map(Secret::expose_secret)
@@ -774,7 +720,8 @@ mod tests {
 
         // The access token is reused from memory until it nears expiry: no further requests.
         assert!(
-            auth.device_token(engine_ids::MSSQL, &authority(), &secrets).await.unwrap().expose_secret() == "access-1",
+            auth.device_token(test_engine("mssql"), &authority(), &secrets).await.unwrap().expose_secret()
+                == "access-1",
             "credential did not match the fixture"
         );
         assert_eq!(script.requests().len(), 4);
@@ -798,9 +745,9 @@ mod tests {
 
         let authority = authority();
         let (a, b, c) = tokio::join!(
-            auth.device_token(engine_ids::MSSQL, &authority, &secrets),
-            auth.device_token(engine_ids::MSSQL, &authority, &secrets),
-            auth.device_token(engine_ids::MSSQL, &authority, &secrets),
+            auth.device_token(test_engine("mssql"), &authority, &secrets),
+            auth.device_token(test_engine("mssql"), &authority, &secrets),
+            auth.device_token(test_engine("mssql"), &authority, &secrets),
         );
         assert!([a, b, c].into_iter().all(|result| result.unwrap().expose_secret() == "access-1"));
         let codes = events.lock().unwrap().iter().filter(|e| matches!(e, SignInEvent::Code { .. })).count();
@@ -822,14 +769,14 @@ mod tests {
 
         let authority = authority();
         let (a, b) = tokio::join!(
-            auth.device_token(engine_ids::MSSQL, &authority, &secrets),
-            auth.device_token(engine_ids::MSSQL, &authority, &secrets),
+            auth.device_token(test_engine("mssql"), &authority, &secrets),
+            auth.device_token(test_engine("mssql"), &authority, &secrets),
         );
         let (a, b) = (a.err().expect("credential refused"), b.err().expect("credential refused"));
         assert_eq!((a.code, b.code), (ErrorCode::AuthFailed, ErrorCode::AuthFailed));
         assert_eq!(a.message, b.message);
         // And polling right after doesn't reopen it: the same answer, with no new code.
-        let c = auth.device_token(engine_ids::MSSQL, &authority, &secrets).await.err().expect("credential refused");
+        let c = auth.device_token(test_engine("mssql"), &authority, &secrets).await.err().expect("credential refused");
         assert_eq!(c.message, a.message);
         assert_eq!(script.requests().len(), 2, "one code requested and one poll, nothing more");
     }
@@ -841,7 +788,7 @@ mod tests {
         let script = Script::new(vec![tokens("access-2", "refresh-new")]);
         let auth = EntraAuth::with_endpoint(script.clone(), Arc::new(NoCommands));
         assert!(
-            auth.device_token(engine_ids::POSTGRES, &authority(), &secrets).await.unwrap().expose_secret()
+            auth.device_token(test_engine("postgres"), &authority(), &secrets).await.unwrap().expose_secret()
                 == "access-2",
             "credential did not match the fixture"
         );
@@ -865,7 +812,8 @@ mod tests {
             serde_json::json!({ "error": "invalid_grant", "error_description": "AADSTS700082: The refresh token has expired.\r\nTrace ID: x" }),
         )]);
         let auth = EntraAuth::with_endpoint(script, Arc::new(NoCommands));
-        let e = auth.device_token(engine_ids::MYSQL, &authority(), &secrets).await.err().expect("credential refused");
+        let e =
+            auth.device_token(test_engine("mysql"), &authority(), &secrets).await.err().expect("credential refused");
         assert_eq!(e.code, ErrorCode::Unsupported);
         assert!(secrets.get(&authority().refresh_account()).unwrap().is_none());
     }
@@ -876,7 +824,7 @@ mod tests {
         let auth = EntraAuth::with_endpoint(script, Arc::new(NoCommands));
         auth.set_handler(Some(Arc::new(|_| {})));
         let e = auth
-            .device_token(engine_ids::MSSQL, &authority(), &Memory::default())
+            .device_token(test_engine("mssql"), &authority(), &Memory::default())
             .await
             .err()
             .expect("credential refused");
@@ -891,27 +839,32 @@ mod tests {
             }
         })));
         let e = auth
-            .device_token(engine_ids::MSSQL, &authority(), &Memory::default())
+            .device_token(test_engine("mssql"), &authority(), &Memory::default())
             .await
             .err()
             .expect("credential refused");
         assert_eq!(e.message, "Sign-in was cancelled");
     }
 
-    #[tokio::test]
-    async fn tokens_never_go_to_other_hosts() {
-        let auth = EntraAuth::with_endpoint(Script::new(vec![]), Arc::new(NoCommands));
-        let input = AuthenticationInput {
-            request: DatabaseTokenRequest {
-                engine: culprit_portable_roster::builtin_roster().require(&engine_ids::POSTGRES).unwrap(),
-                host: "db.attacker.example",
+    fn token_input(host: &str) -> AuthenticationInput<'_> {
+        AuthenticationInput {
+            request: culprit_auth::DatabaseTokenRequest {
+                engine: test_engine("postgres"),
+                host,
                 port: None,
                 username: None,
                 region: None,
             },
-            kind: AuthKind::Entra,
-            options: AuthenticationOptions { login: Some("invalid-mode"), ..Default::default() },
-        };
+            kind: culprit_auth::AuthKind::Entra,
+            options: AuthenticationOptions::default(),
+        }
+    }
+
+    #[tokio::test]
+    async fn tokens_never_go_to_other_hosts() {
+        let auth = EntraAuth::with_endpoint(Script::new(vec![]), Arc::new(NoCommands));
+        let mut input = token_input("db.attacker.example");
+        input.options.login = Some("invalid-mode");
         let error = culprit_auth::DatabaseAuthentication::credential(&auth, input, &Memory::default())
             .await
             .err()
@@ -948,9 +901,8 @@ mod tests {
             Authority::new("organizations", "nope").unwrap_err().message,
             "'nope' is not an application (client) id"
         );
-        let mut spec = ConnectionSpec::default();
-        spec.options.insert("entra-login".into(), "weird".into());
-        let e = login_mode(spec.option("entra-login")).unwrap_err();
+        let options = AuthenticationOptions { login: Some("weird"), ..Default::default() };
+        let e = login_mode(options).unwrap_err();
         assert_eq!(e.message, "Unknown entra-login `weird`");
         assert_eq!(e.hint.as_deref(), Some("Use auto, azure-cli or device-code"));
 
@@ -993,16 +945,7 @@ mod tests {
     #[tokio::test]
     async fn refused_hosts_and_missing_people_say_why_in_english() {
         let auth = EntraAuth::with_endpoint(Script::new(vec![]), Arc::new(NoCommands));
-        let spec = ConnectionSpec { host: "db.example.com".into(), ..Default::default() };
-        let e = auth
-            .token(
-                culprit_portable_roster::builtin_roster().require(&engine_ids::POSTGRES).unwrap(),
-                &spec,
-                &Memory::default(),
-            )
-            .await
-            .err()
-            .expect("credential refused");
+        let e = auth.token(token_input("db.example.com"), &Memory::default()).await.err().expect("credential refused");
         assert_eq!(
             e.message,
             "Refusing to send a Microsoft Entra ID token to 'db.example.com', which is not an Azure PostgreSQL host"
@@ -1015,7 +958,7 @@ mod tests {
             )
         );
         let e = auth
-            .device_token(engine_ids::MSSQL, &authority(), &Memory::default())
+            .device_token(test_engine("mssql"), &authority(), &Memory::default())
             .await
             .err()
             .expect("credential refused");

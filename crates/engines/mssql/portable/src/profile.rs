@@ -120,6 +120,19 @@ static CONNECTION: ConnectionProfile = ConnectionProfile {
     waiting_state: "suspended",
     validates_statements_on_server: true,
     server_read_statements: &["SELECT", "SELECT WITHOUT QUERY", "XML SELECT", "JSON SELECT"],
+    #[cfg(feature = "native-profile")]
+    aws_iam_token_supported: false,
+    #[cfg(feature = "native-profile")]
+    aws_iam_token_refusal: Some(culprit_model::RefusalKeys {
+        message: culprit_model::catalog_key!("engine.aws.iam_sql_server"),
+        hint: Some(culprit_model::catalog_key!("engine.aws.iam_sql_server_hint")),
+    }),
+    #[cfg(feature = "native-profile")]
+    aws_iam_connection_refusal: None,
+    #[cfg(feature = "native-profile")]
+    entra_resource: Some("https://database.windows.net/"),
+    #[cfg(feature = "native-profile")]
+    entra_username_from_token: false,
     entra_allowed_host_suffixes: &[
         ".database.windows.net",
         ".database.usgovcloudapi.net",

@@ -15,3 +15,4 @@ culprit-protocol = { path = "../../../culprit-protocol" }
 culprit-yugabyte-portable = { path = "../portable", default-features = false }
 serde.workspace = true
 ts-rs.workspace = true
+family-knowledge = { package = "culprit-postgres-family-knowledge", path = "../../postgres-family/knowledge" }

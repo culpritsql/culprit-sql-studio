@@ -65,6 +65,16 @@ pub(crate) static CONNECTION: ConnectionProfile = ConnectionProfile {
     waiting_state: "active",
     validates_statements_on_server: false,
     server_read_statements: &["SELECT"],
+    #[cfg(feature = "native-profile")]
+    aws_iam_token_supported: false,
+    #[cfg(feature = "native-profile")]
+    aws_iam_token_refusal: None,
+    #[cfg(feature = "native-profile")]
+    aws_iam_connection_refusal: Some(culprit_model::catalog_key!("engine.connection.iam_not_yugabyte")),
+    #[cfg(feature = "native-profile")]
+    entra_resource: None,
+    #[cfg(feature = "native-profile")]
+    entra_username_from_token: false,
     entra_allowed_host_suffixes: &[],
     azure_database_label: "YugabyteDB on Azure",
     azure_resource_type: None,

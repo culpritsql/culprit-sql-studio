@@ -1,5 +1,7 @@
 //! PostgreSQL-owned reads, evidence and planning policies.
 
+pub use family_knowledge as family;
+
 pub mod checks;
 pub mod hypopg;
 pub mod maintenance;

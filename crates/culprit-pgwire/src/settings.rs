@@ -6,7 +6,7 @@ use crate::{
 use culprit_core::{MeasurementScope, Result, telemetry::*};
 
 use crate::ArrayParameter;
-use culprit_postgres_family_knowledge::settings::{self, SettingRow};
+use culprit_postgres_family_portable::read_sql::settings::{self, SettingRow};
 
 pub fn query(names: &[&str], limit: usize) -> String {
     settings::query(names, u32::try_from(limit).unwrap_or(u32::MAX))

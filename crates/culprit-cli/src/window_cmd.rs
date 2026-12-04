@@ -9,7 +9,7 @@ use culprit_core::{
     telemetry::DeliveryProblem,
 };
 use culprit_read::cancellation::CollectionCancellation;
-use culprit_workspace::evidence::{EvidenceConfig, EvidenceRuntime, IncidentRequest, NamedWindowQuery};
+use culprit_workspace::evidence::{EvidenceConfig, IncidentRequest, NamedWindowQuery};
 use std::{io::Write, path::PathBuf};
 
 #[derive(Args)]
@@ -64,7 +64,8 @@ pub(crate) async fn run(args: WindowArgs, out: &Out, roster: std::sync::Arc<culp
         page_rows: args.page_rows,
         after: args.cursor.as_ref(),
     };
-    let service = EvidenceRuntime::new(roster).evidence(&EvidenceConfig::from_file(&args.config)?)?;
+    let service =
+        culprit_workspace::evidence::builtin_runtime(roster).evidence(&EvidenceConfig::from_file(&args.config)?)?;
     let cancellation = CollectionCancellation::default();
     if args.detail.is_some() && !args.full_payloads {
         return Err(DeliveryProblem::InvalidContract.error());

@@ -62,8 +62,8 @@ pub struct CatalogReading {
     pub definition: NativeCatalogDefinition,
     row: Row,
 }
-pub use culprit_postgres_family_knowledge::catalog::USER_SCHEMA;
-use culprit_postgres_family_knowledge::catalog::{CatalogRow, DefinitionKind, definitions};
+pub use culprit_postgres_family_portable::read_sql::catalog::USER_SCHEMA;
+use culprit_postgres_family_portable::read_sql::catalog::{CatalogRow, DefinitionKind, definitions};
 
 pub fn query(kind: Kind, version: u32, deparse: bool, limit: usize) -> String {
     let kind = match kind {

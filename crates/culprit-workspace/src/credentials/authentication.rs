@@ -72,31 +72,19 @@ impl AuthenticationRegistry {
         connection: ResolvedConnection<'_>,
         secrets: &dyn SecretStore,
     ) -> Result<DatabaseCredential> {
-        match self.select(connection.wire().auth)? {
-            #[cfg(feature = "auth-azure")]
-            AuthenticationAdapter::Azure(provider) => provider.credential_in(connection, secrets).await,
-            #[cfg(feature = "auth-aws")]
-            AuthenticationAdapter::Aws(provider) => provider.credential_in(connection).await,
-            AuthenticationAdapter::Extension(provider) => {
-                let spec = connection.wire();
-                provider
-                    .credential(
-                        AuthenticationInput {
-                            request: DatabaseTokenRequest {
-                                engine: connection.engine(),
-                                host: &spec.host,
-                                port: spec.port,
-                                username: spec.user.as_deref(),
-                                region: spec.option("region"),
-                            },
-                            kind: spec.auth,
-                            options: options_for(spec),
-                        },
-                        secrets,
-                    )
-                    .await
-            }
-        }
+        let wire = connection.wire();
+        let input = AuthenticationInput {
+            request: DatabaseTokenRequest {
+                engine: connection.engine(),
+                host: &wire.host,
+                port: wire.port,
+                username: wire.user.as_deref(),
+                region: wire.option("region"),
+            },
+            kind: wire.auth,
+            options: options_for(wire),
+        };
+        self.credential(input, secrets).await
     }
 }
 

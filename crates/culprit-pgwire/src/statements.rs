@@ -6,7 +6,7 @@ use crate::{
 };
 use culprit_core::Result;
 use culprit_model::Counter;
-use culprit_postgres_family_knowledge::statements::{StatementDefinition, StatementIdentity};
+use culprit_postgres_family_portable::read_sql::statements::{StatementDefinition, StatementIdentity};
 
 pub fn identity(row: &Row) -> Result<StatementIdentity> {
     Ok(StatementIdentity {

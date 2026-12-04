@@ -42,7 +42,7 @@ impl CollectionBudget {
     pub const fn upper_limits() -> Self {
         Self {
             page_rows: 10_000,
-            max_snapshot_rows: 100_000,
+            max_snapshot_rows: culprit_model::limits::MAX_CAPTURE_ROWS,
             page_bytes: 8 * 1024 * 1024,
             total_bytes: 1024 * 1024 * 1024,
             max_sql_bytes: 4 * 1024 * 1024,

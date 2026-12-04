@@ -47,6 +47,16 @@ pub struct ConnectionProfile {
     pub waiting_state: &'static str,
     pub validates_statements_on_server: bool,
     pub server_read_statements: &'static [&'static str],
+    #[cfg(feature = "native-profile")]
+    pub aws_iam_token_supported: bool,
+    #[cfg(feature = "native-profile")]
+    pub aws_iam_token_refusal: Option<RefusalKeys>,
+    #[cfg(feature = "native-profile")]
+    pub aws_iam_connection_refusal: Option<CatalogKey<'static>>,
+    #[cfg(feature = "native-profile")]
+    pub entra_resource: Option<&'static str>,
+    #[cfg(feature = "native-profile")]
+    pub entra_username_from_token: bool,
     pub entra_allowed_host_suffixes: &'static [&'static str],
     pub azure_database_label: &'static str,
     pub azure_resource_type: Option<&'static str>,

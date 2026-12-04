@@ -44,17 +44,22 @@ impl ActivityFrame {
 }
 
 pub fn query_for_version(version: u32, limit: usize) -> String {
-    culprit_postgres_family_knowledge::activity::query_for_version(version, row_limit(limit))
+    culprit_postgres_family_portable::read_sql::activity::query_for_version(version, row_limit(limit))
 }
 
 pub fn query_layout(query_id: bool, backend_types: &str, extra_columns: &str, limit: usize) -> String {
-    culprit_postgres_family_knowledge::activity::query_layout(query_id, backend_types, extra_columns, row_limit(limit))
+    culprit_postgres_family_portable::read_sql::activity::query_layout(
+        query_id,
+        backend_types,
+        extra_columns,
+        row_limit(limit),
+    )
 }
 
-pub use culprit_postgres_family_knowledge::activity::target_query;
+pub use culprit_postgres_family_portable::read_sql::activity::target_query;
 
 pub fn metadata_query(query_id: bool, extra_columns: &str, selection: &str, limit: usize, ctes: &str) -> String {
-    culprit_postgres_family_knowledge::activity::metadata_query(
+    culprit_postgres_family_portable::read_sql::activity::metadata_query(
         query_id,
         extra_columns,
         selection,

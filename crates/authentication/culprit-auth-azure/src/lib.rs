@@ -1,6 +1,7 @@
 //! Explicit unattended Azure credentials. No CLI, device-code, refresh-token or keychain fallback.
-use culprit_core::engine_ids;
-use culprit_core::{EngineId, Error, ErrorCode, Result, t};
+use culprit_model::{
+    Error, ErrorCode, ResolvedEngine, Result, Secret, authentication_endpoint::entra_host_allowed_for_suffixes, t,
+};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
@@ -47,8 +48,8 @@ impl IdentityConfig {
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Audience(String);
 impl Audience {
-    pub fn database(engine: EngineId) -> Result<Self> {
-        database_resource(engine).map(|value| Self(value.into())).ok_or_else(configuration_error)
+    pub fn database(engine: ResolvedEngine) -> Result<Self> {
+        database_resource(engine).map(|value| Self(value.into()))
     }
     pub fn storage() -> Self {
         Self("https://storage.azure.com/".into())
@@ -63,18 +64,12 @@ impl Audience {
         &self.0
     }
 }
-pub fn database_resource(engine: EngineId) -> Option<&'static str> {
-    if engine == engine_ids::MSSQL {
-        Some("https://database.windows.net/")
-    } else if engine == engine_ids::POSTGRES || engine == engine_ids::MYSQL {
-        Some("https://ossrdbms-aad.database.windows.net")
-    } else {
-        None
-    }
+fn database_resource(engine: ResolvedEngine) -> Result<&'static str> {
+    engine.spec().connection.entra_resource.ok_or_else(configuration_error)
 }
 
 struct AccessToken {
-    value: culprit_core::Secret,
+    value: culprit_model::Secret,
     refresh_at: Instant,
 }
 #[derive(Default)]
@@ -112,7 +107,7 @@ impl AzureCredential {
         config.validate()?;
         Ok(Self { config, endpoint, audiences: Mutex::new(BTreeMap::new()) })
     }
-    pub async fn token(&self, audience: &Audience) -> Result<culprit_core::Secret> {
+    pub async fn token(&self, audience: &Audience) -> Result<culprit_model::Secret> {
         let cache = self.audience(audience)?;
         let mut cache = cache.lock().await;
         if let Some(token) = &cache.token
@@ -151,24 +146,22 @@ impl AzureCredential {
     /// Host validation applies before acquisition, including when a token already exists in memory.
     pub async fn database_token(
         &self,
-        owner: culprit_core::ResolvedEngine,
+        owner: culprit_model::ResolvedEngine,
         host: &str,
-    ) -> Result<culprit_core::Secret> {
-        let engine = owner.id();
-        if !culprit_core::connection::entra_host_allowed_for_suffixes(host, owner.spec().entra_allowed_host_suffixes())
-        {
+    ) -> Result<culprit_model::Secret> {
+        if !entra_host_allowed_for_suffixes(host, owner.spec().entra_allowed_host_suffixes()) {
             return Err(Error::new(
                 ErrorCode::PermissionDenied,
                 t!("engine.entra.host_refused", host = host, engine = owner.label()),
             ));
         }
-        self.token(&Audience::database(engine)?).await
+        self.token(&Audience::database(owner)?).await
     }
 }
 
 fn parse_token(reply: endpoint::IdentityReply, audience: &Audience, started: Instant) -> Result<AccessToken> {
     if reply.status != 200 {
-        return Err(authentication_error().with_class(culprit_core::error::FailureClass::Http(reply.failure)));
+        return Err(authentication_error().with_class(culprit_model::error::FailureClass::Http(reply.failure)));
     }
     if !reply.token_type.as_deref().is_some_and(|value| value.eq_ignore_ascii_case("Bearer")) {
         return Err(authentication_error());
@@ -211,7 +204,7 @@ fn authentication_error() -> Error {
 
 #[async_trait::async_trait]
 impl culprit_auth::BearerTokenProvider for AzureCredential {
-    async fn bearer_token(&self, resource: &str) -> Result<culprit_core::Secret> {
+    async fn bearer_token(&self, resource: &str) -> Result<culprit_model::Secret> {
         let fixed = [Audience::storage(), Audience::arm(), Audience::monitor()];
         let audience = if let Some(audience) = fixed.into_iter().find(|a| a.resource() == resource) {
             audience
@@ -227,15 +220,15 @@ impl culprit_auth::BearerTokenProvider for AzureCredential {
 }
 #[async_trait::async_trait]
 impl culprit_auth::DatabaseTokenProvider for AzureCredential {
-    fn auth_kind(&self) -> culprit_core::AuthKind {
-        culprit_core::AuthKind::Entra
+    fn auth_kind(&self) -> culprit_model::AuthKind {
+        culprit_model::AuthKind::Entra
     }
     async fn database_token(
         &self,
         request: culprit_auth::DatabaseTokenRequest<'_>,
     ) -> Result<culprit_auth::DatabaseCredential> {
         let token = AzureCredential::database_token(self, request.engine, request.host).await?;
-        Ok(database_credential(request.engine.id(), token))
+        Ok(database_credential(request.engine, token))
     }
 }
 
@@ -248,7 +241,14 @@ pub fn is_guid(text: &str) -> bool {
 pub mod entra;
 pub mod interactive_http;
 
-fn database_credential(engine: EngineId, token: culprit_core::Secret) -> culprit_auth::DatabaseCredential {
-    let username = if engine == engine_ids::MSSQL { None } else { entra::token_user(token.expose_secret()) };
+fn database_credential(engine: ResolvedEngine, token: Secret) -> culprit_auth::DatabaseCredential {
+    let username =
+        engine.spec().connection.entra_username_from_token.then(|| entra::token_user(token.expose_secret())).flatten();
     culprit_auth::DatabaseCredential { token, username }
+}
+
+#[cfg(test)]
+fn test_engine(tag: &'static str) -> ResolvedEngine {
+    let id = culprit_model::EngineId::from_static(tag);
+    culprit_portable_roster::builtin_roster().require(&id).unwrap()
 }

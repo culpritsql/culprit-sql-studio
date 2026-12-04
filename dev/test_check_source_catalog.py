@@ -13,6 +13,10 @@ SOURCES = PROVIDER / "src/sources.rs"
 COVERAGE = """
 pub mod source_id {
     pub const UNUSED: &str = "unused";
+    pub const TABLES: &str = "tables";
+    pub const QUERY_LOG: &str = culprit_model::Source::QUERY_LOG.name;
+    pub const CURRENT_REQUEST_MEMORY: &str = culprit_model::Source::CURRENT_REQUEST_MEMORY.name;
+    pub const SHARED_RESOURCE_DETAILS: &str = culprit_model::Source::SHARED_RESOURCE_DETAILS.name;
     pub const ALL: &[&str] = &[
         TABLES, QUERY_LOG, CURRENT_REQUEST_MEMORY, SHARED_RESOURCE_DETAILS,
         crate::telemetry::LATE_SOURCE,
@@ -97,6 +101,31 @@ const TABLES: Source = Source { name: crate::collector::ID, reads: "tables", del
         self.write(inventory, declaration + "pub const ALL: &[Source] = &[];")
         self.assertEqual(self.owner_errors("mysql", sources), [f"{inventory}:1: TABLES is missing from this provider's ALL"])
 
+    def test_owner_reexport_rejects_missing_exports_and_duplicate_ids(self):
+        inventory = Path("crates/engines/mysql/knowledge/src/reads/sources.rs")
+        owner = """pub const FIRST: Source = source("one", label);
+pub const SECOND: Source = source("two", label);
+pub const ALL: &[Source] = &[FIRST, SECOND];
+"""
+        self.write(inventory, owner)
+        sources = "pub use culprit_mysql_knowledge::reads::sources::{ALL, FIRST, SECOND};"
+        self.assertEqual(self.owner_errors("mysql", sources), [])
+        self.assertEqual(self.owner_errors("mysql", sources.replace(", SECOND", "")), [
+            f"{inventory}: SECOND is listed in ALL but is not re-exported by the provider",
+        ])
+        self.write(inventory, owner.replace('source("two",', 'source("one",'))
+        self.assertEqual(self.owner_errors("mysql", sources), [
+            f'{inventory}:2: SECOND: duplicate source ID "one" in owner inventory',
+        ])
+
+    def test_list_rejects_an_undeclared_or_repeated_symbol(self):
+        sources = """pub const FIRST: Source = source(source_id::TABLES, label);
+pub const ALL: &[Source] = &[FIRST, SECOND];
+"""
+        self.assertEqual(self.errors(sources), [f"{SOURCES}: ALL names undeclared source SECOND"])
+        with self.assertRaisesRegex(ValueError, "duplicate catalog constant"):
+            self.errors(sources.replace("FIRST, SECOND", "FIRST, FIRST"))
+
     def test_owner_array_projection_checks_adapter_aliases(self):
         self.write(Path("crates/engines/sqlite/knowledge/src/reads.rs"), """
 const TABLES: &str = "tables";
@@ -110,19 +139,30 @@ pub const TABLES: Source = declared(reads::TABLES);
         self.assertEqual(self.owner_errors("sqlite", sources.replace("reads::TABLES", "reads::OTHER")), [
             "crates/providers/culprit-sqlite/src/sources.rs:2: TABLES is missing from this provider's ALL",
         ])
+        self.assertEqual(self.owner_errors("sqlite", sources.splitlines()[0]), [
+            'crates/providers/culprit-sqlite/src/sources.rs: owner source ID "tables" has no provider alias',
+        ])
 
     def test_owner_read_declaration_resolves_the_projected_id(self):
-        self.write(Path("crates/engines/mssql/knowledge/src/read_sources.rs"), """
+        declaration = Path("crates/engines/mssql/knowledge/src/read_sources.rs")
+        owner = """
 pub mod catalog {
     pub const TABLES: super::SourceDeclaration = source!("tables", label);
 }
-""")
-        sources = """pub const ALL: &[Source] = &[TABLES];
+"""
+        self.write(declaration, owner)
+        sources = """use culprit_mssql_knowledge::read_sources;
+pub const ALL: &[Source] = &[TABLES];
 pub const TABLES: Source = Source { name: read_sources::catalog::TABLES.id, reads: label, delivers: &[] };
 """
         self.assertEqual(self.owner_errors("mssql", sources), [])
         self.assertEqual(self.owner_errors("mssql", sources.replace("TABLES.id", "UNKNOWN.id")), [
-            "crates/providers/culprit-mssql/src/sources.rs:2: TABLES: cannot resolve owner source ID read_sources::catalog::UNKNOWN.id",
+            "crates/providers/culprit-mssql/src/sources.rs:3: TABLES: cannot resolve owner source ID read_sources::catalog::UNKNOWN.id",
+        ])
+        self.write(declaration, owner.replace('"tables"', '"unregistered"'))
+        self.assertEqual(self.owner_errors("mssql", sources), [
+            "crates/providers/culprit-mssql/src/sources.rs:3: TABLES: uses read_sources::catalog::TABLES.id,"
+            " which is missing from core's source catalog",
         ])
 
     def test_timescale_import_is_counted_as_a_declaration(self):
@@ -162,6 +202,12 @@ pub const ALL: &[Source] = &{
         self.assertEqual(self.owner_errors("clickhouse", sources), [])
         with self.assertRaisesRegex(ValueError, "expected ALL to project every owner READS entry"):
             self.owner_errors("clickhouse", sources.replace("index += 1", "index += 2"))
+        module = reads / "mod.rs"
+        declaration = (self.root / module).read_text(encoding="utf-8")
+        self.write(module, declaration.replace('"key"; }', '"key"; Other: TABLES, "other"; }'))
+        with self.assertRaisesRegex(ValueError, "duplicate source IDs"):
+            self.owner_errors("clickhouse", sources)
+        self.write(module, declaration)
         self.write(reads / "source_id.rs", "")
         with self.assertRaisesRegex(ValueError, "source ID TABLES"):
             self.owner_errors("clickhouse", sources)

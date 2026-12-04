@@ -56,7 +56,7 @@ impl Layout {
         grammar: &culprit_core::dialect::GrammarProfile,
     ) -> Result<String> {
         if definitions {
-            use culprit_postgres_family_knowledge::statements::{Selection, StatementLayout};
+            use culprit_yugabyte_knowledge::family::statements::{Selection, StatementLayout};
             let schema = meta.probe.statement_schema.as_deref().ok_or_else(invalid)?;
             let layout = StatementLayout {
                 execution_time_columns: self.total == "total_exec_time",
@@ -133,7 +133,7 @@ fn identity(row: &Row, meta: &Metadata) -> Result<NativeQueryIdentity> {
 }
 
 fn qualified_identity(
-    native: &culprit_postgres_family_knowledge::statements::StatementIdentity,
+    native: &culprit_yugabyte_knowledge::family::statements::StatementIdentity,
     meta: &Metadata,
 ) -> Result<NativeQueryIdentity> {
     if native.database_oid != meta.probe.oid {

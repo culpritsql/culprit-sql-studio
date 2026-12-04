@@ -1,7 +1,7 @@
 //! Azure CLI bearer credentials for one explicit audience. ARM is the default; archive scopes are host-validated.
 use culprit_auth::{BearerTokenProvider, CommandRunner};
-use culprit_core::Secret;
-use culprit_core::{Error, ErrorCode, Result, t};
+use culprit_model::Secret;
+use culprit_model::{Error, ErrorCode, Result, t};
 use std::sync::Arc;
 use zeroize::Zeroizing;
 
@@ -41,10 +41,10 @@ impl BearerTokenProvider for AzureCliCredential {
         let output = self.runner.output(&arguments, &[]).await?;
         if !output.status.success() || output.stdout.is_empty() {
             let error = if self.resource == "https://management.azure.com/" {
-                Error::new(ErrorCode::AuthFailed, culprit_core::message!("engine.discover.no_arm_token"))
+                Error::new(ErrorCode::AuthFailed, culprit_model::message!("engine.discover.no_arm_token"))
                     .with_hint(t!("engine.discover.no_arm_token_hint"))
             } else {
-                Error::new(ErrorCode::AuthFailed, culprit_core::message!("engine.credentials.archive_token_failed"))
+                Error::new(ErrorCode::AuthFailed, culprit_model::message!("engine.credentials.archive_token_failed"))
                     .with_hint(t!("engine.credentials.archive_token_hint"))
             };
             return Err(if output.status.success() {
@@ -52,7 +52,7 @@ impl BearerTokenProvider for AzureCliCredential {
             } else {
                 let status = culprit_auth::command_failure_status(output.status);
                 let message = error.message_source();
-                error.with_message(culprit_core::message!(
+                error.with_message(culprit_model::message!(
                     "engine.credentials.command_failure",
                     message = message,
                     status = status
@@ -204,7 +204,7 @@ mod tests {
         let arm = AzureCliCredential::new(runner.clone());
         let archive =
             AzureCliCredential::for_audience(runner.clone(), "https://storage.azure.com/".into(), None).unwrap();
-        let interactive = crate::entra::azure_cli_token(runner.as_ref(), culprit_core::engine_ids::MSSQL).await;
+        let interactive = crate::entra::azure_cli_token(runner.as_ref(), crate::test_engine("mssql")).await;
         for result in [
             arm.bearer_token("https://management.azure.com/").await,
             archive.bearer_token("https://storage.azure.com/").await,

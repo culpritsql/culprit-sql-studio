@@ -14,13 +14,7 @@ pub type WarehouseWindowTask<'a, Report> = Pin<Box<dyn Future<Output = Result<Re
 pub type WarehouseResourcesTask<'a, Collection> =
     Pin<Box<dyn Future<Output = Result<PublishedResources<Collection>>> + Send + 'a>>;
 
-/// Composition selects the concrete Protocol incident and window report instantiations and their native leaves.
-pub trait WarehouseIncidentReplies {
-    type IncidentReport;
-    type WindowReport;
-    type Plan;
-    type Collection;
-}
+pub use culprit_protocol::WarehouseIncidentReplies;
 
 /// The host installs one independently configured archive reader. Implementations own their bounded action
 /// deadline and settle their existing read owner after cancellation; this interface grants no native-source rights.

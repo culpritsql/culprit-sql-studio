@@ -156,7 +156,7 @@ pub(crate) fn mcp_server(ws: Workspace, args: McpArgs) -> Result<culprit_mcp::Cu
     }
     if let Some(path) = args.warehouse_evidence {
         let config = culprit_workspace::evidence::EvidenceConfig::from_file(&path)?;
-        let reader = Arc::new(culprit_workspace::evidence::EvidenceRuntime::new(roster).evidence(&config)?);
+        let reader = Arc::new(culprit_workspace::evidence::builtin_runtime(roster).evidence(&config)?);
         server = server
             .with_warehouse(Arc::new(culprit_mcp::WarehouseDelegation::read_only(reader.clone()).with_fleet(reader)));
     }

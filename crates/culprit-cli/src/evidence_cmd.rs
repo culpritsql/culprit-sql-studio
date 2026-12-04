@@ -17,6 +17,7 @@ use culprit_read::cancellation::CollectionCancellation;
 use culprit_warehouse::evidence::Analysis;
 use culprit_workspace::evidence::EvidenceConfig;
 use culprit_workspace::evidence::EvidenceRequest;
+#[cfg(test)]
 use culprit_workspace::evidence::EvidenceRuntime;
 use culprit_workspace::evidence::EvidenceService;
 use serde::Serialize;
@@ -223,7 +224,7 @@ fn analysis_parser() -> impl clap::builder::TypedValueParser<Value = Analysis> {
 
 impl CommonArgs {
     fn service(&self, roster: std::sync::Arc<culprit_core::Roster>) -> Result<EvidenceService> {
-        EvidenceRuntime::new(roster).evidence(&EvidenceConfig::from_file(&self.config)?)
+        culprit_workspace::evidence::builtin_runtime(roster).evidence(&EvidenceConfig::from_file(&self.config)?)
     }
 
     fn validate(&self, output: Format) -> Result<EvidenceReadBudget> {

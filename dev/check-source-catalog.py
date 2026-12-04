@@ -29,7 +29,10 @@ def paths(text):
     for entry in entries:
         if not PATH.fullmatch(entry):
             raise ValueError(f"expected a catalog constant, found {entry!r}")
-    return {re.sub(r"\s+", "", entry) for entry in entries}
+    symbols = {re.sub(r"\s+", "", entry) for entry in entries}
+    if len(symbols) != len(entries):
+        raise ValueError("duplicate catalog constant in the source list")
+    return symbols
 
 
 def core_path(expression):
@@ -95,7 +98,7 @@ def provider_id(expression, sources_file):
     return core_path(expression)
 
 
-def check_list(root, sources_file, text, resolve_id, descriptors, *, imported=None):
+def check_list(root, sources_file, text, resolve_id, descriptors, *, imported=None, reexported=None):
     path = sources_file.relative_to(root)
     listed = {entry.removeprefix("self::").removeprefix("crate::sources::")
               for entry in paths(array_items(text, "ALL", SOURCE_LIST))}
@@ -106,14 +109,25 @@ def check_list(root, sources_file, text, resolve_id, descriptors, *, imported=No
         declared[name] = declaration
     for name in sorted(listed - declared.keys()):
         yield f"{path}: ALL names undeclared source {name}"
+    if reexported is not None:
+        for name in sorted(listed - reexported):
+            yield f"{path}: {name} is listed in ALL but is not re-exported by the provider"
+        if not declared:
+            raise ValueError(f"{path}: empty owner inventory")
+    resolved_ids = set()
     for name, (value, line) in declared.items():
         site = f"{path}:{line}: {name}"
         if name not in listed:
             yield f"{site} is missing from this provider's ALL"
         try:
-            resolve_id(descriptor_id(value, descriptors), value)
+            resolved = resolve_id(name, descriptor_id(value, descriptors), value)
         except (OSError, ValueError) as error:
             yield f"{site}: {error}"
+            continue
+        if reexported is not None:
+            if resolved in resolved_ids:
+                yield f"{site}: duplicate source ID {resolved} in owner inventory"
+            resolved_ids.add(resolved)
 
 
 def read_module(base, *modules):
@@ -126,13 +140,40 @@ def read_module(base, *modules):
 
 def literal_id(expression, constants):
     value = constants.get(expression, expression)
-    if not ID_LITERAL.fullmatch(value):
+    if not ID_LITERAL.fullmatch(value) or not value[1:-1].strip():
         raise ValueError(f"cannot resolve source ID {expression} to a declared literal")
     return value
 
 
 def string_constants(text):
     return {name: value for name, value, _ in constant_values(text, STR)}
+
+
+def shared_source_values(root, core_coverage, core_ids, descriptors):
+    source_ids = item_body(core_coverage, r"\bmod\s+source_id\s*\{")
+    constants = {core_path(f"source_id::{name}"): value for name, value in string_constants(source_ids).items()}
+    telemetry = root / "crates/culprit-core/src/telemetry"
+    for path in telemetry.rglob("*.rs"):
+        if path.stem == "tests" or "tests" in path.relative_to(telemetry).parts:
+            continue
+        constants.update({core_path(f"telemetry::{name}"): value
+                          for name, value in string_constants(path.read_text(encoding="utf-8")).items()})
+    constants.update({f"culprit_model::Source::{name}.name": descriptor_id(value, {})
+                      for name, value in descriptors.items()})
+    values = set()
+    for reference in core_ids:
+        value = constants.get(reference, "")
+        value = constants.get(value, value)
+        if ID_LITERAL.fullmatch(value):
+            values.add(value)
+    return values
+
+
+def check_owner_ids(ids):
+    if not ids:
+        raise ValueError("empty owner inventory")
+    if len(set(ids)) != len(ids):
+        raise ValueError("duplicate source IDs in owner inventory")
 
 
 def owner_id(expression, value, owner):
@@ -162,35 +203,51 @@ def imports(text, prefix):
     return {name: line for name in paths(match[1])}
 
 
-def check_provider(root, sources_file, core_ids, descriptors):
+def check_provider(root, sources_file, core_ids, descriptors, shared_ids):
     path = sources_file.relative_to(root)
     text = mask_tokens(sources_file.read_text(encoding="utf-8"))
     engine = sources_file.parent.parent.name.removeprefix("culprit-")
     owner = root / "crates/engines" / engine / "knowledge/src"
     try:
-        if "ALL" in imports(text, "culprit_mysql_knowledge::reads::sources"):
+        if engine == "mysql":
+            exported = imports(text, "culprit_mysql_knowledge::reads::sources")
+            if "ALL" not in exported:
+                raise ValueError("expected the provider to re-export the owner ALL list")
             sources = owner / "reads/sources.rs"
 
-            def mysql_id(expression, _):
+            def mysql_id(_name, expression, _value):
                 if match := re.fullmatch(r"(crate::jobs|super)::(\w+)", expression):
                     module = {"crate::jobs": "jobs", "super": "reads"}[match[1]]
                     return literal_id(match[2], string_constants(read_module(owner, module)))
                 return literal_id(expression, {})
 
-            yield from check_list(root, sources, read_module(owner, "reads", "sources"), mysql_id, descriptors)
+            yield from check_list(root, sources, read_module(owner, "reads", "sources"), mysql_id, descriptors,
+                                  reexported=exported.keys())
         elif re.search(r"\bpub use culprit_sqlite_knowledge::reads::SOURCES as ALL\s*;", text):
             reads = read_module(owner, "reads")
             constants = string_constants(reads)
-            listed = {literal_id(descriptor_id(item.strip(), descriptors), constants)
-                      for _, item in comma_separated(array_items(reads, "SOURCES", SOURCE_LIST)) if item.strip()}
+            listed = [literal_id(descriptor_id(item.strip(), descriptors), constants)
+                      for _, item in comma_separated(array_items(reads, "SOURCES", SOURCE_LIST)) if item.strip()]
+            check_owner_ids(listed)
+            remaining = set(listed)
+            valid = True
             for name, value, line in constant_values(text, SOURCE):
                 call = re.fullmatch(r"declared\(reads::(\w+)\)", value)
-                if not call or literal_id(call[1], constants) not in listed:
+                source_id = literal_id(call[1], constants) if call else None
+                if source_id not in listed:
                     yield f"{path}:{line}: {name} is missing from this provider's ALL"
+                    valid = False
+                elif source_id not in remaining:
+                    yield f"{path}:{line}: {name} repeats owner source ID {source_id}"
+                    valid = False
+                else:
+                    remaining.remove(source_id)
+            if valid:
+                for source_id in sorted(remaining):
+                    yield f"{path}: owner source ID {source_id} has no provider alias"
         elif re.search(r"\buse culprit_clickhouse_knowledge::reads::", text):
             yield from check_read_projection(path, text, owner)
         else:
-            model_ids = {name: descriptor_id(value, {}) for name, value in descriptors.items()}
             imported = {}
             timescale = imports(text, "culprit_postgres_knowledge::timescale::jobs")
             if timescale:
@@ -200,17 +257,22 @@ def check_provider(root, sources_file, core_ids, descriptors):
                     if name not in declarations:
                         raise ValueError(f"re-export {name} has no owner Source declaration")
                     imported[name] = declarations[name], line
-            owner_values = {value for value, _ in imported.values()}
 
-            def resolve_id(expression, value):
-                if value in owner_values:
+            def resolve_id(name, expression, value):
+                if name in imported:
                     return literal_id(expression, {})
-                if expression in model_ids.values():
-                    # The compatibility catalog still inventories the shared descriptors.
-                    expression = next(f"source_id::{name}" for name, literal in model_ids.items() if literal == expression)
-                if expression.startswith(("read_sources::", "culprit_mssql_knowledge::")) or expression == "source.name":
-                    return owner_id(expression, value, owner)
-                if provider_id(expression, sources_file) not in core_ids:
+                if re.fullmatch(rf"{SOURCE}\s*::\s*\w+", value) and ID_LITERAL.fullmatch(expression):
+                    known = expression in shared_ids
+                elif (engine == "mssql"
+                      and (expression.startswith(("read_sources::", "culprit_mssql_knowledge::"))
+                           or expression == "source.name")):
+                    if expression.startswith("read_sources::") and not re.search(
+                            r"use\s+culprit_mssql_knowledge::read_sources\s*;", text):
+                        raise ValueError("read_sources must be imported from the SQL Server knowledge crate")
+                    known = owner_id(expression, value, owner) in shared_ids
+                else:
+                    known = provider_id(expression, sources_file) in core_ids
+                if not known:
                     raise ValueError(f"uses {expression}, which is missing from core's source catalog")
 
             yield from check_list(root, sources_file, text, resolve_id, descriptors, imported=imported)
@@ -223,7 +285,8 @@ def check_read_projection(path, text, owner):
     # Reject another projection shape so a source cannot be omitted silently.
     projection = r"pubconstALL:&\[Source\]=&\{letmutsources=\[TABLES;READS\.len\(\)\];letmutindex=0;" \
                  r"whileindex<READS\.len\(\)\{sources\[index\]=READS\[index\]\.source;index\+=1;\}sources\};"
-    if not re.search(projection, re.sub(r"\s+", "", text)):
+    if (not re.search(projection, re.sub(r"\s+", "", text))
+            or not re.search(r"use\s+culprit_clickhouse_knowledge::reads::\{[^}]*\bREADS\b[^}]*\}", text)):
         raise ValueError("expected ALL to project every owner READS entry")
     reads = read_module(owner, "reads")
     if "pubconstREADS:&[Read]=&[$($marker::READ),+];" not in re.sub(r"\s+", "", reads):
@@ -231,14 +294,16 @@ def check_read_projection(path, text, owner):
     entries = item_body(reads, r"\breads!\s*\{")
     sources = string_constants(read_module(owner, "reads", "source_id"))
     markers = set()
+    source_ids = []
     for entry in mask_tokens(entries, literals=True).split(";"):
         if not entry.strip():
             continue
         match = re.match(r"\s*(\w+)\s*:\s*(\w+)\s*,", entry)
         if not match or match[1] in markers:
             raise ValueError("expected distinct read markers with named source IDs")
-        literal_id(match[2], sources)
+        source_ids.append(literal_id(match[2], sources))
         markers.add(match[1])
+    check_owner_ids(source_ids)
     for name, value, line in constant_values(text, SOURCE):
         if not (match := re.fullmatch(r"(\w+)::READ\.source", value)) or match[1] not in markers:
             yield f"{path}:{line}: {name} is missing from this provider's ALL"
@@ -250,12 +315,13 @@ def check_sources(root):
     model = mask_tokens((root / MODEL_COVERAGE).read_text(encoding="utf-8"))
     body = item_body(model, r"\bimpl\s+Source\s*\{")
     descriptors = {name: value for name, value, _ in constant_values(body, "Self")}
+    shared_ids = shared_source_values(root, coverage, core_ids, descriptors)
     manifests = sorted((root / "crates/providers").glob("*/Cargo.toml"))
     if not manifests:
         raise ValueError("no source-provider manifests found")
     for manifest in manifests:
         source_file = manifest.parent / "src/sources.rs"
-        yield from check_provider(root, source_file, core_ids, descriptors)
+        yield from check_provider(root, source_file, core_ids, descriptors, shared_ids)
 
 
 def main():

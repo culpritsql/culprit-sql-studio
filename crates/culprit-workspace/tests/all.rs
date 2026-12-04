@@ -65,3 +65,7 @@ fn every_test_file_is_listed() {
 }
 
 mod plan_boundary;
+
+#[cfg(feature = "evidence")]
+#[path = "warehouse_replay/mod.rs"]
+mod warehouse_replay;

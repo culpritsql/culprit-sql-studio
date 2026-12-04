@@ -10,7 +10,7 @@ use culprit_core::{
 };
 use culprit_evidence::analytical::evidence::EvidenceReadBudget;
 use culprit_read::cancellation::CollectionCancellation;
-use culprit_workspace::evidence::{EvidenceConfig, EvidenceRuntime};
+use culprit_workspace::evidence::EvidenceConfig;
 use std::{io::Write, path::PathBuf};
 
 #[derive(Args)]
@@ -53,7 +53,8 @@ pub(crate) async fn run(args: ResourcesArgs, out: &Out, roster: std::sync::Arc<c
     }
     bounded_output::validate_json_limit(args.max_output_bytes)?;
     let request = args.request()?;
-    let service = EvidenceRuntime::new(roster.clone()).evidence(&EvidenceConfig::from_file(&args.config)?)?;
+    let service = culprit_workspace::evidence::builtin_runtime(roster.clone())
+        .evidence(&EvidenceConfig::from_file(&args.config)?)?;
     let cancellation = CollectionCancellation::default();
     let report = crate::collection_shutdown::run(
         &cancellation,

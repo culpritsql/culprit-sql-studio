@@ -37,7 +37,7 @@ async fn an_unregistered_method_refuses_before_secret_or_adapter_work() {
     for auth in [AuthKind::Entra, AuthKind::AwsIam] {
         let spec = ConnectionSpec { engine: Some(engine_ids::POSTGRES), auth, ..Default::default() };
         let error = registry
-            .credential(
+            .credential_in(
                 culprit_core::ResolvedConnection::open(
                     &spec,
                     crate::fixture_admission::fixture_engine(spec.engine.as_ref().unwrap()),
@@ -100,7 +100,7 @@ async fn require_disabled(auth: AuthKind) {
     let fixture = fixture(auth, None);
     let workspace = &fixture.workspace;
     // A regression must fail here before a native adapter could acquire credentials.
-    assert!(!workspace.authentication.0.iter().any(|provider| provider.auth_kind() == auth));
+    assert!(!workspace.authentication.0.iter().any(|provider| provider.adapter().auth_kind() == auth));
     let error = workspace.connection_service().provider("fixture").await.err().unwrap();
     assert_eq!(error.code, ErrorCode::Unsupported);
     assert_eq!(fixture.factories.load(Ordering::SeqCst), 0);

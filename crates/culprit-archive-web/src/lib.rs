@@ -7,6 +7,9 @@ mod disclosure;
 mod request_policy;
 pub use request_policy::{PublicOrigin, RequestRefusal};
 
+use culprit_core::warehouse_projection::replay::{
+    BuiltinWarehouseReplay, BuiltinWarehouseReplies, WarehouseFleetReader, WarehouseIncidentReader,
+};
 use culprit_core::{
     Error, ErrorCode, Plan, PublishedResourceRequest, PublishedResourceSelector, Result, WarehouseArtifactQuery,
     WarehouseConnectionInfo, WarehouseConnectionRef, WarehouseConnectionSettings, WarehouseEndpoint,
@@ -22,10 +25,16 @@ use culprit_plans::PlanDiff;
 use culprit_plans::{PlanReadError, PlanScope, PlanSource};
 use culprit_portable_roster::{AnyNativePlan, ExtendedEventsBatch, PLAN_REGISTRATIONS};
 use culprit_read::cancellation::CollectionCancellation;
-use culprit_warehouse::{
-    WarehouseFleetReader, WarehouseIncidentReader,
-    evidence::{EvidenceConfig, EvidenceRuntime},
-};
+pub use culprit_warehouse::evidence::EvidenceConfig;
+pub type EvidenceRuntime = culprit_warehouse::evidence::EvidenceRuntime<BuiltinWarehouseReplay>;
+
+/// Install only the read-only adapters shipped by this archive process.
+pub fn evidence_runtime(roster: Arc<culprit_core::Roster>) -> EvidenceRuntime {
+    let mut stores = culprit_warehouse::evidence::stores::StoreRegistry::default();
+    stores.register(Arc::new(culprit_store_adx::READ)).expect("the built-in store kind is valid");
+    stores.register(Arc::new(culprit_store_clickhouse::READ)).expect("the built-in store kind is valid and unique");
+    EvidenceRuntime::new(roster, BuiltinWarehouseReplay::default(), stores)
+}
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
@@ -75,7 +84,7 @@ pub struct HttpResponse {
 pub struct ArchiveWebApp {
     roster: Arc<culprit_core::Roster>,
     connection: WarehouseConnectionInfo,
-    incidents: Arc<dyn WarehouseIncidentReader<culprit_warehouse::BuiltinWarehouseReplies>>,
+    incidents: Arc<dyn WarehouseIncidentReader<BuiltinWarehouseReplies>>,
     fleet: Arc<dyn WarehouseFleetReader>,
     ui_dist: Option<PathBuf>,
     require_auth_header: Option<String>,
@@ -85,7 +94,7 @@ pub struct ArchiveWebApp {
 impl ArchiveWebApp {
     pub fn new(
         connection: WarehouseConnectionInfo,
-        incidents: Arc<dyn WarehouseIncidentReader<culprit_warehouse::BuiltinWarehouseReplies>>,
+        incidents: Arc<dyn WarehouseIncidentReader<BuiltinWarehouseReplies>>,
         fleet: Arc<dyn WarehouseFleetReader>,
         options: ArchiveWebOptions,
         roster: Arc<culprit_core::Roster>,
@@ -613,12 +622,12 @@ mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
+    use culprit_core::warehouse_projection::replay::{
+        WarehouseArtifactsTask, WarehouseFleetTask, WarehouseIncidentTask, WarehouseResourcesTask, WarehouseWindowTask,
+    };
     use culprit_core::{
         IncidentReadReport, PublishedResources, WarehouseArtifactReport, WarehouseFleetReport, WarehouseFleetSummary,
         WarehouseWindowReport, collected_analysis::CollectedEvidenceMetrics,
-    };
-    use culprit_warehouse::{
-        WarehouseArtifactsTask, WarehouseFleetTask, WarehouseIncidentTask, WarehouseResourcesTask, WarehouseWindowTask,
     };
 
     fn zero_metrics() -> CollectedEvidenceMetrics {
@@ -641,7 +650,7 @@ mod tests {
         fleet_error: Option<fn() -> Error>,
     }
 
-    impl WarehouseIncidentReader<culprit_warehouse::BuiltinWarehouseReplies> for StubReader {
+    impl WarehouseIncidentReader<BuiltinWarehouseReplies> for StubReader {
         fn resources<'a>(
             &'a self,
             request: &'a PublishedResourceRequest,
@@ -1204,7 +1213,7 @@ mod tests {
         };
         use culprit_warehouse::{
             CredentialProfile,
-            evidence::{EvidenceRecoveryProvider, EvidenceRuntime, EvidenceStoreConfig, EvidenceStoreProvider},
+            evidence::{EvidenceRecoveryProvider, EvidenceStoreConfig, EvidenceStoreProvider},
             recovery_config::RecoveryConfig,
         };
 
@@ -1241,7 +1250,7 @@ mod tests {
             ReadOnlyFixture::capture_at(source, rows, 880_001, "2020-01-01T12:05:00Z", "2020-01-01T12:05:05Z").await;
         let adapters = Arc::new(FixtureAdapters(fixture.with_fleet_lookahead()));
         let roster = Arc::new(culprit_portable_roster::builtin_roster());
-        let runtime = EvidenceRuntime::empty(roster.clone())
+        let runtime = EvidenceRuntime::empty(roster.clone(), BuiltinWarehouseReplay::default())
             .with_recovery_provider(adapters.clone())
             .unwrap()
             .with_evidence_store_provider(adapters.clone())

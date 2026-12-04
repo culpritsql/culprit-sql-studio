@@ -32,7 +32,7 @@ impl WarehouseConnections {
     pub fn new(config: PathBuf, roster: Arc<Roster>) -> Self {
         Self {
             storage: storage::Storage::new(config),
-            runtime: Arc::new(EvidenceRuntime::new(roster)),
+            runtime: Arc::new(crate::evidence::builtin_runtime(roster)),
             handles: Default::default(),
         }
     }

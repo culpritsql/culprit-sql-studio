@@ -403,7 +403,7 @@ fn qualified_identity(
     row: &Row,
     database_oid: &str,
     started_at: &str,
-    native: &culprit_postgres_family_knowledge::statements::StatementIdentity,
+    native: &culprit_postgres_knowledge::family::statements::StatementIdentity,
 ) -> Result<NativeQueryIdentity> {
     let query_id = native.query_id.to_string();
     let dbid = native.database_oid.to_string();

@@ -63,3 +63,6 @@ impl Drop for OperationGuard {
         self.0.cancelled.store(true, Ordering::Release);
     }
 }
+
+/// The largest eligible page of native capture rows.
+pub const MAX_CAPTURE_ROWS: u32 = 100_000;

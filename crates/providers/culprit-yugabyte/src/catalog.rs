@@ -6,7 +6,7 @@ use culprit_core::{
     TableStat,
     signals::{DocdbIndex, DocdbTable, TableStorage},
 };
-use culprit_postgres_family_knowledge::catalog::{IndexRow, TableRow};
+use culprit_yugabyte_knowledge::family::catalog::{IndexRow, TableRow};
 use std::collections::BTreeMap;
 
 use culprit_pgwire::catalog::{self as native_catalog, USER_SCHEMA as USER_RELATIONS};

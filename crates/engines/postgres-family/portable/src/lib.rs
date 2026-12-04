@@ -1,6 +1,8 @@
 //! Shared portable policy for PostgreSQL and YugabyteDB.
 
 pub mod plan;
+#[cfg(feature = "read-sql")]
+pub mod read_sql;
 
 use culprit_model::{
     Capability, SequenceAllocationAdvice, ServerPolicyInput, TextSpec, TlsModeValues, TlsValues, catalog_key,

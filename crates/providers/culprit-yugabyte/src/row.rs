@@ -1,7 +1,7 @@
 //! Decode the aliases declared by a wire query, before projecting them into the report.
 
 use culprit_core::{Error, Result, telemetry::CollectionStop};
-use culprit_postgres_family_knowledge::session::NativeRow;
+use culprit_yugabyte_knowledge::family::session::NativeRow;
 
 pub(crate) struct Columns<'a>(pub &'a dyn NativeRow);
 

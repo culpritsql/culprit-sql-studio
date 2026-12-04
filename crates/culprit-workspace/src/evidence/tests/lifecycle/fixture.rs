@@ -373,12 +373,15 @@ impl Fixture {
             denied: AtomicBool::new(false),
         });
         let profiles = Arc::new(super::super::profiles::Profiles::default());
-        let runtime = EvidenceRuntime::empty(std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
-            .with_credentials(profiles.clone())
-            .with_recovery_provider(Arc::new(Archive(objects.clone())))
-            .unwrap()
-            .with_evidence_store_provider(Arc::new(Warehouse(store.clone())))
-            .unwrap();
+        let runtime = EvidenceRuntime::empty(
+            std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+            culprit_core::warehouse_projection::replay::BuiltinWarehouseReplay::default(),
+        )
+        .with_credentials(profiles.clone())
+        .with_recovery_provider(Arc::new(Archive(objects.clone())))
+        .unwrap()
+        .with_evidence_store_provider(Arc::new(Warehouse(store.clone())))
+        .unwrap();
         let config = EvidenceConfig {
             pipeline: "pipeline".into(),
             shard: "shard-0".into(),

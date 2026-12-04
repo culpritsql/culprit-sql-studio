@@ -175,7 +175,7 @@ impl culprit_auth::DatabaseAuthentication for Credentials {
     }
     async fn credential(
         &self,
-        _: culprit_core::ResolvedConnection<'_>,
+        _: culprit_auth::AuthenticationInput<'_>,
         _: &dyn culprit_auth::SecretStore,
     ) -> Result<culprit_auth::DatabaseCredential> {
         self.calls.fetch_add(1, Ordering::SeqCst);

@@ -20,6 +20,7 @@ mod synthesis_contract;
 pub mod synthesis_output_budget;
 mod warehouse_artifact;
 mod warehouse_fleet;
+mod warehouse_projection;
 mod warehouse_window;
 
 pub use admission::{CollectionAdmissionRecord, CollectionAdmissionStatus, ConnectionTestKind, SourceAdmissionRoute};
@@ -50,6 +51,7 @@ pub use synthesis_contract::{
 };
 pub use warehouse_artifact::*;
 pub use warehouse_fleet::*;
+pub use warehouse_projection::*;
 pub use warehouse_window::*;
 
 pub use culprit_model::{error_detail::CollectionStop, ids::SourceId};

@@ -99,28 +99,9 @@ pub fn expand_home(path: &str) -> std::path::PathBuf {
     home.map_or_else(|| path.into(), |home| home.join(relative))
 }
 
-/// Match a host against the Entra domains supplied by the admitted engine.
-pub fn entra_host_allowed_for_suffixes(host: &str, suffixes: &[&str]) -> bool {
-    let host = host.trim().trim_end_matches('.').to_ascii_lowercase();
-    suffixes.iter().any(|suffix| host.len() > suffix.len() && host.ends_with(suffix))
-}
-
-/// Hosts that may receive an Amazon RDS IAM authentication token: RDS and Aurora endpoints (including RDS Proxy).
-pub fn aws_iam_host_allowed(host: &str) -> bool {
-    let host = host.trim().trim_end_matches('.').to_ascii_lowercase();
-    [".rds.amazonaws.com", ".rds.amazonaws.com.cn"]
-        .iter()
-        .any(|suffix| host.len() > suffix.len() && host.ends_with(suffix))
-}
-
-/// Regional identifier shared by native AWS authentication and request-signing adapters.
-pub fn aws_region_valid(region: &str) -> bool {
-    let parts: Vec<&str> = region.split('-').collect();
-    parts.len() >= 3
-        && parts.iter().all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit()))
-        && parts.last().is_some_and(|p| p.chars().all(|c| c.is_ascii_digit()))
-        && region.len() <= 25
-}
+pub use culprit_model::authentication_endpoint::{
+    aws_iam_host_allowed, aws_region_valid, entra_host_allowed_for_suffixes,
+};
 
 /// A database on this machine (loopback or a local socket). Only these default to opportunistic TLS; every other host
 /// gets a verified certificate unless the connection string explicitly asks for less.

@@ -1,5 +1,28 @@
-//! Source-free read-only warehouse evidence composition, re-exported from `culprit-warehouse`.
-pub use culprit_warehouse::evidence::*;
+//! Source-free workspace composition of the warehouse reader and retained replay.
+pub use culprit_core::warehouse_projection::replay::*;
+pub use culprit_warehouse::evidence::{
+    Analysis, EvidenceConfig, EvidenceRecoveryProvider, EvidenceStoreConfig, EvidenceStoreProvider, stores,
+};
+
+pub type EvidenceRuntime = culprit_warehouse::evidence::EvidenceRuntime<BuiltinWarehouseReplay>;
+
+pub fn builtin_runtime(roster: std::sync::Arc<culprit_model::Roster>) -> EvidenceRuntime {
+    EvidenceRuntime::new(roster, BuiltinWarehouseReplay::default(), builtin_store_registry())
+}
+
+pub fn builtin_store_registry() -> stores::StoreRegistry {
+    let providers: Vec<std::sync::Arc<dyn EvidenceStoreProvider>> = vec![
+        #[cfg(feature = "warehouse-adx")]
+        std::sync::Arc::new(culprit_store_adx::READ),
+        #[cfg(feature = "warehouse-clickhouse")]
+        std::sync::Arc::new(culprit_store_clickhouse::READ),
+    ];
+    let mut registry = stores::StoreRegistry::default();
+    for provider in providers {
+        registry.register(provider).expect("built-in store kinds are valid and unique");
+    }
+    registry
+}
 
 #[cfg(all(test, feature = "store-adx", feature = "recovery-azure"))]
 use culprit_core::Result;
