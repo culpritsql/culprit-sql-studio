@@ -31,7 +31,7 @@
       "reason": null
     }
   ],
-  "format": 63,
+  "format": 64,
   "id": "20261011T115421.485Z",
   "connection": "pg-demo",
   "environment": "local",
@@ -104,6 +104,7 @@
         "last_seen": null,
         "plans": [],
         "plan": {
+          "plan_version": 1,
           "engine": "postgres",
           "kind": "generic",
           "statement": "SELECT id, note FROM orders WHERE created_at > now() - interval $1 ORDER BY note",
@@ -313,6 +314,7 @@
         "last_seen": null,
         "plans": [],
         "plan": {
+          "plan_version": 1,
           "engine": "postgres",
           "kind": "generic",
           "statement": "SELECT id, status, total, created_at FROM orders WHERE customer_id = $1 ORDER BY created_at DESC LIMIT $2",
@@ -561,6 +563,7 @@
         "last_seen": null,
         "plans": [],
         "plan": {
+          "plan_version": 1,
           "engine": "postgres",
           "kind": "generic",
           "statement": "SELECT pg_sleep($1)",
@@ -669,6 +672,7 @@
         "last_seen": null,
         "plans": [],
         "plan": {
+          "plan_version": 1,
           "engine": "postgres",
           "kind": "generic",
           "statement": "UPDATE products SET name = name WHERE id = $1",
@@ -814,6 +818,7 @@
         "last_seen": null,
         "plans": [],
         "plan": {
+          "plan_version": 1,
           "engine": "postgres",
           "kind": "generic",
           "statement": "SELECT count(*), sum(quantity * price) FROM order_items WHERE product_id = $1",
@@ -1069,6 +1074,7 @@
         "last_seen": null,
         "plans": [],
         "plan": {
+          "plan_version": 1,
           "engine": "postgres",
           "kind": "generic",
           "statement": "SELECT status, count(*), sum(total) FROM orders WHERE created_at > now() - interval $1 GROUP BY status",
@@ -1374,6 +1380,7 @@
         "last_seen": null,
         "plans": [],
         "plan": {
+          "plan_version": 1,
           "engine": "postgres",
           "kind": "generic",
           "statement": "SELECT kind, count(*) FROM events WHERE customer_id = $1 GROUP BY kind",
@@ -1579,6 +1586,7 @@
         "last_seen": null,
         "plans": [],
         "plan": {
+          "plan_version": 1,
           "engine": "postgres",
           "kind": "generic",
           "statement": "SELECT name, email FROM customers WHERE id = $1",
@@ -1730,6 +1738,7 @@
         "last_seen": null,
         "plans": [],
         "plan": {
+          "plan_version": 1,
           "engine": "postgres",
           "kind": "generic",
           "statement": "UPDATE products SET price = price WHERE id = $1",
@@ -1875,6 +1884,7 @@
         "last_seen": null,
         "plans": [],
         "plan": {
+          "plan_version": 1,
           "engine": "postgres",
           "kind": "generic",
           "statement": "SELECT pg_stat_statements_reset()",
@@ -1984,6 +1994,7 @@
         "last_seen": null,
         "plans": [],
         "plan": {
+          "plan_version": 1,
           "engine": "postgres",
           "kind": "generic",
           "statement": "select count(*), sum(calls) from pg_stat_statements where query like $1",
@@ -2147,6 +2158,7 @@
         "last_seen": null,
         "plans": [],
         "plan": {
+          "plan_version": 1,
           "engine": "postgres",
           "kind": "generic",
           "statement": "SELECT pg_stat_reset()",

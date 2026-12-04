@@ -362,7 +362,7 @@ export function PlanView({
 /** Alias of PlanView for ergonomic granular imports alongside PlanCanvas. */
 export const PlanTree = PlanView;
 
-/** The operator detail panel; kept under this name for existing callers. */
-export function NodeProps({ node, share, insights }: { node: PlanNode; share: number | null; insights?: PlanInsight[] }) {
-  return <NodeDetails node={node} share={share} insights={insights} />;
+/** Pass the owning plan to include the operator’s native facts and portable view. */
+export function NodeProps({ plan, node, share, insights }: { plan?: Plan; node: PlanNode; share: number | null; insights?: PlanInsight[] }) {
+  return <NodeDetails plan={plan} node={node} share={share} insights={insights} />;
 }

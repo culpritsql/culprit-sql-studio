@@ -103,6 +103,7 @@ export function PlanSurface({
   badge?: string;
 }) {
   const [selected, setSelected] = useState<number | null>(null);
+  const metrics = plan.native?.engine === "yugabyte" ? plan.native.facts.docdb : undefined;
   return (
     <div className="culprit-pv plan-surface">
       {plan.facts.constants_redacted && <p className="notice">{t("ui.plan_surface.redacted")}</p>}
@@ -112,7 +113,7 @@ export function PlanSurface({
         />
       )}
       <PlanInsights plan={plan} selectedNode={selected} onSelectNode={setSelected} />
-      <DocdbWork metrics={plan.facts.docdb} basis="execution" />
+      <DocdbWork metrics={metrics} basis="execution" />
       <PlanTypeSchema plan={plan} />
       {onLookChange && (
         <div className="pv-canvas-bar">

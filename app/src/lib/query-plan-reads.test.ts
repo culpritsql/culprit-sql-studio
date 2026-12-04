@@ -9,7 +9,7 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-const plan = partial<Plan>({ kind: "estimated" });
+const plan = partial<Plan>({ plan_version: 1, kind: "estimated" });
 const contended = { code: "query_failed", message: "busy", hint: null, detail: "source-admission-busy" };
 
 test("an old plan settles before the latest selection reads, skipping intermediate rows", async () => {

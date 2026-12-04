@@ -33,9 +33,13 @@ test("partial independent fields retain backend unknown text instead of becoming
 
 test("absent or another operator's shared view never borrows raw runtime counters", () => {
   const plan = pageServerPlan(null);
-  plan.root.runtime = {
-    cpu_ms: null, logical_reads: null, physical_reads: null, spill_pages: null, thread_rows: [],
-    page_server_io: { threads_observed: 1, reads: "17", read_aheads: "0", lob_reads: "0", lob_read_aheads: "0", issues: [] },
+  plan.native = {
+    engine: "mssql",
+    facts: {
+      page_server_io: {
+        [String(plan.root.id)]: { threads_observed: 1, reads: "17", read_aheads: "0", lob_reads: "0", lob_read_aheads: "0", issues: [] },
+      },
+    },
   };
   expect(disclosure(render(plan))).toBe("");
   const other = pageServerPlan();

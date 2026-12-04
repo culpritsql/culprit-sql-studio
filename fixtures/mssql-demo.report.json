@@ -3643,7 +3643,7 @@
         "table": "ticket_events"
       }
     ],
-    "format": 63,
+    "format": 64,
     "histograms": null,
     "id": "20261011T121347.162Z",
     "identity": {
@@ -5684,6 +5684,7 @@
           "parameters": "@P1 nvarchar(4000)",
           "physical_reads": 311.0,
           "plan": {
+            "plan_version": 1,
             "engine": "mssql",
             "facts": {
               "cardinality_estimator": 160,
@@ -6177,6 +6178,7 @@
           "parameters": "@P1 bigint",
           "physical_reads": 7864.999999999999,
           "plan": {
+            "plan_version": 1,
             "engine": "mssql",
             "facts": {
               "cardinality_estimator": 160,
@@ -6203,7 +6205,7 @@
                 "impact_pct": 99.4743,
                 "include": [],
                 "inequality": [],
-                "table": "shop.order_items"
+                "target": null
               }
             ],
             "insights": {
@@ -6212,7 +6214,7 @@
                   "area": "index",
                   "detail": "The optimizer noticed it had to read shop.order_items without a fitting index (1.5M rows read by Clustered Index Scan). Its estimate is a guide, not a promise: check the columns against the other queries on order_items.",
                   "fix": "Create an index on order_id.",
-                  "fix_sql": "CREATE NONCLUSTERED INDEX [IX_order_items_order_id]\n    ON [shop].[order_items] ([order_id])\n    WITH (ONLINE = ON);",
+                  "fix_sql": null,
                   "fixed_weight": false,
                   "impact": 0.979,
                   "index_hint": {
@@ -6222,7 +6224,7 @@
                     "impact_pct": 99.4743,
                     "include": [],
                     "inequality": [],
-                    "table": "shop.order_items"
+                    "target": null
                   },
                   "nodes": [
                     1
@@ -6618,6 +6620,7 @@
           "parameters": "@P1 tinyint",
           "physical_reads": 3768.0,
           "plan": {
+            "plan_version": 1,
             "engine": "mssql",
             "facts": {
               "cardinality_estimator": 160,
@@ -7069,6 +7072,7 @@
           "parameters": "@P1 int,@P2 int",
           "physical_reads": 0.0,
           "plan": {
+            "plan_version": 1,
             "engine": "mssql",
             "facts": {
               "cardinality_estimator": 160,
@@ -7097,7 +7101,7 @@
                 "inequality": [
                   "shipped_at"
                 ],
-                "table": "shop.orders"
+                "target": null
               }
             ],
             "insights": {
@@ -7106,7 +7110,7 @@
                   "area": "index",
                   "detail": "The optimizer noticed it had to read shop.orders without a fitting index (1.0M rows read by Clustered Index Scan). Its estimate is a guide, not a promise: check the columns against the other queries on orders.",
                   "fix": "Create an index on shipped_at, including total.",
-                  "fix_sql": "CREATE NONCLUSTERED INDEX [IX_orders_shipped_at]\n    ON [shop].[orders] ([shipped_at])\n    INCLUDE ([total])\n    WITH (ONLINE = ON);",
+                  "fix_sql": null,
                   "fixed_weight": false,
                   "impact": 0.974,
                   "index_hint": {
@@ -7118,7 +7122,7 @@
                     "inequality": [
                       "shipped_at"
                     ],
-                    "table": "shop.orders"
+                    "target": null
                   },
                   "nodes": [
                     1
@@ -7547,6 +7551,7 @@
           "parameters": "@P1 int",
           "physical_reads": 0.0,
           "plan": {
+            "plan_version": 1,
             "engine": "mssql",
             "facts": {
               "cardinality_estimator": 160,
@@ -7826,6 +7831,7 @@
           "parameters": "@P1 int",
           "physical_reads": 10560.0,
           "plan": {
+            "plan_version": 1,
             "engine": "mssql",
             "facts": {
               "cardinality_estimator": 160,
@@ -8347,6 +8353,7 @@
           "parameters": null,
           "physical_reads": 0.0,
           "plan": {
+            "plan_version": 1,
             "engine": "mssql",
             "facts": {
               "cardinality_estimator": 160,
@@ -8708,6 +8715,7 @@
           "parameters": "@1 tinyint",
           "physical_reads": 0.0,
           "plan": {
+            "plan_version": 1,
             "engine": "mssql",
             "facts": {
               "cardinality_estimator": 160,
@@ -9244,6 +9252,7 @@
           "parameters": "@1 tinyint",
           "physical_reads": 0.0,
           "plan": {
+            "plan_version": 1,
             "engine": "mssql",
             "facts": {
               "cardinality_estimator": 160,
@@ -9486,6 +9495,7 @@
           "parameters": "@2 tinyint,@1 int",
           "physical_reads": 0.0,
           "plan": {
+            "plan_version": 1,
             "engine": "mssql",
             "facts": {
               "cardinality_estimator": 160,
@@ -9783,6 +9793,7 @@
           "parameters": "@id int",
           "physical_reads": 0.0,
           "plan": {
+            "plan_version": 1,
             "engine": "mssql",
             "facts": {
               "cardinality_estimator": 160,
@@ -9808,7 +9819,7 @@
                 "impact_pct": 50.0039,
                 "include": [],
                 "inequality": [],
-                "table": "shop.order_items"
+                "target": null
               },
               {
                 "equality": [
@@ -9819,7 +9830,7 @@
                   "product_id"
                 ],
                 "inequality": [],
-                "table": "shop.order_items"
+                "target": null
               }
             ],
             "insights": {
@@ -9828,7 +9839,7 @@
                   "area": "index",
                   "detail": "The optimizer noticed it had to read shop.order_items without a fitting index (1.5M rows read by Clustered Index Scan). Its estimate is a guide, not a promise: check the columns against the other queries on order_items.",
                   "fix": "Create an index on order_id.",
-                  "fix_sql": "CREATE NONCLUSTERED INDEX [IX_order_items_order_id]\n    ON [shop].[order_items] ([order_id])\n    WITH (ONLINE = ON);",
+                  "fix_sql": null,
                   "fixed_weight": false,
                   "impact": 0.491,
                   "index_hint": {
@@ -9838,7 +9849,7 @@
                     "impact_pct": 50.0039,
                     "include": [],
                     "inequality": [],
-                    "table": "shop.order_items"
+                    "target": null
                   },
                   "nodes": [
                     12
@@ -11246,6 +11257,7 @@
           "parameters": null,
           "physical_reads": 0.0,
           "plan": {
+            "plan_version": 1,
             "engine": "mssql",
             "facts": {
               "cardinality_estimator": 160,
@@ -11630,6 +11642,7 @@
           "parameters": null,
           "physical_reads": 0.0,
           "plan": {
+            "plan_version": 1,
             "engine": "mssql",
             "facts": {
               "cardinality_estimator": 160,

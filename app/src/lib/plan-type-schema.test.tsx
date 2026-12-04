@@ -64,7 +64,7 @@ test("unavailable statuses retain backend words and missing view or facts cannot
   missingView.view!.current_type_schema = undefined;
   expect(render(missingView)).toBe("");
   const missingFacts = typeSchemaPlan();
-  missingFacts.facts.current_type_schema = undefined;
+  delete missingFacts.native;
   expect(render(missingFacts)).toBe("");
   expect(render(typeSchemaPlan(null))).toBe("");
 });

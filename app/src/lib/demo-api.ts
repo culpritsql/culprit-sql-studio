@@ -41,7 +41,9 @@ import { fromRust } from "./rust-json";
 function parsePlanJson(text: string): Plan | null {
   try {
     const value = JSON.parse(text);
-    return value && typeof value === "object" && "root" in value && typeof value.engine === "string" ? value as Plan : null;
+    return value && typeof value === "object" && value.plan_version === 1 && "root" in value && typeof value.engine === "string"
+      ? value as Plan
+      : null;
   } catch {
     return null;
   }

@@ -115,7 +115,7 @@ describe("archive fleet triage", () => {
 
 describe("archived plan & window compare", () => {
   test("extractComparablePlans admits complete plans and refuses chunk/metadata slices", () => {
-    const fakePlan = { engine: "mssql", kind: "estimated" } as unknown as Plan;
+    const fakePlan = { plan_version: 1, engine: "mssql", kind: "estimated" } as unknown as Plan;
     const report = {
       query: {} as WarehouseArtifactReport["query"],
       records: [

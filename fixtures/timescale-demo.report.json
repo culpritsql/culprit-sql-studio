@@ -715,7 +715,7 @@
     "escalations_before": null,
     "evictions_before": null,
     "foreign_keys": [],
-    "format": 63,
+    "format": 64,
     "histograms": null,
     "id": "20261023T213241Z",
     "identity": {
@@ -1808,6 +1808,7 @@
           "parameters": null,
           "physical_reads": 0.0,
           "plan": {
+            "plan_version": 1,
             "engine": "postgres",
             "facts": {
               "changed_columns": [],
@@ -1911,7 +1912,6 @@
                               "kind": "other",
                               "value": "child"
                             },
-                            "partition_parent": "public.sensor_readings",
                             "possible_index_names": [],
                             "table_alias": "_hyper_1_1_chunk",
                             "table_indexes": [
@@ -2072,7 +2072,6 @@
                               "kind": "other",
                               "value": "child"
                             },
-                            "partition_parent": "public.sensor_readings",
                             "possible_index_names": [],
                             "table_alias": "_hyper_1_2_chunk",
                             "table_indexes": [
@@ -2233,7 +2232,6 @@
                               "kind": "other",
                               "value": "child"
                             },
-                            "partition_parent": "public.sensor_readings",
                             "possible_index_names": [],
                             "table_alias": "_hyper_1_3_chunk",
                             "table_indexes": [
@@ -2394,7 +2392,6 @@
                               "kind": "other",
                               "value": "child"
                             },
-                            "partition_parent": "public.sensor_readings",
                             "possible_index_names": [],
                             "table_alias": "_hyper_1_4_chunk",
                             "table_indexes": [
@@ -2555,7 +2552,6 @@
                               "kind": "other",
                               "value": "child"
                             },
-                            "partition_parent": "public.sensor_readings",
                             "possible_index_names": [],
                             "table_alias": "_hyper_1_5_chunk",
                             "table_indexes": [
@@ -2716,7 +2712,6 @@
                               "kind": "other",
                               "value": "child"
                             },
-                            "partition_parent": "public.sensor_readings",
                             "possible_index_names": [],
                             "table_alias": "_hyper_1_6_chunk",
                             "table_indexes": [
@@ -2877,7 +2872,6 @@
                               "kind": "other",
                               "value": "child"
                             },
-                            "partition_parent": "public.sensor_readings",
                             "possible_index_names": [],
                             "table_alias": "_hyper_1_7_chunk",
                             "table_indexes": [
@@ -2988,7 +2982,6 @@
                             "parent_relationship": {
                               "kind": "outer"
                             },
-                            "partition_parent": "public.sensor_readings",
                             "possible_index_names": [],
                             "selectivity_guess": "Planned with a default selectivity for its parameter (a fixed share of the rows for a range or a pattern, 10 values for ANY): the rows it expects, and the cost of the steps above it, rest on that guess, not on the column's statistics.",
                             "table_alias": "_hyper_1_8_chunk",
@@ -3088,7 +3081,6 @@
                             "parent_relationship": {
                               "kind": "outer"
                             },
-                            "partition_parent": "public.sensor_readings",
                             "possible_index_names": [],
                             "selectivity_guess": "Planned with a default selectivity for its parameter (a fixed share of the rows for a range or a pattern, 10 values for ANY): the rows it expects, and the cost of the steps above it, rest on that guess, not on the column's statistics.",
                             "table_alias": "_hyper_1_9_chunk",
@@ -3188,7 +3180,6 @@
                             "parent_relationship": {
                               "kind": "outer"
                             },
-                            "partition_parent": "public.sensor_readings",
                             "possible_index_names": [],
                             "selectivity_guess": "Planned with a default selectivity for its parameter (a fixed share of the rows for a range or a pattern, 10 values for ANY): the rows it expects, and the cost of the steps above it, rest on that guess, not on the column's statistics.",
                             "table_alias": "_hyper_1_10_chunk",
@@ -3288,7 +3279,6 @@
                             "parent_relationship": {
                               "kind": "outer"
                             },
-                            "partition_parent": "public.sensor_readings",
                             "possible_index_names": [],
                             "selectivity_guess": "Planned with a default selectivity for its parameter (a fixed share of the rows for a range or a pattern, 10 values for ANY): the rows it expects, and the cost of the steps above it, rest on that guess, not on the column's statistics.",
                             "table_alias": "_hyper_1_11_chunk",
@@ -3388,7 +3378,6 @@
                             "parent_relationship": {
                               "kind": "outer"
                             },
-                            "partition_parent": "public.sensor_readings",
                             "possible_index_names": [],
                             "selectivity_guess": "Planned with a default selectivity for its parameter (a fixed share of the rows for a range or a pattern, 10 values for ANY): the rows it expects, and the cost of the steps above it, rest on that guess, not on the column's statistics.",
                             "table_alias": "_hyper_1_12_chunk",
@@ -3488,7 +3477,6 @@
                             "parent_relationship": {
                               "kind": "outer"
                             },
-                            "partition_parent": "public.sensor_readings",
                             "possible_index_names": [],
                             "selectivity_guess": "Planned with a default selectivity for its parameter (a fixed share of the rows for a range or a pattern, 10 values for ANY): the rows it expects, and the cost of the steps above it, rest on that guess, not on the column's statistics.",
                             "table_alias": "_hyper_1_13_chunk",
@@ -3588,7 +3576,6 @@
                             "parent_relationship": {
                               "kind": "outer"
                             },
-                            "partition_parent": "public.sensor_readings",
                             "possible_index_names": [],
                             "selectivity_guess": "Planned with a default selectivity for its parameter (a fixed share of the rows for a range or a pattern, 10 values for ANY): the rows it expects, and the cost of the steps above it, rest on that guess, not on the column's statistics.",
                             "table_alias": "_hyper_1_14_chunk",
@@ -4595,6 +4582,7 @@
           "parameters": null,
           "physical_reads": 0.0,
           "plan": {
+            "plan_version": 1,
             "engine": "postgres",
             "facts": {
               "changed_columns": [],
@@ -4644,7 +4632,6 @@
                           "kind": "other",
                           "value": "children"
                         },
-                        "partition_parent": "public.sensor_readings",
                         "possible_index_names": [],
                         "selectivity_guess": "Planned with a default selectivity for its parameter (a fixed share of the rows for a range or a pattern, 10 values for ANY): the rows it expects, and the cost of the steps above it, rest on that guess, not on the column's statistics.",
                         "table_alias": "_hyper_1_14_chunk",
@@ -4697,7 +4684,6 @@
                           "kind": "other",
                           "value": "children"
                         },
-                        "partition_parent": "public.sensor_readings",
                         "possible_index_names": [],
                         "selectivity_guess": "Planned with a default selectivity for its parameter (a fixed share of the rows for a range or a pattern, 10 values for ANY): the rows it expects, and the cost of the steps above it, rest on that guess, not on the column's statistics.",
                         "table_alias": "_hyper_1_13_chunk",
@@ -4750,7 +4736,6 @@
                           "kind": "other",
                           "value": "children"
                         },
-                        "partition_parent": "public.sensor_readings",
                         "possible_index_names": [],
                         "selectivity_guess": "Planned with a default selectivity for its parameter (a fixed share of the rows for a range or a pattern, 10 values for ANY): the rows it expects, and the cost of the steps above it, rest on that guess, not on the column's statistics.",
                         "table_alias": "_hyper_1_12_chunk",
@@ -4803,7 +4788,6 @@
                           "kind": "other",
                           "value": "children"
                         },
-                        "partition_parent": "public.sensor_readings",
                         "possible_index_names": [],
                         "selectivity_guess": "Planned with a default selectivity for its parameter (a fixed share of the rows for a range or a pattern, 10 values for ANY): the rows it expects, and the cost of the steps above it, rest on that guess, not on the column's statistics.",
                         "table_alias": "_hyper_1_11_chunk",
@@ -4856,7 +4840,6 @@
                           "kind": "other",
                           "value": "children"
                         },
-                        "partition_parent": "public.sensor_readings",
                         "possible_index_names": [],
                         "selectivity_guess": "Planned with a default selectivity for its parameter (a fixed share of the rows for a range or a pattern, 10 values for ANY): the rows it expects, and the cost of the steps above it, rest on that guess, not on the column's statistics.",
                         "table_alias": "_hyper_1_10_chunk",
@@ -4909,7 +4892,6 @@
                           "kind": "other",
                           "value": "children"
                         },
-                        "partition_parent": "public.sensor_readings",
                         "possible_index_names": [],
                         "selectivity_guess": "Planned with a default selectivity for its parameter (a fixed share of the rows for a range or a pattern, 10 values for ANY): the rows it expects, and the cost of the steps above it, rest on that guess, not on the column's statistics.",
                         "table_alias": "_hyper_1_9_chunk",
@@ -4962,7 +4944,6 @@
                           "kind": "other",
                           "value": "children"
                         },
-                        "partition_parent": "public.sensor_readings",
                         "possible_index_names": [],
                         "selectivity_guess": "Planned with a default selectivity for its parameter (a fixed share of the rows for a range or a pattern, 10 values for ANY): the rows it expects, and the cost of the steps above it, rest on that guess, not on the column's statistics.",
                         "table_alias": "_hyper_1_8_chunk",
@@ -5064,7 +5045,6 @@
                           "kind": "other",
                           "value": "children"
                         },
-                        "partition_parent": "public.sensor_readings",
                         "possible_index_names": [],
                         "table_alias": "_hyper_1_7_chunk",
                         "table_indexes": [
@@ -5180,7 +5160,6 @@
                           "kind": "other",
                           "value": "children"
                         },
-                        "partition_parent": "public.sensor_readings",
                         "possible_index_names": [],
                         "table_alias": "_hyper_1_6_chunk",
                         "table_indexes": [
@@ -5296,7 +5275,6 @@
                           "kind": "other",
                           "value": "children"
                         },
-                        "partition_parent": "public.sensor_readings",
                         "possible_index_names": [],
                         "table_alias": "_hyper_1_5_chunk",
                         "table_indexes": [
@@ -5412,7 +5390,6 @@
                           "kind": "other",
                           "value": "children"
                         },
-                        "partition_parent": "public.sensor_readings",
                         "possible_index_names": [],
                         "table_alias": "_hyper_1_4_chunk",
                         "table_indexes": [
@@ -5528,7 +5505,6 @@
                           "kind": "other",
                           "value": "children"
                         },
-                        "partition_parent": "public.sensor_readings",
                         "possible_index_names": [],
                         "table_alias": "_hyper_1_3_chunk",
                         "table_indexes": [
@@ -5644,7 +5620,6 @@
                           "kind": "other",
                           "value": "children"
                         },
-                        "partition_parent": "public.sensor_readings",
                         "possible_index_names": [],
                         "table_alias": "_hyper_1_2_chunk",
                         "table_indexes": [
@@ -5760,7 +5735,6 @@
                           "kind": "other",
                           "value": "children"
                         },
-                        "partition_parent": "public.sensor_readings",
                         "possible_index_names": [],
                         "table_alias": "_hyper_1_1_chunk",
                         "table_indexes": [
@@ -6454,6 +6428,7 @@
           "parameters": null,
           "physical_reads": 0.0,
           "plan": {
+            "plan_version": 1,
             "engine": "postgres",
             "facts": {
               "changed_columns": [],

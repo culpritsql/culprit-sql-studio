@@ -2010,7 +2010,7 @@
         "table": "orders"
       }
     ],
-    "format": 63,
+    "format": 64,
     "histograms": [
       {
         "buckets": 4.0,
@@ -3431,6 +3431,7 @@
           "parameters": null,
           "physical_reads": null,
           "plan": {
+            "plan_version": 1,
             "engine": "mysql",
             "facts": {
               "changed_columns": [],
@@ -4000,6 +4001,7 @@
           "parameters": null,
           "physical_reads": null,
           "plan": {
+            "plan_version": 1,
             "engine": "mysql",
             "facts": {
               "changed_columns": [],
@@ -4518,6 +4520,7 @@
           "parameters": null,
           "physical_reads": null,
           "plan": {
+            "plan_version": 1,
             "engine": "mysql",
             "facts": {
               "changed_columns": [],
@@ -5092,6 +5095,7 @@
           "parameters": null,
           "physical_reads": null,
           "plan": {
+            "plan_version": 1,
             "engine": "mysql",
             "facts": {
               "changed_columns": [],
@@ -5701,6 +5705,7 @@
           "parameters": null,
           "physical_reads": null,
           "plan": {
+            "plan_version": 1,
             "engine": "mysql",
             "facts": {
               "changed_columns": [],
@@ -6233,6 +6238,7 @@
           "parameters": null,
           "physical_reads": null,
           "plan": {
+            "plan_version": 1,
             "engine": "mysql",
             "facts": {
               "changed_columns": [],
@@ -6874,6 +6880,7 @@
           "parameters": null,
           "physical_reads": null,
           "plan": {
+            "plan_version": 1,
             "engine": "mysql",
             "facts": {
               "changed_columns": [],
@@ -7485,6 +7492,7 @@
           "parameters": null,
           "physical_reads": null,
           "plan": {
+            "plan_version": 1,
             "engine": "mysql",
             "facts": {
               "changed_columns": [],

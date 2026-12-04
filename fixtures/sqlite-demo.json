@@ -28,7 +28,7 @@
       "reason": null
     }
   ],
-  "format": 63,
+  "format": 64,
   "id": "20261016T210115.862Z",
   "connection": "sqlite-demo",
   "environment": "development",
@@ -119,6 +119,7 @@
         "last_seen": "2026-10-15T10:29:57Z",
         "plans": [],
         "plan": {
+          "plan_version": 1,
           "engine": "sqlite",
           "kind": "estimated",
           "statement": "SELECT \"orders\".* FROM \"orders\" WHERE \"orders\".\"customer_id\" = ? ORDER BY \"orders\".\"created_at\" DESC LIMIT ?",
@@ -261,6 +262,7 @@
         "last_seen": "2026-10-15T10:29:51Z",
         "plans": [],
         "plan": {
+          "plan_version": 1,
           "engine": "sqlite",
           "kind": "estimated",
           "statement": "SELECT \"orders\".* FROM \"orders\" WHERE \"orders\".\"customer_id\" = ? AND \"orders\".\"status\" = ? ORDER BY \"orders\".\"total\" DESC LIMIT ?",
@@ -406,6 +408,7 @@
         "last_seen": "2026-10-15T10:29:15Z",
         "plans": [],
         "plan": {
+          "plan_version": 1,
           "engine": "sqlite",
           "kind": "estimated",
           "statement": "SELECT \"customers\".\"email\", COUNT(\"orders\".\"id\") AS \"orders_count\" FROM \"customers\" LEFT OUTER JOIN \"orders\" ON \"orders\".\"customer_id\" = \"customers\".\"id\" WHERE \"customers\".\"region\" = ? GROUP BY \"customers\".\"id\"",
@@ -586,6 +589,7 @@
         "last_seen": "2026-10-15T10:29:57Z",
         "plans": [],
         "plan": {
+          "plan_version": 1,
           "engine": "sqlite",
           "kind": "estimated",
           "statement": "SELECT \"customers\".* FROM \"customers\" WHERE \"customers\".\"id\" = ? LIMIT ?",
@@ -695,6 +699,7 @@
         "last_seen": "2026-10-15T10:27:30Z",
         "plans": [],
         "plan": {
+          "plan_version": 1,
           "engine": "sqlite",
           "kind": "estimated",
           "statement": "INSERT INTO \"orders\" (\"customer_id\", \"status\", \"total\", \"created_at\") VALUES (?, ?, ?, ?) RETURNING \"id\"",

@@ -36,7 +36,7 @@
       "reason": null
     }
   ],
-  "format": 63,
+  "format": 64,
   "id": "20261011T120900.394Z",
   "connection": "mysql-demo",
   "environment": "local",
@@ -105,6 +105,7 @@
         "last_seen": "2026-10-11T12:07:48Z",
         "plans": [],
         "plan": {
+          "plan_version": 1,
           "engine": "mysql",
           "kind": "estimated",
           "statement": "SELECT `customer_id` , CHANNEL , SUM ( `total` ) AS `spent` , COUNT ( * ) AS `orders` FROM `orders` GROUP BY `customer_id` , CHANNEL ORDER BY `spent` DESC LIMIT ?",
@@ -305,6 +306,7 @@
         "last_seen": "2026-10-11T12:07:17Z",
         "plans": [],
         "plan": {
+          "plan_version": 1,
           "engine": "mysql",
           "kind": "estimated",
           "statement": "SELECT `o` . `id` , `o` . `customer_id` , `o` . `total` FROM `orders` `o` WHERE `o` . `promo_code` = ? ORDER BY `o` . `total` DESC LIMIT ?",
@@ -468,6 +470,7 @@
         "last_seen": "2026-10-11T12:07:19Z",
         "plans": [],
         "plan": {
+          "plan_version": 1,
           "engine": "mysql",
           "kind": "estimated",
           "statement": "SELECT COUNT ( * ) FROM `orders` WHERE STATUS = ? AND `created_at` >= ?",
@@ -607,6 +610,7 @@
         "last_seen": "2026-10-11T12:07:18Z",
         "plans": [],
         "plan": {
+          "plan_version": 1,
           "engine": "mysql",
           "kind": "estimated",
           "statement": "SELECT `id` , NAME , `price` FROM `products` WHERE `id` = ?",
@@ -744,6 +748,7 @@
         "last_seen": "2026-10-11T12:07:19Z",
         "plans": [],
         "plan": {
+          "plan_version": 1,
           "engine": "mysql",
           "kind": "estimated",
           "statement": "SELECT `id` , STATUS , `total` , `created_at` FROM `orders` WHERE `customer_id` = ? ORDER BY `created_at` DESC LIMIT ?",
@@ -916,6 +921,7 @@
         "last_seen": "2026-10-11T12:07:19Z",
         "plans": [],
         "plan": {
+          "plan_version": 1,
           "engine": "mysql",
           "kind": "estimated",
           "statement": "SELECT `oi` . `quantity` , `oi` . `price` , `p` . `name` FROM `order_items` `oi` JOIN `products` `p` ON `p` . `id` = `oi` . `product_id` WHERE `oi` . `order_id` = ?",

@@ -14,7 +14,7 @@ const MAX_NATIVE_TEXT = 256;
 /** The backend owns association and wording; these are separately timed current catalog fields. */
 export function PlanTypeSchema({ plan }: { plan: Plan }) {
   const id = useId();
-  const schema = plan.facts.current_type_schema;
+  const schema = plan.native?.engine === "mssql" ? plan.native.facts.current_type_schema : undefined;
   const view = plan.view?.current_type_schema;
   if (!schema || !view) return null;
   const types = schema.types.slice(0, MAX_TYPES);

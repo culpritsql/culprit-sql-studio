@@ -1,5 +1,5 @@
 {
-  "format": 63,
+  "format": 64,
   "id": "20261024T065249.190547Z",
   "connection": "yugabyte-demo",
   "environment": "local",
@@ -87,6 +87,7 @@
           }
         ],
         "plan": {
+          "plan_version": 1,
           "engine": "yugabyte",
           "kind": "generic",
           "statement": "SELECT id,total FROM public.orders WHERE created_at >= $1::timestamptz ORDER BY created_at LIMIT $2",
@@ -289,6 +290,7 @@
           },
           "captured_plan_id": "-235985156820883037",
           "captured_plan": {
+            "plan_version": 1,
             "engine": "yugabyte",
             "kind": "estimated",
             "statement": null,
@@ -469,6 +471,7 @@
           }
         ],
         "plan": {
+          "plan_version": 1,
           "engine": "yugabyte",
           "kind": "generic",
           "statement": "SELECT id,status,total FROM public.orders WHERE customer_id = $1 LIMIT $2",
@@ -626,6 +629,7 @@
           },
           "captured_plan_id": "-3627985068787917270",
           "captured_plan": {
+            "plan_version": 1,
             "engine": "yugabyte",
             "kind": "estimated",
             "statement": null,
@@ -765,6 +769,7 @@
           }
         ],
         "plan": {
+          "plan_version": 1,
           "engine": "yugabyte",
           "kind": "generic",
           "statement": "SELECT count(*) FROM public.orders WHERE status = $1",
@@ -926,6 +931,7 @@
           },
           "captured_plan_id": "1037543280030318267",
           "captured_plan": {
+            "plan_version": 1,
             "engine": "yugabyte",
             "kind": "estimated",
             "statement": null,
@@ -1069,6 +1075,7 @@
           }
         ],
         "plan": {
+          "plan_version": 1,
           "engine": "yugabyte",
           "kind": "generic",
           "statement": "SELECT o.id,c.name FROM public.orders o JOIN public.customers c ON c.id=o.customer_id WHERE o.id < $1",
@@ -1318,6 +1325,7 @@
           },
           "captured_plan_id": "-8345723963170102064",
           "captured_plan": {
+            "plan_version": 1,
             "engine": "yugabyte",
             "kind": "estimated",
             "statement": null,
@@ -1528,6 +1536,7 @@
           }
         ],
         "plan": {
+          "plan_version": 1,
           "engine": "yugabyte",
           "kind": "generic",
           "statement": "SELECT name FROM public.customers WHERE id = $1",
@@ -1644,6 +1653,7 @@
           },
           "captured_plan_id": "1767271698225980175",
           "captured_plan": {
+            "plan_version": 1,
             "engine": "yugabyte",
             "kind": "estimated",
             "statement": null,
@@ -6159,7 +6169,7 @@
             "kind": "node-resources",
             "data": {
               "source": {
-                "text": "yb_servers_metrics \u00b7 shared YB-TServer nodes"
+                "text": "yb_servers_metrics · shared YB-TServer nodes"
               },
               "observed_from": "2026-10-24T06:52:49.406861Z",
               "observed_until": "2026-10-24T06:52:49.917691Z",

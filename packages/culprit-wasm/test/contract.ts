@@ -2,12 +2,22 @@ import {
   init, parsePlan, diffPlans, parseDeadlock, parseXel, parseExtendedEventsXml, exportPlan, ParserError,
   type CompareContext, type Deadlock, type Engine, type CoreError,
   type ExportFile, type ExportOptions, type ExtendedEventsBatch, type NativeLogLimits, type Plan, type PlanDiff,
+  type AnyNativePlan, type PlanIndexHint, type PlanRelationKind, type PlanRelationName, type PlanRule, type PortablePlan,
 } from "../pkg/index.js";
 
 // Type-only consumer compiled with NodeNext. No app, Tauri, provider or generated model copy is required at runtime.
 export async function portableContract(source: string, bytes: Uint8Array, engine: Engine): Promise<ExportFile> {
   await init();
   const plan: Plan = parsePlan(source, engine);
+  const version: 1 = plan.plan_version;
+  const portable: PortablePlan = plan;
+  const companion: AnyNativePlan | undefined = plan.native;
+  const relationKind: PlanRelationKind | undefined = portable.root.facts.relation_kind;
+  const partitionParent: PlanRelationName | undefined = portable.root.names?.partition_parent;
+  const hint: PlanIndexHint | undefined = portable.index_hints[0];
+  const target: PlanRelationName | null = hint?.target ?? null;
+  const rule: PlanRule | undefined = portable.insights?.items[0]?.rule;
+  void version; void companion; void relationKind; void partitionParent; void target; void rule;
   const context: CompareContext = { statistics: [], taken_at: null };
   const diff: PlanDiff = diffPlans(plan, "before", plan, "after", context);
   const deadlocks: Deadlock[] = parseDeadlock(source);

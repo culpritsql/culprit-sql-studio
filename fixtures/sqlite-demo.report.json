@@ -923,7 +923,7 @@
         "table": "orders"
       }
     ],
-    "format": 63,
+    "format": 64,
     "histograms": null,
     "id": "20261016T210115.862Z",
     "identity": {
@@ -1376,6 +1376,7 @@
           "parameters": null,
           "physical_reads": null,
           "plan": {
+            "plan_version": 1,
             "engine": "sqlite",
             "facts": {
               "changed_columns": [],
@@ -1632,6 +1633,7 @@
           "parameters": null,
           "physical_reads": null,
           "plan": {
+            "plan_version": 1,
             "engine": "sqlite",
             "facts": {
               "changed_columns": [],
@@ -1875,6 +1877,7 @@
           "parameters": null,
           "physical_reads": null,
           "plan": {
+            "plan_version": 1,
             "engine": "sqlite",
             "facts": {
               "changed_columns": [],
@@ -2208,6 +2211,7 @@
           "parameters": null,
           "physical_reads": null,
           "plan": {
+            "plan_version": 1,
             "engine": "sqlite",
             "facts": {
               "changed_columns": [],
@@ -2395,6 +2399,7 @@
           "parameters": null,
           "physical_reads": null,
           "plan": {
+            "plan_version": 1,
             "engine": "sqlite",
             "facts": {
               "changed_columns": [],

@@ -14,7 +14,7 @@ const examples = [
   ["b", 'const logos = { mssql: icon };'],
   ["c", 'const supports = engine === "mssql";'],
   ["d", 'import type { MssqlObservation } from "../gen/Observation";'],
-  ["e", "const schema = plan.facts.current_type_schema;"],
+  ["e", "const schema = plan.native.facts.current_type_schema;"],
   ["f", 'import { MSSQL } from "@codemirror/lang-sql";'],
   ["g", 'const rawFormat = "showplan-xml";'],
 ] as const;

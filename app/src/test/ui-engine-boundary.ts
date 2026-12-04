@@ -28,7 +28,7 @@ const aliases = new Set(["sql server", "postgresql", "timescaledb", "yugabytedb"
 const nativeSources = new Set(["docdb-activity-history", "pg-stat-statements", "query-store", "performance-schema"]);
 const languages = new Set(["StandardSQL", "MSSQL", "PostgreSQL", "MySQL", "MariaSQL", "SQLite"]);
 const nativeType = /^(?:Mssql|Mysql|MySql|Postgres|Yugabyte|Sqlite|Clickhouse|ClickHouse|Timescale|MariaDb|MariaDB|Docdb)(?:[A-Z]|$)/;
-const planField = /^(?:docdb|current_type_schema|mssql_index_parent_kind|page_server_io|compiled_parameters|Parameters|flavor|EstimateCPU|EstimateIO|Rows Removed by Filter|I\/O (?:Read|Write) Time|WAL Bytes)$/;
+const planField = /^(?:docdb|current_type_schema|operator_shape|page_server_io|compiled_parameters|Parameters|flavor|EstimateCPU|EstimateIO|Rows Removed by Filter|I\/O (?:Read|Write) Time|WAL Bytes)$/;
 const planType = /^(?:DocdbMetrics|MssqlCurrentTableType|MssqlCurrentTypeSchema|MssqlIndexParentKind|PlanPageServerIo)$/;
 
 // A syntax ratchet for direct names. It does not resolve aliases, computed keys or types.

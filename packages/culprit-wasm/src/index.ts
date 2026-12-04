@@ -44,6 +44,17 @@ export type {
   Plan,
   PlanDiff,
 };
+export type { AnyNativePlan } from "./models/AnyNativePlan.js";
+export type { ClickHousePlanFacts } from "./models/ClickHousePlanFacts.js";
+export type { MssqlPlanFacts } from "./models/MssqlPlanFacts.js";
+export type { PlanChangedColumn } from "./models/PlanChangedColumn.js";
+export type { PlanIndexHint } from "./models/PlanIndexHint.js";
+export type { PlanNodeNames } from "./models/PlanNodeNames.js";
+export type { PlanRelationKind } from "./models/PlanRelationKind.js";
+export type { PlanRelationName } from "./models/PlanRelationName.js";
+export type { PlanRule } from "./models/PlanRule.js";
+export type { PortablePlan } from "./models/PortablePlan.js";
+export type { YugabytePlanFacts } from "./models/YugabytePlanFacts.js";
 
 /** Initialize the local module once before calling its synchronous pure operations. */
 export async function init(input?: Parameters<typeof initialize>[0]): Promise<void> {

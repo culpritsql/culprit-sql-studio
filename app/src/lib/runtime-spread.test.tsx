@@ -32,7 +32,7 @@ test("compiled context retains native NULL and quoted commas as escaped text", (
 test("captured plan compilation context stays with its exact plan rather than the first lane", () => {
   const query = partial<QueryStat>({
     plans: [plan("old", null), plan("current", null)], executions: 200, plan_id: "current",
-    plan: partial<Plan>({ props: { Parameters: "@optional = NULL, @text = (N'a,b')" } }),
+    plan: partial<Plan>({ plan_version: 1, props: { Parameters: "@optional = NULL, @text = (N'a,b')" } }),
   });
   const markup = show(query);
   const oldLane = markup.slice(markup.indexOf('class="rs-lane"'), markup.indexOf('class="rs-lane"', markup.indexOf('class="rs-lane"') + 1));
@@ -44,7 +44,7 @@ test("captured plan compilation context stays with its exact plan rather than th
 test("unknown compiled context is not borrowed from a plan without a matching identity", () => {
   const markup = show(partial<QueryStat>({
     plans: [plan("7", null)], executions: 100, plan_id: null,
-    plan: partial<Plan>({ props: { Parameters: "@unjoined = NULL" } }),
+    plan: partial<Plan>({ plan_version: 1, props: { Parameters: "@unjoined = NULL" } }),
   }));
   expect(markup).not.toContain("@unjoined");
 });

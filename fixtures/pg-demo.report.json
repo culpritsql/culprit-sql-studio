@@ -2594,7 +2594,7 @@
         "table": "order_items"
       }
     ],
-    "format": 63,
+    "format": 64,
     "histograms": null,
     "id": "20261011T115421.485Z",
     "identity": {
@@ -3776,6 +3776,7 @@
           "parameters": null,
           "physical_reads": 226021.0,
           "plan": {
+            "plan_version": 1,
             "engine": "postgres",
             "facts": {
               "changed_columns": [],
@@ -4128,6 +4129,7 @@
           "parameters": null,
           "physical_reads": 14001597.0,
           "plan": {
+            "plan_version": 1,
             "engine": "postgres",
             "facts": {
               "changed_columns": [],
@@ -4564,6 +4566,7 @@
           "parameters": null,
           "physical_reads": 0.0,
           "plan": {
+            "plan_version": 1,
             "engine": "postgres",
             "facts": {
               "changed_columns": [],
@@ -4753,6 +4756,7 @@
           "parameters": null,
           "physical_reads": 0.0,
           "plan": {
+            "plan_version": 1,
             "engine": "postgres",
             "facts": {
               "changed_columns": [],
@@ -5016,6 +5020,7 @@
           "parameters": null,
           "physical_reads": 2469131.0,
           "plan": {
+            "plan_version": 1,
             "engine": "postgres",
             "facts": {
               "changed_columns": [],
@@ -5446,6 +5451,7 @@
           "parameters": null,
           "physical_reads": 37450.0,
           "plan": {
+            "plan_version": 1,
             "engine": "postgres",
             "facts": {
               "changed_columns": [],
@@ -5934,6 +5940,7 @@
           "parameters": null,
           "physical_reads": 7902.0,
           "plan": {
+            "plan_version": 1,
             "engine": "postgres",
             "facts": {
               "changed_columns": [],
@@ -6262,6 +6269,7 @@
           "parameters": null,
           "physical_reads": 15782.0,
           "plan": {
+            "plan_version": 1,
             "engine": "postgres",
             "facts": {
               "changed_columns": [],
@@ -6519,6 +6527,7 @@
           "parameters": null,
           "physical_reads": 10.0,
           "plan": {
+            "plan_version": 1,
             "engine": "postgres",
             "facts": {
               "changed_columns": [],
@@ -6778,6 +6787,7 @@
           "parameters": null,
           "physical_reads": 0.0,
           "plan": {
+            "plan_version": 1,
             "engine": "postgres",
             "facts": {
               "changed_columns": [],
@@ -6964,6 +6974,7 @@
           "parameters": null,
           "physical_reads": 0.0,
           "plan": {
+            "plan_version": 1,
             "engine": "postgres",
             "facts": {
               "changed_columns": [],
@@ -7224,6 +7235,7 @@
           "parameters": null,
           "physical_reads": 0.0,
           "plan": {
+            "plan_version": 1,
             "engine": "postgres",
             "facts": {
               "changed_columns": [],
@@ -7582,6 +7594,7 @@
           "parameters": null,
           "physical_reads": 11093.0,
           "plan": {
+            "plan_version": 1,
             "engine": "postgres",
             "facts": {
               "changed_columns": [],
@@ -7845,6 +7858,7 @@
           "parameters": null,
           "physical_reads": 15.0,
           "plan": {
+            "plan_version": 1,
             "engine": "postgres",
             "facts": {
               "changed_columns": [],
@@ -9515,6 +9529,7 @@
           "parameters": null,
           "physical_reads": 78.0,
           "plan": {
+            "plan_version": 1,
             "engine": "postgres",
             "facts": {
               "changed_columns": [],

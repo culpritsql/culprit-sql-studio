@@ -40,7 +40,8 @@ export function typeSchemaPlan(schema: MssqlCurrentTypeSchema | null = currentTy
   if (!sample) throw new Error("Missing Rust retained plan fixture");
   const plan = fromRust<{ plan: Plan }>(sample).plan;
   if (!plan.view) throw new Error("Missing Rust plan display");
-  plan.facts.current_type_schema = schema ?? undefined;
+  if (schema) plan.native = { engine: "mssql", facts: { current_type_schema: schema } };
+  else delete plan.native;
   plan.view.current_type_schema = schema ? {
     title: english["view.plan_type_schema.title"],
     summary: `Metadata for 1 table type was read at ${schema.observed_at}.`,

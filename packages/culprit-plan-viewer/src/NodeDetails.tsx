@@ -173,6 +173,7 @@ export function NodeDetails({
   const removed = node.props["Rows Removed by Filter"];
   const executions = operatorRuns(plan, node) ?? 0;
   const pageServerIo = operatorView(plan, node)?.page_server_io;
+  const metrics = plan?.native?.engine === "yugabyte" ? plan.native.facts.nodes?.[String(node.id)] : undefined;
 
   const rt = node.runtime;
   const logicalReads = rt?.logical_reads ?? null;
@@ -250,7 +251,7 @@ export function NodeDetails({
         </ul>
       )}
 
-      <DocdbWork metrics={node.facts.docdb} basis="loop" />
+      <DocdbWork metrics={metrics} basis="loop" />
       <div className="nd-grid">
         {(node.seek_predicate || node.predicate) && (
           <section className="nd-card wide">

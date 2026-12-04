@@ -121,7 +121,7 @@ test("A plan that comes back after its tab closed is dropped", async () => {
   const plan = execution.explain("t", "orders", "SELECT 1", "estimated");
   await settle();
   execution.retire("t");
-  planning.get("SELECT 1")!.resolve({} as Plan);
+  planning.get("SELECT 1")!.resolve({ plan_version: 1 } as Plan);
   expect(await plan).toBe("stopped");
   expect(shown.map((s) => s.output.kind)).toEqual(["busy"]);
 });

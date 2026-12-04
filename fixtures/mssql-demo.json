@@ -51,7 +51,7 @@
       "reason": null
     }
   ],
-  "format": 63,
+  "format": 64,
   "id": "20261011T121347.162Z",
   "connection": "mssql-demo",
   "environment": "local",
@@ -147,6 +147,7 @@
           }
         ],
         "plan": {
+          "plan_version": 1,
           "engine": "mssql",
           "kind": "estimated",
           "statement": "SELECT [id], [name], [segment] FROM [shop].[customers] WHERE [email] = @P1",
@@ -488,6 +489,7 @@
           }
         ],
         "plan": {
+          "plan_version": 1,
           "engine": "mssql",
           "kind": "estimated",
           "statement": "SELECT [product_id], [quantity], [unit_price] FROM [shop].[order_items] WHERE [order_id] = @P1",
@@ -612,13 +614,13 @@
           "warnings": [],
           "index_hints": [
             {
-              "table": "shop.order_items",
               "equality": [
                 "order_id"
               ],
               "inequality": [],
               "include": [],
-              "impact_pct": 99.4743
+              "impact_pct": 99.4743,
+              "target": null
             }
           ],
           "props": {
@@ -787,6 +789,7 @@
           }
         ],
         "plan": {
+          "plan_version": 1,
           "engine": "mssql",
           "kind": "estimated",
           "statement": "SELECT [id], [subject], [opened_at], [status] FROM [shop].[support_tickets] WHERE [priority] = @P1",
@@ -1141,6 +1144,7 @@
           }
         ],
         "plan": {
+          "plan_version": 1,
           "engine": "mssql",
           "kind": "estimated",
           "statement": "SELECT [id], [total] FROM [shop].[orders] WHERE [shipped_at] >= DATEADD(day, @P1, '2026-01-01') AND [shipped_at] < DATEADD(day, @P2, '2026-01-01')",
@@ -1263,7 +1267,6 @@
           "warnings": [],
           "index_hints": [
             {
-              "table": "shop.orders",
               "equality": [],
               "inequality": [
                 "shipped_at"
@@ -1271,7 +1274,8 @@
               "include": [
                 "total"
               ],
-              "impact_pct": 80.9966
+              "impact_pct": 80.9966,
+              "target": null
             }
           ],
           "props": {
@@ -1440,6 +1444,7 @@
           }
         ],
         "plan": {
+          "plan_version": 1,
           "engine": "mssql",
           "kind": "estimated",
           "statement": "SELECT [id], [name], [price] FROM [shop].[products] WHERE [id] = @P1",
@@ -1650,6 +1655,7 @@
           }
         ],
         "plan": {
+          "plan_version": 1,
           "engine": "mssql",
           "kind": "estimated",
           "statement": "SELECT TOP (20) [id], [status], [total], [created_at] FROM [shop].[orders] WHERE [customer_id] = @P1 ORDER BY [created_at] DESC",
@@ -2039,6 +2045,7 @@
           }
         ],
         "plan": {
+          "plan_version": 1,
           "engine": "mssql",
           "kind": "estimated",
           "statement": "select table_id, item_guid, oplsn_fseqno, oplsn_bOffset, oplsn_slotid\n from [culprit_demo].[sys].[filetable_updates_2105058535] with (readpast) order by table_id",
