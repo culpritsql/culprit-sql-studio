@@ -10,7 +10,7 @@
 use culprit_core::engines::ids;
 
 use culprit_core::plan_facts::PlanTemporaryTableUse;
-use culprit_core::{NodeKind, NodeRuntime, Plan, PlanKind, PlanNode, PlanWarning, Properties, Result, t};
+use culprit_core::{NodeKind, NodeRuntime, Plan, PlanKind, PlanNode, PlanWarning, PortablePlan, Properties, Result, t};
 use serde_json::{Map, Value};
 
 use crate::mysql::{Context, access_op, flag, new_node, number_field, scalar_text, strings, text, unquote};
@@ -121,7 +121,7 @@ fn parse_for(
     if let Some(ms) = optimization {
         props.insert("optimization_ms".into(), ms.to_string());
     }
-    let mut plan = Plan {
+    let mut plan = Plan::new(PortablePlan {
         facts: culprit_core::PlanFacts {
             elapsed_ms: elapsed.and_then(culprit_core::plan_facts::nonnegative),
             flavor: Some("MariaDB".into()),
@@ -139,7 +139,7 @@ fn parse_for(
         props,
         raw: Some(json.into()),
         insights: None,
-    };
+    })?;
     plan.compute_self_costs();
     Ok(plan)
 }
@@ -369,7 +369,7 @@ fn table_node(
     let (op, kind) = access_op(&access, table);
     let mut node = new_node(id, op, kind);
     let name = text(table, "table_name").unwrap_or_default();
-    node.object = cx.object(&name);
+    cx.table(&mut node, &name, text(table, "key"));
     let mut detail = Vec::new();
     if name.is_empty()
         && raw_access.is_empty()
@@ -382,7 +382,6 @@ fn table_node(
     } else if node.object.is_none() && !name.is_empty() {
         detail.push(name.clone());
     }
-    node.index = text(table, "key");
     if flag(table, "using_index") {
         detail.push("covering index".into());
     }

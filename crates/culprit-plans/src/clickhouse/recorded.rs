@@ -147,6 +147,11 @@ mod tests {
         assert_eq!(plan.root.children[0].act_rows, Some(0.));
         assert_eq!(plan.root.children[0].act_time_ms, None);
         assert_eq!(plan.raw.as_deref(), Some(source.as_str()));
+        let shape = plan.clickhouse_facts().unwrap().operator_shape.as_ref().unwrap();
+        let wire = serde_json::to_value(&plan).unwrap();
+        assert_eq!(wire["native"]["engine"], "clickhouse");
+        let reopened: Plan = serde_json::from_value(wire).unwrap();
+        assert_eq!(recorded_operator_shape(&reopened).as_ref(), Some(shape));
     }
 
     #[test]
@@ -159,6 +164,19 @@ mod tests {
         assert_eq!(plan.kind, PlanKind::Compiled);
         assert_eq!(plan.root.children.len(), 1);
         assert_eq!(plan.root.act_rows, None);
+        assert_eq!(recorded_operator_shape(&plan).unwrap().steps, 2);
+    }
+
+    #[test]
+    fn estimated_tree_and_unavailable_recorded_documents_carry_no_shape() {
+        let estimated = r#"[{"Plan":{"Node Type":"ReadFromMergeTree"}}]"#;
+        let plan = crate::clickhouse::parse(estimated).unwrap();
+        assert_eq!(plan.kind, PlanKind::Estimated);
+        assert!(plan.native().is_none());
+        assert!(recorded_operator_shape(&plan).is_none());
+        for raw in ["{}", r#"{"Error":"unavailable"}"#, r#"{"Version":2}"#] {
+            assert!(parse_recorded(raw).unwrap().is_none());
+        }
     }
 
     #[test]

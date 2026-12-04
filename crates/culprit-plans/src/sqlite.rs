@@ -7,7 +7,14 @@ use culprit_core::engines::ids;
 
 use std::collections::{HashMap, HashSet};
 
-use culprit_core::{Error, NodeKind, Plan, PlanKind, PlanNode, Result, format, t};
+use culprit_core::dialect::{
+    GrammarProfile, catalog_identifier_parts_for_grammar, statement_identifier_prefix_for_grammar,
+};
+use culprit_core::plan_facts::PlanTemporaryTableUse;
+use culprit_core::{
+    Error, NodeKind, Plan, PlanJoinKind, PlanKind, PlanNode, PlanRelationName, PortablePlan, Result, SqlIdent, format,
+    t,
+};
 
 /// Properties the plan insights read on a SQLite step.
 pub const AUTOMATIC_INDEX: &str = "Automatic Index";
@@ -36,10 +43,7 @@ pub fn parse_text_in(text: &str, policy: culprit_core::PlanPolicy) -> Result<Pla
 
 pub(crate) fn parse_text_at(text: &str, positioned: bool, policy: culprit_core::PlanPolicy) -> Result<Plan> {
     let rows = text_rows(text, positioned)?;
-    let grammar = policy.grammar();
-    let mut plan = plan_from_rows_for_grammar("", &rows, grammar)?;
-    plan.statement = None;
-    Ok(plan)
+    from_rows(None, &rows, policy.grammar())
 }
 
 pub(crate) fn require_text_depth(text: &str, positioned: bool) -> Result<()> {
@@ -118,21 +122,27 @@ fn list_row(line: &str) -> Option<(i64, i64, String)> {
 pub fn plan_from_rows_for_grammar(
     statement: &str,
     rows: &[(i64, i64, String)],
-    grammar: &culprit_core::dialect::GrammarProfile,
+    grammar: &GrammarProfile,
 ) -> Result<Plan> {
+    from_rows(Some(statement), rows, grammar)
+}
+
+fn from_rows(statement: Option<&str>, rows: &[(i64, i64, String)], grammar: &GrammarProfile) -> Result<Plan> {
     let children_by_parent = validate_rows(rows)?;
     let raw = rows.iter().map(|(_, _, d)| d.as_str()).collect::<Vec<_>>().join("\n");
     let mut root = node(0, "QUERY PLAN", NodeKind::Other);
-    root.children = children(0, rows, &children_by_parent);
+    root.children = children(0, rows, &children_by_parent, grammar);
     // SQLite names a table by the alias the statement gave it (`SCAN o`): put the table back, keep the alias.
-    let aliases = culprit_core::sql::table_aliases_for_grammar(statement, grammar);
-    resolve_aliases(&mut root, &aliases);
-    Ok(Plan {
+    if let Some(statement) = statement {
+        let aliases = culprit_core::sql::table_aliases_for_grammar(statement, grammar);
+        resolve_aliases(&mut root, &aliases);
+    }
+    Plan::new(PortablePlan {
         facts: culprit_core::PlanFacts { estimated_cost_unavailable: true, ..Default::default() },
         view: None,
         engine: ids::SQLITE,
         kind: PlanKind::Estimated,
-        statement: Some(statement.to_string()),
+        statement: statement.map(str::to_string),
         total_cost: 0.0,
         root,
         warnings: Vec::new(),
@@ -150,6 +160,15 @@ fn resolve_aliases(n: &mut PlanNode, aliases: &[(String, String)]) {
         n.facts_mut().table_alias = Some(object.clone());
         if let Some(built) = &mut n.facts_mut().automatic_index {
             built.table = table.clone();
+        }
+        // The SQL inspector supplies a display string for a qualified table. Its component boundaries
+        // are not recoverable here, so only an unqualified alias target becomes a typed name.
+        if n.names.relation.is_some() && n.names.alias.is_none() {
+            n.names.alias = SqlIdent::new(object.as_str()).ok();
+            let unique =
+                aliases.iter().all(|(alias, candidate)| !alias.eq_ignore_ascii_case(&object) || candidate == table);
+            n.names.relation =
+                if unique && !table.contains('.') { SqlIdent::new(table.as_str()).ok().map(unqualified) } else { None };
         }
         n.props.insert("Alias".into(), object);
         n.object = Some(table.clone());
@@ -204,15 +223,20 @@ fn too_many_steps() -> Error {
     Error::invalid(t!("provider.sqlite.plan.too_many_steps", steps = format::digits(MAX_NODES.to_string())))
 }
 
-fn children(parent: i64, rows: &[(i64, i64, String)], parents: &HashMap<i64, Vec<usize>>) -> Vec<PlanNode> {
+fn children(
+    parent: i64,
+    rows: &[(i64, i64, String)],
+    parents: &HashMap<i64, Vec<usize>>,
+    grammar: &GrammarProfile,
+) -> Vec<PlanNode> {
     parents
         .get(&parent)
         .into_iter()
         .flatten()
         .map(|&at| {
             let (id, _, detail) = &rows[at];
-            let mut n = step(*id, detail);
-            n.children = children(*id, rows, parents);
+            let mut n = step(*id, detail, grammar);
+            n.children = children(*id, rows, parents, grammar);
             n
         })
         .collect()
@@ -220,6 +244,7 @@ fn children(parent: i64, rows: &[(i64, i64, String)], parents: &HashMap<i64, Vec
 
 fn node(id: i64, op: &str, kind: NodeKind) -> PlanNode {
     PlanNode {
+        names: Default::default(),
         facts: Default::default(),
         id: id.max(0) as u32,
         op: op.to_string(),
@@ -246,25 +271,35 @@ fn node(id: i64, op: &str, kind: NodeKind) -> PlanNode {
 }
 
 /// One `EXPLAIN QUERY PLAN` line as a step.
-fn step(id: i64, detail: &str) -> PlanNode {
+fn step(id: i64, detail: &str, grammar: &GrammarProfile) -> PlanNode {
     let text = detail.trim();
     let upper = text.to_ascii_uppercase();
     let mut n = if let Some(rest) = strip_word(text, &upper, "SCAN") {
         let mut n = node(id, "Scan", NodeKind::Scan);
-        access(&mut n, rest);
+        access(&mut n, rest, grammar);
         n
     } else if let Some(rest) = strip_word(text, &upper, "SEARCH") {
         let mut n = node(id, "Search", NodeKind::Seek);
-        access(&mut n, rest);
+        access(&mut n, rest, grammar);
         n
     } else if upper.starts_with("USE TEMP B-TREE") {
         let mut n = node(id, "Temp B-Tree", NodeKind::Sort);
-        n.props.insert(TEMP_BTREE.into(), text["USE TEMP B-TREE".len()..].trim().to_string());
+        let purpose = text["USE TEMP B-TREE".len()..].trim();
+        n.props.insert(TEMP_BTREE.into(), purpose.to_string());
+        n.facts_mut().temporary_table = Some(match purpose.to_ascii_uppercase().as_str() {
+            "FOR ORDER BY" | "FOR RIGHT PART OF ORDER BY" => PlanTemporaryTableUse::Ordering,
+            "FOR GROUP BY" => PlanTemporaryTableUse::Grouping,
+            "FOR DISTINCT" => PlanTemporaryTableUse::DuplicateRemoval,
+            _ => PlanTemporaryTableUse::Unknown,
+        });
         n
     } else if let Some(rest) = strip_word(text, &upper, "BLOOM FILTER ON") {
         // `BLOOM FILTER ON i (product_id=?)`: a quick membership test before each probe of the table.
         let mut n = node(id, "Bloom Filter", NodeKind::Other);
         n.object = rest.split_whitespace().next().map(str::to_string);
+        n.names.relation = identifier_prefix(rest, grammar)
+            .filter(|(_, tail)| tail.trim_start().starts_with('('))
+            .map(|(name, _)| unqualified(name));
         n
     } else if upper.starts_with("AUTOMATIC") {
         // SQLite built a throwaway index for this statement because none fits: `AUTOMATIC COVERING INDEX ON t(x)`.
@@ -272,6 +307,9 @@ fn step(id: i64, detail: &str) -> PlanNode {
         if let Some(at) = upper.find(" ON ") {
             let on = text[at + 4..].trim();
             n.object = on.split('(').next().map(|t| t.trim().to_string());
+            n.names.relation = identifier_prefix(on, grammar)
+                .filter(|(_, tail)| tail.trim_start().starts_with('('))
+                .map(|(name, _)| unqualified(name));
             n.facts_mut().automatic_index = culprit_core::PlanAutomaticIndex::from_description(on);
             n.props.insert(AUTOMATIC_INDEX.into(), on.to_string());
         }
@@ -322,19 +360,72 @@ fn join_flag(n: &mut PlanNode, after: &str) {
     if let Some(kind) =
         after.split_whitespace().find_map(|w| w.to_ascii_uppercase().strip_suffix("-JOIN").map(str::to_string))
     {
+        n.facts_mut().join_kind = match kind.as_str() {
+            "LEFT" => Some(PlanJoinKind::Left),
+            "RIGHT" => Some(PlanJoinKind::Right),
+            _ => None,
+        };
         n.props.insert("Join".into(), kind.to_ascii_lowercase());
     }
 }
 
+fn identifier_prefix<'a>(text: &'a str, grammar: &GrammarProfile) -> Option<(SqlIdent, &'a str)> {
+    let token = statement_identifier_prefix_for_grammar(grammar, text)?;
+    let mut parts = catalog_identifier_parts_for_grammar(grammar, token)?;
+    let name = parts.pop()?.into_parts().0;
+    (parts.is_empty()).then_some((SqlIdent::new(name).ok()?, &text[token.len()..]))
+}
+
+fn unqualified(relation: SqlIdent) -> PlanRelationName {
+    PlanRelationName { catalog: None, schema: None, relation }
+}
+
+/// Recognize the native name and optional explicit alias before inspecting its access clause.
+fn scan_names<'a>(n: &mut PlanNode, text: &'a str, grammar: &GrammarProfile) -> Option<&'a str> {
+    let (relation, rest) = identifier_prefix(text, grammar)?;
+    let rest = rest.trim_start();
+    let (alias, rest) = if let Some(after_as) = strip_keyword(rest, "AS ") {
+        let (alias, tail) = identifier_prefix(after_as.trim_start(), grammar)?;
+        (Some(alias), tail.trim_start())
+    } else {
+        (None, rest)
+    };
+    if !rest.is_empty() && !rest.eq_ignore_ascii_case("LEFT-JOIN") && strip_keyword(rest, "USING ").is_none() {
+        return None;
+    }
+    n.names.relation = Some(unqualified(relation));
+    n.names.alias = alias;
+    Some(rest)
+}
+
+fn strip_keyword<'a>(text: &'a str, keyword: &str) -> Option<&'a str> {
+    text.get(..keyword.len())?.eq_ignore_ascii_case(keyword).then(|| &text[keyword.len()..])
+}
+
 /// `orders USING INDEX ix (customer_id=?)` → the table, the index and what it searches by.
-fn access(n: &mut PlanNode, rest: &str) {
+fn access(n: &mut PlanNode, rest: &str, grammar: &GrammarProfile) {
+    let parsed = scan_names(n, rest, grammar);
     let upper = rest.to_ascii_uppercase();
     let (table, using) = match upper.find(" USING ") {
         Some(at) => (rest[..at].trim(), Some(rest[at + 7..].trim())),
         None => (rest.trim(), None),
     };
     // `orders AS o`: the table, not its alias.
-    n.object = Some(table.split_whitespace().next().unwrap_or(table).to_string());
+    n.object = Some(
+        n.names
+            .relation
+            .as_ref()
+            .map_or_else(|| table.split_whitespace().next().unwrap_or(table), |name| name.relation.as_str())
+            .to_string(),
+    );
+    let using = if let Some(tail) = parsed {
+        if tail.eq_ignore_ascii_case("LEFT-JOIN") {
+            join_flag(n, tail);
+        }
+        strip_keyword(tail, "USING ").map(str::trim_start)
+    } else {
+        using
+    };
     let Some(using) = using else { return };
     let upper = using.to_ascii_uppercase();
     // `USING AUTOMATIC COVERING INDEX (product_id=?)`: SQLite built this index for the statement because none fits.
@@ -365,10 +456,23 @@ fn access(n: &mut PlanNode, rest: &str) {
     for prefix in ["COVERING INDEX ", "INDEX ", "INTEGER PRIMARY KEY", "PRIMARY KEY"] {
         if upper.starts_with(prefix) {
             let tail = using[prefix.len()..].trim();
-            let name = tail.find('(').map_or(tail, |at| tail[..at].trim());
-            let (by, after) = parenthesized(tail);
+            let mut display_name = tail.find('(').map_or(tail, |at| tail[..at].trim());
+            let mut search = tail;
+            if matches!(prefix, "COVERING INDEX " | "INDEX ")
+                && let Some((name, suffix)) = identifier_prefix(tail, grammar)
+                && (suffix.trim_start().starts_with('(') || suffix.trim().is_empty())
+            {
+                display_name = &tail[..tail.len() - suffix.len()];
+                n.names.index = Some(name);
+                search = suffix;
+            }
+            let (by, after) = parenthesized(search);
             join_flag(n, after);
-            n.index = Some(if name.is_empty() { prefix.trim().to_ascii_lowercase() } else { name.to_string() });
+            n.index = Some(if display_name.is_empty() {
+                prefix.trim().to_ascii_lowercase()
+            } else {
+                display_name.to_string()
+            });
             if upper.starts_with("COVERING") {
                 n.props.insert("Covering".into(), "true".into());
             }
@@ -400,6 +504,28 @@ mod tests {
     }
 
     #[test]
+    fn native_access_keeps_quoted_names_and_temporary_purpose() {
+        let plan = from_fixture_rows(
+            "",
+            &rows(&[
+                (2, 0, r#"SEARCH "orders USING active" AS "q.1" USING INDEX "ix ""daily""(ts)" (created=?) LEFT-JOIN"#),
+                (3, 0, "USE TEMP B-TREE FOR GROUP BY"),
+                (4, 0, "SCAN name whose boundaries are not proved"),
+            ]),
+        )
+        .unwrap();
+        let scan = &plan.root.children[0];
+        assert_eq!(scan.names.relation.as_ref().unwrap().relation.as_str(), "orders USING active");
+        assert_eq!(scan.names.alias.as_ref().unwrap().as_str(), "q.1");
+        assert_eq!(scan.names.index.as_ref().unwrap().as_str(), r#"ix "daily"(ts)"#);
+        assert_eq!(scan.facts().join_kind, Some(PlanJoinKind::Left));
+        assert_eq!(scan.seek_predicate.as_deref(), Some("created=?"));
+        assert_eq!(plan.root.children[1].facts().temporary_table, Some(PlanTemporaryTableUse::Grouping));
+        assert!(plan.root.children[2].names.relation.is_none());
+        assert!(plan.native().is_none());
+    }
+
+    #[test]
     fn automatic_index_advice_uses_typed_keys_after_the_raw_description_is_removed() {
         let mut plan = from_fixture_rows(
             "SELECT * FROM orders o JOIN items i ON i.order_id = o.id",
@@ -413,9 +539,13 @@ mod tests {
             (expected[0].table.as_str(), expected[0].keys.as_slice()),
             ("items", ["order_id".to_string()].as_slice())
         );
-        for node in &mut plan.root.children {
-            node.props.clear();
-        }
+        plan.edit_portable(|plan| {
+            for node in &mut plan.root.children {
+                node.props.clear();
+            }
+            Ok(())
+        })
+        .unwrap();
         assert_eq!(crate::insights::engine_built_indexes(&plan), expected);
     }
 

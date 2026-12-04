@@ -6,7 +6,10 @@ use culprit_core::engines::ids;
 use std::collections::HashMap;
 
 use culprit_core::plan_facts::PlanTemporaryTableUse;
-use culprit_core::{Error, NodeKind, Plan, PlanKind, PlanNode, PlanWarning, Properties, Result, t};
+use culprit_core::{
+    Error, NodeKind, Plan, PlanJoinKind, PlanKind, PlanNode, PlanRelationName, PlanWarning, PortablePlan, Properties,
+    Result, SqlIdent, t,
+};
 use serde_json::{Map, Value};
 
 pub mod deadlocks;
@@ -110,7 +113,7 @@ pub(crate) fn from_normalized_json(
     if let Some(message) = block.get("message").and_then(Value::as_str) {
         props.insert("message".into(), message.into());
     }
-    let mut plan = Plan {
+    let mut plan = Plan::new(PortablePlan {
         facts: Default::default(),
         view: None,
         engine: ids::MYSQL,
@@ -123,7 +126,7 @@ pub(crate) fn from_normalized_json(
         props,
         raw: Some(original.into()),
         insights: None,
-    };
+    })?;
     plan.compute_self_costs();
     Ok(plan)
 }
@@ -138,21 +141,33 @@ impl Context {
         Context { aliases: statement.map(aliases).unwrap_or_default(), schema: schema.map(str::to_string) }
     }
 
-    /// `o` → `shop.orders`, `orders` → `shop.orders`; internal tables (`<derived2>`, `<temporary>`) have no object.
-    pub fn object(&self, table_name: &str) -> Option<String> {
-        // `<derived2>`, `<subquery3>` are steps, not tables; no name ("No tables used") is no table at all.
-        if table_name.is_empty() || table_name.starts_with('<') {
-            return None;
+    /// Native table names can be aliases. Internal steps have no catalog relation.
+    fn table(&self, node: &mut PlanNode, name: &str, index: Option<String>) {
+        node.index = index;
+        if name.is_empty() || name.starts_with('<') {
+            return;
         }
-        let (schema, table) = match self.aliases.get(&table_name.to_ascii_lowercase()) {
-            Some((schema, table)) => (schema.clone().or_else(|| self.schema.clone()), table.clone()),
-            None => (self.schema.clone(), table_name.to_string()),
+        node.names.index = node.index.as_deref().and_then(|name| SqlIdent::new(name).ok());
+        let (schema, table) = match self.aliases.get(&name.to_ascii_lowercase()) {
+            Some((schema, table)) => {
+                if table != name {
+                    node.names.alias = SqlIdent::new(name).ok();
+                }
+                (schema.as_deref().or(self.schema.as_deref()), table.as_str())
+            }
+            None => (self.schema.as_deref(), name),
         };
-        Some(match schema {
-            Some(schema) => format!("{schema}.{table}"),
-            None => table,
-        })
+        node.object = Some(schema.map_or_else(|| table.to_owned(), |schema| format!("{schema}.{table}")));
+        node.names.relation = relation(schema, table);
     }
+}
+
+fn relation(schema: Option<&str>, table: &str) -> Option<PlanRelationName> {
+    Some(PlanRelationName {
+        catalog: None,
+        schema: schema.map(SqlIdent::new).transpose().ok()?,
+        relation: SqlIdent::new(table).ok()?,
+    })
 }
 
 pub(crate) fn new_node(id: &mut u32, op: &str, kind: NodeKind) -> PlanNode {
@@ -338,7 +353,7 @@ fn table_node(table: &Map<String, Value>, cx: &Context, id: &mut u32) -> PlanNod
     let (op, kind) = access_op(&access, table);
     let mut node = new_node(id, op, kind);
     let name = text(table, "table_name").unwrap_or_default();
-    node.object = cx.object(&name);
+    cx.table(&mut node, &name, text(table, "key"));
     if node.object.is_none() && !name.is_empty() {
         node.detail = Some(name.clone());
     }
@@ -349,7 +364,6 @@ fn table_node(table: &Map<String, Value>, cx: &Context, id: &mut u32) -> PlanNod
     {
         node.op = message;
     }
-    node.index = text(table, "key");
     if flag(table, "using_index") {
         node.detail = Some(match node.detail.take() {
             Some(d) => format!("{d}, covering index"),
@@ -470,6 +484,9 @@ pub(crate) fn copy_node_facts(map: &Map<String, Value>, node: &mut PlanNode) {
     }
     if let Some(value) = map.get("not_exists").and_then(Value::as_bool) {
         facts.anti_join = Some(value);
+        if value {
+            facts.join_kind = Some(PlanJoinKind::Anti);
+        }
     }
     if let Some(value) = map.get("using_join_buffer").and_then(Value::as_str) {
         facts.join_buffer = Some(value.into());
@@ -569,30 +586,66 @@ pub fn aliases(statement: &str) -> HashMap<String, (Option<String>, String)> {
             i += 1;
             continue;
         }
-        let name = tokens[i + 1].trim_matches('`').to_string();
-        if name == "(" || name.is_empty() {
+        let Some((schema, table)) = relation_token(&tokens[i + 1]) else {
             i += 1;
             continue;
-        }
-        let (schema, table) = match name.split_once('.') {
-            Some((s, t)) => (Some(s.trim_matches('`').to_string()), t.trim_matches('`').to_string()),
-            None => (None, name.clone()),
         };
         out.insert(table.to_ascii_lowercase(), (schema.clone(), table.clone()));
         let mut j = i + 2;
         if tokens.get(j).is_some_and(|t| t.eq_ignore_ascii_case("as")) {
             j += 1;
         }
-        if let Some(alias) = tokens.get(j) {
-            let lower = alias.trim_matches('`').to_ascii_lowercase();
-            let is_word = lower.chars().next().is_some_and(|c| c.is_alphabetic() || c == '_');
-            if is_word && !NOT_ALIASES.contains(&lower.as_str()) {
-                out.insert(lower, (schema, table));
-            }
+        if let Some((alias, lower)) = tokens.get(j).and_then(|raw| {
+            let alias = identifier(raw)?;
+            Some((raw, alias.to_ascii_lowercase()))
+        }) && (alias.starts_with('`') || !NOT_ALIASES.contains(&lower.as_str()))
+        {
+            out.insert(lower, (schema, table));
         }
         i = j;
     }
     out
+}
+
+fn relation_token(raw: &str) -> Option<(Option<String>, String)> {
+    let (schema, table, tail) = relation_prefix(raw)?;
+    tail.is_empty().then_some((schema, table))
+}
+
+fn relation_prefix(raw: &str) -> Option<(Option<String>, String, &str)> {
+    let (first, rest) = identifier_prefix(raw)?;
+    if let Some(second) = rest.strip_prefix('.') {
+        let (table, rest) = identifier_prefix(second)?;
+        Some((Some(first), table, rest))
+    } else {
+        Some((None, first, rest))
+    }
+}
+
+/// A MySQL plan or statement token, with its backtick delimiters decoded.
+fn identifier_prefix(raw: &str) -> Option<(String, &str)> {
+    let (token, rest) = raw.split_at(identifier_end(raw)?);
+    Some((culprit_core::sql::unquote_identifier(token), rest))
+}
+
+fn identifier(raw: &str) -> Option<String> {
+    let (name, rest) = identifier_prefix(raw)?;
+    rest.is_empty().then_some(name)
+}
+
+fn identifier_end(raw: &str) -> Option<usize> {
+    if raw.starts_with('`') {
+        return culprit_core::sql::quoted_end(raw.as_bytes(), 0, b'`', false).ok().filter(|end| *end > 2);
+    }
+    let first = raw.chars().next()?;
+    if !(first.is_alphabetic() || matches!(first, '_' | '$')) {
+        return None;
+    }
+    Some(
+        raw.char_indices()
+            .find(|&(_, ch)| !(ch.is_alphanumeric() || matches!(ch, '_' | '$')))
+            .map_or(raw.len(), |(at, _)| at),
+    )
 }
 
 /// A comma separates tables only between FROM and the next clause keyword.
@@ -684,8 +737,9 @@ mod tests {
         let mut p = read_mysql_fixture(json, PlanKind::Estimated, None, Some("shop")).unwrap();
         let node = p.nodes().into_iter().find(|n| n.object.as_deref() == Some("shop.orders")).unwrap();
         assert_eq!(node.facts().possible_index_names, vec!["ix, with, commas", "ix_customer"]);
+        assert_eq!(node.facts().join_kind, Some(PlanJoinKind::Anti));
         let insights = crate::insights::insights_in(crate::fixture_plan_input(&p));
-        assert!(insights.iter().any(|i| i.rule == "join-buffer"));
+        assert!(insights.iter().any(|i| i.rule.as_str() == "join-buffer"));
         let expected = serde_json::to_value(insights).unwrap();
         fn clear(n: &mut PlanNode) {
             n.props.clear();
@@ -693,12 +747,39 @@ mod tests {
                 clear(c);
             }
         }
-        clear(&mut p.root);
-        p.props.clear();
+        p.edit_portable(|plan| {
+            clear(&mut plan.root);
+            plan.props.clear();
+            Ok(())
+        })
+        .unwrap();
         assert_eq!(
             serde_json::to_value(crate::insights::insights_in(crate::fixture_plan_input(&p))).unwrap(),
             expected
         );
+    }
+
+    #[test]
+    fn mysql_and_mariadb_json_use_decoded_table_and_index_components() {
+        let sql = "SELECT * FROM `store.on hold`.`orders``x.with dots` AS `placed using code`";
+        for fields in [
+            serde_json::json!({"rows_examined_per_scan":1,"rows_produced_per_join":1,"filtered":100}),
+            serde_json::json!({"loops":1,"rows":1,"filtered":100}),
+        ] {
+            let mut table = fields;
+            table["table_name"] = "placed using code".into();
+            table["access_type"] = "ref".into();
+            table["key"] = "ix with ` and .".into();
+            let json = serde_json::json!({"query_block":{"select_id":1,"table":table}}).to_string();
+            let plan = read_mysql_fixture(&json, PlanKind::Estimated, Some(sql), Some("default")).unwrap();
+            let names = &plan.nodes().into_iter().find(|node| node.names.relation.is_some()).unwrap().names;
+            let relation = names.relation.as_ref().unwrap();
+            assert_eq!(relation.schema.as_ref().unwrap().as_str(), "store.on hold");
+            assert_eq!(relation.relation.as_str(), "orders`x.with dots");
+            assert_eq!(names.index.as_ref().unwrap().as_str(), "ix with ` and .");
+            assert_eq!(names.alias.as_ref().unwrap().as_str(), "placed using code");
+            assert!(plan.native().is_none());
+        }
     }
 
     #[test]
@@ -725,7 +806,11 @@ mod tests {
                 }
                 node.children.iter_mut().any(check)
             }
-            assert!(check(&mut plan.root));
+            plan.edit_portable(|plan| {
+                assert!(check(&mut plan.root));
+                Ok(())
+            })
+            .unwrap();
         }
     }
 

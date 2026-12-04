@@ -64,7 +64,7 @@ fn materialized_subquery_and_union_are_not_grouping_and_do_not_create_standalone
     assert!(
         !crate::insights::insights_in(crate::fixture_plan_input(&plan))
             .iter()
-            .any(|insight| insight.rule == "temp-table-sort")
+            .any(|insight| insight.rule.as_str() == "temp-table-sort")
     );
     let union = r#"{"query_block":{"union_result":{"using_temporary_table":true,"query_specifications":[
         {"query_block":{"table":{"table_name":"orders","access_type":"ALL","rows_examined_per_scan":100000,"rows_produced_per_join":100000}}}]}}}"#;
@@ -90,7 +90,7 @@ fn maria_temporary_wrapper_stays_unknown_even_when_the_statement_has_a_group_by(
     assert!(!plan.has_warning(PlanWarning::Spill));
     let insight = crate::insights::insights_in(crate::fixture_plan_input(&plan))
         .into_iter()
-        .find(|insight| insight.rule == "temp-table-sort")
+        .find(|insight| insight.rule.as_str() == "temp-table-sort")
         .unwrap();
     assert!(insight.detail.contains("purpose is unresolved"));
     assert!(!insight.title.starts_with("Groups"));

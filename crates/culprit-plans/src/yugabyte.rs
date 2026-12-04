@@ -1,6 +1,10 @@
 use culprit_core::engines::ids;
 
-use culprit_core::{Error, Plan, PlanKind, PlanNode, Result, signals::DocdbMetrics, t};
+use std::collections::BTreeMap;
+
+use culprit_core::{
+    AnyNativePlan, Error, Plan, PlanKind, PlanNode, Result, YugabytePlanFacts, signals::DocdbMetrics, t,
+};
 use serde_json::Value;
 
 fn number(v: &Value, key: &str) -> Option<f64> {
@@ -34,12 +38,14 @@ fn metrics(v: &Value, node: bool) -> Option<DocdbMetrics> {
     (m != DocdbMetrics::default()).then_some(m)
 }
 
-fn enrich(node: &mut PlanNode, v: &Value) {
+fn enrich(node: &mut PlanNode, v: &Value, nodes: &mut BTreeMap<u32, DocdbMetrics>) {
     node.facts_mut().estimated_rows_unavailable = number(v, "Plan Rows").is_none();
-    node.facts_mut().docdb = metrics(v, true);
-    // DIST node counters are per-loop averages. The normalized PlanNode row fields are totals across executions.
-    if let Some(rows) = node.facts().docdb.as_ref().and_then(|m| m.rows_scanned) {
-        node.rows_read = Some(rows * node.runs()).filter(|n| n.is_finite());
+    if let Some(metrics) = metrics(v, true) {
+        // DIST node counters are per-loop averages. The normalized PlanNode row fields are execution totals.
+        if let Some(rows) = metrics.rows_scanned {
+            node.rows_read = Some(rows * node.runs()).filter(|n| n.is_finite());
+        }
+        nodes.insert(node.id, metrics);
     }
     if let Some(filter) =
         ["Storage Filter", "Storage Index Filter"].iter().find_map(|k| v.get(k).and_then(Value::as_str))
@@ -63,8 +69,9 @@ fn enrich(node: &mut PlanNode, v: &Value) {
         runtime.physical_reads = None;
         runtime.spill_pages = None;
     }
-    for (child, v) in node.children.iter_mut().zip(v.get("Plans").and_then(Value::as_array).into_iter().flatten()) {
-        enrich(child, v);
+    let children = v.get("Plans").and_then(Value::as_array).into_iter().flatten().filter(|v| v.is_object());
+    for (child, v) in node.children.iter_mut().zip(children) {
+        enrich(child, v, nodes);
     }
 }
 
@@ -76,25 +83,29 @@ pub fn parse(raw: &str, kind: PlanKind, statement: Option<&str>) -> Result<Plan>
         Error::invalid(culprit_core::message!("provider.yugabyte.error.malformed_plan"))
             .with_hint(crate::json_parse_message(&error, Some(raw.as_bytes())))
     })?;
-    let mut plan = from_value(&value, kind, statement)?;
-    plan.raw = Some(raw.into());
-    Ok(plan)
+    from_json(&value, kind, statement, Some(raw))
 }
 
 pub fn from_value(value: &Value, kind: PlanKind, statement: Option<&str>) -> Result<Plan> {
-    let mut plan = crate::postgres::from_value(value, kind, statement)?;
+    from_json(value, kind, statement, None)
+}
+
+fn from_json(value: &Value, kind: PlanKind, statement: Option<&str>, raw: Option<&str>) -> Result<Plan> {
+    let mut portable = crate::postgres::portable_from_value(value, ids::YUGABYTE, kind, statement, raw)?;
     let top = value.as_array().and_then(|v| v.first()).unwrap_or(value);
-    plan.engine = ids::YUGABYTE;
-    plan.facts_mut().estimated_cost_unavailable = number(&top["Plan"], "Total Cost").is_none();
-    plan.facts_mut().docdb = metrics(top, false);
-    enrich(&mut plan.root, &top["Plan"]);
+    portable.facts.estimated_cost_unavailable = number(&top["Plan"], "Total Cost").is_none();
+    let mut facts = YugabytePlanFacts { docdb: metrics(top, false), nodes: BTreeMap::new() };
+    enrich(&mut portable.root, &top["Plan"], &mut facts.nodes);
     if kind == PlanKind::Generic {
-        crate::postgres::mark_generic(&mut plan);
+        crate::postgres::mark_portable_generic(&mut portable);
     }
+    let native = (facts.docdb.is_some() || !facts.nodes.is_empty()).then_some(AnyNativePlan::Yugabyte(facts));
+    let mut plan = Plan::from_parts(portable, native)?;
+    plan.compute_self_costs();
     Ok(plan)
 }
 
-pub fn native(mut plan: Plan) -> Result<Plan> {
+pub fn native(plan: Plan) -> Result<Plan> {
     let raw = plan.raw.as_deref().ok_or_else(|| Error::invalid(t!("provider.yugabyte.error.no_plan_text")))?;
     let mut native = parse(raw, plan.kind, plan.statement.as_deref())?;
     // Native JSON describes the plan; the shared execution owner alone confirms its transaction settlement.
@@ -103,13 +114,16 @@ pub fn native(mut plan: Plan) -> Result<Plan> {
     if !virtual_indexes.is_empty() {
         native.facts_mut().virtual_indexes = virtual_indexes;
     }
-    if let Some(indexes) = plan.props.remove("VirtualIndexes") {
-        native.props.insert("VirtualIndexes".into(), indexes);
+    if let Some(indexes) = plan.props.get("VirtualIndexes") {
+        native.edit_portable(|plan| {
+            plan.props.insert("VirtualIndexes".into(), indexes.clone());
+            Ok(())
+        })?;
     }
     Ok(native)
 }
 
-pub fn redacted_constants(plan: &mut Plan) {
+pub fn redacted_constants(plan: &mut Plan) -> Result<()> {
     fn mark(node: &mut PlanNode) {
         if node.predicate.is_some() || node.seek_predicate.is_some() {
             let reason = t!("provider.yugabyte.plan.redacted_constants");
@@ -120,8 +134,11 @@ pub fn redacted_constants(plan: &mut Plan) {
             mark(child);
         }
     }
-    plan.facts_mut().constants_redacted = true;
-    mark(&mut plan.root);
+    plan.edit_portable(|plan| {
+        plan.facts.constants_redacted = true;
+        mark(&mut plan.root);
+        Ok(())
+    })
 }
 
 #[cfg(test)]
@@ -142,7 +159,7 @@ mod tests {
             let enriched = native(executed).unwrap();
             assert_eq!(enriched.facts().execution_protection, protection);
             assert_eq!(enriched.engine, ids::YUGABYTE);
-            assert_eq!(enriched.facts().docdb.as_ref().unwrap().rows_scanned, Some(19_492.0));
+            assert_eq!(enriched.yugabyte_facts().unwrap().docdb.as_ref().unwrap().rows_scanned, Some(19_492.0));
         }
     }
 
@@ -151,7 +168,7 @@ mod tests {
         let mut plan =
             parse(include_str!("../../providers/culprit-yugabyte/tests/data/qpm.json"), PlanKind::Estimated, None)
                 .unwrap();
-        redacted_constants(&mut plan);
+        redacted_constants(&mut plan).unwrap();
         assert!(plan.facts().constants_redacted && plan.facts().estimated_cost_unavailable);
         assert!(plan.nodes().iter().all(|n| n.facts().estimated_rows_unavailable));
         assert!(plan.root.facts().selectivity_guess.is_some());
@@ -165,7 +182,7 @@ mod tests {
         let plan =
             parse(raw, PlanKind::Actual, Some("SELECT * FROM public.orders WHERE customer_id = 42 LIMIT 10")).unwrap();
         assert_eq!(plan.engine, ids::YUGABYTE);
-        assert_eq!(plan.facts().docdb.as_ref().unwrap().rows_scanned, Some(19_492.0));
+        assert_eq!(plan.yugabyte_facts().unwrap().docdb.as_ref().unwrap().rows_scanned, Some(19_492.0));
         let scan = &plan.root.children[0];
         assert_eq!(scan.rows_read_total(), Some(19_492.0));
         assert!(scan.predicate.as_deref().unwrap().contains("customer_id = 42"));
@@ -182,19 +199,35 @@ mod tests {
         assert_eq!(lookup.runs(), 20.0);
         assert_eq!(lookup.act_rows, Some(20.0));
         assert_eq!(lookup.rows_read_total(), Some(20.0));
-        let facts = lookup.facts();
-        let native = facts.docdb.as_ref().unwrap();
+        let native = &plan.yugabyte_facts().unwrap().nodes[&lookup.id];
         assert_eq!(native.rows_scanned, Some(1.0));
         assert_eq!(native.read_requests, Some(1.0));
-        assert_eq!(plan.facts().docdb.as_ref().unwrap().read_requests, Some(21.0));
+        assert_eq!(plan.yugabyte_facts().unwrap().docdb.as_ref().unwrap().read_requests, Some(21.0));
+    }
+
+    #[test]
+    fn a_measured_zero_on_the_recorded_node_has_no_execution_total() {
+        let raw = r#"{"Plan":{"Node Type":"Result","Plans":[null,{"Node Type":"Seq Scan","Storage Table Rows Scanned":0,"Actual Loops":4}]}}"#;
+        let plan = parse(raw, PlanKind::Actual, None).unwrap();
+        let node = &plan.root.children[0];
+        let facts = plan.yugabyte_facts().unwrap();
+        assert!(facts.docdb.is_none());
+        assert_eq!(facts.nodes.len(), 1);
+        assert_eq!(facts.nodes[&node.id].rows_scanned, Some(0.0));
+        assert_eq!(node.rows_read_total(), Some(0.0));
+        let wire = serde_json::to_value(&plan).unwrap();
+        assert_eq!(wire["native"]["engine"], "yugabyte");
+        assert!(wire["facts"].get("docdb").is_none());
+        assert!(wire["root"]["children"][0]["facts"].get("docdb").is_none());
+        let reopened: Plan = serde_json::from_value(wire).unwrap();
+        assert_eq!(reopened.yugabyte_facts(), Some(facts));
     }
 
     #[test]
     fn invalid_native_values_are_unknown_and_estimates_never_invent_storage_counts() {
         let raw = r#"[{"Plan":{"Node Type":"Seq Scan","Plan Rows":4,"Storage Table Read Requests":-1,"Storage Table Read Ops":"NaN"}}]"#;
         let plan = parse(raw, PlanKind::Estimated, None).unwrap();
-        assert!(plan.facts().docdb.is_none());
-        assert!(plan.root.facts().docdb.is_none());
+        assert!(plan.native().is_none());
         assert_eq!(plan.root.rows_read_total(), None);
     }
 
@@ -205,7 +238,11 @@ mod tests {
                 "Plan Rows":6667,"Total Cost":149,"Filter":predicate}}])
             .to_string();
             let mut plan = parse(&raw, PlanKind::Generic, None).unwrap();
-            plan.root.table_rows = Some(20_000.0);
+            plan.edit_portable(|plan| {
+                plan.root.table_rows = Some(20_000.0);
+                Ok(())
+            })
+            .unwrap();
             assert!(plan.has_guess());
             assert_eq!(plan.root.kept_share(), None);
             assert_eq!(plan.guess(&plan.root), Some(culprit_core::Guess::Rows));
@@ -219,7 +256,7 @@ mod tests {
         let mut plan =
             parse(include_str!("../../providers/culprit-yugabyte/tests/data/qpm.json"), PlanKind::Estimated, None)
                 .unwrap();
-        redacted_constants(&mut plan);
+        redacted_constants(&mut plan).unwrap();
         assert_eq!(
             plan.root.facts().selectivity_guess.as_deref(),
             Some("This retained YSQL plan redacts constants; the original values cannot establish filter selectivity.")
@@ -230,7 +267,11 @@ mod tests {
             "The native YSQL plan exceeds the 8 MiB capture budget"
         );
         assert_eq!(parse("[", PlanKind::Estimated, None).unwrap_err().message, "YSQL returned malformed plan JSON");
-        plan.raw = None;
+        plan.edit_portable(|plan| {
+            plan.raw = None;
+            Ok(())
+        })
+        .unwrap();
         assert_eq!(native(plan).unwrap_err().message, "YSQL returned no native plan text");
     }
 }

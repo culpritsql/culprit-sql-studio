@@ -2,7 +2,9 @@
 use culprit_core::engines::ids;
 
 mod recorded;
-use culprit_core::{Error, NodeKind, Plan, PlanKind, PlanNode, Result, message};
+use culprit_core::{
+    AnyNativePlan, ClickHousePlanFacts, Error, NodeKind, Plan, PlanKind, PlanNode, PortablePlan, Result, message,
+};
 use serde_json::Value;
 
 use culprit_core::telemetry::{CLICKHOUSE_MAX_PLAN_NODES as MAX_NODES, ClickHouseOperatorShape};
@@ -48,15 +50,14 @@ pub(crate) fn parse_at(raw: &str, positioned: bool) -> Result<Plan> {
         return Err(invalid());
     }
     let value = read_json(raw, positioned)?;
-    let (kind, root) = if recorded::recognized(&value) {
-        recorded::parse(&value)?
-    } else {
-        if !recognized(&value) || value.as_array().is_none_or(|plans| plans.len() != 1) {
-            return Err(invalid());
-        }
-        (PlanKind::Estimated, node(&value[0]["Plan"], 0, &mut 0)?)
-    };
-    Ok(plan(raw, kind, root))
+    if recorded::recognized(&value) {
+        return recorded_plan(raw, &value);
+    }
+    if !recognized(&value) || value.as_array().is_none_or(|plans| plans.len() != 1) {
+        return Err(invalid());
+    }
+    let root = node(&value[0]["Plan"], 0, &mut 0)?;
+    Plan::new(portable(raw, PlanKind::Estimated, root))
 }
 
 /// A terminal log row can carry an empty document or the server's plan-serialization error.
@@ -73,12 +74,18 @@ pub fn parse_recorded(raw: &str) -> Result<Option<Plan>> {
     if recorded::version(&value).ok_or_else(invalid)? != 1 {
         return Ok(None);
     }
-    let (kind, root) = recorded::parse(&value)?;
-    Ok(Some(plan(raw, kind, root)))
+    recorded_plan(raw, &value).map(Some)
 }
 
-fn plan(raw: &str, kind: PlanKind, root: PlanNode) -> Plan {
-    Plan {
+fn recorded_plan(raw: &str, value: &Value) -> Result<Plan> {
+    let (kind, root) = recorded::parse(value)?;
+    let native = operator_shape(&root)
+        .map(|shape| AnyNativePlan::ClickHouse(ClickHousePlanFacts { operator_shape: Some(shape) }));
+    Plan::from_parts(portable(raw, kind, root), native)
+}
+
+fn portable(raw: &str, kind: PlanKind, root: PlanNode) -> PortablePlan {
+    PortablePlan {
         engine: ids::CLICKHOUSE,
         kind,
         statement: None,
@@ -122,6 +129,7 @@ fn operator(op: &str, id: u32, children: Vec<PlanNode>) -> PlanNode {
         _ => NodeKind::Other,
     };
     PlanNode {
+        names: Default::default(),
         id,
         op: op.into(),
         kind,
@@ -166,23 +174,25 @@ fn pruning_steps(node: &Value) -> culprit_core::Properties {
     properties
 }
 
-/// Native node type and child order describe structure. Per-run IDs and statistics do not.
+/// Only a qualified recorded graph supplies a comparison shape.
 pub fn recorded_operator_shape(plan: &Plan) -> Option<ClickHouseOperatorShape> {
-    if plan.engine != ids::CLICKHOUSE {
-        return None;
-    }
-    let mut shape = ClickHouseOperatorShape { fingerprint: String::new(), steps: 0, joins: 0, sorts: 0, aggregates: 0 };
+    plan.clickhouse_facts()?.operator_shape.clone()
+}
+
+/// Native node type and child order describe structure. Per-run IDs and statistics do not.
+fn operator_shape(root: &PlanNode) -> Option<ClickHouseOperatorShape> {
+    let (mut steps, mut joins, mut sorts, mut aggregates) = (0, 0, 0, 0);
     let mut encoded = Vec::new();
-    let mut pending = vec![&plan.root];
+    let mut pending = vec![root];
     while let Some(node) = pending.pop() {
-        if shape.steps >= MAX_NODES || node.op.is_empty() {
+        if steps >= MAX_NODES || node.op.is_empty() {
             return None;
         }
-        shape.steps += 1;
+        steps += 1;
         match node.kind {
-            NodeKind::Join => shape.joins += 1,
-            NodeKind::Sort => shape.sorts += 1,
-            NodeKind::Aggregate => shape.aggregates += 1,
+            NodeKind::Join => joins += 1,
+            NodeKind::Sort => sorts += 1,
+            NodeKind::Aggregate => aggregates += 1,
             _ => {}
         }
         encoded.extend_from_slice(&u32::try_from(node.op.len()).ok()?.to_be_bytes());
@@ -190,8 +200,8 @@ pub fn recorded_operator_shape(plan: &Plan) -> Option<ClickHouseOperatorShape> {
         encoded.extend_from_slice(&u32::try_from(node.children.len()).ok()?.to_be_bytes());
         pending.extend(node.children.iter().rev());
     }
-    shape.fingerprint = culprit_core::telemetry::digest(&encoded);
-    Some(shape)
+    let fingerprint = culprit_core::telemetry::digest(&encoded).try_into().ok()?;
+    Some(ClickHouseOperatorShape { fingerprint, steps, joins, sorts, aggregates })
 }
 
 #[cfg(test)]

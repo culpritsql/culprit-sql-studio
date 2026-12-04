@@ -136,8 +136,10 @@ fn close(stack: &mut Vec<Frame>, root: &mut Option<Value>, keep: impl Fn(&Frame)
 /// `Index Scan Backward using ix on public.orders o  (cost=0.43..8.45 rows=1 width=8) (actual time=… rows=1 loops=1)`.
 fn node_header(header: &str) -> Map<String, Value> {
     let mut map = Map::new();
-    let cut =
-        ["(cost=", "(actual ", "(never executed)"].iter().filter_map(|m| header.find(m)).min().unwrap_or(header.len());
+    let cut = unquoted_position(header, |rest| {
+        ["(cost=", "(actual ", "(never executed)"].iter().any(|marker| rest.starts_with(marker))
+    })
+    .unwrap_or(header.len());
     let (name, stats) = header.split_at(cut);
     if let Some(cost) = group(stats, "(cost=") {
         let mut parts = cost.split_whitespace();
@@ -206,12 +208,12 @@ fn node_name(name: &str, map: &mut Map<String, Value>) {
             return;
         }
     }
-    let (head, index, target) = match name.split_once(" using ") {
-        Some((head, rest)) => match rest.split_once(" on ") {
+    let (head, index, target) = match split_unquoted(&name, " using ") {
+        Some((head, rest)) => match split_unquoted(rest, " on ") {
             Some((index, target)) => (head.to_string(), Some(index.to_string()), Some(target.to_string())),
             None => (head.to_string(), Some(rest.to_string()), None),
         },
-        None => match name.split_once(" on ") {
+        None => match split_unquoted(&name, " on ") {
             Some((head, target)) => (head.to_string(), None, Some(target.to_string())),
             None => (name.clone(), None, None),
         },
@@ -221,8 +223,8 @@ fn node_name(name: &str, map: &mut Map<String, Value>) {
         node_type = scan.to_string();
         map.insert("Scan Direction".into(), json!("Backward"));
     }
-    if let Some(index) = index {
-        map.insert("Index Name".into(), json!(unquote(&index)));
+    if let Some(index) = index.as_deref().map(str::trim).filter(|name| valid_component(name)) {
+        map.insert("Index Name".into(), json!(unquote(index)));
     }
     if node_type.starts_with("Custom Scan") {
         node_type = "Custom Scan".into();
@@ -260,7 +262,10 @@ fn node_name(name: &str, map: &mut Map<String, Value>) {
     if let Some(target) = target {
         match node_type.as_str() {
             "Bitmap Index Scan" => {
-                map.insert("Index Name".into(), json!(unquote(target.trim())));
+                let index = target.trim();
+                if valid_component(index) {
+                    map.insert("Index Name".into(), json!(unquote(index)));
+                }
             }
             "Function Scan" | "Table Function Scan" => {
                 let (name, alias) = tokens(&target);
@@ -283,62 +288,78 @@ fn node_name(name: &str, map: &mut Map<String, Value>) {
     map.insert("Node Type".into(), json!(node_type));
 }
 
-/// `public.orders o` → Schema, Relation Name, Alias.
+/// `public.orders o` → Schema, Relation Name, Alias. Decode each quote-delimited component only after splitting.
 fn relation(target: &str, map: &mut Map<String, Value>) {
-    let (qualified, alias) = tokens(target);
-    let (schema, table) = split_qualified(&qualified);
+    let (qualified, alias) = raw_tokens(target);
+    let Some((schema, table)) = relation_parts(qualified) else { return };
     if let Some(schema) = schema {
         map.insert("Schema".into(), json!(schema));
     }
+    map.insert(
+        "Alias".into(),
+        json!(alias.filter(|name| valid_component(name)).map_or_else(|| table.clone(), unquote)),
+    );
     map.insert("Relation Name".into(), json!(table));
-    map.insert("Alias".into(), json!(alias.unwrap_or_else(|| table.clone())));
 }
 
-/// First and second whitespace-separated tokens, honoring double quotes.
-fn tokens(text: &str) -> (String, Option<String>) {
-    let mut out = Vec::new();
-    let mut current = String::new();
-    let mut quoted = false;
-    for c in text.trim().chars() {
-        match c {
-            '"' => {
-                quoted = !quoted;
-                current.push(c);
+fn relation_parts(name: &str) -> Option<(Option<String>, String)> {
+    let (schema, table) = match split_unquoted(name, ".") {
+        Some((schema, table)) => {
+            if split_unquoted(table, ".").is_some() || !valid_component(schema) {
+                return None;
             }
-            c if c.is_whitespace() && !quoted => {
-                if !current.is_empty() {
-                    out.push(std::mem::take(&mut current));
-                }
-            }
-            c => current.push(c),
+            (Some(unquote(schema)), table)
         }
-    }
-    if !current.is_empty() {
-        out.push(current);
-    }
-    let mut it = out.into_iter();
-    let first = it.next().unwrap_or_default();
-    (unquote_parts(&first), it.next().map(|a| unquote(&a)))
+        None => (None, name),
+    };
+    valid_component(table).then(|| (schema, unquote(table)))
 }
 
-fn split_qualified(name: &str) -> (Option<String>, String) {
-    match name.rsplit_once('.') {
-        Some((schema, table)) if !schema.is_empty() => (Some(schema.to_string()), table.to_string()),
-        _ => (None, name.to_string()),
-    }
-}
-
-fn unquote(s: &str) -> String {
-    let s = s.trim();
-    if s.len() >= 2 && s.starts_with('"') && s.ends_with('"') {
-        s[1..s.len() - 1].replace("\"\"", "\"")
+fn valid_component(token: &str) -> bool {
+    if token.starts_with('"') {
+        culprit_core::sql::quoted_end(token.as_bytes(), 0, b'"', false).ok() == Some(token.len())
     } else {
-        s.to_string()
+        !token.is_empty() && !token.contains('"')
     }
 }
 
-fn unquote_parts(s: &str) -> String {
-    s.split('.').map(unquote).collect::<Vec<_>>().join(".")
+/// First and second tokens, excluding whitespace inside a quoted identifier.
+fn raw_tokens(text: &str) -> (&str, Option<&str>) {
+    let take = |text: &str| unquoted_position(text, |tail| tail.starts_with(char::is_whitespace)).unwrap_or(text.len());
+    let text = text.trim();
+    let (first, rest) = text.split_at(take(text));
+    let rest = rest.trim_start();
+    (first, (!rest.is_empty()).then(|| &rest[..take(rest)]))
+}
+
+fn tokens(text: &str) -> (String, Option<String>) {
+    let (name, alias) = raw_tokens(text);
+    let name = match relation_parts(name) {
+        Some((Some(schema), name)) => format!("{schema}.{name}"),
+        Some((None, name)) => name,
+        None => name.to_owned(),
+    };
+    (name, alias.map(unquote))
+}
+
+fn split_unquoted<'a>(text: &'a str, delimiter: &str) -> Option<(&'a str, &'a str)> {
+    let at = unquoted_position(text, |tail| tail.starts_with(delimiter))?;
+    Some((&text[..at], &text[at + delimiter.len()..]))
+}
+
+fn unquoted_position(text: &str, is_delimiter: impl Fn(&str) -> bool) -> Option<usize> {
+    let mut quoted = false;
+    text.char_indices().find_map(|(at, ch)| {
+        if ch == '"' {
+            // A doubled quote toggles twice, keeping the delimiters inside the identifier.
+            quoted = !quoted;
+        }
+        (!quoted && is_delimiter(&text[at..])).then_some(at)
+    })
+}
+
+fn unquote(token: &str) -> String {
+    culprit_core::sql::unquote_identifier(token)
 }
 
 /// `Sort Method: quicksort  Memory: 25kB`, `Buckets: 1024  Batches: 1  Memory Usage: 9kB`, `Filter: (…)`.
@@ -403,6 +424,20 @@ fn insert_num(map: &mut Map<String, Value>, key: &str, value: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn text_scan_preserves_quoted_components_before_their_display_names_are_built() {
+        let text = r#"Index Scan using "ix on ""ship""" on "sales.on hold"."orders.using part" "o on hold"  (cost=0.1..1 rows=1 width=4)"#;
+        let json = to_json(text).unwrap();
+        let plan = super::super::from_value(&json, culprit_core::PlanKind::Estimated, None).unwrap();
+        let names = &plan.root.names;
+        let relation = names.relation.as_ref().unwrap();
+        assert_eq!(relation.schema.as_ref().unwrap().as_str(), "sales.on hold");
+        assert_eq!(relation.relation.as_str(), "orders.using part");
+        assert_eq!(names.index.as_ref().unwrap().as_str(), r#"ix on "ship""#);
+        assert_eq!(names.alias.as_ref().unwrap().as_str(), "o on hold");
+        assert!(plan.native().is_none());
+    }
 
     #[test]
     fn operator_depth_is_bounded_before_building_nested_json() {

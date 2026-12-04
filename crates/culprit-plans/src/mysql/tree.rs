@@ -11,9 +11,11 @@ use culprit_core::engines::ids;
 
 use std::collections::HashMap;
 
-use culprit_core::{Error, NodeKind, Plan, PlanKind, PlanNode, PlanWarning, Properties, Result, t};
+use culprit_core::{
+    Error, NodeKind, Plan, PlanJoinKind, PlanKind, PlanNode, PlanWarning, PortablePlan, Properties, Result, t,
+};
 
-use crate::mysql::{aliases, unquote};
+use crate::mysql::{Context, identifier_prefix, relation, relation_prefix, unquote};
 use culprit_core::plan_facts::PlanTemporaryTableUse;
 
 struct Line<'a> {
@@ -66,13 +68,13 @@ pub fn parse(tree: &str, statement: Option<&str>, schema: Option<&str>) -> Resul
     if lines.is_empty() {
         return Err(Error::internal(t!("provider.mysql.explain.no_plan.explain_analyze")));
     }
-    let names = statement.map(aliases).unwrap_or_default();
+    let context = Context::new(statement, schema);
     let mut next_id = 0;
     let mut index = 0;
-    let (mut root, first_depth) = build(&lines, &mut index, &names, schema, &mut next_id, 1)?;
+    let (mut root, first_depth) = build(&lines, &mut index, &context, &mut next_id, 1)?;
     // Several top-level lines (rare) hang under one synthetic root.
     while index < lines.len() {
-        let (sibling, _) = build(&lines, &mut index, &names, schema, &mut next_id, 2)?;
+        let (sibling, _) = build(&lines, &mut index, &context, &mut next_id, 2)?;
         if root.op != "Query" {
             if first_depth == culprit_core::MAX_PLAN_DEPTH {
                 return Err(culprit_core::plan::too_deep());
@@ -92,7 +94,7 @@ pub fn parse(tree: &str, statement: Option<&str>, schema: Option<&str>) -> Resul
     if let Some(ms) = elapsed_ms {
         props.insert("ElapsedMs".into(), ms.to_string());
     }
-    let mut plan = Plan {
+    let mut plan = Plan::new(PortablePlan {
         facts: culprit_core::PlanFacts {
             elapsed_ms: elapsed_ms.and_then(culprit_core::plan_facts::nonnegative),
             ..Default::default()
@@ -108,7 +110,7 @@ pub fn parse(tree: &str, statement: Option<&str>, schema: Option<&str>) -> Resul
         props,
         raw: Some(tree.into()),
         insights: None,
-    };
+    })?;
     plan.compute_self_costs();
     Ok(plan)
 }
@@ -116,21 +118,20 @@ pub fn parse(tree: &str, statement: Option<&str>, schema: Option<&str>) -> Resul
 fn build(
     lines: &[Line<'_>],
     index: &mut usize,
-    names: &HashMap<String, (Option<String>, String)>,
-    schema: Option<&str>,
+    context: &Context,
     next_id: &mut u32,
     depth: usize,
 ) -> Result<(PlanNode, usize)> {
     let line = &lines[*index];
     *index += 1;
-    let mut node = node_from(line.text, names, schema, *next_id);
+    let mut node = node_from(line.text, context, *next_id);
     *next_id += 1;
     let mut deepest = depth;
     while *index < lines.len() && lines[*index].depth > line.depth {
         if depth == culprit_core::MAX_PLAN_DEPTH {
             return Err(culprit_core::plan::too_deep());
         }
-        let (child, child_depth) = build(lines, index, names, schema, next_id, depth + 1)?;
+        let (child, child_depth) = build(lines, index, context, next_id, depth + 1)?;
         deepest = deepest.max(child_depth);
         node.children.push(child);
     }
@@ -153,6 +154,7 @@ fn build(
 
 fn blank(id: u32, op: &str, kind: NodeKind) -> PlanNode {
     PlanNode {
+        names: Default::default(),
         facts: Default::default(),
         id,
         op: op.to_string(),
@@ -186,13 +188,15 @@ fn operator_text(text: &str) -> (&str, &str) {
     (head, stats)
 }
 
-fn node_from(text: &str, names: &HashMap<String, (Option<String>, String)>, schema: Option<&str>, id: u32) -> PlanNode {
+fn node_from(text: &str, context: &Context, id: u32) -> PlanNode {
     let (head, stats) = operator_text(text);
     let (op, rest) = split_op(head);
     let mut node = blank(id, &op, kind_of(&op));
     node.props.insert("line".into(), head.to_string());
-    // These are native TREE operators, not SQL-text guesses or display-property inference.
-    // https://dev.mysql.com/blog-archive/mysql-explain-analyze/
+    if node.kind == NodeKind::Join {
+        node.facts_mut().join_kind = join_kind(&op);
+    }
+    // These describe the native TREE plan strategy independently of disk work.
     node.facts_mut().temporary_table = match op.as_str() {
         "Aggregate using temporary table" => Some(PlanTemporaryTableUse::Grouping),
         "Temporary table with deduplication" => Some(PlanTemporaryTableUse::DuplicateRemoval),
@@ -214,18 +218,7 @@ fn node_from(text: &str, names: &HashMap<String, (Option<String>, String)>, sche
     if let Some(rest) = rest
         && let Some(on) = rest.strip_prefix(" on ")
     {
-        let mut parts = on.splitn(2, ' ');
-        let alias = parts.next().unwrap_or_default().trim_matches('`');
-        node.object = object(alias, names, schema);
-        let tail = parts.next().unwrap_or_default();
-        if let Some(using) = tail.strip_prefix("using ") {
-            let (index, condition) = match using.split_once(' ') {
-                Some((index, condition)) => (index, Some(condition.trim())),
-                None => (using, None),
-            };
-            node.index = Some(index.trim_matches('`').to_string());
-            node.seek_predicate = condition.map(|c| unquote(c.trim_start_matches("over ")));
-        }
+        tree_access(&mut node, on, context);
     }
 
     for group in stats.split(") (").map(|g| g.trim().trim_start_matches('(').trim_end_matches(')')) {
@@ -261,18 +254,67 @@ fn split_op(head: &str) -> (String, Option<&str>) {
     }
 }
 
-fn object(alias: &str, names: &HashMap<String, (Option<String>, String)>, schema: Option<&str>) -> Option<String> {
-    if alias.starts_with('<') || alias.is_empty() {
-        return None;
+fn tree_access(node: &mut PlanNode, on: &str, context: &Context) {
+    // The target may be a quoted atom with whitespace. A bare tag like <temporary> is display-only.
+    let Some((schema, table, tail)) = relation_prefix(on) else { return };
+    if !tail.is_empty() && !tail.starts_with(char::is_whitespace) {
+        return;
     }
-    let (table_schema, table) = match names.get(&alias.to_ascii_lowercase()) {
-        Some((s, t)) => (s.clone().or_else(|| schema.map(str::to_string)), t.clone()),
-        None => (schema.map(str::to_string), alias.to_string()),
+    let (index, condition) = tail
+        .trim_start()
+        .strip_prefix("using ")
+        .and_then(|using| {
+            let (name, condition) = identifier_prefix(using)?;
+            Some((Some(name), Some(condition.trim()).filter(|s| !s.is_empty())))
+        })
+        .unwrap_or_default();
+    if let Some(schema) = schema {
+        node.object = Some(format!("{schema}.{table}"));
+        node.names.relation = relation(Some(&schema), &table);
+        node.names.index = index.as_deref().and_then(|name| culprit_core::SqlIdent::new(name).ok());
+        node.index = index;
+    } else {
+        context.table(node, &table, index);
+    }
+    node.seek_predicate = condition.map(|c| unquote(c.trim_start_matches("over ")));
+}
+
+/// Version 2 supplies catalog components separately from the TREE operation's display name.
+pub(crate) fn apply_v2_names(json: &serde_json::Value, node: &mut PlanNode) {
+    if let Some(table) = json.get("table_name").and_then(serde_json::Value::as_str) {
+        let schema = json.get("schema_name").and_then(serde_json::Value::as_str);
+        node.object = Some(schema.map_or_else(|| table.to_owned(), |schema| format!("{schema}.{table}")));
+        node.names.relation = if json.get("schema_name").is_none_or(serde_json::Value::is_null) || schema.is_some() {
+            relation(schema, table)
+        } else {
+            None
+        };
+    }
+    if let Some(index) = json.get("index_name").and_then(serde_json::Value::as_str) {
+        node.index = Some(index.to_owned());
+        node.names.index = culprit_core::SqlIdent::new(index).ok();
+    }
+    let inputs = json.get("inputs").and_then(serde_json::Value::as_array).map(Vec::as_slice).unwrap_or_default();
+    if inputs.len() == node.children.len() {
+        for (input, child) in inputs.iter().zip(&mut node.children) {
+            apply_v2_names(input, child);
+        }
+    }
+}
+
+fn join_kind(op: &str) -> Option<PlanJoinKind> {
+    let lower = op.to_ascii_lowercase();
+    let mut words = lower.split_ascii_whitespace();
+    let kind = match words.next()? {
+        "nested" if words.next() == Some("loop") => words.next()?,
+        "hash" => words.next()?,
+        _ => return None,
     };
-    Some(match table_schema {
-        Some(s) => format!("{s}.{table}"),
-        None => table,
-    })
+    match kind {
+        "semijoin" => Some(PlanJoinKind::Semi),
+        "antijoin" => Some(PlanJoinKind::Anti),
+        _ => None,
+    }
 }
 
 /// `cost=50352 rows=4973` or `actual time=0.9..179 rows=12 loops=1` as named numbers (`time` is split into start/end).
@@ -357,7 +399,11 @@ mod tests {
         let mut plan = parse(tree, None, Some("shop")).unwrap();
         assert_eq!(plan.root.op, "Query");
         assert_eq!(plan.root.act_time_ms, None);
-        plan.props.clear();
+        plan.edit_portable(|plan| {
+            plan.props.clear();
+            Ok(())
+        })
+        .unwrap();
         let actual = culprit_core::actual::actual_summary_in(crate::fixture_plan(&plan)).unwrap();
         assert_eq!(actual.elapsed_ms, Some(0.08));
         assert_eq!(actual.cpu_ms, None);
@@ -403,6 +449,39 @@ mod tests {
         // The scan stopped because the Limit had its 20 rows; the lookup returned 2.5 a loop, as expected per loop.
         assert!(plan.nodes().iter().all(|n| !n.warnings.contains(&PlanWarning::Misestimate)), "{:?}", plan.root);
         assert_eq!(plan.root.children[0].children[0].kind, NodeKind::Scan, "a covering index scan reads it all");
+    }
+
+    #[test]
+    fn v2_structured_names_override_the_operations_display_target() {
+        let mut plan = parse("-> Table scan on a", None, None).unwrap();
+        let data =
+            serde_json::json!({"table_name":"orders.on hold","schema_name":"online.store","index_name":"ix.with.dot"});
+        plan.edit_portable(|plan| {
+            apply_v2_names(&data, &mut plan.root);
+            Ok(())
+        })
+        .unwrap();
+        let names = &plan.root.names;
+        let table = names.relation.as_ref().unwrap();
+        assert_eq!(table.relation.as_str(), "orders.on hold");
+        assert_eq!(table.schema.as_ref().unwrap().as_str(), "online.store");
+        assert_eq!(names.index.as_ref().unwrap().as_str(), "ix.with.dot");
+    }
+
+    #[test]
+    fn known_join_operators_keep_typed_semantics_and_quoted_tree_names() {
+        for (operator, kind) in [("Nested loop semijoin", PlanJoinKind::Semi), ("Hash antijoin", PlanJoinKind::Anti)] {
+            let tree = format!(
+                "-> {operator}\n    -> Index lookup on `sales.on hold`.`orders``queue` using `key using time` (created=1)"
+            );
+            let plan = parse(&tree, None, Some("default")).unwrap();
+            assert_eq!(plan.root.facts().join_kind, Some(kind));
+            let names = &plan.root.children[0].names;
+            let table = names.relation.as_ref().unwrap();
+            assert_eq!(table.schema.as_ref().unwrap().as_str(), "sales.on hold");
+            assert_eq!(table.relation.as_str(), "orders`queue");
+            assert_eq!(names.index.as_ref().unwrap().as_str(), "key using time");
+        }
     }
 
     #[test]

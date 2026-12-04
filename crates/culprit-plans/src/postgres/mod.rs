@@ -1,7 +1,8 @@
 use culprit_core::engines::ids;
 
 use culprit_core::{
-    EngineId, Error, NodeKind, NodeRuntime, Plan, PlanKind, PlanNode, PlanWarning, Properties, Result, t,
+    EngineId, Error, NodeKind, NodeRuntime, Plan, PlanBitmapOperation, PlanJoinKind, PlanKind, PlanNode, PlanNodeNames,
+    PlanRelationName, PlanWarning, PortablePlan, Properties, Result, SqlIdent, t,
 };
 use serde_json::{Map, Value};
 
@@ -34,12 +35,9 @@ pub fn parse(json: &str, kind: PlanKind, statement: Option<&str>) -> Result<Plan
             error = crate::json_parse_message(&e, Some(json.as_bytes()))
         ))
     })?;
-    let mut plan = from_value(&value, kind, statement)?;
-    plan.raw = Some(json.into());
-    Ok(plan)
+    finish(portable_from_value(&value, ENGINE, kind, statement, Some(json))?)
 }
 
-/// The same, from JSON already parsed (an imported plan, or text EXPLAIN rebuilt as JSON). `raw` is left empty.
 pub(crate) const ENGINE: EngineId = ids::POSTGRES;
 
 pub(crate) fn require_json_depth(value: &Value) -> Result<()> {
@@ -47,7 +45,25 @@ pub(crate) fn require_json_depth(value: &Value) -> Result<()> {
     top.get("Plan").map_or(Ok(()), |root| crate::ingress_shape::require_json_tree_depth(root, "Plans"))
 }
 
+/// Decode a JSON value, including text EXPLAIN rebuilt as JSON.
 pub fn from_value(value: &Value, kind: PlanKind, statement: Option<&str>) -> Result<Plan> {
+    finish(portable_from_value(value, ENGINE, kind, statement, None)?)
+}
+
+fn finish(portable: PortablePlan) -> Result<Plan> {
+    let mut plan = Plan::new(portable)?;
+    plan.compute_self_costs();
+    Ok(plan)
+}
+
+/// Shared JSON tree for PostgreSQL and YSQL. YSQL overlays storage facts before pairing the plan.
+pub(crate) fn portable_from_value(
+    value: &Value,
+    engine: EngineId,
+    kind: PlanKind,
+    statement: Option<&str>,
+    raw: Option<&str>,
+) -> Result<PortablePlan> {
     crate::value_depth::require_bounded_depth(value)?;
     let top = match value {
         Value::Array(items) => items.first(),
@@ -80,10 +96,10 @@ pub fn from_value(value: &Value, kind: PlanKind, statement: Option<&str>) -> Res
     if let Some(ms) = number(top, "Planning Time") {
         props.insert("PlanningMs".into(), ms.to_string());
     }
-    let mut plan = Plan {
+    Ok(PortablePlan {
         facts: statement_facts(top),
         view: None,
-        engine: ENGINE,
+        engine,
         kind,
         statement: statement.map(str::to_string),
         total_cost: root.subtree_cost,
@@ -91,11 +107,9 @@ pub fn from_value(value: &Value, kind: PlanKind, statement: Option<&str>) -> Res
         warnings: Vec::new(),
         index_hints: Vec::new(),
         props,
-        raw: None,
+        raw: raw.map(Into::into),
         insights: None,
-    };
-    plan.compute_self_costs();
-    Ok(plan)
+    })
 }
 
 /// Buffer counts (with BUFFERS), temp-file spills and per-worker rows. Postgres reports buffers including the operator's
@@ -160,7 +174,6 @@ fn runtime(map: &Map<String, Value>) -> Option<NodeRuntime> {
         cpu_ms: None,
         logical_reads: own(LOGICAL),
         physical_reads: own(PHYSICAL),
-        page_server_io: None,
         thread_rows: if thread_rows.len() >= 2 { thread_rows } else { Vec::new() },
         spill_pages: own(TEMP).filter(|p| *p > 0.0),
     };
@@ -272,8 +285,24 @@ fn node(map: &Map<String, Value>, next_id: &mut u32, parallelism: f64, divisor: 
     if op == "Nested Loop" {
         repeat_inner_side(&mut children, total_cost);
     }
+    let join_kind = map.get("Join Type").and_then(Value::as_str).and_then(|kind| match kind {
+        "Inner" => Some(PlanJoinKind::Inner),
+        "Left" => Some(PlanJoinKind::Left),
+        "Right" => Some(PlanJoinKind::Right),
+        "Full" => Some(PlanJoinKind::Full),
+        "Semi" => Some(PlanJoinKind::Semi),
+        "Anti" => Some(PlanJoinKind::Anti),
+        _ => None,
+    });
     let result = PlanNode {
         facts: culprit_core::PlanNodeFacts {
+            join_kind,
+            inner_join: join_kind.map(|kind| kind == PlanJoinKind::Inner),
+            bitmap_operation: match op.as_str() {
+                "BitmapAnd" => Some(PlanBitmapOperation::And),
+                "BitmapOr" => Some(PlanBitmapOperation::Or),
+                _ => None,
+            },
             estimated_row_bytes: number(map, "Plan Width").and_then(culprit_core::plan_facts::nonnegative),
             join_filter: text(map, "Join Filter"),
             conditions: ["Filter", "Join Filter", "Index Cond", "Recheck Cond", "Hash Cond", "Merge Cond"]
@@ -308,6 +337,7 @@ fn node(map: &Map<String, Value>, next_id: &mut u32, parallelism: f64, divisor: 
             ..Default::default()
         },
         id,
+        names: names(map),
         kind: kind_of(&op),
         detail: detail(map),
         op,
@@ -430,6 +460,16 @@ fn text(map: &Map<String, Value>, key: &str) -> Option<String> {
     prop_text(map.get(key)?).filter(|s| !s.is_empty())
 }
 
+// EXPLAIN JSON has already decoded these components. A dot or quote in a field is part of the name.
+fn names(map: &Map<String, Value>) -> PlanNodeNames {
+    let ident = |key| map.get(key).and_then(Value::as_str).and_then(|name| SqlIdent::new(name).ok());
+    let relation = ident("Relation Name").and_then(|relation| {
+        let schema = if map.get("Schema").is_none_or(Value::is_null) { None } else { Some(ident("Schema")?) };
+        Some(PlanRelationName { catalog: None, schema, relation })
+    });
+    PlanNodeNames { relation, index: ident("Index Name"), alias: ident("Alias"), partition_parent: None }
+}
+
 fn number(map: &Map<String, Value>, key: &str) -> Option<f64> {
     map.get(key)?.as_f64()
 }
@@ -450,9 +490,16 @@ fn prop_text(value: &Value) -> Option<String> {
 /// Say on a generic plan what it can't know, so what reads it can weigh it: no parameter values, and partitions pruned
 /// only when it runs. Without a value the planner still estimates `= $n` from statistics (as an average value of the
 /// column); only a range or pattern on `$n` (a fixed share) and `ANY($n)` (an array of guessed length) are guesses.
-pub fn mark_generic(plan: &mut culprit_core::Plan) {
+pub fn mark_generic(plan: &mut Plan) -> Result<()> {
+    plan.edit_portable(|plan| {
+        mark_portable_generic(plan);
+        Ok(())
+    })
+}
+
+pub(crate) fn mark_portable_generic(plan: &mut PortablePlan) {
     let reason = t!("provider.postgres.plan.generic");
-    plan.facts_mut().generic_plan_reason = Some(reason.clone());
+    plan.facts.generic_plan_reason = Some(reason.clone());
     plan.props.insert("Generic Plan".into(), reason);
 }
 
@@ -464,22 +511,56 @@ pub(crate) const PLANNED_TEXT: &str = "Planned Text";
 /// application sent (constants planned as parameters, a parameter typed otherwise), EXPLAIN's Query Identifier isn't
 /// the statement's: shown as it is, it reads as the plan of another statement. It is said instead, with what follows
 /// from it.
-pub fn mark_planned_text(plan: &mut culprit_core::Plan, statement_id: &str) {
+pub fn mark_planned_text(plan: &mut Plan, statement_id: &str) -> Result<()> {
     let Some(planned) = plan.facts().query_identifier.as_ref().filter(|id| id.trim() != statement_id.trim()).cloned()
     else {
-        return;
+        return Ok(());
     };
-    plan.facts_mut().query_identifier = None;
-    plan.props.remove("Query Identifier");
-    plan.props.insert(
-        PLANNED_TEXT.into(),
-        t!("provider.postgres.plan.planned_text", planned = planned, statement = statement_id),
-    );
+    plan.edit_portable(|plan| {
+        plan.facts.query_identifier = None;
+        plan.props.remove("Query Identifier");
+        plan.props.insert(
+            PLANNED_TEXT.into(),
+            t!("provider.postgres.plan.planned_text", planned = planned, statement = statement_id),
+        );
+        Ok(())
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_whole_components_and_operators_survive_without_display_text() {
+        let json = r#"{"Plan":{"Node Type":"Nested Loop","Join Type":"Anti","Plans":[
+            {"Node Type":"Seq Scan","Relation Name":"orders.with.dots","Alias":"with \"quotes\""},
+            {"Node Type":"Bitmap Heap Scan","Relation Name":"stores","Schema":"app.tenant","Plans":[
+                {"Node Type":"BitmapAnd","Plans":[{"Node Type":"Bitmap Index Scan","Index Name":"ix.with.dot"}]}
+            ]}
+        ]}}"#;
+        let mut plan = parse(json, PlanKind::Estimated, None).unwrap();
+        plan.edit_portable(|plan| {
+            fn clear(node: &mut PlanNode) {
+                node.op.clear();
+                node.detail = None;
+                node.props.clear();
+                node.children.iter_mut().for_each(clear);
+            }
+            clear(&mut plan.root);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(plan.root.facts().join_kind, Some(PlanJoinKind::Anti));
+        let first = &plan.root.children[0].names;
+        assert_eq!(first.relation.as_ref().unwrap().relation.as_str(), "orders.with.dots");
+        assert!(first.relation.as_ref().unwrap().schema.is_none());
+        assert_eq!(first.alias.as_ref().unwrap().as_str(), r#"with "quotes""#);
+        let bitmap = &plan.root.children[1].children[0];
+        assert_eq!(bitmap.facts().bitmap_operation, Some(PlanBitmapOperation::And));
+        assert_eq!(bitmap.children[0].names.index.as_ref().unwrap().as_str(), "ix.with.dot");
+        assert!(plan.native().is_none());
+    }
 
     #[test]
     fn measured_plan_facts_survive_removing_the_display_properties() {
@@ -493,15 +574,19 @@ mod tests {
         assert_eq!(plan.facts().planning_ms, Some(0.004));
         assert_eq!(plan.root.facts().workers_launched, Some(0));
         assert_eq!(plan.root.children[0].facts().sort_space_kb, Some(128.0));
-        plan.props.clear();
-        plan.root.props.clear();
-        plan.root.children[0].props.clear();
+        plan.edit_portable(|plan| {
+            plan.props.clear();
+            plan.root.props.clear();
+            plan.root.children[0].props.clear();
+            Ok(())
+        })
+        .unwrap();
         let summary = culprit_core::actual::actual_summary_in(crate::fixture_plan(&plan)).unwrap();
         assert_eq!(summary.elapsed_ms, Some(100.5));
         assert_eq!(summary.triggers[0].time_ms, 0.004);
         let found = crate::insights::insights_in(crate::fixture_plan_input(&plan));
         for rule in ["spill", "workers-short", "jit"] {
-            assert!(found.iter().any(|i| i.rule == rule), "missing {rule}");
+            assert!(found.iter().any(|i| i.rule.as_str() == rule), "missing {rule}");
         }
     }
 
@@ -741,11 +826,11 @@ mod tests {
             "Plan Rows": 5, "Total Cost": 4500.0}, "Query Identifier": -1861577503065104055}]"#;
         let plan = parse(json, PlanKind::Generic, Some("SELECT 1")).unwrap();
         let mut same = plan.clone();
-        mark_planned_text(&mut same, "-1861577503065104055");
+        mark_planned_text(&mut same, "-1861577503065104055").unwrap();
         assert_eq!(same.props.get("Query Identifier").map(String::as_str), Some("-1861577503065104055"));
         assert!(!same.props.contains_key(PLANNED_TEXT));
         let mut other = plan;
-        mark_planned_text(&mut other, "8010113193859655017");
+        mark_planned_text(&mut other, "8010113193859655017").unwrap();
         assert!(!other.props.contains_key("Query Identifier"));
         let note = &other.props[PLANNED_TEXT];
         assert!(note.contains("as query -1861577503065104055, not as this statement (8010113193859655017)"), "{note}");
@@ -757,7 +842,7 @@ mod tests {
         let json = r#"[{"Plan": {"Node Type": "Seq Scan", "Relation Name": "orders", "Schema": "public",
             "Plan Rows": 5, "Total Cost": 4500.0, "Filter": "(customer_id = $1)"}}]"#;
         let mut plan = parse(json, PlanKind::Generic, Some("SELECT 1")).unwrap();
-        mark_generic(&mut plan);
+        mark_generic(&mut plan).unwrap();
         // An equality on a parameter is still estimated from statistics; only ranges, patterns and arrays are guesses.
         let note = &plan.props["Generic Plan"];
         assert!(note.contains("= $n is estimated from statistics"), "{note}");
@@ -772,13 +857,13 @@ mod tests {
         let json = r#"[{"Plan": {"Node Type": "Seq Scan", "Relation Name": "orders", "Schema": "public",
             "Plan Rows": 5, "Total Cost": 4500.0}, "Query Identifier": 42}]"#;
         let mut plan = parse(json, PlanKind::Generic, Some("SELECT 1")).unwrap();
-        mark_generic(&mut plan);
+        mark_generic(&mut plan).unwrap();
         let generic = "Planned without parameter values: = $n is estimated from statistics as an average value of the \
                        column, a range or pattern on $n by a fixed guess, ANY($n) by a guessed array length; partitions \
                        are pruned only when it runs.";
         assert_eq!(plan.props["Generic Plan"], generic);
         assert_eq!(plan.facts().generic_plan_reason.as_deref(), Some(generic));
-        mark_planned_text(&mut plan, "7");
+        mark_planned_text(&mut plan, "7").unwrap();
         assert_eq!(
             plan.props[PLANNED_TEXT],
             "Planned from the text pg_stat_statements keeps, in which the application's constants are $n placeholders \
