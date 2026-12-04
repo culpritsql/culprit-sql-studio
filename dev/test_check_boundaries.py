@@ -2945,7 +2945,9 @@ class SemanticBoundaryTests(unittest.TestCase):
                 path = root / file
                 path.parent.mkdir(parents=True)
                 path.write_text(line)
-                with self.assertRaisesRegex(RuntimeError, expected):
+                # Exercise the branch matcher after the ceiling check.
+                with patch.dict(BOUNDARIES.ENGINE_REFERENCE_CEILINGS, {"culprit-workspace": 1}), \
+                        self.assertRaisesRegex(RuntimeError, expected):
                     BOUNDARIES.verify_semantic_boundaries(root)
 
     def test_native_variants_must_stay_with_their_own_engine_in_each_capture_consumer(self):
@@ -3082,7 +3084,7 @@ class SemanticBoundaryTests(unittest.TestCase):
             exec_rs = root / "crates/culprit-workspace/src/execution.rs"
             exec_rs.parent.mkdir(parents=True)
             exec_rs.write_text("fn bad(e: Engine) -> bool { e == Engine::Mssql }\n")
-            with self.assertRaisesRegex(RuntimeError, "Engine:: branch forbidden"):
+            with self.assertRaisesRegex(RuntimeError, r"culprit-workspace: 1 Engine:: reference \(ratchet ceiling 0\)"):
                 BOUNDARIES.verify_semantic_boundaries(root)
             exec_rs.unlink()
 
