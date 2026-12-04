@@ -4,6 +4,7 @@ pub mod capability;
 pub mod cloud_provider;
 pub mod connection_security;
 pub mod dialect;
+pub mod disclosure;
 pub mod engine;
 mod engine_facts;
 pub mod engine_owners;

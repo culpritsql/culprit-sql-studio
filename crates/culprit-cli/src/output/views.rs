@@ -1,5 +1,6 @@
 use culprit_checks::plan_presentation::PlanInput;
 use culprit_core::{LiveState, PlanNode, ResultSet, Severity, format, t};
+use culprit_model::disclosure::{SqlDisclosure, project_insights, publish_plan};
 use culprit_plans::view::{StepShare, hottest_step_in};
 use serde_json::{Value, json};
 
@@ -33,6 +34,18 @@ impl Out {
         found: &culprit_core::PlanInsights,
         stated_share: impl Fn(&culprit_core::PlanInsight) -> Option<f64>,
     ) {
+        let policy = SqlDisclosure::redacted(view.policy().grammar());
+        let published = match publish_plan(view.wire(), policy) {
+            Ok(plan) => plan,
+            Err(error) => return self.error(&error),
+        };
+        let view = match culprit_core::engines::PlanView::open(&published, view.policy()) {
+            Ok(view) => view,
+            Err(error) => return self.error(&error),
+        };
+        let mut published_insights = found.clone();
+        project_insights(&mut published_insights, policy);
+        let found = &published_insights;
         let input = PlanInput::from_view(view);
         let plan = view.wire();
         if self.format == Format::Json {

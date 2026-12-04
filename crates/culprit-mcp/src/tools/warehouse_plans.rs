@@ -118,7 +118,9 @@ impl CulpritMcp {
             return Err(DeliveryProblem::DestinationChanged.error().into());
         }
         let (plan, collected_until, limitations) = extract_verified_plan(&report, &reference)?;
-        let mut insights_view = crate::view::plan_insights_in(self.ws.plan_view(&plan)?)?;
+        let view = self.ws.plan_view(&plan)?;
+        let policy = culprit_model::disclosure::SqlDisclosure::redacted(view.policy().grammar());
+        let mut insights_view = crate::view::plan_insights_in(view, policy)?;
         insights_view["collected_until"] = Value::String(collected_until);
         insights_view["qualifications"] = json!(report.qualifications);
         insights_view["limitations"] = json!(limitations);
@@ -225,7 +227,9 @@ impl CulpritMcp {
             "collected_until_b": collected_b,
             "changes_total": diff.changes.len(),
             "changes": changes,
-            "plan_b_insights": crate::view::plan_insights_in(after)?["insights"],
+            "plan_b_insights": crate::view::plan_insights_in(
+                after, culprit_model::disclosure::SqlDisclosure::redacted(after.policy().grammar()),
+            )?["insights"],
             "qualifications": rep_b.qualifications,
         });
         let output = super::response::bounded_tool_result(output)?;

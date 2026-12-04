@@ -43,6 +43,11 @@ impl Out {
     }
 
     pub fn drift(&self, drift: &Drift) {
+        let drift = match super::disclosure::drift(drift) {
+            Ok(drift) => drift,
+            Err(error) => return self.error(&error),
+        };
+        let drift = &drift;
         if self.format == Format::Json {
             return self.json(&json!(drift));
         }

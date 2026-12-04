@@ -10,6 +10,7 @@ mod locks;
 mod statement_context;
 mod warehouse;
 pub use warehouse::WarehouseDelegation;
+mod disclosure;
 mod tools;
 mod view;
 mod waits_view;

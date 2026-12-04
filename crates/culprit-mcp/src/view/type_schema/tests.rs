@@ -46,7 +46,11 @@ fn native_type_units_and_current_clock_survive_the_compact_plan_projection() {
     plan.set_current_type_schema(Some(Box::new(schema()))).unwrap();
     let roster = culprit_portable_roster::builtin_roster();
     let view = culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap();
-    let output = super::super::plan_in(view).unwrap();
+    let output = super::super::plan_in(
+        view,
+        super::super::test_policy(roster.require(&view.id()).unwrap(), culprit_workspace::AgentAccess::Query),
+    )
+    .unwrap();
     let context = &output["current_type_schema"];
     assert_eq!(context["observed_at"], "2026-11-19T12:00:00Z");
     assert_eq!(context["types"][0]["columns"][0]["max_length_bytes"], -1);

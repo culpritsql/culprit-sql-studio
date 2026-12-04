@@ -3,6 +3,7 @@
 #[cfg(test)]
 use culprit_core::{WarehouseAzureProfile, engines::ids};
 
+mod disclosure;
 mod request_policy;
 pub use request_policy::{PublicOrigin, RequestRefusal};
 
@@ -17,7 +18,6 @@ use culprit_core::{
 };
 use culprit_model::plan::{WireDepth, WireShape};
 use culprit_plans::PlanDiff;
-use culprit_plans::export::{export_diff_in, export_plan_in};
 use culprit_plans::{PlanReadError, PlanScope, PlanSource};
 use culprit_portable_roster::{AnyNativePlan, ExtendedEventsBatch, PLAN_REGISTRATIONS};
 use culprit_read::cancellation::CollectionCancellation;
@@ -259,7 +259,7 @@ impl ArchiveWebApp {
                         }
                         respond_result(
                             culprit_core::i18n::scope_async(lang, async {
-                                let report = self.incidents.window(&envelope.request, cancellation).await?;
+                                let mut report = self.incidents.window(&envelope.request, cancellation).await?;
                                 self.roster.admit_value(&report)?;
                                 let database = Some(envelope.request.resource.database.clone());
                                 let blocking = report
@@ -276,6 +276,11 @@ impl ArchiveWebApp {
                                             culprit_core::telemetry::DeliveryProblem::DestinationChanged.error()
                                         );
                                     }
+                                }
+                                if let Some(schema) =
+                                    report.telemetry.as_mut().and_then(|telemetry| telemetry.schema.as_mut())
+                                {
+                                    disclosure::schema(schema);
                                 }
                                 Ok(report)
                             })
@@ -294,12 +299,13 @@ impl ArchiveWebApp {
                         }
                         respond_result(
                             culprit_core::i18n::scope_async(lang, async {
-                                let report = self.incidents.artifacts(&envelope.request, cancellation).await?;
-                                for record in &report.records {
+                                let mut report = self.incidents.artifacts(&envelope.request, cancellation).await?;
+                                for record in &mut report.records {
                                     self.roster.require(&record.engine)?;
-                                    for plan in record.artifacts.iter().filter_map(|artifact| artifact.plan.as_deref())
+                                    for plan in
+                                        record.artifacts.iter_mut().filter_map(|artifact| artifact.plan.as_deref_mut())
                                     {
-                                        plan_scope(&self.roster).open(plan)?;
+                                        *plan = disclosure::plan(plan, &self.roster)?;
                                     }
                                 }
                                 Ok(report)
@@ -319,8 +325,10 @@ impl ArchiveWebApp {
                         let res = run_blocking(move || {
                             culprit_core::i18n::scope(&lang, || {
                                 let plans = plan_scope(&roster);
-                                culprit_plans::read_plan_in(&req.text, PlanSource::Detect, true, plans, |_, _| {})
-                                    .map_err(PlanReadError::into_error)
+                                let plan =
+                                    culprit_plans::read_plan_in(&req.text, PlanSource::Detect, true, plans, |_, _| {})
+                                        .map_err(PlanReadError::into_error)?;
+                                disclosure::plan(&plan, &roster)
                             })
                         })
                         .await;
@@ -339,12 +347,13 @@ impl ArchiveWebApp {
                             culprit_core::i18n::scope(&lang, || {
                                 let plans = plan_scope(&roster);
                                 let [a, b] = decode_plan_pair(&plans, &req.a, &req.b)?;
-                                culprit_plans::compare_in(
+                                let diff = culprit_plans::compare_in(
                                     (&a, &req.name_a),
                                     (&b, &req.name_b),
                                     culprit_plans::CompareCatalogs::default(),
                                     plans,
-                                )
+                                )?;
+                                disclosure::diff(diff, &a, &roster)
                             })
                         })
                         .await;
@@ -360,12 +369,7 @@ impl ArchiveWebApp {
                         let lang = lang.to_string();
                         let roster = self.roster.clone();
                         let res = run_blocking(move || -> Result<ExportFile> {
-                            culprit_core::i18n::scope(&lang, || {
-                                let plans = plan_scope(&roster);
-                                let plan: Plan = WireShape::new(req.plan.get().as_bytes(), WireDepth::Saved)?
-                                    .decode_in(&plans, None)?;
-                                export_plan_in(&plan, &req.title, req.format, &req.options, &exported_at(), plans)
-                            })
+                            culprit_core::i18n::scope(&lang, || disclosure::export_plan(req, &roster))
                         })
                         .await;
                         respond_result(res)
@@ -380,19 +384,7 @@ impl ArchiveWebApp {
                         let lang = lang.to_string();
                         let roster = self.roster.clone();
                         let res = run_blocking(move || -> Result<ExportFile> {
-                            culprit_core::i18n::scope(&lang, || {
-                                let plans = plan_scope(&roster);
-                                let [a, b] = decode_plan_pair(&plans, &req.a, &req.b)?;
-                                export_diff_in(
-                                    (&a, &req.name_a),
-                                    (&b, &req.name_b),
-                                    culprit_plans::CompareCatalogs::default(),
-                                    req.format,
-                                    &req.options,
-                                    &exported_at(),
-                                    plans,
-                                )
-                            })
+                            culprit_core::i18n::scope(&lang, || disclosure::export_diff(req, &roster))
                         })
                         .await;
                         respond_result(res)
@@ -908,36 +900,29 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn full_roster_plan_front_doors_keep_the_legacy_wire_values() {
+    async fn public_plan_exports_withhold_literals_when_the_request_asks_for_original_text() {
         let app = test_app(test_options());
-        let plan = fixture_parse_plan(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#).unwrap();
+        let plan = fixture_parse_plan(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders","Filter":"(secret = 'fixture_private_value' AND enabled = true)"}}"#).unwrap();
         let other = fixture_parse_plan("QUERY PLAN\n`--SCAN orders").unwrap();
         let roster = culprit_portable_roster::builtin_roster();
-        let scope = plan_scope(&roster);
-        let diff = culprit_plans::compare_in((&plan, "a"), (&other, "b"), Default::default(), scope).unwrap();
-        let export = culprit_plans::export::export_plan_in(
-            &plan,
-            "orders",
-            ExportFormat::Native,
-            &ExportOptions::default(),
-            &exported_at(),
-            scope,
-        )
-        .unwrap();
+        let diff =
+            culprit_plans::compare_in((&plan, "a"), (&other, "b"), Default::default(), plan_scope(&roster)).unwrap();
+        let expected = serde_json::to_value(diff).unwrap();
         let headers = BTreeMap::from([
             ("host".into(), "127.0.0.1:8080".into()),
             ("content-type".into(), "application/json".into()),
         ]);
-        for (endpoint, request, expected) in [
+        for (endpoint, request, status) in [
+            ("diff", serde_json::json!({"a":plan,"b":other,"nameA":"a","nameB":"b"}), 200),
             (
-                "diff",
-                serde_json::json!({"a":plan,"b":other,"nameA":"a","nameB":"b"}),
-                serde_json::to_vec(&diff).unwrap(),
+                "export-plan",
+                serde_json::json!({"plan":plan,"title":"fixture_private_value","format":"markdown","options":{"redact":false,"notes":[]}}),
+                200,
             ),
             (
                 "export-plan",
-                serde_json::json!({"plan":plan,"title":"orders","format":"native","options":{}}),
-                serde_json::to_vec(&export).unwrap(),
+                serde_json::json!({"plan":plan,"title":"fixture_private_value","format":"native","options":{"redact":false,"notes":[]}}),
+                400,
             ),
         ] {
             let body = serde_json::to_vec(&request).unwrap();
@@ -951,8 +936,14 @@ mod tests {
                     &Default::default(),
                 )
                 .await;
-            assert_eq!(response.status, 200, "{endpoint}");
-            assert_eq!(response.body, expected, "{endpoint}");
+            assert_eq!(response.status, status, "{endpoint}");
+            let json: serde_json::Value = serde_json::from_slice(&response.body).unwrap();
+            assert!(!json.to_string().contains("fixture_private_value"), "{endpoint}: {json}");
+            if endpoint == "diff" {
+                for key in ["same_shape", "matches", "only_a", "only_b", "cost_a", "cost_b"] {
+                    assert_eq!(json[key], expected[key], "{key}");
+                }
+            }
         }
     }
 

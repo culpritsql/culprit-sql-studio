@@ -255,6 +255,90 @@ async fn unredacted_export_requires_query_access_before_selecting_a_report() {
     host.assert_source_free();
 }
 
+#[tokio::test]
+async fn saved_tools_publish_the_same_evidence_after_query_access_is_removed() {
+    let host = Host::new();
+    let server = host.standard_server_with_warehouse();
+    add_shop(&server);
+    let mut report: Report = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.report.json")).unwrap();
+    const CANARY: &str = "fixture_disclosure_value";
+    let query = &mut report.snapshot.workload.as_mut().unwrap().queries[0];
+    query.text = format!("SELECT * FROM orders WHERE token = '{CANARY}' AND enabled = TRUE");
+    query.parameters = Some(CANARY.into());
+    let query_id = query.id.clone();
+    let finding = &mut report.findings[0];
+    finding.title = format!("Finding quotes {CANARY}");
+    let finding_id = finding.id.clone();
+    let table = {
+        let column = &mut report.snapshot.columns[0];
+        column.default = Some(format!("'{CANARY}'"));
+        format!("{}.{}", column.schema, column.table)
+    };
+    reports::save(&server.ws.connection_reports_dir("shop"), &report).unwrap();
+
+    let tools = [
+        ("findings", json!({"connection":"shop", "limit":100})),
+        ("finding", json!({"connection":"shop", "id":finding_id})),
+        ("query", json!({"connection":"shop", "query_id":query_id})),
+        ("schema", json!({"connection":"shop", "table":table})),
+        ("export_finding", json!({"connection":"shop", "finding_id":finding_id, "redact":true})),
+    ];
+    let mut query_grant = Vec::new();
+    server.ws.set_agent_access("shop", AgentAccess::Query).unwrap();
+    for (name, args) in &tools {
+        let reply = server.handle("contract", name, args.as_object().unwrap().clone()).await;
+        assert_ne!(reply.is_error, Some(true), "{name}: {}", body(&reply));
+        query_grant.push(body(&reply));
+    }
+    server.ws.set_agent_access("shop", AgentAccess::Stats).unwrap();
+    for ((name, args), full) in tools.iter().zip(query_grant) {
+        let reply = server.handle("contract", name, args.as_object().unwrap().clone()).await;
+        assert_ne!(reply.is_error, Some(true), "{name}: {}", body(&reply));
+        let limited = body(&reply);
+        assert!(!limited.to_string().contains(CANARY), "{name}: {limited}");
+        match *name {
+            "findings" => {
+                let facts = |value: &Value| {
+                    value["findings"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|finding| {
+                            json!([finding["id"], finding["severity"], finding["confidence"], finding["category"]])
+                        })
+                        .collect::<Vec<_>>()
+                };
+                assert!(full.to_string().contains(CANARY));
+                assert_eq!(facts(&limited), facts(&full));
+            }
+            "finding" => {
+                assert!(full.to_string().contains(CANARY));
+                for key in ["id", "severity", "confidence", "category", "query_ids"] {
+                    assert_eq!(limited[key], full[key]);
+                }
+            }
+            "query" => {
+                assert!(full["query"]["text"].as_str().unwrap().contains(CANARY));
+                assert!(!limited["query"]["text"].as_str().unwrap().contains("TRUE"));
+                for key in ["id", "executions", "total_ms", "costs"] {
+                    assert_eq!(limited["query"][key], full["query"][key]);
+                }
+            }
+            "schema" => {
+                assert!(full.to_string().contains(CANARY));
+                assert_eq!(limited["table"], full["table"]);
+                assert_eq!(limited["columns"].as_array().unwrap().len(), full["columns"].as_array().unwrap().len());
+            }
+            "export_finding" => {
+                assert_eq!(limited, full);
+                assert!(limited["markdown"].as_str().unwrap().contains(finding_id.as_str()));
+            }
+            _ => unreachable!(),
+        }
+    }
+    host.assert_source_free();
+}
+
 async fn assert_replacement_is_never_opened(
     host: &Host,
     tool: &str,

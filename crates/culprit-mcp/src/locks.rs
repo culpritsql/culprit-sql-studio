@@ -72,7 +72,7 @@ pub fn blocking(live: &LiveState) -> Value {
     response
 }
 
-pub fn deadlocks(report: &DeadlockReport) -> Value {
+pub fn deadlocks(report: &DeadlockReport, policy: culprit_model::disclosure::SqlDisclosure) -> Value {
     let database_scope = report.has_database_scope();
     json!({
         "source": report.source,
@@ -93,15 +93,15 @@ pub fn deadlocks(report: &DeadlockReport) -> Value {
             "at": d.at,
             "pattern": d.pattern,
             "objects": d.objects,
-            "headline": d.headline,
-            "explanation": d.explanation,
+            "headline": policy.opaque(&d.headline),
+            "explanation": policy.opaque(&d.explanation),
             "processes": d.processes.iter().map(|p| json!({
                 "session": p.session,
                 "rolled_back": p.victim,
                 "application": p.application,
                 "login": p.login,
                 "isolation": p.isolation,
-                "statement": p.statement.as_deref().map(clip),
+                "statement": p.statement.as_deref().map(|sql| clip(&policy.sql(sql))),
             })).collect::<Vec<_>>(),
             "locks": d.resources.iter().map(|r| json!({
                 "kind": r.kind,
@@ -110,7 +110,13 @@ pub fn deadlocks(report: &DeadlockReport) -> Value {
                 "held_by": r.holders.iter().map(|h| json!({ "process": h.process, "mode": h.mode })).collect::<Vec<_>>(),
                 "wanted_by": r.waiters.iter().map(|h| json!({ "process": h.process, "mode": h.mode })).collect::<Vec<_>>(),
             })).collect::<Vec<_>>(),
-            "fixes": d.fixes,
+            "fixes": d.fixes.iter().map(|fix| json!({
+                "title": policy.opaque(&fix.title),
+                "detail": policy.opaque(&fix.detail),
+                "sql": fix.sql.as_deref().map(|sql| policy.sql(sql)),
+                "finding": fix.finding,
+                "kind": fix.kind,
+            })).collect::<Vec<_>>(),
         })).collect::<Vec<_>>(),
     })
 }
@@ -118,6 +124,12 @@ pub fn deadlocks(report: &DeadlockReport) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn test_policy() -> culprit_model::disclosure::SqlDisclosure {
+        let roster = culprit_portable_roster::builtin_roster();
+        let engine = roster.require(&culprit_core::engine_ids::POSTGRES).unwrap();
+        culprit_model::disclosure::SqlDisclosure::redacted(engine.grammar())
+    }
 
     #[test]
     fn shared_and_unresolved_deadlock_history_never_becomes_a_database_count() {
@@ -143,7 +155,7 @@ mod tests {
                     note: Some("Original source limitation".into()),
                     ..Default::default()
                 };
-                let response = deadlocks(&report);
+                let response = deadlocks(&report, test_policy());
                 assert_eq!(response["scope"], json!(scope));
                 for field in ["count", "counted", "counted_since"] {
                     assert!(response[field].is_null(), "unqualified database {field}");
@@ -166,7 +178,7 @@ mod tests {
             counted_since: Some("2026-11-01T00:00:00Z".into()),
             ..Default::default()
         };
-        let response = deadlocks(&report);
+        let response = deadlocks(&report, test_policy());
         assert_eq!(response["scope"], "database");
         assert_eq!(response["count"], 0);
         assert_eq!(response["counted"], 72.0);

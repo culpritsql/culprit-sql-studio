@@ -1,14 +1,15 @@
 //! Compact, agent-shaped JSON for reports, plans, sessions and result sets. Long database text is clipped so a single
 //! tool result never floods the agent's context.
 
-use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use culprit_core::engines::PlanView;
 use culprit_core::{
     BlockNode, Category, Changes, Error, Finding, LiveState, Plan, PlanNode, QueryStat, Report, Result, ResultSet,
-    Session, Severity, Workload, dialect::GrammarProfile, format, redact::redact_sql_for_grammar,
+    Session, Severity, Workload, format,
 };
+use culprit_model::disclosure::{SqlDisclosure, SqlFragment};
+#[cfg(test)]
 use culprit_workspace::AgentAccess;
 use serde_json::{Value, json};
 
@@ -102,7 +103,13 @@ pub fn next_tool_in(key: culprit_core::TileKey, profile: &culprit_core::Profile)
     })
 }
 
-pub fn findings(report: &Report, category: Option<Category>, min: Severity, limit: usize) -> Value {
+pub fn findings(
+    report: &Report,
+    category: Option<Category>,
+    min: Severity,
+    limit: usize,
+    policy: SqlDisclosure,
+) -> Value {
     let matching: Vec<&Finding> =
         report.findings.iter().filter(|f| category.is_none_or(|c| f.category == c) && f.severity >= min).collect();
     let shown: Vec<Value> = matching
@@ -114,8 +121,8 @@ pub fn findings(report: &Report, category: Option<Category>, min: Severity, limi
                 "severity": f.severity,
                 "confidence": f.confidence,
                 "category": f.category,
-                "title": f.title,
-                "impact": f.impact.label,
+                "title": policy.opaque(&f.title),
+                "impact": policy.opaque(&f.impact.label),
                 "db_time_pct": f.impact.db_time_share.map(pct),
                 "inactive": f.inactive.then_some(true),
             })
@@ -134,7 +141,7 @@ pub fn findings(report: &Report, category: Option<Category>, min: Severity, limi
     })
 }
 
-pub fn lint_sql(report: &Report, findings: &[Finding]) -> Value {
+pub fn lint_sql(report: &Report, findings: &[Finding], policy: SqlDisclosure) -> Value {
     let shown: Vec<Value> = findings
         .iter()
         .map(|f| {
@@ -143,16 +150,16 @@ pub fn lint_sql(report: &Report, findings: &[Finding]) -> Value {
                 "severity": f.severity,
                 "confidence": f.confidence,
                 "category": f.category,
-                "title": f.title,
-                "summary": f.summary,
-                "impact": f.impact.label,
+                "title": policy.opaque(&f.title),
+                "summary": policy.opaque(&f.summary),
+                "impact": policy.opaque(&f.impact.label),
                 "fix": f.fix.as_ref().map(|x| json!({
-                    "summary": x.summary,
-                    "sql": x.sql,
-                    "cost": x.cost,
+                    "summary": policy.opaque(&x.summary),
+                    "sql": x.sql.as_deref().map(|sql| policy.sql(sql)),
+                    "cost": x.cost.as_deref().map(|cost| policy.opaque(cost)),
                 })),
-                "fix_sql": f.fix.as_ref().and_then(|x| x.sql.as_deref()),
-                "verify": f.verify,
+                "fix_sql": f.fix.as_ref().and_then(|x| x.sql.as_deref()).map(|sql| policy.sql(sql)),
+                "verify": f.verify.iter().map(|text| policy.opaque(text)).collect::<Vec<_>>(),
             })
         })
         .collect();
@@ -165,20 +172,25 @@ pub fn lint_sql(report: &Report, findings: &[Finding]) -> Value {
     })
 }
 
-pub fn finding_in(report: &culprit_core::ResolvedReport<'_>, f: &Finding) -> Result<Value> {
+pub fn finding_in(report: &culprit_core::ResolvedReport<'_>, f: &Finding, policy: SqlDisclosure) -> Result<Value> {
+    let brief = if policy.allows_original() {
+        json!(culprit_workspace::agent_brief_in(report, f)?)
+    } else {
+        json!(policy.opaque(&f.summary))
+    };
     Ok(json!({
         "id": f.id,
-        "title": f.title,
+        "title": policy.opaque(&f.title),
         "severity": f.severity,
         "confidence": f.confidence,
         "category": f.category,
         "query_ids": f.queries.iter().map(|q| q.id.as_str()).collect::<Vec<_>>(),
-        "fix_sql": f.fix.as_ref().and_then(|x| x.sql.as_deref()),
-        "brief": culprit_workspace::agent_brief_in(report, f)?,
+        "fix_sql": f.fix.as_ref().and_then(|x| x.sql.as_deref()).map(|sql| policy.sql(sql)),
+        "brief": brief,
     }))
 }
 
-fn query_row(w: &Workload, q: &QueryStat) -> Value {
+fn query_row(w: &Workload, q: &QueryStat, policy: SqlDisclosure) -> Value {
     // Share, runs a day and average as every surface states them (`Workload::cost_of`): over Culprit's scans where they
     // measured it (`measured_over`), with the source's totals beside them where those differ twofold (`totals`).
     let cost = w.cost_of(q);
@@ -204,11 +216,11 @@ fn query_row(w: &Workload, q: &QueryStat) -> Value {
         "variant_family": q.variant_family,
         "plans": q.plans.len().max(usize::from(q.plan.is_some())),
         "object": q.object_name,
-        "text": clip(&q.text, TEXT_SHORT),
+        "text": clip(&policy.sql(&q.text), TEXT_SHORT),
     })
 }
 
-pub fn top_queries(report: &Report, by: TopBy, limit: usize) -> Value {
+pub fn top_queries(report: &Report, by: TopBy, limit: usize, policy: SqlDisclosure) -> Value {
     let Some(w) = report.snapshot.workload.as_ref() else {
         let note = report.summary.no_workload.clone().unwrap_or_else(|| "This scan has no query history.".into());
         return json!({ "scan": scan_header(report), "queries": [], "note": note });
@@ -224,15 +236,8 @@ pub fn top_queries(report: &Report, by: TopBy, limit: usize) -> Value {
     queries.sort_by(|a, b| key(b).total_cmp(&key(a)));
     json!({
         "scan": scan_header(report),
-        "queries": queries.into_iter().take(limit).map(|q| query_row(w, q)).collect::<Vec<_>>(),
+        "queries": queries.into_iter().take(limit).map(|q| query_row(w, q, policy)).collect::<Vec<_>>(),
     })
-}
-
-fn query_sql<'a>(text: &'a str, grammar: &GrammarProfile, access: AgentAccess) -> Cow<'a, str> {
-    match access {
-        AgentAccess::Query => Cow::Borrowed(text),
-        AgentAccess::Stats | AgentAccess::Off => Cow::Owned(redact_sql_for_grammar(text, grammar)),
-    }
 }
 
 pub(super) fn no_query_history() -> Error {
@@ -250,28 +255,34 @@ fn select_query<'a>(report: &'a Report, id: &str) -> Result<(&'a Workload, &'a Q
     Ok((workload, query))
 }
 
-pub fn query_in(report: &Report, id: &str, access: AgentAccess, roster: &culprit_core::Roster) -> Result<Value> {
+pub fn query_at_publication(
+    report: &Report,
+    id: &str,
+    policy: SqlDisclosure,
+    roster: &culprit_core::Roster,
+) -> Result<Value> {
     query_with(
         report,
         id,
-        access,
-        || Ok(culprit_workspace::resolve_report(report, roster)?.snapshot().engine().grammar()),
-        |plan| Ok(plan_summary_in(PlanView::resolve(plan, roster)?)),
+        || {
+            let engine = culprit_workspace::resolve_report(report, roster)?.snapshot().engine();
+            Ok(policy.for_owner(&engine.id(), engine.grammar()))
+        },
+        |plan| Ok(plan_summary_in(PlanView::resolve(plan, roster)?, policy)),
     )
 }
 
 fn query_with(
     report: &Report,
     id: &str,
-    access: AgentAccess,
-    grammar: impl FnOnce() -> Result<&'static GrammarProfile>,
+    policy: impl FnOnce() -> Result<SqlDisclosure>,
     summarize: impl FnOnce(&Plan) -> Result<Value>,
 ) -> Result<Value> {
     let (w, q) = select_query(report, id)?;
-    let mut row = query_row(w, q);
-    let grammar = grammar()?;
-    row["text"] = json!(clip(&query_sql(&q.text, grammar, access), TEXT_FULL));
-    row["parameters"] = json!(q.parameters.as_deref().map(|sql| query_sql(sql, grammar, access)));
+    let policy = policy()?;
+    let mut row = query_row(w, q, policy);
+    row["text"] = json!(clip(&policy.sql(&q.text), TEXT_FULL));
+    row["parameters"] = json!(q.parameters.as_deref().map(|text| policy.project(SqlFragment::Literal(text))));
     row["executions"] = json!(q.executions);
     row["total_ms"] = json!(round(q.total_time_ms, 1));
     row["stddev_ms"] = json!(q.stddev_time_ms.map(|v| round(v, 3)));
@@ -292,7 +303,7 @@ fn query_with(
                 "min_ms": ms(p.min_time_ms),
                 "max_ms": ms(p.max_time_ms),
                 "stddev_ms": ms(p.stddev_time_ms),
-                "compiled_for": p.compiled.as_deref().filter(|_| access == AgentAccess::Query),
+                "compiled_for": p.compiled.as_deref().filter(|_| policy.allows_original()),
                 "last_seen": p.last_seen,
                 "forced": p.is_forced,
             }))
@@ -305,23 +316,28 @@ fn query_with(
             .findings
             .iter()
             .filter(|f| f.queries.iter().any(|r| r.id == id))
-            .map(|f| json!({ "id": f.id, "title": f.title, "severity": f.severity }))
+            .map(|f| json!({ "id": f.id, "title": policy.opaque(&f.title), "severity": f.severity }))
             .collect::<Vec<_>>()
     );
     Ok(json!({ "scan": scan_header(report), "query": row }))
 }
 
-fn plan_summary_in(view: PlanView<'_>) -> Value {
+fn plan_summary_in(view: PlanView<'_>, policy: SqlDisclosure) -> Value {
     plan_summary_with(
         view.wire(),
         culprit_plans::view::hottest_step_in(culprit_checks::plan_presentation::PlanInput::from_view(view).portable()),
+        plan_disclosure(view, policy),
     )
 }
 
-fn plan_summary_with(plan: &Plan, hot: Option<(&PlanNode, culprit_plans::view::StepShare)>) -> Value {
+fn plan_summary_with(
+    plan: &Plan,
+    hot: Option<(&PlanNode, culprit_plans::view::StepShare)>,
+    policy: SqlDisclosure,
+) -> Value {
     json!({
         "kind": plan.kind,
-        "hottest": hot.map(|(node, _)| node_label(node)),
+        "hottest": hot.map(|(node, _)| node_label(node, policy)),
         "hottest_cost_pct": hot.map(|(_, share)| pct(share.fraction())),
         "warnings": warnings(plan),
     })
@@ -339,8 +355,8 @@ fn warnings(plan: &Plan) -> Vec<String> {
     all.into_iter().map(|w| w.label()).collect()
 }
 
-fn node_label(node: &PlanNode) -> String {
-    let mut label = node.op.clone();
+fn node_label(node: &PlanNode, policy: SqlDisclosure) -> String {
+    let mut label = if policy.allows_original() { node.op.clone() } else { format!("{:?}", node.kind) };
     if let Some(object) = &node.object {
         label.push(' ');
         label.push_str(object);
@@ -351,24 +367,44 @@ fn node_label(node: &PlanNode) -> String {
     label
 }
 
-fn plan_tree_in(view: PlanView<'_>) -> String {
-    culprit_plans::format_plan_tree_in(culprit_checks::plan_presentation::PlanInput::from_view(view).portable())
+fn plan_disclosure(view: PlanView<'_>, policy: SqlDisclosure) -> SqlDisclosure {
+    policy.for_owner(&view.id(), view.policy().grammar())
 }
 
-pub fn plan_insights_in(view: PlanView<'_>) -> culprit_core::Result<Value> {
+fn plan_tree_in(view: PlanView<'_>, policy: SqlDisclosure) -> String {
+    let policy = plan_disclosure(view, policy);
+    let format = |plan| {
+        culprit_plans::format_plan_tree_in(culprit_checks::plan_presentation::PlanInput::from_view(plan).portable())
+    };
+    if policy.allows_original() {
+        return format(view);
+    }
+
+    let Ok(published) = culprit_model::disclosure::publish_plan(view.wire(), policy) else {
+        return "…".into();
+    };
+    match PlanView::open(&published, view.policy()) {
+        Ok(view) => format(view),
+        Err(_) => "…".into(),
+    }
+}
+
+pub fn plan_insights_in(view: PlanView<'_>, policy: SqlDisclosure) -> culprit_core::Result<Value> {
     let admitted = culprit_checks::plan_presentation::insight_set_in(view)?;
-    Ok(plan_insights_with(view, admitted.insights(), |insight| admitted.stated_share(insight)))
+    Ok(plan_insights_with(view, admitted.insights(), policy, |insight| admitted.stated_share(insight)))
 }
 
-pub fn prepared_plan_insights(plan: &culprit_workspace::PreparedPlan) -> Value {
-    plan_insights_with(plan.view(), plan.insights(), |insight| plan.stated_share(insight))
+pub fn prepared_plan_insights(plan: &culprit_workspace::PreparedPlan, policy: SqlDisclosure) -> Value {
+    plan_insights_with(plan.view(), plan.insights(), policy, |insight| plan.stated_share(insight))
 }
 
 fn plan_insights_with(
     view: PlanView<'_>,
     found: &culprit_core::PlanInsights,
+    policy: SqlDisclosure,
     stated_share: impl Fn(&culprit_core::PlanInsight) -> Option<f64>,
 ) -> Value {
+    let policy = plan_disclosure(view, policy);
     let plan = view.wire();
     json!({
         "engine": plan.engine,
@@ -380,34 +416,34 @@ fn plan_insights_with(
             // ranks by its own weight, the plan has no costs or is cheap, or the step's cost rests on a guess.
             "impact": stated_share(i).map(|s| round(s, 3)),
             "operators": i.nodes,
-            "title": i.title,
-            "detail": i.detail,
-            "fix": i.fix,
-            "fix_sql": i.fix_sql,
-            "verify": i.verify,
+            "title": policy.opaque(&i.title),
+            "detail": policy.opaque(&i.detail),
+            "fix": policy.opaque(&i.fix),
+            "fix_sql": i.fix_sql.as_deref().map(|sql| policy.sql(sql)),
+            "verify": policy.opaque(&i.verify),
         })).collect::<Vec<_>>(),
-        "note": found.note,
-        "tree": plan_tree_in(view),
+        "note": found.note.as_deref().map(|text| policy.opaque(text)),
+        "tree": plan_tree_in(view, policy),
     })
 }
 
-pub fn plan_in(view: PlanView<'_>) -> culprit_core::Result<Value> {
+pub fn plan_in(view: PlanView<'_>, policy: SqlDisclosure) -> culprit_core::Result<Value> {
     let admitted = culprit_checks::plan_presentation::insight_set_in(view)?;
-    Ok(plan_with_insights(view, admitted.insights()))
+    Ok(plan_with_insights(view, admitted.insights(), policy))
 }
 
-pub fn prepared_plan(plan: &culprit_workspace::PreparedPlan) -> Value {
+pub fn prepared_plan(plan: &culprit_workspace::PreparedPlan, policy: SqlDisclosure) -> Value {
     let found = plan.insights();
-    let mut value = plan_with_insights(plan.view(), found);
+    let mut value = plan_with_insights(plan.view(), found, policy);
     if let Some(note) = plan.acquisition_note() {
-        value["note"] = json!(note);
+        value["note"] = json!(policy.opaque(note));
     }
     value
 }
 
-fn plan_with_insights(view: PlanView<'_>, found: &culprit_core::PlanInsights) -> Value {
+fn plan_with_insights(view: PlanView<'_>, found: &culprit_core::PlanInsights, policy: SqlDisclosure) -> Value {
     let plan = view.wire();
-    let mut value = plan_value(view, found);
+    let mut value = plan_value(view, found, policy);
     if let Some(summary) = culprit_core::actual::actual_summary_in(view) {
         value["actual"] = json!({
             "elapsed_ms": summary.elapsed_ms.map(|v| round(v, 1)),
@@ -429,15 +465,21 @@ fn plan_with_insights(view: PlanView<'_>, found: &culprit_core::PlanInsights) ->
     value
 }
 
-pub fn progress_in(
+pub fn progress_at_publication(
     progress: &culprit_core::QueryProgress,
     plan: Option<PlanView<'_>>,
-    grammar: &GrammarProfile,
-    access: AgentAccess,
+    policy: SqlDisclosure,
 ) -> Value {
-    let tree = plan.map(plan_tree_in);
-    let label =
-        |id: u32| progress.plan.as_ref().and_then(|p| p.nodes().into_iter().find(|n| n.id == id).map(node_label));
+    let tree = plan.map(|view| plan_tree_in(view, policy));
+    let label = |id: u32| {
+        plan.and_then(|view| {
+            view.wire()
+                .nodes()
+                .into_iter()
+                .find(|node| node.id == id)
+                .map(|node| node_label(node, plan_disclosure(view, policy)))
+        })
+    };
     json!({
         "session": progress.session,
         "running": progress.running,
@@ -456,8 +498,8 @@ pub fn progress_in(
         "phase_percent_basis": progress.phase_percent_basis,
         "request_key": progress.request_key,
         "session_context": progress.session_context,
-        "current_work": progress.current_work,
-        "current_work_report": progress.current_work_report,
+        "current_work": progress.current_work.as_ref().filter(|_| policy.allows_original()),
+        "current_work_report": progress.current_work_report.as_ref().filter(|_| policy.allows_original()),
         "busiest_operator": progress.hot_node.and_then(label),
         "operators": progress.nodes.iter().map(|n| json!({
             "id": n.node_id,
@@ -467,8 +509,8 @@ pub fn progress_in(
             "estimated_rows": round(n.est_rows, 0),
         })).collect::<Vec<_>>(),
         "plan": tree,
-        "note": progress.note,
-        "statement": progress.statement.as_deref().map(|s| clip(&query_sql(s, grammar, access), 2000)),
+        "note": progress.note.as_deref().map(|text| policy.opaque(text)),
+        "statement": progress.statement.as_deref().map(|sql| clip(&policy.sql(sql), 2000)),
     })
 }
 
@@ -480,21 +522,24 @@ fn request_page_server_reads(report: &culprit_core::page_server_read_report::Pag
     })
 }
 
-fn plan_value(view: PlanView<'_>, found: &culprit_core::PlanInsights) -> Value {
+fn plan_value(view: PlanView<'_>, found: &culprit_core::PlanInsights, policy: SqlDisclosure) -> Value {
+    let policy = plan_disclosure(view, policy);
     let plan = view.wire();
     json!({
         "insights": found.items.iter().map(|i| json!({
             "rule": i.rule,
             "severity": i.severity,
             "operators": i.nodes,
-            "title": i.title,
+            "title": policy.opaque(&i.title),
         })).collect::<Vec<_>>(),
         "engine": plan.engine,
         "kind": plan.kind,
         "total_cost": round(plan.total_cost, 4),
         "operators": plan.nodes().len(),
-        "virtual_indexes": (!plan.facts().virtual_indexes.is_empty()).then(|| plan.facts().virtual_indexes.join(", ")),
-        "current_type_schema": type_schema::value(view),
+        "virtual_indexes": (!plan.facts().virtual_indexes.is_empty()).then(|| {
+            plan.facts().virtual_indexes.iter().map(|sql| policy.sql(sql)).collect::<Vec<_>>().join(", ")
+        }),
+        "current_type_schema": policy.allows_original().then(|| type_schema::value(view)).flatten(),
         "warnings": warnings(plan),
         "index_hints": plan.index_hints.iter().map(|h| json!({
             "target": h.target,
@@ -503,32 +548,32 @@ fn plan_value(view: PlanView<'_>, found: &culprit_core::PlanInsights) -> Value {
             "include": h.include,
             "estimated_improvement_pct": round(h.impact_pct, 1),
         })).collect::<Vec<_>>(),
-        "tree": plan_tree_in(view),
+        "tree": plan_tree_in(view, policy),
     })
 }
 
-pub(super) fn redact_live_statements(live: &mut LiveState, grammar: &GrammarProfile) {
-    fn redact_session(session: &mut Session, grammar: &GrammarProfile) {
+pub(super) fn redact_live_statements(live: &mut LiveState, policy: SqlDisclosure) {
+    fn redact_session(session: &mut Session, policy: SqlDisclosure) {
         if let Some(sql) = &mut session.sql {
-            *sql = redact_sql_for_grammar(sql, grammar);
+            *sql = policy.sql(sql).into_owned();
         }
     }
 
-    fn redact_node(node: &mut BlockNode, grammar: &GrammarProfile) {
+    fn redact_node(node: &mut BlockNode, policy: SqlDisclosure) {
         if let Some(session) = &mut node.context {
-            redact_session(session, grammar);
+            redact_session(session, policy);
         }
         for child in &mut node.children {
-            redact_node(child, grammar);
+            redact_node(child, policy);
         }
     }
 
     for session in &mut live.sessions {
-        redact_session(session, grammar);
+        redact_session(session, policy);
     }
     if let Some(blocking) = &mut live.blocking {
         for chain in &mut blocking.chains {
-            redact_node(&mut chain.tree, grammar);
+            redact_node(&mut chain.tree, policy);
         }
     }
 }
@@ -588,7 +633,7 @@ pub fn tables(report: &Report) -> Value {
     })
 }
 
-pub fn table(report: &Report, wanted: &str) -> Result<Value> {
+pub fn table_at_publication(report: &Report, wanted: &str, policy: SqlDisclosure) -> Result<Value> {
     let s = &report.snapshot;
     let wanted = bare(wanted);
     let matches: Vec<_> = s
@@ -613,12 +658,12 @@ pub fn table(report: &Report, wanted: &str) -> Result<Value> {
     };
     let (schema, name) = (bare(&t.schema), bare(&t.name));
     let mine = |s2: &str, t2: &str| bare(s2) == schema && bare(t2) == name;
-    let usage = index_usage(report, &schema, &name);
+    let usage = index_usage(report, &schema, &name, policy);
     let columns: Vec<Value> = {
         let mut cols: Vec<_> = s.columns.iter().filter(|c| mine(&c.schema, &c.table)).collect();
         cols.sort_by_key(|c| c.ordinal);
         cols.into_iter()
-            .map(|c| json!({ "name": c.name, "type": c.data_type, "nullable": c.nullable, "default": c.default, "generated": c.generated.then_some(true) }))
+            .map(|c| json!({ "name": c.name, "type": policy.sql(&c.data_type), "nullable": c.nullable, "default": c.default.as_deref().map(|sql| policy.sql(sql)), "generated": c.generated.then_some(true) }))
             .collect()
     };
     let indexes: Vec<Value> = s
@@ -637,7 +682,7 @@ pub fn table(report: &Report, wanted: &str) -> Result<Value> {
                 "columnstore_configuration": columnstore::configuration(s, i),
                 "columns": i.columns,
                 "include": (!i.include.is_empty()).then_some(&i.include),
-                "filter": i.filter,
+                "filter": i.filter.as_deref().map(|sql| policy.sql(sql)),
                 "unique": i.is_unique,
                 "primary_key": i.is_primary_key.then_some(true),
                 "disabled": i.is_disabled.then_some(true),
@@ -727,13 +772,13 @@ pub fn table(report: &Report, wanted: &str) -> Result<Value> {
         out["partition_of"] = json!(parent);
     }
     if !partition_bounds.is_empty() {
-        out["partition_bounds"] = json!(partition_bounds);
+        out["partition_bounds"] = json!(partition_bounds.iter().map(|sql| policy.sql(sql)).collect::<Vec<_>>());
     }
     Ok(out)
 }
 
 /// For each index on the table: which captured query plans read it, and with which operators.
-fn index_usage(report: &Report, schema: &str, table: &str) -> BTreeMap<String, Vec<Value>> {
+fn index_usage(report: &Report, schema: &str, table: &str, policy: SqlDisclosure) -> BTreeMap<String, Vec<Value>> {
     let mut out: BTreeMap<String, Vec<Value>> = BTreeMap::new();
     let Some(w) = report.snapshot.workload.as_ref() else { return out };
     let computed;
@@ -750,7 +795,7 @@ fn index_usage(report: &Report, schema: &str, table: &str) -> BTreeMap<String, V
         out.entry(index.to_string()).or_default().push(json!({
             "query_id": item.query_id,
             "db_time_pct": share,
-            "operators": item.ops,
+            "operators": item.ops.iter().map(|text| policy.opaque(text)).collect::<Vec<_>>(),
         }));
     }
     out
@@ -781,7 +826,7 @@ pub fn result_set(rs: &ResultSet) -> Value {
 }
 
 /// What changed between two periods, compact: statuses, runs and time per run on both sides, plan switches.
-pub fn changes(c: &Changes) -> Value {
+pub fn changes(c: &Changes, policy: SqlDisclosure) -> Value {
     let side = |s: &Option<culprit_core::PeriodStats>| {
         s.as_ref().map(|s| {
             json!({
@@ -809,28 +854,39 @@ pub fn changes(c: &Changes) -> Value {
             .map(|q| json!({
                 "query_id": q.query_id,
                 "status": q.status,
-                "headline": q.headline,
+                "headline": policy.opaque(&q.headline),
                 "ratio": q.ratio.map(|r| round(r, 2)),
                 "impact_ms": round(q.impact_ms, 1),
                 "recent_db_time_pct": pct(q.recent_share),
                 "baseline": side(&q.baseline),
                 "recent": side(&q.recent),
-                "plan_switch": q.plan_switch,
-                "reason": q.reason,
-                "may_be_explained_by": q.context,
-                "text": clip(&q.text, 400),
+                "plan_switch": q.plan_switch.as_ref().map(|plan| json!({
+                    "from": plan.from,
+                    "to": plan.to,
+                    "from_label": plan.from_label.as_deref().map(|text| policy.opaque(text)),
+                    "to_label": plan.to_label.as_deref().map(|text| policy.opaque(text)),
+                    "at": plan.at,
+                    "what": plan.what.as_deref().map(|text| policy.opaque(text)),
+                })),
+                "reason": q.reason.as_deref().map(|text| policy.opaque(text)),
+                "may_be_explained_by": q.context.iter().map(|link| json!({
+                    "event": link.event,
+                    "why": policy.opaque(&link.why),
+                    "strong": link.strong,
+                })).collect::<Vec<_>>(),
+                "text": clip(&policy.sql(&q.text), 400),
             }))
             .collect::<Vec<_>>(),
-        "events": c.events.iter().map(event).collect::<Vec<_>>(),
+        "events": c.events.iter().map(|e| event(e, policy)).collect::<Vec<_>>(),
     })
 }
 
 /// One timeline event, compact: exact `at`, or `after`..`at` when Culprit noticed it between two scans.
-fn event(e: &culprit_core::ChangeEvent) -> Value {
+fn event(e: &culprit_core::ChangeEvent, policy: SqlDisclosure) -> Value {
     let mut v = json!({
         "id": e.id,
         "kind": e.kind,
-        "title": clip(e.title.text(), 300),
+        "title": clip(policy.opaque(e.title.text()), 300),
         "at": e.at,
         "source": e.source,
     });
@@ -843,7 +899,7 @@ fn event(e: &culprit_core::ChangeEvent) -> Value {
         }
     }
     if let Some(detail) = &e.detail {
-        map.insert("detail".into(), json!(clip(detail.text(), 400)));
+        map.insert("detail".into(), json!(clip(policy.opaque(detail.text()), 400)));
     }
     if e.action.is_some() {
         map.insert("action".into(), json!(e.action));
@@ -854,12 +910,12 @@ fn event(e: &culprit_core::ChangeEvent) -> Value {
     v
 }
 
-pub fn events(log: &culprit_workspace::EventLog) -> Value {
+pub fn events(log: &culprit_workspace::EventLog, policy: SqlDisclosure) -> Value {
     json!({
         "connection": log.connection,
         "start": log.start,
         "end": log.end,
-        "events": log.events.iter().map(event).collect::<Vec<_>>(),
+        "events": log.events.iter().map(|e| event(e, policy)).collect::<Vec<_>>(),
         "notes": log.notes,
     })
 }
@@ -904,6 +960,30 @@ pub fn cloud(s: &culprit_core::CloudSignals) -> Value {
         "metrics": metrics,
         "notes": s.notes,
     })
+}
+
+#[cfg(test)]
+fn query_in(report: &Report, id: &str, access: AgentAccess, roster: &culprit_core::Roster) -> Result<Value> {
+    select_query(report, id)?;
+    let engine = roster.require(&report.snapshot.server.engine)?;
+    query_at_publication(report, id, test_policy(engine, access), roster)
+}
+
+#[cfg(test)]
+fn test_policy(engine: culprit_core::ResolvedEngine, access: AgentAccess) -> SqlDisclosure {
+    struct TestGrant(AgentAccess);
+    impl culprit_model::disclosure::QueryAccess for TestGrant {
+        fn allows_original_sql(&self, _: &culprit_core::EngineId) -> bool {
+            self.0 == AgentAccess::Query
+        }
+    }
+    SqlDisclosure::at_publication(engine, &TestGrant(access))
+}
+
+#[cfg(test)]
+pub(crate) fn table(report: &Report, wanted: &str) -> Result<Value> {
+    let engine = culprit_portable_roster::builtin_roster().require(&report.snapshot.server.engine)?;
+    table_at_publication(report, wanted, test_policy(engine, AgentAccess::Query))
 }
 
 #[cfg(test)]
@@ -954,14 +1034,14 @@ mod tests {
                 investigate: "Separate native observations".into(),
                 verify: "Unknown without request identity".into(),
             }));
-        let value = progress_in(&observed, None, grammar, AgentAccess::Query);
+        let value = progress_at_publication(&observed, None, SqlDisclosure::redacted(grammar));
         assert_eq!(value["page_server_reads"], "9007199254740993");
         assert_eq!(value["page_server_reads_report"]["metrics"][0]["text"], "9007199254740993");
         assert!(value["page_server_reads_report"]["metrics"][0].get("value").is_none());
         assert!(value["page_server_reads_report"].get("scope").is_none());
         observed.page_server_reads = None;
         observed.page_server_reads_report = None;
-        let value = progress_in(&observed, None, grammar, AgentAccess::Query);
+        let value = progress_at_publication(&observed, None, SqlDisclosure::redacted(grammar));
         assert!(value["page_server_reads"].is_null() && value["page_server_reads_report"].is_null());
     }
 
@@ -973,8 +1053,8 @@ mod tests {
         progress.statement = Some("SELECT 'fixture-value'".into());
         progress.elapsed_ms = Some(42.0);
 
-        let mut query = progress_in(&progress, None, engine.grammar(), AgentAccess::Query);
-        let stats = progress_in(&progress, None, engine.grammar(), AgentAccess::Stats);
+        let mut query = progress_at_publication(&progress, None, test_policy(engine, AgentAccess::Query));
+        let stats = progress_at_publication(&progress, None, test_policy(engine, AgentAccess::Stats));
         assert_eq!(query["statement"], "SELECT 'fixture-value'");
         assert_eq!(stats["statement"], "SELECT '?'");
         assert_eq!(stats["elapsed_ms"], 42.0);
@@ -1050,11 +1130,12 @@ mod tests {
         let snapshot: culprit_core::Snapshot = serde_json::from_str(&text).expect("snapshot");
         let plan =
             snapshot.workload.as_ref().and_then(|w| w.query("19bd4ff468839ea3")?.plan.clone()).expect("its plan");
-        let view = PlanView::resolve(&plan, &culprit_portable_roster::builtin_roster()).unwrap();
-        let tree = plan_tree_in(view);
+        let roster = culprit_portable_roster::builtin_roster();
+        let view = PlanView::resolve(&plan, &roster).unwrap();
+        let tree = plan_tree_in(view, test_policy(roster.require(&view.id()).unwrap(), AgentAccess::Query));
         assert!(!tree.contains('%'), "{tree}");
         assert!(tree.contains("has no cost of its own in the plan, so no share is given"), "{tree}");
-        let summary = plan_summary_in(view);
+        let summary = plan_summary_in(view, SqlDisclosure::redacted(view.policy().grammar()));
         assert!(summary["hottest"].is_null() && summary["hottest_cost_pct"].is_null(), "{summary}");
     }
 
@@ -1085,7 +1166,10 @@ mod tests {
             json!({"hottest": "Seq Scan part_0", "hottest_cost_pct": 60.0, "kind": "actual", "warnings": []});
         let view = PlanView::resolve(&plan, &roster).unwrap();
         for _ in 0..256 {
-            assert_eq!(plan_summary_in(view), expected);
+            assert_eq!(
+                plan_summary_in(view, test_policy(roster.require(&view.id()).unwrap(), AgentAccess::Query)),
+                expected
+            );
         }
     }
 }

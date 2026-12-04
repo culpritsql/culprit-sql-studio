@@ -1,4 +1,5 @@
 mod diff;
+mod disclosure;
 pub(crate) mod observations;
 pub(crate) mod sarif;
 #[cfg(test)]
@@ -15,6 +16,7 @@ use culprit_core::{
     error::{ErrorDiagnostic, FailureClass, HttpFailure},
     format, t,
 };
+use culprit_model::disclosure::SqlDisclosure;
 use culprit_workspace::{ConnectionInfo, DiscoveredDatabase, ImportCandidate};
 use serde_json::{Value, json};
 
@@ -528,7 +530,11 @@ impl Out {
         }
     }
     pub fn scan(&self, admitted: &culprit_core::ResolvedReport<'_>, full: bool, dir: &Path) {
-        let report = admitted.wire();
+        let report = match disclosure::report(admitted) {
+            Ok(report) => report,
+            Err(error) => return self.error(&error),
+        };
+        let report = &report;
         let path = dir.join(format!("{}.json", report.snapshot.id));
         if self.format == Format::Json {
             return self.json(&report_json(report, (!full).then_some(path.as_path())));
@@ -567,7 +573,7 @@ impl Out {
             println!("{}", self.paint(DIM, &format!("{queries} · {time}")));
         }
         println!();
-        self.findings(report, Severity::Low);
+        self.findings_published(report, Severity::Low);
         if let Some(history) = &report.suspect_pages {
             println!("\n{}", observations::suspect_pages(history));
         }
@@ -634,9 +640,6 @@ impl Out {
     }
 
     pub fn analyzed(&self, report: &Report) {
-        if self.format == Format::Json {
-            return self.json(&report_json(report, None));
-        }
         self.findings(report, Severity::Low);
     }
 
@@ -686,6 +689,17 @@ impl Out {
     }
 
     pub fn findings(&self, report: &Report, min: Severity) {
+        let roster = culprit_portable_roster::builtin_roster();
+        let published =
+            culprit_workspace::resolve_report(report, &roster).and_then(|report| disclosure::report(&report));
+        let report = match published {
+            Ok(report) => report,
+            Err(error) => return self.error(&error),
+        };
+        self.findings_published(&report, min);
+    }
+
+    fn findings_published(&self, report: &Report, min: Severity) {
         let list: Vec<&Finding> = report.findings.iter().filter(|f| f.severity >= min).collect();
         if self.format == Format::Json {
             let filtered;
@@ -765,8 +779,16 @@ impl Out {
     }
 
     pub fn show_in(&self, admitted: &culprit_core::ResolvedReport<'_>, finding: &Finding) -> culprit_core::Result<()> {
-        let brief = culprit_workspace::agent_brief_in(admitted, finding)?;
+        let policy = SqlDisclosure::redacted(admitted.snapshot().engine().grammar());
         let report = admitted.wire();
+        let finding = disclosure::finding(finding, policy);
+        let brief = format!(
+            "{} · {}
+{}",
+            finding.id,
+            finding.actionability.label(),
+            finding.summary
+        );
         if self.format == Format::Json {
             let queries = finding
                 .queries
@@ -825,7 +847,8 @@ impl Out {
         };
         println!("{}", self.paint(DIM, &header));
         for q in queries {
-            let text = q.text.split_whitespace().collect::<Vec<_>>().join(" ");
+            let sql = SqlDisclosure::redacted(admitted.snapshot().engine().grammar()).sql(&q.text);
+            let text = sql.split_whitespace().collect::<Vec<_>>().join(" ");
             let short: String = text.chars().take(90).collect();
             // A burst, or fewer runs than days, has no rate a day: when it ran is said after the statement.
             let burst = w.cadence(q).is_burst();
@@ -897,6 +920,7 @@ impl Out {
 }
 
 fn query_json_in(admitted: &culprit_core::ResolvedReport<'_>, q: &QueryStat) -> culprit_core::Result<Value> {
+    let policy = SqlDisclosure::redacted(admitted.snapshot().engine().grammar());
     let report = admitted.wire();
     let w = report.snapshot.workload.as_ref();
     let view = q
@@ -908,10 +932,10 @@ fn query_json_in(admitted: &culprit_core::ResolvedReport<'_>, q: &QueryStat) -> 
         use culprit_plans::view::{StepShare, hottest_step_in};
         let (n, share) = hottest_step_in(culprit_checks::plan_presentation::PlanInput::from_view(view).portable())?;
         let mut operator = json!({
-            "op": n.op,
+            "op": format!("{:?}", n.kind),
             "object": n.object,
             "index": n.index,
-            "predicate": n.predicate,
+            "predicate": n.predicate.as_deref().map(|sql| SqlDisclosure::redacted(view.policy().grammar()).sql(sql)),
             "cost_share": match share {
                 StepShare::EstimatedCost(cost) => Some(cost),
                 StepShare::MeasuredTime { .. } => culprit_checks::plan_presentation::PlanInput::from_view(view).step_share(n),
@@ -925,7 +949,7 @@ fn query_json_in(admitted: &culprit_core::ResolvedReport<'_>, q: &QueryStat) -> 
     });
     Ok(json!({
         "id": q.id,
-        "text": q.text,
+        "text": policy.sql(&q.text),
         "object_name": q.object_name,
         // Share, runs a day and average as every surface states them: over Culprit's scans where they measured it
         // (`measured_over`), with the source's totals beside them where those differ twofold (`totals`).
@@ -964,7 +988,7 @@ fn query_json_in(admitted: &culprit_core::ResolvedReport<'_>, q: &QueryStat) -> 
                         "min_ms": p.min_time_ms,
                         "max_ms": p.max_time_ms,
                         "stddev_ms": p.stddev_time_ms,
-                        "compiled": p.compiled,
+                        "compiled": Option::<String>::None,
                     })
                 })
                 .collect::<Vec<_>>()

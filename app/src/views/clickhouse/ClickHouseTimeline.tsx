@@ -1,4 +1,5 @@
 import { Activity, Cpu, HardDrive, Layers, MemoryStick, Server } from "lucide-react";
+import { ClickHouseSections, type ClickHouseSection, remainingObservations } from "./ClickHouseSections";
 import { useMemo, useState } from "react";
 import type { ClickHouseObservation } from "../../gen/ClickHouseObservation";
 import type { ClickHouseNodeMinute } from "../../gen/ClickHouseNodeMinute";
@@ -130,7 +131,14 @@ function DiskCapacity({ disks }: { disks: ClickHouseDiskSpace[] }) {
   </section>;
 }
 
-export function ClickHouseTimeline({ rows }: { rows: ClickHouseObservation[] }) {
+export function ClickHouseTimeline({ rows, sections = [] }: {
+  rows: ClickHouseObservation[]; sections?: ClickHouseSection[];
+}) {
+  const legacyRows = useMemo(() => remainingObservations(rows, sections), [rows, sections]);
+  return <><ClickHouseSections sections={sections} /><LegacyTimeline rows={legacyRows} /></>;
+}
+
+function LegacyTimeline({ rows }: { rows: ClickHouseObservation[] }) {
   const [selected, select] = useState<Measure>("quota_cpu_fraction");
   const history = useMemo(() => nodeHistory(rows), [rows]);
   const { node, times, minutes, disks, available } = history;
