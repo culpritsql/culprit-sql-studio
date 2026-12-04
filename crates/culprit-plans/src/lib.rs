@@ -116,7 +116,8 @@ fn selected<'a, F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
     scope: PlanScope<'a, F, E>,
 ) -> std::result::Result<Option<Selected<'a, F, E>>, PlanReadError> {
     if probe.is_saved_plan() {
-        let wire = WireShape::new(probe.document.as_bytes(), WireDepth::Import)?;
+        let wire = WireShape::structure(probe.document.as_bytes(), WireDepth::Import, probe.positioned)?;
+        wire.check_companion()?;
         return Ok(Some(Selected::Saved(wire)));
     }
     let mut candidates: Vec<_> =
@@ -159,14 +160,17 @@ pub fn detect_in<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
     check_input_size(text)?;
     let cleaned = clean(text);
     let probe = prepare(text, &cleaned, original_input)?;
-    let Some(selection) = selected(&probe, source, scope)? else { return Ok(None) };
-    let (tag, id) = match &selection {
-        Selected::Saved(wire) => ("culprit", wire.engine_id()),
-        Selected::Native(owner, format) => (format.tag, owner.id),
-    };
-    scope.check_expected(id, source.expected())?;
-    scope.registration(id)?;
-    Ok(Some(DetectedFormat { tag, owner: id.clone() }))
+    if probe.is_saved_plan() {
+        // Detection identifies the format. The saved reader checks its fields before admission.
+        let Some(owner) = probe.saved_owner() else { return Ok(None) };
+        scope.check_expected(&owner, source.expected())?;
+        scope.registration(&owner)?;
+        return Ok(Some(DetectedFormat { tag: "culprit", owner }));
+    }
+    let Some(Selected::Native(owner, format)) = selected(&probe, source, scope)? else { return Ok(None) };
+    scope.check_expected(owner.id, source.expected())?;
+    scope.registration(owner.id)?;
+    Ok(Some(DetectedFormat { tag: format.tag, owner: owner.id.clone() }))
 }
 
 pub fn read_plan_in<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
@@ -237,10 +241,9 @@ pub fn redact_plan_in<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
         Ok(())
     })?;
     redacted.redact_native(owner.policy)?;
-    let context = PlanViewContext { measurement: None, runs: None, insights: None };
-    let mut insights = insights::with_owner(&redacted, owner, &context)?;
     if let Some(recorded) = &wire.insights {
-        insights::restrict_recorded(&mut insights, recorded);
+        let context = PlanViewContext { measurement: None, runs: None, insights: None };
+        let insights = insights::with_owner(&redacted, owner, &context, Some(recorded))?;
         redacted.edit_portable(|plan| {
             plan.insights = Some(insights);
             Ok(())
@@ -249,7 +252,7 @@ pub fn redact_plan_in<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
     Ok(redacted)
 }
 
-/// Recompute advice from admitted facts, carrying the supplied run context to the owner hook.
+/// Derive fresh evidence from admitted facts and the supplied run context.
 pub fn insights_in<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
     plan: &PlanWire<F>,
     context: &PlanViewContext<'_>,
@@ -257,7 +260,7 @@ pub fn insights_in<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
 ) -> Result<culprit_model::plan::PlanInsights> {
     scope.admit_value(plan)?;
     let owner = scope.registration(plan.engine_id())?;
-    insights::with_owner(plan, owner, context)
+    insights::with_owner(plan, owner, context, None)
 }
 
 fn finalize<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
@@ -273,8 +276,12 @@ fn finalize<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
         Ok(())
     })?;
     observe(PlanReadStep::Insights, owner.policy);
-    let insights =
-        insights::with_owner(plan, owner, &PlanViewContext { measurement: None, runs: None, insights: None })?;
+    let insights = insights::with_owner(
+        plan,
+        owner,
+        &PlanViewContext { measurement: None, runs: None, insights: None },
+        plan.insights.as_ref(),
+    )?;
     observe(PlanReadStep::Presentation, owner.policy);
     let context = PlanViewContext { measurement: None, runs: None, insights: Some(&insights) };
     let mut view = view::plan_view_in(insights::PlanInput::for_policy(plan.portable(), *owner.policy), context);
@@ -309,7 +316,17 @@ pub fn compare_in<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
     scope: PlanScope<'_, F, E>,
 ) -> Result<PlanDiff> {
     let [a, b] = scope.open_pair(before, after)?;
-    Ok(plan_diff::diff_for_admitted_pair(a, before_name, b, after_name, catalogs.for_pair(a, b)?))
+    let catalogs = catalogs.for_pair(a, b)?;
+    if let Some(pair) = compare::native_inputs(before, after, scope)? {
+        return Ok(plan_compare::compare_native_pair_for(
+            pair,
+            before_name,
+            after_name,
+            catalogs,
+            [a.policy(), b.policy()],
+        ));
+    }
+    Ok(plan_diff::diff_for_admitted_pair(a, before_name, b, after_name, catalogs))
 }
 
 fn check_input_size(text: &str) -> Result<()> {
@@ -346,13 +363,19 @@ fn unreadable<F: NativePlanFacts>(codec: &CodecRegistration<F>, cause: Error) ->
 
 fn unrecognized(text: &str) -> Error {
     let prefix = text.trim_start();
-    if prefix.starts_with('<') {
-        Error::invalid(t!("engine.plans.unrecognized.xml"))
+    let first = prefix.lines().next().unwrap_or("").trim();
+    let message = if first.starts_with("- Plan:") || prefix.contains("<explain xmlns=") {
+        t!("engine.plans.unrecognized.postgres_xml_yaml")
+    } else if prefix.starts_with('<') {
+        t!("engine.plans.unrecognized.xml")
+    } else if prefix.contains("|--") {
+        t!("engine.plans.unrecognized.showplan_text")
     } else if prefix.starts_with(['{', '[']) {
-        Error::invalid(t!("engine.plans.unrecognized.json"))
+        t!("engine.plans.unrecognized.json")
     } else {
-        Error::invalid(t!("engine.plans.unrecognized.other")).with_hint(t!("engine.plans.unrecognized.hint"))
-    }
+        t!("engine.plans.unrecognized.other")
+    };
+    Error::invalid(message).with_hint(t!("engine.plans.unrecognized.hint"))
 }
 
 fn clean(text: &str) -> String {

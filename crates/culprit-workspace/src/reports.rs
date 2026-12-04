@@ -744,9 +744,26 @@ pub(crate) fn decode_snapshot(path: &Path) -> Result<culprit_core::Snapshot> {
 }
 
 pub(crate) fn decode_snapshot_in(path: &Path, roster: Option<&Roster>) -> Result<culprit_core::Snapshot> {
+    read_saved_snapshot(path, roster, None)
+}
+
+pub(crate) fn decode_comparison_snapshot(
+    path: &Path,
+    roster: &Roster,
+    source: &crate::PlanComparisonSource,
+    expected_owner: Option<&EngineId>,
+) -> Result<culprit_core::Snapshot> {
+    read_saved_snapshot(path, Some(roster), Some((source, expected_owner)))
+}
+
+fn read_saved_snapshot(
+    path: &Path,
+    roster: Option<&Roster>,
+    comparison: Option<(&crate::PlanComparisonSource, Option<&EngineId>)>,
+) -> Result<culprit_core::Snapshot> {
     let bytes = fs::read(path).map_err(|e| Error::not_found(format!("{}: {e}", path.display())))?;
     if let Some(roster) = roster {
-        storage::preflight_history_plans(&bytes, roster)?;
+        storage::preflight_history_plans(&bytes, roster, comparison)?;
     }
     decode_snapshot_bytes(path, &bytes)
 }
@@ -889,7 +906,7 @@ pub(crate) fn load_timeline_scan(
     let scan = decode_snapshot_bytes(path, &bytes)?;
     #[cfg(test)]
     HISTORY_FULL_DECODES.with(|count| count.set(count.get() + 1));
-    let mut input = decode_analysis_input(path, analysis_json(path, &bytes)?)?;
+    let mut input = decode_analysis_input(path, analysis_json(path, &bytes)?, roster, storage::ReplayPurpose::Analyze)?;
     admit_history(&scan, roster)?;
     input.admit_history_inputs(roster)?;
     input.validate_retained_binding()?;
@@ -904,8 +921,20 @@ pub(crate) fn load_analysis_input(path: &Path) -> Result<crate::analysis::Input>
 }
 
 pub(crate) fn load_analysis_input_in(path: &Path, roster: Option<&Roster>) -> Result<crate::analysis::Input> {
+    read_analysis_input(path, roster, storage::ReplayPurpose::Analyze)
+}
+
+pub(crate) fn load_selection_input(path: &Path, roster: &Roster) -> Result<crate::analysis::Input> {
+    read_analysis_input(path, Some(roster), storage::ReplayPurpose::Select)
+}
+
+fn read_analysis_input(
+    path: &Path,
+    roster: Option<&Roster>,
+    purpose: storage::ReplayPurpose,
+) -> Result<crate::analysis::Input> {
     let bytes = fs::read(path).map_err(|e| Error::not_found(format!("{}: {e}", path.display())))?;
-    decode_analysis_input(path, analysis_json(path, &bytes)?, roster)
+    decode_analysis_input(path, analysis_json(path, &bytes)?, roster, purpose)
 }
 
 pub(crate) fn load_route_input(
@@ -925,7 +954,7 @@ pub(crate) fn load_route_input(
     let bytes = read(path).map_err(|error| Error::not_found(format!("{}: {error}", path.display())))?;
     let mut value = analysis_json(path, &bytes)?;
     let owner = value.as_object_mut().and_then(|object| object.remove(storage::OWNER_KEY));
-    let input = decode_analysis_input(path, value, Some(roster))?;
+    let input = decode_analysis_input(path, value, Some(roster), storage::ReplayPurpose::Analyze)?;
     if input.snapshot.id != selected_id || !input.snapshot.identity_names_this_database() {
         return Err(culprit_core::EngineRefusal::InvalidSource.into());
     }
@@ -952,10 +981,11 @@ fn decode_analysis_input(
     path: &Path,
     value: serde_json::Value,
     roster: Option<&Roster>,
+    purpose: storage::ReplayPurpose,
 ) -> Result<crate::analysis::Input> {
     use storage::SavedInputError;
     if value.get("snapshot").is_some() && value.get("findings").is_some() && value.get("summary").is_some() {
-        return storage::analysis_input(value, roster).map_err(|error| match error {
+        return storage::analysis_input(value, roster, purpose).map_err(|error| match error {
             SavedInputError::Decode(reason) => not_a_report(path, reason),
             SavedInputError::Plan(error) => error,
         });

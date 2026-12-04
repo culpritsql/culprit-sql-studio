@@ -2359,7 +2359,7 @@ RUST_SOURCE_INCLUDES = {
     ("crates/culprit-model/src/i18n/mod.rs", 'concat!(env!("OUT_DIR"), "/catalogs.rs")'),
     ("crates/culprit-model/src/i18n/mod.rs", 'concat!(env!("OUT_DIR"), "/catalog_policy.rs")'),
     # The plan decoder shares a hand-maintained integer expression with the WASM builder.
-    ("crates/culprit-model/src/plan.rs", '"plan/decode_stack_mib.txt"'),
+    ("crates/culprit-model/src/plan/mod.rs", '"decode_stack_mib.txt"'),
 }
 
 
@@ -3046,6 +3046,13 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
 
     # Literals can spell the forbidden engine switch or user-facing name. Put examples in a line comment.
     ui_engine_switch = re.compile(r"\bengine\b\s*(?:===|!==)\s*(['\"])(?!(?:string|undefined|object|number|boolean|function|symbol|bigint)\1)")
+    # These three tagged-union projections select the payload to display. They do
+    # not select engine policy from the plan's saved engine ID.
+    native_plan_projection = {
+        "NodeDetails.tsx": 'plan?.native?.engine === "yugabyte" ? plan.native.facts.nodes',
+        "PlanSurface.tsx": 'plan.native?.engine === "yugabyte" ? plan.native.facts.docdb',
+        "PlanTypeSchema.tsx": 'plan.native?.engine === "mssql" ? plan.native.facts.current_type_schema',
+    }
     native_prefixes = alternatives(ENGINE_DIRS | {"timescale", "mariadb", "hyperscale"})
     ui_engine_fact = re.compile(
         rf"\b(?:{alternatives(ENGINE_NAMES)})(?:Fact|OperationalFact|SourceObservation)\b"
@@ -3078,6 +3085,9 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
             )
             if in_engine_view:
                 continue
+            if rel_dir == "packages/culprit-plan-viewer/src" and path.parent == target:
+                if projection := native_plan_projection.get(path.name):
+                    text = text.replace(projection, " " * len(projection), 1)
             if switch := ui_engine_switch.search(text):
                 site = location(path.relative_to(root), text, switch.start(), "has engine === switch outside views/<engine>/")
                 raise RuntimeError(f"{site}; use can()/EngineFacts")

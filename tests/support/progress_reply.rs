@@ -1,4 +1,5 @@
 //! A local provider reply used by the desktop and MCP progress entry tests.
+use culprit_core::BuiltinPlanExt;
 use culprit_core::engine_ids;
 use culprit_core::{
     AuthKind, ExplainMode, LiveState, Plan, Provider, QueryProgress, Result, ResultSet, ServerInfo, Snapshot,

@@ -2,6 +2,7 @@
 use super::*;
 use crate::{ConnectionSettings, NewConnection, ProviderConstructionPolicy, ProviderRegistration, Workspace};
 use async_trait::async_trait;
+use culprit_core::BuiltinPlanExt;
 use culprit_core::engine_ids;
 use culprit_core::{
     AuthKind, EngineId, Error, ErrorCode, ExplainMode, LiveState, Plan, Provider, ProviderAcquisitionReport,

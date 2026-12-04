@@ -86,10 +86,6 @@ pub(crate) mod admission_ids {
     pub(crate) fn pg_format_owner(owner: &crate::EngineId) -> bool {
         *owner == POSTGRES || *owner == YUGABYTE
     }
-
-    pub(crate) fn mssql_owner(owner: &crate::EngineId) -> bool {
-        *owner == MSSQL
-    }
 }
 
 /// The owner's portable profile for code that is already inside a native boundary.

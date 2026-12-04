@@ -87,14 +87,9 @@ fn saved_preflight_has_exactly_the_remaining_nominal_operator_budget() {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, EngineOwners)]
+#[engine_owners(api = crate)]
 struct Claims;
-
-impl EngineOwners<EngineId> for Claims {
-    fn visit_engine_owners(&self, _: &mut OwnerVisitor<'_, EngineId>) -> OwnerWalkResult {
-        Ok(())
-    }
-}
 
 impl NativePlanFacts for Claims {
     fn owner(&self) -> &'static EngineId {

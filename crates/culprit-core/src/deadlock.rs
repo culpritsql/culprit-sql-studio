@@ -4,7 +4,7 @@
 
 pub use culprit_model::plan::deadlock::*;
 
-pub(crate) fn redact_in(deadlock: &mut Deadlock, profile: &crate::Profile) {
+pub fn redact_in(deadlock: &mut Deadlock, profile: &crate::Profile) {
     redact_processes_for_grammar(&mut deadlock.processes, profile.grammar());
     classify_in(profile, deadlock);
 }

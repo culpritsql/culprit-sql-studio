@@ -205,12 +205,17 @@ pub fn mark_snapshot_keys_in(snapshot: ResolvedSnapshot<'_>) -> culprit_core::Re
 fn admitted_workload_rows(
     snapshot: ResolvedSnapshot<'_>,
 ) -> culprit_core::ResolveResult<Vec<Option<(&QueryStat, PlanView<'_>)>>> {
-    let plans = crate::admission::PlanRoster::new(snapshot.roster(), &[]);
     snapshot
         .wire()
         .queries()
         .iter()
-        .map(|query| query.plan.as_ref().map(|plan| plans.open(plan).map(|view| (query, view))).transpose())
+        .map(|query| {
+            query
+                .plan
+                .as_ref()
+                .map(|plan| PlanView::resolve(plan, snapshot.roster()).map(|view| (query, view)))
+                .transpose()
+        })
         .collect()
 }
 

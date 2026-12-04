@@ -69,6 +69,7 @@ static CONNECTION: ConnectionProfile = ConnectionProfile {
 };
 
 static PLAN: PlanProfile = PlanProfile {
+    system_relation: |_, _, relation| relation.get(..7).is_some_and(|prefix| prefix.eq_ignore_ascii_case("sqlite_")),
     catalog_numbers: culprit_model::profile::PlanCatalogNumbers {
         logical_table_row_estimates: false,
         parallel_settings: None,

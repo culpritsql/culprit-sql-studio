@@ -13,14 +13,7 @@ use culprit_model::plan::{NodeKind, PlanKind, PlanNode, PlanWarning, PortablePla
 use culprit_model::{PlanPolicy, t};
 mod scalar_reuse;
 
-/// A native parser compares complete runtime tuples while their original attributes are in memory.
-/// This relation contains neither input values nor value hashes and is never accepted from serialized facts.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum NativeRuntimeInputRelation {
-    Same,
-    Different,
-    Unavailable,
-}
+pub use culprit_model::plan::NativeRuntimeInputRelation;
 
 /// Ephemeral native-parser evidence belongs to exactly these immutable plans. This is deliberately not a DTO.
 pub struct NativeRuntimeInputPair<'a> {
@@ -102,6 +95,7 @@ const MAX_ESTIMATES: usize = 3;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
 pub enum ScenarioKind {
     /// The plans are for different statement text.
     Statement,
@@ -125,6 +119,7 @@ pub enum ScenarioKind {
 
 /// One condition that differs between the plans, with what it does to the plan.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
 pub struct Scenario {
     pub kind: ScenarioKind,
     pub title: String,
@@ -138,14 +133,14 @@ pub struct Scenario {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default)]
 pub struct CompareContext {
     #[serde(default)]
-    #[ts(type = "Array<StatisticsInfo>")]
     pub statistics: Vec<CatalogStatistic>,
     #[serde(default)]
     pub taken_at: Option<String>,
 }
 
 /// Statistics projected from a capture. The serialized layout matches the presentation transport.
-#[derive(Serialize, Deserialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug)]
+#[ts(rename = "StatisticsInfo")]
 pub struct CatalogStatistic {
     pub schema: String,
     pub table: String,

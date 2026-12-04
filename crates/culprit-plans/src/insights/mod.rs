@@ -17,7 +17,7 @@ use culprit_model::plan::{
 use culprit_model::sql::{clean_identifier, split_top_level_and as top_level_and};
 use culprit_model::{
     CoverageInput, DateCastIndexUse, ParallelWorkerRows, ParallelWorkerUnit, PlanCoverageWording, PlanPolicy,
-    PortablePlanRule, t,
+    PortablePlanRule, catalog_key, t,
 };
 
 mod catalog;
@@ -116,10 +116,6 @@ impl<'a> PlanInput<'a> {
         self.policy().label()
     }
 
-    pub(crate) fn label_for_saved_flavor(self) -> &'static str {
-        self.policy().label_for_saved_flavor(self.wire().facts().flavor.as_deref())
-    }
-
     pub(super) fn dialect(self) -> &'static dyn culprit_model::dialect::Dialect {
         self.policy().dialect()
     }
@@ -154,7 +150,7 @@ impl<'a> PlanInput<'a> {
     }
 
     pub fn is_system_object(self, object: &str) -> bool {
-        in_system_databases(object, || self.policy().system_databases())
+        self.policy().is_system_object(object)
     }
 
     fn nested_loop_inference(self) -> bool {
@@ -194,12 +190,13 @@ pub(crate) fn reopen_with_restrictions(view: PlanInput<'_>, recorded: Option<&Pl
     regenerated
 }
 
-pub(crate) fn restrict_recorded(regenerated: &mut PlanInsights, recorded: &PlanInsights) {
+fn restrict_recorded(regenerated: &mut PlanInsights, recorded: &PlanInsights) {
     let contextual = recorded.scan_context != Some(false);
     if contextual {
         regenerated.scan_context = Some(true);
         let note = t!("core.redact.plan.scan_context");
-        regenerated.note = Some(regenerated.note.map_or_else(|| note.clone(), |existing| format!("{existing} {note}")));
+        regenerated.note =
+            Some(regenerated.note.take().map_or_else(|| note.clone(), |existing| format!("{existing} {note}")));
     }
     for insight in &mut regenerated.items {
         let mut restricted = contextual;
@@ -264,6 +261,10 @@ pub fn coverage_note_in(input: PlanInput<'_>) -> Option<String> {
         version: plan.facts().server_version.as_deref(),
     };
     input.coverage_wording().regular_note(coverage).map(render_plan_key)
+}
+
+fn render_plan_key(key: culprit_model::i18n::CatalogKey<'static>) -> String {
+    culprit_model::i18n::t(key, &[])
 }
 
 fn has_actuals(plan: &Plan) -> bool {
@@ -372,16 +373,6 @@ pub fn whole_read_matters_in(input: PlanInput<'_>, n: &PlanNode) -> bool {
     n.table_rows.is_some_and(|rows| rows >= bar) || n.rows_read_total().is_some_and(|rows| rows >= bar)
 }
 
-fn in_system_databases(object: &str, databases: impl FnOnce() -> &'static [&'static str]) -> bool {
-    let Some(parts) = culprit_model::sql::identifier_parts(object) else { return false };
-    let schema = parts.len().checked_sub(2).and_then(|at| parts.get(at)).map(String::as_str);
-    let database = (parts.len() >= 3).then(|| parts[0].as_str());
-    let system = databases();
-    schema.into_iter().chain(database).any(|name| {
-        name.eq_ignore_ascii_case("information_schema") || system.iter().any(|entry| name.eq_ignore_ascii_case(entry))
-    })
-}
-
 // ── context ──────────────────────────────────────────────────────────────────────────────────────
 
 struct Cx<'a> {
@@ -436,10 +427,6 @@ impl<'a> Cx<'a> {
     /// Whether the plan states a share of its work for these steps: the one rule of [`stated_share`].
     fn states_share(&self, nodes: &[u32]) -> bool {
         self.input.states_shares() && !nodes.iter().any(|id| self.guessed.contains(id))
-    }
-
-    fn engine(&self) -> EngineId {
-        self.input.engine()
     }
 
     fn node(&self, id: u32) -> Option<&'a PlanNode> {
@@ -795,12 +782,6 @@ pub fn conditions(n: &PlanNode) -> String {
     [n.seek_predicate.as_deref(), n.predicate.as_deref()].into_iter().flatten().collect::<Vec<_>>().join(" AND ")
 }
 
-/// The last name in `[db].[shop].[orders].[created_at]`, `` `shop`.`orders`.`created_at` `` or `o.created_at`.
-fn column_leaf(raw: &str) -> String {
-    let leaf = raw.rsplit('.').next().unwrap_or(raw);
-    clean_identifier(leaf)
-}
-
 /// The typed target of advice. A chunk must name its parent before advice can address it.
 pub fn actionable_relation(node: &PlanNode) -> Option<&culprit_model::plan::PlanRelationName> {
     if node.facts().table_kind.as_deref() == Some("timescale-chunk") {
@@ -905,6 +886,7 @@ pub(crate) fn with_owner<
     wire: &culprit_model::plan::PlanWire<F>,
     owner: &culprit_model::plan::PlanRegistration<F, E>,
     context: &culprit_model::plan::PlanViewContext<'_>,
+    recorded: Option<&PlanInsights>,
 ) -> culprit_model::Result<PlanInsights> {
     let input = PlanInput::for_policy(wire.portable(), *owner.policy);
     let mut insights = annotation_for(input);
@@ -923,7 +905,7 @@ pub(crate) fn with_owner<
             insight.verify = t!("insight.table_gone.verify");
         }
     }
-    if let Some(recorded) = &wire.insights {
+    if let Some(recorded) = recorded {
         restrict_recorded(&mut insights, recorded);
     }
     insights.items.sort_by(|a, b| b.severity.cmp(&a.severity).then(b.impact.total_cmp(&a.impact)));

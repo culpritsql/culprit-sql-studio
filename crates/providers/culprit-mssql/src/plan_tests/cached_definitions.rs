@@ -54,7 +54,7 @@ fn sql_payload(raw: &str) -> MssqlCachedPayload {
 fn plan_payload(raw: &str) -> MssqlCachedPayload {
     let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
     let owner = roster.require(&engine_ids::MSSQL).unwrap();
-    payload(raw, DefinitionPayload::plan_in(raw, owner.plan_policy()))
+    payload(raw, culprit_core::telemetry::plan_in(raw, owner.plan_policy()))
 }
 
 fn payload(raw: &str, payload: DefinitionPayload) -> MssqlCachedPayload {

@@ -64,9 +64,7 @@ pub(crate) fn lookup_read_comparison(
 
 pub(in crate::insights) struct LookupWork<'a> {
     pub(super) parameter: &'a PlanParameter,
-    join: &'a PlanNode,
     pub(super) lookup: &'a PlanNode,
-    estimated: f64,
     actual: f64,
     executions: f64,
     logical_reads: f64,
@@ -98,31 +96,7 @@ impl<'a> LookupWork<'a> {
         {
             return None;
         }
-        Some(Self { parameter: access.parameter, join, lookup, estimated, actual, executions, logical_reads })
-    }
-
-    pub(in crate::insights) fn enrich(self, draft: &mut Draft) {
-        // Equal values can qualify a measured work comparison, but cannot acquire parameter-change advice.
-        if self.parameter.integer_values_equal != Some(false) {
-            return;
-        }
-        draft.nodes.push(self.join.id);
-        draft.detail = format!(
-            "{} {} {}",
-            draft.detail,
-            t!(
-                "insight.parameter_lookup.detail",
-                parameter = parameter_label(self.parameter),
-                estimated = rows_text(self.estimated),
-                actual = rows_text(self.actual),
-                node = format::digits(self.lookup.id.to_string()),
-                executions = format::count(self.executions),
-                reads = format::count(self.logical_reads)
-            ),
-            t!("insight.parameter_lookup.limit")
-        );
-        draft.fix = t!("insight.parameter_lookup.fix", covering = &draft.fix);
-        draft.verify = t!("insight.parameter_lookup.verify");
+        Some(Self { parameter: access.parameter, lookup, actual, executions, logical_reads })
     }
 }
 

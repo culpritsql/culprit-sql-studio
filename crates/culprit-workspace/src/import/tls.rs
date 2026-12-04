@@ -4,8 +4,8 @@ use std::{collections::BTreeMap, path::Path};
 use culprit_core::{AuthKind, ConnectionSpec, connection_security::ConnectionSecuritySpec};
 use serde_json::Value;
 
-use super::json::Json;
 use crate::connstr;
+use crate::json::Json;
 
 #[derive(Default)]
 pub(super) struct SourceTls(Vec<(String, Option<String>)>);

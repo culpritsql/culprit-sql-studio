@@ -4,6 +4,7 @@
 
 #[path = "support/admission.rs"]
 mod fixture_admission;
+use culprit_workspace::plan_io;
 
 mod observed;
 

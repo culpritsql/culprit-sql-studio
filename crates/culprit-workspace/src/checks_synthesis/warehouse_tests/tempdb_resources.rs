@@ -573,7 +573,11 @@ async fn tempdb_data_vs_log_xtp_metadata_memory_adr_pvs_and_shared_allocation_ma
     for plan in [&mut bad_est, &mut legit_vol] {
         let input = culprit_checks::plan_presentation::PlanInput::from_view(crate::fixture_admission::admit_plan(plan));
         let insights = culprit_checks::plan_presentation::insights_in(input).unwrap();
-        plan.edit_portable(|plan| { plan.insights = Some(insights); Ok(()) }).unwrap();
+        plan.edit_portable(|plan| {
+            plan.insights = Some(insights);
+            Ok(())
+        })
+        .unwrap();
     }
     let bad_rules: std::collections::BTreeSet<_> =
         bad_est.insights.as_ref().unwrap().items.iter().map(|i| i.rule.as_str()).collect();

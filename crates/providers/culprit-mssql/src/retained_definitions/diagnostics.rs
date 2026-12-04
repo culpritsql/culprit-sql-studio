@@ -75,7 +75,7 @@ fn summary(
             "statement_available": value.statement.payload.is_available(),
             "plan_available": value.batch_plan.payload.is_available(),
             "statement_redaction_stable": payload_stable(&value.statement.payload, |text| DefinitionPayload::sql_with_grammar(text, owner.grammar())),
-            "plan_redaction_stable": payload_stable(&value.batch_plan.payload, |text| DefinitionPayload::plan_in(text, owner.plan_policy())),
+            "plan_redaction_stable": payload_stable(&value.batch_plan.payload, |text| culprit_core::telemetry::plan_in(text, owner.plan_policy())),
         })),
     })
 }

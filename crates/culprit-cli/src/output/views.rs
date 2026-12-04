@@ -62,8 +62,8 @@ impl Out {
                 }
             }
             (Some(_), None) => {
-                let line = match plan.facts().last_run_at.as_deref() {
-                    Some(at) => t!("cli.plan.last_run_at", at = at.replace('T', " ")),
+                let line = match plan.facts().last_run_at.as_ref() {
+                    Some(at) => t!("cli.plan.last_run_at", at = at.as_str().replace('T', " ")),
                     None => t!("cli.plan.last_run"),
                 };
                 println!("{}", self.paint(DIM, &line));

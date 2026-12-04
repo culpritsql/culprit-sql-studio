@@ -2,11 +2,6 @@
 import type { StatisticsInfo } from "./StatisticsInfo";
 
 /**
- * What Culprit knows about the database the plans ran on, from its latest scan: optimizer statistics, so a scenario
- * can say "statistics on orders are stale". Empty when the plans came from files.
+ * The plan comparison transport accepts standalone statistics without associating them with either plan.
  */
-export type CompareContext = { statistics: Array<StatisticsInfo>, 
-/**
- * When the statistics were read (the scan time), so ages are honest.
- */
-taken_at: string | null, };
+export type CompareContext = { statistics: Array<StatisticsInfo>, taken_at: string | null, };

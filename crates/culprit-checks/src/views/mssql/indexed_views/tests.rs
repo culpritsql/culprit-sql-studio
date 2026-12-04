@@ -367,9 +367,7 @@ fn filtered_scan_and_advisor_groups_refuse_current_views_unknown_subjects_and_sa
         let original = snapshot.workload.as_mut().unwrap().queries[0].plan.as_mut().unwrap();
         crate::plan_fixture::edit(original, |original| {
             original.root.object = Some("Revenue".into());
-            {
-                original.root.facts_mut().relation_kind = Some(culprit_core::plan::PlanRelationKind::IndexedView)
-            };
+            original.root.facts_mut().relation_kind = Some(culprit_core::plan::PlanRelationKind::IndexedView);
         });
     }
     assert!(

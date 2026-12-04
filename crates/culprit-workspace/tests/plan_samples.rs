@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use culprit_core::engines::PlanView;
-use culprit_plans::{CompareCatalogs, plan_diff_for_views};
+use culprit_plans::CompareCatalogs;
 
 #[path = "../examples/support/plan_samples.rs"]
 pub(crate) mod captured;

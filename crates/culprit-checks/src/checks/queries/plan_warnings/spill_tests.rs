@@ -7,11 +7,9 @@ fn snapshot(kind: NodeKind, op: &str) -> Snapshot {
     crate::plan_fixture::edit(&mut plan, |plan| {
         plan.kind = PlanKind::Actual;
         plan.warnings.clear();
-    });
-    plan.facts = Default::default();
-    plan.facts.memory_requested_kb = Some(8192.0);
-    plan.facts.memory_granted_kb = Some(512.0);
-    crate::plan_fixture::edit(&mut plan, |plan| {
+        plan.facts = Default::default();
+        plan.facts.memory_requested_kb = Some(8192.0);
+        plan.facts.memory_granted_kb = Some(512.0);
         plan.root.id = 41;
         plan.root.kind = kind;
         plan.root.op = op.into();
@@ -23,9 +21,7 @@ fn snapshot(kind: NodeKind, op: &str) -> Snapshot {
         plan.root.act_rows = Some(10_000.0);
         plan.root.est_executions = 1.0;
         plan.root.act_executions = Some(1.0);
-        {
-            plan.root.runtime = Some(NodeRuntime { spill_pages: Some(640.0), ..Default::default() })
-        };
+        plan.root.runtime = Some(NodeRuntime { spill_pages: Some(640.0), ..Default::default() });
     });
     let mut query = crate::support::tests::sample();
     query.text = "SELECT id FROM dbo.orders".into();
@@ -159,11 +155,13 @@ fn a_native_disabled_feedback_verdict_adds_context_without_replacing_the_spill_o
     let mut snapshot = snapshot(NodeKind::Sort, "Sort");
     let baseline = spill(&snapshot);
     let plan = snapshot.workload.as_mut().unwrap().queries[0].plan.as_mut().unwrap();
-    plan.facts.memory_grant_feedback = Some(PlanMemoryGrantFeedback {
-        state: PlanMemoryGrantFeedbackState::DisabledUnstable,
-        previous_grant_kb: Some("9007199254740993".into()),
-        runtime_observed: true,
-        issues: vec![],
+    crate::plan_fixture::edit(plan, |plan| {
+        plan.facts.memory_grant_feedback = Some(PlanMemoryGrantFeedback {
+            state: PlanMemoryGrantFeedbackState::DisabledUnstable,
+            previous_grant_kb: Some("9007199254740993".into()),
+            runtime_observed: true,
+            issues: vec![],
+        })
     });
     let finding = spill(&snapshot);
     assert!(finding.metrics.iter().any(|metric| metric.is("check.plan_warnings.metric.memory_feedback")));
@@ -205,11 +203,13 @@ fn healthy_unknown_estimated_and_runtime_free_feedback_cannot_become_a_spill_mec
         crate::plan_fixture::edit(plan, |plan| {
             plan.props.insert("IsMemoryGrantFeedbackAdjusted".into(), "No: Feedback disabled".into())
         });
-        plan.facts.memory_grant_feedback = Some(PlanMemoryGrantFeedback {
-            state,
-            previous_grant_kb: Some("8192".into()),
-            runtime_observed,
-            issues: vec![],
+        crate::plan_fixture::edit(plan, |plan| {
+            plan.facts.memory_grant_feedback = Some(PlanMemoryGrantFeedback {
+                state,
+                previous_grant_kb: Some("8192".into()),
+                runtime_observed,
+                issues: vec![],
+            })
         });
         let finding = spill(&snapshot);
         assert!(!finding.metrics.iter().any(|metric| metric.is("check.plan_warnings.metric.memory_feedback")));

@@ -59,8 +59,26 @@ pub type OwnerFacts = MssqlPlanFacts;
 #[cfg(all(test, feature = "plan-codecs"))]
 type OwnerPlan = culprit_model::plan::PlanWire<OwnerFacts>;
 
-pub const PLAN_HOOKS: Option<&'static PlanContributions<OwnerFacts>> =
-    Some(&PlanContributions { insights: rules::contribute, view: view::contribute });
+pub const PLAN_HOOKS: Option<&'static PlanContributions<OwnerFacts>> = Some(&PlanContributions {
+    compare_runtime_inputs: Some(compare_native_inputs),
+    insights: rules::contribute,
+    view: view::contribute,
+});
+
+fn compare_native_inputs(
+    before: culprit_model::plan::NativeOperand<'_, OwnerFacts>,
+    after: culprit_model::plan::NativeOperand<'_, OwnerFacts>,
+) -> culprit_model::plan::NativeRuntimeInputRelation {
+    #[cfg(feature = "plan-codecs")]
+    {
+        runtime_input_relation(before, after)
+    }
+    #[cfg(not(feature = "plan-codecs"))]
+    {
+        let _ = (before, after);
+        culprit_model::plan::NativeRuntimeInputRelation::Unavailable
+    }
+}
 
 pub const CODEC_SHOWPLAN_XML: CodecRegistration<OwnerFacts> = CodecRegistration {
     tag: "showplan-xml",

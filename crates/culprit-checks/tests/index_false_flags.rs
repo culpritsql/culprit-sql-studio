@@ -1375,7 +1375,7 @@ fn a_plans_own_index_request_is_never_hidden() {
         n.predicate = None;
         n.children.iter_mut().for_each(unfilter);
     }
-    crate::plan_fixture::edit(&mut plan, |fixture| unfilter(&mut fixture.root));
+    crate::plan_fixture::edit(plan, |fixture| unfilter(&mut fixture.root));
     let report = {
         let snapshot = s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();

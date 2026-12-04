@@ -21,9 +21,9 @@ pub use owner_mssql::plan::ExtendedEventsBatch;
 #[serde(tag = "engine", content = "facts", rename_all = "lowercase", deny_unknown_fields)]
 #[engine_owners(api = culprit_model, owner = Self::claimed_owner)]
 pub enum AnyNativePlan {
-    Mssql(owner_mssql::plan::MssqlPlanFacts),
-    Yugabyte(owner_yugabyte::plan::YugabytePlanFacts),
-    ClickHouse(owner_clickhouse::plan::ClickHousePlanFacts),
+    Mssql(Box<owner_mssql::plan::MssqlPlanFacts>),
+    Yugabyte(Box<owner_yugabyte::plan::YugabytePlanFacts>),
+    ClickHouse(Box<owner_clickhouse::plan::ClickHousePlanFacts>),
 }
 
 pub type BuiltinPlan = PlanWire<AnyNativePlan>;
@@ -96,7 +96,7 @@ impl Lift for MssqlLift {
     const HOOKS: Option<&'static PlanContributions<Self::Facts>> = owner_mssql::plan::PLAN_HOOKS;
 
     fn wrap(facts: Self::Facts) -> AnyNativePlan {
-        AnyNativePlan::Mssql(facts)
+        AnyNativePlan::Mssql(Box::new(facts))
     }
 
     fn project(facts: &AnyNativePlan) -> Option<&Self::Facts> {
@@ -132,7 +132,7 @@ impl Lift for YugabyteLift {
     const HOOKS: Option<&'static PlanContributions<Self::Facts>> = owner_yugabyte::plan::PLAN_HOOKS;
 
     fn wrap(facts: Self::Facts) -> AnyNativePlan {
-        AnyNativePlan::Yugabyte(facts)
+        AnyNativePlan::Yugabyte(Box::new(facts))
     }
 
     fn project(facts: &AnyNativePlan) -> Option<&Self::Facts> {
@@ -185,7 +185,7 @@ impl Lift for ClickHouseLift {
     const HOOKS: Option<&'static PlanContributions<Self::Facts>> = owner_clickhouse::plan::PLAN_HOOKS;
 
     fn wrap(facts: Self::Facts) -> AnyNativePlan {
-        AnyNativePlan::ClickHouse(facts)
+        AnyNativePlan::ClickHouse(Box::new(facts))
     }
 
     fn project(facts: &AnyNativePlan) -> Option<&Self::Facts> {

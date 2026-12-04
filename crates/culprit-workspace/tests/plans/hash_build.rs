@@ -27,9 +27,11 @@ fn supplied_plan(tvp_build: bool) -> Plan {
     let mut plan = parse_plan(&xml).unwrap();
     // This consumer fixture supplies already-qualified exported input metadata. Native module/namespace binding
     // is independently exercised by the provider replay tests; JSON import must transport, never infer it.
-    plan.root.children[0].children[usize::from(!tvp_build)].facts_mut().relational_input = Some(RelationalInput {
-        kind: RelationalInputKind::TableValuedParameter,
-        provenance: RelationalInputProvenance::NativeParameterMetadata,
+    crate::plan_boundary::edit(&mut plan, |plan| {
+        plan.root.children[0].children[usize::from(!tvp_build)].facts_mut().relational_input = Some(RelationalInput {
+            kind: RelationalInputKind::TableValuedParameter,
+            provenance: RelationalInputProvenance::NativeParameterMetadata,
+        });
     });
     plan
 }
@@ -88,16 +90,28 @@ fn public_json_import_cannot_transfer_a_native_build_role_to_the_original_tvp_pr
 #[test]
 fn public_json_import_withdraws_ambiguous_missing_or_detached_ownership_instead_of_reconstructing_it() {
     for case in ["duplicate-child", "duplicate-ancestor", "missing-role", "detached-role", "parent-role"] {
-        let mut supplied = supplied_plan(true);
+        let mut supplied = serde_json::to_value(supplied_plan(true)).unwrap();
+        let other_id = supplied["root"]["children"][0]["children"][0]["id"].clone();
         match case {
-            "duplicate-child" => supplied.root.children[0].children[1].id = 8,
-            "duplicate-ancestor" => supplied.root.id = 8,
-            "missing-role" => supplied.root.children[0].facts_mut().hash_build_input = None,
-            "detached-role" => supplied.root.children[0].facts_mut().hash_build_input = Some(99),
-            "parent-role" => supplied.root.children[0].facts_mut().hash_build_input = Some(0),
+            "duplicate-child" => supplied["root"]["children"][0]["children"][1]["id"] = other_id,
+            "duplicate-ancestor" => supplied["root"]["id"] = other_id,
+            "missing-role" => supplied["root"]["children"][0]["facts"]
+                .as_object_mut()
+                .unwrap()
+                .remove("hash_build_input")
+                .map(drop)
+                .unwrap(),
+            "detached-role" => supplied["root"]["children"][0]["facts"]["hash_build_input"] = 99.into(),
+            "parent-role" => supplied["root"]["children"][0]["facts"]["hash_build_input"] = 0.into(),
             _ => unreachable!(),
         }
-        let imported = import(&supplied);
+        let input = supplied.to_string();
+        if case.starts_with("duplicate-") {
+            let error = parse_plan(&input).unwrap_err();
+            assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput, "{case}");
+            continue;
+        }
+        let imported = parse_plan(&input).unwrap();
         assert_eq!(imported.root.children[0].facts().hash_build_input, None, "{case}");
         assert!(!complete_input(&imported), "{case}");
         let ids = imported.nodes().into_iter().map(|node| node.id).collect::<Vec<_>>();

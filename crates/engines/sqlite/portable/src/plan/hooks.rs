@@ -5,7 +5,8 @@ use culprit_model::{PlanRuleId, Result, format, t};
 
 use super::OwnerFacts;
 
-pub(super) static CONTRIBUTIONS: PlanContributions<OwnerFacts> = PlanContributions { insights, view: |_, _, _| Ok(()) };
+pub(super) static CONTRIBUTIONS: PlanContributions<OwnerFacts> =
+    PlanContributions { compare_runtime_inputs: None, insights, view: |_, _, _| Ok(()) };
 
 enum SqlitePlanRule {
     AutomaticIndex,

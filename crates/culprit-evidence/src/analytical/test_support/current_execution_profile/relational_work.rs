@@ -110,7 +110,8 @@ pub fn current_execution_profile_relational_result(
     context.source_text_bytes =
         Some(((case.prefix().encode_utf16().count() + SQL.encode_utf16().count()) * 2).to_string());
     context.source_text_complete = true;
-    *plan = DefinitionPayload::plan_in(&xml, roster.require(&culprit_core::engine_ids::MSSQL).unwrap().plan_policy());
+    *plan =
+        culprit_core::telemetry::plan_in(&xml, roster.require(&culprit_core::engine_ids::MSSQL).unwrap().plan_policy());
     let DefinitionPayload::Available { sha256, .. } = plan else { panic!() };
     let input = RelationalInput {
         kind: if unknown {

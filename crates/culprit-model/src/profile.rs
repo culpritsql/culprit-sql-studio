@@ -54,6 +54,8 @@ pub struct ConnectionProfile {
 }
 
 pub struct PlanProfile {
+    /// Whether this qualified operator target belongs to the engine's system catalog.
+    pub system_relation: fn(Option<&str>, Option<&str>, &str) -> bool,
     pub catalog_numbers: PlanCatalogNumbers,
     pub plan_work_threshold: fn(PlanCostInput<'_>) -> Option<f64>,
     pub infer_unqualified_catalog_objects: bool,

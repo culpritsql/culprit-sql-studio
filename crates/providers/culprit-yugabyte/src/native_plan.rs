@@ -29,7 +29,7 @@ pub(crate) fn parse(raw: &str, kind: PlanKind, statement: Option<&str>) -> Resul
             .with_hint(culprit_plans::json_parse_message(&error, Some(raw.as_bytes())))
     })?;
     let parsed = plan::from_value(&value, kind, statement, Some(raw))?;
-    finish(Plan::from_parts(parsed.plan, parsed.native.map(AnyNativePlan::Yugabyte))?)
+    finish(Plan::from_parts(parsed.plan, parsed.native.map(|facts| AnyNativePlan::Yugabyte(Box::new(facts))))?)
 }
 
 pub(crate) fn native(plan: Plan) -> Result<Plan> {

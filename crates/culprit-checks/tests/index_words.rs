@@ -929,7 +929,7 @@ fn a_table_read_in_full_by_rows_examined() {
                 (scan.kind, scan.op, scan.object, scan.index) =
                     (NodeKind::Scan, "Table scan".into(), Some("shop.customers".into()), None);
                 scan.predicate = None;
-                crate::plan_fixture::edit(&mut p, |p| p.root = scan);
+                crate::plan_fixture::edit(p, |p| p.root = scan);
             }
             _ => q.plan = None,
         }

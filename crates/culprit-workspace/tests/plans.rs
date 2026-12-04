@@ -1,6 +1,7 @@
 //! Plan import and comparison on plans captured from the demo databases (dev/mssql, dev/postgres, dev/mysql).
 
 use crate::fixture_admission::parse_plan_fixture as parse_plan;
+use culprit_core::BuiltinPlanExt;
 use culprit_core::engine_ids;
 use culprit_core::{ErrorCode, NodeKind, Plan, PlanKind, PlanNode};
 use culprit_plans::ChangeKind;
@@ -322,7 +323,7 @@ fn the_demo_scan_carries_its_plans_as_todays_parsers_read_them() {
 
 mod reopen;
 
-fn detect(text: &str) -> Option<&'static str> {
+pub(super) fn detect(text: &str) -> Option<&'static str> {
     let scope = culprit_workspace::plan_io::scope(crate::fixture_admission::fixture_roster());
     culprit_plans::detect_in(text, culprit_plans::PlanSource::Detect, true, scope)
         .ok()

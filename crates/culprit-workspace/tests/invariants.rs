@@ -249,8 +249,7 @@ fn a_plan_note_never_uses_pages_alone_as_proof_of_a_row_misestimate() {
                 crate::plan_view::inputs::cheap_plan_runs(plan, Some(q)),
                 culprit_plans::insights::CheapPlanRuns::MoreReads { .. }
             ) {
-                let note =
-                    crate::plan_view::inputs::with_plan(plan, Some(q), culprit_plans::export::shares_note_in).unwrap();
+                let note = crate::plan_view::inputs::shares_note(plan, Some(q)).unwrap();
                 assert!(!note.contains("costs rest on an estimate of"), "{name} {}: {note}", q.id);
             }
         }
@@ -1465,6 +1464,7 @@ fn plan_rule_holds(name: &str, report: &Report) -> usize {
             {
                 assert!(
                     culprit_checks::plan_presentation::PlanInput::from_view(crate::fixture_admission::admit_plan(plan))
+                        .portable()
                         .does_real_work()
                         && !guessed.contains(&n.id),
                     "{name} {}: a share for step {}",
@@ -1474,17 +1474,18 @@ fn plan_rule_holds(name: &str, report: &Report) -> usize {
             }
         }
         let policy = crate::fixture_admission::admit_plan(plan);
-        let view = culprit_plans::view::plan_view_resolved(policy);
+        let view = culprit_checks::plan_presentation::plan_view_resolved(policy).unwrap();
         for (index, i) in plan.insights.iter().flat_map(|i| &i.items).enumerate() {
             let says = format!("{} {}", i.title, i.detail).contains("of this plan's work");
             let may =
                 culprit_checks::plan_presentation::PlanInput::from_view(crate::fixture_admission::admit_plan(plan))
+                    .portable()
                     .states_shares()
                     && !i.nodes.iter().any(|id| guessed.contains(id));
             assert!(!says || may, "{name} {}: insight {} states a share it can't: {}", q.id, i.rule, i.detail);
             assert!(view.insights[index].share.is_none() || may, "{name} {} {}", q.id, i.rule);
         }
-        if let Some(note) = crate::plan_view::inputs::with_plan(plan, Some(q), culprit_plans::export::shares_note_in)
+        if let Some(note) = crate::plan_view::inputs::shares_note(plan, Some(q))
             && note.contains("is cheap")
         {
             assert!(!plan.has_guess() && cheap_as_measured(plan, q), "{name} {}: {note}", q.id);
@@ -1500,6 +1501,7 @@ fn plan_rule_holds(name: &str, report: &Report) -> usize {
         .unwrap()
         .contents;
         if !culprit_checks::plan_presentation::PlanInput::from_view(crate::fixture_admission::admit_plan(plan))
+            .portable()
             .states_shares()
         {
             assert!(!md.contains("Where the cost goes"), "{name} {}: the export puts a share on a step", q.id);
@@ -1528,6 +1530,7 @@ fn plan_rule_holds(name: &str, report: &Report) -> usize {
             if line.contains("of estimated cost)") {
                 assert!(
                     culprit_checks::plan_presentation::PlanInput::from_view(crate::fixture_admission::admit_plan(plan))
+                        .portable()
                         .does_real_work()
                         && plan.guess(node).is_none(),
                     "{name} {}: {line}",
@@ -1568,7 +1571,7 @@ fn a_plan_reading_states_a_share_only_where_the_plan_supports_one() {
 // (the plan's note, a step's reason, a brief's Plan line, the exports) says it from the same place.
 #[test]
 fn a_whole_table_read_is_said_only_where_it_can_matter() {
-    use culprit_plans::insights::{PlanInput, whole_read_matters_in};
+    use culprit_plans::insights::whole_read_matters_in;
     let mut trivial = 0;
     let mut notes = 0;
     for (name, report) in demo_reports() {
@@ -1578,11 +1581,12 @@ fn a_whole_table_read_is_said_only_where_it_can_matter() {
             let Some(plan) = &q.plan else { continue };
             let view = crate::fixture_admission::admit_plan(plan);
             let workload = culprit_checks::plan_runs::WorkloadPlan::open(view, snapshot, q).unwrap();
-            let input = PlanInput::from_view(view);
+            let input = crate::plan_boundary::portable_input(plan);
             let matters: Vec<&culprit_core::PlanNode> =
                 plan.nodes().into_iter().filter(|n| whole_read_matters_in(input, n)).collect();
             if plan.weighed()
                 && !culprit_checks::plan_presentation::PlanInput::from_view(crate::fixture_admission::admit_plan(plan))
+                    .portable()
                     .does_real_work()
                 && matters.is_empty()
             {
@@ -1590,12 +1594,17 @@ fn a_whole_table_read_is_said_only_where_it_can_matter() {
             }
             let mut said: Vec<String> = [Some(&workload), None]
                 .into_iter()
-                .filter_map(|runs| culprit_plans::export::shares_note_in(view, runs))
+                .filter_map(|runs| {
+                    culprit_plans::export::shares_note_in(
+                        input,
+                        runs.map(culprit_checks::plan_runs::WorkloadPlan::context),
+                    )
+                })
                 .collect();
             said.extend(
-                plan.nodes()
-                    .into_iter()
-                    .filter_map(|node| culprit_plans::export::no_share_reason_in(view, node, Some(&workload))),
+                plan.nodes().into_iter().filter_map(|node| {
+                    culprit_plans::export::no_share_reason_in(input, node, Some(workload.context()))
+                }),
             );
             said.push(
                 crate::fixture_admission::fixture_plan_file(
@@ -1632,7 +1641,7 @@ fn a_whole_table_read_is_said_only_where_it_can_matter() {
                 {
                     let ok = f.queries.iter().filter_map(|r| w.query(&r.id)?.plan.as_ref()).any(|p| {
                         p.nodes().into_iter().any(|n| {
-                            whole_read_matters_in(PlanInput::from_view(crate::fixture_admission::admit_plan(p)), n)
+                            whole_read_matters_in(crate::plan_boundary::portable_input(p), n)
                                 && n.object.as_deref().is_some_and(|o| line.contains(&format!(" of {o} ")))
                         })
                     });
@@ -1668,7 +1677,7 @@ fn every_plan_index_request_is_a_finding_for_its_table_and_key() {
             for hint in &plan.index_hints {
                 seen += 1;
                 let normal = |s: &str| s.replace(['[', ']', '"'], "").to_ascii_lowercase();
-                let lead = hint.equality.iter().chain(&hint.inequality).next().map(|k| normal(k));
+                let lead = hint.equality.iter().chain(&hint.inequality).next().map(|k| normal(k.as_str()));
                 let leaf = |s: &str| normal(s).rsplit('.').next().unwrap_or_default().to_string();
                 let covered = report.findings.iter().any(|f| {
                     let keys = f.id.rsplit_once('(').map(|(_, k)| k.trim_end_matches(')').to_ascii_lowercase());

@@ -123,6 +123,16 @@ impl PlanPolicy {
         self.grammar
     }
 
+    pub fn is_system_object(self, object: &str) -> bool {
+        let Some(parts) = crate::sql::identifier_parts(object) else { return false };
+        let schema = parts.len().checked_sub(2).and_then(|at| parts.get(at)).map(String::as_str);
+        let catalog = (parts.len() >= 3).then(|| parts[0].as_str());
+        [schema, catalog].into_iter().flatten().any(|name| {
+            name.eq_ignore_ascii_case("information_schema")
+                || self.system_databases.iter().any(|entry| name.eq_ignore_ascii_case(entry))
+        }) || (self.plan.system_relation)(catalog, schema, parts.last().map_or("", String::as_str))
+    }
+
     pub fn system_databases(self) -> &'static [&'static str] {
         self.system_databases
     }

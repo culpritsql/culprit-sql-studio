@@ -307,7 +307,7 @@ async fn verify_sampled_plans(provider: &ClickHouseProvider, restricted: &ClickH
     if let Some(plan) = plan {
         assert_eq!(plan.kind, culprit_core::PlanKind::Actual);
         assert!(plan.nodes().iter().any(|node| node.act_rows.is_some_and(|n| n > 0.)));
-        let period = plan.facts.recorded_execution.unwrap();
+        let period = plan.facts.recorded_execution.as_ref().unwrap();
         let examples = &query.costs.as_ref().unwrap().clickhouse.as_ref().unwrap().examples;
         assert!(examples.iter().any(|e| {
             let at = |micros| crate::identity::instant(chrono::DateTime::from_timestamp_micros(micros).unwrap());

@@ -2,7 +2,6 @@
 use super::*;
 
 use culprit_yugabyte_portable as portable;
-pub use culprit_yugabyte_portable::ID;
 pub use portable::session_target;
 
 pub(super) struct Yugabyte;

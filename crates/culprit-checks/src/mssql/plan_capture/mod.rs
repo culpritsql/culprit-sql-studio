@@ -47,7 +47,7 @@ pub fn clear_unrecorded_times(plan: &mut Plan) -> Result<()> {
 }
 
 fn lift(parsed: ParsedPlan<MssqlPlanFacts>) -> Result<Plan> {
-    let wire = Plan::from_parts(parsed.plan, parsed.native.map(AnyNativePlan::Mssql))?;
+    let wire = Plan::from_parts(parsed.plan, parsed.native.map(|facts| AnyNativePlan::Mssql(Box::new(facts))))?;
     let scope = culprit_plans::PlanScope { registrations: PLAN_REGISTRATIONS, admission: None };
     culprit_plans::finish_in(wire, scope)
 }

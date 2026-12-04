@@ -5,7 +5,6 @@ use super::*;
 
 #[cfg(feature = "telemetry")]
 use culprit_sqlite_portable as portable;
-pub use culprit_sqlite_portable::ID;
 
 pub(super) struct Sqlite;
 

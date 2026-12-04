@@ -12,12 +12,12 @@ pub fn parse_in<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
     if text.len() > 8 * 1024 * 1024 {
         return Err(Error::invalid(t!("engine.deadlocks.too_large")));
     }
-    let text = text.trim_start_matches('\u{feff}').trim();
+    let detected = text.trim_start_matches('\u{feff}').trim();
     let (owner, registration) = scope
         .registrations
         .iter()
         .flat_map(|owner| owner.deadlocks.iter().map(move |codec| (owner, codec)))
-        .filter(|(_, codec)| (codec.detect)(text) != Claim::NoMatch)
+        .filter(|(_, codec)| (codec.detect)(detected) != Claim::NoMatch)
         .min_by_key(|(_, codec)| codec.priority)
         .ok_or_else(|| {
             Error::invalid(t!("engine.deadlocks.none_found")).with_hint(t!("engine.deadlocks.none_found_hint"))

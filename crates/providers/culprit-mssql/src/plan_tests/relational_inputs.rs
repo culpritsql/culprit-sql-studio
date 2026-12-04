@@ -113,7 +113,7 @@ fn variable_reference_and_parameter_data_type_do_not_distinguish_tvp_from_typed_
         .unwrap()
         .items
         .into_iter()
-        .find(|insight| insight.rule == "misestimate")
+        .find(|insight| insight.rule.as_str() == "misestimate")
         .expect("recorded estimate mismatch remains useful without knowing input kind");
     assert!(concern.title.contains("100"), "{}", concern.title);
     assert!(!concern.title.contains("Expected 1 row"), "{}", concern.title);

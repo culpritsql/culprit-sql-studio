@@ -138,7 +138,8 @@ fn supplied_xml_uses_the_original_callers_cancel_deadline_and_input_bounds() {
 
 #[test]
 fn binary_xel_intake_preserves_buffer_locations_unassigned_resource_and_rejects_xml_cross_presentation() {
-    const SAMPLE_XEL: &[u8] = include_bytes!("../../../culprit-plans/src/mssql/test_support/mssql-events.sample.xel");
+    const SAMPLE_XEL: &[u8] =
+        include_bytes!("../../../engines/mssql/portable/src/plan/test_support/mssql-events.sample.xel");
     let mut file =
         tempfile::Builder::new().prefix("production-db-name-must-not-bind-").suffix(".xel").tempfile().unwrap();
     file.write_all(SAMPLE_XEL).unwrap();

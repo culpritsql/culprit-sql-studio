@@ -68,7 +68,7 @@ fn original_scalar_facts_and_node_access_are_identical_interactive_and_offline_w
         ))
         .unwrap()
         .items;
-    let context = insights.iter().find(|insight| insight.rule == "parameter-context").unwrap();
+    let context = insights.iter().find(|insight| insight.rule.as_str() == "parameter-context").unwrap();
     assert_eq!(context.nodes, vec![7]);
     assert_eq!(context.impact, 0.0);
     assert!(context.fix_sql.is_none());
@@ -200,7 +200,7 @@ fn native_xml_attribute_whitespace_keeps_original_parameter_proof_through_canoni
     }
 
     let mut changed = (**retained).clone();
-    changed.batch_plan.payload = DefinitionPayload::plan_in(
+    changed.batch_plan.payload = culprit_core::telemetry::plan_in(
         &xml.replace("NodeId=\"7\"", "NodeId=\"8\""),
         roster.require(&culprit_core::engine_ids::MSSQL).unwrap().plan_policy(),
     );

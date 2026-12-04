@@ -55,7 +55,7 @@ fn decimal_row_grammar_is_native_cldr_and_a_missing_table_is_never_rebound_to_a_
     ] {
         culprit_core::i18n::scope(language, || {
             let mut plan = plan(ids::POSTGRES, 1.0);
-            super::edit(&mut plan, |plan| {
+            super::super::edit(&mut plan, |plan| {
                 plan.root.op = "Seq Scan".into();
                 plan.root.kind = NodeKind::Scan;
                 plan.root.object = None;

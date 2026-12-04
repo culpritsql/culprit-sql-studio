@@ -13,6 +13,8 @@ use culprit_model::{
 use roxmltree::{Document, Node};
 use std::collections::BTreeMap;
 
+pub use super::xel::parse_xel;
+
 pub(super) type Parsed<T> = std::result::Result<T, NativeLogProblem>;
 
 pub struct ParsedEventXml {

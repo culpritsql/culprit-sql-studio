@@ -183,8 +183,11 @@ pub fn project_in<
 ) -> culprit_model::Result<PlanView> {
     let input = scope.open(wire)?;
     let owner = scope.registration(wire.engine_id())?;
-    let regenerated =
-        if context.insights.is_none() { Some(crate::insights::with_owner(wire, owner, &context)?) } else { None };
+    let regenerated = if context.insights.is_none() {
+        Some(crate::insights::with_owner(wire, owner, &context, wire.insights.as_ref())?)
+    } else {
+        None
+    };
     let context = PlanViewContext { insights: context.insights.or(regenerated.as_ref()), ..context };
     let mut view = plan_view_in(
         input,

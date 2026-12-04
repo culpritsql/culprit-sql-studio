@@ -47,6 +47,7 @@ fn deepest_accepted_plan_can_be_reopened_on_its_own_and_in_a_report() {
                 .rev()
                 .find_map(|length| parse(length).ok())
                 .expect("SQLite should accept at least one scan");
+            let plan = Plan::new(plan).unwrap();
             let json = serde_json::to_vec(&plan).unwrap();
             let reopened: Plan = serde_json::from_slice(&json).unwrap();
             assert_eq!(reopened.nodes().len(), plan.nodes().len());

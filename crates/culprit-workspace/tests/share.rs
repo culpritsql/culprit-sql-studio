@@ -309,7 +309,9 @@ fn sql_server_exports_drop_the_database_name() {
 #[test]
 fn html_exports_are_self_contained_and_escaped() {
     let mut a = plan("pg-index.json");
-    a.statement = Some("SELECT '<script>alert(1)</script>' AS x FROM \"<b>\"".into());
+    crate::plan_boundary::edit(&mut a, |plan| {
+        plan.statement = Some("SELECT '<script>alert(1)</script>' AS x FROM \"<b>\"".into())
+    });
     let options = ExportOptions {
         redact: false,
         notes: vec![ExportNote {

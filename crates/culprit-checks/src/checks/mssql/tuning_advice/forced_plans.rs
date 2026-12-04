@@ -2,7 +2,7 @@
 //! forcing failure reason hints.
 
 use super::*;
-use crate::indexes::SCAN_ROWS;
+use crate::indexes::{SCAN_ROWS, plan_target};
 
 /// A scan in a query's forced plan of a table an existing index could seek, the way the scan filters it.
 pub(super) struct SeekableScan<'a> {

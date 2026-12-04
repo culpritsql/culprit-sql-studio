@@ -29,7 +29,7 @@ fn exact_native_metrics_and_unknowns_are_rendered_once_without_loss_or_a_numeric
         page_server_io: [(plan.root.id, counters(Some("9007199254740993")))].into(),
         ..Default::default()
     };
-    plan.set_native(Some(AnyNativePlan::Mssql(native))).unwrap();
+    plan.set_native(Some(AnyNativePlan::Mssql(Box::new(native)))).unwrap();
     let view = crate::plan_view::inputs::plan_view(&plan, None);
     let io = view.nodes.iter().find(|node| node.id == plan.root.id).unwrap().page_server_io.as_ref().unwrap();
     assert_eq!(io.metrics.len(), 4);
@@ -55,7 +55,7 @@ fn operators_keep_their_own_native_counts_without_a_plan_total_or_current_execut
         ..Default::default()
     };
     portable.root.children.push(child);
-    let plan = Plan::from_parts(portable, Some(AnyNativePlan::Mssql(native))).unwrap();
+    let plan = Plan::from_parts(portable, Some(AnyNativePlan::Mssql(Box::new(native)))).unwrap();
     let view = crate::plan_view::inputs::plan_view(&plan, None);
     let parent = view.nodes.iter().find(|node| node.id == plan.root.id).unwrap();
     let child = view.nodes.iter().find(|node| node.id != plan.root.id).unwrap();
@@ -85,7 +85,7 @@ fn invalid_metrics_cannot_be_attached_as_native_facts() {
     let mut invalid = counters(Some("9"));
     invalid.reads = Some("private-saved-counter".into());
     let native = MssqlPlanFacts { page_server_io: [(plan.root.id, invalid)].into(), ..Default::default() };
-    assert!(plan.set_native(Some(AnyNativePlan::Mssql(native))).is_err());
+    assert!(plan.set_native(Some(AnyNativePlan::Mssql(Box::new(native)))).is_err());
     let view = crate::plan_view::inputs::plan_view(&plan, None);
     assert!(view.nodes[0].page_server_io.is_none());
     assert!(!serde_json::to_string(&view).unwrap().contains("private-saved-counter"));

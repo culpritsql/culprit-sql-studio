@@ -120,7 +120,7 @@ async fn selected_xel_path_dispatches_binary_decoder_without_cross_fallback_or_r
     assert!(format_for_path(Path::new("/tmp/capture.sqlplan")).is_err());
 
     const SAMPLE_XEL: &[u8] =
-        include_bytes!("../../../../../crates/culprit-plans/src/mssql/test_support/mssql-events.sample.xel");
+        include_bytes!("../../../../../crates/engines/mssql/portable/src/plan/test_support/mssql-events.sample.xel");
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let path = std::env::temp_dir().join(format!(
         "culprit-event-xel-{}-{}.xel",

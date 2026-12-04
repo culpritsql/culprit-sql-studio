@@ -1,4 +1,4 @@
-use culprit_core::ErrorCode;
+use culprit_core::t;
 use culprit_workspace::plan_io;
 
 fn parse_deadlocks(text: &str) -> culprit_core::Result<Vec<culprit_core::Deadlock>> {
@@ -65,7 +65,10 @@ fn unsupported_empty_unsafe_or_oversized_input_is_refused_before_publishing_grap
     }
     let unsafe_xml = r#"<!DOCTYPE deadlock [<!ENTITY e SYSTEM "file:///private">]><deadlock>&e;</deadlock>"#;
     assert!(parse_deadlocks(unsafe_xml).is_err());
-    assert_eq!(parse_deadlocks(&"x".repeat(MAX_TEXT + 1)).unwrap_err().message, t!("engine.deadlocks.too_large"));
+    assert_eq!(
+        parse_deadlocks(&"x".repeat(8 * 1024 * 1024 + 1)).unwrap_err().message,
+        t!("engine.deadlocks.too_large")
+    );
 }
 
 pub const KEY_LOOKUP_XDL: &str = r#"<deadlock-list><deadlock victim="process61">

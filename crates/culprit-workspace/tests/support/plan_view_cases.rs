@@ -16,6 +16,129 @@ fn base() -> (Plan, QueryStat) {
     let mut plan = fixture.portable().clone();
     plan.raw = None;
     plan.view = None;
+    plan.insights = None;
+    plan.index_hints.clear();
+    plan.warnings.clear();
+    plan.props.clear();
+    // A blank plan: each case states the facts a parser records, and the properties its engine displays.
+    plan.facts = Default::default();
+    plan.kind = PlanKind::Estimated;
+    plan.total_cost = 0.001;
+    plan.statement = Some("SELECT id FROM shop.widgets WHERE id = @id".into());
+    let n = &mut plan.root;
+    n.id = 0;
+    n.children.clear();
+    n.kind = NodeKind::Seek;
+    n.op = "Index Seek".into();
+    n.detail = None;
+    n.object = None;
+    n.index = None;
+    n.names = Default::default();
+    n.predicate = None;
+    n.seek_predicate = None;
+    n.props.clear();
+    n.facts = Default::default();
+    n.warnings.clear();
+    n.est_rows = 1.0;
+    n.est_executions = 1.0;
+    n.subtree_cost = 0.001;
+    n.self_cost = 0.001;
+    n.act_rows = None;
+    n.act_executions = None;
+    n.act_time_ms = None;
+    n.runtime = None;
+    n.table_rows = None;
+    n.rows_read = None;
+    query.text = plan.statement.clone().unwrap();
+    query.plan_id = None;
+    query.plans.clear();
+    query.executions = 100.0;
+    query.rows = Some(100.0);
+    query.logical_reads = Some(7200.0);
+    query.total_time_ms = 100.0;
+    query.mean_time_ms = 1.0;
+    query.max_time_ms = None;
+    query.stddev_time_ms = None;
+    query.cpu_time_ms = None;
+    query.physical_reads = None;
+    query.temporary_work = None;
+    query.first_seen = None;
+    query.last_seen = None;
+    query.rows_affected = None;
+    query.costs = None;
+    query.spread = None;
+    query.requests = None;
+    query.resolved_write_target = None;
+    query.parameters = None;
+    query.object_name = None;
+    query.waits.clear();
+    query.trend = None;
+    (Plan::new(plan).unwrap(), query)
+}
+
+fn variant(id: &str, mean: f64, reads: f64) -> PlanVariant {
+    serde_json::from_value(serde_json::json!({
+        "id":id,"executions":10.0,"mean_time_ms":mean,"total_time_ms":mean*10.0,
+        "logical_reads":reads*10.0,"first_seen":null,"last_seen":null,"is_forced":false,
+        "min_time_ms":null,"max_time_ms":null,"stddev_time_ms":null,"compiled":null,"cpu_time_ms":null
+    }))
+    .unwrap()
+}
+
+pub fn with_plan<R>(
+    plan: &Plan,
+    query: Option<&QueryStat>,
+    project: impl FnOnce(culprit_core::engines::PlanView<'_>, Option<&culprit_checks::plan_runs::WorkloadPlan<'_>>) -> R,
+) -> R {
+    let roster = culprit_portable_roster::builtin_roster();
+    let owner = roster.require(&plan.engine).unwrap();
+    let Some(query) = query else {
+        return project(culprit_core::engines::PlanView::resolve(plan, &roster).unwrap(), None);
+    };
+    let file = format!("{}-demo.json", culprit_core::wire_name(&plan.engine));
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures").join(file);
+    let mut snapshot: Snapshot = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let mut query = query.clone();
+    query.plan = Some(plan.clone());
+    snapshot.workload.as_mut().unwrap().queries = vec![query];
+    let snapshot = culprit_core::ResolvedSnapshot::open(&snapshot, &roster, owner).unwrap();
+    let row = &snapshot.wire().queries()[0];
+    let view = culprit_core::engines::PlanView::resolve(row.plan.as_ref().unwrap(), &roster).unwrap();
+    let workload = culprit_checks::plan_runs::WorkloadPlan::open(view, snapshot, row).unwrap();
+    project(view, Some(&workload))
+}
+
+#[cfg(test)]
+pub fn cheap_plan_runs(plan: &Plan, query: Option<&QueryStat>) -> culprit_plans::insights::CheapPlanRuns {
+    with_plan(plan, query, |view, workload| {
+        culprit_plans::insights::cheap_plan_runs_in(
+            culprit_checks::plan_presentation::PlanInput::from_view(view).portable(),
+            workload.map(culprit_checks::plan_runs::WorkloadPlan::context),
+        )
+    })
+}
+
+#[cfg(test)]
+pub fn shares_note(plan: &Plan, query: Option<&QueryStat>) -> Option<String> {
+    with_plan(plan, query, |view, workload| {
+        culprit_plans::export::shares_note_in(
+            culprit_checks::plan_presentation::PlanInput::from_view(view).portable(),
+            workload.map(culprit_checks::plan_runs::WorkloadPlan::context),
+        )
+    })
+}
+
+pub fn plan_view(plan: &Plan, query: Option<&QueryStat>) -> culprit_core::plan_view::PlanView {
+    with_plan(plan, query, |view, workload| {
+        if let Some(workload) = workload {
+            culprit_checks::plan_presentation::with_insights_in(view, workload).unwrap().unwrap()
+        } else {
+            culprit_checks::plan_presentation::plan_view_resolved(view).unwrap()
+        }
+    })
+}
+
+fn finish(name: &str, mut plan: Plan, query: Option<QueryStat>) -> Case {
     let insights = with_plan(&plan, None, |view, _| {
         culprit_checks::plan_presentation::insight_set_in(view).unwrap().insights().clone()
     });
@@ -181,7 +304,11 @@ pub fn cases() -> Vec<Case> {
     );
     let mut partial = Plan::new(partial).unwrap();
     cases.push(finish("partial-times", partial.clone(), None));
-    let view = with_plan(&partial, None, |view, _| culprit_plans::view::present_progress_plan_in(view));
+    let view = with_plan(&partial, None, |view, _| {
+        culprit_plans::view::present_progress_plan_in(
+            culprit_checks::plan_presentation::PlanInput::from_view(view).portable(),
+        )
+    });
     partial
         .edit_portable(|plan| {
             plan.view = Some(view);

@@ -2255,8 +2255,10 @@ fn clear_conversion_facts(plan: &mut Plan) {
             clear_node(child);
         }
     }
-    plan.facts_mut().conversions.clear();
-    crate::plan_fixture::edit(&mut plan, |fixture| clear_node(&mut fixture.root));
+    crate::plan_fixture::edit(plan, |plan| {
+        plan.facts_mut().conversions.clear();
+        clear_node(&mut plan.root);
+    });
 }
 
 /// Query 7 as a lookup on a unique index, run thousands of times at a millisecond and returning its row each time (not
@@ -2279,18 +2281,21 @@ fn point_lookup(looked_up: f64, cost: f64) -> Snapshot {
         plan.root.subtree_cost = cost;
         plan.root.self_cost = 0.0;
     });
-    let (seek, lookup) = plan.root.children.split_at_mut(1);
-    let (seek, lookup) = (&mut seek[0], &mut lookup[0]);
-    (seek.op, seek.kind, seek.predicate) = ("Index Seek".into(), NodeKind::Seek, None);
-    (seek.est_rows, seek.rows_read, seek.table_rows) = (looked_up, Some(looked_up), Some(247_435.0));
-    (seek.self_cost, seek.subtree_cost) = (cost * 0.4, cost * 0.4);
-    (lookup.op, lookup.kind, lookup.object) = ("Key Lookup".into(), NodeKind::Lookup, Some("shop.customers".into()));
-    (lookup.est_rows, lookup.est_executions, lookup.rows_read) = (1.0, looked_up, None);
-    lookup.table_rows = Some(247_435.0);
-    (lookup.self_cost, lookup.subtree_cost) = (cost * 0.6, cost * 0.6);
-    for n in [seek, lookup] {
-        n.warnings.clear();
-    }
+    crate::plan_fixture::edit(plan, |plan| {
+        let (seek, lookup) = plan.root.children.split_at_mut(1);
+        let (seek, lookup) = (&mut seek[0], &mut lookup[0]);
+        (seek.op, seek.kind, seek.predicate) = ("Index Seek".into(), NodeKind::Seek, None);
+        (seek.est_rows, seek.rows_read, seek.table_rows) = (looked_up, Some(looked_up), Some(247_435.0));
+        (seek.self_cost, seek.subtree_cost) = (cost * 0.4, cost * 0.4);
+        (lookup.op, lookup.kind, lookup.object) =
+            ("Key Lookup".into(), NodeKind::Lookup, Some("shop.customers".into()));
+        (lookup.est_rows, lookup.est_executions, lookup.rows_read) = (1.0, looked_up, None);
+        lookup.table_rows = Some(247_435.0);
+        (lookup.self_cost, lookup.subtree_cost) = (cost * 0.6, cost * 0.6);
+        for n in [seek, lookup] {
+            n.warnings.clear();
+        }
+    });
     s
 }
 
@@ -2915,9 +2920,7 @@ fn lookups_for_nothing() -> Snapshot {
     let plan = q.plan.as_mut().expect("plan");
     crate::plan_fixture::edit(plan, |plan| {
         plan.root.children[0].seek_predicate = Some("[email] = [@P1]".into());
-        {
-            plan.root.children[1].predicate = Some("[culprit_demo].[shop].[customers].[segment]=[@P2]".into())
-        };
+        plan.root.children[1].predicate = Some("[culprit_demo].[shop].[customers].[segment]=[@P2]".into());
     });
     s
 }

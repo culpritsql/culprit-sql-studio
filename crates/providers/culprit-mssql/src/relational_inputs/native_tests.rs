@@ -172,7 +172,7 @@ fn assert_current_type_schema(
 ) {
     let current = current.expect("the native current catalog projection must accompany the original TVP");
     assert_eq!(current.status, culprit_core::telemetry::MssqlCurrentTypeSchemaStatus::Available);
-    assert!(current.is_valid_for(context, Some(original)));
+    assert!(culprit_core::telemetry::MssqlCurrentTypeSchemaExt::is_valid_for(current, context, Some(original)));
     let from = crate::read::text(expected, "observed_at").unwrap();
     let from = chrono::DateTime::parse_from_rfc3339(&from).unwrap();
     let until = chrono::DateTime::parse_from_rfc3339(until).unwrap();

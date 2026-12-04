@@ -236,7 +236,7 @@ fn definition(stream: TelemetryStream) -> TelemetryRecord {
             id: identity.definition_id(&source).unwrap(),
             query_definition_id: Some(query_id),
             source_text_bytes: Some("200".into()),
-            plan: DefinitionPayload::plan_in(
+            plan: culprit_core::telemetry::plan_in(
                 "<ShowPlanXML><StmtSimple StatementText=\"SELECT 'secret-value'\" /></ShowPlanXML>",
                 crate::fixture_admission::fixture_engine(engine_ids::MSSQL).plan_policy(),
             ),

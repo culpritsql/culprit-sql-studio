@@ -288,7 +288,7 @@ async fn query_history_uses_its_authenticated_yugabyte_parser_for_unmarked_nativ
                 ids.insert(plan.id.clone(), id.clone());
                 plan.id = id;
                 plan.query_definition_id = Some(plan.identity.query.definition_id(&source).unwrap());
-                plan.plan = DefinitionPayload::plan_in(
+                plan.plan = culprit_core::telemetry::plan_in(
                     include_str!("../../../providers/culprit-yugabyte/tests/data/qpm.json"),
                     yugabyte_payload_owner.plan_policy(),
                 );
@@ -341,7 +341,7 @@ async fn real_native_heap_fetch_advice_keeps_its_evidence_but_no_executable_sql_
                 );
             }
             TelemetryRecord::PlanDefinition(plan) => {
-                plan.plan = DefinitionPayload::plan_in(native_plan, postgres_payload_owner.plan_policy());
+                plan.plan = culprit_core::telemetry::plan_in(native_plan, postgres_payload_owner.plan_policy());
             }
             _ => (),
         }
@@ -428,7 +428,8 @@ async fn real_native_heap_fetch_advice_keeps_its_evidence_but_no_executable_sql_
         if let TelemetryRecord::ObjectDefinition(row) = record
             && let ObjectDefinitionFact::RetainedPlan(native) = &mut row.fact
         {
-            native.definition.plan = DefinitionPayload::plan_in(native_plan, postgres_payload_owner.plan_policy());
+            native.definition.plan =
+                culprit_core::telemetry::plan_in(native_plan, postgres_payload_owner.plan_policy());
             *row = ObjectDefinitionRecord::new(row.source.clone(), row.fact.clone()).unwrap();
         }
     }

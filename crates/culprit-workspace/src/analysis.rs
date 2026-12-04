@@ -21,6 +21,7 @@ pub(crate) struct Input {
 #[derive(Default)]
 pub(crate) struct RetainedReplay {
     pub collected: Option<Box<Snapshot>>,
+    rejected_binding: bool,
     recorded_changes: Vec<ChangeEvent>,
     collection: Option<CollectionProvenance>,
     baselines: Vec<BaselineReference>,
@@ -28,7 +29,11 @@ pub(crate) struct RetainedReplay {
 
 impl RetainedReplay {
     fn validate_binding(&self, snapshot: &Snapshot) -> culprit_core::Result<()> {
-        if self.collected.as_ref().is_some_and(|collected| !same_acquisition(collected, snapshot))
+        if self.rejected_binding
+            || self
+                .collected
+                .as_deref()
+                .is_some_and(|collected| !Acquisition::from(collected).matches(&Acquisition::from(snapshot)))
             || self.collection.as_ref().is_some_and(|collection| !collection_matches(collection, snapshot))
         {
             return Err(EngineRefusal::InvalidSource.into());
@@ -123,17 +128,56 @@ fn collection_matches(collection: &CollectionProvenance, snapshot: &Snapshot) ->
             .is_none_or(|completed| ObservationBounds::new(&collection.started_at, completed).is_some())
 }
 
-fn same_acquisition(collected: &Snapshot, replay: &Snapshot) -> bool {
-    let collected_population = collected.options.as_ref().and_then(|o| o.workload_population.as_ref());
-    let replay_population = replay.options.as_ref().and_then(|o| o.workload_population.as_ref());
-    collected.id == replay.id
-        && clock(&collected.taken_at).zip(clock(&replay.taken_at)).is_some_and(|(a, b)| a == b)
-        && collected.identity_names_this_database()
-        && replay.identity_names_this_database()
-        && collected.database_identity() == replay.database_identity()
-        && collected_population == replay_population
-        && collected.workload.as_ref().and_then(|workload| workload.population.as_ref())
-            == replay.workload.as_ref().and_then(|workload| workload.population.as_ref())
+/// The fields that bind retained observations to the acquisition that produced them.
+pub(crate) struct Acquisition<'a> {
+    pub id: &'a str,
+    pub taken_at: &'a str,
+    pub engine: &'a culprit_core::EngineId,
+    pub database: &'a str,
+    pub identity: Option<&'a culprit_core::DatabaseIdentity>,
+    pub requested_population: Option<&'a culprit_core::telemetry::NativeIdentity>,
+    pub observed_population: Option<&'a culprit_core::telemetry::NativeIdentity>,
+}
+
+impl Acquisition<'_> {
+    pub fn identity_matches(&self) -> bool {
+        self.identity.is_none_or(|identity| &identity.engine == self.engine && identity.database == self.database)
+    }
+
+    pub fn matches(&self, other: &Self) -> bool {
+        if self.id != other.id
+            || self.engine != other.engine
+            || self.database != other.database
+            || !self.identity_matches()
+            || !other.identity_matches()
+            || !clock(self.taken_at).zip(clock(other.taken_at)).is_some_and(|(a, b)| a == b)
+            || self.requested_population != other.requested_population
+            || self.observed_population != other.observed_population
+        {
+            return false;
+        }
+        match (self.identity, other.identity) {
+            (Some(a), Some(b)) => a == b,
+            (Some(identity), None) | (None, Some(identity)) => {
+                identity.location == culprit_core::DatabaseLocation::Unknown && identity.incarnation.is_none()
+            }
+            (None, None) => true,
+        }
+    }
+}
+
+impl<'a> From<&'a Snapshot> for Acquisition<'a> {
+    fn from(snapshot: &'a Snapshot) -> Self {
+        Self {
+            id: &snapshot.id,
+            taken_at: &snapshot.taken_at,
+            engine: &snapshot.server.engine,
+            database: &snapshot.server.database,
+            identity: snapshot.identity.as_ref(),
+            requested_population: snapshot.options.as_ref().and_then(|options| options.workload_population.as_ref()),
+            observed_population: snapshot.workload.as_ref().and_then(|workload| workload.population.as_ref()),
+        }
+    }
 }
 
 impl From<Box<Snapshot>> for Input {
@@ -166,6 +210,10 @@ impl From<Report> for Input {
 }
 
 impl Input {
+    pub(crate) fn reject_retained_binding(&mut self) {
+        self.retained.rejected_binding = true;
+    }
+
     pub(crate) fn validate_retained_binding(&self) -> culprit_core::Result<()> {
         self.retained.validate_binding(&self.snapshot)
     }

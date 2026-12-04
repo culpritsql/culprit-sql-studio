@@ -1,7 +1,7 @@
 //! Exact inherited English and native-branch controls. These are pure presentation fixtures, not native admission.
 
 use culprit_core::{
-    EngineId, NodeKind, Plan, PlanKind,
+    EngineId, NodeKind, Plan,
     engines::{ReadUnit, ids},
 };
 use culprit_plans::export::shares::{cheap_plan_reason, whole_read_reason};

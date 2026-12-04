@@ -241,7 +241,13 @@
                       "possible_index_names": [],
                       "estimated_row_bytes": 74
                     },
-                    "children": []
+                    "children": [],
+                    "names": {
+                      "relation": {
+                        "schema": "public",
+                        "relation": "orders"
+                      }
+                    }
                   }
                 ]
               }
@@ -489,7 +495,13 @@
                           "possible_index_names": [],
                           "estimated_row_bytes": 29
                         },
-                        "children": []
+                        "children": [],
+                        "names": {
+                          "relation": {
+                            "schema": "public",
+                            "relation": "orders"
+                          }
+                        }
                       }
                     ]
                   }
@@ -763,9 +775,22 @@
                   "possible_index_names": [],
                   "estimated_row_bytes": 18
                 },
-                "children": []
+                "children": [],
+                "names": {
+                  "relation": {
+                    "schema": "public",
+                    "relation": "products"
+                  },
+                  "index": "products_pkey"
+                }
               }
-            ]
+            ],
+            "names": {
+              "relation": {
+                "schema": "public",
+                "relation": "products"
+              }
+            }
           },
           "warnings": [],
           "index_hints": [],
@@ -1000,7 +1025,13 @@
                           "possible_index_names": [],
                           "estimated_row_bytes": 10
                         },
-                        "children": []
+                        "children": [],
+                        "names": {
+                          "relation": {
+                            "schema": "public",
+                            "relation": "order_items"
+                          }
+                        }
                       }
                     ]
                   }
@@ -1304,7 +1335,13 @@
                               "possible_index_names": [],
                               "estimated_row_bytes": 13
                             },
-                            "children": []
+                            "children": [],
+                            "names": {
+                              "relation": {
+                                "schema": "public",
+                                "relation": "orders"
+                              }
+                            }
                           }
                         ]
                       }
@@ -1514,7 +1551,14 @@
                       "possible_index_names": [],
                       "estimated_row_bytes": 6
                     },
-                    "children": []
+                    "children": [],
+                    "names": {
+                      "relation": {
+                        "schema": "public",
+                        "relation": "events"
+                      },
+                      "index": "events_customer_idx"
+                    }
                   }
                 ]
               }
@@ -1633,7 +1677,14 @@
               "possible_index_names": [],
               "estimated_row_bytes": 37
             },
-            "children": []
+            "children": [],
+            "names": {
+              "relation": {
+                "schema": "public",
+                "relation": "customers"
+              },
+              "index": "customers_pkey"
+            }
           },
           "warnings": [],
           "index_hints": [],
@@ -1829,9 +1880,22 @@
                   "possible_index_names": [],
                   "estimated_row_bytes": 13
                 },
-                "children": []
+                "children": [],
+                "names": {
+                  "relation": {
+                    "schema": "public",
+                    "relation": "products"
+                  },
+                  "index": "products_pkey"
+                }
               }
-            ]
+            ],
+            "names": {
+              "relation": {
+                "schema": "public",
+                "relation": "products"
+              }
+            }
           },
           "warnings": [],
           "index_hints": [],

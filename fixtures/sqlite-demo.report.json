@@ -1445,7 +1445,13 @@
                   "self_cost": 0.0,
                   "subtree_cost": 0.0,
                   "table_rows": null,
-                  "warnings": []
+                  "warnings": [],
+                  "names": {
+                    "relation": {
+                      "schema": "main",
+                      "relation": "orders"
+                    }
+                  }
                 },
                 {
                   "act_executions": null,
@@ -1689,7 +1695,14 @@
                   "self_cost": 0.0,
                   "subtree_cost": 0.0,
                   "table_rows": null,
-                  "warnings": []
+                  "warnings": [],
+                  "names": {
+                    "relation": {
+                      "schema": "main",
+                      "relation": "orders"
+                    },
+                    "index": "ix_orders_status_again"
+                  }
                 },
                 {
                   "act_executions": null,
@@ -1957,7 +1970,13 @@
                   "self_cost": 0.0,
                   "subtree_cost": 0.0,
                   "table_rows": null,
-                  "warnings": []
+                  "warnings": [],
+                  "names": {
+                    "relation": {
+                      "schema": "main",
+                      "relation": "customers"
+                    }
+                  }
                 },
                 {
                   "act_executions": null,
@@ -1988,7 +2007,13 @@
                   "self_cost": 0.0,
                   "subtree_cost": 0.0,
                   "table_rows": null,
-                  "warnings": []
+                  "warnings": [],
+                  "names": {
+                    "relation": {
+                      "schema": "main",
+                      "relation": "orders"
+                    }
+                  }
                 },
                 {
                   "act_executions": null,
@@ -2028,7 +2053,13 @@
                   "self_cost": 0.0,
                   "subtree_cost": 0.0,
                   "table_rows": null,
-                  "warnings": []
+                  "warnings": [],
+                  "names": {
+                    "relation": {
+                      "schema": "main",
+                      "relation": "orders"
+                    }
+                  }
                 }
               ],
               "detail": null,
@@ -2264,7 +2295,13 @@
                   "self_cost": 0.0,
                   "subtree_cost": 0.0,
                   "table_rows": null,
-                  "warnings": []
+                  "warnings": [],
+                  "names": {
+                    "relation": {
+                      "schema": "main",
+                      "relation": "customers"
+                    }
+                  }
                 }
               ],
               "detail": null,
@@ -2452,7 +2489,13 @@
                   "self_cost": 0.0,
                   "subtree_cost": 0.0,
                   "table_rows": null,
-                  "warnings": []
+                  "warnings": [],
+                  "names": {
+                    "relation": {
+                      "schema": "main",
+                      "relation": "order_items"
+                    }
+                  }
                 }
               ],
               "detail": null,

@@ -5,6 +5,8 @@ use culprit_model::{
     plan::{Claim, CodecRegistration, NoNativePlanFacts, PlanContributions, Probe},
 };
 use culprit_postgres_family_portable::plan as family;
+#[cfg(feature = "plan-codecs")]
+pub use family::{guessed_selectivity, mark_generic, parameter_guess};
 
 #[cfg(feature = "plan-codecs")]
 mod contributions;

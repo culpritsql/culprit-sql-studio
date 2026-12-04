@@ -133,6 +133,10 @@ static CONNECTION: ConnectionProfile = ConnectionProfile {
 };
 
 pub(crate) static PLAN: PlanProfile = PlanProfile {
+    system_relation: |catalog, schema, _| {
+        catalog.is_some_and(|name| name.eq_ignore_ascii_case("mssqlsystemresource"))
+            || schema.is_some_and(|name| name.eq_ignore_ascii_case("sys"))
+    },
     catalog_numbers: culprit_model::profile::PlanCatalogNumbers {
         logical_table_row_estimates: false,
         parallel_settings: Some(culprit_model::profile::ParallelCatalogSettings {

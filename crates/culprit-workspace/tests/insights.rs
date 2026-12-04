@@ -55,7 +55,7 @@ fn find(name: &str, rule: &str) -> PlanInsight {
     ))
     .unwrap()
     .items;
-    let found = all.iter().find(|i| i.rule == rule).cloned();
+    let found = all.iter().find(|i| i.rule.as_str() == rule).cloned();
     found.unwrap_or_else(|| {
         panic!("{name}: no {rule} insight; got {:?}", all.iter().map(|i| &i.rule).collect::<Vec<_>>())
     })
@@ -314,6 +314,6 @@ fn coverage_notes_say_what_each_plan_cannot_show() {
         .contains("spills")
     );
     let engines: Vec<EngineId> =
-        ["mssql-like.sqlplan", "pg-like.json", "mysql-like.json"].iter().map(|f| load(f).engine).collect();
+        ["mssql-like.sqlplan", "pg-like.json", "mysql-like.json"].iter().map(|f| load(f).engine_id().clone()).collect();
     assert_eq!(engines, vec![engine_ids::MSSQL, engine_ids::POSTGRES, engine_ids::MYSQL]);
 }

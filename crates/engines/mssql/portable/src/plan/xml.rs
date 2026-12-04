@@ -119,6 +119,29 @@ pub fn nests_deeper_than(text: &str, limit: usize) -> bool {
     false
 }
 
+#[cfg(feature = "plan-codecs")]
+pub(super) const ENCODINGS: [(&str, &str); 2] =
+    [("encoding=\"utf-16\"", "encoding=\"utf-8\""), ("encoding='utf-16'", "encoding='utf-8'")];
+
+#[cfg(feature = "plan-codecs")]
+pub(super) fn decode_input(input: &[u8]) -> Option<String> {
+    let decode = |units: Vec<u16>| {
+        String::from_utf16(&units)
+            .map(|text| ENCODINGS.iter().fold(text, |text, &(old, new)| text.replacen(old, new, 1)))
+            .ok()
+    };
+    match input {
+        [0xFF, 0xFE, rest @ ..] => {
+            decode(rest.as_chunks::<2>().0.iter().map(|bytes| u16::from_le_bytes(*bytes)).collect())
+        }
+        [0xFE, 0xFF, rest @ ..] => {
+            decode(rest.as_chunks::<2>().0.iter().map(|bytes| u16::from_be_bytes(*bytes)).collect())
+        }
+        [0xEF, 0xBB, 0xBF, rest @ ..] => std::str::from_utf8(rest).ok().map(str::to_owned),
+        _ => std::str::from_utf8(input).ok().map(str::to_owned),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -152,28 +175,5 @@ mod tests {
             .join()
             .unwrap();
         assert_eq!(read_back, Ok(MAX_DEPTH + 1), "the deepest document read parses on any caller's stack");
-    }
-}
-
-#[cfg(feature = "plan-codecs")]
-pub(super) const ENCODINGS: [(&str, &str); 2] =
-    [("encoding=\"utf-16\"", "encoding=\"utf-8\""), ("encoding='utf-16'", "encoding='utf-8'")];
-
-#[cfg(feature = "plan-codecs")]
-pub(super) fn decode_input(input: &[u8]) -> Option<String> {
-    let decode = |units: Vec<u16>| {
-        String::from_utf16(&units)
-            .map(|text| ENCODINGS.iter().fold(text, |text, &(old, new)| text.replacen(old, new, 1)))
-            .ok()
-    };
-    match input {
-        [0xFF, 0xFE, rest @ ..] => {
-            decode(rest.as_chunks::<2>().0.iter().map(|bytes| u16::from_le_bytes(*bytes)).collect())
-        }
-        [0xFE, 0xFF, rest @ ..] => {
-            decode(rest.as_chunks::<2>().0.iter().map(|bytes| u16::from_be_bytes(*bytes)).collect())
-        }
-        [0xEF, 0xBB, 0xBF, rest @ ..] => std::str::from_utf8(rest).ok().map(str::to_owned),
-        _ => std::str::from_utf8(input).ok().map(str::to_owned),
     }
 }

@@ -5,8 +5,7 @@ use crate::evidence::{QueryMeasure, Requirement as Evidence};
 use crate::plan_presentation::PlanInput;
 use culprit_core::t;
 use culprit_plans::insights::{
-    ConversionEffect, ConversionEvidence, MismatchAdvice, PlanInput, PlanInsight, StaleIndexStatistics,
-    conversion_evidence_in,
+    ConversionEffect, ConversionEvidence, MismatchAdvice, PlanInsight, StaleIndexStatistics, conversion_evidence_in,
 };
 
 pub fn plan_warnings_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
@@ -151,7 +150,7 @@ fn plan_warning_cases<'s>(
         if impact.share < 0.005 {
             continue;
         }
-        let mut conversion = conversion_evidence_in(input);
+        let mut conversion = conversion_evidence_in(input.portable());
         for warning in [
             PlanWarning::ImplicitConversion,
             PlanWarning::Spill,
@@ -291,7 +290,7 @@ fn plan_warning_case<'s>(
             let severity = match join {
                 JoinCondition::Missing => severity_for_impact(snapshot, &[q], impact),
                 JoinCondition::Present => {
-                    informational = crate::plan_runs::runs_cheaply_in(input.portable(), q, read_unit);
+                    informational = crate::plan_runs::runs_cheaply_in(input, q, read_unit);
                     Severity::Low
                 }
                 JoinCondition::CrossJoin => Severity::Low,

@@ -6,9 +6,11 @@
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 
-use culprit_model::{NodeKind, PlanNode, PortablePlan as Plan, engines::PlanView, format, t};
+use culprit_model::plan::{NodeKind, PlanNode, PortablePlan as Plan};
+use culprit_model::{format, t};
 
 use super::{rows_out, table};
+use crate::insights::PlanInput;
 
 const W: f64 = 200.0;
 const H: f64 = 82.0;

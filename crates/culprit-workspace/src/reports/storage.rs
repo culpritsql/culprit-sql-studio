@@ -234,17 +234,24 @@ fn check_snapshot_format(snapshot: &Value) -> ReadResult<()> {
 
 /// History reads skip retained differences and the rest of the report. Borrow just the prepared
 /// plan JSON so preflight sees the original bytes, including any repeated keys.
-pub(super) fn preflight_history_plans(bytes: &[u8], roster: &culprit_core::Roster) -> culprit_core::Result<()> {
+pub(super) fn preflight_history_plans(
+    bytes: &[u8],
+    roster: &culprit_core::Roster,
+    comparison: Option<(&crate::PlanComparisonSource, Option<&culprit_core::EngineId>)>,
+) -> culprit_core::Result<()> {
     use serde_json::value::RawValue;
 
     #[derive(Deserialize)]
     struct Retained<'a> {
+        captured_plan_id: Option<String>,
         #[serde(borrow)]
         captured_plan: Option<&'a RawValue>,
     }
 
     #[derive(Deserialize)]
     struct Query<'a> {
+        id: String,
+        plan_id: Option<String>,
         #[serde(borrow)]
         plan: Option<&'a RawValue>,
         #[serde(borrow)]
@@ -258,8 +265,15 @@ pub(super) fn preflight_history_plans(bytes: &[u8], roster: &culprit_core::Roste
     }
 
     #[derive(Deserialize)]
+    struct SnapshotOwner {
+        engine: culprit_core::EngineId,
+    }
+
+    #[derive(Deserialize)]
     struct Snapshot<'a> {
         format: Option<u32>,
+        id: String,
+        server: SnapshotOwner,
         #[serde(borrow)]
         workload: Option<Workload<'a>>,
     }
@@ -280,6 +294,31 @@ pub(super) fn preflight_history_plans(bytes: &[u8], roster: &culprit_core::Roste
     };
     if snapshot.format != Some(culprit_core::SNAPSHOT_FORMAT) {
         return Ok(());
+    }
+    if let Some((source, expected_owner)) = comparison {
+        if snapshot.id != source.report_id || expected_owner.is_some_and(|owner| owner != &snapshot.server.engine) {
+            return Err(culprit_core::EngineRefusal::InvalidSource.into());
+        }
+        // A missing selection wins before any of the report's plans are admitted.
+        let query = snapshot
+            .workload
+            .as_ref()
+            .and_then(|workload| workload.queries.iter().find(|query| query.id == source.query_id))
+            .ok_or_else(|| crate::share::comparison_query_missing(source))?;
+        let retained = query
+            .plan_history
+            .as_ref()
+            .and_then(|history| history.captured_plan_id.as_deref().zip(history.captured_plan));
+        if crate::share::select_comparison_plan(
+            source.plan_id.as_deref(),
+            query.plan,
+            query.plan_id.as_deref(),
+            retained,
+        )
+        .is_none()
+        {
+            return Err(crate::share::comparison_plan_missing(source));
+        }
     }
     for query in snapshot.workload.into_iter().flat_map(|workload| workload.queries) {
         for plan in [query.plan, query.plan_history.and_then(|history| history.captured_plan)].into_iter().flatten() {
@@ -314,12 +353,88 @@ impl From<culprit_core::i18n::Message> for SavedInputError {
     }
 }
 
+#[derive(Deserialize)]
+struct AcquisitionHeader<'a> {
+    id: &'a str,
+    taken_at: &'a str,
+    #[serde(borrow)]
+    server: ServerIdentity<'a>,
+    identity: Option<culprit_core::DatabaseIdentity>,
+    options: Option<RequestedPopulation>,
+    workload: Option<ObservedPopulation>,
+}
+
+#[derive(Deserialize)]
+struct ServerIdentity<'a> {
+    engine: culprit_core::EngineId,
+    database: &'a str,
+}
+
+#[derive(Deserialize)]
+struct RequestedPopulation {
+    workload_population: Option<culprit_core::telemetry::NativeIdentity>,
+}
+
+#[derive(Deserialize)]
+struct ObservedPopulation {
+    population: Option<culprit_core::telemetry::NativeIdentity>,
+}
+
+impl AcquisitionHeader<'_> {
+    fn acquisition(&self) -> crate::analysis::Acquisition<'_> {
+        crate::analysis::Acquisition {
+            id: self.id,
+            taken_at: self.taken_at,
+            engine: &self.server.engine,
+            database: self.server.database,
+            identity: self.identity.as_ref(),
+            requested_population: self.options.as_ref().and_then(|options| options.workload_population.as_ref()),
+            observed_population: self.workload.as_ref().and_then(|workload| workload.population.as_ref()),
+        }
+    }
+}
+
+fn acquisition_header(snapshot: &Value) -> ReadResult<AcquisitionHeader<'_>> {
+    AcquisitionHeader::deserialize(snapshot).map_err(|error| culprit_plans::json_parse_message(&error, None))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ReplayPurpose {
+    Analyze,
+    Select,
+}
+
+fn refuse_mismatched_acquisition(
+    snapshot: &Value,
+    collected: Option<&Value>,
+    roster: Option<&culprit_core::Roster>,
+    purpose: ReplayPurpose,
+) -> Result<bool, SavedInputError> {
+    let Some(collected) = collected.filter(|value| value.is_object() && roster.is_some()) else {
+        return Ok(false);
+    };
+    check_snapshot_format(snapshot)?;
+    check_snapshot_format(collected)?;
+    let snapshot = acquisition_header(snapshot)?;
+    let collected = acquisition_header(collected)?;
+    if snapshot.acquisition().matches(&collected.acquisition()) {
+        return Ok(false);
+    }
+    if purpose == ReplayPurpose::Select {
+        return Ok(true);
+    }
+    Err(SavedInputError::Plan(culprit_core::EngineRefusal::InvalidSource.into()))
+}
+
 pub(super) fn read_snapshot(
     snapshot: Value,
     roster: Option<&culprit_core::Roster>,
 ) -> Result<Box<culprit_core::Snapshot>, SavedInputError> {
     check_snapshot_format(&snapshot)?;
     if let Some(roster) = roster {
+        if !acquisition_header(&snapshot)?.acquisition().identity_matches() {
+            return Err(SavedInputError::Plan(culprit_core::EngineRefusal::InvalidSource.into()));
+        }
         preflight_plans(&snapshot, roster).map_err(SavedInputError::Plan)?;
     }
     read_value(snapshot).map_err(Into::into)
@@ -360,8 +475,10 @@ pub(super) fn decode(bytes: &[u8]) -> ReadResult<Report> {
 pub(super) fn analysis_input(
     mut value: Value,
     roster: Option<&culprit_core::Roster>,
+    purpose: ReplayPurpose,
 ) -> Result<crate::analysis::Input, SavedInputError> {
     let provenance = read_value(value.get_mut("provenance").map(Value::take).unwrap_or(Value::Null))?;
+    let mut rejected_binding = false;
     let mut input = if let Some(stored) = value.as_object_mut().and_then(|o| o.remove(KEY)) {
         let stored: Stored = read_value(stored)?;
         if stored.version != STORAGE_VERSION {
@@ -385,6 +502,8 @@ pub(super) fn analysis_input(
                 } else {
                     None
                 };
+                rejected_binding = refuse_mismatched_acquisition(&snapshot, collected.as_ref(), roster, purpose)?;
+                let collected = collected.filter(|_| !rejected_binding);
                 (read_snapshot(snapshot, roster)?, collected.map(|value| read_snapshot(value, roster)).transpose()?)
             }
         };
@@ -393,12 +512,20 @@ pub(super) fn analysis_input(
             collected,
             recorded_changes: stored.recorded_changes,
         })
-    } else if let Some(evidence) = value.get_mut("evidence").map(Value::take).filter(|e| !e.is_null()) {
+    } else if let Some(mut evidence) = value.get_mut("evidence").map(Value::take).filter(|e| !e.is_null()) {
         // A report serialized whole (`serde_json::to_vec(&report)`, as an embedder saves one) keeps its retained
         // input inline rather than as a difference.
         drop(value);
         check_evidence_format(&evidence)?;
         if let Some(roster) = roster {
+            rejected_binding =
+                refuse_mismatched_acquisition(&evidence["input"], evidence.get("collected"), Some(roster), purpose)?;
+            if !acquisition_header(&evidence["input"])?.acquisition().identity_matches() {
+                return Err(SavedInputError::Plan(culprit_core::EngineRefusal::InvalidSource.into()));
+            }
+            if rejected_binding {
+                evidence["collected"] = Value::Null;
+            }
             preflight_plans(&evidence["input"], roster).map_err(SavedInputError::Plan)?;
             preflight_plans(&evidence["collected"], roster).map_err(SavedInputError::Plan)?;
         }
@@ -410,6 +537,9 @@ pub(super) fn analysis_input(
         crate::analysis::Input::prepared(read_snapshot(snapshot, roster)?)
     }
     .with_provenance(provenance);
+    if rejected_binding {
+        input.reject_retained_binding();
+    }
     share_snapshots(std::iter::once(input.snapshot.as_mut()).chain(input.retained.collected.as_deref_mut()));
     Ok(input)
 }
@@ -475,7 +605,8 @@ mod tests {
             |r: &Report| r.snapshot.notes.iter().find(|n| n.collector == "query log").unwrap().message.clone();
         assert_ne!(message(&en), message(&fr));
         let replay = scope("fr", || {
-            let input = analysis_input(serde_json::from_slice(&encoded).unwrap(), None).unwrap();
+            let input =
+                analysis_input(serde_json::from_slice(&encoded).unwrap(), None, ReplayPurpose::Analyze).unwrap();
             culprit_checks::analyze_admitted(*input.snapshot, &[], &roster, engine).unwrap()
         });
         assert_eq!(message(&fr), message(&replay));
@@ -501,7 +632,7 @@ mod tests {
         assert!(culprit_core::Plan::decode_wire(&unversioned, &roster, Some(&engine_ids::MSSQL)).is_err());
         assert!(serde_json::from_slice::<culprit_core::Plan>(&unversioned).is_err());
         assert!(decode(&serde_json::to_vec(&report).unwrap()).is_err());
-        assert!(analysis_input(report.clone(), None).is_err());
+        assert!(analysis_input(report.clone(), None, ReplayPurpose::Analyze).is_err());
 
         report["snapshot"]["format"] = serde_json::json!(63);
         assert!(matches!(
@@ -598,7 +729,7 @@ mod tests {
         );
         // Saved compactly, or serialized whole: the retained input is read either way.
         for encoded in [&compact, &full] {
-            let input = analysis_input(serde_json::from_slice(encoded).unwrap(), None).unwrap();
+            let input = analysis_input(serde_json::from_slice(encoded).unwrap(), None, ReplayPurpose::Analyze).unwrap();
             assert_eq!(
                 serde_json::to_value(&input.snapshot).unwrap(),
                 serde_json::to_value(decoded.analysis_input()).unwrap()
@@ -626,15 +757,15 @@ mod tests {
         value["findings"] = serde_json::json!({"obsolete": "finding format"});
         value["summary"] = serde_json::json!("obsolete summary format");
         value["assessments"] = serde_json::json!(false);
-        let input = analysis_input(value.clone(), None).unwrap();
+        let input = analysis_input(value.clone(), None, ReplayPurpose::Analyze).unwrap();
         assert_eq!(input.snapshot.id, report.analysis_input().id);
         assert_eq!(input.origin, culprit_core::AnalysisOrigin::RetainedInput);
         let mut unsupported = value.clone();
         unsupported[KEY]["version"] = serde_json::json!(STORAGE_VERSION + 1);
-        assert!(analysis_input(unsupported, None).is_err());
+        assert!(analysis_input(unsupported, None, ReplayPurpose::Analyze).is_err());
         value[KEY]["input"] =
             serde_json::json!({"changes": [{"kind": "resize", "path": ["tables"], "length": usize::MAX}]});
-        assert!(analysis_input(value, None).is_err());
+        assert!(analysis_input(value, None, ReplayPurpose::Analyze).is_err());
     }
 
     #[test]
@@ -648,7 +779,7 @@ mod tests {
         evidence.collected = Some(evidence.input.clone());
         let value: Value = serde_json::from_slice(&encode(&report, None).unwrap()).unwrap();
         assert!(value[KEY]["collected"]["changes"].as_array().unwrap().is_empty());
-        let replay = analysis_input(value, None).unwrap();
+        let replay = analysis_input(value, None, ReplayPurpose::Analyze).unwrap();
         let collected = replay.retained.collected.as_ref().unwrap();
         assert_eq!(serde_json::to_value(&replay.snapshot).unwrap(), serde_json::to_value(collected).unwrap());
         assert_eq!(

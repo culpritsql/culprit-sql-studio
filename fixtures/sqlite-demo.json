@@ -183,7 +183,13 @@
                   "possible_index_names": [],
                   "user_functions": []
                 },
-                "children": []
+                "children": [],
+                "names": {
+                  "relation": {
+                    "schema": "main",
+                    "relation": "orders"
+                  }
+                }
               },
               {
                 "id": 24,
@@ -329,7 +335,14 @@
                   "possible_index_names": [],
                   "user_functions": []
                 },
-                "children": []
+                "children": [],
+                "names": {
+                  "relation": {
+                    "schema": "main",
+                    "relation": "orders"
+                  },
+                  "index": "ix_orders_status_again"
+                }
               },
               {
                 "id": 30,
@@ -472,7 +485,13 @@
                   "possible_index_names": [],
                   "user_functions": []
                 },
-                "children": []
+                "children": [],
+                "names": {
+                  "relation": {
+                    "schema": "main",
+                    "relation": "customers"
+                  }
+                }
               },
               {
                 "id": 13,
@@ -503,7 +522,13 @@
                   "possible_index_names": [],
                   "user_functions": []
                 },
-                "children": []
+                "children": [],
+                "names": {
+                  "relation": {
+                    "schema": "main",
+                    "relation": "orders"
+                  }
+                }
               },
               {
                 "id": 22,
@@ -543,7 +568,13 @@
                   "possible_index_names": [],
                   "user_functions": []
                 },
-                "children": []
+                "children": [],
+                "names": {
+                  "relation": {
+                    "schema": "main",
+                    "relation": "orders"
+                  }
+                }
               }
             ]
           },
@@ -653,7 +684,13 @@
                   "possible_index_names": [],
                   "user_functions": []
                 },
-                "children": []
+                "children": [],
+                "names": {
+                  "relation": {
+                    "schema": "main",
+                    "relation": "customers"
+                  }
+                }
               }
             ]
           },
@@ -763,7 +800,13 @@
                   "possible_index_names": [],
                   "user_functions": []
                 },
-                "children": []
+                "children": [],
+                "names": {
+                  "relation": {
+                    "schema": "main",
+                    "relation": "order_items"
+                  }
+                }
               }
             ]
           },

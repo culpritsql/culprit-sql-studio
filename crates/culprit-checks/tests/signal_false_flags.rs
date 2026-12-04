@@ -1340,9 +1340,7 @@ fn mariadb_without_column_statistics_assumes_no_filtering() {
     let plan = q.plan.as_mut().unwrap();
     crate::plan_fixture::edit(plan, |plan| {
         plan.root.object = Some(format!("`{}`.`{}`", table.schema, table.name));
-        {
-            plan.root.predicate = Some(format!("(`{}`.`{}`.`flavor` = 'x')", table.schema, table.name))
-        };
+        plan.root.predicate = Some(format!("(`{}`.`{}`.`flavor` = 'x')", table.schema, table.name));
         plan.root.props.insert("filtered".into(), "100".into());
         plan.root.facts_mut().estimated_filtered_percent = Some(100.0);
     });

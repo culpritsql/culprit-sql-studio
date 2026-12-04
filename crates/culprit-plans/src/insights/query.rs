@@ -48,8 +48,6 @@ pub(super) fn non_sargable(cx: &Cx) -> Vec<Draft> {
             t!("insight.non_sargable.fix.date_range", column = &col)
         } else if matches!(lower.as_str(), "isnull" | "ifnull" | "coalesce" | "nvl") {
             t!("insight.non_sargable.fix.null_replacement", column = &col)
-        } else if cast {
-            t!("insight.non_sargable.fix.cast", column = &col)
         } else {
             t!("insight.non_sargable.fix.cast", column = &col)
         };
@@ -229,7 +227,9 @@ pub(super) fn nested_loops(cx: &Cx) -> Vec<Draft> {
             continue;
         }
         // An eager index spool is the eager-spool rule's: it is built once per run, not repeated per row.
-        if inner_nodes.iter().any(|x| is_eager_index_spool(cx.input, x)) {
+        if inner_nodes.iter().any(|x| {
+            x.kind == NodeKind::Spool && x.facts().index_spool == Some(culprit_model::plan::PlanIndexSpool::Eager)
+        }) {
             continue;
         }
         // Variable/native relational inputs do not have persistent-table statistics by default. Their stronger
@@ -438,21 +438,6 @@ pub(super) fn no_join_predicate(cx: &Cx) -> Vec<Draft> {
             d
         })
         .collect()
-}
-
-enum OptimizationLimit {
-    SearchBudget,
-    CompilerMemory,
-}
-
-impl OptimizationLimit {
-    fn from_native(reason: &str) -> Option<Self> {
-        match reason {
-            "TimeOut" => Some(Self::SearchBudget),
-            "MemoryLimitExceeded" => Some(Self::CompilerMemory),
-            _ => None,
-        }
-    }
 }
 
 pub(super) fn slow_compile(cx: &Cx) -> Vec<Draft> {

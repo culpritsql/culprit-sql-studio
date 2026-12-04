@@ -118,8 +118,7 @@ pub struct PlanNode {
 #[cfg(not(target_family = "wasm"))]
 fn deserialize_plan_children<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Vec<PlanNode>, D::Error> {
     const RED_ZONE_BYTES: usize = 512 * 1024;
-    const SEGMENT_BYTES: usize = include!("decode_stack_mib.txt") * 1024 * 1024;
-    stacker::maybe_grow(RED_ZONE_BYTES, SEGMENT_BYTES, || Vec::deserialize(input))
+    stacker::maybe_grow(RED_ZONE_BYTES, super::DECODE_STACK_BYTES, || Vec::deserialize(input))
 }
 
 /// Plan prop a collector sets on a scan a run may never read: a partition a generic plan lists, pruned only when it

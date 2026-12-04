@@ -42,7 +42,7 @@ impl BuiltinPlanExt for BuiltinPlan {
         }
         let mut facts = self.mssql_facts().cloned().unwrap_or_default();
         facts.current_type_schema = schema;
-        let attachment = AnyNativePlan::Mssql(facts);
+        let attachment = AnyNativePlan::Mssql(Box::new(facts));
         self.set_native((!attachment.is_empty()).then_some(attachment))
     }
 }

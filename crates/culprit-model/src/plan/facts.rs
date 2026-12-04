@@ -607,9 +607,9 @@ pub enum PlanSampleSource {
 impl PlanSampleSource {
     pub fn sentence(self) -> String {
         match self {
-            Self::Digest => crate::t!("provider.mysql.plans.sample.digest"),
-            Self::History => crate::t!("provider.mysql.plans.sample.history"),
-            Self::SlowLog => crate::t!("provider.mysql.plans.sample.slow_log"),
+            Self::Digest => crate::t!("core.plan.sample.digest"),
+            Self::History => crate::t!("core.plan.sample.history"),
+            Self::SlowLog => crate::t!("core.plan.sample.slow_log"),
         }
     }
 }

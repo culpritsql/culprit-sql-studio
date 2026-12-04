@@ -250,6 +250,7 @@ mod tests {
 #[cfg(test)]
 mod plan_fixture;
 
+#[path = "mssql/plan_capture/mod.rs"]
 pub mod mssql_plan_capture;
 pub mod plan_catalog;
 pub mod plan_presentation;

@@ -94,7 +94,7 @@ pub(crate) fn decode_in(
             DefinitionPayload::sql_with_grammar(raw, engine.grammar())
         })?,
         estimated_plan: cached_payload::from_raw(plan, plan_bytes, limits.plan, |raw| {
-            DefinitionPayload::plan_in(raw, engine.plan_policy())
+            culprit_core::telemetry::plan_in(raw, engine.plan_policy())
         })?,
         module_parameters,
         current_type_schema,

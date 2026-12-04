@@ -21,7 +21,7 @@ fn one_closed_cte_keeps_original_native_alias_module_namespace_and_measured_rows
         ))
         .unwrap()
         .items;
-    let concern = insights.iter().find(|insight| insight.rule == "misestimate").unwrap();
+    let concern = insights.iter().find(|insight| insight.rule.as_str() == "misestimate").unwrap();
     assert_eq!(
         concern.fix,
         format!(
@@ -322,7 +322,7 @@ fn a_second_cte_cannot_supply_missing_eof_access_or_serial_ancestor_proof() {
             ))
             .unwrap()
             .items;
-        let concern = insights.iter().find(|insight| insight.rule == "misestimate").unwrap();
+        let concern = insights.iter().find(|insight| insight.rule.as_str() == "misestimate").unwrap();
         assert_eq!(concern.detail.contains(&expressions::completed_counts()), complete);
         assert!(concern.fix_sql.is_none());
     }

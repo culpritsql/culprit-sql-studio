@@ -1,7 +1,7 @@
 use culprit_model::plan::PortablePlan;
 use culprit_model::plan::{
-    CodecRegistration, ContributionInput, NativePlanFacts, ParsedPlan, PlanCodec, PlanContributions, PlanInsight,
-    PlanView, Probe,
+    CodecRegistration, ContributionInput, NativeOperand, NativePlanFacts, NativeRuntimeInputRelation, ParsedPlan,
+    PlanCodec, PlanContributions, PlanInsight, PlanView, Probe,
 };
 use culprit_model::{EngineId, EngineOwners, EngineRefusal, OwnerVisitor, OwnerWalkResult, PlanPolicy, Result};
 
@@ -46,7 +46,29 @@ pub(super) const fn lift_hooks<L: Lift>() -> Option<&'static PlanContributions<A
     if L::HOOKS.is_none() {
         return None;
     }
-    Some(&PlanContributions { insights: insights::<L>, view: view::<L> })
+    if L::HOOKS.expect("only installed hooks are lifted").compare_runtime_inputs.is_some() {
+        Some(&PlanContributions {
+            compare_runtime_inputs: Some(compare_runtime_inputs::<L>),
+            insights: insights::<L>,
+            view: view::<L>,
+        })
+    } else {
+        Some(&PlanContributions { compare_runtime_inputs: None, insights: insights::<L>, view: view::<L> })
+    }
+}
+
+fn compare_runtime_inputs<L: Lift>(
+    (before, native_before): NativeOperand<'_, AnyNativePlan>,
+    (after, native_after): NativeOperand<'_, AnyNativePlan>,
+) -> NativeRuntimeInputRelation {
+    let (Ok(native_before), Ok(native_after)) = (owner_facts::<L>(native_before), owner_facts::<L>(native_after))
+    else {
+        return NativeRuntimeInputRelation::Unavailable;
+    };
+    (L::HOOKS.and_then(|hooks| hooks.compare_runtime_inputs).expect("only installed hooks are lifted"))(
+        (before, native_before),
+        (after, native_after),
+    )
 }
 
 fn owner_facts<L: Lift>(facts: Option<&AnyNativePlan>) -> Result<Option<&L::Facts>> {
@@ -67,12 +89,18 @@ fn view<L: Lift>(input: ContributionInput<'_>, facts: Option<&AnyNativePlan>, ou
 
 /// Check a portable tree even when it has no native companion. The owner hooks describe producer facts.
 pub(super) fn validate_portable(plan: &PortablePlan) -> Result<()> {
-    struct Claims<'a>(&'a PortablePlan);
-    impl EngineOwners<EngineId> for Claims<'_> {
-        fn visit_engine_owners(&self, visitor: &mut OwnerVisitor<'_, EngineId>) -> OwnerWalkResult {
+    #[derive(EngineOwners)]
+    #[engine_owners(api = culprit_model, validate = Claims::check_producers)]
+    struct Claims<'a>(
+        #[engine_owners(ignore = "this pass checks only the facts claimed by registered codecs")] &'a PortablePlan,
+    );
+
+    impl Claims<'_> {
+        fn check_producers(&self, visitor: &mut OwnerVisitor<'_, EngineId>) -> OwnerWalkResult {
             visitor.in_owner(Some(self.0.engine.clone()), |visitor| claim_portable_owners(self.0, visitor))
         }
     }
+
     let claims = culprit_model::roster::collect_claims(&Claims(plan))?;
     culprit_model::roster::admit_claims(claims, |id| {
         if id == &plan.engine { Ok(()) } else { Err(EngineRefusal::InvalidSource) }

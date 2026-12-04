@@ -64,25 +64,6 @@ pub(super) fn index_sql_for_policy(
     )
 }
 
-/// Output columns of an operator (`OutputList` on SQL Server), as plain names.
-pub(super) fn output_columns(n: &PlanNode) -> Vec<String> {
-    n.facts()
-        .output_columns
-        .as_ref()
-        .map(|list| list.iter().filter(|c| !c.is_empty() && !c.starts_with("Expr")).cloned().collect())
-        .unwrap_or_default()
-}
-
-/// Rows a lookup step fetches one at a time: its executions, or the rows it returns when that's more.
-fn lookups(n: &PlanNode) -> f64 {
-    n.act_executions.unwrap_or(n.est_executions).max(rows_out(n))
-}
-
-/// Whether a key or RID lookup fetches enough rows one at a time to be worth covering: the `key-lookups` rule's bar.
-fn many_lookups(n: &PlanNode) -> bool {
-    n.kind == NodeKind::Lookup && n.op.contains("Lookup") && lookups(n) >= MANY_RUNS
-}
-
 /// The filter a scan applies: its own, or MySQL EXPLAIN ANALYZE's Filter node above it.
 pub(super) fn scan_filter_text(cx: &Cx, n: &PlanNode) -> Option<String> {
     n.predicate.clone().or_else(|| cx.parent(n).filter(|p| p.op == "Filter").and_then(|f| f.predicate.clone()))

@@ -105,6 +105,7 @@ fn expand(input: DeriveInput) -> Result<Tokens> {
 
     let walk = match input.data {
         Data::Struct(ref data) => struct_walk(&data.fields, &api)?,
+        Data::Enum(ref data) if data.variants.is_empty() => quote!(match *self {}),
         Data::Enum(ref data) => {
             let arms = data
                 .variants

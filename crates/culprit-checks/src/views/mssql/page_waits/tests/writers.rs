@@ -114,7 +114,7 @@ pub(super) fn fixture() -> (PageWaitWriterFocus, NativeReadContext, PageWaitWrit
             let engine_id = culprit_core::engine_ids::MSSQL;
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
             let owner = roster.require(&engine_id).unwrap();
-            culprit_core::telemetry::DefinitionPayload::plan_in("<ShowPlanXML/>", owner.plan_policy())
+            culprit_core::telemetry::plan_in("<ShowPlanXML/>", owner.plan_policy())
         },
         relation: PageWriterRelation::TargetObjectWrite,
         binding: None,
@@ -319,7 +319,7 @@ fn wrong_source_changed_request_and_injected_payload_are_rejected() {
         let engine_id = culprit_core::engine_ids::MSSQL;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
         let owner = roster.require(&engine_id).unwrap();
-        culprit_core::telemetry::DefinitionPayload::plan_in("<different/>", owner.plan_policy())
+        culprit_core::telemetry::plan_in("<different/>", owner.plan_policy())
     };
     assert!(
         explain_writers(

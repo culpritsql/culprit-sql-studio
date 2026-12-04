@@ -251,7 +251,13 @@
                           "possible_index_names": [],
                           "rows_produced_per_join": 498573
                         },
-                        "children": []
+                        "children": [],
+                        "names": {
+                          "relation": {
+                            "schema": "shop",
+                            "relation": "orders"
+                          }
+                        }
                       }
                     ]
                   }
@@ -417,7 +423,13 @@
                       "possible_index_names": [],
                       "rows_produced_per_join": 49857
                     },
-                    "children": []
+                    "children": [],
+                    "names": {
+                      "relation": {
+                        "schema": "shop",
+                        "relation": "orders"
+                      }
+                    }
                   }
                 ]
               }
@@ -559,7 +571,14 @@
                   ],
                   "rows_produced_per_join": 29126
                 },
-                "children": []
+                "children": [],
+                "names": {
+                  "relation": {
+                    "schema": "shop",
+                    "relation": "orders"
+                  },
+                  "index": "ix_orders_status_created"
+                }
               }
             ]
           },
@@ -697,7 +716,14 @@
                   ],
                   "rows_produced_per_join": 1
                 },
-                "children": []
+                "children": [],
+                "names": {
+                  "relation": {
+                    "schema": "shop",
+                    "relation": "products"
+                  },
+                  "index": "PRIMARY"
+                }
               }
             ]
           },
@@ -868,7 +894,14 @@
                       ],
                       "rows_produced_per_join": 3
                     },
-                    "children": []
+                    "children": [],
+                    "names": {
+                      "relation": {
+                        "schema": "shop",
+                        "relation": "orders"
+                      },
+                      "index": "fk_orders_customer"
+                    }
                   }
                 ]
               }
@@ -1039,7 +1072,14 @@
                       ],
                       "rows_produced_per_join": 2
                     },
-                    "children": []
+                    "children": [],
+                    "names": {
+                      "relation": {
+                        "schema": "shop",
+                        "relation": "order_items"
+                      },
+                      "index": "fk_items_order"
+                    }
                   },
                   {
                     "id": 3,
@@ -1091,7 +1131,14 @@
                       ],
                       "rows_produced_per_join": 2
                     },
-                    "children": []
+                    "children": [],
+                    "names": {
+                      "relation": {
+                        "schema": "shop",
+                        "relation": "products"
+                      },
+                      "index": "PRIMARY"
+                    }
                   }
                 ]
               }

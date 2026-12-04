@@ -3878,7 +3878,13 @@
                       "self_cost": 47368.3,
                       "subtree_cost": 47368.3,
                       "table_rows": 1999995.0,
-                      "warnings": []
+                      "warnings": [],
+                      "names": {
+                        "relation": {
+                          "schema": "public",
+                          "relation": "orders"
+                        }
+                      }
                     }
                   ],
                   "detail": "sort key: orders.note",
@@ -4250,7 +4256,13 @@
                           "self_cost": 43201.64,
                           "subtree_cost": 43201.64,
                           "table_rows": 1999995.0,
-                          "warnings": []
+                          "warnings": [],
+                          "names": {
+                            "relation": {
+                              "schema": "public",
+                              "relation": "orders"
+                            }
+                          }
                         }
                       ],
                       "detail": null,
@@ -4829,7 +4841,14 @@
                   "self_cost": 8.3,
                   "subtree_cost": 8.3,
                   "table_rows": 10000.0,
-                  "warnings": []
+                  "warnings": [],
+                  "names": {
+                    "relation": {
+                      "schema": "public",
+                      "relation": "products"
+                    },
+                    "index": "products_pkey"
+                  }
                 }
               ],
               "detail": "Update",
@@ -4866,7 +4885,13 @@
               "self_cost": 0.0,
               "subtree_cost": 8.3,
               "table_rows": 10000.0,
-              "warnings": []
+              "warnings": [],
+              "names": {
+                "relation": {
+                  "schema": "public",
+                  "relation": "products"
+                }
+              }
             },
             "statement": "UPDATE products SET name = name WHERE id = $1",
             "total_cost": 8.3,
@@ -5128,7 +5153,13 @@
                           "self_cost": 12561.33,
                           "subtree_cost": 12561.33,
                           "table_rows": 1000000.0,
-                          "warnings": []
+                          "warnings": [],
+                          "names": {
+                            "relation": {
+                              "schema": "public",
+                              "relation": "order_items"
+                            }
+                          }
                         }
                       ],
                       "detail": null,
@@ -5562,7 +5593,13 @@
                               "self_cost": 47368.3,
                               "subtree_cost": 47368.3,
                               "table_rows": 1999995.0,
-                              "warnings": []
+                              "warnings": [],
+                              "names": {
+                                "relation": {
+                                  "schema": "public",
+                                  "relation": "orders"
+                                }
+                              }
                             }
                           ],
                           "detail": "Hashed · group key: orders.status",
@@ -6018,7 +6055,14 @@
                       "self_cost": 12.32,
                       "subtree_cost": 12.32,
                       "table_rows": 300000.0,
-                      "warnings": []
+                      "warnings": [],
+                      "names": {
+                        "relation": {
+                          "schema": "public",
+                          "relation": "events"
+                        },
+                        "index": "events_customer_idx"
+                      }
                     }
                   ],
                   "detail": "sort key: events.kind",
@@ -6333,7 +6377,14 @@
               "self_cost": 8.44,
               "subtree_cost": 8.44,
               "table_rows": 200000.0,
-              "warnings": []
+              "warnings": [],
+              "names": {
+                "relation": {
+                  "schema": "public",
+                  "relation": "customers"
+                },
+                "index": "customers_pkey"
+              }
             },
             "statement": "SELECT name, email FROM customers WHERE id = $1",
             "total_cost": 8.44,
@@ -6600,7 +6651,14 @@
                   "self_cost": 8.3,
                   "subtree_cost": 8.3,
                   "table_rows": 10000.0,
-                  "warnings": []
+                  "warnings": [],
+                  "names": {
+                    "relation": {
+                      "schema": "public",
+                      "relation": "products"
+                    },
+                    "index": "products_pkey"
+                  }
                 }
               ],
               "detail": "Update",
@@ -6637,7 +6695,13 @@
               "self_cost": 0.0,
               "subtree_cost": 8.3,
               "table_rows": 10000.0,
-              "warnings": []
+              "warnings": [],
+              "names": {
+                "relation": {
+                  "schema": "public",
+                  "relation": "products"
+                }
+              }
             },
             "statement": "UPDATE products SET price = price WHERE id = $1",
             "total_cost": 8.3,
@@ -7678,7 +7742,13 @@
                   "self_cost": 22104.56,
                   "subtree_cost": 22104.56,
                   "table_rows": 45000.0,
-                  "warnings": []
+                  "warnings": [],
+                  "names": {
+                    "relation": {
+                      "schema": "archive",
+                      "relation": "wide"
+                    }
+                  }
                 }
               ],
               "detail": "Update",
@@ -7715,7 +7785,13 @@
               "self_cost": 0.0,
               "subtree_cost": 22104.56,
               "table_rows": 45000.0,
-              "warnings": []
+              "warnings": [],
+              "names": {
+                "relation": {
+                  "schema": "archive",
+                  "relation": "wide"
+                }
+              }
             },
             "statement": "UPDATE archive.wide SET touched = touched + $1 WHERE id % $2 = $3",
             "total_cost": 22104.56,
@@ -7980,7 +8056,14 @@
                                                           "self_cost": 8.45,
                                                           "subtree_cost": 8.45,
                                                           "table_rows": 1999995.0,
-                                                          "warnings": []
+                                                          "warnings": [],
+                                                          "names": {
+                                                            "relation": {
+                                                              "schema": "public",
+                                                              "relation": "orders"
+                                                            },
+                                                            "index": "orders_pkey"
+                                                          }
                                                         },
                                                         {
                                                           "act_executions": null,
@@ -8030,7 +8113,14 @@
                                                           "self_cost": 8.45,
                                                           "subtree_cost": 8.45,
                                                           "table_rows": 1999995.0,
-                                                          "warnings": []
+                                                          "warnings": [],
+                                                          "names": {
+                                                            "relation": {
+                                                              "schema": "public",
+                                                              "relation": "orders"
+                                                            },
+                                                            "index": "orders_pkey"
+                                                          }
                                                         }
                                                       ],
                                                       "detail": "Inner join",
@@ -8120,7 +8210,14 @@
                                                       "self_cost": 8.45,
                                                       "subtree_cost": 8.45,
                                                       "table_rows": 1999995.0,
-                                                      "warnings": []
+                                                      "warnings": [],
+                                                      "names": {
+                                                        "relation": {
+                                                          "schema": "public",
+                                                          "relation": "orders"
+                                                        },
+                                                        "index": "orders_pkey"
+                                                      }
                                                     }
                                                   ],
                                                   "detail": "Inner join",
@@ -8210,7 +8307,14 @@
                                                   "self_cost": 8.45,
                                                   "subtree_cost": 8.45,
                                                   "table_rows": 1999995.0,
-                                                  "warnings": []
+                                                  "warnings": [],
+                                                  "names": {
+                                                    "relation": {
+                                                      "schema": "public",
+                                                      "relation": "orders"
+                                                    },
+                                                    "index": "orders_pkey"
+                                                  }
                                                 }
                                               ],
                                               "detail": "Inner join",
@@ -8300,7 +8404,14 @@
                                               "self_cost": 8.45,
                                               "subtree_cost": 8.45,
                                               "table_rows": 1999995.0,
-                                              "warnings": []
+                                              "warnings": [],
+                                              "names": {
+                                                "relation": {
+                                                  "schema": "public",
+                                                  "relation": "orders"
+                                                },
+                                                "index": "orders_pkey"
+                                              }
                                             }
                                           ],
                                           "detail": "Inner join",
@@ -8390,7 +8501,14 @@
                                           "self_cost": 8.45,
                                           "subtree_cost": 8.45,
                                           "table_rows": 1999995.0,
-                                          "warnings": []
+                                          "warnings": [],
+                                          "names": {
+                                            "relation": {
+                                              "schema": "public",
+                                              "relation": "orders"
+                                            },
+                                            "index": "orders_pkey"
+                                          }
                                         }
                                       ],
                                       "detail": "Inner join",
@@ -8480,7 +8598,14 @@
                                       "self_cost": 8.45,
                                       "subtree_cost": 8.45,
                                       "table_rows": 1999995.0,
-                                      "warnings": []
+                                      "warnings": [],
+                                      "names": {
+                                        "relation": {
+                                          "schema": "public",
+                                          "relation": "orders"
+                                        },
+                                        "index": "orders_pkey"
+                                      }
                                     }
                                   ],
                                   "detail": "Inner join",
@@ -8570,7 +8695,14 @@
                                   "self_cost": 8.45,
                                   "subtree_cost": 8.45,
                                   "table_rows": 1999995.0,
-                                  "warnings": []
+                                  "warnings": [],
+                                  "names": {
+                                    "relation": {
+                                      "schema": "public",
+                                      "relation": "orders"
+                                    },
+                                    "index": "orders_pkey"
+                                  }
                                 }
                               ],
                               "detail": "Inner join",
@@ -8660,7 +8792,14 @@
                               "self_cost": 8.45,
                               "subtree_cost": 8.45,
                               "table_rows": 1999995.0,
-                              "warnings": []
+                              "warnings": [],
+                              "names": {
+                                "relation": {
+                                  "schema": "public",
+                                  "relation": "orders"
+                                },
+                                "index": "orders_pkey"
+                              }
                             }
                           ],
                           "detail": "Inner join",
@@ -8750,7 +8889,14 @@
                           "self_cost": 8.45,
                           "subtree_cost": 8.45,
                           "table_rows": 1999995.0,
-                          "warnings": []
+                          "warnings": [],
+                          "names": {
+                            "relation": {
+                              "schema": "public",
+                              "relation": "orders"
+                            },
+                            "index": "orders_pkey"
+                          }
                         }
                       ],
                       "detail": "Inner join",
@@ -8840,7 +8986,14 @@
                       "self_cost": 8.45,
                       "subtree_cost": 8.45,
                       "table_rows": 1999995.0,
-                      "warnings": []
+                      "warnings": [],
+                      "names": {
+                        "relation": {
+                          "schema": "public",
+                          "relation": "orders"
+                        },
+                        "index": "orders_pkey"
+                      }
                     }
                   ],
                   "detail": "Inner join",
@@ -8930,7 +9083,14 @@
                   "self_cost": 8.45,
                   "subtree_cost": 8.45,
                   "table_rows": 1999995.0,
-                  "warnings": []
+                  "warnings": [],
+                  "names": {
+                    "relation": {
+                      "schema": "public",
+                      "relation": "orders"
+                    },
+                    "index": "orders_pkey"
+                  }
                 }
               ],
               "detail": "Inner join",
@@ -9621,7 +9781,13 @@
                   "self_cost": 209.0,
                   "subtree_cost": 209.0,
                   "table_rows": 10000.0,
-                  "warnings": []
+                  "warnings": [],
+                  "names": {
+                    "relation": {
+                      "schema": "public",
+                      "relation": "products"
+                    }
+                  }
                 }
               ],
               "detail": null,

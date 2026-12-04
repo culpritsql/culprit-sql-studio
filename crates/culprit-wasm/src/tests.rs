@@ -92,7 +92,13 @@ fn postgres_plan_uses_one_admitted_policy_at_codec_insights_and_presentation() {
         assert_eq!(stages, [PlanReadStep::Codec, PlanReadStep::Insights, PlanReadStep::Presentation]);
         assert_eq!(encode(Ok(plan)).unwrap(), POSTGRES_REPLY);
         assert!(matches!(
-            parse_with_registrations(POSTGRES, hint, subset("sqlite"), |_, _| panic!("excluded engine reached a codec")),
+            culprit_plans::read_plan_in(
+                POSTGRES,
+                if hint == "null" { PlanSource::Detect } else { PlanSource::Hint(postgres.id) },
+                true,
+                PlanScope { registrations: PLAN_REGISTRATIONS, admission: Some(&ExcludePostgres) },
+                |_, _| panic!("excluded engine reached a codec"),
+            ),
             Err(PlanReadError::Refused(EngineRefusal::UnknownEngine { tag })) if tag.as_ref() == "postgres"
         ));
         assert!(matches!(
@@ -100,6 +106,12 @@ fn postgres_plan_uses_one_admitted_policy_at_codec_insights_and_presentation() {
             Err(PlanReadError::Refused(EngineRefusal::ParserNotInstalled { id })) if &id == postgres.id
         ));
     }
+    let missing_detector = parse_with_registrations(POSTGRES, "null", subset("sqlite"), |_, _| {
+        panic!("an unrecognized format reached a codec")
+    })
+    .unwrap_err();
+    assert!(matches!(missing_detector, PlanReadError::Invalid(error)
+        if error.message == t!("engine.plans.unrecognized.json")));
     assert!(matches!(
         parse_with_registrations("[", "\"postgres\"", subset("sqlite"), |_, _| panic!(
             "malformed input reached a codec"
@@ -391,6 +403,16 @@ fn diff_abi_does_not_lend_unowned_statistics_to_either_plan() {
     });
 }
 
+struct ExcludePostgres;
+impl culprit_model::plan::PlanAdmission for ExcludePostgres {
+    fn admit(&self, id: &EngineId) -> culprit_model::ResolveResult<()> {
+        if id.as_str() == "postgres" {
+            return Err(EngineRefusal::UnknownEngine { tag: id.as_str().into() });
+        }
+        Ok(())
+    }
+}
+
 #[test]
 fn browser_import_keeps_the_56_operator_limit() {
     let at_limit = serde_json::to_string(&saved_at_depth(MAX_PLAN_DEPTH)).unwrap();
@@ -399,14 +421,18 @@ fn browser_import_keeps_the_56_operator_limit() {
         format!(r#"{{"Node Type":"Result","Plans":[{node}]}}"#)
     });
     let native = format!(r#"{{"Plan":{native}}}"#);
-    for registrations in [PLAN_REGISTRATIONS, subset("sqlite")] {
+    for admission in [None, Some(&ExcludePostgres as &dyn culprit_model::plan::PlanAdmission)] {
+        let scope = PlanScope { registrations: PLAN_REGISTRATIONS, admission };
         for hint in ["null", r#""postgres""#] {
             for text in [&native, &saved] {
                 let expected =
                     parse_with_registrations(text, "null", PLAN_REGISTRATIONS, |_, _| {}).unwrap_err().into_error();
-                let error = parse_with_registrations(text, hint, registrations, |step, _| panic!("entered {step:?}"))
-                    .unwrap_err()
-                    .into_error();
+                let hint = decode::<Option<EngineId>>(hint).unwrap();
+                let source = hint.as_ref().map_or(PlanSource::Detect, PlanSource::Hint);
+                let error =
+                    culprit_plans::read_plan_in(text, source, true, scope, |step, _| panic!("entered {step:?}"))
+                        .unwrap_err()
+                        .into_error();
                 assert_eq!(serde_json::to_value(error).unwrap(), serde_json::to_value(expected).unwrap());
             }
         }

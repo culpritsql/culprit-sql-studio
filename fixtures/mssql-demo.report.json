@@ -5837,7 +5837,14 @@
                   "table_rows": 200000.0,
                   "warnings": [
                     "residual-predicate"
-                  ]
+                  ],
+                  "names": {
+                    "relation": {
+                      "schema": "shop",
+                      "relation": "customers"
+                    },
+                    "index": "ix_customers_email"
+                  }
                 },
                 {
                   "act_executions": null,
@@ -5900,7 +5907,14 @@
                   "self_cost": 0.00328314,
                   "subtree_cost": 0.00328314,
                   "table_rows": 200000.0,
-                  "warnings": []
+                  "warnings": [],
+                  "names": {
+                    "relation": {
+                      "schema": "shop",
+                      "relation": "customers"
+                    },
+                    "index": "pk_customers"
+                  }
                 }
               ],
               "detail": "Inner Join",
@@ -6205,7 +6219,10 @@
                 "impact_pct": 99.4743,
                 "include": [],
                 "inequality": [],
-                "target": null
+                "target": {
+                  "schema": "shop",
+                  "relation": "order_items"
+                }
               }
             ],
             "insights": {
@@ -6224,7 +6241,10 @@
                     "impact_pct": 99.4743,
                     "include": [],
                     "inequality": [],
-                    "target": null
+                    "target": {
+                      "schema": "shop",
+                      "relation": "order_items"
+                    }
                   },
                   "nodes": [
                     1
@@ -6343,7 +6363,14 @@
                   "table_rows": 1500000.0,
                   "warnings": [
                     "residual-predicate"
-                  ]
+                  ],
+                  "names": {
+                    "relation": {
+                      "schema": "shop",
+                      "relation": "order_items"
+                    },
+                    "index": "pk_order_items"
+                  }
                 }
               ],
               "detail": "Gather Streams",
@@ -6732,7 +6759,14 @@
                   "self_cost": 0.00359865,
                   "subtree_cost": 0.00359865,
                   "table_rows": 300000.0,
-                  "warnings": []
+                  "warnings": [],
+                  "names": {
+                    "relation": {
+                      "schema": "shop",
+                      "relation": "support_tickets"
+                    },
+                    "index": "ix_support_tickets_priority"
+                  }
                 },
                 {
                   "act_executions": null,
@@ -6796,7 +6830,14 @@
                   "self_cost": 0.905129,
                   "subtree_cost": 0.905129,
                   "table_rows": 300000.0,
-                  "warnings": []
+                  "warnings": [],
+                  "names": {
+                    "relation": {
+                      "schema": "shop",
+                      "relation": "support_tickets"
+                    },
+                    "index": "pk_support_tickets"
+                  }
                 }
               ],
               "detail": "Inner Join",
@@ -7101,7 +7142,10 @@
                 "inequality": [
                   "shipped_at"
                 ],
-                "target": null
+                "target": {
+                  "schema": "shop",
+                  "relation": "orders"
+                }
               }
             ],
             "insights": {
@@ -7122,7 +7166,10 @@
                     "inequality": [
                       "shipped_at"
                     ],
-                    "target": null
+                    "target": {
+                      "schema": "shop",
+                      "relation": "orders"
+                    }
                   },
                   "nodes": [
                     1
@@ -7260,7 +7307,14 @@
                   "table_rows": 1000000.0,
                   "warnings": [
                     "residual-predicate"
-                  ]
+                  ],
+                  "names": {
+                    "relation": {
+                      "schema": "shop",
+                      "relation": "orders"
+                    },
+                    "index": "pk_orders"
+                  }
                 }
               ],
               "detail": "Gather Streams",
@@ -7660,7 +7714,14 @@
               "self_cost": 0.0032831,
               "subtree_cost": 0.0032831,
               "table_rows": 20000.0,
-              "warnings": []
+              "warnings": [],
+              "names": {
+                "relation": {
+                  "schema": "shop",
+                  "relation": "products"
+                },
+                "index": "pk_products"
+              }
             },
             "statement": "SELECT [id], [name], [price] FROM [shop].[products] WHERE [id] = @P1",
             "total_cost": 0.0032831,
@@ -7951,7 +8012,14 @@
                       "self_cost": 0.0032875,
                       "subtree_cost": 0.0032875,
                       "table_rows": 1000000.0,
-                      "warnings": []
+                      "warnings": [],
+                      "names": {
+                        "relation": {
+                          "schema": "shop",
+                          "relation": "orders"
+                        },
+                        "index": "ix_orders_customer_id"
+                      }
                     },
                     {
                       "act_executions": null,
@@ -8014,7 +8082,14 @@
                       "self_cost": 0.0132947,
                       "subtree_cost": 0.0132947,
                       "table_rows": 1000000.0,
-                      "warnings": []
+                      "warnings": [],
+                      "names": {
+                        "relation": {
+                          "schema": "shop",
+                          "relation": "orders"
+                        },
+                        "index": "pk_orders"
+                      }
                     }
                   ],
                   "detail": "Inner Join",
@@ -8460,7 +8535,13 @@
               "self_cost": 0.0032831,
               "subtree_cost": 0.0032831,
               "table_rows": 0.0,
-              "warnings": []
+              "warnings": [],
+              "names": {
+                "relation": {
+                  "schema": "sys",
+                  "relation": "filetable_updates_2105058535"
+                }
+              }
             },
             "statement": "select table_id, item_guid, oplsn_fseqno, oplsn_bOffset, oplsn_slotid\n from [culprit_demo].[sys].[filetable_updates_2105058535] with (readpast) order by table_id",
             "total_cost": 0.0032831,
@@ -8843,7 +8924,14 @@
                               "self_cost": 0.0032831,
                               "subtree_cost": 0.0032831,
                               "table_rows": 1000000.0,
-                              "warnings": []
+                              "warnings": [],
+                              "names": {
+                                "relation": {
+                                  "schema": "shop",
+                                  "relation": "orders"
+                                },
+                                "index": "pk_orders"
+                              }
                             }
                           ],
                           "detail": null,
@@ -9036,7 +9124,14 @@
               "self_cost": 0.030003,
               "subtree_cost": 0.0332863,
               "table_rows": null,
-              "warnings": []
+              "warnings": [],
+              "names": {
+                "relation": {
+                  "schema": "shop",
+                  "relation": "orders"
+                },
+                "index": "pk_orders"
+              }
             },
             "statement": "UPDATE [shop].[orders] set [status] = [status]  WHERE [id]=@1",
             "total_cost": 0.0332863,
@@ -9359,7 +9454,14 @@
               "self_cost": 0.0032831,
               "subtree_cost": 0.0032831,
               "table_rows": 1000000.0,
-              "warnings": []
+              "warnings": [],
+              "names": {
+                "relation": {
+                  "schema": "shop",
+                  "relation": "orders"
+                },
+                "index": "pk_orders"
+              }
             },
             "statement": "SELECT [status] FROM [shop].[orders] WHERE [id]=@1",
             "total_cost": 0.0032831,
@@ -9588,7 +9690,14 @@
               "self_cost": 0.0132842,
               "subtree_cost": 0.0132842,
               "table_rows": null,
-              "warnings": []
+              "warnings": [],
+              "names": {
+                "relation": {
+                  "schema": "shop",
+                  "relation": "orders"
+                },
+                "index": "pk_orders"
+              }
             },
             "statement": "UPDATE [shop].[orders] set [total] = [total]+@1  WHERE [id]=@2",
             "total_cost": 0.0132842,
@@ -9819,7 +9928,10 @@
                 "impact_pct": 50.0039,
                 "include": [],
                 "inequality": [],
-                "target": null
+                "target": {
+                  "schema": "shop",
+                  "relation": "order_items"
+                }
               },
               {
                 "equality": [
@@ -9830,7 +9942,10 @@
                   "product_id"
                 ],
                 "inequality": [],
-                "target": null
+                "target": {
+                  "schema": "shop",
+                  "relation": "order_items"
+                }
               }
             ],
             "insights": {
@@ -9849,7 +9964,10 @@
                     "impact_pct": 50.0039,
                     "include": [],
                     "inequality": [],
-                    "target": null
+                    "target": {
+                      "schema": "shop",
+                      "relation": "order_items"
+                    }
                   },
                   "nodes": [
                     12
@@ -9985,7 +10103,14 @@
                                               "self_cost": 0.0032831,
                                               "subtree_cost": 0.0032831,
                                               "table_rows": 1000000.0,
-                                              "warnings": []
+                                              "warnings": [],
+                                              "names": {
+                                                "relation": {
+                                                  "schema": "shop",
+                                                  "relation": "orders"
+                                                },
+                                                "index": "pk_orders"
+                                              }
                                             }
                                           ],
                                           "detail": "Distribute Streams",
@@ -10120,7 +10245,14 @@
                                                   "table_rows": 1500000.0,
                                                   "warnings": [
                                                     "residual-predicate"
-                                                  ]
+                                                  ],
+                                                  "names": {
+                                                    "relation": {
+                                                      "schema": "shop",
+                                                      "relation": "order_items"
+                                                    },
+                                                    "index": "pk_order_items"
+                                                  }
                                                 }
                                               ],
                                               "detail": "Repartition Streams",
@@ -10226,7 +10358,14 @@
                                               "self_cost": 0.0032831,
                                               "subtree_cost": 0.0032831,
                                               "table_rows": 20000.0,
-                                              "warnings": []
+                                              "warnings": [],
+                                              "names": {
+                                                "relation": {
+                                                  "schema": "shop",
+                                                  "relation": "products"
+                                                },
+                                                "index": "pk_products"
+                                              }
                                             }
                                           ],
                                           "detail": "Inner Join",
@@ -10379,7 +10518,14 @@
                                       "self_cost": 0.00328751,
                                       "subtree_cost": 0.00328751,
                                       "table_rows": 1000000.0,
-                                      "warnings": []
+                                      "warnings": [],
+                                      "names": {
+                                        "relation": {
+                                          "schema": "shop",
+                                          "relation": "orders"
+                                        },
+                                        "index": "ix_orders_customer_id"
+                                      }
                                     }
                                   ],
                                   "detail": "Inner Join",
@@ -10506,7 +10652,14 @@
                                   "table_rows": 1500000.0,
                                   "warnings": [
                                     "residual-predicate"
-                                  ]
+                                  ],
+                                  "names": {
+                                    "relation": {
+                                      "schema": "shop",
+                                      "relation": "order_items"
+                                    },
+                                    "index": "pk_order_items"
+                                  }
                                 }
                               ],
                               "detail": "Inner Join",
@@ -10612,7 +10765,14 @@
                               "self_cost": 0.0257257,
                               "subtree_cost": 0.0257257,
                               "table_rows": 20000.0,
-                              "warnings": []
+                              "warnings": [],
+                              "names": {
+                                "relation": {
+                                  "schema": "shop",
+                                  "relation": "products"
+                                },
+                                "index": "pk_products"
+                              }
                             }
                           ],
                           "detail": "Inner Join",
@@ -11812,7 +11972,14 @@
                           "self_cost": 4.12736,
                           "subtree_cost": 4.12736,
                           "table_rows": 1500000.0,
-                          "warnings": []
+                          "warnings": [],
+                          "names": {
+                            "relation": {
+                              "schema": "shop",
+                              "relation": "order_items"
+                            },
+                            "index": "ix_order_items_product_id"
+                          }
                         }
                       ],
                       "detail": null,
@@ -11951,7 +12118,14 @@
                                   "self_cost": 4.12736,
                                   "subtree_cost": 4.12736,
                                   "table_rows": 1500000.0,
-                                  "warnings": []
+                                  "warnings": [],
+                                  "names": {
+                                    "relation": {
+                                      "schema": "shop",
+                                      "relation": "order_items"
+                                    },
+                                    "index": "ix_order_items_product_id"
+                                  }
                                 }
                               ],
                               "detail": null,

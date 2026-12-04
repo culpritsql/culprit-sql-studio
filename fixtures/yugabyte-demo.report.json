@@ -5624,7 +5624,13 @@
                       "self_cost": 1586.7,
                       "subtree_cost": 1586.7,
                       "table_rows": 20000.0,
-                      "warnings": []
+                      "warnings": [],
+                      "names": {
+                        "relation": {
+                          "schema": "public",
+                          "relation": "orders"
+                        }
+                      }
                     }
                   ],
                   "detail": "sort key: orders.created_at",
@@ -6232,7 +6238,13 @@
                   "self_cost": 1298.35,
                   "subtree_cost": 1298.35,
                   "table_rows": 20000.0,
-                  "warnings": []
+                  "warnings": [],
+                  "names": {
+                    "relation": {
+                      "schema": "public",
+                      "relation": "orders"
+                    }
+                  }
                 }
               ],
               "detail": null,
@@ -6713,7 +6725,13 @@
                   "self_cost": 1547.92,
                   "subtree_cost": 1547.92,
                   "table_rows": 20000.0,
-                  "warnings": []
+                  "warnings": [],
+                  "names": {
+                    "relation": {
+                      "schema": "public",
+                      "relation": "orders"
+                    }
+                  }
                 }
               ],
               "detail": null,
@@ -7194,7 +7212,13 @@
                   "self_cost": 1490.06,
                   "subtree_cost": 1490.06,
                   "table_rows": 20000.0,
-                  "warnings": []
+                  "warnings": [],
+                  "names": {
+                    "relation": {
+                      "schema": "public",
+                      "relation": "orders"
+                    }
+                  }
                 },
                 {
                   "act_executions": null,
@@ -7255,7 +7279,13 @@
                       "self_cost": 198.35,
                       "subtree_cost": 198.35,
                       "table_rows": 2000.0,
-                      "warnings": []
+                      "warnings": [],
+                      "names": {
+                        "relation": {
+                          "schema": "public",
+                          "relation": "customers"
+                        }
+                      }
                     }
                   ],
                   "detail": null,
@@ -7857,7 +7887,14 @@
               "self_cost": 21.19,
               "subtree_cost": 21.19,
               "table_rows": 2000.0,
-              "warnings": []
+              "warnings": [],
+              "names": {
+                "relation": {
+                  "schema": "public",
+                  "relation": "customers"
+                },
+                "index": "customers_pkey"
+              }
             },
             "statement": "SELECT name FROM public.customers WHERE id = $1",
             "total_cost": 21.19,

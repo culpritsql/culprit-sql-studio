@@ -30,7 +30,7 @@ const fixtures = await Promise.all(cases.map(async ([name, engine]) => {
   return { name, engine, text, sha256: createHash("sha256").update(text).digest("hex") };
 }));
 const deadlock = await readFile(path.join(root, "crates/culprit-wasm/tests/data/postgres-deadlock.log"), "utf8");
-const sampleXelBytes = Array.from(await readFile(path.join(root, "crates/culprit-plans/src/mssql/test_support/mssql-events.sample.xel")));
+const sampleXelBytes = Array.from(await readFile(path.join(root, "crates/engines/mssql/portable/src/plan/test_support/mssql-events.sample.xel")));
 const report = JSON.parse(await readFile(path.join(packageRoot, "pkg/build-report.json"), "utf8"));
 assert.equal(report.stack_policy?.linear_stack_bytes, 32 * 1024 * 1024, "use the explicit packaged XML stack policy");
 const canonicalPackageRoot = await realpath(packageRoot);
@@ -109,10 +109,12 @@ try {
     ensure(hinted === binding.parsePlanJson(postgresProof, "null"), "hinted and detected PostgreSQL ABI replies differ");
     const proofDigest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(hinted)));
     const proofHash = Array.from(proofDigest, (byte) => byte.toString(16).padStart(2, "0")).join("");
-    // Landing 1's full-roster reply to this exact fixture.
-    ensure(proofHash === "4be22d5794b6ba7e972529b0a12da2dba4e22ebb2f49dbd50f8439ca2db77b78", "the PostgreSQL ABI reply changed");
+    // The versioned portable wire reply, including the typed operator name.
+    ensure(proofHash === "e113a5ae630ebe3bd679d70f92e475136770a9a9aedce3451aa0682501e71d00", `the PostgreSQL ABI reply changed: ${proofHash}`);
     const proof = JSON.parse(hinted).Ok;
     ensure(proof.engine === "postgres" && proof.root.object === "public.orders", "the PostgreSQL proof plan changed");
+    ensure(proof.plan_version === 1 && proof.native === undefined, "the portable wire envelope changed");
+    ensure(proof.root.names?.relation?.schema === "public" && proof.root.names.relation.relation === "orders", "the typed relation changed");
     ensure(proof.view.cost_basis === 12.5 && proof.insights.items.length === 0, "the admitted PostgreSQL plan lost its presentation");
     const recordedStep = { NodeId: "0", NodeType: "ReadFromMergeTree", Children: [] };
     const loggedPlan = (step) => parser.parsePlan(JSON.stringify({ Version: 1, Root: "0", Nodes: [step] }), "clickhouse");
@@ -174,7 +176,9 @@ try {
       Array.from({ length: depth }, (_, level) => level === 0 ? first : " ".repeat(level * indent) + child).join("\n");
     const savedOperators = (depth) => {
       const plan = loggedPlan(recordedStep);
-      let root = plan.root;
+      // This synthetic tree has no matching original native topology.
+      delete plan.native;
+      let root = { ...plan.root, id: 0 };
       for (let level = 1; level < depth; level++) root = { ...plan.root, id: level, children: [root] };
       return JSON.stringify({ ...plan, root });
     };

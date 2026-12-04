@@ -1,4 +1,11 @@
+#[path = "../plan_boundary/indexed_views.rs"]
+mod indexed_views;
+
 use crate::plan_view::inputs::cheap_plan_runs;
+use culprit_checks::{
+    plan_catalog::{mark_report_plan_in, mark_snapshot_in, mark_snapshot_index_kinds, mark_snapshot_keys_in},
+    plan_runs::runs_cheaply_in,
+};
 use culprit_core::engine_ids;
 use culprit_core::{
     EngineId, NodeKind, Plan, PlanKind, PlanNode, PlanNodeFacts, PlanRelationKind, PlanRelationName, PortablePlan,
@@ -77,6 +84,8 @@ fn relation(schema: &str, name: &str) -> PlanRelationName {
 fn filtered_scan(id: u32, op: &str, table: &str, predicate: &str) -> PlanNode {
     let mut n = node(id, op, NodeKind::Scan);
     n.object = Some(table.into());
+    let (schema, name) = table.split_once('.').unwrap();
+    n.names.relation = Some(relation(schema, name));
     n.predicate = Some(predicate.into());
     n.rows_read = Some(100_000.0);
     n.act_rows = Some(10.0);
@@ -128,7 +137,7 @@ fn timescale_chunk_advice_targets_the_hypertable_with_native_ddl() {
     )
     .unwrap()
     .items;
-    let advice = found.iter().find(|i| i.rule == "scan-filter").expect("selective chunk scan is actionable");
+    let advice = found.iter().find(|i| i.rule.as_str() == "scan-filter").expect("selective chunk scan is actionable");
     let sql = advice.fix_sql.as_ref().expect("known chunk owner can be indexed");
     assert!(sql.contains("transaction_per_chunk") && !sql.contains("CONCURRENTLY"), "{sql}");
     assert!(!sql.contains("_timescaledb_internal"), "{sql}");
@@ -175,8 +184,11 @@ fn separately_opened_plans_receive_the_same_catalog_facts_as_snapshot_plans() {
         root.names.relation = Some(relation("shop", "orders"));
         root.index = Some(index_name.clone());
         root.names.index = Some(SqlIdent::new(&index_name).unwrap());
-        root.predicate = Some("CONVERT_IMPLICIT(nvarchar(64),[shop].[orders].[status],0)=[@p1]".into());
-        root.facts_mut().possible_index_names = vec![index_name];
+        if engine == engine_ids::MSSQL {
+            root.predicate = Some("CONVERT_IMPLICIT(nvarchar(64),[shop].[orders].[status],0)=[@p1]".into());
+        } else {
+            root.facts_mut().possible_index_names = vec![index_name];
+        }
         let mut standalone = plan(engine.clone(), root);
         standalone
             .edit_portable(|plan_fields| {
@@ -216,11 +228,13 @@ fn native_costs_remain_uncalibrated_while_logical_catalog_rows_explain_scans() {
     assert_eq!(scan.table_rows, Some(20_000.0));
     assert_eq!(
         culprit_checks::plan_presentation::PlanInput::from_view(crate::fixture_admission::admit_plan(plan))
+            .portable()
             .estimated_work_threshold(),
         None
     );
     assert!(
         !culprit_checks::plan_presentation::PlanInput::from_view(crate::fixture_admission::admit_plan(plan))
+            .portable()
             .does_real_work()
     );
     assert_eq!(cheap_plan_runs(plan, Some(query)), CheapPlanRuns::Unmeasured);
@@ -235,6 +249,7 @@ fn native_costs_remain_uncalibrated_while_logical_catalog_rows_explain_scans() {
     );
     assert!(
         !culprit_checks::plan_presentation::PlanInput::from_view(crate::fixture_admission::admit_plan(plan))
+            .portable()
             .states_shares()
     );
 }
@@ -285,7 +300,11 @@ fn a_cheap_plans_runs_say_why_they_are_not_cheap() {
     let p = plan(engine_ids::MSSQL, scan.clone());
     assert_eq!(cheap_plan_runs(&p, Some(&q)), CheapPlanRuns::ScansTable(1));
     let policy = admit_plan(&p);
-    assert!(!runs_cheaply_in(PlanInput::from_view(policy), &q, policy.policy().read_unit()));
+    assert!(!runs_cheaply_in(
+        culprit_checks::plan_presentation::PlanInput::from_view(policy),
+        &q,
+        policy.policy().read_unit()
+    ));
     // A whole read that can't weigh on a run is no reason: all 13 rows of a small table, or the catalog's rows, are
     // read as if the scan weren't there (cheap runs are cheap, slow ones slow). The runs aren't "cheap" to heavy-query
     // all the same: what the scan reads grows with its table.
@@ -299,17 +318,25 @@ fn a_cheap_plans_runs_say_why_they_are_not_cheap() {
     ));
     assert_eq!(cheap_plan_runs(&p, Some(&q)), CheapPlanRuns::Cheap);
     let policy = admit_plan(&p);
-    assert!(!runs_cheaply_in(PlanInput::from_view(policy), &q, policy.policy().read_unit()));
+    assert!(!runs_cheaply_in(
+        culprit_checks::plan_presentation::PlanInput::from_view(policy),
+        &q,
+        policy.policy().read_unit()
+    ));
     let mut slow = q.clone();
     slow.total_time_ms = 2026.0 * 25.0;
     slow.mean_time_ms = 25.0;
     assert_eq!(cheap_plan_runs(&p, Some(&slow)), CheapPlanRuns::Slow(25.0));
-    for catalog in ["sys.filetable_updates_2105058535", "pg_catalog.pg_database", "[sys].[objects]"] {
+    for (owner, catalog) in [
+        (engine_ids::MSSQL, "sys.filetable_updates_2105058535"),
+        (engine_ids::POSTGRES, "pg_catalog.pg_database"),
+        (engine_ids::MSSQL, "[sys].[objects]"),
+    ] {
         let mut read = scan.clone();
         read.object = Some(catalog.into());
         read.table_rows = Some(50_000.0);
         read.rows_read = Some(50_000.0);
-        let p = plan(engine_ids::POSTGRES, read);
+        let p = plan(owner, read);
         assert!(
             !culprit_plans::insights::whole_read_matters_in(
                 culprit_checks::plan_presentation::PlanInput::from_view(crate::fixture_admission::admit_plan(&p))
@@ -353,6 +380,7 @@ fn index_methods_require_one_catalog_identity_and_stale_marks_are_withdrawn() {
     s.indexes = vec![index, other];
     let mut root = catalog_scan();
     root.op = "Bitmap Heap Scan".into();
+    root.kind = NodeKind::Lookup;
     root.object = Some("public.events".into());
     root.names.relation = Some(relation("public", "events"));
     let mut child = catalog_scan();
@@ -503,8 +531,7 @@ fn measured_read_units_follow_existing_native_metric_facts_and_keep_current_engl
         {
             let plan = share_plan(engine, 0.01);
             assert_eq!(
-                crate::plan_view::inputs::with_plan(&plan, Some(&query), culprit_plans::export::shares_note_in)
-                    .unwrap(),
+                crate::plan_view::inputs::shares_note(&plan, Some(&query)).unwrap(),
                 format!(
                     "Its runs read 200 {unit} a run; the plan's estimated cost is too small to say where that reading happens, so no share of it is put on one step."
                 )
@@ -526,7 +553,7 @@ fn selected_completed_plan_timing_does_not_borrow_overall_or_unselected_variant_
             .unwrap(),
         ];
         assert_eq!(
-            crate::plan_view::inputs::with_plan(&plan, Some(&query), culprit_plans::export::shares_note_in).unwrap(),
+            crate::plan_view::inputs::shares_note(&plan, Some(&query)).unwrap(),
             "The plan is estimated to be cheap, yet its one run took 2.0 s: the time isn't in what it costs, so no share of its cost is put on one step."
         );
         let mut other = query.plans[0].clone();
@@ -534,7 +561,7 @@ fn selected_completed_plan_timing_does_not_borrow_overall_or_unselected_variant_
         query.plans.push(other);
         query.plan_id = None;
         assert_eq!(
-            crate::plan_view::inputs::with_plan(&plan, Some(&query), culprit_plans::export::shares_note_in).unwrap(),
+            crate::plan_view::inputs::shares_note(&plan, Some(&query)).unwrap(),
             "The plan as a whole is cheap, so no share of its cost is put on one step."
         );
     });

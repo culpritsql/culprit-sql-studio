@@ -195,7 +195,19 @@ fn a_deeply_nested_plan_is_refused_not_a_stack_overflow() {
                 assert_eq!(error.code, too_deep.code);
                 assert_eq!(
                     error.message,
-                    culprit_core::t!("engine.plans.unreadable", format = format.label(), why = too_deep.message)
+                    culprit_core::t!(
+                        "engine.plans.unreadable",
+                        format = culprit_core::i18n::t(
+                            culprit_portable_roster::PLAN_REGISTRATIONS
+                                .iter()
+                                .flat_map(|owner| owner.codecs)
+                                .find(|codec| codec.tag == format)
+                                .unwrap()
+                                .label,
+                            &[],
+                        ),
+                        why = too_deep.message
+                    )
                 );
                 assert_eq!(crate::fixture_admission::parse_plan_fixture(&text).unwrap().depth(), MAX_PLAN_DEPTH);
             }

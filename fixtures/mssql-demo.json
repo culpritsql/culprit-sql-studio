@@ -264,7 +264,14 @@
                     "id"
                   ]
                 },
-                "children": []
+                "children": [],
+                "names": {
+                  "relation": {
+                    "schema": "shop",
+                    "relation": "customers"
+                  },
+                  "index": "ix_customers_email"
+                }
               },
               {
                 "id": 4,
@@ -325,7 +332,14 @@
                     "segment"
                   ]
                 },
-                "children": []
+                "children": [],
+                "names": {
+                  "relation": {
+                    "schema": "shop",
+                    "relation": "customers"
+                  },
+                  "index": "pk_customers"
+                }
               }
             ]
           },
@@ -607,7 +621,14 @@
                     "unit_price"
                   ]
                 },
-                "children": []
+                "children": [],
+                "names": {
+                  "relation": {
+                    "schema": "shop",
+                    "relation": "order_items"
+                  },
+                  "index": "pk_order_items"
+                }
               }
             ]
           },
@@ -620,7 +641,10 @@
               "inequality": [],
               "include": [],
               "impact_pct": 99.4743,
-              "target": null
+              "target": {
+                "schema": "shop",
+                "relation": "order_items"
+              }
             }
           ],
           "props": {
@@ -906,7 +930,14 @@
                     "id"
                   ]
                 },
-                "children": []
+                "children": [],
+                "names": {
+                  "relation": {
+                    "schema": "shop",
+                    "relation": "support_tickets"
+                  },
+                  "index": "ix_support_tickets_priority"
+                }
               },
               {
                 "id": 4,
@@ -968,7 +999,14 @@
                     "opened_at"
                   ]
                 },
-                "children": []
+                "children": [],
+                "names": {
+                  "relation": {
+                    "schema": "shop",
+                    "relation": "support_tickets"
+                  },
+                  "index": "pk_support_tickets"
+                }
               }
             ]
           },
@@ -1260,7 +1298,14 @@
                     "total"
                   ]
                 },
-                "children": []
+                "children": [],
+                "names": {
+                  "relation": {
+                    "schema": "shop",
+                    "relation": "orders"
+                  },
+                  "index": "pk_orders"
+                }
               }
             ]
           },
@@ -1275,7 +1320,10 @@
                 "total"
               ],
               "impact_pct": 80.9966,
-              "target": null
+              "target": {
+                "schema": "shop",
+                "relation": "orders"
+              }
             }
           ],
           "props": {
@@ -1510,7 +1558,14 @@
                 "price"
               ]
             },
-            "children": []
+            "children": [],
+            "names": {
+              "relation": {
+                "schema": "shop",
+                "relation": "products"
+              },
+              "index": "pk_products"
+            }
           },
           "warnings": [],
           "index_hints": [],
@@ -1826,7 +1881,14 @@
                         "created_at"
                       ]
                     },
-                    "children": []
+                    "children": [],
+                    "names": {
+                      "relation": {
+                        "schema": "shop",
+                        "relation": "orders"
+                      },
+                      "index": "ix_orders_customer_id"
+                    }
                   },
                   {
                     "id": 4,
@@ -1887,7 +1949,14 @@
                         "total"
                       ]
                     },
-                    "children": []
+                    "children": [],
+                    "names": {
+                      "relation": {
+                        "schema": "shop",
+                        "relation": "orders"
+                      },
+                      "index": "pk_orders"
+                    }
                   }
                 ]
               }
@@ -2113,7 +2182,13 @@
                 "item_guid"
               ]
             },
-            "children": []
+            "children": [],
+            "names": {
+              "relation": {
+                "schema": "sys",
+                "relation": "filetable_updates_2105058535"
+              }
+            }
           },
           "warnings": [],
           "index_hints": [],

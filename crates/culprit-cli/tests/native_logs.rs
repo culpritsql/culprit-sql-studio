@@ -115,7 +115,8 @@ fn explicit_extended_event_xml_works_without_a_workspace_and_is_never_binary_xel
 
 #[test]
 fn explicit_extended_event_xel_decodes_offline_without_workspace_or_provider_and_refuses_xml_input() {
-    const SAMPLE_XEL: &[u8] = include_bytes!("../../culprit-plans/src/mssql/test_support/mssql-events.sample.xel");
+    const SAMPLE_XEL: &[u8] =
+        include_bytes!("../../engines/mssql/portable/src/plan/test_support/mssql-events.sample.xel");
     let directory = home("native-xe-xel-no-workspace");
     let path = directory.0.join("production-sql.xel");
     std::fs::write(&path, SAMPLE_XEL).unwrap();

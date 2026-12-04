@@ -11,10 +11,10 @@ fn estimated_desired_memory_stays_informational_even_for_an_expensive_high_share
     query.plan_history = None;
     query.plans.clear();
     let plan = query.plan.as_mut().unwrap();
-    crate::plan_fixture::edit(plan, |plan| plan.kind = PlanKind::Estimated);
-    plan.facts = Default::default();
-    plan.facts_mut().memory_desired_kb = Some(2_000_000.0);
     crate::plan_fixture::edit(plan, |plan| {
+        plan.kind = PlanKind::Estimated;
+        plan.facts = Default::default();
+        plan.facts_mut().memory_desired_kb = Some(2_000_000.0);
         plan.total_cost = 100.0;
         plan.insights = None;
         plan.root.kind = NodeKind::Sort;
@@ -32,8 +32,8 @@ fn estimated_desired_memory_stays_informational_even_for_an_expensive_high_share
     });
     let roster = culprit_portable_roster::builtin_roster();
     let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
-    let input = crate::plan_presentation::PlanInput::from_view(view);
-    assert!(input.does_real_work());
+    let input = culprit_checks::plan_presentation::PlanInput::from_view(view);
+    assert!(input.portable().does_real_work());
     let context = culprit_checks::plan_presentation::insights_in(input)
         .unwrap()
         .items

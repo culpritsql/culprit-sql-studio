@@ -21,7 +21,7 @@ use culprit_core::BuiltinPlanExt;
 use culprit_model::plan::ParsedPlan;
 
 fn lift(parsed: ParsedPlan<ClickHousePlanFacts>) -> Result<Plan> {
-    finish(Plan::from_parts(parsed.plan, parsed.native.map(AnyNativePlan::ClickHouse))?)
+    finish(Plan::from_parts(parsed.plan, parsed.native.map(|facts| AnyNativePlan::ClickHouse(Box::new(facts))))?)
 }
 
 pub(crate) fn parse(raw: &str) -> Result<Plan> {

@@ -90,10 +90,10 @@ fn scoped_share_and_redacted_exports_preserve_the_native_companion() {
     super::edit(&mut before, |plan| plan.engine = ids::YUGABYTE);
     let node = before.root.id;
     before
-        .set_native(Some(AnyNativePlan::Yugabyte(YugabytePlanFacts {
+        .set_native(Some(AnyNativePlan::Yugabyte(Box::new(YugabytePlanFacts {
             nodes: [(node, DocdbMetrics { read_requests: Some(0.0), ..Default::default() })].into(),
             ..Default::default()
-        })))
+        }))))
         .unwrap();
     let after = crate::fixture_admission::parse_plan_fixture("QUERY PLAN\n`--SCAN orders").unwrap();
     let postgres = culprit_portable_roster::builtin_subset(&[ids::POSTGRES]).unwrap();

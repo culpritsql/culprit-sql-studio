@@ -110,7 +110,7 @@ async fn cancellation_before_dispatch_settles_the_owned_operation_and_malformed_
 #[tokio::test]
 async fn binary_xel_mcp_tool_decodes_base64_payload_in_evidence_only_mode_without_paths_or_database_lookup() {
     const SAMPLE_XEL: &[u8] =
-        include_bytes!("../../../../culprit-plans/src/mssql/test_support/mssql-events.sample.xel");
+        include_bytes!("../../../../engines/mssql/portable/src/plan/test_support/mssql-events.sample.xel");
     const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut encoded = String::with_capacity(SAMPLE_XEL.len().div_ceil(3) * 4);
     for chunk in SAMPLE_XEL.chunks(3) {

@@ -21,7 +21,7 @@ const mssqlXml = await readFile(path.join(fixtureRoot, "mssql-actual.sqlplan"), 
 const pgBeforeJson = await readFile(path.join(fixtureRoot, "pg-seqscan.json"), "utf8");
 const pgAfterTxt = await readFile(path.join(fixtureRoot, "pg-analyze.txt"), "utf8");
 const pgDeadlockLog = await readFile(path.join(root, "crates/culprit-wasm/tests/data/postgres-deadlock.log"), "utf8");
-const sampleXelBytes = Array.from(await readFile(path.join(root, "crates/culprit-plans/src/mssql/test_support/mssql-events.sample.xel")));
+const sampleXelBytes = Array.from(await readFile(path.join(root, "crates/engines/mssql/portable/src/plan/test_support/mssql-events.sample.xel")));
 
 // Rich showcase fixtures for crisp visual documentation screenshots when --screenshots is passed.
 const showcaseBeforeJson = JSON.stringify([

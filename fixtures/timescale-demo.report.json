@@ -1896,7 +1896,13 @@
                               "self_cost": 14.57,
                               "subtree_cost": 14.57,
                               "table_rows": 100.0,
-                              "warnings": []
+                              "warnings": [],
+                              "names": {
+                                "relation": {
+                                  "schema": "_timescaledb_internal",
+                                  "relation": "_hyper_1_1_chunk_compressed"
+                                }
+                              }
                             }
                           ],
                           "detail": null,
@@ -1956,7 +1962,17 @@
                           "self_cost": 28.51,
                           "subtree_cost": 43.08,
                           "table_rows": null,
-                          "warnings": []
+                          "warnings": [],
+                          "names": {
+                            "relation": {
+                              "schema": "_timescaledb_internal",
+                              "relation": "_hyper_1_1_chunk"
+                            },
+                            "partition_parent": {
+                              "schema": "public",
+                              "relation": "sensor_readings"
+                            }
+                          }
                         }
                       ],
                       "detail": null,
@@ -2056,7 +2072,13 @@
                               "self_cost": 14.57,
                               "subtree_cost": 14.57,
                               "table_rows": 100.0,
-                              "warnings": []
+                              "warnings": [],
+                              "names": {
+                                "relation": {
+                                  "schema": "_timescaledb_internal",
+                                  "relation": "_hyper_1_2_chunk_compressed"
+                                }
+                              }
                             }
                           ],
                           "detail": null,
@@ -2116,7 +2138,17 @@
                           "self_cost": 28.51,
                           "subtree_cost": 43.08,
                           "table_rows": null,
-                          "warnings": []
+                          "warnings": [],
+                          "names": {
+                            "relation": {
+                              "schema": "_timescaledb_internal",
+                              "relation": "_hyper_1_2_chunk"
+                            },
+                            "partition_parent": {
+                              "schema": "public",
+                              "relation": "sensor_readings"
+                            }
+                          }
                         }
                       ],
                       "detail": null,
@@ -2216,7 +2248,13 @@
                               "self_cost": 14.58,
                               "subtree_cost": 14.58,
                               "table_rows": 100.0,
-                              "warnings": []
+                              "warnings": [],
+                              "names": {
+                                "relation": {
+                                  "schema": "_timescaledb_internal",
+                                  "relation": "_hyper_1_3_chunk_compressed"
+                                }
+                              }
                             }
                           ],
                           "detail": null,
@@ -2276,7 +2314,17 @@
                           "self_cost": 28.510000000000005,
                           "subtree_cost": 43.09,
                           "table_rows": null,
-                          "warnings": []
+                          "warnings": [],
+                          "names": {
+                            "relation": {
+                              "schema": "_timescaledb_internal",
+                              "relation": "_hyper_1_3_chunk"
+                            },
+                            "partition_parent": {
+                              "schema": "public",
+                              "relation": "sensor_readings"
+                            }
+                          }
                         }
                       ],
                       "detail": null,
@@ -2376,7 +2424,13 @@
                               "self_cost": 14.62,
                               "subtree_cost": 14.62,
                               "table_rows": 100.0,
-                              "warnings": []
+                              "warnings": [],
+                              "names": {
+                                "relation": {
+                                  "schema": "_timescaledb_internal",
+                                  "relation": "_hyper_1_4_chunk_compressed"
+                                }
+                              }
                             }
                           ],
                           "detail": null,
@@ -2436,7 +2490,17 @@
                           "self_cost": 28.510000000000005,
                           "subtree_cost": 43.13,
                           "table_rows": null,
-                          "warnings": []
+                          "warnings": [],
+                          "names": {
+                            "relation": {
+                              "schema": "_timescaledb_internal",
+                              "relation": "_hyper_1_4_chunk"
+                            },
+                            "partition_parent": {
+                              "schema": "public",
+                              "relation": "sensor_readings"
+                            }
+                          }
                         }
                       ],
                       "detail": null,
@@ -2536,7 +2600,13 @@
                               "self_cost": 14.62,
                               "subtree_cost": 14.62,
                               "table_rows": 100.0,
-                              "warnings": []
+                              "warnings": [],
+                              "names": {
+                                "relation": {
+                                  "schema": "_timescaledb_internal",
+                                  "relation": "_hyper_1_5_chunk_compressed"
+                                }
+                              }
                             }
                           ],
                           "detail": null,
@@ -2596,7 +2666,17 @@
                           "self_cost": 28.510000000000005,
                           "subtree_cost": 43.13,
                           "table_rows": null,
-                          "warnings": []
+                          "warnings": [],
+                          "names": {
+                            "relation": {
+                              "schema": "_timescaledb_internal",
+                              "relation": "_hyper_1_5_chunk"
+                            },
+                            "partition_parent": {
+                              "schema": "public",
+                              "relation": "sensor_readings"
+                            }
+                          }
                         }
                       ],
                       "detail": null,
@@ -2696,7 +2776,13 @@
                               "self_cost": 14.57,
                               "subtree_cost": 14.57,
                               "table_rows": 100.0,
-                              "warnings": []
+                              "warnings": [],
+                              "names": {
+                                "relation": {
+                                  "schema": "_timescaledb_internal",
+                                  "relation": "_hyper_1_6_chunk_compressed"
+                                }
+                              }
                             }
                           ],
                           "detail": null,
@@ -2756,7 +2842,17 @@
                           "self_cost": 28.51,
                           "subtree_cost": 43.08,
                           "table_rows": null,
-                          "warnings": []
+                          "warnings": [],
+                          "names": {
+                            "relation": {
+                              "schema": "_timescaledb_internal",
+                              "relation": "_hyper_1_6_chunk"
+                            },
+                            "partition_parent": {
+                              "schema": "public",
+                              "relation": "sensor_readings"
+                            }
+                          }
                         }
                       ],
                       "detail": null,
@@ -2856,7 +2952,13 @@
                               "self_cost": 14.57,
                               "subtree_cost": 14.57,
                               "table_rows": 100.0,
-                              "warnings": []
+                              "warnings": [],
+                              "names": {
+                                "relation": {
+                                  "schema": "_timescaledb_internal",
+                                  "relation": "_hyper_1_7_chunk_compressed"
+                                }
+                              }
                             }
                           ],
                           "detail": null,
@@ -2916,7 +3018,17 @@
                           "self_cost": 28.51,
                           "subtree_cost": 43.08,
                           "table_rows": null,
-                          "warnings": []
+                          "warnings": [],
+                          "names": {
+                            "relation": {
+                              "schema": "_timescaledb_internal",
+                              "relation": "_hyper_1_7_chunk"
+                            },
+                            "partition_parent": {
+                              "schema": "public",
+                              "relation": "sensor_readings"
+                            }
+                          }
                         }
                       ],
                       "detail": null,
@@ -3012,7 +3124,17 @@
                           "self_cost": 131.28,
                           "subtree_cost": 131.28,
                           "table_rows": 8640.0,
-                          "warnings": []
+                          "warnings": [],
+                          "names": {
+                            "relation": {
+                              "schema": "_timescaledb_internal",
+                              "relation": "_hyper_1_8_chunk"
+                            },
+                            "partition_parent": {
+                              "schema": "public",
+                              "relation": "sensor_readings"
+                            }
+                          }
                         }
                       ],
                       "detail": "Hashed · group key: _hyper_1_8_chunk.device_id",
@@ -3111,7 +3233,17 @@
                           "self_cost": 131.28,
                           "subtree_cost": 131.28,
                           "table_rows": 8640.0,
-                          "warnings": []
+                          "warnings": [],
+                          "names": {
+                            "relation": {
+                              "schema": "_timescaledb_internal",
+                              "relation": "_hyper_1_9_chunk"
+                            },
+                            "partition_parent": {
+                              "schema": "public",
+                              "relation": "sensor_readings"
+                            }
+                          }
                         }
                       ],
                       "detail": "Hashed · group key: _hyper_1_9_chunk.device_id",
@@ -3210,7 +3342,17 @@
                           "self_cost": 131.28,
                           "subtree_cost": 131.28,
                           "table_rows": 8640.0,
-                          "warnings": []
+                          "warnings": [],
+                          "names": {
+                            "relation": {
+                              "schema": "_timescaledb_internal",
+                              "relation": "_hyper_1_10_chunk"
+                            },
+                            "partition_parent": {
+                              "schema": "public",
+                              "relation": "sensor_readings"
+                            }
+                          }
                         }
                       ],
                       "detail": "Hashed · group key: _hyper_1_10_chunk.device_id",
@@ -3309,7 +3451,17 @@
                           "self_cost": 131.28,
                           "subtree_cost": 131.28,
                           "table_rows": 8640.0,
-                          "warnings": []
+                          "warnings": [],
+                          "names": {
+                            "relation": {
+                              "schema": "_timescaledb_internal",
+                              "relation": "_hyper_1_11_chunk"
+                            },
+                            "partition_parent": {
+                              "schema": "public",
+                              "relation": "sensor_readings"
+                            }
+                          }
                         }
                       ],
                       "detail": "Hashed · group key: _hyper_1_11_chunk.device_id",
@@ -3408,7 +3560,17 @@
                           "self_cost": 131.28,
                           "subtree_cost": 131.28,
                           "table_rows": 8640.0,
-                          "warnings": []
+                          "warnings": [],
+                          "names": {
+                            "relation": {
+                              "schema": "_timescaledb_internal",
+                              "relation": "_hyper_1_12_chunk"
+                            },
+                            "partition_parent": {
+                              "schema": "public",
+                              "relation": "sensor_readings"
+                            }
+                          }
                         }
                       ],
                       "detail": "Hashed · group key: _hyper_1_12_chunk.device_id",
@@ -3507,7 +3669,17 @@
                           "self_cost": 131.28,
                           "subtree_cost": 131.28,
                           "table_rows": 8640.0,
-                          "warnings": []
+                          "warnings": [],
+                          "names": {
+                            "relation": {
+                              "schema": "_timescaledb_internal",
+                              "relation": "_hyper_1_13_chunk"
+                            },
+                            "partition_parent": {
+                              "schema": "public",
+                              "relation": "sensor_readings"
+                            }
+                          }
                         }
                       ],
                       "detail": "Hashed · group key: _hyper_1_13_chunk.device_id",
@@ -3606,7 +3778,17 @@
                           "self_cost": 117.58,
                           "subtree_cost": 117.58,
                           "table_rows": 7681.0,
-                          "warnings": []
+                          "warnings": [],
+                          "names": {
+                            "relation": {
+                              "schema": "_timescaledb_internal",
+                              "relation": "_hyper_1_14_chunk"
+                            },
+                            "partition_parent": {
+                              "schema": "public",
+                              "relation": "sensor_readings"
+                            }
+                          }
                         }
                       ],
                       "detail": "Hashed · group key: _hyper_1_14_chunk.device_id",
@@ -3709,7 +3891,13 @@
                   "self_cost": 0.03999999999973625,
                   "subtree_cost": 1426.95,
                   "table_rows": 120000.0,
-                  "warnings": []
+                  "warnings": [],
+                  "names": {
+                    "relation": {
+                      "schema": "public",
+                      "relation": "sensor_readings"
+                    }
+                  }
                 }
               ],
               "detail": "Hashed · group key: sensor_readings.device_id",
@@ -4662,7 +4850,17 @@
                       "self_cost": 50.89,
                       "subtree_cost": 50.89,
                       "table_rows": 7681.0,
-                      "warnings": []
+                      "warnings": [],
+                      "names": {
+                        "relation": {
+                          "schema": "_timescaledb_internal",
+                          "relation": "_hyper_1_14_chunk"
+                        },
+                        "partition_parent": {
+                          "schema": "public",
+                          "relation": "sensor_readings"
+                        }
+                      }
                     },
                     {
                       "act_executions": null,
@@ -4714,7 +4912,17 @@
                       "self_cost": 56.19,
                       "subtree_cost": 56.19,
                       "table_rows": 8640.0,
-                      "warnings": []
+                      "warnings": [],
+                      "names": {
+                        "relation": {
+                          "schema": "_timescaledb_internal",
+                          "relation": "_hyper_1_13_chunk"
+                        },
+                        "partition_parent": {
+                          "schema": "public",
+                          "relation": "sensor_readings"
+                        }
+                      }
                     },
                     {
                       "act_executions": null,
@@ -4766,7 +4974,17 @@
                       "self_cost": 56.19,
                       "subtree_cost": 56.19,
                       "table_rows": 8640.0,
-                      "warnings": []
+                      "warnings": [],
+                      "names": {
+                        "relation": {
+                          "schema": "_timescaledb_internal",
+                          "relation": "_hyper_1_12_chunk"
+                        },
+                        "partition_parent": {
+                          "schema": "public",
+                          "relation": "sensor_readings"
+                        }
+                      }
                     },
                     {
                       "act_executions": null,
@@ -4818,7 +5036,17 @@
                       "self_cost": 56.19,
                       "subtree_cost": 56.19,
                       "table_rows": 8640.0,
-                      "warnings": []
+                      "warnings": [],
+                      "names": {
+                        "relation": {
+                          "schema": "_timescaledb_internal",
+                          "relation": "_hyper_1_11_chunk"
+                        },
+                        "partition_parent": {
+                          "schema": "public",
+                          "relation": "sensor_readings"
+                        }
+                      }
                     },
                     {
                       "act_executions": null,
@@ -4870,7 +5098,17 @@
                       "self_cost": 56.19,
                       "subtree_cost": 56.19,
                       "table_rows": 8640.0,
-                      "warnings": []
+                      "warnings": [],
+                      "names": {
+                        "relation": {
+                          "schema": "_timescaledb_internal",
+                          "relation": "_hyper_1_10_chunk"
+                        },
+                        "partition_parent": {
+                          "schema": "public",
+                          "relation": "sensor_readings"
+                        }
+                      }
                     },
                     {
                       "act_executions": null,
@@ -4922,7 +5160,17 @@
                       "self_cost": 56.19,
                       "subtree_cost": 56.19,
                       "table_rows": 8640.0,
-                      "warnings": []
+                      "warnings": [],
+                      "names": {
+                        "relation": {
+                          "schema": "_timescaledb_internal",
+                          "relation": "_hyper_1_9_chunk"
+                        },
+                        "partition_parent": {
+                          "schema": "public",
+                          "relation": "sensor_readings"
+                        }
+                      }
                     },
                     {
                       "act_executions": null,
@@ -4974,7 +5222,17 @@
                       "self_cost": 56.19,
                       "subtree_cost": 56.19,
                       "table_rows": 8640.0,
-                      "warnings": []
+                      "warnings": [],
+                      "names": {
+                        "relation": {
+                          "schema": "_timescaledb_internal",
+                          "relation": "_hyper_1_8_chunk"
+                        },
+                        "partition_parent": {
+                          "schema": "public",
+                          "relation": "sensor_readings"
+                        }
+                      }
                     },
                     {
                       "act_executions": null,
@@ -5029,7 +5287,13 @@
                           "self_cost": 2.36,
                           "subtree_cost": 2.36,
                           "table_rows": 100.0,
-                          "warnings": []
+                          "warnings": [],
+                          "names": {
+                            "relation": {
+                              "schema": "_timescaledb_internal",
+                              "relation": "_hyper_1_7_chunk_compressed"
+                            }
+                          }
                         }
                       ],
                       "detail": null,
@@ -5089,7 +5353,17 @@
                       "self_cost": 0.8700000000000001,
                       "subtree_cost": 3.23,
                       "table_rows": null,
-                      "warnings": []
+                      "warnings": [],
+                      "names": {
+                        "relation": {
+                          "schema": "_timescaledb_internal",
+                          "relation": "_hyper_1_7_chunk"
+                        },
+                        "partition_parent": {
+                          "schema": "public",
+                          "relation": "sensor_readings"
+                        }
+                      }
                     },
                     {
                       "act_executions": null,
@@ -5144,7 +5418,13 @@
                           "self_cost": 2.36,
                           "subtree_cost": 2.36,
                           "table_rows": 100.0,
-                          "warnings": []
+                          "warnings": [],
+                          "names": {
+                            "relation": {
+                              "schema": "_timescaledb_internal",
+                              "relation": "_hyper_1_6_chunk_compressed"
+                            }
+                          }
                         }
                       ],
                       "detail": null,
@@ -5204,7 +5484,17 @@
                       "self_cost": 0.8700000000000001,
                       "subtree_cost": 3.23,
                       "table_rows": null,
-                      "warnings": []
+                      "warnings": [],
+                      "names": {
+                        "relation": {
+                          "schema": "_timescaledb_internal",
+                          "relation": "_hyper_1_6_chunk"
+                        },
+                        "partition_parent": {
+                          "schema": "public",
+                          "relation": "sensor_readings"
+                        }
+                      }
                     },
                     {
                       "act_executions": null,
@@ -5259,7 +5549,13 @@
                           "self_cost": 2.36,
                           "subtree_cost": 2.36,
                           "table_rows": 100.0,
-                          "warnings": []
+                          "warnings": [],
+                          "names": {
+                            "relation": {
+                              "schema": "_timescaledb_internal",
+                              "relation": "_hyper_1_5_chunk_compressed"
+                            }
+                          }
                         }
                       ],
                       "detail": null,
@@ -5319,7 +5615,17 @@
                       "self_cost": 0.8700000000000001,
                       "subtree_cost": 3.23,
                       "table_rows": null,
-                      "warnings": []
+                      "warnings": [],
+                      "names": {
+                        "relation": {
+                          "schema": "_timescaledb_internal",
+                          "relation": "_hyper_1_5_chunk"
+                        },
+                        "partition_parent": {
+                          "schema": "public",
+                          "relation": "sensor_readings"
+                        }
+                      }
                     },
                     {
                       "act_executions": null,
@@ -5374,7 +5680,13 @@
                           "self_cost": 2.36,
                           "subtree_cost": 2.36,
                           "table_rows": 100.0,
-                          "warnings": []
+                          "warnings": [],
+                          "names": {
+                            "relation": {
+                              "schema": "_timescaledb_internal",
+                              "relation": "_hyper_1_4_chunk_compressed"
+                            }
+                          }
                         }
                       ],
                       "detail": null,
@@ -5434,7 +5746,17 @@
                       "self_cost": 0.8700000000000001,
                       "subtree_cost": 3.23,
                       "table_rows": null,
-                      "warnings": []
+                      "warnings": [],
+                      "names": {
+                        "relation": {
+                          "schema": "_timescaledb_internal",
+                          "relation": "_hyper_1_4_chunk"
+                        },
+                        "partition_parent": {
+                          "schema": "public",
+                          "relation": "sensor_readings"
+                        }
+                      }
                     },
                     {
                       "act_executions": null,
@@ -5489,7 +5811,13 @@
                           "self_cost": 2.36,
                           "subtree_cost": 2.36,
                           "table_rows": 100.0,
-                          "warnings": []
+                          "warnings": [],
+                          "names": {
+                            "relation": {
+                              "schema": "_timescaledb_internal",
+                              "relation": "_hyper_1_3_chunk_compressed"
+                            }
+                          }
                         }
                       ],
                       "detail": null,
@@ -5549,7 +5877,17 @@
                       "self_cost": 0.8700000000000001,
                       "subtree_cost": 3.23,
                       "table_rows": null,
-                      "warnings": []
+                      "warnings": [],
+                      "names": {
+                        "relation": {
+                          "schema": "_timescaledb_internal",
+                          "relation": "_hyper_1_3_chunk"
+                        },
+                        "partition_parent": {
+                          "schema": "public",
+                          "relation": "sensor_readings"
+                        }
+                      }
                     },
                     {
                       "act_executions": null,
@@ -5604,7 +5942,13 @@
                           "self_cost": 2.36,
                           "subtree_cost": 2.36,
                           "table_rows": 100.0,
-                          "warnings": []
+                          "warnings": [],
+                          "names": {
+                            "relation": {
+                              "schema": "_timescaledb_internal",
+                              "relation": "_hyper_1_2_chunk_compressed"
+                            }
+                          }
                         }
                       ],
                       "detail": null,
@@ -5664,7 +6008,17 @@
                       "self_cost": 0.8700000000000001,
                       "subtree_cost": 3.23,
                       "table_rows": null,
-                      "warnings": []
+                      "warnings": [],
+                      "names": {
+                        "relation": {
+                          "schema": "_timescaledb_internal",
+                          "relation": "_hyper_1_2_chunk"
+                        },
+                        "partition_parent": {
+                          "schema": "public",
+                          "relation": "sensor_readings"
+                        }
+                      }
                     },
                     {
                       "act_executions": null,
@@ -5719,7 +6073,13 @@
                           "self_cost": 2.36,
                           "subtree_cost": 2.36,
                           "table_rows": 100.0,
-                          "warnings": []
+                          "warnings": [],
+                          "names": {
+                            "relation": {
+                              "schema": "_timescaledb_internal",
+                              "relation": "_hyper_1_1_chunk_compressed"
+                            }
+                          }
                         }
                       ],
                       "detail": null,
@@ -5779,7 +6139,17 @@
                       "self_cost": 0.8700000000000001,
                       "subtree_cost": 3.23,
                       "table_rows": null,
-                      "warnings": []
+                      "warnings": [],
+                      "names": {
+                        "relation": {
+                          "schema": "_timescaledb_internal",
+                          "relation": "_hyper_1_1_chunk"
+                        },
+                        "partition_parent": {
+                          "schema": "public",
+                          "relation": "sensor_readings"
+                        }
+                      }
                     }
                   ],
                   "detail": null,
@@ -5840,7 +6210,13 @@
                   "self_cost": 0.0,
                   "subtree_cost": 410.6,
                   "table_rows": 120000.0,
-                  "warnings": []
+                  "warnings": [],
+                  "names": {
+                    "relation": {
+                      "schema": "public",
+                      "relation": "sensor_readings"
+                    }
+                  }
                 }
               ],
               "detail": null,
@@ -6497,7 +6873,13 @@
               "self_cost": 2.25,
               "subtree_cost": 2.25,
               "table_rows": 100.0,
-              "warnings": []
+              "warnings": [],
+              "names": {
+                "relation": {
+                  "schema": "public",
+                  "relation": "devices"
+                }
+              }
             },
             "statement": "SELECT name FROM public.devices WHERE id = $1",
             "total_cost": 2.25,
