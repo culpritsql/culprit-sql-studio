@@ -1,4 +1,4 @@
-use super::record_unreported_optional_sources;
+use super::record_unreported_optional_sources_in;
 use culprit_core::telemetry::{NativeReadContext, RequestMemorySnapshot, SourcePartition};
 use culprit_core::{DatabaseIdentity, Engine, Snapshot, SnapshotOptions, SourceState, source_id};
 
@@ -24,13 +24,15 @@ fn scan_backstop_uses_typed_request_memory_when_the_provider_has_no_source_outco
     snapshot.sources.clear();
     let note_count = snapshot.notes.len();
     let request = SnapshotOptions { collect_request_memory: true, ..Default::default() };
+    let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+    let owner = roster.require(&snapshot.server.engine).unwrap();
 
-    record_unreported_optional_sources(&mut snapshot, &request);
+    record_unreported_optional_sources_in(&mut snapshot, &request, owner);
     assert!(snapshot.sources.is_empty(), "the typed empty read answers the opt-in");
     assert_eq!(snapshot.notes.len(), note_count);
 
     snapshot.pressure.as_mut().unwrap().request_memory = None;
-    record_unreported_optional_sources(&mut snapshot, &request);
+    record_unreported_optional_sources_in(&mut snapshot, &request, owner);
     let [outcome] = snapshot.sources.as_slice() else { panic!("one unavailable backstop") };
     assert_eq!((outcome.source.as_str(), outcome.state), (source_id::CURRENT_REQUEST_MEMORY, SourceState::Unavailable));
     assert_eq!(snapshot.notes.len(), note_count + 1);

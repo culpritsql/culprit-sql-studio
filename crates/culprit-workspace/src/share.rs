@@ -893,8 +893,8 @@ mod context_tests {
         replacement.id = crate::store::new_connection_id();
         report.snapshot.server.database = "replacement".into();
         save(&mut report, &replacement.id);
-        let writer = workspace.clone();
-        crate::reporting::comparison_read_test::replace_once(move || writer.store.put("saved", replacement).unwrap());
+        let writer = crate::store::Store::new(workspace.paths());
+        crate::reporting::comparison_read_test::replace_once(move || writer.put("saved", replacement).unwrap());
         let selected = workspace.report_service().latest_comparison_report(&route).unwrap().unwrap();
         assert_ne!(selected.snapshot.server.database, "replacement");
         let operand = SelectedPlanComparison { route, operand: SelectedOperand::Provider(Box::new(plan.clone())) };
