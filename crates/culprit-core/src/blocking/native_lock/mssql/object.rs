@@ -199,7 +199,7 @@ impl MssqlObjectLockPoint {
                 == self.blockers.len()
     }
     pub fn accepts_source(&self, source: &CollectionDescription) -> bool {
-        source.target.engine() == Engine::Mssql
+        source.target.engine() == crate::engine_ids::MSSQL
             && source.observation.focused_blocking_result().is_some_and(|(_, result)| {
                 self.resource.as_ref().is_none_or(|resource| {
                     result.focus.statement_identity.qualifiers.get("database_id")

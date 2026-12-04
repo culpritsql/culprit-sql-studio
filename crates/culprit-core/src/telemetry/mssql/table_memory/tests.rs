@@ -15,11 +15,11 @@ fn point() -> MssqlTableMemory {
 }
 fn source() -> CollectionDescription {
     CollectionDescription {
-        target: crate::DatabaseIdentity::server(crate::Engine::Mssql, "owned-db", "original.invalid", 1433, None)
+        target: crate::DatabaseIdentity::server(crate::engine_ids::MSSQL, "owned-db", "original.invalid", 1433, None)
             .into(),
         partition: SourcePartition::InstanceLocal {
             member: Some(SharedResourceIdentity {
-                engine: crate::Engine::Mssql,
+                engine: crate::engine_ids::MSSQL,
                 kind: SharedResourceKind::Instance,
                 namespace: NativeIdentity::new("machine"),
                 native: NativeIdentity::new("member"),
@@ -55,7 +55,7 @@ fn source() -> CollectionDescription {
 }
 #[test]
 fn independent_native_kibibytes_preserve_wide_zero_null_and_capture_identity() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let point = point();
     let source = source();
     assert!(point.is_valid());
@@ -64,7 +64,7 @@ fn independent_native_kibibytes_preserve_wide_zero_null_and_capture_identity() {
     let row = TelemetryRecord::Operational(crate::Observation::sample(
         MSSQL_TABLE_MEMORY_SOURCE,
         point.key().unwrap(),
-        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlTableMemory(
+        crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlTableMemory(
             Box::new(point.clone()),
         ))),
     ));
@@ -122,7 +122,7 @@ fn required_nullable_measurements_and_native_feature_facts_cannot_be_defaulted()
 }
 #[test]
 fn selected_header_rejects_wrong_object_source_native_owner_and_clock() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     for change in [
         "object",
         "database",
@@ -144,7 +144,7 @@ fn selected_header_rejects_wrong_object_source_native_owner_and_clock() {
             "epoch" => source.partition = SourcePartition::InstanceLocal { member: None, epoch: None },
             "engine" => {
                 let CollectionTarget::Database(db) = &mut source.target else { panic!() };
-                db.engine = crate::Engine::Postgres;
+                db.engine = crate::engine_ids::POSTGRES;
             }
             _ => {
                 let SourceObservation::Snapshot {
@@ -176,9 +176,9 @@ fn selected_header_rejects_wrong_object_source_native_owner_and_clock() {
         let row = TelemetryRecord::Operational(crate::Observation::sample(
             MSSQL_TABLE_MEMORY_SOURCE,
             point().key().unwrap(),
-            crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlTableMemory(
-                Box::new(point()),
-            ))),
+            crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
+                crate::facts::MssqlFact::MssqlTableMemory(Box::new(point())),
+            )),
         ));
         assert!(
             ExportedRecord::new_in(
@@ -248,7 +248,7 @@ fn missing_permission_and_unsupported_metadata_preserve_a_valid_unavailable_head
 }
 
 fn captured(source: CollectionDescription, point: MssqlTableMemory, id: &str) -> CapturedOperationalRead {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let identity = CaptureIdentity {
         observation_id: id.repeat(32),
         revision: Some(CaptureRevision { outbox_id: "b".repeat(32), owner_epoch: "3".into(), sequence: "4".into() }),
@@ -261,7 +261,7 @@ fn captured(source: CollectionDescription, point: MssqlTableMemory, id: &str) ->
     let row = crate::Observation::sample(
         MSSQL_TABLE_MEMORY_SOURCE,
         point.key().unwrap(),
-        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlTableMemory(
+        crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlTableMemory(
             Box::new(point),
         ))),
     );
@@ -335,7 +335,7 @@ fn original_collection_coexists_by_native_object_generation_member_and_capture_a
 }
 #[test]
 fn sharing_withdraws_each_original_indivisibly_and_is_idempotent_without_source_owner_or_native_quantities() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let mut snapshot: crate::Snapshot =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();

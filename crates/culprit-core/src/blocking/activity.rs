@@ -145,13 +145,13 @@ fn session(row: &ActivityObservation) -> Session {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Engine, EngineAccess, telemetry::activity_frame::tests as frames};
+    use crate::{EngineAccess, EngineId, telemetry::activity_frame::tests as frames};
 
     #[test]
     fn scoped_activity_uses_admitted_wait_wording_for_a_qualified_instance() {
-        let roster = crate::builtin_roster();
-        let reporting = roster.require(&Engine::Mssql).unwrap();
-        let declining = roster.require(&Engine::Mysql).unwrap();
+        let roster = culprit_portable_roster::builtin_roster();
+        let reporting = roster.require(&crate::engine_ids::MSSQL).unwrap();
+        let declining = roster.require(&crate::engine_ids::MYSQL).unwrap();
         let mut head = frames::request("42");
         let mut waiter = frames::request("43");
         head.scope = ActivityScopeBasis::InstanceMember;

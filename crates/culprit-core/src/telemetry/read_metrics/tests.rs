@@ -1,10 +1,10 @@
 use super::*;
-use crate::Engine;
 use std::time::Duration;
 
 fn recorded(outcomes: &[ReadTaskOutcome]) -> ReadWorkMetrics {
-    let recorder =
-        ReadMetricsRecorder::with_grammar(crate::builtin_roster().require(&Engine::Mssql).unwrap().grammar());
+    let recorder = ReadMetricsRecorder::with_grammar(
+        culprit_portable_roster::builtin_roster().require(&crate::engine_ids::MSSQL).unwrap().grammar(),
+    );
     for outcome in outcomes {
         let id = recorder.begin("SELECT N'private-stop-cause-canary'");
         recorder.finish(id.as_deref(), Duration::from_millis(1), &ReadProgress::default(), outcome);

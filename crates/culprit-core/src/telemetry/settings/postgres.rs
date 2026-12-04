@@ -5,7 +5,7 @@ use crate::{MeasurementScope, Setting};
 mod read;
 pub use read::*;
 
-pub(in crate::telemetry::settings) const SETTINGS_ENGINE: crate::Engine = crate::Engine::Postgres;
+pub(in crate::telemetry::settings) const SETTINGS_ENGINE: crate::EngineId = crate::engine_ids::POSTGRES;
 
 const PRIMARY_MAINTENANCE_SETTINGS: &[&str] = &[
     "autovacuum",

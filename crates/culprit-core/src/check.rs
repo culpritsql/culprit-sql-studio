@@ -1,6 +1,6 @@
 use crate::finding::{CheckInfo, Finding};
 use crate::{
-    Engine, EngineAccess, Plan, Roster,
+    EngineAccess, EngineId, Plan, Roster,
     engines::{CheckSupport, PlanView},
     model::Snapshot,
 };
@@ -64,7 +64,7 @@ impl<'a> CheckEngines<'a> {
         CheckPlans(roster)
     }
 
-    pub fn where_supported(self, predicate: impl Fn(CheckSupport) -> bool) -> Vec<Engine> {
+    pub fn where_supported(self, predicate: impl Fn(CheckSupport) -> bool) -> Vec<EngineId> {
         let Self::Admitted(roster) = self;
         roster.engines_where(predicate)
     }

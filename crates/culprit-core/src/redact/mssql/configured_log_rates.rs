@@ -20,7 +20,7 @@ mod tests {
     fn read() -> Box<ConfiguredLogRateRead> {
         let secret = "credential-and-path-canary:/private/db/password";
         let mut database =
-            crate::DatabaseIdentity::server(crate::Engine::Mssql, "app", "private-host-canary", 1433, None);
+            crate::DatabaseIdentity::server(crate::engine_ids::MSSQL, "app", "private-host-canary", 1433, None);
         database.incarnation = Some(secret.into());
         Box::new(ConfiguredLogRateRead {
             context: NativeReadContext {

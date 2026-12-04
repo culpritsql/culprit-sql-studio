@@ -65,13 +65,13 @@ impl<'a> MssqlChangeCapturePoint<'a> {
         }
         match (&row.body, family) {
             (
-                crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlCdc(
+                crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlCdc(
                     point,
                 ))),
                 MssqlChangeCaptureFamily::Cdc,
             ) => Some(Self::Cdc(point)),
             (
-                crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+                crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
                     crate::facts::MssqlFact::MssqlChangeFeed(point),
                 )),
                 MssqlChangeCaptureFamily::ChangeFeed,
@@ -109,7 +109,7 @@ pub fn change_capture_owner_is_qualified(context: &NativeReadContext) -> bool {
     context.has_qualified_local_owner()
         && matches!(context.partition,SourcePartition::InstanceLocal{member:Some(ref member),..} if matches!(member.kind,SharedResourceKind::Instance|SharedResourceKind::Node))
         && context.database_writable.is_some()
-        && matches!(context.target, CollectionTarget::Database(ref database) if database.engine == crate::Engine::Mssql)
+        && matches!(context.target, CollectionTarget::Database(ref database) if database.engine == crate::engine_ids::MSSQL)
 }
 pub(super) fn counter(value: &Option<String>) -> bool {
     value.as_deref().is_none_or(valid_counter)

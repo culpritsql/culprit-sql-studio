@@ -170,6 +170,6 @@ fn native_number(value: &str, positive: bool) -> bool {
 fn bounded_name(value: &str, limit: usize) -> bool {
     !value.is_empty() && value.len() <= limit && !value.chars().any(char::is_control)
 }
-pub(in crate::telemetry) fn supports_readable_secondary_recovery(engine: crate::Engine) -> bool {
-    SourceReadQuestion::ReadableSecondaryRecovery.snapshot_scope(engine).is_some()
+pub(in crate::telemetry) fn supports_readable_secondary_recovery(engine: crate::EngineId) -> bool {
+    SourceReadQuestion::ReadableSecondaryRecovery.snapshot_scope(engine.clone()).is_some()
 }

@@ -1,5 +1,4 @@
 use super::*;
-use crate::Engine;
 use crate::{
     EngineAccess,
     signals::{DocdbIndex, DocdbTable, TableStorage},
@@ -45,10 +44,10 @@ fn base_table(schema: &str, name: &str) -> TableStat {
 
 #[test]
 fn table_ddl_preserves_postgres_identity_generated_sqlite_virtual_and_yugabyte_sharding() {
-    let roster = crate::builtin_roster();
-    let postgres = EngineAccess::admitted(crate::test_support::engine(&roster, &Engine::Postgres));
-    let sqlite = EngineAccess::admitted(crate::test_support::engine(&roster, &Engine::Sqlite));
-    let yugabyte = EngineAccess::admitted(crate::test_support::engine(&roster, &Engine::Yugabyte));
+    let roster = culprit_portable_roster::builtin_roster();
+    let postgres = EngineAccess::admitted(crate::test_support::engine(&roster, &crate::engine_ids::POSTGRES));
+    let sqlite = EngineAccess::admitted(crate::test_support::engine(&roster, &crate::engine_ids::SQLITE));
+    let yugabyte = EngineAccess::admitted(crate::test_support::engine(&roster, &crate::engine_ids::YUGABYTE));
     let pg_table = base_table("public", "orders");
     let pg_cols = [
         ColumnInfo {

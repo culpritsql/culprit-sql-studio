@@ -1,7 +1,7 @@
 //! COPY reports command-local counters, not a native phase or completion of the request.
 use super::*;
 
-pub(super) const ENGINE: Engine = Engine::Postgres;
+pub(super) const ENGINE: EngineId = crate::engine_ids::POSTGRES;
 
 pub(super) fn postgres_actor_is_valid(actor: &ActivityKey) -> bool {
     actor

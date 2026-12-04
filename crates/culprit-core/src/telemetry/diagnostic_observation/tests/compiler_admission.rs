@@ -29,7 +29,7 @@ fn captured(
     focus: ActivityRequestFocus,
     observed: bool,
 ) -> (CollectionDescription, DiagnosticCaptureRef, Vec<(DiagnosticEvidenceRef, crate::Observation)>) {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let at = "2020-01-01T00:02:00Z";
     let mut rows = Vec::new();
     if observed {
@@ -37,7 +37,7 @@ fn captured(
         rows.push(crate::Observation::sample(
             crate::source_id::COMPILATION_GATEWAYS,
             waiter.key().unwrap(),
-            crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::CompilerWaiter(
+            crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::CompilerWaiter(
                 Box::new(waiter),
             ))),
         ));
@@ -159,7 +159,7 @@ fn missing_waiter_missing_gateway_duplicate_or_replaced_statement_never_settles_
             }
             "duplicate" => native.push(native[0].clone()),
             _ => {
-                let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+                let crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
                     crate::facts::MssqlFact::CompilerWaiter(waiter),
                 )) = &mut native[0].1.body
                 else {

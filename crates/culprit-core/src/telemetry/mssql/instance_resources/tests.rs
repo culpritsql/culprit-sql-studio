@@ -105,7 +105,7 @@ fn malformed_or_contradictory_saved_native_values_are_rejected_without_repair() 
 fn original_native_member_and_bounds_are_required_for_shared_archive_scope() {
     let mut read = recorded_instance_read();
     let member = SharedResourceIdentity {
-        engine: crate::Engine::Mssql,
+        engine: crate::engine_ids::MSSQL,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("native-machine"),
         native: NativeIdentity::new("native-instance"),
@@ -128,15 +128,20 @@ fn original_native_member_and_bounds_are_required_for_shared_archive_scope() {
         let ObservationReadContext::Native { context } = &mut changed_read.context else { panic!() };
         match changed {
             "database" => {
-                context.target =
-                    crate::DatabaseIdentity::server(crate::Engine::Mssql, "selected-db", "fixture.invalid", 1433, None)
-                        .into();
+                context.target = crate::DatabaseIdentity::server(
+                    crate::engine_ids::MSSQL,
+                    "selected-db",
+                    "fixture.invalid",
+                    1433,
+                    None,
+                )
+                .into();
                 context.partition = SourcePartition::Target;
             }
             "bounds" => context.observed_from = "2020-01-01T12:00:00.1Z".into(),
             "engine" => {
                 let CollectionTarget::Shared(resource) = &mut context.target else { panic!() };
-                resource.engine = crate::Engine::Mysql;
+                resource.engine = crate::engine_ids::MYSQL;
             }
             _ => {
                 context.partition =

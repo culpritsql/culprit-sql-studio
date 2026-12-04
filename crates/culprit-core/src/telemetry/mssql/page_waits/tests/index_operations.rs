@@ -132,7 +132,7 @@ fn a_point_cannot_borrow_another_database_partition_catalog_or_clock() {
 
 #[test]
 fn sharing_strips_private_catalog_qualifiers_for_linked_and_unlinked_points_without_mutating_capture() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     for linked in [true, false] {
         let mut original: crate::Snapshot =
             serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))

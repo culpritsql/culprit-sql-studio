@@ -1,6 +1,6 @@
 use super::*;
 use crate::telemetry::MssqlQuestion;
-use crate::{DatabaseIdentity, Engine, MeasurementScope, SourceState};
+use crate::{DatabaseIdentity, EngineId, MeasurementScope, SourceState};
 
 struct Fixture {
     basis_source: CollectionDescription,
@@ -43,9 +43,9 @@ fn fixture() -> Fixture {
     fixture_with_updateability(true)
 }
 fn fixture_with_updateability(database_writable: bool) -> Fixture {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let mut context = crate::telemetry::native_read_context::tests::read_context();
-    context.target = DatabaseIdentity::server(Engine::Mssql, "sample", "owned.invalid", 1433, None).into();
+    context.target = DatabaseIdentity::server(crate::engine_ids::MSSQL, "sample", "owned.invalid", 1433, None).into();
     context.observed_from = "2020-01-01T12:00:00Z".into();
     context.observed_until = context.observed_from.clone();
     context.database_writable = Some(database_writable);
@@ -187,7 +187,7 @@ fn result(
     f: &Fixture,
     generation: Option<&str>,
 ) -> (CollectionDescription, DiagnosticCaptureRef, Vec<(DiagnosticEvidenceRef, ExportedRecord)>) {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let context = NativeReadContext {
         target: f.focus.target.clone(),
         partition: f.basis_source.partition.clone(),
@@ -242,7 +242,7 @@ fn result(
             let record = TelemetryRecord::ObjectDefinition(
                 ObjectDefinitionRecord::new(
                     crate::source_id::RETAINED_PLANS.into(),
-                    ObjectDefinitionFact::Engine(crate::facts::EngineFact::Mssql(
+                    ObjectDefinitionFact::EngineId(crate::facts::EngineFact::Mssql(
                         crate::facts::MssqlFact::MssqlRetainedPlan(Box::new(definition)),
                     )),
                 )
@@ -294,7 +294,7 @@ fn adverse_original_and_exact_current_plan_share_local_scope_without_manufacture
     assert!(f.focus.matches_basis(&f.basis_source, &f.basis, &execution));
 }
 fn later_current_work_parent(f: &mut Fixture) -> (CollectionDescription, ExportedRecord, DiagnosticEvidenceRef) {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let mut later_source = f.basis_source.clone();
     let SourceObservation::Activity { snapshot, header: None, scope: None } = &mut later_source.observation else {
         panic!()
@@ -516,7 +516,7 @@ fn readonly_long_running_primary_completion_preserves_its_exact_independent_chil
 
 #[test]
 fn readonly_original_can_nominate_recovery_context_before_any_primary_result_without_borrowing_role_or_member() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let f = fixture_with_updateability(false);
     let original = DiagnosticEpisode::start(
         DiagnosticScope::from_source(&f.basis_source).unwrap(),

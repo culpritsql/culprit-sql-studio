@@ -18,7 +18,7 @@ pub use holders::*;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
 #[derive(crate::EngineOwners)]
-#[engine_owners(fixed = crate::engines::admission_ids::MSSQL)]
+#[engine_owners(fixed = crate::engines::mssql::ID)]
 pub struct PageWaitReport {
     pub source_state: Option<SourceState>,
     pub source_reason: Option<String>,

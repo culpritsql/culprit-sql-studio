@@ -14,13 +14,13 @@ fn scoped_captured_blocking_matches_saved_for_each_engine() {
     blocked(&mut waiter, vec![owner("42")]);
     let rows = [head, waiter];
     let borrowed = rows.iter().map(|observation| ActivityFrameRow { observation, reference: None }).collect::<Vec<_>>();
-    for engine in crate::builtin_roster().engines() {
+    for engine in culprit_portable_roster::builtin_roster().engines() {
         let id = engine.id();
         let mut source = frames::source(rows.len());
-        source.target = if id == crate::Engine::Sqlite {
+        source.target = if id == crate::engine_ids::SQLITE {
             crate::DatabaseIdentity::file(id, "sample", "/fixtures/sample.sqlite".into()).into()
         } else {
-            crate::DatabaseIdentity::server(id, "sample", "fixture.invalid", 1433, None).into()
+            crate::DatabaseIdentity::server(id.clone(), "sample", "fixture.invalid", 1433, None).into()
         };
         let frame = ActivityFrameEvidence::new(&source, &borrowed, true).unwrap();
         let scoped = blocking::analyze_activity_in(&frame, engine).unwrap().unwrap();
@@ -132,7 +132,7 @@ fn recorded_negative_context_withdraws_authority_without_invalidating_or_rewriti
 
 #[test]
 fn a_canonical_idle_transaction_keeps_topology_but_cannot_supply_blocker_context_or_an_idle_incident() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     for (state, login) in
         [("Sleeping", LOGIN), ("Dormant", LOGIN), ("Preconnect", LOGIN), ("Sleeping", "1900-01-01T00:00:00.0000000")]
     {
@@ -140,7 +140,7 @@ fn a_canonical_idle_transaction_keeps_topology_but_cannot_supply_blocker_context
         native_session_context(&mut head, state, login);
         head.statement = crate::telemetry::DefinitionPayload::sql_with_grammar(
             "UPDATE sample SET amount = 4",
-            crate::test_support::engine(&roster, &crate::Engine::Mssql).grammar(),
+            crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).grammar(),
         );
         let mut waiter = request("43");
         blocked(

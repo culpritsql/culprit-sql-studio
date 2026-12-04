@@ -5,7 +5,7 @@ mod cleanup;
 pub use cleanup::PostgresCleanupPin;
 pub(in crate::telemetry) use cleanup::PostgresCleanupRoster;
 
-pub(super) const ENGINE: Engine = Engine::Postgres;
+pub(super) const ENGINE: EngineId = crate::engine_ids::POSTGRES;
 
 pub(super) fn from_operational_record(
     family: ProviderIncidentSource,
@@ -24,7 +24,7 @@ pub(super) fn from_operational_record(
         ) => ProviderIncident::postgres_event(family, header, row, point),
         (
             ProviderIncidentSource::TimescaleJobs,
-            crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
+            crate::ObservationBody::EngineId(crate::facts::EngineFact::Postgres(
                 crate::facts::PostgresFact::TimescaleContinuousAggregate(_),
             )),
         ) => {
@@ -39,7 +39,7 @@ pub(super) fn from_operational_record(
         }
         (
             ProviderIncidentSource::TimescaleJobs,
-            crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
+            crate::ObservationBody::EngineId(crate::facts::EngineFact::Postgres(
                 crate::facts::PostgresFact::TimescaleJobRun(run),
             )),
         ) => {
@@ -108,7 +108,7 @@ pub(super) fn observes_healthy_operational(
         (family, &row.body),
         (
             ProviderIncidentSource::TimescaleJobs,
-            crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
+            crate::ObservationBody::EngineId(crate::facts::EngineFact::Postgres(
                 crate::facts::PostgresFact::TimescaleContinuousAggregate(_)
             ))
         ) if TimescaleContinuousAggregate::from_freshness_record(header, row)

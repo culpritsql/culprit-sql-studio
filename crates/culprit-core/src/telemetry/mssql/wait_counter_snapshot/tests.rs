@@ -1,6 +1,6 @@
 use super::*;
 use crate::telemetry::MssqlDataset;
-use crate::{Engine, MeasurementScope, ResetMarker, SourceState};
+use crate::{EngineId, MeasurementScope, ResetMarker, SourceState};
 use std::time::{Duration, SystemTime};
 
 fn row() -> WaitCounterObservation {
@@ -30,7 +30,7 @@ fn read() -> WaitCounterSnapshot {
 }
 fn source() -> CollectionDescription {
     CollectionDescription {
-        target: DatabaseIdentity::server(Engine::Mssql, "db", "owned.invalid", 1433, None).into(),
+        target: DatabaseIdentity::server(crate::engine_ids::MSSQL, "db", "owned.invalid", 1433, None).into(),
         source: "logical-wait-recipe".into(),
         partition: SourcePartition::Target,
         continuity: SourceContinuity::Unverified,
@@ -47,7 +47,7 @@ fn source() -> CollectionDescription {
 #[test]
 fn exact_counts_and_checked_resource_time_survive_roundtrip_without_a_native_clock_or_lifetime() {
     let original = read();
-    assert!(original.is_valid_for(Engine::Mssql));
+    assert!(original.is_valid_for(crate::engine_ids::MSSQL));
     assert!(original.context.as_ref().unwrap().native().is_none());
     let decoded: WaitCounterSnapshot = serde_json::from_slice(&serde_json::to_vec(&original).unwrap()).unwrap();
     assert_eq!(original, decoded);
@@ -76,7 +76,10 @@ fn duplicate_canonical_source_and_wait_type_cannot_gain_identity_from_changed_sc
         match change {
             "scope" => another.scope = MeasurementScope::Database,
             "reset" => another.reset = ResetMarker::Generation("other".into()),
-            _ => another.mechanism = crate::native_spec(Engine::Mssql).native_wait_mechanism("RBIO_RG_STORAGE"),
+            _ => {
+                another.mechanism = crate::engines::native_spec_for_id(&crate::engine_ids::MSSQL)
+                    .native_wait_mechanism("RBIO_RG_STORAGE")
+            }
         }
         read.observations.push(another);
         read.sources[0].records = 2;
@@ -117,10 +120,11 @@ fn foreign_headers_sources_and_native_mechanisms_fail_without_repair() {
     assert!(!read.is_valid());
     read.observations[0] = row();
     read.observations[0].wait_type = "RBIO_RG_STORAGE".into();
-    assert!(!read.is_valid_for(Engine::Mssql));
-    read.observations[0].mechanism = crate::native_spec(Engine::Mssql).native_wait_mechanism("RBIO_RG_STORAGE");
-    assert!(read.is_valid_for(Engine::Mssql));
-    assert!(!read.is_valid_for(Engine::Postgres));
+    assert!(!read.is_valid_for(crate::engine_ids::MSSQL));
+    read.observations[0].mechanism =
+        crate::engines::native_spec_for_id(&crate::engine_ids::MSSQL).native_wait_mechanism("RBIO_RG_STORAGE");
+    assert!(read.is_valid_for(crate::engine_ids::MSSQL));
+    assert!(!read.is_valid_for(crate::engine_ids::POSTGRES));
     read.sources.push(read.sources[0].clone());
     assert!(!read.is_valid());
 }

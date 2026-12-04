@@ -33,7 +33,7 @@ pub(super) fn work() -> NativeSessionReadWork {
     })
 }
 fn source(work: &NativeSessionReadWork) -> CollectionDescription {
-    let crate::telemetry::NativeSessionReadWork::Engine(crate::facts::EngineFact::Mssql(
+    let crate::telemetry::NativeSessionReadWork::EngineId(crate::facts::EngineFact::Mssql(
         crate::facts::MssqlFact::MssqlSessionReadWork(work),
     )) = work
     else {
@@ -81,7 +81,7 @@ fn exact_session_deltas_keep_large_native_counts_and_decreasing_memory_as_a_gaug
 #[test]
 fn an_initial_zero_dispatch_boundary_can_cover_the_whole_source_but_no_dispatch_cannot_settle() {
     let mut native = work();
-    let crate::telemetry::NativeSessionReadWork::Engine(crate::facts::EngineFact::Mssql(
+    let crate::telemetry::NativeSessionReadWork::EngineId(crate::facts::EngineFact::Mssql(
         crate::facts::MssqlFact::MssqlSessionReadWork(body),
     )) = &mut native
     else {
@@ -94,7 +94,7 @@ fn an_initial_zero_dispatch_boundary_can_cover_the_whole_source_but_no_dispatch_
     assert_eq!(observed(&summary).last_query_ordinal, Some(9));
     assert_eq!(observed(&summary).cpu_ms.as_deref(), Some("5"));
 
-    let crate::telemetry::NativeSessionReadWork::Engine(crate::facts::EngineFact::Mssql(
+    let crate::telemetry::NativeSessionReadWork::EngineId(crate::facts::EngineFact::Mssql(
         crate::facts::MssqlFact::MssqlSessionReadWork(body),
     )) = &mut native
     else {
@@ -162,7 +162,7 @@ fn public_summary_retains_an_opaque_original_proof_receipt_and_no_private_identi
 fn provisional_and_unconfirmed_source_work_never_exposes_native_deltas() {
     for settlement in [NativeReadSettlement::Pending, NativeReadSettlement::Unconfirmed] {
         let mut native = work();
-        let crate::telemetry::NativeSessionReadWork::Engine(crate::facts::EngineFact::Mssql(
+        let crate::telemetry::NativeSessionReadWork::EngineId(crate::facts::EngineFact::Mssql(
             crate::facts::MssqlFact::MssqlSessionReadWork(body),
         )) = &mut native
         else {
@@ -188,7 +188,7 @@ fn provisional_and_unconfirmed_source_work_never_exposes_native_deltas() {
 #[test]
 fn source_poison_and_unconfirmed_shutdown_remain_independent_and_do_not_heal() {
     let mut native = work();
-    let crate::telemetry::NativeSessionReadWork::Engine(crate::facts::EngineFact::Mssql(
+    let crate::telemetry::NativeSessionReadWork::EngineId(crate::facts::EngineFact::Mssql(
         crate::facts::MssqlFact::MssqlSessionReadWork(body),
     )) = &mut native
     else {
@@ -207,7 +207,7 @@ fn source_poison_and_unconfirmed_shutdown_remain_independent_and_do_not_heal() {
 #[test]
 fn a_missing_original_counter_is_unknown_even_when_the_final_counter_is_recorded() {
     let mut native = work();
-    let crate::telemetry::NativeSessionReadWork::Engine(crate::facts::EngineFact::Mssql(
+    let crate::telemetry::NativeSessionReadWork::EngineId(crate::facts::EngineFact::Mssql(
         crate::facts::MssqlFact::MssqlSessionReadWork(body),
     )) = &mut native
     else {
@@ -222,7 +222,7 @@ fn a_missing_original_counter_is_unknown_even_when_the_final_counter_is_recorded
 #[test]
 fn a_counter_decrease_must_be_explicit_and_never_wraps_into_a_positive_delta() {
     let mut native = work();
-    let crate::telemetry::NativeSessionReadWork::Engine(crate::facts::EngineFact::Mssql(
+    let crate::telemetry::NativeSessionReadWork::EngineId(crate::facts::EngineFact::Mssql(
         crate::facts::MssqlFact::MssqlSessionReadWork(body),
     )) = &mut native
     else {
@@ -230,7 +230,7 @@ fn a_counter_decrease_must_be_explicit_and_never_wraps_into_a_positive_delta() {
     };
     body.interval.as_mut().unwrap().latest.as_mut().unwrap().cpu_ms = Some("1".into());
     assert!(!native.is_valid());
-    let crate::telemetry::NativeSessionReadWork::Engine(crate::facts::EngineFact::Mssql(
+    let crate::telemetry::NativeSessionReadWork::EngineId(crate::facts::EngineFact::Mssql(
         crate::facts::MssqlFact::MssqlSessionReadWork(body),
     )) = &mut native
     else {
@@ -285,7 +285,7 @@ fn known_foreign_member_or_same_scope_epoch_withholds_native_values_without_rewr
             }
             "engine" => {
                 let CollectionTarget::Database(database) = &mut original.target else { panic!() };
-                database.engine = crate::Engine::Postgres;
+                database.engine = crate::engine_ids::POSTGRES;
             }
             _ => unreachable!(),
         }
@@ -302,7 +302,7 @@ fn known_foreign_member_or_same_scope_epoch_withholds_native_values_without_rewr
 fn native_signed_counter_bounds_and_canonical_integers_are_deliberate() {
     for field in ["cpu", "memory", "reads", "leading_zero", "negative", "ordinal", "session", "login", "generation"] {
         let mut native = work();
-        let crate::telemetry::NativeSessionReadWork::Engine(crate::facts::EngineFact::Mssql(
+        let crate::telemetry::NativeSessionReadWork::EngineId(crate::facts::EngineFact::Mssql(
             crate::facts::MssqlFact::MssqlSessionReadWork(body),
         )) = &mut native
         else {
@@ -332,7 +332,7 @@ fn native_signed_counter_bounds_and_canonical_integers_are_deliberate() {
 #[test]
 fn a_session_proof_requires_its_connected_database_context_independent_of_any_shared_dataset() {
     let mut native = work();
-    let crate::telemetry::NativeSessionReadWork::Engine(crate::facts::EngineFact::Mssql(
+    let crate::telemetry::NativeSessionReadWork::EngineId(crate::facts::EngineFact::Mssql(
         crate::facts::MssqlFact::MssqlSessionReadWork(body),
     )) = &mut native
     else {

@@ -73,7 +73,7 @@ impl Scenario {
     }
 
     fn rebind_page_as(&mut self, observation_id: &str) {
-        let roster = crate::builtin_roster();
+        let roster = culprit_portable_roster::builtin_roster();
         if let SourceObservation::Snapshot {
             header: None,
             scope:
@@ -98,7 +98,7 @@ impl Scenario {
         let row = TelemetryRecord::Operational(crate::Observation::sample(
             self.page.source.clone(),
             self.page.key().unwrap(),
-            crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWait(
+            crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWait(
                 Box::new(self.page.clone()),
             ))),
         ));
@@ -281,7 +281,7 @@ fn io_tasks_and_absent_statement_binding_remain_distinct_from_an_admitted_holder
 
 #[test]
 fn original_page_role_is_native_context_and_cannot_be_filled_by_an_activity_or_holder_role() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let scenario = Scenario::new();
     assert_eq!(NativeReadContext::from_snapshot(&scenario.page_source).unwrap().database_writable, Some(true));
     for role in [None, Some(false)] {
@@ -319,7 +319,7 @@ fn original_page_role_is_native_context_and_cannot_be_filled_by_an_activity_or_h
     let row = TelemetryRecord::Operational(crate::Observation::sample(
         scenario.page.source.clone(),
         scenario.page.key().unwrap(),
-        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWait(Box::new(
+        crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWait(Box::new(
             scenario.page.clone(),
         )))),
     ));
@@ -374,7 +374,7 @@ fn a_shared_page_header_cannot_borrow_the_application_databases_role_or_claim_a_
 
 #[test]
 fn a_paired_page_cannot_replace_its_original_with_an_identical_native_actor_from_a_different_capture() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let mut scenario = Scenario::new();
     let DiagnosticFocusPlan::Ready(original_question) = scenario.plan(true).unwrap() else { panic!() };
     let DiagnosticFocus::Mssql(crate::telemetry::MssqlDiagnosticFocus::PageTaskHolders { focus: original_focus }) =

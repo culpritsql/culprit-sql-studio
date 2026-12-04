@@ -1,6 +1,6 @@
 use super::*;
 fn source() -> CollectionDescription {
-    let mut database = crate::DatabaseIdentity::server(crate::Engine::Mssql, "shop", "fixture.invalid", 1433, None);
+    let mut database = crate::DatabaseIdentity::server(crate::engine_ids::MSSQL, "shop", "fixture.invalid", 1433, None);
     database.incarnation = Some("11111111-1111-1111-1111-111111111111".into());
     let target = CollectionTarget::Database(database);
     let history = MssqlReadableResourceHistory {
@@ -52,7 +52,7 @@ fn sample() -> ResourceMeasurement {
 }
 #[test]
 fn readable_history_roundtrip_preserves_separate_current_reader_and_unknown_historical_ownership() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let source = source();
     assert!(source.partition_is_consistent());
     let capture = CaptureIdentity { observation_id: "controlled-readable-history".into(), revision: None };
@@ -90,7 +90,7 @@ fn readable_history_roundtrip_preserves_separate_current_reader_and_unknown_hist
 }
 #[test]
 fn current_member_primary_role_scope_alias_and_sample_identity_cannot_repair_historical_unknowns() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let source = source();
     let capture = CaptureIdentity { observation_id: "controlled-readable-history".into(), revision: None };
     for role in [
@@ -164,7 +164,7 @@ fn native_window_bounds_do_not_invent_sample_continuity_or_erase_retention_and_f
 
 #[test]
 fn capture_observation_identity_never_aliases_same_clock_members_or_claims_distinct_native_executions() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let source = source();
     let first = CaptureIdentity { observation_id: "first-read".into(), revision: None };
     let next = CaptureIdentity { observation_id: "next-read".into(), revision: None };
@@ -205,7 +205,7 @@ fn capture_observation_identity_never_aliases_same_clock_members_or_claims_disti
     };
     history.current_reader.partition = SourcePartition::InstanceLocal {
         member: Some(SharedResourceIdentity {
-            engine: crate::Engine::Mssql,
+            engine: crate::engine_ids::MSSQL,
             kind: SharedResourceKind::Node,
             namespace: NativeIdentity::new("11111111-1111-1111-1111-111111111111")
                 .qualified("kind", "azure-sql-logical-database"),
@@ -220,7 +220,7 @@ fn capture_observation_identity_never_aliases_same_clock_members_or_claims_disti
 }
 #[test]
 fn original_primary_resource_sample_identity_remains_independent_of_capture_replay() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let mut source = source();
     let history = source.observation.sample_history().unwrap().clone();
     source.source = crate::source_id::RESOURCES.into();

@@ -1,5 +1,4 @@
 use super::*;
-use crate::Engine;
 
 fn observation(connections: Option<ReadConnectionWork>) -> CollectorConnectionObservation {
     CollectorConnectionObservation {
@@ -41,8 +40,13 @@ fn connected() -> ReadConnectionWork {
 fn source(row: &CollectorConnectionObservation) -> CollectionDescription {
     CollectionDescription {
         target: CollectionTarget::ConfiguredConnection(
-            ConfiguredConnectionIdentity::new("collector", &digest(b"route"), "configured-alias", Engine::Mssql)
-                .unwrap(),
+            ConfiguredConnectionIdentity::new(
+                "collector",
+                &digest(b"route"),
+                "configured-alias",
+                crate::engine_ids::MSSQL,
+            )
+            .unwrap(),
         ),
         partition: SourcePartition::Target,
         source: COLLECTOR_CONNECTION_SOURCE.into(),
@@ -150,7 +154,7 @@ fn configured_control_cannot_be_rebound_to_database_native_rows_or_other_subject
     request.subject = CollectionSubject::Database;
     assert!(request.validate().is_err());
     source.target = CollectionTarget::Database(crate::DatabaseIdentity::server(
-        Engine::Mssql,
+        crate::engine_ids::MSSQL,
         "invented",
         "host.invalid",
         1433,

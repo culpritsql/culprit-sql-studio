@@ -32,7 +32,7 @@ impl CompilationCounterPoint {
         if !row.is_valid() {
             return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
         }
-        let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+        let crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
             crate::facts::MssqlFact::MssqlQueryCompilation(native),
         )) = &row.body
         else {
@@ -114,7 +114,7 @@ impl CompilationBaseline {
         valid_key(&self.source)
             && self.context.as_ref().is_none_or(|context| {
                 context.is_valid()
-                    && context.target.database().is_some_and(|database| database.engine == crate::Engine::Mssql)
+                    && context.target.database().is_some_and(|database| database.engine == crate::engine_ids::MSSQL)
                     && context.partition == SourcePartition::Target
             })
             && self.reference.as_ref().is_none_or(|reference| canonical_time(&reference.taken_at).is_ok())

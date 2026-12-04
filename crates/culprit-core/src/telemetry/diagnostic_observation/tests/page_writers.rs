@@ -35,7 +35,7 @@ fn scenario_with_role(peers: usize, role: Option<bool>) -> Scenario {
     let mut baseline = frame(1, rows.collect(), true);
     baseline.0.partition = SourcePartition::InstanceLocal {
         member: Some(SharedResourceIdentity {
-            engine: Engine::Mssql,
+            engine: crate::engine_ids::MSSQL,
             kind: SharedResourceKind::Instance,
             namespace: NativeIdentity::new("fixture-host"),
             native: NativeIdentity::new("fixture-instance"),
@@ -72,7 +72,7 @@ fn scenario_with_role(peers: usize, role: Option<bool>) -> Scenario {
 }
 
 fn rebind(baseline: &mut Baseline) {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     baseline.1.source_scope_id = baseline.0.captured_range().unwrap().scope_id;
     for (ordinal, (reference, row)) in baseline.2.iter_mut().enumerate() {
         let exported = ExportedRecord::new_in(
@@ -179,8 +179,8 @@ fn writer_read(
     target_state: PageWriterTargetState,
     complete: bool,
 ) -> (CollectionDescription, DiagnosticCaptureRef, DiagnosticEvidenceRef, crate::Observation) {
-    let roster = crate::builtin_roster();
-    let mssql = crate::test_support::engine(&roster, &Engine::Mssql);
+    let roster = culprit_portable_roster::builtin_roster();
+    let mssql = crate::test_support::engine(&roster, &crate::engine_ids::MSSQL);
     let focus = writer_focus(scenario);
     let mut page = scenario.page.clone();
     page.observed_from = "2020-01-01T00:03:00Z".into();
@@ -261,7 +261,7 @@ fn writer_read(
     let row = crate::Observation::sample(
         source.source.clone(),
         point.key().unwrap(),
-        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitWriters(
+        crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitWriters(
             Box::new(point),
         ))),
     );
@@ -496,7 +496,7 @@ fn writer_input_validation_rejects_a_replaced_roster_or_an_unsealed_raw_payload(
     let scenario = scenario(2);
     let (source, input, reference, row) = writer_read(&scenario, PageWriterTargetState::CurrentMapped, true);
     let mut changed = row.clone();
-    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitWriters(
+    let crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitWriters(
         point,
     ))) = &mut changed.body
     else {
@@ -531,7 +531,7 @@ fn writer_input_validation_rejects_a_replaced_roster_or_an_unsealed_raw_payload(
 
 #[test]
 fn a_bound_object_writer_plan_explains_the_original_incident_without_becoming_a_latch_owner() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let scenario = scenario(2);
     let (source, input, _, mut row) = writer_read(&scenario, PageWriterTargetState::CurrentMapped, true);
     let SourceObservation::Snapshot {
@@ -542,7 +542,7 @@ fn a_bound_object_writer_plan_explains_the_original_incident_without_becoming_a_
     else {
         panic!()
     };
-    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitWriters(
+    let crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitWriters(
         point,
     ))) = &mut row.body
     else {
@@ -552,7 +552,7 @@ fn a_bound_object_writer_plan_explains_the_original_incident_without_becoming_a_
     candidate.request.as_mut().unwrap().command = Some("INSERT".into());
     candidate.request.as_mut().unwrap().statement = crate::telemetry::DefinitionPayload::sql_with_grammar(
         "INSERT INTO dbo.orders VALUES (9264)",
-        crate::test_support::engine(&roster, &Engine::Mssql).grammar(),
+        crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).grammar(),
     );
     candidate.relation = PageWriterRelation::TargetObjectWrite;
     candidate.binding = Some(

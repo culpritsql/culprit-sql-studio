@@ -5,7 +5,7 @@ pub(crate) fn engine(roster: &Roster, id: &EngineId) -> ResolvedEngine {
 }
 
 pub(crate) fn connection<'a>(roster: &Roster, route: &'a ConnectionSpec) -> ResolvedConnection<'a> {
-    let owner = engine(roster, &route.engine.expect("fixture route must have an owner"));
+    let owner = engine(roster, route.engine.as_ref().expect("fixture route must have an owner"));
     ResolvedConnection::open(route, owner).expect("fixture route must match its admitted owner")
 }
 

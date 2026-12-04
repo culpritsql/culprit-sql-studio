@@ -38,7 +38,8 @@ fn episode() -> DiagnosticEpisode {
     DiagnosticEpisode::start(
         DiagnosticScope {
             partition: crate::telemetry::SourcePartition::Target,
-            target: crate::DatabaseIdentity::server(crate::Engine::Mssql, "db", "fixture.invalid", 1433, None).into(),
+            target: crate::DatabaseIdentity::server(crate::engine_ids::MSSQL, "db", "fixture.invalid", 1433, None)
+                .into(),
             source: "activity".into(),
             native_epoch: Some("native-start".into()),
             population: DiagnosticPopulation::Activity {
@@ -157,7 +158,7 @@ fn a_checkpoint_preserves_distinct_pending_episodes_and_rejects_other_targets_or
     assert!(!checkpoint.is_valid());
     checkpoint.episodes.pop();
     checkpoint.target =
-        crate::DatabaseIdentity::server(crate::Engine::Mssql, "other", "fixture.invalid", 1433, None).into();
+        crate::DatabaseIdentity::server(crate::engine_ids::MSSQL, "other", "fixture.invalid", 1433, None).into();
     assert!(!checkpoint.is_valid());
 }
 #[test]

@@ -1,9 +1,8 @@
 use super::*;
-use crate::Engine;
 use crate::{maintenance::MaintenanceKind, telemetry::*};
 
 fn current(sql: &str) -> ActivityObservation {
-    let roster = crate::Roster::new([Engine::Mssql]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
     ActivityObservation {
         session_context: None,
         key: ActivityKey {
@@ -28,7 +27,7 @@ fn current(sql: &str) -> ActivityObservation {
         client: None,
         statement: crate::telemetry::DefinitionPayload::sql_with_grammar(
             sql,
-            crate::test_support::engine(&roster, &Engine::Mssql).grammar(),
+            crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).grammar(),
         ),
         blocking_status: ActivityBlockingStatus::Known,
         waiting_on_lock: None,
@@ -44,7 +43,7 @@ fn scoped_maintenance_classification_matches_saved_for_each_engine() {
         "Unresolved { reason: InvalidStatement }",
     ];
     let mut expected = [0, 1, 0, 2, 0, 0, 2, 0, 0, 3, 0, 0, 2, 0, 0, 0, 0, 0].into_iter().map(|index| answers[index]);
-    for engine in crate::builtin_roster().engines() {
+    for engine in culprit_portable_roster::builtin_roster().engines() {
         for sql in ["ANALYZE orders", "ALTER INDEX orders_ix ON dbo.orders REBUILD", "SELECT id FROM orders"] {
             let observation = current(sql);
             assert_eq!(
@@ -58,11 +57,11 @@ fn scoped_maintenance_classification_matches_saved_for_each_engine() {
 
 #[test]
 fn a_guarded_current_statement_can_identify_a_rebuild_without_a_progress_or_lock_owner_claim() {
-    let roster = crate::Roster::new([Engine::Mssql]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
     let row = current("ALTER INDEX ix ON dbo.orders REBUILD");
     assert_eq!(
         crate::maintenance::classify_maintenance_for_grammar(
-            crate::test_support::engine(&roster, &Engine::Mssql).grammar(),
+            crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).grammar(),
             &row
         ),
         MaintenanceClassification::Maintenance { kind: MaintenanceKind::IndexRebuild }
@@ -72,8 +71,8 @@ fn a_guarded_current_statement_can_identify_a_rebuild_without_a_progress_or_lock
 
 #[test]
 fn native_command_labels_cannot_replace_missing_current_statement_or_change_observed_sql() {
-    let roster = crate::Roster::new([Engine::Mssql]).unwrap();
-    let mssql_grammar = crate::test_support::engine(&roster, &Engine::Mssql).grammar();
+    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
+    let mssql_grammar = crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).grammar();
     let mut row = current("SELECT id FROM dbo.orders");
     row.command = Some("ALTER INDEX REORGANIZE".into());
     assert_eq!(
@@ -89,8 +88,8 @@ fn native_command_labels_cannot_replace_missing_current_statement_or_change_obse
 
 #[test]
 fn idle_previous_or_unidentified_statements_do_not_become_current_maintenance() {
-    let roster = crate::Roster::new([Engine::Mssql]).unwrap();
-    let mssql_grammar = crate::test_support::engine(&roster, &Engine::Mssql).grammar();
+    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
+    let mssql_grammar = crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).grammar();
     let mut row = current("ALTER INDEX ix ON dbo.orders REBUILD");
     row.statement_identity = None;
     assert_eq!(
@@ -109,8 +108,8 @@ fn idle_previous_or_unidentified_statements_do_not_become_current_maintenance() 
 
 #[test]
 fn invalid_or_oversized_native_payloads_are_unresolved_instead_of_known_non_maintenance() {
-    let roster = crate::Roster::new([Engine::Mssql]).unwrap();
-    let mssql_grammar = crate::test_support::engine(&roster, &Engine::Mssql).grammar();
+    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
+    let mssql_grammar = crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).grammar();
     let mut row = current("ALTER INDEX ix ON dbo.orders REBUILD (");
     assert_eq!(
         crate::maintenance::classify_maintenance_for_grammar(mssql_grammar, &row),

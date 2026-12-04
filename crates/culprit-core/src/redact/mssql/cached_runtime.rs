@@ -31,7 +31,7 @@ pub(crate) fn redact(sources: &mut [SourceOutcome], read: &mut CachedRuntimeRead
     }
     for row in &mut read.observations {
         row.source = source_label(&row.source).into();
-        let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+        let crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
             crate::facts::MssqlFact::MssqlCachedRuntime(runtime),
         )) = &mut row.body
         else {

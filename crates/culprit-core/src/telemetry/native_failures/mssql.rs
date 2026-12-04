@@ -107,7 +107,7 @@ fn native_int(value: &str) -> bool {
 }
 
 #[cfg(feature = "telemetry")]
-native_failure_snapshot!(MssqlExtendedEventsSnapshot, MssqlExtendedEventObservation, crate::Engine::Mssql, |row| {
+native_failure_snapshot!(MssqlExtendedEventsSnapshot, MssqlExtendedEventObservation, crate::engine_ids::MSSQL, |row| {
     row.client = None;
 });
 

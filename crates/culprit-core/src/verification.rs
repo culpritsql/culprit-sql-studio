@@ -249,7 +249,9 @@ mod counter_verification_tests {
     use super::*;
     #[test]
     fn losing_counters_never_proves_a_fix_on_any_provider() {
-        for engine in [crate::Engine::Mssql, crate::Engine::Postgres, crate::Engine::Mysql, crate::Engine::Sqlite] {
+        for engine in
+            [crate::engine_ids::MSSQL, crate::engine_ids::POSTGRES, crate::engine_ids::MYSQL, crate::engine_ids::SQLITE]
+        {
             let mut before: Report =
                 serde_json::from_str(include_str!("../../../fixtures/mssql-demo.report.json")).unwrap();
             before.snapshot.server.engine = engine;

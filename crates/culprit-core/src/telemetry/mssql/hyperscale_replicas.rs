@@ -8,7 +8,7 @@ pub const MSSQL_HYPERSCALE_REPLICAS_SOURCE: &str = "hyperscale-replica-topology"
 #[serde(deny_unknown_fields)]
 #[ts(export)]
 #[derive(crate::EngineOwners)]
-#[engine_owners(fixed = crate::engines::admission_ids::MSSQL)]
+#[engine_owners(fixed = crate::engines::mssql::ID)]
 pub struct MssqlReplicationScope {
     pub database_id: u32,
     pub replica_id: String,
@@ -21,7 +21,7 @@ impl MssqlReplicationScope {
         self.is_valid()
             && context.has_qualified_local_owner()
             && context.database_writable.is_some()
-            && context.target.engine() == crate::Engine::Mssql
+            && context.target.engine() == crate::engine_ids::MSSQL
             && context.target.database().is_some()
             && matches!(&context.partition,
                 SourcePartition::InstanceLocal { member: Some(member), .. }

@@ -15,11 +15,11 @@ pub(super) fn target() -> MssqlColumnstoreTarget {
 }
 fn context() -> NativeReadContext {
     NativeReadContext {
-        target: crate::DatabaseIdentity::server(crate::Engine::Mssql, "owned-db", "original.invalid", 1433, None)
+        target: crate::DatabaseIdentity::server(crate::engine_ids::MSSQL, "owned-db", "original.invalid", 1433, None)
             .into(),
         partition: SourcePartition::InstanceLocal {
             member: Some(SharedResourceIdentity {
-                engine: crate::Engine::Mssql,
+                engine: crate::engine_ids::MSSQL,
                 kind: SharedResourceKind::Instance,
                 namespace: NativeIdentity::new("machine"),
                 native: NativeIdentity::new("native-member"),
@@ -70,13 +70,13 @@ fn source(point: &MssqlColumnstoreRowgroup) -> CollectionDescription {
 }
 #[test]
 fn exact_quantities_nulls_zero_and_original_source_roundtrip_without_rowgroup_continuity() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let point = point();
     let source = source(&point);
     let record = TelemetryRecord::Operational(crate::Observation::sample(
         MSSQL_COLUMNSTORE_ROWGROUPS_SOURCE,
         point.key().unwrap(),
-        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+        crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
             crate::facts::MssqlFact::MssqlColumnstoreRowgroup(Box::new(point.clone())),
         )),
     ));
@@ -108,7 +108,7 @@ fn native_scope_target_role_source_family_and_clock_contradictions_are_refused()
         match change {
             "vendor" => {
                 let CollectionTarget::Database(db) = &mut source.target else { panic!() };
-                db.engine = crate::Engine::Postgres;
+                db.engine = crate::engine_ids::POSTGRES;
             }
             "member" => {
                 let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut source.partition else {

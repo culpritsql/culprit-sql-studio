@@ -5,10 +5,11 @@ use crate::telemetry::{NativeActivityIdentity, SharedResourceIdentity, SharedRes
 fn target() -> SessionActionTarget {
     SessionActionTarget {
         context: NativeReadContext {
-            target: DatabaseIdentity::server(Engine::Postgres, "orders", "fixture.invalid", 5432, None).into(),
+            target: DatabaseIdentity::server(crate::engine_ids::POSTGRES, "orders", "fixture.invalid", 5432, None)
+                .into(),
             partition: SourcePartition::InstanceLocal {
                 member: Some(SharedResourceIdentity {
-                    engine: Engine::Postgres,
+                    engine: crate::engine_ids::POSTGRES,
                     kind: SharedResourceKind::Instance,
                     namespace: NativeIdentity::new("native-cluster"),
                     native: NativeIdentity::new("native-member"),
@@ -52,7 +53,7 @@ fn recycled_sessions_and_changed_native_authority_refuse_both_actions() {
             1 => current.activity.session.id = "43".into(),
             2 => {
                 current.context.target =
-                    DatabaseIdentity::server(Engine::Postgres, "other", "fixture.invalid", 5432, None).into()
+                    DatabaseIdentity::server(crate::engine_ids::POSTGRES, "other", "fixture.invalid", 5432, None).into()
             }
             3 => current.context.database_writable = Some(false),
             4 => {
@@ -140,7 +141,7 @@ fn unknown_updateability_is_preserved_without_substituting_for_native_actor_iden
 
 #[test]
 fn request_requires_an_original_named_route_and_signal_result_does_not_claim_completion() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let mut request = SessionActionRequest {
         route: SessionActionRoute { connection: "staging".into(), revision: crate::telemetry::digest(b"saved-route") },
         target: target(),
@@ -157,7 +158,7 @@ fn request_requires_an_original_named_route_and_signal_result_does_not_claim_com
 
 #[test]
 fn selecting_from_live_preserves_the_original_route_and_refuses_ambiguous_or_unqualified_rows() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let route = SessionActionRoute { connection: "staging".into(), revision: crate::telemetry::digest(b"route") };
     let row: Session = serde_json::from_value(serde_json::json!({
         "id": "42", "state": "active", "action_target": target()

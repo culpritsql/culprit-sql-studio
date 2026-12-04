@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 #[cfg(feature = "telemetry")]
-use crate::model::{Capability, Engine, Snapshot};
+use crate::model::{Capability, EngineId, Snapshot};
 use crate::t;
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -210,8 +210,7 @@ pub struct QueryRef {
     pub note: Option<String>,
 }
 
-mod fix;
-pub use fix::Fix;
+pub use culprit_model::Fix;
 
 #[cfg(feature = "telemetry")]
 mod telemetry_finding {
@@ -264,7 +263,7 @@ mod telemetry_finding {
         pub title: String,
         pub category: Category,
         #[engine_owners(ignore = "check applicability is restricted by CheckEngines, not an evidence owner")]
-        pub engines: Vec<Engine>,
+        pub engines: Vec<EngineId>,
         pub requires: Vec<Capability>,
         pub description: String,
     }
@@ -696,7 +695,8 @@ mod telemetry_finding {
         /// positive findings, so a `Findings` assessment with a reason retains that incomplete-evidence account.
         pub fn check_absence_problem(&self, check: &str) -> Option<String> {
             if let Some(lock) = self.locked.iter().find(|l| l.check.id == check) {
-                let names: Vec<_> = lock.missing.iter().map(|c| c.label().to_string()).collect();
+                let names: Vec<_> =
+                    lock.missing.iter().copied().map(crate::engines::recorded_capability_label).collect();
                 return Some(if names.is_empty() {
                     t!("model.absence.capability_missing")
                 } else {

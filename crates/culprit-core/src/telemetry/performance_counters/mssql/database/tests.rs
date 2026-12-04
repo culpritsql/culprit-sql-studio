@@ -1,6 +1,6 @@
 use super::*;
 use crate::telemetry::MssqlDataset;
-use crate::{DatabaseIdentity, Engine, MeasurementScope, ResetMarker};
+use crate::{DatabaseIdentity, EngineId, MeasurementScope, ResetMarker};
 
 fn native() -> NativeIdentity {
     NativeIdentity::new("7")
@@ -14,10 +14,10 @@ fn native() -> NativeIdentity {
 fn source() -> CollectionDescription {
     let native = native();
     CollectionDescription {
-        target: DatabaseIdentity::server(Engine::Mssql, "shop", "fixture.invalid", 1433, None).into(),
+        target: DatabaseIdentity::server(crate::engine_ids::MSSQL, "shop", "fixture.invalid", 1433, None).into(),
         partition: SourcePartition::InstanceLocal {
             member: Some(SharedResourceIdentity {
-                engine: Engine::Mssql,
+                engine: crate::engine_ids::MSSQL,
                 kind: SharedResourceKind::Instance,
                 namespace: NativeIdentity::new("private-machine"),
                 native: NativeIdentity::new("private-member"),
@@ -42,7 +42,7 @@ fn source() -> CollectionDescription {
     }
 }
 fn sample() -> NativeCounterSet {
-    let profile = crate::native_spec(Engine::Mssql).performance_counters().unwrap();
+    let profile = crate::engines::native_spec_for_id(&crate::engine_ids::MSSQL).performance_counters().unwrap();
     let mut counters = vec![];
     for (i, field) in profile.database_fields().enumerate() {
         let descriptor = (format!("SQLServer:{}", field.object_family.unwrap()), field.native_name, Some("shop"));
@@ -77,7 +77,7 @@ fn sample() -> NativeCounterSet {
     }
 }
 fn export(source: &CollectionDescription, sample: NativeCounterSet) -> Result<ExportedRecord> {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     ExportedRecord::new_in(
         source,
         &CaptureIdentity { observation_id: "original-db-counters".into(), revision: None },
@@ -180,7 +180,7 @@ fn original_header_refuses_target_scope_missing_epoch_role_and_generic_snapshot_
             }
             "foreign-engine" => {
                 let CollectionTarget::Database(database) = &mut source.target else { panic!() };
-                database.engine = Engine::Postgres;
+                database.engine = crate::engine_ids::POSTGRES;
             }
             _ => {
                 let SourceObservation::Snapshot {

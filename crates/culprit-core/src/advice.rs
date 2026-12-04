@@ -6,7 +6,7 @@ pub use mssql::*;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::model::Engine;
+use crate::model::EngineId;
 
 /// Statements that differ only in literal values: each is compiled and cached on its own.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
@@ -48,7 +48,7 @@ pub struct PlanCacheUse {
 #[derive(crate::EngineOwners)]
 pub struct IndexAdvice {
     pub connection: String,
-    pub engine: Option<Engine>,
+    pub engine: Option<EngineId>,
     pub taken_at: String,
     /// "in the 6 days since the server last restarted": what the usage counters cover. Empty where unavailable.
     pub counters: String,

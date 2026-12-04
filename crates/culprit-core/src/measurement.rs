@@ -3,7 +3,7 @@
 //! connection.
 
 use crate::WorkloadKind;
-use crate::{Engine, Period, t};
+use crate::{EngineId, Period, t};
 #[cfg(feature = "telemetry")]
 use crate::{Snapshot, Workload, format::epoch_seconds};
 use serde::{Deserialize, Serialize};
@@ -31,7 +31,7 @@ pub enum DatabaseLocation {
 #[ts(export)]
 #[derive(crate::EngineOwners)]
 pub struct DatabaseIdentity {
-    pub engine: Engine,
+    pub engine: EngineId,
     pub database: String,
     pub location: DatabaseLocation,
     // An engine-provided incarnation, when available. Never inferred from a database name or server start time.
@@ -87,7 +87,7 @@ impl Comparison {
 }
 
 impl DatabaseIdentity {
-    pub fn server(engine: Engine, database: &str, host: &str, port: u16, instance: Option<String>) -> Self {
+    pub fn server(engine: EngineId, database: &str, host: &str, port: u16, instance: Option<String>) -> Self {
         Self {
             engine,
             database: database.into(),
@@ -103,7 +103,7 @@ impl DatabaseIdentity {
             incarnation: None,
         }
     }
-    pub fn file(engine: Engine, database: impl Into<String>, path: String) -> Self {
+    pub fn file(engine: EngineId, database: impl Into<String>, path: String) -> Self {
         Self { engine, database: database.into(), location: DatabaseLocation::File { path }, incarnation: None }
     }
     pub fn comparison(&self, other: &Self) -> Comparison {
@@ -180,8 +180,7 @@ pub enum MeasurementSource {
     Named(String),
 }
 
-mod scope;
-pub use scope::MeasurementScope;
+pub use culprit_model::MeasurementScope;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
@@ -467,7 +466,7 @@ mod telemetry_measurement {
     impl Snapshot {
         pub fn database_identity(&self) -> DatabaseIdentity {
             self.identity.clone().unwrap_or_else(|| DatabaseIdentity {
-                engine: self.server.engine,
+                engine: self.server.engine.clone(),
                 database: self.server.database.clone(),
                 location: DatabaseLocation::Unknown,
                 incarnation: None,
@@ -596,7 +595,7 @@ mod telemetry_measurement {
         fn distributed_counter_sets_survive_identity_binding_and_compare_each_native_epoch() {
             let mut before: Snapshot =
                 serde_json::from_str(include_str!("../../../fixtures/postgres-demo.json")).unwrap();
-            before.server.engine = Engine::Yugabyte;
+            before.server.engine = crate::engine_ids::YUGABYTE;
             before.taken_at = "2026-10-23T00:00:00Z".into();
             let w = before.workload.as_mut().unwrap();
             w.source = "YSQL cluster statements".into();
@@ -609,8 +608,13 @@ mod telemetry_measurement {
                 ]
                 .into(),
             });
-            let identity =
-                DatabaseIdentity::server(Engine::Yugabyte, &before.server.database, "cluster.example", 5433, None);
+            let identity = DatabaseIdentity::server(
+                crate::engine_ids::YUGABYTE,
+                &before.server.database,
+                "cluster.example",
+                5433,
+                None,
+            );
             before.bind_identity(identity.clone());
             let a = before.workload_measurement().unwrap();
             let mut later = before.clone();
@@ -641,7 +645,7 @@ mod telemetry_measurement {
             assert_eq!(context.period.hours(), None);
         }
         fn database(host: &str) -> DatabaseIdentity {
-            DatabaseIdentity::server(Engine::Postgres, "shop", host, 5432, None)
+            DatabaseIdentity::server(crate::engine_ids::POSTGRES, "shop", host, 5432, None)
         }
         fn context(at: &str, reset: ResetMarker) -> MeasurementContext {
             MeasurementContext {
@@ -697,14 +701,14 @@ mod telemetry_measurement {
             let mut b = a.clone();
             b.incarnation = Some("replacement".into());
             assert!(!a.comparison(&b).allows_comparison());
-            let a = DatabaseIdentity::file(Engine::Sqlite, "shop", "/apps/one/shop.sqlite".into());
-            let b = DatabaseIdentity::file(Engine::Sqlite, "shop", "/apps/two/shop.sqlite".into());
+            let a = DatabaseIdentity::file(crate::engine_ids::SQLITE, "shop", "/apps/one/shop.sqlite".into());
+            let b = DatabaseIdentity::file(crate::engine_ids::SQLITE, "shop", "/apps/two/shop.sqlite".into());
             assert!(!a.comparison(&b).allows_comparison());
         }
         #[test]
         fn socket_paths_are_not_normalized_as_dns_names() {
-            let a = DatabaseIdentity::server(Engine::Postgres, "shop", "/tmp/Socket", 5432, None);
-            let b = DatabaseIdentity::server(Engine::Postgres, "shop", "/tmp/socket", 5432, None);
+            let a = DatabaseIdentity::server(crate::engine_ids::POSTGRES, "shop", "/tmp/Socket", 5432, None);
+            let b = DatabaseIdentity::server(crate::engine_ids::POSTGRES, "shop", "/tmp/socket", 5432, None);
             assert!(!a.comparison(&b).allows_comparison());
         }
         #[test]

@@ -21,7 +21,7 @@ impl SharedResourceReadScope {
     }
     pub fn is_valid(&self) -> bool {
         self.target.is_valid()
-            && self.target.engine == crate::Engine::Mssql
+            && self.target.engine == crate::engine_ids::MSSQL
             && matches!(self.target.kind, SharedResourceKind::Instance | SharedResourceKind::Node)
             && self.partition.is_valid_for(&CollectionTarget::Shared(self.target.clone()))
             && matches!(&self.partition,

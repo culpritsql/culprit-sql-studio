@@ -1,7 +1,7 @@
 use super::*;
 use crate::DatabaseProduct;
 
-fn server(engine: Engine) -> ServerInfo {
+fn server(engine: EngineId) -> ServerInfo {
     ServerInfo {
         engine,
         product: "unknown".into(),
@@ -19,36 +19,48 @@ fn server(engine: Engine) -> ServerInfo {
 }
 #[test]
 fn native_formats_preserve_actual_products_versions_and_do_not_fill_unobserved_server_facts() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     for (format, raw, engine, product, display) in [
         (
             NativeSettingsFormat::PostgresSettings,
             "180006",
-            Engine::Postgres,
-            DatabaseProduct::Postgres,
+            crate::engine_ids::POSTGRES,
+            DatabaseProduct::from_static("postgres"),
             "PostgreSQL 18.6",
         ),
-        (NativeSettingsFormat::MysqlGlobalVariables, "8.4.6", Engine::Mysql, DatabaseProduct::Mysql, "MySQL 8.4.6"),
+        (
+            NativeSettingsFormat::MysqlGlobalVariables,
+            "8.4.6",
+            crate::engine_ids::MYSQL,
+            DatabaseProduct::from_static("mysql"),
+            "MySQL 8.4.6",
+        ),
         (
             NativeSettingsFormat::MariaDbGlobalVariables,
             "11.8.9-MariaDB-ubu2404",
-            Engine::Mysql,
-            DatabaseProduct::Mariadb,
+            crate::engine_ids::MYSQL,
+            DatabaseProduct::from_static("mariadb"),
             "MariaDB 11.8.9",
         ),
         (
             NativeSettingsFormat::MariaDbGlobalVariables,
             "5.5.5-11.8.3-MariaDB",
-            Engine::Mysql,
-            DatabaseProduct::Mariadb,
+            crate::engine_ids::MYSQL,
+            DatabaseProduct::from_static("mariadb"),
             "MariaDB 11.8.3",
         ),
-        (NativeSettingsFormat::MssqlSettings, "16", Engine::Mssql, DatabaseProduct::Mssql, "SQL Server 16.0"),
+        (
+            NativeSettingsFormat::MssqlSettings,
+            "16",
+            crate::engine_ids::MSSQL,
+            DatabaseProduct::from_static("mssql"),
+            "SQL Server 16.0",
+        ),
         (
             NativeSettingsFormat::AzureSqlManagedInstanceSettings,
             "12",
-            Engine::Mssql,
-            DatabaseProduct::Mssql,
+            crate::engine_ids::MSSQL,
+            DatabaseProduct::from_static("mssql"),
             "Azure SQL Managed Instance",
         ),
     ] {
@@ -75,7 +87,7 @@ fn native_formats_preserve_actual_products_versions_and_do_not_fill_unobserved_s
 }
 #[test]
 fn unknown_mixed_unbounded_or_control_character_versions_do_not_choose_a_decoder() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     for (format, raw) in [
         (NativeSettingsFormat::PostgresSettings, "18.6"),
         (NativeSettingsFormat::PostgresSettings, "0180006"),
@@ -99,7 +111,7 @@ fn unknown_mixed_unbounded_or_control_character_versions_do_not_choose_a_decoder
             .is_valid()
     );
     let context = NativeSettingsContext { format: NativeSettingsFormat::MysqlGlobalVariables, version: "8.4.6".into() };
-    let mut wrong = server(Engine::Postgres);
+    let mut wrong = server(crate::engine_ids::POSTGRES);
     assert!(!{
         let owner = crate::test_support::engine(&roster, &wrong.engine);
         context.apply_server_metadata_in(&mut wrong, owner)
@@ -113,55 +125,55 @@ fn unknown_mixed_unbounded_or_control_character_versions_do_not_choose_a_decoder
 
 #[test]
 fn retained_settings_preserve_original_product() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     for (format, owner, raw, expected, product, version, bad_raw) in [
         (
             NativeSettingsFormat::PostgresSettings,
-            Engine::Postgres,
+            crate::engine_ids::POSTGRES,
             "180006",
-            DatabaseProduct::Postgres,
+            DatabaseProduct::from_static("postgres"),
             "PostgreSQL 18.6",
             "18.6",
             "0180006",
         ),
         (
             NativeSettingsFormat::MysqlGlobalVariables,
-            Engine::Mysql,
+            crate::engine_ids::MYSQL,
             "8.4.6-log",
-            DatabaseProduct::Mysql,
+            DatabaseProduct::from_static("mysql"),
             "MySQL 8.4.6",
             "8.4.6-log",
             "8.4.6-MariaDB",
         ),
         (
             NativeSettingsFormat::MariaDbGlobalVariables,
-            Engine::Mysql,
+            crate::engine_ids::MYSQL,
             "5.5.5-11.8.3-MariaDB",
-            DatabaseProduct::Mariadb,
+            DatabaseProduct::from_static("mariadb"),
             "MariaDB 11.8.3",
             "11.8.3-MariaDB",
             "11.8.3",
         ),
         (
             NativeSettingsFormat::MssqlSettings,
-            Engine::Mssql,
+            crate::engine_ids::MSSQL,
             "16",
-            DatabaseProduct::Mssql,
+            DatabaseProduct::from_static("mssql"),
             "SQL Server 16.0",
             "16.0",
             "16.0",
         ),
         (
             NativeSettingsFormat::AzureSqlManagedInstanceSettings,
-            Engine::Mssql,
+            crate::engine_ids::MSSQL,
             "12",
-            DatabaseProduct::Mssql,
+            DatabaseProduct::from_static("mssql"),
             "Azure SQL Managed Instance",
             "12.0",
             "11",
         ),
     ] {
-        for engine in roster.engines().map(crate::ResolvedEngine::id) {
+        for engine in roster.engines().map(|owner| owner.id()) {
             // Deliberately start with unrelated branding and recorded metadata.
             let mut original = server(engine);
             original.product = "Unrelated Product 1".into();

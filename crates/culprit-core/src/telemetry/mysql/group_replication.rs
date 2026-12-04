@@ -226,7 +226,7 @@ pub fn group_replication_context(source: &CollectionDescription) -> Result<Nativ
         || !context.has_qualified_local_owner()
         || !matches!((&context.target, &context.partition),
             (CollectionTarget::Shared(resource), SourcePartition::InstanceLocal { member: Some(member), .. })
-            if resource == member && resource.engine == crate::Engine::Mysql && resource.kind == SharedResourceKind::Instance)
+            if resource == member && resource.engine == crate::engine_ids::MYSQL && resource.kind == SharedResourceKind::Instance)
         || !ObservationBounds::new(&context.observed_from, &context.observed_until)
             .is_some_and(|bounds| bounds.contains(&metadata.observed_at))
         || snapshot.sources.iter().any(|row| {

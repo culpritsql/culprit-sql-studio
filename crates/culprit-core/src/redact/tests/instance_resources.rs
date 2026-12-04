@@ -3,7 +3,7 @@ use crate::telemetry::*;
 
 fn private_instance_read() -> InstanceResourceRead {
     let member = SharedResourceIdentity {
-        engine: Engine::Mssql,
+        engine: crate::engine_ids::MSSQL,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("INSTANCE-PRIVATE-namespace")
             .qualified("endpoint", "INSTANCE-PRIVATE-host.example"),
@@ -42,7 +42,7 @@ fn snapshot_with_instance_read(read: InstanceResourceRead) -> Snapshot {
 
 #[test]
 fn shared_instance_points_keep_exact_measurements_and_original_clocks_while_masking_private_scope() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let read = private_instance_read();
     assert!(read.is_valid());
     let snapshot = snapshot_with_instance_read(read.clone());
@@ -71,7 +71,7 @@ fn shared_instance_points_keep_exact_measurements_and_original_clocks_while_mask
 
 #[test]
 fn invalid_original_instance_measurements_are_withheld_with_a_persistent_unavailable_marker() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let mut read = private_instance_read();
     read.observation.as_deref_mut().unwrap().memory.process_rows = 2;
     assert!(!read.is_valid(), "a non-singleton memory population cannot retain representative flags or values");

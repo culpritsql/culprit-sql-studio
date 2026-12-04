@@ -6,16 +6,8 @@ thread_local! {
     static PROFILE_LOOKUPS: Cell<usize> = const { Cell::new(0) };
 }
 
-pub(super) fn roster() {
-    ROSTER_LOOKUPS.with(|count| count.set(count.get() + 1));
-}
-
 pub(super) fn native() {
     NATIVE_LOOKUPS.with(|count| count.set(count.get() + 1));
-}
-
-pub(super) fn profile() {
-    PROFILE_LOOKUPS.with(|count| count.set(count.get() + 1));
 }
 
 pub fn observe<T>(operation: impl FnOnce() -> T) -> (T, usize, usize) {
@@ -35,17 +27,17 @@ mod tests {
 
     #[test]
     fn observation_covers_roster_and_admitted_profile_access() {
-        let roster = crate::builtin_roster();
-        let id = crate::Engine::Postgres;
+        let roster = culprit_portable_roster::builtin_roster();
+        let id = crate::engine_ids::POSTGRES;
         let owner = roster.require(&id).unwrap();
         assert_eq!(
             observe_policy(|| {
                 assert_eq!(roster.resolve_tag("postgres").unwrap().id(), id);
                 assert!(roster.engines().any(|entry| entry == owner));
                 let _ = owner.spec();
-                let _ = crate::native_spec(id);
+                let _ = crate::engines::native_spec_for_id(&id);
             }),
-            ((), 2, 1, 1)
+            ((), 0, 1, 0)
         );
     }
 }

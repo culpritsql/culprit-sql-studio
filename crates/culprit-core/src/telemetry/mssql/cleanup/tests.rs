@@ -8,7 +8,7 @@ fn captured() -> CleanupSnapshot {
         observations: vec![crate::Observation::sample(
             "native cleanup",
             "oldest-cleanup-transaction",
-            crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+            crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
                 crate::facts::MssqlFact::MssqlCleanupHorizon(MssqlCleanupHorizon {
                     oldest_confirmed: None,
                     oldest_unattributed_versioning: None,

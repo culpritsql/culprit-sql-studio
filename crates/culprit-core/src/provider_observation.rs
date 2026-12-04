@@ -1,5 +1,5 @@
 //! One normal probe/scan's client accounting. These values establish no native identity, cost or admission.
-use crate::{Engine, Error, ErrorCode, Result, telemetry::*};
+use crate::{EngineId, Error, ErrorCode, Result, telemetry::*};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 mod runtime;
@@ -80,7 +80,7 @@ pub enum ProviderSetupAccounting {
 #[derive(crate::EngineOwners)]
 pub struct ProviderReaderSummary {
     pub reader_id: u32,
-    pub engine: Engine,
+    pub engine: EngineId,
     pub setup_accounting: ProviderSetupAccounting,
     #[serde(deserialize_with = "required_nullable")]
     pub queries: Option<u32>,
@@ -163,7 +163,7 @@ pub struct ProviderAcquisitionSummary {
     #[serde(deserialize_with = "required_nullable")]
     pub route: Option<SourceAdmissionRoute>,
     #[serde(deserialize_with = "required_nullable")]
-    pub engine: Option<Engine>,
+    pub engine: Option<EngineId>,
     pub client_started_at: String,
     pub client_finished_at: String,
     pub client_elapsed_ms: f64,

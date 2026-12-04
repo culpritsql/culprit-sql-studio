@@ -1,7 +1,7 @@
 //! Live request counters and a later, independently clocked cached statement are separate populations.
 use super::*;
 
-pub(super) const ENGINE: Engine = Engine::Mssql;
+pub(super) const ENGINE: EngineId = crate::engine_ids::MSSQL;
 
 pub const MAX_CURRENT_REQUEST_WORK_PLAN_BYTES: usize = 64 * 1024;
 

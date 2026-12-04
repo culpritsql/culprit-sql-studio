@@ -553,7 +553,6 @@ pub(crate) fn redact_processes_for_grammar(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Engine;
 
     #[test]
     fn deadlock_report_scope_is_required_nullable_and_preserves_unresolved_history() {
@@ -611,7 +610,7 @@ mod tests {
 
     #[test]
     fn a_key_lookup_deadlock_is_named_and_offers_a_covering_index_and_rcsi() {
-        let roster = crate::Roster::new([Engine::Mssql]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
         let mut d = Deadlock::new(
             "pasted",
             Some("2026-10-11T12:00:00Z".into()),
@@ -621,7 +620,7 @@ mod tests {
                 resource("keylock", "shop.customers", "PK_customers", ("p2", "X"), ("p1", "S")),
             ],
         );
-        crate::deadlock::classify_in(crate::test_support::engine(&roster, &Engine::Mssql).spec(), &mut d);
+        crate::deadlock::classify_in(crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).spec(), &mut d);
         assert_eq!(d.pattern, DeadlockPattern::KeyLookup);
         assert!(d.headline.starts_with("Key-lookup deadlock on shop.customers: a read through ix_customers_email"));
         assert!(d.headline.contains("session 61's transaction was rolled back"));
@@ -631,8 +630,8 @@ mod tests {
 
     #[test]
     fn opposite_order_conversion_and_parallelism() {
-        let roster = crate::builtin_roster();
-        let mssql_profile = crate::test_support::engine(&roster, &Engine::Mssql).spec();
+        let roster = culprit_portable_roster::builtin_roster();
+        let mssql_profile = crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).spec();
         let mut d = Deadlock::new(
             "pasted",
             None,
@@ -662,7 +661,7 @@ mod tests {
         };
         let mut c =
             Deadlock::new("pasted", None, vec![process("p1", "61", false), process("p2", "64", true)], vec![shared]);
-        crate::deadlock::classify_in(crate::test_support::engine(&roster, &Engine::Mysql).spec(), &mut c);
+        crate::deadlock::classify_in(crate::test_support::engine(&roster, &crate::engine_ids::MYSQL).spec(), &mut c);
         assert_eq!(c.pattern, DeadlockPattern::LockConversion);
         assert!(c.fixes[0].sql.as_deref().unwrap().contains("FOR UPDATE"));
 
@@ -842,7 +841,7 @@ mod tests {
     // What a deadlock says, word for word, for every pattern on every engine: its messages come from locales/en.json.
     #[test]
     fn every_pattern_says_what_happened_in_english() {
-        let roster = crate::builtin_roster();
+        let roster = culprit_portable_roster::builtin_roster();
         let mut out = Vec::new();
         for pattern in [
             DeadlockPattern::KeyLookup,
@@ -855,11 +854,17 @@ mod tests {
             out.push(format!("{pattern:?}: {}", pattern.label()));
         }
         // These fixtures use backend session IDs and relational row-lock graphs.
-        for engine in [Engine::Mssql, Engine::Postgres, Engine::Yugabyte, Engine::Mysql, Engine::Sqlite] {
+        for engine in [
+            crate::engine_ids::MSSQL,
+            crate::engine_ids::POSTGRES,
+            crate::engine_ids::YUGABYTE,
+            crate::engine_ids::MYSQL,
+            crate::engine_ids::SQLITE,
+        ] {
             // Every pattern on SQL Server; elsewhere the cases whose fixes are the engine's own.
             for (name, case) in every_case()
                 .into_iter()
-                .filter(|(name, _)| engine == Engine::Mssql || matches!(*name, "key lookup" | "conversion"))
+                .filter(|(name, _)| engine == crate::engine_ids::MSSQL || matches!(*name, "key lookup" | "conversion"))
             {
                 let mut d = case.clone();
                 crate::deadlock::classify_in(crate::test_support::engine(&roster, &engine).spec(), &mut d);

@@ -363,14 +363,19 @@ fn redact_statement(payload: &mut DefinitionPayload) {
 }
 
 #[cfg(feature = "telemetry")]
-native_failure_snapshot!(PostgresLogFailuresSnapshot, PostgresLogFailureObservation, crate::Engine::Postgres, |_| {});
+native_failure_snapshot!(
+    PostgresLogFailuresSnapshot,
+    PostgresLogFailureObservation,
+    crate::engine_ids::POSTGRES,
+    |_| {}
+);
 
 #[cfg(all(test, feature = "telemetry"))]
 mod tests {
     use super::*;
 
     fn observation() -> PostgresLogFailureObservation {
-        let roster = crate::Roster::new([crate::Engine::Postgres]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
         PostgresLogFailureObservation {
             position: 0,
             timestamp: "2026-11-13 12:00:01.123 UTC".into(),
@@ -389,7 +394,7 @@ mod tests {
             backend_type: Some("client backend".into()),
             statement: crate::telemetry::DefinitionPayload::sql_with_grammar(
                 "SELECT 'private-token' FROM items WHERE id = 42",
-                crate::test_support::engine(&roster, &crate::Engine::Postgres).grammar(),
+                crate::test_support::engine(&roster, &crate::engine_ids::POSTGRES).grammar(),
             ),
             deadlock: None,
         }

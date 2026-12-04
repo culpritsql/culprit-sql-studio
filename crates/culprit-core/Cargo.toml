@@ -9,13 +9,27 @@ publish.workspace = true
 [features]
 default = ["locales", "telemetry"]
 locales = ["culprit-model/locales"]
-telemetry = []
+telemetry = [
+    "culprit-model/native-profile",
+    "culprit-mssql-portable/native-profile",
+    "culprit-postgres-portable/native-profile",
+    "culprit-yugabyte-portable/native-profile",
+    "culprit-mysql-portable/native-profile",
+    "culprit-sqlite-portable/native-profile",
+    "culprit-clickhouse-portable/native-profile",
+]
 test-support = []
 
 [dependencies]
 async-trait.workspace = true
 chrono.workspace = true
 culprit-model = { path = "../culprit-model", default-features = false }
+culprit-mssql-portable = { path = "../engines/mssql/portable", default-features = false }
+culprit-postgres-portable = { path = "../engines/postgres/portable", default-features = false }
+culprit-yugabyte-portable = { path = "../engines/yugabyte/portable", default-features = false }
+culprit-mysql-portable = { path = "../engines/mysql/portable", default-features = false }
+culprit-sqlite-portable = { path = "../engines/sqlite/portable", default-features = false }
+culprit-clickhouse-portable = { path = "../engines/clickhouse/portable", default-features = false }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
@@ -24,3 +38,6 @@ zeroize.workspace = true
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 stacker = "0.1.25"
+
+[dev-dependencies]
+culprit-portable-roster = { path = "../culprit-portable-roster", default-features = false }

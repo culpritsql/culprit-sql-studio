@@ -23,8 +23,8 @@ pub(super) fn engine_trend_context(source: &CollectionDescription) -> Option<Nat
     }
 }
 
-pub(super) fn supports_channel_trend(engine: crate::Engine, source_name: &str) -> bool {
-    engine == crate::Engine::Mysql && source_name == "mysql-replication-channels"
+pub(super) fn supports_channel_trend(engine: crate::EngineId, source_name: &str) -> bool {
+    engine == crate::engine_ids::MYSQL && source_name == "mysql-replication-channels"
 }
 
 pub(in crate::telemetry::replication_trends) fn member_reading_from_row(
@@ -32,7 +32,7 @@ pub(in crate::telemetry::replication_trends) fn member_reading_from_row(
     observation: &crate::Observation,
 ) -> Option<(String, String, ReplicationMemberIdentity, ReplicationMemberCounters)> {
     match &observation.body {
-        crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::MariadbGalera(
+        crate::ObservationBody::EngineId(crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::MariadbGalera(
             point,
         ))) => {
             let (node, cluster) = membership::galera_member(source, observation, point)?;
@@ -47,7 +47,7 @@ pub(in crate::telemetry::replication_trends) fn member_reading_from_row(
                 },
             ))
         }
-        crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(
+        crate::ObservationBody::EngineId(crate::facts::EngineFact::Mysql(
             crate::facts::MysqlFact::MysqlGroupReplication(point),
         )) => {
             let stats = membership::group_statistics(source, observation, point)?;

@@ -1,5 +1,5 @@
 use super::*;
-use crate::{DatabaseIdentity, Engine, MeasurementScope, ResetMarker, SourceState};
+use crate::{DatabaseIdentity, EngineId, MeasurementScope, ResetMarker, SourceState};
 
 fn sample(errors: Option<&str>, warnings: Option<&str>) -> StatementCounterSample {
     let mut totals = vec![StatementCounter {
@@ -35,7 +35,7 @@ fn snapshot(sample: StatementCounterSample) -> StatementCounterSnapshot {
         source: "native-counters".into(),
         context: Some(Box::new(NativeReadContext {
             target: DatabaseIdentity::server(
-                Engine::Mysql,
+                crate::engine_ids::MYSQL,
                 "private-schema-canary",
                 "private-route-canary.invalid",
                 3306,
@@ -137,7 +137,7 @@ fn missing_read_rows_preserve_original_counts_and_each_source_clock_and_namespac
 
 #[test]
 fn typed_node_membership_survives_opaque_sharing_without_reparsing_private_native_labels() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let mut point = sample(Some("9007199254740993"), Some("0"));
     let member = crate::engines::ysql_node_member("0123456789abcdef0123456789abcdef").unwrap();
     point.scope = MeasurementScope::Node;
@@ -146,9 +146,14 @@ fn typed_node_membership_survives_opaque_sharing_without_reparsing_private_nativ
     let mut input = snapshot(point);
     let context = input.context.as_mut().unwrap();
     // Existing sharing policy preserves logical database labels; opaque native qualifiers remain private.
-    context.target =
-        DatabaseIdentity::server(Engine::Yugabyte, "public-database", "private-route-canary.invalid", 5433, None)
-            .into();
+    context.target = DatabaseIdentity::server(
+        crate::engine_ids::YUGABYTE,
+        "public-database",
+        "private-route-canary.invalid",
+        5433,
+        None,
+    )
+    .into();
     context.partition =
         SourcePartition::InstanceLocal { member: Some(member), epoch: Some("private-process-canary".into()) };
     assert!(input.is_valid());
@@ -181,13 +186,13 @@ fn typed_node_membership_survives_opaque_sharing_without_reparsing_private_nativ
 
 #[test]
 fn export_admission_requires_the_original_typed_member_and_native_point_bounds() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let mut point = sample(Some("1"), Some("0"));
     point.scope = MeasurementScope::Node;
     point.member = crate::engines::ysql_node_member("0123456789abcdef0123456789abcdef");
     let mut input = snapshot(point);
     let context = input.context.as_mut().unwrap();
-    context.target = DatabaseIdentity::server(Engine::Yugabyte, "app", "fixture.invalid", 5433, None).into();
+    context.target = DatabaseIdentity::server(crate::engine_ids::YUGABYTE, "app", "fixture.invalid", 5433, None).into();
     context.partition = SourcePartition::InstanceLocal {
         member: crate::engines::ysql_node_member("0123456789abcdef0123456789abcdef"),
         epoch: Some("native-process".into()),
@@ -258,7 +263,7 @@ fn export_admission_requires_the_original_typed_member_and_native_point_bounds()
 
 #[test]
 fn a_streamed_point_requires_its_declared_dataset_and_native_lower_bound_before_final_enclosure() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let input = snapshot(sample(Some("1"), Some("0")));
     let context = input.context.as_ref().unwrap();
     let mut source = CollectionDescription {
@@ -340,13 +345,13 @@ fn a_streamed_point_requires_its_declared_dataset_and_native_lower_bound_before_
 
 #[test]
 fn acquired_counter_rows_use_their_native_member_clock_and_preserve_actual_read_role_separately() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let point = sample(Some("0"), None);
     let mut input = snapshot(point);
     let context = input.context.as_mut().unwrap();
     context.partition = SourcePartition::InstanceLocal {
         member: Some(SharedResourceIdentity {
-            engine: Engine::Mysql,
+            engine: crate::engine_ids::MYSQL,
             kind: SharedResourceKind::Instance,
             namespace: NativeIdentity::new("native-owner"),
             native: NativeIdentity::new("instance"),

@@ -113,9 +113,9 @@ impl WaitCounterSnapshot {
         })
     }
 
-    pub fn is_valid_for(&self, engine: crate::Engine) -> bool {
+    pub fn is_valid_for(&self, engine: crate::EngineId) -> bool {
         self.is_valid()
-            && (!is_mssql_pool_engine(engine)
+            && (!is_mssql_pool_engine(engine.clone())
                 || !self.observations.iter().any(|row| row.scope == crate::MeasurementScope::Pool)
                 || self.pool_current.is_some())
             && self
@@ -123,7 +123,7 @@ impl WaitCounterSnapshot {
                 .as_ref()
                 .and_then(ObservationReadContext::native)
                 .is_none_or(|context| context.target.engine() == engine)
-            && self.observations.iter().all(|row| row.is_valid_for(engine))
+            && self.observations.iter().all(|row| row.is_valid_for(engine.clone()))
     }
 }
 

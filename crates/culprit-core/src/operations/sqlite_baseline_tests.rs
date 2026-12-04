@@ -1,13 +1,13 @@
 use super::{SqliteFileHealth, compare};
 use crate::facts::sqlite::{file_health, set_file_health};
-use crate::{BaselinePurpose, DatabaseIdentity, DatabaseLocation, Engine, Snapshot};
+use crate::{BaselinePurpose, DatabaseIdentity, DatabaseLocation, EngineId, Snapshot};
 
 #[test]
 fn sqlite_baselines_keep_the_first_wal_read_and_clear_it_when_the_next_input_is_unknown() {
     let at = "2026-01-01T00:00:00Z";
     let mut previous: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/sqlite-demo.json")).unwrap();
     let identity = DatabaseIdentity {
-        engine: Engine::Sqlite,
+        engine: crate::engine_ids::SQLITE,
         database: previous.server.database.clone(),
         location: DatabaseLocation::File { path: "/fixture/catalog.sqlite".into() },
         incarnation: None,
@@ -18,8 +18,9 @@ fn sqlite_baselines_keep_the_first_wal_read_and_clear_it_when_the_next_input_is_
     previous.id = "prior-wal-scan".into();
     set_file_health(&mut previous, Some(SqliteFileHealth { wal_bytes: Some(11.0), before: None }));
     let mut duplicate = previous.observations.last().unwrap().clone();
-    let crate::ObservationBody::Engine(crate::facts::EngineFact::Sqlite(crate::facts::SqliteFact::FileHealth(health))) =
-        &mut duplicate.body
+    let crate::ObservationBody::EngineId(crate::facts::EngineFact::Sqlite(crate::facts::SqliteFact::FileHealth(
+        health,
+    ))) = &mut duplicate.body
     else {
         panic!("set_file_health must add a SQLite health observation");
     };

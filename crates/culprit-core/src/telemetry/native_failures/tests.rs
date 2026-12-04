@@ -14,7 +14,7 @@ fn row(position: u32) -> MysqlErrorLogObservation {
 
 fn resource() -> SharedResourceIdentity {
     SharedResourceIdentity {
-        engine: crate::Engine::Mysql,
+        engine: crate::engine_ids::MYSQL,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("fixture-native-server"),
         native: NativeIdentity::new("fixture-native-uuid"),
@@ -96,7 +96,7 @@ fn a_shared_diagnostic_record_cannot_acquire_member_database_or_pool_ownership()
         assert!(!observed.is_valid());
     }
     observed.resource.as_mut().unwrap().kind = SharedResourceKind::Instance;
-    observed.resource.as_mut().unwrap().engine = crate::Engine::Postgres;
+    observed.resource.as_mut().unwrap().engine = crate::engine_ids::POSTGRES;
     assert!(!observed.is_valid());
     observed.resource = None;
     assert!(observed.is_valid(), "unowned hosting context does not substitute a member database");
@@ -106,12 +106,12 @@ fn a_shared_diagnostic_record_cannot_acquire_member_database_or_pool_ownership()
 
 #[test]
 fn default_telemetry_export_omits_free_form_messages_before_authenticating_the_native_row() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let native = row(0);
     let record = TelemetryRecord::Operational(crate::Observation::sample(
         crate::source_id::NATIVE_FAILURES,
         native.key().unwrap(),
-        crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::MysqlErrorLog(
+        crate::ObservationBody::EngineId(crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::MysqlErrorLog(
             Box::new(native.clone()),
         ))),
     ));
@@ -138,7 +138,7 @@ fn default_telemetry_export_omits_free_form_messages_before_authenticating_the_n
     .unwrap();
     assert!(!serde_json::to_string(&exported).unwrap().contains("private-application-value-canary"));
     let TelemetryRecord::Operational(observation) = &exported.record else { panic!() };
-    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::MysqlErrorLog(safe))) =
+    let crate::ObservationBody::EngineId(crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::MysqlErrorLog(safe))) =
         &observation.body
     else {
         panic!()

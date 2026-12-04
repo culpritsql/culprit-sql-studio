@@ -7,7 +7,7 @@ mod replication;
 mod sequences;
 mod yugabyte;
 use super::*;
-use crate::{Engine, MeasurementScope, TerminationReason};
+use crate::{EngineId, MeasurementScope, TerminationReason};
 pub use postgres::PostgresCleanupPin;
 pub(in crate::telemetry) use postgres::PostgresCleanupRoster;
 pub use replication::{MysqlPurgedGtids, ReplicationIncident};

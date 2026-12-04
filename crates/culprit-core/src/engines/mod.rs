@@ -1,84 +1,54 @@
-//! Everything Culprit knows about each engine, one file per engine: its name, what it can answer, how it spells the SQL
-//! Culprit suggests ([`Dialect`]), and how it says what every check needs to say about it (applying a setting,
-//! refreshing statistics, what its statement statistics don't record). Checks ask the engine's [`Profile`] instead of
-//! matching the engine. A new engine adds a file here and an entry in the built-in profile table and an arm in [`native_spec`].
-//! Advice a single check gives for one engine (how to fix a spill on PostgreSQL) stays with that check.
-//!
-//! Its words are messages in the language catalogs (`core.engines.*`): what Rust asks for is said in the current
-//! language, and what the app reads (`app/src/gen/engines.json`, [`EngineFacts`]) are message keys, with ids its messages
-//! `select` on where another language's words agree with the engine's (its log, its planning step).
+//! Portable policy facade and source-owned native evidence.
 
-mod clickhouse;
+#[cfg(feature = "telemetry")]
+use crate::{key, t};
+
+pub(crate) mod clickhouse;
 #[cfg(feature = "telemetry")]
 mod existing_index;
 #[cfg(feature = "telemetry")]
 pub use existing_index::{ExistingIndexAdvice, ExistingIndexChange};
 mod inputs;
-mod legacy_facts;
-mod live_values;
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
 pub mod lookup_observer;
-mod mssql;
-mod mysql;
+pub(crate) mod mssql;
+pub(crate) mod mysql;
 mod native;
-pub use native::{NativeEngineSpec, native_spec};
-pub(crate) mod pg_identifiers;
-mod policy_values;
-mod postgres;
-mod presentation;
-mod products;
-pub(crate) mod profile;
-mod roster;
-mod sqlite;
-mod statement_metrics;
+pub(crate) mod postgres;
+#[cfg(all(test, feature = "telemetry"))]
+mod product_tests;
+#[cfg(test)]
+mod roster_tests;
+pub(crate) mod sqlite;
 #[cfg(all(test, feature = "telemetry"))]
 mod tests;
-mod timescale;
-mod yugabyte;
+#[cfg(test)]
+mod value_admission_tests;
+pub(crate) mod yugabyte;
 
-/// Named profiles for native code that already owns its dialect.
-pub(crate) mod native_policy {
-    pub(crate) fn mssql() -> &'static super::Profile {
-        &super::mssql::portable::PROFILE
-    }
-
-    pub(crate) fn postgres() -> &'static super::Profile {
-        &super::postgres::portable::PROFILE
-    }
-
-    pub(crate) fn mysql() -> &'static super::Profile {
-        &super::mysql::portable::PROFILE
-    }
-
-    #[cfg(feature = "telemetry")]
-    pub(crate) fn clickhouse() -> &'static super::Profile {
-        &super::clickhouse::portable::PROFILE
-    }
-}
-
-/// Stable ids used to classify owner-bearing saved variants. These aliases expose identity only.
-pub(crate) mod admission_ids {
-    #[cfg(feature = "telemetry")]
-    pub(crate) use crate::Engine::Clickhouse as CLICKHOUSE;
-    pub(crate) use crate::Engine::{
-        Mssql as MSSQL, Mysql as MYSQL, Postgres as POSTGRES, Sqlite as SQLITE, Yugabyte as YUGABYTE,
-    };
-
-    pub(crate) fn pg_format_owner(owner: &crate::EngineId) -> bool {
-        matches!(*owner, POSTGRES | YUGABYTE)
-    }
-
-    pub(crate) fn mssql_owner(owner: &crate::EngineId) -> bool {
-        *owner == MSSQL
-    }
-}
-
-pub use crate::dialect::grammar::SqlSyntax;
-pub use inputs::{EngineAccess, PlanPolicy, PlanView, ResolvedConnection, ResolvedServer};
+#[cfg(feature = "telemetry")]
+pub use culprit_model::WaitPolicyPeriod;
+pub(crate) use culprit_model::profile;
+pub use culprit_model::{Ability, Dialect, EngineAbilities, GrammarProfile, ServerInfo, SessionAction, wire_name};
+pub use culprit_model::{
+    CheckSupport, CleanupEvidence, Connect, ConnectionChurnDetail, ConnectionChurnFix, ConnectionChurnSpec,
+    ConstraintValidation, CounterResetBasis, CoverageInput, DatabaseProduct, DateCastIndexUse, Engine, EngineFacts,
+    EngineId, EngineRefusal, EvidencePresentation, HistogramStrategy, IndexWriteAccounting, LockCapture, LockHistory,
+    OnlineIndexDdlKind, ParallelCatalogSettings, ParallelWorkerRows, ParallelWorkerUnit, PartitionTail,
+    PlanCatalogNumbers, PlanCostInput, PlanCoverageWording, PlanFlavorLabel, PlanPolicy, PlanningStep,
+    ProductDescriptor, ProductFacts, Profile, QueryFamilyGrouping, ReadUnit, ReferencedKeyLockKind, Refusal,
+    ResolveResult, ResolvedEngine, ResolvedServer, Roster, RosterBuildError, ServerPolicyInput, SessionIdFormat,
+    SettingChange, SqlSyntax, StatementMetrics, StatisticsFreshness, StorageFileGrouping, StorageWaitComparison,
+    UnstableQueryGuidance, UuidStorage, ValueAdmissionError, WaitSampling, WriteLog, WriteRows,
+};
+pub(crate) use culprit_model::{IndexVisibility, TextSpec};
+#[cfg(all(test, feature = "telemetry"))]
+pub(crate) use culprit_mssql_portable::mssql_statement_keywords;
+pub use culprit_postgres_portable::TIMESCALE_FRESHNESS_OPTION;
+pub use inputs::{EngineAccess, PlanView, ResolvedConnection};
 #[cfg(feature = "telemetry")]
 pub use inputs::{ResolvedReport, ResolvedSnapshot};
-pub use live_values::{SessionIdFormat, WaitSampling};
 pub use mssql::QueryStoreReadMode;
 #[cfg(feature = "telemetry")]
 pub use mssql::integrity_check_age_days as mssql_integrity_check_age_days;
@@ -86,51 +56,59 @@ pub use mssql::integrity_check_age_days as mssql_integrity_check_age_days;
 pub use mysql::{
     activity_statement_identity as mysql_activity_statement_identity, wait_category as mysql_wait_category,
 };
+pub(crate) use native::native_spec_for_id;
+pub use native::{NativeEngineSpec, native_spec};
 #[cfg(feature = "telemetry")]
-pub(crate) use native::retained_settings_product_id;
-pub use policy_values::{
-    CheckSupport, CleanupEvidence, ConnectionChurnDetail, ConnectionChurnFix, ConnectionChurnSpec,
-    ConstraintValidation, CounterResetBasis, IndexWriteAccounting, LockCapture, LockHistory, OnlineIndexDdlKind,
-    PartitionTail, QueryFamilyGrouping, ReferencedKeyLockKind, ReplicaLagKind, SequenceAllocationAdvice, SettingChange,
-    StorageFileGrouping, StorageWaitComparison, UnstableQueryGuidance, UuidStorage,
-};
+pub(crate) use native::{recorded_capability_label, retained_settings_product_id};
 #[cfg(feature = "telemetry")]
 pub use postgres::activity_statement_identity as postgres_activity_statement_identity;
-pub use postgres::portable::TIMESCALE_FRESHNESS_OPTION;
-pub(crate) use presentation::TextSpec;
-pub use presentation::{Connect, EvidencePresentation, Refusal, StatisticsFreshness};
-pub(crate) use products::IndexVisibility;
-pub use products::{DatabaseProduct, ProductFacts};
-pub use products::{HistogramStrategy, ProductDescriptor};
-#[cfg(feature = "telemetry")]
-pub use profile::WaitPolicyPeriod;
-#[cfg(feature = "telemetry")]
-pub(crate) use profile::wait_per_unit;
-pub use profile::{
-    CoverageInput, DateCastIndexUse, ParallelCatalogSettings, ParallelWorkerRows, ParallelWorkerUnit,
-    PlanCatalogNumbers, PlanCostInput, PlanCoverageWording, PlanFlavorLabel, Profile, ServerPolicyInput,
-};
-pub use roster::{
-    EngineRefusal, ResolveResult, ResolvedEngine, Roster, RosterBuildError, ValueAdmissionError, builtin_roster,
-};
-pub use statement_metrics::{PlanningStep, ReadUnit, StatementMetrics, WriteLog, WriteRows};
 pub use yugabyte::node_member as ysql_node_member;
 pub use yugabyte::session_target as ysql_session_target;
 
-use std::collections::BTreeMap;
+pub mod ids {
+    pub use culprit_clickhouse_portable::ID as CLICKHOUSE;
+    pub use culprit_mssql_portable::ID as MSSQL;
+    pub use culprit_mysql_portable::ID as MYSQL;
+    pub use culprit_postgres_portable::ID as POSTGRES;
+    pub use culprit_sqlite_portable::ID as SQLITE;
+    pub use culprit_yugabyte_portable::ID as YUGABYTE;
+}
 
-use serde::{Deserialize, Serialize};
-use ts_rs::TS;
+pub(crate) mod admission_ids {
+    pub(crate) use super::ids::{CLICKHOUSE, MSSQL, MYSQL, POSTGRES, SQLITE, YUGABYTE};
 
-use crate::dialect::{Dialect, GrammarProfile};
-use crate::error::{Error, ErrorCode};
-use crate::i18n::{self, Arg};
-#[cfg(feature = "telemetry")]
-use crate::key;
-#[cfg(feature = "telemetry")]
-use crate::model::ServerInfo;
-use crate::model::{Ability, Engine, EngineAbilities, EngineId, SessionAction, wire_name};
-use crate::t;
+    pub(crate) fn pg_format_owner(owner: &crate::EngineId) -> bool {
+        *owner == POSTGRES || *owner == YUGABYTE
+    }
+
+    pub(crate) fn mssql_owner(owner: &crate::EngineId) -> bool {
+        *owner == MSSQL
+    }
+}
+
+/// The owner's portable profile for code that is already inside a native boundary.
+pub(crate) mod native_policy {
+    pub(crate) fn mssql() -> &'static super::Profile {
+        &culprit_mssql_portable::PROFILE
+    }
+    pub(crate) fn postgres() -> &'static super::Profile {
+        &culprit_postgres_portable::PROFILE
+    }
+    pub(crate) fn mysql() -> &'static super::Profile {
+        &culprit_mysql_portable::PROFILE
+    }
+    #[cfg(feature = "telemetry")]
+    pub(crate) fn clickhouse() -> &'static super::Profile {
+        &culprit_clickhouse_portable::PROFILE
+    }
+}
+
+pub(crate) use culprit_mssql_portable::filter_grammar as native_filter_grammar;
+
+pub fn mssql_statistics_target(sql: &str) -> Option<String> {
+    let readings = crate::sql::readings_for_grammar(sql, native_filter_grammar()).ok()?;
+    culprit_mssql_portable::mssql_statistics_target_for_readings(&readings)
+}
 
 /// Read-only catalog SQL in the engine's dialect. Column rows are schema, table, table kind, column and native type.
 #[derive(Clone, Copy)]
@@ -161,113 +139,3 @@ pub enum OperationalDashboard {
     ReplicaLag { empty_status: crate::TileStatus, empty_message: &'static str },
     ClickHouseSystemTables,
 }
-
-/// Everything the app needs to know about an engine without a connection: written to `app/src/gen/engines.json`.
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
-pub struct EngineFacts {
-    pub default_port: Option<u16>,
-    pub page_size_kb: Option<u32>,
-    pub evidence_presentation: EvidencePresentation,
-    pub partition_tail: PartitionTail,
-    pub label: String,
-    pub products: Vec<ProductFacts>,
-    pub abilities: EngineAbilities,
-    pub session_actions: Vec<SessionAction>,
-    pub session_id_format: SessionIdFormat,
-    pub waiting_state: String,
-    pub connect: Connect,
-    /// Message keys: what a scan of it can't establish.
-    pub limitations: Vec<String>,
-    /// The reason for every ability it lacks, by ability.
-    pub refusals: BTreeMap<String, Refusal>,
-    pub sql_syntax: SqlSyntax,
-    pub statement_metrics: StatementMetrics,
-    pub constraint_validation: ConstraintValidation,
-    pub cleanup_evidence: CleanupEvidence,
-    pub integrity_history_note: Option<String>,
-    pub wait_sampling: Option<WaitSampling>,
-    pub connection_security: Option<crate::ConnectionSecuritySpec>,
-    pub native_plan_extension: Option<String>,
-    pub native_plan_save_label: String,
-    pub native_plan_save_hint: String,
-    pub at_prefixed_compiled_parameters: bool,
-    pub primary_key_size_note: Option<String>,
-    pub distributed_query_workers: bool,
-}
-
-impl ResolvedEngine {
-    /// The app's engine facts derived from this admitted engine.
-    pub fn facts(self) -> EngineFacts {
-        build_engine_facts(self.spec())
-    }
-}
-
-fn build_engine_facts(spec: &Profile) -> EngineFacts {
-    let abilities = spec.abilities();
-    EngineFacts {
-        default_port: spec.default_port(),
-        page_size_kb: spec.page_size_kb(),
-        evidence_presentation: spec.evidence_presentation(),
-        connection_security: spec.connection_security(),
-        partition_tail: spec.partition_tail(),
-        products: spec.products().iter().map(legacy_facts::product_facts).collect(),
-        statement_metrics: spec.statement_metrics(),
-        constraint_validation: spec.constraint_validation(),
-        cleanup_evidence: spec.cleanup_evidence(),
-        integrity_history_note: spec.integrity_history_note().map(str::to_owned),
-        wait_sampling: spec.wait_sampling(),
-        sql_syntax: SqlSyntax::deserialize(serde::de::value::StrDeserializer::<serde::de::value::Error>::new(
-            spec.wire_sql_syntax,
-        ))
-        .expect("a built-in profile declares a known legacy browser wire tag"),
-        label: spec.label().into(),
-        abilities,
-        session_actions: spec.session_actions(),
-        session_id_format: spec.session_id_format(),
-        waiting_state: spec.waiting_state().into(),
-        connect: spec.connect(),
-        limitations: spec.limitation_keys().iter().map(|key| key.to_string()).collect(),
-        refusals: Ability::ALL
-            .into_iter()
-            .filter(|a| !abilities.has(*a))
-            .map(|a| (wire_name(&a), spec.refusal(a)))
-            .collect(),
-        native_plan_extension: spec.native_plan_extension().map(str::to_owned),
-        native_plan_save_label: spec.native_plan_save_label().to_owned(),
-        native_plan_save_hint: spec.native_plan_save_hint().to_owned(),
-        at_prefixed_compiled_parameters: spec.at_prefixed_compiled_parameters(),
-        primary_key_size_note: spec.primary_key_size_note().map(str::to_owned),
-        distributed_query_workers: spec.distributed_query_workers(),
-    }
-}
-
-fn refusal_error(profile: &Profile, ability: Ability) -> Error {
-    let r = profile.refusal(ability);
-    let id = wire_name(&ability);
-    let args = [("engine", Arg::from(profile.label())), ("ability", Arg::from(id.as_str()))];
-    let error = Error::new(ErrorCode::Unsupported, i18n::t(i18n::borrow_catalog_key(&r.message), &args));
-    match r.hint {
-        Some(hint) => error.with_hint(i18n::t(i18n::borrow_catalog_key(&hint), &args)),
-        None => error,
-    }
-}
-
-fn builtin_profile(id: EngineId) -> &'static Profile {
-    match id {
-        Engine::Mssql => &mssql::portable::PROFILE,
-        Engine::Postgres => &postgres::portable::PROFILE,
-        Engine::Yugabyte => &yugabyte::portable::PROFILE,
-        Engine::Mysql => &mysql::portable::PROFILE,
-        Engine::Sqlite => &sqlite::portable::PROFILE,
-        Engine::Clickhouse => &clickhouse::portable::PROFILE,
-    }
-}
-
-pub(crate) fn native_filter_grammar() -> &'static GrammarProfile {
-    &mssql::portable::GRAMMAR
-}
-
-#[cfg(all(test, feature = "telemetry"))]
-pub(crate) use mssql::portable::mssql_statement_keywords;
-pub use mssql::portable::mssql_statistics_target;

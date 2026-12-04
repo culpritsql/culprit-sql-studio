@@ -19,7 +19,7 @@ impl TransactionMetadataContinuation {
             && matches!(&self.previous.native_key, NativeRecordIdentity::Operational { source, .. }
                 if source == POSTGRES_TRANSACTION_METADATA_SOURCE)
             && self.request.is_valid()
-            && self.request.target.engine() == crate::Engine::Postgres
+            && self.request.target.engine() == crate::engine_ids::POSTGRES
             && self.request.database_writable.is_some()
             && self.previous.capture != self.request.parent.capture
             && self.request.original.wait.as_ref().and_then(|wait| wait.class) == Some(self.mechanism.class())
@@ -67,7 +67,7 @@ impl TransactionMetadataContinuation {
         let Some((reference, row)) = rows.next() else {
             return false;
         };
-        let crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
+        let crate::ObservationBody::EngineId(crate::facts::EngineFact::Postgres(
             crate::facts::PostgresFact::PostgresTransactionMetadata(point),
         )) = &row.body
         else {

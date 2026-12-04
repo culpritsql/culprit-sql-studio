@@ -58,11 +58,10 @@ fn independent_quantile_bounds_are_not_rewritten_by_statement_extrema() {
 }
 
 /// The app reads each engine's facts (abilities, session actions, the reasons it refuses) from the engine files
-/// themselves: written next to the generated types (`cargo test -p culprit-core`), so the browser demo and every
-/// view answer as the engine does and can't drift from it.
+/// themselves. The roster writes this file and Core checks the frozen wire order.
 #[test]
-fn engine_facts_are_exported_for_the_app() {
-    let roster = crate::builtin_roster();
+fn ordered_roster_facts_match_the_parent_wire_file() {
+    let roster = culprit_portable_roster::builtin_roster();
     let table: std::collections::BTreeMap<String, crate::engines::EngineFacts> =
         roster.engines().map(|engine| (wire_name(&engine.id()), engine.facts())).collect();
     assert_eq!(table.len(), roster.engines().len());
@@ -89,7 +88,6 @@ fn engine_facts_are_exported_for_the_app() {
     let text = serde_json::to_string_pretty(&InOrder(&roster)).expect("facts") + "\n";
     assert_eq!(text, include_str!("tests/engine_facts_parent.json"));
     if let Ok(dir) = std::env::var("TS_RS_EXPORT_DIR") {
-        std::fs::write(std::path::Path::new(&dir).join("engines.json"), text).expect("app/src/gen/engines.json");
         let source_ids =
             serde_json::to_string_pretty(&crate::source_id::exported_catalog()).expect("source-ids") + "\n";
         std::fs::write(std::path::Path::new(&dir).join("source-ids.json"), source_ids)
@@ -102,16 +100,16 @@ fn statement_and_sampling_semantics_cover_every_engine_and_round_trip() {
     use crate::engines::{EngineFacts, WaitSampling};
     use crate::i18n::t;
     let cases = [
-        (Engine::Mssql, "Compiling", Some("Rows per run"), "log", Some(WaitSampling::Counters)),
-        (Engine::Postgres, "Planning", Some("Rows changed per run"), "WAL", Some(WaitSampling::Sessions)),
-        (Engine::Yugabyte, "Planning", Some("Rows changed per run"), "log", Some(WaitSampling::Sessions)),
-        (Engine::Mysql, "Planning", None, "log", Some(WaitSampling::Counters)),
-        (Engine::Sqlite, "Planning", Some("Rows returned per run"), "log", None),
-        (Engine::Clickhouse, "Planning", None, "log volume", None),
+        (crate::engine_ids::MSSQL, "Compiling", Some("Rows per run"), "log", Some(WaitSampling::Counters)),
+        (crate::engine_ids::POSTGRES, "Planning", Some("Rows changed per run"), "WAL", Some(WaitSampling::Sessions)),
+        (crate::engine_ids::YUGABYTE, "Planning", Some("Rows changed per run"), "log", Some(WaitSampling::Sessions)),
+        (crate::engine_ids::MYSQL, "Planning", None, "log", Some(WaitSampling::Counters)),
+        (crate::engine_ids::SQLITE, "Planning", Some("Rows returned per run"), "log", None),
+        (crate::engine_ids::CLICKHOUSE, "Planning", None, "log volume", None),
     ];
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     assert!(
-        roster.engines().map(crate::ResolvedEngine::id).eq(cases.map(|case| case.0)),
+        roster.engines().map(|owner| owner.id()).eq(cases.each_ref().map(|case| case.0.clone())),
         "Declare the semantics of each new engine explicitly"
     );
     for (engine, planning, rows, log, sampling) in cases {

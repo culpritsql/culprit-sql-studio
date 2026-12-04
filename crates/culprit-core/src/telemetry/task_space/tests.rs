@@ -27,7 +27,7 @@ fn snapshot() -> TaskSpaceSnapshot {
     }
 }
 fn checked() -> TaskSpaceObservation {
-    let roster = crate::Roster::new([crate::Engine::Mssql]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
     let mut row = observation();
     row.before_check =
         Some(TaskRequestCheck { observed_at: "2026-11-13T10:00:00.3Z".into(), state: TaskRequestState::SameStatement });
@@ -35,7 +35,7 @@ fn checked() -> TaskSpaceObservation {
         Some(TaskRequestCheck { observed_at: "2026-11-13T10:00:00.7Z".into(), state: TaskRequestState::SameStatement });
     row.request.as_mut().unwrap().statement = crate::telemetry::DefinitionPayload::sql_with_grammar(
         "SELECT value FROM dbo.orders WHERE id=42",
-        crate::test_support::engine(&roster, &crate::Engine::Mssql).grammar(),
+        crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).grammar(),
     );
     row.statement_identity = Some(NativeIdentity::new("native-sql-handle"));
     row.plan_identity = Some(NativeIdentity::new("native-plan-handle"));
@@ -171,8 +171,8 @@ fn ordinary_task_redaction_preserves_native_client_context_and_redacts_only_qual
     let mut row = checked();
     row.request.as_mut().unwrap().client =
         Some(ActivityClient { application: Some("native-label".into()), user: None, host: None });
-    let redaction_roster = crate::Roster::new([crate::Engine::Mssql]).unwrap();
-    row.redact_for_grammar(redaction_roster.require(&crate::Engine::Mssql).unwrap().grammar());
+    let redaction_roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
+    row.redact_for_grammar(redaction_roster.require(&crate::engine_ids::MSSQL).unwrap().grammar());
     assert_eq!(row.request.as_ref().unwrap().client.as_ref().unwrap().application.as_deref(), Some("native-label"));
     assert!(
         matches!(&row.request.as_ref().unwrap().statement, DefinitionPayload::Available {text,..} if !text.contains("42"))
@@ -186,9 +186,9 @@ fn task_outer_source_and_key_are_bound_and_payload_inventory_points_to_the_exact
     let observation = crate::Observation::sample(
         row.source.clone(),
         row.key().unwrap(),
-        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::TaskSpace(Box::new(
-            row,
-        )))),
+        crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::TaskSpace(
+            Box::new(row),
+        ))),
     );
     assert!(observation.is_valid());
     let mut wrong = observation.clone();
@@ -209,7 +209,7 @@ fn task_outer_source_and_key_are_bound_and_payload_inventory_points_to_the_exact
 
 #[test]
 fn snapshot_sharing_sanitizes_task_client_and_sql_without_changing_collected_counter_evidence() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let mut scan: crate::Snapshot =
         serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
     let mut row = checked();

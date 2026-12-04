@@ -76,7 +76,7 @@ fn analyze_focus(
             &TelemetryRecord::Operational(crate::Observation::sample(
                 row.observation.source.clone(),
                 row.observation.key()?,
-                crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWait(
+                crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWait(
                     Box::new(row.observation.clone()),
                 ))),
             )),

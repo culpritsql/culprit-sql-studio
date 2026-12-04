@@ -40,7 +40,7 @@ impl MssqlRelationalInputProof {
 }
 fn execution_scope(point: &MssqlCurrentExecutionProfilePoint) -> Result<String> {
     if !point.context.has_qualified_local_owner()
-        || point.context.target.engine() != crate::Engine::Mssql
+        || point.context.target.engine() != crate::engine_ids::MSSQL
         || point.context.database_writable.is_none()
         || !CurrentRequestWorkProfile::MssqlRequest.accepts_focus(&point.focus)
         || !focused_request_original_scope_matches(&point.focus, &point.context)

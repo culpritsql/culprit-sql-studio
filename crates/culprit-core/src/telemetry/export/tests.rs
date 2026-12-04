@@ -1,12 +1,12 @@
 use super::*;
 use crate::events::{EventKind, EventSource};
-use crate::{Actionability, Category, Confidence, Engine, Finding, Severity, Subject, SubjectKind};
+use crate::{Actionability, Category, Confidence, EngineId, Finding, Severity, Subject, SubjectKind};
 
 #[test]
 fn normalization_defenses_require_the_source_for_activity_checkpoint_and_derived_rows() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let source = CollectionDescription {
-        target: DatabaseIdentity::server(Engine::Postgres, "shop", "fixture.invalid", 5432, None).into(),
+        target: DatabaseIdentity::server(crate::engine_ids::POSTGRES, "shop", "fixture.invalid", 5432, None).into(),
         partition: SourcePartition::Target,
         source: "fixture".into(),
         continuity: SourceContinuity::Unverified,

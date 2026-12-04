@@ -30,7 +30,7 @@ impl CompilerAdmissionSnapshot {
                     && keys.insert(&row.key)
                     && match &row.body {
                         crate::ObservationBody::CounterSet(_) => CompilerGatewayFacts::from_observation(row).is_ok(),
-                        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+                        crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
                             crate::facts::MssqlFact::CompilerWaiter(waiter),
                         )) => self.context.as_ref().is_some_and(|context| {
                             ObservationBounds::new(&context.observed_from, &context.observed_until)
@@ -48,7 +48,7 @@ impl CompilerAdmissionSnapshot {
                 .filter(|row| {
                     matches!(
                         row.body,
-                        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+                        crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
                             crate::facts::MssqlFact::CompilerWaiter(_)
                         ))
                     )

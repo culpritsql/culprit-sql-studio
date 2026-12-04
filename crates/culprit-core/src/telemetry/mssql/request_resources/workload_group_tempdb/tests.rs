@@ -130,7 +130,8 @@ fn unavailable_layout_native_null_no_stored_limit_and_zero_setting_are_not_inter
 
 #[test]
 fn raw_original_admission_requires_the_same_known_mssql_instance_scope_and_native_read_clock() {
-    let roster = crate::Roster::new([crate::Engine::Mssql, crate::Engine::Postgres]).unwrap();
+    let roster =
+        culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL, crate::engine_ids::POSTGRES]).unwrap();
     let grant = grant();
     let original = context();
     let capture = CaptureIdentity { observation_id: "original-tempdb-group".into(), revision: None };
@@ -167,15 +168,16 @@ fn raw_original_admission_requires_the_same_known_mssql_instance_scope_and_nativ
             }
             "engine" => {
                 context.target =
-                    DatabaseIdentity::server(crate::Engine::Postgres, "sample", "fixture.invalid", 5432, None).into();
+                    DatabaseIdentity::server(crate::engine_ids::POSTGRES, "sample", "fixture.invalid", 5432, None)
+                        .into();
                 let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut context.partition else {
                     unreachable!()
                 };
-                member.engine = crate::Engine::Postgres;
+                member.engine = crate::engine_ids::POSTGRES;
             }
             "database" => {
                 context.target =
-                    DatabaseIdentity::server(crate::Engine::Mssql, "other-database", "fixture.invalid", 1433, None)
+                    DatabaseIdentity::server(crate::engine_ids::MSSQL, "other-database", "fixture.invalid", 1433, None)
                         .into();
             }
             "clock" => {
@@ -197,7 +199,7 @@ fn raw_original_admission_requires_the_same_known_mssql_instance_scope_and_nativ
         if invalid == "engine" {
             assert!(!grant.fits_source(&source));
         }
-        let owner_id = if invalid == "engine" { crate::Engine::Postgres } else { crate::Engine::Mssql };
+        let owner_id = if invalid == "engine" { crate::engine_ids::POSTGRES } else { crate::engine_ids::MSSQL };
         if invalid == "engine" {
             let owner = roster.require(&source.target.engine()).unwrap();
             let native = row.for_export(&source, owner.spec()).expect_err(invalid);

@@ -1,6 +1,5 @@
 //! PostgreSQL relation lock tags, modes, and point-in-time blocker snapshots.
 use super::*;
-use crate::Engine;
 use crate::blocking::NativeBlockingOwnerContext;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -167,7 +166,7 @@ impl PostgresLockPoint {
             && self.blockers.iter().map(|owner| &owner.native_pid).collect::<BTreeSet<_>>().len() == self.blockers.len()
     }
     pub fn accepts_source(&self, source: &CollectionDescription) -> bool {
-        source.target.engine() == Engine::Postgres
+        source.target.engine() == crate::engine_ids::POSTGRES
             && source.observation.focused_blocking_result().is_some()
             && source.observation.activity().is_some_and(|snapshot| {
                 ObservationBounds::new(&snapshot.observed_from, &snapshot.observed_until)

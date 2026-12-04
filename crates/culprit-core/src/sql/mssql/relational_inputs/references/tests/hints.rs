@@ -114,9 +114,9 @@ fn hints_never_repair_hidden_scope_ambiguous_aliases_or_invalid_join_shapes() {
 
 #[test]
 fn the_existing_lexer_retains_exact_literal_fragments_and_all_other_views_keep_their_safety_policy() {
-    let roster = crate::builtin_roster();
-    let mssql_grammar = crate::test_support::engine(&roster, &Engine::Mssql).grammar();
-    let postgres_grammar = crate::test_support::engine(&roster, &Engine::Postgres).grammar();
+    let roster = culprit_portable_roster::builtin_roster();
+    let mssql_grammar = crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).grammar();
+    let postgres_grammar = crate::test_support::engine(&roster, &crate::engine_ids::POSTGRES).grammar();
     use crate::sql::lexer::{literal_fragments_for_grammar, literal_free_readings_for_grammar};
     assert_eq!(
         literal_fragments_for_grammar("USE HINT(/*'not a literal'*/'QUERY_PLAN_PROFILE')", mssql_grammar),

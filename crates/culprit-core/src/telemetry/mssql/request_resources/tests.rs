@@ -2,10 +2,10 @@ use super::*;
 
 pub(super) fn context(at: &str) -> NativeReadContext {
     NativeReadContext {
-        target: DatabaseIdentity::server(crate::Engine::Mssql, "sample", "fixture.invalid", 1433, None).into(),
+        target: DatabaseIdentity::server(crate::engine_ids::MSSQL, "sample", "fixture.invalid", 1433, None).into(),
         partition: SourcePartition::InstanceLocal {
             member: Some(SharedResourceIdentity {
-                engine: crate::Engine::Mssql,
+                engine: crate::engine_ids::MSSQL,
                 kind: SharedResourceKind::Node,
                 namespace: NativeIdentity::new("fixture-logical-database"),
                 native: NativeIdentity::new("fixture-native-member"),
@@ -145,7 +145,7 @@ fn request_memory_capture_binds_associated_database_context_without_assigning_un
     };
     assert!(captured.is_valid());
     captured.context.target =
-        DatabaseIdentity::server(crate::Engine::Mssql, "other-database", "fixture.invalid", 1433, None).into();
+        DatabaseIdentity::server(crate::engine_ids::MSSQL, "other-database", "fixture.invalid", 1433, None).into();
     assert!(captured.context.is_valid());
     assert!(!captured.is_valid(), "a valid native read cannot relabel a request from another database");
 
@@ -187,8 +187,8 @@ fn resource_ids_remain_native_and_export_payloads_and_redaction_use_the_existing
     assert_eq!(fields.len(), 1);
     let json = serde_json::json!({"record": &record});
     assert_eq!(json.pointer(fields[0].pointer.as_ref()).unwrap(), &serde_json::to_value(fields[0].payload).unwrap());
-    let redaction_roster = crate::Roster::new([crate::Engine::Mssql]).unwrap();
-    value.redact_for_grammar(redaction_roster.require(&crate::Engine::Mssql).unwrap().grammar());
+    let redaction_roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
+    value.redact_for_grammar(redaction_roster.require(&crate::engine_ids::MSSQL).unwrap().grammar());
     assert_eq!(
         value.request.as_ref().unwrap().client.as_ref().unwrap().application.as_deref(),
         Some("application-name")
@@ -201,7 +201,7 @@ fn resource_ids_remain_native_and_export_payloads_and_redaction_use_the_existing
 
 #[test]
 fn sharing_request_memory_removes_client_identity_and_literals_without_changing_the_collected_evidence() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let mut snapshot: crate::Snapshot =
         serde_json::from_str(include_str!("../../../../../../fixtures/mssql-demo.json")).unwrap();
     let mut value = grant();

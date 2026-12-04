@@ -62,7 +62,7 @@ pub(super) fn maintenance_fits_source(
 
 pub(super) fn maintenance_matches_result(
     valid: bool,
-    engine: crate::Engine,
+    engine: crate::EngineId,
     actor: &ActivityKey,
     statement: Option<&NativeIdentity>,
     observed_at: &str,

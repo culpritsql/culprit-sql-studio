@@ -100,7 +100,7 @@ impl MssqlDatabaseFile {
     }
 
     pub(in crate::telemetry) fn fits_target(&self, target: &CollectionTarget) -> bool {
-        target.engine() == crate::Engine::Mssql
+        target.engine() == crate::engine_ids::MSSQL
             && target.database().is_some_and(|database| database.database == self.database)
     }
 
@@ -114,7 +114,7 @@ pub(in crate::telemetry) fn database_file_observation<'a>(
     target: &CollectionTarget,
 ) -> Option<(&'a str, Option<&'a str>)> {
     match body {
-        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+        crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
             crate::facts::MssqlFact::MssqlDatabaseFile(file),
         )) if file.fits_target(target) => Some((&file.observed_at, Some(file.database.as_str()))),
         _ => None,
@@ -127,7 +127,7 @@ pub(in crate::telemetry) fn is_shared_tempdb_log_owner(context: &NativeReadConte
         && matches!(
             (&context.target, &context.partition),
             (CollectionTarget::Shared(owner), SourcePartition::InstanceLocal { member: Some(member), .. })
-                if owner.engine == crate::Engine::Mssql
+                if owner.engine == crate::engine_ids::MSSQL
                     && owner.kind == SharedResourceKind::Instance
                     && owner == member
         )

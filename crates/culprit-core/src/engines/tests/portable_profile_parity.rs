@@ -18,14 +18,14 @@ const LOCALES: &[(&str, &str)] = &[
 
 #[derive(Serialize, Deserialize, Debug, PartialEq)]
 struct Answer {
-    engine: Engine,
+    engine: EngineId,
     method: String,
     case: String,
     value: Value,
 }
 
 // Keep case inputs and serialized answers stable when changing the dispatch behind this adapter.
-use crate::engines::legacy_facts::product_facts;
+use crate::engines::ProductFacts;
 use crate::engines::profile::{PlanCostInput, Profile, TypeParameters, WaitPolicyPeriod};
 
 macro_rules! shared_answers {
@@ -208,7 +208,7 @@ impl AnswerSource for Profile {
     server_answers!(profile_server_answers);
 
     fn product(&self, recorded: &str) -> Option<ProductFacts> {
-        Profile::product(self, recorded).map(product_facts)
+        Profile::product(self, recorded).map(ProductFacts::from)
     }
 
     fn plan_work_threshold(
@@ -232,9 +232,10 @@ impl AnswerSource for Profile {
     }
 }
 
-fn server_cases(engine: Engine) -> Vec<(&'static str, ServerInfo)> {
-    let roster = crate::builtin_roster();
-    let source = super::server(engine, crate::test_support::engine(&roster, &engine).label(), "unknown", vec![]);
+fn server_cases(engine: EngineId) -> Vec<(&'static str, ServerInfo)> {
+    let roster = culprit_portable_roster::builtin_roster();
+    let source =
+        super::server(engine.clone(), crate::test_support::engine(&roster, &engine).label(), "unknown", vec![]);
     let mut cases = vec![("unrecognized-version", source.clone())];
     for (name, product, version) in [
         ("mysql-just-before-invisible", "MySQL", "5.7.44-log"),
@@ -434,21 +435,21 @@ fn capture(owner: crate::ResolvedEngine, spec: &(impl AnswerSource + ?Sized)) ->
     answer!(wait_log_category_meaning);
     answer!(wait_log_category_gist);
 
-    record_table_answers(engine, spec, &mut rows);
-    record_sql_answers(engine, spec, &mut rows);
-    record_server_answers(engine, spec, &mut rows);
+    record_table_answers(engine.clone(), spec, &mut rows);
+    record_sql_answers(engine.clone(), spec, &mut rows);
+    record_server_answers(engine.clone(), spec, &mut rows);
     rows
 }
 
 struct Recorder<'a> {
-    engine: Engine,
+    engine: EngineId,
     rows: &'a mut Vec<Answer>,
 }
 
 impl Recorder<'_> {
     fn record(&mut self, method: &str, case: impl Into<String>, value: impl Serialize) {
         self.rows.push(Answer {
-            engine: self.engine,
+            engine: self.engine.clone(),
             method: method.into(),
             case: case.into(),
             value: serde_json::to_value(value).expect("serializable portable answer"),
@@ -456,7 +457,7 @@ impl Recorder<'_> {
     }
 }
 
-fn record_table_answers(engine: Engine, spec: &(impl AnswerSource + ?Sized), rows: &mut Vec<Answer>) {
+fn record_table_answers(engine: EngineId, spec: &(impl AnswerSource + ?Sized), rows: &mut Vec<Answer>) {
     let mut record = Recorder { engine, rows };
     for key in [
         "culpritaggregatefreshness",
@@ -543,7 +544,7 @@ fn record_table_answers(engine: Engine, spec: &(impl AnswerSource + ?Sized), row
     }
 }
 
-fn record_sql_answers(engine: Engine, spec: &(impl AnswerSource + ?Sized), rows: &mut Vec<Answer>) {
+fn record_sql_answers(engine: EngineId, spec: &(impl AnswerSource + ?Sized), rows: &mut Vec<Answer>) {
     let mut record = Recorder { engine, rows };
     for command in ["", "SELECT", "SET X=1", "reset", "discard", "DISCARD", "reset all"] {
         record.record("session_advice", format!("{command:?}"), spec.session_advice(command));
@@ -706,9 +707,9 @@ fn record_sql_answers(engine: Engine, spec: &(impl AnswerSource + ?Sized), rows:
     }
 }
 
-fn record_server_answers(engine: Engine, spec: &(impl AnswerSource + ?Sized), rows: &mut Vec<Answer>) {
+fn record_server_answers(engine: EngineId, spec: &(impl AnswerSource + ?Sized), rows: &mut Vec<Answer>) {
     let mut record = Recorder { engine, rows };
-    let servers = server_cases(engine);
+    let servers = server_cases(engine.clone());
     let native = &servers[0].1;
     let signal_keys = [
         "batch-requests",
@@ -875,7 +876,7 @@ fn setting_parts(change: SettingChange) -> (String, Option<String>) {
 
 fn transcript(locale: &str) -> Vec<Answer> {
     crate::i18n::scope(locale, || {
-        let roster = crate::builtin_roster();
+        let roster = culprit_portable_roster::builtin_roster();
         let mut rows: Vec<_> = roster.engines().flat_map(|engine| capture(engine, engine.spec())).collect();
         for engine in roster.engines() {
             let policy = engine.plan_policy();
@@ -970,7 +971,7 @@ fn encode(rows: &[Answer]) -> String {
     let mut json = String::from("[\n");
     for (index, row) in rows.iter().enumerate() {
         if index != 0 {
-            if row.engine == Engine::Mssql
+            if row.engine == crate::engine_ids::MSSQL
                 && (matches!(
                     row.method.as_str(),
                     "infer_unqualified_catalog_objects" | "tables_dataset_proves_statistics_coverage"
@@ -1008,29 +1009,29 @@ fn all_portable_answers_match_baseline() {
 
 #[test]
 fn complete_admitted_tables_dataset_statistics_coverage_matrix() {
-    for engine in crate::builtin_roster().engines() {
-        let expected = matches!(engine.id(), Engine::Postgres | Engine::Yugabyte);
+    for engine in culprit_portable_roster::builtin_roster().engines() {
+        let expected = matches!(engine.id(), owner if owner == crate::engine_ids::POSTGRES || owner == crate::engine_ids::YUGABYTE);
         assert_eq!(engine.tables_dataset_proves_statistics_coverage(), expected, "{engine}");
     }
 }
 
 #[test]
 fn table_write_counters_unavailable_with_replica_marker_matrix() {
-    for engine in crate::builtin_roster().engines() {
-        let expected = engine.id() == Engine::Postgres;
+    for engine in culprit_portable_roster::builtin_roster().engines() {
+        let expected = engine.id() == crate::engine_ids::POSTGRES;
         assert_eq!(engine.replica_table_write_counters_unavailable(), expected, "{engine}");
     }
 }
 
 #[test]
 fn portable_answer_table_covers_profile_accessors() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     // These helpers and post-trait policies have their own callers and pins.
     const OUTSIDE_TRANSCRIPT: &[&str] = &[
         "character_types_share_fk_text_family",
         "compilation_recheck_directive",
         "explain_aggregate_run_variation",
-        "grammar", // The reading and read-admission pins exercise Engine::grammar().
+        "grammar", // The reading and read-admission pins exercise EngineId::grammar().
         "nested_loop_conditions_support_cross_join_inference",
         "preserve_subplan_references",
         "read_safety",

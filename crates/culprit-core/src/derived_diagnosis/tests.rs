@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    DatabaseIdentity, Engine, MeasurementScope,
+    DatabaseIdentity, EngineId, MeasurementScope,
     events::{EventKind, EventSource},
 };
 
@@ -75,7 +75,7 @@ fn display() -> DerivedDisplayContext {
     }
 }
 fn database() -> DatabaseIdentity {
-    DatabaseIdentity::server(Engine::Mssql, "app", "fixture.invalid", 1433, None)
+    DatabaseIdentity::server(crate::engine_ids::MSSQL, "app", "fixture.invalid", 1433, None)
 }
 pub(crate) fn incident() -> DerivedIncident {
     let reference = reference("original");
@@ -244,7 +244,7 @@ fn empty_evaluation_keeps_approved_labels_and_unknown_names_after_serialization(
 }
 #[test]
 fn local_output_is_not_a_native_recipe_and_unknown_target_never_becomes_current_authority() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     assert!(TelemetryCollection::DerivedDiagnosis.is_local_output());
     assert!(TelemetryCollection::Diagnostics.is_local_output());
     assert!(!TelemetryCollection::Activity.is_local_output());
@@ -277,7 +277,7 @@ fn local_output_is_not_a_native_recipe_and_unknown_target_never_becomes_current_
     wrong_scope.entry.target_scope = MeasurementScope::Server;
     row.database = Some(
         IncidentDatabaseSelector::from_route(&DatabaseIdentity::server(
-            Engine::Mssql,
+            crate::engine_ids::MSSQL,
             "foreign",
             "fixture.invalid",
             1433,
@@ -322,8 +322,8 @@ fn change_export_redacts_direct_words_without_changing_original_event_identity_o
     };
     let id = change.change.id.clone();
     let at = change.change.at.clone();
-    let redaction_roster = crate::Roster::new([Engine::Mssql]).unwrap();
-    change.redact_for_grammar(redaction_roster.require(&Engine::Mssql).unwrap().grammar());
+    let redaction_roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
+    change.redact_for_grammar(redaction_roster.require(&crate::engine_ids::MSSQL).unwrap().grammar());
     assert!(!change.change.title.text().contains("private-change-canary"));
     assert_eq!(change.change.id, id);
     assert_eq!(change.change.at, at);
@@ -431,7 +431,7 @@ fn missing_context_selection_changes_analysis_identity_without_turning_a_retry_i
 
 #[test]
 fn established_actor_roles_require_their_typed_native_identity_and_never_promote_observed_sql() {
-    let roster = crate::Roster::new([Engine::Mssql]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
     let owner = ActivityWaitOwner::Session { id: "43".into(), generation: Some("native-owner-generation".into()) };
     let culprit = DerivedIncidentQuery {
         causal_role: Some(DerivedCausalRole::new(DerivedCausalRoleKind::NativeBlockingOwner)),
@@ -451,7 +451,7 @@ fn established_actor_roles_require_their_typed_native_identity_and_never_promote
     assert_eq!(decoded, row);
     row.culprit_queries[0].sql = crate::telemetry::DefinitionPayload::sql_with_grammar(
         "SELECT 'observed-current-only'",
-        crate::test_support::engine(&roster, &Engine::Mssql).grammar(),
+        crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).grammar(),
     );
     assert!(!row.is_valid(), "a native blocking actor does not prove the statement that acquired the lock");
     row.culprit_queries = vec![culprit.clone()];
@@ -554,8 +554,8 @@ fn derived_change_redaction_preserves_saved_catalog_authority_and_raw_detail_whi
         .detail("native SELECT N'private-detail-canary'")
         .between("2026-11-21T09:00:00Z"),
     };
-    let redaction_roster = crate::Roster::new([Engine::Mssql]).unwrap();
-    row.redact_for_grammar(redaction_roster.require(&Engine::Mssql).unwrap().grammar());
+    let redaction_roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
+    row.redact_for_grammar(redaction_roster.require(&crate::engine_ids::MSSQL).unwrap().grammar());
     let encoded = serde_json::to_vec(&row).unwrap();
     assert!(!String::from_utf8(encoded.clone()).unwrap().contains("private-event-canary"));
     assert!(!String::from_utf8(encoded.clone()).unwrap().contains("private-detail-canary"));
@@ -618,14 +618,14 @@ fn zero_job_events_keep_the_single_original_assessment_and_cannot_impersonate_a_
 
 #[test]
 fn shared_worker_query_retains_member_and_native_database_label_without_target_or_sql_causal_authority() {
-    let roster = crate::Roster::new([Engine::Mssql]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
     let actor = ActivityKey {
         session: NativeActivityIdentity { id: "42".into(), generation: "native-login".into() },
         request: Some(NativeActivityIdentity { id: "0".into(), generation: "native-request".into() }),
         transaction: None,
     };
     let member = SharedResourceIdentity {
-        engine: Engine::Mssql,
+        engine: crate::engine_ids::MSSQL,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("native-server"),
         native: NativeIdentity::new("native-instance"),
@@ -649,7 +649,7 @@ fn shared_worker_query_retains_member_and_native_database_label_without_target_o
     assert!(copy.identity.as_ref().unwrap().shared_scope_label().unwrap().contains("foreign <db>"));
     query.sql = crate::telemetry::DefinitionPayload::sql_with_grammar(
         "SELECT 1",
-        crate::test_support::engine(&roster, &Engine::Mssql).grammar(),
+        crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).grammar(),
     );
     assert!(!query.is_valid(), "resource assignment never proves acquiring SQL");
     query.sql = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };

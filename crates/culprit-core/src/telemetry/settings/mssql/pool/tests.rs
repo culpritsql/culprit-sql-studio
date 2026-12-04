@@ -1,10 +1,10 @@
 use super::*;
-use crate::{Engine, MeasurementScope, SourceState};
+use crate::{EngineId, MeasurementScope, SourceState};
 
 fn source() -> CollectionDescription {
     CollectionDescription {
         target: CollectionTarget::Shared(SharedResourceIdentity {
-            engine: Engine::Mssql,
+            engine: crate::engine_ids::MSSQL,
             kind: SharedResourceKind::Pool,
             namespace: NativeIdentity::new("logical-server").qualified("kind", "azure-sql-logical-server"),
             native: NativeIdentity::new("original-pool"),
@@ -28,7 +28,7 @@ fn source() -> CollectionDescription {
                         database
                     },
                     elastic_pool: Some(SharedResourceIdentity {
-                        engine: Engine::Mssql,
+                        engine: crate::engine_ids::MSSQL,
                         kind: SharedResourceKind::Pool,
                         namespace: NativeIdentity::new("logical-server").qualified("kind", "azure-sql-logical-server"),
                         native: NativeIdentity::new("original-pool"),
@@ -66,7 +66,7 @@ fn setting(name: &str, value: Option<&str>) -> SettingObservation {
 }
 #[test]
 fn original_pool_membership_and_current_point_keep_nullable_zero_configuration_and_native_units() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let source = source();
     assert!(source.partition_is_consistent());
     for name in MSSQL_POOL_SETTING_NAMES {
@@ -142,7 +142,7 @@ fn native_member_guids_selected_point_role_and_clock_are_required_without_target
         match mutation {
             "engine" => {
                 let CollectionTarget::Shared(pool) = &mut value.target else { panic!() };
-                pool.engine = Engine::Postgres;
+                pool.engine = crate::engine_ids::POSTGRES;
             }
             "pool" => {
                 let CollectionTarget::Shared(pool) = &mut value.target else { panic!() };
@@ -231,7 +231,7 @@ fn plain_snapshot_and_omitted_nullable_point_cannot_assert_pool_membership() {
 }
 
 fn member_database(server: &str) -> crate::DatabaseIdentity {
-    crate::DatabaseIdentity::server(Engine::Mssql, "recorded-member", server, 1433, None)
+    crate::DatabaseIdentity::server(crate::engine_ids::MSSQL, "recorded-member", server, 1433, None)
 }
 
 #[test]

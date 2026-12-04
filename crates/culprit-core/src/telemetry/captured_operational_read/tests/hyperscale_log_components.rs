@@ -4,7 +4,7 @@ use crate::telemetry::MssqlDataset;
 fn component_read() -> CapturedOperationalRead {
     let point: HyperscaleLogComponent =
         serde_json::from_str(include_str!("../../mssql/hyperscale_log_components/tests/component.json")).unwrap();
-    let mut database = crate::DatabaseIdentity::server(Engine::Mssql, "app", "fixture.invalid", 1433, None);
+    let mut database = crate::DatabaseIdentity::server(crate::engine_ids::MSSQL, "app", "fixture.invalid", 1433, None);
     database.incarnation = Some(point.database_incarnation.clone());
     let source = CollectionDescription {
         target: database.into(),
@@ -22,7 +22,7 @@ fn component_read() -> CapturedOperationalRead {
     let row = crate::Observation::sample(
         HYPERSCALE_LOG_COMPONENTS_SOURCE,
         point.key().unwrap(),
-        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+        crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
             crate::facts::MssqlFact::HyperscaleLogComponent(Box::new(point)),
         )),
     );
@@ -78,7 +78,7 @@ fn component_scope_role_clock_body_and_original_position_are_never_repaired() {
                 header.observed_until = "2026-11-18T12:00:00.000000010Z".into();
             }
             "native-clock" => {
-                let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+                let crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
                     crate::facts::MssqlFact::HyperscaleLogComponent(point),
                 )) = &mut changed.observations[0].body
                 else {
@@ -87,7 +87,7 @@ fn component_scope_role_clock_body_and_original_position_are_never_repaired() {
                 point.last_reported_time_without_offset = None;
             }
             "role" => {
-                let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+                let crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
                     crate::facts::MssqlFact::HyperscaleLogComponent(point),
                 )) = &mut changed.observations[0].body
                 else {
@@ -96,7 +96,7 @@ fn component_scope_role_clock_body_and_original_position_are_never_repaired() {
                 point.role = 255;
             }
             "body" => {
-                let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+                let crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
                     crate::facts::MssqlFact::HyperscaleLogComponent(point),
                 )) = &mut changed.observations[0].body
                 else {

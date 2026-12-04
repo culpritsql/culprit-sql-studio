@@ -11,20 +11,20 @@ pub(super) fn condition_from_record(
             DiagnosticSourceKind::NativeFailures,
             TelemetryRecord::Operational(crate::Observation {
                 body:
-                    crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::MysqlErrorLog(
-                        row,
-                    ))),
+                    crate::ObservationBody::EngineId(crate::facts::EngineFact::Mysql(
+                        crate::facts::MysqlFact::MysqlErrorLog(row),
+                    )),
                 ..
             }),
-        ) if source.target.engine() == crate::Engine::Mysql && row.priority == "Error" => {
+        ) if source.target.engine() == crate::engine_ids::MYSQL && row.priority == "Error" => {
             Some(DiagnosticOriginalCondition::MysqlError)
         }
         _ => None,
     }
 }
 
-pub(super) fn supports_retained_or_native_failures(engine: crate::Engine) -> bool {
-    engine == crate::Engine::Mysql
+pub(super) fn supports_retained_or_native_failures(engine: crate::EngineId) -> bool {
+    engine == crate::engine_ids::MYSQL
 }
 
 impl crate::telemetry::MysqlDataset {

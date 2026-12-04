@@ -47,7 +47,7 @@ pub struct MssqlPoolSettingsMembership {
 impl MssqlPoolSettingsMembership {
     pub fn is_valid(&self) -> bool {
         self.database.comparison(&self.database).allows_comparison()
-            && self.database.engine == crate::Engine::Mssql
+            && self.database.engine == crate::engine_ids::MSSQL
             && self.database.incarnation.as_ref() == self.member.qualifiers.get("logical_database_guid")
             && self.elastic_pool_error.is_none_or(|error| {
                 matches!(error, crate::ErrorCode::Unsupported | crate::ErrorCode::PermissionDenied)
@@ -55,7 +55,7 @@ impl MssqlPoolSettingsMembership {
             })
             && self.elastic_pool.as_ref().is_none_or(|pool| {
                 pool.is_valid()
-                    && pool.engine == crate::Engine::Mssql
+                    && pool.engine == crate::engine_ids::MSSQL
                     && pool.kind == SharedResourceKind::Pool
                     && pool.namespace.id == self.member.id
                     && pool.namespace.qualifiers.get("kind").map(String::as_str) == Some("azure-sql-logical-server")

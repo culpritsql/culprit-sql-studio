@@ -2,7 +2,7 @@ use super::*;
 use crate::telemetry::MssqlDataset;
 fn context() -> NativeReadContext {
     let member = SharedResourceIdentity {
-        engine: Engine::Mssql,
+        engine: crate::engine_ids::MSSQL,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("native-machine"),
         native: NativeIdentity::new("native-instance"),
@@ -174,9 +174,9 @@ fn only_three_declared_cpu_populations_and_exact_instance_scope_accept_original_
     assert!(cpu_profile_observation_fits(&row, &source));
     let mut wrong = source.clone();
     let CollectionTarget::Shared(target) = &mut wrong.target else { panic!() };
-    target.engine = Engine::Postgres;
+    target.engine = crate::engine_ids::POSTGRES;
     let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut wrong.partition else { panic!() };
-    member.engine = Engine::Postgres;
+    member.engine = crate::engine_ids::POSTGRES;
     assert!(!cpu_profile_header_is_valid(&wrong));
     assert!(!cpu_profile_observation_fits(&row, &wrong));
     let mut unknown = source.clone();

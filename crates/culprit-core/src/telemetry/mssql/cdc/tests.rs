@@ -46,7 +46,7 @@ fn row(point: MssqlCdcObservation) -> TelemetryRecord {
     TelemetryRecord::Operational(crate::Observation::sample(
         point.source(),
         point.key().unwrap(),
-        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlCdc(Box::new(
+        crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlCdc(Box::new(
             point,
         )))),
     ))
@@ -68,7 +68,7 @@ fn native_permission_boundary_and_null_status_remain_explicit() {
 }
 #[test]
 fn raw_export_binds_vendor_dataset_original_owner_and_native_bounds() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let original = point();
     let source = description(&original);
     let capture = CaptureIdentity { observation_id: "cdc-original".into(), revision: None };
@@ -120,11 +120,11 @@ fn raw_export_binds_vendor_dataset_original_owner_and_native_bounds() {
     }
     let mut foreign = original.clone();
     let CollectionTarget::Database(database) = &mut foreign.context.target else { unreachable!() };
-    database.engine = crate::Engine::Postgres;
+    database.engine = crate::engine_ids::POSTGRES;
     let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut foreign.context.partition else {
         unreachable!()
     };
-    member.engine = crate::Engine::Postgres;
+    member.engine = crate::engine_ids::POSTGRES;
     assert!(foreign.context.has_qualified_local_owner());
     assert!(!foreign.is_valid(), "coherent local ownership is not SQL Server evidence");
     let mut unknown = original.clone();
@@ -139,7 +139,7 @@ fn raw_export_binds_vendor_dataset_original_owner_and_native_bounds() {
 }
 #[test]
 fn original_position_preserves_duplicate_errors_without_cross_capture_event_identity() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let mut point = point();
     point.data = MssqlCdcData::Error(MssqlCdcError {
         session_id: 0,

@@ -5,7 +5,7 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::model::{Engine, Environment};
+use crate::model::{EngineId, Environment};
 
 /// One database at a glance.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
@@ -13,7 +13,7 @@ use crate::model::{Engine, Environment};
 #[derive(crate::EngineOwners)]
 pub struct Dashboard {
     pub connection: String,
-    pub engine: Engine,
+    pub engine: EngineId,
     /// "PostgreSQL 15.17", "MariaDB 11.8.9".
     pub product: String,
     pub database: String,

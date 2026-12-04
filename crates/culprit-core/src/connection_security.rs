@@ -3,8 +3,6 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-mod descriptor;
-#[cfg(not(target_family = "wasm"))]
 mod exclusive_ca_hint;
 #[cfg(not(target_family = "wasm"))]
 mod raw_mode;
@@ -12,8 +10,9 @@ mod raw_mode;
 mod refusal_hint;
 mod review;
 pub(crate) mod route;
-pub use descriptor::{ConnectionSecurityMode, ConnectionSecuritySpec};
+pub use culprit_model::connection_security::{ConnectionSecurityMode, ConnectionSecuritySpec};
 pub use review::{ConnectionReview, ReviewedTlsMode};
+pub use route::ConnectionSecuritySpecExt;
 
 #[cfg(test)]
 use crate::{AuthKind, ConnectionSpec};
@@ -36,9 +35,7 @@ pub struct ConnectionSecurityInfo {
     pub requires_verified_tls: bool,
 }
 
-fn normalized(value: &str) -> String {
-    value.trim().to_ascii_lowercase().replace([' ', '-', '_'], "")
-}
+use culprit_model::connection_security::normalized;
 
 #[cfg(test)]
 mod tests;

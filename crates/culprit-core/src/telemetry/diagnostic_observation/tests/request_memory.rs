@@ -16,7 +16,7 @@ pub(super) fn memory_frame(
     rows: Vec<ActivityObservation>,
     complete: bool,
 ) -> (CollectionDescription, DiagnosticCaptureRef, Vec<(DiagnosticEvidenceRef, ActivityObservation)>) {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let (mut source, mut input, rows) = super::frame(sequence, rows, complete);
     source.partition = SourcePartition::InstanceLocal {
         member: Some(SharedResourceIdentity {
@@ -143,7 +143,7 @@ fn references(
     input: &DiagnosticCaptureRef,
     observations: Vec<ExecutionGrantObservation>,
 ) -> Vec<(DiagnosticEvidenceRef, ExecutionGrantObservation)> {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     observations
         .into_iter()
         .enumerate()
@@ -219,7 +219,7 @@ fn a_typed_execution_grant_wait_creates_a_question_without_parsing_native_wait_n
 
 #[test]
 fn an_exact_waiting_or_granted_point_explains_the_original_request_without_claiming_recovery_or_an_owner() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let observed = observe(&memory_frame(1, vec![memory_actor()], true), None);
     for granted in [false, true] {
         let (source, input, mut rows) = captured(focus(&observed), RequestMemoryMembership::Observed);
@@ -374,7 +374,7 @@ fn a_restored_resolved_but_owed_episode_can_reconstruct_its_exact_middle_parent(
 
 #[test]
 fn a_grant_with_another_generation_or_statement_cannot_bind_even_with_the_same_session_request_numbers() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let observed = observe(&memory_frame(1, vec![memory_actor()], true), None);
     let (source, input, rows) = captured(focus(&observed), RequestMemoryMembership::Observed);
     let (_, result) = source.observation.focused_request_memory_result().unwrap();

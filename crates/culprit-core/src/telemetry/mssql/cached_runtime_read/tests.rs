@@ -63,7 +63,7 @@ fn read() -> CachedRuntimeRead {
         observations: vec![crate::Observation::sample(
             "native-plan-cache",
             runtime.context.identity.key().unwrap(),
-            crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+            crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
                 crate::facts::MssqlFact::MssqlCachedRuntime(Box::new(runtime)),
             )),
         )],
@@ -76,7 +76,7 @@ fn exact_cache_entry_values_and_native_context_survive_without_an_archive_receip
     assert!(read.is_valid());
     let decoded: CachedRuntimeRead = serde_json::from_slice(&serde_json::to_vec(&read).unwrap()).unwrap();
     assert_eq!(decoded, read);
-    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlCachedRuntime(
+    let crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlCachedRuntime(
         runtime,
     ))) = &decoded.observations[0].body
     else {
@@ -112,7 +112,7 @@ fn missing_body_is_a_read_gap_and_never_rewrites_the_original_native_count() {
 fn a_query_hash_never_collapses_distinct_entries_or_repairs_a_duplicate_native_key() {
     let mut read = read();
     let mut next = read.observations[0].clone();
-    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlCachedRuntime(
+    let crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlCachedRuntime(
         runtime,
     ))) = &mut next.body
     else {
@@ -158,7 +158,7 @@ fn foreign_facts_undeclared_sources_and_impossible_rosters_are_rejected() {
             }
             "scope" => {
                 let CollectionTarget::Database(database) = &mut read.description.target else { panic!() };
-                database.engine = crate::Engine::Postgres;
+                database.engine = crate::engine_ids::POSTGRES;
                 read.description.partition = SourcePartition::Target;
                 assert!(
                     read.description.partition_is_consistent(),
@@ -187,7 +187,7 @@ fn read_reference_changes_with_native_scope_and_clock_but_is_not_counter_continu
     let original = read();
     let key = original.read_key().unwrap();
     let mut changed = original.clone();
-    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlCachedRuntime(
+    let crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlCachedRuntime(
         runtime,
     ))) = &mut changed.observations[0].body
     else {
@@ -221,7 +221,7 @@ fn snapshot(read: CachedRuntimeRead) -> crate::Snapshot {
 
 #[test]
 fn sharing_keeps_native_numbers_and_masks_reader_scope_and_unknown_labels_idempotently() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let mut read = read();
     let CollectionTarget::Database(database) = &mut read.description.target else { panic!() };
     database.location = crate::DatabaseLocation::Server {
@@ -243,7 +243,7 @@ fn sharing_keeps_native_numbers_and_masks_reader_scope_and_unknown_labels_idempo
     };
     header.sources[0].source = "private-cache-native-label".into();
     read.observations[0].source = "private-cache-native-label".into();
-    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlCachedRuntime(
+    let crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlCachedRuntime(
         runtime,
     ))) = &mut read.observations[0].body
     else {
@@ -274,13 +274,13 @@ fn sharing_keeps_native_numbers_and_masks_reader_scope_and_unknown_labels_idempo
 
 #[test]
 fn invalid_original_rows_are_withheld_before_masking_and_the_explicit_gap_survives_sharing_again() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     for malformed_key in [false, true] {
         let mut read = read();
         if malformed_key {
             read.observations[0].key = digest(b"changed-original-key");
         } else {
-            read.observations[0].body = crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+            read.observations[0].body = crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
                 crate::facts::MssqlFact::SuspectPageHistory(Box::new(MssqlSuspectPageHistory {
                     database: "shop".into(),
                     native_database_id: "7".into(),
@@ -311,7 +311,7 @@ fn invalid_original_rows_are_withheld_before_masking_and_the_explicit_gap_surviv
 
 #[test]
 fn private_source_label_masking_collisions_withhold_the_carrier_instead_of_overwriting_a_point() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let mut read = read();
     let original_label = "private-cache-source-collision";
     let masked_label = format!("redacted-{}", digest(original_label.as_bytes()));

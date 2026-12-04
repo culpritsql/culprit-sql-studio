@@ -2,13 +2,14 @@
 
 use super::*;
 #[cfg(feature = "telemetry")]
+#[cfg(feature = "telemetry")]
 use crate::Fix;
 #[cfg(feature = "telemetry")]
 mod execution_profile;
 #[cfg(feature = "telemetry")]
 mod performance_counters;
-pub(super) mod portable;
-use crate::dialect::{IndexKeys, NewIndex, Online, included, unique};
+use culprit_mssql_portable as portable;
+pub use culprit_mssql_portable::ID;
 #[cfg(feature = "telemetry")]
 pub(super) use portable::PRIMARY_PRODUCT;
 
@@ -23,7 +24,109 @@ const EDITOR_CATALOG: EditorCatalogQueries = EditorCatalogQueries {
     supplemental: None,
 };
 
+#[cfg(feature = "telemetry")]
+const ARCHIVE_PLACEHOLDERS: &[&str] = crate::source_id::archive_sources![
+    crate::source_id::TABLES,
+    crate::source_id::INDEXES,
+    crate::source_id::COLUMNS,
+    crate::source_id::FOREIGN_KEYS,
+    crate::source_id::STATISTICS,
+    crate::source_id::CONSTRAINTS,
+    crate::source_id::CHECK_CONSTRAINTS,
+    crate::source_id::OBJECTS,
+    crate::source_id::TRIGGERS,
+    crate::source_id::PARTITIONS,
+    crate::source_id::RETAINED_PLANS,
+    crate::telemetry::MSSQL_AGENT_JOBS_SOURCE,
+    crate::telemetry::MSSQL_AGENT_STEPS_SOURCE,
+    crate::telemetry::MSSQL_AGENT_HISTORY_SOURCE,
+    crate::telemetry::MSSQL_AGENT_CONTEXT_SOURCE,
+    crate::telemetry::MSSQL_BACKUP_HISTORY_SOURCE,
+    crate::telemetry::MSSQL_TABLE_MEMORY_SOURCE,
+    crate::telemetry::MSSQL_COLUMNSTORE_ROWGROUPS_SOURCE,
+    crate::telemetry::MSSQL_FULL_TEXT_POPULATIONS_SOURCE,
+    crate::telemetry::MSSQL_CHANGE_FEED_STATUS_SOURCE,
+    crate::telemetry::MSSQL_CHANGE_FEED_SCANS_SOURCE,
+    crate::telemetry::MSSQL_CHANGE_FEED_ERRORS_SOURCE,
+    crate::telemetry::MSSQL_CDC_STATUS_SOURCE,
+    crate::telemetry::MSSQL_CDC_SCANS_SOURCE,
+    crate::telemetry::MSSQL_CDC_ERRORS_SOURCE,
+    crate::telemetry::MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE,
+    crate::telemetry::MSSQL_CPU_NODES_SOURCE,
+    crate::telemetry::MSSQL_MEMORY_NODES_SOURCE,
+    crate::telemetry::MSSQL_POOL_SETTINGS_SOURCE,
+    crate::telemetry::INSTANCE_RESOURCES_SOURCE,
+    crate::telemetry::MSSQL_CPU_POOLS_SOURCE,
+    crate::telemetry::MSSQL_CPU_HISTORY_SOURCE,
+    crate::source_id::WORKLOAD,
+    crate::source_id::QUERY_STORE,
+    crate::source_id::QUERY_WAITS,
+    crate::source_id::PLAN_CACHE,
+    crate::source_id::QUERY_COSTS,
+    crate::source_id::QUERY_COMPILATION,
+    crate::telemetry::CONFIGURED_LOG_RATES_SOURCE,
+    crate::telemetry::HYPERSCALE_LOG_COMPONENTS_SOURCE,
+    crate::telemetry::DATABASE_PROPERTIES_SOURCE,
+    crate::source_id::QUERY_FAMILIES,
+    crate::source_id::PLAN_CACHE_USE,
+    crate::source_id::MISSING_INDEXES,
+    crate::source_id::FORWARDED_FETCHES,
+    crate::source_id::TUNING,
+    crate::source_id::INDEX_CONTENTION,
+    crate::source_id::INDEX_OPERATIONS,
+    crate::source_id::SETTINGS,
+    crate::source_id::DATABASE_SETTINGS,
+    crate::source_id::SCOPED_SETTINGS,
+    crate::source_id::SERVER_SETTINGS,
+    crate::source_id::QUERY_STORE_SETTINGS,
+    crate::source_id::WAITS,
+    crate::source_id::WAIT_TOTALS,
+    crate::source_id::PROCESSOR_TOPOLOGY,
+    crate::source_id::MEMORY_CLERKS,
+    crate::source_id::TEMPDB_METADATA_MEMORY,
+    crate::source_id::MEMORY_FAILURES,
+    crate::source_id::NATIVE_FAILURES,
+    crate::source_id::SCHEDULERS,
+    crate::source_id::CURRENT_REQUEST_MEMORY,
+    crate::source_id::MSSQL_CURRENT_REQUEST_WORK,
+    crate::source_id::CURRENT_EXECUTION_PROFILE,
+    crate::source_id::READABLE_SECONDARY_RECOVERY,
+    crate::source_id::CACHE_ENTRY_MEMORY,
+    crate::source_id::PAGE_WAIT_TARGETS,
+    crate::source_id::TASK_SPACE,
+    crate::source_id::PERFORMANCE_COUNTERS,
+    crate::source_id::RESOURCES,
+    crate::source_id::POOL_RESOURCES,
+    crate::source_id::RESOURCE_USE,
+    crate::source_id::OPEN_TRANSACTIONS,
+    crate::source_id::PENDING_GRANTS,
+    crate::source_id::WORKER_QUEUE,
+    crate::source_id::COMPILATION_QUEUE,
+    crate::source_id::COMPILATION_GATEWAYS,
+    crate::source_id::VERSION_STORE,
+    crate::source_id::PERSISTENT_VERSION_STORE,
+    crate::source_id::TUNING_OPTIONS,
+    crate::source_id::TUNING_RECOMMENDATIONS,
+    crate::source_id::FORCED_PLANS,
+    crate::source_id::QUERY_HINTS,
+    crate::source_id::GRANTS,
+    crate::source_id::FILE_LATENCY,
+    crate::source_id::SESSIONS,
+    crate::source_id::LOGINS,
+    crate::source_id::REPLICATION,
+    crate::source_id::LOG_CAPACITY,
+    crate::source_id::FILE_CAPACITY,
+    crate::source_id::TEMP_CAPACITY,
+    crate::source_id::SEQUENCE_CAPACITY,
+    crate::source_id::SUSPECT_PAGES,
+    crate::source_id::DEADLOCKS,
+];
+
 impl NativeEngineSpec for Mssql {
+    #[cfg(feature = "telemetry")]
+    fn archive_placeholder_sources(&self) -> &'static [&'static str] {
+        ARCHIVE_PLACEHOLDERS
+    }
     #[cfg(feature = "telemetry")]
     fn snapshot_opt_in_sources(&self, opt_in: crate::SnapshotOptIn) -> &'static [&'static str] {
         use crate::telemetry::{
@@ -220,8 +323,8 @@ impl NativeEngineSpec for Mssql {
     fn modify_existing_index(&self, change: &ExistingIndexChange<'_>) -> ExistingIndexAdvice {
         let portable = &portable::PROFILE;
         let existing = change.index;
-        let target = self.qualified(&[&existing.schema, &existing.table]);
-        let name = self.quote(&existing.name);
+        let target = portable::PROFILE.dialect().qualified(&[&existing.schema, &existing.table]);
+        let name = portable::PROFILE.dialect().quote(&existing.name);
         let add = change.missing();
         if existing.is_disabled && (add.is_empty() || existing.is_clustered || existing.is_primary_key) {
             let online =
@@ -237,11 +340,12 @@ impl NativeEngineSpec for Mssql {
             .columns
             .iter()
             .map(|k| match k.strip_suffix(" DESC") {
-                Some(column) => format!("{} DESC", self.quote(column)),
-                None => self.quote(k),
+                Some(column) => format!("{} DESC", portable::PROFILE.dialect().quote(column)),
+                None => portable::PROFILE.dialect().quote(k),
             })
             .collect();
-        let all_include: Vec<String> = existing.include.iter().chain(add).map(|c| self.quote(c)).collect();
+        let all_include: Vec<String> =
+            existing.include.iter().chain(add).map(|c| portable::PROFILE.dialect().quote(c)).collect();
         let mut options = vec!["DROP_EXISTING = ON"];
         if portable.supports_online_rebuild(portable.server_policy(change.server)) {
             options.push("ONLINE = ON");
@@ -340,49 +444,6 @@ impl NativeEngineSpec for Mssql {
             }
         };
         vec![sentences.join(" ")]
-    }
-}
-
-impl Dialect for Mssql {
-    fn quote(&self, ident: &str) -> String {
-        format!("[{}]", ident.replace(']', "]]"))
-    }
-
-    fn create_index_with_keys(&self, index: &NewIndex, key_source: IndexKeys<'_>) -> Option<String> {
-        let mut sql = format!(
-            "CREATE {}NONCLUSTERED INDEX {}\n    ON {} ({})",
-            unique(index),
-            self.quote(index.name),
-            index.target,
-            key_source.render(self, index, false)
-        );
-        let include = included(self, index);
-        if !include.is_empty() {
-            sql.push_str(&format!("\n    INCLUDE ({})", include.join(", ")));
-        }
-        if let Some(filter) = index.filter {
-            sql.push_str(&format!("\n    WHERE {filter}"));
-        }
-        match index.online {
-            Online::Yes => sql.push_str("\n    WITH (ONLINE = ON);"),
-            Online::No => sql.push(';'),
-            Online::Unknown => sql.push_str(
-                ";\n-- Add WITH (ONLINE = ON) on Enterprise or Azure SQL to keep the table available while it builds.",
-            ),
-        }
-        Some(sql)
-    }
-
-    fn drop_index(&self, schema: &str, table: &str, index: &str) -> String {
-        format!("DROP INDEX {} ON {};", self.quote(index), self.qualified(&[schema, table]))
-    }
-
-    fn refresh_statistics(&self, target: &str) -> Option<String> {
-        Some(format!("UPDATE STATISTICS {target};"))
-    }
-
-    fn end_session(&self, session: &str) -> Option<String> {
-        Some(format!("KILL {session};"))
     }
 }
 

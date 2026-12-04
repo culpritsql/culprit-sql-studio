@@ -1,6 +1,6 @@
 //! Positive request-level evidence from YugabyteDB's local active-session-history samples.
 use super::*;
-use crate::{Engine, MeasurementScope};
+use crate::{EngineId, MeasurementScope};
 use std::collections::BTreeMap;
 
 pub const YSQL_ASH_SOURCE: &str = "yb_active_session_history";
@@ -131,7 +131,7 @@ impl YsqlStorageWaitEvidence {
         let node = ysql_operational_node(&header.source)?;
         let fields = &point.properties;
         if row.source != YSQL_ASH_SOURCE
-            || header.target.engine() != Engine::Yugabyte
+            || header.target.engine() != crate::engine_ids::YUGABYTE
             || header.target.database().is_none()
             || header.partition != SourcePartition::Target
             || point.scope != MeasurementScope::Node

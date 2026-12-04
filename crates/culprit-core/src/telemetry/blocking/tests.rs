@@ -1,6 +1,6 @@
 use super::super::activity_frame::tests as frames;
 use super::*;
-use crate::{Engine, MeasurementScope};
+use crate::{EngineId, MeasurementScope};
 
 mod maintenance;
 
@@ -20,7 +20,7 @@ pub(crate) fn fixture(
     });
     let partition = SourcePartition::InstanceLocal {
         member: Some(SharedResourceIdentity {
-            engine: Engine::Mssql,
+            engine: crate::engine_ids::MSSQL,
             kind: SharedResourceKind::Instance,
             namespace: NativeIdentity::new("native-lineage"),
             native: NativeIdentity::new("native-member"),
@@ -107,7 +107,7 @@ fn borrowed(rows: &[ActivityObservation]) -> Vec<ActivityFrameRow<'_>> {
 
 #[test]
 fn qualified_native_frame_preserves_every_owner_and_unresolved_prepared_transaction() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let (source, result, rows) = fixture(true);
     let frame = ActivityFrameEvidence::new(&source, &borrowed(&rows), true).unwrap();
     assert!(result.accepts_frame(&frame));
@@ -303,7 +303,7 @@ fn native_lock_wait_without_a_duration_plans_one_question_and_a_timed_symptom_do
 }
 
 fn current_references(source: &CollectionDescription, rows: &[ActivityObservation]) -> Vec<DiagnosticEvidenceRef> {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let capture = CaptureIdentity {
         observation_id: "later-focused-blocking-native-read".into(),
         revision: Some(CaptureRevision {
@@ -335,7 +335,7 @@ fn current_references(source: &CollectionDescription, rows: &[ActivityObservatio
 
 #[test]
 fn a_genuinely_qualified_original_plans_one_question_and_retains_every_explanation_receipt() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let (source, result, mut rows) = fixture(true);
     rows[0].wait.as_mut().unwrap().owners.retain(|owner| matches!(owner, ActivityWaitOwner::Session { .. }));
     let (original, checkpoint) = original_checkpoint(&result.focus);
@@ -425,7 +425,7 @@ fn unverified_original_scope_never_becomes_a_matched_incident_through_later_curr
 
 #[test]
 fn final_disappearance_and_unknown_owners_preserve_owed_history_without_recovery_or_borrowed_context() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let (mut source, focus_result, rows) = fixture(true);
     let (_, checkpoint) = original_checkpoint(&focus_result.focus);
     let SourceObservation::Activity { header: Some(ActivityCaptureHeader::FocusedBlocking { result }), .. } =
@@ -479,7 +479,7 @@ fn final_disappearance_and_unknown_owners_preserve_owed_history_without_recovery
 
 #[test]
 fn typed_graph_keys_survive_decoration_when_known_and_unknown_owners_share_a_display_pid() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let (source, result, mut rows) = fixture(true);
     rows[0].wait.as_mut().unwrap().owners.retain(|owner| matches!(owner, ActivityWaitOwner::Session { .. }));
     rows[1].key.request = rows[0].key.request.clone();
@@ -522,7 +522,7 @@ fn typed_graph_keys_survive_decoration_when_known_and_unknown_owners_share_a_dis
 
 #[test]
 fn a_same_session_relationship_keeps_both_requests_but_never_selects_an_owner_request_or_completes_analysis() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let (mut source, _, mut rows) = fixture(true);
     let waiter = rows[0].key.session.clone();
     rows[0].wait.as_mut().unwrap().owners =

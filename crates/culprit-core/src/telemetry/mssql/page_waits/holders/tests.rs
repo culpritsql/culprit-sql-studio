@@ -201,7 +201,8 @@ fn task_request_member_role_database_mapping_and_clock_tampering_cannot_borrow_o
             "role" => changed.database_writable = None,
             _ => {
                 changed.target =
-                    crate::DatabaseIdentity::server(crate::Engine::Mssql, "other", "fixture.invalid", 1433, None).into()
+                    crate::DatabaseIdentity::server(crate::engine_ids::MSSQL, "other", "fixture.invalid", 1433, None)
+                        .into()
             }
         }
         assert!(!focus.accepts_observation(&changed, &value), "{field}");

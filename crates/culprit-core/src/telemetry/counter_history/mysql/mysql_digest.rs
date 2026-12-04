@@ -8,7 +8,7 @@ pub(in crate::telemetry) const MYSQL_DIGEST_CAPTURE: &str =
     "mysql-performance_schema.events_statements_summary_by_digest";
 
 pub(in crate::telemetry::counter_history) fn is_capture(source: &CollectionDescription) -> bool {
-    source.target.engine() == crate::Engine::Mysql
+    source.target.engine() == crate::engine_ids::MYSQL
         && source.target.database().is_some()
         && source.source == MYSQL_DIGEST_CAPTURE
         && matches!(

@@ -1,5 +1,5 @@
 use super::*;
-use crate::{Engine, Result};
+use crate::{EngineId, Result};
 
 fn comparable<T>(result: Result<T>) -> std::result::Result<T, serde_json::Value> {
     result.map_err(|error| serde_json::to_value(error).unwrap())
@@ -49,7 +49,7 @@ fn scoped_lexical_readers_match_saved_entries() {
     ]
     .into_iter()
     .map(|index| answers[index]);
-    for owner in crate::builtin_roster().engines() {
+    for owner in culprit_portable_roster::builtin_roster().engines() {
         let engine = owner.id();
         let grammar = owner.grammar();
         for sql in [
@@ -112,7 +112,7 @@ fn scoped_statement_admission_matches_saved_entries() {
         .cycle()
         .take(108)
         .map(|index| answers[index]);
-    for owner in crate::builtin_roster().engines() {
+    for owner in culprit_portable_roster::builtin_roster().engines() {
         let engine = owner.id();
         let grammar = owner.grammar();
         for sql in [
@@ -180,7 +180,7 @@ fn scoped_statement_inspection_matches_saved_entries() {
     ]
     .into_iter()
     .map(|index| answers[index]);
-    for owner in crate::builtin_roster().engines() {
+    for owner in culprit_portable_roster::builtin_roster().engines() {
         let engine = owner.id();
         let grammar = owner.grammar();
         for sql in [
@@ -254,7 +254,7 @@ fn scoped_preview_matches_saved_entry() {
     let mut expected = [0, 1, 2, 3, 4, 5, 6, 3, 4, 5, 6, 3, 7, 8, 9, 3, 4, 5, 6, 3, 7, 8, 9, 3]
         .into_iter()
         .map(|index| answers[index]);
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     for owner in roster.engines() {
         for filter in [None, Some("status = 'open'"), Some("id > 1 -- note"), Some("id = 'unfinished")] {
             let options = TablePreviewOptions {
@@ -276,8 +276,8 @@ fn scoped_preview_matches_saved_entry() {
 
 #[test]
 fn preview_cannot_receive_grammar_from_an_excluded_or_mismatched_route() {
-    let roster = crate::Roster::new([Engine::Sqlite]).unwrap();
-    let route = crate::ConnectionSpec { engine: Some(Engine::Mysql), ..Default::default() };
+    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::SQLITE]).unwrap();
+    let route = crate::ConnectionSpec { engine: Some(crate::engine_ids::MYSQL), ..Default::default() };
     let options = TablePreviewOptions {
         schema: "shop".into(),
         table: "preview-sample".into(),
@@ -289,8 +289,8 @@ fn preview_cannot_receive_grammar_from_an_excluded_or_mismatched_route() {
         let checked = crate::ResolvedConnection::open(&route, owner)?;
         table_preview_sql_for_grammar(checked.engine().grammar(), &options)
     };
-    let excluded = roster.require(&Engine::Mysql).and_then(from_route).unwrap_err();
-    let mismatched = from_route(roster.require(&Engine::Sqlite).unwrap()).unwrap_err();
+    let excluded = roster.require(&crate::engine_ids::MYSQL).and_then(from_route).unwrap_err();
+    let mismatched = from_route(roster.require(&crate::engine_ids::SQLITE).unwrap()).unwrap_err();
     assert_eq!(excluded.code, crate::ErrorCode::InvalidInput);
     for error in [excluded, mismatched] {
         assert!(!serde_json::to_string(&error).unwrap().contains("preview-sample"));
@@ -313,7 +313,7 @@ fn scoped_maintenance_matches_saved_entry() {
         [0, 1, 2, 2, 2, 3, 0, 2, 4, 5, 2, 3, 0, 2, 4, 5, 2, 3, 0, 2, 6, 2, 2, 3, 0, 2, 4, 5, 2, 3, 2, 2, 2, 2, 2, 3]
             .into_iter()
             .map(|index| answers[index]);
-    for owner in crate::builtin_roster().engines() {
+    for owner in culprit_portable_roster::builtin_roster().engines() {
         let engine = owner.id();
         for sql in [
             "CREATE INDEX by_id ON orders(id)",
@@ -346,7 +346,7 @@ fn scoped_write_target_resolution_matches_saved_entry() {
     ]
     .into_iter();
     let source: crate::Snapshot = serde_json::from_str(include_str!("../../../../fixtures/sqlite-demo.json")).unwrap();
-    for owner in crate::builtin_roster().engines() {
+    for owner in culprit_portable_roster::builtin_roster().engines() {
         let engine = owner.id();
         let mut scoped = source.clone();
         scoped.server.engine = engine;

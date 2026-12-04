@@ -10,7 +10,7 @@ use ts_rs::TS;
 use crate::actual::QueryProgress;
 use crate::error::{Error, ErrorCode, Result};
 use crate::model::{
-    Engine, LiveState, ResultSet, ServerInfo, SessionAction, SessionActionOutcome, SessionActionTarget, Snapshot,
+    EngineId, LiveState, ResultSet, ServerInfo, SessionAction, SessionActionOutcome, SessionActionTarget, Snapshot,
 };
 use crate::plan::Plan;
 
@@ -123,9 +123,9 @@ impl ServerStatement {
         Self { label: label.into(), reads_only }
     }
 
-    pub fn for_engine(engine: Engine, label: impl Into<String>) -> Self {
+    pub fn for_engine(engine: crate::Engine, label: impl Into<String>) -> Self {
         let label = label.into();
-        let reads_only = builtin_provider_owner(engine).spec().is_server_read_statement(&label);
+        let reads_only = engine.spec().is_server_read_statement(&label);
         Self { label, reads_only }
     }
 }
@@ -190,7 +190,7 @@ pub trait TelemetryProvider: Send + Sync {
 /// completion/errors even after display retention stops.
 #[async_trait]
 pub trait Provider: Send + Sync {
-    fn engine(&self) -> Engine;
+    fn engine(&self) -> crate::Engine;
 
     /// Background telemetry reader for this provider when implemented; `None` for interactive-only embedders.
     fn as_telemetry(&self) -> Option<&dyn TelemetryProvider> {
@@ -259,10 +259,7 @@ pub trait Provider: Send + Sync {
     async fn explain_hypothetical(&self, _sql: &str, _indexes: &[String]) -> Result<Plan> {
         Err(Error::new(
             ErrorCode::Unsupported,
-            format!(
-                "{} does not support virtual index planning (--with-index)",
-                builtin_provider_owner(self.engine()).label()
-            ),
+            format!("{} does not support virtual index planning (--with-index)", self.engine().label()),
         )
         .with_hint("Virtual index planning is supported on PostgreSQL when the `hypopg` extension is installed."))
     }
@@ -292,7 +289,7 @@ pub trait Provider: Send + Sync {
     /// Run a statement that changes data (or that Culprit can't prove only reads) in a read-write session and commit it.
     /// Callers have already asked for confirmation where the environment requires it.
     async fn execute(&self, _sql: &str, _limit: usize) -> Result<ResultSet> {
-        Err(crate::EngineAccess::admitted(builtin_provider_owner(self.engine())).refused(crate::model::Ability::Writes))
+        Err(crate::EngineAccess::admitted(self.engine()).refused(crate::model::Ability::Writes))
     }
 
     /// The statements the server itself would run for `sql`, classified without running anything; `None` when the
@@ -320,8 +317,7 @@ pub trait Provider: Send + Sync {
     /// What the server waits on right now: two readings `seconds` apart (or sessions sampled every second). Reads
     /// statistics views only; safe on production.
     async fn wait_sample(&self, _seconds: u32) -> Result<crate::waits::WaitSample> {
-        Err(crate::EngineAccess::admitted(builtin_provider_owner(self.engine()))
-            .refused(crate::model::Ability::WaitSample))
+        Err(crate::EngineAccess::admitted(self.engine()).refused(crate::model::Ability::WaitSample))
     }
 
     /// Every query's runs and time in two periods, from a source that keeps history by interval (Query Store).
@@ -358,8 +354,7 @@ pub trait Provider: Send + Sync {
         &self,
         _request: &crate::telemetry::RetainedActualPlanRequest,
     ) -> Result<crate::telemetry::RetainedActualPlan> {
-        Err(crate::EngineAccess::admitted(builtin_provider_owner(self.engine()))
-            .refused(crate::model::Ability::LastActualPlan))
+        Err(crate::EngineAccess::admitted(self.engine()).refused(crate::model::Ability::LastActualPlan))
     }
 
     /// How far along another session's running statement is. `with_plan` asks for the plan as well; engines whose
@@ -375,7 +370,7 @@ pub trait Provider: Send + Sync {
     /// What `interrupt_session` supports on this engine: the engine's own (`Profile::session_actions`) unless this
     /// provider can do less.
     fn session_actions(&self) -> Vec<SessionAction> {
-        builtin_provider_owner(self.engine()).spec().session_actions()
+        self.engine().spec().session_actions()
     }
 
     /// Recheck an original native observation before signalling. Implementations refuse changed sources,
@@ -399,12 +394,6 @@ pub trait Provider: Send + Sync {
     ) -> Result<Vec<crate::events::ChangeEvent>> {
         Err(Error::new(ErrorCode::Unsupported, format!("{} doesn't date schema changes", engine.profile().label())))
     }
-}
-
-// Defaults can be called directly on an embedded provider without a Workspace context.
-fn builtin_provider_owner(id: Engine) -> crate::ResolvedEngine {
-    let roster = crate::builtin_roster();
-    roster.require(&id).expect("the provider owner was installed")
 }
 
 #[cfg(test)]

@@ -196,10 +196,9 @@ impl DatabasePropertiesObservation {
     pub fn matches_context(&self, context: &NativeReadContext) -> bool {
         self.is_valid()
             && context.is_valid()
-            && context
-                .target
-                .database()
-                .is_some_and(|database| database.engine == crate::Engine::Mssql && database.database == self.database)
+            && context.target.database().is_some_and(|database| {
+                database.engine == crate::engine_ids::MSSQL && database.database == self.database
+            })
             && ObservationBounds::new(&context.observed_from, &context.observed_until).is_some_and(|bounds| {
                 bounds.contains(&self.observed_at)
                     && self.local_replica_role.as_ref().is_none_or(|role| bounds.contains(role.observed_at()))
@@ -311,7 +310,7 @@ impl DatabasePropertiesRead {
             && self.observation.as_ref().is_none_or(|point| {
                 point.is_valid()
                     && point.database == database.database
-                    && database.engine == crate::Engine::Mssql
+                    && database.engine == crate::engine_ids::MSSQL
                     && matches!(self.source.state, crate::SourceState::Collected | crate::SourceState::Partial)
                     && self.context.native().is_none_or(|context| point.matches_context(context))
             })
@@ -337,7 +336,7 @@ impl DatabasePropertiesRead {
             if !row.is_valid() || observation.is_some() {
                 return Err(crate::locate_error!(invalid()));
             }
-            let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+            let crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
                 crate::facts::MssqlFact::DatabaseProperties(point),
             )) = row.body
             else {

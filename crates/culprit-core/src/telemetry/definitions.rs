@@ -350,7 +350,7 @@ mod grammar_payload_tests {
             r#"Available { text: "SELECT '?', \"?\" FROM orders WHERE id = ?", sha256: "cb7cabee5416796af52bdafe0cc35657baad97a0b53da4979dc337c738538033", redaction_version: 1 }"#,
         ];
         let mut expected = [0, 0, 0, 1, 0, 0].into_iter().map(|index| answers[index]);
-        for owner in crate::builtin_roster().engines() {
+        for owner in culprit_portable_roster::builtin_roster().engines() {
             let text = "SELECT 'sample', \"quoted\" FROM orders WHERE id = 42";
             assert_eq!(
                 format!("{:?}", DefinitionPayload::sql_with_grammar(text, owner.grammar())),

@@ -124,7 +124,7 @@ impl OutputGrantRetentionAnswer {
             }
             let TelemetryRecord::Operational(crate::Observation {
                 body:
-                    crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+                    crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
                         crate::facts::MssqlFact::ExecutionGrant(grant),
                     )),
                 ..
@@ -221,8 +221,8 @@ impl OutputGrantRetentionAnswer {
                 }
             }
     }
-    pub fn matches_subject_wait(&self, grant: &ExecutionGrantObservation, engine: crate::Engine) -> bool {
-        self.observed_output_wait_ms.as_deref() == output_wait_ms(grant, engine)
+    pub fn matches_subject_wait(&self, grant: &ExecutionGrantObservation, engine: crate::EngineId) -> bool {
+        self.observed_output_wait_ms.as_deref() == output_wait_ms(grant, engine.clone())
     }
     pub fn matches_prerequisite(&self, prerequisite: &SourceReadPrerequisite) -> bool {
         matches!(prerequisite,SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedClientOutputWait {request})
@@ -238,7 +238,7 @@ impl OutputGrantRetentionAnswer {
         std::iter::once(&self.basis).chain(self.subject.iter()).chain(&self.peers)
     }
 }
-fn output_wait_ms(grant: &ExecutionGrantObservation, engine: crate::Engine) -> Option<&str> {
+fn output_wait_ms(grant: &ExecutionGrantObservation, engine: crate::EngineId) -> Option<&str> {
     grant
         .request
         .as_ref()?
@@ -246,7 +246,8 @@ fn output_wait_ms(grant: &ExecutionGrantObservation, engine: crate::Engine) -> O
         .as_ref()
         .filter(|wait| {
             wait.native_type.as_deref().is_some_and(|native| {
-                crate::native_spec(engine).native_wait_mechanism(native) == Some(WaitMechanism::ClientResultOutput)
+                crate::engines::native_spec_for_id(&engine).native_wait_mechanism(native)
+                    == Some(WaitMechanism::ClientResultOutput)
             })
         })?
         .elapsed_ms

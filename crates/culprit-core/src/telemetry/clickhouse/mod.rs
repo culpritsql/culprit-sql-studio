@@ -399,7 +399,7 @@ impl ClickHouseInvestigation {
             .map_err(|_| crate::locate_error!(CollectionStop::InvalidPage.error()))
     }
     pub fn is_valid(&self) -> bool {
-        self.target.engine == crate::Engine::Clickhouse
+        self.target.engine == crate::engine_ids::CLICKHOUSE
             && self.target.incarnation.as_deref().is_some_and(valid_key)
             && self.target.database == self.request.database
             && matches!(&self.target.location, crate::DatabaseLocation::Server {instance:Some(node),..} if node==&self.request.node)
@@ -436,7 +436,7 @@ impl TelemetryRecord {
         match self {
             Self::Operational(crate::Observation {
                 body:
-                    crate::ObservationBody::Engine(crate::facts::EngineFact::Clickhouse(
+                    crate::ObservationBody::EngineId(crate::facts::EngineFact::Clickhouse(
                         crate::facts::ClickhouseFact::Observation(point),
                     )),
                 ..

@@ -38,7 +38,7 @@ impl TransactionMetadataWait {
 #[serde(deny_unknown_fields)]
 #[ts(export)]
 #[derive(crate::EngineOwners)]
-#[engine_owners(fixed = crate::engines::admission_ids::POSTGRES)]
+#[engine_owners(fixed = crate::engines::postgres::ID)]
 pub struct PostgresSubtransactionCache {
     pub backend_id: u32,
     pub actor: ActivityObservation,
@@ -252,7 +252,7 @@ impl PostgresTransactionMetadata {
         self.is_valid()
             && source.observation.source_read_question()
                 == Some(SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata))
-            && source.target.engine() == crate::Engine::Postgres
+            && source.target.engine() == crate::engine_ids::POSTGRES
             && snapshot.dataset == SnapshotDataset::Postgres(PostgresDataset::TransactionMetadata)
             && snapshot
                 .coverage_state()

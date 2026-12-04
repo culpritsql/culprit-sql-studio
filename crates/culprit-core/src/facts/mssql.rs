@@ -829,7 +829,7 @@ pub(super) fn native_failures_from_observations(
     let mut rows = observations
         .iter()
         .map(|obs| match &obs.body {
-            crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(MssqlFact::MssqlExtendedEvent(row))) => {
+            crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(MssqlFact::MssqlExtendedEvent(row))) => {
                 Ok(row.as_ref().clone())
             }
             _ => Err(invalid()),

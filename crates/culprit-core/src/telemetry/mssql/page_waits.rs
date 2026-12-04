@@ -364,7 +364,7 @@ impl MappedPageTarget {
         let PageTargetScope::SharedResource { context } = &self.scope else { return false };
         let CollectionTarget::Shared(resource) = &context.target else { return false };
         let SourcePartition::InstanceLocal { epoch: Some(epoch), .. } = &context.partition else { return false };
-        resource.engine == crate::Engine::Mssql
+        resource.engine == crate::engine_ids::MSSQL
             && resource.kind == SharedResourceKind::Instance
             && self.database.id == "2"
             && self.database.qualifiers.get("kind").is_some_and(|kind| kind == MSSQL_SHARED_TEMPDB_DATABASE_KIND)

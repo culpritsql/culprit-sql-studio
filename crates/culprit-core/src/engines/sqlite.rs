@@ -2,9 +2,9 @@
 //! deadlocks; EXPLAIN QUERY PLAN has the access path only; a query log is one period, with none to compare.
 
 use super::*;
-use crate::dialect::{IndexKeys, NewIndex, unique};
 
-pub(super) mod portable;
+use culprit_sqlite_portable as portable;
+pub use culprit_sqlite_portable::ID;
 
 pub(super) struct Sqlite;
 
@@ -30,7 +30,20 @@ fn virtual_columns(name: &str) -> String {
     )
 }
 
+#[cfg(feature = "telemetry")]
+const ARCHIVE_PLACEHOLDERS: &[&str] = crate::source_id::archive_sources![
+    crate::source_id::CATALOG,
+    crate::source_id::STATISTICS,
+    crate::source_id::SIZES,
+    crate::source_id::SETTINGS,
+    crate::source_id::WAL_FILE,
+];
+
 impl NativeEngineSpec for Sqlite {
+    #[cfg(feature = "telemetry")]
+    fn archive_placeholder_sources(&self) -> &'static [&'static str] {
+        ARCHIVE_PLACEHOLDERS
+    }
     #[cfg(feature = "telemetry")]
     fn snapshot_opt_in_sources(&self, opt_in: crate::SnapshotOptIn) -> &'static [&'static str] {
         use crate::{SnapshotOptIn::*, source_id};
@@ -71,7 +84,7 @@ impl NativeEngineSpec for Sqlite {
             });
         }
         change.restore(
-            Some(format!("REINDEX {};", change.qualified_name(self))),
+            Some(format!("REINDEX {};", change.qualified_name(portable::PROFILE.dialect()))),
             t!("common.bring_back.sqlite", index = &change.index.name),
         )
     }
@@ -99,56 +112,5 @@ impl NativeEngineSpec for Sqlite {
     #[cfg(feature = "telemetry")]
     fn table_ddl_skips_undefined_secondary_indexes(&self) -> bool {
         true
-    }
-}
-
-impl Dialect for Sqlite {
-    fn quote(&self, ident: &str) -> String {
-        format!("\"{}\"", ident.replace('"', "\"\""))
-    }
-
-    fn create_index_with_keys(&self, index: &NewIndex, key_source: IndexKeys<'_>) -> Option<String> {
-        // No INCLUDE and no online build: SQLite builds an index under the database's write lock, so writers wait.
-        // A SQLite index lives in its table's schema, which is written before the index name.
-        let qualified =
-            crate::dialect::identifier_token_end_for_grammar(&portable::GRAMMAR, index.target).and_then(|at| {
-                let leaf = index.target[at..].trim_start().strip_prefix('.')?.trim_start();
-                Some((index.target[..at].trim_end(), leaf))
-            });
-        let (name, target) = match qualified {
-            Some((schema, leaf)) => (format!("{schema}.{}", self.quote(index.name)), leaf),
-            None => {
-                if let IndexKeys::Statement { table_schema, .. } = key_source
-                    && !table_schema.eq_ignore_ascii_case("main")
-                {
-                    return None;
-                }
-                (self.quote(index.name), index.target)
-            }
-        };
-        let mut sql = format!(
-            "CREATE {}INDEX IF NOT EXISTS {}\n    ON {} ({})",
-            unique(index),
-            name,
-            target,
-            key_source.render(self, index, false)
-        );
-        if let Some(filter) = index.filter {
-            sql.push_str(&format!("\n    WHERE {filter}"));
-        }
-        sql.push_str(";\n-- SQLite builds an index under the database's write lock: writers wait until it finishes.");
-        Some(sql)
-    }
-
-    fn drop_index(&self, schema: &str, _table: &str, index: &str) -> String {
-        format!("DROP INDEX IF EXISTS {};", self.qualified(&[schema, index]))
-    }
-
-    fn refresh_statistics(&self, target: &str) -> Option<String> {
-        Some(format!("ANALYZE {target};"))
-    }
-
-    fn end_session(&self, _session: &str) -> Option<String> {
-        None
     }
 }

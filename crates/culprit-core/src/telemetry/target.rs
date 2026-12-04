@@ -1,6 +1,6 @@
 //! The subject of a collection is independent of the connection used to reach it.
 use super::{NativeIdentity, digest};
-use crate::{DatabaseIdentity, Engine, Result};
+use crate::{DatabaseIdentity, EngineId, Result};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -22,7 +22,7 @@ pub enum SharedResourceKind {
 #[ts(export)]
 #[derive(crate::EngineOwners)]
 pub struct SharedResourceIdentity {
-    pub engine: Engine,
+    pub engine: EngineId,
     pub kind: SharedResourceKind,
     pub namespace: NativeIdentity,
     pub native: NativeIdentity,
@@ -68,11 +68,11 @@ impl CollectionTarget {
         }
     }
 
-    pub fn engine(&self) -> Engine {
+    pub fn engine(&self) -> EngineId {
         match self {
-            Self::Database(database) => database.engine,
-            Self::Shared(resource) => resource.engine,
-            Self::ConfiguredConnection(connection) => connection.engine,
+            Self::Database(database) => database.engine.clone(),
+            Self::Shared(resource) => resource.engine.clone(),
+            Self::ConfiguredConnection(connection) => connection.engine.clone(),
         }
     }
 
@@ -158,7 +158,7 @@ mod tests {
 
     fn resource(kind: SharedResourceKind, namespace: &str) -> SharedResourceIdentity {
         SharedResourceIdentity {
-            engine: Engine::Mssql,
+            engine: crate::engine_ids::MSSQL,
             kind,
             namespace: NativeIdentity::new(namespace),
             native: NativeIdentity::new("native-resource").qualified("generation", "first"),
@@ -172,7 +172,7 @@ mod tests {
         assert_ne!(original, resource(SharedResourceKind::Pool, "instance-b").telemetry_id().unwrap());
         assert_ne!(original, resource(SharedResourceKind::Node, "instance-a").telemetry_id().unwrap());
         let mut changed = pool.clone();
-        changed.engine = Engine::Postgres;
+        changed.engine = crate::engine_ids::POSTGRES;
         assert_ne!(original, changed.telemetry_id().unwrap());
         changed = pool;
         changed.native = changed.native.qualified("generation", "recreated");
@@ -184,8 +184,8 @@ mod tests {
         let target = CollectionTarget::Shared(resource(SharedResourceKind::Pool, "instance"));
         assert!(target.is_valid());
         assert!(target.database().is_none());
-        assert_eq!(target.engine(), Engine::Mssql);
-        let database = DatabaseIdentity::server(Engine::Postgres, "app", "fixture.invalid", 5432, None);
+        assert_eq!(target.engine(), crate::engine_ids::MSSQL);
+        let database = DatabaseIdentity::server(crate::engine_ids::POSTGRES, "app", "fixture.invalid", 5432, None);
         let id = database.telemetry_id().unwrap();
         let target = CollectionTarget::Database(database);
         assert_eq!(target.telemetry_id().unwrap(), id);

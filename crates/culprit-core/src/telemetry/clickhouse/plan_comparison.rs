@@ -81,7 +81,7 @@ mod tests {
     fn a_legacy_selection_keeps_its_content_key_and_a_second_terminal_is_scoped() {
         let recent = terminal("new", 2_000_000_000);
         let mut target = crate::DatabaseIdentity::server(
-            crate::Engine::Clickhouse,
+            crate::engine_ids::CLICKHOUSE,
             &recent.database,
             "example.test",
             8123,

@@ -1,6 +1,6 @@
 use super::*;
 use crate::telemetry::MssqlDataset;
-use crate::{DatabaseIdentity, Engine, ErrorCode};
+use crate::{DatabaseIdentity, EngineId, ErrorCode};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FullTextPopulationCase {
@@ -29,10 +29,17 @@ impl FullTextPopulationCase {
 }
 pub fn full_text_population_evidence(case: FullTextPopulationCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let context = NativeReadContext {
-        target: DatabaseIdentity::server(Engine::Mssql, "original-search-db", "original.invalid", 1433, None).into(),
+        target: DatabaseIdentity::server(
+            crate::engine_ids::MSSQL,
+            "original-search-db",
+            "original.invalid",
+            1433,
+            None,
+        )
+        .into(),
         partition: SourcePartition::InstanceLocal {
             member: Some(SharedResourceIdentity {
-                engine: Engine::Mssql,
+                engine: crate::engine_ids::MSSQL,
                 kind: SharedResourceKind::Instance,
                 namespace: NativeIdentity::new("native-machine"),
                 native: NativeIdentity::new("native-member"),
@@ -89,7 +96,7 @@ pub fn full_text_population_evidence(case: FullTextPopulationCase) -> (Collectio
         vec![TelemetryRecord::Operational(crate::Observation::sample(
             MSSQL_FULL_TEXT_POPULATIONS_SOURCE,
             point.key().unwrap(),
-            crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+            crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
                 crate::facts::MssqlFact::MssqlFullTextPopulation(Box::new(point)),
             )),
         ))]
@@ -138,7 +145,7 @@ pub fn full_text_population_evidence(case: FullTextPopulationCase) -> (Collectio
 
 #[test]
 fn original_nullable_runtime_rows_and_availability_survive_the_same_authenticated_record_boundary() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     for case in FullTextPopulationCase::ALL {
         let (source, rows) = full_text_population_evidence(case);
         assert!(full_text_population_context(&source).is_ok(), "{case:?}");
@@ -159,7 +166,7 @@ fn original_nullable_runtime_rows_and_availability_survive_the_same_authenticate
 fn foreign_source_changed_target_member_clock_and_read_only_rows_never_acquire_original_authority() {
     let (source, rows) = full_text_population_evidence(FullTextPopulationCase::Processing);
     let TelemetryRecord::Operational(row) = &rows[0] else { panic!() };
-    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+    let crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
         crate::facts::MssqlFact::MssqlFullTextPopulation(original),
     )) = &row.body
     else {
@@ -179,11 +186,11 @@ fn foreign_source_changed_target_member_clock_and_read_only_rows_never_acquire_o
             "read-only" => point.context.database_writable = Some(false),
             "foreign" => {
                 point.context.target =
-                    DatabaseIdentity::server(Engine::Postgres, "db", "original.invalid", 5432, None).into();
+                    DatabaseIdentity::server(crate::engine_ids::POSTGRES, "db", "original.invalid", 5432, None).into();
                 let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut point.context.partition else {
                     panic!()
                 };
-                member.engine = Engine::Postgres;
+                member.engine = crate::engine_ids::POSTGRES;
             }
             "source" => {}
             _ => unreachable!(),
@@ -199,7 +206,7 @@ fn foreign_source_changed_target_member_clock_and_read_only_rows_never_acquire_o
 fn runtime_nulls_are_required_and_unknown_codes_are_not_rewritten_as_known_states() {
     let (_, rows) = full_text_population_evidence(FullTextPopulationCase::NativeNull);
     let TelemetryRecord::Operational(row) = &rows[0] else { panic!() };
-    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+    let crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
         crate::facts::MssqlFact::MssqlFullTextPopulation(point),
     )) = &row.body
     else {

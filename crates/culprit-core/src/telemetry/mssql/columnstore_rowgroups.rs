@@ -154,7 +154,7 @@ pub fn columnstore_rowgroup_context(source: &CollectionDescription) -> Result<Na
 fn rowgroup_owner_is_qualified(context: &NativeReadContext) -> bool {
     context.has_qualified_local_owner()
         && context.target.database().is_some()
-        && context.target.engine() == crate::Engine::Mssql
+        && context.target.engine() == crate::engine_ids::MSSQL
         && context.database_writable.is_some()
         && matches!(&context.partition, SourcePartition::InstanceLocal { member: Some(member), .. }
             if matches!(member.kind, SharedResourceKind::Instance | SharedResourceKind::Node))

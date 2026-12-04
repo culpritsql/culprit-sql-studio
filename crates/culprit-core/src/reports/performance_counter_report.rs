@@ -63,7 +63,7 @@ pub struct PerformanceCounterEntry {
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
 #[derive(crate::EngineOwners)]
-#[engine_owners(fixed = crate::engines::admission_ids::MSSQL)]
+#[engine_owners(fixed = crate::engines::mssql::ID)]
 pub struct PerformanceCounterReport {
     pub population: PerformanceCounterPopulation,
     /// Exact original native population labels; never populated for shared _Total rows.

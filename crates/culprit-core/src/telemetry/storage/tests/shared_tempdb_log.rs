@@ -2,7 +2,7 @@ use super::*;
 
 fn source() -> CollectionDescription {
     let owner = SharedResourceIdentity {
-        engine: crate::Engine::Mssql,
+        engine: crate::engine_ids::MSSQL,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("native-machine").qualified("kind", "sql-server-network-machine"),
         native: NativeIdentity::new("native-instance").qualified("kind", "sql-server-instance"),
@@ -34,7 +34,7 @@ fn row() -> crate::Observation {
 
 #[test]
 fn original_shared_owner_and_exact_log_values_survive_export_and_offline_storage_replay() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let source = source();
     let capture = CaptureIdentity { observation_id: "shared-tempdb-log".into(), revision: None };
     for name in [Some("tempdb".into()), None] {
@@ -63,7 +63,7 @@ fn original_shared_owner_and_exact_log_values_survive_export_and_offline_storage
 
 #[test]
 fn database_routes_unknown_epochs_and_other_shared_kinds_never_acquire_tempdb_log_authority() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     for invalid in
         ["database", "target-partition", "missing-member", "missing-epoch", "other-member", "pool", "node", "engine"]
     {
@@ -90,7 +90,7 @@ fn database_routes_unknown_epochs_and_other_shared_kinds_never_acquire_tempdb_lo
                 match change {
                     "pool" => owner.kind = SharedResourceKind::Pool,
                     "node" => owner.kind = SharedResourceKind::Node,
-                    _ => owner.engine = crate::Engine::Postgres,
+                    _ => owner.engine = crate::engine_ids::POSTGRES,
                 }
                 let SourcePartition::InstanceLocal { member, .. } = &mut source.partition else { unreachable!() };
                 *member = Some(owner.clone());
@@ -114,7 +114,7 @@ fn database_routes_unknown_epochs_and_other_shared_kinds_never_acquire_tempdb_lo
 
 #[test]
 fn raw_shared_log_refuses_other_families_even_with_coherently_changed_original_coverage() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let capture = CaptureIdentity { observation_id: "shared-tempdb-log-source-refusal".into(), revision: None };
     for family in [crate::source_id::TEMP_CAPACITY, crate::source_id::FILE_CAPACITY] {
         let mut source = source();

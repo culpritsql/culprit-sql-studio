@@ -1,10 +1,10 @@
 use super::*;
-use crate::{Engine, MeasurementScope, SourceState};
+use crate::{EngineId, MeasurementScope, SourceState};
 use serde_json::json;
 
 fn member(name: &str) -> SharedResourceIdentity {
     SharedResourceIdentity {
-        engine: Engine::Mssql,
+        engine: crate::engine_ids::MSSQL,
         kind: SharedResourceKind::Node,
         namespace: NativeIdentity::new("native-logical-database"),
         native: NativeIdentity::new(name),
@@ -19,7 +19,7 @@ fn source(partition: SourcePartition) -> CollectionDescription {
     let complete = partition.is_qualified();
     CollectionDescription {
         partition,
-        target: DatabaseIdentity::server(Engine::Mssql, "db", "logical.invalid", 1433, None).into(),
+        target: DatabaseIdentity::server(crate::engine_ids::MSSQL, "db", "logical.invalid", 1433, None).into(),
         source: "native-activity".into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::plain_activity(ActivitySnapshotDescription {
@@ -123,7 +123,7 @@ fn target_history_has_one_database_namespace_independent_of_native_replica_cohor
 
 #[test]
 fn unknown_local_authority_keeps_partial_points_capture_local_and_denies_stable_definition_or_history_identity() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     for partition in [
         SourcePartition::InstanceLocal { member: None, epoch: None },
         SourcePartition::InstanceLocal { member: Some(member("member-a")), epoch: None },
@@ -178,7 +178,7 @@ fn unknown_local_authority_keeps_partial_points_capture_local_and_denies_stable_
 fn wrong_engine_member_and_contradictory_native_epochs_cannot_gain_partition_authority() {
     let mut wrong = source(local("member-a", "native-start"));
     let SourcePartition::InstanceLocal { member, .. } = &mut wrong.partition else { panic!() };
-    member.as_mut().unwrap().engine = Engine::Postgres;
+    member.as_mut().unwrap().engine = crate::engine_ids::POSTGRES;
     assert!(!wrong.partition_is_consistent());
     assert!(wrong.captured_range().is_err());
     let mut wrong = source(local("member-a", "native-start"));

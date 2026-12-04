@@ -1,7 +1,7 @@
 //! SQL Server provider incident classification, replication movement, and recovery checks.
 use super::*;
 
-pub(super) const ENGINE: Engine = Engine::Mssql;
+pub(super) const ENGINE: EngineId = crate::engine_ids::MSSQL;
 
 pub(super) fn from_operational_record(
     family: ProviderIncidentSource,
@@ -10,7 +10,7 @@ pub(super) fn from_operational_record(
 ) -> Option<ProviderIncident> {
     let (
         ProviderIncidentSource::AgentJobs,
-        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlAgentHistory(
+        crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlAgentHistory(
             run,
         ))),
     ) = (family, &row.body)
@@ -36,7 +36,7 @@ pub(super) fn observes_healthy_replication(family: ProviderIncidentSource, row: 
         (family, &row.fact),
         (
             ProviderIncidentSource::AvailabilityGroups,
-            ReplicationFact::Engine(crate::facts::EngineFact::Mssql(
+            ReplicationFact::EngineId(crate::facts::EngineFact::Mssql(
                 crate::facts::MssqlFact::AvailabilityGroup(point)
             ))
         ) if row.source == "availability-group-state"
@@ -51,7 +51,7 @@ pub(super) fn replication_incident_from_record(
 ) -> Option<ReplicationIncident> {
     let (
         ProviderIncidentSource::AvailabilityGroups,
-        ReplicationFact::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::AvailabilityGroup(point))),
+        ReplicationFact::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::AvailabilityGroup(point))),
     ) = (family, &row.fact)
     else {
         return None;

@@ -4,7 +4,7 @@ use ts_rs::TS;
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
 #[derive(crate::EngineOwners)]
-#[engine_owners(fixed = crate::engines::admission_ids::MYSQL)]
+#[engine_owners(fixed = crate::engines::mysql::ID)]
 pub struct GaleraReport {
     pub original: Option<GaleraOrigin>,
     pub sources: Vec<crate::SourceOutcome>,

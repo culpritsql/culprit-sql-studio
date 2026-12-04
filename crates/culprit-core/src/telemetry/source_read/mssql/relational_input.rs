@@ -97,7 +97,7 @@ impl RelationalInputAnswer {
             || !focus.matches_basis(original_source, original, &authority)
             || !source.partition_is_consistent()
             || !source.observation.covers_request()
-            || source.target.engine() != crate::Engine::Mssql
+            || source.target.engine() != crate::engine_ids::MSSQL
             || focus.key()? != *focus_key
             || !capture.is_valid()
             || capture.capture == focus.basis.capture
@@ -117,7 +117,7 @@ impl RelationalInputAnswer {
                 let TelemetryRecord::ObjectDefinition(definition) = &row.record else {
                     return Err(crate::locate_error!(invalid()));
                 };
-                let ObjectDefinitionFact::Engine(crate::facts::EngineFact::Mssql(
+                let ObjectDefinitionFact::EngineId(crate::facts::EngineFact::Mssql(
                     crate::facts::MssqlFact::MssqlRetainedPlan(retained),
                 )) = &definition.fact
                 else {
@@ -182,7 +182,7 @@ impl RelationalInputAnswer {
                 &self.result_context,
             )
             .is_ok_and(|scope| scope.matches_original_context(&self.basis_context))
-            && self.result_context.target.engine() == crate::Engine::Mssql
+            && self.result_context.target.engine() == crate::engine_ids::MSSQL
             && ObservationBounds::new(&self.basis_context.observed_until, &self.cache_observed_from).is_some()
             && ObservationBounds::new(&self.cache_observed_from, &self.cache_observed_until).is_some()
             && ObservationBounds::new(&self.cache_observed_until, &self.result_context.observed_from).is_some()
@@ -313,7 +313,7 @@ pub(in crate::telemetry::source_read) fn current_plan_point<'a>(
     };
     let TelemetryRecord::Operational(crate::Observation {
         body:
-            crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::CurrentRequestWork(
+            crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::CurrentRequestWork(
                 point,
             ))),
         ..

@@ -19,7 +19,7 @@ fn point() -> MysqlGroupReplicationPoint {
 }
 fn source() -> CollectionDescription {
     let member = SharedResourceIdentity {
-        engine: crate::Engine::Mysql,
+        engine: crate::engine_ids::MYSQL,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("mysql-server"),
         native: NativeIdentity::new("original-member"),
@@ -56,14 +56,14 @@ fn row(point: MysqlGroupReplicationPoint) -> TelemetryRecord {
     TelemetryRecord::Operational(crate::Observation::sample(
         point.source(),
         point.key().unwrap(),
-        crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(
+        crate::ObservationBody::EngineId(crate::facts::EngineFact::Mysql(
             crate::facts::MysqlFact::MysqlGroupReplication(Box::new(point)),
         )),
     ))
 }
 #[test]
 fn native_group_points_keep_wide_integer_null_zero_and_independent_member_identity() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let point = point();
     let source = source();
     assert!(point.fits_source(&source));
@@ -99,7 +99,8 @@ fn malformed_counters_and_missing_required_nullable_fields_cannot_become_zero() 
 }
 #[test]
 fn raw_export_refuses_foreign_group_scope_member_epoch_clock_layout_and_native_family() {
-    let roster = crate::Roster::new([crate::Engine::Postgres, crate::Engine::Mysql]).unwrap();
+    let roster =
+        culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES, crate::engine_ids::MYSQL]).unwrap();
     for change in
         ["target", "member", "epoch", "engine", "group", "clock", "plugin", "layout", "dataset", "generic", "source"]
     {
@@ -107,7 +108,7 @@ fn raw_export_refuses_foreign_group_scope_member_epoch_clock_layout_and_native_f
         match change {
             "target" => {
                 source.target =
-                    crate::DatabaseIdentity::server(crate::Engine::Mysql, "db", "route.invalid", 3306, None).into()
+                    crate::DatabaseIdentity::server(crate::engine_ids::MYSQL, "db", "route.invalid", 3306, None).into()
             }
             "member" => {
                 let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut source.partition else {
@@ -121,11 +122,11 @@ fn raw_export_refuses_foreign_group_scope_member_epoch_clock_layout_and_native_f
             }
             "engine" => {
                 let CollectionTarget::Shared(target) = &mut source.target else { panic!() };
-                target.engine = crate::Engine::Postgres;
+                target.engine = crate::engine_ids::POSTGRES;
                 let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut source.partition else {
                     panic!()
                 };
-                member.engine = crate::Engine::Postgres;
+                member.engine = crate::engine_ids::POSTGRES;
             }
             "source" => source.source = "replication-channels".into(),
             _ => {
@@ -152,7 +153,7 @@ fn raw_export_refuses_foreign_group_scope_member_epoch_clock_layout_and_native_f
         if change == "engine" {
             assert!(group_replication_context(&source).is_err());
         }
-        let owner_id = if change == "engine" { crate::Engine::Postgres } else { crate::Engine::Mysql };
+        let owner_id = if change == "engine" { crate::engine_ids::POSTGRES } else { crate::engine_ids::MYSQL };
         let specimen = row(point());
         if change == "engine" {
             let owner = roster.require(&source.target.engine()).unwrap();
@@ -191,7 +192,7 @@ fn known_shared_instance_selection_is_required_without_database_scope_from_names
 }
 #[test]
 fn sharing_withdraws_each_original_instead_of_preserving_native_ownership_or_a_healthy_zero() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let mut snapshot: crate::Snapshot =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mysql-demo.json")))
             .unwrap();

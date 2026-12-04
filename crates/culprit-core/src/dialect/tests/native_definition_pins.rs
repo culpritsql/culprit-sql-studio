@@ -1,10 +1,9 @@
 use super::{EngineAccess, base_table, table_ddl_refs};
-use crate::Engine;
 
 #[test]
 fn clickhouse_uses_only_the_captured_definition_even_when_the_generic_catalog_has_a_table() {
-    let roster = crate::Roster::new([Engine::Clickhouse]).unwrap();
-    let engine = EngineAccess::admitted(crate::test_support::engine(&roster, &Engine::Clickhouse));
+    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::CLICKHOUSE]).unwrap();
+    let engine = EngineAccess::admitted(crate::test_support::engine(&roster, &crate::engine_ids::CLICKHOUSE));
     let mut table = base_table("analytics", "events");
     table.kind = Some("virtual".into());
     let missing = table_ddl_refs(engine, &table, &[], &[], &[]);

@@ -27,7 +27,7 @@ fn snapshot() -> Snapshot {
 
 #[test]
 fn sharing_masks_only_genuine_native_member_ids_and_preserves_role_dimensions_and_repeat_stability() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let original = snapshot();
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
     let detail = shared.resources[0].measurement.as_ref().unwrap();
@@ -46,7 +46,7 @@ fn sharing_masks_only_genuine_native_member_ids_and_preserves_role_dimensions_an
 
 #[test]
 fn malformed_or_mismatched_original_details_cannot_be_repaired_by_masking_or_disappear_as_measured_empty() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     for mutation in ["identity", "clock", "accounting", "chart"] {
         let mut original = snapshot();
         match mutation {
@@ -107,7 +107,7 @@ fn all_resource_dimensions() -> ResourceMeasurement {
 
 #[test]
 fn sharing_masks_valid_private_metric_keys_and_keeps_all_canonical_dimensions_and_numeric_semantics() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let mut native = all_resource_dimensions();
     let mut private = native.metrics[6].clone();
     private.key = "private_metric_secret_canary".into();
@@ -149,7 +149,7 @@ fn sharing_masks_valid_private_metric_keys_and_keeps_all_canonical_dimensions_an
 
 #[test]
 fn private_metric_collisions_and_invalid_original_keys_leave_the_existing_explicit_unavailable_gap() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     for case in ["collision", "invalid-original"] {
         let mut native = all_resource_dimensions();
         let mut private = native.metrics[6].clone();
@@ -188,7 +188,7 @@ fn private_metric_collisions_and_invalid_original_keys_leave_the_existing_explic
 
 #[test]
 fn sharing_preserves_mi_interval_totals_and_withdraws_native_resource_labels() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let mut row = measurement();
     row.data_io_accounting = DataIoAccounting::Unknown;
     row.at = "2020-01-01T06:00:15.000000000Z".into();

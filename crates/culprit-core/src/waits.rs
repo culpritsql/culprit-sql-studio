@@ -5,7 +5,7 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::model::{Engine, WaitStat};
+use crate::model::{EngineId, WaitStat};
 use crate::t;
 use crate::telemetry::WaitClass;
 
@@ -78,8 +78,7 @@ fn add_wait_ms(total: f64, wait: &WaitStat) -> Option<f64> {
     (wait.wait_ms.is_finite() && wait.wait_ms >= 0.0 && next.is_finite()).then_some(next)
 }
 
-mod scopes;
-pub use scopes::{SignalScope, WaitScope};
+pub use culprit_model::{SignalScope, WaitScope};
 
 /// One query's part in a wait category.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
@@ -140,7 +139,7 @@ pub struct WaitCategory {
 #[ts(export)]
 #[derive(crate::EngineOwners)]
 pub struct WaitsReport {
-    pub engine: Engine,
+    pub engine: EngineId,
     pub scope: WaitScope,
     // Where the numbers come from and how far back they reach, e.g. "Query Store, last 7 days".
     pub source: String,
@@ -234,7 +233,7 @@ pub struct ActivityQuery {
 #[ts(export)]
 #[derive(crate::EngineOwners)]
 pub struct WaitSample {
-    pub engine: Engine,
+    pub engine: EngineId,
     pub taken_at: String,
     pub seconds: f64,
     /// How it was measured, e.g. "difference of two readings of sys.dm_os_wait_stats 30 s apart".
@@ -735,7 +734,7 @@ mod tests {
     // Each category's label and meaning on every engine, word for word: they come from locales/en.json.
     #[test]
     fn categories_say_what_they_hold_in_english() {
-        let roster = crate::builtin_roster();
+        let roster = culprit_portable_roster::builtin_roster();
         let mut out = Vec::new();
         for fixture_owner in roster.engines() {
             let engine = fixture_owner.id();
@@ -854,7 +853,7 @@ Clickhouse other: Everything else | ClickHouse reports query duration and work c
 
     #[test]
     fn engine_categories_share_keys() {
-        let roster = crate::Roster::new([Engine::Postgres]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
         assert_eq!(category_key("Network"), "network");
         assert_eq!(category_key("Tran Log IO"), "log");
         assert_eq!(category_key("Log Rate Governor"), "log-governance");
@@ -863,7 +862,11 @@ Clickhouse other: Everything else | ClickHouse reports query duration and work c
         assert_eq!(category_key("Table IO"), "rows");
         assert_eq!(category_key("Idle"), "other");
         assert_eq!(
-            crate::waits::category_info_in("network", crate::test_support::engine(&roster, &Engine::Postgres).spec()).0,
+            crate::waits::category_info_in(
+                "network",
+                crate::test_support::engine(&roster, &crate::engine_ids::POSTGRES).spec()
+            )
+            .0,
             "Sending results"
         );
     }

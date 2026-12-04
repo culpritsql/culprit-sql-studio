@@ -39,7 +39,7 @@ impl MssqlPoolCurrentPoint {
     pub fn is_valid_for_operational(&self) -> bool {
         self.engine_edition == 5
             && self.pool.is_valid()
-            && self.pool.engine == crate::Engine::Mssql
+            && self.pool.engine == crate::engine_ids::MSSQL
             && self.pool.kind == SharedResourceKind::Pool
             && self.pool.namespace.id == self.member.id
             && self.pool.namespace.qualifiers.len() == 1
@@ -189,13 +189,14 @@ impl WaitCounterObservation {
         let authority = match mssql_pool_current_authority(source) {
             Ok(Some(authority)) => authority,
             Ok(None) => {
-                return !(matches!(&source.target, CollectionTarget::Shared(pool) if pool.engine == crate::Engine::Mssql && pool.kind == SharedResourceKind::Pool)
-                    || source.target.engine() == crate::Engine::Mssql && self.scope == crate::MeasurementScope::Pool);
+                return !(matches!(&source.target, CollectionTarget::Shared(pool) if pool.engine == crate::engine_ids::MSSQL && pool.kind == SharedResourceKind::Pool)
+                    || source.target.engine() == crate::engine_ids::MSSQL
+                        && self.scope == crate::MeasurementScope::Pool);
             }
             Err(_) => return false,
         };
         authority.before.scope_qualification() == MssqlPoolScopeQualification::Qualified
-            && self.is_valid_for(crate::Engine::Mssql)
+            && self.is_valid_for(crate::engine_ids::MSSQL)
             && self.source == crate::source_id::WAITS
             && self.scope == crate::MeasurementScope::Pool
             && self.reset == crate::ResetMarker::Unknown
@@ -218,11 +219,11 @@ pub(in crate::telemetry) fn mssql_pool_current_rejects_operational(
 }
 
 pub(in crate::telemetry) fn is_mssql_pool_shared_target(target: &CollectionTarget) -> bool {
-    matches!(target, CollectionTarget::Shared(pool) if pool.engine == crate::Engine::Mssql && pool.kind == SharedResourceKind::Pool)
+    matches!(target, CollectionTarget::Shared(pool) if pool.engine == crate::engine_ids::MSSQL && pool.kind == SharedResourceKind::Pool)
 }
 
-pub(in crate::telemetry) fn is_mssql_pool_engine(engine: crate::Engine) -> bool {
-    engine == crate::Engine::Mssql
+pub(in crate::telemetry) fn is_mssql_pool_engine(engine: crate::EngineId) -> bool {
+    engine == crate::engine_ids::MSSQL
 }
 
 #[cfg(test)]

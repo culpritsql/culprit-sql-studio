@@ -45,7 +45,7 @@ pub struct PostgresIndexBuildWait {
 
 impl PostgresMaintenanceProgressObservation {
     pub(crate) fn matches_waiter(&self, focus: &ActivityRequestFocus) -> bool {
-        focus.target.engine() == crate::Engine::Postgres
+        focus.target.engine() == crate::engine_ids::POSTGRES
             && self.actor == focus.original.key
             && self.statement.as_ref() == Some(&focus.statement_identity)
             && PostgresSessionContext::client_database_oid(&focus.original) == Some(&self.database_oid)

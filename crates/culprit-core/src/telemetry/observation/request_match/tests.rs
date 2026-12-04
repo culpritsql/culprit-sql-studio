@@ -1,5 +1,5 @@
 use super::*;
-use crate::{DatabaseIdentity, Engine};
+use crate::{DatabaseIdentity, EngineId};
 use std::collections::BTreeSet;
 
 const FROM: &str = "2020-01-01T00:00:00Z";
@@ -7,7 +7,7 @@ const UNTIL: &str = "2020-01-01T01:00:00Z";
 
 fn source(observation: SourceObservation) -> CollectionDescription {
     CollectionDescription {
-        target: DatabaseIdentity::server(Engine::Postgres, "shop", "fixture.invalid", 5432, None).into(),
+        target: DatabaseIdentity::server(crate::engine_ids::POSTGRES, "shop", "fixture.invalid", 5432, None).into(),
         partition: SourcePartition::Target,
         source: "fixture".into(),
         continuity: SourceContinuity::Unverified,
@@ -381,7 +381,8 @@ fn focused_blocking_defenses_check_coverage_source_and_subject_in_order() {
         "telemetry.request.focused_blocking_covers_request",
     );
     let mut wrong_source = source.clone();
-    wrong_source.target = DatabaseIdentity::server(Engine::Mssql, "other", "fixture.invalid", 1433, None).into();
+    wrong_source.target =
+        DatabaseIdentity::server(crate::engine_ids::MSSQL, "other", "fixture.invalid", 1433, None).into();
     assert_rule(
         wrong_source.matches_focused_blocking(&request, snapshot, &result, &result.focus),
         "telemetry.request.focused_blocking_source_valid",
@@ -418,7 +419,8 @@ fn focused_snapshot_defenses_check_coverage_source_subject_and_target() {
         "telemetry.request.focused_snapshot_covers_request",
     );
     let mut wrong_source = source.clone();
-    wrong_source.target = DatabaseIdentity::server(Engine::Mysql, "other", "fixture.invalid", 3306, None).into();
+    wrong_source.target =
+        DatabaseIdentity::server(crate::engine_ids::MYSQL, "other", "fixture.invalid", 3306, None).into();
     assert_rule(
         wrong_source.matches_focused_snapshot(&request, snapshot, result, focus),
         "telemetry.request.focused_snapshot_source_valid",

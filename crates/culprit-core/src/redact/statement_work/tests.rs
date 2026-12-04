@@ -1,5 +1,5 @@
 use super::*;
-use crate::{DatabaseIdentity, Engine, ErrorDetail, MeasurementScope, ResetMarker, SourceState};
+use crate::{DatabaseIdentity, EngineId, ErrorDetail, MeasurementScope, ResetMarker, SourceState};
 
 fn read() -> Box<StatementCounterSnapshot> {
     let point = StatementCounterSample {
@@ -23,7 +23,7 @@ fn read() -> Box<StatementCounterSnapshot> {
         source: source.into(),
         context: Some(Box::new(NativeReadContext {
             target: DatabaseIdentity::server(
-                Engine::Mysql,
+                crate::engine_ids::MYSQL,
                 "public-database",
                 "private-counter-route.invalid",
                 3306,
@@ -46,7 +46,7 @@ fn read() -> Box<StatementCounterSnapshot> {
 
 #[test]
 fn malformed_native_carriers_cannot_become_valid_through_masking_or_canonical_key_replacement() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     for change in ["empty-query", "contradictory-key", "invalid-member", "count", "source"] {
         let mut original = read();
         assert!(original.is_valid());
@@ -64,7 +64,7 @@ fn malformed_native_carriers_cannot_become_valid_through_masking_or_canonical_ke
                 member.namespace.id.clear();
                 let context = original.context.as_mut().unwrap();
                 context.target = DatabaseIdentity::server(
-                    Engine::Yugabyte,
+                    crate::engine_ids::YUGABYTE,
                     "public-database",
                     "private-counter-route.invalid",
                     5433,

@@ -137,7 +137,9 @@ impl MemoryFailureSnapshot {
             )
             && match &self.resource {
                 Some(resource) => {
-                    resource.is_valid() && resource.kind == resource_matches && resource.engine == crate::Engine::Mssql
+                    resource.is_valid()
+                        && resource.kind == resource_matches
+                        && resource.engine == crate::engine_ids::MSSQL
                 }
                 None => self.scope == crate::MeasurementScope::Server,
             }

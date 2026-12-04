@@ -512,7 +512,7 @@ impl DiagnosticSignal {
     }
 
     fn source_produces_client_output(id: &crate::EngineId) -> bool {
-        crate::native_spec(*id).client_result_output_wait_type().is_some()
+        crate::engines::native_spec_for_id(&id).client_result_output_wait_type().is_some()
     }
 
     pub fn is_valid(&self) -> bool {
@@ -970,7 +970,9 @@ impl DiagnosticReport {
                         Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { profile: Some(_), result })),
                     scope: None,
                 },
-                TelemetryRecord::Operational(crate::Observation { body: crate::ObservationBody::Engine(fact), .. }),
+                TelemetryRecord::Operational(crate::Observation {
+                    body: crate::ObservationBody::EngineId(fact), ..
+                }),
             ) if fact.is_current_request_work() => {
                 result.focus.as_deref().is_some_and(|focus| episode.matches_current_request_work_focus(focus))
                     && result.binding == FocusedRequestBinding::Matched
@@ -1164,7 +1166,7 @@ impl DiagnosticReport {
             && rows.next().is_none()
             && reference == observation
             && row.is_valid()
-            && matches!(&row.body, crate::ObservationBody::Engine(fact) if fact.fits_current_request_work_source(source))
+            && matches!(&row.body, crate::ObservationBody::EngineId(fact) if fact.fits_current_request_work_source(source))
     }
 }
 

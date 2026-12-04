@@ -6,7 +6,7 @@ fn known_database() -> (CachedRuntimeRead, crate::Snapshot) {
     database.incarnation = Some("original-native-database-guid".into());
     read.description.target = database.clone().into();
     let mut snapshot = snapshot(read.clone());
-    snapshot.server.engine = database.engine;
+    snapshot.server.engine = database.engine.clone();
     snapshot.server.database = database.database.clone();
     snapshot.identity = Some(database);
     (read, snapshot)
@@ -55,8 +55,8 @@ fn a_native_identifier_cannot_correct_an_identity_that_names_another_scan_engine
     for change in ["server-engine", "identity-engine", "server-database", "identity-database"] {
         let (read, mut snapshot) = known_database();
         match change {
-            "server-engine" => snapshot.server.engine = crate::Engine::Postgres,
-            "identity-engine" => snapshot.identity.as_mut().unwrap().engine = crate::Engine::Postgres,
+            "server-engine" => snapshot.server.engine = crate::engine_ids::POSTGRES,
+            "identity-engine" => snapshot.identity.as_mut().unwrap().engine = crate::engine_ids::POSTGRES,
             "server-database" => snapshot.server.database = "another-database".into(),
             _ => snapshot.identity.as_mut().unwrap().database = "another-database".into(),
         }

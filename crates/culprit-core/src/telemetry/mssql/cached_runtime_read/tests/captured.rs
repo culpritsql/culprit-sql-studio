@@ -1,7 +1,7 @@
 use super::*;
 
 fn captured() -> CachedRuntimeRead {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let mut read = read();
     let capture = CaptureIdentity {
         observation_id: "a".repeat(32),
@@ -57,7 +57,7 @@ fn captured_origin_reconstructs_the_exact_original_receipt_without_a_native_posi
 #[test]
 fn canonical_counter_byte_changes_cannot_be_attached_to_an_original_manifest_receipt() {
     let mut changed = captured();
-    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlCachedRuntime(
+    let crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlCachedRuntime(
         runtime,
     ))) = &mut changed.observations[0].body
     else {
@@ -130,10 +130,10 @@ fn a_missing_captured_body_preserves_original_counts_and_an_explicit_read_gap() 
 
 #[test]
 fn duplicate_positions_cannot_pool_two_native_rows_into_one_captured_ordinal() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let mut changed = captured();
     let mut next = changed.observations[0].clone();
-    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlCachedRuntime(
+    let crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlCachedRuntime(
         runtime,
     ))) = &mut next.body
     else {
@@ -172,7 +172,7 @@ fn duplicate_positions_cannot_pool_two_native_rows_into_one_captured_ordinal() {
 
 #[test]
 fn sharing_withholds_the_entire_original_proof_carrier_and_keeps_the_explicit_gap_idempotently() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let original = snapshot(captured());
     let before = serde_json::to_vec(&crate::facts::mssql::cached_runtime(&original)).unwrap();
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();

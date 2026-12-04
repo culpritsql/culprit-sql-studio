@@ -12,8 +12,7 @@ use serde::{Deserialize, Serialize};
 #[cfg(feature = "telemetry")]
 use ts_rs::TS;
 
-mod provider;
-pub use provider::CloudProvider;
+pub use culprit_model::CloudProvider;
 
 #[cfg(feature = "telemetry")]
 mod telemetry_cloud {

@@ -2,7 +2,7 @@
 //! The generation identifies an instant inside its lifetime, never an inferred exact start.
 use super::*;
 
-pub(super) const ENGINE: Engine = Engine::Clickhouse;
+pub(super) const ENGINE: EngineId = crate::engine_ids::CLICKHOUSE;
 
 pub fn clickhouse_running_actor(user: &str, query_id: &str, witness: &str) -> Result<ActivityKey> {
     let generation = NativeIdentity::new(query_id).qualified("witness_us", witness).key()?;

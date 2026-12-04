@@ -17,7 +17,7 @@ pub struct PageTaskHolderFocus {
 impl PageTaskHolderFocus {
     pub fn is_valid(&self) -> bool {
         self.participant.is_valid()
-            && self.participant.target.engine() == crate::Engine::Mssql
+            && self.participant.target.engine() == crate::engine_ids::MSSQL
             && self.participant.original.scope == ActivityScopeBasis::RequestDatabase
             && self.participant.source == crate::source_id::SESSIONS
             && matches!(self.participant.partition, SourcePartition::InstanceLocal { .. })

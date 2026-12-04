@@ -33,7 +33,7 @@ pub enum MssqlCurrentTypeSchemaStatus {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
 #[derive(crate::EngineOwners)]
-#[engine_owners(fixed = crate::engines::admission_ids::MSSQL)]
+#[engine_owners(fixed = crate::engines::mssql::ID)]
 pub struct MssqlCurrentTypeSchema {
     /// Native UTC point at which this current catalog context was read, not the plan's compilation time.
     pub observed_at: String,

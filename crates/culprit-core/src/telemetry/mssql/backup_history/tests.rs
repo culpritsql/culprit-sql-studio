@@ -1,6 +1,6 @@
 use super::*;
 use crate::telemetry::MssqlDataset;
-use crate::{Engine, ErrorCode, SourceState};
+use crate::{EngineId, ErrorCode, SourceState};
 const DATABASE: &str = "10000000-0000-0000-0000-000000000001";
 pub(crate) fn point() -> MssqlBackupHistoryObservation {
     let native = NativeIdentity::new("5")
@@ -85,13 +85,13 @@ fn row(point: MssqlBackupHistoryObservation) -> TelemetryRecord {
     TelemetryRecord::Operational(crate::Observation::sample(
         MSSQL_BACKUP_HISTORY_SOURCE,
         point.key().unwrap(),
-        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlBackupHistory(
+        crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlBackupHistory(
             Box::new(point),
         ))),
     ))
 }
 fn exported(source: &CollectionDescription, point: MssqlBackupHistoryObservation) -> Result<ExportedRecord> {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     ExportedRecord::new_in(
         source,
         &CaptureIdentity { observation_id: "original-backups".into(), revision: None },
@@ -154,11 +154,11 @@ fn raw_history_rows_require_exact_original_source_database_role_member_and_nativ
     }
     let mut foreign = original.clone();
     let CollectionTarget::Database(database) = &mut foreign.context.target else { unreachable!() };
-    database.engine = Engine::Postgres;
+    database.engine = crate::engine_ids::POSTGRES;
     let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut foreign.context.partition else {
         unreachable!()
     };
-    member.engine = Engine::Postgres;
+    member.engine = crate::engine_ids::POSTGRES;
     assert!(foreign.context.has_qualified_local_owner());
     assert!(!foreign.is_valid());
 }
@@ -284,7 +284,7 @@ fn azure_requires_native_logical_guid_and_known_conventional_deployment_for_ever
 }
 #[test]
 fn native_backup_identity_is_stable_on_replay_but_does_not_merge_different_capture_receipts() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let point = point();
     let source = source(&point);
     let first = exported(&source, point.clone()).unwrap();

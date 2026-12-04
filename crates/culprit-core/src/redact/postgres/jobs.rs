@@ -11,7 +11,7 @@ pub(crate) fn redact_timescale_in_place(read: &mut TimescaleJobsSnapshot, read_c
     redact_read_context(&mut read.context);
     for row in &mut read.observations {
         match &mut row.body {
-            ObservationBody::Engine(EngineFact::Postgres(PostgresFact::TimescaleJobState(point))) => {
+            ObservationBody::EngineId(EngineFact::Postgres(PostgresFact::TimescaleJobState(point))) => {
                 point.owner = opaque(&point.owner);
                 procedure(&mut point.procedure);
                 if let Some(check) = &mut point.configuration_check {
@@ -30,13 +30,13 @@ pub(crate) fn redact_timescale_in_place(read: &mut TimescaleJobsSnapshot, read_c
                 }
                 row.key = point.key()?;
             }
-            ObservationBody::Engine(EngineFact::Postgres(PostgresFact::TimescaleJobRun(point))) => {
+            ObservationBody::EngineId(EngineFact::Postgres(PostgresFact::TimescaleJobRun(point))) => {
                 if let Some(reported) = &mut point.procedure {
                     procedure(&mut reported.label);
                 }
                 row.key = point.key()?;
             }
-            ObservationBody::Engine(EngineFact::Postgres(PostgresFact::TimescaleContinuousAggregate(point))) => {
+            ObservationBody::EngineId(EngineFact::Postgres(PostgresFact::TimescaleContinuousAggregate(point))) => {
                 point.owner = opaque(&point.owner);
                 for relation in [&mut point.view, &mut point.source_hypertable, &mut point.materialization_hypertable] {
                     relation.schema = shareable_name(&relation.schema);

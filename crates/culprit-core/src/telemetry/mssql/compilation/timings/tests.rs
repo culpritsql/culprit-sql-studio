@@ -81,7 +81,7 @@ fn timing_values_never_change_the_query_incarnation_or_repair_a_foreign_namespac
 #[test]
 fn logical_database_namespace_is_shared_without_inventing_acquisition_bounds() {
     let target = CollectionTarget::from(crate::DatabaseIdentity {
-        engine: crate::Engine::Mssql,
+        engine: crate::engine_ids::MSSQL,
         location: crate::DatabaseLocation::Server { host: "alias.invalid".into(), port: 1433, instance: None },
         database: "app".into(),
         incarnation: Some("native-logical-db".into()),

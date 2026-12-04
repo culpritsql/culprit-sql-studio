@@ -11,6 +11,6 @@ pub use retention::*;
 pub use sources::*;
 pub use transaction_metadata::*;
 
-pub(in crate::telemetry) fn supports_database_replication_acquisition(engine: crate::Engine) -> bool {
-    engine == crate::Engine::Postgres
+pub(in crate::telemetry) fn supports_database_replication_acquisition(engine: crate::EngineId) -> bool {
+    engine == crate::engine_ids::POSTGRES
 }

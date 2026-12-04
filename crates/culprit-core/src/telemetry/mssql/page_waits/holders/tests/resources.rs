@@ -105,7 +105,7 @@ fn equivalent_resource_text_cannot_replace_generation_member_role_or_native_cloc
 
 #[test]
 fn original_page_receipts_keep_exact_raw_task_resource_even_when_current_page_comparison_is_semantic() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let (mut focus, _, value) = fixture();
     let mut original = *value.page.unwrap();
     original.observed_from = focus.task.observed_at.clone();
@@ -138,7 +138,7 @@ fn original_page_receipts_keep_exact_raw_task_resource_even_when_current_page_co
         TelemetryRecord::Operational(crate::Observation::sample(
             original.source.clone(),
             original.key().unwrap(),
-            crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWait(
+            crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWait(
                 Box::new(original.clone()),
             ))),
         )),

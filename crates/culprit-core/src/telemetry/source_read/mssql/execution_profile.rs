@@ -88,7 +88,7 @@ impl CurrentExecutionProfileAnswer {
         let [(reference, row)] = rows else { return Err(crate::locate_error!(invalid())) };
         let TelemetryRecord::Operational(crate::Observation {
             body:
-                crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+                crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
                     crate::facts::MssqlFact::MssqlCurrentExecutionProfile(point),
                 )),
             ..
@@ -154,7 +154,7 @@ impl CurrentExecutionProfileAnswer {
                 &self.result_context,
             )
             .is_ok_and(|scope| scope.matches_original_context(&self.basis_context))
-            && self.result_context.target.engine() == crate::Engine::Mssql
+            && self.result_context.target.engine() == crate::engine_ids::MSSQL
             && ObservationBounds::new(&self.basis_context.observed_until, &self.prerequisite_observed_until).is_some()
             && ObservationBounds::new(&self.prerequisite_observed_until, &self.result_context.observed_from).is_some()
             && ObservationBounds::new(&self.observed_at, &self.checked_until).is_some()

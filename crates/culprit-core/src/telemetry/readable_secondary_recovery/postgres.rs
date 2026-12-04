@@ -204,7 +204,7 @@ impl PostgresReadableSecondaryRecoveryPoint {
         ) else {
             return false;
         };
-        self.context.target.engine() == crate::Engine::Postgres
+        self.context.target.engine() == crate::engine_ids::POSTGRES
             && (self.before.is_some() == self.after.is_some() && observed == self.before.is_some())
             && self.before.iter().chain(&self.after).all(|endpoint| {
                 endpoint.is_valid()

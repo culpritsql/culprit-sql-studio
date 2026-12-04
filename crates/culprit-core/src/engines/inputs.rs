@@ -1,11 +1,10 @@
 //! Borrow a saved value with its admitted policy. The saved value retains its wire representation.
-use super::roster::{admit_claims, collect_claims};
-use super::{ProductDescriptor, ReadUnit, ServerPolicyInput, profile::PlanProfile};
+use culprit_model::roster::{admit_claims, collect_claims};
+use std::borrow::Borrow;
+
 use crate::{
-    ConnectionSpec, EngineId, Error, Plan, ResolveResult, ResolvedEngine, Result, Roster, ServerInfo,
-    dialect::{Dialect, GrammarProfile},
-    engines::PlanCostInput,
-    t,
+    ConnectionSpec, EngineId, Error, Plan, PlanPolicy, ResolveResult, ResolvedEngine, ResolvedServer, Result, Roster,
+    dialect::GrammarProfile, t,
 };
 #[cfg(feature = "telemetry")]
 use crate::{Report, Snapshot};
@@ -37,52 +36,19 @@ impl EngineAccess {
         self.engine.grammar()
     }
 
-    pub fn require_owner(self, id: EngineId) -> Result<()> {
+    pub fn require_owner(self, id: impl Borrow<EngineId>) -> Result<()> {
         require_owner(id, self.engine)
     }
 
     /// Preparation must preserve the admitted snapshot owner.
     #[cfg(feature = "telemetry")]
-    pub fn after_prepare(&mut self, id: EngineId) -> Result<()> {
+    pub fn after_prepare(&mut self, id: impl Borrow<EngineId>) -> Result<()> {
         self.require_owner(id)
     }
 
     #[cfg(feature = "telemetry")]
     pub fn refused(self, ability: crate::Ability) -> Error {
-        super::refusal_error(self.profile(), ability)
-    }
-}
-
-#[derive(Clone, Copy)]
-pub struct ResolvedServer<'a> {
-    wire: &'a ServerInfo,
-    engine: ResolvedEngine,
-}
-
-impl<'a> ResolvedServer<'a> {
-    pub fn open(wire: &'a ServerInfo, engine: ResolvedEngine) -> Result<Self> {
-        require_owner(wire.engine, engine)?;
-        Ok(Self { wire, engine })
-    }
-
-    pub fn wire(&self) -> &'a ServerInfo {
-        self.wire
-    }
-
-    pub fn engine(&self) -> ResolvedEngine {
-        self.engine
-    }
-
-    pub fn product_descriptor(&self) -> Option<&'static ProductDescriptor> {
-        self.engine.spec().product(&self.wire.product)
-    }
-
-    pub fn name(&self) -> &'static str {
-        self.product_descriptor().map_or_else(|| self.engine.label(), |product| product.label)
-    }
-
-    pub fn server_policy(&self) -> ServerPolicyInput<'a> {
-        self.engine.spec().server_policy(self.wire)
+        self.engine.refused(ability)
     }
 }
 
@@ -151,7 +117,7 @@ impl<'a> ResolvedSnapshot<'a> {
                         .iter()
                         .chain(query.plan_history.iter().filter_map(|history| history.captured_plan.as_ref()))
                 })
-                .map(|plan| plan.engine),
+                .map(|plan| plan.engine.clone()),
         );
         Self::open_collected(wire, roster, engine, claims)
     }
@@ -162,7 +128,7 @@ impl<'a> ResolvedSnapshot<'a> {
         engine: ResolvedEngine,
         claims: culprit_model::engine_owners::OwnerClaims<EngineId>,
     ) -> Result<Self> {
-        require_owner(wire.server.engine, engine)?;
+        require_owner(&wire.server.engine, engine)?;
         let admitted = roster.resolve(&wire.server.engine).map_err(|_| invalid_source())?;
         if !std::ptr::eq(admitted.spec(), engine.spec()) {
             return Err(invalid_source());
@@ -184,7 +150,7 @@ impl<'a> ResolvedSnapshot<'a> {
     }
 
     pub fn server(&self) -> ResolvedServer<'a> {
-        ResolvedServer { wire: &self.wire.server, engine: self.engine }
+        ResolvedServer::open(&self.wire.server, self.engine).expect("snapshot admission checked the server owner")
     }
 }
 
@@ -221,169 +187,6 @@ fn admit_children(
 }
 
 #[derive(Clone, Copy)]
-pub struct PlanPolicy {
-    id: EngineId,
-    plan: &'static PlanProfile,
-    label: &'static str,
-    native_plan_extension: Option<&'static str>,
-    preserves_generated_index_name_case: bool,
-    requires_docdb_sharding_for_index_catalog: bool,
-    grammar: &'static GrammarProfile,
-    system_databases: &'static [&'static str],
-    products: &'static [ProductDescriptor],
-    read_unit: ReadUnit,
-    monitoring_relations: &'static [&'static str],
-}
-
-impl ResolvedEngine {
-    pub fn tables_dataset_proves_statistics_coverage(self) -> bool {
-        self.spec().catalog.tables_dataset_proves_statistics_coverage
-    }
-
-    pub fn replica_table_write_counters_unavailable(self) -> bool {
-        self.spec().reporting.replica_table_write_counters_unavailable
-    }
-
-    pub fn plan_policy(self) -> PlanPolicy {
-        let profile = self.spec();
-        PlanPolicy {
-            id: self.id(),
-            plan: profile.plan,
-            label: profile.label(),
-            native_plan_extension: profile.native_plan_extension(),
-            preserves_generated_index_name_case: profile.preserves_generated_index_name_case(),
-            requires_docdb_sharding_for_index_catalog: profile.requires_docdb_sharding_for_index_catalog(),
-            grammar: profile.grammar,
-            system_databases: profile.system_databases(),
-            products: profile.products(),
-            read_unit: profile.reporting.statement_metrics.reads,
-            monitoring_relations: profile.unqualified_monitoring_relations(),
-        }
-    }
-}
-
-impl PlanPolicy {
-    pub fn id(self) -> EngineId {
-        self.id
-    }
-
-    pub fn dialect(self) -> &'static dyn Dialect {
-        self.plan.dialect
-    }
-
-    pub fn label(self) -> &'static str {
-        self.label
-    }
-
-    pub fn table_dialect(self, kind: Option<&str>) -> &'static dyn Dialect {
-        kind.and_then(|kind| {
-            self.plan.table_dialects.iter().find(|(name, _)| *name == kind).map(|(_, dialect)| *dialect)
-        })
-        .unwrap_or(self.dialect())
-    }
-
-    pub fn preserves_generated_index_name_case(self) -> bool {
-        self.preserves_generated_index_name_case
-    }
-
-    pub fn requires_docdb_sharding_for_index_catalog(self) -> bool {
-        self.requires_docdb_sharding_for_index_catalog
-    }
-
-    pub fn native_plan_extension(self) -> Option<&'static str> {
-        self.native_plan_extension
-    }
-
-    pub fn supports_plan_trigger_timings(self) -> bool {
-        self.plan.supports_plan_trigger_timings
-    }
-
-    pub fn plan_omits_filter_predicates(self) -> bool {
-        self.plan.plan_omits_filter_predicates
-    }
-
-    pub fn supports_memory_grant_feedback(self) -> bool {
-        self.plan.supports_memory_grant_feedback
-    }
-
-    pub fn redact_database_qualifiers(self) -> bool {
-        self.plan.redact_database_qualifiers
-    }
-
-    pub fn preserve_subplan_references(self) -> bool {
-        self.plan.preserve_subplan_references
-    }
-
-    pub fn redact_function_to_two_parts(self) -> bool {
-        self.plan.redact_function_to_two_parts
-    }
-
-    pub fn redact_parameter_type_schema(self) -> bool {
-        self.plan.redact_parameter_type_schema
-    }
-
-    pub fn redact_xml_plan(self) -> bool {
-        self.plan.redact_xml_plan
-    }
-
-    pub fn catalog_numbers(self) -> super::PlanCatalogNumbers {
-        self.plan.catalog_numbers
-    }
-
-    pub fn plan_work_threshold(self, input: PlanCostInput<'_>) -> Option<f64> {
-        self.plan.plan_work_threshold(input)
-    }
-
-    pub fn has_uncosted_plan_sort_and_temp_steps(self) -> bool {
-        self.plan.has_uncosted_plan_sort_and_temp_steps
-    }
-
-    pub fn infer_unqualified_catalog_objects(self) -> bool {
-        self.plan.infer_unqualified_catalog_objects
-    }
-
-    pub fn date_cast_index_use(self) -> super::DateCastIndexUse {
-        self.plan.date_cast_index_use
-    }
-
-    pub fn parallel_worker_rows(self) -> Option<super::ParallelWorkerRows> {
-        self.plan.parallel_worker_rows
-    }
-
-    pub fn label_for_saved_flavor(self, flavor: Option<&str>) -> &'static str {
-        self.plan.label_for_saved_flavor(flavor, self.label)
-    }
-
-    pub fn coverage_wording(self) -> super::PlanCoverageWording {
-        self.plan.coverage_wording
-    }
-
-    pub fn nested_loop_conditions_support_cross_join_inference(self) -> bool {
-        self.plan.nested_loop_conditions_support_cross_join_inference
-    }
-
-    pub fn grammar(self) -> &'static GrammarProfile {
-        self.grammar
-    }
-
-    pub fn system_databases(self) -> &'static [&'static str] {
-        self.system_databases
-    }
-
-    pub fn products(self) -> &'static [ProductDescriptor] {
-        self.products
-    }
-
-    pub fn monitoring_relations(self) -> &'static [&'static str] {
-        self.monitoring_relations
-    }
-
-    pub fn read_unit(self) -> ReadUnit {
-        self.read_unit
-    }
-}
-
-#[derive(Clone, Copy)]
 pub struct PlanView<'a> {
     wire: &'a Plan,
     policy: PlanPolicy,
@@ -400,7 +203,10 @@ impl<'a> PlanView<'a> {
             if *id != engine.id() {
                 let owner = roster.resolve(id)?;
                 if !native_owners[..count].contains(&Some(owner)) {
-                    native_owners[count] = Some(owner);
+                    let Some(slot) = native_owners.get_mut(count) else {
+                        return Err(crate::EngineRefusal::InvalidSource);
+                    };
+                    *slot = Some(owner);
                     count += 1;
                 }
             }
@@ -444,8 +250,8 @@ impl<'a> PlanView<'a> {
     }
 }
 
-fn require_owner(id: EngineId, engine: ResolvedEngine) -> Result<()> {
-    if id != engine.id() {
+fn require_owner(id: impl Borrow<EngineId>, engine: ResolvedEngine) -> Result<()> {
+    if id.borrow() != &engine.id() {
         return Err(invalid_source());
     }
     Ok(())
@@ -458,25 +264,25 @@ pub(super) fn invalid_source() -> Error {
 #[cfg(all(test, feature = "telemetry"))]
 mod tests {
     use super::*;
-    use crate::{BaselinePurpose, BaselineReference, Engine, EngineRefusal, ReportEvidence, ScanReference};
+    use crate::{BaselinePurpose, BaselineReference, EngineId, EngineRefusal, ReportEvidence, ScanReference};
 
     #[test]
     fn admitted_access_keeps_its_owner_and_profile_after_prepare() {
-        let roster = Roster::new([Engine::Sqlite]).unwrap();
-        let engine = roster.resolve(&Engine::Sqlite).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::SQLITE]).unwrap();
+        let engine = roster.resolve(&crate::engine_ids::SQLITE).unwrap();
         let mut access = EngineAccess::admitted(engine);
-        assert!(access.after_prepare(Engine::Postgres).is_err());
-        assert_eq!(access.id(), Engine::Sqlite);
-        access.after_prepare(Engine::Sqlite).unwrap();
+        assert!(access.after_prepare(crate::engine_ids::POSTGRES).is_err());
+        assert_eq!(access.id(), crate::engine_ids::SQLITE);
+        access.after_prepare(crate::engine_ids::SQLITE).unwrap();
         assert!(std::ptr::eq(access.resolved().unwrap().spec(), engine.spec()));
     }
 
     #[test]
     fn report_pair_checks_the_wire_identity_and_uses_its_roster() {
         let report: Report = serde_json::from_str(include_str!("../../../../fixtures/pg-demo.report.json")).unwrap();
-        let full = crate::builtin_roster();
-        let pg = Roster::new([Engine::Postgres]).unwrap();
-        let sqlite = Roster::new([Engine::Sqlite]).unwrap();
+        let full = culprit_portable_roster::builtin_roster();
+        let pg = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
+        let sqlite = culprit_portable_roster::builtin_subset(&[crate::engine_ids::SQLITE]).unwrap();
         let view = ResolvedReport::resolve(&report, &full).unwrap();
         assert_eq!(view.snapshot().server().engine().id(), report.snapshot.server.engine);
         assert!(std::ptr::eq(view.wire(), &report));
@@ -488,7 +294,7 @@ mod tests {
             ResolvedReport::resolve(&report, &sqlite).err(),
             Some(EngineRefusal::UnknownEngine { tag: "postgres".into() })
         );
-        let other = sqlite.resolve(&Engine::Sqlite).unwrap();
+        let other = sqlite.resolve(&crate::engine_ids::SQLITE).unwrap();
         assert!(ResolvedSnapshot::open(&report.snapshot, &pg, other).is_err());
         assert!(ResolvedServer::open(&report.snapshot.server, other).is_err());
     }
@@ -498,8 +304,8 @@ mod tests {
         let mut report: Report =
             serde_json::from_str(include_str!("../../../../fixtures/sqlite-demo.report.json")).unwrap();
         let mysql: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mysql-demo.json")).unwrap();
-        let roster = Roster::new([Engine::Sqlite]).unwrap();
-        let refusal = roster.resolve(&Engine::Mysql).unwrap_err();
+        let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::SQLITE]).unwrap();
+        let refusal = roster.resolve(&crate::engine_ids::MYSQL).unwrap_err();
         report.evidence = Some(ReportEvidence {
             input: Box::new(report.snapshot.clone()),
             collected: None,

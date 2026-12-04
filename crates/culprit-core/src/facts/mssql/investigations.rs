@@ -77,14 +77,14 @@ impl SourceObservation {
 impl ObservationBody {
     pub fn page_wait(&self) -> Option<&PageWaitObservation> {
         match self {
-            Self::Engine(EngineFact::Mssql(MssqlFact::PageWait(page))) => Some(page),
+            Self::EngineId(EngineFact::Mssql(MssqlFact::PageWait(page))) => Some(page),
             _ => None,
         }
     }
 
     pub fn execution_grant(&self) -> Option<&ExecutionGrantObservation> {
         match self {
-            Self::Engine(EngineFact::Mssql(MssqlFact::ExecutionGrant(grant))) => Some(grant),
+            Self::EngineId(EngineFact::Mssql(MssqlFact::ExecutionGrant(grant))) => Some(grant),
             _ => None,
         }
     }

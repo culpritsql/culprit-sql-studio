@@ -123,7 +123,7 @@ impl ConnectionOutcomeSnapshot {
         if source.target.engine() != id {
             return Err(invalid());
         }
-        Self::from_source_for_owner(source, observations, id)
+        Self::from_source_for_owner(source, observations, id.clone())
     }
 
     fn from_source_for_owner(
@@ -144,7 +144,7 @@ impl ConnectionOutcomeSnapshot {
                 .map(ConnectionOutcomeObservation::from_operational)
                 .collect::<Result<_>>()?,
         };
-        snapshot.is_valid_read_for_owner(false, id).then_some(snapshot).ok_or_else(invalid)
+        snapshot.is_valid_read_for_owner(false, id.clone()).then_some(snapshot).ok_or_else(invalid)
     }
 
     pub fn is_valid(&self) -> bool {
@@ -161,7 +161,7 @@ impl ConnectionOutcomeSnapshot {
 
     pub fn is_valid_read_in(&self, read_complete: bool, engine: crate::ResolvedEngine) -> bool {
         let id = engine.id();
-        self.target.engine() == id && self.is_valid_read_for_owner(read_complete, id)
+        self.target.engine() == id && self.is_valid_read_for_owner(read_complete, id.clone())
     }
 
     fn is_valid_read_for_owner(&self, read_complete: bool, id: crate::EngineId) -> bool {
@@ -198,7 +198,7 @@ impl ConnectionOutcomeSnapshot {
             {
                 return false;
             }
-            if let Some(profile) = profile_for_owner(row, id)
+            if let Some(profile) = profile_for_owner(row, id.clone())
                 && (profile.scope != row.counters.scope
                     || (profile.scope == MeasurementScope::Database
                         && self.target.database().is_none_or(|database| {
@@ -248,7 +248,7 @@ impl ConnectionOutcomeSnapshot {
         if self.target.engine() != id {
             return None;
         }
-        profile_for_owner(row, id)
+        profile_for_owner(row, id.clone())
     }
 
     /// One source-owned cumulative counter with a same-read native clock and explicit native reset. This is not a
@@ -278,16 +278,16 @@ impl ConnectionOutcomeSnapshot {
         if self.target.engine() != id {
             return BTreeMap::new();
         }
-        self.rates_for_owner(id)
+        self.rates_for_owner(id.clone())
     }
 
     fn rates_for_owner(&self, id: crate::EngineId) -> BTreeMap<ConnectionOutcomeMetricKind, ConnectionOutcomeRate> {
-        if !self.is_valid_read_for_owner(false, id) {
+        if !self.is_valid_read_for_owner(false, id.clone()) {
             return BTreeMap::new();
         }
         let mut rates = BTreeMap::new();
         for row in &self.observations {
-            let Some(profile) = profile_for_owner(row, id) else { continue };
+            let Some(profile) = profile_for_owner(row, id.clone()) else { continue };
             for metric in &profile.metrics {
                 let rate = native_rate(&profile, &row.counters, metric);
                 match rates.entry(metric.kind) {
@@ -305,7 +305,7 @@ impl ConnectionOutcomeSnapshot {
 }
 
 fn profile_for_owner(row: &ConnectionOutcomeObservation, id: crate::EngineId) -> Option<ConnectionOutcomeProfile> {
-    crate::native_spec(id).connection_outcome_profile(&row.source, &row.counters)
+    crate::engines::native_spec_for_id(&id).connection_outcome_profile(&row.source, &row.counters)
 }
 
 fn native_rate(

@@ -3,11 +3,11 @@ use crate::telemetry::MssqlDataset;
 
 fn source(dataset: SnapshotDataset) -> CollectionDescription {
     CollectionDescription {
-        target: crate::DatabaseIdentity::server(crate::Engine::Mssql, "private-db", "private-endpoint", 1433, None)
+        target: crate::DatabaseIdentity::server(crate::engine_ids::MSSQL, "private-db", "private-endpoint", 1433, None)
             .into(),
         partition: SourcePartition::InstanceLocal {
             member: Some(SharedResourceIdentity {
-                engine: crate::Engine::Mssql,
+                engine: crate::engine_ids::MSSQL,
                 kind: SharedResourceKind::Instance,
                 namespace: NativeIdentity::new("controlled-source"),
                 native: NativeIdentity::new("member-a"),
@@ -33,7 +33,7 @@ fn payload(raw: &str, redact: impl FnOnce(&str) -> DefinitionPayload) -> MssqlCa
     }
 }
 fn cached(roster: &crate::Roster) -> MssqlCachedDefinition {
-    let owner = crate::test_support::engine(roster, &crate::Engine::Mssql);
+    let owner = crate::test_support::engine(roster, &crate::engine_ids::MSSQL);
     let sql = "SELECT value FROM @Rows WHERE value=9264";
     MssqlCachedDefinition {
         context: CachedStatementContext {
@@ -81,9 +81,9 @@ fn binding(id: u32) -> MssqlRelationalInputBinding {
 
 #[test]
 fn current_catalog_clock_is_checked_independently_without_changing_original_kind_proof() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let source = source(SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions));
-    let mut definition = cached(&crate::builtin_roster());
+    let mut definition = cached(&culprit_portable_roster::builtin_roster());
     let proof = MssqlRelationalInputProof::for_cached(&source, &definition, vec![binding(1)]).unwrap();
     definition.relational_input_proof = Some(proof.clone());
     definition.current_type_schema = Some(MssqlCurrentTypeSchema::unavailable(
@@ -99,7 +99,7 @@ fn current_catalog_clock_is_checked_independently_without_changing_original_kind
         assert!(!definition.native_plan_proofs_match(&source), "outside collection: {clock}");
         let row = ObjectDefinitionRecord::new(
             "native-cache".into(),
-            ObjectDefinitionFact::Engine(crate::facts::EngineFact::Mssql(
+            ObjectDefinitionFact::EngineId(crate::facts::EngineFact::Mssql(
                 crate::facts::MssqlFact::MssqlCachedDefinition(Box::new(definition.clone())),
             )),
         )
@@ -115,7 +115,7 @@ fn current_catalog_clock_is_checked_independently_without_changing_original_kind
 #[test]
 fn paged_current_metadata_requires_its_initial_clock_then_the_completed_capture_upper_bound() {
     let original = source(SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions));
-    let mut definition = cached(&crate::builtin_roster());
+    let mut definition = cached(&culprit_portable_roster::builtin_roster());
     definition.current_type_schema = Some(MssqlCurrentTypeSchema::unavailable(
         "2026-11-14T12:00:02Z".into(),
         MssqlCurrentTypeSchemaStatus::NotCollected,
@@ -138,7 +138,7 @@ fn paged_current_metadata_requires_its_initial_clock_then_the_completed_capture_
 #[test]
 fn proof_scope_survives_paging_counts_and_final_read_bounds_but_not_source_or_owner_changes() {
     let original = source(SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions));
-    let definition = cached(&crate::builtin_roster());
+    let definition = cached(&culprit_portable_roster::builtin_roster());
     let proof = MssqlRelationalInputProof::for_cached(&original, &definition, vec![binding(1)]).unwrap();
     let mut paged = original.clone();
     paged.observation = SourceObservation::paged(PagedSnapshotDescription {
@@ -188,10 +188,10 @@ fn proof_scope_survives_paging_counts_and_final_read_bounds_but_not_source_or_ow
 
 #[test]
 fn every_native_and_redacted_payload_header_and_original_module_is_bound_without_copying_private_text() {
-    let roster = crate::Roster::new([crate::Engine::Mssql]).unwrap();
-    let mssql = crate::test_support::engine(&roster, &crate::Engine::Mssql);
+    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
+    let mssql = crate::test_support::engine(&roster, &crate::engine_ids::MSSQL);
     let source = source(SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions));
-    let mut original = cached(&crate::builtin_roster());
+    let mut original = cached(&culprit_portable_roster::builtin_roster());
     original.relational_input_proof =
         Some(MssqlRelationalInputProof::for_cached(&source, &original, vec![binding(1)]).unwrap());
     assert!(original.is_valid());
@@ -251,7 +251,7 @@ fn every_native_and_redacted_payload_header_and_original_module_is_bound_without
 #[test]
 fn bindings_are_positive_unique_bounded_and_not_reinterpreted_as_complete_input_measurements() {
     let source = source(SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions));
-    let definition = cached(&crate::builtin_roster());
+    let definition = cached(&culprit_portable_roster::builtin_roster());
     assert!(MssqlRelationalInputProof::for_cached(&source, &definition, vec![]).is_err());
     assert!(MssqlRelationalInputProof::for_cached(&source, &definition, vec![binding(1), binding(1)]).is_err());
     let mut unsupported = binding(1);
@@ -271,7 +271,7 @@ fn bindings_are_positive_unique_bounded_and_not_reinterpreted_as_complete_input_
 
 #[test]
 fn retained_and_cached_proofs_are_distinct_and_missing_payloads_never_reuse_positive_tvp_authority() {
-    let cached = cached(&crate::builtin_roster());
+    let cached = cached(&culprit_portable_roster::builtin_roster());
     let mut retained = MssqlRetainedPlanDefinition {
         context: cached.context.clone(),
         statement: cached.statement.clone(),

@@ -211,7 +211,7 @@ impl MssqlWorkerStarvationPoint {
         let mut requests = BTreeSet::new();
         self.context.has_qualified_local_owner()
             && self.worker_scope.is_valid()
-            && self.worker_scope.engine == crate::Engine::Mssql
+            && self.worker_scope.engine == crate::engine_ids::MSSQL
             && matches!(&self.context.partition,SourcePartition::InstanceLocal{member:Some(member),epoch:Some(_)} if member==&self.worker_scope)
             && matches!(self.worker_scope.kind, SharedResourceKind::Instance | SharedResourceKind::Node)
             && match &self.context.target {
@@ -285,7 +285,7 @@ pub fn shared_worker_context(context: &NativeReadContext) -> bool {
         && context.database_writable.is_none()
         && matches!((&context.target, &context.partition),
             (CollectionTarget::Shared(owner),SourcePartition::InstanceLocal {member:Some(member),epoch:Some(_)} )
-                if owner==member && owner.engine==crate::Engine::Mssql
+                if owner==member && owner.engine==crate::engine_ids::MSSQL
                     && matches!(owner.kind,SharedResourceKind::Instance|SharedResourceKind::Node))
 }
 fn counter(value: &str) -> bool {
@@ -308,7 +308,7 @@ pub(in crate::telemetry) fn positive_worker_queue(row: &crate::Observation) -> b
         return false;
     }
     match &row.body {
-        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::Queue(queue))) => {
+        crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::Queue(queue))) => {
             row.source == crate::source_id::WORKER_QUEUE
                 && queue.kind == QueueKind::WorkerTasks
                 && queue.count.parse::<u64>().is_ok_and(|count| count > 0)

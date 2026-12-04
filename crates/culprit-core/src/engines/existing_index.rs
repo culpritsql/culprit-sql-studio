@@ -1,5 +1,5 @@
 use super::*;
-use crate::{Fix, IndexStat, format};
+use crate::{Dialect, Fix, IndexStat, ServerInfo, format, t};
 
 pub enum ExistingIndexAdvice {
     /// Advice for the existing index, with a runnable statement when the engine permits one.

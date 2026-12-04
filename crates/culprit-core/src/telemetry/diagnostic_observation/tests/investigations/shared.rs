@@ -28,7 +28,7 @@ impl SharedScenario {
 type Frame = (CollectionDescription, DiagnosticCaptureRef, Vec<(DiagnosticEvidenceRef, ActivityObservation)>);
 
 fn baseline(sequence: u64, present: bool, member: &SharedResourceIdentity) -> Frame {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let mut observation = actor();
     observation.wait.as_mut().unwrap().identified_resources[0].native.id = "2:1:99".into();
     let (mut source, mut input, mut rows) = frame(sequence, if present { vec![observation] } else { vec![] }, true);
@@ -53,10 +53,10 @@ fn baseline(sequence: u64, present: bool, member: &SharedResourceIdentity) -> Fr
 }
 
 fn shared_scenario() -> SharedScenario {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let mut scenario = scenario();
     let member = SharedResourceIdentity {
-        engine: Engine::Mssql,
+        engine: crate::engine_ids::MSSQL,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("native-machine"),
         native: NativeIdentity::new("native-instance"),

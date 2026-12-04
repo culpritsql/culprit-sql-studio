@@ -35,7 +35,7 @@ const TYPES: &[(&str, &str)] = &[
 
 #[test]
 fn typed_parameter_types_remove_every_supported_database_qualifier_without_losing_native_sizes() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     for (data_type, expected) in TYPES {
         let original = with_parameter("@customer", data_type);
         let shared = crate::redact::redact_plan_in(crate::test_support::plan(&roster, &original));
@@ -57,8 +57,8 @@ fn typed_parameter_types_remove_every_supported_database_qualifier_without_losin
 
 #[test]
 fn native_xml_and_typed_parameter_context_share_one_qualified_type_privacy_policy() {
-    let roster = crate::Roster::new([Engine::Mssql]).unwrap();
-    let mssql_plan_policy = crate::test_support::engine(&roster, &Engine::Mssql).plan_policy();
+    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
+    let mssql_plan_policy = crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).plan_policy();
     for (data_type, expected) in TYPES {
         let xml = format!(
             r#"<ColumnReference Column="@customer" ParameterDataType='{data_type}' ParameterCompiledValue="(4)" ParameterRuntimeValue="(5)"/>"#
@@ -73,8 +73,8 @@ fn native_xml_and_typed_parameter_context_share_one_qualified_type_privacy_polic
 
 #[test]
 fn unresolved_private_type_syntax_is_explicitly_withheld_in_both_formats() {
-    let roster = crate::builtin_roster();
-    let mssql_plan_policy = crate::test_support::engine(&roster, &Engine::Mssql).plan_policy();
+    let roster = culprit_portable_roster::builtin_roster();
+    let mssql_plan_policy = crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).plan_policy();
     let mut types = [
         "private_database_canary..CustomerType",
         "[private_database_canary.dbo.CustomerType",
@@ -106,14 +106,14 @@ fn sanitize_rejected_parameter(plan: &mut crate::Plan, roster: &crate::Roster) {
         Err(crate::engines::EngineRefusal::InvalidSource)
     ));
     // A malformed name cannot enter an admitted plan. The redaction leaf must still withhold it.
-    let policy = crate::test_support::engine(roster, &Engine::Mssql).plan_policy();
+    let policy = crate::test_support::engine(roster, &crate::engine_ids::MSSQL).plan_policy();
     let context = plan.facts_mut().parameter_context.as_mut().unwrap();
     crate::redact::redact_parameter_context_in(context, policy);
 }
 
 #[test]
 fn filtering_an_unchanged_invalid_name_also_withdraws_its_comparison_authority() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     for name in [Some("@invalid name".to_string()), None] {
         let mut original = with_parameter("@customer", "int");
         original.facts_mut().parameter_context.as_mut().unwrap().parameters[0].name = name;
@@ -132,7 +132,7 @@ fn filtering_an_unchanged_invalid_name_also_withdraws_its_comparison_authority()
 
 #[test]
 fn integer_equivalence_is_kept_only_with_unchanged_name_and_declaration_and_sharing_is_idempotent() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     for (name, data_type, kept) in [
         ("@customer", "int", true),
         ("@invalid name", "int", false),

@@ -1,7 +1,7 @@
 //! MySQL and MariaDB provider incident classification and recovery checks.
 use super::*;
 
-pub(super) const ENGINE: Engine = Engine::Mysql;
+pub(super) const ENGINE: EngineId = crate::engine_ids::MYSQL;
 
 pub(super) fn from_operational_record(
     family: ProviderIncidentSource,
@@ -16,7 +16,7 @@ pub(super) fn from_operational_record(
         }
         (
             ProviderIncidentSource::GaleraComponent,
-            crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::MariadbGalera(
+            crate::ObservationBody::EngineId(crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::MariadbGalera(
                 point,
             ))),
         ) if row.source == point.source() && row.key == point.key().ok()? && point.fits_source(header) => {
@@ -31,7 +31,7 @@ pub(super) fn from_operational_record(
         }
         (
             ProviderIncidentSource::GroupMembership,
-            crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(
+            crate::ObservationBody::EngineId(crate::facts::EngineFact::Mysql(
                 crate::facts::MysqlFact::MysqlGroupReplication(point),
             )),
         ) if row.source == point.source() && row.key == point.key().ok()? && point.fits_source(header) => {
@@ -101,7 +101,7 @@ pub(super) fn observes_healthy_operational(
     match (family, &row.body) {
         (
             ProviderIncidentSource::GaleraComponent,
-            crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::MariadbGalera(
+            crate::ObservationBody::EngineId(crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::MariadbGalera(
                 point,
             ))),
         ) => {
@@ -113,7 +113,7 @@ pub(super) fn observes_healthy_operational(
         }
         (
             ProviderIncidentSource::GroupMembership,
-            crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(
+            crate::ObservationBody::EngineId(crate::facts::EngineFact::Mysql(
                 crate::facts::MysqlFact::MysqlGroupReplication(point),
             )),
         ) => {

@@ -8,7 +8,7 @@ pub(in crate::telemetry::mssql::page_waits) fn shared_target(
     until: &str,
 ) -> MappedPageTarget {
     let resource = SharedResourceIdentity {
-        engine: Engine::Mssql,
+        engine: crate::engine_ids::MSSQL,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("private-unrelated-shared-machine"),
         native: NativeIdentity::new("private-unrelated-shared-instance"),
@@ -56,8 +56,8 @@ fn reference(key: NativeRecordIdentity, stream: TelemetryStream, ordinal: u32) -
 
 pub(in crate::telemetry::mssql::page_waits) fn fixture()
 -> (PageWaitWriterFocus, NativeReadContext, PageWaitWriterObservation) {
-    let roster = crate::Roster::new([Engine::Mssql]).unwrap();
-    let mssql = crate::test_support::engine(&roster, &Engine::Mssql);
+    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
+    let mssql = crate::test_support::engine(&roster, &crate::engine_ids::MSSQL);
     let mut page = observation();
     let target = page.target.as_mut().unwrap();
     let object = target.object.as_mut().unwrap();
@@ -73,7 +73,7 @@ pub(in crate::telemetry::mssql::page_waits) fn fixture()
         reference(NativeRecordIdentity::Activity(page.request.key.clone()), TelemetryStream::ActivityObservations, 0);
     let partition = SourcePartition::InstanceLocal {
         member: Some(SharedResourceIdentity {
-            engine: Engine::Mssql,
+            engine: crate::engine_ids::MSSQL,
             kind: SharedResourceKind::Instance,
             namespace: NativeIdentity::new("native-machine"),
             native: NativeIdentity::new("native-member"),
@@ -83,7 +83,8 @@ pub(in crate::telemetry::mssql::page_waits) fn fixture()
     let waiter = ActivityWaitFocus {
         participant: ActivityRequestFocus {
             parent: parent.clone(),
-            target: crate::DatabaseIdentity::server(Engine::Mssql, "sample", "fixture.invalid", 1433, None).into(),
+            target: crate::DatabaseIdentity::server(crate::engine_ids::MSSQL, "sample", "fixture.invalid", 1433, None)
+                .into(),
             partition: partition.clone(),
             database_writable: Some(true),
             source: crate::source_id::SESSIONS.into(),
@@ -224,7 +225,7 @@ fn writer_session_authority_requires_both_waiter_and_every_candidate_generation(
 
 #[test]
 fn writer_scope_request_and_native_binding_tampering_cannot_borrow_original_authority() {
-    let roster = crate::Roster::new([Engine::Mssql]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
     let (focus, context, row) = fixture();
     for field in ["member", "epoch", "role", "database"] {
         let mut changed = context.clone();
@@ -242,7 +243,8 @@ fn writer_scope_request_and_native_binding_tampering_cannot_borrow_original_auth
             "role" => changed.database_writable = Some(false),
             _ => {
                 changed.target =
-                    crate::DatabaseIdentity::server(Engine::Mssql, "other", "fixture.invalid", 1433, None).into()
+                    crate::DatabaseIdentity::server(crate::engine_ids::MSSQL, "other", "fixture.invalid", 1433, None)
+                        .into()
             }
         }
         assert!(!focus.accepts_observation(&changed, &row), "{field}");
@@ -266,7 +268,7 @@ fn writer_scope_request_and_native_binding_tampering_cannot_borrow_original_auth
             "payload" => {
                 changed.candidates[0].plan = crate::telemetry::DefinitionPayload::plan_in(
                     "<other/>",
-                    crate::test_support::engine(&roster, &Engine::Mssql).plan_policy(),
+                    crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).plan_policy(),
                 )
             }
             "target" => changed
@@ -391,7 +393,7 @@ fn no_writer_target_state_can_borrow_a_valid_shared_mapping() {
 
 #[test]
 fn a_shared_page_keeps_its_independent_capture_scope_after_database_lookup_is_refused() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let (_, _, row) = fixture();
     let mut page = *row.page.unwrap();
     page.target =
@@ -422,7 +424,7 @@ fn a_shared_page_keeps_its_independent_capture_scope_after_database_lookup_is_re
     let record = TelemetryRecord::Operational(crate::Observation::sample(
         page.source.clone(),
         page.key().unwrap(),
-        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWait(Box::new(
+        crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWait(Box::new(
             page,
         )))),
     ));

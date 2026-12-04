@@ -38,7 +38,7 @@ impl MssqlBackupHistoryScope {
             return false;
         }
         let CollectionTarget::Database(database) = &context.target else { return false };
-        if database.engine != crate::Engine::Mssql {
+        if database.engine != crate::engine_ids::MSSQL {
             return false;
         }
         let qualifiers = &self.native_database.qualifiers;

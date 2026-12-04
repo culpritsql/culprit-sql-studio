@@ -36,7 +36,7 @@ pub enum PlanMemoryGrantFeedbackIssue {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
 #[derive(crate::EngineOwners)]
-#[engine_owners(fixed = crate::engines::admission_ids::MSSQL)]
+#[engine_owners(fixed = crate::engines::mssql::ID)]
 pub struct PlanMemoryGrantFeedback {
     pub state: PlanMemoryGrantFeedbackState,
     /// Native LastRequestedMemory: granted KB from the prior execution, not the current request or memory use.

@@ -207,7 +207,7 @@ impl MssqlPoolCurrentAuthority {
                         == Some(MSSQL_SCHEDULER_OBJECT)
             }
             (crate::ObservationBody::CounterSet(sample), crate::source_id::PERFORMANCE_COUNTERS) => {
-                crate::native_spec(crate::Engine::Mssql)
+                crate::engines::native_spec_for_id(&crate::engine_ids::MSSQL)
                     .performance_counters()
                     .is_some_and(|profile| profile.validate(sample).is_ok())
                     && (!resource_governor_candidate(sample) || self.accepts_governor_sample(sample))
@@ -222,7 +222,9 @@ impl MssqlPoolCurrentAuthority {
                         .is_some_and(|bounds| bounds.contains(&space.observed_at))
             }
             (
-                crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FileIo(file))),
+                crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FileIo(
+                    file,
+                ))),
                 crate::source_id::FILE_LATENCY,
             ) => {
                 (file.scope == crate::FileScope::Database
@@ -293,6 +295,6 @@ impl MssqlPoolOperationalRead {
 }
 
 pub fn mssql_pool_operational_candidate(source: &CollectionDescription) -> bool {
-    matches!(&source.target, CollectionTarget::Shared(pool) if pool.engine == crate::Engine::Mssql && pool.kind == SharedResourceKind::Pool)
+    matches!(&source.target, CollectionTarget::Shared(pool) if pool.engine == crate::engine_ids::MSSQL && pool.kind == SharedResourceKind::Pool)
         && source.observation.snapshot().is_some_and(|snapshot| snapshot.dataset == SnapshotDataset::Operational)
 }

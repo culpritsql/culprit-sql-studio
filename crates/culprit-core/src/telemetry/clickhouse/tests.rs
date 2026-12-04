@@ -68,7 +68,7 @@ fn a_replica_queue_needs_native_delay_or_a_positive_fault_to_raise_an_incident()
 fn a_focused_receipt_accepts_only_its_request_and_its_named_table_and_time() {
     let failure = failed_insert();
     let mut target = crate::DatabaseIdentity::server(
-        crate::Engine::Clickhouse,
+        crate::engine_ids::CLICKHOUSE,
         &failure.database,
         "test.example",
         8443,
@@ -231,7 +231,7 @@ fn node_warnings_require_consecutive_minutes_on_one_running_node_and_cannot_grad
     row.queued_merges = Some(1.);
     assert!(ClickHouseNodePressure::latest(&interrupted, observed, 600).is_empty());
     let node = SharedResourceIdentity {
-        engine: crate::Engine::Clickhouse,
+        engine: crate::engine_ids::CLICKHOUSE,
         kind: SharedResourceKind::Node,
         namespace: NativeIdentity::new("clickhouse-server"),
         native: NativeIdentity::new("e49222eb-6ca6-4d56-b2d7-450133305c8a").qualified("node", "node-a"),
@@ -272,7 +272,7 @@ fn node_warnings_require_consecutive_minutes_on_one_running_node_and_cannot_grad
         let record = TelemetryRecord::Operational(crate::Observation::sample(
             point.source_name(),
             point.identity().key().unwrap(),
-            crate::ObservationBody::Engine(crate::facts::EngineFact::Clickhouse(
+            crate::ObservationBody::EngineId(crate::facts::EngineFact::Clickhouse(
                 crate::facts::ClickhouseFact::Observation(Box::new(point.clone())),
             )),
         ));
@@ -292,7 +292,7 @@ fn pressure_requires_material_native_work_and_preserves_the_exact_execution_and_
     let failure = failed_insert();
     let request = failure.request();
     let mut target = crate::DatabaseIdentity::server(
-        crate::Engine::Clickhouse,
+        crate::engine_ids::CLICKHOUSE,
         &request.database,
         "example.org",
         8443,

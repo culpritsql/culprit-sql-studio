@@ -5,7 +5,7 @@ use super::*;
 pub fn query_store_database_namespace(target: &CollectionTarget, partition: &SourcePartition) -> Option<String> {
     let database = target.database()?;
     (*partition == SourcePartition::Target
-        && database.engine == crate::Engine::Mssql
+        && database.engine == crate::engine_ids::MSSQL
         && database.incarnation.as_ref().is_some_and(|id| !id.is_empty()))
     .then(|| target.telemetry_id().ok())
     .flatten()

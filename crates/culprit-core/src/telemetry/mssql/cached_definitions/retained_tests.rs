@@ -79,8 +79,8 @@ fn retained_module_metadata_must_match_its_own_original_database_and_sql_handle(
 fn retained_statement_and_plan_redact_together_and_have_two_exact_payload_references() {
     let mut value = retained();
     let fingerprints = (value.statement.native_sha256.clone(), value.batch_plan.native_sha256.clone());
-    let redaction_roster = crate::Roster::new([crate::Engine::Mssql]).unwrap();
-    value.redact(redaction_roster.require(&crate::Engine::Mssql).unwrap().spec());
+    let redaction_roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
+    value.redact(redaction_roster.require(&crate::engine_ids::MSSQL).unwrap().spec());
     assert!(value.is_valid());
     assert_eq!((value.statement.native_sha256.clone(), value.batch_plan.native_sha256.clone()), fingerprints);
     let original = serde_json::to_value(&value).unwrap();
@@ -88,9 +88,9 @@ fn retained_statement_and_plan_redact_together_and_have_two_exact_payload_refere
     let record = TelemetryRecord::ObjectDefinition(
         ObjectDefinitionRecord::new(
             "retained-plan-source".into(),
-            ObjectDefinitionFact::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlRetainedPlan(
-                Box::new(value),
-            ))),
+            ObjectDefinitionFact::EngineId(crate::facts::EngineFact::Mssql(
+                crate::facts::MssqlFact::MssqlRetainedPlan(Box::new(value)),
+            )),
         )
         .unwrap(),
     );

@@ -271,11 +271,11 @@ pub(super) fn engine_replication_is_valid(fact: &crate::facts::EngineFact) -> bo
 pub(super) fn observation_source_matches_fact(source: &str, fact: &ReplicationFact) -> bool {
     let is_hyperscale = matches!(
         fact,
-        ReplicationFact::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::HyperscaleReplica(_)))
+        ReplicationFact::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::HyperscaleReplica(_)))
     );
     let is_azure = matches!(
         fact,
-        ReplicationFact::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::AzureReplicaState(_)))
+        ReplicationFact::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::AzureReplicaState(_)))
     );
     (is_hyperscale == (source == MSSQL_HYPERSCALE_REPLICAS_SOURCE))
         && (is_azure == (source == MSSQL_AZURE_REPLICA_STATE_SOURCE))
@@ -283,11 +283,15 @@ pub(super) fn observation_source_matches_fact(source: &str, fact: &ReplicationFa
 
 pub(super) fn fact_fits_source(fact: &ReplicationFact, source: &CollectionDescription) -> bool {
     match fact {
-        ReplicationFact::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::HyperscaleReplica(point))) => {
+        ReplicationFact::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::HyperscaleReplica(
+            point,
+        ))) => {
             let Ok(Some(scope)) = mssql_replication_scope(source) else { return false };
             NativeReadContext::from_snapshot(source).is_ok_and(|context| point.fits_read(scope, &context))
         }
-        ReplicationFact::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::AzureReplicaState(point))) => {
+        ReplicationFact::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::AzureReplicaState(
+            point,
+        ))) => {
             let Ok(Some(scope)) = mssql_replication_scope(source) else { return false };
             NativeReadContext::from_snapshot(source).is_ok_and(|context| point.fits_read(scope, &context))
         }
@@ -301,12 +305,12 @@ pub(in crate::telemetry) fn mssql_fact_fits_snapshot_read(
     native_context: Option<&NativeReadContext>,
 ) -> bool {
     match fact {
-        ReplicationFact::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::HyperscaleReplica(point))) => {
-            mssql_scope.zip(native_context).is_some_and(|(scope, context)| point.fits_read(scope, context))
-        }
-        ReplicationFact::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::AzureReplicaState(point))) => {
-            mssql_scope.zip(native_context).is_some_and(|(scope, context)| point.fits_read(scope, context))
-        }
+        ReplicationFact::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::HyperscaleReplica(
+            point,
+        ))) => mssql_scope.zip(native_context).is_some_and(|(scope, context)| point.fits_read(scope, context)),
+        ReplicationFact::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::AzureReplicaState(
+            point,
+        ))) => mssql_scope.zip(native_context).is_some_and(|(scope, context)| point.fits_read(scope, context)),
         _ => true,
     }
 }

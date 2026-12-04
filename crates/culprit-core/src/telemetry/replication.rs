@@ -41,19 +41,19 @@ impl NativeReplicationSample {
 #[derive(crate::EngineOwners)]
 pub enum ReplicationFact {
     Native(Box<NativeReplicationSample>),
-    Engine(crate::facts::EngineFact),
+    EngineId(crate::facts::EngineFact),
 }
 impl ReplicationFact {
     pub fn key(&self) -> String {
         match self {
             Self::Native(row) => row.key.clone(),
-            Self::Engine(fact) => mssql::engine_replication_key(fact),
+            Self::EngineId(fact) => mssql::engine_replication_key(fact),
         }
     }
     pub fn is_valid(&self) -> bool {
         match self {
             Self::Native(row) => row.is_valid(),
-            Self::Engine(fact) => mssql::engine_replication_is_valid(fact),
+            Self::EngineId(fact) => mssql::engine_replication_is_valid(fact),
         }
     }
 }

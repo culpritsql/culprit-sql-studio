@@ -487,26 +487,26 @@ fn set_singleton(
 ) {
     snapshot
         .observations
-        .retain(|obs| !matches!(&obs.body, ObservationBody::Engine(EngineFact::Yugabyte(f)) if matches_variant(f)));
+        .retain(|obs| !matches!(&obs.body, ObservationBody::EngineId(EngineFact::Yugabyte(f)) if matches_variant(f)));
     if let Some(fact) = fact {
         snapshot.observations.push(Observation::new(
             source,
             scope,
-            ObservationBody::Engine(EngineFact::Yugabyte(fact)),
+            ObservationBody::EngineId(EngineFact::Yugabyte(fact)),
         ));
     }
 }
 
 pub fn activity_history(snapshot: &Snapshot) -> Option<&ActivityHistory> {
     snapshot.observations.iter().find_map(|obs| match &obs.body {
-        ObservationBody::Engine(EngineFact::Yugabyte(YugabyteFact::ActivityHistory(v))) => Some(v.as_ref()),
+        ObservationBody::EngineId(EngineFact::Yugabyte(YugabyteFact::ActivityHistory(v))) => Some(v.as_ref()),
         _ => None,
     })
 }
 
 pub fn activity_history_mut(snapshot: &mut Snapshot) -> Option<&mut ActivityHistory> {
     snapshot.observations.iter_mut().find_map(|obs| match &mut obs.body {
-        ObservationBody::Engine(EngineFact::Yugabyte(YugabyteFact::ActivityHistory(v))) => Some(v.as_mut()),
+        ObservationBody::EngineId(EngineFact::Yugabyte(YugabyteFact::ActivityHistory(v))) => Some(v.as_mut()),
         _ => None,
     })
 }
@@ -523,14 +523,14 @@ pub fn set_activity_history(snapshot: &mut Snapshot, value: Option<ActivityHisto
 
 pub fn termination_history(snapshot: &Snapshot) -> Option<&TerminationHistory> {
     snapshot.observations.iter().find_map(|obs| match &obs.body {
-        ObservationBody::Engine(EngineFact::Yugabyte(YugabyteFact::TerminationHistory(v))) => Some(v.as_ref()),
+        ObservationBody::EngineId(EngineFact::Yugabyte(YugabyteFact::TerminationHistory(v))) => Some(v.as_ref()),
         _ => None,
     })
 }
 
 pub fn termination_history_mut(snapshot: &mut Snapshot) -> Option<&mut TerminationHistory> {
     snapshot.observations.iter_mut().find_map(|obs| match &mut obs.body {
-        ObservationBody::Engine(EngineFact::Yugabyte(YugabyteFact::TerminationHistory(v))) => Some(v.as_mut()),
+        ObservationBody::EngineId(EngineFact::Yugabyte(YugabyteFact::TerminationHistory(v))) => Some(v.as_mut()),
         _ => None,
     })
 }
@@ -547,14 +547,14 @@ pub fn set_termination_history(snapshot: &mut Snapshot, value: Option<Terminatio
 
 pub fn node_resources(snapshot: &Snapshot) -> Option<&NodeResources> {
     snapshot.observations.iter().find_map(|obs| match &obs.body {
-        ObservationBody::Engine(EngineFact::Yugabyte(YugabyteFact::NodeResources(v))) => Some(v.as_ref()),
+        ObservationBody::EngineId(EngineFact::Yugabyte(YugabyteFact::NodeResources(v))) => Some(v.as_ref()),
         _ => None,
     })
 }
 
 pub fn node_resources_mut(snapshot: &mut Snapshot) -> Option<&mut NodeResources> {
     snapshot.observations.iter_mut().find_map(|obs| match &mut obs.body {
-        ObservationBody::Engine(EngineFact::Yugabyte(YugabyteFact::NodeResources(v))) => Some(v.as_mut()),
+        ObservationBody::EngineId(EngineFact::Yugabyte(YugabyteFact::NodeResources(v))) => Some(v.as_mut()),
         _ => None,
     })
 }
@@ -571,14 +571,14 @@ pub fn set_node_resources(snapshot: &mut Snapshot, value: Option<NodeResources>)
 
 pub fn maintenance_progress_read(snapshot: &Snapshot) -> Option<&MaintenanceProgressSnapshot> {
     snapshot.observations.iter().find_map(|obs| match &obs.body {
-        ObservationBody::Engine(EngineFact::Yugabyte(YugabyteFact::MaintenanceProgressRead(v))) => Some(v.as_ref()),
+        ObservationBody::EngineId(EngineFact::Yugabyte(YugabyteFact::MaintenanceProgressRead(v))) => Some(v.as_ref()),
         _ => None,
     })
 }
 
 pub fn maintenance_progress_read_mut(snapshot: &mut Snapshot) -> Option<&mut MaintenanceProgressSnapshot> {
     snapshot.observations.iter_mut().find_map(|obs| match &mut obs.body {
-        ObservationBody::Engine(EngineFact::Yugabyte(YugabyteFact::MaintenanceProgressRead(v))) => Some(v.as_mut()),
+        ObservationBody::EngineId(EngineFact::Yugabyte(YugabyteFact::MaintenanceProgressRead(v))) => Some(v.as_mut()),
         _ => None,
     })
 }

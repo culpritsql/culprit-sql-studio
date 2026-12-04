@@ -1,6 +1,6 @@
 //! Published observations are historical archive metadata, never a configured fleet or current native authority.
 use crate::{
-    Engine, IncidentDatabaseSelector, Result,
+    EngineId, IncidentDatabaseSelector, Result,
     collected_analysis::CollectedEvidenceMetrics,
     telemetry::{DeliveryProblem, SourceContinuity, StateSourceCoverage, TelemetryCollection, valid_digest},
 };
@@ -152,7 +152,7 @@ pub struct PublishedDatabaseResource {
     pub position: PublishedResourcePosition,
     pub logical_source_id: String,
     pub selector: PublishedResourceSelector,
-    pub engine: Engine,
+    pub engine: EngineId,
     pub database_name: String,
     /// A capture does not necessarily retain a saved connection alias. Names never establish an owner.
     pub connection_alias: Option<String>,

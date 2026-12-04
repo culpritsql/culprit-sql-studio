@@ -5,11 +5,11 @@ use crate::plan_facts::{
 
 fn source() -> CollectionDescription {
     CollectionDescription {
-        target: crate::DatabaseIdentity::server(crate::Engine::Mssql, "app", "private-native-endpoint", 1433, None)
+        target: crate::DatabaseIdentity::server(crate::engine_ids::MSSQL, "app", "private-native-endpoint", 1433, None)
             .into(),
         partition: SourcePartition::InstanceLocal {
             member: Some(SharedResourceIdentity {
-                engine: crate::Engine::Mssql,
+                engine: crate::engine_ids::MSSQL,
                 kind: SharedResourceKind::Instance,
                 namespace: NativeIdentity::new("private-native-machine"),
                 native: NativeIdentity::new("private-native-member"),
@@ -46,11 +46,11 @@ fn context() -> PlanParameterContext {
 
 #[test]
 fn original_safe_comparisons_bind_the_exact_native_statement_payload_and_source_before_redaction() {
-    let roster = crate::Roster::new([crate::Engine::Mssql]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
     let source = source();
     let mut definition = super::super::retained_tests::retained();
-    let redaction_roster = crate::Roster::new([crate::Engine::Mssql]).unwrap();
-    definition.redact(redaction_roster.require(&crate::Engine::Mssql).unwrap().spec());
+    let redaction_roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
+    definition.redact(redaction_roster.require(&crate::engine_ids::MSSQL).unwrap().spec());
     let proof = MssqlParameterContextProof::for_retained(&source, &definition, context()).unwrap();
     assert!(proof.matches_retained(&source, &definition));
     assert_eq!(proof.context.parameters[0].data_type.as_deref(), Some("[dbo].[CustomerType]"));
@@ -68,7 +68,7 @@ fn original_safe_comparisons_bind_the_exact_native_statement_payload_and_source_
             "redacted-body" => {
                 definition.batch_plan.payload = crate::telemetry::DefinitionPayload::plan_in(
                     "<ShowPlanXML/>",
-                    crate::test_support::engine(&roster, &crate::Engine::Mssql).plan_policy(),
+                    crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).plan_policy(),
                 )
             }
             "facts" => definition.parameter_context_proof.as_mut().unwrap().context.uses[0].node_id += 1,
@@ -111,8 +111,8 @@ fn excessive_metadata_retains_an_explicit_gap_without_a_selected_parameter_subse
 fn unsafe_original_metadata_cannot_gain_export_authority_by_being_masked_later() {
     let source = source();
     let mut definition = super::super::retained_tests::retained();
-    let redaction_roster = crate::Roster::new([crate::Engine::Mssql]).unwrap();
-    definition.redact(redaction_roster.require(&crate::Engine::Mssql).unwrap().spec());
+    let redaction_roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
+    definition.redact(redaction_roster.require(&crate::engine_ids::MSSQL).unwrap().spec());
     let mut proof = MssqlParameterContextProof::for_retained(&source, &definition, context()).unwrap();
     proof.context.parameters[0].data_type = Some("[private-native-database].[dbo].[CustomerType]".into());
     proof.input_sha256 = input(&proof.source_scope, &definition, &proof.context).unwrap();
@@ -122,9 +122,9 @@ fn unsafe_original_metadata_cannot_gain_export_authority_by_being_masked_later()
     assert!(
         ObjectDefinitionRecord::new(
             "native-cache".into(),
-            ObjectDefinitionFact::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlRetainedPlan(
-                Box::new(definition)
-            )))
+            ObjectDefinitionFact::EngineId(crate::facts::EngineFact::Mssql(
+                crate::facts::MssqlFact::MssqlRetainedPlan(Box::new(definition))
+            ))
         )
         .is_err()
     );

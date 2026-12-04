@@ -17,7 +17,7 @@ pub struct DatabasePropertyField {
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
 #[derive(crate::EngineOwners)]
-#[engine_owners(fixed = crate::engines::admission_ids::MSSQL)]
+#[engine_owners(fixed = crate::engines::mssql::ID)]
 pub struct DatabasePropertiesReport {
     pub target: Option<CollectionTarget>,
     pub context: Option<ObservationReadContext>,

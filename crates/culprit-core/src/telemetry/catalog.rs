@@ -125,7 +125,7 @@ pub enum ObjectDefinitionFact {
     Statement(Box<QueryDefinition>),
     RetainedPlan(Box<NativeRetainedPlan>),
     NativeCatalog(Box<NativeCatalogDefinition>),
-    Engine(crate::facts::EngineFact),
+    EngineId(crate::facts::EngineFact),
 }
 impl ObjectDefinitionFact {
     pub fn key(&self) -> Result<String> {
@@ -135,7 +135,7 @@ impl ObjectDefinitionFact {
             Self::Statement(statement) => serde_json::to_vec(&statement.identity)
                 .map(|bytes| digest(&bytes))
                 .map_err(|_| crate::locate_error!(CollectionStop::InvalidPage.error())),
-            Self::Engine(fact) => fact.definition_key(),
+            Self::EngineId(fact) => fact.definition_key(),
         }
     }
     pub fn is_valid(&self) -> bool {
@@ -143,7 +143,7 @@ impl ObjectDefinitionFact {
             Self::NativeCatalog(catalog) => catalog.is_valid(),
             Self::RetainedPlan(plan) => plan.is_valid(),
             Self::Statement(statement) => statement.is_valid(),
-            Self::Engine(fact) => fact.is_valid_definition(),
+            Self::EngineId(fact) => fact.is_valid_definition(),
         }
     }
     fn redact(&mut self, profile: &crate::Profile) -> Result<()> {
@@ -156,7 +156,7 @@ impl ObjectDefinitionFact {
                     statement.sql = DefinitionPayload::sql_with_grammar(text, grammar);
                 }
             }
-            Self::Engine(fact) => fact.redact_definition(profile)?,
+            Self::EngineId(fact) => fact.redact_definition(profile)?,
         }
         Ok(())
     }
@@ -206,8 +206,8 @@ mod tests {
     use super::*;
     #[test]
     fn catalog_expressions_keep_native_versions_and_bound_bodies() {
-        let roster = crate::Roster::new([crate::Engine::Mssql]).unwrap();
-        let mssql_grammar = crate::test_support::engine(&roster, &crate::Engine::Mssql).grammar();
+        let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
+        let mssql_grammar = crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).grammar();
         let first =
             CatalogExpression::sql_for_grammar("(N'first-secret')", mssql_grammar, MAX_CATALOG_EXPRESSION_BYTES);
         let second =
@@ -226,13 +226,13 @@ mod tests {
     }
     #[test]
     fn redaction_growth_cannot_exceed_the_requested_or_absolute_body_limit() {
-        let roster = crate::Roster::new([crate::Engine::Mssql]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
         for limit in [MAX_CATALOG_EXPRESSION_BYTES, 1024] {
             let raw = "''+".repeat((limit - 2) / 3) + "''";
             assert!(raw.len() <= limit);
             let expression = CatalogExpression::sql_for_grammar(
                 &raw,
-                crate::test_support::engine(&roster, &crate::Engine::Mssql).grammar(),
+                crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).grammar(),
                 limit,
             );
             assert!(expression.is_valid());

@@ -220,7 +220,7 @@ impl ClickHouseObservation {
             else {
                 return false;
             };
-            if owner.engine != crate::Engine::Clickhouse
+            if owner.engine != crate::engine_ids::CLICKHOUSE
                 || owner.kind != SharedResourceKind::Node
                 || !matches!(&source.partition, SourcePartition::InstanceLocal {member:Some(member),epoch:Some(_)} if member==owner)
                 || header.dataset != SnapshotDataset::Operational
@@ -243,7 +243,7 @@ impl ClickHouseObservation {
             return false;
         };
         let id = self.identity();
-        target.engine == crate::Engine::Clickhouse
+        target.engine == crate::engine_ids::CLICKHOUSE
             && is_clickhouse_operational_source(&source.source)
             && source.partition == SourcePartition::Target
             && source.observation.snapshot().is_some_and(|s| s.dataset == SnapshotDataset::Operational)

@@ -79,12 +79,12 @@ pub struct SessionActionRequest {
 impl SessionActionRequest {
     /// Check the claimed target's syntax using only the supplied roster's portable profile.
     pub fn validate_in(&self, roster: &crate::Roster) -> crate::Result<()> {
-        self.validated_session_with(|id| roster.require(&id).map(crate::ResolvedEngine::spec)).map(|_| ())
+        self.validated_session_with(|id| roster.require(&id).map(|owner| owner.spec())).map(|_| ())
     }
 
     fn validated_session_with(
         &self,
-        profile_for_claim: impl FnOnce(Engine) -> crate::Result<&'static crate::Profile>,
+        profile_for_claim: impl FnOnce(EngineId) -> crate::Result<&'static crate::Profile>,
     ) -> crate::Result<String> {
         if self.route.connection.is_empty()
             || self.route.connection.len() > 64
@@ -108,14 +108,14 @@ impl LiveState {
         action: SessionAction,
         roster: &crate::Roster,
     ) -> crate::Result<SessionActionRequest> {
-        self.action_request_with(session, action, |id| roster.require(&id).map(crate::ResolvedEngine::spec))
+        self.action_request_with(session, action, |id| roster.require(&id).map(|owner| owner.spec()))
     }
 
     fn action_request_with(
         &self,
         session: &str,
         action: SessionAction,
-        profile_for_claim: impl FnOnce(Engine) -> crate::Result<&'static crate::Profile>,
+        profile_for_claim: impl FnOnce(EngineId) -> crate::Result<&'static crate::Profile>,
     ) -> crate::Result<SessionActionRequest> {
         if !self.session_actions.contains(&action) {
             return Err(SessionActionTarget::unavailable());
@@ -152,17 +152,17 @@ mod tests;
 #[cfg(test)]
 #[test]
 fn scoped_session_action_checks_structure_before_the_claimed_engine_syntax() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     use crate::telemetry::{NativeActivityIdentity, SharedResourceIdentity, SharedResourceKind, SourcePartition};
 
-    let engine = Engine::Postgres;
-    let admitted = crate::Roster::new([engine]).unwrap();
-    let excluded = crate::Roster::new([Engine::Sqlite]).unwrap();
+    let engine = crate::engine_ids::POSTGRES;
+    let admitted = culprit_portable_roster::builtin_subset(&[engine.clone()]).unwrap();
+    let excluded = culprit_portable_roster::builtin_subset(&[crate::engine_ids::SQLITE]).unwrap();
     let mut request = SessionActionRequest {
         route: SessionActionRoute { connection: "staging".into(), revision: crate::telemetry::digest(b"route") },
         target: SessionActionTarget {
             context: NativeReadContext {
-                target: crate::DatabaseIdentity::server(engine, "orders", "fixture.invalid", 5432, None).into(),
+                target: crate::DatabaseIdentity::server(engine.clone(), "orders", "fixture.invalid", 5432, None).into(),
                 partition: SourcePartition::InstanceLocal {
                     member: Some(SharedResourceIdentity {
                         engine,

@@ -160,7 +160,7 @@ mod paging_tests {
     fn source() -> CollectionDescription {
         CollectionDescription {
             partition: crate::telemetry::SourcePartition::Target,
-            target: crate::DatabaseIdentity::server(crate::Engine::Mssql, "sample", "fixture.invalid", 1433, None)
+            target: crate::DatabaseIdentity::server(crate::engine_ids::MSSQL, "sample", "fixture.invalid", 1433, None)
                 .into(),
             source: "native-paged-state".into(),
             continuity: SourceContinuity::Unverified,
@@ -203,7 +203,7 @@ mod paging_tests {
         declared.dataset = SnapshotDataset::Tables;
         original.partition = SourcePartition::InstanceLocal {
             member: Some(SharedResourceIdentity {
-                engine: crate::Engine::Mssql,
+                engine: crate::engine_ids::MSSQL,
                 kind: SharedResourceKind::Instance,
                 namespace: NativeIdentity::new("controlled-server"),
                 native: NativeIdentity::new("controlled-member"),
@@ -244,9 +244,14 @@ mod paging_tests {
             let (original, mut snapshot, mut execution) = local_catalog();
             match case {
                 "target" => {
-                    execution.target =
-                        crate::DatabaseIdentity::server(crate::Engine::Mssql, "other-db", "fixture.invalid", 1433, None)
-                            .into()
+                    execution.target = crate::DatabaseIdentity::server(
+                        crate::engine_ids::MSSQL,
+                        "other-db",
+                        "fixture.invalid",
+                        1433,
+                        None,
+                    )
+                    .into()
                 }
                 "epoch" => {
                     let SourcePartition::InstanceLocal { epoch, .. } = &mut execution.partition else { panic!() };
@@ -577,8 +582,9 @@ impl WaitCounterObservation {
             .map(|value| value.to_string())
     }
 
-    pub fn is_valid_for(&self, engine: crate::Engine) -> bool {
-        self.is_valid() && self.mechanism == crate::native_spec(engine).native_wait_mechanism(&self.wait_type)
+    pub fn is_valid_for(&self, engine: crate::EngineId) -> bool {
+        self.is_valid()
+            && self.mechanism == crate::engines::native_spec_for_id(&engine).native_wait_mechanism(&self.wait_type)
     }
 
     pub fn is_valid(&self) -> bool {

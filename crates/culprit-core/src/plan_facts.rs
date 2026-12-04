@@ -202,7 +202,7 @@ pub enum ExecutionProtection {
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
 #[derive(crate::EngineOwners)]
-#[engine_owners(fixed = admission_ids::MYSQL)]
+#[engine_owners(fixed = crate::engines::mysql::ID)]
 pub enum PlanTemporaryTableUse {
     Grouping,
     DuplicateRemoval,
@@ -464,7 +464,7 @@ impl PlanNodeFacts {
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
 #[derive(crate::EngineOwners)]
-#[engine_owners(fixed = admission_ids::MSSQL)]
+#[engine_owners(fixed = crate::engines::mssql::ID)]
 pub enum PlanIndexSpool {
     Eager,
 }
@@ -499,7 +499,7 @@ impl PlanParentRelationship {
 #[serde(tag = "kind", content = "value", rename_all = "kebab-case")]
 #[ts(export)]
 #[derive(crate::EngineOwners)]
-#[engine_owners(fixed = admission_ids::MSSQL)]
+#[engine_owners(fixed = crate::engines::mssql::ID)]
 pub enum PlanExecutionMode {
     Row,
     Batch,
@@ -645,7 +645,7 @@ impl PlanIndexColumns {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
 #[derive(crate::EngineOwners)]
-#[engine_owners(fixed = admission_ids::SQLITE)]
+#[engine_owners(fixed = crate::engines::sqlite::ID)]
 pub struct PlanAutomaticIndex {
     pub table: String,
     pub columns: Vec<String>,
@@ -694,7 +694,7 @@ impl PlanConversionIssue {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
 #[derive(crate::EngineOwners)]
-#[engine_owners(fixed = admission_ids::MSSQL)]
+#[engine_owners(fixed = crate::engines::mssql::ID)]
 pub struct PlanConversion {
     pub issue: PlanConversionIssue,
     pub expression: String,
@@ -707,7 +707,7 @@ impl PlanConversion {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
 #[derive(crate::EngineOwners)]
-#[engine_owners(fixed = admission_ids::MSSQL)]
+#[engine_owners(fixed = crate::engines::mssql::ID)]
 pub struct PlanChangedColumn {
     pub schema: Option<String>,
     pub table: String,
@@ -730,7 +730,7 @@ fn is_false(value: &bool) -> bool {
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
 #[derive(crate::EngineOwners)]
-#[engine_owners(fixed = admission_ids::MYSQL)]
+#[engine_owners(fixed = crate::engines::mysql::ID)]
 pub enum PlanSampleSource {
     Digest,
     History,
@@ -752,7 +752,7 @@ mod native_admission_tests;
 
 #[cfg(all(test, feature = "telemetry"))]
 mod admission_tests {
-    use crate::{Engine, Report, ResolvedReport, Roster, builtin_roster, engines::ValueAdmissionError};
+    use crate::{EngineId, Report, ResolvedReport, Roster, engines::ValueAdmissionError};
 
     fn sqlite_report() -> Report {
         serde_json::from_str(include_str!("../../../fixtures/sqlite-demo.report.json")).unwrap()
@@ -760,9 +760,9 @@ mod admission_tests {
 
     #[test]
     fn a_showplan_cache_verdict_keeps_its_owner_without_parameter_rows() {
-        let sqlite = Roster::new([Engine::Sqlite]).unwrap();
+        let sqlite = culprit_portable_roster::builtin_subset(&[crate::engine_ids::SQLITE]).unwrap();
         let mut plan = sqlite_report().snapshot.workload.unwrap().queries.into_iter().find_map(|q| q.plan).unwrap();
-        let sql_server = Roster::new([Engine::Mssql]).unwrap();
+        let sql_server = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
         let native: crate::Snapshot = serde_json::from_str(include_str!("../../../fixtures/mssql-demo.json")).unwrap();
         let native_plan = native.queries().iter().find_map(|q| q.plan.as_ref()).unwrap();
         assert_eq!(sql_server.admit_value(native_plan), Ok(()));
@@ -778,9 +778,9 @@ mod admission_tests {
         plan.facts_mut().parameter_context = Some(parameters);
         assert_eq!(
             sqlite.admit_value(&plan),
-            Err(ValueAdmissionError::Refused(sqlite.resolve(&Engine::Mssql).unwrap_err()))
+            Err(ValueAdmissionError::Refused(sqlite.resolve(&crate::engine_ids::MSSQL).unwrap_err()))
         );
-        assert_eq!(builtin_roster().admit_value(&plan), Ok(()));
+        assert_eq!(culprit_portable_roster::builtin_roster().admit_value(&plan), Ok(()));
     }
 
     #[test]
@@ -788,7 +788,7 @@ mod admission_tests {
         let owned: crate::Snapshot =
             serde_json::from_str(include_str!("../../../fixtures/yugabyte-demo.json")).unwrap();
         let mut plan = owned.queries().iter().find_map(|q| q.plan.clone()).unwrap();
-        let yugabyte = Roster::new([Engine::Yugabyte]).unwrap();
+        let yugabyte = culprit_portable_roster::builtin_subset(&[crate::engine_ids::YUGABYTE]).unwrap();
         assert_eq!(yugabyte.admit_value(&plan), Ok(()));
 
         plan.root.facts_mut().estimated_rows_per_process = Some(0.0);
@@ -796,13 +796,13 @@ mod admission_tests {
         plan.root.facts_mut().heap_fetches = Some(0.0);
         assert_eq!(
             yugabyte.admit_value(&plan),
-            Err(ValueAdmissionError::Refused(yugabyte.resolve(&Engine::Postgres).unwrap_err()))
+            Err(ValueAdmissionError::Refused(yugabyte.resolve(&crate::engine_ids::POSTGRES).unwrap_err()))
         );
     }
 
     #[test]
     fn coverage_only_suspect_pages_retain_the_sql_server_owner() {
-        let sqlite = Roster::new([Engine::Sqlite]).unwrap();
+        let sqlite = culprit_portable_roster::builtin_subset(&[crate::engine_ids::SQLITE]).unwrap();
         let mut report = sqlite_report();
         assert!(ResolvedReport::resolve(&report, &sqlite).is_ok());
 
@@ -816,13 +816,13 @@ mod admission_tests {
             }))
             .unwrap(),
         ));
-        assert_eq!(ResolvedReport::resolve(&report, &sqlite).err(), sqlite.resolve(&Engine::Mssql).err());
-        assert!(ResolvedReport::resolve(&report, &builtin_roster()).is_ok());
+        assert_eq!(ResolvedReport::resolve(&report, &sqlite).err(), sqlite.resolve(&crate::engine_ids::MSSQL).err());
+        assert!(ResolvedReport::resolve(&report, &culprit_portable_roster::builtin_roster()).is_ok());
     }
 
     #[test]
     fn explicit_false_filesort_still_claims_mysql() {
-        let sqlite = Roster::new([Engine::Sqlite]).unwrap();
+        let sqlite = culprit_portable_roster::builtin_subset(&[crate::engine_ids::SQLITE]).unwrap();
         let mut plan =
             sqlite_report().snapshot.workload.unwrap().queries.into_iter().find_map(|query| query.plan).unwrap();
         assert_eq!(sqlite.admit_value(&plan), Ok(()));
@@ -830,8 +830,8 @@ mod admission_tests {
         plan.root.facts_mut().filesort = Some(false);
         assert_eq!(
             sqlite.admit_value(&plan),
-            Err(ValueAdmissionError::Refused(sqlite.resolve(&Engine::Mysql).unwrap_err()))
+            Err(ValueAdmissionError::Refused(sqlite.resolve(&crate::engine_ids::MYSQL).unwrap_err()))
         );
-        assert_eq!(builtin_roster().admit_value(&plan), Ok(()));
+        assert_eq!(culprit_portable_roster::builtin_roster().admit_value(&plan), Ok(()));
     }
 }

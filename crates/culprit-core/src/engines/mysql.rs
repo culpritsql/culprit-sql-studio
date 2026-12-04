@@ -1,13 +1,13 @@
 //! MySQL and MariaDB, told apart by the server's product where they differ.
 
 use super::*;
-use crate::dialect::{IndexKeys, NewIndex, unique};
 #[cfg(feature = "telemetry")]
 use crate::model::Capability;
 
 #[cfg(feature = "telemetry")]
 mod connection_outcomes;
-pub(super) mod portable;
+use culprit_mysql_portable as portable;
+pub use culprit_mysql_portable::ID;
 #[cfg(feature = "telemetry")]
 pub(super) use portable::{MARIADB_PRODUCT, PRIMARY_PRODUCT};
 
@@ -40,7 +40,7 @@ pub fn activity_statement_identity(
 
 #[cfg(feature = "telemetry")]
 fn mysql_product(server: &ServerInfo) -> &'static ProductDescriptor {
-    if server.engine != crate::Engine::Mysql {
+    if server.engine != crate::engine_ids::MYSQL {
         return &PRIMARY_PRODUCT;
     }
     portable::PROFILE.product(&server.product).unwrap_or(&PRIMARY_PRODUCT)
@@ -99,7 +99,41 @@ const EDITOR_CATALOG: EditorCatalogQueries = EditorCatalogQueries {
     supplemental: None,
 };
 
+#[cfg(feature = "telemetry")]
+const ARCHIVE_PLACEHOLDERS: &[&str] = crate::source_id::archive_sources![
+    crate::source_id::TABLES,
+    crate::source_id::INDEXES,
+    crate::source_id::COLUMNS,
+    crate::source_id::FOREIGN_KEYS,
+    crate::telemetry::MYSQL_SCHEDULED_EVENTS_SOURCE,
+    crate::telemetry::MYSQL_GROUP_REPLICATION_SOURCE,
+    crate::source_id::WORKLOAD,
+    crate::source_id::QUERY_ERRORS,
+    crate::source_id::HISTOGRAMS,
+    crate::source_id::LIVE_LOCKS,
+    crate::source_id::METADATA_LOCKS,
+    crate::source_id::SETTINGS,
+    crate::source_id::SERVER_VARIABLES,
+    crate::source_id::WAITS,
+    crate::source_id::GLOBAL_STATUS,
+    crate::source_id::NATIVE_FAILURES,
+    crate::source_id::CURRENT_REQUEST_WORK,
+    crate::source_id::SESSION_MEMORY,
+    crate::source_id::OPEN_TRANSACTIONS,
+    crate::source_id::FILE_LATENCY,
+    crate::source_id::CONNECTIONS,
+    crate::source_id::REPLICATION,
+    crate::source_id::SIGNALS,
+    crate::source_id::SEQUENCE_CAPACITY,
+    crate::source_id::REDO_PRESSURE,
+    crate::source_id::CLUSTER_HEALTH,
+];
+
 impl NativeEngineSpec for Mysql {
+    #[cfg(feature = "telemetry")]
+    fn archive_placeholder_sources(&self) -> &'static [&'static str] {
+        ARCHIVE_PLACEHOLDERS
+    }
     #[cfg(feature = "telemetry")]
     fn snapshot_opt_in_sources(&self, opt_in: crate::SnapshotOptIn) -> &'static [&'static str] {
         use crate::telemetry::MYSQL_SCHEDULED_EVENTS_SOURCE;
@@ -226,8 +260,8 @@ impl NativeEngineSpec for Mysql {
             });
         }
         let index = &change.index;
-        let target = self.qualified(&[&index.schema, &index.table]);
-        let name = self.quote(&index.name);
+        let target = portable::PROFILE.dialect().qualified(&[&index.schema, &index.table]);
+        let name = portable::PROFILE.dialect().quote(&index.name);
         let (visibility, summary) = match index_visibility(change.server) {
             IndexVisibility::Ignored => ("NOT IGNORED", t!("common.bring_back.mariadb", index = &index.name)),
             IndexVisibility::Invisible => ("VISIBLE", t!("common.bring_back.mysql", index = &index.name)),
@@ -252,45 +286,6 @@ impl NativeEngineSpec for Mysql {
             vec![t!("view.waits.note.mysql", server = portable::PROFILE.server_policy(&snapshot.server).name())]
         }
     }
-}
-
-impl Dialect for Mysql {
-    fn quote(&self, ident: &str) -> String {
-        format!("`{}`", ident.replace('`', "``"))
-    }
-
-    fn create_index_with_keys(&self, index: &NewIndex, key_source: IndexKeys<'_>) -> Option<String> {
-        // InnoDB has no INCLUDE: secondary indexes already carry the primary key, so extra columns would have to become
-        // keys. No partial indexes either.
-        Some(format!(
-            "CREATE {}INDEX {}\n    ON {} ({})\n    ALGORITHM=INPLACE LOCK=NONE;",
-            unique(index),
-            self.quote(index.name),
-            index.target,
-            key_source.render(self, index, false)
-        ))
-    }
-
-    fn drop_index(&self, schema: &str, table: &str, index: &str) -> String {
-        online_drop_index(&self.qualified(&[schema, table]), &self.quote(index))
-    }
-
-    fn drop_index_from_tokens(&self, table: &str, index: &str) -> Option<String> {
-        Some(online_drop_index(table, index))
-    }
-
-    fn refresh_statistics(&self, target: &str) -> Option<String> {
-        Some(format!("ANALYZE TABLE {target};"))
-    }
-
-    fn end_session(&self, session: &str) -> Option<String> {
-        Some(format!("KILL {session};"))
-    }
-}
-
-fn online_drop_index(table: &str, index: &str) -> String {
-    // MariaDB's DROP INDEX takes no ALGORITHM/LOCK options; ALTER TABLE takes them on both.
-    format!("ALTER TABLE {table} DROP INDEX {index}, ALGORITHM=INPLACE, LOCK=NONE;")
 }
 
 #[cfg(feature = "telemetry")]

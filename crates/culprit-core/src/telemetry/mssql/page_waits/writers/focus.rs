@@ -29,7 +29,7 @@ impl PageWaitWriterFocus {
         let participant = waiter.participant();
         waiter.is_valid()
             && waiter.resource.kind == WaitResourceKind::MemoryPage
-            && participant.target.engine() == crate::Engine::Mssql
+            && participant.target.engine() == crate::engine_ids::MSSQL
             && matches!(participant.partition, SourcePartition::InstanceLocal { .. })
             && participant.partition.is_qualified()
             && participant.database_writable.is_some()

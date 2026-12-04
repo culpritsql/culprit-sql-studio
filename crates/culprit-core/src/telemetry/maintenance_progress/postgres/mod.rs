@@ -4,7 +4,7 @@ use super::*;
 mod wait;
 pub use wait::*;
 
-pub(super) const ENGINE: crate::Engine = crate::Engine::Postgres;
+pub(super) const ENGINE: crate::EngineId = crate::engine_ids::POSTGRES;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, Default)]
 #[serde(deny_unknown_fields)]

@@ -53,7 +53,7 @@ impl CachedRuntimeRead {
             if !observation.is_valid()
                 || !matches!(
                     &observation.body,
-                    crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+                    crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
                         crate::facts::MssqlFact::MssqlCachedRuntime(_)
                     ))
                 )
@@ -106,7 +106,7 @@ fn runtime_snapshot(description: &CollectionDescription) -> Option<&StateSnapsho
 }
 
 fn valid_description(description: &CollectionDescription, snapshot: &StateSnapshotDescription) -> bool {
-    description.target.database().is_some_and(|database| database.engine == crate::Engine::Mssql)
+    description.target.database().is_some_and(|database| database.engine == crate::engine_ids::MSSQL)
         && valid_key(&description.source)
         && description.partition_is_consistent()
         && snapshot.is_valid()

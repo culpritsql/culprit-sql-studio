@@ -2,11 +2,11 @@
 use crate::telemetry::MssqlDataset;
 mod hyperscale_log_components;
 use super::*;
-use crate::{Engine, MeasurementScope, SourceState};
+use crate::{EngineId, MeasurementScope, SourceState};
 
 fn read() -> CapturedOperationalRead {
     let member = SharedResourceIdentity {
-        engine: Engine::Mssql,
+        engine: crate::engine_ids::MSSQL,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("private-native-namespace"),
         native: NativeIdentity::new("private-instance-owner"),
@@ -74,7 +74,7 @@ fn bind_original(
     complete: bool,
     identity: CaptureIdentity,
 ) -> CapturedOperationalRead {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let capture = DiagnosticCaptureRef {
         capture: identity.clone(),
         manifest_sha256: digest(b"original-immutable-manifest"),
@@ -306,7 +306,8 @@ fn generic_operational_capture_is_not_a_clerk_read_when_scope_dataset_or_family_
             }
             "database" => {
                 description.target =
-                    crate::DatabaseIdentity::server(Engine::Mssql, "app", "reader.invalid", 1433, None).into();
+                    crate::DatabaseIdentity::server(crate::engine_ids::MSSQL, "app", "reader.invalid", 1433, None)
+                        .into();
                 description.partition = SourcePartition::Target;
             }
             "no-clerk-source" => {
@@ -365,7 +366,7 @@ fn the_generic_carrier_preserves_other_operational_snapshot_domains_without_gran
 
 #[test]
 fn sharing_drops_the_whole_original_carrier_and_retains_only_independent_live_counters() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let mut snapshot: crate::Snapshot =
         serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
     let live = NativeCounterSet {

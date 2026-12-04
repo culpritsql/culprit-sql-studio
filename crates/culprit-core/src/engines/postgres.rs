@@ -1,9 +1,9 @@
 //! PostgreSQL, including the managed services (RDS, Aurora, Azure, Cloud SQL).
 
 use super::*;
-use crate::dialect::{IndexKeys, NewIndex, included, unique};
 
-pub(super) mod portable;
+use culprit_postgres_portable as portable;
+pub use culprit_postgres_portable::ID;
 #[cfg(feature = "telemetry")]
 pub(super) use portable::PRIMARY_PRODUCT;
 
@@ -93,7 +93,46 @@ pub(super) const EDITOR_CATALOG: EditorCatalogQueries = EditorCatalogQueries {
     supplemental: None,
 };
 
+#[cfg(feature = "telemetry")]
+const ARCHIVE_PLACEHOLDERS: &[&str] = crate::source_id::archive_sources![
+    crate::source_id::TABLES,
+    crate::source_id::INDEXES,
+    crate::source_id::COLUMNS,
+    crate::source_id::FOREIGN_KEYS,
+    crate::source_id::TABLE_STORAGE,
+    crate::source_id::CONSTRAINTS,
+    crate::source_id::TIMESCALE_HYPERTABLES,
+    crate::source_id::TIMESCALE_CHUNKS,
+    crate::source_id::TIMESCALE_INDEXES,
+    crate::telemetry::TIMESCALE_JOBS_SOURCE,
+    crate::telemetry::TIMESCALE_JOB_RUNS_SOURCE,
+    crate::telemetry::TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE,
+    crate::source_id::WORKLOAD,
+    crate::source_id::QUERY_COSTS,
+    crate::source_id::SETTINGS,
+    crate::source_id::ADVICE_SETTINGS,
+    crate::source_id::SHARED_MEMORY_ALLOCATIONS,
+    crate::source_id::READABLE_SECONDARY_RECOVERY,
+    crate::source_id::DATABASE_STATS,
+    crate::source_id::CHECKPOINTS,
+    crate::source_id::OPEN_TRANSACTIONS,
+    crate::source_id::CLEANUP_SLOTS,
+    crate::source_id::CLEANUP_PREPARED,
+    crate::source_id::FILE_LATENCY,
+    crate::source_id::SESSIONS,
+    crate::source_id::REPLICATION,
+    crate::source_id::SEQUENCE_CAPACITY,
+    crate::source_id::MULTIXACTS,
+    crate::source_id::ARCHIVER,
+    crate::source_id::SUBSCRIPTION_ERRORS,
+    crate::source_id::STANDBY_CONFLICTS,
+];
+
 impl NativeEngineSpec for Postgres {
+    #[cfg(feature = "telemetry")]
+    fn archive_placeholder_sources(&self) -> &'static [&'static str] {
+        ARCHIVE_PLACEHOLDERS
+    }
     #[cfg(feature = "telemetry")]
     fn snapshot_opt_in_sources(&self, opt_in: crate::SnapshotOptIn) -> &'static [&'static str] {
         use crate::telemetry::{
@@ -239,7 +278,7 @@ impl NativeEngineSpec for Postgres {
         if !change.index.is_disabled {
             return change.separate_index(|| t!("common.widen_index.postgres", index = &change.index.name));
         }
-        let name = change.qualified_name(self);
+        let name = change.qualified_name(portable::PROFILE.dialect());
         let index = &change.index.name;
         if crate::version_at_least(&change.server.version, [12, 0, 0]) {
             change.restore(
@@ -269,43 +308,6 @@ impl NativeEngineSpec for Postgres {
             });
         }
         notes
-    }
-}
-
-impl Dialect for Postgres {
-    fn quote(&self, ident: &str) -> String {
-        pg_identifiers::quote(ident, pg_identifiers::POSTGRES)
-    }
-
-    fn create_index_with_keys(&self, index: &NewIndex, key_source: IndexKeys<'_>) -> Option<String> {
-        let mut sql = format!(
-            "CREATE {}INDEX CONCURRENTLY {}\n    ON {} ({})",
-            unique(index),
-            self.quote(index.name),
-            index.target,
-            key_source.render(self, index, false)
-        );
-        let include = included(self, index);
-        if !include.is_empty() {
-            sql.push_str(&format!("\n    INCLUDE ({})", include.join(", ")));
-        }
-        if let Some(filter) = index.filter {
-            sql.push_str(&format!("\n    WHERE {filter}"));
-        }
-        sql.push(';');
-        Some(sql)
-    }
-
-    fn drop_index(&self, schema: &str, _table: &str, index: &str) -> String {
-        format!("DROP INDEX CONCURRENTLY {};", self.qualified(&[schema, index]))
-    }
-
-    fn refresh_statistics(&self, target: &str) -> Option<String> {
-        Some(format!("ANALYZE {target};"))
-    }
-
-    fn end_session(&self, session: &str) -> Option<String> {
-        Some(format!("SELECT pg_terminate_backend({session});"))
     }
 }
 

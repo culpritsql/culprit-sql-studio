@@ -12,8 +12,8 @@ fn available(payload: &DefinitionPayload) -> &str {
 }
 #[test]
 fn showplan_attribute_whitespace_references_preserve_meaning_privacy_and_one_pass_canonical_bytes() {
-    let roster = crate::Roster::new([Engine::Mssql]).unwrap();
-    let mssql_plan_policy = crate::test_support::engine(&roster, &Engine::Mssql).plan_policy();
+    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
+    let mssql_plan_policy = crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).plan_policy();
     let raw = r#"<?xml version="1.0"?><ShowPlanXML xmlns="http://schemas.microsoft.com/sqlserver/2004/07/showplan"><BatchSequence><Batch><Statements><StmtSimple StatementText="SELECT&#xD;&#xA;&#x9;[keep&#x9;column], &quot;keep&#xA;&amp;column&quot; FROM dbo.rows WHERE secret=N&apos;PRIVATE_STATEMENT&apos; AND id=987654321 option (PLAN PER VALUE(ObjectID=12345, QueryVariantID=2))" QueryHash="0x0123456789ABCDEF" QueryPlanHash="0x0000000000000001"><QueryPlan QueryVariantID="2"><RelOp NodeId="7" EstimateRows="3.5"><RunTimeInformation><RunTimeCountersPerThread Thread="0" ActualRows="9007199254740993" ActualExecutions="1"/></RunTimeInformation><ScalarOperator ScalarString="[PRIVATE_DATABASE].[dbo].[rows].[id]&#x9;=&#xA;&#xD;(987654321)"/><Object Database="[PRIVATE_DATABASE]" Schema="[dbo]" Table="[rows]"/></RelOp><ParameterList><ColumnReference Column="@p" ParameterDataType="int" ParameterCompiledValue="(987654321)" ParameterRuntimeValue="(987654322)"/></ParameterList></QueryPlan></StmtSimple></Statements></Batch></BatchSequence></ShowPlanXML>"#;
     let once = crate::telemetry::DefinitionPayload::plan_in(raw, mssql_plan_policy);
     assert!(once.is_valid());
@@ -38,8 +38,8 @@ fn showplan_attribute_whitespace_references_preserve_meaning_privacy_and_one_pas
 }
 #[test]
 fn showplan_character_combinations_and_existing_entities_keep_their_decoded_values() {
-    let roster = crate::Roster::new([Engine::Mssql]).unwrap();
-    let mssql_plan_policy = crate::test_support::engine(&roster, &Engine::Mssql).plan_policy();
+    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
+    let mssql_plan_policy = crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).plan_policy();
     for (encoded, decoded) in [
         ("&#x9;", "\t"),
         ("&#xA;", "\n"),
@@ -76,8 +76,8 @@ fn showplan_character_combinations_and_existing_entities_keep_their_decoded_valu
 }
 #[test]
 fn psp_boundary_values_are_withheld_for_every_native_spelling_while_ids_and_measurements_survive() {
-    let roster = crate::Roster::new([Engine::Mssql]).unwrap();
-    let mssql_plan_policy = crate::test_support::engine(&roster, &Engine::Mssql).plan_policy();
+    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
+    let mssql_plan_policy = crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).plan_policy();
     for value in [
         "987654321",
         "-987654321.25",

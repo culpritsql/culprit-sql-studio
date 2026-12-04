@@ -1,7 +1,7 @@
 use super::*;
 use crate::telemetry::MssqlDataset;
 use crate::telemetry::MssqlQuestion;
-use crate::{DatabaseIdentity, Engine, MeasurementScope};
+use crate::{DatabaseIdentity, EngineId, MeasurementScope};
 mod log_rates;
 mod temporary;
 mod transaction_metadata;
@@ -21,9 +21,9 @@ fn original() -> Original {
 }
 
 fn original_in_epoch(epoch: Option<&str>) -> Original {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let mut context = super::super::native_read_context::tests::read_context();
-    let mut database = DatabaseIdentity::server(Engine::Mssql, "sample", "owned.invalid", 1433, None);
+    let mut database = DatabaseIdentity::server(crate::engine_ids::MSSQL, "sample", "owned.invalid", 1433, None);
     database.incarnation = Some("native-database-incarnation".into());
     context.target = database.into();
     if let Some(value) = epoch {
@@ -94,7 +94,7 @@ fn original_in_epoch(epoch: Option<&str>) -> Original {
     let waiter = crate::Observation::sample(
         gateway.source.to_string(),
         waiter.key().unwrap(),
-        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::CompilerWaiter(
+        crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::CompilerWaiter(
             Box::new(waiter),
         ))),
     );
@@ -266,7 +266,7 @@ fn first_canonical_receipt_is_required_not_same_actor_in_another_capture_or_a_re
 
 #[test]
 fn a_canonical_original_wait_cannot_grant_source_read_authority_to_a_known_prelogin_request() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     for lifecycle in [SessionLifecycle::PoolResetPrelogin, SessionLifecycle::Connecting, SessionLifecycle::Unknown] {
         let mut original = original();
         let TelemetryRecord::Activity(actor) = &mut original.row.record else { panic!() };
@@ -867,8 +867,8 @@ fn a_source_read_cannot_borrow_a_missing_unrelated_or_foreign_question_scope() {
     assert!(source.partition_is_consistent());
     for scope in [
         None,
-        SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata).snapshot_scope(crate::Engine::Postgres),
-        SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation).snapshot_scope(crate::Engine::Mssql),
+        SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata).snapshot_scope(crate::engine_ids::POSTGRES),
+        SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation).snapshot_scope(crate::engine_ids::MSSQL),
     ] {
         let mut changed = source.clone();
         let SourceObservation::Snapshot { scope: captured, .. } = &mut changed.observation else { panic!() };

@@ -20,13 +20,13 @@ fn current_frame(
     observations: Vec<ActivityObservation>,
     local: bool,
 ) -> (CollectionDescription, DiagnosticCaptureRef, Vec<(DiagnosticEvidenceRef, ActivityObservation)>) {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let (mut source, mut input, rows) = frame(sequence, observations, true);
-    source.target = DatabaseIdentity::server(Engine::Mysql, "app", "fixture.invalid", 3306, None).into();
+    source.target = DatabaseIdentity::server(crate::engine_ids::MYSQL, "app", "fixture.invalid", 3306, None).into();
     if local {
         source.partition = SourcePartition::InstanceLocal {
             member: Some(SharedResourceIdentity {
-                engine: Engine::Mysql,
+                engine: crate::engine_ids::MYSQL,
                 kind: SharedResourceKind::Node,
                 namespace: NativeIdentity::new("synthetic-native-system"),
                 native: NativeIdentity::new("synthetic-native-member"),
@@ -96,7 +96,7 @@ fn result(
     membership: FocusedRequestMembership,
     complete: bool,
 ) -> (CollectionDescription, DiagnosticCaptureRef, Vec<(DiagnosticEvidenceRef, crate::Observation)>) {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let request = focus.original.key.request.as_ref().unwrap();
     let point = MysqlCurrentRequestWorkObservation {
         observed_at: "2020-01-01T00:02:00Z".into(),
@@ -368,10 +368,10 @@ fn symptom_recovery_retains_native_work_debt_and_later_analysis_cannot_reopen_or
 
 #[test]
 fn altered_raw_points_or_receipts_fail_and_partial_evidence_cannot_claim_complete_analysis() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let (first, focus) = original();
     let mut captured = result(&focus, FocusedRequestBinding::Matched, FocusedRequestMembership::Observed, true);
-    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::CurrentRequestWork(
+    let crate::ObservationBody::EngineId(crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::CurrentRequestWork(
         point,
     ))) = &mut captured.2[0].1.body
     else {

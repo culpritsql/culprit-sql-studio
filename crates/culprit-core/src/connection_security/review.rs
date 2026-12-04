@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use super::route::{option, route_default};
-use crate::{AuthKind, ConnectionSpec, Engine, ResolvedConnection, cloud::aws::RDS_CA, engines::Profile};
+use crate::{AuthKind, ConnectionSpec, EngineId, ResolvedConnection, cloud::aws::RDS_CA, engines::Profile};
 
 /// The TLS policy expressed by the stored connection options.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
@@ -18,7 +18,7 @@ pub enum ReviewedTlsMode {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
 pub struct ConnectionReview {
-    pub engine: Engine,
+    pub engine: EngineId,
     pub host: String,
     pub port: Option<u16>,
     pub database: Option<String>,
@@ -58,7 +58,7 @@ impl ConnectionReview {
     }
 
     fn from_profile(
-        engine: Engine,
+        engine: EngineId,
         spec: &ConnectionSpec,
         profile: &Profile,
         imported_mode: bool,

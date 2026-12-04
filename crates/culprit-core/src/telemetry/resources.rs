@@ -216,8 +216,14 @@ mod tests {
     fn source() -> CollectionDescription {
         CollectionDescription {
             partition: crate::telemetry::SourcePartition::Target,
-            target: crate::DatabaseIdentity::server(crate::Engine::Postgres, "fixture", "fixture.invalid", 5432, None)
-                .into(),
+            target: crate::DatabaseIdentity::server(
+                crate::engine_ids::POSTGRES,
+                "fixture",
+                "fixture.invalid",
+                5432,
+                None,
+            )
+            .into(),
             source: "native-resources".into(),
             continuity: SourceContinuity::Unverified,
             observation: SourceObservation::retained_samples(SampleHistoryDescription {
@@ -233,7 +239,7 @@ mod tests {
     }
     #[test]
     fn canonical_receipt_matching_preserves_exact_payload_bytes_and_native_scope() {
-        let roster = crate::builtin_roster();
+        let roster = culprit_portable_roster::builtin_roster();
         let source = source();
         let capture = CaptureIdentity {
             observation_id: "canonical-resource-read".into(),
@@ -271,7 +277,7 @@ mod tests {
 
     #[test]
     fn overlapping_windows_and_timestamp_offsets_preserve_resource_measurement_identity() {
-        let roster = crate::builtin_roster();
+        let roster = culprit_portable_roster::builtin_roster();
         let source = source();
         let capture = CaptureIdentity { observation_id: "first".into(), revision: None };
         let original = ExportedRecord::new_in(
@@ -314,7 +320,7 @@ mod tests {
 
     #[test]
     fn absent_replica_and_unpromised_period_remain_unknown_instead_of_a_primary_or_default_interval() {
-        let roster = crate::builtin_roster();
+        let roster = culprit_portable_roster::builtin_roster();
         let mut source = source();
         let SourceObservation::SampleHistory { header: SampleHistoryHeader::Retained(history), scope: None } =
             &mut source.observation
@@ -375,10 +381,10 @@ mod tests {
 
     #[test]
     fn same_clock_role_changes_never_mint_new_member_identity_or_reuse_original_payload_proof() {
-        let roster = crate::Roster::new([crate::Engine::Mssql]).unwrap();
-        let owner = crate::test_support::engine(&roster, &crate::Engine::Mssql);
+        let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
+        let owner = crate::test_support::engine(&roster, &crate::engine_ids::MSSQL);
         let source = CollectionDescription {
-            target: crate::DatabaseIdentity::server(crate::Engine::Mssql, "fixture", "fixture.invalid", 1433, None)
+            target: crate::DatabaseIdentity::server(crate::engine_ids::MSSQL, "fixture", "fixture.invalid", 1433, None)
                 .into(),
             ..source()
         };
@@ -414,8 +420,9 @@ mod tests {
 
     #[test]
     fn postgres_resource_capture_refuses_a_sql_server_replica_role() {
-        let roster = crate::Roster::new([crate::Engine::Mssql, crate::Engine::Postgres]).unwrap();
-        let postgres = crate::test_support::engine(&roster, &crate::Engine::Postgres);
+        let roster =
+            culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL, crate::engine_ids::POSTGRES]).unwrap();
+        let postgres = crate::test_support::engine(&roster, &crate::engine_ids::POSTGRES);
         let source = source();
         let capture = CaptureIdentity { observation_id: "role-facts".into(), revision: None };
         let mut native = sample();
@@ -524,10 +531,10 @@ mod tests {
 
     #[test]
     fn measured_subject_is_independent_from_its_limit_denominator_across_every_engine() {
-        let roster = crate::builtin_roster();
-        for engine in roster.engines().map(crate::ResolvedEngine::id) {
+        let roster = culprit_portable_roster::builtin_roster();
+        for engine in roster.engines().map(|owner| owner.id()) {
             let database =
-                CollectionTarget::Database(DatabaseIdentity::server(engine, "db", "fixture.invalid", 1, None));
+                CollectionTarget::Database(DatabaseIdentity::server(engine.clone(), "db", "fixture.invalid", 1, None));
             let pool = CollectionTarget::Shared(SharedResourceIdentity {
                 engine,
                 kind: SharedResourceKind::Pool,

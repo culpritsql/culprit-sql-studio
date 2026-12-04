@@ -67,7 +67,7 @@ impl TransactionMetadataAnswer {
             reference.validate_canonical_record(source, &row.record)?;
             let TelemetryRecord::Operational(crate::Observation {
                 body:
-                    crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
+                    crate::ObservationBody::EngineId(crate::facts::EngineFact::Postgres(
                         crate::facts::PostgresFact::PostgresTransactionMetadata(point),
                     )),
                 ..
@@ -119,7 +119,7 @@ impl TransactionMetadataAnswer {
             && self.result.capture != self.basis.capture
             && self.result.source_scope_id != self.basis.source_scope_id
             && execution.matches_original_context(&self.basis_context)
-            && self.result_context.target.engine() == crate::Engine::Postgres
+            && self.result_context.target.engine() == crate::engine_ids::POSTGRES
             && ObservationBounds::new(&self.basis_context.observed_until, &self.result_context.observed_from).is_some()
             && self.observation.as_ref().is_none_or(|reference| {
                 reference.is_valid()

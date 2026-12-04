@@ -3,7 +3,7 @@ use crate::telemetry::MssqlDataset;
 
 fn original() -> (CollectionDescription, NativeCounterSet) {
     let owner = SharedResourceIdentity {
-        engine: crate::Engine::Mssql,
+        engine: crate::engine_ids::MSSQL,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("native-instance-namespace"),
         native: NativeIdentity::new("native-instance-a"),
@@ -62,7 +62,7 @@ fn original() -> (CollectionDescription, NativeCounterSet) {
 #[test]
 fn native_ids_and_offset_unknown_stat_clock_are_separate_from_raw_cumulative_counter_reset() {
     let (source, sample) = original();
-    let profile = crate::native_spec(crate::Engine::Mssql).performance_counters().unwrap();
+    let profile = crate::engines::native_spec_for_id(&crate::engine_ids::MSSQL).performance_counters().unwrap();
     profile.validate(&sample).unwrap();
     assert!(resource_governor_fits_source(&sample, &source));
     let metadata = MssqlResourceGovernorCounterSet::from_sample(&sample).unwrap().context();
@@ -81,7 +81,11 @@ fn name_only_counter_is_not_promoted_to_a_native_group_or_pool_identity_or_zero(
     for field in ["group_id", "pool_id", "statistics_started_without_offset"] {
         sample.properties.remove(field);
     }
-    crate::native_spec(crate::Engine::Mssql).performance_counters().unwrap().validate(&sample).unwrap();
+    crate::engines::native_spec_for_id(&crate::engine_ids::MSSQL)
+        .performance_counters()
+        .unwrap()
+        .validate(&sample)
+        .unwrap();
     assert!(resource_governor_fits_source(&sample, &source));
     let metadata = MssqlResourceGovernorCounterSet::from_sample(&sample).unwrap();
     assert!(!metadata.has_native_ids());
@@ -92,7 +96,7 @@ fn name_only_counter_is_not_promoted_to_a_native_group_or_pool_identity_or_zero(
 
 #[test]
 fn sharing_withdraws_native_governor_identity_labels_and_statistics_clock_without_repairing_ownership() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let (_, sample) = original();
     let exact = sample.counters[0].value.clone();
     let mut snapshot: crate::Snapshot =
@@ -139,7 +143,7 @@ fn wrong_instance_epoch_clock_dataset_or_database_route_refuses_original_source_
     header.dataset = SnapshotDataset::Mssql(MssqlDataset::MemoryFailures);
     let mut database = source.clone();
     database.target = crate::DatabaseIdentity::server(
-        crate::Engine::Mssql,
+        crate::engine_ids::MSSQL,
         "name-matching-a-database",
         "fixture.invalid",
         1433,
@@ -154,7 +158,7 @@ fn wrong_instance_epoch_clock_dataset_or_database_route_refuses_original_source_
 #[test]
 fn masked_ids_native_role_gauge_type_and_reset_claims_cannot_repair_counter_meaning() {
     let (_, sample) = original();
-    let profile = crate::native_spec(crate::Engine::Mssql).performance_counters().unwrap();
+    let profile = crate::engines::native_spec_for_id(&crate::engine_ids::MSSQL).performance_counters().unwrap();
     for case in 0..5 {
         let mut invalid = sample.clone();
         match case {

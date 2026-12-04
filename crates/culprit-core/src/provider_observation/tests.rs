@@ -6,8 +6,9 @@ fn observation() -> ProviderReadObservation {
     ProviderReadObservation::begin(INVOCATION.into(), ProviderReadKind::Probe).unwrap()
 }
 fn metrics(completed: u32) -> ReadWorkMetrics {
-    let recorder =
-        ReadMetricsRecorder::with_grammar(crate::builtin_roster().require(&Engine::Mssql).unwrap().grammar());
+    let recorder = ReadMetricsRecorder::with_grammar(
+        culprit_portable_roster::builtin_roster().require(&crate::engine_ids::MSSQL).unwrap().grammar(),
+    );
     for _ in 0..completed {
         let id = recorder.begin("SELECT N'private-sql-canary-9264'");
         recorder.finish(id.as_deref(), Duration::from_millis(1), &ReadProgress::default(), &ReadTaskOutcome::default());
@@ -26,7 +27,7 @@ fn pre_native_factory_failure_preserves_original_error_and_does_not_borrow_datab
     let owner = observation();
     let operation = owner.operation().unwrap();
     operation.bind_route(SourceAdmissionRoute::UnsavedConnectionTest { invocation_id: INVOCATION.into() });
-    operation.bind_engine(Engine::Mssql);
+    operation.bind_engine(crate::engine_ids::MSSQL);
     let failure = Error::new(ErrorCode::AuthFailed, "private-error-canary-9264")
         .with_hint("private-hint-canary")
         .with_detail(crate::ErrorDetail::ConnectionSecurity);
@@ -88,7 +89,7 @@ fn canceling_an_admitted_future_is_unconfirmed_even_when_all_observed_counters_a
     let operation = owner.operation().unwrap();
     let context = operation.context();
     operation.admitted();
-    let reader = context.reader(Engine::Postgres);
+    let reader = context.reader(crate::engine_ids::POSTGRES);
     reader.checkpoint(0, Some(metrics(0)));
     drop(reader);
     let attempt = owner.finish::<()>(Err(CollectionStop::Cancelled.error()));
@@ -108,7 +109,7 @@ fn cloned_worker_observers_publish_one_original_absolute_count_without_summing_s
     let operation = owner.operation().unwrap();
     let context = operation.context();
     context.complete_reader_coverage();
-    let reader = context.reader(Engine::Mssql);
+    let reader = context.reader(crate::engine_ids::MSSQL);
     let first = reader.observer();
     let second = first.clone();
     first.checkpoint(1, Some(metrics(1)));
@@ -135,7 +136,7 @@ fn regressing_counts_or_template_snapshots_withdraw_accounting_and_cannot_be_hea
         let operation = owner.operation().unwrap();
         let context = operation.context();
         context.complete_reader_coverage();
-        let reader = context.reader(Engine::Mssql);
+        let reader = context.reader(crate::engine_ids::MSSQL);
         reader.checkpoint(2, Some(metrics(2)));
         reader.checkpoint(if lower_count { 1 } else { 2 }, Some(metrics(1)));
         reader.checkpoint(3, Some(metrics(3)));
@@ -159,7 +160,7 @@ fn late_worker_updates_cannot_mutate_a_finished_reader_or_frozen_invocation() {
     let owner = observation();
     let operation = owner.operation().unwrap();
     let context = operation.context();
-    let reader = context.reader(Engine::Mysql);
+    let reader = context.reader(crate::engine_ids::MYSQL);
     let worker = reader.observer();
     reader.checkpoint(1, Some(metrics(1)));
     reader.setup_checkpoint(0, Some(metrics(0)));
@@ -181,7 +182,7 @@ fn reader_cap_preserves_retained_owners_and_makes_omitted_coverage_explicit() {
     let context = operation.context();
     context.complete_reader_coverage();
     for _ in 0..MAX_PROVIDER_READERS + 2 {
-        let reader = context.reader(Engine::Mssql);
+        let reader = context.reader(crate::engine_ids::MSSQL);
         reader.checkpoint(1, Some(metrics(1)));
         reader.setup_checkpoint(0, Some(metrics(0)));
         reader.finish(SourceShutdown::Quiescent);
@@ -199,7 +200,7 @@ fn sql_previews_and_error_text_never_enter_curated_current_acquisition_metadata(
     let owner = observation();
     let operation = owner.operation().unwrap();
     let context = operation.context();
-    let reader = context.reader(Engine::Mssql);
+    let reader = context.reader(crate::engine_ids::MSSQL);
     reader.checkpoint(1, Some(metrics(1)));
     reader.setup_checkpoint(0, Some(metrics(0)));
     reader.finish(SourceShutdown::Quiescent);
@@ -236,7 +237,7 @@ fn partial_sqlite_direct_statement_coverage_is_not_represented_as_complete_zero_
     let operation = owner.operation().unwrap();
     let context = operation.context();
     context.partial_reader_coverage(ProviderReadGap::PartialReaderCoverage);
-    let reader = context.reader(Engine::Sqlite);
+    let reader = context.reader(crate::engine_ids::SQLITE);
     reader.setup_checkpoint(2, Some(metrics(2)));
     reader.finish(SourceShutdown::Quiescent);
     let _ = operation.source_finished(&Ok::<(), Error>(()), ProviderReadDisposition::Quiescent, Ok(()));
@@ -296,7 +297,7 @@ fn inconsistent_routes_and_active_or_untracked_work_never_gain_complete_coverage
     operation.bind_route(SourceAdmissionRoute::UnsavedConnectionTest {
         invocation_id: "1123456789abcdef0123456789abcdef".into(),
     });
-    let reader = context.reader(Engine::Mssql);
+    let reader = context.reader(crate::engine_ids::MSSQL);
     let mut work = metrics(0);
     work.active_tasks = 1;
     work.untracked_tasks = 1;
@@ -333,7 +334,7 @@ fn missing_setup_accounting_is_partial_while_an_explicitly_measured_zero_is_comp
         let operation = owner.operation().unwrap();
         let context = operation.context();
         context.complete_reader_coverage();
-        let reader = context.reader(Engine::Mssql);
+        let reader = context.reader(crate::engine_ids::MSSQL);
         reader.checkpoint(0, Some(metrics(0)));
         if measured {
             reader.setup_checkpoint(0, Some(metrics(0)));
@@ -357,7 +358,7 @@ fn original_connection_ledger_may_finish_pending_acquisition_but_cannot_disappea
         let operation = owner.operation().unwrap();
         let context = operation.context();
         context.complete_reader_coverage();
-        let reader = context.reader(Engine::Mssql);
+        let reader = context.reader(crate::engine_ids::MSSQL);
         let ledger = ReadConnectionRecorder::default();
         let attempt = ledger.begin();
         let phase = attempt.phase(ReadConnectionStage::Acquire, None);
@@ -450,7 +451,7 @@ fn setup_included_in_the_original_reader_count_is_not_duplicated_as_a_second_nam
     let operation = owner.operation().unwrap();
     let context = operation.context();
     context.complete_reader_coverage();
-    let reader = context.reader(Engine::Postgres);
+    let reader = context.reader(crate::engine_ids::POSTGRES);
     reader.setup_included();
     reader.checkpoint(3, Some(metrics(3)));
     reader.finish(SourceShutdown::Quiescent);

@@ -36,14 +36,14 @@ fn record(source: &CollectionDescription, row: PageTaskHolderObservation) -> Res
     Ok(TelemetryRecord::Operational(crate::Observation::sample(
         source.observation.snapshot().unwrap().sources[0].source.clone(),
         row.key()?,
-        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageTaskHolders(
+        crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageTaskHolders(
             Box::new(row),
         ))),
     )))
 }
 
 fn export(source: &CollectionDescription, row: PageTaskHolderObservation) -> Result<ExportedRecord> {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     ExportedRecord::new_in(
         source,
         &CaptureIdentity { observation_id: "selected-task-holder".into(), revision: None },
@@ -95,7 +95,8 @@ fn plain_snapshot_shared_scope_wrong_role_owner_clock_or_source_cannot_admit_hol
         match field {
             "target" => {
                 changed.target =
-                    crate::DatabaseIdentity::server(crate::Engine::Mssql, "other", "fixture.invalid", 1433, None).into()
+                    crate::DatabaseIdentity::server(crate::engine_ids::MSSQL, "other", "fixture.invalid", 1433, None)
+                        .into()
             }
             "member" => {
                 if let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut changed.partition {
@@ -143,7 +144,7 @@ fn plain_snapshot_shared_scope_wrong_role_owner_clock_or_source_cannot_admit_hol
 
 #[test]
 fn logical_recipe_names_do_not_replace_the_declared_native_page_and_holder_sources() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let (focus, context, row) = fixture();
     let mut holder_source = description(&focus, &context);
     holder_source.source = "logical-holder-recipe".into();
@@ -156,7 +157,7 @@ fn logical_recipe_names_do_not_replace_the_declared_native_page_and_holder_sourc
 
     let mut undeclared = native.clone();
     undeclared.source = holder_source.source.clone().into();
-    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageTaskHolders(
+    let crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageTaskHolders(
         point,
     ))) = &mut undeclared.body
     else {
@@ -192,7 +193,7 @@ fn logical_recipe_names_do_not_replace_the_declared_native_page_and_holder_sourc
     let native = crate::Observation::sample(
         page.source.clone(),
         page.key().unwrap(),
-        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWait(page))),
+        crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWait(page))),
     );
     assert!(
         ExportedRecord::new_in(
@@ -205,7 +206,7 @@ fn logical_recipe_names_do_not_replace_the_declared_native_page_and_holder_sourc
     );
     let mut undeclared = native;
     undeclared.source = page_source.source.clone().into();
-    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWait(page))) =
+    let crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWait(page))) =
         &mut undeclared.body
     else {
         panic!("native page row")

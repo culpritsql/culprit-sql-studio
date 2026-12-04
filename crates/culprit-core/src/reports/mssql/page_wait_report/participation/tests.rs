@@ -13,7 +13,7 @@ struct Fixture {
 
 impl Fixture {
     fn new(owner_contexts: usize) -> Self {
-        let roster = crate::Roster::new([crate::Engine::Mssql]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
         let mut waiter = request("42");
         let resource = ObservedWaitResource {
             kind: WaitResourceKind::MemoryPage,
@@ -36,14 +36,14 @@ impl Fixture {
             owner.command = Some(if request_index == 0 { "INSERT" } else { "SELECT" }.into());
             owner.statement = crate::telemetry::DefinitionPayload::sql_with_grammar(
                 "private owner SQL 9264",
-                crate::test_support::engine(&roster, &crate::Engine::Mssql).grammar(),
+                crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).grammar(),
             );
             rows.push(owner);
         }
         let mut source = source(rows.len());
         source.partition = SourcePartition::InstanceLocal {
             member: Some(SharedResourceIdentity {
-                engine: crate::Engine::Mssql,
+                engine: crate::engine_ids::MSSQL,
                 kind: SharedResourceKind::Instance,
                 namespace: NativeIdentity::new("original-machine"),
                 native: NativeIdentity::new("original-member"),
@@ -187,7 +187,7 @@ fn later_frame_same_ids_or_changed_member_role_epoch_cannot_replace_original_par
             "role" => native.database_writable = Some(false),
             "target" => {
                 changed.target =
-                    crate::DatabaseIdentity::server(crate::Engine::Mssql, "sample", "another.invalid", 1433, None)
+                    crate::DatabaseIdentity::server(crate::engine_ids::MSSQL, "sample", "another.invalid", 1433, None)
                         .into()
             }
             _ => {
@@ -228,7 +228,8 @@ fn matching_numeric_actors_on_another_page_source_member_epoch_database_or_windo
             }
             "database" => {
                 source.target =
-                    crate::DatabaseIdentity::server(crate::Engine::Mssql, "other", "fixture.invalid", 1433, None).into()
+                    crate::DatabaseIdentity::server(crate::engine_ids::MSSQL, "other", "fixture.invalid", 1433, None)
+                        .into()
             }
             _ => {
                 let SourceObservation::Snapshot {

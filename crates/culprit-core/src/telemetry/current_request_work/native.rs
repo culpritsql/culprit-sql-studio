@@ -21,7 +21,7 @@ impl CurrentRequestWorkProfile {
     pub const ALL: [Self; 4] =
         [Self::ClickHouseProcess, Self::MysqlStatementEvent, Self::PostgresCopy, Self::MssqlRequest];
 
-    pub fn engine(self) -> Engine {
+    pub fn engine(self) -> EngineId {
         match self {
             Self::ClickHouseProcess => super::clickhouse::ENGINE,
             Self::MysqlStatementEvent => super::mysql::ENGINE,

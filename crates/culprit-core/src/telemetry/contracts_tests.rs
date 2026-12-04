@@ -82,7 +82,7 @@ fn source_dimensions_are_explicit_and_do_not_require_replica_groups() {
     history.dimensions.insert("node".into(), vec!["primary".into(), "secondary".into()]);
     let source = CollectionDescription {
         partition: crate::telemetry::SourcePartition::Target,
-        target: crate::DatabaseIdentity::server(crate::Engine::Postgres, "sample", "fixture.invalid", 5432, None)
+        target: crate::DatabaseIdentity::server(crate::engine_ids::POSTGRES, "sample", "fixture.invalid", 5432, None)
             .into(),
         source: "fixture".into(),
         continuity: SourceContinuity::Unverified,
@@ -99,10 +99,10 @@ fn source_dimensions_are_explicit_and_do_not_require_replica_groups() {
 }
 #[test]
 fn query_only_records_get_stable_native_ids_but_unresolved_queries_do_not() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let source = CollectionDescription {
         partition: crate::telemetry::SourcePartition::Target,
-        target: crate::DatabaseIdentity::server(crate::Engine::Postgres, "sample", "fixture.invalid", 5432, None)
+        target: crate::DatabaseIdentity::server(crate::engine_ids::POSTGRES, "sample", "fixture.invalid", 5432, None)
             .into(),
         source: "fixture".into(),
         continuity: SourceContinuity::Unverified,
@@ -220,8 +220,8 @@ fn native_picosecond_totals_keep_exact_precision_and_node_scope() {
 
 #[test]
 fn sql_markers_in_literals_never_change_statement_provenance() {
-    let roster = crate::builtin_roster();
-    for id in [crate::Engine::Postgres, crate::Engine::Mysql, crate::Engine::Yugabyte] {
+    let roster = culprit_portable_roster::builtin_roster();
+    for id in [crate::engine_ids::POSTGRES, crate::engine_ids::MYSQL, crate::engine_ids::YUGABYTE] {
         let grammar = crate::test_support::engine(&roster, &id).grammar();
         assert_eq!(
             StatementOrigin::from_sql_for_grammar("SELECT '/* culprit:monitor */'", grammar).0,
@@ -270,10 +270,11 @@ fn native_aggregate_precision_and_fractional_wait_units_are_preserved() {
 
 #[test]
 fn validation_precedence_export_rejects_foreign_stream_before_reading_row_instants() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let source = CollectionDescription {
         partition: SourcePartition::Target,
-        target: crate::DatabaseIdentity::server(crate::Engine::Postgres, "shop", "fixture.invalid", 5432, None).into(),
+        target: crate::DatabaseIdentity::server(crate::engine_ids::POSTGRES, "shop", "fixture.invalid", 5432, None)
+            .into(),
         source: "fixture".into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
@@ -299,8 +300,8 @@ fn validation_precedence_export_rejects_foreign_stream_before_reading_row_instan
 
 #[test]
 fn export_refusals_distinguish_payload_identity_and_normalized_row() {
-    let fixture_roster = crate::builtin_roster();
-    let postgres = crate::test_support::engine(&fixture_roster, &crate::Engine::Postgres);
+    let fixture_roster = culprit_portable_roster::builtin_roster();
+    let postgres = crate::test_support::engine(&fixture_roster, &crate::engine_ids::POSTGRES);
     let mut expected = [
         "0fe2af177337badd7bf9da28a994ce150d70759f7608aacb04ba5d4739de5f51",
         "b5b5e4d857c662d971e3896d033f0e0fe4a63479c971975d11f76c66f44e7948",
@@ -309,7 +310,8 @@ fn export_refusals_distinguish_payload_identity_and_normalized_row() {
     let identity = NativeQueryIdentity { query_id: "query".into(), qualifiers: Default::default() };
     let source = CollectionDescription {
         partition: SourcePartition::Target,
-        target: crate::DatabaseIdentity::server(crate::Engine::Postgres, "shop", "fixture.invalid", 5432, None).into(),
+        target: crate::DatabaseIdentity::server(crate::engine_ids::POSTGRES, "shop", "fixture.invalid", 5432, None)
+            .into(),
         source: "fixture".into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::QueryHistory(QueryHistoryDescription {
@@ -363,9 +365,9 @@ fn export_refusals_distinguish_payload_identity_and_normalized_row() {
     let foreign_query = PlanDefinition { query_definition_id: Some(digest(b"other query")), ..plan.clone() };
     let foreign_plan = PlanDefinition { id: digest(b"other plan"), ..foreign_query.clone() };
 
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let owner = roster.require(&source.target.engine()).unwrap();
-    let foreign = roster.require(&crate::Engine::Mysql).unwrap();
+    let foreign = roster.require(&crate::engine_ids::MYSQL).unwrap();
     let capture = CaptureIdentity { observation_id: "capture".into(), revision: None };
     for record in [TelemetryRecord::QueryDefinition(definition), TelemetryRecord::PlanDefinition(plan)] {
         let scoped = ExportedRecord::new_in(&source, &capture, record.clone(), owner).unwrap();
@@ -418,10 +420,10 @@ fn export_refusals_distinguish_payload_identity_and_normalized_row() {
 
 #[test]
 fn export_checks_history_instants_before_native_history_membership() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let source = CollectionDescription {
         partition: SourcePartition::Target,
-        target: crate::DatabaseIdentity::server(crate::Engine::Mssql, "shop", "fixture.invalid", 1433, None).into(),
+        target: crate::DatabaseIdentity::server(crate::engine_ids::MSSQL, "shop", "fixture.invalid", 1433, None).into(),
         source: "fixture".into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::EventHistory {
@@ -496,7 +498,7 @@ fn export_checks_history_instants_before_native_history_membership() {
 #[test]
 fn scoped_export_checks_the_dataset_and_record_owner_before_normalizing() {
     use crate::{
-        Engine,
+        EngineId,
         facts::{EngineFact, MssqlFact},
     };
 
@@ -505,10 +507,10 @@ fn scoped_export_checks_the_dataset_and_record_owner_before_normalizing() {
         object_id,
         created_without_offset: "2026-10-11T12:00:00".into(),
     };
-    let mssql_roster = crate::Roster::new([Engine::Mssql]).unwrap();
-    let mssql = mssql_roster.require(&Engine::Mssql).unwrap();
-    let pg_roster = crate::Roster::new([Engine::Postgres]).unwrap();
-    let pg = pg_roster.require(&Engine::Postgres).unwrap();
+    let mssql_roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
+    let mssql = mssql_roster.require(&crate::engine_ids::MSSQL).unwrap();
+    let pg_roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
+    let pg = pg_roster.require(&crate::engine_ids::POSTGRES).unwrap();
     let source_name = "sample-constraints";
     let source = |owner: crate::ResolvedEngine, dataset| CollectionDescription {
         target: crate::DatabaseIdentity::server(owner.id(), "sample", "fixture.invalid", 1234, None).into(),
@@ -525,8 +527,8 @@ fn scoped_export_checks_the_dataset_and_record_owner_before_normalizing() {
     };
     let catalog_record =
         |fact| TelemetryRecord::ObjectDefinition(ObjectDefinitionRecord::new(source_name.into(), fact).unwrap());
-    let native_row = catalog_record(ObjectDefinitionFact::Engine(EngineFact::Mssql(MssqlFact::MssqlCheckConstraint(
-        Box::new(MssqlCheckConstraint {
+    let native_row = catalog_record(ObjectDefinitionFact::EngineId(EngineFact::Mssql(
+        MssqlFact::MssqlCheckConstraint(Box::new(MssqlCheckConstraint {
             identity: ms_identity(11),
             schema: "sample".into(),
             name: "positive_total".into(),
@@ -541,8 +543,8 @@ fn scoped_export_checks_the_dataset_and_record_owner_before_normalizing() {
             not_for_replication: false,
             system_named: false,
             uses_database_collation: false,
-        }),
-    ))));
+        })),
+    )));
     let portable_row = catalog_record(ObjectDefinitionFact::NativeCatalog(Box::new(NativeCatalogDefinition {
         identity: NativeIdentity::new("sample-table"),
         object_type: "table".into(),
@@ -582,14 +584,17 @@ fn scoped_export_checks_the_dataset_and_record_owner_before_normalizing() {
 #[test]
 fn export_checks_conflicting_observation_carriers_before_admitting_owners() {
     use crate::{
-        Engine,
+        EngineId,
         facts::{EngineFact, MssqlFact},
     };
 
-    let postgres = crate::Roster::new([Engine::Postgres]).unwrap().require(&Engine::Postgres).unwrap();
-    let mssql = crate::builtin_roster().require(&Engine::Mssql).unwrap();
+    let postgres = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES])
+        .unwrap()
+        .require(&crate::engine_ids::POSTGRES)
+        .unwrap();
+    let mssql = culprit_portable_roster::builtin_roster().require(&crate::engine_ids::MSSQL).unwrap();
     let target: CollectionTarget =
-        crate::DatabaseIdentity::server(Engine::Postgres, "fixture", "fixture.invalid", 5432, None).into();
+        crate::DatabaseIdentity::server(crate::engine_ids::POSTGRES, "fixture", "fixture.invalid", 5432, None).into();
     let at = "2026-10-11T12:00:00Z";
     let until = "2026-10-11T12:00:01Z";
     let snapshot = StateSnapshotDescription {

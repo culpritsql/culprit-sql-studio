@@ -17,18 +17,18 @@ mod tests {
     use super::*;
     #[test]
     fn every_engine_retains_its_own_supported_endpoint_semantics() {
-        let roster = crate::builtin_roster();
-        for engine in roster.engines().map(crate::ResolvedEngine::id) {
+        let roster = culprit_portable_roster::builtin_roster();
+        for engine in roster.engines().map(|owner| owner.id()) {
             assert_eq!(
-                crate::native_spec(engine).execution_task_wait("PAGEIOLATCH_SH"),
-                (engine == crate::Engine::Mssql).then_some(Kind::BufferRead)
+                crate::engines::native_spec_for_id(&engine).execution_task_wait("PAGEIOLATCH_SH"),
+                (engine == crate::engine_ids::MSSQL).then_some(Kind::BufferRead)
             );
             assert_eq!(
-                crate::native_spec(engine).execution_task_wait("LCK_M_S"),
-                (engine == crate::Engine::Mssql).then_some(Kind::NativeLock)
+                crate::engines::native_spec_for_id(&engine).execution_task_wait("LCK_M_S"),
+                (engine == crate::engine_ids::MSSQL).then_some(Kind::NativeLock)
             );
             for unknown in ["PAGEIOLATCH_EX", "PAGEIOLATCH_NL", "PAGELATCH_SH", "LCK_M_future", ""] {
-                assert_eq!(crate::native_spec(engine).execution_task_wait(unknown), None);
+                assert_eq!(crate::engines::native_spec_for_id(&engine).execution_task_wait(unknown), None);
             }
         }
     }

@@ -2,7 +2,7 @@
 use super::*;
 use crate::{MeasurementScope, Setting};
 
-pub(in crate::telemetry::settings) const SETTINGS_ENGINE: crate::Engine = crate::Engine::Mysql;
+pub(in crate::telemetry::settings) const SETTINGS_ENGINE: crate::EngineId = crate::engine_ids::MYSQL;
 
 const SETTINGS: [(&str, Option<&str>, Option<&str>); 23] = [
     ("performance_schema_digests_size", Some("10000"), Some("-1")),

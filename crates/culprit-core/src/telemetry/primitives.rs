@@ -1,5 +1,5 @@
 //! Portable SHA-256 digests, canonical UTC bounds, and light plan/event primitives shared by portable and full builds.
-use crate::{DatabaseIdentity, Engine, Result};
+use crate::{DatabaseIdentity, EngineId, Result};
 use chrono::{DateTime, Utc};
 pub use culprit_model::error_detail::{CollectionStop, OutboxProblem};
 use serde::{Deserialize, Serialize};
@@ -73,7 +73,7 @@ pub(crate) fn scoped_id(
     #[derive(Serialize)]
     #[serde(untagged)]
     enum DatabaseScope<'a> {
-        Native { engine: crate::Engine, incarnation: &'a str },
+        Native { engine: crate::EngineId, incarnation: &'a str },
         Endpoint(&'a DatabaseIdentity),
     }
     let database = match database
@@ -81,7 +81,7 @@ pub(crate) fn scoped_id(
         .as_deref()
         .filter(|value| !value.is_empty() && !matches!(database.location, crate::DatabaseLocation::File { .. }))
     {
-        Some(incarnation) => DatabaseScope::Native { engine: database.engine, incarnation },
+        Some(incarnation) => DatabaseScope::Native { engine: database.engine.clone(), incarnation },
         None => DatabaseScope::Endpoint(database),
     };
     let bytes = serde_json::to_vec(&(domain, database, source, identity))
@@ -160,12 +160,12 @@ pub struct ConfiguredConnectionIdentity {
     pub id: String,
     pub route_revision: String,
     pub name: String,
-    pub engine: Engine,
+    pub engine: EngineId,
 }
 impl ConfiguredConnectionIdentity {
-    pub fn new(namespace: &str, route_revision: &str, name: &str, engine: Engine) -> Result<Self> {
+    pub fn new(namespace: &str, route_revision: &str, name: &str, engine: EngineId) -> Result<Self> {
         let id = digest(
-            &serde_json::to_vec(&("configured-collector-connection-v1", namespace, name, engine))
+            &serde_json::to_vec(&("configured-collector-connection-v1", namespace, name, &engine))
                 .map_err(|_| crate::locate_error!(CollectionStop::InvalidPage.error()))?,
         );
         let target = Self { id, route_revision: route_revision.into(), name: name.into(), engine };

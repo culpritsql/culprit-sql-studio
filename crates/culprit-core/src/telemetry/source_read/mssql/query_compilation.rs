@@ -107,7 +107,7 @@ impl QueryCompilationAnswer {
             || !focus.matches_basis(original_source, original, &execution)
             || !source.partition_is_consistent()
             || !source.observation.covers_request()
-            || source.target.engine() != crate::Engine::Mssql
+            || source.target.engine() != crate::engine_ids::MSSQL
             || focus.key()? != *focus_key
             || !capture.is_valid()
             || capture.capture == focus.basis.capture
@@ -152,7 +152,7 @@ impl QueryCompilationAnswer {
             && self.result.is_valid()
             && self.result.capture != self.basis.capture
             && scope.is_ok_and(|scope| scope.matches_context(&self.basis_context))
-            && self.result_context.target.engine() == crate::Engine::Mssql
+            && self.result_context.target.engine() == crate::engine_ids::MSSQL
             && ObservationBounds::new(&self.basis_context.observed_until, &self.result_context.observed_from).is_some()
             && valid_key(&self.original_interval.native_id)
             && ObservationBounds::new(&self.original_interval.from, &self.original_interval.until).is_some()
@@ -214,7 +214,7 @@ fn select_original_query(
         previous = Some(reference.row_ordinal);
         reference.validate_canonical_record(source, &row.record)?;
         let TelemetryRecord::Operational(native) = &row.record else { return Err(crate::locate_error!(invalid())) };
-        let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+        let crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
             crate::facts::MssqlFact::MssqlQueryCompilation(point),
         )) = &native.body
         else {

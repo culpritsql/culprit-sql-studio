@@ -146,14 +146,14 @@ impl EngineFact {
         }
     }
 
-    pub fn engine(&self) -> crate::Engine {
+    pub fn engine(&self) -> crate::EngineId {
         match self {
-            Self::Mssql(_) => crate::Engine::Mssql,
-            Self::Postgres(_) => crate::Engine::Postgres,
-            Self::Mysql(_) => crate::Engine::Mysql,
-            Self::Yugabyte(_) => crate::Engine::Yugabyte,
-            Self::Clickhouse(_) => crate::Engine::Clickhouse,
-            Self::Sqlite(_) => crate::Engine::Sqlite,
+            Self::Mssql(_) => crate::engine_ids::MSSQL,
+            Self::Postgres(_) => crate::engine_ids::POSTGRES,
+            Self::Mysql(_) => crate::engine_ids::MYSQL,
+            Self::Yugabyte(_) => crate::engine_ids::YUGABYTE,
+            Self::Clickhouse(_) => crate::engine_ids::CLICKHOUSE,
+            Self::Sqlite(_) => crate::engine_ids::SQLITE,
         }
     }
 
@@ -285,7 +285,7 @@ impl EngineFact {
     }
 
     pub fn native_failures_from_observations(
-        engine: crate::Engine,
+        engine: crate::EngineId,
         source: String,
         observed_from: String,
         observed_until: String,
@@ -293,11 +293,11 @@ impl EngineFact {
         observations: &[crate::Observation],
     ) -> crate::Result<Self> {
         match engine {
-            crate::Engine::Mssql => {
+            ref owner if *owner == crate::engine_ids::MSSQL => {
                 mssql::native_failures_from_observations(source, observed_from, observed_until, resource, observations)
                     .map(Self::Mssql)
             }
-            crate::Engine::Postgres => postgres::native_failures_from_observations(
+            ref owner if *owner == crate::engine_ids::POSTGRES => postgres::native_failures_from_observations(
                 source,
                 observed_from,
                 observed_until,
@@ -305,11 +305,11 @@ impl EngineFact {
                 observations,
             )
             .map(Self::Postgres),
-            crate::Engine::Mysql => {
+            ref owner if *owner == crate::engine_ids::MYSQL => {
                 mysql::native_failures_from_observations(source, observed_from, observed_until, resource, observations)
                     .map(Self::Mysql)
             }
-            crate::Engine::Yugabyte => yugabyte::native_failures_from_observations(
+            ref owner if *owner == crate::engine_ids::YUGABYTE => yugabyte::native_failures_from_observations(
                 source,
                 observed_from,
                 observed_until,
@@ -317,7 +317,7 @@ impl EngineFact {
                 observations,
             )
             .map(Self::Yugabyte),
-            crate::Engine::Clickhouse => clickhouse::native_failures_from_observations(
+            ref owner if *owner == crate::engine_ids::CLICKHOUSE => clickhouse::native_failures_from_observations(
                 source,
                 observed_from,
                 observed_until,
@@ -325,10 +325,11 @@ impl EngineFact {
                 observations,
             )
             .map(Self::Clickhouse),
-            crate::Engine::Sqlite => {
+            ref owner if *owner == crate::engine_ids::SQLITE => {
                 sqlite::native_failures_from_observations(source, observed_from, observed_until, resource, observations)
                     .map(Self::Sqlite)
             }
+            _ => Err(crate::Error::invalid(crate::t!("collection.invalid_source"))),
         }
     }
 
@@ -1138,7 +1139,7 @@ impl Snapshot {
     pub fn has_operational_health(&self) -> bool {
         self.observations.iter().any(|obs| match &obs.body {
             ObservationBody::Space(_) | ObservationBody::Counter(_) | ObservationBody::Sequence(_) => true,
-            ObservationBody::Engine(fact) => fact.is_operational_health(),
+            ObservationBody::EngineId(fact) => fact.is_operational_health(),
             _ => false,
         })
     }
@@ -1164,13 +1165,13 @@ impl Snapshot {
     }
 
     pub fn set_jobs_fact(&mut self, value: Option<EngineFact>) {
-        self.observations.retain(|obs| !matches!(&obs.body, ObservationBody::Engine(fact) if fact.is_jobs_fact()));
+        self.observations.retain(|obs| !matches!(&obs.body, ObservationBody::EngineId(fact) if fact.is_jobs_fact()));
         if let Some(fact) = value
             && fact.is_jobs_fact()
             && let Some((source, scope)) = fact.singleton_envelope()
         {
             let source = source.to_owned();
-            self.observations.push(Observation::new(source, scope, ObservationBody::Engine(fact)));
+            self.observations.push(Observation::new(source, scope, ObservationBody::EngineId(fact)));
         }
     }
 
@@ -1181,13 +1182,13 @@ impl Snapshot {
 
     pub fn set_native_failures_fact(&mut self, value: Option<EngineFact>) {
         self.observations
-            .retain(|obs| !matches!(&obs.body, ObservationBody::Engine(fact) if fact.is_native_failures_fact()));
+            .retain(|obs| !matches!(&obs.body, ObservationBody::EngineId(fact) if fact.is_native_failures_fact()));
         if let Some(fact) = value
             && fact.is_native_failures_fact()
             && let Some((source, scope)) = fact.singleton_envelope()
         {
             let source = source.to_owned();
-            self.observations.push(Observation::new(source, scope, ObservationBody::Engine(fact)));
+            self.observations.push(Observation::new(source, scope, ObservationBody::EngineId(fact)));
         }
     }
 
@@ -1197,7 +1198,7 @@ impl Snapshot {
 
     pub fn render_observation_messages(&mut self) {
         for obs in &mut self.observations {
-            if let ObservationBody::Engine(fact) = &mut obs.body {
+            if let ObservationBody::EngineId(fact) = &mut obs.body {
                 fact.render_messages();
             }
         }
@@ -1205,7 +1206,7 @@ impl Snapshot {
 
     pub fn clear_observation_recorded_text(&mut self) {
         for obs in &mut self.observations {
-            if let ObservationBody::Engine(fact) = &mut obs.body {
+            if let ObservationBody::EngineId(fact) = &mut obs.body {
                 fact.clear_recorded_text();
             }
         }
@@ -1216,15 +1217,15 @@ impl Snapshot {
 mod tests;
 
 impl crate::telemetry::SourceReadQuestion {
-    pub fn snapshot_scope(self, engine: crate::Engine) -> Option<EngineFact> {
-        use crate::Engine;
+    pub fn snapshot_scope(self, engine: crate::EngineId) -> Option<EngineFact> {
         match engine {
-            Engine::Mssql => mssql::snapshot_question_scope(self),
-            Engine::Postgres => postgres::snapshot_question_scope(self),
-            Engine::Mysql => mysql::snapshot_question_scope(self),
-            Engine::Yugabyte => yugabyte::snapshot_question_scope(self),
-            Engine::Sqlite => sqlite::snapshot_question_scope(self),
-            Engine::Clickhouse => clickhouse::snapshot_question_scope(self),
+            ref owner if *owner == crate::engine_ids::MSSQL => mssql::snapshot_question_scope(self),
+            ref owner if *owner == crate::engine_ids::POSTGRES => postgres::snapshot_question_scope(self),
+            ref owner if *owner == crate::engine_ids::MYSQL => mysql::snapshot_question_scope(self),
+            ref owner if *owner == crate::engine_ids::YUGABYTE => yugabyte::snapshot_question_scope(self),
+            ref owner if *owner == crate::engine_ids::SQLITE => sqlite::snapshot_question_scope(self),
+            ref owner if *owner == crate::engine_ids::CLICKHOUSE => clickhouse::snapshot_question_scope(self),
+            _ => None,
         }
     }
 }

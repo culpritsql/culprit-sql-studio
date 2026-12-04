@@ -26,7 +26,7 @@ struct State {
     started: Instant,
     frozen: Option<ProviderAcquisitionSummary>,
     route: Option<SourceAdmissionRoute>,
-    engine: Option<Engine>,
+    engine: Option<EngineId>,
     admitted: bool,
     native_started: bool,
     settlement: Option<(ProviderReadDisposition, Result<()>)>,
@@ -203,7 +203,7 @@ fn freeze(state: &mut State, failure: Option<ProviderReadFailure>) -> ProviderAc
         observation_id: state.id.clone(),
         kind: state.kind,
         route: state.route.clone(),
-        engine: state.engine,
+        engine: state.engine.clone(),
         client_started_at: state.started_at.clone(),
         client_finished_at: now(),
         client_elapsed_ms: state.started.elapsed().as_secs_f64() * 1000.0,
@@ -238,7 +238,7 @@ impl ProviderReadContext {
     }
 
     pub fn template_grammar(&self) -> Option<&'static crate::dialect::GrammarProfile> {
-        self.engine.map(crate::ResolvedEngine::grammar)
+        self.engine.map(|owner| owner.grammar())
     }
 
     pub fn admitted_engine(&self) -> Option<crate::ResolvedEngine> {
@@ -262,7 +262,7 @@ impl ProviderReadContext {
     pub fn partial_reader_coverage(&self, gap: ProviderReadGap) {
         self.update(|state| state.gap(gap));
     }
-    pub fn reader(&self, engine: Engine) -> ProviderReaderObservation {
+    pub fn reader(&self, engine: EngineId) -> ProviderReaderObservation {
         let mut id = None;
         self.update(|state| {
             if state.readers.len() >= MAX_PROVIDER_READERS {

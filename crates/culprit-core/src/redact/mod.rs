@@ -406,7 +406,7 @@ fn redact_snapshot_with<E>(
             };
             true
         }
-        crate::ObservationBody::Engine(fact) => match fact.withdraw_for_sharing() {
+        crate::ObservationBody::EngineId(fact) => match fact.withdraw_for_sharing() {
             FactShareDisposition::Keep => true,
             FactShareDisposition::DropAndRecordUnavailable { order, source, message } => {
                 withheld_before_scrub.push((order, source, message));
@@ -440,8 +440,10 @@ fn redact_snapshot_with<E>(
                 crate::message!("collected.memory_clerks.sharing_withheld"),
             );
         }
-        let result =
-            resource_counters::redact(counters, crate::native_spec(snapshot.server.engine).performance_counters());
+        let result = resource_counters::redact(
+            counters,
+            crate::engines::native_spec_for_id(&snapshot.server.engine).performance_counters(),
+        );
         let redacted = admit_shared_evidence(
             &mut s,
             crate::source_id::PERFORMANCE_COUNTERS,
@@ -492,7 +494,7 @@ fn redact_snapshot_with<E>(
     let mut withheld_after_scrub = Vec::new();
     let mut observations = std::mem::take(&mut s.observations);
     observations.retain_mut(|obs| match &mut obs.body {
-        crate::ObservationBody::Engine(fact) => {
+        crate::ObservationBody::EngineId(fact) => {
             match fact.redact_for_sharing(grammar, &mut obs.source, &mut s.sources) {
                 FactShareDisposition::Keep => true,
                 FactShareDisposition::DropAndRecordUnavailable { order, source, message } => {
@@ -851,7 +853,7 @@ fn is_iso_date_or_timestamp(s: &str) -> bool {
 pub fn redact_finding_in(finding: &Finding, snapshot: &crate::ResolvedSnapshot<'_>) -> crate::Result<Finding> {
     let mut grammars = vec![snapshot.engine().grammar()];
     add_finding_evidence_grammars(finding, snapshot.wire(), snapshot.roster(), &mut grammars)?;
-    let display_grammars: Vec<_> = snapshot.roster().engines().map(crate::ResolvedEngine::grammar).collect();
+    let display_grammars: Vec<_> = snapshot.roster().engines().map(|owner| owner.grammar()).collect();
     Ok(redact_finding_with_grammars(finding, &grammars, &display_grammars, Some(snapshot.wire())))
 }
 
@@ -1015,7 +1017,7 @@ mod tests;
 #[test]
 fn admitted_snapshot_redaction_matches_saved_snapshot_redaction() {
     let snapshot: crate::Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mysql-demo.json")).unwrap();
-    let roster = crate::Roster::new([snapshot.server.engine]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
     let admitted = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
     assert_eq!(
         crate::telemetry::digest(serde_json::to_string(&redact_snapshot_in(&admitted).unwrap()).unwrap().as_bytes()),
@@ -1035,7 +1037,7 @@ fn admitted_postgres_and_mssql_snapshot_redaction_matches_saved_output() {
         [include_str!("../../../../fixtures/postgres-demo.json"), include_str!("../../../../fixtures/mssql-demo.json")]
     {
         let snapshot: Snapshot = serde_json::from_str(fixture).unwrap();
-        let roster = crate::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let admitted = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
         assert_eq!(
             crate::telemetry::digest(

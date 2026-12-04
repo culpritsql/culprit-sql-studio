@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::model::{Engine, Environment};
+use crate::model::{EngineId, Environment};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
@@ -23,7 +23,7 @@ pub struct Drift {
 pub struct DriftSide {
     pub connection: String,
     pub environment: Environment,
-    pub engine: Engine,
+    pub engine: EngineId,
     pub product: String,
     pub version: String,
     pub database: String,

@@ -114,7 +114,7 @@ fn table_ddl_refs(
     outgoing_foreign_keys: &[&ForeignKey],
 ) -> TableDdl {
     let spec = engine.profile();
-    let native = crate::native_spec(engine.id());
+    let native = crate::native_spec(engine);
     let original_sql = table.definition.as_deref().map(|d| format!("{};", d.trim_end().trim_end_matches(';')));
     let has_original = table.definition.is_some();
     let single = |item: TableDdlItem| TableDdl::from_items(&table.schema, &table.name, has_original, vec![item]);

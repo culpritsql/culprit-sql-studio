@@ -1,6 +1,6 @@
 //! Source-free estate triage over authenticated archive publications and derived diagnoses.
 use crate::{
-    Engine, PublishedResourceSelector, PublishedResourceWindow, Result,
+    EngineId, PublishedResourceSelector, PublishedResourceWindow, Result,
     collected_analysis::CollectedEvidenceMetrics,
     telemetry::{DeliveryProblem, SharedResourceKind, valid_digest},
 };
@@ -18,7 +18,7 @@ pub const MAX_WAREHOUSE_FLEET_AGE_SECONDS: u32 = 7 * 86_400;
 pub struct WarehouseFleetFilter {
     pub environment: Option<String>,
     #[engine_owners(ignore = "a fleet request filter selects rows and does not own evidence")]
-    pub engine: Option<Engine>,
+    pub engine: Option<EngineId>,
     pub attention_only: bool,
     pub shared_group: Option<String>,
 }
@@ -155,7 +155,7 @@ pub struct WarehouseFleetRowTelemetry {
 pub struct WarehouseCollectorTarget {
     pub connection_id: String,
     pub connection_name: String,
-    pub engine: Engine,
+    pub engine: EngineId,
     pub connection_outcome: crate::telemetry::CollectorConnectionOutcome,
     pub original_status: Option<String>,
     pub original_stop: Option<String>,
@@ -171,7 +171,7 @@ pub struct WarehouseCollectorTarget {
 pub struct WarehouseFleetRow {
     pub resource_id: String,
     pub selector: PublishedResourceSelector,
-    pub engine: Engine,
+    pub engine: EngineId,
     pub database_name: String,
     pub connection_alias: Option<String>,
     pub environment: Option<String>,
@@ -291,7 +291,7 @@ mod tests {
     #[test]
     fn fleet_row_attention_tracks_incidents_high_findings_regressions_and_freshness() {
         let database = IncidentDatabaseSelector::from_route(&DatabaseIdentity::server(
-            Engine::Mssql,
+            crate::engine_ids::MSSQL,
             "orders",
             "sql.example.internal",
             1433,
@@ -301,7 +301,7 @@ mod tests {
         let mut row = WarehouseFleetRow {
             resource_id: "a".repeat(64),
             selector: PublishedResourceSelector { namespace_id: "b".repeat(64), database },
-            engine: Engine::Mssql,
+            engine: crate::engine_ids::MSSQL,
             database_name: "orders".into(),
             connection_alias: Some("orders-prod".into()),
             environment: Some("production".into()),

@@ -38,7 +38,7 @@ fn focus() -> ActivityWaitFocus {
                 representation_version: REPRESENTATION_VERSION,
                 row_ordinal: 0,
             },
-            target: crate::DatabaseIdentity::server(crate::Engine::Mssql, "sample", "fixture.invalid", 1433, None)
+            target: crate::DatabaseIdentity::server(crate::engine_ids::MSSQL, "sample", "fixture.invalid", 1433, None)
                 .into(),
             source: "native-activity".into(),
             epoch: "native-epoch".into(),
@@ -174,7 +174,7 @@ fn source_declared_session_database_context_does_not_authorize_request_database_
     let mut original = point.participant;
     original.partition = SourcePartition::InstanceLocal {
         member: Some(SharedResourceIdentity {
-            engine: crate::Engine::Mssql,
+            engine: crate::engine_ids::MSSQL,
             kind: SharedResourceKind::Instance,
             namespace: NativeIdentity::new("native-machine"),
             native: NativeIdentity::new("native-member"),
@@ -193,7 +193,7 @@ fn compiler_capture_namespaces_bind_the_exact_original_question_and_ignore_follo
     let mut original = focus().participant;
     original.partition = SourcePartition::InstanceLocal {
         member: Some(SharedResourceIdentity {
-            engine: crate::Engine::Mssql,
+            engine: crate::engine_ids::MSSQL,
             kind: SharedResourceKind::Instance,
             namespace: NativeIdentity::new("native-machine"),
             native: NativeIdentity::new("native-member"),
@@ -261,7 +261,7 @@ fn compiler_capture_namespaces_bind_the_exact_original_question_and_ignore_follo
 #[test]
 fn a_shared_followup_keeps_the_database_parent_and_verifies_a_distinct_native_resource_epoch() {
     let resource = SharedResourceIdentity {
-        engine: crate::Engine::Mssql,
+        engine: crate::engine_ids::MSSQL,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("native-machine"),
         native: NativeIdentity::new("native-member"),
@@ -330,7 +330,7 @@ fn a_shared_followup_keeps_the_database_parent_and_verifies_a_distinct_native_re
 
 #[test]
 fn focus_identity_binds_original_receipt_and_client_without_a_warehouse_range_requirement() {
-    let roster = crate::Roster::new([crate::Engine::Mssql]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
     let first = focus();
     let key = first.key().unwrap();
     for field in ["ordinal", "manifest", "source", "epoch", "clock", "sql"] {
@@ -344,7 +344,7 @@ fn focus_identity_binds_original_receipt_and_client_without_a_warehouse_range_re
             _ => {
                 changed.participant.original.statement = crate::telemetry::DefinitionPayload::sql_with_grammar(
                     "SELECT 1",
-                    crate::test_support::engine(&roster, &crate::Engine::Mssql).grammar(),
+                    crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).grammar(),
                 )
             }
         }

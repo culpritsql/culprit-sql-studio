@@ -11,7 +11,7 @@ pub(super) fn cleared_boundary_source(
     rows: &[DiagnosticOriginalRow<'_>],
 ) -> Option<String> {
     if diagnostic_original_source_kind(source) != Some(DiagnosticSourceKind::Cleanup)
-        || source.target.engine() != crate::Engine::Mssql
+        || source.target.engine() != crate::engine_ids::MSSQL
     {
         return None;
     }
@@ -21,7 +21,7 @@ pub(super) fn cleared_boundary_source(
         let TelemetryRecord::Operational(row) = row.record else {
             return None;
         };
-        if let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+        if let crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
             crate::facts::MssqlFact::MssqlCleanupHorizon(boundary),
         )) = &row.body
             && horizon.replace((row.source.as_str(), boundary)).is_some()

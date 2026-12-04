@@ -1,5 +1,5 @@
 use super::*;
-use crate::{Engine, ErrorCode, SourceState};
+use crate::{EngineId, ErrorCode, SourceState};
 mod continuous_aggregates;
 
 fn metadata() -> TimescaleJobsMetadata {
@@ -50,7 +50,7 @@ fn run() -> TimescaleJobRun {
 }
 fn source(rows: &[crate::Observation]) -> CollectionDescription {
     CollectionDescription {
-        target: DatabaseIdentity::server(Engine::Postgres, "owned-db", "owned.invalid", 5432, None).into(),
+        target: DatabaseIdentity::server(crate::engine_ids::POSTGRES, "owned-db", "owned.invalid", 5432, None).into(),
         partition: SourcePartition::Target,
         source: TIMESCALE_JOBS_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
@@ -76,7 +76,7 @@ fn row(run: TimescaleJobRun) -> crate::Observation {
     crate::Observation::sample(
         TIMESCALE_JOB_RUNS_SOURCE,
         run.key().unwrap(),
-        crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
+        crate::ObservationBody::EngineId(crate::facts::EngineFact::Postgres(
             crate::facts::PostgresFact::TimescaleJobRun(Box::new(run)),
         )),
     )
@@ -103,7 +103,7 @@ fn unfinished_runs_and_null_pids_never_become_native_failure_or_worker_proof() {
 }
 #[test]
 fn exact_original_view_window_and_source_are_required_at_export_even_with_no_rows() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let row = row(run());
     let original = source(std::slice::from_ref(&row));
     assert!(
@@ -281,12 +281,12 @@ fn state() -> TimescaleJobState {
 
 #[test]
 fn sharing_withholds_the_read_endpoint_owner_and_paths_but_preserves_valid_exact_native_measurements() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let point = state();
     let row = crate::Observation::sample(
         TIMESCALE_JOBS_SOURCE,
         point.key().unwrap(),
-        crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
+        crate::ObservationBody::EngineId(crate::facts::EngineFact::Postgres(
             crate::facts::PostgresFact::TimescaleJobState(Box::new(point)),
         )),
     );
@@ -361,7 +361,7 @@ fn jobs_require_the_native_profile_subject_and_a_typed_header_even_for_empty_rea
     );
     request.subject = CollectionSubject::Shared {
         resource: SharedResourceIdentity {
-            engine: Engine::Postgres,
+            engine: crate::engine_ids::POSTGRES,
             kind: SharedResourceKind::Instance,
             namespace: NativeIdentity::new("owned"),
             native: NativeIdentity::new("instance"),
@@ -402,7 +402,7 @@ fn stored_labels_require_the_verified_original_view_contract_and_never_current_d
     metadata.extension.as_mut().unwrap().qualifiers.insert("version".into(), "2.99.0".into());
     assert!(TimescaleJobsSnapshot::from_source(&source, vec![original.clone()]).is_err());
     let mut unknown = original;
-    let crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
+    let crate::ObservationBody::EngineId(crate::facts::EngineFact::Postgres(
         crate::facts::PostgresFact::TimescaleJobRun(point),
     )) = &mut unknown.body
     else {

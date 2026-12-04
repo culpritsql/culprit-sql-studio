@@ -19,16 +19,17 @@ fn read() -> MysqlEventsSnapshot {
     let row = crate::Observation::sample(
         MYSQL_SCHEDULED_EVENTS_SOURCE,
         point.key().unwrap(),
-        crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::MysqlScheduledEvent(
-            Box::new(point),
-        ))),
+        crate::ObservationBody::EngineId(crate::facts::EngineFact::Mysql(
+            crate::facts::MysqlFact::MysqlScheduledEvent(Box::new(point)),
+        )),
     );
     MysqlEventsSnapshot {
         context: NativeReadContext {
-            target: crate::DatabaseIdentity::server(crate::Engine::Mysql, "shop", "fixture.invalid", 3306, None).into(),
+            target: crate::DatabaseIdentity::server(crate::engine_ids::MYSQL, "shop", "fixture.invalid", 3306, None)
+                .into(),
             partition: SourcePartition::InstanceLocal {
                 member: Some(SharedResourceIdentity {
-                    engine: crate::Engine::Mysql,
+                    engine: crate::engine_ids::MYSQL,
                     kind: SharedResourceKind::Instance,
                     namespace: NativeIdentity::new("mysql-server")
                         .qualified("server_uuid", "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"),
@@ -89,7 +90,7 @@ fn original_native_owner_context_and_null_last_start_roundtrip_without_a_result_
 }
 #[test]
 fn raw_export_refuses_foreign_vendor_scope_clock_schema_and_source_even_with_coherent_coverage() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let read = read();
     let original = source(&read);
     for wrong in ["vendor", "member", "epoch", "dataset", "source", "schema", "clock"] {
@@ -98,11 +99,11 @@ fn raw_export_refuses_foreign_vendor_scope_clock_schema_and_source_even_with_coh
         match wrong {
             "vendor" => {
                 let CollectionTarget::Database(database) = &mut source.target else { unreachable!() };
-                database.engine = crate::Engine::Postgres;
+                database.engine = crate::engine_ids::POSTGRES;
                 let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut source.partition else {
                     unreachable!()
                 };
-                member.engine = crate::Engine::Postgres;
+                member.engine = crate::engine_ids::POSTGRES;
             }
             "member" => {
                 let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut source.partition else {
@@ -139,7 +140,7 @@ fn raw_export_refuses_foreign_vendor_scope_clock_schema_and_source_even_with_coh
                 snapshot.dataset = SnapshotDataset::Operational;
             }
             "schema" | "clock" => {
-                let crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(
+                let crate::ObservationBody::EngineId(crate::facts::EngineFact::Mysql(
                     crate::facts::MysqlFact::MysqlScheduledEvent(point),
                 )) = &mut row.body
                 else {
@@ -199,9 +200,9 @@ fn unproven_visibility_unknown_native_states_and_denial_remain_distinct_from_kno
 #[test]
 fn local_catalog_timestamps_never_accept_utc_offsets_and_native_nulls_are_not_zero_dates() {
     let mut read = read();
-    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::MysqlScheduledEvent(
-        event,
-    ))) = &mut read.observations[0].body
+    let crate::ObservationBody::EngineId(crate::facts::EngineFact::Mysql(
+        crate::facts::MysqlFact::MysqlScheduledEvent(event),
+    )) = &mut read.observations[0].body
     else {
         unreachable!()
     };

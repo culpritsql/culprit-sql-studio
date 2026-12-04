@@ -1,10 +1,10 @@
 use super::*;
 use crate::telemetry::MssqlDataset;
-use crate::{Engine, MeasurementScope, ResetMarker, SourceState};
+use crate::{EngineId, MeasurementScope, ResetMarker, SourceState};
 fn point(at: &str) -> MssqlPoolCurrentPoint {
     MssqlPoolCurrentPoint {
         pool: SharedResourceIdentity {
-            engine: Engine::Mssql,
+            engine: crate::engine_ids::MSSQL,
             kind: SharedResourceKind::Pool,
             namespace: NativeIdentity::new("logical-server").qualified("kind", "azure-sql-logical-server"),
             native: NativeIdentity::new("elastic-pool"),
@@ -73,7 +73,7 @@ fn original_membership_brackets_current_data_without_claiming_process_incarnatio
             .is_ok()
     );
     let read = WaitCounterSnapshot::from_source(&source, vec![row()], true).unwrap();
-    assert!(read.is_valid_for(Engine::Mssql));
+    assert!(read.is_valid_for(crate::engine_ids::MSSQL));
     let context = read.context.as_ref().unwrap().native().unwrap();
     assert_eq!(context.database_writable, Some(true));
     assert_eq!(context.partition, SourcePartition::Target);
@@ -187,7 +187,7 @@ fn generic_pool_snapshot_foreign_engine_and_wrong_scope_reset_cannot_launder_poo
     assert!(!row().fits_source(&generic));
     let mut foreign = source.clone();
     let CollectionTarget::Shared(pool) = &mut foreign.target else { panic!() };
-    pool.engine = Engine::Postgres;
+    pool.engine = crate::engine_ids::POSTGRES;
     assert!(!foreign.partition_is_consistent());
 }
 #[test]
@@ -218,7 +218,7 @@ fn collector_clock_cannot_replace_pool_native_scope_authority() {
         observed_from: "2026-11-21T00:00:01Z".into(),
         observed_until: "2026-11-21T00:00:02Z".into(),
     });
-    assert!(!read.is_valid_for(Engine::Mssql));
+    assert!(!read.is_valid_for(crate::engine_ids::MSSQL));
 }
 
 #[test]

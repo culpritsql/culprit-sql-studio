@@ -1,7 +1,7 @@
 //! Native MySQL Performance Schema statement and stage events retain parentage without implying completion.
 use super::*;
 
-pub(super) const ENGINE: Engine = Engine::Mysql;
+pub(super) const ENGINE: EngineId = crate::engine_ids::MYSQL;
 
 const MAX_NATIVE_STAGE_NAME_BYTES: usize = 512;
 

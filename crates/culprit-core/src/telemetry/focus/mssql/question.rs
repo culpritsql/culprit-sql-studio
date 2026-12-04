@@ -4,7 +4,7 @@ use super::super::*;
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
 #[derive(crate::EngineOwners)]
-#[engine_owners(fixed = crate::engines::admission_ids::MSSQL)]
+#[engine_owners(fixed = crate::engines::mssql::ID)]
 pub enum MssqlDiagnosticFocus {
     PageWait {
         focus: Box<ActivityWaitFocus>,

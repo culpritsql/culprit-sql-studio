@@ -131,7 +131,7 @@ impl MssqlManagedInstanceResourceHistory {
                 && context.database_writable.is_none()
                 && matches!((&context.target, &context.partition),
                     (CollectionTarget::Shared(owner),SourcePartition::InstanceLocal {member:Some(member),epoch:Some(_)} )
-                    if owner == member && owner.engine == crate::Engine::Mssql && owner.kind == SharedResourceKind::Instance)
+                    if owner == member && owner.engine == crate::engine_ids::MSSQL && owner.kind == SharedResourceKind::Instance)
                 && same_time(&context.observed_from, &self.observed_at)
                 && same_time(&context.observed_until, &self.observed_at)
         });
@@ -163,7 +163,7 @@ impl MssqlManagedInstanceResourceHistory {
         self.is_valid()
             && source.source == MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE
             && source.partition == SourcePartition::Target
-            && matches!(&source.target, CollectionTarget::Shared(owner) if owner.engine == crate::Engine::Mssql && owner.kind == SharedResourceKind::Instance)
+            && matches!(&source.target, CollectionTarget::Shared(owner) if owner.engine == crate::engine_ids::MSSQL && owner.kind == SharedResourceKind::Instance)
             && self.current_reader.as_ref().is_none_or(|context| context.target == source.target)
     }
     pub fn accepts(&self, sample: &ResourceMeasurement) -> bool {

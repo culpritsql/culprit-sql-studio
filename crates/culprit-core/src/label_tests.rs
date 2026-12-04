@@ -3,7 +3,7 @@
 
 use crate::dashboard::TileKey;
 use crate::finding::Actionability;
-use crate::model::{Capability, Engine};
+use crate::model::Capability;
 use crate::plan::PlanWarning;
 
 #[test]
@@ -28,20 +28,30 @@ fn capabilities_are_said_in_each_engines_words() {
         (Capability::QueryLog, "Application query log"),
     ];
     for (capability, label) in all {
-        assert_eq!(capability.label(), label);
+        assert_eq!(crate::engines::recorded_capability_label(capability), label);
     }
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     for (engine, estimated) in [
-        (Engine::Mssql, "Estimated plans (SHOWPLAN)"),
-        (Engine::Postgres, "Estimated plans (EXPLAIN)"),
-        (Engine::Yugabyte, "Estimated plans (EXPLAIN)"),
-        (Engine::Mysql, "Estimated plans (EXPLAIN)"),
-        (Engine::Sqlite, "Estimated plans (EXPLAIN QUERY PLAN)"),
-        (Engine::Clickhouse, "Estimated plans (EXPLAIN)"),
+        (crate::engine_ids::MSSQL, "Estimated plans (SHOWPLAN)"),
+        (crate::engine_ids::POSTGRES, "Estimated plans (EXPLAIN)"),
+        (crate::engine_ids::YUGABYTE, "Estimated plans (EXPLAIN)"),
+        (crate::engine_ids::MYSQL, "Estimated plans (EXPLAIN)"),
+        (crate::engine_ids::SQLITE, "Estimated plans (EXPLAIN QUERY PLAN)"),
+        (crate::engine_ids::CLICKHOUSE, "Estimated plans (EXPLAIN)"),
     ] {
         let owner = roster.require(&engine).unwrap();
         for (capability, ordinary) in all {
-            let expected = if capability == Capability::Showplan { estimated } else { ordinary };
+            let expected = match capability {
+                Capability::Showplan => estimated,
+                Capability::QueryStore if engine != crate::engine_ids::MSSQL => "query-store",
+                Capability::PgStatStatements
+                    if engine != crate::engine_ids::POSTGRES && engine != crate::engine_ids::YUGABYTE =>
+                {
+                    "pg-stat-statements"
+                }
+                Capability::PerformanceSchema if engine != crate::engine_ids::MYSQL => "performance-schema",
+                _ => ordinary,
+            };
             assert_eq!(label_for(capability, owner), expected, "{engine:?}");
         }
     }

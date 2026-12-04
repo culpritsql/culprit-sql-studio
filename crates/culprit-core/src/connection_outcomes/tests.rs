@@ -1,5 +1,5 @@
 use super::*;
-use crate::{DatabaseIdentity, Engine, SourceState};
+use crate::{DatabaseIdentity, EngineId, SourceState};
 
 fn snapshot() -> ConnectionOutcomeSnapshot {
     let counters = NativeCounterSet {
@@ -28,7 +28,7 @@ fn snapshot() -> ConnectionOutcomeSnapshot {
         }],
     };
     ConnectionOutcomeSnapshot {
-        target: DatabaseIdentity::server(Engine::Postgres, "fixture", "fixture.invalid", 5432, None).into(),
+        target: DatabaseIdentity::server(crate::engine_ids::POSTGRES, "fixture", "fixture.invalid", 5432, None).into(),
         context: ObservationReadContext::Collector {
             observed_from: "2026-01-01T00:00:00Z".into(),
             observed_until: "2026-01-01T00:00:01Z".into(),
@@ -129,13 +129,21 @@ fn complete_and_partial_decodes_preserve_original_native_header_and_unmapped_row
 
 #[test]
 fn metric_vocabulary_is_explicit_for_every_engine_and_unknown_sources_never_borrow_it() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let read = snapshot();
     let native = &read.observations[0].counters;
-    for engine in roster.engines().map(crate::ResolvedEngine::id) {
-        assert!(crate::native_spec(engine).connection_outcome_profile("unknown-native-source", native).is_none());
-        if engine != Engine::Postgres {
-            assert!(crate::native_spec(engine).connection_outcome_profile("pg_stat_database", native).is_none());
+    for engine in roster.engines().map(|owner| owner.id()) {
+        assert!(
+            crate::engines::native_spec_for_id(&engine)
+                .connection_outcome_profile("unknown-native-source", native)
+                .is_none()
+        );
+        if engine != crate::engine_ids::POSTGRES {
+            assert!(
+                crate::engines::native_spec_for_id(&engine)
+                    .connection_outcome_profile("pg_stat_database", native)
+                    .is_none()
+            );
         }
     }
 }
@@ -146,7 +154,7 @@ fn a_saved_point_needs_the_same_outer_database_namespace_and_known_identity_with
     let mut outer: Box<crate::Snapshot> =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/postgres-demo.json")))
             .unwrap();
-    outer.server.engine = Engine::Postgres;
+    outer.server.engine = crate::engine_ids::POSTGRES;
     outer.server.database = "fixture".into();
     let CollectionTarget::Database(database) = &mut read.target else { unreachable!() };
     database.incarnation = Some("original-native-database".into());
@@ -156,7 +164,7 @@ fn a_saved_point_needs_the_same_outer_database_namespace_and_known_identity_with
         let mut changed = outer.clone();
         match change {
             "database" => changed.server.database = "another".into(),
-            "engine" => changed.server.engine = Engine::Mysql,
+            "engine" => changed.server.engine = crate::engine_ids::MYSQL,
             "incarnation" => {
                 changed.identity.as_mut().unwrap().incarnation = Some("replacement-native-database".into())
             }
@@ -167,7 +175,7 @@ fn a_saved_point_needs_the_same_outer_database_namespace_and_known_identity_with
         assert!(!read.target.snapshot_namespace_comparison(&changed).allows_comparison(), "{change}");
     }
     read.target = CollectionTarget::Shared(SharedResourceIdentity {
-        engine: Engine::Postgres,
+        engine: crate::engine_ids::POSTGRES,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("native-system"),
         native: NativeIdentity::new("native-member"),

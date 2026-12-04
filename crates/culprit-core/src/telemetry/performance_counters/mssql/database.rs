@@ -123,7 +123,7 @@ pub fn database_performance_context(source: &CollectionDescription) -> Result<Na
         || !matches!(&context.partition,SourcePartition::InstanceLocal{member:Some(member),epoch:Some(epoch)} if member.kind==SharedResourceKind::Instance && native_database.key().ok().as_ref()==Some(epoch))
         || !validate_database_performance_identity(native_database)
         || source.target.database().is_none_or(|database| !database_performance_name_is_admissible(&database.database))
-        || crate::native_spec(context.target.engine())
+        || crate::engines::native_spec_for_id(&context.target.engine())
             .performance_counters()
             .is_none_or(|profile| profile.database_field_ids.is_empty())
     {
@@ -146,7 +146,9 @@ pub fn database_performance_sample_fits_source(sample: &NativeCounterSet, source
     else {
         return false;
     };
-    let Some(profile) = crate::native_spec(context.target.engine()).performance_counters() else { return false };
+    let Some(profile) = crate::engines::native_spec_for_id(&context.target.engine()).performance_counters() else {
+        return false;
+    };
     profile.validate(sample).is_ok()
         && sample.identity == **native_database
         && source.observation.snapshot().is_some_and(|snapshot| {

@@ -29,7 +29,7 @@ impl MssqlReadableResourceHistory {
     pub fn is_valid(&self) -> bool {
         self.history.is_valid()
             && self.current_reader.is_valid()
-            && self.current_reader.target.engine() == crate::Engine::Mssql
+            && self.current_reader.target.engine() == crate::engine_ids::MSSQL
             && self.current_reader.target.database().is_some_and(|database| database.incarnation.is_some())
             && self.current_reader.database_writable == Some(false)
             && matches!(&self.current_reader.partition, SourcePartition::InstanceLocal { epoch: Some(epoch), .. } if valid_digest(epoch))

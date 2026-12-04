@@ -74,9 +74,9 @@ fn qualify(source: &CollectionDescription) -> std::result::Result<DiagnosticSour
             return Err(Issue::OriginalSourceUnavailable);
         }
         let engine = source.target.engine();
-        if !(super::mssql::supports_retained_or_native_failures(engine)
-            || super::mysql::supports_retained_or_native_failures(engine)
-            || super::postgres::supports_retained_or_native_failures(engine))
+        if !(super::mssql::supports_retained_or_native_failures(engine.clone())
+            || super::mysql::supports_retained_or_native_failures(engine.clone())
+            || super::postgres::supports_retained_or_native_failures(engine.clone()))
         {
             return Err(Issue::UnsupportedSource);
         }
@@ -116,12 +116,12 @@ fn qualify(source: &CollectionDescription) -> std::result::Result<DiagnosticSour
     let kind = if super::clickhouse::is_operational_snapshot(source, snapshot.dataset) {
         DiagnosticSourceKind::ClickHouseOperational
     } else if snapshot.dataset == SnapshotDataset::NativeFailures
-        && (super::mssql::supports_retained_or_native_failures(engine)
-            || super::mysql::supports_retained_or_native_failures(engine)
-            || super::postgres::supports_retained_or_native_failures(engine))
+        && (super::mssql::supports_retained_or_native_failures(engine.clone())
+            || super::mysql::supports_retained_or_native_failures(engine.clone())
+            || super::postgres::supports_retained_or_native_failures(engine.clone()))
     {
         DiagnosticSourceKind::NativeFailures
-    } else if let Some(kind) = super::mssql::snapshot_dataset_kind(engine, snapshot.dataset) {
+    } else if let Some(kind) = super::mssql::snapshot_dataset_kind(engine.clone(), snapshot.dataset) {
         kind
     } else {
         return Err(Issue::UnsupportedSource);

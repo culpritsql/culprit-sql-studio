@@ -7,9 +7,10 @@ struct Original {
 }
 impl Original {
     fn runtime(resolved: bool, rows: u32) -> Self {
-        let roster = crate::builtin_roster();
+        let roster = culprit_portable_roster::builtin_roster();
         let source = CollectionDescription {
-            target: crate::DatabaseIdentity::server(crate::Engine::Mssql, "app", "fixture.invalid", 1433, None).into(),
+            target: crate::DatabaseIdentity::server(crate::engine_ids::MSSQL, "app", "fixture.invalid", 1433, None)
+                .into(),
             partition: SourcePartition::Target,
             source: "original-query-history".into(),
             continuity: SourceContinuity::Unverified,
@@ -199,7 +200,7 @@ fn original_export_envelopes_are_validated_before_an_informational_position_is_r
 
 #[test]
 fn unresolved_waits_keep_their_original_unit_and_position_too() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let mut original = Original::runtime(false, 1);
     original.parent.streams[0].stream = TelemetryStream::QueryWaits;
     original.row = ExportedRecord::new_in(

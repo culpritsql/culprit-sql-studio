@@ -122,7 +122,7 @@ mod tests {
 
     fn pool(namespace: &str) -> SharedResourceIdentity {
         SharedResourceIdentity {
-            engine: crate::Engine::Mssql,
+            engine: crate::engine_ids::MSSQL,
             kind: SharedResourceKind::Pool,
             namespace: NativeIdentity::new(namespace),
             native: NativeIdentity::new("pool"),
@@ -138,7 +138,7 @@ mod tests {
         assert_eq!(subject.assignment_key("connection-a").unwrap(), subject.assignment_key("connection-b").unwrap());
         assert!(!subject.accepts(&CollectionTarget::Shared(pool("server-two"))));
         let database = CollectionTarget::Database(crate::DatabaseIdentity::server(
-            crate::Engine::Mssql,
+            crate::engine_ids::MSSQL,
             "member",
             "fixture.invalid",
             1433,

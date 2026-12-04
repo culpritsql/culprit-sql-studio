@@ -13,7 +13,7 @@ fn point() -> ConfiguredLogRateLimits {
 }
 
 fn source() -> CollectionDescription {
-    let mut target = DatabaseIdentity::server(crate::Engine::Mssql, "app", "fixture.invalid", 1433, None);
+    let mut target = DatabaseIdentity::server(crate::engine_ids::MSSQL, "app", "fixture.invalid", 1433, None);
     target.incarnation = Some("original-logical-guid".into());
     CollectionDescription {
         target: target.into(),
@@ -45,7 +45,7 @@ fn exact_native_rates_keep_zero_null_and_distinct_scopes_without_approximation()
 
 #[test]
 fn canonical_receipts_reject_foreign_incarnations_clocks_and_changed_native_limits() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let source = source();
     let original = TelemetryRecord::Operational(crate::Observation::engine_sample(
         CONFIGURED_LOG_RATES_SOURCE,
@@ -71,7 +71,7 @@ fn canonical_receipts_reject_foreign_incarnations_clocks_and_changed_native_limi
     reference.validate_canonical_record(&source, &exported.record).unwrap();
     let mut changed = exported.record.clone();
     let TelemetryRecord::Operational(row) = &mut changed else { panic!() };
-    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+    let crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
         crate::facts::MssqlFact::ConfiguredLogRateLimits(changed_point),
     )) = &mut row.body
     else {

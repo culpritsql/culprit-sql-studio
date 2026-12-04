@@ -1,7 +1,7 @@
 //! Canonical YugabyteDB telemetry source identifiers and typed YSQL termination observations.
 
 use super::*;
-use crate::{Engine, MeasurementScope, TerminationReason};
+use crate::{EngineId, MeasurementScope, TerminationReason};
 
 pub const YSQL_OPERATIONAL_SOURCE_PREFIX: &str = "ysql-operational-";
 pub const YB_TERMINATED_QUERIES_SOURCE: &str = "yb_terminated_queries";
@@ -59,7 +59,7 @@ impl YsqlTerminationObservation {
 
     pub fn fits_source(&self, header: &CollectionDescription) -> bool {
         self.is_valid()
-            && header.target.engine() == Engine::Yugabyte
+            && header.target.engine() == crate::engine_ids::YUGABYTE
             && header.target.database().is_some()
             && header.partition == SourcePartition::Target
             && ysql_operational_node(&header.source) == Some(self.node.as_str())

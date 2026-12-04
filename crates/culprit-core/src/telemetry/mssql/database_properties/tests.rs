@@ -10,7 +10,7 @@ fn point() -> DatabasePropertiesObservation {
 fn source() -> CollectionDescription {
     CollectionDescription {
         target: crate::DatabaseIdentity::server(
-            crate::Engine::Mssql,
+            crate::engine_ids::MSSQL,
             "sample",
             "fixture.invalid",
             1433,
@@ -34,7 +34,7 @@ fn read() -> DatabasePropertiesRead {
     let row = crate::Observation::sample(
         DATABASE_PROPERTIES_SOURCE,
         point.key().unwrap(),
-        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::DatabaseProperties(
+        crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::DatabaseProperties(
             Box::new(point),
         ))),
     );
@@ -138,8 +138,8 @@ fn last_checkdb_keeps_raw_local_datetime_and_distinguishes_the_native_no_record_
 
 #[test]
 fn an_integrity_history_fact_cannot_be_borrowed_by_another_engine_or_a_missing_native_body() {
-    let roster = crate::builtin_roster();
-    for engine in roster.engines().map(crate::ResolvedEngine::id) {
+    let roster = culprit_portable_roster::builtin_roster();
+    for engine in roster.engines().map(|owner| owner.id()) {
         let mut read = read();
         read.context = ObservationReadContext::Collector {
             observed_from: "2020-01-01T12:00:00Z".into(),
@@ -147,7 +147,7 @@ fn an_integrity_history_fact_cannot_be_borrowed_by_another_engine_or_a_missing_n
         };
         let CollectionTarget::Database(database) = &mut read.target else { panic!() };
         database.engine = engine;
-        assert_eq!(read.is_valid(), engine == crate::Engine::Mssql, "{engine:?}");
+        assert_eq!(read.is_valid(), engine == crate::engine_ids::MSSQL, "{engine:?}");
     }
     let mut missing = read();
     missing.observation = None;

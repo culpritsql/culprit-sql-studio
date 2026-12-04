@@ -1,7 +1,7 @@
 //! Closed native CPU populations keep reset witnesses, capacity and retained-sample clocks distinct.
 use super::*;
 use crate::telemetry::MssqlDataset;
-use crate::{Engine, MeasurementScope, ResetMarker, source_id};
+use crate::{EngineId, MeasurementScope, ResetMarker, source_id};
 
 pub const MSSQL_CPU_PROFILE_SOURCE: &str = "mssql-process-cpu";
 pub const MSSQL_CPU_POOLS_SOURCE: &str = "mssql-engine-cpu-pools";
@@ -63,7 +63,7 @@ fn property<'a>(sample: &'a NativeCounterSet, name: &str) -> Result<&'a str> {
 }
 fn fits_point(sample: &NativeCounterSet, context: &NativeReadContext) -> bool {
     context.contains_instance_point(
-        Engine::Mssql,
+        crate::engine_ids::MSSQL,
         &sample.identity.qualifiers["instance_id"],
         &sample.identity.qualifiers["instance_epoch"],
         &sample.properties["observed_at"],
@@ -247,7 +247,7 @@ pub fn cpu_profile_header_is_valid(source: &CollectionDescription) -> bool {
         && source.source == MSSQL_CPU_PROFILE_SOURCE
         && snapshot.is_valid()
         && snapshot.records <= MAX_MSSQL_CPU_OBSERVATIONS
-        && target.engine == Engine::Mssql
+        && target.engine == crate::engine_ids::MSSQL
         && target.kind == SharedResourceKind::Instance
         && target == member
         && valid_digest(epoch)

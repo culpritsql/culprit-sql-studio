@@ -1,6 +1,6 @@
 use super::*;
 use crate::telemetry::MssqlDataset;
-use crate::{Engine, Snapshot, SourceOutcome, SourceState};
+use crate::{EngineId, Snapshot, SourceOutcome, SourceState};
 
 fn read() -> Box<WaitCounterSnapshot> {
     let row = WaitCounterObservation {
@@ -32,7 +32,8 @@ fn sharing_preserves_exact_counter_semantics_counts_and_partial_body_while_maski
     let row = WaitCounterObservation {
         source: crate::source_id::WAITS.into(),
         wait_type: "RBIO_RG_STORAGE".into(),
-        mechanism: crate::native_spec(Engine::Mssql).native_wait_mechanism("RBIO_RG_STORAGE"),
+        mechanism: crate::engines::native_spec_for_id(&crate::engine_ids::MSSQL)
+            .native_wait_mechanism("RBIO_RG_STORAGE"),
         ..original.observations[0].clone()
     };
     original.sources.push(StateSourceCoverage::observed(row.source.clone(), 2, false));
@@ -41,7 +42,7 @@ fn sharing_preserves_exact_counter_semantics_counts_and_partial_body_while_maski
     let before = original.observations.iter().map(WaitCounterObservation::resource_wait_time_ms).collect::<Vec<_>>();
     let snapshot: Snapshot = serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
     let shared = redact(original, &snapshot.server).unwrap();
-    assert!(shared.is_valid_for(Engine::Mssql));
+    assert!(shared.is_valid_for(crate::engine_ids::MSSQL));
     assert_eq!(
         shared.observations.iter().map(WaitCounterObservation::resource_wait_time_ms).collect::<Vec<_>>(),
         before
@@ -60,7 +61,7 @@ fn sharing_preserves_exact_counter_semantics_counts_and_partial_body_while_maski
 
 #[test]
 fn invalid_originals_and_masking_collisions_are_withheld_with_a_stable_explicit_gap() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     for case in ["invalid", "collision"] {
         let mut read = read();
         if case == "invalid" {
@@ -70,7 +71,7 @@ fn invalid_originals_and_masking_collisions_are_withheld_with_a_stable_explicit_
             another.wait_type = opaque(&another.wait_type);
             read.observations.push(another);
             read.sources[0].records = 2;
-            assert!(read.is_valid_for(Engine::Mssql));
+            assert!(read.is_valid_for(crate::engine_ids::MSSQL));
         }
         let mut snapshot: Snapshot =
             serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
@@ -98,12 +99,12 @@ fn invalid_originals_and_masking_collisions_are_withheld_with_a_stable_explicit_
 
 #[test]
 fn source_outcomes_and_native_context_use_existing_snapshot_privacy_policy() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
     let mut read = read();
     let source = CollectionDescription {
         target: crate::DatabaseIdentity::server(
-            Engine::Mssql,
+            crate::engine_ids::MSSQL,
             "db",
             "private-host-canary",
             1433,
@@ -131,7 +132,7 @@ fn source_outcomes_and_native_context_use_existing_snapshot_privacy_policy() {
     snapshot.pressure.get_or_insert_with(Default::default).wait_counters = Some(read);
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
     let read = shared.pressure.as_ref().unwrap().wait_counters.as_ref().unwrap();
-    assert!(read.is_valid_for(Engine::Mssql));
+    assert!(read.is_valid_for(crate::engine_ids::MSSQL));
     assert!(shared.sources.iter().any(|source| source.source == read.sources[0].source));
     let encoded = serde_json::to_string(&shared).unwrap();
     assert!(!encoded.contains("private-host-canary"));

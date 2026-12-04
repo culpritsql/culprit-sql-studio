@@ -115,7 +115,7 @@ impl MssqlSessionReadInterval {
     fn is_valid(&self) -> bool {
         self.context.is_valid()
             && self.context.target.database().is_some()
-            && self.context.target.engine() == crate::Engine::Mssql
+            && self.context.target.engine() == crate::engine_ids::MSSQL
             && self.session.is_valid()
             && self
                 .session
@@ -146,7 +146,7 @@ impl MssqlSessionReadInterval {
         let Some(source) = source else {
             return NativeReadOwnerBinding::Unverified;
         };
-        if source.target.engine() != crate::Engine::Mssql {
+        if source.target.engine() != crate::engine_ids::MSSQL {
             return NativeReadOwnerBinding::Contradictory;
         }
         let owner = member(&self.context.partition);
@@ -228,28 +228,28 @@ impl MssqlSessionReadWork {
 #[ts(export)]
 #[derive(crate::EngineOwners)]
 pub enum NativeSessionReadWork {
-    Engine(crate::facts::EngineFact),
+    EngineId(crate::facts::EngineFact),
 }
 impl NativeSessionReadWork {
     pub fn mssql(work: MssqlSessionReadWork) -> Self {
-        Self::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlSessionReadWork(Box::new(work))))
+        Self::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlSessionReadWork(Box::new(work))))
     }
 
     pub fn as_mssql(&self) -> Option<&MssqlSessionReadWork> {
         match self {
-            Self::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlSessionReadWork(work))) => {
+            Self::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlSessionReadWork(work))) => {
                 Some(work)
             }
-            Self::Engine(_) => None,
+            Self::EngineId(_) => None,
         }
     }
 
     pub fn as_mssql_mut(&mut self) -> Option<&mut MssqlSessionReadWork> {
         match self {
-            Self::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlSessionReadWork(work))) => {
+            Self::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlSessionReadWork(work))) => {
                 Some(work)
             }
-            Self::Engine(_) => None,
+            Self::EngineId(_) => None,
         }
     }
 

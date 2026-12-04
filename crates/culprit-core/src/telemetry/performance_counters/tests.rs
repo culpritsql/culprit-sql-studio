@@ -1,12 +1,11 @@
 use super::*;
-use crate::Engine;
 
 #[test]
 fn engine_contracts_are_explicit_and_the_fixed_requested_roster_fits_the_existing_native_ceiling() {
-    let roster = crate::builtin_roster();
-    for engine in roster.engines().map(crate::ResolvedEngine::id) {
-        let Some(profile) = crate::native_spec(engine).performance_counters() else { continue };
-        assert_eq!(engine, Engine::Mssql);
+    let roster = culprit_portable_roster::builtin_roster();
+    for engine in roster.engines().map(|owner| owner.id()) {
+        let Some(profile) = crate::engines::native_spec_for_id(&engine).performance_counters() else { continue };
+        assert_eq!(engine, crate::engine_ids::MSSQL);
         assert_eq!(profile.fields.len(), 34);
         let mut fields = std::collections::BTreeSet::new();
         let mut slots = 0;
@@ -32,7 +31,7 @@ fn engine_contracts_are_explicit_and_the_fixed_requested_roster_fits_the_existin
 
 #[test]
 fn native_types_authorize_semantics_and_not_the_counter_suffix() {
-    let profile = crate::native_spec(Engine::Mssql).performance_counters().unwrap();
+    let profile = crate::engines::native_spec_for_id(&crate::engine_ids::MSSQL).performance_counters().unwrap();
     let field = profile.fields.iter().find(|field| field.id == "compilations").unwrap();
     assert_eq!(field.meaning(272_696_576), (CounterNature::Cumulative, CounterUnit::Count));
     assert_eq!(field.meaning(65_792), (CounterNature::Unknown, CounterUnit::Unknown));

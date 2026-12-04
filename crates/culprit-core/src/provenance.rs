@@ -136,7 +136,7 @@ impl Snapshot {
     /// The historical inputs retained with these measurements. A baseline that names no scan keeps its date without
     /// inventing a scan id or borrowing the current endpoint. Workload clocks belong only to the workload inputs using them.
     pub fn baseline_references(&self) -> Vec<BaselineReference> {
-        self.baseline_references_for(self.server.engine)
+        self.baseline_references_for(self.server.engine.clone())
     }
 
     pub fn baseline_references_for(&self, engine: crate::EngineId) -> Vec<BaselineReference> {
@@ -171,7 +171,7 @@ impl Snapshot {
         for before in self.counters().filter_map(|c| c.before.as_ref()) {
             record(BaselinePurpose::Operations, &before.at, &before.reference, None);
         }
-        if let Some(before) = crate::native_spec(engine).snapshot_baseline_reference(self) {
+        if let Some(before) = crate::engines::native_spec_for_id(&engine).snapshot_baseline_reference(self) {
             record(BaselinePurpose::Operations, &before.at, &before.reference, None);
         }
         references

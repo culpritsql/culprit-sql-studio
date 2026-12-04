@@ -72,7 +72,7 @@ fn snapshot(points: Vec<NativeCounterSet>) -> Snapshot {
 
 #[test]
 fn clerk_withholding_keeps_unrelated_exact_counters_and_a_repeatable_family_gap() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let original = snapshot(vec![clerk(), other()]);
     assert!(
         original.pressure.as_ref().unwrap().resource_counters.as_ref().unwrap().iter().all(NativeCounterSet::is_valid)
@@ -107,7 +107,7 @@ fn clerk_withholding_keeps_unrelated_exact_counters_and_a_repeatable_family_gap(
 
 #[test]
 fn malformed_clerk_keys_are_withheld_before_masking_without_poisoning_unrelated_counters() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let mut malformed = clerk();
     malformed.counters.push(malformed.counters[0].clone());
     malformed.properties.insert("private_property_canary".into(), "private_value_canary".into());

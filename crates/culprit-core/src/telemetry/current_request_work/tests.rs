@@ -2,7 +2,7 @@ use super::*;
 pub(in crate::telemetry) mod mssql;
 
 fn mysql_point() -> MysqlCurrentRequestWorkObservation {
-    let roster = crate::Roster::new([Engine::Mysql]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MYSQL]).unwrap();
     let session = NativeActivityIdentity { id: "42".into(), generation: "73".into() };
     let request = NativeActivityIdentity { id: "91".into(), generation: "0".into() };
     let statement_identity = crate::engines::mysql_activity_statement_identity(&session, &request).unwrap();
@@ -14,7 +14,7 @@ fn mysql_point() -> MysqlCurrentRequestWorkObservation {
         statement_identity,
         statement: crate::telemetry::DefinitionPayload::sql_with_grammar(
             "SELECT value FROM sample.items",
-            crate::test_support::engine(&roster, &Engine::Mysql).grammar(),
+            crate::test_support::engine(&roster, &crate::engine_ids::MYSQL).grammar(),
         ),
         work: Box::new(MysqlCurrentRequestWork {
             thread_id: "73".into(),
@@ -45,7 +45,7 @@ fn mysql_point() -> MysqlCurrentRequestWorkObservation {
 
 fn mysql_row(input: &CurrentRequestWorkSnapshot) -> &MysqlCurrentRequestWorkObservation {
     match &input.observations[0].body {
-        crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(
+        crate::ObservationBody::EngineId(crate::facts::EngineFact::Mysql(
             crate::facts::MysqlFact::CurrentRequestWork(point),
         )) => point,
         _ => panic!(),
@@ -54,7 +54,7 @@ fn mysql_row(input: &CurrentRequestWorkSnapshot) -> &MysqlCurrentRequestWorkObse
 
 fn edit_mysql_row(input: &mut CurrentRequestWorkSnapshot, f: impl FnOnce(&mut MysqlCurrentRequestWorkObservation)) {
     let row = &mut input.observations[0];
-    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::CurrentRequestWork(
+    let crate::ObservationBody::EngineId(crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::CurrentRequestWork(
         point,
     ))) = &mut row.body
     else {
@@ -68,9 +68,9 @@ fn edit_mysql_row(input: &mut CurrentRequestWorkSnapshot, f: impl FnOnce(&mut My
 
 fn snapshot() -> CurrentRequestWorkSnapshot {
     let mut context = super::super::native_read_context::tests::read_context();
-    context.target = DatabaseIdentity::server(Engine::Mysql, "sample", "owned.invalid", 3306, None).into();
+    context.target = DatabaseIdentity::server(crate::engine_ids::MYSQL, "sample", "owned.invalid", 3306, None).into();
     let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut context.partition else { panic!() };
-    member.engine = Engine::Mysql;
+    member.engine = crate::engine_ids::MYSQL;
     CurrentRequestWorkSnapshot {
         profile: CurrentRequestWorkProfile::MysqlStatementEvent,
         source: "mysql-current-request-work".into(),
@@ -110,15 +110,15 @@ pub(in crate::telemetry) fn focus(
     input: &CurrentRequestWorkSnapshot,
     partition: SourcePartition,
 ) -> ActivityRequestFocus {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let (actor, scope, statement_identity, statement) = match &input.observations[0].body {
-        crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(
+        crate::ObservationBody::EngineId(crate::facts::EngineFact::Mysql(
             crate::facts::MysqlFact::CurrentRequestWork(p),
         )) => (&p.actor, p.scope, &p.statement_identity, &p.statement),
-        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+        crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
             crate::facts::MssqlFact::CurrentRequestWork(p),
         )) => (&p.actor, p.scope, &p.statement_identity, &p.statement),
-        crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
+        crate::ObservationBody::EngineId(crate::facts::EngineFact::Postgres(
             crate::facts::PostgresFact::CurrentRequestWork(p),
         )) => (&p.actor, p.scope, &p.statement_identity, &p.statement),
         _ => panic!(),
@@ -278,7 +278,7 @@ fn readback_gaps_preserve_the_native_membership_and_foreign_or_session_context_i
 
 #[test]
 fn export_sanitizes_sql_without_changing_exact_work_or_native_event_identity() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let mut input = snapshot();
     let private = "SELECT 'private-literal' FROM sample.items";
     edit_mysql_row(&mut input, |point| {
@@ -300,7 +300,7 @@ fn export_sanitizes_sql_without_changing_exact_work_or_native_event_identity() {
     assert!(!encoded.contains("private-literal"));
     let TelemetryRecord::Operational(crate::Observation {
         body:
-            crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::CurrentRequestWork(
+            crate::ObservationBody::EngineId(crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::CurrentRequestWork(
                 observed,
             ))),
         ..
@@ -329,7 +329,7 @@ pub(in crate::telemetry) fn focused_snapshot_request_fixture() -> (CollectionDes
 
 #[test]
 fn current_work_export_reports_source_admission_fact_kind_and_owner_separately() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     use crate::{
         Observation, ObservationBody,
         facts::{EngineFact, PostgresFact},
@@ -363,7 +363,7 @@ fn current_work_export_reports_source_admission_fact_kind_and_owner_separately()
     let wrong_kind = Observation::sample(
         input.source.clone(),
         "wrong-kind",
-        ObservationBody::Engine(EngineFact::Postgres(PostgresFact::ReadableSecondaryRecoveryScope)),
+        ObservationBody::EngineId(EngineFact::Postgres(PostgresFact::ReadableSecondaryRecoveryScope)),
     );
     let wrong_shape = Observation::sample(
         input.source.clone(),

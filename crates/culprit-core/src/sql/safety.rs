@@ -103,8 +103,8 @@ fn side_effect_family(policy: &ReadSafetyProfile, name: &str) -> bool {
 /// Classify a read using the grammar and policy of the admitted engine.
 ///
 /// ```
-/// use culprit_core::{Engine, builtin_roster, sql};
-/// let engine = builtin_roster().require(&Engine::Postgres).unwrap();
+/// use culprit_core::{EngineId, sql};
+/// let engine = culprit_portable_roster::builtin_roster().require(&crate::engine_ids::POSTGRES).unwrap();
 /// assert!(sql::reads_only_for_grammar("SELECT 1", engine));
 /// assert_eq!(sql::read_only_statement_for_grammar("SELECT 1", engine).unwrap(), "SELECT 1");
 /// assert!(sql::check_for_grammar("SELECT 1", engine).reads_only);
@@ -366,7 +366,7 @@ mod tests {
         ]
         .into_iter()
         .flatten();
-        for owner in crate::builtin_roster().engines() {
+        for owner in culprit_portable_roster::builtin_roster().engines() {
             let engine = owner.id();
             for sql in [
                 "SELECT ';' /* ; hidden in comment */",

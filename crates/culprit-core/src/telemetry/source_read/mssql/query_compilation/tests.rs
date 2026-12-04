@@ -22,7 +22,7 @@ impl Originals {
         )
     }
     fn replace_points(&mut self, points: Vec<MssqlQueryCompilation>, complete: bool) {
-        let roster = crate::builtin_roster();
+        let roster = culprit_portable_roster::builtin_roster();
         let SourceObservation::Snapshot { snapshot, .. } = &mut self.source.observation else { panic!() };
         snapshot.records = points.len() as u32;
         snapshot.sources = vec![StateSourceCoverage::observed(
@@ -40,7 +40,7 @@ impl Originals {
                     TelemetryRecord::Operational(crate::Observation::sample(
                         crate::source_id::QUERY_COMPILATION,
                         point.key().unwrap(),
-                        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+                        crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
                             crate::facts::MssqlFact::MssqlQueryCompilation(Box::new(point)),
                         )),
                     )),
@@ -89,7 +89,7 @@ fn point() -> MssqlQueryCompilation {
     }
 }
 fn originals() -> Originals {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let mut context = crate::telemetry::native_read_context::tests::read_context();
     let CollectionTarget::Database(database) = &mut context.target else { panic!() };
     database.incarnation = Some("owned-native-logical-database".into());
@@ -358,7 +358,7 @@ fn sealed_question_selects_changed_incarnation_candidates_but_cannot_change_the_
     let candidate = TelemetryRecord::Operational(crate::Observation::sample(
         crate::source_id::QUERY_COMPILATION,
         changed.key().unwrap(),
-        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+        crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
             crate::facts::MssqlFact::MssqlQueryCompilation(Box::new(changed)),
         )),
     ));
@@ -368,7 +368,7 @@ fn sealed_question_selects_changed_incarnation_candidates_but_cannot_change_the_
     let unrelated = TelemetryRecord::Operational(crate::Observation::sample(
         crate::source_id::QUERY_COMPILATION,
         other.key().unwrap(),
-        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+        crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
             crate::facts::MssqlFact::MssqlQueryCompilation(Box::new(other)),
         )),
     ));

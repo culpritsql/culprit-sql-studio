@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 #[cfg(any(test, feature = "telemetry"))]
-use crate::model::Engine;
+use crate::model::EngineId;
 use crate::plan::{Plan, PlanKind, PlanNode};
 
 pub mod page_server_io;
@@ -83,7 +83,7 @@ impl NodeProgress {
 #[derive(crate::EngineOwners)]
 pub struct QueryProgress {
     pub session: String,
-    pub engine: Engine,
+    pub engine: EngineId,
     pub taken_at: String,
     /// `None` means the current request was not established; only an observed idle point supplies `Some(false)`.
     pub running: Option<bool>,
@@ -154,7 +154,7 @@ impl SessionProgressContext {
 
 #[cfg(feature = "telemetry")]
 impl QueryProgress {
-    pub fn unobserved(session: &str, engine: Engine, taken_at: String) -> QueryProgress {
+    pub fn unobserved(session: &str, engine: EngineId, taken_at: String) -> QueryProgress {
         QueryProgress {
             session: session.to_string(),
             engine,
@@ -471,7 +471,7 @@ mod tests {
         Plan {
             facts: Default::default(),
             view: None,
-            engine: Engine::Postgres,
+            engine: crate::engine_ids::POSTGRES,
             kind: PlanKind::Actual,
             statement: None,
             total_cost: 10.0,
@@ -490,7 +490,7 @@ mod tests {
         let own = self_times(&p).unwrap();
         assert_eq!(own[&0], 10.0);
         assert_eq!(own[&1], 90.0);
-        let roster = crate::builtin_roster();
+        let roster = culprit_portable_roster::builtin_roster();
         let s = actual_summary_in(crate::test_support::plan(&roster, &p)).unwrap();
         assert_eq!((s.slowest_node, s.elapsed_ms), (Some(1), Some(100.0)));
         assert_eq!(s.worst_estimate_node, Some(1), "50,000 rows against an estimate of 10");
@@ -498,7 +498,7 @@ mod tests {
 
     #[test]
     fn a_scan_a_limit_stopped_is_not_the_worst_estimate() {
-        let roster = crate::builtin_roster();
+        let roster = culprit_portable_roster::builtin_roster();
         // The scan's 50,000 rows are its estimate for a full run; the Limit took 10 and stopped it.
         let mut limit = node(0, 10.0, 10.0, 10.0, 1.0, vec![node(1, 9.0, 50_000.0, 10.0, 9.0, vec![])]);
         limit.op = "Limit".into();
@@ -537,7 +537,7 @@ mod tests {
     #[test]
     fn progress_weights_operators_by_cost() {
         let p = plan(node(0, 0.0, 1.0, 0.0, 1.0, vec![node(1, 0.0, 1000.0, 0.0, 9.0, vec![])]));
-        let mut progress = QueryProgress::unobserved("52", Engine::Mssql, String::new());
+        let mut progress = QueryProgress::unobserved("52", crate::engine_ids::MSSQL, String::new());
         progress.running = Some(true);
         progress.plan = Some(p);
         progress.nodes = vec![
@@ -568,7 +568,7 @@ mod tests {
 
     #[test]
     fn rows_only_actuals_do_not_report_unknown_timings_as_zero() {
-        let roster = crate::builtin_roster();
+        let roster = culprit_portable_roster::builtin_roster();
         let mut p = plan(node(0, 0.0, 1.0, 1.0, 1.0, vec![]));
         p.facts_mut().cpu_ms = Some(0.0);
         p.facts_mut().memory_granted_kb = Some(1024.0);
@@ -588,7 +588,7 @@ mod tests {
 
     #[test]
     fn actual_summary_ties_follow_tree_order_and_keep_trigger_time_separate() {
-        let roster = crate::builtin_roster();
+        let roster = culprit_portable_roster::builtin_roster();
         let mut p = plan(node(
             0,
             10.0,
@@ -611,7 +611,7 @@ mod tests {
 
     #[test]
     fn actual_worker_distribution_requires_real_nonnegative_counts() {
-        let roster = crate::builtin_roster();
+        let roster = culprit_portable_roster::builtin_roster();
         let mut p = plan(node(0, 10.0, 1.0, 1.0, 1.0, vec![]));
         p.root.runtime = Some(NodeRuntime { thread_rows: vec![95_000.0, 5_000.0], ..Default::default() });
         let skew = crate::actual::actual_summary_in(crate::test_support::plan(&roster, &p)).unwrap().skew.unwrap();

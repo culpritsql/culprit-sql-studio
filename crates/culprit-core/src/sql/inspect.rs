@@ -873,7 +873,7 @@ mod index_statement_tests {
     #[test]
     fn creates_index_matches_legacy_entry() {
         let mut expected = [true, false, false, true, true].into_iter().cycle().take(30);
-        for owner in crate::builtin_roster().engines() {
+        for owner in culprit_portable_roster::builtin_roster().engines() {
             for sql in [
                 "CREATE INDEX sample ON orders (id)",
                 "SELECT 'CREATE INDEX'",
@@ -899,7 +899,7 @@ mod index_statement_tests {
         ]
         .into_iter()
         .flatten();
-        for owner in crate::builtin_roster().engines() {
+        for owner in culprit_portable_roster::builtin_roster().engines() {
             for sql in [
                 "CREATE INDEX sample ON orders ([where])",
                 "CREATE INDEX sample ON orders (id) WHERE id > 0",

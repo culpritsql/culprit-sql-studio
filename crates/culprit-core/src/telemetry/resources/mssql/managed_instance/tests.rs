@@ -1,5 +1,5 @@
 use super::*;
-use crate::{Engine, MeasurementScope, SourceState};
+use crate::{EngineId, MeasurementScope, SourceState};
 
 fn layout() -> MssqlManagedInstanceResourceLayout {
     let value = MssqlCatalogAvailability::Available;
@@ -52,7 +52,7 @@ fn measurement() -> ResourceMeasurement {
 }
 fn source() -> CollectionDescription {
     let owner = SharedResourceIdentity {
-        engine: Engine::Mssql,
+        engine: crate::engine_ids::MSSQL,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("reader-machine"),
         native: NativeIdentity::new("reader-instance"),
@@ -174,13 +174,13 @@ fn historical_intervals_never_inherit_current_observer_member_role_or_process() 
 }
 #[test]
 fn only_the_original_known_mi_reader_can_bind_the_selected_history_source() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     for mutation in ["engine", "target", "member", "epoch", "clock", "edition", "partition", "source"] {
         let mut changed = source();
         match mutation {
             "engine" => {
                 let CollectionTarget::Shared(owner) = &mut changed.target else { panic!() };
-                owner.engine = Engine::Postgres;
+                owner.engine = crate::engine_ids::POSTGRES;
             }
             "target" => {
                 let CollectionTarget::Shared(owner) = &mut changed.target else { panic!() };
@@ -245,7 +245,7 @@ fn prefix_lookahead_and_delayed_empty_history_remain_explicitly_partial() {
 }
 #[test]
 fn original_receipts_preserve_full_native_rows_and_withdraw_mutated_interval_facts() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let source = source();
     let capture = CaptureIdentity {
         observation_id: "mi-original".into(),
@@ -292,7 +292,7 @@ fn original_receipts_preserve_full_native_rows_and_withdraw_mutated_interval_fac
 }
 
 fn captured_read() -> CapturedManagedInstanceResourceRead {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let source = source();
     let capture = CaptureIdentity {
         observation_id: "mi-saved-original".into(),

@@ -1,8 +1,8 @@
 //! YugabyteDB: PostgreSQL's SQL grammar over DocDB's distributed LSM storage.
 use super::*;
-use crate::dialect::{IndexKeys, NewIndex, included, unique};
 
-pub(super) mod portable;
+use culprit_yugabyte_portable as portable;
+pub use culprit_yugabyte_portable::ID;
 pub use portable::session_target;
 
 pub(super) struct Yugabyte;
@@ -15,14 +15,38 @@ pub fn node_member(node: &str) -> Option<crate::telemetry::SharedResourceIdentit
         && node.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
         && node.bytes().any(|byte| byte != b'0'))
     .then(|| SharedResourceIdentity {
-        engine: Engine::Yugabyte,
+        engine: crate::engine_ids::YUGABYTE,
         kind: SharedResourceKind::Node,
         namespace: NativeIdentity::new("yugabyte-tserver-uuid"),
         native: NativeIdentity::new(node),
     })
 }
 
+#[cfg(feature = "telemetry")]
+const ARCHIVE_PLACEHOLDERS: &[&str] = crate::source_id::archive_sources![
+    crate::source_id::TABLES,
+    crate::source_id::INDEXES,
+    crate::source_id::COLUMNS,
+    crate::source_id::FOREIGN_KEYS,
+    crate::source_id::SIZES,
+    crate::source_id::TABLE_STORAGE,
+    crate::source_id::CONSTRAINTS,
+    crate::source_id::DOCDB_EPOCHS,
+    crate::source_id::DOCDB_INDEX_USAGE,
+    crate::source_id::DOCDB_PLAN_HISTORY,
+    crate::source_id::DOCDB_ACTIVITY_HISTORY,
+    crate::source_id::DOCDB_TERMINATIONS,
+    crate::source_id::DOCDB_NODE_RESOURCES,
+    crate::source_id::WORKLOAD,
+    crate::source_id::QUERY_COSTS,
+    crate::source_id::SETTINGS,
+];
+
 impl NativeEngineSpec for Yugabyte {
+    #[cfg(feature = "telemetry")]
+    fn archive_placeholder_sources(&self) -> &'static [&'static str] {
+        ARCHIVE_PLACEHOLDERS
+    }
     #[cfg(feature = "telemetry")]
     fn snapshot_opt_in_sources(&self, opt_in: crate::SnapshotOptIn) -> &'static [&'static str] {
         use crate::{SnapshotOptIn::*, source_id};
@@ -209,48 +233,14 @@ fn ysql_native_keys(index: &crate::IndexStat, quote: &dyn Fn(&str) -> String) ->
     parts.join(", ")
 }
 
-impl Dialect for Yugabyte {
-    fn quote(&self, name: &str) -> String {
-        pg_identifiers::quote(name, pg_identifiers::YSQL)
-    }
-    fn create_index_with_keys(&self, index: &NewIndex, key_source: IndexKeys<'_>) -> Option<String> {
-        // A bare first key defaults to HASH outside enhanced compatibility mode, and cannot serve a range filter.
-        let keys = key_source.render(self, index, true);
-        let mut sql =
-            format!("CREATE {}INDEX {}\n    ON {} ({keys})", unique(index), self.quote(index.name), index.target);
-        let include = included(self, index);
-        if !include.is_empty() {
-            sql.push_str(&format!("\n    INCLUDE ({})", include.join(", ")));
-        }
-        if let Some(filter) = index.filter {
-            sql.push_str(&format!("\n    WHERE {filter}"));
-        }
-        sql.push(';');
-        Some(sql)
-    }
-    fn drop_index(&self, schema: &str, _: &str, name: &str) -> String {
-        format!("DROP INDEX {};", self.qualified(&[schema, name]))
-    }
-    fn refresh_statistics(&self, target: &str) -> Option<String> {
-        Some(format!("ANALYZE {target};"))
-    }
-    fn end_session(&self, session: &str) -> Option<String> {
-        let (node, pid, started) = session_target(session).ok()?;
-        Some(format!(
-            "SELECT pg_catalog.pg_terminate_backend(a.pid) FROM pg_catalog.pg_stat_activity a\nWHERE a.pid = {pid} AND a.datname = pg_catalog.current_database()\n  AND a.backend_type = 'client backend' AND a.pid <> pg_catalog.pg_backend_pid()\n  AND COALESCE(a.application_name, '') <> 'culprit' AND a.backend_start = '{}'::timestamptz\n  AND pg_catalog.replace(pg_catalog.yb_get_local_tserver_uuid()::text, '-', '') = '{}';",
-            started.replace('\'', "''"),
-            node
-        ))
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::NewIndex;
     #[test]
     fn session_identity_validation_keeps_native_scope_and_rejects_malformed_targets() {
-        let roster = crate::builtin_roster();
-        let yugabyte_profile = crate::test_support::engine(&roster, &Engine::Yugabyte).spec();
+        let roster = culprit_portable_roster::builtin_roster();
+        let yugabyte_profile = crate::test_support::engine(&roster, &crate::engine_ids::YUGABYTE).spec();
         let node = "3d2d9e10-555b-4ae2-a683-a8402505e416";
         for started in ["2026-10-23T21:00:00.123456Z", "2026-10-23T21:00:00+03:00", "2026-10-23 21:00:00.123456+00"] {
             let id = format!("{node}/42/{started}");
@@ -259,7 +249,7 @@ mod tests {
             assert_eq!(parsed, node.replace('-', ""));
             assert_eq!(pid, 42);
             assert_eq!(at, started);
-            for other in [Engine::Postgres, Engine::Mssql, Engine::Mysql] {
+            for other in [crate::engine_ids::POSTGRES, crate::engine_ids::MSSQL, crate::engine_ids::MYSQL] {
                 assert!(crate::test_support::engine(&roster, &other).spec().validate_session_id(&id).is_err());
                 assert!(crate::test_support::engine(&roster, &other).spec().validate_session_id("42").is_ok());
             }

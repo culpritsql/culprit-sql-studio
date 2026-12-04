@@ -140,7 +140,7 @@ fn current_mode_and_historical_interval_qualification_remain_independent_explici
 
 #[test]
 fn native_log_governance_mechanisms_are_source_owned_and_every_class_has_a_distinct_shared_key() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let mut keys = std::collections::BTreeSet::new();
     for class in WaitClass::ALL {
         assert!(keys.insert(class.key()));
@@ -155,23 +155,24 @@ fn native_log_governance_mechanisms_are_source_owned_and_every_class_has_a_disti
         "RBIO_RG_STORAGE_CHECKPOINT",
         "RBIO_RG_MIGRATION_TARGET",
     ];
-    for engine in roster.engines().map(crate::ResolvedEngine::id) {
+    for engine in roster.engines().map(|owner| owner.id()) {
         for (name, reason) in names.iter().zip(LogRateGovernanceReason::ALL) {
-            let expected = (engine == crate::Engine::Mssql).then_some(WaitMechanism::LogRateGovernance(*reason));
-            assert_eq!(crate::native_spec(engine).native_wait_mechanism(name), expected);
+            let expected = (engine == crate::engine_ids::MSSQL).then_some(WaitMechanism::LogRateGovernance(*reason));
+            assert_eq!(crate::engines::native_spec_for_id(&engine).native_wait_mechanism(name), expected);
         }
-        assert_eq!(crate::native_spec(engine).native_wait_mechanism("RBIO_RG_FUTURE_COMPONENT"), None);
-        assert_eq!(crate::native_spec(engine).native_wait_mechanism("WRITELOG"), None);
+        assert_eq!(crate::engines::native_spec_for_id(&engine).native_wait_mechanism("RBIO_RG_FUTURE_COMPONENT"), None);
+        assert_eq!(crate::engines::native_spec_for_id(&engine).native_wait_mechanism("WRITELOG"), None);
     }
 }
 
 #[test]
 fn a_wait_counter_cannot_claim_another_native_mechanism_or_engine() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let mut row = WaitCounterObservation {
         source: crate::source_id::WAITS.into(),
         wait_type: "RBIO_RG_STORAGE".into(),
-        mechanism: crate::native_spec(crate::Engine::Mssql).native_wait_mechanism("RBIO_RG_STORAGE"),
+        mechanism: crate::engines::native_spec_for_id(&crate::engine_ids::MSSQL)
+            .native_wait_mechanism("RBIO_RG_STORAGE"),
         scope: crate::MeasurementScope::Database,
         reset: crate::ResetMarker::Unknown,
         waiting_tasks_count: "9007199254740993".into(),
@@ -179,27 +180,36 @@ fn a_wait_counter_cannot_claim_another_native_mechanism_or_engine() {
         signal_wait_time_ms: "0".into(),
         max_wait_time_ms: "0".into(),
     };
-    assert!(row.is_valid_for(crate::Engine::Mssql));
-    for engine in roster.engines().map(crate::ResolvedEngine::id).filter(|engine| *engine != crate::Engine::Mssql) {
+    assert!(row.is_valid_for(crate::engine_ids::MSSQL));
+    for engine in roster.engines().map(|owner| owner.id()).filter(|engine| *engine != crate::engine_ids::MSSQL) {
         assert!(!row.is_valid_for(engine));
     }
     row.mechanism = None;
-    assert!(!row.is_valid_for(crate::Engine::Mssql));
-    row.mechanism = crate::native_spec(crate::Engine::Mssql).native_wait_mechanism("RBIO_RG_REPLICA");
-    assert!(!row.is_valid_for(crate::Engine::Mssql));
+    assert!(!row.is_valid_for(crate::engine_ids::MSSQL));
+    row.mechanism =
+        crate::engines::native_spec_for_id(&crate::engine_ids::MSSQL).native_wait_mechanism("RBIO_RG_REPLICA");
+    assert!(!row.is_valid_for(crate::engine_ids::MSSQL));
 }
 
 #[test]
 fn client_result_output_has_one_native_mapping_and_keeps_the_shared_network_class() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let mechanism = WaitMechanism::ClientResultOutput;
     assert_eq!(mechanism.class(), WaitClass::Network);
     assert_eq!(serde_json::to_value(mechanism).unwrap(), serde_json::json!({"kind":"client-result-output"}));
-    for engine in roster.engines().map(crate::ResolvedEngine::id) {
-        let expected = (engine == crate::Engine::Mssql).then_some(mechanism);
-        assert_eq!(crate::native_spec(engine).native_wait_mechanism("ASYNC_NETWORK_IO"), expected, "{engine:?}");
+    for engine in roster.engines().map(|owner| owner.id()) {
+        let expected = (engine == crate::engine_ids::MSSQL).then_some(mechanism);
+        assert_eq!(
+            crate::engines::native_spec_for_id(&engine).native_wait_mechanism("ASYNC_NETWORK_IO"),
+            expected,
+            "{engine:?}"
+        );
         for unknown in ["async_network_io", "ASYNC_NETWORK_IO_FUTURE", "NET_WAIT", "RESOURCE_SEMAPHORE"] {
-            assert_eq!(crate::native_spec(engine).native_wait_mechanism(unknown), None, "{engine:?}: {unknown}");
+            assert_eq!(
+                crate::engines::native_spec_for_id(&engine).native_wait_mechanism(unknown),
+                None,
+                "{engine:?}: {unknown}"
+            );
         }
     }
 }
@@ -217,14 +227,14 @@ fn a_historical_output_wait_counter_keeps_exact_native_counts_without_current_pa
         signal_wait_time_ms: "0".into(),
         max_wait_time_ms: "0".into(),
     };
-    assert!(row.is_valid_for(crate::Engine::Mssql));
+    assert!(row.is_valid_for(crate::engine_ids::MSSQL));
     let restored: WaitCounterObservation = serde_json::from_slice(&serde_json::to_vec(&row).unwrap()).unwrap();
     assert_eq!(restored, row);
     assert_eq!(restored.waiting_tasks_count, "9007199254740993");
     assert_eq!(restored.wait_time_ms, "18446744073709551615");
     assert_eq!(restored.reset, crate::ResetMarker::Unknown);
     row.mechanism = None;
-    assert!(!row.is_valid_for(crate::Engine::Mssql));
+    assert!(!row.is_valid_for(crate::engine_ids::MSSQL));
     row.mechanism = Some(WaitMechanism::LogRateGovernance(LogRateGovernanceReason::ReplicaLogApply));
-    assert!(!row.is_valid_for(crate::Engine::Mssql));
+    assert!(!row.is_valid_for(crate::engine_ids::MSSQL));
 }

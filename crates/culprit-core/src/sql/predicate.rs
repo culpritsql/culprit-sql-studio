@@ -195,18 +195,17 @@ fn strip_outer_pairs(tokens: &mut Vec<Token<'_>>) -> Option<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Engine;
 
     #[test]
     fn identifier_case_follows_syntax_and_keywords_still_fold() {
-        let roster = crate::builtin_roster();
-        let clickhouse_grammar = crate::test_support::engine(&roster, &Engine::Clickhouse).grammar();
+        let roster = culprit_portable_roster::builtin_roster();
+        let clickhouse_grammar = crate::test_support::engine(&roster, &crate::engine_ids::CLICKHOUSE).grammar();
         for (engine, same_identifier) in [
-            (Engine::Postgres, true),
-            (Engine::Sqlite, true),
-            (Engine::Mysql, true),
-            (Engine::Mssql, false),
-            (Engine::Clickhouse, false),
+            (crate::engine_ids::POSTGRES, true),
+            (crate::engine_ids::SQLITE, true),
+            (crate::engine_ids::MYSQL, true),
+            (crate::engine_ids::MSSQL, false),
+            (crate::engine_ids::CLICKHOUSE, false),
         ] {
             assert_eq!(
                 same_predicate(
@@ -224,17 +223,17 @@ mod tests {
             ));
         }
         assert!(!same_predicate(
-            crate::test_support::engine(&roster, &Engine::Mssql).grammar(),
+            crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).grammar(),
             "Tag = 1 AND [Enabled] = 1",
             "tag = 1 AND [Enabled] = 1"
         ));
         assert!(same_predicate(
-            crate::test_support::engine(&roster, &Engine::Sqlite).grammar(),
+            crate::test_support::engine(&roster, &crate::engine_ids::SQLITE).grammar(),
             "amount IS NOT NULL",
             "AMOUNT is not null"
         ));
         assert!(!same_predicate(
-            crate::test_support::engine(&roster, &Engine::Mysql).grammar(),
+            crate::test_support::engine(&roster, &crate::engine_ids::MYSQL).grammar(),
             "Orders.Tag = 1",
             "orders.Tag = 1"
         ));
@@ -244,11 +243,11 @@ mod tests {
 
     #[test]
     fn spelling_changes_keep_literals_and_inner_grouping_exact() {
-        let roster = crate::builtin_roster();
-        let sqlite_grammar = crate::test_support::engine(&roster, &Engine::Sqlite).grammar();
+        let roster = culprit_portable_roster::builtin_roster();
+        let sqlite_grammar = crate::test_support::engine(&roster, &crate::engine_ids::SQLITE).grammar();
         assert!(same_predicate(sqlite_grammar, "amount>1", " (( AMOUNT /* note */ > -- note\n 1 )) "));
         assert!(same_predicate(
-            crate::test_support::engine(&roster, &Engine::Mssql).grammar(),
+            crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).grammar(),
             "[Tag] = N'A'",
             "(([Tag]=N'A'))"
         ));
@@ -258,15 +257,15 @@ mod tests {
 
     #[test]
     fn ambiguous_boundaries_and_comments_require_exact_text() {
-        let roster = crate::builtin_roster();
+        let roster = culprit_portable_roster::builtin_roster();
         for (engine, a, b) in [
-            (Engine::Postgres, "tag = 'a'\n'b'", "tag = 'a' 'b'"),
-            (Engine::Postgres, "a * -b", "a *- b"),
-            (Engine::Postgres, "tag = e'a\\nb'", "tag=e 'a\\nb'"),
-            (Engine::Sqlite, "amount > 1 /* nested /* comment */ + 1 */", "amount > 1"),
-            (Engine::Sqlite, "amount > 1 -- note\rAND b", "amount > 1 AND b"),
-            (Engine::Mysql, "a > 1 /*! AND b */", "a > 1"),
-            (Engine::Mysql, "a > 1 /*m! AND b */", "a > 1"),
+            (crate::engine_ids::POSTGRES, "tag = 'a'\n'b'", "tag = 'a' 'b'"),
+            (crate::engine_ids::POSTGRES, "a * -b", "a *- b"),
+            (crate::engine_ids::POSTGRES, "tag = e'a\\nb'", "tag=e 'a\\nb'"),
+            (crate::engine_ids::SQLITE, "amount > 1 /* nested /* comment */ + 1 */", "amount > 1"),
+            (crate::engine_ids::SQLITE, "amount > 1 -- note\rAND b", "amount > 1 AND b"),
+            (crate::engine_ids::MYSQL, "a > 1 /*! AND b */", "a > 1"),
+            (crate::engine_ids::MYSQL, "a > 1 /*m! AND b */", "a > 1"),
         ] {
             assert!(!same_predicate(crate::test_support::engine(&roster, &engine).grammar(), a, b), "{a:?} and {b:?}");
         }

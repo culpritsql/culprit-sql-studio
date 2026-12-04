@@ -17,7 +17,7 @@ fn ready(episode: &DiagnosticEpisode, baseline: &Baseline) -> ActivityWaitFocus 
 
 /// Fixture changes describe another authenticated native capture, rather than modifying a row under its old receipt.
 fn rebind(baseline: &mut Baseline) {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     baseline.1.source_scope_id = baseline.0.captured_range().unwrap().scope_id;
     for (ordinal, (reference, row)) in baseline.2.iter_mut().enumerate() {
         let exported = ExportedRecord::new_in(
@@ -155,9 +155,14 @@ fn another_source_population_scope_or_epoch_cannot_borrow_a_retained_question() 
                 snapshot.coverage.source = other.0.source.clone();
             }
             "target" => {
-                other.0.target =
-                    DatabaseIdentity::server(Engine::Mssql, "app", "fixture.invalid", 1433, Some("another-db".into()))
-                        .into();
+                other.0.target = DatabaseIdentity::server(
+                    crate::engine_ids::MSSQL,
+                    "app",
+                    "fixture.invalid",
+                    1433,
+                    Some("another-db".into()),
+                )
+                .into();
             }
             _ => {
                 let SourceObservation::Activity { snapshot, header: None, scope: None } = &mut other.0.observation

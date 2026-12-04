@@ -1,5 +1,5 @@
 use crate::{
-    Engine, Error, Report, ReportEvidence, ResolvedSnapshot, Snapshot,
+    EngineId, Error, Report, ReportEvidence, ResolvedSnapshot, Snapshot,
     engines::{EngineRefusal, ResolvedReport, Roster, ValueAdmissionError, lookup_observer::observe},
 };
 
@@ -24,21 +24,21 @@ fn sqlite_report_with_evidence() -> Report {
 
 #[test]
 fn snapshot_admission_checks_identity_under_a_roster_with_both_owners() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let mut snapshot = sqlite();
-    let sqlite_owner = roster.require(&Engine::Sqlite).unwrap();
+    let sqlite_owner = roster.require(&crate::engine_ids::SQLITE).unwrap();
     snapshot.identity = Some(snapshot.database_identity());
 
     assert!(ResolvedSnapshot::resolve(&snapshot, &roster).is_ok());
     assert!(ResolvedSnapshot::open(&snapshot, &roster, sqlite_owner).is_ok());
 
-    snapshot.identity.as_mut().unwrap().engine = Engine::Mysql;
+    snapshot.identity.as_mut().unwrap().engine = crate::engine_ids::MYSQL;
     assert_eq!(ResolvedSnapshot::resolve(&snapshot, &roster).err(), Some(EngineRefusal::InvalidSource));
     let refusal = ResolvedSnapshot::open(&snapshot, &roster, sqlite_owner).err().unwrap();
     let invalid_source: Error = EngineRefusal::InvalidSource.into();
     assert_eq!((refusal.code, refusal.message), (invalid_source.code, invalid_source.message));
 
-    let mysql_only = Roster::new([Engine::Mysql]).unwrap();
+    let mysql_only = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MYSQL]).unwrap();
     assert_eq!(ResolvedSnapshot::resolve(&snapshot, &mysql_only).err(), Some(EngineRefusal::InvalidSource));
     assert_eq!(mysql_only.admit_value(&snapshot), Err(ValueAdmissionError::InvalidValue));
 }
@@ -46,9 +46,9 @@ fn snapshot_admission_checks_identity_under_a_roster_with_both_owners() {
 #[test]
 fn snapshot_admission_rejects_an_identity_for_a_different_database_of_the_same_engine() {
     let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
-    let full = crate::builtin_roster();
-    let owner = full.require(&Engine::Postgres).unwrap();
-    let excluding = Roster::new([Engine::Sqlite]).unwrap();
+    let full = culprit_portable_roster::builtin_roster();
+    let owner = full.require(&crate::engine_ids::POSTGRES).unwrap();
+    let excluding = culprit_portable_roster::builtin_subset(&[crate::engine_ids::SQLITE]).unwrap();
     assert!(ResolvedSnapshot::open(&snapshot, &full, owner).is_ok());
     assert_eq!(ResolvedSnapshot::resolve(&snapshot, &excluding).err(), excluding.resolve(&owner.id()).err());
 
@@ -70,7 +70,8 @@ fn snapshot_admission_rejects_an_identity_for_a_different_database_of_the_same_e
 
 #[test]
 fn report_admission_applies_identity_rule_to_each_snapshot_root() {
-    let roster = Roster::new([Engine::Mysql, Engine::Sqlite]).unwrap();
+    let roster =
+        culprit_portable_roster::builtin_subset(&[crate::engine_ids::MYSQL, crate::engine_ids::SQLITE]).unwrap();
     let mut report = sqlite_report_with_evidence();
     let mysql = mysql();
     assert!(ResolvedReport::resolve(&report, &roster).is_ok());
@@ -87,13 +88,13 @@ fn report_admission_applies_identity_rule_to_each_snapshot_root() {
 
 #[test]
 fn report_admission_checks_every_snapshot_identity_before_operational_owners() {
-    let roster = Roster::new([Engine::Sqlite]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::SQLITE]).unwrap();
     let mut report = sqlite_report_with_evidence();
     report.operational.suspect_pages = Some(Box::new(
         serde_json::from_value(serde_json::json!({"title": "", "summary": "", "metrics": [], "limitations": []}))
             .unwrap(),
     ));
-    let excluded = roster.resolve(&Engine::Mssql).unwrap_err();
+    let excluded = roster.resolve(&crate::engine_ids::MSSQL).unwrap_err();
     assert_eq!(roster.admit_value(&report), Err(ValueAdmissionError::Refused(excluded.clone())));
     assert_eq!(ResolvedReport::resolve(&report, &roster).err(), Some(excluded));
 
@@ -104,7 +105,7 @@ fn report_admission_checks_every_snapshot_identity_before_operational_owners() {
     retained.evidence.as_mut().unwrap().input.identity = Some(foreign_identity.clone());
     report.evidence.as_mut().unwrap().collected.as_mut().unwrap().identity = Some(foreign_identity);
     for candidate in [report, prepared, retained] {
-        for roster in [&roster, &crate::builtin_roster()] {
+        for roster in [&roster, &culprit_portable_roster::builtin_roster()] {
             assert_eq!(observe(|| roster.admit_value(&candidate)), (Err(ValueAdmissionError::InvalidValue), 0, 0));
             assert_eq!(
                 observe(|| ResolvedReport::resolve(&candidate, roster).err()),
@@ -116,11 +117,12 @@ fn report_admission_checks_every_snapshot_identity_before_operational_owners() {
 
 #[test]
 fn a_mixed_owner_plan_retains_its_independent_identity() {
-    let roster = Roster::new([Engine::Mysql, Engine::Sqlite]).unwrap();
+    let roster =
+        culprit_portable_roster::builtin_subset(&[crate::engine_ids::MYSQL, crate::engine_ids::SQLITE]).unwrap();
     let mut snapshot = sqlite();
     snapshot.identity = Some(snapshot.database_identity());
     let plan = mysql().workload.unwrap().queries.into_iter().find_map(|query| query.plan).unwrap();
-    assert_eq!(plan.engine, Engine::Mysql);
+    assert_eq!(plan.engine, crate::engine_ids::MYSQL);
     snapshot.workload.as_mut().unwrap().queries[0].plan = Some(plan);
     assert!(ResolvedSnapshot::resolve(&snapshot, &roster).is_ok());
 }
@@ -133,12 +135,12 @@ fn the_first_of_two_excluded_typed_plan_owners_wins() {
 
     let sql_server: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
     let mut snapshot = sqlite();
-    let roster = Roster::new([Engine::Sqlite]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::SQLITE]).unwrap();
     let queries = &mut snapshot.workload.as_mut().unwrap().queries;
     queries[0].plan = Some(plan(mysql()));
     queries[1].plan = Some(plan(sql_server));
-    assert_eq!(ResolvedSnapshot::resolve(&snapshot, &roster).err(), roster.resolve(&Engine::Mysql).err());
+    assert_eq!(ResolvedSnapshot::resolve(&snapshot, &roster).err(), roster.resolve(&crate::engine_ids::MYSQL).err());
     snapshot.workload.as_mut().unwrap().queries.swap(0, 1);
-    assert_eq!(ResolvedSnapshot::resolve(&snapshot, &roster).err(), roster.resolve(&Engine::Mssql).err());
-    assert!(ResolvedSnapshot::resolve(&snapshot, &crate::builtin_roster()).is_ok());
+    assert_eq!(ResolvedSnapshot::resolve(&snapshot, &roster).err(), roster.resolve(&crate::engine_ids::MSSQL).err());
+    assert!(ResolvedSnapshot::resolve(&snapshot, &culprit_portable_roster::builtin_roster()).is_ok());
 }

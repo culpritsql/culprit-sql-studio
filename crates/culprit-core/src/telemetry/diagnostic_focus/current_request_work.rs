@@ -35,7 +35,7 @@ pub fn analyze_diagnostic_current_request_work(
     for row in rows {
         if row.reference.capture_ref() != *input
             || !row.observation.is_valid()
-            || !matches!(&row.observation.body, crate::ObservationBody::Engine(fact) if fact.fits_current_request_work_source(source))
+            || !matches!(&row.observation.body, crate::ObservationBody::EngineId(fact) if fact.fits_current_request_work_source(source))
         {
             return Err(crate::locate_error!(invalid()));
         }

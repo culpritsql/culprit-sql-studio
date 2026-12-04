@@ -6,7 +6,7 @@ use ts_rs::TS;
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
 #[derive(crate::EngineOwners)]
-#[engine_owners(fixed = crate::engines::admission_ids::MSSQL)]
+#[engine_owners(fixed = crate::engines::mssql::ID)]
 pub struct SuspectPageHistoryReport {
     pub context: Option<ObservationReadContext>,
     pub native_source: Option<StateSourceCoverage>,

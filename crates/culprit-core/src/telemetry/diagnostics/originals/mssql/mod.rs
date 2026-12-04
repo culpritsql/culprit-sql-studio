@@ -17,34 +17,34 @@ pub(super) fn condition_from_record(
             DiagnosticSourceKind::MemoryFailures,
             TelemetryRecord::Operational(crate::Observation {
                 body:
-                    crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+                    crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
                         crate::facts::MssqlFact::MssqlOutOfMemory(_),
                     )),
                 ..
             }),
-        ) if source.target.engine() == crate::Engine::Mssql => Some(DiagnosticOriginalCondition::MssqlOutOfMemory),
+        ) if source.target.engine() == crate::engine_ids::MSSQL => Some(DiagnosticOriginalCondition::MssqlOutOfMemory),
         (
             DiagnosticSourceKind::NativeFailures,
             TelemetryRecord::Operational(crate::Observation {
                 body:
-                    crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+                    crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
                         crate::facts::MssqlFact::MssqlExtendedEvent(row),
                     )),
                 ..
             }),
-        ) if source.target.engine() == crate::Engine::Mssql && mssql_event_is_incident_condition(row) => {
+        ) if source.target.engine() == crate::engine_ids::MSSQL && mssql_event_is_incident_condition(row) => {
             Some(DiagnosticOriginalCondition::MssqlExtendedEvent)
         }
         (
             DiagnosticSourceKind::Cleanup,
             TelemetryRecord::Operational(crate::Observation {
                 body:
-                    crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+                    crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
                         crate::facts::MssqlFact::MssqlCleanupHorizon(row),
                     )),
                 ..
             }),
-        ) if source.target.engine() == crate::Engine::Mssql => {
+        ) if source.target.engine() == crate::engine_ids::MSSQL => {
             let boundary = row.oldest_confirmed.as_deref()?;
             Some(DiagnosticOriginalCondition::MssqlCleanupBoundary {
                 session: boundary.session.clone(),
@@ -55,10 +55,12 @@ pub(super) fn condition_from_record(
             DiagnosticSourceKind::TaskSpace,
             TelemetryRecord::Operational(crate::Observation {
                 body:
-                    crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::TaskSpace(row))),
+                    crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::TaskSpace(
+                        row,
+                    ))),
                 ..
             }),
-        ) if source.target.engine() == crate::Engine::Mssql
+        ) if source.target.engine() == crate::engine_ids::MSSQL
             && row.request_context() == TaskRequestContext::CheckedAtBounds
             && retained_temporary_pages(row).is_some_and(|pages| pages > 0) =>
         {
@@ -77,7 +79,7 @@ pub(super) fn condition_from_record(
             })
         }
         (DiagnosticSourceKind::QueryHistory, TelemetryRecord::QueryRuntime(row))
-            if source.target.engine() == crate::Engine::Mssql
+            if source.target.engine() == crate::engine_ids::MSSQL
                 && source.source == crate::source_id::QUERY_STORE
                 && positive(&row.executions).is_some()
                 && positive(&row.key.native.id).is_some() =>
@@ -127,7 +129,7 @@ pub fn mssql_event_is_incident_condition(row: &MssqlExtendedEventObservation) ->
 }
 
 pub(super) fn native_failure_database_point_is_consistent(scope: &DiagnosticScope, db: &DatabaseIdentity) -> bool {
-    db.engine == crate::Engine::Mssql
+    db.engine == crate::engine_ids::MSSQL
         && scope.source == MSSQL_DATABASE_EVENTS_SOURCE
         && db.incarnation.is_some()
         && scope.measurement_scope == crate::MeasurementScope::Database
@@ -135,7 +137,8 @@ pub(super) fn native_failure_database_point_is_consistent(scope: &DiagnosticScop
 
 pub(super) fn task_space_request(record: &TelemetryRecord) -> Option<&ActivityObservation> {
     let TelemetryRecord::Operational(crate::Observation {
-        body: crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::TaskSpace(task))),
+        body:
+            crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::TaskSpace(task))),
         ..
     }) = record
     else {
@@ -149,7 +152,7 @@ pub(super) fn qualify_query_history(
     history: &QueryHistoryDescription,
 ) -> std::result::Result<DiagnosticSourceKind, DiagnosticInputIneligibility> {
     use DiagnosticInputIneligibility as Issue;
-    if source.source != crate::source_id::QUERY_STORE || source.target.engine() != crate::Engine::Mssql {
+    if source.source != crate::source_id::QUERY_STORE || source.target.engine() != crate::engine_ids::MSSQL {
         return Err(Issue::UnsupportedSource);
     }
     if query_store_database_namespace(&source.target, &source.partition).is_none() {
@@ -164,12 +167,12 @@ pub(super) fn qualify_query_history(
         .ok_or(Issue::InvalidSource)
 }
 
-pub(super) fn supports_retained_or_native_failures(engine: crate::Engine) -> bool {
-    engine == crate::Engine::Mssql
+pub(super) fn supports_retained_or_native_failures(engine: crate::EngineId) -> bool {
+    engine == crate::engine_ids::MSSQL
 }
 
-pub(super) fn snapshot_dataset_kind(engine: crate::Engine, dataset: SnapshotDataset) -> Option<DiagnosticSourceKind> {
-    if engine != crate::Engine::Mssql {
+pub(super) fn snapshot_dataset_kind(engine: crate::EngineId, dataset: SnapshotDataset) -> Option<DiagnosticSourceKind> {
+    if engine != crate::engine_ids::MSSQL {
         return None;
     }
     match dataset {
@@ -182,7 +185,7 @@ pub(super) fn snapshot_dataset_kind(engine: crate::Engine, dataset: SnapshotData
 }
 
 pub(super) fn is_mssql_database_events(database: &DatabaseIdentity, source_name: &str) -> bool {
-    database.engine == crate::Engine::Mssql && source_name == MSSQL_DATABASE_EVENTS_SOURCE
+    database.engine == crate::engine_ids::MSSQL && source_name == MSSQL_DATABASE_EVENTS_SOURCE
 }
 
 impl crate::telemetry::MssqlDataset {

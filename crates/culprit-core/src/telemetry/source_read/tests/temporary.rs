@@ -10,9 +10,9 @@ struct Fixture {
     execution: SourceReadExecutionScope,
 }
 fn fixture(snapshot_protector: bool) -> Fixture {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let mut context = super::super::super::native_read_context::tests::read_context();
-    context.target = DatabaseIdentity::server(Engine::Mssql, "sample", "owned.invalid", 1433, None).into();
+    context.target = DatabaseIdentity::server(crate::engine_ids::MSSQL, "sample", "owned.invalid", 1433, None).into();
     let source = CollectionDescription {
         target: context.target.clone(),
         partition: context.partition.clone(),
@@ -51,7 +51,7 @@ fn fixture(snapshot_protector: bool) -> Fixture {
         TelemetryRecord::Operational(crate::Observation::sample(
             "native-cleanup-horizon",
             "native-oldest-boundary",
-            crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+            crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
                 crate::facts::MssqlFact::MssqlCleanupHorizon(MssqlCleanupHorizon {
                     oldest_confirmed: Some(Box::new(transaction)),
                     oldest_unattributed_versioning: None,
@@ -94,11 +94,11 @@ fn capture(id: &str) -> CaptureIdentity {
     }
 }
 fn task(execution: u32) -> TaskSpaceObservation {
-    let roster = crate::Roster::new([Engine::Mssql]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
     let mut request = super::super::super::activity::tests::request("42");
     request.statement = crate::telemetry::DefinitionPayload::sql_with_grammar(
         "SELECT value FROM dbo.items WHERE id=9274",
-        crate::test_support::engine(&roster, &Engine::Mssql).grammar(),
+        crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).grammar(),
     );
     request.statement_identity = Some(NativeIdentity::new("original-statement-handle"));
     TaskSpaceObservation {
@@ -133,7 +133,7 @@ fn result(
     tasks: Vec<TaskSpaceObservation>,
     state: crate::SourceState,
 ) -> (CollectionDescription, DiagnosticCaptureRef, Vec<(DiagnosticEvidenceRef, ExportedRecord)>) {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let execution = NativeReadContext {
         target: fixture.source.target.clone(),
         partition: fixture.source.partition.clone(),
@@ -180,7 +180,7 @@ fn result(
             let record = TelemetryRecord::Operational(crate::Observation::sample(
                 task.source.clone(),
                 task.key().unwrap(),
-                crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::TaskSpace(
+                crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::TaskSpace(
                     Box::new(task),
                 ))),
             ));
@@ -252,7 +252,7 @@ fn local_scope_uses_original_native_generation_without_inventing_global_history_
 }
 #[test]
 fn historical_unknown_or_changed_role_is_not_repaired_by_new_execution_authority() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let original = fixture(true);
     let mut historical = original.source.clone();
     historical.observation = SourceObservation::plain_snapshot(historical.observation.snapshot().unwrap().clone());
@@ -444,7 +444,7 @@ fn observed_boundary(
     at: &str,
     previous: Option<&DiagnosticCheckpoint>,
 ) -> (CollectionDescription, ExportedRecord, DiagnosticObservationUpdate) {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let mut source = seed.source.clone();
     let SourceObservation::Snapshot { snapshot, header: Some(SnapshotCaptureHeader::LocalResource { .. }), .. } =
         &mut source.observation
@@ -456,7 +456,7 @@ fn observed_boundary(
     let mut record = seed.original.record.clone();
     let TelemetryRecord::Operational(crate::Observation {
         body:
-            crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlCleanupHorizon(
+            crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlCleanupHorizon(
                 horizon,
             ))),
         ..

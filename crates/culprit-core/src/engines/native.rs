@@ -9,6 +9,12 @@ pub trait NativeEngineSpec: Send + Sync {
         None
     }
 
+    /// Ordered archive coverage placeholders contributed by this native owner.
+    #[cfg(feature = "telemetry")]
+    fn archive_placeholder_sources(&self) -> &'static [&'static str] {
+        &[]
+    }
+
     /// Source IDs the built-in collector reports in response to this request.
     /// An empty slice means the collector leaves accounting to the scan backstop.
     #[cfg(feature = "telemetry")]
@@ -212,56 +218,97 @@ pub(crate) fn retained_settings_product_id(format: crate::telemetry::NativeSetti
     }
 }
 
+/// The label of a recorded capability. Branded capabilities identify their own contribution.
+#[cfg(feature = "telemetry")]
+pub(crate) fn recorded_capability_label(capability: crate::Capability) -> String {
+    use crate::Capability;
+    let profile = match capability {
+        Capability::QueryStore | Capability::Showplan => Some(&culprit_mssql_portable::PROFILE),
+        Capability::PgStatStatements => Some(&culprit_postgres_portable::PROFILE),
+        Capability::PerformanceSchema => Some(&culprit_mysql_portable::PROFILE),
+        Capability::ClickHouseQueryLog => Some(&culprit_clickhouse_portable::PROFILE),
+        _ => None,
+    };
+    let label = if capability == Capability::Showplan {
+        profile.map(|profile| profile.estimated_plans_label())
+    } else {
+        profile
+            .and_then(|profile| profile.capabilities.capability_labels.iter().find(|(kind, _)| *kind == capability))
+            .map(|&(_, label)| label)
+            .or_else(|| capability.shared_label_key())
+    };
+    label.map_or_else(|| capability.id(), |label| crate::i18n::t(label, &[]))
+}
+
 pub fn native_spec(engine: Engine) -> &'static dyn NativeEngineSpec {
+    let id = engine.id();
+    native_spec_for_id(&id)
+}
+
+/// Dispatch source-native facts for a typed wire owner without reading its portable policy.
+pub(crate) fn native_spec_for_id(id: &crate::EngineId) -> &'static dyn NativeEngineSpec {
     #[cfg(any(test, feature = "test-support"))]
     super::lookup_observer::native();
-    match engine {
-        Engine::Mssql => &super::mssql::Mssql,
-        Engine::Postgres => &super::postgres::Postgres,
-        Engine::Yugabyte => &super::yugabyte::Yugabyte,
-        Engine::Mysql => &super::mysql::Mysql,
-        Engine::Sqlite => &super::sqlite::Sqlite,
-        Engine::Clickhouse => &super::clickhouse::ClickHouse,
+    use super::ids::*;
+    if *id == MSSQL {
+        &super::mssql::Mssql
+    } else if *id == POSTGRES {
+        &super::postgres::Postgres
+    } else if *id == YUGABYTE {
+        &super::yugabyte::Yugabyte
+    } else if *id == MYSQL {
+        &super::mysql::Mysql
+    } else if *id == SQLITE {
+        &super::sqlite::Sqlite
+    } else if *id == CLICKHOUSE {
+        &super::clickhouse::ClickHouse
+    } else {
+        &UNREGISTERED_NATIVE_SPEC
     }
 }
 
-impl super::ResolvedEngine {
+struct UnregisteredNativeSpec;
+
+static UNREGISTERED_NATIVE_SPEC: UnregisteredNativeSpec = UnregisteredNativeSpec;
+
+impl NativeEngineSpec for UnregisteredNativeSpec {
     #[cfg(feature = "telemetry")]
-    pub(crate) fn native_wait_mechanism(self, wait: &str) -> Option<crate::telemetry::WaitMechanism> {
-        native_spec(self.id()).native_wait_mechanism(wait)
+    fn snapshot_opt_in_sources(&self, _: crate::SnapshotOptIn) -> &'static [&'static str] {
+        &[]
     }
 
     #[cfg(feature = "telemetry")]
-    pub fn commit_wait_stage(self, native_wait: &str) -> Option<crate::CommitPipelineStage> {
-        native_spec(self.id()).commit_wait_stage(native_wait)
+    fn missing_wait_evidence(&self) -> MissingWaitEvidence {
+        MissingWaitEvidence::Unavailable { explanation: crate::key!("view.dashboard.waits.none"), source: None }
     }
 
-    pub fn requires_local_catalog_owner_without_incarnation(self) -> bool {
-        native_spec(self.id()).requires_local_catalog_owner_without_incarnation()
+    #[cfg(feature = "telemetry")]
+    fn operational_dashboard(&self) -> OperationalDashboard {
+        OperationalDashboard::ReplicaLag {
+            empty_status: crate::TileStatus::Unavailable,
+            empty_message: crate::key!("view.dashboard.replication.unreadable"),
+        }
     }
 
-    pub fn shares_cluster_catalog_across_nodes(self) -> bool {
-        native_spec(self.id()).shares_cluster_catalog_across_nodes()
+    #[cfg(feature = "telemetry")]
+    fn modify_existing_index(&self, change: &ExistingIndexChange<'_>) -> ExistingIndexAdvice {
+        change.separate_index(|| crate::t!("common.widen_index.no_include", engine = change.server.engine.as_str()))
     }
 }
 
-#[cfg(all(test, feature = "telemetry"))]
+#[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn admitted_native_queries_keep_the_recorded_policy() {
-        let roster = super::super::builtin_roster();
-        for owner in roster.engines() {
-            let saved = native_spec(owner.id());
-            assert_eq!(
-                owner.requires_local_catalog_owner_without_incarnation(),
-                saved.requires_local_catalog_owner_without_incarnation()
-            );
-            assert_eq!(owner.shares_cluster_catalog_across_nodes(), saved.shares_cluster_catalog_across_nodes());
-            for wait in ["WRITELOG", "WALSync", "unknown"] {
-                assert_eq!(owner.commit_wait_stage(wait), saved.commit_wait_stage(wait));
-            }
-        }
+    fn a_custom_owner_has_no_native_catalog() {
+        let roster = culprit_portable_roster::culprit_portable_roster::builtin_roster();
+        let profile = roster.engines().next().unwrap().spec();
+        let id = Box::leak(Box::new(crate::EngineId::from_static("fixture-owner")));
+        let profile = Box::leak(Box::new(crate::Profile { id, ..*profile }));
+        let roster = crate::Roster::new([&*profile], &[]).unwrap();
+        let owner = roster.require(id).unwrap();
+        assert!(native_spec(owner).editor_catalog_queries().is_none());
+        assert!(!native_spec(owner).requires_local_catalog_owner_without_incarnation());
     }
 }

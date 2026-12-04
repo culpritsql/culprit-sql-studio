@@ -22,7 +22,7 @@ fn verify_page_reference(
     let row = crate::Observation::sample(
         page.source.clone(),
         page.key()?,
-        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWait(Box::new(
+        crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWait(Box::new(
             page.clone(),
         )))),
     );

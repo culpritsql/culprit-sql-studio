@@ -1,6 +1,6 @@
 //! Source-reader measurements and their bounded interpretations, separate from archive readback work.
 use crate::{
-    Engine,
+    EngineId,
     collected_analysis::{CollectedEvidenceMetrics, EvidenceGap},
     telemetry::{
         CaptureIdentity, CollectionDescription, CollectionManifest, CollectionStatus, ReadWorkMetrics, ReadWorkSummary,
@@ -14,7 +14,7 @@ use ts_rs::TS;
 #[derive(Clone, Debug)]
 pub struct SourceOverheadEvidence {
     pub capture: CaptureIdentity,
-    pub engine: Option<Engine>,
+    pub engine: Option<EngineId>,
     pub source: Option<CollectionDescription>,
     pub status: CollectionStatus,
     pub started_at: String,
@@ -46,7 +46,7 @@ impl SourceOverheadEvidence {
 pub struct SourceOverheadCaptureSummary {
     pub capture: CaptureIdentity,
     #[serde(deserialize_with = "required_summary_field")]
-    pub engine: Option<Engine>,
+    pub engine: Option<EngineId>,
     pub status: CollectionStatus,
     pub started_at: String,
     #[serde(deserialize_with = "required_summary_field")]
@@ -60,7 +60,7 @@ impl SourceOverheadEvidence {
     pub fn summary(&self) -> crate::Result<SourceOverheadCaptureSummary> {
         Ok(SourceOverheadCaptureSummary {
             capture: self.capture.clone(),
-            engine: self.engine,
+            engine: self.engine.clone(),
             status: self.status.clone(),
             started_at: self.started_at.clone(),
             finished_at: self.finished_at.clone(),

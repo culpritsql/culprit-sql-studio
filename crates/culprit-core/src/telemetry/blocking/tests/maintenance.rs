@@ -53,7 +53,8 @@ fn matching_request_fields_do_not_replace_an_exact_original_receipt_or_current_n
                 *epoch = Some("different-current-generation".into());
             }
             "target" => {
-                changed.target = crate::DatabaseIdentity::server(Engine::Mssql, "other", "db", 1433, None).into()
+                changed.target =
+                    crate::DatabaseIdentity::server(crate::engine_ids::MSSQL, "other", "db", 1433, None).into()
             }
             _ => {
                 let SourceObservation::Snapshot {

@@ -3,8 +3,8 @@ use super::{opaque, redact_read_context};
 use crate::{ResetMarker, Result, ServerInfo, telemetry::*};
 
 pub(super) fn redact(mut read: Box<WaitCounterSnapshot>, owner: &ServerInfo) -> Result<Box<WaitCounterSnapshot>> {
-    let engine = owner.engine;
-    if !read.is_valid_for(engine) {
+    let engine = owner.engine.clone();
+    if !read.is_valid_for(engine.clone()) {
         return Err(CollectionStop::InvalidPage.error());
     }
     if read.pool_current.is_some() {
@@ -19,14 +19,14 @@ pub(super) fn redact(mut read: Box<WaitCounterSnapshot>, owner: &ServerInfo) -> 
     for row in &mut read.observations {
         row.source = source_name(&row.source);
         // Only a positively mapped native name establishes public schema semantics.
-        if crate::native_spec(engine).native_wait_mechanism(&row.wait_type).is_none() {
+        if crate::engines::native_spec_for_id(&engine).native_wait_mechanism(&row.wait_type).is_none() {
             row.wait_type = opaque(&row.wait_type);
         }
         if let ResetMarker::Generation(generation) = &mut row.reset {
             *generation = opaque(generation);
         }
     }
-    read.is_valid_for(engine).then_some(read).ok_or_else(|| CollectionStop::InvalidPage.error())
+    read.is_valid_for(engine.clone()).then_some(read).ok_or_else(|| CollectionStop::InvalidPage.error())
 }
 
 pub(super) fn source_name(source: &str) -> String {

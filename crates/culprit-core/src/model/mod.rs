@@ -1,5 +1,4 @@
 use std::collections::BTreeMap;
-use std::fmt;
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -7,32 +6,28 @@ use ts_rs::TS;
 #[cfg(feature = "telemetry")]
 use crate::provider::SnapshotOptions;
 
-mod capability;
-mod index_state;
 mod server;
-mod session;
 #[cfg(feature = "telemetry")]
 mod session_action;
 #[cfg(all(test, feature = "telemetry"))]
 mod snapshot_admission_tests;
-#[cfg(feature = "telemetry")]
-mod span;
 #[cfg(all(test, feature = "telemetry"))]
 mod tests;
 #[cfg(feature = "telemetry")]
 mod workload;
 
 pub use crate::dialect::grammar::strip_direction;
-pub use capability::{Ability, Capability, CapabilityAction, EngineAbilities, MissingCapability};
-pub use index_state::IndexState;
+pub use culprit_model::{
+    Ability, Capability, CapabilityAction, Engine, EngineAbilities, EngineId, IndexState, MissingCapability, wire_name,
+};
+pub use culprit_model::{SessionAction, session_number};
 pub use server::{ServerInfo, version_at_least};
-pub use session::{SessionAction, session_number};
 
 #[cfg(feature = "telemetry")]
 pub use session_action::{SessionActionOutcome, SessionActionRequest, SessionActionRoute, SessionActionTarget};
 
 #[cfg(feature = "telemetry")]
-pub use span::{
+pub use culprit_model::span::{
     SpanLength, last_span, last_span_message, log_span, log_span_message, since_reset_span, since_reset_span_message,
     span_length, span_words, span_words_message,
 };
@@ -68,47 +63,6 @@ mod current_format {
                 "this snapshot was saved by another version of Culprit (format {format}); this version reads format {SNAPSHOT_FORMAT}"
             )))
         }
-    }
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-#[serde(rename_all = "lowercase")]
-#[ts(export)]
-pub enum Engine {
-    Clickhouse,
-    Mssql,
-    Postgres,
-    Yugabyte,
-    Mysql,
-    /// A SQLite database file: no server, no statement statistics. Culprit reads its schema, settings and plans.
-    Sqlite,
-}
-
-/// The saved and wire engine identifier. Its closed representation is retained during roster migration.
-pub type EngineId = Engine;
-
-impl crate::EngineOwners<EngineId> for Engine {
-    fn visit_engine_owners(&self, visitor: &mut crate::OwnerVisitor<'_, EngineId>) -> crate::OwnerWalkResult {
-        visitor.claim(self)
-    }
-}
-
-/// A unit enum's name as it serializes (`query-store`, `engine-built`): serde's own, so a label table can't drift from it.
-pub fn wire_name<T: Serialize>(value: &T) -> String {
-    serde_json::to_value(value).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default()
-}
-
-impl fmt::Display for Engine {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        // Fixed identity labels preserve Display without selecting a profile.
-        f.write_str(match self {
-            Self::Clickhouse => "ClickHouse",
-            Self::Mssql => "SQL Server",
-            Self::Postgres => "PostgreSQL",
-            Self::Yugabyte => "YugabyteDB",
-            Self::Mysql => "MySQL",
-            Self::Sqlite => "SQLite",
-        })
     }
 }
 
@@ -179,7 +133,7 @@ mod telemetry_model {
     #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, Eq)]
     #[ts(export)]
     #[derive(crate::EngineOwners)]
-    #[engine_owners(fixed = crate::engines::admission_ids::MSSQL)]
+    #[engine_owners(fixed = crate::engines::mssql::ID)]
     pub struct MssqlTableExt {
         /// SQL Server's original table-scoped full-text catalog metadata; unavailable on other providers.
         pub full_text: Option<crate::telemetry::MssqlTableFullText>,
@@ -206,7 +160,7 @@ mod telemetry_model {
     #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, Eq)]
     #[ts(export)]
     #[derive(crate::EngineOwners)]
-    #[engine_owners(fixed = crate::engines::admission_ids::MSSQL)]
+    #[engine_owners(fixed = crate::engines::mssql::ID)]
     pub struct MssqlIndexExt {
         /// Persisted SQL Server columnstore configuration from the same native index read; not rowgroup health.
         pub columnstore: Option<Box<crate::telemetry::MssqlColumnstoreConfiguration>>,
@@ -678,7 +632,7 @@ mod telemetry_model {
 
     impl Snapshot {
         fn admission_owner(&self) -> Option<crate::EngineId> {
-            Some(self.server.engine)
+            Some(self.server.engine.clone())
         }
 
         fn validate_admission_identity(

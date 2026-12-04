@@ -66,7 +66,8 @@ mod reply_admission_tests {
     fn activity_census_binds_native_context_to_its_source() {
         let mut postgres = census("postgres-worker");
         let mssql = census("mars");
-        let roster = Roster::new([crate::Engine::Mssql, crate::Engine::Postgres]).unwrap();
+        let roster =
+            culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL, crate::engine_ids::POSTGRES]).unwrap();
 
         assert_eq!(roster.admit_value(&postgres), Ok(()));
         assert_eq!(roster.admit_value(&mssql), Ok(()));
@@ -81,12 +82,12 @@ mod reply_admission_tests {
         let CollectionTarget::Database(target) = &mut read.source.target else {
             panic!("expected a database-scoped fixture");
         };
-        target.engine = crate::Engine::Yugabyte;
+        target.engine = crate::engine_ids::YUGABYTE;
         let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut read.source.partition else {
             panic!("expected an instance-owned fixture");
         };
-        member.engine = target.engine;
-        let roster = Roster::new([crate::Engine::Yugabyte]).unwrap();
+        member.engine = target.engine.clone();
+        let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::YUGABYTE]).unwrap();
         assert_eq!(roster.admit_value(&read), Ok(()));
     }
 
@@ -101,23 +102,29 @@ mod reply_admission_tests {
         let SessionNativeContext::Mssql(mssql) = native(&mssql) else { panic!("expected SQL Server data") };
         let SessionNativeContext::Mysql(mysql) = native(&mysql) else { panic!("expected MySQL data") };
         let SessionNativeContext::Postgres(pg) = native(&pg) else { panic!("expected PostgreSQL data") };
-        let empty = Roster::new([]).unwrap();
+        let empty = culprit_portable_roster::builtin_subset(&[]).unwrap();
 
         assert_eq!(empty.admit_value(pg), Err(ValueAdmissionError::InvalidValue));
         for (engine, result) in
-            [(crate::Engine::Mssql, empty.admit_value(mssql)), (crate::Engine::Mysql, empty.admit_value(mysql))]
+            [(crate::engine_ids::MSSQL, empty.admit_value(mssql)), (crate::engine_ids::MYSQL, empty.admit_value(mysql))]
         {
             assert_eq!(result, Err(ValueAdmissionError::Refused(empty.resolve(&engine).unwrap_err())));
         }
-        assert_eq!(Roster::new([crate::Engine::Mssql]).unwrap().admit_value(mssql), Ok(()));
-        assert_eq!(Roster::new([crate::Engine::Mysql]).unwrap().admit_value(mysql), Ok(()));
+        assert_eq!(
+            culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap().admit_value(mssql),
+            Ok(())
+        );
+        assert_eq!(
+            culprit_portable_roster::builtin_subset(&[crate::engine_ids::MYSQL]).unwrap().admit_value(mysql),
+            Ok(())
+        );
     }
 
     #[test]
     fn progress_admission_reaches_the_independent_session_context() {
         let postgres = census("postgres-worker");
-        let roster = Roster::new([crate::Engine::Mssql]).unwrap();
-        let mut progress = crate::QueryProgress::unobserved("51", crate::Engine::Mssql, String::new());
+        let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
+        let mut progress = crate::QueryProgress::unobserved("51", crate::engine_ids::MSSQL, String::new());
         assert_eq!(roster.admit_value(&progress), Ok(()));
 
         let context = NativeReadContext::from_activity(&postgres.source).unwrap();
@@ -130,7 +137,7 @@ mod reply_admission_tests {
         }));
         assert_eq!(
             roster.admit_value(&progress),
-            Err(ValueAdmissionError::Refused(roster.resolve(&crate::Engine::Postgres).unwrap_err()))
+            Err(ValueAdmissionError::Refused(roster.resolve(&crate::engine_ids::POSTGRES).unwrap_err()))
         );
     }
 }

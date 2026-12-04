@@ -102,8 +102,9 @@ fn malformed_counts_clocks_generation_and_reuse_cannot_claim_a_valid_original() 
 }
 #[test]
 fn explicit_nullable_acquisition_field_and_curated_summary_preserve_codes_without_native_authority() {
-    let recorder =
-        ReadMetricsRecorder::with_grammar(crate::builtin_roster().require(&crate::Engine::Mssql).unwrap().grammar());
+    let recorder = ReadMetricsRecorder::with_grammar(
+        culprit_portable_roster::builtin_roster().require(&crate::engine_ids::MSSQL).unwrap().grammar(),
+    );
     let mut metrics = recorder.snapshot().unwrap();
     metrics.connection_work = Some(Box::new(completed()));
     assert!(metrics.is_valid());

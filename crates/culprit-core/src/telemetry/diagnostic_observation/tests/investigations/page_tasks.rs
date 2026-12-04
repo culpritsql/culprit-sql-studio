@@ -15,7 +15,7 @@ impl PopulationCase {
     }
 
     fn with_original_token(known: bool) -> Self {
-        let roster = crate::builtin_roster();
+        let roster = culprit_portable_roster::builtin_roster();
         let mut first = actor();
         first.key.session.generation = "2020-01-01T00:00:00".into();
         first.key.request.as_mut().unwrap().generation = "2020-01-01T00:00:01".into();
@@ -98,7 +98,7 @@ impl PopulationCase {
         &self,
         token: bool,
     ) -> (CollectionDescription, DiagnosticCaptureRef, Vec<(DiagnosticEvidenceRef, ActivityObservation)>) {
-        let roster = crate::builtin_roster();
+        let roster = culprit_portable_roster::builtin_roster();
         let mut source = self.source.clone();
         let SourceObservation::Activity { snapshot: native, header: None, scope: None } = &mut source.observation
         else {
@@ -239,7 +239,7 @@ fn siblings_from_one_original_frame_share_one_population_stage_but_never_one_tri
 
 #[test]
 fn changed_result_owner_role_parent_or_private_original_cannot_repair_a_paired_receipt() {
-    let roster = crate::Roster::new([crate::Engine::Mssql]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
     let case = PopulationCase::new();
     let intent = case.intent(0);
     let lineage = DiagnosticInvestigationLineage::from_intent(&intent).unwrap();
@@ -282,7 +282,7 @@ fn changed_result_owner_role_parent_or_private_original_cannot_repair_a_paired_r
     private.focus.activity_participant_mut().unwrap().original.statement =
         crate::telemetry::DefinitionPayload::sql_with_grammar(
             "SELECT secret FROM private_input",
-            crate::test_support::engine(&roster, &crate::Engine::Mssql).grammar(),
+            crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).grammar(),
         );
     assert!(private.reconstruct(&private.focus).is_err());
     assert!(!private.matches_request(&CollectionRequest {
@@ -401,7 +401,7 @@ fn the_population_roster_contains_every_eligible_first_frame_request_without_sta
 
 #[test]
 fn only_native_request_database_rows_with_original_tokens_enter_the_roster() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let mut case = PopulationCase::new();
     case.rows[1].1.statement_identity = None;
     let row = &mut case.rows[1];

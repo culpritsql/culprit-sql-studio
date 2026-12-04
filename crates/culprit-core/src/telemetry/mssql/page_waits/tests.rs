@@ -1,5 +1,4 @@
 use super::*;
-use crate::Engine;
 mod index_operations;
 mod shared;
 mod tasks;
@@ -424,8 +423,8 @@ fn ordinary_redaction_preserves_native_client_context_and_the_payload_inventory_
         host: Some("page-host-canary".into()),
     });
     let key = value.key().unwrap();
-    let redaction_roster = crate::Roster::new([Engine::Mssql]).unwrap();
-    value.redact_for_grammar(redaction_roster.require(&Engine::Mssql).unwrap().grammar());
+    let redaction_roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
+    value.redact_for_grammar(redaction_roster.require(&crate::engine_ids::MSSQL).unwrap().grammar());
     assert!(value.is_valid());
     assert_eq!(value.key().unwrap(), key);
     assert_eq!(value.request.client.as_ref().unwrap().application.as_deref(), Some("page-application-canary"));
@@ -435,7 +434,7 @@ fn ordinary_redaction_preserves_native_client_context_and_the_payload_inventory_
     let record = TelemetryRecord::Operational(crate::Observation::sample(
         SOURCE,
         key,
-        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWait(Box::new(
+        crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWait(Box::new(
             value,
         )))),
     ));
@@ -448,7 +447,7 @@ fn ordinary_redaction_preserves_native_client_context_and_the_payload_inventory_
 
 #[test]
 fn snapshot_sharing_strips_page_wait_clients_and_physical_metadata_without_changing_collected_evidence() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let mut original: crate::Snapshot =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();

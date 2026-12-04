@@ -15,7 +15,7 @@ fn rows() -> Vec<crate::Observation> {
         crate::Observation::sample(
             crate::source_id::FILE_CAPACITY,
             file.key().unwrap(),
-            crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+            crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
                 crate::facts::MssqlFact::MssqlDatabaseFile(Box::new(file)),
             )),
         ),
@@ -23,7 +23,8 @@ fn rows() -> Vec<crate::Observation> {
 }
 fn read() -> StorageRead {
     StorageRead {
-        target: crate::DatabaseIdentity::server(crate::Engine::Mssql, "sample", "fixture.invalid", 1433, None).into(),
+        target: crate::DatabaseIdentity::server(crate::engine_ids::MSSQL, "sample", "fixture.invalid", 1433, None)
+            .into(),
         context: ObservationReadContext::Collector {
             observed_from: "2020-01-01T12:00:00Z".into(),
             observed_until: "2020-01-01T12:00:01Z".into(),
@@ -61,7 +62,7 @@ fn paged_source() -> CollectionDescription {
 
 #[test]
 fn paged_storage_accepts_native_points_after_its_start_but_does_not_claim_closed_coverage() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let open = paged_source();
     let capture = CaptureIdentity { observation_id: "paged-storage-admission".into(), revision: None };
     let points = rows();
@@ -88,7 +89,7 @@ fn paged_storage_accepts_native_points_after_its_start_but_does_not_claim_closed
 
 #[test]
 fn storage_rows_must_fit_both_final_bounds_even_when_the_open_source_accepted_them() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let capture = CaptureIdentity { observation_id: "storage-final-bounds".into(), revision: None };
     for boundary in ["before-start", "after-end", "point"] {
         let mut source = snapshot_source();
@@ -122,7 +123,7 @@ fn storage_rows_must_fit_both_final_bounds_even_when_the_open_source_accepted_th
 
 #[test]
 fn paged_storage_refuses_points_before_start_foreign_databases_and_wrong_or_invalid_headers() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let capture = CaptureIdentity { observation_id: "paged-storage-refusal".into(), revision: None };
     for change in ["before-start", "foreign-database", "wrong-dataset", "invalid-start", "undeclared-source"] {
         let mut source = paged_source();
@@ -137,7 +138,7 @@ fn paged_storage_refuses_points_before_start_foreign_databases_and_wrong_or_inva
             "undeclared-source" => header.sources = vec![crate::source_id::LOG_CAPACITY.into()],
             _ => {
                 source.target =
-                    crate::DatabaseIdentity::server(crate::Engine::Mssql, "foreign", "fixture.invalid", 1433, None)
+                    crate::DatabaseIdentity::server(crate::engine_ids::MSSQL, "foreign", "fixture.invalid", 1433, None)
                         .into();
             }
         }
@@ -192,7 +193,7 @@ fn duplicate_keys_foreign_namespaces_wrong_populations_negative_or_approximate_q
                 read.observations[1] = read.observations[0].clone();
             }
             "foreign" => {
-                let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+                let crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
                     crate::facts::MssqlFact::MssqlDatabaseFile(file),
                 )) = &mut read.observations[1].body
                 else {
@@ -223,7 +224,7 @@ fn ambiguous_allocation_parts_and_contradictory_native_file_units_are_refused() 
     ];
     assert!(!read.is_valid(), "a duplicate dimension cannot become the first representative value");
     read.observations = rows();
-    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlDatabaseFile(
+    let crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlDatabaseFile(
         file,
     ))) = &mut read.observations[1].body
     else {
@@ -235,7 +236,7 @@ fn ambiguous_allocation_parts_and_contradictory_native_file_units_are_refused() 
 
 #[test]
 fn canonical_export_refuses_contradictory_native_file_meanings_before_any_seal_or_projection() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let read = read();
     let source = snapshot_source();
     let capture = CaptureIdentity { observation_id: "native-storage-admission".into(), revision: None };
@@ -258,7 +259,7 @@ fn canonical_export_refuses_contradictory_native_file_meanings_before_any_seal_o
         "wrong_kind",
     ] {
         let mut row = original.clone();
-        let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+        let crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
             crate::facts::MssqlFact::MssqlDatabaseFile(file),
         )) = &mut row.body
         else {
@@ -296,7 +297,7 @@ fn canonical_export_refuses_contradictory_native_file_meanings_before_any_seal_o
 #[test]
 fn sparse_and_missing_snapshot_flags_remain_independent_and_never_repair_native_size_meanings() {
     let mut row = rows().remove(1);
-    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlDatabaseFile(
+    let crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlDatabaseFile(
         file,
     ))) = &mut row.body
     else {
@@ -321,12 +322,12 @@ fn sparse_and_missing_snapshot_flags_remain_independent_and_never_repair_native_
 
 #[test]
 fn native_database_file_rows_cannot_acquire_foreign_engine_or_shared_target_authority() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let capture = CaptureIdentity { observation_id: "storage-vendor-owner".into(), revision: None };
-    for engine in [crate::Engine::Postgres, crate::Engine::Mysql, crate::Engine::Yugabyte] {
+    for engine in [crate::engine_ids::POSTGRES, crate::engine_ids::MYSQL, crate::engine_ids::YUGABYTE] {
         let mut read = read();
         let mut source = snapshot_source();
-        read.target = crate::DatabaseIdentity::server(engine, "sample", "fixture.invalid", 1433, None).into();
+        read.target = crate::DatabaseIdentity::server(engine.clone(), "sample", "fixture.invalid", 1433, None).into();
         source.target = read.target.clone();
         assert!(read.target.is_valid(), "the foreign target is coherent before native-family admission");
         assert!(!read.is_valid(), "{engine:?}");
@@ -343,7 +344,7 @@ fn native_database_file_rows_cannot_acquire_foreign_engine_or_shared_target_auth
     }
     let mut read = read();
     read.target = CollectionTarget::Shared(SharedResourceIdentity {
-        engine: crate::Engine::Mssql,
+        engine: crate::engine_ids::MSSQL,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("original-machine"),
         native: NativeIdentity::new("original-instance"),

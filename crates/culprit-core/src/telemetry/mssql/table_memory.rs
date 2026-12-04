@@ -141,7 +141,7 @@ pub fn table_memory_context(source: &CollectionDescription) -> Result<NativeRead
         || target.object_id > i32::MAX as u32
         || !context.has_qualified_local_owner()
         || context.target.database().is_none()
-        || context.target.engine() != crate::Engine::Mssql
+        || context.target.engine() != crate::engine_ids::MSSQL
         || !matches!(&context.partition, SourcePartition::InstanceLocal { member: Some(member), .. }
             if matches!(member.kind, SharedResourceKind::Instance | SharedResourceKind::Node))
         || !ObservationBounds::new(&context.observed_from, &context.observed_until)

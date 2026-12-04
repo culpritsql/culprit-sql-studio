@@ -6,32 +6,32 @@ use super::*;
 #[ts(export)]
 #[derive(crate::EngineOwners)]
 pub enum TuningFact {
-    Engine(crate::facts::EngineFact),
+    EngineId(crate::facts::EngineFact),
 }
 
 impl TuningFact {
     pub fn key(&self) -> String {
         match self {
-            Self::Engine(fact) => fact.tuning_key(),
+            Self::EngineId(fact) => fact.tuning_key(),
         }
     }
 
     /// Native positive facts remain valid when their plan attribution is unknown; that cannot establish complete scope.
     pub fn attribution_is_complete(&self) -> bool {
         match self {
-            Self::Engine(fact) => fact.tuning_attribution_is_complete(),
+            Self::EngineId(fact) => fact.tuning_attribution_is_complete(),
         }
     }
 
     pub fn redact_for_grammar(&mut self, grammar: &crate::dialect::GrammarProfile) {
         match self {
-            Self::Engine(fact) => fact.redact_tuning(grammar),
+            Self::EngineId(fact) => fact.redact_tuning(grammar),
         }
     }
 
     pub fn is_valid(&self) -> bool {
         match self {
-            Self::Engine(fact) => fact.is_valid_tuning_fact(),
+            Self::EngineId(fact) => fact.is_valid_tuning_fact(),
         }
     }
 }
@@ -56,7 +56,7 @@ mod tests {
 
     fn hint() -> TuningFact {
         let text = "OPTION(USE HINT('private-tuning-canary'))".to_string();
-        TuningFact::Engine(EngineFact::Mssql(MssqlFact::MssqlTuningQueryHint(Box::new(NativeQueryHint {
+        TuningFact::EngineId(EngineFact::Mssql(MssqlFact::MssqlTuningQueryHint(Box::new(NativeQueryHint {
             hint_id: "1".into(),
             query_id: "3".into(),
             scope: crate::QueryStoreScope::ReplicaGroup { id: "1".into() },
@@ -75,7 +75,7 @@ mod tests {
     fn source() -> CollectionDescription {
         CollectionDescription {
             partition: crate::telemetry::SourcePartition::Target,
-            target: crate::DatabaseIdentity::server(crate::Engine::Mssql, "fixture", "fixture.invalid", 1433, None)
+            target: crate::DatabaseIdentity::server(crate::engine_ids::MSSQL, "fixture", "fixture.invalid", 1433, None)
                 .into(),
             source: "tuning-state".into(),
             continuity: SourceContinuity::Unverified,
@@ -90,7 +90,7 @@ mod tests {
     }
     #[test]
     fn export_redacts_native_sql_preserves_exact_counts_and_requires_the_correct_source_profile() {
-        let roster = crate::builtin_roster();
+        let roster = culprit_portable_roster::builtin_roster();
         let mut source = source();
         let capture = CaptureIdentity { observation_id: "fixture-capture".into(), revision: None };
         let row =
@@ -113,7 +113,7 @@ mod tests {
         assert_eq!(doc.pointer(fields[0].pointer.as_ref()).unwrap(), &serde_json::to_value(fields[0].payload).unwrap());
         let mut second = row.clone();
         let TelemetryRecord::Tuning(TuningObservation {
-            fact: TuningFact::Engine(EngineFact::Mssql(MssqlFact::MssqlTuningQueryHint(value))),
+            fact: TuningFact::EngineId(EngineFact::Mssql(MssqlFact::MssqlTuningQueryHint(value))),
             ..
         }) = &mut second
         else {
@@ -153,7 +153,7 @@ mod tests {
             crate::QueryStoreScope::Unknown,
         ] {
             let fact =
-                TuningFact::Engine(EngineFact::Mssql(MssqlFact::MssqlTuningForcedPlan(Box::new(NativeForcedPlan {
+                TuningFact::EngineId(EngineFact::Mssql(MssqlFact::MssqlTuningForcedPlan(Box::new(NativeForcedPlan {
                     plan_scope: scope.clone(),
                     query_id: "3".into(),
                     plan_id: "9".into(),
@@ -170,7 +170,7 @@ mod tests {
             assert_eq!(encoded["data"]["fact"]["data"]["plan_scope"], serde_json::to_value(scope).unwrap());
             assert_eq!(encoded["data"]["fact"]["data"]["failures"], "9007199254740993");
             let mut invalid = fact;
-            let TuningFact::Engine(EngineFact::Mssql(MssqlFact::MssqlTuningForcedPlan(value))) = &mut invalid else {
+            let TuningFact::EngineId(EngineFact::Mssql(MssqlFact::MssqlTuningForcedPlan(value))) = &mut invalid else {
                 unreachable!()
             };
             value.plan_scope = crate::QueryStoreScope::ReplicaGroup { id: "7; EXEC other".into() };
@@ -183,7 +183,7 @@ mod tests {
     fn malformed_counts_and_missing_native_keys_are_rejected() {
         for field in ["failures", "hint_id", "query_id"] {
             let mut fact = hint();
-            let TuningFact::Engine(EngineFact::Mssql(MssqlFact::MssqlTuningQueryHint(value))) = &mut fact else {
+            let TuningFact::EngineId(EngineFact::Mssql(MssqlFact::MssqlTuningQueryHint(value))) = &mut fact else {
                 panic!("hint")
             };
             match field {

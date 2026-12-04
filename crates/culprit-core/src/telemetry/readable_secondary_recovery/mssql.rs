@@ -64,7 +64,7 @@ impl MssqlRecoveryEndpoint {
         canonical_time(&self.observed_at).is_ok()
             && ObservationBounds::new(&self.replica_observed_at, &self.observed_at).is_some()
             && self.database_id > 0
-            && ReplicationFact::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::AvailabilityGroup(
+            && ReplicationFact::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::AvailabilityGroup(
                 self.replica.clone(),
             )))
             .is_valid()
@@ -119,7 +119,7 @@ impl MssqlReadableSecondaryRecoveryPoint {
         ) else {
             return false;
         };
-        self.context.target.engine() == crate::Engine::Mssql
+        self.context.target.engine() == crate::engine_ids::MSSQL
             && (self.before.is_some() == self.after.is_some() && observed == self.before.is_some())
             && self.before.iter().chain(&self.after).all(|endpoint| {
                 endpoint.is_valid()

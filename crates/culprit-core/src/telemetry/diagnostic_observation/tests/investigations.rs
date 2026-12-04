@@ -33,7 +33,7 @@ impl Scenario {
 }
 
 fn scenario() -> Scenario {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let baseline = frame(1, vec![actor()], true);
     let observed = observe(&baseline, None);
     let episode = observed.checkpoint.episodes[0].clone();
@@ -621,7 +621,7 @@ fn initial_owner_metadata_rejects_wrong_selection_subject_or_a_contradictory_nat
             "subject" => {
                 manifest.request.subject = CollectionSubject::Shared {
                     resource: SharedResourceIdentity {
-                        engine: crate::Engine::Mssql,
+                        engine: crate::engine_ids::MSSQL,
                         kind: SharedResourceKind::Instance,
                         namespace: NativeIdentity::new("server"),
                         native: NativeIdentity::new("instance"),

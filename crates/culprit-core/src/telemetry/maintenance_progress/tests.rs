@@ -4,7 +4,7 @@ mod waits;
 
 fn pg_point(snapshot: &MaintenanceProgressSnapshot) -> &PostgresMaintenanceProgressObservation {
     match &snapshot.observations[0].body {
-        crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
+        crate::ObservationBody::EngineId(crate::facts::EngineFact::Postgres(
             crate::facts::PostgresFact::MaintenanceProgress(point),
         )) => point,
         _ => panic!(),
@@ -16,7 +16,7 @@ fn edit_pg_point(
     f: impl FnOnce(&mut PostgresMaintenanceProgressObservation),
 ) {
     let row = &mut snapshot.observations[0];
-    let crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
+    let crate::ObservationBody::EngineId(crate::facts::EngineFact::Postgres(
         crate::facts::PostgresFact::MaintenanceProgress(point),
     )) = &mut row.body
     else {
@@ -56,9 +56,9 @@ fn base_pg_point() -> PostgresMaintenanceProgressObservation {
 fn snapshot() -> MaintenanceProgressSnapshot {
     let mut context = super::super::native_read_context::tests::read_context();
     context.target =
-        crate::DatabaseIdentity::server(crate::Engine::Postgres, "sample", "owned.invalid", 5432, None).into();
+        crate::DatabaseIdentity::server(crate::engine_ids::POSTGRES, "sample", "owned.invalid", 5432, None).into();
     let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut context.partition else { unreachable!() };
-    member.engine = crate::Engine::Postgres;
+    member.engine = crate::engine_ids::POSTGRES;
     MaintenanceProgressSnapshot {
         source: "pg_stat_progress_create_index".into(),
         context,
@@ -164,7 +164,7 @@ fn nonfinite_native_delay_and_non_oid_child_references_are_not_valid_progress_ev
 }
 
 fn focus(snapshot: &MaintenanceProgressSnapshot) -> ActivityRequestFocus {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let point = pg_point(snapshot);
     let mut original = super::super::activity::tests::request("42");
     original.key = point.actor.clone();
@@ -334,11 +334,11 @@ fn ysql_backfill_estimates_are_distinct_from_postgresql_phase_heap_work() {
     snapshot.observations = vec![ysql.into_observation(snapshot.source.clone()).unwrap()];
     assert!(!snapshot.is_valid());
     snapshot.context.target =
-        crate::DatabaseIdentity::server(crate::Engine::Yugabyte, "sample", "owned.invalid", 5433, None).into();
+        crate::DatabaseIdentity::server(crate::engine_ids::YUGABYTE, "sample", "owned.invalid", 5433, None).into();
     let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut snapshot.context.partition else {
         unreachable!()
     };
-    member.engine = crate::Engine::Yugabyte;
+    member.engine = crate::engine_ids::YUGABYTE;
     member.kind = SharedResourceKind::Node;
     snapshot.context.database_writable = None;
     snapshot.result.database_writable = None;
@@ -395,7 +395,7 @@ fn unverified_original_scope_never_bypasses_a_known_target_member_or_role_confli
     assert!(!point.is_valid());
     point.result.focus.as_mut().unwrap().database_writable = Some(true);
     point.result.focus.as_mut().unwrap().target =
-        crate::DatabaseIdentity::server(crate::Engine::Postgres, "other", "owned.invalid", 5432, None).into();
+        crate::DatabaseIdentity::server(crate::engine_ids::POSTGRES, "other", "owned.invalid", 5432, None).into();
     assert!(!point.is_valid());
     point.result.focus = None;
     point.result.binding = FocusedRequestBinding::Independent;
@@ -406,7 +406,7 @@ fn unverified_original_scope_never_bypasses_a_known_target_member_or_role_confli
 
 #[test]
 fn snapshot_sharing_redacts_native_owner_and_original_sql_without_breaking_binding_or_clocks() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let mut point = snapshot();
     point.result.focus = Some(Box::new(focus(&point)));
     point.result.binding = FocusedRequestBinding::Matched;

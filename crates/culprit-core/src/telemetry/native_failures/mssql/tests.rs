@@ -1,6 +1,6 @@
 use super::*;
 fn row() -> MssqlExtendedEventObservation {
-    let roster = crate::Roster::new([crate::Engine::Mssql]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
     MssqlExtendedEventObservation {
         position: 0,
         kind: MssqlExtendedEventKind::Attention { native_duration: Some(u64::MAX.to_string()) },
@@ -19,7 +19,7 @@ fn row() -> MssqlExtendedEventObservation {
         }),
         statement: crate::telemetry::DefinitionPayload::sql_with_grammar(
             "SELECT 'private-literal' WHERE id=42",
-            crate::test_support::engine(&roster, &crate::Engine::Mssql).grammar(),
+            crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).grammar(),
         ),
     }
 }
@@ -104,7 +104,7 @@ fn imported_context_cannot_borrow_a_foreign_engine_or_a_pool_resource_owner() {
         observed_from: "2026-11-22T12:00:00Z".into(),
         observed_until: "2026-11-22T12:00:01Z".into(),
         resource: Some(SharedResourceIdentity {
-            engine: crate::Engine::Postgres,
+            engine: crate::engine_ids::POSTGRES,
             kind: SharedResourceKind::Instance,
             namespace: NativeIdentity::new("native-namespace"),
             native: NativeIdentity::new("native-instance"),
@@ -114,7 +114,7 @@ fn imported_context_cannot_borrow_a_foreign_engine_or_a_pool_resource_owner() {
     assert!(snapshot.resource.as_ref().unwrap().is_valid());
     assert!(!snapshot.is_valid());
     let resource = snapshot.resource.as_mut().unwrap();
-    resource.engine = crate::Engine::Mssql;
+    resource.engine = crate::engine_ids::MSSQL;
     resource.kind = SharedResourceKind::Pool;
     assert!(!snapshot.is_valid());
     snapshot.resource = None;

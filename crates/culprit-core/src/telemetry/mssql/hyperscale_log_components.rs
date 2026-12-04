@@ -55,7 +55,7 @@ impl HyperscaleLogComponent {
     }
     pub fn fits_source(&self, source: &CollectionDescription) -> bool {
         self.is_valid()
-            && source.target.engine() == crate::Engine::Mssql
+            && source.target.engine() == crate::engine_ids::MSSQL
             && source.observation.collection()
                 == TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::HyperscaleLogComponents))
             && source
@@ -108,14 +108,14 @@ impl HyperscaleLogComponentRead {
         let Ok(source) = self.coverage() else {
             return false;
         };
-        context.target.engine() == crate::Engine::Mssql
+        context.target.engine() == crate::engine_ids::MSSQL
             && context.target.database().is_some()
             && source.is_valid()
             && source.records <= MAX_HYPERSCALE_LOG_COMPONENT_ROWS
             && self.observations.len() <= source.records as usize
             && (!self.read_complete || self.observations.len() == source.records as usize)
             && self.observations.iter().all(|row| {
-                let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+                let crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
                     crate::facts::MssqlFact::HyperscaleLogComponent(point),
                 )) = &row.body
                 else {

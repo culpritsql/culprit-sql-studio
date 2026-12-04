@@ -4,7 +4,7 @@ use crate::telemetry::MssqlDataset;
 
 impl crate::StatementGrantReference {
     /// The native SQL Server cache owns these handle and generation fields.
-    pub(crate) const ENGINE: crate::EngineId = crate::Engine::Mssql;
+    pub(crate) const ENGINE: crate::EngineId = crate::engine_ids::MSSQL;
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]

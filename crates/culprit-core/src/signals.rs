@@ -24,7 +24,7 @@ pub fn plan_row_bytes(plan: &Plan) -> Option<f64> {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
 #[ts(export)]
 #[derive(crate::EngineOwners)]
-#[engine_owners(fixed = crate::engines::admission_ids::YUGABYTE)]
+#[engine_owners(fixed = crate::engines::yugabyte::ID)]
 pub struct DocdbMetrics {
     pub read_requests: Option<f64>,
     pub write_requests: Option<f64>,
@@ -64,9 +64,7 @@ pub struct DocdbIndex {
 }
 
 #[cfg(feature = "telemetry")]
-mod file_kind;
-#[cfg(feature = "telemetry")]
-pub use file_kind::FileKind;
+pub use culprit_model::FileKind;
 
 #[cfg(feature = "telemetry")]
 mod telemetry_signals {
@@ -581,7 +579,7 @@ mod telemetry_signals {
             self.row_lock_waits + self.page_lock_waits
         }
 
-        fn has_counter_owner(&self, engine: crate::Engine, observed_at: &str) -> bool {
+        fn has_counter_owner(&self, engine: crate::EngineId, observed_at: &str) -> bool {
             known_index_counter_owner(self.source_owner.as_ref(), &self.reset)
                 && index_reset_at_or_before(&self.reset, observed_at)
                 && self.source_owner.as_ref().is_some_and(|owner| owner.engine == engine)
@@ -702,8 +700,8 @@ mod telemetry_signals {
                 .filter_map(|(key, i)| {
                     let c = i.contention.as_ref()?;
                     let now = after.get(&key)?.contention.as_ref()?;
-                    if !c.has_counter_owner(previous.server.engine, &previous.taken_at)
-                        || !now.has_counter_owner(current.server.engine, &current.taken_at)
+                    if !c.has_counter_owner(previous.server.engine.clone(), &previous.taken_at)
+                        || !now.has_counter_owner(current.server.engine.clone(), &current.taken_at)
                         || !c.same_counter_generation(now)
                         || !c.valid_lock_counts()
                         || !now.valid_lock_counts()
@@ -971,21 +969,21 @@ mod telemetry_signals {
         tables
             .into_iter()
             .filter_map(|(key, indexes)| {
-                Some((key, escalation_points(snapshot.server.engine, &snapshot.taken_at, indexes.into_iter())?))
+                Some((key, escalation_points(snapshot.server.engine.clone(), &snapshot.taken_at, indexes.into_iter())?))
             })
             .collect()
     }
 
     fn escalation_table(snapshot: &Snapshot, key: &str) -> Option<BTreeMap<String, IndexEscalationCounts>> {
         escalation_points(
-            snapshot.server.engine,
+            snapshot.server.engine.clone(),
             &snapshot.taken_at,
             snapshot.indexes.iter().filter(|index| escalation_table_key(&index.schema, &index.table) == key),
         )
     }
 
     fn escalation_points<'a>(
-        engine: crate::Engine,
+        engine: crate::EngineId,
         observed_at: &str,
         indexes: impl Iterator<Item = &'a crate::IndexStat>,
     ) -> Option<BTreeMap<String, IndexEscalationCounts>> {

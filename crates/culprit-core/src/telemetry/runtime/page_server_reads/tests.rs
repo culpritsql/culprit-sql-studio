@@ -114,7 +114,7 @@ fn derived_plan_statistics_cannot_choose_a_last_or_pool_native_standard_deviatio
 fn original_runtime() -> (CollectionDescription, RuntimeMeasurement) {
     let source = CollectionDescription {
         target: crate::DatabaseIdentity {
-            engine: crate::Engine::Mssql,
+            engine: crate::engine_ids::MSSQL,
             location: crate::DatabaseLocation::Server { host: "fixture.invalid".into(), port: 1433, instance: None },
             database: "app".into(),
             incarnation: Some("native-logical-database".into()),
@@ -196,7 +196,7 @@ fn capture() -> CaptureIdentity {
 
 #[test]
 fn canonical_export_rejects_known_conflicting_capabilities_before_any_receipt_can_be_issued() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let (source, row) = original_runtime();
     let capture = capture();
     let record = TelemetryRecord::QueryRuntime(row);
@@ -242,7 +242,7 @@ fn canonical_export_rejects_known_conflicting_capabilities_before_any_receipt_ca
 
 #[test]
 fn canonical_export_preserves_native_null_zero_missing_and_unknown_as_distinct_original_states() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let (mut source, mut row) = original_runtime();
     let capture = capture();
     row.page_server_reads = Some(Box::new(PageServerReadStatistics {

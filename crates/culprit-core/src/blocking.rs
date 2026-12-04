@@ -456,7 +456,6 @@ fn advice(profile: &crate::Profile, kind: HeadKind, head: &str, wait_type: Optio
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Engine;
 
     fn session(id: &str, state: &str, blocked_by: Option<&str>) -> Session {
         Session {
@@ -508,7 +507,7 @@ mod tests {
         let mut expected = [0, 1, 1, 2, 3, 4].into_iter().map(|index| answers[index]);
         let sessions = [session("41", "idle in transaction", None), session("42", "suspended", Some("41"))];
         let locks = [lock("42")];
-        for owner in crate::builtin_roster().engines() {
+        for owner in culprit_portable_roster::builtin_roster().engines() {
             let scoped = analyze_in(owner.spec(), &sessions, &locks, &[]).unwrap();
             assert_eq!(format!("{:?}", serde_json::to_value(scoped).unwrap()), expected.next().unwrap());
         }
@@ -517,14 +516,14 @@ mod tests {
 
     #[test]
     fn a_running_head_is_named_by_its_statement() {
-        let roster = crate::builtin_roster();
+        let roster = culprit_portable_roster::builtin_roster();
         // MySQL's process list says "Query" for every statement; the statement's first keyword says what it is.
         let mut head = session("114", "running", None);
         head.command = Some("Query".into());
         head.sql = Some("select sleep(40)".into());
         let waiter = session("115", "suspended", Some("114"));
         let b = crate::blocking::analyze_in(
-            crate::test_support::engine(&roster, &Engine::Mysql).spec(),
+            crate::test_support::engine(&roster, &crate::engine_ids::MYSQL).spec(),
             &[head.clone(), waiter.clone()],
             &[lock("115")],
             &[],
@@ -535,7 +534,7 @@ mod tests {
         head.command = Some("UPDATE".into());
         head.sql = None;
         let b = crate::blocking::analyze_in(
-            crate::test_support::engine(&roster, &Engine::Mssql).spec(),
+            crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).spec(),
             &[head, waiter],
             &[lock("115")],
             &[],
@@ -546,10 +545,10 @@ mod tests {
 
     #[test]
     fn nobody_waiting_is_no_blocking() {
-        let roster = crate::Roster::new([Engine::Mssql]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
         assert!(
             crate::blocking::analyze_in(
-                crate::test_support::engine(&roster, &Engine::Mssql).spec(),
+                crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).spec(),
                 &[session("51", "running", None)],
                 &[],
                 &[]
@@ -560,7 +559,7 @@ mod tests {
 
     #[test]
     fn an_idle_head_with_a_tree_of_waiters() {
-        let roster = crate::Roster::new([Engine::Mssql]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
         let sessions = [
             session("57", "sleeping", None),
             session("61", "suspended", Some("57")),
@@ -569,7 +568,7 @@ mod tests {
             session("80", "running", None),
         ];
         let b = crate::blocking::analyze_in(
-            crate::test_support::engine(&roster, &Engine::Mssql).spec(),
+            crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).spec(),
             &sessions,
             &[lock("61"), lock("70")],
             &[],
@@ -589,9 +588,9 @@ mod tests {
 
     #[test]
     fn a_blocker_this_login_cannot_see() {
-        let roster = crate::Roster::new([Engine::Postgres]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
         let b = crate::blocking::analyze_in(
-            crate::test_support::engine(&roster, &Engine::Postgres).spec(),
+            crate::test_support::engine(&roster, &crate::engine_ids::POSTGRES).spec(),
             &[session("61", "active", Some("99"))],
             &[],
             &[],
@@ -604,9 +603,9 @@ mod tests {
 
     #[test]
     fn a_cycle_still_gets_a_head() {
-        let roster = crate::Roster::new([Engine::Mssql]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
         let b = crate::blocking::analyze_in(
-            crate::test_support::engine(&roster, &Engine::Mssql).spec(),
+            crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).spec(),
             &[session("61", "suspended", Some("62")), session("62", "suspended", Some("61"))],
             &[],
             &[],
@@ -618,8 +617,8 @@ mod tests {
 
     #[test]
     fn an_unqualified_owner_who_is_also_waiting_keeps_every_topology_edge() {
-        let roster = crate::Roster::new([Engine::Postgres]).unwrap();
-        let postgres_profile = crate::test_support::engine(&roster, &Engine::Postgres).spec();
+        let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
+        let postgres_profile = crate::test_support::engine(&roster, &crate::engine_ids::POSTGRES).spec();
         let mut intermediate = session("20", "active", Some("30"));
         intermediate.command = Some("DELETE".into());
         intermediate.sql = Some("DELETE FROM private_old_request".into());
@@ -655,8 +654,8 @@ mod tests {
 
     #[test]
     fn an_unqualified_cycle_head_keeps_topology_but_cannot_supply_old_sql_or_timing_context() {
-        let roster = crate::Roster::new([Engine::Postgres]).unwrap();
-        let postgres_profile = crate::test_support::engine(&roster, &Engine::Postgres).spec();
+        let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
+        let postgres_profile = crate::test_support::engine(&roster, &crate::engine_ids::POSTGRES).spec();
         let mut old = session("10", "active", Some("20"));
         old.command = Some("DELETE".into());
         old.sql = Some("DELETE FROM private_old_request".into());
@@ -679,7 +678,7 @@ mod tests {
 
     #[test]
     fn qualified_nodes_carry_the_exact_original_session_without_a_later_lookup() {
-        let roster = crate::Roster::new([Engine::Postgres]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
         let mut head = session("20", "active", None);
         head.sql = Some("SELECT qualified_original".into());
         head.application = Some("qualified-program".into());
@@ -687,7 +686,7 @@ mod tests {
         let waiter = session("10", "active", Some("20"));
         let mut sessions = [head.clone(), waiter.clone()];
         let blocking = crate::blocking::analyze_in(
-            crate::test_support::engine(&roster, &Engine::Postgres).spec(),
+            crate::test_support::engine(&roster, &crate::engine_ids::POSTGRES).spec(),
             &sessions,
             &[lock("10")],
             &[],
@@ -703,7 +702,7 @@ mod tests {
 
     #[test]
     fn repeated_session_ids_never_choose_a_context_or_double_count_a_waiter() {
-        let roster = crate::Roster::new([Engine::Postgres]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
         let mut head = session("20", "active", None);
         head.sql = Some("SELECT first_request".into());
         let mut replacement = head.clone();
@@ -712,7 +711,7 @@ mod tests {
         for repeated in [head.clone(), replacement] {
             let sessions = [head.clone(), repeated, waiter.clone(), waiter.clone()];
             let blocking = crate::blocking::analyze_in(
-                crate::test_support::engine(&roster, &Engine::Postgres).spec(),
+                crate::test_support::engine(&roster, &crate::engine_ids::POSTGRES).spec(),
                 &sessions,
                 &[],
                 &[],
@@ -730,7 +729,7 @@ mod tests {
 
     #[test]
     fn conflicting_parent_rows_preserve_each_edge_without_counting_one_waiter_twice() {
-        let roster = crate::Roster::new([Engine::Postgres]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
         let sessions = [
             session("30", "active", None),
             session("10", "active", Some("30")),
@@ -738,7 +737,7 @@ mod tests {
             session("20", "active", Some("30")),
         ];
         let blocking = crate::blocking::analyze_in(
-            crate::test_support::engine(&roster, &Engine::Postgres).spec(),
+            crate::test_support::engine(&roster, &crate::engine_ids::POSTGRES).spec(),
             &sessions,
             &[],
             &[],
@@ -758,7 +757,7 @@ mod tests {
 
     #[test]
     fn a_repeated_waiter_under_separate_heads_is_counted_once_across_chains() {
-        let roster = crate::Roster::new([Engine::Postgres]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
         let sessions = [
             session("30", "active", None),
             session("40", "active", None),
@@ -766,7 +765,7 @@ mod tests {
             session("20", "active", Some("40")),
         ];
         let blocking = crate::blocking::analyze_in(
-            crate::test_support::engine(&roster, &Engine::Postgres).spec(),
+            crate::test_support::engine(&roster, &crate::engine_ids::POSTGRES).spec(),
             &sessions,
             &[],
             &[],
@@ -810,7 +809,7 @@ mod tests {
     // Every lock and every kind of head, word for word, on every engine: the messages come from locales/en.json.
     #[test]
     fn chains_say_who_blocks_in_english() {
-        let roster = crate::builtin_roster();
+        let roster = culprit_portable_roster::builtin_roster();
         let mut out = Vec::new();
         for mode in ["S", "U", "X", "IS", "IU", "IX", "SIX", "SCH_S", "SCH_M", "BU", "RangeS_S", "Z"] {
             let wait = format!("LCK_M_{mode}");
@@ -834,7 +833,13 @@ mod tests {
         let on = LockWait { object: Some("shop.orders".into()), mode: None, resource: None, ..lock("1") };
         out.push(format!("object only: {}", lock_phrase(None, Some(&on)).unwrap()));
         // These fixtures use backend session IDs and relational row-lock graphs.
-        for engine in [Engine::Mssql, Engine::Postgres, Engine::Yugabyte, Engine::Mysql, Engine::Sqlite] {
+        for engine in [
+            crate::engine_ids::MSSQL,
+            crate::engine_ids::POSTGRES,
+            crate::engine_ids::YUGABYTE,
+            crate::engine_ids::MYSQL,
+            crate::engine_ids::SQLITE,
+        ] {
             for state in ["sleeping", "idle in transaction", "running", "dormant"] {
                 for (elapsed, waiters, wait) in
                     [(Some(48_000.0), 1, "LCK_M_S"), (None, 2, "LCK_M_X"), (None, 1, "PAGELATCH")]

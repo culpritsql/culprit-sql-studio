@@ -13,6 +13,8 @@ pub mod connection_security;
 pub mod deadlock;
 pub mod dialect;
 pub mod engines;
+pub use culprit_model::{Engine, EngineId, ResolvedEngine};
+pub use engines::ids as engine_ids;
 pub mod export;
 pub mod finding;
 pub mod fingerprint;
@@ -57,6 +59,7 @@ pub use connection::{
     AuthKind, ConnectionAttempt, ConnectionEndpoint, ConnectionSpec, ConnectionTransport, SshConfig,
     aws_iam_host_allowed, aws_region_valid, expand_home, is_local_host, transport_error,
 };
+pub use connection_security::ConnectionSecuritySpecExt;
 pub use connection_security::route::describe_connection_security;
 #[cfg(not(target_family = "wasm"))]
 pub use connection_security::{
@@ -74,8 +77,8 @@ pub use engines::{
     WriteLog, WriteRows, ysql_session_target,
 };
 pub use engines::{
-    EngineAccess, EngineRefusal, PlanPolicy, ResolveResult, ResolvedConnection, ResolvedEngine, ResolvedServer, Roster,
-    RosterBuildError, builtin_roster,
+    EngineAccess, EngineRefusal, PlanPolicy, ResolveResult, ResolvedConnection, ResolvedServer, Roster,
+    RosterBuildError,
 };
 pub use engines::{NativeEngineSpec, native_spec};
 #[cfg(feature = "telemetry")]

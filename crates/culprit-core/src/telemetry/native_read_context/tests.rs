@@ -1,13 +1,13 @@
 use super::*;
 use crate::telemetry::MssqlDataset;
-use crate::{Engine, SourceState};
+use crate::{EngineId, SourceState};
 
 pub(in crate::telemetry) fn read_context() -> NativeReadContext {
     NativeReadContext {
-        target: DatabaseIdentity::server(Engine::Mssql, "owned-db", "owned.invalid", 1433, None).into(),
+        target: DatabaseIdentity::server(crate::engine_ids::MSSQL, "owned-db", "owned.invalid", 1433, None).into(),
         partition: SourcePartition::InstanceLocal {
             member: Some(SharedResourceIdentity {
-                engine: Engine::Mssql,
+                engine: crate::engine_ids::MSSQL,
                 kind: SharedResourceKind::Instance,
                 namespace: NativeIdentity::new("owned-machine"),
                 native: NativeIdentity::new("owned-instance"),
@@ -103,7 +103,7 @@ fn invalid_targets_member_namespace_and_observation_clocks_cannot_qualify_a_read
     assert!(!invalid_target.has_qualified_local_owner());
     let mut wrong_engine = original.clone();
     let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut wrong_engine.partition else { panic!() };
-    member.engine = Engine::Postgres;
+    member.engine = crate::engine_ids::POSTGRES;
     assert!(!wrong_engine.is_valid());
     for until in
         ["2020-01-01T11:59:59Z", "2020-01-01T12:00:01", "2020-02-30T12:00:01Z", "2020-01-01T12:00:01.0000000001Z"]

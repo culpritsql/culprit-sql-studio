@@ -184,7 +184,7 @@ fn prior_point_authentication_cannot_be_replaced_by_another_canonical_source_or_
         [(&continuation.previous, point), (&continuation.previous, point)]
     ));
     let mut wrong = trial.point_source.clone();
-    wrong.target = DatabaseIdentity::server(Engine::Postgres, "other", "fixture.invalid", 5432, None).into();
+    wrong.target = DatabaseIdentity::server(crate::engine_ids::POSTGRES, "other", "fixture.invalid", 5432, None).into();
     assert!(!focus.matches_prerequisite_input(&source, &row, &wrong, [(&continuation.previous, point)]));
 }
 

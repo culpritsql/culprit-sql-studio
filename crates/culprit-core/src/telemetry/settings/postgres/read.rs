@@ -1,6 +1,6 @@
 //! One read cohort owns native values and their acquisition; display strings cannot restore that ownership.
 use super::*;
-use crate::{DatabaseIdentity, Engine, Snapshot};
+use crate::{DatabaseIdentity, EngineId, Snapshot};
 use std::collections::BTreeSet;
 
 const MAX_POSTGRES_SETTINGS_READ: usize = 1_000;
@@ -72,7 +72,7 @@ impl PostgresConfigurationAdvice {
 impl PostgresSettingsRead {
     pub fn is_valid(&self) -> bool {
         let mut names = BTreeSet::new();
-        self.settings_context.is_valid_for(Engine::Postgres)
+        self.settings_context.is_valid_for(crate::engine_ids::POSTGRES)
             && self.settings_context.format == NativeSettingsFormat::PostgresSettings
             && self.observations.len() <= MAX_POSTGRES_SETTINGS_READ
             && self.observations.iter().all(|observation| {
@@ -88,7 +88,7 @@ impl PostgresSettingsRead {
                 PostgresSettingsAcquisition::Unqualified { before, after, .. } => [before, after]
                     .into_iter()
                     .flatten()
-                    .all(|context| context.is_valid() && context.target.engine() == Engine::Postgres),
+                    .all(|context| context.is_valid() && context.target.engine() == crate::engine_ids::POSTGRES),
             }
     }
 
@@ -156,7 +156,7 @@ impl PostgresSettingsRead {
 fn qualified_context(context: &NativeReadContext) -> bool {
     context.has_qualified_local_owner()
         && context.target.database().is_some()
-        && context.target.engine() == Engine::Postgres
+        && context.target.engine() == crate::engine_ids::POSTGRES
         && matches!(&context.partition, SourcePartition::InstanceLocal { member: Some(member), .. }
             if member.kind == SharedResourceKind::Instance)
 }
@@ -165,7 +165,7 @@ impl Snapshot {
     /// Only this provider's explicit cohort can qualify primary-maintenance settings. The display list,
     /// the probe's standby setting and the collector's read-only session are independent observations.
     pub fn postgres_configuration(&self) -> Option<PostgresConfigurationAdvice> {
-        if self.server.engine != Engine::Postgres {
+        if self.server.engine != crate::engine_ids::POSTGRES {
             return None;
         }
         Some(match crate::facts::postgres::settings_read(self) {

@@ -347,7 +347,7 @@ pub fn correlate_in(
     events: Vec<ChangeEvent>,
     engine: crate::ResolvedEngine,
 ) -> crate::Result<()> {
-    crate::EngineAccess::admitted(engine).require_owner(changes.engine)?;
+    crate::EngineAccess::admitted(engine).require_owner(&changes.engine)?;
     correlate_for_grammar(changes, events, engine.grammar());
     Ok(())
 }
@@ -534,14 +534,14 @@ fn clip(text: &str, max: usize) -> String {
 mod tests {
     use super::*;
     use crate::changes::{CompareOptions, Period, PeriodData, PeriodStats, PlanPeriods, QueryPeriods};
-    use crate::model::{Engine, TimelineSource};
+    use crate::model::{EngineId, TimelineSource};
 
     fn stats(runs: f64, mean: f64) -> PeriodStats {
         PeriodStats::new(runs, runs * mean)
     }
 
     fn changes(queries: Vec<QueryPeriods>) -> Changes {
-        let roster = crate::Roster::new([Engine::Postgres]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
         let mut recent_total = PeriodStats::default();
         let mut baseline_total = PeriodStats::default();
         for q in &queries {
@@ -563,7 +563,7 @@ mod tests {
         };
         crate::changes::compare_in(
             "shop",
-            crate::test_support::engine(&roster, &Engine::Postgres),
+            crate::test_support::engine(&roster, &crate::engine_ids::POSTGRES),
             data,
             &CompareOptions::default(),
         )
@@ -596,7 +596,7 @@ mod tests {
             r#"Changes { connection: "shop", engine: Sqlite, source: Scans, population: None, baseline: Period { start: "2026-10-11T08:00:00Z", end: "2026-10-11T12:00:00Z" }, recent: Period { start: "2026-10-11T12:00:00Z", end: "2026-10-11T16:00:00Z" }, baseline_total: PeriodStats { executions: 100.0, total_ms: 200.0, mean_ms: 2.0, min_ms: None, max_ms: None }, recent_total: PeriodStats { executions: 100.0, total_ms: 8000.0, mean_ms: 80.0, min_ms: None, max_ms: None }, baseline_coverage: 1.0, min_executions: 10.0, threshold: 1.5, summary: "Database time per hour rose 40×: 50 ms → 2.0 s. 1 query got slower. Around then: an index change.", queries: [QueryChange { query_id: "orders", text: "SELECT id FROM shop.orders", object_name: None, status: Regressed, baseline: Some(PeriodStats { executions: 100.0, total_ms: 200.0, mean_ms: 2.0, min_ms: None, max_ms: None }), recent: Some(PeriodStats { executions: 100.0, total_ms: 8000.0, mean_ms: 80.0, min_ms: None, max_ms: None }), ratio: Some(40.0), impact_ms: 7800.0, recent_share: 1.0, plan_switch: None, same_plan: false, headline: "Got 40× slower (2.0 ms → 80 ms per run). Around then: Index ix was dropped from shop.orders between the Sun 11:00 UTC and 12:15 UTC scans (this query uses shop.orders).", reason: None, context: [EventLink { event: "index:shop.orders.ix:2026-10-11T12:15:00Z", why: "this query uses shop.orders", strong: true }] }], unchanged: 0, notes: [], periods_from_scans: None, events: [ChangeEvent { id: "index:shop.orders.ix:2026-10-11T12:15:00Z", kind: Index, source: Scans, action: Some(Dropped), at: "2026-10-11T12:15:00Z", after: Some("2026-10-11T11:00:00Z"), until: None, title: LocalizedText { text: "Index ix was dropped from shop.orders", source: None }, detail: None, table: Some("shop.orders"), object: None, minor: false, by: None, job_execution: None }] }"#,
             r#"Changes { connection: "shop", engine: Clickhouse, source: Scans, population: None, baseline: Period { start: "2026-10-11T08:00:00Z", end: "2026-10-11T12:00:00Z" }, recent: Period { start: "2026-10-11T12:00:00Z", end: "2026-10-11T16:00:00Z" }, baseline_total: PeriodStats { executions: 100.0, total_ms: 200.0, mean_ms: 2.0, min_ms: None, max_ms: None }, recent_total: PeriodStats { executions: 100.0, total_ms: 8000.0, mean_ms: 80.0, min_ms: None, max_ms: None }, baseline_coverage: 1.0, min_executions: 10.0, threshold: 1.5, summary: "Database time per hour rose 40×: 50 ms → 2.0 s. 1 query got slower. Around then: an index change.", queries: [QueryChange { query_id: "orders", text: "SELECT id FROM shop.orders", object_name: None, status: Regressed, baseline: Some(PeriodStats { executions: 100.0, total_ms: 200.0, mean_ms: 2.0, min_ms: None, max_ms: None }), recent: Some(PeriodStats { executions: 100.0, total_ms: 8000.0, mean_ms: 80.0, min_ms: None, max_ms: None }), ratio: Some(40.0), impact_ms: 7800.0, recent_share: 1.0, plan_switch: None, same_plan: false, headline: "Got 40× slower (2.0 ms → 80 ms per run). Around then: Index ix was dropped from shop.orders between the Sun 11:00 UTC and 12:15 UTC scans (this query uses shop.orders).", reason: None, context: [EventLink { event: "index:shop.orders.ix:2026-10-11T12:15:00Z", why: "this query uses shop.orders", strong: true }] }], unchanged: 0, notes: [], periods_from_scans: None, events: [ChangeEvent { id: "index:shop.orders.ix:2026-10-11T12:15:00Z", kind: Index, source: Scans, action: Some(Dropped), at: "2026-10-11T12:15:00Z", after: Some("2026-10-11T11:00:00Z"), until: None, title: LocalizedText { text: "Index ix was dropped from shop.orders", source: None }, detail: None, table: Some("shop.orders"), object: None, minor: false, by: None, job_execution: None }] }"#,
         ].into_iter();
-        let roster = crate::builtin_roster();
+        let roster = culprit_portable_roster::builtin_roster();
         for owner in roster.engines() {
             let mut scoped = changes(vec![query(
                 "orders",
@@ -619,11 +619,12 @@ mod tests {
             r#"Changes { connection: "shop", engine: Mysql, source: Scans, population: None, baseline: Period { start: "2026-10-11T08:00:00Z", end: "2026-10-11T12:00:00Z" }, recent: Period { start: "2026-10-11T12:00:00Z", end: "2026-10-11T16:00:00Z" }, baseline_total: PeriodStats { executions: 100.0, total_ms: 200.0, mean_ms: 2.0, min_ms: None, max_ms: None }, recent_total: PeriodStats { executions: 100.0, total_ms: 8000.0, mean_ms: 80.0, min_ms: None, max_ms: None }, baseline_coverage: 1.0, min_executions: 10.0, threshold: 1.5, summary: "Database time per hour rose 40×: 50 ms → 2.0 s. 1 query got slower. Around then: an index change.", queries: [QueryChange { query_id: "orders", text: "SELECT id FROM `shop`.`orders`", object_name: None, status: Regressed, baseline: Some(PeriodStats { executions: 100.0, total_ms: 200.0, mean_ms: 2.0, min_ms: None, max_ms: None }), recent: Some(PeriodStats { executions: 100.0, total_ms: 8000.0, mean_ms: 80.0, min_ms: None, max_ms: None }), ratio: Some(40.0), impact_ms: 7800.0, recent_share: 1.0, plan_switch: None, same_plan: false, headline: "Got 40× slower (2.0 ms → 80 ms per run). Around then: Index ix was dropped from shop.orders between the Sun 11:00 UTC and 12:15 UTC scans (this query uses shop.orders).", reason: None, context: [EventLink { event: "index:shop.orders.ix:2026-10-11T12:15:00Z", why: "this query uses shop.orders", strong: true }] }], unchanged: 0, notes: [], periods_from_scans: None, events: [ChangeEvent { id: "index:shop.orders.ix:2026-10-11T12:15:00Z", kind: Index, source: Scans, action: Some(Dropped), at: "2026-10-11T12:15:00Z", after: Some("2026-10-11T11:00:00Z"), until: None, title: LocalizedText { text: "Index ix was dropped from shop.orders", source: None }, detail: None, table: Some("shop.orders"), object: None, minor: false, by: None, job_execution: None }] }"#,
             r#"Changes { connection: "shop", engine: Mssql, source: Scans, population: None, baseline: Period { start: "2026-10-11T08:00:00Z", end: "2026-10-11T12:00:00Z" }, recent: Period { start: "2026-10-11T12:00:00Z", end: "2026-10-11T16:00:00Z" }, baseline_total: PeriodStats { executions: 100.0, total_ms: 200.0, mean_ms: 2.0, min_ms: None, max_ms: None }, recent_total: PeriodStats { executions: 100.0, total_ms: 8000.0, mean_ms: 80.0, min_ms: None, max_ms: None }, baseline_coverage: 1.0, min_executions: 10.0, threshold: 1.5, summary: "Database time per hour rose 40×: 50 ms → 2.0 s. 1 query got slower. Around then: an index change.", queries: [QueryChange { query_id: "orders", text: "SELECT id FROM [shop].[orders]", object_name: None, status: Regressed, baseline: Some(PeriodStats { executions: 100.0, total_ms: 200.0, mean_ms: 2.0, min_ms: None, max_ms: None }), recent: Some(PeriodStats { executions: 100.0, total_ms: 8000.0, mean_ms: 80.0, min_ms: None, max_ms: None }), ratio: Some(40.0), impact_ms: 7800.0, recent_share: 1.0, plan_switch: None, same_plan: false, headline: "Got 40× slower (2.0 ms → 80 ms per run). Around then: Index ix was dropped from shop.orders between the Sun 11:00 UTC and 12:15 UTC scans (this query uses shop.orders).", reason: None, context: [EventLink { event: "index:shop.orders.ix:2026-10-11T12:15:00Z", why: "this query uses shop.orders", strong: true }] }], unchanged: 0, notes: [], periods_from_scans: None, events: [ChangeEvent { id: "index:shop.orders.ix:2026-10-11T12:15:00Z", kind: Index, source: Scans, action: Some(Dropped), at: "2026-10-11T12:15:00Z", after: Some("2026-10-11T11:00:00Z"), until: None, title: LocalizedText { text: "Index ix was dropped from shop.orders", source: None }, detail: None, table: Some("shop.orders"), object: None, minor: false, by: None, job_execution: None }] }"#,
         ].into_iter();
-        let roster = crate::builtin_roster();
-        let foreign = roster.require(&Engine::Postgres).unwrap();
-        for (engine, text) in
-            [(Engine::Mysql, "SELECT id FROM `shop`.`orders`"), (Engine::Mssql, "SELECT id FROM [shop].[orders]")]
-        {
+        let roster = culprit_portable_roster::builtin_roster();
+        let foreign = roster.require(&crate::engine_ids::POSTGRES).unwrap();
+        for (engine, text) in [
+            (crate::engine_ids::MYSQL, "SELECT id FROM `shop`.`orders`"),
+            (crate::engine_ids::MSSQL, "SELECT id FROM [shop].[orders]"),
+        ] {
             let owner = roster.require(&engine).unwrap();
             let mut initial = changes(vec![query("orders", text, Some(stats(100.0, 2.0)), Some(stats(100.0, 80.0)))]);
             initial.engine = engine;
@@ -655,7 +656,7 @@ mod tests {
 
     #[test]
     fn an_index_dropped_from_the_table_a_query_reads_explains_it() {
-        let roster = crate::builtin_roster();
+        let roster = culprit_portable_roster::builtin_roster();
         let mut c = changes(vec![
             query(
                 "orders",
@@ -695,7 +696,7 @@ mod tests {
 
     #[test]
     fn throttling_explains_slower_runs_with_the_same_plan_only() {
-        let roster = crate::builtin_roster();
+        let roster = culprit_portable_roster::builtin_roster();
         let mut same = query("same", "SELECT 1 FROM t", Some(stats(100.0, 2.0)), Some(stats(100.0, 9.0)));
         same.plans = vec![PlanPeriods {
             id: "a".into(),
@@ -737,7 +738,7 @@ mod tests {
     // come from locales/en.json.
     #[test]
     fn events_say_what_changed_in_english() {
-        let roster = crate::builtin_roster();
+        let roster = culprit_portable_roster::builtin_roster();
         let at = "2026-10-11T12:00:00Z";
         let kinds = [
             EventKind::Mark,
@@ -872,7 +873,7 @@ Database time per hour rose 4.5×: 50 ms → 225 ms. 1 query got slower. Around 
 
     #[test]
     fn events_after_the_change_dont_explain_it() {
-        let roster = crate::builtin_roster();
+        let roster = culprit_portable_roster::builtin_roster();
         let mut q = query("q", "SELECT * FROM orders", Some(stats(100.0, 2.0)), Some(stats(100.0, 9.0)));
         q.plans = vec![
             PlanPeriods { id: "a".into(), baseline: Some(stats(100.0, 2.0)), ..Default::default() },
@@ -899,7 +900,7 @@ Database time per hour rose 4.5×: 50 ms → 225 ms. 1 query got slower. Around 
 
     #[test]
     fn imported_native_events_are_visible_but_cannot_establish_query_cause_by_overlap_or_object_name() {
-        let roster = crate::builtin_roster();
+        let roster = culprit_portable_roster::builtin_roster();
         let mut changes =
             changes(vec![query("q", "SELECT * FROM orders", Some(stats(100.0, 2.0)), Some(stats(100.0, 9.0)))]);
         let mut imported = ChangeEvent::new(
@@ -924,7 +925,7 @@ Database time per hour rose 4.5×: 50 ms → 225 ms. 1 query got slower. Around 
 
     #[test]
     fn new_queries_line_up_with_deploys_and_procedures_with_their_queries() {
-        let roster = crate::builtin_roster();
+        let roster = culprit_portable_roster::builtin_roster();
         let mut proc = query("proc", "EXEC dbo.GetOrders @id", Some(stats(100.0, 2.0)), Some(stats(100.0, 9.0)));
         proc.object_name = Some("dbo.GetOrders".into());
         let mut c = changes(vec![query("new", "SELECT * FROM invoices", None, Some(stats(400.0, 3.0))), proc]);

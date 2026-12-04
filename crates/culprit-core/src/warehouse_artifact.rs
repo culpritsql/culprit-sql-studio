@@ -1,6 +1,6 @@
 //! Explicit archive detail from returned original references, never a native login or arbitrary path.
 use crate::{
-    Engine, IncidentDatabaseSelector, Plan, PublishedResourceSelector, Result, WindowNativeClock,
+    EngineId, IncidentDatabaseSelector, Plan, PublishedResourceSelector, Result, WindowNativeClock,
     collected_analysis::{CollectedEvidenceMetrics, EvidenceGap},
     telemetry::*,
 };
@@ -170,7 +170,7 @@ pub struct WarehouseDefinitionArtifact {
 #[derive(crate::EngineOwners)]
 pub struct WarehouseArtifactRecord {
     pub reference: DiagnosticEvidenceRef,
-    pub engine: Engine,
+    pub engine: EngineId,
     pub scope: WarehouseArtifactScope,
     pub source: String,
     pub native_clock: WindowNativeClock,

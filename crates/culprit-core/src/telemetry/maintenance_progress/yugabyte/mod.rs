@@ -1,7 +1,7 @@
 //! Native YugabyteDB YSQL index-backfill progress counters.
 use super::*;
 
-pub(super) const ENGINE: crate::Engine = crate::Engine::Yugabyte;
+pub(super) const ENGINE: crate::EngineId = crate::engine_ids::YUGABYTE;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, Default)]
 #[serde(deny_unknown_fields)]

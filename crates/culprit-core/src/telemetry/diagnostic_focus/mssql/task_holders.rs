@@ -33,7 +33,7 @@ pub fn analyze_diagnostic_page_task_holders(
         return Err(crate::locate_error!(invalid()));
     }
     let row = &rows[0];
-    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageTaskHolders(
+    let crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageTaskHolders(
         point,
     ))) = &row.observation.body
     else {

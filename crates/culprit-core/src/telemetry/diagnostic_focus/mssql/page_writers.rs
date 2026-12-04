@@ -32,7 +32,7 @@ pub fn analyze_diagnostic_page_writers(
         || rows.len() != snapshot.records as usize
         || rows.len() > 1
         || rows.iter().any(|row| {
-            !matches!(&row.observation.body, crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitWriters(point))) if focus.accepts_observation(&context, point))
+            !matches!(&row.observation.body, crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitWriters(point))) if focus.accepts_observation(&context, point))
         })
         || intent.is_some_and(|intent| !intent.matches_result_source(source))
     {
@@ -97,7 +97,7 @@ fn apply_writer_result(
         episode.issue = Some(DiagnosticAnalysisIssue::EvidenceUnavailable);
         return;
     };
-    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitWriters(
+    let crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitWriters(
         point,
     ))) = &row.observation.body
     else {

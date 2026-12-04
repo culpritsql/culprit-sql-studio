@@ -46,7 +46,7 @@ fn row(point: MssqlChangeFeedObservation) -> TelemetryRecord {
     TelemetryRecord::Operational(crate::Observation::sample(
         point.source(),
         point.key().unwrap(),
-        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlChangeFeed(
+        crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlChangeFeed(
             Box::new(point),
         ))),
     ))
@@ -70,7 +70,8 @@ fn either_documented_permission_preserves_false_null_and_unknown_separately() {
 }
 #[test]
 fn original_change_feed_cannot_borrow_cdc_dataset_other_vendor_member_reset_or_native_clock() {
-    let roster = crate::Roster::new([crate::Engine::Mssql, crate::Engine::Postgres]).unwrap();
+    let roster =
+        culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL, crate::engine_ids::POSTGRES]).unwrap();
     let original = point();
     let valid = source(&original);
     let capture = CaptureIdentity { observation_id: "change-feed-original".into(), revision: None };
@@ -95,11 +96,11 @@ fn original_change_feed_cannot_borrow_cdc_dataset_other_vendor_member_reset_or_n
             }
             "vendor" => {
                 let CollectionTarget::Database(db) = &mut s.target else { unreachable!() };
-                db.engine = crate::Engine::Postgres;
+                db.engine = crate::engine_ids::POSTGRES;
                 let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut s.partition else {
                     unreachable!()
                 };
-                member.engine = crate::Engine::Postgres;
+                member.engine = crate::engine_ids::POSTGRES;
                 p.context.target = s.target.clone();
                 p.context.partition = s.partition.clone();
             }
@@ -125,11 +126,11 @@ fn original_change_feed_cannot_borrow_cdc_dataset_other_vendor_member_reset_or_n
         let bad = TelemetryRecord::Operational(crate::Observation::sample(
             p.source(),
             format!("change-feed:{}:{}", p.source(), p.position),
-            crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlChangeFeed(
-                Box::new(p),
-            ))),
+            crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
+                crate::facts::MssqlFact::MssqlChangeFeed(Box::new(p)),
+            )),
         ));
-        let owner_id = if mutation == "vendor" { crate::Engine::Postgres } else { crate::Engine::Mssql };
+        let owner_id = if mutation == "vendor" { crate::engine_ids::POSTGRES } else { crate::engine_ids::MSSQL };
         if mutation == "vendor" {
             let owner = roster.require(&s.target.engine()).unwrap();
             let native = bad.for_export(&s, owner.spec()).expect_err(mutation);

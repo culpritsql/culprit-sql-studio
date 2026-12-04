@@ -1,12 +1,13 @@
 use super::*;
-use crate::{DatabaseIdentity, Engine, MeasurementScope};
+use crate::{DatabaseIdentity, EngineId, MeasurementScope};
 
 fn execution(writable: bool) -> NativeReadContext {
     NativeReadContext {
-        target: DatabaseIdentity::server(Engine::Postgres, "shop", "private-route.invalid", 5432, None).into(),
+        target: DatabaseIdentity::server(crate::engine_ids::POSTGRES, "shop", "private-route.invalid", 5432, None)
+            .into(),
         partition: SourcePartition::InstanceLocal {
             member: Some(SharedResourceIdentity {
-                engine: Engine::Postgres,
+                engine: crate::engine_ids::POSTGRES,
                 kind: SharedResourceKind::Instance,
                 namespace: NativeIdentity::new("42").qualified("kind", "postgres-system-identifier"),
                 native: NativeIdentity::new("127.0.0.1").qualified("port", "5432"),
@@ -192,7 +193,7 @@ fn final_original_serde_preserves_native_context_and_public_or_pending_shapes_do
 }
 #[test]
 fn settings_rows_stay_in_the_same_declared_stream_and_scope() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let mut completion = completion(true);
     let SourceCompletion::Snapshot { snapshot, .. } = &mut completion else { panic!() };
     snapshot.records = 1;

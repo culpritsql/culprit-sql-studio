@@ -89,7 +89,7 @@ impl MysqlEventsMetadata {
         self.matches_snapshot(snapshot)
             && source.source == MYSQL_SCHEDULED_EVENTS_SOURCE
             && source.continuity == SourceContinuity::Unverified
-            && owner.target.engine() == crate::Engine::Mysql
+            && owner.target.engine() == crate::engine_ids::MYSQL
             && owner.target.database().is_some()
             && owner.has_qualified_local_owner()
             && matches!(&owner.partition,SourcePartition::InstanceLocal{member:Some(member),..} if member.kind==SharedResourceKind::Instance)
@@ -227,7 +227,7 @@ impl MysqlEventsSnapshot {
         }
         let mut keys = BTreeSet::new();
         self.observations.iter().all(|row| {
-            let crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(
+            let crate::ObservationBody::EngineId(crate::facts::EngineFact::Mysql(
                 crate::facts::MysqlFact::MysqlScheduledEvent(event),
             )) = &row.body
             else {

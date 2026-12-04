@@ -1,6 +1,6 @@
 use super::*;
 use crate::telemetry::MssqlDataset;
-use crate::{Engine, MeasurementScope};
+use crate::{EngineId, MeasurementScope};
 use serde_json::json;
 
 fn observation() -> MssqlOutOfMemoryObservation {
@@ -34,7 +34,7 @@ fn observation() -> MssqlOutOfMemoryObservation {
 
 fn resource(kind: SharedResourceKind) -> SharedResourceIdentity {
     SharedResourceIdentity {
-        engine: Engine::Mssql,
+        engine: crate::engine_ids::MSSQL,
         kind,
         namespace: NativeIdentity::new("native-resource-namespace"),
         native: NativeIdentity::new("native-resource"),
@@ -200,12 +200,12 @@ fn identical_retained_rows_remain_distinct_only_within_their_capture_positions()
 
 #[test]
 fn operational_record_identity_keeps_capture_separate_from_local_native_time() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let native = observation();
     let record = TelemetryRecord::Operational(crate::Observation::sample(
         crate::source_id::MEMORY_FAILURES,
         native.key().unwrap(),
-        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlOutOfMemory(
+        crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlOutOfMemory(
             Box::new(native.clone()),
         ))),
     ));
@@ -226,7 +226,7 @@ fn operational_record_identity_keeps_capture_separate_from_local_native_time() {
     .unwrap();
     assert_ne!(first.record_id, next.record_id, "the buffer snapshot is not an exactly-once event feed");
     let TelemetryRecord::Operational(row) = first.record else { panic!() };
-    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlOutOfMemory(
+    let crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlOutOfMemory(
         restored,
     ))) = row.body
     else {
@@ -237,21 +237,21 @@ fn operational_record_identity_keeps_capture_separate_from_local_native_time() {
 
 #[test]
 fn native_keys_and_declared_source_membership_authenticate_embedded_memory_failure_rows() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let native = observation();
     let mut row = crate::Observation::sample(
         crate::source_id::MEMORY_FAILURES,
         native.key().unwrap(),
-        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlOutOfMemory(
+        crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlOutOfMemory(
             Box::new(native),
         ))),
     );
     assert!(row.is_valid());
     row.key = observation().key().unwrap();
     let changed_key = {
-        let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlOutOfMemory(
-            native,
-        ))) = &mut row.body
+        let crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
+            crate::facts::MssqlFact::MssqlOutOfMemory(native),
+        )) = &mut row.body
         else {
             panic!()
         };
@@ -305,13 +305,13 @@ fn hosting_scope_never_falls_back_to_the_selected_database() {
     assert!(!captured.is_valid());
     captured.scope = MeasurementScope::Pool;
     assert!(captured.is_valid());
-    captured.resource.as_mut().unwrap().engine = Engine::Postgres;
+    captured.resource.as_mut().unwrap().engine = crate::engine_ids::POSTGRES;
     assert!(!captured.is_valid());
 }
 
 #[test]
 fn sharing_hides_physical_pool_identity_without_changing_native_memory_failure_evidence() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let mut captured = snapshot(vec![observation()]);
     captured.scope = MeasurementScope::Pool;
     let mut pool = resource(SharedResourceKind::Pool);

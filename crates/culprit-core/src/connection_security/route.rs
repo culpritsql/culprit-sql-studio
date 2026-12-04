@@ -43,7 +43,7 @@ pub fn describe_connection_security(
 ) -> ConnectionSecurityInfo {
     let requires_verified_tls = requires_verified_tls(spec);
     let (default_mode, _) = route_default(security, spec);
-    let raw = security.raw_mode_options(spec).next().map(|(_, value)| value);
+    let raw = security.raw_mode_options(&spec.options).next().map(|(_, value)| value);
     let requested = raw.and_then(|value| security.raw_mode(value));
     let mode = raw.map(|value| requested.map_or_else(|| value.to_owned(), |mode| mode.value.clone()));
     let trust_server_certificate =
@@ -75,11 +75,25 @@ pub(super) enum CertificateRefusal {
     UnsupportedOptions,
 }
 
-impl ConnectionSecuritySpec {
+/// Route checks that combine portable TLS metadata with the connection being opened.
+pub trait ConnectionSecuritySpecExt {
+    #[cfg(not(target_family = "wasm"))]
+    fn validate_route(&self, spec: &ConnectionSpec) -> Result<()>;
+
+    fn validate_certificate_options(
+        &self,
+        mode: Option<&ConnectionSecurityMode>,
+        ca: Option<&str>,
+        hostname: Option<&str>,
+        trust_override: bool,
+    ) -> Result<()>;
+}
+
+impl ConnectionSecuritySpecExt for ConnectionSecuritySpec {
     /// Check the route's effective TLS policy using this descriptor, preserving its raw options.
     #[cfg(not(target_family = "wasm"))]
-    pub fn validate_route(&self, spec: &ConnectionSpec) -> Result<()> {
-        let mode = self.resolve_raw_mode(spec)?;
+    fn validate_route(&self, spec: &ConnectionSpec) -> Result<()> {
+        let mode = super::raw_mode::resolve_raw_mode(self, spec)?;
         let trust_override = self.trust_certificate_option.as_deref().and_then(|key| spec.flag(key)).unwrap_or(false);
         let hostname = self.hostname_option.as_deref().and_then(|key| spec.option(key));
         // A native client can receive a raw path as supplied, including a whitespace-only filename.
@@ -90,7 +104,7 @@ impl ConnectionSecuritySpec {
 
     /// Check that the selected mode can honour the supplied certificate options.
     /// A native connector can pass the mode it decoded into its own configuration.
-    pub fn validate_certificate_options(
+    fn validate_certificate_options(
         &self,
         mode: Option<&ConnectionSecurityMode>,
         ca: Option<&str>,
@@ -116,18 +130,22 @@ impl ConnectionSecuritySpec {
         } else {
             return Ok(());
         };
-        Err(self.certificate_refusal(refusal, mode))
+        Err(certificate_refusal(self, refusal, mode))
     }
+}
 
-    fn certificate_refusal(&self, _refusal: CertificateRefusal, _mode: Option<&ConnectionSecurityMode>) -> Error {
-        let error = Error::invalid(t!("core.connection_security.unsupported_certificate_options"));
-        #[cfg(not(target_family = "wasm"))]
-        let error = match super::refusal_hint::hint(self, _refusal, _mode) {
-            Some(hint) => error.with_hint(hint),
-            None => error,
-        };
-        error
-    }
+fn certificate_refusal(
+    _security: &ConnectionSecuritySpec,
+    _refusal: CertificateRefusal,
+    _mode: Option<&ConnectionSecurityMode>,
+) -> Error {
+    let error = Error::invalid(t!("core.connection_security.unsupported_certificate_options"));
+    #[cfg(not(target_family = "wasm"))]
+    let error = match super::refusal_hint::hint(_security, _refusal, _mode) {
+        Some(hint) => error.with_hint(hint),
+        None => error,
+    };
+    error
 }
 
 #[cfg(not(target_family = "wasm"))]

@@ -1,7 +1,7 @@
 use super::*;
 pub(crate) fn instance_source(rows: usize) -> CollectionDescription {
     let instance = SharedResourceIdentity {
-        engine: Engine::Mssql,
+        engine: crate::engine_ids::MSSQL,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("controlled-native-server"),
         native: NativeIdentity::new("controlled-native-member"),
@@ -70,14 +70,15 @@ fn instance_member_conditions_require_the_same_exact_shared_native_frame_and_can
 }
 #[test]
 fn member_rows_and_server_headers_refuse_cross_target_member_role_epoch_population_and_ordinary_database_promotion() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     for case in ["database", "member", "role", "epoch", "population", "node", "ordinary-other", "ordinary-request"] {
         let mut source = instance_source(1);
         let mut actor = request("42");
         actor.scope = ActivityScopeBasis::InstanceMember;
         match case {
             "database" => {
-                source.target = DatabaseIdentity::server(Engine::Mssql, "sample", "fixture.invalid", 1433, None).into()
+                source.target =
+                    DatabaseIdentity::server(crate::engine_ids::MSSQL, "sample", "fixture.invalid", 1433, None).into()
             }
             "member" => {
                 let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut source.partition else {

@@ -1,6 +1,5 @@
 //! Performance Schema metadata tickets are observations, not an exposed native wait-for queue.
 use super::*;
-use crate::Engine;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(deny_unknown_fields)]
@@ -168,7 +167,7 @@ impl MysqlMetadataLockPoint {
         &self.subject == key || self.tickets.iter().any(|ticket| ticket.actor.as_ref() == Some(key))
     }
     pub fn accepts_source(&self, source: &CollectionDescription) -> bool {
-        source.target.engine() == Engine::Mysql
+        source.target.engine() == crate::engine_ids::MYSQL
             && source
                 .observation
                 .metadata_lock_context()

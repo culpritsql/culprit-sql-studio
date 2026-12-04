@@ -157,7 +157,7 @@ impl NativeReadContext {
     /// establish continuous ownership or capacity between reads.
     pub fn contains_instance_point(
         &self,
-        engine: crate::Engine,
+        engine: crate::EngineId,
         instance_id: &str,
         epoch: &str,
         observed_at: &str,

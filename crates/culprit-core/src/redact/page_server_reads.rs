@@ -62,7 +62,7 @@ mod tests {
 
     #[test]
     fn sharing_removes_private_lookup_identity_and_keeps_exact_statistics_idempotently() {
-        let roster = crate::builtin_roster();
+        let roster = culprit_portable_roster::builtin_roster();
         let original = original();
         assert!(first_summary(&original).is_valid());
         let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
@@ -80,7 +80,7 @@ mod tests {
 
     #[test]
     fn redaction_does_not_repair_invalid_original_statistics_or_identity() {
-        let roster = crate::builtin_roster();
+        let roster = culprit_portable_roster::builtin_roster();
         for invalid_identity in [true, false] {
             let mut original = original();
             let plan = original

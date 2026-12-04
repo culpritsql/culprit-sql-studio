@@ -33,7 +33,7 @@ pub(in crate::telemetry::source_read) fn retains_query_compilation_record(
         TelemetryRecord::Operational(crate::Observation {
             source,
             body:
-                crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+                crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
                     crate::facts::MssqlFact::MssqlQueryCompilation(point),
                 )),
             ..
@@ -46,7 +46,7 @@ pub(in crate::telemetry::source_read) fn retains_query_compilation_record(
 pub(in crate::telemetry::source_read) fn cleanup_attention(row: &TelemetryRecord) -> bool {
     let TelemetryRecord::Operational(crate::Observation {
         body:
-            crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlCleanupHorizon(
+            crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlCleanupHorizon(
                 horizon,
             ))),
         ..

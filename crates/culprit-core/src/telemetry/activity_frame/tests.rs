@@ -1,6 +1,6 @@
 mod instance;
 use super::*;
-use crate::{DatabaseIdentity, Engine, MeasurementScope};
+use crate::{DatabaseIdentity, EngineId, MeasurementScope};
 pub(crate) use instance::instance_source;
 
 pub(crate) fn request(id: &str) -> ActivityObservation {
@@ -9,7 +9,7 @@ pub(crate) fn request(id: &str) -> ActivityObservation {
 
 pub(crate) fn source(rows: usize) -> CollectionDescription {
     CollectionDescription {
-        target: DatabaseIdentity::server(Engine::Mssql, "sample", "fixture.invalid", 1433, None).into(),
+        target: DatabaseIdentity::server(crate::engine_ids::MSSQL, "sample", "fixture.invalid", 1433, None).into(),
         partition: SourcePartition::Target,
         source: "original-activity".into(),
         continuity: SourceContinuity::Unverified,
@@ -29,7 +29,7 @@ pub(crate) fn source(rows: usize) -> CollectionDescription {
 }
 
 pub(crate) fn references(source: &CollectionDescription, rows: &[ActivityObservation]) -> Vec<DiagnosticEvidenceRef> {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let capture = CaptureIdentity {
         observation_id: "original-activity-capture".into(),
         revision: Some(CaptureRevision {
@@ -140,7 +140,8 @@ fn original_header_and_complete_record_receipts_are_validated_without_authentica
         };
         match field {
             "database" => {
-                changed.target = DatabaseIdentity::server(Engine::Mssql, "other", "fixture.invalid", 1433, None).into()
+                changed.target =
+                    DatabaseIdentity::server(crate::engine_ids::MSSQL, "other", "fixture.invalid", 1433, None).into()
             }
             "bounds" => native.observed_until = "2026-11-13T09:00:00Z".into(),
             "source" => changed.source = "another-source".into(),
@@ -180,7 +181,7 @@ pub(crate) fn idle_connection() -> ActivityObservation {
 
 #[test]
 fn ordinary_canonical_export_retains_idle_connection_and_authenticates_the_same_original_body() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let original = idle_connection();
     let mut source = source(1);
     let SourceObservation::Activity { snapshot: header, header: None, scope: None } = &mut source.observation else {

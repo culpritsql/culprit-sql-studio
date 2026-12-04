@@ -147,7 +147,7 @@ mod tests {
 
     #[test]
     fn every_engine_keeps_filters_inside_a_bounded_read() {
-        let roster = crate::builtin_roster();
+        let roster = culprit_portable_roster::builtin_roster();
         for fixture_owner in roster.engines() {
             let engine = fixture_owner.id();
             for filter in [
@@ -167,7 +167,7 @@ mod tests {
 
     #[test]
     fn predicates_cannot_escape_into_statements_or_remove_the_limit() {
-        let roster = crate::builtin_roster();
+        let roster = culprit_portable_roster::builtin_roster();
         for fixture_owner in roster.engines() {
             let engine = fixture_owner.id();
             for filter in [
@@ -188,7 +188,7 @@ mod tests {
 
     #[test]
     fn catalog_identifiers_keep_their_leading_and_trailing_spaces() {
-        let roster = crate::builtin_roster();
+        let roster = culprit_portable_roster::builtin_roster();
         for fixture_owner in roster.engines() {
             let engine = fixture_owner.id();
             let mut options = options("");
@@ -205,7 +205,7 @@ mod tests {
 
     #[test]
     fn identifiers_are_quoted_and_limits_are_bounded() {
-        let roster = crate::builtin_roster();
+        let roster = culprit_portable_roster::builtin_roster();
         for fixture_owner in roster.engines() {
             let mut options = options("");
             options.table = "odd\"`]table".into();

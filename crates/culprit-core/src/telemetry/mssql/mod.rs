@@ -109,19 +109,19 @@ pub use triggers::*;
 pub use tuning::*;
 pub use worker_starvation::*;
 
-pub(in crate::telemetry) fn settings_acquisition_uses_execution_partition(engine: crate::Engine) -> bool {
-    engine == crate::Engine::Mssql
+pub(in crate::telemetry) fn settings_acquisition_uses_execution_partition(engine: crate::EngineId) -> bool {
+    engine == crate::engine_ids::MSSQL
 }
 
-pub(in crate::telemetry) fn supports_database_local_catalog_owner(engine: crate::Engine) -> bool {
-    engine == crate::Engine::Mssql
+pub(in crate::telemetry) fn supports_database_local_catalog_owner(engine: crate::EngineId) -> bool {
+    engine == crate::engine_ids::MSSQL
 }
 
 pub(in crate::telemetry) fn supports_process_cpu_subject(subject: &CollectionSubject) -> bool {
     matches!(
         subject,
         CollectionSubject::Shared { resource }
-            if resource.engine == crate::Engine::Mssql && resource.kind == SharedResourceKind::Instance
+            if resource.engine == crate::engine_ids::MSSQL && resource.kind == SharedResourceKind::Instance
     )
 }
 
@@ -136,7 +136,7 @@ pub(in crate::telemetry) fn is_valid_source_snapshot_selection(
             || matches!(
                 subject,
                 CollectionSubject::Shared { resource }
-                    if resource.engine == crate::Engine::Mssql && resource.kind == SharedResourceKind::Pool
+                    if resource.engine == crate::engine_ids::MSSQL && resource.kind == SharedResourceKind::Pool
             ))
 }
 
@@ -144,7 +144,7 @@ pub(in crate::telemetry) fn forbids_pool_wait_counters(target: &CollectionTarget
     matches!(
         target,
         CollectionTarget::Shared(pool)
-            if pool.engine == crate::Engine::Mssql && pool.kind == SharedResourceKind::Pool
+            if pool.engine == crate::engine_ids::MSSQL && pool.kind == SharedResourceKind::Pool
     )
 }
 
@@ -159,7 +159,7 @@ pub(in crate::telemetry) fn supports_unidentified_member_database_events(
             (
                 CollectionTarget::Database(database),
                 SourcePartition::InstanceLocal { member: None, epoch: Some(_) }
-            ) if database.engine == crate::Engine::Mssql && database.incarnation.is_some()
+            ) if database.engine == crate::engine_ids::MSSQL && database.incarnation.is_some()
         )
 }
 

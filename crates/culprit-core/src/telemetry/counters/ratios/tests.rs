@@ -153,7 +153,7 @@ fn malformed_duplicate_or_unbounded_declarations_fail_original_model_validation(
 
 #[test]
 fn sharing_preserves_typed_pairing_and_exact_values_without_private_native_labels_or_property_transcripts() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let mut point = sample();
     point.identity.id = "private-cache-source-identity".into();
     point.identity.qualifiers.insert("private-qualifier-key".into(), "private-native-endpoint".into());
@@ -192,7 +192,7 @@ fn sharing_preserves_typed_pairing_and_exact_values_without_private_native_label
 
 #[test]
 fn sharing_does_not_repair_a_malformed_original_pair_or_hide_its_failure_as_empty_health() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let mut point = sample();
     point.ratios[0].base = Some("private-forged-input".into());
     let mut snapshot: crate::Snapshot =

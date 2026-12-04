@@ -21,7 +21,7 @@ impl CacheEntryMemoryFocus {
         let mut entries = BTreeMap::new();
         self.context.has_qualified_local_owner()
             && matches!(self.context.target, CollectionTarget::Database(_))
-            && self.context.target.engine() == crate::Engine::Mssql
+            && self.context.target.engine() == crate::engine_ids::MSSQL
             && !self.statements.is_empty()
             && self.statements.len() <= MAX_CACHE_ENTRY_STATEMENTS
             && self.statements.iter().all(|statement| {

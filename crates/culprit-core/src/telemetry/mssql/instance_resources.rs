@@ -174,7 +174,7 @@ impl MssqlInstanceResourceObservation {
     pub fn matches_context(&self, context: &NativeReadContext) -> bool {
         self.is_valid()
             && context.is_valid()
-            && matches!(&context.target, CollectionTarget::Shared(resource) if resource.engine == crate::Engine::Mssql && resource.kind == SharedResourceKind::Instance)
+            && matches!(&context.target, CollectionTarget::Shared(resource) if resource.engine == crate::engine_ids::MSSQL && resource.kind == SharedResourceKind::Instance)
             && ObservationBounds::new(&context.observed_from, &context.observed_until)
                 .is_some_and(|bounds| bounds.contains(&self.observed_at))
     }
@@ -224,7 +224,7 @@ impl InstanceResourceRead {
         let retained = u32::from(self.observation.is_some());
         self.context.is_valid()
             && self.context.native().is_none_or(|context| {
-                matches!(&context.target, CollectionTarget::Shared(resource) if resource.engine == crate::Engine::Mssql && resource.kind == SharedResourceKind::Instance)
+                matches!(&context.target, CollectionTarget::Shared(resource) if resource.engine == crate::engine_ids::MSSQL && resource.kind == SharedResourceKind::Instance)
             })
             && self.source.source == INSTANCE_RESOURCES_SOURCE
             && self.source.is_valid()
@@ -262,7 +262,7 @@ impl InstanceResourceRead {
                 if !row.is_valid() {
                     return Err(crate::locate_error!(invalid()));
                 }
-                let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+                let crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
                     crate::facts::MssqlFact::MssqlInstanceResources(point),
                 )) = &row.body
                 else {

@@ -56,4 +56,4 @@ impl MysqlErrorLogObservation {
     }
 }
 
-native_failure_snapshot!(MysqlErrorLogSnapshot, MysqlErrorLogObservation, crate::Engine::Mysql, |_| {});
+native_failure_snapshot!(MysqlErrorLogSnapshot, MysqlErrorLogObservation, crate::engine_ids::MYSQL, |_| {});

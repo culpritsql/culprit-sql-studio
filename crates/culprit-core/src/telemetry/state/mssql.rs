@@ -166,7 +166,7 @@ impl MssqlDataset {
             Self::NumaNodes if !matches!(&row.body, crate::ObservationBody::CounterSet(sample) if numa_node_candidate(sample)) => {
                 Ok(false)
             }
-            Self::Cdc | Self::ChangeFeed if !matches!(&row.body, crate::ObservationBody::Engine(fact) if fact.is_change_capture_sample()) => {
+            Self::Cdc | Self::ChangeFeed if !matches!(&row.body, crate::ObservationBody::EngineId(fact) if fact.is_change_capture_sample()) => {
                 Ok(false)
             }
             _ => unscoped_operational_row_fits(row, source),

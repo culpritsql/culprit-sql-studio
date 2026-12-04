@@ -60,7 +60,7 @@ impl WorkerStarvationAnswer {
         }
         let TelemetryRecord::Operational(crate::Observation {
             body:
-                crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+                crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
                     crate::facts::MssqlFact::MssqlWorkerStarvation(point),
                 )),
             ..
@@ -99,7 +99,7 @@ impl WorkerStarvationAnswer {
             && execution.matches_original_context(&self.basis_context)
             && ObservationBounds::new(&self.basis_context.observed_until, &self.result_context.observed_from).is_some()
             && self.worker_scope.is_valid()
-            && self.worker_scope.engine == crate::Engine::Mssql
+            && self.worker_scope.engine == crate::engine_ids::MSSQL
             && matches!(&self.result_context.partition,SourcePartition::InstanceLocal{member:Some(member),epoch:Some(_)} if member==&self.worker_scope)
             && ObservationBounds::new(&self.result_context.observed_from, &self.result_context.observed_until)
                 .is_some_and(|bounds| bounds.contains(&self.observed_at))

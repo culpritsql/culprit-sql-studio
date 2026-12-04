@@ -9,7 +9,7 @@ pub(super) fn condition_from_record(
     let (DiagnosticSourceKind::ClickHouseOperational, TelemetryRecord::Operational(row)) = (source_kind, record) else {
         return None;
     };
-    let crate::ObservationBody::Engine(crate::facts::EngineFact::Clickhouse(
+    let crate::ObservationBody::EngineId(crate::facts::EngineFact::Clickhouse(
         crate::facts::ClickhouseFact::Observation(point),
     )) = &row.body
     else {
@@ -31,14 +31,14 @@ pub(super) fn operational_point_is_consistent(
     match (&scope.target, &scope.partition) {
         (CollectionTarget::Shared(node), SourcePartition::InstanceLocal { member: Some(member), epoch: Some(_) }) => {
             node == member
-                && node.engine == crate::Engine::Clickhouse
+                && node.engine == crate::engine_ids::CLICKHOUSE
                 && node.kind == SharedResourceKind::Node
                 && scope.source == CLICKHOUSE_NODE_SOURCE
                 && scope.measurement_scope == crate::MeasurementScope::Node
                 && matches!(condition, DiagnosticOriginalCondition::ClickHouse { incident, .. } if incident.is_shared_node())
         }
         (CollectionTarget::Database(db), SourcePartition::Target) => {
-            db.engine == crate::Engine::Clickhouse
+            db.engine == crate::engine_ids::CLICKHOUSE
                 && matches!(condition, DiagnosticOriginalCondition::ClickHouse { incident, .. } if !incident.is_shared_node())
                 && db.incarnation.is_some()
                 && scope.measurement_scope == crate::MeasurementScope::Database
@@ -61,6 +61,6 @@ pub(super) fn is_operational_snapshot(source: &CollectionDescription, dataset: S
                         ..
                     }
                 )))
-        && source.target.engine() == crate::Engine::Clickhouse
+        && source.target.engine() == crate::engine_ids::CLICKHOUSE
         && is_clickhouse_operational_source(&source.source)
 }

@@ -1,16 +1,16 @@
 use super::*;
 use crate::telemetry::MssqlDataset;
-use crate::{DatabaseIdentity, Engine, SourceState};
+use crate::{DatabaseIdentity, EngineId, SourceState};
 const LOCAL: &str = "91487244-730d-4b83-8e49-d482241c7288";
 const REMOTE: &str = "11111111-1111-1111-1111-111111111111";
 pub(crate) fn source() -> CollectionDescription {
-    let mut database = DatabaseIdentity::server(Engine::Mssql, "app", "owned.invalid", 1433, None);
+    let mut database = DatabaseIdentity::server(crate::engine_ids::MSSQL, "app", "owned.invalid", 1433, None);
     database.incarnation = Some("logical-original".into());
     CollectionDescription {
         target: database.into(),
         partition: SourcePartition::InstanceLocal {
             member: Some(SharedResourceIdentity {
-                engine: Engine::Mssql,
+                engine: crate::engine_ids::MSSQL,
                 kind: SharedResourceKind::Node,
                 namespace: NativeIdentity::new("logical-original").qualified("kind", "azure-sql-logical-database"),
                 native: NativeIdentity::new(LOCAL).qualified("kind", "azure-sql-hyperscale-replica"),
@@ -53,7 +53,7 @@ fn point() -> MssqlHyperscaleReplica {
 fn row(point: MssqlHyperscaleReplica) -> ReplicationObservation {
     ReplicationObservation {
         source: MSSQL_HYPERSCALE_REPLICAS_SOURCE.into(),
-        fact: ReplicationFact::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::HyperscaleReplica(
+        fact: ReplicationFact::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::HyperscaleReplica(
             Box::new(point),
         ))),
     }
@@ -86,7 +86,7 @@ fn original_replication_header_admits_only_the_matching_bounded_snapshot_request
 }
 #[test]
 fn topology_preserves_remote_database_ids_nullable_edges_unknown_codes_and_original_header() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let original = source();
     for variant in ["remote", "local", "local-null-id", "null", "future", "zero"] {
         let mut point = point();
@@ -185,7 +185,7 @@ fn topology_original_requires_qualified_native_header_not_a_generic_row_derived_
             }
             "engine" => {
                 let CollectionTarget::Database(database) = &mut original.target else { panic!() };
-                database.engine = Engine::Postgres;
+                database.engine = crate::engine_ids::POSTGRES;
             }
             "database" => {
                 let SourceObservation::Snapshot {

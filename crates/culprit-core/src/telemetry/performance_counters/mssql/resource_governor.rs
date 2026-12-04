@@ -163,7 +163,7 @@ impl MssqlResourceGovernorCounterSet<'_> {
         sample
             .properties
             .get(PERFORMANCE_COUNTER_CLOCK_PROPERTY)
-            .is_some_and(|at| context.contains_instance_point(crate::Engine::Mssql, instance, epoch, at))
+            .is_some_and(|at| context.contains_instance_point(crate::engine_ids::MSSQL, instance, epoch, at))
     }
 }
 enum Observer<'a> {

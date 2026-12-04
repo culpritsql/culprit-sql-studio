@@ -80,7 +80,7 @@ impl MssqlWorkloadGroupTempdbObservation {
 
     pub(in crate::telemetry) fn matches_context(&self, context: &NativeReadContext) -> bool {
         context.has_qualified_local_owner()
-            && context.target.engine() == crate::Engine::Mssql
+            && context.target.engine() == crate::engine_ids::MSSQL
             && context.target.database().is_some()
             && matches!(&context.partition, SourcePartition::InstanceLocal { member: Some(member), .. }
                 if member.kind == SharedResourceKind::Instance)

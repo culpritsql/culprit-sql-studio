@@ -1,5 +1,4 @@
 use super::*;
-use crate::Engine;
 
 const SOURCE: &str = crate::source_id::SESSION_MEMORY;
 const INSTANCE_UUID: &str = "b4571c74-3001-4000-8000-000000000001";
@@ -33,7 +32,7 @@ fn snapshot() -> SessionMemorySnapshot {
         observed_from: "2026-11-13T10:00:00.100000Z".into(),
         observed_until: "2026-11-13T10:00:00.900000Z".into(),
         resource: SharedResourceIdentity {
-            engine: Engine::Mysql,
+            engine: crate::engine_ids::MYSQL,
             kind: SharedResourceKind::Instance,
             namespace: NativeIdentity::new("mysql-server").qualified("server_uuid", INSTANCE_UUID),
             native: NativeIdentity::new(INSTANCE_UUID),
@@ -56,7 +55,7 @@ fn exact_native_allocations_zero_and_unknown_survive_the_operational_wire_contra
     let encoded = serde_json::to_string(&record).unwrap();
     let decoded: TelemetryRecord = serde_json::from_str(&encoded).unwrap();
     assert_eq!(decoded, record);
-    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::SessionMemory(
+    let crate::ObservationBody::EngineId(crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::SessionMemory(
         roundtrip,
     ))) = record_fact(&decoded)
     else {
@@ -176,7 +175,7 @@ fn an_operational_wrapper_cannot_substitute_another_source_for_the_native_sessio
 
 #[test]
 fn sharing_session_allocations_sanitizes_physical_identity_in_both_resource_and_observation_references() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let mut original: crate::Snapshot =
         serde_json::from_str(include_str!("../../../../../../fixtures/mysql-demo.json")).unwrap();
     let evidence = snapshot();

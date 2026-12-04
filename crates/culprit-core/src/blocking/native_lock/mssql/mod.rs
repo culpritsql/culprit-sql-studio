@@ -1,6 +1,5 @@
 //! SQL Server reports a blocking SESSION, not its acquiring request or exact locked object/mode.
 use super::*;
-use crate::Engine;
 use crate::blocking::NativeBlockingOwnerContext;
 
 mod object;
@@ -26,7 +25,7 @@ impl MssqlBlockingSessionPoint {
             && self.owners.iter().map(|context| &context.owner).collect::<BTreeSet<_>>().len() == self.owners.len()
     }
     pub fn accepts_source(&self, source: &CollectionDescription) -> bool {
-        source.target.engine() == Engine::Mssql
+        source.target.engine() == crate::engine_ids::MSSQL
             && source.observation.focused_blocking_result().is_some()
             && source.observation.activity().is_some_and(|snapshot| {
                 ObservationBounds::new(&snapshot.observed_from, &snapshot.observed_until)

@@ -1,5 +1,5 @@
 use super::*;
-use crate::{ConnectionOutcomeMetricKind, ConnectionOutcomeObservation, DatabaseIdentity, Engine, MeasurementScope};
+use crate::{ConnectionOutcomeMetricKind, ConnectionOutcomeObservation, DatabaseIdentity, EngineId, MeasurementScope};
 use std::collections::BTreeMap;
 
 fn sample() -> Box<ConnectionOutcomeSnapshot> {
@@ -34,7 +34,7 @@ fn sample() -> Box<ConnectionOutcomeSnapshot> {
     };
     Box::new(ConnectionOutcomeSnapshot {
         target: DatabaseIdentity::server(
-            Engine::Postgres,
+            crate::engine_ids::POSTGRES,
             "fixture",
             "private-native-host",
             5432,
@@ -67,7 +67,7 @@ fn sharing_preserves_native_semantics_and_rates_without_physical_identity_or_pri
 
 #[test]
 fn invalid_original_identity_is_withheld_with_a_stable_visible_gap_when_sharing() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let mut snapshot: crate::Snapshot =
         serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
     let mut read = sample();
@@ -97,7 +97,7 @@ fn invalid_original_identity_is_withheld_with_a_stable_visible_gap_when_sharing(
 
 #[test]
 fn a_forged_public_issue_with_private_arguments_is_still_masked() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let mut snapshot: crate::Snapshot =
         serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
     snapshot.record_unavailable_evidence(
@@ -270,7 +270,7 @@ fn colliding_read(kind: &str) -> Box<ConnectionOutcomeSnapshot> {
 
 #[test]
 fn masking_collisions_withhold_the_carrier_without_overwriting_evidence_and_keep_an_explicit_gap() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     for kind in ["property", "qualifier", "counter", "source", "identity"] {
         let read = colliding_read(kind);
         let original = serde_json::to_value(&read).unwrap();

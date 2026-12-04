@@ -11,16 +11,18 @@ pub(super) fn condition_from_record(
             DiagnosticSourceKind::NativeFailures,
             TelemetryRecord::Operational(crate::Observation {
                 body:
-                    crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
+                    crate::ObservationBody::EngineId(crate::facts::EngineFact::Postgres(
                         crate::facts::PostgresFact::PostgresLog(_),
                     )),
                 ..
             }),
-        ) if source.target.engine() == crate::Engine::Postgres => Some(DiagnosticOriginalCondition::PostgresFailure),
+        ) if source.target.engine() == crate::engine_ids::POSTGRES => {
+            Some(DiagnosticOriginalCondition::PostgresFailure)
+        }
         _ => None,
     }
 }
 
-pub(super) fn supports_retained_or_native_failures(engine: crate::Engine) -> bool {
-    engine == crate::Engine::Postgres
+pub(super) fn supports_retained_or_native_failures(engine: crate::EngineId) -> bool {
+    engine == crate::engine_ids::POSTGRES
 }

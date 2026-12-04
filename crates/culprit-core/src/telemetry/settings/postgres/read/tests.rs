@@ -1,14 +1,14 @@
 use super::*;
 
 fn database() -> DatabaseIdentity {
-    DatabaseIdentity::server(Engine::Postgres, "settings-owner", "fixture.invalid", 5432, None)
+    DatabaseIdentity::server(crate::engine_ids::POSTGRES, "settings-owner", "fixture.invalid", 5432, None)
 }
 fn context(writable: bool) -> NativeReadContext {
     NativeReadContext {
         target: database().into(),
         partition: SourcePartition::InstanceLocal {
             member: Some(SharedResourceIdentity {
-                engine: Engine::Postgres,
+                engine: crate::engine_ids::POSTGRES,
                 kind: SharedResourceKind::Instance,
                 namespace: NativeIdentity::new("settings-system").qualified("kind", "postgres-system-identifier"),
                 native: NativeIdentity::new("settings-member").qualified("port", "5432"),
@@ -99,7 +99,7 @@ fn unknown_changed_and_foreign_acquisition_cannot_borrow_the_flat_value_or_a_pri
     let mut missing_context = serde_json::to_value(original(true)).unwrap();
     missing_context.as_object_mut().unwrap().remove("settings_context");
     assert!(serde_json::from_value::<PostgresSettingsRead>(missing_context).is_err());
-    let foreign = DatabaseIdentity::server(Engine::Postgres, "another-db", "fixture.invalid", 5432, None);
+    let foreign = DatabaseIdentity::server(crate::engine_ids::POSTGRES, "another-db", "fixture.invalid", 5432, None);
     assert!(original(true).configuration(Some(&foreign)).setting("autovacuum").is_none());
     assert!(original(true).configuration(None).setting("autovacuum").is_none());
 }
@@ -138,7 +138,7 @@ fn partial_missing_session_and_duplicate_native_values_remain_explicit_without_e
 
 #[test]
 fn sharing_withholds_native_cohort_and_owner_without_relabeling_display_values_as_authority() {
-    let roster = crate::Roster::new([Engine::Postgres]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
     let mut snapshot: Snapshot =
         serde_json::from_str(include_str!("../../../../../../../fixtures/postgres-demo.json")).unwrap();
     snapshot.identity = Some(database());

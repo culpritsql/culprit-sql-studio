@@ -1,6 +1,6 @@
 //! One native request's work retains event identity, scope and stage parentage, not spill time or a root cause.
 use super::*;
-use crate::Engine;
+use crate::EngineId;
 
 mod clickhouse;
 mod mssql;
@@ -70,7 +70,7 @@ pub(super) fn request_work_fits_source(
 #[allow(clippy::too_many_arguments)]
 pub(super) fn request_work_matches_result(
     valid: bool,
-    engine: Engine,
+    engine: EngineId,
     database: &str,
     actor: &ActivityKey,
     statement_identity: &NativeIdentity,

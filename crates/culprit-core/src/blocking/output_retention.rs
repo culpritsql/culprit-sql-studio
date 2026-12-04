@@ -74,7 +74,7 @@ pub fn output_blocking_in(
     if id != frame.source().target.engine() {
         return Err(invalid_output());
     }
-    output_blocking_for_owner(frame, id)
+    output_blocking_for_owner(frame, id.clone())
 }
 
 fn output_blocking_for_owner(frame: &ActivityFrameEvidence<'_>, id: crate::EngineId) -> Result<OutputBlockingEvidence> {
@@ -239,7 +239,8 @@ fn qualify(
         issues.insert(OutputBlockingIssue::UnknownNativeWait);
         return Ok(None);
     };
-    if crate::native_spec(id).native_wait_mechanism(native) != Some(crate::telemetry::WaitMechanism::ClientResultOutput)
+    if crate::engines::native_spec_for_id(&id).native_wait_mechanism(native)
+        != Some(crate::telemetry::WaitMechanism::ClientResultOutput)
     {
         return Ok(None);
     }

@@ -41,9 +41,9 @@ impl ProviderOperationObservation {
             }
         });
     }
-    pub fn bind_engine(&self, engine: Engine) {
+    pub fn bind_engine(&self, engine: EngineId) {
         self.context.update(|state| {
-            if state.engine.is_some_and(|before| before != engine) {
+            if state.engine.as_ref().is_some_and(|before| before != &engine) {
                 state.gap(ProviderReadGap::InvalidObservation);
             } else {
                 state.engine = Some(engine);

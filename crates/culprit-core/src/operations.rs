@@ -339,7 +339,8 @@ pub struct ClusterHealth {
 }
 
 pub fn compare(previous: &Snapshot, current: &mut Snapshot) {
-    compare_for_owner(previous, current, current.server.engine);
+    let owner = current.server.engine.clone();
+    compare_for_owner(previous, current, owner.clone());
 }
 
 pub fn compare_in(previous: &Snapshot, current: &mut Snapshot, engine: crate::ResolvedEngine) {
@@ -372,7 +373,7 @@ fn compare_for_owner(previous: &Snapshot, current: &mut Snapshot, id: crate::Eng
                 reference: Some(reference.clone()),
             });
     }
-    crate::native_spec(id).compare_engine_observations(previous, current);
+    crate::engines::native_spec_for_id(&id).compare_engine_observations(previous, current);
 }
 
 #[cfg(all(test, feature = "telemetry"))]

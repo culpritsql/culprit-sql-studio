@@ -2,7 +2,7 @@ use super::*;
 
 fn pg_row(input: &CurrentRequestWorkSnapshot) -> &PostgresCopyWorkObservation {
     match &input.observations[0].body {
-        crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
+        crate::ObservationBody::EngineId(crate::facts::EngineFact::Postgres(
             crate::facts::PostgresFact::CurrentRequestWork(point),
         )) => point,
         _ => panic!(),
@@ -11,7 +11,7 @@ fn pg_row(input: &CurrentRequestWorkSnapshot) -> &PostgresCopyWorkObservation {
 
 fn edit_pg_row(input: &mut CurrentRequestWorkSnapshot, f: impl FnOnce(&mut PostgresCopyWorkObservation)) {
     let row = &mut input.observations[0];
-    let crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
+    let crate::ObservationBody::EngineId(crate::facts::EngineFact::Postgres(
         crate::facts::PostgresFact::CurrentRequestWork(point),
     )) = &mut row.body
     else {
@@ -29,9 +29,9 @@ pub(super) fn copy_snapshot() -> CurrentRequestWorkSnapshot {
     input.source = "pg_stat_progress_copy".into();
     input.coverage.source = input.source.clone();
     input.context.target =
-        crate::DatabaseIdentity::server(Engine::Postgres, "sample", "fixture.invalid", 5432, None).into();
+        crate::DatabaseIdentity::server(crate::engine_ids::POSTGRES, "sample", "fixture.invalid", 5432, None).into();
     let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut input.context.partition else { panic!() };
-    member.engine = Engine::Postgres;
+    member.engine = crate::engine_ids::POSTGRES;
     let actor = ActivityKey {
         session: NativeActivityIdentity { id: "42".into(), generation: "2020-01-01T10:00:00.000001Z".into() },
         request: Some(NativeActivityIdentity {
@@ -70,7 +70,7 @@ pub(super) fn copy_snapshot() -> CurrentRequestWorkSnapshot {
 
 #[test]
 fn native_copy_counts_zero_total_and_query_relation_survive_exact_export_and_readback() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let input = copy_snapshot();
     assert!(input.is_valid());
     let recovered: CurrentRequestWorkSnapshot = serde_json::from_slice(&serde_json::to_vec(&input).unwrap()).unwrap();
@@ -102,7 +102,8 @@ fn copy_identity_never_borrows_mysql_or_a_replaced_backend_request_or_database()
         match case {
             "engine" => {
                 input.context.target =
-                    crate::DatabaseIdentity::server(Engine::Mysql, "sample", "fixture.invalid", 3306, None).into()
+                    crate::DatabaseIdentity::server(crate::engine_ids::MYSQL, "sample", "fixture.invalid", 3306, None)
+                        .into()
             }
             "session" => edit_pg_row(&mut input, |point| point.actor.session.id = "43".into()),
             "backend" => edit_pg_row(&mut input, |point| {
@@ -122,7 +123,7 @@ fn copy_identity_never_borrows_mysql_or_a_replaced_backend_request_or_database()
     }
     let mut input = copy_snapshot();
     input.context.target =
-        crate::DatabaseIdentity::server(Engine::Yugabyte, "sample", "fixture.invalid", 5433, None).into();
+        crate::DatabaseIdentity::server(crate::engine_ids::YUGABYTE, "sample", "fixture.invalid", 5433, None).into();
     assert!(!input.is_valid(), "PostgreSQL SQL grammar does not authorize YSQL COPY facts");
 }
 
@@ -190,7 +191,8 @@ fn a_logical_copy_origin_stays_structural_without_receiving_current_member_autho
     let input = copy_snapshot();
     let mut original = focus(&input, SourcePartition::Target);
     assert!(original.is_current_request_work_focus());
-    original.target = crate::DatabaseIdentity::server(Engine::Yugabyte, "sample", "fixture.invalid", 5433, None).into();
+    original.target =
+        crate::DatabaseIdentity::server(crate::engine_ids::YUGABYTE, "sample", "fixture.invalid", 5433, None).into();
     assert!(
         !original.is_current_request_work_focus(),
         "shared SQL grammar does not confer the PostgreSQL COPY profile"

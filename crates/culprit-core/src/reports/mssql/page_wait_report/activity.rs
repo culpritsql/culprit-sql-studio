@@ -110,7 +110,7 @@ fn validate_tasks(source: &CollectionDescription, frame: &ActivityFrameEvidence<
     let context = NativeReadContext::from_snapshot(source)?;
     if !original.is_valid()
         || snapshot.dataset != SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets)
-        || source.target.engine() != crate::Engine::Mssql
+        || source.target.engine() != crate::engine_ids::MSSQL
         || source.target.database().is_none()
         || !source.observation.covers_request()
         || frame.source().captured_range()?.scope_id != original.source_scope_id

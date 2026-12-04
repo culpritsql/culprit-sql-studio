@@ -19,7 +19,7 @@ pub fn tempdb_metadata_memory_owner_is_qualified(context: &NativeReadContext) ->
     context.has_qualified_local_owner()
         && matches!((&context.target, &context.partition),
             (CollectionTarget::Shared(owner), SourcePartition::InstanceLocal { member: Some(member), epoch: Some(_) })
-            if owner == member && owner.engine == crate::Engine::Mssql && owner.kind == SharedResourceKind::Instance)
+            if owner == member && owner.engine == crate::engine_ids::MSSQL && owner.kind == SharedResourceKind::Instance)
 }
 
 /// The native feature point is independent from the later consumer point and from source/body completeness.

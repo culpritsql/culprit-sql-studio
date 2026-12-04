@@ -1,7 +1,7 @@
 //! Source-declared native Settings interpretation; public labels never establish its private read owner.
 use super::*;
 use crate::engines::retained_settings_product_id;
-use crate::{Engine, ServerInfo, Setting};
+use crate::{EngineId, ServerInfo, Setting};
 
 const MAX_NATIVE_VERSION_BYTES: usize = 128;
 
@@ -34,7 +34,7 @@ impl NativeSettingsContext {
         }
         self.normalized_version().is_some()
     }
-    pub fn is_valid_for(&self, engine: Engine) -> bool {
+    pub fn is_valid_for(&self, engine: EngineId) -> bool {
         self.is_valid() && self.format.engine() == engine
     }
     /// Project observed values without applying a role policy. PostgreSQL applicability remains on its
@@ -75,7 +75,7 @@ impl NativeSettingsContext {
         server: &mut ServerInfo,
         profile: impl FnOnce() -> &'static crate::Profile,
     ) -> bool {
-        if !self.is_valid_for(server.engine) {
+        if !self.is_valid_for(server.engine.clone()) {
             return false;
         }
         let Some(version) = self.normalized_version() else { return false };
@@ -91,7 +91,8 @@ impl NativeSettingsContext {
         true
     }
     fn normalized_version(&self) -> Option<String> {
-        crate::native_spec(self.format.engine()).normalize_native_settings_version(self.format, &self.version)
+        crate::engines::native_spec_for_id(&self.format.engine())
+            .normalize_native_settings_version(self.format, &self.version)
     }
 }
 impl NativeSettingsFormat {
@@ -99,7 +100,7 @@ impl NativeSettingsFormat {
         Some(self.engine())
     }
 
-    pub fn engine(self) -> Engine {
+    pub fn engine(self) -> EngineId {
         match self {
             Self::PostgresSettings => super::postgres::SETTINGS_ENGINE,
             Self::MysqlGlobalVariables | Self::MariaDbGlobalVariables => super::mysql::SETTINGS_ENGINE,

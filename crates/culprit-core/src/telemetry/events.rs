@@ -93,7 +93,7 @@ mod tests {
             resources: vec![],
             pattern: DeadlockPattern::Cycle,
         };
-        for owner in crate::builtin_roster().engines() {
+        for owner in culprit_portable_roster::builtin_roster().engines() {
             let mut scoped = event.clone();
             scoped.redact_for_grammar(owner.grammar());
             assert_eq!(format!("{:?}", scoped), expected.next().unwrap(), "{owner:?}");

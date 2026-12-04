@@ -428,8 +428,8 @@ mod tests {
 
     #[test]
     fn database_resource_id_uses_native_incarnation_and_preserves_endpoint_uncertainty() {
-        let mut original = DatabaseIdentity::server(crate::Engine::Mssql, "db", "old.invalid", 1433, None);
-        let mut alias = DatabaseIdentity::server(crate::Engine::Mssql, "renamed", "new.invalid", 1433, None);
+        let mut original = DatabaseIdentity::server(crate::engine_ids::MSSQL, "db", "old.invalid", 1433, None);
+        let mut alias = DatabaseIdentity::server(crate::engine_ids::MSSQL, "renamed", "new.invalid", 1433, None);
         assert_ne!(original.telemetry_id().unwrap(), alias.telemetry_id().unwrap());
         original.incarnation = Some("native-guid".into());
         alias.incarnation = original.incarnation.clone();
@@ -439,9 +439,9 @@ mod tests {
     }
     #[test]
     fn a_local_file_incarnation_does_not_claim_a_global_server_identity() {
-        let mut first = DatabaseIdentity::file(crate::Engine::Sqlite, "sample", "/first/sample.sqlite".into());
+        let mut first = DatabaseIdentity::file(crate::engine_ids::SQLITE, "sample", "/first/sample.sqlite".into());
         first.incarnation = Some("local-file-id".into());
-        let mut second = DatabaseIdentity::file(crate::Engine::Sqlite, "sample", "/second/sample.sqlite".into());
+        let mut second = DatabaseIdentity::file(crate::engine_ids::SQLITE, "sample", "/second/sample.sqlite".into());
         second.incarnation = first.incarnation.clone();
         assert_ne!(first.telemetry_id().unwrap(), second.telemetry_id().unwrap());
         second.location = first.location.clone();
@@ -453,7 +453,7 @@ mod tests {
     };
 
     fn source() -> CollectionDescription {
-        let mut database = DatabaseIdentity::server(crate::Engine::Mssql, "sample", "original.invalid", 1433, None);
+        let mut database = DatabaseIdentity::server(crate::engine_ids::MSSQL, "sample", "original.invalid", 1433, None);
         database.incarnation = Some("native-database-guid".into());
         CollectionDescription {
             partition: crate::telemetry::SourcePartition::Target,
@@ -532,7 +532,7 @@ mod tests {
     }
 
     fn export_runtime(first: Option<&str>, last: Option<&str>) -> crate::Result<ExportedRecord> {
-        let roster = crate::builtin_roster();
+        let roster = culprit_portable_roster::builtin_roster();
         let source = source();
         let TelemetryRecord::QueryWaits(wait) = wait(&source) else { panic!("native identity fixture") };
         let mut key = wait.key;
@@ -609,7 +609,7 @@ mod tests {
 
     #[test]
     fn replay_and_an_endpoint_rename_preserve_ids_with_native_database_identity() {
-        let roster = crate::builtin_roster();
+        let roster = culprit_portable_roster::builtin_roster();
         let source = source();
         let first = ExportedRecord::new_in(
             &source,
@@ -655,7 +655,7 @@ mod tests {
     }
     #[test]
     fn unresolved_measurements_do_not_receive_a_trusted_record_id() {
-        let roster = crate::builtin_roster();
+        let roster = culprit_portable_roster::builtin_roster();
         let source = source();
         let mut record = wait(&source);
         if let TelemetryRecord::QueryWaits(row) = &mut record {

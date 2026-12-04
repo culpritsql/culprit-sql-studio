@@ -9,7 +9,7 @@ pub const MAX_CURRENT_MSSQL_INDEX_ROWS: usize = 10_000;
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
 #[derive(crate::EngineOwners)]
-#[engine_owners(fixed = crate::engines::admission_ids::MSSQL)]
+#[engine_owners(fixed = crate::engines::mssql::ID)]
 pub enum MssqlIndexParentKind {
     Table,
     IndexedView,
@@ -20,7 +20,7 @@ pub enum MssqlIndexParentKind {
 #[serde(deny_unknown_fields)]
 #[ts(export)]
 #[derive(crate::EngineOwners)]
-#[engine_owners(fixed = crate::engines::admission_ids::MSSQL)]
+#[engine_owners(fixed = crate::engines::mssql::ID)]
 pub struct MssqlIndexedViewCatalog {
     /// The existing Indexes acquisition owns tables and views together. This is not an independent source read.
     pub source: crate::SourceOutcome,

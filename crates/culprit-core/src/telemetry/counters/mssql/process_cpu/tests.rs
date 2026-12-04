@@ -2,7 +2,7 @@ use super::*;
 
 fn original() -> (NativeReadContext, NativeCounterSet) {
     let owner = SharedResourceIdentity {
-        engine: crate::Engine::Mssql,
+        engine: crate::engine_ids::MSSQL,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("native-machine"),
         native: NativeIdentity::new("native-instance"),
@@ -107,7 +107,7 @@ fn wrong_units_gauge_reset_duplicate_negative_and_inverted_ticks_never_become_cp
 
 #[test]
 fn original_raw_export_refuses_another_source_even_with_matching_coverage_and_a_changed_process_epoch() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let (context, sample) = original();
     let row = crate::Observation::from_counters(crate::source_id::PROCESSOR_TOPOLOGY, sample).unwrap();
     let source = CollectionDescription {

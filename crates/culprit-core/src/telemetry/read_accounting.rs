@@ -167,11 +167,11 @@ impl ReadTaskOutcome {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Engine;
     #[test]
     fn accounting_keeps_a_fixed_template_budget_and_never_persists_private_literals() {
-        let metrics =
-            ReadMetricsRecorder::with_grammar(crate::builtin_roster().require(&Engine::Mssql).unwrap().grammar());
+        let metrics = ReadMetricsRecorder::with_grammar(
+            culprit_portable_roster::builtin_roster().require(&crate::engine_ids::MSSQL).unwrap().grammar(),
+        );
         let progress = ReadProgress::default();
         for number in 0..100 {
             let id = metrics.begin(&format!("SELECT N'private-metric-canary-{number}'"));

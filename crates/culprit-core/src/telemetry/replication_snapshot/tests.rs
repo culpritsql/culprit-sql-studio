@@ -1,5 +1,5 @@
 use super::*;
-use crate::{Engine, MeasurementScope, SourceState};
+use crate::{EngineId, MeasurementScope, SourceState};
 use std::time::Duration;
 use std::time::SystemTime;
 
@@ -43,7 +43,7 @@ fn snapshot() -> ReplicationSnapshot {
 
 fn source() -> CollectionDescription {
     CollectionDescription {
-        target: DatabaseIdentity::server(Engine::Postgres, "db", "owned.invalid", 5432, None).into(),
+        target: DatabaseIdentity::server(crate::engine_ids::POSTGRES, "db", "owned.invalid", 5432, None).into(),
         partition: SourcePartition::Target,
         source: "replication-state".into(),
         continuity: SourceContinuity::Unverified,

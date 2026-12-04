@@ -114,7 +114,7 @@ impl PlanParameter {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
 #[derive(crate::EngineOwners)]
-#[engine_owners(fixed = crate::engines::admission_ids::MSSQL, validate = Self::validate_admission)]
+#[engine_owners(fixed = crate::engines::mssql::ID, validate = Self::validate_admission)]
 pub struct PlanParameterContext {
     /// The selected actual statement's native cache-use verdict, not a cache lifetime/count inference.
     /// False does not independently prove compilation time, a new incarnation, or harmful reuse.

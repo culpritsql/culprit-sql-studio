@@ -1,14 +1,14 @@
 use super::*;
-use crate::{DatabaseIdentity, Engine, RuntimePopulationMembership};
+use crate::{DatabaseIdentity, EngineId, RuntimePopulationMembership};
 
 fn source() -> CollectionDescription {
     let target: CollectionTarget =
-        DatabaseIdentity::server(Engine::Mssql, "history", "owned.invalid", 1433, None).into();
+        DatabaseIdentity::server(crate::engine_ids::MSSQL, "history", "owned.invalid", 1433, None).into();
     let owner = NativeReadContext {
         target: target.clone(),
         partition: SourcePartition::InstanceLocal {
             member: Some(SharedResourceIdentity {
-                engine: Engine::Mssql,
+                engine: crate::engine_ids::MSSQL,
                 kind: SharedResourceKind::Instance,
                 namespace: NativeIdentity::new("native-machine"),
                 native: NativeIdentity::new("native-instance"),
@@ -142,7 +142,7 @@ fn no_unknown_or_changed_original_owner_can_become_completion_authority() {
             }
             "target" => {
                 after.acquisition_owner.as_mut().unwrap().target =
-                    DatabaseIdentity::server(Engine::Mssql, "other", "owned.invalid", 1433, None).into()
+                    DatabaseIdentity::server(crate::engine_ids::MSSQL, "other", "owned.invalid", 1433, None).into()
             }
             "updateability" => after.acquisition_owner.as_mut().unwrap().database_writable = Some(true),
             "unknown-updateability" => {
@@ -234,7 +234,7 @@ fn observed_membership_cannot_change_original_interval_waits_properties_or_nativ
 }
 #[test]
 fn native_record_ids_payload_hashes_and_original_canonical_rows_survive_only_header_completion() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let before = source();
     let after = finish(&before, observed(&before)).unwrap().unwrap();
     let query = NativeQueryIdentity {
@@ -253,7 +253,7 @@ fn native_record_ids_payload_hashes_and_original_canonical_rows_survive_only_hea
         variant_family: None,
         sql: crate::telemetry::DefinitionPayload::sql_with_grammar(
             "SELECT count_value FROM dbo.native_table",
-            crate::test_support::engine(&roster, &Engine::Mssql).grammar(),
+            crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).grammar(),
         ),
     });
     let runtime = TelemetryRecord::QueryRuntime(RuntimeMeasurement {

@@ -173,7 +173,7 @@ fn tempdb_source() -> CollectionDescription {
 }
 #[test]
 fn operational_rows_require_the_exact_current_header_with_canonical_utc_bounds() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let original = tempdb_source();
     let row = tempdb_row();
     let SourceObservation::Snapshot {
@@ -215,7 +215,7 @@ fn operational_rows_require_the_exact_current_header_with_canonical_utc_bounds()
 }
 #[test]
 fn pool_tempdb_preserves_shared_population_and_exact_native_authority_through_original_and_storage_contracts() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let source = tempdb_source();
     let row = tempdb_row();
     assert!(MssqlPoolOperationalRead { source: source.clone(), observations: vec![row.clone()] }.is_valid());
@@ -246,7 +246,7 @@ fn pool_tempdb_preserves_shared_population_and_exact_native_authority_through_or
 }
 #[test]
 fn a_selected_database_label_different_population_or_missing_pool_authority_cannot_mint_pool_allocation() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let source = tempdb_source();
     for change in 0..7 {
         let mut row = tempdb_row();

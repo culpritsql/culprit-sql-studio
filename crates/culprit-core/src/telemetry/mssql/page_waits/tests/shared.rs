@@ -7,7 +7,7 @@ fn shared_observation() -> PageWaitObservation {
     row.request.wait.as_mut().unwrap().identified_resources = vec![row.resource.clone()];
     row.observed_address.as_mut().unwrap().database_id = 2;
     let resource = SharedResourceIdentity {
-        engine: Engine::Mssql,
+        engine: crate::engine_ids::MSSQL,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("native-machine"),
         native: NativeIdentity::new("native-instance"),
@@ -123,13 +123,13 @@ fn shared_target_authority_precedes_the_wait_without_moving_the_original_request
 
 #[test]
 fn export_binds_a_valid_shared_page_to_its_own_authenticated_owner_and_native_epoch() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let row = shared_observation();
     let capture = CaptureIdentity { observation_id: "shared-page-export".into(), revision: None };
     let record = TelemetryRecord::Operational(crate::Observation::sample(
         SOURCE,
         row.key().unwrap(),
-        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWait(Box::new(
+        crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWait(Box::new(
             row.clone(),
         )))),
     ));
@@ -255,7 +255,7 @@ fn shared_scope_and_original_native_bounds_must_match_the_actual_capture_not_an_
 
 #[test]
 fn sharing_a_shared_page_snapshot_redacts_resource_authority_and_rebinds_identities_idempotently() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let mut original: crate::Snapshot =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();
@@ -292,7 +292,7 @@ fn sharing_a_shared_page_snapshot_redacts_resource_authority_and_rebinds_identit
 
 #[test]
 fn a_tempdb_primary_epoch_maps_only_native_intrinsic_pages_without_a_file_guid_or_header_version() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     for kind in [PageWaitTargetKind::Pfs, PageWaitTargetKind::Gam, PageWaitTargetKind::Sgam] {
         for header_version in [None, Some(1)] {
             let mut row = primary_file_observation(kind);
@@ -320,7 +320,7 @@ fn a_tempdb_primary_epoch_maps_only_native_intrinsic_pages_without_a_file_guid_o
             let record = TelemetryRecord::Operational(crate::Observation::sample(
                 SOURCE,
                 row.key().unwrap(),
-                crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWait(
+                crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWait(
                     Box::new(row.clone()),
                 ))),
             ));
@@ -450,7 +450,7 @@ fn primary_file_witness_cannot_swap_basis_owner_scope_or_native_clock() {
                     "engine" | "node" => {
                         let CollectionTarget::Shared(resource) = &mut context.target else { panic!() };
                         if change == "engine" {
-                            resource.engine = Engine::Postgres;
+                            resource.engine = crate::engine_ids::POSTGRES;
                         } else {
                             resource.kind = SharedResourceKind::Node;
                         }
@@ -497,7 +497,7 @@ fn primary_file_database_epoch_qualifiers_cannot_be_substituted_without_rebindin
 
 #[test]
 fn sharing_primary_file_witnesses_keeps_structural_facts_and_redacts_native_authority_idempotently() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let mut original: crate::Snapshot =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();
@@ -539,7 +539,7 @@ fn sharing_primary_file_witnesses_keeps_structural_facts_and_redacts_native_auth
 
 #[test]
 fn sharing_cannot_launder_a_primary_file_witness_after_its_basis_was_swapped() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     for basis in [PageTargetIdentityBasis::DatabaseIncarnation, PageTargetIdentityBasis::LocalDatabaseFileEpoch] {
         let mut original: crate::Snapshot =
             serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))

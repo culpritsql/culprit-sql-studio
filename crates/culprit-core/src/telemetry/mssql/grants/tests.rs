@@ -1,9 +1,9 @@
 use super::*;
 use crate::telemetry::MssqlDataset;
-use crate::{DatabaseIdentity, Engine, ResetMarker};
+use crate::{DatabaseIdentity, EngineId, ResetMarker};
 
 fn row(generation: &str) -> StatementGrantStatistics {
-    let roster = crate::Roster::new([Engine::Mssql]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
     let statement = "SELECT payload FROM dbo.orders";
     StatementGrantStatistics {
         context: CachedStatementContext {
@@ -24,7 +24,7 @@ fn row(generation: &str) -> StatementGrantStatistics {
         },
         statement: crate::telemetry::DefinitionPayload::sql_with_grammar(
             statement,
-            crate::test_support::engine(&roster, &Engine::Mssql).grammar(),
+            crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).grammar(),
         ),
         available_columns: vec!["total_grant_kb".into(), "total_used_grant_kb".into()],
         executions: Some("40".into()),
@@ -45,10 +45,10 @@ fn read() -> StatementGrantSnapshot {
     StatementGrantSnapshot {
         capture: CaptureIdentity { observation_id: "grant-read-a".into(), revision: None },
         description: CollectionDescription {
-            target: DatabaseIdentity::server(Engine::Mssql, "sample", "fixture.invalid", 1433, None).into(),
+            target: DatabaseIdentity::server(crate::engine_ids::MSSQL, "sample", "fixture.invalid", 1433, None).into(),
             partition: SourcePartition::InstanceLocal {
                 member: Some(SharedResourceIdentity {
-                    engine: Engine::Mssql,
+                    engine: crate::engine_ids::MSSQL,
                     kind: SharedResourceKind::Node,
                     namespace: NativeIdentity::new("native-database-namespace"),
                     native: NativeIdentity::new("native-member-a"),
@@ -164,7 +164,8 @@ fn native_member_epoch_and_authenticated_target_partition_qualified_entry_keys()
             }
             _ => {
                 other.description.target =
-                    DatabaseIdentity::server(Engine::Mssql, "other-database", "fixture.invalid", 1433, None).into();
+                    DatabaseIdentity::server(crate::engine_ids::MSSQL, "other-database", "fixture.invalid", 1433, None)
+                        .into();
             }
         }
         assert!(other.is_valid(), "{changed}");
@@ -213,11 +214,12 @@ fn target_member_contradictions_and_unqualified_complete_scope_cannot_authorize_
         match problem {
             "cross-engine" => {
                 invalid.description.target =
-                    DatabaseIdentity::server(Engine::Postgres, "sample", "fixture.invalid", 5432, None).into();
+                    DatabaseIdentity::server(crate::engine_ids::POSTGRES, "sample", "fixture.invalid", 5432, None)
+                        .into();
             }
             "invalid-target" => {
                 invalid.description.target =
-                    DatabaseIdentity::server(Engine::Mssql, "", "fixture.invalid", 1433, None).into();
+                    DatabaseIdentity::server(crate::engine_ids::MSSQL, "", "fixture.invalid", 1433, None).into();
             }
             "target-partition" => invalid.description.partition = SourcePartition::Target,
             _ => {

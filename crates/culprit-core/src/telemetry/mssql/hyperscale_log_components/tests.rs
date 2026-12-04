@@ -4,7 +4,7 @@ fn point() -> HyperscaleLogComponent {
     serde_json::from_str(include_str!("tests/component.json")).unwrap()
 }
 fn source() -> CollectionDescription {
-    let mut database = DatabaseIdentity::server(crate::Engine::Mssql, "app", "fixture.invalid", 1433, None);
+    let mut database = DatabaseIdentity::server(crate::engine_ids::MSSQL, "app", "fixture.invalid", 1433, None);
     database.incarnation = Some(point().database_incarnation);
     CollectionDescription {
         target: database.into(),
@@ -24,7 +24,7 @@ fn row(point: HyperscaleLogComponent) -> crate::Observation {
     crate::Observation::sample(
         HYPERSCALE_LOG_COMPONENTS_SOURCE,
         point.key().unwrap(),
-        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+        crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
             crate::facts::MssqlFact::HyperscaleLogComponent(Box::new(point)),
         )),
     )
@@ -52,7 +52,7 @@ fn exact_signed_native_values_and_independent_offset_free_report_clock_survive_r
 }
 #[test]
 fn source_namespace_and_original_receipt_cannot_be_repaired_or_reassigned() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let source = source();
     let original = TelemetryRecord::Operational(row(point()));
     let exported = ExportedRecord::new_in(
@@ -73,7 +73,7 @@ fn source_namespace_and_original_receipt_cannot_be_repaired_or_reassigned() {
     reference.validate_canonical_record(&source, &exported.record).unwrap();
     let mut changed = exported.record.clone();
     let TelemetryRecord::Operational(row) = &mut changed else { panic!() };
-    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+    let crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
         crate::facts::MssqlFact::HyperscaleLogComponent(changed_point),
     )) = &mut row.body
     else {
@@ -110,7 +110,7 @@ fn body_completion_native_partial_and_duplicate_component_identity_are_independe
 }
 #[test]
 fn snapshot_sharing_withholds_private_component_topology_and_keeps_the_explicit_gap() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let mut snapshot: crate::Snapshot =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();

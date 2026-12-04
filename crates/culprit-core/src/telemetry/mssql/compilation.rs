@@ -43,7 +43,7 @@ impl CompilationSnapshot {
         valid_key(&self.source)
             && self.context.as_ref().is_none_or(|context| {
                 context.is_valid()
-                    && context.target.database().is_some_and(|database| database.engine == crate::Engine::Mssql)
+                    && context.target.database().is_some_and(|database| database.engine == crate::engine_ids::MSSQL)
                     && context.partition == SourcePartition::Target
             })
             && ObservationBounds::new(&self.observed_from, &self.observed_until).is_some()
@@ -51,7 +51,7 @@ impl CompilationSnapshot {
             && self.observations.iter().all(|row| {
                 matches!(
                     &row.body,
-                    crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+                    crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
                         crate::facts::MssqlFact::MssqlQueryCompilation(_)
                     ))
                 ) && row.is_valid()
@@ -243,18 +243,18 @@ mod tests {
 
     #[test]
     fn compilation_statement_has_one_payload_path_and_redaction_preserves_native_origin_and_identity() {
-        let roster = crate::Roster::new([crate::Engine::Mssql]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
         let mut native = observation();
         native.origin = StatementOrigin::Application;
         native.statement = crate::telemetry::DefinitionPayload::sql_with_grammar(
             "SELECT id FROM dbo.orders WHERE id=912345 OPTION (RECOMPILE)",
-            crate::test_support::engine(&roster, &crate::Engine::Mssql).grammar(),
+            crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).grammar(),
         );
         let key = native.key().unwrap();
-        let mut fact = crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+        let mut fact = crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
             crate::facts::MssqlFact::MssqlQueryCompilation(Box::new(native)),
         ));
-        fact.redact_sample(roster.require(&crate::Engine::Mssql).unwrap().spec());
+        fact.redact_sample(roster.require(&crate::engine_ids::MSSQL).unwrap().spec());
         let record = TelemetryRecord::Operational(crate::Observation::sample("query-compilation", key.clone(), fact));
         let fields = record.definition_payloads().collect::<Vec<_>>();
         assert_eq!(fields.len(), 1);
@@ -264,7 +264,7 @@ mod tests {
         assert!(text.contains("OPTION (RECOMPILE)"));
         let TelemetryRecord::Operational(crate::Observation {
             body:
-                crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+                crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
                     crate::facts::MssqlFact::MssqlQueryCompilation(native),
                 )),
             ..
@@ -290,7 +290,7 @@ mod tests {
             observations: vec![crate::Observation::sample(
                 source,
                 native.key().unwrap(),
-                crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+                crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
                     crate::facts::MssqlFact::MssqlQueryCompilation(Box::new(native)),
                 )),
             )],
@@ -304,7 +304,7 @@ mod tests {
         let restored: CompilationSnapshot = serde_json::from_value(serde_json::to_value(&value).unwrap()).unwrap();
         assert_eq!(restored, value);
         let mut skewed = value.clone();
-        let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+        let crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
             crate::facts::MssqlFact::MssqlQueryCompilation(native),
         )) = &mut skewed.observations[0].body
         else {
@@ -333,7 +333,7 @@ mod tests {
         assert!(!changed.is_valid());
         changed = value.clone();
         let mut later = changed.observations[0].clone();
-        let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+        let crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
             crate::facts::MssqlFact::MssqlQueryCompilation(native),
         )) = &mut later.body
         else {

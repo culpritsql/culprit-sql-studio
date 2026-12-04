@@ -24,7 +24,7 @@ pub(super) fn exported(
     row: TelemetryRecord,
     sequence: u64,
 ) -> (ExportedRecord, DiagnosticEvidenceRef) {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let row = ExportedRecord::new_in(
         source,
         &capture(sequence),
@@ -53,10 +53,10 @@ fn parent(at: &str) -> (CollectionDescription, ActivityObservation) {
         owners: vec![],
     });
     let source = CollectionDescription {
-        target: DatabaseIdentity::server(Engine::Postgres, "db", "fixture.invalid", 5432, None).into(),
+        target: DatabaseIdentity::server(crate::engine_ids::POSTGRES, "db", "fixture.invalid", 5432, None).into(),
         partition: SourcePartition::InstanceLocal {
             member: Some(SharedResourceIdentity {
-                engine: Engine::Postgres,
+                engine: crate::engine_ids::POSTGRES,
                 kind: SharedResourceKind::Instance,
                 namespace: NativeIdentity::new("metadata-cluster"),
                 native: NativeIdentity::new("metadata-member"),
@@ -151,7 +151,7 @@ pub(super) fn point(
     let row = TelemetryRecord::Operational(crate::Observation::sample(
         POSTGRES_TRANSACTION_METADATA_SOURCE,
         point.key().unwrap(),
-        crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
+        crate::ObservationBody::EngineId(crate::facts::EngineFact::Postgres(
             crate::facts::PostgresFact::PostgresTransactionMetadata(Box::new(point)),
         )),
     ));
@@ -188,7 +188,7 @@ pub(super) fn trial_with_end(end: BlockingRequestState) -> Trial {
         point(&focus, &source, &actor, "2020-01-01T12:00:02Z", "2020-01-01T12:00:03Z", "2020-01-01T12:00:04Z", 2);
     let TelemetryRecord::Operational(crate::Observation {
         body:
-            crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
+            crate::ObservationBody::EngineId(crate::facts::EngineFact::Postgres(
                 crate::facts::PostgresFact::PostgresTransactionMetadata(native),
             )),
         ..

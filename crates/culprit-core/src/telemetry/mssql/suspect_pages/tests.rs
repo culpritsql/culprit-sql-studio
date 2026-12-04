@@ -12,10 +12,10 @@ fn native() -> NativeIdentity {
 fn fixture_source() -> CollectionDescription {
     let native = native();
     CollectionDescription {
-        target: crate::DatabaseIdentity::server(Engine::Mssql, "shop", "fixture.invalid", 1433, None).into(),
+        target: crate::DatabaseIdentity::server(crate::engine_ids::MSSQL, "shop", "fixture.invalid", 1433, None).into(),
         partition: SourcePartition::InstanceLocal {
             member: Some(SharedResourceIdentity {
-                engine: Engine::Mssql,
+                engine: crate::engine_ids::MSSQL,
                 kind: SharedResourceKind::Instance,
                 namespace: NativeIdentity::new("private-machine"),
                 native: NativeIdentity::new("private-member"),
@@ -55,14 +55,14 @@ fn row(point: MssqlSuspectPageHistory) -> crate::Observation {
     crate::Observation::sample(
         crate::source_id::SUSPECT_PAGES,
         point.key().unwrap(),
-        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::SuspectPageHistory(
+        crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::SuspectPageHistory(
             Box::new(point),
         ))),
     )
 }
 #[test]
 fn retained_repaired_rows_are_distinct_from_active_errors_and_bind_one_original_id() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let source = fixture_source();
     let row = row(point());
     assert!(row.is_valid());
@@ -81,7 +81,7 @@ fn retained_repaired_rows_are_distinct_from_active_errors_and_bind_one_original_
 }
 #[test]
 fn foreign_ids_roles_source_families_clocks_and_missing_epochs_cannot_acquire_original_authority() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     for change in ["id", "database", "clock", "role", "source", "dataset", "member", "epoch", "vendor"] {
         let mut source = fixture_source();
         let mut value = point();
@@ -100,9 +100,9 @@ fn foreign_ids_roles_source_families_clocks_and_missing_epochs_cannot_acquire_or
             }
             "vendor" => {
                 let CollectionTarget::Database(database) = &mut source.target else { unreachable!() };
-                database.engine = Engine::Postgres;
+                database.engine = crate::engine_ids::POSTGRES;
                 if let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut source.partition {
-                    member.engine = Engine::Postgres;
+                    member.engine = crate::engine_ids::POSTGRES;
                 }
             }
             "dataset" => {
@@ -165,7 +165,7 @@ fn null_or_absent_history_is_unknown_and_duplicate_or_impossible_counts_are_reje
 }
 #[test]
 fn sharing_withdraws_the_entire_original_history_and_is_idempotent() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let source = fixture_source();
     let row = row(point());
     let read = SuspectPageHistoryRead::from_source(&source, &[&row], true).unwrap();

@@ -51,7 +51,7 @@ pub fn analyze_diagnostic_compilation_admission(
             if let Some(waiter) = rows.iter().find(|row| {
                 matches!(
                     row.observation.body,
-                    crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+                    crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
                         crate::facts::MssqlFact::CompilerWaiter(_)
                     ))
                 )

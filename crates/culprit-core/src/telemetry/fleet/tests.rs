@@ -23,7 +23,7 @@ fn pool_owner(connection: &str, shard: &str, group: &str) -> FleetTarget {
     let mut shared = target(connection, shard, group);
     shared.subject = CollectionSubject::Shared {
         resource: SharedResourceIdentity {
-            engine: crate::Engine::Mssql,
+            engine: crate::engine_ids::MSSQL,
             kind: SharedResourceKind::Pool,
             namespace: NativeIdentity::new("logical-server"),
             native: NativeIdentity::new("pool"),

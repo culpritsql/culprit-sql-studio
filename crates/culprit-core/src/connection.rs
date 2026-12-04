@@ -5,7 +5,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::model::{Engine, Environment};
+use crate::model::{EngineId, Environment};
 use crate::{Error, ErrorCode, Result};
 
 /// System OpenSSH routing. The destination is `[user@]host` or an alias in the user's SSH configuration.
@@ -76,7 +76,7 @@ pub enum AuthKind {
 #[derive(Deserialize, TS, Default)]
 #[ts(export)]
 pub struct ConnectionSpec {
-    pub engine: Option<Engine>,
+    pub engine: Option<EngineId>,
     pub host: String,
     pub port: Option<u16>,
     pub database: Option<String>,
@@ -171,7 +171,7 @@ impl ConnectionSpec {
     /// An independent provider or session that must retain the resolved credentials.
     pub fn copy_with_credentials(&self) -> Self {
         Self {
-            engine: self.engine,
+            engine: self.engine.clone(),
             host: self.host.clone(),
             port: self.port,
             database: self.database.clone(),
@@ -268,21 +268,21 @@ mod tests {
 
     #[test]
     fn entra_tokens_only_go_to_azure_database_hosts() {
-        let roster = crate::builtin_roster();
+        let roster = culprit_portable_roster::builtin_roster();
         let allowed = |engine, host| {
             let suffixes = roster.require(&engine).unwrap().spec().entra_allowed_host_suffixes();
             entra_host_allowed_for_suffixes(host, suffixes)
         };
-        assert!(allowed(Engine::Mssql, "shop.database.windows.net"));
-        assert!(allowed(Engine::Mssql, "tr5.westeurope1-a.worker.database.windows.net."));
-        assert!(!allowed(Engine::Mssql, "database.windows.net"));
-        assert!(!allowed(Engine::Mssql, "shop.database.windows.net.attacker.example"));
-        assert!(!allowed(Engine::Mssql, "evil-database.windows.net.example.com"));
-        assert!(!allowed(Engine::Mssql, "127.0.0.1"));
-        assert!(allowed(Engine::Postgres, "shop.postgres.database.azure.com"));
-        assert!(!allowed(Engine::Postgres, "shop.database.windows.net"));
-        assert!(allowed(Engine::Mysql, "shop.mysql.database.azure.com"));
-        assert!(!allowed(Engine::Mysql, "shop.postgres.database.azure.com"));
+        assert!(allowed(crate::engine_ids::MSSQL, "shop.database.windows.net"));
+        assert!(allowed(crate::engine_ids::MSSQL, "tr5.westeurope1-a.worker.database.windows.net."));
+        assert!(!allowed(crate::engine_ids::MSSQL, "database.windows.net"));
+        assert!(!allowed(crate::engine_ids::MSSQL, "shop.database.windows.net.attacker.example"));
+        assert!(!allowed(crate::engine_ids::MSSQL, "evil-database.windows.net.example.com"));
+        assert!(!allowed(crate::engine_ids::MSSQL, "127.0.0.1"));
+        assert!(allowed(crate::engine_ids::POSTGRES, "shop.postgres.database.azure.com"));
+        assert!(!allowed(crate::engine_ids::POSTGRES, "shop.database.windows.net"));
+        assert!(allowed(crate::engine_ids::MYSQL, "shop.mysql.database.azure.com"));
+        assert!(!allowed(crate::engine_ids::MYSQL, "shop.postgres.database.azure.com"));
     }
 
     #[test]

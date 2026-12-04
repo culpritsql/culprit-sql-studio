@@ -19,7 +19,7 @@ fn fixture() -> (CollectionDescription, crate::Observation) {
     let row = crate::Observation::sample(
         TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE,
         point.key().unwrap(),
-        crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
+        crate::ObservationBody::EngineId(crate::facts::EngineFact::Postgres(
             crate::facts::PostgresFact::TimescaleContinuousAggregate(Box::new(point)),
         )),
     );
@@ -38,7 +38,7 @@ fn fixture() -> (CollectionDescription, crate::Observation) {
 }
 #[test]
 fn configuration_retains_native_nulls_and_qualified_labels_with_exact_current_source_coverage() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let (source, row) = fixture();
     let read = TimescaleJobsSnapshot::from_source(&source, vec![row.clone()]).unwrap();
     assert!(read.is_valid());
@@ -52,7 +52,7 @@ fn configuration_retains_native_nulls_and_qualified_labels_with_exact_current_so
     )
     .unwrap();
     assert_eq!(serde_json::from_value::<ExportedRecord>(serde_json::to_value(&original).unwrap()).unwrap(), original);
-    let crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
+    let crate::ObservationBody::EngineId(crate::facts::EngineFact::Postgres(
         crate::facts::PostgresFact::TimescaleContinuousAggregate(point),
     )) = &read.observations[0].body
     else {
@@ -63,7 +63,7 @@ fn configuration_retains_native_nulls_and_qualified_labels_with_exact_current_so
 }
 #[test]
 fn catalog_points_cannot_borrow_an_unavailable_view_other_engine_or_ordinary_operational_source() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let (source, row) = fixture();
     for change in ["denied", "time", "engine", "ordinary"] {
         let mut source = source.clone();
@@ -96,7 +96,8 @@ fn catalog_points_cannot_borrow_an_unavailable_view_other_engine_or_ordinary_ope
                 snapshot.observed_until = snapshot.observed_from.clone();
             }
             "engine" => {
-                source.target = DatabaseIdentity::server(Engine::Mssql, "owned-db", "owned.invalid", 1433, None).into()
+                source.target =
+                    DatabaseIdentity::server(crate::engine_ids::MSSQL, "owned-db", "owned.invalid", 1433, None).into()
             }
             "ordinary" => {
                 let SourceObservation::Snapshot {
@@ -159,7 +160,7 @@ fn a_deadline_uses_the_source_clock_and_the_exact_materialization_and_objective(
     else {
         panic!()
     };
-    let crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
+    let crate::ObservationBody::EngineId(crate::facts::EngineFact::Postgres(
         crate::facts::PostgresFact::TimescaleContinuousAggregate(aggregate),
     )) = &mut row.body
     else {

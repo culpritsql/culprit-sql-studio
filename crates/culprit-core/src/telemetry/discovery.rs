@@ -120,7 +120,7 @@ mod tests {
     fn page() -> IntervalDiscoveryPage {
         IntervalDiscoveryPage {
             partition: crate::telemetry::SourcePartition::Target,
-            database: DatabaseIdentity::server(crate::Engine::Mssql, "db", "fixture.invalid", 1433, None),
+            database: DatabaseIdentity::server(crate::engine_ids::MSSQL, "db", "fixture.invalid", 1433, None),
             source: crate::source_id::QUERY_STORE.into(),
             observed_at: "2026-11-10T08:01:00Z".into(),
             metadata_from: Some("2026-11-01T00:00:00Z".into()),

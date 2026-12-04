@@ -1,5 +1,5 @@
 use super::*;
-use crate::{Engine, NativeRuntimePopulation, NativeRuntimePopulationCatalog};
+use crate::{EngineId, NativeRuntimePopulation, NativeRuntimePopulationCatalog};
 
 fn history() -> QueryHistoryDescription {
     let populations = [
@@ -75,11 +75,12 @@ fn source_owned_tuples_resolve_complete_identities_without_engine_or_dimension_c
 
 #[test]
 fn admissible_individual_values_do_not_authorize_an_undeclared_native_tuple() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let history = history();
     assert!(history.is_valid());
     let source = CollectionDescription {
-        target: crate::DatabaseIdentity::server(Engine::Postgres, "fixture", "fixture.invalid", 5432, None).into(),
+        target: crate::DatabaseIdentity::server(crate::engine_ids::POSTGRES, "fixture", "fixture.invalid", 5432, None)
+            .into(),
         partition: SourcePartition::Target,
         source: "arbitrary-native-source".into(),
         observation: SourceObservation::QueryHistory(history),

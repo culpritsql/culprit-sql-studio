@@ -44,14 +44,15 @@ impl ActivityRequestFocus {
     /// Exact source-owned result-output meaning; elapsed time and generic long-running state confer no admission.
     pub fn is_output_memory_focus(&self) -> bool {
         self.output_memory_wait().is_some_and(|wait| {
-            crate::native_spec(self.target.engine()).native_wait_mechanism(wait)
+            crate::engines::native_spec_for_id(&self.target.engine()).native_wait_mechanism(wait)
                 == Some(WaitMechanism::ClientResultOutput)
         })
     }
 
     pub(in crate::telemetry) fn is_output_memory_focus_in(&self, owner: crate::ResolvedEngine) -> bool {
-        self.output_memory_wait()
-            .is_some_and(|wait| owner.native_wait_mechanism(wait) == Some(WaitMechanism::ClientResultOutput))
+        self.output_memory_wait().is_some_and(|wait| {
+            crate::native_spec(owner).native_wait_mechanism(wait) == Some(WaitMechanism::ClientResultOutput)
+        })
     }
     /// A grant follow-up requires the original connected compute member and generation, not a target namespace.
     pub fn is_request_memory_focus(&self) -> bool {

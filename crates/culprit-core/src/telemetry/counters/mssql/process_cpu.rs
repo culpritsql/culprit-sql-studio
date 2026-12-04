@@ -69,7 +69,7 @@ impl<'a> MssqlProcessCpuPoint<'a> {
     pub fn from_original(sample: &'a NativeCounterSet, context: &NativeReadContext) -> Result<Self> {
         let point = Self::from_sample(sample)?;
         if !context.contains_instance_point(
-            crate::Engine::Mssql,
+            crate::engine_ids::MSSQL,
             &sample.identity.qualifiers["instance_id"],
             &sample.identity.qualifiers["instance_epoch"],
             point.observed_at(),

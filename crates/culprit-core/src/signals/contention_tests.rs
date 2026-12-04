@@ -1,12 +1,12 @@
 use super::*;
 use crate::{
-    Engine, ResetMarker,
+    EngineId, ResetMarker,
     telemetry::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
 };
 
 fn owner(member: &str) -> SharedResourceIdentity {
     SharedResourceIdentity {
-        engine: Engine::Mssql,
+        engine: crate::engine_ids::MSSQL,
         kind: SharedResourceKind::Node,
         namespace: NativeIdentity::new("native-cluster-private"),
         native: NativeIdentity::new(member),
@@ -218,7 +218,7 @@ fn retained_baselines_revalidate_current_proof_and_never_accept_invalid_or_shrin
 
 #[test]
 fn shared_snapshots_preserve_native_counter_relationships_without_publishing_native_member_identifiers() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let previous = before();
     let mut current = after();
     current.contention_before = ContentionBaseline::from_scan(&previous, &current);

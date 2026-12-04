@@ -179,7 +179,7 @@ fn signals(
     conditions: Option<&Vec<ActivityCondition>>,
     uncertain_blocking: bool,
     policy: &ActivityPolicy,
-    engine: crate::Engine,
+    engine: crate::EngineId,
 ) -> Vec<DiagnosticSignal> {
     if matches!(row.scope, ActivityScopeBasis::OtherDatabase | ActivityScopeBasis::BlockingReference) {
         return Vec::new();
@@ -204,7 +204,8 @@ fn signals(
     }
     if row.scope == ActivityScopeBasis::RequestDatabase
         && row.wait.as_ref().and_then(|wait| wait.native_type.as_deref()).is_some_and(|wait| {
-            crate::native_spec(engine).native_wait_mechanism(wait) == Some(WaitMechanism::ClientResultOutput)
+            crate::engines::native_spec_for_id(&engine).native_wait_mechanism(wait)
+                == Some(WaitMechanism::ClientResultOutput)
         })
     {
         signals.push(DiagnosticSignal::ClientResultOutput {

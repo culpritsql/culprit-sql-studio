@@ -1,6 +1,6 @@
 use super::*;
 use crate::telemetry::MssqlDataset;
-use crate::{DatabaseIdentity, Engine, MeasurementScope, ObservedWaitResource};
+use crate::{DatabaseIdentity, EngineId, MeasurementScope, ObservedWaitResource};
 
 mod canonical_positions;
 mod compiler_admission;
@@ -56,22 +56,23 @@ fn frame(
     rows: Vec<ActivityObservation>,
     complete: bool,
 ) -> (CollectionDescription, DiagnosticCaptureRef, Vec<(DiagnosticEvidenceRef, ActivityObservation)>) {
-    frame_for(sequence, rows, complete, Engine::Mssql, 1433)
+    frame_for(sequence, rows, complete, crate::engine_ids::MSSQL, 1433)
 }
 
 fn frame_for(
     sequence: u64,
     rows: Vec<ActivityObservation>,
     complete: bool,
-    engine: Engine,
+    engine: EngineId,
     port: u16,
 ) -> (CollectionDescription, DiagnosticCaptureRef, Vec<(DiagnosticEvidenceRef, ActivityObservation)>) {
-    let roster = crate::Roster::new([engine]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[engine.clone()]).unwrap();
     let owner = crate::test_support::engine(&roster, &engine);
     let at = format!("2020-01-01T00:{:02}:00Z", sequence);
     let source = CollectionDescription {
         partition: crate::telemetry::SourcePartition::Target,
-        target: DatabaseIdentity::server(engine, "app", "fixture.invalid", port, Some("native-db".into())).into(),
+        target: DatabaseIdentity::server(engine.clone(), "app", "fixture.invalid", port, Some("native-db".into()))
+            .into(),
         source: "native-activity".into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::plain_activity(ActivitySnapshotDescription {
@@ -131,27 +132,28 @@ fn observe(
 fn client_output_episode_uses_the_producer_source_owner() {
     use crate::engines::{ValueAdmissionError, lookup_observer::observe_policy as observe_lookups};
 
-    for (engine, port, native_wait) in
-        [(Engine::Postgres, 5432, "Client: ClientWrite"), (Engine::Mssql, 1433, "ASYNC_NETWORK_IO")]
-    {
-        let episode = client_output_episode(engine, port, native_wait);
-        let roster = crate::Roster::new([engine]).unwrap();
+    for (engine, port, native_wait) in [
+        (crate::engine_ids::POSTGRES, 5432, "Client: ClientWrite"),
+        (crate::engine_ids::MSSQL, 1433, "ASYNC_NETWORK_IO"),
+    ] {
+        let episode = client_output_episode(engine.clone(), port, native_wait);
+        let roster = culprit_portable_roster::builtin_subset(&[engine.clone()]).unwrap();
         assert!(episode.is_valid());
         assert_eq!(observe_lookups(|| roster.admit_value(&episode)), (Ok(()), 1, 1, 0));
         assert_eq!(roster.admit_value(&episode.signal), Err(ValueAdmissionError::InvalidValue));
 
-        let excluding = crate::Roster::new([Engine::Sqlite]).unwrap();
+        let excluding = culprit_portable_roster::builtin_subset(&[crate::engine_ids::SQLITE]).unwrap();
         let refused = ValueAdmissionError::Refused(excluding.resolve(&engine).unwrap_err());
         assert_eq!(observe_lookups(|| excluding.admit_value(&episode)), (Err(refused), 1, 0, 0));
     }
 }
 
-fn client_output_episode(engine: Engine, port: u16, native_wait: &str) -> DiagnosticEpisode {
+fn client_output_episode(engine: EngineId, port: u16, native_wait: &str) -> DiagnosticEpisode {
     let mut row = actor();
     let wait = row.wait.as_mut().unwrap();
     wait.native_type = Some(native_wait.into());
     wait.identified_resources.clear();
-    observe(&frame_for(1, vec![row], true, engine, port), None)
+    observe(&frame_for(1, vec![row], true, engine.clone(), port), None)
         .checkpoint
         .episodes
         .into_iter()
@@ -163,13 +165,16 @@ fn client_output_episode(engine: Engine, port: u16, native_wait: &str) -> Diagno
 fn client_output_malformed_revision_never_resolves_or_selects_native_policy() {
     use crate::engines::{ValueAdmissionError, lookup_observer::observe_policy as observe_lookups};
 
-    let mut episode = client_output_episode(Engine::Postgres, 5432, "Client: ClientWrite");
+    let mut episode = client_output_episode(crate::engine_ids::POSTGRES, 5432, "Client: ClientWrite");
     episode.revision = "0".into();
     assert_eq!(observe_lookups(|| episode.is_valid()), (false, 0, 0, 0));
-    for roster in [crate::builtin_roster(), crate::Roster::new([Engine::Sqlite]).unwrap()] {
+    for roster in [
+        culprit_portable_roster::builtin_roster(),
+        culprit_portable_roster::builtin_subset(&[crate::engine_ids::SQLITE]).unwrap(),
+    ] {
         // A well-formed first foreign claim cannot affect the last child's structural refusal.
         assert_eq!(
-            observe_lookups(|| roster.admit_value(&(&Engine::Mysql, &episode))),
+            observe_lookups(|| roster.admit_value(&(&crate::engine_ids::MYSQL, &episode))),
             (Err(ValueAdmissionError::InvalidValue), 0, 0, 0)
         );
     }
@@ -179,7 +184,7 @@ fn client_output_malformed_revision_never_resolves_or_selects_native_policy() {
 fn client_output_requires_the_activity_population_and_its_receipt_scope() {
     use crate::engines::{ValueAdmissionError, lookup_observer::observe_policy as observe_lookups};
 
-    let original = client_output_episode(Engine::Mssql, 1433, "ASYNC_NETWORK_IO");
+    let original = client_output_episode(crate::engine_ids::MSSQL, 1433, "ASYNC_NETWORK_IO");
     let mut cleanup = original.clone();
     cleanup.scope.population =
         DiagnosticPopulation::Source { source: DiagnosticSourceKind::Cleanup, range: TelemetryRange::Current };
@@ -191,7 +196,10 @@ fn client_output_requires_the_activity_population_and_its_receipt_scope() {
     for candidate in [cleanup, other_source] {
         assert!(candidate.scope.is_valid());
         assert_eq!(observe_lookups(|| candidate.is_valid()), (false, 0, 0, 0));
-        for roster in [crate::builtin_roster(), crate::Roster::new([Engine::Sqlite]).unwrap()] {
+        for roster in [
+            culprit_portable_roster::builtin_roster(),
+            culprit_portable_roster::builtin_subset(&[crate::engine_ids::SQLITE]).unwrap(),
+        ] {
             assert_eq!(
                 observe_lookups(|| roster.admit_value(&candidate)),
                 (Err(ValueAdmissionError::InvalidValue), 0, 0, 0)
@@ -204,15 +212,15 @@ fn client_output_requires_the_activity_population_and_its_receipt_scope() {
 fn client_output_requires_a_producer_even_for_a_well_formed_activity_envelope() {
     use crate::engines::{ValueAdmissionError, lookup_observer::observe_policy as observe_lookups};
 
-    let mut episode = client_output_episode(Engine::Postgres, 5432, "Client: ClientWrite");
-    episode.scope.target = DatabaseIdentity::file(Engine::Sqlite, "app", "/sample/app.db".into()).into();
+    let mut episode = client_output_episode(crate::engine_ids::POSTGRES, 5432, "Client: ClientWrite");
+    episode.scope.target = DatabaseIdentity::file(crate::engine_ids::SQLITE, "app", "/sample/app.db".into()).into();
     let scope_id = crate::telemetry::identity::activity_receipt_scope_id(&episode.scope).unwrap();
     episode.first.source_scope_id = scope_id.clone();
     episode.latest.source_scope_id = scope_id;
     episode.id = episode.expected_id().unwrap();
     assert_eq!(observe_lookups(|| episode.is_valid()), (true, 0, 0, 0));
     assert_eq!(
-        observe_lookups(|| crate::builtin_roster().admit_value(&episode)),
+        observe_lookups(|| culprit_portable_roster::builtin_roster().admit_value(&episode)),
         (Err(ValueAdmissionError::InvalidValue), 1, 1, 0)
     );
 }
@@ -458,7 +466,7 @@ fn focus_frame(
     wait: PageWaitRelation,
     pages: Vec<PageWaitObservation>,
 ) -> (CollectionDescription, DiagnosticCaptureRef, Vec<(DiagnosticEvidenceRef, PageWaitObservation)>) {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let (mut source, mut input, _) = frame(2, vec![], true);
     source.target = focus.participant().target.clone();
     source.partition = focus.participant().partition.clone();
@@ -490,7 +498,7 @@ fn focus_frame(
             let record = TelemetryRecord::Operational(crate::Observation::sample(
                 page.source.clone(),
                 page.key().unwrap(),
-                crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWait(
+                crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWait(
                     Box::new(page.clone()),
                 ))),
             ));
@@ -647,7 +655,7 @@ fn a_later_focused_frame_keeps_its_own_counters_and_never_manufactures_an_owner(
 
 #[test]
 fn export_refuses_checkpoint_and_revision_bindings_before_normalized_shape() {
-    let roster = crate::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let baseline = frame(1, vec![actor()], true);
     let update = observe(&baseline, None);
     let checkpoint = update.checkpoint;
@@ -680,7 +688,7 @@ fn export_refuses_checkpoint_and_revision_bindings_before_normalized_shape() {
     let altered =
         |header| CollectionDescription { observation: SourceObservation::Diagnostics(header), ..source.clone() };
     let foreign_target = CollectionDescription {
-        target: DatabaseIdentity::server(Engine::Mssql, "foreign", "fixture.invalid", 1433, None).into(),
+        target: DatabaseIdentity::server(crate::engine_ids::MSSQL, "foreign", "fixture.invalid", 1433, None).into(),
         ..source.clone()
     };
     let mut foreign_parent = header.clone();

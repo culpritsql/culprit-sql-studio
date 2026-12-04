@@ -1,13 +1,14 @@
 //! SQL grammar and catalog DDL for scripts Culprit presents to an operator.
 
-pub(crate) mod grammar;
+pub(crate) use culprit_model::dialect::grammar;
 mod identifiers;
-#[cfg(feature = "telemetry")]
-pub(crate) mod maintenance_kind;
+
 mod snapshot_ddl;
 #[cfg(test)]
 mod tests;
 
+#[cfg(feature = "telemetry")]
+pub(crate) use culprit_model::MaintenanceKind;
 pub(crate) use grammar::ReadSafetyProfile;
 #[cfg(feature = "telemetry")]
 pub(crate) use grammar::strip_asc_desc;
@@ -22,8 +23,6 @@ pub(crate) use grammar::{included, unique};
 pub use identifiers::CatalogIdentifier;
 pub(crate) use identifiers::identifier_token_end_for_grammar;
 pub use identifiers::{catalog_identifier_parts_for_grammar, statement_identifier_prefix_for_grammar};
-#[cfg(feature = "telemetry")]
-pub(crate) use maintenance_kind::MaintenanceKind;
 #[cfg(feature = "telemetry")]
 pub use snapshot_ddl::snapshot_table_ddls_for;
 pub use snapshot_ddl::{TableDdl, TableDdlItem};

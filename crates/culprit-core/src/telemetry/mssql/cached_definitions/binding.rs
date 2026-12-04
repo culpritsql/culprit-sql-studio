@@ -18,7 +18,7 @@ pub(in crate::telemetry) fn definition_scope(source: &CollectionDescription, dom
     } else {
         &source.partition
     };
-    if source.target.engine() != crate::Engine::Mssql
+    if source.target.engine() != crate::engine_ids::MSSQL
         || source.target.database().is_none()
         || !partition.is_qualified()
         || !matches!(partition, SourcePartition::InstanceLocal { .. })

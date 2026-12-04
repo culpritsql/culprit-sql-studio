@@ -143,7 +143,7 @@ pub fn numa_node_header_is_valid(source: &CollectionDescription) -> bool {
             .into_iter()
             .all(|kind| header.sources.iter().any(|coverage| coverage.source == kind.source()))
         && context.has_qualified_local_owner()
-        && matches!((&context.target,&context.partition),(CollectionTarget::Shared(target),SourcePartition::InstanceLocal{member:Some(member),..}) if target==member && target.engine==crate::Engine::Mssql && target.kind==SharedResourceKind::Instance)
+        && matches!((&context.target,&context.partition),(CollectionTarget::Shared(target),SourcePartition::InstanceLocal{member:Some(member),..}) if target==member && target.engine==crate::engine_ids::MSSQL && target.kind==SharedResourceKind::Instance)
 }
 
 fn invalid() -> Error {

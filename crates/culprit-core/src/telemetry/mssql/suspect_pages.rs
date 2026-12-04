@@ -1,7 +1,7 @@
 //! Editable native page history is a retained snapshot, never a current integrity assessment or event feed.
 use super::*;
 use crate::telemetry::MssqlDataset;
-use crate::{Engine, SourceState};
+use crate::{EngineId, SourceState};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -53,7 +53,10 @@ impl MssqlSuspectPageHistory {
     pub fn matches_context(&self, context: &NativeReadContext) -> bool {
         self.is_valid()
             && context.is_valid()
-            && context.target.database().is_some_and(|db| db.engine == Engine::Mssql && db.database == self.database)
+            && context
+                .target
+                .database()
+                .is_some_and(|db| db.engine == crate::engine_ids::MSSQL && db.database == self.database)
             && ObservationBounds::new(&context.observed_from, &context.observed_until)
                 .is_some_and(|bounds| bounds.contains(&self.observed_at))
             && context.database_writable.zip(self.database_writable).is_none_or(|(left, right)| left == right)
@@ -92,7 +95,7 @@ pub struct SuspectPageHistoryRead {
 }
 impl SuspectPageHistoryRead {
     pub fn is_valid(&self) -> bool {
-        self.target.database().is_some_and(|db| db.engine == Engine::Mssql)
+        self.target.database().is_some_and(|db| db.engine == crate::engine_ids::MSSQL)
             && self.target.is_valid()
             && self.context.is_valid()
             && self.source.is_valid()
@@ -126,7 +129,7 @@ impl SuspectPageHistoryRead {
         let observation = match rows {
             [] => None,
             [row] if row.is_valid() && row.source == crate::source_id::SUSPECT_PAGES => {
-                let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+                let crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
                     crate::facts::MssqlFact::SuspectPageHistory(point),
                 )) = &row.body
                 else {
@@ -179,7 +182,7 @@ pub fn suspect_page_context(source: &CollectionDescription) -> Result<NativeRead
     if !suspect_pages_header_is_valid(snapshot)
         || !validate_database_performance_identity(native_database)
         || !context.has_qualified_local_owner()
-        || context.target.engine() != Engine::Mssql
+        || context.target.engine() != crate::engine_ids::MSSQL
         || !*database_writable
         || !matches!(&context.partition,SourcePartition::InstanceLocal{member:Some(member),epoch:Some(epoch)} if member.kind==SharedResourceKind::Instance && native_database.key().ok().as_ref()==Some(epoch))
     {

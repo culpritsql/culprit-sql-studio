@@ -26,7 +26,7 @@ impl MetadataLockContextDescription {
     pub fn is_valid_source(&self, source: &CollectionDescription, snapshot: &ActivitySnapshotDescription) -> bool {
         self.is_valid_header(snapshot)
             && self.request.is_valid_source(source, snapshot)
-            && source.target.engine() == crate::Engine::Mysql
+            && source.target.engine() == crate::engine_ids::MYSQL
     }
     pub fn accepts_row(&self, row: &ActivityObservation) -> bool {
         self.request.accepts_row(row) && self.cohort.contains(&row.key)

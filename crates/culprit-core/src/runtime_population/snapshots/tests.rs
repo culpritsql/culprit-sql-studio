@@ -1,11 +1,11 @@
 use super::*;
-use crate::{DatabaseIdentity, Engine, WorkloadKind, i18n::Message};
+use crate::{DatabaseIdentity, EngineId, WorkloadKind, i18n::Message};
 
 fn batch() -> PopulationSnapshots {
     let mut requested: Snapshot =
         serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
     requested.bind_identity(DatabaseIdentity::server(
-        Engine::Mssql,
+        crate::engine_ids::MSSQL,
         &requested.server.database,
         "localhost",
         1433,
@@ -87,7 +87,7 @@ fn foreign_duplicate_malformed_or_incomplete_population_results_are_rejected() {
         match defect {
             "foreign" => {
                 batch.populations[0].bind_identity(DatabaseIdentity::server(
-                    Engine::Mssql,
+                    crate::engine_ids::MSSQL,
                     "other",
                     "localhost",
                     1433,

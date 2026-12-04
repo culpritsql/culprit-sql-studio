@@ -21,7 +21,7 @@ impl SourceObservation {
 
 impl ActivityRequestFocus {
     pub fn is_metadata_lock_focus(&self) -> bool {
-        self.is_blocking_focus() && self.target.engine()==crate::Engine::Mysql
+        self.is_blocking_focus() && self.target.engine()==crate::engine_ids::MYSQL
             && self.source=="mysql-current-activity"
             && self.original.key.request.as_ref().is_some_and(|request|
                 crate::engines::mysql_activity_statement_identity(&self.original.key.session,request).as_ref()==Some(&self.statement_identity))

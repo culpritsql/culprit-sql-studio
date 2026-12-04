@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::finding::Severity;
-use crate::model::{Engine, Properties};
+use crate::model::{EngineId, Properties};
 
 /// A captured comparison bundled with the app, independently of live connections.
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
@@ -396,7 +396,7 @@ pub enum Guess {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
 #[derive(crate::EngineOwners)]
-#[engine_owners(fixed = crate::engines::admission_ids::MSSQL)]
+#[engine_owners(fixed = crate::engines::mssql::ID)]
 pub struct PlanIndexHint {
     pub table: String,
     pub equality: Vec<String>,
@@ -410,7 +410,7 @@ pub struct PlanIndexHint {
 #[derive(crate::EngineOwners)]
 #[engine_owners(owner = Self::admission_owner, validate = Self::validate_admission_depth)]
 pub struct Plan {
-    pub engine: Engine,
+    pub engine: EngineId,
     pub kind: PlanKind,
     pub statement: Option<String>,
     pub total_cost: f64,
@@ -452,7 +452,7 @@ impl Plan {
     }
 
     fn admission_owner(&self) -> Option<crate::EngineId> {
-        Some(self.engine)
+        Some(self.engine.clone())
     }
 
     pub fn render_recorded_messages(&mut self) {

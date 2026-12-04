@@ -10,7 +10,7 @@ use ts_rs::TS;
 #[cfg(feature = "telemetry")]
 use crate::format::{self, digits};
 #[cfg(feature = "telemetry")]
-use crate::model::{Engine, TimelineSource};
+use crate::model::{EngineId, TimelineSource};
 #[cfg(feature = "telemetry")]
 use crate::{catalog_key, t};
 
@@ -310,7 +310,7 @@ mod telemetry_changes {
     #[derive(crate::EngineOwners)]
     pub struct Changes {
         pub connection: String,
-        pub engine: Engine,
+        pub engine: EngineId,
         pub source: TimelineSource,
         pub population: Option<crate::telemetry::NativeIdentity>,
         pub baseline: Period,
@@ -367,7 +367,7 @@ mod telemetry_changes {
 
     fn compare_with(
         connection: &str,
-        engine: Engine,
+        engine: EngineId,
         profile: &crate::Profile,
         data: PeriodData,
         options: &CompareOptions,
@@ -888,7 +888,7 @@ mod telemetry_changes {
             let mut expected = [0, 1, 0, 2, 0, 3, 0, 4, 0, 5, 0, 6].into_iter().map(|index| answers[index]);
             let periods = data(vec![query("orders", Some(stats(100.0, 2.0)), Some(stats(100.0, 80.0)))], 1.0);
             let options = CompareOptions::default();
-            for owner in crate::builtin_roster().engines() {
+            for owner in culprit_portable_roster::builtin_roster().engines() {
                 let scoped = compare_in("shop", owner, periods.clone(), &options);
                 assert_eq!(
                     format!(
@@ -904,10 +904,10 @@ mod telemetry_changes {
 
         #[test]
         fn statuses_follow_the_rules() {
-            let roster = crate::Roster::new([Engine::Mssql]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
             let changes = crate::changes::compare_in(
                 "shop",
-                crate::test_support::engine(&roster, &Engine::Mssql),
+                crate::test_support::engine(&roster, &crate::engine_ids::MSSQL),
                 data(
                     vec![
                         query("slower", Some(stats(100.0, 2.0)), Some(stats(120.0, 8.2))),
@@ -940,11 +940,11 @@ mod telemetry_changes {
 
         #[test]
         fn a_missing_baseline_is_never_zero() {
-            let roster = crate::Roster::new([Engine::Mssql]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
             let only_recent = vec![query("new", None, Some(stats(50.0, 3.0)))];
             let changes = crate::changes::compare_in(
                 "shop",
-                crate::test_support::engine(&roster, &Engine::Mssql),
+                crate::test_support::engine(&roster, &crate::engine_ids::MSSQL),
                 data(only_recent, 0.2),
                 &CompareOptions::default(),
             );
@@ -954,12 +954,12 @@ mod telemetry_changes {
 
         #[test]
         fn untracked_queries_are_not_comparable() {
-            let roster = crate::Roster::new([Engine::Postgres]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
             let mut q = query("seen-late", None, Some(stats(80.0, 3.0)));
             q.untracked = Some("Culprit's earlier scans didn't track it".into());
             let changes = crate::changes::compare_in(
                 "shop",
-                crate::test_support::engine(&roster, &Engine::Postgres),
+                crate::test_support::engine(&roster, &crate::engine_ids::POSTGRES),
                 data(vec![q], 1.0),
                 &CompareOptions::default(),
             );
@@ -969,13 +969,13 @@ mod telemetry_changes {
 
         #[test]
         fn short_periods_report_what_was_measured() {
-            let roster = crate::Roster::new([Engine::Postgres]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
             let mut d = data(vec![query("q", Some(stats(100.0, 1.0)), Some(stats(100.0, 3.0)))], 1.0);
             d.baseline = Period { start: "2026-10-11T10:00:00Z".into(), end: "2026-10-11T10:00:02Z".into() };
             d.recent = Period { start: "2026-10-11T10:00:02Z".into(), end: "2026-10-11T10:00:05Z".into() };
             let changes = crate::changes::compare_in(
                 "shop",
-                crate::test_support::engine(&roster, &Engine::Postgres),
+                crate::test_support::engine(&roster, &crate::engine_ids::POSTGRES),
                 d,
                 &CompareOptions::default(),
             );
@@ -986,8 +986,8 @@ mod telemetry_changes {
         // What a comparison says about every kind of query and the whole workload, word for word: from locales/en.json.
         #[test]
         fn changes_say_what_happened_in_english() {
-            let roster = crate::builtin_roster();
-            let postgres = crate::test_support::engine(&roster, &Engine::Postgres);
+            let roster = culprit_portable_roster::builtin_roster();
+            let postgres = crate::test_support::engine(&roster, &crate::engine_ids::POSTGRES);
             let mut out = Vec::new();
             for status in [
                 ChangeStatus::Regressed,
@@ -1057,9 +1057,9 @@ mod telemetry_changes {
                 }
             }
             for (engine, source) in [
-                (Engine::Mssql, TimelineSource::QueryStore),
-                (Engine::Postgres, TimelineSource::Scans),
-                (Engine::Mysql, TimelineSource::SlowLog),
+                (crate::engine_ids::MSSQL, TimelineSource::QueryStore),
+                (crate::engine_ids::POSTGRES, TimelineSource::Scans),
+                (crate::engine_ids::MYSQL, TimelineSource::SlowLog),
             ] {
                 for c in &cases {
                     out.push(format!(
@@ -1225,8 +1225,8 @@ not a time: not a time | not a time
 
         #[test]
         fn plan_switches_are_named() {
-            let roster = crate::Roster::new([Engine::Mssql]).unwrap();
-            let mssql = crate::test_support::engine(&roster, &Engine::Mssql);
+            let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
+            let mssql = crate::test_support::engine(&roster, &crate::engine_ids::MSSQL);
             let mut q = query("q", Some(stats(100.0, 2.0)), Some(stats(100.0, 8.6)));
             q.plans = vec![
                 PlanPeriods {
@@ -1263,12 +1263,12 @@ not a time: not a time | not a time
 
         #[test]
         fn native_intervals_keep_their_own_unobserved_query_and_coverage_meaning() {
-            let roster = crate::Roster::new([Engine::Postgres]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
             let mut measured = data(vec![query("unobserved", None, Some(stats(100.0, 3.0)))], 0.4);
             measured.source = TimelineSource::NativeIntervals;
             let changes = crate::changes::compare_in(
                 "",
-                crate::test_support::engine(&roster, &Engine::Postgres),
+                crate::test_support::engine(&roster, &crate::engine_ids::POSTGRES),
                 measured,
                 &CompareOptions::default(),
             );
