@@ -1,6 +1,5 @@
 use super::super::owned_fixture;
 use crate::{
-    connect::Connector,
     native_test_support::case,
     read::{NativeRead, QueryRead, ReadSession},
 };
@@ -48,7 +47,7 @@ impl Fixture {
         let mut reader = ReadSession::new(
             {
                 let owner = roster.require(&culprit_core::engine_ids::POSTGRES).unwrap();
-                Connector::new_in(culprit_core::ResolvedConnection::open(&admin, owner).unwrap())
+                crate::wire::connector(culprit_core::ResolvedConnection::open(&admin, owner).unwrap())
             }
             .unwrap(),
             admin_budget,

@@ -8,10 +8,12 @@ mod global;
 mod history;
 mod index_usage;
 mod native;
+mod native_plan;
 mod probe;
 mod progress;
 mod read;
 mod resources;
+mod row;
 mod sessions;
 pub mod sources;
 mod statement_metrics;
@@ -21,6 +23,7 @@ mod terminations;
 mod tests;
 mod trust;
 mod waits;
+mod wire;
 #[cfg(test)]
 mod wire_tests;
 mod workload;
@@ -95,7 +98,7 @@ impl YugabyteProvider {
             None => native_owner(),
         };
         let spec = Self::connection_spec(spec, defaults.spec())?;
-        let connector = Connector::new_in(culprit_core::ResolvedConnection::open(&spec, defaults)?)?;
+        let connector = crate::wire::connector(culprit_core::ResolvedConnection::open(&spec, defaults)?)?;
         Ok(Self {
             execution: SqlExecutor::with_connector(&spec, connector.clone()),
             connector,
@@ -125,7 +128,7 @@ impl YugabyteProvider {
     }
 
     pub(crate) async fn explain_ysql(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {
-        let (plan, session) = self.execution.explain_with_option(sql, mode, "DIST").await?;
+        let (plan, session) = self.execution.explain(sql, mode).await?;
         match session {
             Some(session) => session.finish(Ok(plan)).await,
             None => Ok(plan),
@@ -149,7 +152,7 @@ impl YugabyteProvider {
                 )
                 .with_hint(t!("provider.yugabyte.error.pooled_virtual_indexes_hint")));
             }
-            self.execution.hypothetical_on_client(client, sql, indexes).await
+            self.execution.virtual_indexes(client, sql, indexes, &wire::VIRTUAL_INDEXES).await
         }
         .await;
         session.finish(outcome).await
@@ -162,10 +165,10 @@ impl YugabyteProvider {
             if !culprit_pgwire::elevated_read(&mut reader).await? {
                 return Ok(statement.sql().into());
             }
-            let id = statement.source_id().ok_or_else(culprit_pgwire::foreign_statement)?;
+            let id = statement.source_id().ok_or_else(crate::trust::not_its_own)?;
             trust::own_ysql_text_from(&mut reader, id, false, self.connector.owner().spec())
                 .await?
-                .ok_or_else(culprit_pgwire::foreign_statement)
+                .ok_or_else(crate::trust::not_its_own)
         }
         .await;
         reader.finish(result).await
@@ -215,23 +218,23 @@ impl Provider for YugabyteProvider {
                 t!("provider.yugabyte.error.production_analyze"),
             ));
         }
-        crate::native_plan::native(self.explain_ysql(sql, mode).await?)
+        self.explain_ysql(sql, mode).await
     }
     async fn explain_hypothetical(&self, sql: &str, indexes: &[String]) -> Result<Plan> {
-        crate::native_plan::native(self.hypothetical_ysql(sql, indexes).await?)
+        self.hypothetical_ysql(sql, indexes).await
     }
     async fn explain_recorded(&self, statement: culprit_core::RecordedStatement<'_>) -> Result<Plan> {
         let mut session = read::interactive_observe(self.connector.clone(), OBSERVE_TIMEOUT);
         let result: Result<String> = async {
             let probe = probe::read_from(&mut session).await?;
             let text = if culprit_pgwire::elevated_read(&mut session).await? {
-                let id = statement.source_id().ok_or_else(culprit_pgwire::foreign_statement)?;
+                let id = statement.source_id().ok_or_else(crate::trust::not_its_own)?;
                 if probe.cluster {
                     global::nodes_from(&mut session).await?;
                 }
                 trust::own_ysql_text_from(&mut session, id, probe.cluster, self.connector.owner().spec())
                     .await?
-                    .ok_or_else(culprit_pgwire::foreign_statement)?
+                    .ok_or_else(crate::trust::not_its_own)?
             } else {
                 statement.sql().into()
             };

@@ -62,7 +62,7 @@ impl Fixture {
         .unwrap();
         let connector = {
             let owner = roster.require(&culprit_core::engine_ids::POSTGRES).unwrap();
-            Connector::new_in(culprit_core::ResolvedConnection::open(&specification, owner).unwrap())
+            crate::wire::connector(culprit_core::ResolvedConnection::open(&specification, owner).unwrap())
         }
         .unwrap();
         let observer = ReadSession::new(

@@ -7,12 +7,12 @@ pub(crate) use culprit_pgwire::{
 use std::time::Duration;
 
 pub(crate) fn application(connector: Connector, window: Duration) -> ReadSession {
-    ReadSession::for_engine(connector, culprit_read::application_budget(window), culprit_core::engine_ids::YUGABYTE)
+    ReadSession::new(connector, culprit_read::application_budget(window))
 }
 
 pub(crate) fn interactive_observe(connector: Connector, timeout: Duration) -> ReadSession {
     let scope = ApplicationReadScope::until(tokio::time::Instant::now() + timeout);
-    ReadSession::application_for_engine(connector, INTERACTIVE, scope, culprit_core::engine_ids::YUGABYTE)
+    ReadSession::application(connector, INTERACTIVE, scope)
 }
 
 /// Bounds a single borrowed sub-read inside an already-owned [`ReadSession`] whose caller still settles `.finish()`.

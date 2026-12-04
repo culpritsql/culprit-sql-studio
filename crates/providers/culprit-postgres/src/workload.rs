@@ -332,7 +332,7 @@ async fn attach_plans(
         let Some(statement) = plannable(text) else { continue };
         attempted += 1;
         let Some(json) = generic_plan_json(client, statement, probe).await else { continue };
-        if let Ok(mut plan) = crate::native_plan::parse(&json, PlanKind::Generic, Some(statement)) {
+        if let Ok(mut plan) = crate::wire::decode_plan(&json, PlanKind::Generic, statement, probe.owner) {
             crate::tables::fill(client, &mut plan).await;
             if plan
                 .edit_portable(|plan| {
@@ -376,12 +376,12 @@ async fn generic_plan_json(client: &mut impl QueryRead, statement: &str, probe: 
     // Statement text was written by whoever ran it; it must lex as exactly one statement before it reaches EXPLAIN.
     let statement = culprit_core::sql::single_statement_for_grammar(statement, probe.owner.grammar()).ok()?;
     let (version_num, elevated) = (probe.version_num, probe.elevated);
-    match crate::generic::plan_json(client, statement, version_num, elevated).await {
+    match crate::generic::plan_json(client, statement, version_num, elevated, &crate::wire::POLICY.plan).await {
         Ok(json) => Some(json),
         Err(_) => {
             let rewritten = cast_typed_placeholders(statement)?;
             let rewritten = culprit_core::sql::single_statement_for_grammar(&rewritten, probe.owner.grammar()).ok()?;
-            crate::generic::plan_json(client, rewritten, version_num, elevated).await.ok()
+            crate::generic::plan_json(client, rewritten, version_num, elevated, &crate::wire::POLICY.plan).await.ok()
         }
     }
 }

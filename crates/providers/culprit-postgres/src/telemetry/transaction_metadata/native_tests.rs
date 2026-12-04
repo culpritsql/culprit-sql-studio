@@ -103,7 +103,8 @@ async fn capture_phase(fixture: &mut MaintenanceFixture, phase: &Phase) -> Box<C
     fixture.begin_transaction_probe();
     let budget = bounded_budget(&CollectionBudget::upper_limits());
     let mut reader = Box::new(ReadSession::new(
-        Connector::new_in(culprit_core::ResolvedConnection::open(&fixture.specification, engine).unwrap()).unwrap(),
+        crate::wire::connector(culprit_core::ResolvedConnection::open(&fixture.specification, engine).unwrap())
+            .unwrap(),
         budget.clone(),
     ));
     let started = std::time::Instant::now();

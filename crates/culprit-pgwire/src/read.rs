@@ -3,12 +3,12 @@ pub mod application;
 mod owned;
 mod response;
 use crate::{
-    connect::{Connector, SessionLimits},
+    connect::{Connector, SessionLimits, WireClient},
     rows::Row,
 };
 pub use application::ApplicationReadScope;
 use culprit_core::{
-    EngineId, Result,
+    Result,
     telemetry::{CollectionBudget, CollectionStop, ReadMetricsRecorder, ReadWorkMetrics, SourceShutdown},
 };
 use culprit_read::{ReadBatch, RowOutput, SettledSession, StreamingCursor, next_stream_batch};
@@ -67,6 +67,27 @@ pub trait QueryRead: Send {
     }
 }
 /// Borrowed interactive reads expose no ownership or shutdown claim.
+#[async_trait::async_trait]
+impl QueryRead for &WireClient {
+    async fn query(&mut self, sql: &str, row_limit: usize) -> Result<Vec<Row>> {
+        crate::rows::checked_query(self, sql, row_limit).await
+    }
+    async fn query_with_state(&mut self, sql: &str, row_limit: usize) -> NativeResult<Vec<Row>> {
+        crate::rows::checked_query_with_state(self, sql, row_limit).await
+    }
+    async fn batch_execute(&mut self, sql: &str) -> Result<()> {
+        WireClient::batch_execute(self, sql).await.map_err(crate::connect::map_error)
+    }
+    async fn query_text_array(
+        &mut self,
+        sql: &str,
+        values: Vec<String>,
+        _row_limit: usize,
+    ) -> Result<Vec<tokio_postgres::Row>> {
+        WireClient::query(self, sql, &[&values]).await.map_err(crate::connect::map_error)
+    }
+}
+#[cfg(any(test, feature = "native-test-support"))]
 #[async_trait::async_trait]
 impl QueryRead for &Client {
     async fn query(&mut self, sql: &str, row_limit: usize) -> Result<Vec<Row>> {
@@ -127,15 +148,10 @@ impl ReadSession {
     }
 
     pub fn new(connector: Connector, budget: CollectionBudget) -> Self {
-        let id = connector.owner().id();
-        Self::for_engine(connector, budget, id)
-    }
-    /// Shared wire ownership only. The caller supplies its engine for SQL redaction/accounting and owns every
-    /// source query, scope, identity and counter interpretation; this never selects PostgreSQL collectors.
-    pub fn for_engine(connector: Connector, budget: CollectionBudget, engine: EngineId) -> Self {
         let grammar = connector.owner().grammar();
         let fence = connector.fence.clone();
-        let observation = connector.observation.is_observed().then(|| connector.observation.reader(engine));
+        let observation =
+            connector.observation.is_observed().then(|| connector.observation.reader(connector.owner().id()));
         if let Some(observer) = &observation {
             observer.setup_included();
         }
@@ -164,17 +180,8 @@ impl ReadSession {
         }
     }
     /// Normal acquisition keeps its existing native SET batch and per-query retention; only the explicitly
-    /// shared query/time allowance is new. Collector and YSQL setup policies are unchanged.
+    /// application scope supplies the shared query and time allowance.
     pub fn application(connector: Connector, limits: SessionLimits, scope: ApplicationReadScope) -> Self {
-        let id = connector.owner().id();
-        Self::application_for_engine(connector, limits, scope, id)
-    }
-    pub fn application_for_engine(
-        connector: Connector,
-        limits: SessionLimits,
-        scope: ApplicationReadScope,
-        engine: EngineId,
-    ) -> Self {
         let budget = CollectionBudget {
             max_queries: application::APPLICATION_QUERY_LIMIT,
             page_bytes: culprit_core::limits::MAX_RESULT_BYTES as u32,
@@ -182,7 +189,7 @@ impl ReadSession {
             total_timeout_ms: application::APPLICATION_DURATION.as_millis() as u32,
             ..CollectionBudget::default()
         };
-        let mut reader = Self::for_engine(connector, budget, engine);
+        let mut reader = Self::new(connector, budget);
         reader.deadline = scope.deadline;
         reader.setup = SessionSetup::Application(limits);
         reader.application_scope = Some(scope);

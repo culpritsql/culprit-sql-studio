@@ -48,11 +48,11 @@ async fn live_partitioned_indexes_preserve_physical_catalog_and_cluster_usage() 
         let mut snapshot = provider.snapshot("partitioned-index-test", &SnapshotOptions::default()).await?;
         let global = provider.connector.connect_observed(COLLECTOR).await?;
         global
-            .client
+            .fixture_client()
             .batch_execute(&tagged("SET yb_enable_global_views=on"))
             .await
             .map_err(culprit_pgwire::map_error)?;
-        let probe = crate::probe::read(&global.client).await?;
+        let probe = crate::probe::read(global.fixture_client()).await?;
         let mut coverage = culprit_core::Coverage::default();
         crate::index_usage::read(&mut BorrowedRead::new(&global), &probe, &mut snapshot, &mut coverage).await;
         coverage.append_to(&mut snapshot);
@@ -187,7 +187,7 @@ async fn live_copy_progress_keeps_native_counters_and_rejects_retained_results_a
     assert!(progress.plan.is_none(), "native command progress does not require an estimated query plan");
     assert!(!progress.phase.as_deref().unwrap().contains("source file"), "STDIN has no known file size");
     let global = provider.connector.connect_observed(INTERACTIVE).await.unwrap();
-    global.client.batch_execute(&tagged("SET yb_enable_global_views=on")).await.unwrap();
+    global.fixture_client().batch_execute(&tagged("SET yb_enable_global_views=on")).await.unwrap();
     let (cluster, _) = crate::progress::read_session(&global, &id, false).await.unwrap();
     assert!(cluster.phase.as_deref().is_some_and(|p| p.starts_with("COPY FROM PIPE: IN PROGRESS")));
     assert!(cluster.percent.is_none());
@@ -298,8 +298,8 @@ async fn live_node_resources_are_shared_native_samples_with_their_own_admin_perm
     let _fixture = LIVE.lock().await;
     let provider = YugabyteProvider::new(&local_spec()).unwrap();
     let admin = provider.connector.connect_observed(INTERACTIVE).await.unwrap();
-    admin.client.batch_execute(&tagged("SET yb_enable_global_views=off")).await.unwrap();
-    let p = crate::probe::read(&admin.client).await.unwrap();
+    admin.fixture_client().batch_execute(&tagged("SET yb_enable_global_views=off")).await.unwrap();
+    let p = crate::probe::read(admin.fixture_client()).await.unwrap();
     let resources = crate::resources::read(&admin, 1000).await.unwrap();
     assert!(!resources.partial);
     assert_eq!(resources.nodes_expected, Some(1));
@@ -319,10 +319,11 @@ async fn live_node_resources_are_shared_native_samples_with_their_own_admin_perm
             >= culprit_core::format::epoch_seconds(&resources.observed_from)
     );
     assert!(resources.notes.iter().any(|n| n.text().contains("container")));
-    let pid = query_one(&admin.client, "SELECT pg_backend_pid()::text AS pid").await.unwrap().unwrap().string("pid");
+    let pid =
+        query_one(admin.fixture_client(), "SELECT pg_backend_pid()::text AS pid").await.unwrap().unwrap().string("pid");
     let role = format!("culprit_resource_reader_{pid}");
-    admin.client.batch_execute(&tagged("SET default_transaction_read_only=off")).await.unwrap();
-    admin.client.batch_execute(&tagged(&format!("CREATE ROLE {role} LOGIN"))).await.unwrap();
+    admin.fixture_client().batch_execute(&tagged("SET default_transaction_read_only=off")).await.unwrap();
+    admin.fixture_client().batch_execute(&tagged(&format!("CREATE ROLE {role} LOGIN"))).await.unwrap();
     let access = async {
         let mut spec = local_spec();
         spec.user = Some(role.clone());
@@ -330,19 +331,19 @@ async fn live_node_resources_are_shared_native_samples_with_their_own_admin_perm
         let session = reader.connector.connect_observed(INTERACTIVE).await?;
         let denied = crate::resources::read(&session, 1000).await;
         admin
-            .client
+            .fixture_client()
             .batch_execute(&tagged(&format!("GRANT pg_read_all_stats TO {role}")))
             .await
             .map_err(culprit_pgwire::map_error)?;
         let monitor_denied = crate::resources::read(&session, 1000).await;
         admin
-            .client
+            .fixture_client()
             .batch_execute(&tagged(&format!("GRANT yb_db_admin TO {role}")))
             .await
             .map_err(culprit_pgwire::map_error)?;
         let permitted = crate::resources::read(&session, 1000).await;
         admin
-            .client
+            .fixture_client()
             .batch_execute(&tagged(&format!("REVOKE yb_db_admin FROM {role}")))
             .await
             .map_err(culprit_pgwire::map_error)?;
@@ -350,7 +351,7 @@ async fn live_node_resources_are_shared_native_samples_with_their_own_admin_perm
         Ok::<_, Error>((denied, monitor_denied, permitted, revoked))
     }
     .await;
-    admin.client.batch_execute(&tagged(&format!("DROP ROLE {role}"))).await.unwrap();
+    admin.fixture_client().batch_execute(&tagged(&format!("DROP ROLE {role}"))).await.unwrap();
     let (denied, monitor_denied, permitted, revoked) = access.unwrap();
     for result in [denied, monitor_denied, revoked] {
         let error = result.unwrap_err();
@@ -367,11 +368,11 @@ async fn live_terminations_preserve_visibility_period_nodes_and_omit_raw_sql() {
     let provider = YugabyteProvider::new(&local_spec()).unwrap();
     let session = provider.connector.connect_observed(INTERACTIVE).await.unwrap();
     let fail = "SELECT count(*) FROM (SELECT generate_series(1,20000) AS n ORDER BY n DESC) native_termination_test /* PRIVATE-TERMINATION-SQL */";
-    session.client.batch_execute(&tagged("SET work_mem='64kB'")).await.unwrap();
-    session.client.simple_query(fail).await.unwrap();
+    session.fixture_client().batch_execute(&tagged("SET work_mem='64kB'")).await.unwrap();
+    session.fixture_client().simple_query(fail).await.unwrap();
     // Aliases do not change the native fingerprint; PGSS can retain the first alias seen for the same shape.
-    let query_id=query_one(&session.client,"SELECT queryid::text AS id FROM pg_stat_statements WHERE query LIKE 'SELECT count(*) FROM (SELECT generate_series%' AND userid=(SELECT oid FROM pg_roles WHERE rolname=current_user) LIMIT 1").await.unwrap().unwrap().string("id");
-    let began = crate::probe::read(&session.client).await.unwrap();
+    let query_id=query_one(session.fixture_client(),"SELECT queryid::text AS id FROM pg_stat_statements WHERE query LIKE 'SELECT count(*) FROM (SELECT generate_series%' AND userid=(SELECT oid FROM pg_roles WHERE rolname=current_user) LIMIT 1").await.unwrap().unwrap().string("id");
+    let began = crate::probe::read(session.fixture_client()).await.unwrap();
     let began = culprit_core::format::epoch_seconds(&began.now).unwrap();
     let mut foreign_spec = local_spec();
     foreign_spec.database = Some("yugabyte".into());
@@ -379,16 +380,16 @@ async fn live_terminations_preserve_visibility_period_nodes_and_omit_raw_sql() {
         YugabyteProvider::new(&foreign_spec).unwrap().connector.connect_unsettled_for_test(INTERACTIVE).await.unwrap();
     foreign.batch_execute(&tagged("SET work_mem='64kB'; SET temp_file_limit=0")).await.unwrap();
     assert!(foreign.simple_query(fail).await.is_err());
-    session.client.batch_execute(&tagged("SET work_mem='64kB'; SET temp_file_limit=0")).await.unwrap();
+    session.fixture_client().batch_execute(&tagged("SET work_mem='64kB'; SET temp_file_limit=0")).await.unwrap();
     for _ in 0..2 {
-        let error = session.client.simple_query(fail).await.unwrap_err();
+        let error = session.fixture_client().simple_query(fail).await.unwrap_err();
         assert_eq!(error.as_db_error().unwrap().code().code(), "53400");
     }
     // The collector's shared buffer refresh is asynchronous; wait for these owned records, not a fixed long delay.
     let options = SnapshotOptions { window_minutes: 60, ..Default::default() };
     let mut observed = None;
     for _ in 0..50 {
-        let p = crate::probe::read(&session.client).await.unwrap();
+        let p = crate::probe::read(session.fixture_client()).await.unwrap();
         let h = crate::terminations::read(&session, &p, &options, 1000).await.unwrap();
         if h.events
             .iter()
@@ -422,23 +423,27 @@ async fn live_terminations_preserve_visibility_period_nodes_and_omit_raw_sql() {
             && !encoded.contains("query_text")
             && !encoded.contains("backend_pid")
     );
-    let expected=query_one(&session.client,&format!("SELECT count(*)::text AS n FROM pg_catalog.yb_terminated_queries WHERE databasename=current_database() AND query_end_time>='{}'::timestamptz AND query_end_time<'{}'::timestamptz",local.requested_start,local.requested_end)).await.unwrap().unwrap().string("n").parse::<usize>().unwrap();
+    let expected=query_one(session.fixture_client(),&format!("SELECT count(*)::text AS n FROM pg_catalog.yb_terminated_queries WHERE databasename=current_database() AND query_end_time>='{}'::timestamptz AND query_end_time<'{}'::timestamptz",local.requested_start,local.requested_end)).await.unwrap().unwrap().string("n").parse::<usize>().unwrap();
     assert_eq!(local.events.len(), expected);
-    let foreign_records=query_one(&session.client,&format!("SELECT count(*)::text AS n FROM pg_catalog.yb_terminated_queries WHERE databasename='yugabyte' AND query_end_time>='{}'::timestamptz AND query_end_time<'{}'::timestamptz",local.requested_start,local.requested_end)).await.unwrap().unwrap().string("n").parse::<usize>().unwrap();
+    let foreign_records=query_one(session.fixture_client(),&format!("SELECT count(*)::text AS n FROM pg_catalog.yb_terminated_queries WHERE databasename='yugabyte' AND query_end_time>='{}'::timestamptz AND query_end_time<'{}'::timestamptz",local.requested_start,local.requested_end)).await.unwrap().unwrap().string("n").parse::<usize>().unwrap();
     assert!(foreign_records > 0, "the database filter needs real foreign-database counterexamples");
     assert!(crate::terminations::read(&session, &probe, &options, 1).await.unwrap().partial);
-    session.client.batch_execute(&tagged("SET yb_enable_global_views=on")).await.unwrap();
-    let mut global_probe = crate::probe::read(&session.client).await.unwrap();
+    session.fixture_client().batch_execute(&tagged("SET yb_enable_global_views=on")).await.unwrap();
+    let mut global_probe = crate::probe::read(session.fixture_client()).await.unwrap();
     global_probe.now = probe.now.clone();
     let global = crate::terminations::read(&session, &global_probe, &options, 1000).await.unwrap();
     assert_eq!(global.events, local.events);
     assert_eq!(global.scope, culprit_core::CounterScope::Cluster);
     assert!(!global.partial);
-    let pid = query_one(&session.client, "SELECT pg_backend_pid()::text AS pid").await.unwrap().unwrap().string("pid");
+    let pid = query_one(session.fixture_client(), "SELECT pg_backend_pid()::text AS pid")
+        .await
+        .unwrap()
+        .unwrap()
+        .string("pid");
     let role = format!("culprit_termination_reader_{pid}");
-    session.client.batch_execute(&tagged("SET default_transaction_read_only=off")).await.unwrap();
+    session.fixture_client().batch_execute(&tagged("SET default_transaction_read_only=off")).await.unwrap();
     session
-        .client
+        .fixture_client()
         .batch_execute(&tagged(&format!("CREATE ROLE {role} LOGIN; ALTER ROLE {role} SET temp_file_limit=0; ALTER ROLE {role} SET yb_enable_global_views=on")))
         .await
         .unwrap();
@@ -447,15 +452,15 @@ async fn live_terminations_preserve_visibility_period_nodes_and_omit_raw_sql() {
         spec.user = Some(role.clone());
         let reader = YugabyteProvider::new(&spec)?;
         let own = reader.connector.connect_observed(INTERACTIVE).await?;
-        let p = crate::probe::read(&own.client).await?;
+        let p = crate::probe::read(own.fixture_client()).await?;
         let before = crate::terminations::read(&own, &p, &options, 1000).await?;
-        own.client.batch_execute(&tagged("SET work_mem='64kB'")).await.map_err(culprit_pgwire::map_error)?;
-        if own.client.simple_query(fail).await.is_ok() {
+        own.fixture_client().batch_execute(&tagged("SET work_mem='64kB'")).await.map_err(culprit_pgwire::map_error)?;
+        if own.fixture_client().simple_query(fail).await.is_ok() {
             return Err(Error::invalid("The limited-role sort unexpectedly completed"));
         }
         let mut retained = None;
         for _ in 0..50 {
-            let p = crate::probe::read(&own.client).await?;
+            let p = crate::probe::read(own.fixture_client()).await?;
             let h = crate::terminations::read(&own, &p, &options, 1000).await?;
             if !h.events.is_empty() {
                 retained = Some(h);
@@ -464,15 +469,15 @@ async fn live_terminations_preserve_visibility_period_nodes_and_omit_raw_sql() {
             tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         }
         session
-            .client
+            .fixture_client()
             .batch_execute(&tagged(&format!("GRANT pg_read_all_stats TO {role}")))
             .await
             .map_err(culprit_pgwire::map_error)?;
         let widened = crate::terminations::read(&own, &p, &options, 1000).await;
-        let full = crate::probe::read(&own.client).await?;
+        let full = crate::probe::read(own.fixture_client()).await?;
         let monitored = crate::terminations::read(&own, &full, &options, 1000).await?;
         session
-            .client
+            .fixture_client()
             .batch_execute(&tagged(&format!("REVOKE pg_read_all_stats FROM {role}")))
             .await
             .map_err(culprit_pgwire::map_error)?;
@@ -480,7 +485,7 @@ async fn live_terminations_preserve_visibility_period_nodes_and_omit_raw_sql() {
         Ok::<_, Error>((before, retained, monitored, widened, narrowed))
     }
     .await;
-    session.client.batch_execute(&tagged(&format!("DROP ROLE {role}"))).await.unwrap();
+    session.fixture_client().batch_execute(&tagged(&format!("DROP ROLE {role}"))).await.unwrap();
     let (before, retained, monitored, widened, narrowed) = own.unwrap();
     assert!(before.events.is_empty(), "foreign roles' records entered a new login's native visibility");
     assert_eq!(before.scope, culprit_core::CounterScope::Node);
@@ -577,7 +582,7 @@ async fn live_qpm_history_retains_independent_periods_and_redacted_plans() {
     .unwrap();
     assert_eq!(tracked.string("count"), "0");
     let session = provider.connector.connect_observed(culprit_pgwire::COLLECTOR).await.unwrap();
-    let probe = crate::probe::read(&session.client).await.unwrap();
+    let probe = crate::probe::read(session.fixture_client()).await.unwrap();
     let mut workload = snapshot.workload.clone().unwrap();
     workload.queries.retain(|entry| entry.id == q.id);
     let mut coverage = culprit_core::Coverage::default();
@@ -586,8 +591,8 @@ async fn live_qpm_history_retains_independent_periods_and_redacted_plans() {
     let captured = workload.queries[0].plan_history.as_ref().unwrap();
     assert!(captured.captured_plan.is_some(), "a retained body should be captured alongside the current estimate");
     assert!(workload.queries[0].plan.is_some());
-    session.client.batch_execute(&tagged("SET yb_enable_global_views=on")).await.unwrap();
-    let global_probe = crate::probe::read(&session.client).await.unwrap();
+    session.fixture_client().batch_execute(&tagged("SET yb_enable_global_views=on")).await.unwrap();
+    let global_probe = crate::probe::read(session.fixture_client()).await.unwrap();
     crate::history::collect(&mut BorrowedRead::new(&session), &global_probe, &mut workload, &mut coverage).await;
     assert!(workload.queries[0].plan_history.as_ref().unwrap().source.text().contains("cluster"));
     let local: std::collections::BTreeMap<_, _> = q.plans.iter().map(|p| (&p.id, p.executions)).collect();
@@ -617,13 +622,13 @@ async fn live_ash_history_has_its_own_weights_period_bounds_and_role_scope() {
     let provider = YugabyteProvider::new(&local_spec()).unwrap();
     let session = provider.connector.connect_observed(COLLECTOR).await.unwrap();
     // Disposable application stimulus: a long enough query to cross several native sampling ticks.
-    session.client.simple_query("SELECT pg_sleep(2.2),891 AS native_ash_history_test").await.unwrap();
-    let probe = crate::probe::read(&session.client).await.unwrap();
+    session.fixture_client().simple_query("SELECT pg_sleep(2.2),891 AS native_ash_history_test").await.unwrap();
+    let probe = crate::probe::read(session.fixture_client()).await.unwrap();
     let options = SnapshotOptions { window_minutes: 60, ..Default::default() };
     let local = crate::ash::read(&session, &probe, &options, 10_000).await.unwrap();
     assert!(local.period.observations >= 2.0 && local.period.weighted_observations >= local.period.observations);
     let query = query_one(
-        &session.client,
+        session.fixture_client(),
         "SELECT queryid::text AS id FROM pg_stat_statements
         WHERE query LIKE 'SELECT pg_sleep%' AND query LIKE '%native_ash_history_test%'
         AND userid=(SELECT oid FROM pg_roles WHERE rolname=current_user) LIMIT 1",
@@ -643,8 +648,8 @@ async fn live_ash_history_has_its_own_weights_period_bounds_and_role_scope() {
     assert!(!local.period.partial);
     let short = crate::ash::read(&session, &probe, &options, 1).await.unwrap();
     assert!(short.period.partial && short.period.observations == 1.0);
-    session.client.batch_execute(&tagged("SET yb_enable_global_views=on")).await.unwrap();
-    let mut global_probe = crate::probe::read(&session.client).await.unwrap();
+    session.fixture_client().batch_execute(&tagged("SET yb_enable_global_views=on")).await.unwrap();
+    let mut global_probe = crate::probe::read(session.fixture_client()).await.unwrap();
     global_probe.now = probe.now.clone(); // Compare the same closed range, despite work since the first read.
     let global = crate::ash::read(&session, &global_probe, &options, 10_000).await.unwrap();
     assert_eq!(global.period.scope, culprit_core::CounterScope::Cluster);
@@ -652,33 +657,37 @@ async fn live_ash_history_has_its_own_weights_period_bounds_and_role_scope() {
     assert_eq!(global.period.observations, local.period.observations, "one-node views retain the same observations");
     assert_eq!(global.period.weighted_observations, local.period.weighted_observations);
     assert!(!global.period.partial);
-    session.client.batch_execute(&tagged("SET default_transaction_read_only=off")).await.unwrap();
-    let pid = query_one(&session.client, "SELECT pg_backend_pid()::text AS pid").await.unwrap().unwrap().string("pid");
+    session.fixture_client().batch_execute(&tagged("SET default_transaction_read_only=off")).await.unwrap();
+    let pid = query_one(session.fixture_client(), "SELECT pg_backend_pid()::text AS pid")
+        .await
+        .unwrap()
+        .unwrap()
+        .string("pid");
     let role = format!("culprit_ash_reader_{pid}");
-    session.client.batch_execute(&tagged(&format!("CREATE ROLE {role} LOGIN"))).await.unwrap();
+    session.fixture_client().batch_execute(&tagged(&format!("CREATE ROLE {role} LOGIN"))).await.unwrap();
     let own=async {
         let mut spec=local_spec();spec.user=Some(role.clone());
         let reader=YugabyteProvider::new(&spec)?;
         let own=reader.connector.connect_observed(COLLECTOR).await?;
-        own.client.simple_query("SELECT pg_sleep(2.2) /* native_ash_role_test */").await.map_err(culprit_pgwire::map_error)?;
-        let p=crate::probe::read(&own.client).await?;
+        own.fixture_client().simple_query("SELECT pg_sleep(2.2) /* native_ash_role_test */").await.map_err(culprit_pgwire::map_error)?;
+        let p=crate::probe::read(own.fixture_client()).await?;
         let history=crate::ash::read(&own,&p,&options,10_000).await?;
         let id=p.statement_role.ok_or_else(||culprit_core::Error::invalid("The test role unexpectedly has full statistics access"))?;
-        let expected=query_one(&own.client,&format!(
+        let expected=query_one(own.fixture_client(),&format!(
             "SELECT count(*)::text AS n FROM pg_catalog.yb_active_session_history
             WHERE ysql_dbid={} AND ysql_userid={id} AND sample_time>='{}'::timestamptz AND sample_time<'{}'::timestamptz",
             p.oid,history.period.requested_start,history.period.requested_end
         )).await?.unwrap().string("n").parse::<f64>().unwrap();
-        session.client.batch_execute(&tagged(&format!("GRANT pg_read_all_stats TO {role}"))).await.map_err(culprit_pgwire::map_error)?;
-        let stale=crate::probe::read(&own.client).await?;
+        session.fixture_client().batch_execute(&tagged(&format!("GRANT pg_read_all_stats TO {role}"))).await.map_err(culprit_pgwire::map_error)?;
+        let stale=crate::probe::read(own.fixture_client()).await?;
         if stale.statement_role.is_some(){return Err(culprit_core::Error::invalid("The test monitoring grant did not apply"));}
-        session.client.batch_execute(&tagged(&format!("REVOKE pg_read_all_stats FROM {role}"))).await.map_err(culprit_pgwire::map_error)?;
+        session.fixture_client().batch_execute(&tagged(&format!("REVOKE pg_read_all_stats FROM {role}"))).await.map_err(culprit_pgwire::map_error)?;
         let denied_activity=crate::ash::read(&own,&stale,&options,10_000).await;
         // A stale probe must not enter QPM's native foreign-role redaction path, which crashes this release.
         let denied_cache=crate::history::stored(&mut BorrowedRead::new(&own),&stale,"1","1").await;
         Ok::<_,culprit_core::Error>((history,expected,id,denied_activity,denied_cache))
     }.await;
-    session.client.batch_execute(&tagged(&format!("DROP ROLE {role}"))).await.unwrap();
+    session.fixture_client().batch_execute(&tagged(&format!("DROP ROLE {role}"))).await.unwrap();
     let (history, expected, id, denied_activity, denied_cache) = own.unwrap();
     assert!(history.period.source.text().ends_with(&format!("role {id} only")));
     assert!(history.period.observations >= 2.0);
@@ -823,8 +832,8 @@ async fn live_native_catalog_workload_sessions_and_stale_identity_guards() {
 
     // Preview configuration is changed only on this disposable test session, never by the provider.
     let global = provider.connector.connect_observed(COLLECTOR).await.unwrap();
-    global.client.batch_execute(&tagged("SET yb_enable_global_views=on")).await.unwrap();
-    let probe = crate::probe::read(&global.client).await.unwrap();
+    global.fixture_client().batch_execute(&tagged("SET yb_enable_global_views=on")).await.unwrap();
+    let probe = crate::probe::read(global.fixture_client()).await.unwrap();
     let mut context = snapshot.clone();
     context.sources.retain(|source| source.source != culprit_core::source_id::DOCDB_INDEX_USAGE);
     let mut coverage = culprit_core::Coverage::default();

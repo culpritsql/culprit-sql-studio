@@ -228,7 +228,7 @@ async fn live_native_cleanup_preserves_lifecycles_and_effective_permissions() {
     assert_eq!(held.transaction, projected.transaction);
     assert!(retention.holders.iter().all(|row| row.is_valid()));
 
-    let admin = provider.connector.connect_unconfigured().await.unwrap().client;
+    let admin = provider.connector.connect_unconfigured().await.unwrap().into_fixture_client();
     assert_eq!(std::env::var("CULPRIT_SMOKE_LIMITED_USER").unwrap(), "smoke_reader");
     admin.batch_execute("ALTER ROLE smoke_reader NOINHERIT; GRANT pg_read_all_stats TO smoke_reader").await.unwrap();
     let mut limited = specification;

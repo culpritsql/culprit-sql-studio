@@ -1,5 +1,4 @@
 use culprit_core::ConnectionSecuritySpecExt;
-use culprit_core::engine_ids;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
@@ -21,6 +20,8 @@ use tokio_postgres::config::SslMode;
 use tokio_postgres::{AsyncMessage, Client};
 use tokio_postgres_rustls::MakeRustlsConnect;
 
+use crate::WirePolicy;
+
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Timeouts applied to a session. Collectors read bigger catalogs than interactive calls.
@@ -41,6 +42,7 @@ pub const EXECUTION: SessionLimits =
 
 #[derive(Clone)]
 pub struct Connector {
+    policy: &'static WirePolicy,
     owner: ResolvedEngine,
     config: tokio_postgres::Config,
     tls: MakeRustlsConnect,
@@ -56,15 +58,66 @@ pub struct Connector {
 /// One connection's server notices, without retaining server-controlled message text. Distributed statistics can
 /// return rows after skipping a node: callers must distinguish that partial read from an empty successful read.
 pub struct ObservedSession {
-    pub client: Client,
+    pub(crate) client: Client,
+    pub(crate) policy: &'static WirePolicy,
     pub notices: Arc<AtomicU64>,
     pub(crate) connection: tokio::task::JoinHandle<()>,
     pub(crate) fence: culprit_read::ReadFence,
 }
 
 impl ObservedSession {
+    #[cfg(feature = "native-test-support")]
+    pub fn fixture_client(&self) -> &Client {
+        &self.client
+    }
+
+    #[cfg(feature = "native-test-support")]
+    pub fn into_fixture_client(self) -> Client {
+        self.client
+    }
+
     pub fn notices(&self) -> u64 {
         self.notices.load(Ordering::SeqCst)
+    }
+}
+
+/// A live client that applies the admitted owner's decoration immediately before sending.
+pub struct WireClient {
+    pub(crate) raw: Client,
+    pub(crate) policy: &'static WirePolicy,
+}
+
+impl WireClient {
+    #[cfg(test)]
+    pub(crate) async fn simple_query(
+        &self,
+        sql: &str,
+    ) -> std::result::Result<Vec<tokio_postgres::SimpleQueryMessage>, tokio_postgres::Error> {
+        self.raw.simple_query(&self.policy.sql(sql)).await
+    }
+
+    pub async fn batch_execute(&self, sql: &str) -> std::result::Result<(), tokio_postgres::Error> {
+        self.raw.batch_execute(&self.policy.sql(sql)).await
+    }
+
+    pub async fn prepare(&self, sql: &str) -> std::result::Result<tokio_postgres::Statement, tokio_postgres::Error> {
+        self.raw.prepare(&self.policy.sql(sql)).await
+    }
+
+    pub async fn query(
+        &self,
+        sql: &str,
+        params: &[&(dyn tokio_postgres::types::ToSql + Sync)],
+    ) -> std::result::Result<Vec<tokio_postgres::Row>, tokio_postgres::Error> {
+        self.raw.query(self.policy.sql(sql).as_str(), params).await
+    }
+
+    pub async fn query_opt(
+        &self,
+        sql: &str,
+        params: &[&(dyn tokio_postgres::types::ToSql + Sync)],
+    ) -> std::result::Result<Option<tokio_postgres::Row>, tokio_postgres::Error> {
+        self.raw.query_opt(self.policy.sql(sql).as_str(), params).await
     }
 }
 
@@ -74,17 +127,21 @@ const CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
 /// `Terminate` frame and transport EOF are confirmed before returning to the caller.
 #[must_use = "every pgwire session must be settled with finish() so driver teardown is confirmed"]
 pub struct SettledClient {
-    client: Option<Client>,
+    client: Option<WireClient>,
     connection: Option<tokio::task::JoinHandle<()>>,
     fence: culprit_read::ReadFence,
 }
 
 impl SettledClient {
     pub(crate) fn from_observed(session: ObservedSession) -> Self {
-        Self { client: Some(session.client), connection: Some(session.connection), fence: session.fence }
+        Self {
+            client: Some(WireClient { raw: session.client, policy: session.policy }),
+            connection: Some(session.connection),
+            fence: session.fence,
+        }
     }
 
-    pub fn client(&self) -> &Client {
+    pub fn client(&self) -> &WireClient {
         self.client.as_ref().expect("SettledClient used after finish")
     }
 
@@ -106,7 +163,7 @@ impl SettledClient {
 }
 
 impl std::ops::Deref for SettledClient {
-    type Target = Client;
+    type Target = WireClient;
 
     fn deref(&self) -> &Self::Target {
         self.client()
@@ -128,8 +185,8 @@ impl Connector {
         self.owner
     }
 
-    pub(crate) fn dialect(&self) -> &'static dyn culprit_core::Dialect {
-        self.owner.spec().dialect()
+    pub fn policy(&self) -> &'static WirePolicy {
+        self.policy
     }
 
     pub fn with_read_context(mut self, context: culprit_core::ProviderReadContext) -> Self {
@@ -154,22 +211,25 @@ impl Connector {
     }
 
     /// Build a wire connector for the explicitly selected native provider.
-    pub fn new_with_owner(spec: &ConnectionSpec, owner: ResolvedEngine) -> Result<Self> {
+    pub fn new_with_owner(spec: &ConnectionSpec, owner: ResolvedEngine, policy: &'static WirePolicy) -> Result<Self> {
         let id = owner.id();
-        if (id != engine_ids::POSTGRES && id != engine_ids::YUGABYTE)
-            || spec.engine.as_ref().is_some_and(|specified| specified != &id)
-        {
+        if id != policy.owner || spec.engine.as_ref().is_some_and(|specified| specified != &id) {
             return Err(Error::invalid(t!("collection.invalid_source")));
         }
-        Self::new_with_host_policy(spec, owner, owner.spec().entra_allowed_host_suffixes())
+        Self::new_with_host_policy(spec, owner, policy, owner.spec().entra_allowed_host_suffixes())
     }
 
     /// Build the shared wire connector from the native provider's own profile.
-    pub fn new_in(connection: ResolvedConnection<'_>) -> Result<Self> {
-        Self::new_with_owner(connection.wire(), connection.engine())
+    pub fn new_in(connection: ResolvedConnection<'_>, policy: &'static WirePolicy) -> Result<Self> {
+        Self::new_with_owner(connection.wire(), connection.engine(), policy)
     }
 
-    fn new_with_host_policy(spec: &ConnectionSpec, owner: ResolvedEngine, entra_suffixes: &[&str]) -> Result<Self> {
+    fn new_with_host_policy(
+        spec: &ConnectionSpec,
+        owner: ResolvedEngine,
+        policy: &'static WirePolicy,
+        entra_suffixes: &[&str],
+    ) -> Result<Self> {
         let wire = owner.spec();
         spec.check_transport()?;
         if spec.host.trim().is_empty() {
@@ -196,7 +256,7 @@ impl Connector {
             }
             AuthKind::Entra => {
                 if !entra_host_allowed_for_suffixes(&spec.host, entra_suffixes) {
-                    return Err(Error::new(ErrorCode::PermissionDenied, t!("provider.postgres.connect.entra_host")));
+                    return Err((policy.entra_host_refusal)());
                 }
                 let token = spec.token.as_ref().ok_or_else(|| {
                     Error::new(ErrorCode::AuthFailed, t!("provider.postgres.connect.no_entra_token"))
@@ -223,6 +283,7 @@ impl Connector {
         config.ssl_mode(ssl_mode);
         Ok(Connector {
             owner,
+            policy,
             fence: culprit_read::ReadFence::default(),
             observation: culprit_core::ProviderReadContext::unobserved(),
             config,
@@ -268,13 +329,14 @@ impl Connector {
     }
 
     /// Raw test-fixture client handle; forbidden in production code by `dev/check-boundaries.py`.
+    #[cfg(any(test, feature = "native-test-support"))]
     pub async fn connect_unsettled_for_test(&self, limits: SessionLimits) -> Result<Client> {
         Ok(self.connect_observed(limits).await?.client)
     }
 
     pub async fn connect_observed(&self, limits: SessionLimits) -> Result<ObservedSession> {
         let session = self.connect_unconfigured().await?;
-        session.client.batch_execute(&session_setup(limits)).await.map_err(map_error)?;
+        session.client.batch_execute(&self.policy.sql(&session_setup(limits))).await.map_err(map_error)?;
         Ok(session)
     }
 
@@ -313,7 +375,7 @@ impl Connector {
                 }
             }
         });
-        Ok(ObservedSession { client, notices, connection: connection_task, fence })
+        Ok(ObservedSession { client, policy: self.policy, notices, connection: connection_task, fence })
     }
 }
 
@@ -347,7 +409,7 @@ fn tls_policy_in<'a>(
         "require" => (SslMode::Require, Verification::None),
         "verify-ca" => (SslMode::Require, Verification::Chain),
         "verify-full" => (SslMode::Require, Verification::Full),
-        _ => unreachable!("PostgreSQL profile returned an unsupported TLS mode"),
+        _ => return Err(Error::invalid(t!("core.connection_security.not_applicable"))),
     };
     if system_ca {
         security.validate_certificate_options(Some(mode), ca, None, false)?;
@@ -357,7 +419,7 @@ fn tls_policy_in<'a>(
 
 #[cfg(test)]
 fn tls_policy(spec: &ConnectionSpec) -> Result<(SslMode, Verification, Option<&str>)> {
-    let owner = culprit_portable_roster::builtin_roster().require(&engine_ids::POSTGRES)?;
+    let owner = culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::POSTGRES)?;
     let security = owner.spec().connection_security().unwrap();
     tls_policy_in(spec, &security)
 }
@@ -710,8 +772,13 @@ mod trust_anchor_tests;
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use culprit_core::engine_ids;
+
+    fn admitted_connector(connection: ResolvedConnection<'_>) -> Result<Connector> {
+        Connector::new_in(connection, crate::policy::fixture(connection.engine().id()))
+    }
+
+    use super::*;
 
     #[test]
     fn admitted_wire_constructor_refuses_another_engines_profile() {
@@ -719,7 +786,7 @@ mod tests {
             ConnectionSpec { engine: Some(engine_ids::MSSQL), host: "db.example.test".into(), ..Default::default() };
         let engine = culprit_portable_roster::builtin_roster().require(&engine_ids::MSSQL).unwrap();
         let connection = ResolvedConnection::open(&spec, engine).unwrap();
-        let error = Connector::new_in(connection).err().unwrap();
+        let error = admitted_connector(connection).err().unwrap();
         assert_eq!(error.code, ErrorCode::InvalidInput);
         assert_eq!(error.message, t!("collection.invalid_source"));
     }
@@ -730,7 +797,11 @@ mod tests {
         let postgres = roster.require(&engine_ids::POSTGRES).unwrap();
         let yugabyte = roster.require(&engine_ids::YUGABYTE).unwrap();
         let mut specification = spec(None);
-        assert!(Connector::new_in(ResolvedConnection::open(&specification, postgres).unwrap()).is_ok());
+        assert!(admitted_connector(ResolvedConnection::open(&specification, postgres).unwrap()).is_ok());
+        let wrong_policy = crate::policy::fixture(yugabyte.id());
+        let connection = ResolvedConnection::open(&specification, postgres).unwrap();
+        let error = Connector::new_in(connection, wrong_policy).err().unwrap();
+        assert_eq!(error.code, ErrorCode::InvalidInput);
         specification.engine = None;
         for owner in [postgres, yugabyte] {
             let missing = ResolvedConnection::open(&specification, owner).err().unwrap();
@@ -740,7 +811,7 @@ mod tests {
         specification.engine = Some(engine_ids::YUGABYTE);
         let foreign = ResolvedConnection::open(&specification, postgres).err().unwrap();
         assert_eq!(foreign.message, t!("collection.invalid_source"));
-        assert!(Connector::new_in(ResolvedConnection::open(&specification, yugabyte).unwrap()).is_ok());
+        assert!(admitted_connector(ResolvedConnection::open(&specification, yugabyte).unwrap()).is_ok());
     }
 
     fn tls_for(spec: &ConnectionSpec) -> Result<(SslMode, MakeRustlsConnect, Option<&str>)> {
@@ -789,7 +860,7 @@ mod tests {
         };
         let connector = {
             let owner = roster.require(&engine_ids::POSTGRES).unwrap();
-            Connector::new_in(culprit_core::ResolvedConnection::open(&spec, owner).unwrap())
+            admitted_connector(culprit_core::ResolvedConnection::open(&spec, owner).unwrap())
         }
         .unwrap();
         let (config, _) = connector.dial_config().await.unwrap();
@@ -853,7 +924,7 @@ mod tests {
                     }
                     let connector = {
                         let owner = roster.require(&engine).unwrap();
-                        Connector::new_in(culprit_core::ResolvedConnection::open(&input, owner).unwrap())
+                        admitted_connector(culprit_core::ResolvedConnection::open(&input, owner).unwrap())
                     }
                     .unwrap();
                     let native = std::io::Error::new(std::io::ErrorKind::InvalidData, failure.clone());
@@ -902,7 +973,7 @@ mod tests {
         assert!(
             {
                 let owner = roster.require(&engine_ids::POSTGRES).unwrap();
-                Connector::new_in(culprit_core::ResolvedConnection::open(&input, owner).unwrap())
+                admitted_connector(culprit_core::ResolvedConnection::open(&input, owner).unwrap())
             }
             .is_ok()
         );
@@ -931,7 +1002,7 @@ mod tests {
         s.host = "shop.postgres.database.azure.com".into();
         let error = {
             let owner = roster.require(&engine_ids::POSTGRES).unwrap();
-            Connector::new_in(culprit_core::ResolvedConnection::open(&s, owner).unwrap())
+            admitted_connector(culprit_core::ResolvedConnection::open(&s, owner).unwrap())
         }
         .err()
         .unwrap();
@@ -948,7 +1019,7 @@ mod tests {
         assert_eq!(
             {
                 let owner = roster.require(&engine_ids::POSTGRES).unwrap();
-                Connector::new_in(culprit_core::ResolvedConnection::open(&s, owner).unwrap())
+                admitted_connector(culprit_core::ResolvedConnection::open(&s, owner).unwrap())
             }
             .err()
             .unwrap()
@@ -961,7 +1032,7 @@ mod tests {
         assert_eq!(
             {
                 let owner = roster.require(&engine_ids::POSTGRES).unwrap();
-                Connector::new_in(culprit_core::ResolvedConnection::open(&s, owner).unwrap())
+                admitted_connector(culprit_core::ResolvedConnection::open(&s, owner).unwrap())
             }
             .err()
             .unwrap()
@@ -980,7 +1051,7 @@ mod tests {
         assert_eq!(
             {
                 let owner = roster.require(&engine_ids::POSTGRES).unwrap();
-                Connector::new_in(culprit_core::ResolvedConnection::open(&s, owner).unwrap())
+                admitted_connector(culprit_core::ResolvedConnection::open(&s, owner).unwrap())
             }
             .err()
             .unwrap()
@@ -995,7 +1066,7 @@ mod tests {
         let roster = culprit_portable_roster::builtin_roster();
         let error = {
             let owner = roster.require(&engine_ids::POSTGRES).unwrap();
-            Connector::new_in(culprit_core::ResolvedConnection::open(spec, owner).unwrap())
+            admitted_connector(culprit_core::ResolvedConnection::open(spec, owner).unwrap())
         }
         .err()
         .unwrap();

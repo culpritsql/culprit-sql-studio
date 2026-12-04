@@ -28,3 +28,15 @@ pub(crate) async fn own_ysql_text_from(
     };
     Ok(reader.query(&own_statement_sql(&relation, &id.to_string()), 1).await?.first().and_then(|row| row.text("query")))
 }
+
+pub(crate) fn withheld(owners: &[String]) -> culprit_core::Error {
+    use culprit_core::{Error, ErrorCode, message};
+    Error::new(ErrorCode::PermissionDenied, message!("provider.postgres.plans.withheld", owners = owners.join(", ")))
+        .with_hint(message!("provider.postgres.plans.monitoring_login"))
+}
+
+pub(crate) fn not_its_own() -> culprit_core::Error {
+    use culprit_core::{Error, ErrorCode, message};
+    Error::new(ErrorCode::PermissionDenied, message!("provider.postgres.plans.not_its_own"))
+        .with_hint(message!("provider.postgres.plans.monitoring_login"))
+}

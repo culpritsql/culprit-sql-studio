@@ -60,11 +60,14 @@ impl Fixture {
         let specification = owned_fixture::specification(&database, CollectionBudget::default()).await;
         let connector = {
             let owner = roster.require(&culprit_core::engine_ids::POSTGRES).unwrap();
-            Connector::new_in(culprit_core::ResolvedConnection::open(&specification, owner).unwrap())
+            crate::wire::connector(culprit_core::ResolvedConnection::open(&specification, owner).unwrap())
         }
         .unwrap();
-        let admin =
-            tokio::time::timeout(CONTROL_TIMEOUT, connector.connect_unconfigured()).await.unwrap().unwrap().client;
+        let admin = tokio::time::timeout(CONTROL_TIMEOUT, connector.connect_unconfigured())
+            .await
+            .unwrap()
+            .unwrap()
+            .into_fixture_client();
         Self {
             specification,
             cancellation: CollectionCancellation::default(),
@@ -105,8 +108,11 @@ impl Fixture {
         self.admin_in_flight = false;
         assert!(row.get::<_, i32>(0) >= 140_000, "this owned COPY compatibility test requires PostgreSQL14+");
         self.relation_oid = row.get(1);
-        let actor =
-            tokio::time::timeout(CONTROL_TIMEOUT, self.connector.connect_unconfigured()).await.unwrap().unwrap().client;
+        let actor = tokio::time::timeout(CONTROL_TIMEOUT, self.connector.connect_unconfigured())
+            .await
+            .unwrap()
+            .unwrap()
+            .into_fixture_client();
         let result=tokio::time::timeout(CONTROL_TIMEOUT,actor.batch_execute(&tagged("SET statement_timeout='20s';SET lock_timeout='1s';SET idle_in_transaction_session_timeout='25s';SET application_name='fixture-copy'"))).await;
         assert!(matches!(result, Ok(Ok(()))));
         let query = format!(

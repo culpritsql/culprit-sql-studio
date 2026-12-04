@@ -1,5 +1,6 @@
 //! Bounded result display. Writes are drained through command completion so truncation cannot hide a late error
 //! or report a committed write before PostgreSQL finishes it.
+use crate::rows::SimpleQuery;
 use culprit_core::{
     Result, ResultSet,
     format::digits,
@@ -8,7 +9,7 @@ use culprit_core::{
 };
 use futures_util::TryStreamExt;
 use serde_json::Value;
-use tokio_postgres::{Client, SimpleQueryMessage, types::Type};
+use tokio_postgres::{SimpleQueryMessage, types::Type};
 
 use crate::connect::map_error;
 
@@ -32,13 +33,13 @@ pub fn json_value(text: Option<String>, kind: Option<&Type>) -> Value {
 }
 
 pub async fn collect(
-    client: &Client,
+    client: &impl SimpleQuery,
     sql: &str,
     columns: Vec<String>,
     types: &[Type],
     limit: usize,
 ) -> Result<ResultSet> {
-    let stream = client.simple_query_raw(sql).await.map_err(map_error)?;
+    let stream = client.send(sql).await.map_err(map_error)?;
     futures_util::pin_mut!(stream);
     let mut budget = ResultBudget::new(limit);
     let mut rows = Vec::new();
@@ -86,30 +87,8 @@ mod tests {
     use serde_json::Value;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-    async fn message(socket: &mut tokio::io::DuplexStream, tag: u8, body: &[u8]) {
-        socket.write_u8(tag).await.unwrap();
-        socket.write_u32((body.len() + 4) as u32).await.unwrap();
-        socket.write_all(body).await.unwrap();
-    }
-
-    // A protocol peer exercises the real streaming driver without needing a live database or executing SQL.
-    async fn connected_peer() -> (Client, tokio::task::JoinHandle<()>, tokio::io::DuplexStream) {
-        let (client_io, mut socket) = tokio::io::duplex(64 * 1024);
-        let startup = async {
-            let length = socket.read_u32().await.unwrap() as usize;
-            socket.read_exact(&mut vec![0; length - 4]).await.unwrap();
-            message(&mut socket, b'R', &0u32.to_be_bytes()).await;
-            message(&mut socket, b'Z', b"I").await;
-        };
-        let mut config = tokio_postgres::Config::new();
-        config.user("test").ssl_mode(tokio_postgres::config::SslMode::Disable);
-        let (connected, ()) = tokio::join!(config.connect_raw(client_io, tokio_postgres::NoTls), startup);
-        let (client, connection) = connected.unwrap();
-        let driver = tokio::spawn(async move {
-            let _ = connection.await;
-        });
-        (client, driver, socket)
-    }
+    use crate::wire_fixture::{connected_peer, message};
+    use tokio_postgres::Client;
 
     async fn peer(values: Vec<String>, late_error: bool) -> (Client, tokio::task::JoinHandle<()>) {
         let (client, _driver, mut socket) = connected_peer().await;
@@ -153,6 +132,7 @@ mod tests {
             let fence = culprit_read::ReadFence::default();
             let client = SettledClient::from_observed(ObservedSession {
                 client,
+                policy: crate::policy::fixture(culprit_core::engine_ids::POSTGRES),
                 notices: Default::default(),
                 connection,
                 fence: fence.clone(),

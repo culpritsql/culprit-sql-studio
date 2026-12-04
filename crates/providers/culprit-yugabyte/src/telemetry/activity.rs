@@ -32,7 +32,7 @@ pub(super) fn source(connector: Connector, request: &CollectionRequest) -> Resul
         ActivityReader {
             host: connector.host.clone(),
             port: connector.port,
-            io: ReadSession::for_engine(connector, request.budget.clone(), culprit_core::engine_ids::YUGABYTE),
+            io: ReadSession::new(connector, request.budget.clone()),
             verified: None,
         },
         &request,

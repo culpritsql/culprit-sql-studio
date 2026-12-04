@@ -198,9 +198,12 @@ impl MaintenanceFixture {
         };
         let specification = specification(&database, budget).await;
         let connector =
-            Connector::new_in(culprit_core::ResolvedConnection::open(&specification, engine).unwrap()).unwrap();
-        let admin =
-            tokio::time::timeout(CONTROL_TIMEOUT, connector.connect_unconfigured()).await.unwrap().unwrap().client;
+            crate::wire::connector(culprit_core::ResolvedConnection::open(&specification, engine).unwrap()).unwrap();
+        let admin = tokio::time::timeout(CONTROL_TIMEOUT, connector.connect_unconfigured())
+            .await
+            .unwrap()
+            .unwrap()
+            .into_fixture_client();
         Self {
             specification,
             cancellation: CollectionCancellation::default(),
@@ -259,8 +262,11 @@ impl MaintenanceFixture {
         .await;
         case::require_active(&self.cancellation).unwrap();
         self.connections_started += 1;
-        let holder =
-            tokio::time::timeout(CONTROL_TIMEOUT, self.connector.connect_unconfigured()).await.unwrap().unwrap().client;
+        let holder = tokio::time::timeout(CONTROL_TIMEOUT, self.connector.connect_unconfigured())
+            .await
+            .unwrap()
+            .unwrap()
+            .into_fixture_client();
         self.holder = Some(holder);
         let holder = self.holder.as_ref().unwrap();
         case::require_active(&self.cancellation).unwrap();
@@ -299,8 +305,11 @@ impl MaintenanceFixture {
         self.actor_control_unconfirmed = false;
         case::require_active(&self.cancellation).unwrap();
         self.connections_started += 1;
-        let builder =
-            tokio::time::timeout(CONTROL_TIMEOUT, self.connector.connect_unconfigured()).await.unwrap().unwrap().client;
+        let builder = tokio::time::timeout(CONTROL_TIMEOUT, self.connector.connect_unconfigured())
+            .await
+            .unwrap()
+            .unwrap()
+            .into_fixture_client();
         self.idle_builder = Some(builder);
         let builder = self.idle_builder.as_ref().unwrap();
         case::require_active(&self.cancellation).unwrap();
@@ -542,7 +551,7 @@ mod tests {
         };
         let connector = {
             let owner = roster.require(&engine_ids::POSTGRES).unwrap();
-            Connector::new_in(culprit_core::ResolvedConnection::open(&specification, owner).unwrap())
+            crate::wire::connector(culprit_core::ResolvedConnection::open(&specification, owner).unwrap())
         }
         .unwrap();
         let mut fixture = MaintenanceFixture {

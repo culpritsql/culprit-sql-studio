@@ -10,6 +10,7 @@ pub(crate) use culprit_pgwire::generic;
 mod jobs;
 mod memory;
 mod native;
+mod native_plan;
 mod operations;
 mod pressure;
 mod probe;
@@ -105,10 +106,10 @@ impl PostgresProvider {
         }
         let connector = match owner {
             Some(owner) if owner.id() == engine_ids::POSTGRES => {
-                Connector::new_in(culprit_core::ResolvedConnection::open(spec, owner)?)?
+                crate::wire::connector(culprit_core::ResolvedConnection::open(spec, owner)?)?
             }
             Some(_) => return Err(Error::invalid(t!("collection.invalid_source"))),
-            None => Connector::new_with_owner(spec, native_owner())?,
+            None => Connector::new_with_owner(spec, native_owner(), &wire::POLICY)?,
         };
         Ok(PostgresProvider {
             freshness: jobs::FreshnessObjectives::from_connection(spec)?,
@@ -204,7 +205,7 @@ impl Provider for PostgresProvider {
     }
 
     async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {
-        let (mut plan, session) = self.executor.explain_with_option(sql, mode, "BUFFERS").await?;
+        let (mut plan, session) = self.executor.explain(sql, mode).await?;
         if let Some(session) = session {
             let client = session.client();
             tables::fill(&mut &*client, &mut plan).await;
@@ -268,7 +269,7 @@ impl Provider for PostgresProvider {
         let session = self.connector.connect_settled(INTERACTIVE).await?;
         let outcome = async {
             let client = session.client();
-            let mut plan = self.executor.hypothetical_on_client(client, sql, indexes).await?;
+            let mut plan = self.executor.virtual_indexes(client, sql, indexes, &wire::VIRTUAL_INDEXES).await?;
             tables::fill(&mut &*client, &mut plan).await;
             Ok(plan)
         }

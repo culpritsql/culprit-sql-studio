@@ -9,12 +9,16 @@ impl culprit_model::plan::PlanAdmission for NativeOwner {
     }
 }
 
-fn scope() -> culprit_plans::PlanScope<'static, AnyNativePlan, ExtendedEventsBatch> {
-    culprit_plans::PlanScope { registrations: PLAN_REGISTRATIONS, admission: Some(&NativeOwner) }
+fn scope() -> Result<culprit_plans::PlanScope<'static, AnyNativePlan, ExtendedEventsBatch>> {
+    let registration = PLAN_REGISTRATIONS
+        .iter()
+        .find(|registration| registration.id == &culprit_yugabyte_portable::ID)
+        .ok_or_else(|| culprit_core::Error::from(culprit_core::EngineRefusal::InvalidSource))?;
+    Ok(culprit_plans::PlanScope { registrations: std::slice::from_ref(registration), admission: Some(&NativeOwner) })
 }
 
 fn finish(plan: Plan) -> Result<Plan> {
-    culprit_plans::finish_in(plan, scope())
+    culprit_plans::finish_in(plan, scope()?)
 }
 
 use culprit_core::{Error, PlanKind, t};
@@ -30,20 +34,6 @@ pub(crate) fn parse(raw: &str, kind: PlanKind, statement: Option<&str>) -> Resul
     })?;
     let parsed = plan::from_value(&value, kind, statement, Some(raw))?;
     finish(Plan::from_parts(parsed.plan, parsed.native.map(|facts| AnyNativePlan::Yugabyte(Box::new(facts))))?)
-}
-
-pub(crate) fn native(plan: Plan) -> Result<Plan> {
-    let raw = plan.raw.as_deref().ok_or_else(|| Error::invalid(t!("provider.yugabyte.error.no_plan_text")))?;
-    let mut native = parse(raw, plan.kind, plan.statement.as_deref())?;
-    native.edit_portable(|native| {
-        native.facts.execution_protection = plan.facts().execution_protection;
-        native.facts.virtual_indexes = plan.facts().virtual_indexes.clone();
-        if let Some(indexes) = plan.props.get("VirtualIndexes") {
-            native.props.insert("VirtualIndexes".into(), indexes.clone());
-        }
-        Ok(())
-    })?;
-    Ok(native)
 }
 
 pub(crate) fn redacted_constants(plan: &mut PortablePlan) {

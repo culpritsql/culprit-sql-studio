@@ -1,4 +1,5 @@
 use crate::read::{NoticeRead, Row, query, query_bounded};
+use crate::row::Columns;
 use crate::statement_metrics::{Instruments, METRICS};
 use crate::{
     probe::{Probe, node_id},
@@ -8,7 +9,7 @@ use culprit_core::{
     CounterScope, CounterSet, Coverage, ErrorDetail, QueryStat, Result, Spread, Workload, WorkloadKind,
     signals::QueryCosts, t,
 };
-use serde_json::json;
+use culprit_yugabyte_knowledge::retries::RetryCounts;
 use std::collections::BTreeMap;
 #[cfg(test)]
 mod tests;
@@ -168,7 +169,8 @@ async fn statement_rows(
         .map(|metric| {
             let column = metric.column;
             if columns.contains(column) {
-                format!("CASE WHEN count({column})=count(*) THEN sum({column}::float8) END AS {column}")
+                let kind = if metric.is_retry() { "numeric" } else { "float8" };
+                format!("CASE WHEN count({column})=count(*) THEN sum({column}::{kind}) END AS {column}")
             } else {
                 format!("NULL::float8 AS {column}")
             }
@@ -273,24 +275,18 @@ pub(crate) async fn read(
     let instruments = metric_settings(session, probe, coverage, profile).await;
     let mut queries = Vec::new();
     for r in &rows {
-        let Some(id) = r.text("id") else {
+        if r.text("id").is_none() {
             coverage
                 .partial(&sources::WORKLOAD, culprit_core::message!("provider.yugabyte.coverage.identities_hidden"));
             continue;
-        };
-        let (Some(calls), Some(ms)) = (r.number("calls").filter(|n| *n > 0.0), r.number("ms")) else { continue };
-        let mean = ms / calls;
-        let costs = QueryCosts { docdb: Some(instruments.measurements(r)), ..Default::default() };
-        let value = json!({"id":id,"text":r.string("text"),"executions":calls,"total_time_ms":ms,"mean_time_ms":mean,"max_time_ms":r.number("max_ms"),
-            "stddev_time_ms":r.number("moment").map(|m|(m/calls-mean*mean).max(0.0).sqrt()),"rows":r.number("rows"),"plans":[],"waits":[],
-            "costs":costs,"spread":Spread{min_ms:r.number("min_ms"),..Default::default()}});
-        match serde_json::from_value::<QueryStat>(value) {
-            Ok(mut q) => {
+        }
+        match decode_statement(r, instruments) {
+            Ok(Some(mut query)) => {
                 if point_owner && let Some(identity) = single_identity(r, probe) {
                     match crate::native::statements::temporary_work(r) {
                         Ok(work) => {
-                            q.native_identity = Some(identity);
-                            q.temporary_work = work;
+                            query.native_identity = Some(identity);
+                            query.temporary_work = work;
                         }
                         Err(_) => coverage.partial(
                             &sources::WORKLOAD,
@@ -298,12 +294,11 @@ pub(crate) async fn read(
                         ),
                     }
                 }
-                queries.push(q);
+                queries.push(query);
             }
-            Err(_) => {
-                coverage
-                    .partial(&sources::WORKLOAD, culprit_core::message!("provider.yugabyte.coverage.row_unreadable"));
-            }
+            Ok(None) => {}
+            Err(_) => coverage
+                .partial(&sources::WORKLOAD, culprit_core::message!("provider.yugabyte.coverage.row_unreadable")),
         }
     }
     let start = if counter_set.epochs_known() {
@@ -364,6 +359,66 @@ pub(crate) async fn read(
         ))),
         counter_set: Some(counter_set),
     })
+}
+
+fn retries(row: &Columns<'_>) -> Result<RetryCounts> {
+    RetryCounts::from_native(
+        row.value("total_retries")?,
+        row.value("conflict_retries")?,
+        row.value("read_restart_retries")?,
+    )
+}
+
+fn decode_statement(row: &Row, instruments: Instruments) -> Result<Option<QueryStat>> {
+    let columns = Columns(row);
+    let calls = columns.finite("calls")?;
+    let elapsed = columns.finite("ms")?;
+    let (Some(calls), Some(ms)) = (calls.filter(|n| *n > 0.0), elapsed) else { return Ok(None) };
+    let mean = ms / calls;
+    let counts = retries(&columns)?;
+    // The scan's display fields are floats. Never publish a rounded retry count as an exact measurement.
+    let display = |count: culprit_model::Counter| {
+        let value = count.get() as f64;
+        (value as u128 == u128::from(count.get())).then_some(value)
+    };
+    let mut measurements = instruments.measurements(row);
+    measurements.retries = counts.total.and_then(display);
+    measurements.conflict_retries = counts.conflicts.and_then(display);
+    measurements.read_restarts = counts.read_restarts.and_then(display);
+    Ok(Some(QueryStat {
+        id: columns.text("id")?.to_owned(),
+        text: columns.value("text")?.unwrap_or_default().to_owned(),
+        executions: calls,
+        total_time_ms: ms,
+        mean_time_ms: mean,
+        max_time_ms: columns.finite("max_ms")?,
+        stddev_time_ms: columns.finite("moment")?.map(|m| (m / calls - mean * mean).max(0.0).sqrt()),
+        rows: columns.finite("rows")?,
+        spread: Some(Spread { min_ms: columns.finite("min_ms")?, ..Default::default() }),
+        costs: Some(QueryCosts { docdb: Some(measurements), ..Default::default() }),
+        native_identity: None,
+        native_plan_identity: None,
+        requests: None,
+        resolved_write_target: None,
+        query_hash: None,
+        parameters: None,
+        object_name: None,
+        cpu_time_ms: None,
+        logical_reads: None,
+        physical_reads: None,
+        temporary_work: None,
+        first_seen: None,
+        last_seen: None,
+        plans: vec![],
+        variant_family: None,
+        plan: None,
+        waits: vec![],
+        waits_coverage: None,
+        trend: None,
+        rows_affected: None,
+        plan_id: None,
+        plan_history: None,
+    }))
 }
 
 fn single_identity(row: &Row, probe: &Probe) -> Option<culprit_core::telemetry::NativeQueryIdentity> {

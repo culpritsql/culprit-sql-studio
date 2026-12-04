@@ -183,17 +183,14 @@ pub(crate) async fn capture_plans(
             break;
         }
         let capture = async {
-            let text = if elevated.ok_or_else(culprit_pgwire::foreign_statement)? {
+            let text = if elevated.ok_or_else(crate::trust::not_its_own)? {
                 own_ysql_text_from(session, &q.id, probe.cluster, provider.connector.owner().spec())
                     .await?
-                    .ok_or_else(culprit_pgwire::foreign_statement)?
+                    .ok_or_else(crate::trust::not_its_own)?
             } else {
                 q.text.clone()
             };
-            provider
-                .explain_ysql(&text, culprit_core::ExplainMode::Estimated)
-                .await
-                .and_then(crate::native_plan::native)
+            provider.explain_ysql(&text, culprit_core::ExplainMode::Estimated).await
         };
         match timeout_at(deadline, capture).await {
             Ok(Ok(plan)) => {

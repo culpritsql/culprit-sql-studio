@@ -9,18 +9,22 @@ impl culprit_model::plan::PlanAdmission for NativeOwner {
     }
 }
 
-fn scope() -> culprit_plans::PlanScope<'static, AnyNativePlan, ExtendedEventsBatch> {
-    culprit_plans::PlanScope { registrations: PLAN_REGISTRATIONS, admission: Some(&NativeOwner) }
+fn scope() -> Result<culprit_plans::PlanScope<'static, AnyNativePlan, ExtendedEventsBatch>> {
+    let registration = PLAN_REGISTRATIONS
+        .iter()
+        .find(|registration| registration.id == &culprit_postgres_portable::ID)
+        .ok_or_else(|| culprit_core::Error::from(culprit_core::EngineRefusal::InvalidSource))?;
+    Ok(culprit_plans::PlanScope { registrations: std::slice::from_ref(registration), admission: Some(&NativeOwner) })
 }
 
 fn finish(plan: Plan) -> Result<Plan> {
-    culprit_plans::finish_in(plan, scope())
+    culprit_plans::finish_in(plan, scope()?)
 }
 
 use culprit_core::{Error, PlanKind, t};
+pub(crate) use culprit_postgres_family_portable::plan::{guessed_selectivity, parameter_guess};
 use culprit_postgres_portable::plan;
 pub(crate) use culprit_postgres_portable::plan::deadlocks;
-pub(crate) use culprit_postgres_portable::plan::{guessed_selectivity, parameter_guess};
 
 pub(crate) fn parse(raw: &str, kind: PlanKind, statement: Option<&str>) -> Result<Plan> {
     if raw.len() > culprit_plans::MAX_PLAN_BYTES {
@@ -33,7 +37,7 @@ pub(crate) fn parse(raw: &str, kind: PlanKind, statement: Option<&str>) -> Resul
 }
 
 pub(crate) fn mark_generic(plan: &mut PortablePlan) {
-    plan::mark_generic(plan);
+    culprit_postgres_family_portable::plan::mark_generic(plan);
 }
 
 pub(crate) fn mark_planned_text(plan: &mut PortablePlan, statement_id: &str) {

@@ -2,7 +2,7 @@
 use crate::YugabyteProvider;
 use culprit_core::engine_ids;
 use culprit_core::{ConnectionSpec, ExplainMode, Provider};
-use culprit_pgwire::{Connector, INTERACTIVE, query_one, tagged};
+use culprit_pgwire::{INTERACTIVE, query_one, tagged};
 
 #[tokio::test]
 #[ignore = "requires dev/yugabyte and CULPRIT_YSQL_TEST_PORT"]
@@ -21,7 +21,7 @@ async fn live_ysql_execution_retains_native_metrics_notices_and_transaction_boun
     spec.options.insert("sslmode".into(), "disable".into());
     let session = {
         let owner = roster.require(&engine_ids::YUGABYTE).unwrap();
-        Connector::new_in(culprit_core::ResolvedConnection::open(&spec, owner).unwrap())
+        crate::wire::connector(culprit_core::ResolvedConnection::open(&spec, owner).unwrap())
     }
     .unwrap()
     .connect_observed(INTERACTIVE)
@@ -29,7 +29,7 @@ async fn live_ysql_execution_retains_native_metrics_notices_and_transaction_boun
     .unwrap();
     let before = session.notices();
     session
-        .client
+        .fixture_client()
         .batch_execute(&tagged("DO $$ BEGIN RAISE WARNING 'Culprit partial-source test'; END $$"))
         .await
         .unwrap();
@@ -37,12 +37,12 @@ async fn live_ysql_execution_retains_native_metrics_notices_and_transaction_boun
 
     let provider = YugabyteProvider::new(&spec).unwrap();
     session
-        .client
+        .fixture_client()
         .simple_query("SELECT name FROM public.customers WHERE id = 42 ORDER BY name /* ysql_native_test */")
         .await
         .unwrap();
     let recorded = query_one(
-        &session.client,
+        session.fixture_client(),
         "SELECT queryid::text AS id FROM pg_stat_statements WHERE query LIKE '%ysql_native_test%'
          AND userid = (SELECT oid FROM pg_roles WHERE rolname = current_user) LIMIT 1",
     )

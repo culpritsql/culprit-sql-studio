@@ -85,7 +85,7 @@ impl ReadTask {
         }
         let retention = output.retention_control();
         let (limits, mut limit_reached) = mpsc::channel(1);
-        let query = drain(&self.client, &self.request, progress, limits, output);
+        let query = drain(&self.client, self.connector.policy(), &self.request, progress, limits, output);
         tokio::pin!(query);
         let reason = tokio::select! {
             biased;
@@ -138,13 +138,14 @@ enum Message {
 }
 async fn drain(
     client: &Client,
+    policy: &crate::WirePolicy,
     request: &ReadRequest,
     progress: &QueryProgress,
     limits: mpsc::Sender<CollectionStop>,
     output: ReadOutput,
 ) -> NativeResult<ReadRows> {
     progress.started.store(true, Ordering::Release);
-    let sql = monitoring(&request.sql);
+    let sql = policy.sql(&monitoring(&request.sql));
     match &request.dispatch {
         ReadDispatch::Simple => {
             let stream = client.simple_query_raw(&sql).await.map_err(NativeReadFailure::from)?;

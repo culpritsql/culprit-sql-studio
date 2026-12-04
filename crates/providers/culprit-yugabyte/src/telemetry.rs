@@ -102,7 +102,7 @@ fn snapshot_source(
         Reader {
             host: connector.host.clone(),
             port: connector.port,
-            io: ReadSession::for_engine(connector, request.budget.clone(), culprit_core::engine_ids::YUGABYTE),
+            io: ReadSession::new(connector, request.budget.clone()),
             recipe,
             metadata: None,
             layout: None,

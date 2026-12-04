@@ -13,11 +13,7 @@ doctest = false
 native-test-support = []
 
 [dependencies]
-culprit-model = { path = "../culprit-model", default-features = false }
-culprit-yugabyte-portable = { path = "../engines/yugabyte/portable", default-features = false, features = ["plan-codecs"] }
-culprit-postgres-portable = { path = "../engines/postgres/portable", default-features = false, features = ["plan-codecs"] }
-culprit-portable-roster = { path = "../culprit-portable-roster", default-features = false, features = ["plan-codecs"] }
-culprit-plans.workspace = true
+culprit-postgres-family-knowledge = { path = "../engines/postgres-family/knowledge" }
 culprit-core.workspace = true
 culprit-read.workspace = true
 async-trait.workspace = true

@@ -31,6 +31,10 @@ impl Metric {
         Self { column, milliseconds: true, instrument }
     }
 
+    pub(crate) fn is_retry(self) -> bool {
+        matches!(self.column, "total_retries" | "conflict_retries" | "read_restart_retries")
+    }
+
     pub fn enabled(self, instruments: Instruments) -> bool {
         match self.instrument {
             Instrument::Statement => true,

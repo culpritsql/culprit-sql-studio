@@ -1,5 +1,5 @@
 use super::super::super::*;
-use crate::{connect::Connector, read::NativeRead, rows::quote_ident};
+use crate::{read::NativeRead, rows::quote_ident};
 use culprit_collector::capture::SourceFactory;
 use culprit_collector::capture::collect_once;
 use culprit_core::TelemetryProvider;
@@ -63,14 +63,14 @@ impl Control {
         let roster = culprit_portable_roster::builtin_roster();
         let connector = {
             let owner = roster.require(&engine_ids::POSTGRES).unwrap();
-            Connector::new_in(culprit_core::ResolvedConnection::open(specification, owner).unwrap())
+            crate::wire::connector(culprit_core::ResolvedConnection::open(specification, owner).unwrap())
         }
         .unwrap();
         let session = tokio::time::timeout(CONTROL_TIMEOUT, connector.connect_unconfigured())
             .await
             .expect("owned control connection deadline")
             .expect("owned control connection");
-        let mut control = Self { client: Some(session.client), in_flight: false };
+        let mut control = Self { client: Some(session.into_fixture_client()), in_flight: false };
         control
             .execute("SET statement_timeout='1s';SET lock_timeout='1s';SET standard_conforming_strings=on")
             .await
@@ -265,7 +265,7 @@ impl Fixture {
         self.observers.push(ReadSession::new(
             {
                 let owner = roster.require(&engine_ids::POSTGRES).unwrap();
-                Connector::new_in(culprit_core::ResolvedConnection::open(specification, owner).unwrap())
+                crate::wire::connector(culprit_core::ResolvedConnection::open(specification, owner).unwrap())
             }
             .unwrap(),
             budget(),

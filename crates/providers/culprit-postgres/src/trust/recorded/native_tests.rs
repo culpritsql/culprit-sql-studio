@@ -1,6 +1,6 @@
 //! The existing supervisor fixture supplies real recorded native identity; no application SQL is executed here.
 use crate::{
-    connect::{Connector, INTERACTIVE},
+    connect::INTERACTIVE,
     native_test_support::{self, case},
     read::{ApplicationReadScope, ReadSession},
 };
@@ -21,7 +21,7 @@ async fn owned_recorded_statement_resolves_full_native_entry_and_refuses_rebindi
         let mut reader = ReadSession::application(
             {
                 let owner = roster.require(&culprit_core::engine_ids::POSTGRES).unwrap();
-                Connector::new_in(culprit_core::ResolvedConnection::open(&specification, owner).unwrap())
+                crate::wire::connector(culprit_core::ResolvedConnection::open(&specification, owner).unwrap())
             }?,
             INTERACTIVE,
             scope,
