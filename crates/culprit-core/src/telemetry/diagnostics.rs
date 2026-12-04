@@ -29,7 +29,7 @@ pub type PageSelectionPrerequisite<'a> = culprit_protocol::PagePrerequisite<
 
 pub type PageFocusPrerequisite<'a> = culprit_protocol::PagePrerequisite<
     'a,
-    DiagnosticEvidenceRef,
+    ActivityRequestFocus,
     NativeReadContext,
     ActivityRequestSelector,
     PageWaitWriterFocus,

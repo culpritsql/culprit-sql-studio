@@ -35,9 +35,6 @@ pub(crate) fn journal_failure(error: Error, cause: &rusqlite::Error) -> Error {
         .attach_storage_detail(message.clone().unwrap_or_else(|| result.to_string()), None)
 }
 
-// The delivery lane still calls this spelling until its journal adapters are converted.
-pub(crate) use journal_failure as sqlite_failure;
-
 #[cfg(test)]
 mod tests {
     use super::*;

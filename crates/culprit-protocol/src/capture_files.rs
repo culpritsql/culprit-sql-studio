@@ -1,5 +1,5 @@
 //! Portable file framing and the native policies supplied by the capture host.
-use culprit_model::{EngineId, EngineOwners, ResolvedEngine, Result, error::ErrorDiagnostic};
+use culprit_model::{EngineId, EngineOwners, ResolvedEngine, Result, Roster, error::ErrorDiagnostic};
 use serde::{Serialize, de::DeserializeOwned};
 
 use crate::{CollectedFile, CollectionBudget, CollectionManifest, CollectionStop, RetainedRecord, TelemetryStream};
@@ -13,6 +13,7 @@ pub trait CaptureFileDomain {
     type Completion;
 
     fn budget(request: &Self::Request) -> &CollectionBudget;
+    fn validate_request(request: &Self::Request) -> Result<()>;
     fn streams(request: &Self::Request) -> &'static [TelemetryStream];
     fn is_snapshot(request: &Self::Request) -> bool;
     fn describe(request: &Self::Request, description: &Self::Description) -> Result<()>;
@@ -40,6 +41,18 @@ pub struct CaptureArtifact<Manifest> {
 
 pub trait CaptureFileAdmission<Description, Row>: Send + Sync {
     fn require(&self, id: &EngineId) -> Result<ResolvedEngine>;
-    fn check_description(&self, description: &Description) -> Result<()>;
-    fn check_record(&self, description: &Description, row: &Row) -> Result<()>;
+
+    fn check_description(&self, _: &Description) -> Result<()> {
+        Ok(())
+    }
+
+    fn check_record(&self, _: &Description, _: &Row) -> Result<()> {
+        Ok(())
+    }
+}
+
+impl<Description, Row> CaptureFileAdmission<Description, Row> for Roster {
+    fn require(&self, id: &EngineId) -> Result<ResolvedEngine> {
+        Roster::require(self, id)
+    }
 }

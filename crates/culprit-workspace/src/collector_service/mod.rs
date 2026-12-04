@@ -390,16 +390,21 @@ async fn restore_phase(
         }
         let (next, sequence) = match phase {
             RestorePhase::WorkingSet => {
-                let page = restore_diagnostics_page(outbox, recovery, cursor.as_deref(), RESTORE_PAGE_ROWS).await?;
+                let page = restore_diagnostics_page(
+                    &mut recovery::WorkspaceDiagnosticRestore(outbox),
+                    recovery,
+                    cursor.as_deref(),
+                    RESTORE_PAGE_ROWS,
+                )
+                .await?;
                 (page.next_cursor, page.high_sequence)
             }
             RestorePhase::PendingNativeInputs => {
                 let page = restore_diagnostic_inputs_page(
-                    outbox,
+                    &mut recovery::WorkspaceDiagnosticRestore(outbox),
                     recovery,
                     cursor.as_deref(),
                     RESTORE_PAGE_ROWS,
-                    CollectionDescription::logical_source_id,
                 )
                 .await?;
                 (page.next_cursor, page.high_sequence)

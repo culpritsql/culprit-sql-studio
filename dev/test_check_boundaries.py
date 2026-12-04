@@ -870,6 +870,8 @@ class FinalArchitectureTests(unittest.TestCase):
                 )
             (root / "crates/culprit-collector/src/journal_open.rs").write_text(
                 'pub(crate) const CAPTURE_JOURNAL_FILENAME: &str = "journal.sqlite3";\n'
+                'pub(crate) const DELIVERY_JOURNAL_FILENAME: &str = "delivery.sqlite3";\n'
+                'pub(crate) const RECOVERY_JOURNAL_FILENAME: &str = "recovery.sqlite3";\n'
                 'pub(crate) const SCHEDULE_JOURNAL_FILENAME: &str = "schedule.sqlite3";\n'
                 'const TARGET: &str = "sqlite";\n'
             )
@@ -879,7 +881,7 @@ class FinalArchitectureTests(unittest.TestCase):
             collector = list(BOUNDARIES.foundation_engine_sites(root, root / "crates/culprit-collector", rust))
             evidence = list(BOUNDARIES.foundation_engine_sites(root, root / "crates/culprit-evidence", rust))
             self.assertEqual(sorted(site.rsplit("/", 1)[1] for site in collector),
-                             ["journal_open.rs:3 sqlite", "lib.rs:2 sqlite", "lib.rs:3 Sqlite",
+                             ["journal_open.rs:5 sqlite", "lib.rs:2 sqlite", "lib.rs:3 Sqlite",
                               "lib.rs:4 sqlite", "lib.rs:5 sqlite", "lib.rs:8 SQLITE", "lib.rs:9 sqlite"])
             self.assertEqual(len(evidence), len(collector) + 4)
 

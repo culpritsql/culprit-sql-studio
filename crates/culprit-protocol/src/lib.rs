@@ -2,12 +2,14 @@
 
 mod admission;
 mod archive_metrics;
+mod archive_outbox;
 mod archive_selector;
 mod budget;
 mod capture;
 mod capture_files;
 mod custody;
 mod delivery;
+mod diagnostic_restore;
 mod incident_read;
 mod outbox;
 mod page_prerequisite;
@@ -22,6 +24,7 @@ mod warehouse_window;
 
 pub use admission::{CollectionAdmissionRecord, CollectionAdmissionStatus, ConnectionTestKind, SourceAdmissionRoute};
 pub use archive_metrics::{CollectedEvidenceMetrics, EvidenceGap, EvidenceGapReason};
+pub use archive_outbox::{ArchiveCandidate, ArchiveOutbox, ArchivePage};
 pub use archive_selector::{IncidentDatabaseSelector, IncidentTarget};
 pub use budget::CollectionBudget;
 pub use capture::{
@@ -31,6 +34,7 @@ pub use capture::{
 pub use capture_files::{CaptureArtifact, CaptureFileAdmission, CaptureFileDomain, CaptureFileManifest};
 pub use custody::*;
 pub use delivery::{DeliveryBacklog, DeliveryEntry, DeliveryPhase, QuarantineCounts};
+pub use diagnostic_restore::{DiagnosticCapturePolicy, DiagnosticRestore};
 pub use incident_read::*;
 pub use outbox::*;
 pub use page_prerequisite::{PageInvestigation, PagePrerequisite};

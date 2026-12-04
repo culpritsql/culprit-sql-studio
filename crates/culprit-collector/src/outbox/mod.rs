@@ -31,14 +31,11 @@ mod journal;
 mod page_selection;
 mod qualifications;
 #[cfg(test)]
-pub(crate) use investigations::eligible_source as diagnostic_source_eligible;
+pub(crate) use culprit_core::telemetry::diagnostic_custody::eligible_source as diagnostic_source_eligible;
 pub use investigations::{
     DiagnosticCheckpointPage, DiagnosticInput, DiagnosticInputRow, DiagnosticInputState, DiagnosticUpdate,
 };
-pub(crate) use investigations::{
-    eligible_manifest as diagnostic_manifest_eligible, evidence_cache_source, source_read_result_focus,
-    source_read_retains_rows,
-};
+pub(crate) use investigations::{eligible_manifest as diagnostic_manifest_eligible, source_read_retains_rows};
 pub use qualifications::{
     IssuedQualification, NativeQualificationDecision, NativeQualificationEvidence, NativeQualificationOutcome,
     NativeQualificationRequest, NativeQualificationSource, QualificationBindingsRead,
@@ -410,7 +407,7 @@ impl Files {
         advances: Vec<culprit_evidence::delivery::evidence::StreamAdvance>,
     ) -> Result<crate::delivery::evidence::PreparedRange> {
         let validated = self.validated(observation_id)?;
-        let prepared = crate::delivery::evidence::PreparedRange::from_validated(
+        let prepared = crate::delivery::evidence::PreparedRange::from_builtin_capture(
             &self.directory(observation_id),
             &validated.manifest,
             contract,
@@ -837,3 +834,14 @@ fn storage() -> Error {
 
 mod completed_managed_instance_resources;
 pub use completed_managed_instance_resources::{CompletedManagedInstanceResources, CompletedResourceSamples};
+
+impl crate::delivery::evidence::PreparedRange {
+    pub(crate) fn from_builtin_capture(
+        directory: &Path,
+        manifest: &CollectionManifest,
+        contract: culprit_evidence::delivery::contract::Contract,
+        advances: Vec<culprit_evidence::delivery::evidence::StreamAdvance>,
+    ) -> Result<Self> {
+        Self::from_validated::<BuiltinCaptureFiles>(directory, manifest, contract, advances)
+    }
+}

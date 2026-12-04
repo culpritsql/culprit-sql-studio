@@ -1,36 +1,47 @@
 //! Local sealed-file preparation; the shared crate owns immutable manifest and receipt semantics.
 use crate::failure::{io_failure, io_failure_at};
-use culprit_core::telemetry::*;
+use culprit_evidence::delivery::range::{RangeDomain, RangeManifest as TypedRangeManifest};
 use culprit_evidence::delivery::{contract::*, evidence::*};
 use culprit_model::Result;
+use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
+use culprit_model::plan::digest;
+use culprit_protocol::{
+    CaptureFileDomain, CaptureFileManifest, CollectionStatus, ExportedRecord, ManifestInvestigation, RetainedRecord,
+};
+use serde::de::DeserializeOwned;
 use std::{
     io::{BufRead, BufReader, Read},
     path::{Path, PathBuf},
     sync::Arc,
 };
 /// Created only from a ready outbox capture which has passed the journal's artifact audit.
-pub struct PreparedRange {
-    pub(crate) manifest: Arc<RangeManifest>,
+pub struct PreparedRange<D: RangeDomain = NativeRange> {
+    pub(crate) manifest: Arc<TypedRangeManifest<D>>,
     pub(crate) directory: PathBuf,
 }
-impl PreparedRange {
-    pub fn manifest(&self) -> &RangeManifest {
+impl<D: RangeDomain> PreparedRange<D> {
+    pub fn manifest(&self) -> &TypedRangeManifest<D> {
         &self.manifest
     }
-    pub(crate) fn from_validated(
+    pub(crate) fn from_validated<F>(
         directory: &Path,
-        manifest: &CollectionManifest,
+        manifest: &CaptureFileManifest<F>,
         contract: Contract,
         mut advances: Vec<StreamAdvance>,
-    ) -> Result<Self> {
+    ) -> Result<Self>
+    where
+        F: CaptureFileDomain<Description = D::Source, Investigation = D::Investigation, ReadMetrics = D::ReadMetrics>,
+        F::Request: DeserializeOwned,
+        F::Investigation: ManifestInvestigation<F::Request, F::Description>,
+    {
         if manifest.status != CollectionStatus::Complete
             || !manifest.references.is_valid()
             || !manifest.references.integrity_complete
         {
             return Err(locate_error!(DeliveryProblem::NotReady.error()));
         }
-        manifest.request.validate().map_err(|_| locate_error!(DeliveryProblem::Integrity.error()))?;
+        F::validate_request(&manifest.request).map_err(|_| locate_error!(DeliveryProblem::Integrity.error()))?;
         manifest.investigation_intent().map_err(|_| locate_error!(DeliveryProblem::Integrity.error()))?;
         let mut native_manifest_bytes = Vec::new();
         let manifest_path = directory.join("manifest.json");
@@ -39,8 +50,10 @@ impl PreparedRange {
             .take(128 * 1024 + 1)
             .read_to_end(&mut native_manifest_bytes)
             .map_err(|io| io_failure(locate_error!(DeliveryProblem::Storage.error()), &io))?;
-        let recorded = serde_json::from_slice::<crate::outbox::saved_binding::ManifestRead>(&native_manifest_bytes)
-            .map_err(|_| locate_error!(DeliveryProblem::Integrity.error()))?;
+        let recorded = serde_json::from_slice::<crate::outbox::saved_binding::ManifestRead<CaptureFileManifest<F>>>(
+            &native_manifest_bytes,
+        )
+        .map_err(|_| locate_error!(DeliveryProblem::Integrity.error()))?;
         if native_manifest_bytes.len() > 128 * 1024
             || serde_json::to_value(&recorded.manifest)
                 .map_err(|_| locate_error!(DeliveryProblem::Integrity.error()))?
@@ -71,7 +84,7 @@ impl PreparedRange {
                 if line.len() > MAX_RECORD_BYTES || line.last() != Some(&b'\n') {
                     return Err(locate_error!(DeliveryProblem::Integrity.error()));
                 }
-                let row: ExportedRecord =
+                let row: ExportedRecord<F::Row> =
                     serde_json::from_slice(&line).map_err(|_| locate_error!(DeliveryProblem::Integrity.error()))?;
                 if row.batch_id != file.batch_id || row.capture != manifest.capture || !row.record.is_valid() {
                     return Err(locate_error!(DeliveryProblem::Integrity.error()));
@@ -100,13 +113,12 @@ impl PreparedRange {
         }
         let range_id = range_id_for(&contract, &manifest.capture)?;
         let source = manifest.description.as_ref().ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
-        if let Some(range) = source.observation.file_feed_range() {
-            let advance = StreamAdvance::from_file_range(range)?;
-            if !advances.contains(&advance) {
-                advances.push(advance);
-            }
+        if let Some(advance) = D::file_feed_advance(source)?
+            && !advances.contains(&advance)
+        {
+            advances.push(advance);
         }
-        let value = RangeManifest {
+        let value = TypedRangeManifest {
             contract,
             range_id,
             capture: manifest.capture.clone(),

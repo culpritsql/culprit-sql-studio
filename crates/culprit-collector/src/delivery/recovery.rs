@@ -2,10 +2,13 @@
 use crate::delivery::evidence::PreparedRange;
 use async_trait::async_trait;
 use culprit_evidence::delivery::heads::DiagnosticHeadPage;
+use culprit_evidence::delivery::range::{RangeDomain, RangeManifest as TypedRangeManifest};
 use culprit_evidence::delivery::{mutations::*, recovery::*};
 use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
+use culprit_protocol::{ExportedRecord, RetainedRecord, TelemetryStream};
+use serde::de::DeserializeOwned;
 #[cfg(test)]
 mod tests;
 #[async_trait]
@@ -25,7 +28,7 @@ pub trait RecoveryStore: RecoveryWrite {
     /// Exact current obligation membership for an authenticated native capture. Sequence maxima prove no absence.
     async fn diagnostic_input_pending(
         &self,
-        input: &culprit_core::telemetry::DiagnosticCaptureRef,
+        input: &culprit_protocol::DiagnosticCaptureRef,
         controller_version: u32,
     ) -> Result<bool>;
     async fn retire(&self, fence: &Fence, publication: &super::sink::PublishedRange) -> Result<()>;
@@ -64,4 +67,59 @@ pub async fn stage_and_commit(
         staged.push(stage_batch(store, batch, &prepared.batch_path(batch)).await?);
     }
     commit_staged(store, fence, expected_head, prepared.manifest.clone(), &staged).await
+}
+
+pub(super) struct PositionBudget {
+    pub bytes: u64,
+    pub rows: usize,
+}
+
+/// Authenticate every selected stream through EOF, including rows the host does not retain.
+pub(super) async fn read_positions<D, Row>(
+    store: &dyn RecoveryRead<D>,
+    manifest: &TypedRangeManifest<D>,
+    only: Option<TelemetryStream>,
+    budget: PositionBudget,
+    retain: impl Fn(&Row) -> bool,
+    mut observe: impl FnMut(&Row),
+) -> Result<Vec<(u32, ExportedRecord<Row>)>>
+where
+    D: RangeDomain,
+    Row: RetainedRecord<Source = D::Source> + DeserializeOwned,
+{
+    let batches =
+        manifest.batches.iter().filter(|batch| only.is_none_or(|stream| stream == batch.stream)).collect::<Vec<_>>();
+    if batches.iter().map(|batch| batch.bytes).sum::<u64>() > budget.bytes
+        || batches.iter().map(|batch| batch.rows.len()).sum::<usize>() > budget.rows
+    {
+        return Err(locate_error!(DeliveryProblem::Capacity.error()));
+    }
+    let mut output = vec![];
+    for batch in batches {
+        let mut records = TypedRecoveryRecords::<ExportedRecord<Row>>::open(store, batch).await?;
+        let mut ordinal = 0;
+        while let Some(row) = records.next().await? {
+            batch.validate_row(&manifest.source, &manifest.capture, ordinal + 1, &row)?;
+            observe(&row.record);
+            if retain(&row.record) {
+                output.push((
+                    u32::try_from(ordinal).map_err(|_| {
+                        locate_error!(
+                            DeliveryProblem::Integrity.error(),
+                            "delivery.diagnostic_recovery.positions.ordinal_fits"
+                        )
+                    })?,
+                    row,
+                ));
+            }
+            ordinal += 1;
+        }
+        if ordinal != batch.rows.len() {
+            return Err(locate_error!(
+                DeliveryProblem::Integrity.error(),
+                "delivery.diagnostic_recovery.positions.row_count_matches"
+            ));
+        }
+    }
+    Ok(output)
 }

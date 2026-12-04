@@ -2,7 +2,17 @@
 use crate::recovery_config::RecoveryConfig;
 use culprit_auth::CredentialResolver;
 use culprit_collector::delivery::object_store::provider::{RecoveryProvider, RecoveryTarget};
+use culprit_collector::delivery::{
+    diagnostic_recovery::{load_diagnostic_checkpoint, load_diagnostic_input},
+    recovery::RecoveryStore,
+};
+use culprit_collector::outbox::Outbox;
+use culprit_core::telemetry::{
+    BuiltinCaptureFiles,
+    protocol::{DiagnosticCapturePolicy, DiagnosticRestore},
+};
 use culprit_core::{Result, telemetry::DeliveryProblem};
+use culprit_evidence::delivery::{evidence::RangeManifest, heads::DiagnosticHead};
 use std::{collections::BTreeMap, sync::Arc};
 
 #[derive(Default)]
@@ -26,5 +36,33 @@ impl RecoveryRegistry {
             &config.credential,
             credentials,
         )
+    }
+}
+
+pub(super) struct WorkspaceDiagnosticRestore<'a>(pub &'a mut Outbox);
+
+#[async_trait::async_trait]
+impl<'store> DiagnosticRestore<dyn RecoveryStore + 'store, DiagnosticHead, RangeManifest>
+    for WorkspaceDiagnosticRestore<'_>
+{
+    fn recovery_store_id(&self) -> Option<&str> {
+        self.0.recovery_store_id()
+    }
+
+    async fn restore_head(&mut self, store: &(dyn RecoveryStore + 'store), head: &DiagnosticHead) -> Result<()> {
+        self.0.restore_diagnostics(load_diagnostic_checkpoint(store, head).await?).await
+    }
+
+    async fn restore_original(&mut self, store: &(dyn RecoveryStore + 'store), manifest: &RangeManifest) -> Result<()> {
+        if BuiltinCaptureFiles::eligible_manifest(
+            &manifest.source,
+            manifest.investigation.as_ref(),
+            &manifest.reference_coverage,
+        )? {
+            let connection = manifest.source.logical_source_id()?;
+            let input = load_diagnostic_input(store, &manifest.range_id).await?;
+            self.0.restore_diagnostic_input(&connection, input, store).await?;
+        }
+        Ok(())
     }
 }

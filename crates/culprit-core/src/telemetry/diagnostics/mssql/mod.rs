@@ -58,11 +58,7 @@ impl DiagnosticFocus {
             MssqlDiagnosticFocus::PageWaitWriters { focus } => PagePrerequisite::Writers(focus),
             MssqlDiagnosticFocus::PageTaskHolders { focus } => PagePrerequisite::Holders(focus),
             MssqlDiagnosticFocus::PageWaitTasks { focus, original_context, original_requests } => {
-                PagePrerequisite::Tasks {
-                    activity: &focus.parent,
-                    context: original_context,
-                    requests: original_requests,
-                }
+                PagePrerequisite::Tasks { activity: focus, context: original_context, requests: original_requests }
             }
             _ => return None,
         })
@@ -77,6 +73,32 @@ impl ActivityFrameEvidence<'_> {
             && source.target.database().is_some()
             && source.target.engine() == crate::engine_ids::MSSQL
             && source.source == crate::source_id::SESSIONS
+    }
+}
+
+impl ActivityRequestFocus {
+    /// The recovered population must match the complete original activity frame and the admitted trigger.
+    pub fn verify_page_population_frame(
+        &self,
+        source: &CollectionDescription,
+        frame: &ActivityFrameEvidence<'_>,
+        context: &NativeReadContext,
+        requests: &[ActivityRequestSelector],
+        intent: &DiagnosticInvestigationIntent,
+    ) -> Result<()> {
+        if !matches!(source.observation, SourceObservation::Activity { header: None, scope: None, .. })
+            || frame.context() != *context
+            || frame.page_wait_task_requests()?.as_slice() != requests
+            || !frame.row(&self.original.key).is_some_and(|row| {
+                row.reference.is_some_and(|reference| intent.focus.matches_parent(source, row.observation, reference))
+            })
+        {
+            return Err(crate::locate_error!(
+                DeliveryProblem::Integrity.error(),
+                "delivery.diagnostic_mssql.population.original_frame_matches"
+            ));
+        }
+        Ok(())
     }
 }
 

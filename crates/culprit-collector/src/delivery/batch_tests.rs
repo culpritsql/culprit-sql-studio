@@ -173,7 +173,7 @@ pub(super) fn quiet_activity(root: &Path) -> PreparedRange {
         writer.seal(index).unwrap();
     }
     writer.confirm_source(SourceCompletion::Verified).unwrap();
-    PreparedRange::from_validated(&path, &writer.finish(4).unwrap(), contract(), vec![]).unwrap()
+    PreparedRange::from_builtin_capture(&path, &writer.finish(4).unwrap(), contract(), vec![]).unwrap()
 }
 fn empty_query_history(root: &Path) -> PreparedRange {
     let request = CollectionRequest {
@@ -214,7 +214,7 @@ fn empty_query_history(root: &Path) -> PreparedRange {
         writer.seal(index).unwrap();
     }
     writer.confirm_source(SourceCompletion::Verified).unwrap();
-    PreparedRange::from_validated(&path, &writer.finish(4).unwrap(), contract(), vec![]).unwrap()
+    PreparedRange::from_builtin_capture(&path, &writer.finish(4).unwrap(), contract(), vec![]).unwrap()
 }
 pub(super) fn empty_diagnostics(
     root: &Path,
@@ -281,7 +281,7 @@ pub(super) fn empty_diagnostics_for_version(
     assert!(writer.write_page(1, &[TelemetryRecord::DiagnosticCheckpoint(part)]).unwrap().is_none());
     writer.seal(1).unwrap();
     writer.confirm_source(SourceCompletion::Verified).unwrap();
-    PreparedRange::from_validated(&path, &writer.finish(0).unwrap(), contract(), vec![]).unwrap()
+    PreparedRange::from_builtin_capture(&path, &writer.finish(0).unwrap(), contract(), vec![]).unwrap()
 }
 // Transfer latency belongs to virtual time; filesystem scheduling must not spend the synthetic request budget.
 #[tokio::test(start_paused = true)]

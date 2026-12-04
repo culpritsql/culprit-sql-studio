@@ -16,6 +16,10 @@ impl CaptureFileDomain for BuiltinCaptureFiles {
         &request.budget
     }
 
+    fn validate_request(request: &CollectionRequest) -> Result<()> {
+        request.validate()
+    }
+
     fn streams(request: &CollectionRequest) -> &'static [TelemetryStream] {
         request.collection().streams()
     }

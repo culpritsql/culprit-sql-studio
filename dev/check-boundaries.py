@@ -1292,6 +1292,8 @@ def collector_journal_spans(relative, code):
     if relative == Path("crates/culprit-collector/src/journal_open.rs"):
         for constant, filename in (
             ("CAPTURE_JOURNAL_FILENAME", "journal.sqlite3"),
+            ("DELIVERY_JOURNAL_FILENAME", "delivery.sqlite3"),
+            ("RECOVERY_JOURNAL_FILENAME", "recovery.sqlite3"),
             ("SCHEDULE_JOURNAL_FILENAME", "schedule.sqlite3"),
         ):
             spans.extend(

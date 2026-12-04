@@ -8,7 +8,7 @@ impl Files {
             Some(PagePrerequisite::Writers(focus)) => self.verify_page_writer_focus(focus)?,
             Some(PagePrerequisite::Holders(focus)) => self.verify_page_task_holder_focus(focus)?,
             Some(PagePrerequisite::Tasks { activity, context: original_context, requests: original_requests }) => {
-                let (original, context, requests) = self.verified_page_task_activity(&activity.capture_ref())?;
+                let (original, context, requests) = self.verified_page_task_activity(&activity.parent.capture_ref())?;
                 if context != *original_context
                     || requests != *original_requests
                     || !original.rows.iter().any(|row| {

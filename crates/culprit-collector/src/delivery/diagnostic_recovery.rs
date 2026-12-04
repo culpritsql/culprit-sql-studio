@@ -5,9 +5,9 @@ use culprit_evidence::delivery::evidence::RangeManifest;
 use culprit_evidence::delivery::evidence::range_id_for;
 use culprit_evidence::delivery::recovery::CommittedRange;
 use culprit_evidence::delivery::recovery::RecoveryRead;
-use culprit_evidence::delivery::recovery::RecoveryRecords;
 use culprit_model::Result;
 use culprit_model::locate_error;
+use culprit_protocol::DiagnosticCapturePolicy;
 use std::collections::{BTreeMap, BTreeSet};
 mod originals;
 mod replication_pressure;
@@ -73,10 +73,8 @@ pub async fn load_diagnostic_evidence(
     if range.manifest_digest() != advertised_digest || capture_reference(range.manifest())? != reference.capture_ref() {
         return Err(locate_error!(invalid(), "delivery.diagnostic_recovery.evidence.reopened_capture_matches"));
     }
-    let cacheable =
-        crate::outbox::evidence_cache_source(&range.manifest().source, range.manifest().investigation.as_ref())?;
-    let focus =
-        crate::outbox::source_read_result_focus(&range.manifest().source, range.manifest().investigation.as_ref())?;
+    let cacheable = BuiltinCaptureFiles::cacheable(&range.manifest().source, range.manifest().investigation.as_ref())?;
+    let focus = BuiltinCaptureFiles::result_focus(&range.manifest().source, range.manifest().investigation.as_ref())?;
     let (rows, _) = read_positions(store, range.manifest(), (!cacheable).then_some(reference.stream), focus).await?;
     // A validated range has one batch per stream. EOF authenticates the entire selected batch before its
     // exact receipt position is returned, including when the requested row occurs near the start.
@@ -156,7 +154,7 @@ pub(super) fn validate_pending_input(
         return Err(locate_error!(DeliveryProblem::UnsupportedSchema.error()));
     }
     if capture_reference(manifest)? != *input
-        || !crate::outbox::diagnostic_manifest_eligible(
+        || !BuiltinCaptureFiles::eligible_manifest(
             &manifest.source,
             manifest.investigation.as_ref(),
             &manifest.reference_coverage,
@@ -168,7 +166,7 @@ pub(super) fn validate_pending_input(
 }
 pub async fn load_diagnostic_input(store: &dyn RecoveryRead, range_id: &str) -> Result<RecoveredDiagnosticInput> {
     let range = culprit_evidence::delivery::recovery::reopen(store, range_id).await?;
-    if !crate::outbox::diagnostic_manifest_eligible(
+    if !BuiltinCaptureFiles::eligible_manifest(
         &range.manifest().source,
         range.manifest().investigation.as_ref(),
         &range.manifest().reference_coverage,
@@ -187,7 +185,8 @@ pub async fn load_diagnostic_input(store: &dyn RecoveryRead, range_id: &str) -> 
             .intent_for_source(&range.manifest().source)?;
         source_reads::authenticate(store, &intent).await?;
         // A control input attests the committed capture pointer. It neither loads nor interprets history rows.
-        if !crate::outbox::source_read_retains_rows(&range.manifest().source, range.manifest().investigation.as_ref())?
+        if BuiltinCaptureFiles::result_focus(&range.manifest().source, range.manifest().investigation.as_ref())?
+            .is_none()
         {
             return Ok(RecoveredDiagnosticInput { range, rows: vec![] });
         }
@@ -197,7 +196,7 @@ pub async fn load_diagnostic_input(store: &dyn RecoveryRead, range_id: &str) -> 
 }
 
 async fn input_body(store: &dyn RecoveryRead, manifest: &RangeManifest) -> Result<Vec<(u32, ExportedRecord)>> {
-    let focus = crate::outbox::source_read_result_focus(&manifest.source, manifest.investigation.as_ref())?;
+    let focus = BuiltinCaptureFiles::result_focus(&manifest.source, manifest.investigation.as_ref())?;
     let (rows, references) = read_positions(store, manifest, None, focus).await?;
     if !references.coverage(true, Some(&manifest.source)).complete {
         return Err(locate_error!(invalid(), "delivery.diagnostic_recovery.input.reference_coverage_complete"));
@@ -419,7 +418,7 @@ async fn authenticate_investigation_intent(
     intent: &DiagnosticInvestigationIntent,
     authenticated: &mut BTreeSet<String>,
 ) -> Result<()> {
-    let native = mssql::RecoveryFocus::from_intent(intent);
+    let native = intent.focus.page_prerequisite();
     let shared = match &intent.execution {
         DiagnosticExecutionBinding::Shared { owner } => Some(owner.as_ref()),
         _ => None,
@@ -446,7 +445,7 @@ async fn authenticate_investigation_intent(
         source_reads::authenticate(store, intent).await?;
     }
     if let Some(native) = native {
-        native.authenticate(store, contract, intent).await?;
+        pages::authenticate(native, store, contract, intent).await?;
     }
     if let Some(owner) = shared {
         let parent = load_diagnostic_evidence(store, intent.focus.parent()).await?;
@@ -551,35 +550,17 @@ async fn read_positions(
     only: Option<TelemetryStream>,
     focus: Option<&SourceReadFocus>,
 ) -> Result<(Vec<(u32, ExportedRecord)>, culprit_evidence::collection_references::ObservationReferences)> {
-    let batches =
-        manifest.batches.iter().filter(|batch| only.is_none_or(|stream| stream == batch.stream)).collect::<Vec<_>>();
-    if batches.iter().map(|batch| batch.bytes).sum::<u64>() > MAX_DIAGNOSTIC_RECOVERY_BYTES
-        || batches.iter().map(|batch| batch.rows.len()).sum::<usize>() > MAX_DIAGNOSTIC_EPISODES * 2
-    {
-        return Err(locate_error!(DeliveryProblem::Capacity.error()));
-    }
-    let mut output = vec![];
     let mut references = culprit_evidence::collection_references::ObservationReferences::default();
-    for batch in batches {
-        let mut records = RecoveryRecords::open(store, batch).await?;
-        let mut ordinal = 0;
-        while let Some(row) = records.next().await? {
-            batch.validate_row(&manifest.source, &manifest.capture, ordinal + 1, &row)?;
-            references.record(&row.record);
-            if focus.is_none_or(|focus| focus.retains_result_record(&row.record)) {
-                output.push((
-                    u32::try_from(ordinal)
-                        .map_err(|_| locate_error!(invalid(), "delivery.diagnostic_recovery.positions.ordinal_fits"))?,
-                    row,
-                ));
-            }
-            ordinal += 1;
-        }
-        if ordinal != batch.rows.len() {
-            return Err(locate_error!(invalid(), "delivery.diagnostic_recovery.positions.row_count_matches"));
-        }
-    }
-    Ok((output, references))
+    let rows = super::recovery::read_positions(
+        store,
+        manifest,
+        only,
+        super::recovery::PositionBudget { bytes: MAX_DIAGNOSTIC_RECOVERY_BYTES, rows: MAX_DIAGNOSTIC_EPISODES * 2 },
+        |row| focus.is_none_or(|focus| BuiltinCaptureFiles::retains_record(focus, row)),
+        |row| references.record(row),
+    )
+    .await?;
+    Ok((rows, references))
 }
 
 fn invalid() -> culprit_model::Error {
@@ -589,4 +570,4 @@ fn invalid() -> culprit_model::Error {
 #[cfg(test)]
 mod tests;
 
-mod mssql;
+mod pages;

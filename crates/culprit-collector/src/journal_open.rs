@@ -11,6 +11,8 @@ use std::{
 };
 
 pub(crate) const CAPTURE_JOURNAL_FILENAME: &str = "journal.sqlite3";
+pub(crate) const DELIVERY_JOURNAL_FILENAME: &str = "delivery.sqlite3";
+pub(crate) const RECOVERY_JOURNAL_FILENAME: &str = "recovery.sqlite3";
 pub(crate) const SCHEDULE_JOURNAL_FILENAME: &str = "schedule.sqlite3";
 
 /// Hold a shared owner lock for an idle inspection. When an owner is active, use SQLite's normal WAL reader.

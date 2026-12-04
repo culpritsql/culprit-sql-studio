@@ -1,6 +1,6 @@
 //! Local protocol destination for executable recovery tests. It does not establish cloud durability guarantees.
 use super::recovery::*;
-use crate::failure::{io_failure, io_failure_at, sqlite_failure};
+use crate::failure::{io_failure, io_failure_at, journal_failure};
 use crate::{blocking_state::BlockingState, durable_fs};
 use async_trait::async_trait;
 use culprit_evidence::delivery::evidence::*;
@@ -62,19 +62,19 @@ impl RecoveryFiles {
             .map_err(|io| io_failure_at(locate_error!(storage()), &io, &owner_path))?
             .sync_all()
             .map_err(|io| io_failure(locate_error!(storage()), &io))?;
-        let journal_path = root.join("recovery.sqlite3");
+        let journal_path = root.join(crate::journal_open::RECOVERY_JOURNAL_FILENAME);
         durable_fs::create_file(&journal_path)
             .map_err(|io| io_failure_at(locate_error!(storage()), &io, &journal_path))?
             .sync_all()
             .map_err(|io| io_failure(locate_error!(storage()), &io))?;
-        let journal =
-            Connection::open(journal_path).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        let journal = Connection::open(journal_path)
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         configure(&journal)?;
         journal.execute_batch("CREATE TABLE identity(id TEXT PRIMARY KEY,contract TEXT NOT NULL,epoch INTEGER NOT NULL,token TEXT NOT NULL,head TEXT,high_sequence INTEGER NOT NULL,pending TEXT NOT NULL,diagnostic_heads TEXT NOT NULL,original_groups TEXT NOT NULL);
           CREATE TABLE objects(object TEXT PRIMARY KEY,sha TEXT NOT NULL,bytes INTEGER NOT NULL);
           CREATE TABLE ranges(ordinal INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT UNIQUE NOT NULL,previous TEXT,sha TEXT NOT NULL,manifest TEXT NOT NULL);
           CREATE TABLE checkpoints(stream_key TEXT PRIMARY KEY,cursor TEXT NOT NULL);
-          CREATE TABLE coverage(range_key TEXT PRIMARY KEY,range_id TEXT NOT NULL REFERENCES ranges(id));").map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+          CREATE TABLE coverage(range_key TEXT PRIMARY KEY,range_id TEXT NOT NULL REFERENCES ranges(id));").map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         let id = digest(
             &serde_json::to_vec(&(contract.id()?, durable_fs::random_id()?)).map_err(|_| locate_error!(storage()))?,
         );
@@ -83,7 +83,7 @@ impl RecoveryFiles {
                 "INSERT INTO identity VALUES(?1,?2,0,'',NULL,0,'{}','{}','{}')",
                 params![id, serde_json::to_string(&contract).map_err(|_| locate_error!(storage()))?],
             )
-            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         durable_fs::sync_directory(root).map_err(|io| io_failure_at(locate_error!(storage()), &io, root))?;
         Ok(Self {
             root: root.into(),
@@ -98,15 +98,15 @@ impl RecoveryFiles {
     }
     pub fn open(root: &Path, contract: Contract) -> Result<Self> {
         contract.validate()?;
-        let journal_path = root.join("recovery.sqlite3");
+        let journal_path = root.join(crate::journal_open::RECOVERY_JOURNAL_FILENAME);
         durable_fs::regular_file(&journal_path)
             .map_err(|io| io_failure_at(locate_error!(storage()), &io, &journal_path))?;
-        let journal =
-            Connection::open(journal_path).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        let journal = Connection::open(journal_path)
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         configure(&journal)?;
         let (id, stored): (String, String) = journal
             .query_row("SELECT id,contract FROM identity", [], |row| Ok((row.get(0)?, row.get(1)?)))
-            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         if serde_json::from_str::<Contract>(&stored).map_err(|_| locate_error!(integrity()))? != contract {
             return Err(locate_error!(DeliveryProblem::DestinationChanged.error()));
         }
@@ -132,27 +132,27 @@ impl RecoveryFiles {
         let journal = &mut self.journal;
         let transaction = journal
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         let epoch: i64 = transaction
             .query_row("SELECT epoch FROM identity", [], |row| row.get(0))
-            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         let epoch = epoch.checked_add(1).filter(|epoch| *epoch > 0).ok_or_else(|| locate_error!(integrity()))?;
         transaction
             .execute("UPDATE identity SET epoch=?1,token=?2", params![epoch, token])
-            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
-        transaction.commit().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+        transaction.commit().map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         Ok(FileOwnership { fence: Fence::issued(epoch as u64, token, self.id.clone())?, _lock: lock })
     }
     pub fn head(&self) -> Result<Option<String>> {
         self.journal
             .query_row("SELECT head FROM identity", [], |row| row.get(0))
-            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
     }
     pub fn checkpoint(&self, key: &str) -> Result<Option<String>> {
         self.journal
             .query_row("SELECT cursor FROM checkpoints WHERE stream_key=?1", [key], |row| row.get(0))
             .optional()
-            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
     }
     fn read_manifest(json: String, sha: String) -> Result<RangeManifest> {
         if json.len() > MAX_MANIFEST_BYTES || digest(json.as_bytes()) != sha {
@@ -169,10 +169,10 @@ fn configure(journal: &Connection) -> Result<()> {
         .execute_batch(
             "PRAGMA journal_mode=WAL;PRAGMA synchronous=FULL;PRAGMA foreign_keys=ON;PRAGMA trusted_schema=OFF;",
         )
-        .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
     journal
         .pragma_update(None, "max_page_count", JOURNAL_PAGE_LIMIT)
-        .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
     Ok(())
 }
 fn payload_path(root: &Path, batch: &PayloadObject) -> Result<PathBuf> {
@@ -254,12 +254,12 @@ impl RecoveryFiles {
                         .map_err(|_| locate_error!(integrity(), "delivery.file_store.stage.payload_size_fits_sql"))?
                 ],
             )
-            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         let (sha, bytes): (String, i64) = journal
             .query_row("SELECT sha,bytes FROM objects WHERE object=?1", [&batch.object], |row| {
                 Ok((row.get(0)?, row.get(1)?))
             })
-            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         if sha != batch.sha256
             || u64::try_from(bytes)
                 .map_err(|_| locate_error!(integrity(), "delivery.file_store.stage.stored_size_nonnegative"))?
@@ -297,10 +297,10 @@ impl RecoveryFiles {
         let journal = &mut self.journal;
         let tx = journal
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         let (epoch, token, head): (i64, String, Option<String>) = tx
             .query_row("SELECT epoch,token,head FROM identity", [], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
-            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         if fence.store_id() != self.id
             || i64::try_from(fence.epoch())
                 .map_err(|_| locate_error!(integrity(), "delivery.file_store.commit.fence_epoch_fits_sql"))?
@@ -312,7 +312,7 @@ impl RecoveryFiles {
         let existing: Option<String> = tx
             .query_row("SELECT sha FROM ranges WHERE id=?1", [&manifest.range_id], |row| row.get(0))
             .optional()
-            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         if let Some(existing) = existing {
             if existing != sha {
                 return Err(locate_error!(integrity(), "delivery.file_store.commit.existing_manifest_matches"));
@@ -335,7 +335,7 @@ impl RecoveryFiles {
                     Ok((row.get(0)?, row.get(1)?))
                 })
                 .optional()
-                .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+                .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
             if receipt.store_id != self.id
                 || receipt.object != batch.object
                 || receipt.sha256 != batch.sha256
@@ -357,7 +357,7 @@ impl RecoveryFiles {
                     row.get(0)
                 })
                 .optional()
-                .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+                .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
             if previous != advance.previous {
                 return Err(locate_error!(DeliveryProblem::Conflict.error()));
             }
@@ -365,7 +365,7 @@ impl RecoveryFiles {
                 "INSERT INTO checkpoints VALUES(?1,?2) ON CONFLICT(stream_key) DO UPDATE SET cursor=excluded.cursor",
                 params![advance.stream_key, advance.next],
             )
-            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         }
         let sequence = manifest
             .capture
@@ -379,17 +379,17 @@ impl RecoveryFiles {
             "INSERT INTO ranges(id,previous,sha,manifest) VALUES(?1,?2,?3,?4)",
             params![manifest.range_id, head, sha, json],
         )
-        .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         let commit_order = u64::try_from(tx.last_insert_rowid())
             .map_err(|_| locate_error!(integrity(), "delivery.file_store.commit.order_nonnegative"))?;
         let captured = manifest.source.captured_range()?;
         if let Some(key) = coverage_key(&captured)? {
             tx.execute("INSERT OR IGNORE INTO coverage VALUES(?1,?2)", params![key, manifest.range_id])
-                .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+                .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         }
         let pending: String = tx
             .query_row("SELECT pending FROM identity", [], |r| r.get(0))
-            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         let mut pending: culprit_evidence::delivery::pending::PendingRanges = serde_json::from_str(&pending)
             .map_err(|_| locate_error!(integrity(), "delivery.file_store.commit.pending_ranges_decode"))?;
         pending.validate()?;
@@ -404,14 +404,14 @@ impl RecoveryFiles {
         )?;
         let diagnostics: String = tx
             .query_row("SELECT diagnostic_heads FROM identity", [], |row| row.get(0))
-            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         let mut diagnostics: culprit_evidence::delivery::heads::DiagnosticHeads = serde_json::from_str(&diagnostics)
             .map_err(|_| locate_error!(integrity(), "delivery.file_store.commit.diagnostic_heads_decode"))?;
         diagnostics.validate()?;
         diagnostics.observe(manifest, &sha)?;
         let original_json: String = tx
             .query_row("SELECT original_groups FROM identity", [], |row| row.get(0))
-            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         let mut originals: culprit_evidence::delivery::originals::OriginalGroupHeads =
             serde_json::from_str(&original_json)
                 .map_err(|_| locate_error!(integrity(), "delivery.file_store.commit.original_groups_decode"))?;
@@ -442,7 +442,7 @@ impl RecoveryFiles {
             return Err(locate_error!(DeliveryProblem::Capacity.error()));
         }
         tx.execute("UPDATE identity SET original_groups=?1", [original_json])
-            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         tx.execute(
             "UPDATE identity SET head=?1,high_sequence=MAX(high_sequence,?2),pending=?3,diagnostic_heads=?4",
             params![
@@ -452,8 +452,8 @@ impl RecoveryFiles {
                 serde_json::to_string(&diagnostics).map_err(|_| locate_error!(storage()))?
             ],
         )
-        .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
-        tx.commit().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+        tx.commit().map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         Ok(CommitReceipt { store_id: self.id.clone(), manifest_digest: sha, head: manifest.range_id.clone() })
     }
     fn load(&self, range_id: &str) -> Result<RangeManifest> {
@@ -464,7 +464,7 @@ impl RecoveryFiles {
             .journal
             .query_row("SELECT manifest,sha FROM ranges WHERE id=?1", [range_id], |row| Ok((row.get(0)?, row.get(1)?)))
             .optional()
-            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?
             .ok_or_else(|| locate_error!(DeliveryProblem::NotReady.error()))?;
         let manifest = Self::read_manifest(json, sha)?;
         if manifest.contract != self.contract || manifest.range_id != range_id {
@@ -486,25 +486,28 @@ impl RecoveryFiles {
         let journal = &self.journal;
         let mut statement = journal
             .prepare("SELECT ordinal,manifest,sha FROM ranges WHERE ordinal>?1 ORDER BY ordinal LIMIT ?2")
-            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         let mut rows = statement
             .query(params![after, limit + 1])
-            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         let mut ranges = Vec::new();
         let mut bytes = 0;
         let mut next = None;
         let mut last = after;
-        while let Some(row) = rows.next().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))? {
-            let json: String = row.get(1).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        while let Some(row) =
+            rows.next().map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?
+        {
+            let json: String =
+                row.get(1).map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
             if ranges.len() == limit as usize || bytes + json.len() > MAX_MANIFEST_BYTES {
                 next = Some(last.to_string());
                 break;
             }
             bytes += json.len();
-            last = row.get(0).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+            last = row.get(0).map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
             let manifest = Self::read_manifest(
                 json,
-                row.get(2).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?,
+                row.get(2).map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?,
             )?;
             if manifest.contract != self.contract {
                 return Err(locate_error!(integrity()));
@@ -513,7 +516,7 @@ impl RecoveryFiles {
         }
         let high_sequence: i64 = journal
             .query_row("SELECT high_sequence FROM identity", [], |row| row.get(0))
-            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         let high_sequence = u64::try_from(high_sequence).map_err(|_| locate_error!(integrity()))?;
         Ok(RecoveryPage { ranges, next_cursor: next, high_sequence })
     }
@@ -580,7 +583,7 @@ impl RecoveryStore for FileRecoveryStore {
                     let json: String = files
                         .journal
                         .query_row("SELECT original_groups FROM identity", [], |row| row.get(0))
-                        .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+                        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
                     if json.len() > culprit_evidence::delivery::originals::MAX_ORIGINAL_INDEX_BYTES {
                         return Err(locate_error!(DeliveryProblem::Capacity.error()));
                     }
@@ -622,14 +625,14 @@ impl RecoveryStore for FileRecoveryStore {
                     let (pending, high): (String, i64) = files
                         .journal
                         .query_row("SELECT pending,high_sequence FROM identity", [], |r| Ok((r.get(0)?, r.get(1)?)))
-                        .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+                        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
                     let pending: culprit_evidence::delivery::pending::PendingRanges =
                         serde_json::from_str(&pending).map_err(|_| locate_error!(integrity()))?;
                     // A native manifest may occupy the full 32 MiB page budget by itself.
                     let committed_order: i64 = files
                         .journal
                         .query_row("SELECT coalesce(max(ordinal),0) FROM ranges", [], |row| row.get(0))
-                        .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+                        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
                     let (ids, next_cursor) = pending.page(
                         cursor.as_deref(),
                         1,
@@ -657,13 +660,13 @@ impl RecoveryStore for FileRecoveryStore {
                         .query_row("SELECT pending,high_sequence FROM identity", [], |row| {
                             Ok((row.get(0)?, row.get(1)?))
                         })
-                        .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+                        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
                     let pending: culprit_evidence::delivery::pending::PendingRanges =
                         serde_json::from_str(&pending).map_err(|_| locate_error!(integrity()))?;
                     let committed: i64 = files
                         .journal
                         .query_row("SELECT coalesce(MAX(ordinal),0) FROM ranges", [], |row| row.get(0))
-                        .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+                        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
                     let (ids, next_cursor) = pending.diagnostic_page(
                         cursor.as_deref(),
                         limit,
@@ -694,7 +697,7 @@ impl RecoveryStore for FileRecoveryStore {
                     let json: String = files
                         .journal
                         .query_row("SELECT pending FROM identity", [], |row| row.get(0))
-                        .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+                        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
                     let pending: culprit_evidence::delivery::pending::PendingRanges =
                         serde_json::from_str(&json).map_err(|_| locate_error!(integrity()))?;
                     pending.diagnostic_input_pending(&input)
@@ -718,12 +721,12 @@ impl RecoveryStore for FileRecoveryStore {
                     let tx = files
                         .journal
                         .transaction()
-                        .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+                        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
                     let (epoch, token, pending): (i64, String, String) = tx
                         .query_row("SELECT epoch,token,pending FROM identity", [], |r| {
                             Ok((r.get(0)?, r.get(1)?, r.get(2)?))
                         })
-                        .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+                        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
                     if u64::try_from(epoch)
                         .map_err(|_| locate_error!(integrity(), "delivery.file_store.retire.epoch_nonnegative"))?
                         != fence.epoch()
@@ -734,7 +737,7 @@ impl RecoveryStore for FileRecoveryStore {
                     }
                     let sha: String = tx
                         .query_row("SELECT sha FROM ranges WHERE id=?1", [&range.manifest().range_id], |r| r.get(0))
-                        .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+                        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
                     if sha != range.manifest_digest() {
                         return Err(locate_error!(integrity(), "delivery.file_store.retire.manifest_digest_matches"));
                     }
@@ -748,8 +751,8 @@ impl RecoveryStore for FileRecoveryStore {
                         "UPDATE identity SET pending=?1",
                         [serde_json::to_string(&pending).map_err(|_| locate_error!(storage()))?],
                     )
-                    .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
-                    tx.commit().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))
+                    .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+                    tx.commit().map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
                 }
             })
             .await
@@ -769,7 +772,7 @@ impl RecoveryStore for FileRecoveryStore {
                         .query_row("SELECT diagnostic_heads,high_sequence FROM identity", [], |row| {
                             Ok((row.get(0)?, row.get(1)?))
                         })
-                        .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+                        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
                     let heads: culprit_evidence::delivery::heads::DiagnosticHeads =
                         serde_json::from_str(&json).map_err(|_| locate_error!(integrity()))?;
                     heads.page(cursor.as_deref(), limit, u64::try_from(high).map_err(|_| locate_error!(integrity()))?)
@@ -794,7 +797,7 @@ impl RecoveryStore for FileRecoveryStore {
                         .journal
                         .query_row("SELECT range_id FROM coverage WHERE range_key=?1", [&key], |row| row.get(0))
                         .optional()
-                        .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+                        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
                     let Some(id) = id else {
                         return Ok(None);
                     };

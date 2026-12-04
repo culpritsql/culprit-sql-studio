@@ -8,28 +8,12 @@ use culprit_core::telemetry::{
     ExportedRecord, TelemetryRecord,
 };
 use culprit_evidence::collection_references::ObservationReferences;
-use culprit_model::{CaptureIdentity, EngineId, Error, ResolvedEngine, Result};
-use culprit_protocol::{CaptureFileAdmission, CollectedFile, ReferenceCoverage};
+use culprit_model::{CaptureIdentity, Error, Result};
+use culprit_protocol::{CollectedFile, ReferenceCoverage};
 use std::path::Path;
 use std::sync::Arc;
 
 pub(crate) type NativeObservationFiles = CaptureFiles<BuiltinCaptureFiles, ObservationReferences>;
-
-struct NativeAdmission(Arc<dyn CaptureAdmission>);
-
-impl CaptureFileAdmission<CollectionDescription, TelemetryRecord> for NativeAdmission {
-    fn require(&self, id: &EngineId) -> Result<ResolvedEngine> {
-        self.0.require(id)
-    }
-
-    fn check_description(&self, description: &CollectionDescription) -> Result<()> {
-        self.0.check_description(description)
-    }
-
-    fn check_record(&self, description: &CollectionDescription, row: &TelemetryRecord) -> Result<()> {
-        self.0.check_record(description, row)
-    }
-}
 
 impl NativeObservationFiles {
     #[cfg(test)]
@@ -50,7 +34,7 @@ impl NativeObservationFiles {
         investigation: Option<DiagnosticInvestigationLineage>,
         binding: Option<crate::outbox::saved_binding::SavedBindingSeal>,
     ) -> Result<Self> {
-        Self::create_in(Arc::new(NativeAdmission(admission)), directory, request, capture, investigation, binding)
+        Self::create_in(admission, directory, request, capture, investigation, binding)
     }
 }
 

@@ -70,6 +70,7 @@ mod counters;
 mod current_request_work;
 mod definitions;
 mod delivery;
+pub mod diagnostic_custody;
 mod diagnostic_focus;
 mod diagnostic_observation;
 mod diagnostics;
