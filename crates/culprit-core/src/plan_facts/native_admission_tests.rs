@@ -19,7 +19,7 @@ fn roster(engine: Engine) -> Roster {
     Roster::new([engine]).unwrap()
 }
 
-fn assert_fixed(name: &str, value: &dyn EngineOwners<Engine>, owner: Engine) {
+fn assert_fixed(name: &str, value: &impl EngineOwners<Engine>, owner: Engine) {
     let excluding = Roster::new([]).unwrap();
     assert_eq!(roster(owner).admit_value(value), Ok(()), "{name}");
     assert_eq!(
@@ -125,21 +125,16 @@ fn native_plan_records_keep_their_owner_without_their_plan() {
     let warning = crate::PlanWarning::MissingStatistics;
     let grant = crate::PlanWarning::MemoryGrant;
     let sample_source = PlanSampleSource::Digest;
-    let cases: [(&str, &dyn EngineOwners<Engine>, Engine); 10] = [
-        ("conversion", conversion, Engine::Mssql),
-        ("estimated execution mode", mode, Engine::Mssql),
-        ("access rows", rows, Engine::Mssql),
-        ("index hint", hint, Engine::Mssql),
-        ("missing statistics", &warning, Engine::Mssql),
-        ("memory grant warning", &grant, Engine::Mssql),
-        ("DocDB hash columns", &hash_columns, Engine::Yugabyte),
-        ("temporary grouping", &temporary_table, Engine::Mysql),
-        ("sample source", &sample_source, Engine::Mysql),
-        ("automatic index", automatic_index, Engine::Sqlite),
-    ];
-    for (name, value, owner) in cases {
-        assert_fixed(name, value, owner);
-    }
+    assert_fixed("conversion", conversion, Engine::Mssql);
+    assert_fixed("estimated execution mode", mode, Engine::Mssql);
+    assert_fixed("access rows", rows, Engine::Mssql);
+    assert_fixed("index hint", hint, Engine::Mssql);
+    assert_fixed("missing statistics", &warning, Engine::Mssql);
+    assert_fixed("memory grant warning", &grant, Engine::Mssql);
+    assert_fixed("DocDB hash columns", &hash_columns, Engine::Yugabyte);
+    assert_fixed("temporary grouping", &temporary_table, Engine::Mysql);
+    assert_fixed("sample source", &sample_source, Engine::Mysql);
+    assert_fixed("automatic index", automatic_index, Engine::Sqlite);
 
     assert_eq!(builtin_roster().admit_value(&conversion.issue), Err(ValueAdmissionError::InvalidValue));
     assert_fixed(
@@ -362,10 +357,9 @@ fn empty_parameters_claim_the_format_and_detached_parameters_require_their_conte
     });
     context.uses.push(PlanParameterUse { parameter_index: 0, node_id: 7, kind: PlanParameterUseKind::EqualitySeek });
     assert_fixed("qualified parameter and use", &context, Engine::Mssql);
-    for value in [&context.parameters[0] as &dyn EngineOwners<Engine>, &context.uses[0]] {
-        for roster in [Roster::new([]).unwrap(), roster(Engine::Mssql)] {
-            assert_eq!(roster.admit_value(value), Err(ValueAdmissionError::InvalidValue));
-        }
+    for roster in [Roster::new([]).unwrap(), roster(Engine::Mssql)] {
+        assert_eq!(roster.admit_value(&context.parameters[0]), Err(ValueAdmissionError::InvalidValue));
+        assert_eq!(roster.admit_value(&context.uses[0]), Err(ValueAdmissionError::InvalidValue));
     }
     context.uses[0].parameter_index = 1;
     for roster in [Roster::new([]).unwrap(), roster(Engine::Mssql)] {
