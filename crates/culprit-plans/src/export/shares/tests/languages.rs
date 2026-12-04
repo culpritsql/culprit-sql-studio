@@ -27,9 +27,12 @@ fn localized_complete_sentences_keep_timing_units_and_the_native_read_unit_fact(
     ] {
         culprit_core::i18n::scope(language, || {
             let native_plan = plan(Engine::Mssql, 0.01);
-            assert_eq!(cheap_plan_reason(PlanInput::Saved(&native_plan), None), cheap);
+            assert_eq!(cheap_plan_reason(crate::fixture_plan_input(&native_plan), None), cheap);
             assert_eq!(
-                cheap_plan_reason(PlanInput::Saved(&native_plan), Some(&slow_query(1.0, 1500.0, 1500.0, None))),
+                cheap_plan_reason(
+                    crate::fixture_plan_input(&native_plan),
+                    Some(&slow_query(1.0, 1500.0, 1500.0, None))
+                ),
                 slow
             );
             assert_eq!(runs().read_unit_for_message(), "pages");

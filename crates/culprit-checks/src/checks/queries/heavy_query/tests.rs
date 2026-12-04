@@ -185,7 +185,7 @@ fn rewrite_observation_is_shared_without_premature_index_sql() {
         let mut writes = q.clone();
         writes.text = text;
         assert!(
-            late_filter_rewrite(&s, &writes, p).is_none(),
+            rewrite_for_fixture(&s, &writes, p).is_none(),
             "read rewrites do not change locking or write semantics"
         );
     }
@@ -214,10 +214,10 @@ fn rewrite_observation_is_shared_without_premature_index_sql() {
     large.root.children[0].children[1].children[0].table_rows = Some(6_285_000.0);
     large.root.children[0].children[1].children[0].rows_read = Some(6_285_000.0);
     large.root.children[0].children[1].children[0].est_rows = 5_880_000.0;
-    assert!(late_filter_rewrite(&s, &q, &large).is_some());
+    assert!(rewrite_for_fixture(&s, &q, &large).is_some());
     let mut without_rows = q.clone();
     without_rows.rows = None;
-    let observation = late_filter_rewrite(&s, &without_rows, &large).unwrap();
+    let observation = rewrite_for_fixture(&s, &without_rows, &large).unwrap();
     assert!(!observation.fix.contains("statement returns"), "no invented row count");
     // Engine-owned objects are never candidates for a rewrite or index change.
     for n in &mut large.root.children[0].children {
@@ -226,11 +226,11 @@ fn rewrite_observation_is_shared_without_premature_index_sql() {
             c.object = Some("pg_catalog.pg_class".into());
         }
     }
-    assert!(late_filter_rewrite(&s, &q, &large).is_none());
+    assert!(rewrite_for_fixture(&s, &q, &large).is_none());
 }
 
 #[test]
-fn a_fetched_plan_does_not_change_legacy_monitoring_classification() {
+fn fetched_plan_requires_application_evidence_for_rewrite_advice() {
     let snapshot = postgres_demo();
     let mut query = snapshot.queries()[0].clone();
     query.text =
@@ -240,9 +240,6 @@ fn a_fetched_plan_does_not_change_legacy_monitoring_classification() {
     let join = &mut plan.root.children[0];
     join.children[0].object = Some("pg_catalog.pg_class".into());
     join.predicate = Some("(a.owner_id = $1 OR s.relname = $2)".into());
-
-    let insights = crate::query_plan_insights(&snapshot, &query, &plan);
-    assert!(insights.items.iter().any(|item| item.rule == "cross-table-or"), "a fetched plan hid the rewrite");
 
     let roster = culprit_core::Roster::new([Engine::Postgres]).unwrap();
     let owner = roster.require(&Engine::Postgres).unwrap();
@@ -1955,7 +1952,7 @@ fn other_scenarios() -> Vec<(&'static str, String)> {
     large.root.children[0].children[1].children[0].table_rows = Some(6_285_000.0);
     large.root.children[0].children[1].children[0].rows_read = Some(6_285_000.0);
     large.root.children[0].children[1].children[0].est_rows = 5_880_000.0;
-    let rewrite = late_filter_rewrite(&s, &q, &large).expect("a rewrite");
+    let rewrite = rewrite_for_fixture(&s, &q, &large).expect("a rewrite");
     out.push((
         "rewrite/unmeasured",
         format!(
@@ -3635,4 +3632,20 @@ fn refused_plan_whole_scan_matches_missing_plan() {
     let id = q.id.clone();
     let findings = crate::assert_refused_plan_is_absent(&mut snapshot, &HeavyQueryCheck, 0);
     assert!(findings.iter().any(|f| f.queries.iter().any(|q| q.id == id)));
+}
+
+fn rewrite_for_fixture(
+    snapshot: &Snapshot,
+    query: &QueryStat,
+    plan: &Plan,
+) -> Option<culprit_plans::insights::PlanInsight> {
+    let roster = culprit_core::builtin_roster();
+    let owner = roster.require(&snapshot.server.engine).unwrap();
+    let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
+    super::rewrite::late_filter_rewrite_in(
+        snapshot,
+        query,
+        culprit_plans::insights::PlanInput::Resolved(view),
+        Some(culprit_core::EngineAccess::admitted(owner)),
+    )
 }

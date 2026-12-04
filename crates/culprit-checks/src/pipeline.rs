@@ -40,6 +40,15 @@ pub trait Prepare: Send + Sync {
     /// What it corrects, in a few words.
     fn name(&self) -> &str;
     fn prepare_in(&self, snapshot: &mut Snapshot, engine: culprit_core::EngineAccess);
+    fn prepare_in_roster(
+        &self,
+        snapshot: &mut Snapshot,
+        engine: culprit_core::EngineAccess,
+        _roster: &culprit_core::Roster,
+    ) -> culprit_core::Result<()> {
+        self.prepare_in(snapshot, engine);
+        Ok(())
+    }
     fn version(&self) -> Option<&str> {
         None
     }
@@ -95,6 +104,47 @@ impl Prepare for Step<fn(&mut Snapshot, culprit_core::EngineAccess)> {
     }
 }
 
+struct PlanCatalogStep {
+    name: &'static str,
+    project: fn(culprit_core::ResolvedSnapshot<'_>) -> culprit_core::ResolveResult<Vec<Option<culprit_core::Plan>>>,
+}
+
+impl PlanCatalogStep {
+    fn apply(snapshot: &mut Snapshot, plans: Vec<Option<culprit_core::Plan>>) {
+        if let Some(workload) = &mut snapshot.workload {
+            for (query, plan) in workload.queries.iter_mut().zip(plans) {
+                query.plan = plan;
+            }
+        }
+    }
+}
+
+impl Prepare for PlanCatalogStep {
+    fn name(&self) -> &str {
+        self.name
+    }
+
+    fn prepare_in(&self, snapshot: &mut Snapshot, _engine: culprit_core::EngineAccess) {
+        let roster = culprit_core::builtin_roster();
+        if let Ok(plans) = culprit_core::ResolvedSnapshot::resolve(snapshot, &roster).and_then(self.project) {
+            Self::apply(snapshot, plans);
+        }
+    }
+
+    fn prepare_in_roster(
+        &self,
+        snapshot: &mut Snapshot,
+        engine: culprit_core::EngineAccess,
+        roster: &culprit_core::Roster,
+    ) -> culprit_core::Result<()> {
+        let owner = roster.require(&engine.id())?;
+        let admitted = culprit_core::ResolvedSnapshot::open(snapshot, roster, owner)?;
+        let plans = (self.project)(admitted)?;
+        Self::apply(snapshot, plans);
+        Ok(())
+    }
+}
+
 /// The built-in preparation steps, in the order they run.
 fn preparation() -> Vec<Arc<dyn Prepare>> {
     let step = |name: &'static str, run: fn(&mut Snapshot, culprit_core::EngineAccess)| {
@@ -130,11 +180,13 @@ fn preparation() -> Vec<Arc<dyn Prepare>> {
                 culprit_core::sql::resolve_write_targets_for_grammar(snapshot, engine.grammar());
             }
         }),
-        step("plans captured before a column changed type", |snapshot, _| {
-            culprit_plans::insights::mark_snapshot(snapshot)
+        Arc::new(PlanCatalogStep {
+            name: "plans captured before a column changed type",
+            project: culprit_plans::insights::mark_snapshot_in,
         }),
-        step("MySQL's possible keys named with their columns", |snapshot, _| {
-            culprit_plans::insights::mark_snapshot_keys(snapshot)
+        Arc::new(PlanCatalogStep {
+            name: "MySQL's possible keys named with their columns",
+            project: culprit_plans::insights::mark_snapshot_keys_in,
         }),
         step("plan operators marked with their index's kind", |snapshot, _| {
             culprit_plans::insights::mark_snapshot_index_kinds(snapshot)
@@ -349,7 +401,10 @@ impl Pipeline {
             baselines: snapshot.baseline_references_for(engine.id()),
         };
         for step in &self.prepare {
-            step.prepare_in(&mut snapshot, engine);
+            match roster {
+                Some(roster) => step.prepare_in_roster(&mut snapshot, engine, roster)?,
+                None => step.prepare_in(&mut snapshot, engine),
+            }
             engine.after_prepare(snapshot.server.engine)?;
             if let Some(roster) = roster {
                 roster.admit_value(&snapshot)?;
@@ -359,7 +414,7 @@ impl Pipeline {
             provenance.pipeline.checks = check_ids();
         }
         let provenance = Some(provenance);
-        let operational = operational_reports::explain(&mut snapshot);
+        let operational = operational_reports::explain(&mut snapshot, engine);
         let mut findings = Vec::new();
         let mut locked = Vec::new();
         let mut assessments = Vec::new();

@@ -216,10 +216,8 @@ fn plan_reads_whole_for(
         })
     };
     // SQLite's plans name no conditions: there the statement says what it looks the rows up by.
-    let omits_filter_predicates = match input {
-        PlanInput::Resolved(view) => view.policy().plan_omits_filter_predicates(),
-        PlanInput::Saved(plan) => plan.engine.spec().plan_omits_filter_predicates(),
-    };
+    let Ok(view) = input.admitted_view() else { return false };
+    let omits_filter_predicates = view.policy().plan_omits_filter_predicates();
     let by_key = |n: &culprit_core::PlanNode| {
         let names_key = if omits_filter_predicates {
             names(&q.text, true)
@@ -254,18 +252,12 @@ fn plan_reads_whole_for(
     })
 }
 
-pub(crate) fn unindexed_foreign_keys(snapshot: &Snapshot) -> Vec<(&culprit_core::ForeignKey, Option<f64>)> {
-    // Absence needs the catalog of the key's own table: a source that failed, or (on YugabyteDB) one of its indexes
-    // without sharding metadata, leaves the key unjudged.
-    unindexed_foreign_keys_with(snapshot, |fk| {
-        crate::evidence::index_catalog_for_table(snapshot, &fk.schema, &fk.table).is_none()
-    })
-}
-
 pub(crate) fn unindexed_foreign_keys_in(
     snapshot: &Snapshot,
     access: culprit_core::EngineAccess,
 ) -> Vec<(&ForeignKey, Option<f64>)> {
+    // Absence needs the catalog of the key's own table: a source that failed, or (on YugabyteDB) one of its indexes
+    // without sharding metadata, leaves the key unjudged.
     unindexed_foreign_keys_with(snapshot, |fk| {
         crate::evidence::index_catalog_for_table_in(snapshot, &fk.schema, &fk.table, access).is_none()
     })
@@ -993,7 +985,7 @@ fn quiet_parent_sentence(quiet: &QuietParent<'_>, since: String) -> String {
 /// The sentence that says a key's parent table has deleted nothing ([`parent_quiet`]), as the index advisor says it
 /// too.
 pub(crate) fn parent_never_deletes(snapshot: &Snapshot, fk: &ForeignKey) -> Option<String> {
-    parent_quiet(snapshot, fk, snapshot.server.engine.spec())
+    parent_quiet(snapshot, fk, crate::compatibility_access(snapshot.server.engine).profile())
         .map(|quiet| quiet_parent_sentence(&quiet, since_phrase(snapshot)))
 }
 

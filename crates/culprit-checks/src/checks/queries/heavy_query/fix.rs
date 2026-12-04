@@ -29,7 +29,7 @@ pub(super) enum Remedy<'a> {
     /// Optimizer statistics maintenance: its schedule, reviewed only with evidence of its cost.
     StatisticsMaintenance,
     /// A rewrite to evaluate for a filter applied late, quoted from the observation Findings, Plans and the advisor
-    /// share ([`late_filter_rewrite`]).
+    /// share ([`late_filter_rewrite_in`]).
     Rewrite(PlanInsight),
 }
 
@@ -555,7 +555,8 @@ fn write_lever(
     plan: Option<&Plan>,
 ) -> WriteLever {
     let verb = WriteVerb::of(q);
-    let grammar = || access.map_or_else(|| snapshot.server.engine.grammar(), culprit_core::EngineAccess::grammar);
+    let access = access.unwrap_or_else(|| crate::compatibility_access(snapshot.server.engine));
+    let grammar = || access.grammar();
     let targets = crate::support::write_targets_with(q, plan, grammar);
     let table = targets.into_iter().find_map(|o| snapshot.tables.iter().find(|t| names_table(&o, &t.schema, &t.name)));
     let how = match (upsert(q), runs_changing_nothing(q)) {
@@ -576,13 +577,7 @@ fn write_lever(
         .map(|t| {
             snapshot
                 .indexes_on(&t.schema, &t.name)
-                .filter(|i| {
-                    crate::indexes::is_unused_in(
-                        snapshot,
-                        i,
-                        access.map_or_else(|| snapshot.server.engine.spec(), culprit_core::EngineAccess::profile),
-                    )
-                })
+                .filter(|i| crate::indexes::is_unused_in(snapshot, i, access.profile()))
                 .map(|i| i.name.clone())
                 .collect()
         })
@@ -753,10 +748,7 @@ pub(super) struct ResidualRead<'a> {
 
 pub(super) fn residual_read(input: PlanInput<'_>, reads: f64, returns: Returns) -> Option<ResidualRead<'_>> {
     let plan = input.wire();
-    let read_unit = match input {
-        PlanInput::Saved(plan) => plan.engine.spec().statement_metrics().reads,
-        PlanInput::Resolved(view) => view.policy().read_unit(),
-    };
+    let read_unit = input.admitted_view().ok()?.policy().read_unit();
     let nodes = plan.nodes();
     let (seek, check) = nodes
         .iter()

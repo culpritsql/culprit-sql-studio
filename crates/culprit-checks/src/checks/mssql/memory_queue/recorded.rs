@@ -262,7 +262,11 @@ fn append_context(finding: &mut Finding, participant: &Participant<'_>, role: Co
 
 fn statement_preview(statement: Option<&DefinitionPayload>, engine: Engine) -> String {
     let safe = match statement {
-        Some(DefinitionPayload::Available { text, .. }) => DefinitionPayload::sql(text, engine),
+        Some(DefinitionPayload::Available { text, .. }) => {
+            let roster = culprit_core::Roster::new([engine]).expect("recorded queue owner is a built-in engine");
+            let owner = roster.require(&engine).expect("recorded queue owner is registered");
+            DefinitionPayload::sql_with_grammar(text, owner.grammar())
+        }
         _ => return t!("check.memory_queue.recorded.statement_unavailable"),
     };
     let DefinitionPayload::Available { text, .. } = safe else {

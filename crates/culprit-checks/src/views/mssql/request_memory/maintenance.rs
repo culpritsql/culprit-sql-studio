@@ -1,7 +1,10 @@
 //! Qualified current maintenance syntax describes the observed request, never the statement that acquired memory.
 use super::{Participant, ParticipantWords};
 use culprit_core::{
-    Engine, MaintenanceClassification, MaintenanceKind, classify_maintenance, t,
+    MaintenanceClassification, MaintenanceKind,
+    dialect::GrammarProfile,
+    maintenance::classify_maintenance_for_grammar,
+    t,
     telemetry::{ActivityKey, ExecutionGrantState},
 };
 
@@ -9,11 +12,11 @@ pub(super) struct RebuildReservations(Vec<ActivityKey>);
 
 impl RebuildReservations {
     /// Members already belong to one admitted native resource and observation point.
-    pub(super) fn from_participants(participants: &[&Participant<'_>], engine: Engine) -> Self {
+    pub(super) fn from_participants(participants: &[&Participant<'_>], grammar: &GrammarProfile) -> Self {
         Self(
             participants
                 .iter()
-                .filter(|participant| Role::of(participant, engine) == Some(Role::Reserved))
+                .filter(|participant| Role::of(participant, grammar) == Some(Role::Reserved))
                 .filter_map(|participant| participant.qualified_request().cloned())
                 .collect(),
         )
@@ -31,14 +34,14 @@ enum Role {
 }
 
 impl Role {
-    fn of(participant: &Participant<'_>, engine: Engine) -> Option<Self> {
+    fn of(participant: &Participant<'_>, grammar: &GrammarProfile) -> Option<Self> {
         if !participant.has_shared_admission_scope() || participant.mechanism().is_some() {
             return None;
         }
         participant.resource()?;
         participant.current_statement()?;
         let request = participant.request()?;
-        if classify_maintenance(engine, request)
+        if classify_maintenance_for_grammar(grammar, request)
             != (MaintenanceClassification::Maintenance { kind: MaintenanceKind::IndexRebuild })
         {
             return None;
@@ -69,14 +72,14 @@ impl Role {
 pub(super) fn append_context(
     participant: &Participant<'_>,
     reservations: Option<&RebuildReservations>,
-    engine: Engine,
+    grammar: &GrammarProfile,
     words: &mut ParticipantWords,
 ) {
     // The existing observed output-wait mechanism keeps its own investigation and verification unchanged.
     if participant.mechanism().is_some() {
         return;
     }
-    let role = Role::of(participant, engine);
+    let role = Role::of(participant, grammar);
     let other_reservation = participant.admission_relation().is_some()
         && reservations.is_some_and(|reservations| reservations.has_other_request(participant));
     if role.is_none() && !other_reservation {

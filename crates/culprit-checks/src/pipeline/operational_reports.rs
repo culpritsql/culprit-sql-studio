@@ -19,7 +19,7 @@ fn compose<R: EngineOwners<EngineId> + Default>(engine: EngineId, explain: impl 
     if R::FIXED_OWNER.is_none_or(|owner| owner == engine) { explain() } else { R::default() }
 }
 
-pub(super) fn explain(snapshot: &mut Snapshot) -> OperationalReports {
+pub(super) fn explain(snapshot: &mut Snapshot, access: culprit_core::EngineAccess) -> OperationalReports {
     let engine = snapshot.server.engine;
     macro_rules! reports {
         ($($field:ident: $explain:expr),+ $(,)?) => {
@@ -69,7 +69,7 @@ pub(super) fn explain(snapshot: &mut Snapshot) -> OperationalReports {
         instance_resources: instance_resources::explain(snapshot),
         numa_nodes: numa_nodes::explain(snapshot),
         jobs: jobs::explain(snapshot),
-        statement_work: statement_work::explain(snapshot),
+        statement_work: statement_work::explain(snapshot, access),
         page_server_reads: page_server_reads::explain(snapshot),
         query_wait_fragments: query_wait_fragments::explain(snapshot),
         runtime_fragments: query_runtime_fragments::explain(snapshot),

@@ -294,7 +294,7 @@ fn large_table<'s>(
 
 /// Render the original table evidence with the complete list retained after refinement. No sentence matching.
 pub(crate) fn restate_large_rows(snapshot: &Snapshot, f: &Finding, listed: &[&QueryStat]) -> Option<String> {
-    restate_large_rows_in(snapshot, f, listed, snapshot.server.engine.spec())
+    restate_large_rows_in(snapshot, f, listed, crate::compatibility_access(snapshot.server.engine).profile())
 }
 
 pub(crate) fn restate_large_rows_in(

@@ -258,9 +258,13 @@ async fn the_bounded_initial_manifest_rejects_an_oversized_admitted_envelope_bef
     let root = tempfile::tempdir().unwrap();
     let mut factory = question(root.path().join("capture"), FailureStage::AuthenticationFailed);
     // Structural validity is not native/cost authority. This exercises an oversized supplied question, not SQL execution.
-    factory.intent.focus.activity_participant_mut().unwrap().original.statement = DefinitionPayload::sql(
+    factory.intent.focus.activity_participant_mut().unwrap().original.statement = DefinitionPayload::sql_with_grammar(
         &format!("SELECT {} FROM fixture_metadata", "column_identifier".repeat(10_000)),
-        culprit_core::Engine::Mssql,
+        culprit_core::Roster::new([culprit_core::Engine::Mssql])
+            .unwrap()
+            .require(&culprit_core::Engine::Mssql)
+            .unwrap()
+            .grammar(),
     );
     assert!(factory.intent.is_valid());
     let requested = request(&factory.intent);

@@ -100,7 +100,7 @@ fn chatty_queries<'s>(
             let shape = if rows < 0.5 {
                 Shape::FindsNothing { writes: q.writes_rows() }
             } else if q.writes_rows() {
-                Shape::Write(WriteKind::of(&q.text, access.id(), Some(access)))
+                Shape::Write(WriteKind::of(&q.text, access.grammar()))
             } else {
                 Shape::Read
             };
@@ -399,22 +399,14 @@ enum WriteKind {
 }
 
 impl WriteKind {
-    fn of(text: &str, engine: Engine, access: Option<culprit_core::EngineAccess>) -> WriteKind {
+    fn of(text: &str, grammar: &culprit_core::dialect::GrammarProfile) -> WriteKind {
         let main = main_statement(text);
         match first_verb(main).map(|(_, verb)| verb) {
-            Some("update") => match (
-                counter_column(main),
-                access.map_or_else(|| write_target(text, engine), |access| write_target_in(text, access.grammar())),
-            ) {
+            Some("update") => match (counter_column(main), write_target_in(text, grammar)) {
                 (Some(column), Some(table)) => {
                     let table = table.rsplit('.').next().unwrap_or(&table).to_string();
                     WriteKind::Counter {
-                        isolated: access.map_or_else(
-                            || culprit_core::sql::isolated_counter_update(text, engine, &column),
-                            |access| {
-                                culprit_core::sql::isolated_counter_update_for_grammar(text, access.grammar(), &column)
-                            },
-                        ),
+                        isolated: culprit_core::sql::isolated_counter_update_for_grammar(text, grammar, &column),
                         column,
                         table,
                     }
@@ -497,11 +489,11 @@ pub(super) fn counter_advice(
     q: &QueryStat,
     access: Option<culprit_core::EngineAccess>,
 ) -> Option<String> {
-    let (id, profile) = access.map_or_else(
-        || (snapshot.server.engine, snapshot.server.engine.spec()),
-        |access| (access.id(), access.profile()),
-    );
-    match WriteKind::of(&q.text, id, access) {
+    let profile = match access {
+        Some(access) => access.profile(),
+        None => culprit_core::builtin_roster().require(&snapshot.server.engine).ok()?.spec(),
+    };
+    match WriteKind::of(&q.text, profile.grammar()) {
         WriteKind::Counter { isolated, .. } => Some(counter_fix(snapshot, isolated, profile)),
         _ => None,
     }

@@ -7,7 +7,7 @@ fn native_limit(reason: Option<&str>) -> Plan {
 }
 
 fn limit(plan: &Plan) -> Option<PlanInsight> {
-    insights(plan).into_iter().find(|insight| insight.rule == "optimizer-timeout")
+    insights_in(crate::fixture_plan_input(plan)).into_iter().find(|insight| insight.rule == "optimizer-timeout")
 }
 
 #[test]
@@ -54,7 +54,11 @@ fn normal_early_stop_unknown_labels_and_display_properties_do_not_manufacture_a_
         plan.facts_mut().compile_memory_kb = Some(1_000_000.0);
         assert!(limit(&plan).is_none(), "{reason:?}");
     }
-    for engine in Engine::ALL.into_iter().filter(|engine| *engine != Engine::Mssql) {
+    for engine in culprit_core::builtin_roster()
+        .engines()
+        .map(culprit_core::ResolvedEngine::id)
+        .filter(|engine| *engine != Engine::Mssql)
+    {
         let mut plan = native_limit(Some("TimeOut"));
         plan.engine = engine;
         assert!(limit(&plan).is_none(), "{engine:?} cannot inherit SQL Server native reason semantics");

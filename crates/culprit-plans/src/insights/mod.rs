@@ -187,6 +187,14 @@ impl<'a> PlanInput<'a> {
         }
     }
 
+    /// Open a compatibility input once before handing it to a policy consumer.
+    pub fn admitted_view(self) -> culprit_core::ResolveResult<PlanView<'a>> {
+        match self {
+            Self::Resolved(view) => Ok(view),
+            Self::Saved(plan) => PlanView::resolve(plan, &culprit_core::builtin_roster()),
+        }
+    }
+
     pub fn wire(self) -> &'a Plan {
         match self {
             Self::Saved(plan) => plan,
@@ -737,8 +745,18 @@ impl<'a> AdmittedInsights<'a> {
         &self.insights
     }
 
+    /// Move the derived insights out together with the shares attributable to this exact plan.
+    pub fn into_items_with_shares(self) -> Vec<(PlanInsight, Option<f64>)> {
+        let shares: Vec<_> = self.insights.items.iter().map(|insight| self.share_of_item(insight)).collect();
+        self.insights.items.into_iter().zip(shares).collect()
+    }
+
     pub fn stated_share(&self, insight: &PlanInsight) -> Option<f64> {
         let insight = self.insights.items.iter().find(|&item| std::ptr::eq(item, insight))?;
+        self.share_of_item(insight)
+    }
+
+    fn share_of_item(&self, insight: &PlanInsight) -> Option<f64> {
         let nodes = self.plan.wire().nodes();
         if insight.nodes.is_empty() || insight.nodes.iter().any(|id| !nodes.iter().any(|node| node.id == *id)) {
             return None;
@@ -1012,7 +1030,8 @@ fn column_leaf(raw: &str) -> String {
 /// A name quoted for a script (`Engine::dialect`).
 #[cfg(test)]
 fn quote(engine: Engine, name: &str) -> String {
-    engine.dialect().quote(name)
+    let roster = culprit_core::Roster::new([engine]).unwrap();
+    roster.require(&engine).unwrap().dialect().quote(name)
 }
 
 /// A dotted table name as the plan writes it, each part cleaned of the plan's quoting and quoted for a script.

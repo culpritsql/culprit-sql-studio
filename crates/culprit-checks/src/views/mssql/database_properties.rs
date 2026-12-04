@@ -77,9 +77,14 @@ fn explain_with(
     report.summary = t!("view.database_properties.summary.recorded");
     report.fields = fields(point);
     report.limitations.extend(origin::limitations(point));
-    if let Some(note) =
-        engine.map_or_else(|| read.target.engine().spec(), culprit_core::EngineAccess::profile).integrity_history_note()
-    {
+    let profile = match engine {
+        Some(engine) => engine.profile(),
+        None => {
+            let id = read.target.engine();
+            culprit_core::builtin_roster().require(&id)?.spec()
+        }
+    };
+    if let Some(note) = profile.integrity_history_note() {
         report.limitations.push(culprit_core::i18n::t(note, &[]));
     }
     Ok(report)

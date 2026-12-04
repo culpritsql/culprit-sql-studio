@@ -38,7 +38,7 @@ fn tvp_loop() -> Plan {
 }
 
 fn loop_insight(plan: &Plan) -> Option<PlanInsight> {
-    insights(plan).into_iter().find(|insight| insight.rule == "nested-loops")
+    insights_in(crate::fixture_plan_input(plan)).into_iter().find(|insight| insight.rule == "nested-loops")
 }
 
 fn assert_no_loop(plan: &Plan, case: &str) {
@@ -394,7 +394,7 @@ fn efficient_seeks_and_healthy_large_tvp_estimates_are_not_loop_faults() {
         issues: vec![],
     });
     assert_no_loop(&healthy, "a parameter representation difference cannot establish harmful reuse");
-    assert!(insights(&healthy).iter().any(|insight| insight.rule == "parameter-context"));
+    assert!(insights_in(crate::fixture_plan_input(&healthy)).iter().any(|insight| insight.rule == "parameter-context"));
 }
 
 #[test]

@@ -27,10 +27,12 @@ fn statement_work_with(
         observations.into_iter().cloned().collect(),
     )
     .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
-    let report = match super::capture_access(capture, roster)? {
-        Some(engine) => culprit_checks::statement_work::explain_in(&snapshot, capture.is_read_complete(), engine),
-        None => culprit_checks::statement_work::explain(&snapshot, capture.is_read_complete()),
-    }
+    let engine = crate::retained_access::RetainedAccess::resolve(roster, capture.source().target.engine())?;
+    let report = culprit_checks::statement_work::explain_in(
+        &snapshot,
+        capture.is_read_complete(),
+        culprit_core::EngineAccess::admitted(engine.admitted_owner()?),
+    )
     .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
     Ok(CollectedStatementWorkAnalysis { context: crate::collected_context::from_capture(capture), report })
 }

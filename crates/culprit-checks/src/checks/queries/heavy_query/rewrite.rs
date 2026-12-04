@@ -109,10 +109,8 @@ fn union_sides(
     plan: &Plan,
     condition: &str,
 ) -> Option<Vec<String>> {
-    let catalog = match engine {
-        Some(engine) => crate::evidence::index_catalog_in(snapshot, engine),
-        None => crate::evidence::index_catalog(snapshot),
-    };
+    let access = engine.unwrap_or_else(|| crate::compatibility_access(snapshot.server.engine));
+    let catalog = crate::evidence::index_catalog_in(snapshot, access);
     if catalog.is_some() {
         return None;
     }
@@ -150,14 +148,6 @@ fn union_sides(
 }
 
 /// One rewrite observation shared by Findings, Plans and the advisor, independent of today's table size.
-pub(crate) fn late_filter_rewrite(
-    snapshot: &Snapshot,
-    q: &QueryStat,
-    plan: &Plan,
-) -> Option<culprit_plans::insights::PlanInsight> {
-    late_filter_rewrite_in(snapshot, q, culprit_plans::insights::PlanInput::Saved(plan), None)
-}
-
 pub(crate) fn late_filter_rewrite_in(
     snapshot: &Snapshot,
     q: &QueryStat,

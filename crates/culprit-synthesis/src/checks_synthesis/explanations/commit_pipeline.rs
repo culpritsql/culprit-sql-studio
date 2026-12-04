@@ -29,29 +29,21 @@ fn append_impl(
     let Some((basis, position)) = resolve(originals, &episode.first)? else { return Ok(()) };
     let TelemetryRecord::Activity(actor) = &basis.records()[position].row().record else { return Ok(()) };
     let saved_id = basis.source().target.engine();
-    if let Some(owner) = owner {
-        EngineAccess::admitted(owner).require_owner(saved_id)?;
-    }
+    let owner = match owner {
+        Some(owner) => owner,
+        None => culprit_core::builtin_roster().require(&saved_id)?,
+    };
+    let access = EngineAccess::admitted(owner);
+    access.require_owner(saved_id)?;
     let supported = actor.wait.as_ref().is_some_and(|wait| {
         wait.class == Some(ActivityWaitClass::LogRateGovernance)
-            || wait.native_type.as_deref().is_some_and(|native| {
-                match owner {
-                    Some(owner) => owner.commit_wait_stage(native),
-                    None => culprit_core::native_spec(saved_id).commit_wait_stage(native),
-                }
-                .is_some()
-            })
+            || wait.native_type.as_deref().is_some_and(|native| owner.commit_wait_stage(native).is_some())
     });
     if !supported {
         return Ok(());
     };
     let inputs = inputs(originals, basis.original())?;
-    let report = match owner {
-        Some(owner) => {
-            culprit_checks::commit_pipeline::explain_in(&inputs, &episode.first, EngineAccess::admitted(owner))?
-        }
-        None => culprit_checks::commit_pipeline::explain(&inputs, &episode.first)?,
-    };
+    let report = culprit_checks::commit_pipeline::explain_in(&inputs, &episode.first, access)?;
     let Some(mechanism) = &report.mechanism else {
         explanation.limitations.push(report.summary);
         explanation.limitations.extend(report.limitations);

@@ -118,10 +118,9 @@ fn new_index_fix_with(
             cost: None,
         };
     }
-    let (mut cost, profile) = match access {
-        Some(access) => (write_cost_in(snapshot, access, schema, table), access.profile()),
-        None => (write_cost(snapshot, schema, table), snapshot.server.engine.spec()),
-    };
+    let access = access.unwrap_or_else(|| crate::compatibility_access(snapshot.server.engine));
+    let mut cost = write_cost_in(snapshot, access, schema, table);
+    let profile = access.profile();
     if profile.requires_docdb_sharding_for_index_catalog() {
         let native = culprit_core::t!("common.new_index.ysql_cost");
         cost = Some(match cost {
@@ -173,13 +172,14 @@ fn write_cost_of_with(
     let (writes, days) = measured_writes(snapshot, schema, table)?;
     // Counters that may have been reset since the server started (performance_schema's, with its statements) cover a
     // span nobody knows: no length is said, and no absence claimed before a week of the statements' own counting.
-    let profile = access.map_or_else(|| snapshot.server.engine.spec(), culprit_core::EngineAccess::profile);
+    let access = access.unwrap_or_else(|| crate::compatibility_access(snapshot.server.engine));
+    let profile = access.profile();
     let reset = counters_may_be_reset_in(snapshot, profile);
     // No writes says the table gets none only after a week of counters (`watched_long_enough`: on counters that may
     // have been reset, a week of the digests'): a weekly job has had its chance to run.
     let name = format!("{schema}.{table}");
     if writes <= 0.0 && watched_long_enough_in(snapshot, profile) {
-        let since = access.map_or_else(|| since_phrase(snapshot), |access| since_phrase_in(snapshot, access));
+        let since = since_phrase_in(snapshot, access);
         return Some(t!("common.write_cost.none", table = name, since = since, index = index));
     }
     if writes <= 0.0 && reset {
@@ -196,10 +196,7 @@ fn write_cost_of_with(
     Some(t!(
         "common.write_cost.some",
         table = name,
-        how_many = access.map_or_else(
-            || how_many(snapshot, writes, days, culprit_core::key!("common.noun.write")),
-            |access| how_many_in(snapshot, writes, days, culprit_core::key!("common.noun.write"), access)
-        ),
+        how_many = how_many_in(snapshot, writes, days, culprit_core::key!("common.noun.write"), access),
         index = index
     ))
 }

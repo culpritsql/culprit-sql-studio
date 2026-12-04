@@ -38,12 +38,15 @@ impl<'a> RetainedAccess<'a> {
         }
     }
 
+    pub(crate) fn admitted_owner(self) -> Result<ResolvedEngine> {
+        match self {
+            Self::Admitted { owner, .. } => Ok(owner),
+            Self::Legacy(id) => culprit_core::builtin_roster().require(&id),
+        }
+    }
+
     pub(crate) fn archive_placeholder_sources(self) -> Result<&'static [&'static str]> {
-        let owner = match self {
-            Self::Admitted { owner, .. } => owner,
-            Self::Legacy(id) => culprit_core::builtin_roster().require(&id)?,
-        };
-        Ok(owner.spec().archive_placeholder_sources)
+        Ok(self.admitted_owner()?.spec().archive_placeholder_sources)
     }
 
     pub(crate) fn roster(self) -> Option<&'a Roster> {
@@ -86,7 +89,10 @@ impl<'a> RetainedAccess<'a> {
     pub(crate) fn run(self, pipeline: &culprit_checks::Pipeline, snapshot: Snapshot) -> Result<culprit_core::Report> {
         match self {
             Self::Admitted { roster, owner } => pipeline.run_admitted(snapshot, roster, owner),
-            Self::Legacy(_) => Ok(pipeline.run(snapshot)),
+            Self::Legacy(id) => {
+                let roster = culprit_core::builtin_roster();
+                pipeline.run_admitted(snapshot, &roster, roster.require(&id)?)
+            }
         }
     }
 }
@@ -97,8 +103,9 @@ mod tests {
     use culprit_core::Engine;
 
     #[test]
-    fn saved_retained_reads_use_the_owner_format_too() {
-        let reader = RetainedAccess::Legacy(Engine::Postgres);
+    fn retained_reads_use_the_admitted_owner_format() {
+        let roster = Roster::new([Engine::Postgres]).unwrap();
+        let reader = RetainedAccess::resolve(Some(&roster), Engine::Postgres).unwrap();
         let postgres = r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#;
         let mysql = r#"{"query_block":{"select_id":1,"table":{"table_name":"orders","access_type":"ALL","rows_examined_per_scan":10}}}"#;
         let mut steps = Vec::new();

@@ -29,7 +29,7 @@ fn recorded_plan() -> Plan {
 }
 
 fn context_insight(plan: &Plan) -> Option<PlanInsight> {
-    insights(plan).into_iter().find(|insight| insight.rule == "parameter-context")
+    insights_in(crate::fixture_plan_input(plan)).into_iter().find(|insight| insight.rule == "parameter-context")
 }
 
 #[test]
@@ -168,7 +168,7 @@ fn constant_redaction_preserves_only_the_safe_precomputed_comparison_and_redacts
     plan.facts_mut().parameter_context.as_mut().unwrap().parameters[0].data_type =
         Some("[private-database-canary].[dbo].[CustomerType]".into());
     annotate(&mut plan);
-    let redacted = crate::redact_plan(&plan);
+    let redacted = crate::redact_plan_in(crate::fixture_plan(&plan));
     let context = redacted.facts().parameter_context.as_ref().unwrap();
     assert!(context.is_valid());
     assert_eq!(context.parameters[0].comparison, Comparison::DifferentRepresentation);
@@ -177,7 +177,7 @@ fn constant_redaction_preserves_only_the_safe_precomputed_comparison_and_redacts
     let json = serde_json::to_value(&redacted).unwrap();
     let text = json.to_string();
     assert!(!text.contains("private-value-canary") && !text.contains("private-database-canary"));
-    assert_eq!(json, serde_json::to_value(crate::redact_plan(&redacted)).unwrap());
+    assert_eq!(json, serde_json::to_value(crate::redact_plan_in(crate::fixture_plan(&redacted))).unwrap());
 }
 
 #[test]
@@ -185,7 +185,7 @@ fn redaction_that_withholds_an_invalid_parameter_name_also_withholds_its_compari
     let mut plan = recorded_plan();
     plan.facts_mut().parameter_context.as_mut().unwrap().parameters[0].name =
         Some("@invalid N'private-name-canary'".into());
-    let redacted = crate::redact_plan(&plan);
+    let redacted = crate::redact_plan_in(crate::fixture_plan(&plan));
     let parameter = &redacted.facts().parameter_context.as_ref().unwrap().parameters[0];
     assert!(parameter.name.is_none());
     assert_eq!(parameter.comparison, Comparison::Unavailable);
@@ -225,7 +225,10 @@ fn exact_parameterized_access_mismatch_is_observed_context_with_no_automatic_sta
     assert!(insight.detail.contains(&t!("insight.relational_input.access_counts", estimated = "100", actual = "10K")));
     assert_eq!(insight.impact, 0.0);
     assert!(insight.fix_sql.is_none());
-    let misestimate = insights(&plan).into_iter().find(|insight| insight.rule == "misestimate").unwrap();
+    let misestimate = insights_in(crate::fixture_plan_input(&plan))
+        .into_iter()
+        .find(|insight| insight.rule == "misestimate")
+        .unwrap();
     assert!(misestimate.fix_sql.is_none());
     assert_eq!(misestimate.fix, t!("insight.parameter_context.access_fix"));
 }

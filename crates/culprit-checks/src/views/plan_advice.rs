@@ -20,8 +20,11 @@ pub fn annotate_admitted_plans(
 }
 
 pub(crate) fn plan_input<'a>(plan: &'a Plan, plans: Option<CheckPlans<'_>>) -> culprit_core::Result<PlanInput<'a>> {
-    let view = plans.map(|plans| plans.plan_view(plan)).transpose()?.flatten();
-    Ok(view.map_or_else(|| PlanInput::Saved(plan), PlanInput::Resolved))
+    if let Some(view) = plans.map(|plans| plans.plan_view(plan)).transpose()?.flatten() {
+        return Ok(PlanInput::Resolved(view));
+    }
+    let roster = culprit_core::builtin_roster();
+    Ok(PlanInput::Resolved(culprit_core::engines::PlanView::resolve(plan, &roster)?))
 }
 
 fn annotate(snapshot: &mut Snapshot, admitted: Option<(EngineAccess, CheckPlans<'_>)>) {
@@ -33,13 +36,12 @@ fn annotate(snapshot: &mut Snapshot, admitted: Option<(EngineAccess, CheckPlans<
         .map(|q| {
             check_query_plan(q, plans).map(|plan| {
                 let insights = query_plan_insights_in(snapshot, q, plan, engine);
-                let view = match engine {
-                    Some(engine) => {
-                        let reads = engine.profile().statement_metrics().reads;
-                        culprit_plans::view::with_prepared_insights(plan, Some((q, reads)), Some(&insights))
-                    }
-                    None => culprit_plans::view::with_insights(plan.wire(), Some(q), Some(&insights)),
-                };
+                let reads = engine.map(|engine| engine.profile().statement_metrics().reads).or_else(|| {
+                    let PlanInput::Resolved(view) = plan else { return None };
+                    Some(view.policy().read_unit())
+                });
+                let view =
+                    culprit_plans::view::with_prepared_insights(plan, reads.map(|reads| (q, reads)), Some(&insights));
                 (insights, view)
             })
         })
@@ -83,10 +85,7 @@ pub fn present_retained_plan_in(
 }
 
 fn native_statistics_note(input: PlanInput<'_>, statement: &str) -> Option<String> {
-    let owner = match input {
-        PlanInput::Resolved(view) => view.id(),
-        PlanInput::Saved(plan) => plan.engine,
-    };
+    let owner = input.admitted_view().ok()?.id();
     culprit_plans::insights::statistics_maintenance_note(owner, statement)
 }
 
@@ -168,113 +167,135 @@ pub(crate) fn catalog_insights_in(
         return Vec::new();
     }
     let mut found = culprit_plans::insights::insights_in(input);
-    for i in &mut found {
-        if i.area == culprit_plans::insights::InsightArea::Index {
-            i.scan_context = Some(true);
-        }
-        if i.area == culprit_plans::insights::InsightArea::Index
-            && match engine {
-                Some(engine) => crate::evidence::index_catalog_in(snapshot, engine).is_some(),
-                None => crate::evidence::index_catalog(snapshot).is_some(),
-            }
-        {
-            i.severity = Severity::Low;
-            i.fix_sql = None;
-            i.fix = t!("view.plan_advice.index.definitions_unavailable");
-            continue;
-        }
-        if i.rule == "key-lookups" {
-            lookup_advice(snapshot, query, plan, i, engine);
-            continue;
-        }
-        let request = match i.rule.as_str() {
-            "missing-index-hint" => {
-                let hint = i.index_hint.as_ref();
-                hint.and_then(|h| {
-                    split_object(&h.table)
-                        .map(|(s, t)| (s, t, h.equality.clone(), h.inequality.clone(), h.include.clone()))
-                })
-            }
-            "scan-filter" => {
-                i.nodes.first().and_then(|id| plan.nodes().into_iter().find(|n| n.id == *id)).and_then(|n| {
-                    let (s, t) = split_object(n.object.as_deref()?)?;
-                    let combined = match (n.seek_predicate.as_deref(), n.predicate.as_deref()) {
-                        (Some(seek), Some(pred)) if n.kind == culprit_core::NodeKind::Seek => {
-                            format!("{seek} AND {pred}")
-                        }
-                        (_, Some(pred)) => pred.to_string(),
-                        _ => return None,
-                    };
-                    let cols = predicate_columns(&combined);
-                    Some((s, t, cols.equality, cols.range.into_iter().take(1).collect(), Vec::new()))
-                })
-            }
-            _ => continue,
-        };
-        let Some((schema, table, equality, inequality, mut include)) = request else {
-            i.fix_sql = None;
-            i.fix = t!("view.plan_advice.index.predicate_unknown");
-            continue;
-        };
-        let note = match engine {
-            Some(access) => {
-                crate::indexes::drop_large_includes_in(snapshot, access.id(), &schema, &table, &mut include)
-            }
-            None => drop_large_includes(snapshot, &schema, &table, &mut include),
-        };
-        let wide = include.len() > MAX_INCLUDE;
-        if wide {
-            include.clear();
-        }
-        // Only the definition is used here. Request counters belong to the server's missing-index view, not XML.
-        let candidate = Candidate {
-            schema: schema.clone(),
-            table: table.clone(),
-            equality,
-            inequality,
-            include,
-            seeks: 0.0,
-            scans: 0.0,
-            weight: 0.0,
-            impact_pct: 0.0,
-            query_hashes: vec![],
-            requests: vec![],
-        };
-        if candidate.keys().is_empty() {
-            i.fix_sql = None;
-            i.fix = t!("view.plan_advice.index.no_keys");
-            continue;
-        }
-        if table_gone(snapshot, &table, &[query]) {
-            i.severity = Severity::Low;
-            i.fix_sql = None;
-            i.fix = t!("view.plan_advice.index.table_gone");
-            continue;
-        }
-        let fixed = engine.map_or_else(
-            || candidate_fix(snapshot, &candidate, &[query]),
-            |access| crate::indexes::candidate_fix_in(snapshot, &candidate, &[query], access),
-        );
-        if fixed.fix.sql.is_none() && fixed.widens.is_some() {
-            i.severity = Severity::Low;
-            let object = format!("{schema}.{table}");
-            i.title = if i.rule == "scan-filter" {
-                t!("view.plan_advice.index.matched_scan", table = object)
-            } else {
-                t!("view.plan_advice.index.matched_request", table = object)
-            };
-        }
-        // The fix's sentences, then what this scan adds to them.
-        let mut fix = vec![fixed.fix.summary];
-        i.fix_sql = fixed.fix.sql;
-        fix.extend(note);
-        if wide {
-            fix.push(t!("view.plan_advice.index.wide_include"));
-        }
-        i.fix = fix.join(" ");
-        i.verify = t!("view.plan_advice.index.verify");
+    for insight in &mut found {
+        qualify_catalog_insight(snapshot, query, plan, engine, insight);
     }
     found
+}
+
+pub(crate) fn catalog_insights_with_shares(
+    snapshot: &Snapshot,
+    query: &QueryStat,
+    view: culprit_core::engines::PlanView<'_>,
+    engine: Option<EngineAccess>,
+) -> Vec<(PlanInsight, Option<f64>)> {
+    if native_statistics_note(PlanInput::Resolved(view), &query.text).is_some() {
+        return Vec::new();
+    }
+    let mut found = culprit_plans::insights::insight_set_in(view).into_items_with_shares();
+    for (insight, _) in &mut found {
+        qualify_catalog_insight(snapshot, query, view.wire(), engine, insight);
+    }
+    found
+}
+
+fn qualify_catalog_insight(
+    snapshot: &Snapshot,
+    query: &QueryStat,
+    plan: &Plan,
+    engine: Option<EngineAccess>,
+    i: &mut PlanInsight,
+) {
+    if i.area == culprit_plans::insights::InsightArea::Index {
+        i.scan_context = Some(true);
+    }
+    if i.area == culprit_plans::insights::InsightArea::Index
+        && crate::evidence::index_catalog_in(
+            snapshot,
+            engine.unwrap_or_else(|| crate::compatibility_access(snapshot.server.engine)),
+        )
+        .is_some()
+    {
+        i.severity = Severity::Low;
+        i.fix_sql = None;
+        i.fix = t!("view.plan_advice.index.definitions_unavailable");
+        return;
+    }
+    if i.rule == "key-lookups" {
+        lookup_advice(snapshot, query, plan, i, engine);
+        return;
+    }
+    let request = match i.rule.as_str() {
+        "missing-index-hint" => {
+            let hint = i.index_hint.as_ref();
+            hint.and_then(|h| {
+                split_object(&h.table).map(|(s, t)| (s, t, h.equality.clone(), h.inequality.clone(), h.include.clone()))
+            })
+        }
+        "scan-filter" => i.nodes.first().and_then(|id| plan.nodes().into_iter().find(|n| n.id == *id)).and_then(|n| {
+            let (s, t) = split_object(n.object.as_deref()?)?;
+            let combined = match (n.seek_predicate.as_deref(), n.predicate.as_deref()) {
+                (Some(seek), Some(pred)) if n.kind == culprit_core::NodeKind::Seek => {
+                    format!("{seek} AND {pred}")
+                }
+                (_, Some(pred)) => pred.to_string(),
+                _ => return None,
+            };
+            let cols = predicate_columns(&combined);
+            Some((s, t, cols.equality, cols.range.into_iter().take(1).collect(), Vec::new()))
+        }),
+        _ => return,
+    };
+    let Some((schema, table, equality, inequality, mut include)) = request else {
+        i.fix_sql = None;
+        i.fix = t!("view.plan_advice.index.predicate_unknown");
+        return;
+    };
+    let note = match engine {
+        Some(access) => crate::indexes::drop_large_includes_in(snapshot, access.id(), &schema, &table, &mut include),
+        None => drop_large_includes(snapshot, &schema, &table, &mut include),
+    };
+    let wide = include.len() > MAX_INCLUDE;
+    if wide {
+        include.clear();
+    }
+    // Only the definition is used here. Request counters belong to the server's missing-index view, not XML.
+    let candidate = Candidate {
+        schema: schema.clone(),
+        table: table.clone(),
+        equality,
+        inequality,
+        include,
+        seeks: 0.0,
+        scans: 0.0,
+        weight: 0.0,
+        impact_pct: 0.0,
+        query_hashes: vec![],
+        requests: vec![],
+    };
+    if candidate.keys().is_empty() {
+        i.fix_sql = None;
+        i.fix = t!("view.plan_advice.index.no_keys");
+        return;
+    }
+    if table_gone(snapshot, &table, &[query]) {
+        i.severity = Severity::Low;
+        i.fix_sql = None;
+        i.fix = t!("view.plan_advice.index.table_gone");
+        return;
+    }
+    let fixed = engine.map_or_else(
+        || candidate_fix(snapshot, &candidate, &[query]),
+        |access| crate::indexes::candidate_fix_in(snapshot, &candidate, &[query], access),
+    );
+    if fixed.fix.sql.is_none() && fixed.widens.is_some() {
+        i.severity = Severity::Low;
+        let object = format!("{schema}.{table}");
+        i.title = if i.rule == "scan-filter" {
+            t!("view.plan_advice.index.matched_scan", table = object)
+        } else {
+            t!("view.plan_advice.index.matched_request", table = object)
+        };
+    }
+    // The fix's sentences, then what this scan adds to them.
+    let mut fix = vec![fixed.fix.summary];
+    i.fix_sql = fixed.fix.sql;
+    fix.extend(note);
+    if wide {
+        fix.push(t!("view.plan_advice.index.wide_include"));
+    }
+    i.fix = fix.join(" ");
+    i.verify = t!("view.plan_advice.index.verify");
 }
 
 fn lookup_advice(

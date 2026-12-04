@@ -285,7 +285,8 @@ mod redaction_tests {
         let mut incident = test_support::derived_diagnosis_output(false, false).1.incidents.remove(0);
         let query = incident.affected_queries.first_mut().unwrap();
         let canary = "orders-grammar-canary";
-        query.sql = DefinitionPayload::sql(&format!("SELECT $token${canary}$token$"), Engine::Mssql);
+        let owner = culprit_core::Roster::new([Engine::Mssql]).unwrap().require(&Engine::Mssql).unwrap();
+        query.sql = DefinitionPayload::sql_with_grammar(&format!("SELECT $token${canary}$token$"), owner.grammar());
         assert!(serde_json::to_string(&query.sql).unwrap().contains(canary));
         let roster = Roster::new([Engine::Postgres]).unwrap();
         redact_incident(&mut incident, Some(roster.require(&Engine::Postgres).unwrap()), Engine::Mssql);

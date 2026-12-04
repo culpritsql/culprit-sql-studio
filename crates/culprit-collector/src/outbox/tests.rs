@@ -128,7 +128,14 @@ pub(super) fn records(stream: TelemetryStream) -> Vec<TelemetryRecord> {
             context: Default::default(),
             context_available: true,
             source_text_bytes: Some("100".into()),
-            sql: DefinitionPayload::sql("SELECT N'private-value'", culprit_core::Engine::Mssql),
+            sql: DefinitionPayload::sql_with_grammar(
+                "SELECT N'private-value'",
+                culprit_core::Roster::new([culprit_core::Engine::Mssql])
+                    .unwrap()
+                    .require(&culprit_core::Engine::Mssql)
+                    .unwrap()
+                    .grammar(),
+            ),
         })],
         TelemetryStream::DerivedIncidents
         | TelemetryStream::DerivedFindings
@@ -148,9 +155,13 @@ pub(super) fn records(stream: TelemetryStream) -> Vec<TelemetryRecord> {
             id: identity.definition_id(&source).unwrap(),
             query_definition_id: Some(identity.query.definition_id(&source).unwrap()),
             source_text_bytes: Some("200".into()),
-            plan: DefinitionPayload::plan(
+            plan: DefinitionPayload::plan_in(
                 "<ShowPlanXML><StmtSimple StatementText=\"SELECT 'private-value'\" /></ShowPlanXML>",
-                culprit_core::Engine::Mssql,
+                culprit_core::Roster::new([culprit_core::Engine::Mssql])
+                    .unwrap()
+                    .require(&culprit_core::Engine::Mssql)
+                    .unwrap()
+                    .plan_policy(),
             ),
             engine_version: Some("16.0".into()),
             native_properties: [("compatibility_level".into(), "160".to_string())].into(),

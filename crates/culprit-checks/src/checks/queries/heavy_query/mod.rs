@@ -13,8 +13,8 @@ use fix::*;
 pub(super) use idle::idle_time;
 use idle::{DominantWait, Idle, NOTHING_READS, WaitOn, dominant_wait};
 pub(crate) use idle::{IdleKind, idle_kind_in};
+pub(crate) use rewrite::late_filter_rewrite_in;
 use rewrite::{Narrowing, narrowed_later_fix, narrowing_above};
-pub(crate) use rewrite::{late_filter_rewrite, late_filter_rewrite_in};
 
 pub fn heavy_query_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
@@ -245,7 +245,7 @@ fn decide_in<'a>(
         }
         _ => None,
     };
-    let profile = engine.map_or_else(|| snapshot.server.engine.spec(), culprit_core::EngineAccess::profile);
+    let profile = engine.unwrap_or_else(|| crate::compatibility_access(snapshot.server.engine)).profile();
     let idle = idle_time(snapshot, q, profile.statement_metrics().reads);
     let hot = input.and_then(|p| Some((p, culprit_plans::insights::working_step_in(p)?))).filter(|_| idle.is_none());
     // A plan that does no real work (a point lookup), run cheaply as measured.

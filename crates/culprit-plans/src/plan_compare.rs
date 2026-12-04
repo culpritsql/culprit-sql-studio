@@ -742,8 +742,19 @@ impl From<&PlanName<'_>> for culprit_core::i18n::Arg {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::plan_diff::plan_diff_in;
     use culprit_core::model::{Engine, Properties};
+
+    fn compare_fixture(a: &Plan, a_name: &str, b: &Plan, b_name: &str, context: &CompareContext) -> PlanDiff {
+        let [a, b] = [a, b].map(crate::fixture_plan);
+        // The test supplies the statistics and the clock for one synthetic shared catalog.
+        let statistics = (a.id() == b.id()).then_some(CatalogStatistics {
+            statistics: &context.statistics,
+            taken_at: context.taken_at.as_deref(),
+            database: None,
+        });
+        let catalogs = ScenarioCatalogs { before: statistics, after: statistics, shared: statistics };
+        crate::plan_diff::diff_for_admitted_pair(a, a_name, b, b_name, catalogs)
+    }
 
     fn node(
         op: &str,
@@ -834,7 +845,7 @@ mod tests {
             node("Index Seek", NodeKind::Seek, Some("shop_test.dbo.orders"), Some("ix_status"), 12.0, vec![]),
             culprit_core::PlanFacts::default(),
         );
-        let diff = plan_diff_in(&a, "prod", &b, "test", &CompareContext::default());
+        let diff = compare_fixture(&a, "prod", &b, "test", &CompareContext::default());
         assert!(diff.same_shape, "{:#?}", diff.changes);
         assert_eq!(diff.regions.len(), 1);
     }
@@ -870,7 +881,7 @@ mod tests {
             }],
             taken_at: Some("2026-10-11T00:00:00Z".into()),
         };
-        let diff = plan_diff_in(&a, "Plan 1", &b, "Plan 2", &ctx);
+        let diff = compare_fixture(&a, "Plan 1", &b, "Plan 2", &ctx);
         let kinds: Vec<ScenarioKind> = diff.scenarios.iter().map(|s| s.kind).collect();
         assert!(kinds.contains(&ScenarioKind::Estimator), "{kinds:?}");
         assert!(!kinds.contains(&ScenarioKind::Parameters), "same parameters are not a scenario");
@@ -899,7 +910,7 @@ mod tests {
         actual.root.warnings.push(PlanWarning::Spill);
         let estimated =
             plan(node("Sort", NodeKind::Sort, None, None, 10_000.0, vec![]), culprit_core::PlanFacts::default());
-        let diff = plan_diff_in(&actual, "Actual", &estimated, "Estimated", &CompareContext::default());
+        let diff = compare_fixture(&actual, "Actual", &estimated, "Estimated", &CompareContext::default());
         let spill = diff.scenarios.iter().find(|scenario| scenario.kind == ScenarioKind::Memory).unwrap();
         assert!(spill.title.contains("records a spill warning"));
         let detail = spill.detail.as_deref().unwrap();
@@ -918,7 +929,7 @@ mod tests {
             node("Clustered Index Scan", NodeKind::Scan, Some("dbo.orders"), Some("pk_orders"), 140_000.0, vec![]),
             culprit_core::PlanFacts { compiled_parameters: Some("@p1 = N'common'".into()), ..Default::default() },
         );
-        let diff = plan_diff_in(&a, "plan A", &b, "plan B", &CompareContext::default());
+        let diff = compare_fixture(&a, "plan A", &b, "plan B", &CompareContext::default());
         let p = diff.scenarios.iter().find(|s| s.kind == ScenarioKind::Parameters).expect("parameters");
         assert_eq!(
             p.title,
@@ -1022,7 +1033,7 @@ mod tests {
         let mut out = Vec::new();
         for (name, a, b, ctx) in cases {
             out.push(format!("## {name}"));
-            for s in plan_diff_in(&a, "plan A", &b, "Plan 2", &ctx).scenarios {
+            for s in compare_fixture(&a, "plan A", &b, "Plan 2", &ctx).scenarios {
                 out.push(format!("{:?}: {} | {}", s.kind, s.title, s.detail.as_deref().unwrap_or("-")));
             }
         }
@@ -1071,7 +1082,7 @@ Memory: Plan 2 reserves 39.1 MB of memory per run; plan A 1.0 MB. | Sorts and ha
     }
 
     fn estimate_titles(a: &Plan, b: &Plan) -> Vec<String> {
-        let diff = plan_diff_in(a, "plan A", b, "plan B", &CompareContext::default());
+        let diff = compare_fixture(a, "plan A", b, "plan B", &CompareContext::default());
         diff.scenarios.into_iter().filter(|s| s.kind == ScenarioKind::Estimates).map(|s| s.title).collect()
     }
 

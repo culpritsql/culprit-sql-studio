@@ -2,7 +2,7 @@ use std::fmt::Write;
 
 use culprit_core::{
     Category, CheckEngines, CheckPlans, Finding, Metric, NodeKind, Plan, PlanNode, Profile, QueryRef, QueryStat,
-    Report, ResolvedReport, Snapshot, SubjectKind, Unit, Workload, format, t,
+    Report, ResolvedReport, ResolvedSnapshot, Snapshot, SubjectKind, Unit, Workload, format, t,
 };
 
 use crate::queries::IdleKind;
@@ -27,7 +27,7 @@ pub fn agent_brief_in(report: &ResolvedReport<'_>, finding: &Finding) -> culprit
     let snapshot = report.snapshot();
     let owner = snapshot.engine();
     let plans = CheckEngines::Admitted(snapshot.roster()).plans();
-    brief_with_profile(report.wire(), finding, owner.spec(), Some(plans), Some(owner))
+    brief_with_profile(report.wire(), finding, owner.spec(), Some(plans), Some(*snapshot))
 }
 
 fn brief_with_profile(
@@ -35,7 +35,7 @@ fn brief_with_profile(
     finding: &Finding,
     profile: &Profile,
     plans: Option<CheckPlans<'_>>,
-    owner: Option<culprit_core::ResolvedEngine>,
+    snapshot: Option<ResolvedSnapshot<'_>>,
 ) -> culprit_core::Result<String> {
     let s = &report.snapshot;
     let mut out = String::new();
@@ -105,7 +105,7 @@ fn brief_with_profile(
             }
             let _ = writeln!(out, "```sql\n{}\n```\n", q.text.trim());
             if let Some(input) = crate::support::check_query_plan(q, plans) {
-                plan_line(&mut out, finding, r, q, input);
+                plan_line(&mut out, finding, r, q, input, snapshot);
             }
         }
     }
@@ -137,8 +137,12 @@ fn brief_with_profile(
         }
         let _ = writeln!(out);
     }
-    let _ =
-        writeln!(out, "{}\n\n{}", t!("view.brief.section.codebase"), codebase(report, finding, profile, plans, owner));
+    let _ = writeln!(
+        out,
+        "{}\n\n{}",
+        t!("view.brief.section.codebase"),
+        codebase(report, finding, profile, plans, snapshot.map(|snapshot| snapshot.engine()))
+    );
     Ok(out)
 }
 
@@ -157,6 +161,7 @@ fn plan_line(
     r: &QueryRef,
     q: &QueryStat,
     input: culprit_plans::insights::PlanInput<'_>,
+    snapshot: Option<ResolvedSnapshot<'_>>,
 ) {
     let plan = input.wire();
     let Some(node) = plan_share::finding_step_with(finding, r, input) else { return };
@@ -199,9 +204,14 @@ fn plan_line(
                 node.predicate.as_deref().map(|p| format!(" filtering `{}`", format::predicate(p))).unwrap_or_default()
         )
     );
-    if let Some(why) =
-        finding_no_share_reason(plan, node, Some(q)).filter(|_| finding.facts.uncosted_plan_explained != Some(true))
-    {
+    let reason = match snapshot {
+        Some(snapshot) => input.admitted_view().ok().and_then(|view| {
+            let runs = culprit_plans::insights::WorkloadPlan::open(view, snapshot, q);
+            culprit_plans::export::finding_no_share_reason_in(view, node, runs.as_ref())
+        }),
+        None => finding_no_share_reason(plan, node, Some(q)),
+    };
+    if let Some(why) = reason.filter(|_| finding.facts.uncosted_plan_explained != Some(true)) {
         let why = if input.uncosted_steps().is_empty() { why } else { t!("view.brief.plan.uncosted") };
         let _ = write!(out, " {why}");
     }

@@ -183,19 +183,9 @@ pub fn is_monitoring_query(q: &QueryStat) -> bool {
 }
 
 pub fn is_monitoring_query_in(q: &QueryStat, plan: culprit_plans::insights::PlanInput<'_>) -> bool {
-    match plan {
-        culprit_plans::insights::PlanInput::Saved(plan) => is_monitoring_statement(&q.text, plan.engine),
-        culprit_plans::insights::PlanInput::Resolved(view) => {
-            let policy = view.policy();
-            is_monitoring_with(&q.text, || (policy.monitoring_relations(), policy.grammar()))
-        }
-    }
-}
-
-/// Native YSQL size functions can record their internal, unqualified catalog reads without the caller's query tag.
-/// Resolve relation tokens rather than treating a catalog name in a string or an application column as monitoring.
-fn is_monitoring_statement(text: &str, engine: Engine) -> bool {
-    is_monitoring_with(text, || (engine.unqualified_monitoring_relations(), engine.grammar()))
+    let Ok(view) = plan.admitted_view() else { return is_monitoring_text(&q.text) };
+    let policy = view.policy();
+    is_monitoring_with(&q.text, || (policy.monitoring_relations(), policy.grammar()))
 }
 
 fn is_monitoring_with(text: &str, policy: impl FnOnce() -> (&'static [&'static str], &'static GrammarProfile)) -> bool {

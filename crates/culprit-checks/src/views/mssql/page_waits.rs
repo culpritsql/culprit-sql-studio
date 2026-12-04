@@ -89,7 +89,11 @@ fn recorded_request(frame: &ActivityFrameEvidence<'_>, row: ActivityFrameRow<'_>
     // The evidence owner selected this actual canonical row. Neither a focus copy nor a later requester lends SQL.
     let original = row.reference.ok_or_else(|| locate_error!(invalid()))?.clone();
     let sql = match &row.observation.statement {
-        DefinitionPayload::Available { text, .. } => DefinitionPayload::sql(text, frame.source().target.engine()),
+        DefinitionPayload::Available { text, .. } => {
+            let id = frame.source().target.engine();
+            let roster = culprit_core::builtin_roster();
+            DefinitionPayload::sql_with_grammar(text, roster.require(&id)?.grammar())
+        }
         unavailable @ DefinitionPayload::Unavailable { .. } => unavailable.clone(),
     };
     Ok(PageWaitRecordedRequest {

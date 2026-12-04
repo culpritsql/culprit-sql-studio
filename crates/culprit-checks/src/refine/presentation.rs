@@ -194,7 +194,7 @@ impl Refine for Rule {
         let _ = self.refine_traced(s, findings);
     }
     fn refine_traced(&self, s: &Snapshot, findings: &mut Vec<Finding>) -> Vec<RefinementDecision> {
-        self.apply(s, findings, s.server.engine.spec(), None, None)
+        self.apply(s, findings, crate::compatibility_access(s.server.engine).profile(), None, None)
     }
 
     fn refine_traced_in(

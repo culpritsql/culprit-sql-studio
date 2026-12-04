@@ -30,7 +30,9 @@ check!(
 /// row the other does, so no filter, and it must not be the clustered index (InnoDB's PRIMARY too): seeking that reads
 /// whole rows, which is what the narrow index spares its queries.
 pub(crate) fn overlapping_pairs(snapshot: &Snapshot) -> Vec<(&IndexStat, &IndexStat)> {
-    overlapping_pairs_with(snapshot, snapshot.server.engine.spec(), || redundant_indexes(snapshot))
+    overlapping_pairs_with(snapshot, crate::compatibility_access(snapshot.server.engine).profile(), || {
+        redundant_indexes(snapshot)
+    })
 }
 
 pub(crate) fn overlapping_pairs_in(

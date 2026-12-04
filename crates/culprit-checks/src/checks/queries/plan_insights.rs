@@ -48,6 +48,7 @@ pub struct PlanInsightCase<'s> {
     query: &'s QueryStat,
     plan: &'s Plan,
     insight: PlanInsight,
+    plan_share: Option<f64>,
     /// `<rule>:<table>`, or `<rule>:query-<id>` for an insight about the whole plan.
     key: String,
     /// The table the insight's step reads, when it names one.
@@ -90,16 +91,13 @@ fn plan_insight_cases<'s>(
 pub(crate) fn plan_insights_for_queries<'a>(
     snapshot: &'a Snapshot,
     queries: impl IntoIterator<Item = &'a QueryStat>,
+    engine: Option<culprit_core::EngineAccess>,
+    plans: Option<culprit_core::CheckPlans<'_>>,
 ) -> Vec<Finding> {
-    cases_for_queries(snapshot, queries).into_iter().map(|case| plan_insight_finding(snapshot, case)).collect()
-}
-
-/// The plan problems the statements' plans show that matter, one case per problem and table.
-fn cases_for_queries<'s>(
-    snapshot: &'s Snapshot,
-    queries: impl IntoIterator<Item = &'s QueryStat>,
-) -> Vec<PlanInsightCase<'s>> {
-    cases_for_queries_in(snapshot, queries, None, None)
+    cases_for_queries_in(snapshot, queries, engine, plans)
+        .into_iter()
+        .map(|case| plan_insight_finding(snapshot, case))
+        .collect()
 }
 
 fn cases_for_queries_in<'s>(
@@ -115,8 +113,11 @@ fn cases_for_queries_in<'s>(
         if impact.share < MIN_SHARE {
             continue;
         }
-        let Ok(input) = crate::views::plan_advice::plan_input(plan, plans) else { continue };
-        for i in crate::views::plan_advice::catalog_insights_in(snapshot, q, input, engine) {
+        let Ok(culprit_plans::insights::PlanInput::Resolved(view)) = crate::views::plan_advice::plan_input(plan, plans)
+        else {
+            continue;
+        };
+        for (i, plan_share) in crate::views::plan_advice::catalog_insights_with_shares(snapshot, q, view, engine) {
             let weighed_here = WEIGHED_BY_THE_STATEMENT.contains(&i.rule.as_str());
             if COVERED.contains(&i.rule.as_str()) || (i.severity == Severity::Low && !weighed_here) {
                 continue;
@@ -142,6 +143,7 @@ fn cases_for_queries_in<'s>(
                         query: q,
                         plan,
                         insight: i,
+                        plan_share,
                         key,
                         object,
                         severity,
@@ -224,7 +226,7 @@ fn plan_insight_finding(_: &Snapshot, case: PlanInsightCase<'_>) -> Finding {
         }
     }
     f.summary = summary.join(" ");
-    if let Some(share) = culprit_plans::insights::stated_share(plan, &i) {
+    if let Some(share) = case.plan_share {
         f.metrics.push(Metric::said(culprit_core::key!("check.plan_insights.metric.plan_share"), share, Unit::Ratio));
     }
     f.metrics.push(Metric::said(culprit_core::key!("common.metric.average_duration"), q.mean_time_ms, Unit::Ms));

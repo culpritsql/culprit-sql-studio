@@ -13,7 +13,10 @@ fn temporary(use_: PlanTemporaryTableUse, filesort: Option<bool>) -> PlanNode {
 }
 
 fn explanations(plan: &Plan) -> Vec<PlanInsight> {
-    insights(plan).into_iter().filter(|insight| insight.rule == "temp-table-sort").collect()
+    insights_in(crate::fixture_plan_input(plan))
+        .into_iter()
+        .filter(|insight| insight.rule == "temp-table-sort")
+        .collect()
 }
 
 #[test]

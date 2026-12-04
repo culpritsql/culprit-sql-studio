@@ -4,7 +4,7 @@ use crate::support::request_memory::{
 };
 use crate::views::memory_participants;
 use culprit_core::{
-    Engine, MemoryGrantAdmission, MemoryParticipantExplanation, MemoryParticipantMechanism, MemoryParticipantReference,
+    MemoryGrantAdmission, MemoryParticipantExplanation, MemoryParticipantMechanism, MemoryParticipantReference,
     MemoryParticipantsReport, Result, SourceOutcome, format, t,
     telemetry::{
         ExecutionGrantObservation, ExecutionGrantState, GrantStatementRelationship, NativeIdentity, NativeReadContext,
@@ -29,7 +29,8 @@ pub fn explain(
 ) -> Result<MemoryParticipantsReport> {
     let id = evidence.context.target.engine();
     let cases = qualified_participants(evidence.context, evidence.observations, source)?;
-    Ok(render_report(evidence, source, id, cases))
+    let owner = culprit_core::builtin_roster().require(&id)?;
+    Ok(render_report(evidence, source, owner.grammar(), cases))
 }
 
 pub fn explain_in(
@@ -38,13 +39,13 @@ pub fn explain_in(
     engine: culprit_core::EngineAccess,
 ) -> Result<MemoryParticipantsReport> {
     let cases = qualified_participants_in(evidence.context, evidence.observations, source, engine)?;
-    Ok(render_report(evidence, source, engine.id(), cases))
+    Ok(render_report(evidence, source, engine.grammar(), cases))
 }
 
 fn render_report(
     evidence: RequestMemoryEvidence<'_>,
     source: Option<&SourceOutcome>,
-    id: Engine,
+    grammar: &culprit_core::dialect::GrammarProfile,
     mut cases: Vec<Participant<'_>>,
 ) -> MemoryParticipantsReport {
     let observations = evidence.observations;
@@ -52,7 +53,7 @@ fn render_report(
         order(left.observation().state).cmp(&order(right.observation().state)).then_with(|| left.key().cmp(right.key()))
     });
     let waiting = observations.iter().filter(|row| row.state == ExecutionGrantState::Waiting).count();
-    let resources = admission_resources(&evidence, &cases, source, id);
+    let resources = admission_resources(&evidence, &cases, source, grammar);
     let mut limitations = limitations(&evidence, source);
     if resources.iter().any(|resource| resource.demand.is_some()) {
         limitations.push(t!("view.request_memory.demand.limit"));
@@ -73,7 +74,7 @@ fn render_report(
             )
         },
         limitations,
-        entries: cases.into_iter().map(|participant| render(participant, &resources, id)).collect(),
+        entries: cases.into_iter().map(|participant| render(participant, &resources, grammar)).collect(),
         admission_resources: resources.into_iter().map(|resource| resource.admission).collect(),
     }
 }
@@ -88,7 +89,7 @@ fn admission_resources(
     evidence: &RequestMemoryEvidence<'_>,
     participants: &[Participant<'_>],
     source: Option<&SourceOutcome>,
-    id: Engine,
+    grammar: &culprit_core::dialect::GrammarProfile,
 ) -> Vec<AdmissionResource> {
     if !evidence.context.has_qualified_local_owner() {
         return vec![];
@@ -103,7 +104,7 @@ fn admission_resources(
         .into_iter()
         .map(|(resource, members)| AdmissionResource {
             demand: reservation_demand::ReservationDemand::from_participants(&members, source),
-            rebuild_reservations: maintenance::RebuildReservations::from_participants(&members, id),
+            rebuild_reservations: maintenance::RebuildReservations::from_participants(&members, grammar),
             admission: MemoryGrantAdmission {
                 resource,
                 participants: members
@@ -227,7 +228,7 @@ fn participant_words(
 fn render(
     participant: Participant<'_>,
     resources: &[AdmissionResource],
-    engine: Engine,
+    grammar: &culprit_core::dialect::GrammarProfile,
 ) -> MemoryParticipantExplanation {
     let observation = participant.observation();
     let admission = participant.resource().and_then(|identity| {
@@ -237,7 +238,7 @@ fn render(
     maintenance::append_context(
         &participant,
         admission.map(|resource| &resource.rebuild_reservations),
-        engine,
+        grammar,
         &mut words,
     );
     let mut details = vec![words.explanation, request_context(&participant)];

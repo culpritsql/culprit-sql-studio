@@ -409,7 +409,8 @@ fn snapshot(
     }
     // At full scope, retain the saved catalog's wording for extension requirements. The pipeline
     // still determines applicability from the admitted check metadata.
-    let restricted = engine.roster().filter(|roster| roster.engines().len() < culprit_core::Engine::ALL.len());
+    let restricted =
+        engine.roster().filter(|roster| roster.engines().len() < culprit_core::builtin_roster().engines().len());
     let capabilities = policy
         .pipeline
         .checks()

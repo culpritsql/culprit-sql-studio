@@ -63,6 +63,7 @@ fn decide_in(
     findings: &[Finding],
     grammar: &culprit_core::dialect::GrammarProfile,
     plans: Option<culprit_core::CheckPlans<'_>>,
+    engine: Option<culprit_core::EngineAccess>,
 ) -> Vec<Decision> {
     let mut out = Vec::new();
     for (at, f) in findings.iter().enumerate() {
@@ -150,8 +151,9 @@ fn decide_in(
                     // Re-run the detector on the remaining evidence, preserving the database-time denominator. Merely
                     // removing references would leave the old group's measurements and priority attached to a subset.
                     let remaining = remaining_ids.iter().filter_map(|id| w.query(id));
-                    let Some(refreshed) =
-                        crate::queries::plan_insights_for_queries(s, remaining).into_iter().find(|g| g.id == f.id)
+                    let Some(refreshed) = crate::queries::plan_insights_for_queries(s, remaining, engine, plans)
+                        .into_iter()
+                        .find(|g| g.id == f.id)
                     else {
                         continue;
                     };
@@ -215,7 +217,7 @@ impl Refine for Rule {
         let _ = self.refine_traced(s, findings);
     }
     fn refine_traced(&self, s: &Snapshot, findings: &mut Vec<Finding>) -> Vec<RefinementDecision> {
-        self.apply(s, findings, s.server.engine.grammar(), None)
+        self.apply(s, findings, crate::compatibility_access(s.server.engine).grammar(), None, None)
     }
 
     fn refine_traced_in(
@@ -225,7 +227,7 @@ impl Refine for Rule {
         engine: culprit_core::EngineAccess,
         engines: culprit_core::CheckEngines<'_>,
     ) -> Vec<RefinementDecision> {
-        self.apply(s, findings, engine.grammar(), Some(engines.plans()))
+        self.apply(s, findings, engine.grammar(), Some(engines.plans()), Some(engine))
     }
 }
 
@@ -236,8 +238,9 @@ impl Rule {
         findings: &mut Vec<Finding>,
         grammar: &culprit_core::dialect::GrammarProfile,
         plans: Option<culprit_core::CheckPlans<'_>>,
+        engine: Option<culprit_core::EngineAccess>,
     ) -> Vec<RefinementDecision> {
-        let decisions = decide_in(self.0, s, findings, grammar, plans);
+        let decisions = decide_in(self.0, s, findings, grammar, plans, engine);
         let trace = decisions
             .iter()
             .map(|d| {

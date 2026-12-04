@@ -31,18 +31,21 @@ fn statement_facts_drive_actuals_and_memory_advice_without_display_properties() 
     p.props.insert("MemoryGrantedKB".into(), "1024000".into());
     p.props.insert("MemoryMaxUsedKB".into(), "1".into());
     p.props.insert("ElapsedMs".into(), "999".into());
-    assert!(!crate::insights::insights(&p).iter().any(|i| i.rule == "memory-grant"));
+    assert!(!crate::insights::insights_in(crate::fixture_plan_input(&p)).iter().any(|i| i.rule == "memory-grant"));
     *p.facts_mut() = PlanFacts { elapsed_ms: Some(0.0), memory_granted_kb: Some(1024000.0), ..Default::default() };
-    let summary = culprit_core::actual_summary(&p).unwrap();
+    let summary = culprit_core::actual_summary_in(crate::fixture_plan(&p)).unwrap();
     assert_eq!((summary.elapsed_ms, summary.memory_used_kb), (Some(0.0), None));
-    assert!(!crate::insights::insights(&p).iter().any(|i| i.rule == "memory-grant"), "unknown use is not zero use");
+    assert!(
+        !crate::insights::insights_in(crate::fixture_plan_input(&p)).iter().any(|i| i.rule == "memory-grant"),
+        "unknown use is not zero use"
+    );
     p.facts_mut().memory_max_used_kb = Some(0.0);
-    assert!(crate::insights::insights(&p).iter().any(|i| i.rule == "memory-grant"));
+    assert!(crate::insights::insights_in(crate::fixture_plan_input(&p)).iter().any(|i| i.rule == "memory-grant"));
     p.props.clear();
     let reread: Plan = serde_json::from_value(serde_json::to_value(&p).unwrap()).unwrap();
-    let summary = culprit_core::actual_summary(&reread).unwrap();
+    let summary = culprit_core::actual_summary_in(crate::fixture_plan(&reread)).unwrap();
     assert_eq!((summary.elapsed_ms, summary.memory_used_kb), (Some(0.0), Some(0.0)));
-    assert!(crate::insights::insights(&reread).iter().any(|i| i.rule == "memory-grant"));
+    assert!(crate::insights::insights_in(crate::fixture_plan_input(&reread)).iter().any(|i| i.rule == "memory-grant"));
 }
 
 #[test]
@@ -63,7 +66,7 @@ fn invalid_imported_numbers_become_unknown_and_do_not_revive_legacy_properties()
     assert_eq!(p.root.facts().workers_planned, None);
     assert_eq!(p.root.facts().workers_launched, Some(0));
     assert_eq!(p.root.facts().hash_batches, None);
-    assert!(!crate::insights::insights(&p).iter().any(|i| i.rule == "memory-grant"));
+    assert!(!crate::insights::insights_in(crate::fixture_plan_input(&p)).iter().any(|i| i.rule == "memory-grant"));
 }
 
 #[test]
@@ -74,7 +77,9 @@ fn worker_advice_uses_typed_counts_and_explicit_unknowns_withdraw_stale_warnings
     p.root.props.insert("Workers Planned".into(), "4".into());
     p.root.props.insert("Workers Launched".into(), "4".into());
     *p.root.facts_mut() = PlanNodeFacts { workers_planned: Some(4), workers_launched: Some(0), ..Default::default() };
-    let rules = |p: &Plan| crate::insights::insights(p).into_iter().map(|i| i.rule).collect::<Vec<_>>();
+    let rules = |p: &Plan| {
+        crate::insights::insights_in(crate::fixture_plan_input(p)).into_iter().map(|i| i.rule).collect::<Vec<_>>()
+    };
     assert!(rules(&p).contains(&"workers-short".into()), "the typed count, not the display's");
     // An unknown launch count withdraws the warning, whatever the display says.
     p.root.facts_mut().workers_launched = None;
@@ -199,7 +204,7 @@ fn typed_fact_redaction_masks_values_and_preserves_measurements_and_original_evi
         selectivity_guess: Some("For 'PLANTED_GUESS'".into()),
         ..Default::default()
     };
-    let redacted = crate::redact_plan(&p);
+    let redacted = crate::redact_plan_in(crate::fixture_plan(&p));
     assert!(!serde_json::to_string(&redacted).unwrap().contains("PLANTED_"));
     assert_eq!(redacted.facts().elapsed_ms, Some(0.004));
     assert!(p.facts().compiled_parameters.as_ref().unwrap().contains("PLANTED_PARAMETER"));
@@ -211,7 +216,7 @@ fn redacting_plan_expressions_preserves_subplan_references_but_masks_lookalike_v
     p.engine = culprit_core::Engine::Postgres;
     p.root.predicate = Some("value = 123 AND (SubPlan 12) AND label = 'SubPlan 456'".into());
     p.root.facts = PlanNodeFacts { conditions: vec![p.root.predicate.clone().unwrap()], ..Default::default() };
-    let redacted = crate::redact_plan(&p);
+    let redacted = crate::redact_plan_in(crate::fixture_plan(&p));
     let predicate = redacted.root.predicate.as_ref().unwrap();
     assert!(predicate.contains("(SubPlan 12)"));
     assert!(!predicate.contains("123") && !predicate.contains("456"));
@@ -391,7 +396,10 @@ fn virtual_indexes_sample_limits_last_run_and_used_key_parts_follow_typed_facts(
         ..Default::default()
     };
     p.root.facts_mut().used_key_parts = vec!["status".into()];
-    assert_eq!(culprit_core::actual_summary(&p).unwrap().last_run_at.as_deref(), Some("2026-02-01T12:00:00Z"));
+    assert_eq!(
+        culprit_core::actual_summary_in(crate::fixture_plan(&p)).unwrap().last_run_at.as_deref(),
+        Some("2026-02-01T12:00:00Z")
+    );
     assert_eq!(p.facts().sample_limit_rows, Some(25.0));
     assert_eq!(p.facts().virtual_indexes, vec!["hypo_only"]);
     assert_eq!(p.root.facts().used_key_parts, vec!["status"]);

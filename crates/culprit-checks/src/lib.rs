@@ -149,6 +149,12 @@ pub fn analyze_admitted(
     Pipeline::analyze_admitted(snapshot, extra, roster, engine)
 }
 
+// Only compatibility entries that have no caller-owned roster use this adapter.
+fn compatibility_access(id: culprit_core::Engine) -> culprit_core::EngineAccess {
+    let owner = culprit_core::builtin_roster().require(&id).expect("a built-in roster admits its declared engines");
+    culprit_core::EngineAccess::admitted(owner)
+}
+
 #[cfg(test)]
 fn test_engine_access(snapshot: &Snapshot) -> culprit_core::EngineAccess {
     let engine = culprit_core::builtin_roster().resolve(&snapshot.server.engine).unwrap();

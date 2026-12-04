@@ -1,13 +1,17 @@
 //! Bounded supplied Extended Events XML and shared event normalization. Binary .xel framing lives in `super::xel`.
 use culprit_core::{
     Deadlock, Engine, ExtendedEventsBatch, ExtendedEventsFormat, ImportedEventDeadlock, ImportedEventLocation,
-    NativeLogIssue, NativeLogLimits, NativeLogProblem,
+    NativeLogIssue, NativeLogLimits, NativeLogProblem, ResolvedEngine,
     telemetry::{
         ActivityClient, DefinitionPayload, MssqlExtendedEventKind, MssqlExtendedEventObservation, PayloadUnavailable,
     },
 };
 use roxmltree::{Document, Node};
 use std::collections::BTreeMap;
+
+pub(super) fn event_owner() -> ResolvedEngine {
+    culprit_core::builtin_roster().require(&Engine::Mssql).expect("SQL Server is a built-in engine")
+}
 
 pub(super) type Parsed<T> = std::result::Result<T, NativeLogProblem>;
 
@@ -49,11 +53,11 @@ pub fn parse_xml(input: &[u8], limits: NativeLogLimits) -> Parsed<ParsedEventXml
     }
     crate::xml::read(xml, |doc| {
         let doc = doc.map_err(|_| NativeLogProblem::MalformedRecord)?;
-        parse_document(&doc, xml, limits)
+        parse_document(&doc, xml, limits, event_owner())
     })
 }
 
-fn parse_document(doc: &Document, xml: &str, limits: NativeLogLimits) -> Parsed<ParsedEventXml> {
+fn parse_document(doc: &Document, xml: &str, limits: NativeLogLimits, owner: ResolvedEngine) -> Parsed<ParsedEventXml> {
     if !matches!(doc.root_element().tag_name().name(), "event" | "events" | "Events" | "RingBufferTarget") {
         return Err(NativeLogProblem::NativeShape);
     }
@@ -81,7 +85,7 @@ fn parse_document(doc: &Document, xml: &str, limits: NativeLogLimits) -> Parsed<
         let result = if xml[event.range()].len() > limits.record_bytes {
             Err(NativeLogProblem::RecordBytes)
         } else {
-            parse_event(event, position, limits.field_bytes)
+            parse_event(event, position, limits.field_bytes, owner)
         };
         match result {
             Ok((row, graphs)) => {
@@ -110,6 +114,7 @@ pub(super) fn normalize_raw_event(
     raw: RawEvent<'_>,
     position: u32,
     field_bytes: usize,
+    owner: ResolvedEngine,
 ) -> Parsed<(MssqlExtendedEventObservation, Vec<Deadlock>)> {
     if raw.package != "sqlserver" {
         return Err(NativeLogProblem::NativeShape);
@@ -166,7 +171,7 @@ pub(super) fn normalize_raw_event(
                     let mut graph =
                         super::deadlocks::parse_deadlock_node(node, raw.deadlock_source, timestamp_utc.clone())
                             .ok_or(NativeLogProblem::NativeShape)?;
-                    graph.redact(Engine::Mssql);
+                    graph.redact_in(owner.spec());
                     found.push(graph);
                 }
                 if found.is_empty() {
@@ -198,7 +203,7 @@ pub(super) fn normalize_raw_event(
         client: (client.application.is_some() || client.user.is_some() || client.host.is_some()).then_some(client),
         statement: action("sql_text", "sqlserver")?
             .map_or(DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected }, |sql| {
-                DefinitionPayload::sql(sql, Engine::Mssql)
+                DefinitionPayload::sql_with_grammar(sql, owner.grammar())
             }),
     };
     if !row.is_valid() {
@@ -211,6 +216,7 @@ fn parse_event(
     event: Node<'_, '_>,
     position: u32,
     field_bytes: usize,
+    owner: ResolvedEngine,
 ) -> Parsed<(MssqlExtendedEventObservation, Vec<Deadlock>)> {
     if event.ancestors().skip(1).any(|parent| parent.has_tag_name("event"))
         || event.attribute("package") != Some("sqlserver")
@@ -221,7 +227,7 @@ fn parse_event(
     let fields = EventFields::new(event)?;
     let timestamp = event.attribute("timestamp").map(str::to_owned);
     let timestamp_utc = timestamp.as_deref().and_then(MssqlExtendedEventObservation::qualified_timestamp);
-    let (kind, graphs) = native_kind(event, &fields, timestamp_utc.as_deref())?;
+    let (kind, graphs) = native_kind(event, &fields, timestamp_utc.as_deref(), owner)?;
     let client = ActivityClient {
         application: fields.action("client_app_name", "sqlserver")?.map(str::to_owned),
         user: fields.action("username", "sqlserver")?.map(str::to_owned),
@@ -242,7 +248,7 @@ fn parse_event(
         statement: fields
             .action("sql_text", "sqlserver")?
             .map_or(DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected }, |sql| {
-                DefinitionPayload::sql(sql, Engine::Mssql)
+                DefinitionPayload::sql_with_grammar(sql, owner.grammar())
             }),
     };
     if !row.is_valid() {
@@ -255,6 +261,7 @@ fn native_kind(
     event: Node<'_, '_>,
     fields: &EventFields<'_, '_>,
     timestamp_utc: Option<&str>,
+    owner: ResolvedEngine,
 ) -> Parsed<(MssqlExtendedEventKind, Vec<Deadlock>)> {
     let mut graphs = vec![];
     let kind = match event.attribute("name") {
@@ -277,7 +284,7 @@ fn native_kind(
                     timestamp_utc.map(str::to_owned),
                 )
                 .ok_or(NativeLogProblem::NativeShape)?;
-                graph.redact(Engine::Mssql);
+                graph.redact_in(owner.spec());
                 graphs.push(graph);
             }
             MssqlExtendedEventKind::DeadlockReport { graphs: graphs.len() as u32 }

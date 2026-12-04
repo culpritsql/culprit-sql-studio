@@ -283,7 +283,7 @@ fn missing_hidden_unsupported_or_ambiguous_parameter_populations_never_compare_e
         let altered = changed(&b, before, after);
         assert_eq!(compare(&a, &altered).relation(), Relation::Unavailable, "{before} -> {after}");
     }
-    let redacted = crate::redact_plan(&b);
+    let redacted = crate::redact_plan_in(crate::fixture_plan(&b));
     assert_eq!(compare(&a, &redacted).relation(), Relation::Unavailable);
 }
 

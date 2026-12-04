@@ -6,7 +6,7 @@ use culprit_core::{
     CachedPlanEntry, CachedPlanIdentity, CachedPlanLimit, CachedPlanLimitation, CachedPlanPayload, CachedPlanReport,
     CollectedCachedPlanAnalysis, Plan, PlanKind, format, locate_error, plan_facts::RelationalInputKind,
 };
-use culprit_core::{ResolvedEngine, Roster, engines::PlanView};
+use culprit_core::{Roster, engines::PlanView};
 use culprit_plans::insights::PlanInput;
 use std::collections::BTreeSet;
 
@@ -181,29 +181,14 @@ fn explain_definition(
     }
     if let Some(plan) = &mut entry.plan {
         plan.facts_mut().constants_redacted = true;
-        let policy = engine.owner().map(ResolvedEngine::plan_policy);
-        match policy {
-            Some(policy) => {
-                use culprit_plans::insights::{PlanInsights, coverage_note_in, insights_in};
-                let input = PlanInput::Resolved(PlanView::open(plan, policy)?);
-                plan.insights = Some(PlanInsights {
-                    scan_context: Some(false),
-                    items: insights_in(input),
-                    note: coverage_note_in(input),
-                });
-            }
-            None => culprit_plans::insights::annotate(plan),
-        }
-        // A captured definition has no current schema, indexes or settings. Keep explanatory advice, without
-        // making an old optimizer request into an executable change against an unobserved current database.
+        let policy = engine.admitted_owner()?.plan_policy();
+        use culprit_plans::insights::{PlanInsights, coverage_note_in, insights_in};
+        let input = PlanInput::Resolved(PlanView::open(plan, policy)?);
+        plan.insights =
+            Some(PlanInsights { scan_context: Some(false), items: insights_in(input), note: coverage_note_in(input) });
+        // A captured definition has no current schema, indexes or settings. Withhold executable changes.
         crate::archived_advice::withhold_plan_sql(plan);
-        match policy {
-            Some(policy) => {
-                let input = PlanInput::Resolved(PlanView::open(plan, policy)?);
-                plan.view = Some(culprit_plans::view::with_prepared_insights(input, None, plan.insights.as_ref()));
-            }
-            None => culprit_plans::view::present_plan(plan, None),
-        }
+        plan.view = Some(culprit_plans::view::plan_view_resolved(PlanView::open(plan, policy)?));
         plan.raw = None;
         plan.statement = None;
         if plan.kind != PlanKind::Actual {

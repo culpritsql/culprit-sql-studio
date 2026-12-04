@@ -9,7 +9,10 @@ fn spilling_plan(kind: NodeKind, op: &str) -> Plan {
 }
 
 fn spill_insight(plan: &Plan) -> PlanInsight {
-    insights(plan).into_iter().find(|insight| insight.rule == "spill").expect("native spill retained")
+    insights_in(crate::fixture_plan_input(plan))
+        .into_iter()
+        .find(|insight| insight.rule == "spill")
+        .expect("native spill retained")
 }
 
 #[test]
@@ -230,13 +233,23 @@ fn estimated_or_generic_plans_cannot_lend_actual_statement_grants_even_with_meas
 
 #[test]
 fn other_engines_do_not_borrow_sql_server_statement_grants_for_their_spills() {
-    for engine in Engine::ALL.iter().copied().filter(|engine| *engine != Engine::Mssql) {
+    for engine in culprit_core::builtin_roster()
+        .engines()
+        .map(culprit_core::ResolvedEngine::id)
+        .filter(|engine| *engine != Engine::Mssql)
+    {
         let mut plan = spilling_plan(NodeKind::Sort, "Sort");
         plan.engine = engine;
-        let expected = insights(&plan).into_iter().filter(|insight| insight.rule == "spill").collect::<Vec<_>>();
+        let expected = insights_in(crate::fixture_plan_input(&plan))
+            .into_iter()
+            .filter(|insight| insight.rule == "spill")
+            .collect::<Vec<_>>();
         plan.facts_mut().memory_requested_kb = Some(8192.0);
         plan.facts_mut().memory_granted_kb = Some(4096.0);
-        let actual = insights(&plan).into_iter().filter(|insight| insight.rule == "spill").collect::<Vec<_>>();
+        let actual = insights_in(crate::fixture_plan_input(&plan))
+            .into_iter()
+            .filter(|insight| insight.rule == "spill")
+            .collect::<Vec<_>>();
         assert_eq!(actual, expected, "{engine:?}");
     }
 }
@@ -249,7 +262,7 @@ fn a_statement_grant_relation_without_native_spill_evidence_creates_no_spill() {
     for granted in [4096.0, 8192.0, 12288.0] {
         plan.facts_mut().memory_requested_kb = Some(8192.0);
         plan.facts_mut().memory_granted_kb = Some(granted);
-        assert!(!insights(&plan).iter().any(|insight| insight.rule == "spill"));
+        assert!(!insights_in(crate::fixture_plan_input(&plan)).iter().any(|insight| insight.rule == "spill"));
     }
 }
 
@@ -294,7 +307,10 @@ fn multiple_spilling_operators_keep_the_whole_statement_grant_separate_from_each
     let mut plan = actual(Engine::Mssql, root, 500.0);
     plan.facts_mut().memory_requested_kb = Some(8192.0);
     plan.facts_mut().memory_granted_kb = Some(4096.0);
-    let spills = insights(&plan).into_iter().filter(|insight| insight.rule == "spill").collect::<Vec<_>>();
+    let spills = insights_in(crate::fixture_plan_input(&plan))
+        .into_iter()
+        .filter(|insight| insight.rule == "spill")
+        .collect::<Vec<_>>();
     assert_eq!(spills.len(), 2);
     for insight in spills {
         assert!(insight.detail.contains(&t!(

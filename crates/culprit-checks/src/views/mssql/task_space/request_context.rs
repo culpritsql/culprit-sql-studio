@@ -24,7 +24,9 @@ pub(super) fn qualified(
             if row.statement_identity.as_ref() != Some(original) {
                 return None;
             }
-            DefinitionPayload::sql(text, culprit_core::Engine::Mssql)
+            let id = culprit_core::Engine::Mssql;
+            let roster = culprit_core::Roster::new([id]).ok()?;
+            DefinitionPayload::sql_with_grammar(text, roster.require(&id).ok()?.grammar())
         }
         unavailable @ DefinitionPayload::Unavailable { .. } => unavailable.clone(),
     };

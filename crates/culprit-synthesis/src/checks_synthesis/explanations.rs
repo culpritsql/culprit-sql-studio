@@ -503,10 +503,7 @@ fn deadlock_observation(
         event.processes.clone(),
         event.resources.clone(),
     );
-    match engine.owner() {
-        Some(owner) => graph.redact_in(owner.spec()),
-        None => graph.redact(engine.id()),
-    }
+    graph.redact_in(engine.admitted_owner()?.spec());
     let mut actions = Vec::new();
     for fix in &graph.fixes {
         let entry = match &fix.sql {
@@ -532,10 +529,7 @@ fn deadlock_observation(
         let query = DerivedIncidentQuery {
             causal_role: None,
             identity: None,
-            sql: match engine.owner() {
-                Some(owner) => DefinitionPayload::sql_with_grammar(statement, owner.grammar()),
-                None => DefinitionPayload::sql(statement, engine.id()),
-            },
+            sql: DefinitionPayload::sql_with_grammar(statement, engine.admitted_owner()?.grammar()),
             caller: None,
             evidence: vec![reference.clone()],
         };

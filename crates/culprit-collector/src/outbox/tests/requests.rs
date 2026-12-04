@@ -13,7 +13,14 @@ const ORIGINAL_SQL_BYTES: usize = 16 * 1024;
 fn statement(bytes: usize) -> DefinitionPayload {
     let prefix = "SELECT [value] FROM [dbo].[native_request] WHERE [value] IS NOT NULL;";
     assert!(bytes >= prefix.len());
-    DefinitionPayload::sql(&format!("{prefix}{}", " ".repeat(bytes - prefix.len())), culprit_core::Engine::Mssql)
+    DefinitionPayload::sql_with_grammar(
+        &format!("{prefix}{}", " ".repeat(bytes - prefix.len())),
+        culprit_core::Roster::new([culprit_core::Engine::Mssql])
+            .unwrap()
+            .require(&culprit_core::Engine::Mssql)
+            .unwrap()
+            .grammar(),
+    )
 }
 
 fn request_for(fixture: &InvestigationFixture) -> CollectionRequest {

@@ -162,10 +162,7 @@ fn changes(
         ..Default::default()
     };
     let options = CompareOptions::default();
-    let changes = match engine.owner() {
-        Some(owner) => culprit_core::changes::compare_in("", owner, data, &options),
-        None => culprit_core::changes::compare("", engine.id(), data, &options),
-    };
+    let changes = culprit_core::changes::compare_in("", engine.admitted_owner()?, data, &options);
     Ok(Some(changes))
 }
 fn queries(prepared: &PreparedPopulation) -> BTreeMap<&str, &QueryStat> {

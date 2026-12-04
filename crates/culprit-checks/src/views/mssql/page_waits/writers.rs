@@ -1,7 +1,7 @@
 //! A writer list is an observed original roster with selected native access proof, never a latch-owner list.
 use culprit_core::{
     MaintenanceClassification, MaintenanceClassificationIssue, PageWaitWriterExplanation, PageWaitWriterReport, Result,
-    SourceOutcome, SourceState, classify_maintenance, format, locate_error, t, telemetry::*,
+    SourceOutcome, SourceState, format, locate_error, maintenance::classify_maintenance_for_grammar, t, telemetry::*,
 };
 use std::collections::BTreeSet;
 mod insert_hotspot;
@@ -20,7 +20,7 @@ impl<'a> ObservedWriter<'a> {
     fn admit(
         original: &'a PageWaitWriterRequest,
         current: &'a PageWaitWriterCandidate,
-        engine: culprit_core::Engine,
+        engine: culprit_core::ResolvedEngine,
         disqualified: &BTreeSet<NativeActivityIdentity>,
     ) -> Self {
         let request = current.request.as_ref().filter(|request| {
@@ -38,7 +38,7 @@ impl<'a> ObservedWriter<'a> {
         };
         let maintenance = request.map_or(
             MaintenanceClassification::Unresolved { reason: MaintenanceClassificationIssue::NoCurrentRequest },
-            |request| classify_maintenance(engine, request),
+            |request| classify_maintenance_for_grammar(engine.grammar(), request),
         );
         Self { original, current, request, request_state, relation, maintenance }
     }
@@ -89,6 +89,9 @@ pub fn explain_writers(
     } else if source.is_some_and(|source| source.state == SourceState::Partial) {
         limitations.push(t!("view.page_writers.limit.partial"));
     }
+    let id = context.target.engine();
+    let roster = culprit_core::builtin_roster();
+    let owner = roster.require(&id)?;
     let disqualified = ActivityEvidence::disqualified_session_generations(
         observation
             .into_iter()
@@ -99,8 +102,8 @@ pub fn explain_writers(
         .into_iter()
         .flat_map(|row| focus.candidates.iter().zip(&row.candidates))
         .map(|(original, current)| {
-            let case = ObservedWriter::admit(original, current, context.target.engine(), &disqualified);
-            render(case, context.target.engine(), hotspot)
+            let case = ObservedWriter::admit(original, current, owner, &disqualified);
+            render(case, owner, hotspot)
         })
         .collect::<Vec<_>>();
     let writers = entries.iter().filter(|entry| entry.relation == PageWriterRelation::TargetObjectWrite).count();
@@ -139,7 +142,7 @@ pub fn explain_writers(
 
 fn render(
     case: ObservedWriter<'_>,
-    engine: culprit_core::Engine,
+    engine: culprit_core::ResolvedEngine,
     hotspot: Option<EndOfLeafInsert>,
 ) -> PageWaitWriterExplanation {
     let hotspot = hotspot.filter(|_| case.has_insert_target());
@@ -197,7 +200,7 @@ fn render(
         request_state,
         relation,
         sql: request.map(|request| match &request.statement {
-            DefinitionPayload::Available { text, .. } => DefinitionPayload::sql(text, engine),
+            DefinitionPayload::Available { text, .. } => DefinitionPayload::sql_with_grammar(text, engine.grammar()),
             unavailable => unavailable.clone(),
         }),
         client: request.and_then(|request| request.client.clone()),

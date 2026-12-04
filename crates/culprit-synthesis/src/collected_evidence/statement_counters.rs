@@ -60,14 +60,11 @@ fn analyze_statement_counters_impl(
         }
     }
     let engine = RetainedAccess::resolve(roster, primary.source().target.engine())?;
-    match engine.owner() {
-        Some(owner) => culprit_checks::statement_work::explain_in(
-            &primary_snapshot,
-            primary.is_read_complete(),
-            culprit_core::EngineAccess::admitted(owner),
-        )?,
-        None => culprit_checks::statement_work::explain(&primary_snapshot, primary.is_read_complete())?,
-    };
+    culprit_checks::statement_work::explain_in(
+        &primary_snapshot,
+        primary.is_read_complete(),
+        culprit_core::EngineAccess::admitted(engine.admitted_owner()?),
+    )?;
     let counter_only = counter_only_limitations(&primary_snapshot, primary.is_read_complete())?;
 
     let CollectionTarget::Database(database) = &primary.source().target else {

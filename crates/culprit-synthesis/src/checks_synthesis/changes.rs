@@ -136,15 +136,14 @@ impl<'a> ComparisonPlan<'a> {
         )?;
         let database = current.identity.as_ref().map(IncidentDatabaseSelector::from_route).transpose()?;
         let mut output = Vec::new();
-        let changes = match engine.and_then(RetainedAccess::owner) {
-            Some(owner) => {
-                let engine = EngineAccess::admitted(owner);
-                engine.require_owner(previous.server.engine)?;
-                engine.require_owner(current.server.engine)?;
-                culprit_checks::history_diff::diff_in(Some(&previous), &current, vec![], engine)
-            }
-            None => culprit_checks::history_diff::diff(Some(&previous), &current, vec![]),
+        let owner = match engine {
+            Some(engine) => engine.admitted_owner()?,
+            None => culprit_core::builtin_roster().require(&current.server.engine)?,
         };
+        let access = EngineAccess::admitted(owner);
+        access.require_owner(previous.server.engine)?;
+        access.require_owner(current.server.engine)?;
+        let changes = culprit_checks::history_diff::diff_in(Some(&previous), &current, vec![], access);
         for change in changes {
             let inputs = references(comparison, change.object.as_deref())?;
             let mut row = DerivedChange {
@@ -154,10 +153,7 @@ impl<'a> ComparisonPlan<'a> {
                 change,
                 inputs,
             };
-            match engine.and_then(RetainedAccess::owner) {
-                Some(owner) => row.redact_for_grammar(owner.grammar()),
-                None => row.redact(current.server.engine),
-            }
+            row.redact_for_grammar(owner.grammar());
             budget.admit(&row)?;
             output.push(row);
         }

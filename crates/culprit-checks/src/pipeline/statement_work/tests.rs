@@ -96,7 +96,7 @@ fn another_engine_database_or_endpoint_cannot_supply_this_scans_counter_report()
             _ => database.incarnation = Some("another-incarnation".into()),
         }
         let notes = snapshot.notes.len();
-        assert!(super::explain(&mut snapshot).is_none(), "{change}");
+        assert!(explain_fixture(&mut snapshot).is_none(), "{change}");
         assert_eq!(snapshot.notes.len(), notes + 1);
     }
 }
@@ -109,9 +109,14 @@ fn unavailable_native_evidence_remains_unavailable_without_borrowing_metadata_or
         ErrorCode::PermissionDenied,
         None,
     ))));
-    let report = super::explain(&mut snapshot).unwrap();
+    let report = explain_fixture(&mut snapshot).unwrap();
     assert_eq!(report.source_state, Some(SourceState::Unavailable));
     assert!(report.context.is_none() && report.entries.is_empty());
     snapshot.set_statement_work(None);
-    assert!(super::explain(&mut snapshot).is_none());
+    assert!(explain_fixture(&mut snapshot).is_none());
+}
+
+fn explain_fixture(snapshot: &mut Snapshot) -> Option<Box<culprit_core::StatementWorkReport>> {
+    let access = crate::test_engine_access(snapshot);
+    super::explain(snapshot, access)
 }

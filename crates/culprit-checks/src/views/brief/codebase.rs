@@ -41,10 +41,9 @@ pub(super) fn codebase(
             s.connection
         );
     }
-    let reads_only = |statement: &str| match owner {
-        Some(engine) => culprit_core::sql::reads_only_for_grammar(statement, engine),
-        None => culprit_core::sql::reads_only(statement, s.server.engine),
-    };
+    let owner = owner.or_else(|| culprit_core::builtin_roster().require(&s.server.engine).ok());
+    let reads_only =
+        |statement: &str| owner.is_some_and(|owner| culprit_core::sql::reads_only_for_grammar(statement, owner));
     let sql = FixSql::read(finding, reads_only);
     let mut said: Vec<String> = Vec::new();
     if finding.inactive && statements.is_empty() && finding.facts.refine_role == Some(FindingRole::MissingIndex) {

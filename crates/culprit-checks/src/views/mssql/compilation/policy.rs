@@ -46,7 +46,10 @@ pub(super) fn recompile_statement<'a>(
         return None;
     }
     let DefinitionPayload::Available { text, .. } = statement else { return None };
-    if culprit_core::sql::single_statement(culprit_core::sql::without_parameter_list(text), Engine::Mssql).is_err()
+    let roster = culprit_core::Roster::new([Engine::Mssql]).ok()?;
+    let owner = roster.require(&Engine::Mssql).ok()?;
+    if culprit_core::sql::single_statement_for_grammar(culprit_core::sql::without_parameter_list(text), owner.grammar())
+        .is_err()
         || !culprit_core::sql::has_mssql_recompile_hint(text)
     {
         return None;

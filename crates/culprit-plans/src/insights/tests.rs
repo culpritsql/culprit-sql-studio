@@ -13,7 +13,7 @@ mod temporary;
 fn pagination_observations_require_literal_offsets_and_preserve_page_semantics() {
     let mut p = plan(Engine::Postgres, node(1, "Limit", NodeKind::Other));
     p.statement = Some("SELECT * FROM items ORDER BY id LIMIT 20 OFFSET 10000".into());
-    let found = insights(&p);
+    let found = insights_in(crate::fixture_plan_input(&p));
     let d = found.iter().find(|d| d.rule == "deep-pagination").unwrap();
     assert!(d.fix.contains("unique tie-breaker") && d.fix.contains("arbitrary page jumps"));
     p.statement = Some("SELECT * FROM items LIMIT 20 OFFSET $1".into());
@@ -41,7 +41,7 @@ fn planned_partitions_are_not_reported_as_executed_and_filters_are_not_failed_pr
     p.kind = PlanKind::Generic;
     assert!(!rules(&p).contains(&"partition-filtering".into()));
     p.kind = PlanKind::Actual;
-    let found = insights(&p);
+    let found = insights_in(crate::fixture_plan_input(&p));
     let d = found.iter().find(|d| d.rule == "partition-filtering").unwrap();
     assert!(d.detail.contains("not failed pruning"));
     assert!(d.fix.contains("changes results"));
@@ -63,16 +63,17 @@ fn separately_recorded_trigger_work_does_not_turn_unknown_memory_into_zero() {
         time_ms: 120.5,
         calls: Some(10.0),
     }];
-    let s = culprit_core::actual_summary(&p).unwrap();
+    let s = culprit_core::actual_summary_in(crate::fixture_plan(&p)).unwrap();
     assert_eq!(s.memory_used_kb, None);
     assert_eq!(s.triggers.len(), 1);
     assert_eq!((s.triggers[0].time_ms, s.triggers[0].calls), (120.5, Some(10.0)));
     let roster = culprit_core::Roster::new([Engine::Postgres]).unwrap();
     let view = PlanView::resolve(&p, &roster).unwrap();
     let admitted = crate::view::plan_view_resolved(view);
-    let saved =
-        crate::view::plan_view_with(&p, crate::view::PlanViewContext { measurement: None, runs: None, insights: None });
-    assert_eq!(serde_json::to_value(admitted).unwrap(), serde_json::to_value(saved).unwrap());
+    let actual = admitted.actual.unwrap();
+    assert_eq!(actual.memory_used_kb, None);
+    assert_eq!(actual.triggers.len(), 1);
+    assert_eq!(actual.triggers[0].time_ms, 120.5);
 }
 
 #[test]
@@ -102,7 +103,8 @@ fn trigram_advice_respects_managed_storage_and_native_engine_support() {
     for kind in [None, Some("hypertable"), Some("timescale-chunk"), Some("timescale-unresolved")] {
         let mut p = plan(Engine::Postgres, scan.clone());
         p.root.facts_mut().table_kind = kind.map(str::to_string);
-        let advice = insights(&p).into_iter().find(|i| i.rule == "leading-wildcard").unwrap();
+        let advice =
+            insights_in(crate::fixture_plan_input(&p)).into_iter().find(|i| i.rule == "leading-wildcard").unwrap();
         if kind == Some("timescale-unresolved") {
             assert!(advice.fix_sql.is_none());
         } else {
@@ -111,7 +113,10 @@ fn trigram_advice_respects_managed_storage_and_native_engine_support() {
             assert!(sql.contains("USING gin"));
         }
     }
-    let advice = insights(&plan(Engine::Yugabyte, scan)).into_iter().find(|i| i.rule == "leading-wildcard").unwrap();
+    let advice = insights_in(crate::fixture_plan_input(&plan(Engine::Yugabyte, scan)))
+        .into_iter()
+        .find(|i| i.rule == "leading-wildcard")
+        .unwrap();
     assert!(advice.fix_sql.is_none());
     assert!(advice.fix.contains("not assumed for DocDB"));
 }
@@ -144,7 +149,12 @@ fn lookup_advice_keeps_native_output_names_and_ignores_stale_display_columns() {
         ..Default::default()
     };
     lookup.props.insert("OutputList".into(), "stale_column".into());
-    let advice = |n| insights(&plan(Engine::Mssql, n)).into_iter().find(|i| i.rule == "key-lookups").unwrap();
+    let advice = |n| {
+        insights_in(crate::fixture_plan_input(&plan(Engine::Mssql, n)))
+            .into_iter()
+            .find(|i| i.rule == "key-lookups")
+            .unwrap()
+    };
     let first = advice(lookup.clone());
     assert!(first.fix.contains("odd.column") && first.fix.contains("a, b"));
     assert!(!first.fix.contains("stale_column"));
@@ -164,7 +174,7 @@ fn compilation_warning_context_uses_typed_statistics_columns() {
     seek.facts =
         culprit_core::PlanNodeFacts { columns_without_statistics: vec!["tenant_id".into()], ..Default::default() };
     seek.props.insert("ColumnsWithNoStatistics".into(), "stale_column".into());
-    let context = stale_index_statistics(&plan(Engine::Mssql, seek.clone())).unwrap();
+    let context = stale_index_statistics_in(crate::fixture_plan(&plan(Engine::Mssql, seek.clone()))).unwrap();
     assert_eq!(context.columns, vec!["tenant_id"]);
     assert_eq!(context.indexes, vec!["ix_orders_tenant"]);
     seek.props.clear();
@@ -172,7 +182,7 @@ fn compilation_warning_context_uses_typed_statistics_columns() {
     let roster = culprit_core::Roster::new([Engine::Mssql]).unwrap();
     let view = culprit_core::engines::PlanView::resolve(&native, &roster).unwrap();
     assert_eq!(stale_index_statistics_in(view), Some(context.clone()));
-    assert_eq!(stale_index_statistics(&native), Some(context.clone()));
+    assert_eq!(stale_index_statistics_in(crate::fixture_plan(&native)), Some(context.clone()));
 
     let full = culprit_core::builtin_roster();
     let mut with_unrelated_evidence = native.clone();
@@ -183,9 +193,7 @@ fn compilation_warning_context_uses_typed_statistics_columns() {
 
     let statistics_note = |items: Vec<PlanInsight>| items.into_iter().find(|i| i.rule == "missing-statistics").unwrap();
     let view = PlanView::resolve(&native, &full).unwrap();
-    let saved = statistics_note(insights(&native));
     let scoped = statistics_note(insights_in(PlanInput::Resolved(view)));
-    assert_eq!(serde_json::to_vec(&scoped).unwrap(), serde_json::to_vec(&saved).unwrap());
     assert!(scoped.title.contains("tenant_id"));
     assert!(scoped.detail.contains("ix_orders_tenant"));
     assert!(scoped.fix_sql.as_deref().is_some_and(|sql| sql.contains("sys.databases")));
@@ -201,13 +209,11 @@ fn compilation_warning_context_uses_typed_statistics_columns() {
     assert!(item.detail.is_empty() && item.fix_sql.is_none());
     assert!(!serde_json::to_string(&item).unwrap().contains("tenant_id"));
     assert!(!serde_json::to_string(&item).unwrap().contains("ix_orders_tenant"));
-    assert_eq!(stale_index_statistics(&foreign), Some(context));
 
     seek.facts_mut().columns_without_statistics.clear();
     let without_evidence = plan(Engine::Mssql, seek);
     let view = culprit_core::engines::PlanView::resolve(&without_evidence, &roster).unwrap();
     assert!(stale_index_statistics_in(view).is_none());
-    assert!(stale_index_statistics(&without_evidence).is_none());
     let mut vacant = without_evidence;
     vacant.engine = Engine::Postgres;
     assert_eq!(PlanView::resolve(&vacant, &postgres).err(), Some(missing));
@@ -297,7 +303,7 @@ fn plan(engine: Engine, root: PlanNode) -> Plan {
 }
 
 fn rules(p: &Plan) -> Vec<String> {
-    insights(p).into_iter().map(|i| i.rule).collect()
+    insights_in(crate::fixture_plan_input(p)).into_iter().map(|i| i.rule).collect()
 }
 
 #[test]
@@ -313,17 +319,22 @@ fn statistics_sample_sorts_are_maintenance_not_application_tuning() {
         "/* scheduled */ UPDATE STATISTICS [dbo].[orders] WITH SAMPLE 20 PERCENT, MAXDOP = 2",
     ] {
         p.statement = Some(sql.into());
-        assert!(insights(&p).is_empty(), "{sql}");
-        assert!(coverage_note(&p).unwrap().contains("maintenance work"));
+        assert!(insights_in(crate::fixture_plan_input(&p)).is_empty(), "{sql}");
+        assert!(coverage_note_in(crate::fixture_plan_input(&p)).unwrap().contains("maintenance work"));
     }
     p.statement = Some("UPDATE dbo.statistics SET n = n + 1 WHERE id = @id".into());
     assert!(rules(&p).contains(&"big-sort".to_string()), "a table named statistics is ordinary SQL");
     p.statement =
         Some("SELECT StatMan([SC0]) FROM (SELECT role AS SC0 FROM dbo.orders) AS samples ORDER BY SC0".into());
     assert!(rules(&p).contains(&"big-sort".to_string()), "the outer operation is not yet known");
-    mark_query(&mut p, "UPDATE STATISTICS dbo.orders WITH FULLSCAN");
-    assert!(insights(&p).is_empty(), "the recorded operation identifies internal sample work");
-    mark_query(&mut p, "SELECT id FROM dbo.orders ORDER BY id");
+    let policy = crate::fixture_plan(&p).policy();
+    mark_query_in(&mut p, "UPDATE STATISTICS dbo.orders WITH FULLSCAN", policy).unwrap();
+    assert!(
+        insights_in(crate::fixture_plan_input(&p)).is_empty(),
+        "the recorded operation identifies internal sample work"
+    );
+    let policy = crate::fixture_plan(&p).policy();
+    mark_query_in(&mut p, "SELECT id FROM dbo.orders ORDER BY id", policy).unwrap();
     assert!(rules(&p).contains(&"big-sort".to_string()), "a stale context mark must clear");
 }
 
@@ -346,7 +357,9 @@ fn a_temporary_table_on_the_grouping_differs_from_sorting_the_groups() {
         t.object = Some("shop.orders".into());
         t
     };
-    let title = |p: &Plan| insights(p).into_iter().find(|i| i.rule == "temp-table-sort").map(|i| i.title);
+    let title = |p: &Plan| {
+        insights_in(crate::fixture_plan_input(p)).into_iter().find(|i| i.rule == "temp-table-sort").map(|i| i.title)
+    };
     // MySQL: grouping reads an index in order; only the ORDER BY COUNT(*) sorts, in a temporary table.
     let mut group = node(2, "Group", NodeKind::Aggregate);
     group.est_rows = 499_000.0;
@@ -381,7 +394,10 @@ fn a_temporary_table_on_the_grouping_differs_from_sorting_the_groups() {
     sort.facts_mut().filesort = Some(true);
     let mut p = plan(Engine::Mysql, sort);
     p.facts_mut().flavor = Some("MariaDB".into());
-    let found = insights(&p).into_iter().find(|i| i.rule == "temp-table-sort").expect("MariaDB's shape");
+    let found = insights_in(crate::fixture_plan_input(&p))
+        .into_iter()
+        .find(|i| i.rule == "temp-table-sort")
+        .expect("MariaDB's shape");
     assert!(found.title.starts_with("Sorts 499K rows from an internal temporary result"), "{}", found.title);
     assert!(found.detail.contains("purpose is unresolved"), "{}", found.detail);
 }
@@ -412,8 +428,10 @@ fn qualified_grouping_and_unresolved_temporary_results_keep_distinct_investigati
         if mariadb {
             p.facts_mut().flavor = Some("MariaDB".into());
         }
-        let found =
-            insights(&p).into_iter().find(|i| i.rule == "temp-table-sort").expect("grouping in a temporary table");
+        let found = insights_in(crate::fixture_plan_input(&p))
+            .into_iter()
+            .find(|i| i.rule == "temp-table-sort")
+            .expect("grouping in a temporary table");
         if mariadb {
             assert!(found.fix.contains("selected query block"), "{}", found.fix);
             assert!(found.detail.contains("purpose is unresolved"), "{}", found.detail);
@@ -445,7 +463,10 @@ fn converting_a_parameter_is_not_a_type_mismatch() {
             .into(),
     );
     let p = plan(Engine::Mssql, scan);
-    let found = insights(&p).into_iter().find(|i| i.rule == "implicit-conversion").expect("the column is converted");
+    let found = insights_in(crate::fixture_plan_input(&p))
+        .into_iter()
+        .find(|i| i.rule == "implicit-conversion")
+        .expect("the column is converted");
     assert!(found.title.contains("customers.email"), "{}", found.title);
     assert_eq!(convert_operands("CONVERT_IMPLICIT(nvarchar(36),[m].[c],0)=[@p1]"), vec!["[m].[c]"]);
 }
@@ -485,7 +506,10 @@ fn a_plan_captured_before_the_column_changed_type_has_no_mismatch() {
     let column = |data_type| CatalogColumn { schema: "shop", table: "jobs", name: "name", data_type };
     let mut still_varchar = p.clone();
     apply_changed_columns(&mut still_varchar, &[column("varchar(64)")]);
-    let found = insights(&still_varchar).into_iter().find(|i| i.rule == "implicit-conversion").expect("still varchar");
+    let found = insights_in(crate::fixture_plan_input(&still_varchar))
+        .into_iter()
+        .find(|i| i.rule == "implicit-conversion")
+        .expect("still varchar");
     assert!(found.severity >= Severity::Medium, "{:?}", found.severity);
     assert!(found.fix.contains("change jobs.name to nvarchar(64)"), "{}", found.fix);
 
@@ -592,7 +616,7 @@ fn lookups_need_volume_and_name_the_covering_index() {
     let mut join = node(0, "Nested Loops", NodeKind::Join);
     join.children = vec![seek, lookup];
     let p = plan(Engine::Mssql, join);
-    let found = insights(&p);
+    let found = insights_in(crate::fixture_plan_input(&p));
     let i = found.iter().find(|i| i.rule == "key-lookups").expect("key lookups");
     assert_eq!(i.nodes[0], 2);
     assert!(i.title.contains("20K rows"), "{}", i.title);
@@ -608,7 +632,10 @@ fn lookups_need_volume_and_name_the_covering_index() {
     small.root.children[1].self_cost = 0.5;
     small.root.children[0].self_cost = 100.0;
     let small = plan(Engine::Mssql, small.root);
-    let i = insights(&small).into_iter().find(|i| i.rule == "key-lookups").expect("still said");
+    let i = insights_in(crate::fixture_plan_input(&small))
+        .into_iter()
+        .find(|i| i.rule == "key-lookups")
+        .expect("still said");
     assert_eq!(i.severity, Severity::Low);
 }
 
@@ -625,14 +652,14 @@ fn duplicate_node_ids_bound_ancestry_and_withhold_ambiguous_misestimates() {
     sort.children = vec![scan];
     let mut p = plan(Engine::Postgres, sort);
     p.kind = PlanKind::Actual;
-    let context = Cx::new(&p);
+    let context = Cx::from_input(crate::fixture_plan_input(&p));
     let node_count = context.nodes.len();
     assert!(!context.node_ids_unique);
     assert!(context.ancestors(&p.root.children[0]).take(node_count + 1).count() <= node_count);
-    assert!(!insights(&p).iter().any(|i| i.rule == "misestimate"));
+    assert!(!insights_in(crate::fixture_plan_input(&p)).iter().any(|i| i.rule == "misestimate"));
 
     p.root.children[0].id = 2;
-    assert!(insights(&p).iter().any(|i| i.rule == "misestimate"));
+    assert!(insights_in(crate::fixture_plan_input(&p)).iter().any(|i| i.rule == "misestimate"));
 }
 
 // The same damage on a MySQL scan: whether a join is above it (which keys count for its filter) is a walk up too.
@@ -646,7 +673,10 @@ fn a_mysql_scan_whose_ids_repeat_cannot_trap_the_search_for_a_join_above_it() {
     // On its own thread, so a walk that never ends fails the test instead of hanging it.
     let (done, finished) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let _ = done.send(predicates::possible_keys_for_filter(&Cx::new(&p), &p.root.children[0]));
+        let _ = done.send(predicates::possible_keys_for_filter(
+            &Cx::from_input(crate::fixture_plan_input(&p)),
+            &p.root.children[0],
+        ));
     });
     let keys = finished.recv_timeout(std::time::Duration::from_secs(10)).expect("the walk up the plan stopped");
     assert_eq!(keys, vec!["ix_status".to_string()], "no join above: every key comes from the filter");
@@ -668,7 +698,7 @@ fn spills_and_misestimates_explain_each_other() {
     sort.children = vec![scan];
     let mut p = plan(Engine::Postgres, sort);
     p.kind = PlanKind::Actual;
-    let found = insights(&p);
+    let found = insights_in(crate::fixture_plan_input(&p));
     let spill = found.iter().find(|i| i.rule == "spill").unwrap();
     assert!(spill.title.contains("5.0 MB"), "{}", spill.title);
     assert!(spill.detail.contains("underestimated"));
@@ -684,14 +714,17 @@ fn spills_and_misestimates_explain_each_other() {
 #[test]
 fn coverage_is_said_plainly_per_engine() {
     let mut p = plan(Engine::Mysql, node(0, "Table scan", NodeKind::Scan));
-    assert!(coverage_note(&p).unwrap().contains("EXPLAIN ANALYZE adds actual rows"));
+    assert!(coverage_note_in(crate::fixture_plan_input(&p)).unwrap().contains("EXPLAIN ANALYZE adds actual rows"));
     p.facts_mut().server_version = Some("5.7.44-log".into());
-    assert!(coverage_note(&p).unwrap().contains("can't measure a run"), "5.7 has no EXPLAIN ANALYZE");
+    assert!(
+        coverage_note_in(crate::fixture_plan_input(&p)).unwrap().contains("can't measure a run"),
+        "5.7 has no EXPLAIN ANALYZE"
+    );
     p.facts_mut().server_version = Some("8.0.36".into());
-    assert!(coverage_note(&p).unwrap().contains("EXPLAIN ANALYZE adds actual rows"));
+    assert!(coverage_note_in(crate::fixture_plan_input(&p)).unwrap().contains("EXPLAIN ANALYZE adds actual rows"));
     let mut actual = plan(Engine::Mssql, node(0, "Sort", NodeKind::Sort));
     actual.kind = PlanKind::Actual;
-    assert!(coverage_note(&actual).is_none());
+    assert!(coverage_note_in(crate::fixture_plan_input(&actual)).is_none());
 }
 
 #[test]
@@ -703,7 +736,7 @@ fn severity_follows_impact_within_rule_limits() {
         plan(Engine::Postgres, n)
     };
     let material = scan(50_000.0, 5_000.0);
-    let cx = Cx::new(&material);
+    let cx = Cx::from_input(crate::fixture_plan_input(&material));
     let mut d = Draft::new("legacy-ce", InsightArea::Server, 0.9, vec![0]);
     d.cap = Severity::Low;
     assert_eq!(d.finish(&cx).severity, Severity::Low);
@@ -717,17 +750,17 @@ fn severity_follows_impact_within_rule_limits() {
 
     // The materiality gate comes before any floor: a cheap plan, or operators handling few rows, stay Low.
     let cheap = scan(50_000.0, 40.0);
-    assert_eq!(floored().finish(&Cx::new(&cheap)).severity, Severity::Low);
+    assert_eq!(floored().finish(&Cx::from_input(crate::fixture_plan_input(&cheap))).severity, Severity::Low);
     let few = scan(800.0, 5_000.0);
-    assert_eq!(floored().finish(&Cx::new(&few)).severity, Severity::Low);
+    assert_eq!(floored().finish(&Cx::from_input(crate::fixture_plan_input(&few))).severity, Severity::Low);
     // A measured run decides over the estimate: 3 ms is cheap whatever the plan expected.
     let mut fast = scan(50_000.0, 5_000.0);
     fast.facts_mut().elapsed_ms = Some(3.0);
-    assert_eq!(floored().finish(&Cx::new(&fast)).severity, Severity::Low);
+    assert_eq!(floored().finish(&Cx::from_input(crate::fixture_plan_input(&fast))).severity, Severity::Low);
     // A problem measured in its own time is material by that time.
     let mut d = floored();
     d.cost_ms = Some(400.0);
-    assert_eq!(d.finish(&Cx::new(&few)).severity, Severity::Medium);
+    assert_eq!(d.finish(&Cx::from_input(crate::fixture_plan_input(&few))).severity, Severity::Medium);
     // About the whole plan: the busiest operator below counts.
     let mut root = node(0, "Aggregate", NodeKind::Aggregate);
     let mut child = node(1, "Seq Scan", NodeKind::Scan);
@@ -737,7 +770,11 @@ fn severity_follows_impact_within_rule_limits() {
     let whole = plan(Engine::Postgres, root);
     let mut d = floored();
     d.nodes = vec![0];
-    assert_eq!(d.finish(&Cx::new(&whole)).severity, Severity::Medium, "the scan is the aggregate's input");
+    assert_eq!(
+        d.finish(&Cx::from_input(crate::fixture_plan_input(&whole))).severity,
+        Severity::Medium,
+        "the scan is the aggregate's input"
+    );
 }
 
 /// An actual plan of `root`, timed at `ms`, with costs summed bottom-up.
@@ -805,7 +842,8 @@ fn misestimates_compare_per_run_and_ignore_operators_stopped_early() {
     nl.children = vec![measured(1, "Index Seek", NodeKind::Seek, 100.0, 10_000.0, 1.0), inner];
     let p = plan(Engine::Mssql, nl);
     assert_eq!(found(&p), vec![0, 1]);
-    let mis = insights(&p).into_iter().filter(|i| i.rule == "misestimate").collect::<Vec<_>>();
+    let mis =
+        insights_in(crate::fixture_plan_input(&p)).into_iter().filter(|i| i.rule == "misestimate").collect::<Vec<_>>();
     assert_eq!(mis.len(), 1, "{mis:?}");
     assert_eq!(mis[0].nodes, vec![1]);
 
@@ -832,7 +870,9 @@ fn misestimate_advice_fits_the_table_and_the_server() {
         join.children = vec![s];
         actual(Engine::Mssql, join, 400.0)
     };
-    let fix = |p: &Plan| insights(p).into_iter().find(|i| i.rule == "misestimate").expect("misestimate");
+    let fix = |p: &Plan| {
+        insights_in(crate::fixture_plan_input(p)).into_iter().find(|i| i.rule == "misestimate").expect("misestimate")
+    };
     // A variable-shaped name does not establish local/TVP kind. The measured estimate stays useful, and cannot
     // authorize UPDATE STATISTICS or deferred-compilation advice.
     let mut one = scan("@t");
@@ -898,7 +938,7 @@ fn index_advice_from_a_scan_needs_a_scan_that_an_index_would_shrink() {
     // A selective scan: now the function is what keeps the index out.
     let selective = scan("Clustered Index Scan", NodeKind::Scan, 2_000_000.0, 3_000.0, isnull);
     assert_eq!(rules(&selective), vec!["non-sargable"]);
-    let advice = insights(&selective);
+    let advice = insights_in(crate::fixture_plan_input(&selective));
     assert!(
         advice[0].fix.contains("fallback = wanted") && advice[0].fix.contains("unconditionally changes the result")
     );
@@ -913,7 +953,13 @@ fn index_advice_from_a_scan_needs_a_scan_that_an_index_would_shrink() {
     let like = "[db].[dbo].[orders].[email] like N'%@example.com'";
     assert!(rules(&scan("Index Seek", NodeKind::Seek, 2_000_000.0, 3_000.0, like)).is_empty());
     assert!(rules(&scan("Clustered Index Scan", NodeKind::Scan, 200_000.0, 200_000.0, like)).is_empty());
-    let wildcard = insights(&scan("Clustered Index Scan", NodeKind::Scan, 2_000_000.0, 3_000.0, like));
+    let wildcard = insights_in(crate::fixture_plan_input(&scan(
+        "Clustered Index Scan",
+        NodeKind::Scan,
+        2_000_000.0,
+        3_000.0,
+        like,
+    )));
     assert_eq!(wildcard.iter().map(|i| i.rule.as_str()).collect::<Vec<_>>(), vec!["leading-wildcard"]);
     assert!(
         wildcard[0].detail.contains("2,000,000 rows") || wildcard[0].detail.contains("2.0M"),
@@ -935,7 +981,7 @@ fn index_advice_from_a_scan_needs_a_scan_that_an_index_would_shrink() {
     // Said as the plan shows it, not inferred: no claim about which indexes exist.
     let filtered =
         scan("Clustered Index Scan", NodeKind::Scan, 2_000_000.0, 3_000.0, "[db].[dbo].[orders].[status]=(3)");
-    let i = insights(&filtered).into_iter().next().unwrap();
+    let i = insights_in(crate::fixture_plan_input(&filtered)).into_iter().next().unwrap();
     assert!(!i.detail.contains("no index starts with"), "{}", i.detail);
 }
 
@@ -945,7 +991,8 @@ fn sqlite_says_when_it_builds_an_index_itself() {
     auto.object = Some("visits".into());
     auto.facts_mut().automatic_index = culprit_core::PlanAutomaticIndex::from_description("visits(event_id)");
     let p = plan(Engine::Sqlite, auto);
-    let found: Vec<PlanInsight> = insights(&p).into_iter().filter(|i| i.rule == "automatic-index").collect();
+    let found: Vec<PlanInsight> =
+        insights_in(crate::fixture_plan_input(&p)).into_iter().filter(|i| i.rule == "automatic-index").collect();
     assert_eq!(found.len(), 1, "{:?}", rules(&p));
     assert!(
         found[0].fix_sql.as_deref().unwrap_or("").starts_with("CREATE INDEX IF NOT EXISTS \"ix_visits_event_id\""),
@@ -1100,7 +1147,7 @@ fn nested_loops_speak_only_when_the_loop_was_not_the_right_choice() {
     // An accurate outer estimate and a one-row seek per run: the optimizer weighed a hash join and chose this.
     assert!(!rules(&nl(outer(390_000.0), seek())).contains(&"nested-loops".to_string()));
     // It expected 400 rows and got 400K: the loop was chosen on wrong numbers.
-    let wrong = insights(&nl(outer(400.0), seek()));
+    let wrong = insights_in(crate::fixture_plan_input(&nl(outer(400.0), seek())));
     let loops = wrong.iter().find(|i| i.rule == "nested-loops").expect("misjudged outer side");
     assert!(loops.detail.contains("expected 400 rows"), "{}", loops.detail);
     // Each run rereading most of a table is a problem whatever the estimate.
@@ -1112,7 +1159,7 @@ fn nested_loops_speak_only_when_the_loop_was_not_the_right_choice() {
     rescan.self_cost = 100.0;
     let mut o = outer(20_000.0);
     o.act_rows = Some(20_000.0);
-    let reread = insights(&nl(o, rescan));
+    let reread = insights_in(crate::fixture_plan_input(&nl(o, rescan)));
     let r = reread.iter().find(|i| i.rule == "nested-loops").expect("rereads");
     assert!(r.fix.contains("Index regions"), "{}", r.fix);
 
@@ -1147,7 +1194,7 @@ fn nested_loops_speak_only_when_the_loop_was_not_the_right_choice() {
         n.children = vec![o, spool];
         plan(Engine::Mssql, n)
     };
-    let pairs = insights(&spool_plan(Some("[Expr1003]=[Expr1004]")));
+    let pairs = insights_in(crate::fixture_plan_input(&spool_plan(Some("[Expr1003]=[Expr1004]"))));
     let p = pairs.iter().find(|i| i.rule == "nested-loops").expect("every pair tested");
     assert!(!p.title.contains("Repeats its read of order_items"), "{}", p.title);
     assert!(p.title.contains("1.5B pairs"), "{}", p.title);
@@ -1176,7 +1223,7 @@ fn nested_loops_speak_only_when_the_loop_was_not_the_right_choice() {
     let mut lookup = measured(2, "Single-row index lookup", NodeKind::Seek, 1.0, 400_000.0, 400_000.0);
     lookup.object = Some("shop.customers".into());
     mysql.children = vec![c, lookup];
-    let m = insights(&actual(Engine::Mysql, mysql, 300.0));
+    let m = insights_in(crate::fixture_plan_input(&actual(Engine::Mysql, mysql, 300.0)));
     let m = m.iter().find(|i| i.rule == "nested-loops").expect("misjudged outer side");
     assert!(!m.detail.contains("hash join") && !m.fix.contains("merge"), "{} / {}", m.detail, m.fix);
     assert!(m.fix.contains("ANALYZE TABLE"), "{}", m.fix);
@@ -1209,7 +1256,7 @@ fn spills_say_what_spilled_and_how_much() {
     exchange.facts_mut().exchange_spill = Some(true);
     exchange.runtime = Some(culprit_core::actual::NodeRuntime { spill_pages: Some(800.0), ..Default::default() });
     let p = actual(Engine::Mssql, exchange, 500.0);
-    let i = insights(&p).into_iter().find(|i| i.rule == "spill").expect("exchange spill");
+    let i = insights_in(crate::fixture_plan_input(&p)).into_iter().find(|i| i.rule == "spill").expect("exchange spill");
     assert_eq!(i.area, InsightArea::Parallelism);
     assert!(!i.fix.contains("grant") && !i.detail.contains("granted"), "{} / {}", i.detail, i.fix);
 
@@ -1219,7 +1266,7 @@ fn spills_say_what_spilled_and_how_much() {
     sort.facts_mut().sort_merge_passes = Some(3);
     let mut p = actual(Engine::Mysql, sort, 500.0);
     p.facts_mut().flavor = Some("MariaDB".into());
-    let i = insights(&p).into_iter().find(|i| i.rule == "spill").expect("sort passes");
+    let i = insights_in(crate::fixture_plan_input(&p)).into_iter().find(|i| i.rule == "spill").expect("sort passes");
     assert!(i.title.contains("3 merge passes") && i.fix.contains("sort_buffer_size"), "{}", i.title);
     assert!(!i.title.contains("tempdb") && !i.fix.contains("memory grant"), "{}", i.fix);
 
@@ -1229,12 +1276,18 @@ fn spills_say_what_spilled_and_how_much() {
     agg.facts_mut().hash_aggregate_batches = Some(5);
     agg.facts_mut().disk_usage_kb = Some(7600.0);
     agg.props.insert("Temp Written Blocks".into(), "18432".into());
-    let i = insights(&actual(Engine::Postgres, agg.clone(), 500.0)).into_iter().find(|i| i.rule == "spill").unwrap();
+    let i = insights_in(crate::fixture_plan_input(&actual(Engine::Postgres, agg.clone(), 500.0)))
+        .into_iter()
+        .find(|i| i.rule == "spill")
+        .unwrap();
     assert!(i.title.contains("7.4 MB"), "{}", i.title);
     // Without BUFFERS or Disk Usage, no made-up size.
     agg.facts_mut().disk_usage_kb = None;
     agg.props.remove("Temp Written Blocks");
-    let i = insights(&actual(Engine::Postgres, agg, 500.0)).into_iter().find(|i| i.rule == "spill").unwrap();
+    let i = insights_in(crate::fixture_plan_input(&actual(Engine::Postgres, agg, 500.0)))
+        .into_iter()
+        .find(|i| i.rule == "spill")
+        .unwrap();
     assert!(i.title.contains("5 batches") && !i.title.contains(" 0 B"), "{}", i.title);
 
     // A 64 KB spill is small next to the work around it.
@@ -1242,7 +1295,10 @@ fn spills_say_what_spilled_and_how_much() {
     small.warnings = vec![PlanWarning::Spill];
     small.act_rows = Some(80_000.0);
     small.runtime = Some(culprit_core::actual::NodeRuntime { spill_pages: Some(8.0), ..Default::default() });
-    let i = insights(&actual(Engine::Mssql, small, 500.0)).into_iter().find(|i| i.rule == "spill").unwrap();
+    let i = insights_in(crate::fixture_plan_input(&actual(Engine::Mssql, small, 500.0)))
+        .into_iter()
+        .find(|i| i.rule == "spill")
+        .unwrap();
     assert_eq!(i.severity, Severity::Low);
 }
 
@@ -1256,7 +1312,10 @@ fn a_spill_is_put_on_an_estimate_only_past_the_misestimate_bars() {
     sort.facts_mut().sort_on_disk = Some(true);
     sort.props.insert("Sort Space Used".into(), "5120".into());
     sort.children = vec![scan];
-    let spill = insights(&actual(Engine::Postgres, sort, 500.0)).into_iter().find(|i| i.rule == "spill").unwrap();
+    let spill = insights_in(crate::fixture_plan_input(&actual(Engine::Postgres, sort, 500.0)))
+        .into_iter()
+        .find(|i| i.rule == "spill")
+        .unwrap();
     assert!(!spill.detail.contains("underestimated"), "{}", spill.detail);
 }
 
@@ -1269,7 +1328,10 @@ fn a_lossy_bitmap_counts_rechecked_rows_over_its_loops() {
     heap.facts_mut().lossy_heap_blocks = Some(900.0);
     heap.facts_mut().exact_heap_blocks = Some(40.0);
     heap.facts_mut().rows_removed_by_recheck = Some(1000.0);
-    let lossy = insights(&actual(Engine::Postgres, heap, 50.0)).into_iter().find(|i| i.rule == "lossy-bitmap").unwrap();
+    let lossy = insights_in(crate::fixture_plan_input(&actual(Engine::Postgres, heap, 50.0)))
+        .into_iter()
+        .find(|i| i.rule == "lossy-bitmap")
+        .unwrap();
     assert!(lossy.detail.contains("(50K rows thrown away)"), "{}", lossy.detail);
 }
 
@@ -1359,7 +1421,7 @@ fn subqueries_count_the_runs_they_really_make() {
         d
     };
     table.children = vec![dependent(2, 3.0), dependent(3, 5.0)];
-    let found = insights(&plan(Engine::Mysql, table));
+    let found = insights_in(crate::fixture_plan_input(&plan(Engine::Mysql, table)));
     let titles: Vec<&str> =
         found.iter().filter(|i| i.rule == "correlated-subquery").map(|i| i.title.as_str()).collect();
     assert!(
@@ -1385,7 +1447,9 @@ fn a_subquery_in_the_select_list_runs_once_per_row_returned() {
     scan.children = vec![sub];
     let mut p = plan(Engine::Postgres, scan);
     assert!(!rules(&p).contains(&"correlated-subquery".to_string()));
-    let title = |p: &Plan| insights(p).into_iter().find(|i| i.rule == "correlated-subquery").map(|i| i.title);
+    let title = |p: &Plan| {
+        insights_in(crate::fixture_plan_input(p)).into_iter().find(|i| i.rule == "correlated-subquery").map(|i| i.title)
+    };
     p.root.est_rows = 5_000.0;
     assert_eq!(title(&p).as_deref(), Some("A subquery runs 5.0K times, once per row of orders"));
     // In the scan's own condition it runs for each row the scan tests: at most every row it reads.
@@ -1421,7 +1485,7 @@ fn smaller_rules_hold_for_this_plan() {
         let mut p = actual(Engine::Postgres, node(0, "Seq Scan", NodeKind::Scan), run_ms);
         p.facts_mut().elapsed_ms = Some(run_ms);
         p.facts_mut().jit_time_ms = Some(jit_ms);
-        insights(&p).into_iter().find(|i| i.rule == "jit").expect("jit")
+        insights_in(crate::fixture_plan_input(&p)).into_iter().find(|i| i.rule == "jit").expect("jit")
     };
     let most = jit(300.0, 400.0);
     assert_eq!(most.severity, Severity::Medium);
@@ -1434,7 +1498,10 @@ fn smaller_rules_hold_for_this_plan() {
     let mut p = actual(Engine::Postgres, node(0, "Seq Scan", NodeKind::Scan), 3.0);
     p.facts_mut().planning_ms = Some(30.0);
     p.facts_mut().elapsed_ms = Some(3.0);
-    let compile = insights(&p).into_iter().find(|i| i.rule == "slow-compile").expect("slow compile");
+    let compile = insights_in(crate::fixture_plan_input(&p))
+        .into_iter()
+        .find(|i| i.rule == "slow-compile")
+        .expect("slow compile");
     assert_eq!(compile.severity, Severity::Low);
     assert!(compile.detail.contains("twice in one session"), "{}", compile.detail);
 
@@ -1443,7 +1510,10 @@ fn smaller_rules_hold_for_this_plan() {
     cheap.total_cost = 0.01;
     cheap.root.subtree_cost = 0.01;
     cheap.facts_mut().optimization_early_abort = Some("TimeOut".into());
-    let timeout = insights(&cheap).into_iter().find(|i| i.rule == "optimizer-timeout").expect("timeout");
+    let timeout = insights_in(crate::fixture_plan_input(&cheap))
+        .into_iter()
+        .find(|i| i.rule == "optimizer-timeout")
+        .expect("timeout");
     assert_eq!(timeout.severity, Severity::Low);
 
     // Below the commonly used cost threshold of 50, running serially may be the server's own choice.
@@ -1453,7 +1523,7 @@ fn smaller_rules_hold_for_this_plan() {
         root.self_cost = cost;
         let mut p = plan(Engine::Mssql, root);
         p.facts_mut().parallelism_blocker = Some("MaxDOPSetToOne".into());
-        insights(&p).into_iter().find(|i| i.rule == "parallelism-blocked")
+        insights_in(crate::fixture_plan_input(&p)).into_iter().find(|i| i.rule == "parallelism-blocked")
     };
     assert!(blocked(3.0).is_none(), "below the default threshold nothing would go parallel");
     let mid = blocked(30.0).unwrap();
@@ -1479,14 +1549,17 @@ fn smaller_rules_hold_for_this_plan() {
     let mut rows = node(1, "Clustered Index Scan", NodeKind::Scan);
     rows.est_rows = 5_000.0;
     remote.children = vec![rows];
-    let i = insights(&plan(Engine::Mssql, remote)).into_iter().find(|i| i.rule == "remote-query").unwrap();
+    let i = insights_in(crate::fixture_plan_input(&plan(Engine::Mssql, remote)))
+        .into_iter()
+        .find(|i| i.rule == "remote-query")
+        .unwrap();
     assert!(i.title.starts_with("Sends 5,000 rows") || i.title.starts_with("Sends 5.0K"), "{}", i.title);
 
     // Only a positively identified local table variable can suppress a native missing-statistics warning.
     let mut tv = node(0, "Table Scan", NodeKind::Scan);
     tv.object = Some("@t".into());
     tv.warnings = vec![PlanWarning::MissingStatistics];
-    let unresolved = insights(&plan(Engine::Mssql, tv.clone()))
+    let unresolved = insights_in(crate::fixture_plan_input(&plan(Engine::Mssql, tv.clone())))
         .into_iter()
         .find(|i| i.rule == "missing-statistics")
         .expect("unknown input retains the native warning");
@@ -1498,7 +1571,10 @@ fn smaller_rules_hold_for_this_plan() {
     assert!(!rules(&plan(Engine::Mssql, tv.clone())).contains(&"missing-statistics".to_string()));
     tv.object = Some("dbo.orders".into());
     tv.facts_mut().relational_input = None;
-    let stats = insights(&plan(Engine::Mssql, tv)).into_iter().find(|i| i.rule == "missing-statistics").unwrap();
+    let stats = insights_in(crate::fixture_plan_input(&plan(Engine::Mssql, tv)))
+        .into_iter()
+        .find(|i| i.rule == "missing-statistics")
+        .unwrap();
     assert!(stats.fix_sql.unwrap().starts_with("SELECT name, is_auto_create_stats_on"));
 
     // MySQL's join buffer where possible keys exist: no claim that there is no index.
@@ -1508,7 +1584,10 @@ fn smaller_rules_hold_for_this_plan() {
     buffered.facts_mut().join_buffer = Some("hash join".into());
     buffered.facts_mut().possible_index_names = vec!["ix_items_price".into()];
     buffered.rows_read = Some(800_000.0);
-    let i = insights(&plan(Engine::Mysql, buffered)).into_iter().find(|i| i.rule == "join-buffer").unwrap();
+    let i = insights_in(crate::fixture_plan_input(&plan(Engine::Mysql, buffered)))
+        .into_iter()
+        .find(|i| i.rule == "join-buffer")
+        .unwrap();
     assert!(!i.title.contains("without an index") && i.detail.contains("ix_items_price"), "{}", i.title);
     assert!(i.fix_sql.as_deref().unwrap().starts_with("ANALYZE TABLE"), "{:?}", i.fix_sql);
 }
@@ -1646,8 +1725,10 @@ fn a_plan_level_conversion_warning_does_not_rewrite_the_engines_catalog() {
     };
     assert!(!rules(&make("sys.syspalnames")).contains(&"implicit-conversion".to_string()));
     let app = make("app.settings");
-    let warning =
-        insights(&app).into_iter().find(|i| i.rule == "implicit-conversion").expect("application warning retained");
+    let warning = insights_in(crate::fixture_plan_input(&app))
+        .into_iter()
+        .find(|i| i.rule == "implicit-conversion")
+        .expect("application warning retained");
     assert!(warning.nodes.is_empty(), "the regression covers a warning with no highlighted operator");
     let mut mixed = make("sys.syspalnames");
     let mut application = node(1, "Index Seek", NodeKind::Seek);
@@ -1672,7 +1753,11 @@ fn estimated_lookups_are_said_as_an_estimate() {
         }
         let mut join = node(0, "Nested Loops", NodeKind::Join);
         join.children = vec![seek, lookup];
-        insights(&plan(Engine::Mssql, join)).into_iter().find(|i| i.rule == "key-lookups").expect("lookups").title
+        insights_in(crate::fixture_plan_input(&plan(Engine::Mssql, join)))
+            .into_iter()
+            .find(|i| i.rule == "key-lookups")
+            .expect("lookups")
+            .title
     };
     assert_eq!(lookups(false), "Estimated to look up 1.5K rows in app.messages one at a time");
     assert_eq!(lookups(true), "Looks up 1.5K rows in app.messages one at a time");
@@ -1689,18 +1774,22 @@ fn a_saved_statistics_warning_does_not_prescribe_a_refresh_from_a_seek() {
     seek.facts_mut().columns_without_statistics = vec!["tenant_id".into(), "account_id".into()];
     seek.table_rows = Some(100.0);
     let p = plan(Engine::Mssql, seek.clone());
-    let warning = insights(&p).into_iter().find(|i| i.rule == "missing-statistics").unwrap();
+    let warning =
+        insights_in(crate::fixture_plan_input(&p)).into_iter().find(|i| i.rule == "missing-statistics").unwrap();
     assert!(warning.title.starts_with("The captured plan reported"), "{}", warning.title);
     assert!(warning.detail.contains("histogram describes only the first key"), "{}", warning.detail);
     assert!(!warning.title.contains("out of date"));
     assert!(!warning.fix_sql.as_deref().unwrap_or_default().contains("UPDATE STATISTICS"));
     assert!(warning.verify.contains("original saved XML"), "{}", warning.verify);
-    let context = stale_index_statistics(&p).unwrap();
+    let context = stale_index_statistics_in(crate::fixture_plan(&p)).unwrap();
     let detail =
         stale_index_statistics_detail(&context, Some("The statistics were updated today with no changes since"));
     assert!(detail.contains("Current catalog: The statistics were updated today"), "{detail}");
     seek.facts_mut().columns_without_statistics = vec!["kind".into()];
-    let warning = insights(&plan(Engine::Mssql, seek)).into_iter().find(|i| i.rule == "missing-statistics").unwrap();
+    let warning = insights_in(crate::fixture_plan_input(&plan(Engine::Mssql, seek)))
+        .into_iter()
+        .find(|i| i.rule == "missing-statistics")
+        .unwrap();
     assert!(warning.title.contains("captured plan"));
     assert!(!warning.fix_sql.unwrap().contains("ALTER DATABASE"));
 }
@@ -1752,8 +1841,12 @@ fn a_plan_that_builds_an_index_gets_no_advice() {
     let mut p = plan(Engine::Mssql, build);
     p.statement = Some("insert [culprit_lab].[events] select * from [culprit_lab].[events]".into());
     assert!(changes_schema(&p));
-    assert!(insights(&p).is_empty(), "{:?}", rules(&p));
-    assert!(coverage_note(&p).unwrap().starts_with("This plan builds an index"), "{:?}", coverage_note(&p));
+    assert!(insights_in(crate::fixture_plan_input(&p)).is_empty(), "{:?}", rules(&p));
+    assert!(
+        coverage_note_in(crate::fixture_plan_input(&p)).unwrap().starts_with("This plan builds an index"),
+        "{:?}",
+        coverage_note_in(crate::fixture_plan_input(&p))
+    );
     // The application's own statement, as it wrote it, is a query like any other.
     p.statement = Some("INSERT [culprit_lab].[events] SELECT * FROM [culprit_lab].[events]".into());
     assert!(!changes_schema(&p));
@@ -1774,7 +1867,10 @@ fn a_serial_plan_says_which_setting_keeps_it_on_one_cpu() {
         p.facts_mut().parallelism_blocker = Some("MaxDOPSetToOne".into());
         let stamped: Vec<(&'static str, String)> = settings.iter().map(|(k, v)| (*k, v.to_string())).collect();
         mark_parallel_settings(&mut p, Engine::Mssql, &stamped);
-        insights(&p).into_iter().find(|i| i.rule == "parallelism-blocked").expect("parallelism-blocked")
+        insights_in(crate::fixture_plan_input(&p))
+            .into_iter()
+            .find(|i| i.rule == "parallelism-blocked")
+            .expect("parallelism-blocked")
     };
     let known = [(COST_THRESHOLD, "5"), (SERVER_MAXDOP, "0"), (DATABASE_MAXDOP, "0")];
     let hinted = blocked(
@@ -1809,7 +1905,7 @@ fn a_serial_plan_says_which_setting_keeps_it_on_one_cpu() {
         p.statement = Some("SELECT COUNT(*) FROM shop.order_items OPTION (MAXDOP 1)".into());
         p.facts_mut().parallelism_blocker = Some("MaxDOPSetToOne".into());
         mark_parallel_settings(&mut p, Engine::Mssql, &[(COST_THRESHOLD, threshold.to_string())]);
-        insights(&p).into_iter().find(|i| i.rule == "parallelism-blocked")
+        insights_in(crate::fixture_plan_input(&p)).into_iter().find(|i| i.rule == "parallelism-blocked")
     };
     assert!(cheap("5").is_none(), "under the 50 the threshold is raised to, it stays serial either way");
     assert!(cheap("20").is_some(), "above a threshold already raised, MAXDOP 1 keeps it serial");
@@ -1845,10 +1941,7 @@ fn scan_filter_advice_says_what_the_catalog_has() {
         let plan = plan(Engine::Postgres, n);
         let roster = culprit_core::Roster::new([Engine::Postgres]).unwrap();
         let view = PlanView::resolve(&plan, &roster).unwrap();
-        let saved = insights(&plan);
-        let admitted = insights_in(PlanInput::Resolved(view));
-        assert_eq!(serde_json::to_value(admitted).unwrap(), serde_json::to_value(&saved).unwrap());
-        saved.into_iter().find(|i| i.rule == "scan-filter").expect("scan-filter")
+        insights_in(PlanInput::Resolved(view)).into_iter().find(|i| i.rule == "scan-filter").expect("scan-filter")
     };
     let two = "((order_items.quantity = $1) AND (order_items.product_id = $2))";
     let none = scan(two, Some("order_items_pkey=id"));
@@ -1989,11 +2082,11 @@ fn a_cheap_plan_states_no_share() {
         fix_sql: None,
         verify: String::new(),
     };
-    assert_eq!(stated_share(&p, &insight), None);
+    assert_eq!(stated_share_for(crate::fixture_plan_input(&p), &insight), None);
     let mut big = p.clone();
     big.root.self_cost = 5.0;
     big.total_cost = 5.0;
-    assert_eq!(stated_share(&big, &insight), Some(0.15));
+    assert_eq!(stated_share_for(crate::fixture_plan_input(&big), &insight), Some(0.15));
     // A step whose own cost works out at nothing on SQL Server (subtree costs rounded) is no uncosted step: the shares
     // beside it stand.
     let mut aggregate = node(0, "Stream Aggregate", NodeKind::Aggregate);
@@ -2045,7 +2138,7 @@ fn broad_index_seek_with_residual_filter_advises_composite_index() {
     seek.act_rows = Some(400.0);
     seek.self_cost = 5_000.0;
     let p = plan(Engine::Postgres, seek.clone());
-    let found = insights(&p);
+    let found = insights_in(crate::fixture_plan_input(&p));
     assert_eq!(found.iter().map(|i| i.rule.as_str()).collect::<Vec<_>>(), vec!["scan-filter"]);
     let sql = found[0].fix_sql.as_deref().unwrap_or("");
     assert!(sql.contains("(tenant_id, status)"), "{sql}");
@@ -2144,7 +2237,7 @@ fn said_words() -> String {
     notes.push(("mysql 5.7", old));
     for (what, p) in &notes {
         let kind = if p.kind == PlanKind::Actual { "actual" } else { "estimated" };
-        let _ = writeln!(out, "note {what} {kind}: {:?}", coverage_note(p));
+        let _ = writeln!(out, "note {what} {kind}: {:?}", coverage_note_in(crate::fixture_plan_input(p)));
     }
     let _ = writeln!(
         out,
@@ -2456,7 +2549,7 @@ fn rarely_said_words() -> String {
     let mut out = String::new();
     for (what, p) in rarely_said() {
         let _ = writeln!(out, "== {what}");
-        for i in insights(&p) {
+        for i in insights_in(crate::fixture_plan_input(&p)) {
             let _ = writeln!(out, "[{}] {}", i.rule, i.title);
             let _ = writeln!(out, "  detail: {}", i.detail);
             let _ = writeln!(out, "  fix: {}", i.fix);
@@ -2846,16 +2939,22 @@ fn nested_loop_cartesian_estimate_requires_the_original_plan_policy() {
     inner.children.push(node(3, "Index Scan", NodeKind::Scan));
     join.est_rows = 50.0;
     join.children = vec![outer, inner];
-    for engine in Engine::ALL {
+    for engine in culprit_core::builtin_roster().engines().map(culprit_core::ResolvedEngine::id) {
         let mut plan = plan(engine, join.clone());
         let estimate_is_evidence = matches!(engine, Engine::Postgres | Engine::Yugabyte);
         let expected = if estimate_is_evidence { &[0][..] } else { &[][..] };
-        assert_eq!(query::cross_joins(&Cx::new(&plan)), expected, "{engine:?}");
+        assert_eq!(query::cross_joins(&Cx::from_input(crate::fixture_plan_input(&plan))), expected, "{engine:?}");
 
         plan.root.est_rows = 49.0;
-        assert!(query::cross_joins(&Cx::new(&plan)).is_empty(), "{engine:?}: below the threshold");
+        assert!(
+            query::cross_joins(&Cx::from_input(crate::fixture_plan_input(&plan))).is_empty(),
+            "{engine:?}: below the threshold"
+        );
         plan.root.est_rows = 50.0;
         plan.root.children[1].children[0].seek_predicate = Some("customer_id = outer.id".into());
-        assert!(query::cross_joins(&Cx::new(&plan)).is_empty(), "{engine:?}: condition below the inner root");
+        assert!(
+            query::cross_joins(&Cx::from_input(crate::fixture_plan_input(&plan))).is_empty(),
+            "{engine:?}: condition below the inner root"
+        );
     }
 }

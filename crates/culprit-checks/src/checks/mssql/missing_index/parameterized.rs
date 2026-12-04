@@ -62,7 +62,12 @@ impl ParameterizedFilter<'_> {
     /// The DDL for [`Self::remainder`], and the index it rebuilds rather than adds; `None` when nothing is left. The
     /// filter is kept either way: an index keyed on the filter's column would hold every row the filter leaves out.
     pub(crate) fn remainder_sql(&self, snapshot: &Snapshot, remainder: &Remainder) -> Option<(String, Option<String>)> {
-        self.remainder_sql_for(snapshot, remainder, snapshot.server.engine, snapshot.server.engine.spec())
+        self.remainder_sql_for(
+            snapshot,
+            remainder,
+            snapshot.server.engine,
+            crate::compatibility_access(snapshot.server.engine).profile(),
+        )
     }
 
     pub(crate) fn remainder_sql_in(

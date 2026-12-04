@@ -154,8 +154,8 @@ fn index_advice_with(
 ) -> IndexAdvice {
     let (engine, plans) = admitted.unzip();
     let s = &report.snapshot;
-    let catalog =
-        engine.map_or_else(|| crate::evidence::index_catalog(s), |engine| crate::evidence::index_catalog_in(s, engine));
+    let access = engine.unwrap_or_else(|| crate::compatibility_access(s.server.engine));
+    let catalog = crate::evidence::index_catalog_in(s, access);
     if let Some(reason) = catalog {
         return IndexAdvice {
             connection: s.connection.clone(),
@@ -988,11 +988,7 @@ fn collect_advisor_notes(
     let mut rewrites = Vec::new();
     for q in app_queries_with_profile(s, scope.profile).filter(|q| !crate::query_is_history(s, q)) {
         let Some(input) = check_query_plan(q, plans) else { continue };
-        let rewrite = if plans.is_some() {
-            crate::queries::late_filter_rewrite_in(s, q, input, scope.engine)
-        } else {
-            crate::queries::late_filter_rewrite(s, q, input.wire())
-        };
+        let rewrite = crate::queries::late_filter_rewrite_in(s, q, input, scope.engine);
         if rewrite.is_some() {
             rewrites.push(q.id.as_str());
         }
@@ -1029,12 +1025,8 @@ fn collect_advisor_notes(
             && f.subject.kind == SubjectKind::Database
     }) {
         let threshold = crate::indexes::FK_OWN_FINDING_ROWS;
-        let small = scope
-            .engine
-            .map_or_else(
-                || crate::indexes::unindexed_foreign_keys(s),
-                |access| crate::indexes::unindexed_foreign_keys_in(s, access),
-            )
+        let access = scope.engine.unwrap_or_else(|| crate::compatibility_access(s.server.engine));
+        let small = crate::indexes::unindexed_foreign_keys_in(s, access)
             .iter()
             .filter(|(_, rows)| rows.is_some_and(|r| r < threshold))
             .count();

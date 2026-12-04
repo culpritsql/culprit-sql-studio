@@ -82,7 +82,7 @@ fn healthy_large_completed_input_and_parameter_representation_differences_do_not
         uses: vec![],
         issues: vec![],
     });
-    let observed = insights(&plan);
+    let observed = insights_in(crate::fixture_plan_input(&plan));
     assert!(!observed.iter().any(|insight| matches!(insight.rule.as_str(), "misestimate" | "relational-input-access")));
     let parameter = observed.iter().find(|insight| insight.rule == "parameter-context").unwrap();
     assert_eq!(parameter.severity, Severity::Low);
@@ -169,7 +169,7 @@ fn incomplete_repeated_threaded_unqualified_and_partial_access_never_claim_compl
             estimated = if case == "reexecuted" { "200" } else { "100" },
             actual = "10K"
         );
-        for concern in insights(&plan) {
+        for concern in insights_in(crate::fixture_plan_input(&plan)) {
             assert!(!concern.detail.contains(&expected), "{case}: {}", concern.detail);
         }
     }
@@ -191,7 +191,7 @@ fn spill_and_type_conversion_remain_independent_competing_mechanisms_even_with_c
         issue: culprit_core::PlanConversionIssue::SeekPlan,
         expression: expression.into(),
     });
-    let observed = insights(&plan);
+    let observed = insights_in(crate::fixture_plan_input(&plan));
     let estimate = observed.iter().find(|insight| insight.rule == "misestimate").unwrap();
     assert!(estimate.detail.contains(&completed_counts(&plan)));
     assert!(estimate.detail.contains("does not establish why"));

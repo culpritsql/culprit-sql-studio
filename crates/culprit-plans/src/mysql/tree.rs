@@ -356,7 +356,7 @@ mod tests {
         assert_eq!(plan.root.op, "Query");
         assert_eq!(plan.root.act_time_ms, None);
         plan.props.clear();
-        let actual = culprit_core::actual_summary(&plan).unwrap();
+        let actual = culprit_core::actual_summary_in(crate::fixture_plan(&plan)).unwrap();
         assert_eq!(actual.elapsed_ms, Some(0.08));
         assert_eq!(actual.cpu_ms, None);
     }

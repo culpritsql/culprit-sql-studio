@@ -9,7 +9,7 @@ use culprit_core::{
 };
 
 use super::index_definition::{IndexDefinitionMatch, RedactedFilterComparison, compare_index_definition};
-use crate::support::supports_online_index;
+use crate::support::supports_online_index_in;
 
 /// Values that are measurements rather than configuration; they always differ.
 pub const NOT_SETTINGS: &[&str] = &[
@@ -453,7 +453,8 @@ fn create_sql(target: &Snapshot, index: &IndexStat, profile: &culprit_core::Prof
         }
     }
     let dialect = profile.table_dialect(kind);
-    let online = if supports_online_index(target) { culprit_core::Online::Yes } else { culprit_core::Online::No };
+    let online =
+        if supports_online_index_in(target, profile) { culprit_core::Online::Yes } else { culprit_core::Online::No };
     dialect.create_index(&culprit_core::NewIndex {
         target: &dialect.qualified(&[&index.schema, &index.table]),
         unique: index.is_unique,

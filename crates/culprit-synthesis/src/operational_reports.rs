@@ -33,9 +33,12 @@ pub fn explain(kind: LocalCaptureAnalysisKind, read: &CapturedOperationalRead) -
         }
         LocalCaptureAnalysisKind::StatementWork => {
             let native = StatementCounterSnapshot::from_source(source, read.observations.clone())?;
-            Ok(LocalSnapshotReport::StatementWork(Box::new(culprit_checks::statement_work::explain(
+            let roster = builtin_roster();
+            let owner = roster.require(&source.target.engine())?;
+            Ok(LocalSnapshotReport::StatementWork(Box::new(culprit_checks::statement_work::explain_in(
                 &native,
                 read.read_complete,
+                EngineAccess::admitted(owner),
             )?)))
         }
         LocalCaptureAnalysisKind::CurrentRequestWork => current_request_work(read),

@@ -3,13 +3,12 @@ use culprit_core::{Roster, i18n};
 
 fn with_inputs(plan: &Plan, check: impl Fn(PlanInput<'_>)) {
     let roster = Roster::new([plan.engine]).unwrap();
-    check(PlanInput::Saved(plan));
     check(PlanInput::Resolved(PlanView::resolve(plan, &roster).unwrap()));
 }
 
 #[test]
 fn plan_policy_catalog_inference_matrix() {
-    for engine in Engine::ALL {
+    for engine in culprit_core::builtin_roster().engines().map(culprit_core::ResolvedEngine::id) {
         for (qualifiers, whole_read) in [
             (&["sys.objects"][..], engine != Engine::Mssql),
             (&["sys.objects", "app.orders"][..], true),
@@ -36,7 +35,7 @@ fn plan_policy_catalog_inference_matrix() {
 
 #[test]
 fn plan_policy_date_cast_matrix() {
-    for engine in Engine::ALL {
+    for engine in culprit_core::builtin_roster().engines().map(culprit_core::ResolvedEngine::id) {
         for (filter, wrapped) in [
             ("CAST(placed_at AS date) = '2024-01-01'", engine != Engine::Mssql),
             ("CONVERT(date, placed_at) = '2024-01-01'", engine != Engine::Mssql),
@@ -83,7 +82,7 @@ fn plan_policy_unknown_date_cast_withholds_cast_dependent_advice() {
         "(placed_at)::date = '2024-01-01'",
     ] {
         let plan = inspect(filter);
-        let mut cx = Cx::new(&plan);
+        let mut cx = Cx::from_input(crate::fixture_plan_input(&plan));
         cx.date_cast_index_use = PROFILE.date_cast_index_use;
         assert!(non_sargable(&cx).is_empty(), "{filter}");
         assert!(scan_filter(&cx).is_empty(), "{filter}");
@@ -94,7 +93,7 @@ fn plan_policy_unknown_date_cast_withholds_cast_dependent_advice() {
         assert_eq!(estimate.fix_sql, None, "{filter}");
     }
     let plan = inspect("CAST(placed_at AS date) = '2024-01-01' AND LOWER(status) = 'open'");
-    let mut cx = Cx::new(&plan);
+    let mut cx = Cx::from_input(crate::fixture_plan_input(&plan));
     cx.date_cast_index_use = PROFILE.date_cast_index_use;
     assert_eq!(non_sargable(&cx).len(), 1, "an independently established wrapper still matters");
     assert!(misestimate(&cx)[0].detail.contains(&t!("insight.misestimate.detail.expression")));
@@ -102,7 +101,7 @@ fn plan_policy_unknown_date_cast_withholds_cast_dependent_advice() {
 
 #[test]
 fn plan_policy_parallel_worker_matrix() {
-    for engine in Engine::ALL {
+    for engine in culprit_core::builtin_roster().engines().map(culprit_core::ResolvedEngine::id) {
         let mut step = node(0, "Parallel Scan", NodeKind::Parallelism);
         step.act_rows = Some(100_000.0);
         let mut plan = actual(engine, step, 1000.0);
@@ -175,7 +174,7 @@ fn plan_policy_coverage_matrix() {
         (None, Some("unreported"), false),
         (None, Some("5.7.44-log"), true),
     ];
-    for engine in Engine::ALL {
+    for engine in culprit_core::builtin_roster().engines().map(culprit_core::ResolvedEngine::id) {
         for (case, (flavor, version, actual)) in cases.into_iter().enumerate() {
             let mut plan = plan(engine, node(0, "Scan", NodeKind::Scan));
             plan.facts_mut().flavor = flavor.map(str::to_owned);
@@ -218,10 +217,11 @@ fn plan_policy_coverage_matrix() {
 
 #[test]
 fn plan_policy_coverage_precedence_matrix() {
-    for engine in Engine::ALL {
+    for engine in culprit_core::builtin_roster().engines().map(culprit_core::ResolvedEngine::id) {
         let mut plan = plan(engine, node(0, "Sort", NodeKind::Sort));
         if engine == Engine::Mssql {
-            mark_query(&mut plan, "UPDATE STATISTICS app.orders");
+            let policy = crate::fixture_plan(&plan).policy();
+            mark_query_in(&mut plan, "UPDATE STATISTICS app.orders", policy).unwrap();
             assert!(updates_statistics(&plan));
         }
         plan.statement = Some("CREATE INDEX example ON orders (id)".into());
@@ -259,7 +259,13 @@ fn assert_fixed_owner_refusal(plan: &Plan, expected: culprit_core::EngineRefusal
 }
 
 fn parse_with_fixed_owner(plan: &Plan, fixed_owner: Engine) -> Vec<culprit_core::PlanInsight> {
-    let roster = Roster::new(Engine::ALL.into_iter().filter(|id| *id == plan.engine || *id == fixed_owner)).unwrap();
+    let roster = Roster::new(
+        culprit_core::builtin_roster()
+            .engines()
+            .map(culprit_core::ResolvedEngine::id)
+            .filter(|id| *id == plan.engine || *id == fixed_owner),
+    )
+    .unwrap();
     let reader = crate::PlanRoster::new(&roster, &[crate::PlanFormat::Culprit]);
     let result = reader.parse(&serde_json::to_string(plan).unwrap(), None, |_, _| {}).unwrap();
     result.insights.unwrap().items
@@ -313,10 +319,13 @@ fn plan_policy_f64_eager_spool() {
     let admitted = reader.parse(&serde_json::to_string(&plan).unwrap(), None, |_, _| {}).unwrap();
     assert_eq!(admitted.root.kind, NodeKind::Spool);
     assert!(!admitted.insights.unwrap().items.iter().any(|item| item.rule == "eager-spool"));
-    assert!(!insights(&plan).iter().any(|item| item.rule == "eager-spool"));
+    assert!(!insights_in(crate::fixture_plan_input(&plan)).iter().any(|item| item.rule == "eager-spool"));
 
     plan.engine = Engine::Mssql;
-    assert!(!insights(&plan).iter().any(|item| item.rule == "eager-spool"), "a label cannot supply the native fact");
+    assert!(
+        !insights_in(crate::fixture_plan_input(&plan)).iter().any(|item| item.rule == "eager-spool"),
+        "a label cannot supply the native fact"
+    );
     plan.engine = Engine::Sqlite;
     plan.root.facts_mut().index_spool = Some(culprit_core::plan_facts::PlanIndexSpool::Eager);
     assert_fixed_owner_refusal(&plan, culprit_core::EngineRefusal::UnknownEngine { tag: "mssql".into() });
@@ -380,7 +389,7 @@ fn native_eager_index_spool_preserves_its_advice_bytes() {
         for items in [
             plan.insights.unwrap().items,
             saved.insights.unwrap().items,
-            insights(&crate::parse_plan(SHOWPLAN).unwrap()),
+            insights_in(crate::fixture_plan_input(&crate::parse_plan(SHOWPLAN).unwrap())),
         ] {
             let actual = items.iter().find(|item| item.rule == "eager-spool").unwrap();
             assert_eq!(serde_json::to_vec(&actual).unwrap(), expected);

@@ -65,9 +65,10 @@ impl OtherWait {
     }
 
     fn name(&self, snapshot: &Snapshot) -> String {
-        self.native_name
-            .clone()
-            .unwrap_or_else(|| culprit_core::waits::category_info(self.meaning.class().key(), snapshot.server.engine).0)
+        self.native_name.clone().unwrap_or_else(|| {
+            let access = crate::compatibility_access(snapshot.server.engine);
+            culprit_core::waits::category_info_in(self.meaning.class().key(), access.profile()).0
+        })
     }
 }
 

@@ -81,10 +81,18 @@ fn build(
     top_queries: usize,
     admitted: Option<(EngineAccess, CheckPlans<'_>)>,
 ) -> culprit_core::Result<Digest> {
-    let (board, profile) = match admitted {
-        Some((engine, plans)) => (crate::dashboard_in(report, engine, plans)?, engine.profile()),
-        None => (crate::dashboard(report), report.snapshot.server.engine.spec()),
+    let builtin;
+    let (engine, plans) = match admitted {
+        Some(inputs) => inputs,
+        None => {
+            builtin = culprit_core::builtin_roster();
+            let owner = builtin.require(&report.snapshot.server.engine)?;
+            (EngineAccess::admitted(owner), culprit_core::CheckEngines::Admitted(&builtin).plans())
+        }
     };
+    let board = crate::dashboard_in(report, engine, plans)?;
+    let profile = engine.profile();
+    let advice = crate::index_advice_in(report, engine, plans)?;
     let previous_at = baseline.as_ref().map(|(reference, _)| reference.taken_at.clone());
     let day = report.snapshot.workload.as_ref().and_then(day_over_day);
     let active: Vec<&Finding> = report.findings.iter().filter(|f| f.is_actionable()).collect();
@@ -159,7 +167,7 @@ fn build(
         top: grouped(&active, top),
         findings: report.findings.iter().filter(|f| !f.inactive).map(|f| item(f, None)).collect(),
         top_queries: heaviest_queries(report, &active, top_queries, profile),
-        index_advice: Some(index_advice(report, &active, top)),
+        index_advice: Some(index_advice(&advice, &active, top)),
         deadlocks: Some(deadlocks(report, previous_at.as_deref(), top)),
     })
 }
@@ -230,8 +238,7 @@ fn heaviest_queries(report: &Report, active: &[&Finding], n: usize, profile: &Pr
 /// The index advisor's plan, capped at `top` per list, with Azure SQL's own recommendations after it: only those its
 /// tuning check kept as findings, which it already set aside when the optimizer asks for the same index, an index
 /// already serves it, or another finding already says to drop it.
-fn index_advice(report: &Report, active: &[&Finding], top: usize) -> DigestIndexAdvice {
-    let advice = crate::index_advice(report);
+fn index_advice(advice: &culprit_core::IndexAdvice, active: &[&Finding], top: usize) -> DigestIndexAdvice {
     let mut create: Vec<DigestIndexCreate> = advice
         .candidates
         .iter()

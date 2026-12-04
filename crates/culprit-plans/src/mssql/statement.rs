@@ -7,7 +7,11 @@ use culprit_core::{
 
 pub fn statement_from_prefix(context: &CachedStatementContext, prefix: Option<&str>) -> DefinitionPayload {
     match native_statement_from_prefix(context, prefix) {
-        Ok(statement) => DefinitionPayload::sql(&statement, Engine::Mssql),
+        Ok(statement) => {
+            let roster = culprit_core::builtin_roster();
+            let owner = roster.require(&Engine::Mssql).expect("SQL Server is a built-in engine");
+            DefinitionPayload::sql_with_grammar(&statement, owner.grammar())
+        }
         Err(reason) => DefinitionPayload::Unavailable { reason },
     }
 }

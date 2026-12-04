@@ -11,7 +11,10 @@ fn input_plan(input: Option<RelationalInput>, estimate: f64, output: f64) -> Pla
 }
 
 fn estimate_concern(plan: &Plan) -> PlanInsight {
-    insights(plan).into_iter().find(|insight| insight.rule == "misestimate").expect("measured mismatch")
+    insights_in(crate::fixture_plan_input(plan))
+        .into_iter()
+        .find(|insight| insight.rule == "misestimate")
+        .expect("measured mismatch")
 }
 
 #[test]
@@ -26,7 +29,7 @@ fn native_kinds_share_the_recorded_comparison_without_a_one_row_story_or_duplica
         assert_eq!(concern.title, "Expected 100 rows from @input, got 10K (100× more)");
         assert!(concern.fix_sql.is_none());
         assert!(!concern.detail.contains("single row"));
-        assert!(!insights(&plan).iter().any(|insight| insight.rule == "table-variable"));
+        assert!(!insights_in(crate::fixture_plan_input(&plan)).iter().any(|insight| insight.rule == "table-variable"));
     }
 }
 
@@ -57,7 +60,11 @@ fn a_low_estimate_without_recorded_execution_is_not_a_proven_input_problem() {
     plan.kind = PlanKind::Estimated;
     plan.root.act_rows = None;
     plan.root.act_executions = None;
-    assert!(!insights(&plan).iter().any(|insight| matches!(insight.rule.as_str(), "misestimate" | "table-variable")));
+    assert!(
+        !insights_in(crate::fixture_plan_input(&plan))
+            .iter()
+            .any(|insight| matches!(insight.rule.as_str(), "misestimate" | "table-variable"))
+    );
 }
 
 #[test]
@@ -65,10 +72,10 @@ fn filtered_input_and_repeated_operator_executions_do_not_become_an_input_size_c
     let input = RelationalInput { kind: Kind::TableValuedParameter, provenance: Provenance::NativeParameterMetadata };
     let mut filtered = input_plan(Some(input), 100.0, 100.0);
     filtered.root.rows_read = Some(10_000.0);
-    assert!(!insights(&filtered).iter().any(|insight| insight.rule == "misestimate"));
+    assert!(!insights_in(crate::fixture_plan_input(&filtered)).iter().any(|insight| insight.rule == "misestimate"));
     let mut repeated = input_plan(Some(input), 100.0, 10_000.0);
     repeated.root.act_executions = Some(100.0);
-    assert!(!insights(&repeated).iter().any(|insight| insight.rule == "misestimate"));
+    assert!(!insights_in(crate::fixture_plan_input(&repeated)).iter().any(|insight| insight.rule == "misestimate"));
     let input = input_plan(Some(input), 100.0, 10_000.0).root;
     let mut result = measured(0, "Stream Aggregate", NodeKind::Aggregate, 1.0, 1.0, 1.0);
     result.children = vec![input];
@@ -173,8 +180,11 @@ fn convenience_rows_read_missing_actuals_partial_workers_or_invalid_counts_do_no
             _ => unreachable!(),
         }
         assert!(
-            super::super::relational_inputs::AccessComparison::from_node(&super::super::Cx::new(&plan), &plan.root)
-                .is_none(),
+            super::super::relational_inputs::AccessComparison::from_node(
+                &super::super::Cx::from_input(crate::fixture_plan_input(&plan)),
+                &plan.root
+            )
+            .is_none(),
             "{missing}"
         );
         if missing != "zero-executions" {
@@ -212,14 +222,16 @@ fn healthy_large_filtered_or_unmeasured_tvp_inputs_do_not_create_a_cardinality_d
     estimated.root.act_executions = None;
     for plan in [healthy, filtered, estimated] {
         assert!(
-            !insights(&plan).iter().any(|insight| matches!(insight.rule.as_str(), "misestimate" | "table-variable"))
+            !insights_in(crate::fixture_plan_input(&plan))
+                .iter()
+                .any(|insight| matches!(insight.rule.as_str(), "misestimate" | "table-variable"))
         );
     }
     let mut limited = access_plan(10_000.0, 10.0, 10_000.0, 10.0);
     let mut top = measured(0, "Top", NodeKind::Other, 10.0, 10.0, 1.0);
     top.children = vec![limited.root];
     limited.root = top;
-    assert!(!insights(&limited).iter().any(|insight| insight.rule == "misestimate"));
+    assert!(!insights_in(crate::fixture_plan_input(&limited)).iter().any(|insight| insight.rule == "misestimate"));
 }
 
 #[test]
@@ -234,8 +246,10 @@ fn relational_input_filter_and_spool_evidence_never_produce_direct_table_ddl() {
         let mut plan = input_plan(Some(input), 100.0, 100.0);
         plan.root.rows_read = Some(100_000.0);
         plan.root.predicate = Some("[value]=(42)".into());
-        let filtered =
-            insights(&plan).into_iter().find(|insight| insight.rule == "scan-filter").expect("observed selective scan");
+        let filtered = insights_in(crate::fixture_plan_input(&plan))
+            .into_iter()
+            .find(|insight| insight.rule == "scan-filter")
+            .expect("observed selective scan");
         assert!(filtered.fix_sql.is_none());
         assert_eq!(filtered.fix, statistics::relational_input_advice(input.kind, "@input"));
         let mut spool = measured(0, "Index Spool", NodeKind::Spool, 100.0, 100.0, 1.0);
@@ -243,7 +257,7 @@ fn relational_input_filter_and_spool_evidence_never_produce_direct_table_ddl() {
         spool.facts_mut().index_spool = Some(culprit_core::plan_facts::PlanIndexSpool::Eager);
         spool.seek_predicate = Some("[value]=(42)".into());
         spool.children = vec![plan.root];
-        let concern = insights(&actual(Engine::Mssql, spool, 400.0))
+        let concern = insights_in(crate::fixture_plan_input(&actual(Engine::Mssql, spool, 400.0)))
             .into_iter()
             .find(|insight| insight.rule == "eager-spool")
             .unwrap();
@@ -253,7 +267,7 @@ fn relational_input_filter_and_spool_evidence_never_produce_direct_table_ddl() {
 }
 
 fn access_concern(plan: &Plan) -> PlanInsight {
-    insights(plan)
+    insights_in(crate::fixture_plan_input(plan))
         .into_iter()
         .find(|insight| insight.rule == "relational-input-access")
         .expect("recorded underestimated access")
@@ -278,7 +292,7 @@ fn accurate_output_does_not_hide_offsetting_access_and_selectivity_errors() {
     assert!(concern.fix.contains(&t!("insight.misestimate.fix.tvp", table = "@input")));
     assert!(concern.fix_sql.is_none());
     assert_eq!(concern.verify, t!("insight.relational_input.verify"));
-    assert!(!insights(&plan).iter().any(|insight| insight.rule == "misestimate"));
+    assert!(!insights_in(crate::fixture_plan_input(&plan)).iter().any(|insight| insight.rule == "misestimate"));
 }
 
 #[test]
@@ -303,7 +317,9 @@ fn inner_loop_access_is_compared_across_its_actual_executions_not_its_outer_row_
         actual = "100"
     )));
     plan.root.children[1].facts_mut().access_rows.as_mut().unwrap().actual_total = Some(10_000.0);
-    assert!(!insights(&plan).iter().any(|insight| insight.rule == "relational-input-access"));
+    assert!(
+        !insights_in(crate::fixture_plan_input(&plan)).iter().any(|insight| insight.rule == "relational-input-access")
+    );
 }
 
 #[test]
@@ -326,7 +342,11 @@ fn unknown_or_other_native_input_kinds_never_borrow_tvp_advice() {
     let mut ordinary_table = access_plan(100.0, 100.0, 100.0, 10_000.0);
     ordinary_table.root.object = Some("dbo.orders".into());
     ordinary_table.root.facts_mut().relational_input = None;
-    assert!(!insights(&ordinary_table).iter().any(|insight| insight.rule == "relational-input-access"));
+    assert!(
+        !insights_in(crate::fixture_plan_input(&ordinary_table))
+            .iter()
+            .any(|insight| insight.rule == "relational-input-access")
+    );
 }
 
 #[test]
@@ -358,7 +378,12 @@ fn estimated_missing_partial_worker_or_non_access_evidence_cannot_authorize_the_
             "inconsistent-output" => plan.root.act_rows = Some(20_000.0),
             _ => unreachable!(),
         }
-        assert!(!insights(&plan).iter().any(|insight| insight.rule == "relational-input-access"), "{missing}");
+        assert!(
+            !insights_in(crate::fixture_plan_input(&plan))
+                .iter()
+                .any(|insight| insight.rule == "relational-input-access"),
+            "{missing}"
+        );
     }
 }
 
@@ -366,12 +391,18 @@ fn estimated_missing_partial_worker_or_non_access_evidence_cannot_authorize_the_
 fn healthy_access_and_fewer_accesses_under_top_do_not_become_underestimation_findings() {
     for (estimated, actual) in [(10_000.0, 10_000.0), (10_000.0, 50_000.0), (10.0, 99.0)] {
         let plan = access_plan(1.0, 1.0, estimated, actual);
-        assert!(!insights(&plan).iter().any(|insight| insight.rule == "relational-input-access"));
+        assert!(
+            !insights_in(crate::fixture_plan_input(&plan))
+                .iter()
+                .any(|insight| insight.rule == "relational-input-access")
+        );
     }
     let mut top = measured(0, "Top", NodeKind::Other, 1.0, 1.0, 1.0);
     top.children = vec![access_plan(100.0, 1.0, 10_000.0, 1.0).root];
     let plan = actual(Engine::Mssql, top, 400.0);
-    assert!(!insights(&plan).iter().any(|insight| insight.rule == "relational-input-access"));
+    assert!(
+        !insights_in(crate::fixture_plan_input(&plan)).iter().any(|insight| insight.rule == "relational-input-access")
+    );
 }
 
 #[test]
@@ -379,7 +410,9 @@ fn only_the_output_insight_that_already_covers_this_native_access_suppresses_it(
     let plan = access_plan(100.0, 10_000.0, 100.0, 10_000.0);
     let output = estimate_concern(&plan);
     assert!(output.detail.contains(&t!("insight.relational_input.access_volume")));
-    assert!(!insights(&plan).iter().any(|insight| insight.rule == "relational-input-access"));
+    assert!(
+        !insights_in(crate::fixture_plan_input(&plan)).iter().any(|insight| insight.rule == "relational-input-access")
+    );
 
     let mut independent = measured(2, "Table Scan", NodeKind::Scan, 1.0, 10_000.0, 1.0);
     independent.object = Some("dbo.orders".into());
@@ -404,7 +437,7 @@ fn an_output_concern_omitted_by_its_bound_does_not_hide_an_unexplained_access_mi
         })
         .collect();
     let plan = actual(Engine::Mssql, root, 400.0);
-    let concerns = insights(&plan);
+    let concerns = insights_in(crate::fixture_plan_input(&plan));
     let output: Vec<_> = concerns.iter().filter(|concern| concern.rule == "misestimate").collect();
     assert_eq!(output.len(), 2);
     assert!(output.iter().all(|concern| concern.nodes != vec![3]));
@@ -447,7 +480,7 @@ fn unavailable_output_estimates_never_supply_placeholder_selectivity() {
                 .contains(&t!("insight.relational_input_access.estimated_output_unavailable", actual = "100"))
         );
         assert!(concern.fix.starts_with(&t!("insight.relational_input.investigate_both")));
-        assert!(!insights(&plan).iter().any(|insight| insight.rule == "misestimate"));
+        assert!(!insights_in(crate::fixture_plan_input(&plan)).iter().any(|insight| insight.rule == "misestimate"));
         if let Some(expected) = &expected_detail {
             assert_eq!(&concern.detail, expected, "an unavailable estimate must not alter the comparison");
         } else {
@@ -554,12 +587,21 @@ fn incomplete_output_cannot_relax_native_access_authority_or_contradiction_guard
             "output-measurement-exceeds-access" => plan.root.act_rows = Some(10_001.0),
             _ => unreachable!(),
         }
-        assert!(!insights(&plan).iter().any(|insight| insight.rule == "relational-input-access"), "{issue}");
+        assert!(
+            !insights_in(crate::fixture_plan_input(&plan))
+                .iter()
+                .any(|insight| insight.rule == "relational-input-access"),
+            "{issue}"
+        );
     }
 
     let mut healthy = access_plan(100.0, 100.0, 10_000.0, 10_000.0);
     healthy.root.act_rows = None;
-    assert!(!insights(&healthy).iter().any(|insight| insight.rule == "relational-input-access"));
+    assert!(
+        !insights_in(crate::fixture_plan_input(&healthy))
+            .iter()
+            .any(|insight| insight.rule == "relational-input-access")
+    );
 }
 
 #[test]
@@ -613,7 +655,10 @@ fn set_conversion(plan: &mut Plan, expression: &str) {
 }
 
 fn conversion_concern(plan: &Plan) -> PlanInsight {
-    insights(plan).into_iter().find(|insight| insight.rule == "implicit-conversion").expect("native column conversion")
+    insights_in(crate::fixture_plan_input(plan))
+        .into_iter()
+        .find(|insight| insight.rule == "implicit-conversion")
+        .expect("native column conversion")
 }
 
 fn with_conversion_peer(mut plan: Plan, mut peer: PlanNode) -> Plan {
@@ -635,7 +680,7 @@ fn converted_tvp_columns_receive_structured_type_advice_without_a_cardinality_st
         assert_eq!(concern.verify, t!("insight.implicit_conversion.verify_tvp"));
         assert!(concern.fix_sql.is_none());
         assert!(plan.root.misestimates().is_empty(), "accurate large input does not establish a cardinality problem");
-        assert!(!insights(&plan).iter().any(|insight| insight.rule == "misestimate"));
+        assert!(!insights_in(crate::fixture_plan_input(&plan)).iter().any(|insight| insight.rule == "misestimate"));
     }
 }
 
@@ -740,7 +785,7 @@ fn direct_native_equalities_bind_the_tvp_counterpart_without_reassigning_the_con
         ),
     ] {
         let plan = counterpart_plan(expression);
-        let evidence = conversion_evidence(&plan).unwrap();
+        let evidence = conversion_evidence_in(crate::fixture_plan_input(&plan)).unwrap();
         let advice = MismatchAdvice::from_evidence(&evidence);
         let MismatchAdvice::TableValuedParameterCounterpart {
             input,
@@ -772,7 +817,7 @@ fn direct_native_equalities_bind_the_tvp_counterpart_without_reassigning_the_con
             ))
         );
         assert!(concern.fix_sql.is_none());
-        assert!(!insights(&plan).iter().any(|insight| insight.rule == "misestimate"));
+        assert!(!insights_in(crate::fixture_plan_input(&plan)).iter().any(|insight| insight.rule == "misestimate"));
     }
 }
 
@@ -789,7 +834,7 @@ fn neutral_conversion_verdicts_retain_proved_tvp_roles_and_their_qualified_conse
             plan.root.children[1].kind = NodeKind::Seek;
             plan.root.children[1].op = "Index Seek".into();
         }
-        let evidence = conversion_evidence(&plan).unwrap();
+        let evidence = conversion_evidence_in(crate::fixture_plan_input(&plan)).unwrap();
         assert_eq!(evidence.effect(), effect);
         let summary = t!(
             "insight.implicit_conversion.summary_tvp_counterpart",
@@ -834,7 +879,9 @@ fn explicit_or_scalar_value_conversion_does_not_become_a_tvp_type_mismatch() {
     {
         let mut plan = converted_tvp_plan();
         set_conversion(&mut plan, expression);
-        assert!(!insights(&plan).iter().any(|insight| insight.rule == "implicit-conversion"));
+        assert!(
+            !insights_in(crate::fixture_plan_input(&plan)).iter().any(|insight| insight.rule == "implicit-conversion")
+        );
     }
 }
 
@@ -871,7 +918,7 @@ fn the_complete_native_as_reference_must_be_plain_and_belong_to_the_same_tvp() {
 }
 
 fn has_counterpart_advice(plan: &Plan) -> bool {
-    conversion_evidence(plan).is_some_and(|evidence| {
+    conversion_evidence_in(crate::fixture_plan_input(plan)).is_some_and(|evidence| {
         matches!(MismatchAdvice::from_evidence(&evidence), MismatchAdvice::TableValuedParameterCounterpart { .. })
     })
 }

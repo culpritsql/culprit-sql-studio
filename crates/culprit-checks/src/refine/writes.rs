@@ -154,7 +154,10 @@ impl Rule {
         access: Option<culprit_core::EngineAccess>,
         plans: Option<culprit_core::CheckPlans<'_>>,
     ) -> Vec<RefinementDecision> {
-        let profile = access.map_or_else(|| s.server.engine.spec(), culprit_core::EngineAccess::profile);
+        let profile = access.map_or_else(
+            || crate::compatibility_access(s.server.engine).profile(),
+            culprit_core::EngineAccess::profile,
+        );
         let grammar = profile.grammar();
         let mut trace = Vec::new();
         let mut joined = BTreeSet::new();

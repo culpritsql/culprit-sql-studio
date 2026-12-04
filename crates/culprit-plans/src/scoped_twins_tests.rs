@@ -5,8 +5,7 @@ use culprit_core::{
 use serde::Serialize;
 
 use crate::{
-    export,
-    insights::{self, PlanRunContext},
+    export, insights,
     view::{self, StepShare},
 };
 
@@ -40,16 +39,6 @@ fn same_bytes(scoped: impl Serialize, legacy: impl Serialize, api: &str, engine:
     assert_eq!(serde_json::to_vec(&scoped).unwrap(), serde_json::to_vec(&legacy).unwrap(), "{api}: {engine}");
 }
 
-fn run_values(runs: &PlanRunContext) -> impl Serialize {
-    (
-        runs.reads_per_execution,
-        runs.rows_handled_per_execution,
-        runs.times.as_ref().map(|t| (t.mean_time_ms, t.executions, t.total_time_ms, t.max_time_ms)),
-        runs.writes_rows,
-        runs.read_unit,
-    )
-}
-
 fn hottest(found: Option<(&culprit_core::PlanNode, StepShare)>) -> Option<(u32, f64, Option<f64>)> {
     found.map(|(node, share)| {
         let own = match share {
@@ -78,91 +67,67 @@ fn unrelated_insight(node_id: u32) -> PlanInsight {
     }
 }
 
-fn compare_presentation(view: PlanView<'_>, snapshot: ResolvedSnapshot<'_>, query: &QueryStat) {
+fn check_presentation(view: PlanView<'_>, snapshot: ResolvedSnapshot<'_>, query: &QueryStat) {
     let plan = view.wire();
-    let engine = view.id();
     let runs = insights::WorkloadPlan::open(view, snapshot, query).unwrap();
-    let raw_runs = PlanRunContext::from_query(plan, query);
-    same_bytes(run_values(runs.context()), run_values(&raw_runs), "run context", engine);
-    same_bytes(export::shares_note_in(view, Some(&runs)), export::shares_note(plan, Some(query)), "share note", engine);
-    same_bytes(
-        export::shares_note_in(view, None),
-        export::shares_note_standalone(plan),
-        "standalone share note",
-        engine,
-    );
-    for node in plan.nodes() {
-        same_bytes(
-            export::no_share_reason_in(view, node, Some(&runs)),
-            export::no_share_reason(plan, node, Some(query)),
-            "missing share",
-            engine,
-        );
-        same_bytes(
-            export::finding_no_share_reason_in(view, node, Some(&runs)),
-            export::finding_no_share_reason(plan, node, Some(query)),
-            "finding missing share",
-            engine,
-        );
+    let display = view::with_insights_in(view, &runs).unwrap();
+    let measurement = display.query.unwrap();
+    assert_eq!(measurement.query_id, query.id);
+    assert_eq!(measurement.plan_id, query.plan_id);
+    assert_eq!(runs.context().read_unit, snapshot.engine().plan_policy().read_unit());
+    assert_eq!(display.kind, plan.kind);
+    assert_eq!(display.cost_note, export::shares_note_in(view, Some(&runs)));
+    for (node, displayed) in plan.nodes().into_iter().zip(&display.nodes) {
+        assert_eq!(node.id, displayed.id);
+        assert_eq!(displayed.no_share_reason, export::no_share_reason_in(view, node, Some(&runs)));
+        assert_eq!(displayed.finding_no_share_reason, export::finding_no_share_reason_in(view, node, Some(&runs)));
     }
-
-    let insights = insights::insight_set_in(view);
-    for insight in &insights.insights().items {
-        same_bytes(insights.stated_share(insight), crate::insights::stated_share(plan, insight), "impact", engine);
-    }
-    same_bytes(hottest(view::hottest_step_in(view)), hottest(view::hottest_step(plan)), "hottest step", engine);
-    same_bytes(view::plan_type_schema_in(view), view::plan_type_schema(plan), "type schema", engine);
-    same_bytes(view::plan_view_resolved(view), view::plan_view_standalone(plan), "standalone view", engine);
-    let mut raw = plan.clone();
-    view::present_progress_plan(&mut raw);
-    same_bytes(Some(view::present_progress_plan_in(view)), raw.view, "progress", engine);
+    let standalone = view::plan_view_resolved(view);
+    assert!(standalone.query.is_none());
+    assert_eq!(standalone.cost_note, export::shares_note_in(view, None));
+    assert_eq!(standalone.nodes.len(), plan.nodes().len());
+    let progress = view::present_progress_plan_in(view);
+    assert_eq!(progress.kind, PlanKind::Estimated);
+    assert!(progress.actual.is_none());
     let marks = Default::default();
-    assert_eq!(
-        export::svg::diagram_in(view, &marks, Some(plan.root.id), "Plan", "plan"),
-        export::svg::diagram(plan, &marks, Some(plan.root.id), "Plan", "plan"),
-        "diagram: {engine}"
-    );
-    same_bytes(crate::redact_plan_in(view), crate::redact_plan(plan), "redacted plan", engine);
-    assert_eq!(insights::retained_parameter_mechanism_in(view), insights::retained_parameter_mechanism(plan));
-    let statistics = |s: insights::StaleIndexStatistics| (s.table, s.columns, s.indexes, s.table_rows);
-    same_bytes(
-        insights::stale_index_statistics_in(view).map(statistics),
-        insights::stale_index_statistics(plan).map(statistics),
-        "index statistics",
-        engine,
-    );
+    let diagram = export::svg::diagram_in(view, &marks, Some(plan.root.id), "Plan", "plan");
+    assert!(diagram.contains("<svg"));
+    let redacted = crate::redact_plan_in(view);
+    assert_eq!(redacted.engine, view.id());
+    assert_eq!(redacted.root.id, plan.root.id);
 }
 
 #[test]
-fn admitted_comparisons_preserve_saved_words_for_same_and_mixed_owners() {
+fn admitted_comparisons_keep_same_and_mixed_owner_costs_distinct() {
     let roster = builtin_roster();
     let demos = demos();
     let first = |snapshot: &Snapshot| snapshot.queries().iter().find_map(|query| query.plan.clone()).unwrap();
     let other = first(&demos[1]);
-    let context = crate::CompareContext::default();
     for snapshot in &demos {
         let plan = first(snapshot);
         for counterpart in [&plan, &other] {
             let a = PlanView::resolve(&plan, &roster).unwrap();
             let b = PlanView::resolve(counterpart, &roster).unwrap();
-            same_bytes(
-                crate::compare_plans_in(a, "A", b, "B", crate::CompareCatalogs::default(), &roster).unwrap(),
-                crate::compare_plans(&plan, "A", counterpart, "B", &context),
-                "comparison",
-                plan.engine,
-            );
+            let diff = crate::compare_plans_in(a, "A", b, "B", crate::CompareCatalogs::default(), &roster).unwrap();
+            assert_eq!(diff.comparable, a.id() == b.id());
+            if std::ptr::eq(&plan, counterpart) {
+                assert!(diff.same_shape);
+            }
+            if a.id() != b.id() {
+                assert!(diff.cost_ratio.is_none());
+            }
         }
     }
 }
 
 #[test]
-fn scoped_presentation_twins_preserve_demo_plan_output() {
+fn scoped_presentation_keeps_demo_plan_and_workload_ownership() {
     let roster = builtin_roster();
     for snapshot in demos() {
         let mut count = 0;
         for query in snapshot.queries() {
             if let Some(plan) = &query.plan {
-                compare_presentation(
+                check_presentation(
                     PlanView::resolve(plan, &roster).unwrap(),
                     ResolvedSnapshot::resolve(&snapshot, &roster).unwrap(),
                     query,
@@ -186,7 +151,6 @@ fn scoped_type_schema_twin_renderers_keep_the_recorded_refusal_wording() {
     let roster = builtin_roster();
     let words = view::plan_type_schema_in(PlanView::resolve(&plan, &roster).unwrap()).unwrap();
     assert_eq!(words.summary, culprit_core::t!("view.plan_type_schema.restricted"));
-    same_bytes(Some(words), view::plan_type_schema(&plan), "recorded type schema", plan.engine);
 
     let mut foreign = scan_plan(Engine::Postgres, "public.orders", 1.0);
     foreign.facts_mut().current_type_schema = plan.facts().current_type_schema.clone();
@@ -197,47 +161,35 @@ fn scoped_type_schema_twin_renderers_keep_the_recorded_refusal_wording() {
         Some(culprit_core::EngineRefusal::UnknownEngine { tag: "mssql".into() })
     );
     let admitted = PlanView::resolve(&foreign, &roster).unwrap();
-    assert_eq!(view::plan_type_schema(&foreign).unwrap().summary, culprit_core::t!("view.plan_type_schema.restricted"));
     assert!(view::plan_type_schema_in(admitted).is_none());
     assert!(view::plan_view_resolved(admitted).current_type_schema.is_none());
 }
 
 #[test]
-fn scoped_catalog_twins_preserve_demo_plan_output() {
+fn scoped_catalog_marks_preserve_workload_slots_and_plan_owners() {
     let roster = builtin_roster();
     for snapshot in demos() {
         let admitted = ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
-        let mut legacy_workload = snapshot.clone();
-        insights::mark_snapshot(&mut legacy_workload);
-        let mut legacy_keys = snapshot.clone();
-        insights::mark_snapshot_keys(&mut legacy_keys);
-        let scoped_workload = insights::mark_snapshot_in(admitted).unwrap();
-        let scoped_keys = insights::mark_snapshot_keys_in(admitted).unwrap();
-        assert_eq!(scoped_workload.len(), snapshot.queries().len());
-        assert_eq!(scoped_keys.len(), snapshot.queries().len());
+        let workload = insights::mark_snapshot_in(admitted).unwrap();
+        let keys = insights::mark_snapshot_keys_in(admitted).unwrap();
+        assert_eq!(workload.len(), snapshot.queries().len());
+        assert_eq!(keys.len(), snapshot.queries().len());
         for (index, query) in snapshot.queries().iter().enumerate() {
-            same_bytes(
-                &scoped_workload[index],
-                &legacy_workload.queries()[index].plan,
-                "workload plan catalog",
-                snapshot.server.engine,
-            );
-            same_bytes(&scoped_keys[index], &legacy_keys.queries()[index].plan, "plan keys", snapshot.server.engine);
+            assert_eq!(workload[index].is_some(), query.plan.is_some());
+            assert_eq!(keys[index].is_some(), query.plan.is_some());
             let Some(plan) = &query.plan else { continue };
             let view = PlanView::resolve(plan, &roster).unwrap();
-            let mut legacy = plan.clone();
-            insights::mark_plan(&mut legacy, &snapshot);
-            same_bytes(
-                insights::mark_plan_in(view, admitted).unwrap(),
-                legacy,
-                "independent plan catalog",
-                plan.engine,
+            let detached = insights::mark_plan_in(view, admitted).unwrap();
+            let mut query_mark = plan.clone();
+            insights::mark_query_in(&mut query_mark, &query.text, view.policy()).unwrap();
+            for plan in [&detached, &query_mark, workload[index].as_ref().unwrap(), keys[index].as_ref().unwrap()] {
+                assert_eq!(plan.engine, view.id());
+                assert_eq!(plan.root.id, view.wire().root.id);
+            }
+            assert_eq!(
+                workload[index].as_ref().unwrap().facts().statistics_maintenance,
+                query_mark.facts().statistics_maintenance,
             );
-            let mut legacy = plan.clone();
-            let mut scoped = plan.clone();
-            insights::mark_query(&mut legacy, &query.text);
-            insights::mark_query_in(&mut scoped, &query.text, view.policy()).unwrap();
-            same_bytes(scoped, legacy, "query mark", plan.engine);
         }
     }
 }
@@ -261,9 +213,6 @@ fn mixed_owner_catalog_uses_the_snapshot_and_the_plans_own_native_policy() {
     assert_eq!(scoped.engine, Engine::Mssql);
     assert_eq!(scoped.facts().statistics_maintenance.as_deref(), Some("UPDATE STATISTICS"));
     assert!(scoped.root.facts().table_indexes.is_none(), "a detached plan has no catalog association");
-    let mut legacy = plan.clone();
-    insights::mark_plan(&mut legacy, &snapshot);
-    same_bytes(scoped, legacy, "mixed-owner catalog", plan.engine);
 
     let foreign_policy = admitted.engine().plan_policy();
     let before = serde_json::to_vec(&plan).unwrap();
@@ -308,9 +257,8 @@ fn report_plan_catalog_requires_the_selected_row_and_same_owner() {
     assert!(detached.root.facts().table_indexes.is_none());
     let fetched = insights::mark_report_plan_in(view, admitted, row).unwrap();
     assert!(fetched.root.props.contains_key(insights::TABLE_INDEXES));
-    let mut previous = plan.clone();
-    insights::mark_plan(&mut previous, &snapshot);
-    same_bytes(&fetched, &previous, "selected report catalog", Engine::Postgres);
+    assert_eq!(fetched.engine, Engine::Postgres);
+    assert_eq!(fetched.root.id, plan.root.id);
 
     let copied = row.clone();
     let foreign = scan_plan(Engine::Yugabyte, "public.orders", 1.0);
@@ -502,7 +450,6 @@ fn hottest_estimated_step_uses_the_plans_work_threshold() {
         let admitted = PlanView::resolve(&plan, &roster).unwrap();
         let share = hottest(view::hottest_step_in(admitted));
         assert_eq!(share, expected.map(|share| (plan.root.id, share, None)), "{engine}");
-        same_bytes(share, hottest(view::hottest_step(&plan)), "estimated share", engine);
     }
 }
 
@@ -525,7 +472,6 @@ fn timed_plan_shows_measured_work_and_owner_triggers_while_progress_shows_estima
     assert_eq!(displayed.nodes[0].own_ms, Some(20.0));
     let triggers = &displayed.actual.as_ref().unwrap().triggers;
     assert_eq!(triggers.iter().map(|trigger| trigger.name.as_str()).collect::<Vec<_>>(), ["audit_orders"]);
-    same_bytes(displayed, view::plan_view_standalone(&plan), "actual layout", plan.engine);
     let progress = view::present_progress_plan_in(admitted);
     assert_eq!(progress.kind, PlanKind::Estimated);
     assert_eq!(progress.hottest_cost, Some(plan.root.id));
@@ -540,10 +486,6 @@ fn timed_plan_shows_measured_work_and_owner_triggers_while_progress_shows_estima
     let displayed = view::plan_view_resolved(admitted);
     assert_eq!(displayed.hottest_time, Some(unsupported.root.id));
     assert!(displayed.actual.as_ref().unwrap().triggers.is_empty());
-    same_bytes(displayed, view::plan_view_standalone(&unsupported), "actual layout", unsupported.engine);
-
-    view::present_progress_plan(&mut plan);
-    same_bytes(Some(progress), plan.view, "in-flight layout", plan.engine);
 }
 
 #[test]
@@ -561,7 +503,6 @@ fn admitted_mysql_uncosted_sort_withholds_shares_with_the_saved_wording() {
         plan.root.children.push(sort);
         let admitted = PlanView::resolve(&plan, &roster).unwrap();
         let expected = "`Sort` (using filesort) has no cost of its own in the plan, so no share is given.";
-        assert_eq!(export::shares_note_standalone(&plan).as_deref(), Some(expected));
         assert_eq!(export::shares_note_in(admitted, None).as_deref(), Some(expected));
         let displayed = view::plan_view_resolved(admitted);
         assert!(!displayed.states_shares);
@@ -636,8 +577,9 @@ fn scoped_insights_rederive_evidence_from_the_admitted_plan() {
 #[test]
 fn catalog_number_interpretation_is_declared_for_every_owner() {
     let roster = builtin_roster();
-    for id in Engine::ALL {
-        let facts = roster.require(&id).unwrap().plan_policy().catalog_numbers();
+    for owner in roster.engines() {
+        let id = owner.id();
+        let facts = owner.plan_policy().catalog_numbers();
         assert_eq!(facts.logical_table_row_estimates, id == Engine::Yugabyte, "{id}");
         assert_eq!(
             facts.parallel_settings.map(|names| (

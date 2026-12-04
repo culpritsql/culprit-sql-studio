@@ -15,7 +15,7 @@ fn disabled_plan() -> Plan {
 }
 
 fn feedback_insight(plan: &Plan) -> Option<PlanInsight> {
-    insights(plan).into_iter().find(|insight| insight.rule == MEMORY_GRANT_FEEDBACK_RULE)
+    insights_in(crate::fixture_plan_input(plan)).into_iter().find(|insight| insight.rule == MEMORY_GRANT_FEEDBACK_RULE)
 }
 
 #[test]
@@ -130,7 +130,7 @@ fn feedback_diagnosis_never_borrows_spill_impact_current_grants_or_parameter_cau
     plan.facts_mut().compile_memory_kb = Some(2_000_000.0);
     let with_spill = feedback_insight(&plan).unwrap();
     assert_eq!(serde_json::to_value(&without_spill).unwrap(), serde_json::to_value(&with_spill).unwrap());
-    assert!(insights(&plan).iter().any(|insight| insight.rule == "spill"));
+    assert!(insights_in(crate::fixture_plan_input(&plan)).iter().any(|insight| insight.rule == "spill"));
     assert!(with_spill.detail.contains("does not identify"));
     assert!(with_spill.detail.contains("harmful plan reuse"));
     assert!(with_spill.fix.contains("does not justify"));
@@ -143,11 +143,14 @@ fn shared_plan_privacy_keeps_only_the_safe_native_verdict_and_exact_measurement(
     let mut plan = disabled_plan();
     plan.raw = Some("private-native-host-query-canary".into());
     plan.statement = Some("SELECT N'private-native-constant-canary'".into());
-    let shared = crate::redact_plan(&plan);
+    let shared = crate::redact_plan_in(crate::fixture_plan(&plan));
     assert!(shared.raw.is_none());
     assert_eq!(shared.facts().memory_grant_feedback, plan.facts().memory_grant_feedback);
     assert!(PlanMemoryGrantFeedback::disabled_in(&shared).is_some());
     let encoded = serde_json::to_string(&feedback_insight(&shared).unwrap()).unwrap();
     assert!(!encoded.contains("private-native"));
-    assert_eq!(serde_json::to_value(crate::redact_plan(&shared)).unwrap(), serde_json::to_value(shared).unwrap());
+    assert_eq!(
+        serde_json::to_value(crate::redact_plan_in(crate::fixture_plan(&shared))).unwrap(),
+        serde_json::to_value(shared).unwrap()
+    );
 }

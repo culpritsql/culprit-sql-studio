@@ -13,7 +13,10 @@ fn local_partition() -> SourcePartition {
     }
 }
 fn original(qualified: bool) -> Frame {
-    let mut waiter = activity_observation(DefinitionPayload::sql("SELECT id FROM orders", Engine::Postgres));
+    let mut waiter = activity_observation(DefinitionPayload::sql_with_grammar(
+        "SELECT id FROM orders",
+        culprit_core::Roster::new([Engine::Postgres]).unwrap().require(&Engine::Postgres).unwrap().grammar(),
+    ));
     waiter.key = ActivityKey {
         session: NativeActivityIdentity { id: "42".into(), generation: "2020-01-01T11:00:00Z".into() },
         request: Some(NativeActivityIdentity { id: "statement".into(), generation: "2020-01-01T11:59:20Z".into() }),

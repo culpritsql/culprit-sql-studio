@@ -28,14 +28,19 @@ fn lookup_plan() -> Plan {
 }
 
 fn lookup_insight(plan: &Plan) -> PlanInsight {
-    insights(plan).into_iter().find(|insight| insight.rule == "key-lookups").expect("ordinary measured lookup work")
+    insights_in(crate::fixture_plan_input(plan))
+        .into_iter()
+        .find(|insight| insight.rule == "key-lookups")
+        .expect("ordinary measured lookup work")
 }
 
 fn assert_ordinary(plan: &Plan, case: &str) {
     let mut ordinary = plan.clone();
     ordinary.facts_mut().parameter_context = None;
-    let observed = insights(plan).into_iter().find(|insight| insight.rule == "key-lookups");
-    let expected = insights(&ordinary).into_iter().find(|insight| insight.rule == "key-lookups");
+    let observed =
+        insights_in(crate::fixture_plan_input(plan)).into_iter().find(|insight| insight.rule == "key-lookups");
+    let expected =
+        insights_in(crate::fixture_plan_input(&ordinary)).into_iter().find(|insight| insight.rule == "key-lookups");
     assert_eq!(
         serde_json::to_value(observed).unwrap(),
         serde_json::to_value(expected).unwrap(),
@@ -54,22 +59,7 @@ fn counterpart_scan(lookup: &Plan) -> Plan {
 }
 
 fn lookup_read_comparison(a: &Plan, b: &Plan) -> Option<LookupReadComparison> {
-    let saved = crate::insights::lookup_read_comparison(PlanInput::Saved(a), PlanInput::Saved(b));
-    let roster = culprit_core::builtin_roster();
-    let [a, b] = [a, b].map(|plan| PlanInput::Resolved(PlanView::resolve(plan, &roster).unwrap()));
-    let scoped = crate::insights::lookup_read_comparison(a, b);
-    let observed = |comparison: &LookupReadComparison| {
-        (
-            comparison.reused_node,
-            comparison.scan_node,
-            comparison.executions,
-            comparison.lookup_reads,
-            comparison.scan_reads,
-            comparison.compiled_runtime_equal,
-        )
-    };
-    assert_eq!(saved.as_ref().map(observed), scoped.as_ref().map(observed));
-    saved
+    crate::insights::lookup_read_comparison(crate::fixture_plan_input(a), crate::fixture_plan_input(b))
 }
 
 #[test]
@@ -221,13 +211,13 @@ fn healthy_equal_unknown_or_unbound_parameter_context_keeps_the_ordinary_lookup_
 
 #[test]
 fn unknown_parameter_facts_cannot_gain_lookup_attribution_from_any_engine_identity() {
-    for engine in Engine::ALL {
+    for engine in culprit_core::builtin_roster().engines().map(culprit_core::ResolvedEngine::id) {
         let mut plan = lookup_plan();
         plan.engine = engine;
         plan.facts_mut().parameter_context.as_mut().unwrap().parameters[0].integer_values_equal = None;
-        assert_ordinary(&plan, engine.spec().label());
+        assert_ordinary(&plan, crate::fixture_plan(&plan).policy().label());
         plan.facts_mut().parameter_context = None;
-        assert_ordinary(&plan, engine.spec().label());
+        assert_ordinary(&plan, crate::fixture_plan(&plan).policy().label());
     }
 }
 
@@ -341,7 +331,7 @@ fn original_parameter_lookup_evidence_survives_redaction_and_a_saved_plan_roundt
     plan.facts_mut().compiled_parameters = Some("@customer=9264".into());
     annotate(&mut plan);
     let original = lookup_insight(&plan);
-    let redacted = crate::redact_plan(&plan);
+    let redacted = crate::redact_plan_in(crate::fixture_plan(&plan));
     let restored: Plan = serde_json::from_value(serde_json::to_value(&redacted).unwrap()).unwrap();
     assert_eq!(serde_json::to_value(lookup_insight(&restored)).unwrap(), serde_json::to_value(&original).unwrap());
     assert_eq!(restored.root.children[1].runtime.as_ref().unwrap().logical_reads, Some(30_000.0));
@@ -357,24 +347,24 @@ fn retained_parameter_mechanism_distinguishes_cached_lookup_underestimated_seek_
 
     let lookup = lookup_plan();
     assert_eq!(
-        retained_parameter_mechanism(&lookup),
+        retained_parameter_mechanism_in(crate::fixture_plan(&lookup)),
         Some(RetainedParameterMechanism::CachedLookup { lookup_nodes: [2].into() })
     );
 
     let mut equal_int = lookup.clone();
     equal_int.facts_mut().parameter_context.as_mut().unwrap().parameters[0].integer_values_equal = Some(true);
-    assert_eq!(retained_parameter_mechanism(&equal_int), None);
+    assert_eq!(retained_parameter_mechanism_in(crate::fixture_plan(&equal_int)), None);
 
     let seek = parameterized_seek();
     assert_eq!(
-        retained_parameter_mechanism(&seek),
+        retained_parameter_mechanism_in(crate::fixture_plan(&seek)),
         Some(RetainedParameterMechanism::UnderestimatedSeek { seek_nodes: [0].into() })
     );
 
     let mut healthy_seek = seek.clone();
     healthy_seek.root.est_rows = 10_000.0;
     healthy_seek.root.facts_mut().access_rows.as_mut().unwrap().estimated_per_execution = Some(10_000.0);
-    assert_eq!(retained_parameter_mechanism(&healthy_seek), None);
+    assert_eq!(retained_parameter_mechanism_in(crate::fixture_plan(&healthy_seek)), None);
 
     let mut scan_node = measured(4, "Clustered Index Scan", NodeKind::Scan, 50_000.0, 1.0, 1.0);
     scan_node.predicate = Some("[dbo].[orders].[customer]=[@customer]".into());
@@ -392,7 +382,7 @@ fn retained_parameter_mechanism_distinguishes_cached_lookup_underestimated_seek_
         issues: vec![PlanParameterIssue::UnsupportedUse],
     });
     assert_eq!(
-        retained_parameter_mechanism(&selective_scan),
+        retained_parameter_mechanism_in(crate::fixture_plan(&selective_scan)),
         Some(RetainedParameterMechanism::CachedSelectiveScan { scan_nodes: [4].into() })
     );
 
@@ -435,11 +425,6 @@ fn retained_parameter_mechanism_distinguishes_cached_lookup_underestimated_seek_
     );
     let view = culprit_core::engines::PlanView::resolve(&foreign, &full).unwrap();
     assert_eq!(crate::insights::retained_parameter_mechanism_in(view), None);
-    assert!(
-        matches!(retained_parameter_mechanism(&foreign), Some(RetainedParameterMechanism::CachedSelectiveScan { .. })),
-        "the saved helper retains its historical behavior"
-    );
-
     for control in ["not-cached", "equal-int", "prefix-collision", "parallel", "row-goal", "estimated"] {
         let mut changed = selective_scan.clone();
         match control {
@@ -455,6 +440,6 @@ fn retained_parameter_mechanism_distinguishes_cached_lookup_underestimated_seek_
             "estimated" => changed.kind = PlanKind::Estimated,
             _ => unreachable!(),
         }
-        assert_eq!(retained_parameter_mechanism(&changed), None, "{control}");
+        assert_eq!(retained_parameter_mechanism_in(crate::fixture_plan(&changed)), None, "{control}");
     }
 }

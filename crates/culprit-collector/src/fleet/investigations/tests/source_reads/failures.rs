@@ -131,7 +131,14 @@ async fn flat_history_intent_obeys_existing_request_and_manifest_bytes_before_co
             let mut metric = prototype.clone();
             metric.completed_tasks = 1;
             metric.template_id = digest(sql.as_bytes());
-            metric.statement = DefinitionPayload::sql(&sql, culprit_core::Engine::Mssql);
+            metric.statement = DefinitionPayload::sql_with_grammar(
+                &sql,
+                culprit_core::Roster::new([culprit_core::Engine::Mssql])
+                    .unwrap()
+                    .require(&culprit_core::Engine::Mssql)
+                    .unwrap()
+                    .grammar(),
+            );
             let DefinitionPayload::Available { text, .. } = &metric.statement else { panic!() };
             assert!(text.len() <= MAX_READ_TEMPLATE_TEXT_BYTES);
             metric

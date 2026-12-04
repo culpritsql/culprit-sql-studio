@@ -154,6 +154,38 @@ impl HypotheticalIndexVerification {
 /// Compare a baseline estimated plan against a hypothetical estimated plan with virtual indexes, identifying which
 /// virtual indexes were chosen and computing the structural [`PlanDiff`].
 pub fn verify_hypothetical_index(baseline: Plan, hypothetical: Plan) -> HypotheticalIndexVerification {
+    let diff = plan_diff_named(
+        &baseline,
+        &t!("core.plan_diff.name.current"),
+        &hypothetical,
+        &t!("core.plan_diff.name.virtual_index"),
+    );
+    hypothetical_index_verification(baseline, hypothetical, diff)
+}
+
+/// Compare both plans under the roster used to obtain them.
+pub fn verify_hypothetical_index_in(
+    baseline: Plan,
+    hypothetical: Plan,
+    roster: &culprit_core::Roster,
+) -> culprit_core::Result<HypotheticalIndexVerification> {
+    let [a, b] = crate::admission::PlanRoster::new(roster, &[]).open_pair(&baseline, &hypothetical)?;
+    let catalogs = crate::CompareCatalogs::default().for_pair(a, b)?;
+    let diff = diff_for_admitted_pair(
+        a,
+        &t!("core.plan_diff.name.current"),
+        b,
+        &t!("core.plan_diff.name.virtual_index"),
+        catalogs,
+    );
+    Ok(hypothetical_index_verification(baseline, hypothetical, diff))
+}
+
+fn hypothetical_index_verification(
+    baseline: Plan,
+    hypothetical: Plan,
+    diff: PlanDiff,
+) -> HypotheticalIndexVerification {
     let mut virtual_indexes = hypothetical.facts().virtual_indexes.clone();
     if virtual_indexes.is_empty()
         && let Some(raw) =
@@ -185,12 +217,6 @@ pub fn verify_hypothetical_index(baseline: Plan, hypothetical: Plan) -> Hypothet
         }
     }
     let uses_virtual_index = !used_virtual_indexes.is_empty();
-    let diff = plan_diff_named(
-        &baseline,
-        &t!("core.plan_diff.name.current"),
-        &hypothetical,
-        &t!("core.plan_diff.name.virtual_index"),
-    );
     HypotheticalIndexVerification {
         baseline,
         hypothetical,
@@ -1077,6 +1103,20 @@ fn initial(op: &str) -> &'static str {
 }
 
 #[cfg(test)]
+pub(crate) fn fixture_diff(a: &Plan, b: &Plan) -> PlanDiff {
+    let roster = culprit_core::builtin_roster();
+    let [a, b] = [a, b].map(|plan| PlanView::resolve(plan, &roster).unwrap());
+    compare(
+        a.wire(),
+        &PlanName { inline: &t!("core.plan_diff.name.plan_a"), initial: &t!("core.plan_diff.name.plan_a_initial") },
+        b.wire(),
+        &PlanName { inline: &t!("core.plan_diff.name.plan_b"), initial: &t!("core.plan_diff.name.plan_b_initial") },
+        crate::plan_compare::ScenarioCatalogs::default(),
+        Some([a.policy(), b.policy()]),
+    )
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use culprit_core::model::{Engine, Properties};
@@ -1305,15 +1345,15 @@ mod tests {
             ("minor", seek_plan(), cheap),
             ("engines", seek_plan(), pg),
         ] {
-            out.push(format!("## {name}\n{}", said(&plan_diff(&a, &b))));
+            out.push(format!("## {name}\n{}", said(&fixture_diff(&a, &b))));
         }
-        let named = plan_diff_named(&seek_plan(), "staging", &scan(), "query 7");
+        let named = crate::fixture_diff_named(&seek_plan(), "staging", &scan(), "query 7");
         out.push(format!("## named\n{}", said(&named)));
-        let verified = verify_hypothetical_index(scan(), seek_plan());
+        let verified = verify_hypothetical_index_in(scan(), seek_plan(), &culprit_core::builtin_roster()).unwrap();
         out.push(format!("## hypothetical\n{}", said(&verified.diff)));
         // A different shape whose every change is too small to tell.
         let (a, b) = (seek_plan(), seek_plan());
-        let mut minor = plan_diff(&a, &b);
+        let mut minor = fixture_diff(&a, &b);
         minor.same_shape = false;
         let (fa, fb) = (Flat::new(&a), Flat::new(&b));
         out.push(format!(
@@ -1475,7 +1515,7 @@ uses Bitmap Heap Scan on orders"#
 
     #[test]
     fn identical_plans_have_no_changes() {
-        let diff = plan_diff(&seek_plan(), &seek_plan());
+        let diff = fixture_diff(&seek_plan(), &seek_plan());
         assert!(diff.same_shape && diff.changes.is_empty());
         assert_eq!(diff.matches.len(), 3);
         assert_eq!(diff.headlines, ["Plan B runs the same steps as plan A."]);
@@ -1487,7 +1527,7 @@ uses Bitmap Heap Scan on orders"#
             Engine::Mssql,
             node("Clustered Index Scan", NodeKind::Scan, Some("shop.orders"), Some("pk_orders"), 4.0, vec![]),
         );
-        let diff = plan_diff_named(&seek_plan(), "Plan 815", &scan, "Plan 685");
+        let diff = crate::fixture_diff_named(&seek_plan(), "Plan 815", &scan, "Plan 685");
         assert_eq!(
             diff.headlines[0],
             "Plan 685 is estimated 6.7× more expensive because it scans orders (100% of its cost) where Plan 815 seeks \
@@ -1511,7 +1551,7 @@ uses Bitmap Heap Scan on orders"#
                 vec![node("Compute Scalar", NodeKind::Compute, None, None, 0.5, vec![seek_plan().root])],
             ),
         );
-        let diff = plan_diff(&seek_plan(), &sorted);
+        let diff = fixture_diff(&seek_plan(), &sorted);
         let added: Vec<_> = diff.changes.iter().filter(|c| c.kind == ChangeKind::Added).collect();
         assert_eq!(added.len(), 1, "{:#?}", diff.changes);
         assert_eq!(added[0].title, "Only in B: Sort and Compute Scalar");
@@ -1526,7 +1566,7 @@ uses Bitmap Heap Scan on orders"#
     #[test]
     fn engines_are_not_compared_by_cost() {
         let pg = plan(Engine::Postgres, node("Seq Scan", NodeKind::Scan, Some("public.orders"), None, 50.0, vec![]));
-        let diff = plan_diff(&seek_plan(), &pg);
+        let diff = fixture_diff(&seek_plan(), &pg);
         assert!(!diff.comparable && diff.cost_ratio.is_none());
         assert!(diff.headlines[0].starts_with("These plans come from different engines (SQL Server and PostgreSQL)"));
     }
@@ -1547,7 +1587,7 @@ uses Bitmap Heap Scan on orders"#
         current.root.self_cost = 100.0;
         current.root.subtree_cost = 100.0;
         current.total_cost = 100.0;
-        let diff = plan_diff(&cached, &current);
+        let diff = fixture_diff(&cached, &current);
         assert!(diff.same_shape && diff.comparable && diff.cost_ratio.is_none());
         assert!(diff.cost_a.is_none() && diff.cost_b == Some(100.0));
         assert!(diff.changes.is_empty(), "{:?}", diff.changes);
@@ -1589,7 +1629,7 @@ uses Bitmap Heap Scan on orders"#
             ),
         );
         hypothetical.facts_mut().virtual_indexes = vec!["<13542>btree_orders_customer_id".into()];
-        let verified = verify_hypothetical_index(baseline, hypothetical);
+        let verified = verify_hypothetical_index_in(baseline, hypothetical, &culprit_core::builtin_roster()).unwrap();
         assert!(verified.uses_virtual_index);
         assert_eq!(verified.virtual_indexes, vec!["<13542>btree_orders_customer_id"]);
         assert_eq!(verified.used_virtual_indexes, vec!["<13542>btree_orders_customer_id"]);
@@ -1604,7 +1644,8 @@ uses Bitmap Heap Scan on orders"#
         );
         let mut hyp_unchanged = base_idx.clone();
         hyp_unchanged.facts_mut().virtual_indexes = vec!["<13542>btree_orders_customer_id".into()];
-        let ignored = verify_hypothetical_index(base_idx.clone(), hyp_unchanged);
+        let ignored =
+            verify_hypothetical_index_in(base_idx.clone(), hyp_unchanged, &culprit_core::builtin_roster()).unwrap();
         assert!(!ignored.uses_virtual_index);
         assert!(ignored.used_virtual_indexes.is_empty());
 
@@ -1614,7 +1655,7 @@ uses Bitmap Heap Scan on orders"#
             node("Index Scan", NodeKind::Seek, Some("public.orders"), Some("ix_orders_status"), 9.0, vec![]),
         );
         hyp_qualified.facts_mut().virtual_indexes = vec!["public.\"ix_orders_status\"".into()];
-        let matched = verify_hypothetical_index(base_idx, hyp_qualified);
+        let matched = verify_hypothetical_index_in(base_idx, hyp_qualified, &culprit_core::builtin_roster()).unwrap();
         assert!(matched.uses_virtual_index);
         assert_eq!(matched.used_virtual_indexes, vec!["public.\"ix_orders_status\""]);
     }
@@ -1636,11 +1677,11 @@ mod reply_admission_tests {
         let _ = <HypotheticalIndexVerification as AmbiguousIfDeserializable<_>>::check;
 
         let plan = crate::parse_plan("QUERY PLAN\n`--SCAN orders").unwrap();
-        let reply = verify_hypothetical_index(plan.clone(), plan);
+        let reply = verify_hypothetical_index_in(plan.clone(), plan, &culprit_core::builtin_roster()).unwrap();
         let wire = serde_json::to_value(&reply).unwrap();
         assert_eq!(wire["baseline"], serde_json::to_value(reply.baseline()).unwrap());
         assert_eq!(wire["hypothetical"], serde_json::to_value(reply.hypothetical()).unwrap());
-        let actual = crate::plan_diff_named(
+        let actual = crate::fixture_diff_named(
             reply.baseline(),
             &t!("core.plan_diff.name.current"),
             reply.hypothetical(),
@@ -1666,7 +1707,6 @@ mod reply_admission_tests {
         };
         let mut postgres = plan("postgres");
         let mssql = plan("mssql");
-        let context = CompareContext::default();
         let compare = |a: &Plan, roster_for_comparison: &Roster| {
             crate::compare_plans_in(
                 PlanView::resolve(a, &roster).unwrap(),
@@ -1677,9 +1717,9 @@ mod reply_admission_tests {
                 roster_for_comparison,
             )
         };
-        let raw = crate::compare_plans(&postgres, "before", &mssql, "after", &context);
         let admitted = compare(&postgres, &roster).unwrap();
-        assert_eq!(serde_json::to_vec(&raw).unwrap(), serde_json::to_vec(&admitted).unwrap());
+        assert!(!admitted.comparable);
+        assert!(admitted.cost_ratio.is_none());
         for (subset, missing) in [
             (Roster::new([Engine::Postgres]).unwrap(), "mssql"),
             (Roster::new([Engine::Mssql]).unwrap(), "postgres"),

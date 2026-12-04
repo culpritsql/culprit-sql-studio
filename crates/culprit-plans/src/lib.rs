@@ -17,6 +17,31 @@ pub(crate) use compare::compare_redacted;
 mod deadlocks;
 #[cfg(test)]
 mod plan_facts_tests;
+
+#[cfg(test)]
+fn fixture_plan(plan: &Plan) -> PlanView<'_> {
+    PlanView::resolve(plan, &culprit_core::builtin_roster()).unwrap()
+}
+
+#[cfg(test)]
+fn fixture_plan_input(plan: &Plan) -> insights::PlanInput<'_> {
+    insights::PlanInput::Resolved(fixture_plan(plan))
+}
+
+#[cfg(test)]
+fn fixture_diff_named(a: &Plan, a_name: &str, b: &Plan, b_name: &str) -> PlanDiff {
+    let roster = culprit_core::builtin_roster();
+    plan_diff_for_views(
+        PlanView::resolve(a, &roster).unwrap(),
+        a_name,
+        PlanView::resolve(b, &roster).unwrap(),
+        b_name,
+        CompareCatalogs::default(),
+        &roster,
+    )
+    .unwrap()
+}
+
 pub use culprit_core::PlanFormat;
 pub use deadlocks::parse_deadlocks;
 pub use export::{format_plan_tree, format_plan_tree_in};
@@ -50,7 +75,7 @@ pub mod yugabyte;
 pub use plan_compare::{CompareCatalog, CompareCatalogs, CompareContext, Scenario, ScenarioKind};
 pub use plan_diff::{
     ChangeKind, HypotheticalIndexVerification, NodeMatch, PlanChange, PlanDiff, PlanRegion, plan_cost_basis, plan_diff,
-    plan_diff_for_views, plan_diff_in, plan_diff_named, verify_hypothetical_index,
+    plan_diff_for_views, plan_diff_in, plan_diff_named, verify_hypothetical_index, verify_hypothetical_index_in,
 };
 
 /// Compare already supplied plans. Native runtime inputs are re-read only from their existing native payloads.

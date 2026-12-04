@@ -1,6 +1,9 @@
 use super::*;
 
-pub(super) fn explain(snapshot: &mut Snapshot) -> Option<Box<culprit_core::StatementWorkReport>> {
+pub(super) fn explain(
+    snapshot: &mut Snapshot,
+    access: culprit_core::EngineAccess,
+) -> Option<Box<culprit_core::StatementWorkReport>> {
     let captured = snapshot.statement_work()?;
     let source = captured.source.clone();
     let same_database = captured.context.as_deref().is_none_or(|context| {
@@ -11,7 +14,7 @@ pub(super) fn explain(snapshot: &mut Snapshot) -> Option<Box<culprit_core::State
         })
     });
     let result = if same_database {
-        crate::statement_work::explain(captured, true).map(Box::new)
+        crate::statement_work::explain_in(captured, true, access).map(Box::new)
     } else {
         Err(culprit_core::Error::invalid(t!("view.statement_work.invalid")))
     };

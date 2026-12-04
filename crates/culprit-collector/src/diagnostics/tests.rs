@@ -312,9 +312,9 @@ fn clock(second: u32) -> String {
     format!("2020-01-01T12:00:{second:02}.000000000Z")
 }
 fn participant() -> ActivityObservation {
-    let mut row = activity_observation(DefinitionPayload::sql(
+    let mut row = activity_observation(DefinitionPayload::sql_with_grammar(
         "SELECT payload FROM dbo.orders WHERE tenant_id=9264 AND token='original-private-value'",
-        Engine::Mssql,
+        culprit_core::Roster::new([Engine::Mssql]).unwrap().require(&Engine::Mssql).unwrap().grammar(),
     ));
     row.elapsed_ms = Some("10".into());
     row.wait = Some(ActivityWait {

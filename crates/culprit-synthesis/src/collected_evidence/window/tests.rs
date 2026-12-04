@@ -150,7 +150,9 @@ async fn overlapping_native_intervals_and_changed_native_definition_bodies_remai
             _ => None,
         })
         .unwrap();
-    query.sql = DefinitionPayload::sql("SELECT DIFFERENT FROM public.orders", source.target.engine());
+    let id = source.target.engine();
+    let owner = culprit_core::Roster::new([id]).unwrap().require(&id).unwrap();
+    query.sql = DefinitionPayload::sql_with_grammar("SELECT DIFFERENT FROM public.orders", owner.grammar());
     let changed = capture(source, rows, 3).await;
     let result = analyze_window(&[&first, &changed], &window(6, 8)).unwrap();
     assert_eq!(result.sections.len(), 2);

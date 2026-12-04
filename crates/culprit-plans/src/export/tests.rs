@@ -4,10 +4,10 @@ const EXPORTED_AT: &str = "2026-11-22 12:30 UTC";
 #[test]
 fn plan_policy_saved_flavor_label_matrix() {
     let mut plan = crate::parse_plan("QUERY PLAN\n`--SCAN orders").unwrap();
-    for engine in Engine::ALL {
+    for owner in culprit_core::builtin_roster().engines() {
+        let engine = owner.id();
         plan.engine = engine;
-        let roster = culprit_core::Roster::new([engine]).unwrap();
-        let policy = roster.require(&engine).unwrap().plan_policy();
+        let policy = owner.plan_policy();
         for (flavor, recognizes) in [
             (None, false),
             (Some("mariadb"), true),
@@ -23,8 +23,7 @@ fn plan_policy_saved_flavor_label_matrix() {
             plan.facts_mut().flavor = flavor.map(str::to_owned);
             for version in [None, Some("10.6.1-MariaDB")] {
                 plan.facts_mut().server_version = version.map(str::to_owned);
-                let expected = if engine == Engine::Mysql && recognizes { "MariaDB" } else { engine.label() };
-                assert_eq!(plan_engine_label(&plan), expected, "{engine} {flavor:?} {version:?}");
+                let expected = if engine == Engine::Mysql && recognizes { "MariaDB" } else { owner.label() };
                 assert_eq!(plan_engine_label_for(&plan, Some(policy)), expected, "{engine} {flavor:?} {version:?}");
             }
         }
@@ -32,7 +31,7 @@ fn plan_policy_saved_flavor_label_matrix() {
 }
 
 #[test]
-fn scoped_plan_and_diff_exports_keep_the_same_bytes() {
+fn scoped_plan_and_diff_exports_preserve_names_and_native_text() {
     let roster = culprit_core::builtin_roster();
     let before = crate::parse_plan(
         r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders","Total Cost":12.5,"Plan Rows":100,"Filter":"(status = 'open'::text)"}}"#,
@@ -41,18 +40,23 @@ fn scoped_plan_and_diff_exports_keep_the_same_bytes() {
     let after = crate::parse_plan("QUERY PLAN\n`--SCAN orders").unwrap();
     let before_view = PlanView::resolve(&before, &roster).unwrap();
     let after_view = PlanView::resolve(&after, &roster).unwrap();
-    let diff = crate::compare_plans(&before, "Before", &after, "After", &crate::CompareContext::default());
-    let comparison =
-        DiffExport { before: &before, after: &after, difference: &diff, before_name: "Before", after_name: "After" };
     for redact in [true, false] {
         let options = ExportOptions { redact, notes: Vec::new() };
         for format in [ExportFormat::Markdown, ExportFormat::Html, ExportFormat::Native] {
-            let raw = export_plan(&before, "Before", format, &options, EXPORTED_AT).unwrap();
-            let scoped = export_plan_in(before_view, "Before", format, &options, EXPORTED_AT).unwrap();
-            assert_eq!((scoped.name, scoped.contents, scoped.format), (raw.name, raw.contents, raw.format));
+            let file = export_plan_in(before_view, "Before", format, &options, EXPORTED_AT).unwrap();
+            let extension = match format {
+                ExportFormat::Markdown => "md",
+                ExportFormat::Html => "html",
+                ExportFormat::Native => "json",
+            };
+            let stem = if redact { "plan" } else { "before" };
+            assert_eq!(file.name, format!("{stem}.{extension}"));
+            assert_eq!(file.format, format);
+            if format == ExportFormat::Native && !redact {
+                assert_eq!(file.contents, before.raw.as_deref().unwrap());
+            }
         }
         for format in [ExportFormat::Markdown, ExportFormat::Html] {
-            let raw = export_diff(&comparison, format, &options, EXPORTED_AT).unwrap();
             let scoped = export_diff_in(
                 (before_view, "Before"),
                 (after_view, "After"),
@@ -63,13 +67,17 @@ fn scoped_plan_and_diff_exports_keep_the_same_bytes() {
                 &roster,
             )
             .unwrap();
-            assert_eq!((scoped.name, scoped.contents, scoped.format), (raw.name, raw.contents, raw.format));
+            let stem = if redact { "compare" } else { "compare-before-after" };
+            let extension = if format == ExportFormat::Markdown { "md" } else { "html" };
+            assert_eq!(scoped.name, format!("{stem}.{extension}"));
+            assert_eq!(scoped.format, format);
+            assert!(scoped.contents.contains("orders"));
         }
     }
 }
 
 #[test]
-fn scoped_share_and_redacted_exports_keep_the_parent_output_of_a_mixed_plan() {
+fn scoped_share_and_redacted_exports_mask_a_mixed_plan() {
     use culprit_core::{Roster, engines::EngineRefusal, signals::DocdbMetrics};
 
     let mut before = crate::parse_plan(
@@ -86,26 +94,16 @@ fn scoped_share_and_redacted_exports_keep_the_parent_output_of_a_mixed_plan() {
     let full = culprit_core::builtin_roster();
     let before_view = PlanView::resolve(&before, &full).unwrap();
     let after_view = PlanView::resolve(&after, &full).unwrap();
-    let difference = crate::compare::compare_redacted(&before, "Before", &after, "After");
-    let scoped_difference = crate::compare::compare_redacted_in(before_view, "Before", after_view, "After");
-    assert_eq!(serde_json::to_vec(&scoped_difference).unwrap(), serde_json::to_vec(&difference).unwrap());
     let redacted = crate::redact_plan_in(before_view);
-    assert_eq!(serde_json::to_vec(&redacted).unwrap(), serde_json::to_vec(&crate::redact_plan(&before)).unwrap());
     assert!(redacted.root.facts.docdb.is_some());
-    let comparison = DiffExport {
-        before: &before,
-        after: &after,
-        difference: &difference,
-        before_name: "Before",
-        after_name: "After",
-    };
+    assert_eq!(redacted.engine, Engine::Postgres);
+    assert!(!serde_json::to_string(&redacted).unwrap().contains("'open'"));
+    let options = ExportOptions::default();
     for format in [ExportFormat::Markdown, ExportFormat::Html] {
-        let options = ExportOptions::default();
-        let saved = export_plan(&before, "Before", format, &options, EXPORTED_AT).unwrap();
-        let scoped = export_plan_in(before_view, "Before", format, &options, EXPORTED_AT).unwrap();
-        assert_eq!((scoped.name, scoped.contents), (saved.name, saved.contents));
-        let saved = export_diff(&comparison, format, &options, EXPORTED_AT).unwrap();
-        let scoped = export_diff_in(
+        let extension = if format == ExportFormat::Markdown { "md" } else { "html" };
+        let single = export_plan_in(before_view, "Before", format, &options, EXPORTED_AT).unwrap();
+        assert_eq!(single.name, format!("plan.{extension}"));
+        let comparison = export_diff_in(
             (before_view, "Before"),
             (after_view, "After"),
             crate::CompareCatalogs::default(),
@@ -115,7 +113,11 @@ fn scoped_share_and_redacted_exports_keep_the_parent_output_of_a_mixed_plan() {
             &full,
         )
         .unwrap();
-        assert_eq!((scoped.name, scoped.contents), (saved.name, saved.contents));
+        assert_eq!(comparison.name, format!("compare.{extension}"));
+        for file in [single, comparison] {
+            assert!(file.contents.contains("orders"));
+            assert!(!file.contents.contains("'open'"));
+        }
     }
 
     let leaf = before.root.clone();
@@ -135,7 +137,15 @@ fn landing_two_pin_standalone_share_export_uses_only_the_plan() {
         r#"[{"Plan":{"Node Type":"Index Scan","Relation Name":"items","Plan Rows":1,"Total Cost":0.001}}]"#,
     )
     .unwrap();
-    let markdown = plan_markdown(&plan, "Items", &ExportOptions::default(), EXPORTED_AT);
+    let markdown = export_plan_in(
+        crate::fixture_plan(&plan),
+        "Items",
+        ExportFormat::Markdown,
+        &ExportOptions::default(),
+        EXPORTED_AT,
+    )
+    .unwrap()
+    .contents;
     assert!(
         markdown
             .lines()
@@ -198,12 +208,9 @@ fn redacted_plan_shares_do_not_copy_the_original_title_into_the_file() {
     let safe = ExportOptions::default();
     let raw = ExportOptions { redact: false, ..Default::default() };
     for format in [ExportFormat::Html, ExportFormat::Markdown] {
-        let scoped = export_plan_in(view, title, format, &safe, EXPORTED_AT).unwrap();
-        let saved = export_plan(&plan, title, format, &safe, EXPORTED_AT).unwrap();
-        for redacted in [scoped, saved] {
-            assert!(!redacted.name.contains("customer-marker"), "{}", redacted.name);
-            assert!(!redacted.contents.contains("customer-marker"));
-        }
+        let redacted = export_plan_in(view, title, format, &safe, EXPORTED_AT).unwrap();
+        assert!(!redacted.name.contains("customer-marker"), "{}", redacted.name);
+        assert!(!redacted.contents.contains("customer-marker"));
         let unredacted = export_plan_in(view, title, format, &raw, EXPORTED_AT).unwrap();
         assert!(unredacted.name.contains("customer-marker"));
         assert!(unredacted.contents.contains("customer-marker"));
@@ -213,20 +220,25 @@ fn redacted_plan_shares_do_not_copy_the_original_title_into_the_file() {
 #[test]
 fn redacted_comparison_labels_do_not_carry_sql_literals_into_file_names() {
     let plan = crate::parse_plan(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#).unwrap();
-    let difference = crate::plan_diff(&plan, &plan);
-    let comparison = DiffExport {
-        before: &plan,
-        after: &plan,
-        difference: &difference,
-        before_name: "Baseline `SELECT 'customer-marker'`",
-        after_name: "Current",
+    let roster = culprit_core::Roster::new([plan.engine]).unwrap();
+    let view = PlanView::resolve(&plan, &roster).unwrap();
+    let export = |format, options| {
+        export_diff_in(
+            (view, "Baseline `SELECT 'customer-marker'`"),
+            (view, "Current"),
+            crate::CompareCatalogs::default(),
+            format,
+            options,
+            EXPORTED_AT,
+            &roster,
+        )
+        .unwrap()
     };
     for format in [ExportFormat::Html, ExportFormat::Markdown] {
-        let safe = export_diff(&comparison, format, &ExportOptions::default(), EXPORTED_AT).unwrap();
+        let safe = export(format, &ExportOptions::default());
         assert!(!safe.name.contains("customer-marker"));
         assert!(!safe.contents.contains("customer-marker"));
-        let raw = ExportOptions { redact: false, ..Default::default() };
-        let raw = export_diff(&comparison, format, &raw, EXPORTED_AT).unwrap();
+        let raw = export(format, &ExportOptions { redact: false, ..Default::default() });
         assert!(raw.name.contains("customer-marker"));
         assert!(raw.contents.contains("customer-marker"));
     }
@@ -253,11 +265,18 @@ fn redacted_file_names_are_fixed_even_when_labels_survive_masking() {
         }
     }
     for (format, ext) in [(ExportFormat::Html, "html"), (ExportFormat::Markdown, "md")] {
-        let difference = crate::plan_diff(&plan, &plan);
         let export = |a, b, options| {
-            let comparison =
-                DiffExport { before: &plan, after: &plan, difference: &difference, before_name: a, after_name: b };
-            export_diff(&comparison, format, options, EXPORTED_AT).unwrap().name
+            export_diff_in(
+                (view, a),
+                (view, b),
+                crate::CompareCatalogs::default(),
+                format,
+                options,
+                EXPORTED_AT,
+                &roster,
+            )
+            .unwrap()
+            .name
         };
         assert_eq!(export("", "", &safe), format!("compare.{ext}"));
         let a = r#"Observed SELECT "sample-before" / café"#;
@@ -272,18 +291,10 @@ fn scoped_unredacted_comparison_exports_cannot_render_a_detached_diff() {
     let sqlite = crate::parse_plan("QUERY PLAN\n`--SCAN orders").unwrap();
     let roster = culprit_core::Roster::new([culprit_core::Engine::Sqlite]).unwrap();
     let view = PlanView::resolve(&sqlite, &roster).unwrap();
-    let admitted = crate::plan_diff_named(&sqlite, "Before", &sqlite, "After");
-    let expected = DiffExport {
-        before: &sqlite,
-        after: &sqlite,
-        difference: &admitted,
-        before_name: "Before",
-        after_name: "After",
-    };
     let showplan = r#"<ShowPlanXML><BatchSequence><Batch><Statements><StmtSimple><QueryPlan><RelOp NodeId="0" PhysicalOp="Table Scan" EstimateRows="10" EstimatedTotalSubtreeCost="1" /></QueryPlan></StmtSimple></Statements></Batch></BatchSequence></ShowPlanXML>"#;
     let before = crate::parse_plan(showplan).unwrap();
     let after = crate::parse_plan(&showplan.replace("Table Scan", "Hash Match")).unwrap();
-    let third_pair = crate::plan_diff_named(&before, "Excluded baseline", &after, "Excluded alternative");
+    let third_pair = crate::fixture_diff_named(&before, "Excluded baseline", &after, "Excluded alternative");
     let third_wire = serde_json::to_string(&third_pair).unwrap();
     assert!(third_wire.contains("Hash Match"), "{third_wire}");
     assert!(roster.admit_value(&before).is_err());
@@ -300,8 +311,9 @@ fn scoped_unredacted_comparison_exports_cannot_render_a_detached_diff() {
             &roster,
         )
         .unwrap();
-        let correct = export_diff(&expected, format, &options, EXPORTED_AT).unwrap();
-        assert_eq!(file.contents, correct.contents);
+        let extension = if format == ExportFormat::Markdown { "md" } else { "html" };
+        assert_eq!(file.name, format!("compare-before-after.{extension}"));
+        assert_eq!(file.format, format);
         assert!(file.contents.contains("orders"));
         assert!(!file.contents.contains("Hash Match"), "{}", file.contents);
     }

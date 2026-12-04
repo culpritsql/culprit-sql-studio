@@ -46,7 +46,7 @@ pub(crate) fn explain_with(
         .filter(|q| !q.text.trim_start().to_ascii_uppercase().starts_with("EXPLAIN"))
         .collect();
     let attributed: BTreeMap<&'static str, Vec<(&QueryStat, f64)>> = attribute(&queries);
-    let activity = activity(snapshot);
+    let activity = activity(snapshot, profile);
     if total_ms <= 0.0 && attributed.is_empty() {
         let activity = activity?;
         return Some(WaitsReport {
@@ -169,8 +169,8 @@ fn mechanisms(
     result
 }
 
-fn activity(snapshot: &Snapshot) -> Option<ActivityReport> {
-    crate::views::yugabyte::activity(snapshot)
+fn activity(snapshot: &Snapshot, profile: &culprit_core::Profile) -> Option<ActivityReport> {
+    crate::views::yugabyte::activity(snapshot, profile)
 }
 
 fn scope_and_source(snapshot: &Snapshot, profile: &culprit_core::Profile) -> (WaitScope, String) {

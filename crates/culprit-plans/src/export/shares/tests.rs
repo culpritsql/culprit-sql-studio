@@ -142,13 +142,13 @@ fn row_misestimates_keep_returned_and_changed_rows_distinct_including_fractional
         let mut query = runs();
         query.rows_handled_per_execution = Some(50000.0);
         assert_eq!(
-            cheap_plan_reason(PlanInput::Saved(&plan), Some(&query)),
+            cheap_plan_reason(crate::fixture_plan_input(&plan), Some(&query)),
             "Its costs rest on an estimate of 1 row a run, and its runs return far more (50K rows a run), so no share of them is put on one step."
         );
         query.writes_rows = true;
         plan.root.est_rows = 1.04;
         assert_eq!(
-            cheap_plan_reason(PlanInput::Saved(&plan), Some(&query)),
+            cheap_plan_reason(crate::fixture_plan_input(&plan), Some(&query)),
             "Its costs rest on an estimate of 1.0 rows a run, and its runs change far more (50K rows a run), so no share of them is put on one step."
         );
     });
@@ -170,7 +170,7 @@ fn slow_completed_runs_keep_one_two_outlier_and_average_sentences_and_native_max
             (slow_query(2.0, 3000.0, 1500.0, Some(10000.0)), "its runs took 3.0 s and 0 ms"),
         ] {
             assert_eq!(
-                cheap_plan_reason(PlanInput::Saved(&plan), Some(&query)),
+                cheap_plan_reason(crate::fixture_plan_input(&plan), Some(&query)),
                 format!(
                     "The plan is estimated to be cheap, yet {timing}: the time isn't in what it costs, so no share of its cost is put on one step."
                 )

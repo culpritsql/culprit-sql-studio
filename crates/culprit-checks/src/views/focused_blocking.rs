@@ -11,7 +11,13 @@ pub fn explain(
     rows: &[ActivityFrameRow<'_>],
     read_complete: bool,
 ) -> Result<BlockingReport> {
-    explain_with(source, rows, read_complete, |_| Ok(None), ActivityEvidence::blocking_observations)
+    explain_with(
+        source,
+        rows,
+        read_complete,
+        |id| culprit_core::builtin_roster().require(&id),
+        ActivityEvidence::blocking_observations,
+    )
 }
 
 pub fn explain_in(
@@ -26,7 +32,7 @@ pub fn explain_in(
         read_complete,
         |id| {
             EngineAccess::admitted(owner).require_owner(id)?;
-            Ok(Some(owner))
+            Ok(owner)
         },
         ActivityEvidence::blocking_observations,
     )
@@ -48,7 +54,7 @@ pub fn explain_in_roster(
             for row in rows {
                 roster.admit_value(&FocusedActivityOwner { engine: id, observation: row.observation })?;
             }
-            roster.require(&id).map(Some)
+            roster.require(&id)
         },
         ActivityEvidence::blocking_observations,
     )
@@ -104,7 +110,7 @@ fn explain_with(
     source: &CollectionDescription,
     rows: &[ActivityFrameRow<'_>],
     read_complete: bool,
-    resolve_owner: impl FnOnce(EngineId) -> Result<Option<ResolvedEngine>>,
+    resolve_owner: impl FnOnce(EngineId) -> Result<ResolvedEngine>,
     relationships_from: impl FnOnce(&[ActivityObservation]) -> Result<Vec<BlockingObservation>>,
 ) -> Result<BlockingReport> {
     let frame = ActivityFrameEvidence::new(source, rows, read_complete)?;
@@ -112,15 +118,8 @@ fn explain_with(
     let owner = resolve_owner(source.target.engine())?;
     let observations = rows.iter().map(|row| row.observation.clone()).collect::<Vec<_>>();
     let relationships = relationships_from(&observations)?;
-    let blocking = match owner {
-        Some(owner) => culprit_core::blocking::analyze_activity_in(&frame, owner)?,
-        None => culprit_core::blocking::analyze_activity(&frame)?,
-    }
-    .map(Box::new);
-    let maintenance = match owner {
-        Some(owner) => super::maintenance::explain_in(source, rows, read_complete, owner)?,
-        None => super::maintenance::explain(source, rows, read_complete)?,
-    };
+    let blocking = culprit_core::blocking::analyze_activity_in(&frame, owner)?.map(Box::new);
+    let maintenance = super::maintenance::explain_in(source, rows, read_complete, owner)?;
     let metadata_queue = metadata_queue::explain(&frame)?;
     let output_retention = output_retention::explain(&frame)?;
     let mut limitations =

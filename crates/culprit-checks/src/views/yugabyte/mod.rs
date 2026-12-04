@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use culprit_core::waits::{category_info, category_key};
+use culprit_core::waits::{category_info_in, category_key};
 use culprit_core::{
     ActivityCategory, ActivityQuery, ActivityReport, ItemKind, Report, Snapshot, Tile, TileItem, TileKey, TileMetric,
     TileStatus, t,
@@ -97,7 +97,7 @@ pub(crate) fn termination_history_tile(s: &Snapshot) -> Option<Tile> {
     Some(tile)
 }
 
-pub(crate) fn activity(snapshot: &Snapshot) -> Option<ActivityReport> {
+pub(crate) fn activity(snapshot: &Snapshot, profile: &culprit_core::Profile) -> Option<ActivityReport> {
     let history = culprit_core::facts::yugabyte::activity_history(snapshot)?;
     let mut period = history.period.clone();
     let mut categories = BTreeMap::<String, ActivityCategory>::new();
@@ -133,7 +133,7 @@ pub(crate) fn activity(snapshot: &Snapshot) -> Option<ActivityReport> {
         let key = category_key(&event.category);
         let category = categories.entry(key.into()).or_insert_with(|| ActivityCategory {
             key: key.into(),
-            label: category_info(key, snapshot.server.engine).0,
+            label: category_info_in(key, profile).0,
             observations: 0.0,
             weighted_observations: 0.0,
             share: 0.0,

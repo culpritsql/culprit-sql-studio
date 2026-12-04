@@ -232,10 +232,7 @@ fn populate_deadlocks(
             event.processes.clone(),
             event.resources.clone(),
         );
-        match engine.owner() {
-            Some(owner) => graph.redact_in(owner.spec()),
-            None => graph.redact(engine.id()),
-        }
+        graph.redact_in(engine.admitted_owner()?.spec());
         deadlocks.push(graph);
     }
     deadlocks.sort_by(|a, b| b.at.cmp(&a.at));

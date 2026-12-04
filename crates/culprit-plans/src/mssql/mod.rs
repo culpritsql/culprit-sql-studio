@@ -1322,13 +1322,13 @@ mod tests {
         assert_eq!(plan.props.get("ElapsedMs").map(String::as_str), Some("61"));
         assert_eq!(plan.props.get("CpuMs").map(String::as_str), Some("80"));
         assert_eq!(plan.props.get("UsedThreads").map(String::as_str), Some("2"));
-        let summary = culprit_core::actual_summary(&plan).unwrap();
+        let summary = culprit_core::actual_summary_in(crate::fixture_plan(&plan)).unwrap();
         assert_eq!((summary.elapsed_ms, summary.cpu_ms, summary.spilled), (Some(61.0), Some(80.0), true));
         assert_eq!(plan.root.facts().parallel_threads, Some(2));
         plan.root.props.remove(PARALLEL_THREADS);
         assert_eq!(plan.root.runs(), 1.0, "native thread facts normalize executions without the display property");
         plan.props.clear();
-        let summary = culprit_core::actual_summary(&plan).unwrap();
+        let summary = culprit_core::actual_summary_in(crate::fixture_plan(&plan)).unwrap();
         assert_eq!((summary.elapsed_ms, summary.cpu_ms, summary.workers), (Some(61.0), Some(80.0), Some(2.0)));
         assert_eq!((summary.memory_granted_kb, summary.memory_used_kb), (Some(1024.0), Some(1024.0)));
     }

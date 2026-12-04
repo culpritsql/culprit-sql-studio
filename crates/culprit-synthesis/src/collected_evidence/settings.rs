@@ -33,11 +33,12 @@ pub(crate) fn analyze_settings_original_impl(
     let mut snapshot =
         settings_snapshot_with(original, projection.settings, &header.observed_until, pipeline, engine.roster())?;
     let metadata = original.source().observation.snapshot_settings_context().ok_or_else(|| locate_error!(invalid()))?;
-    if !metadata.apply_server_metadata(&mut snapshot.server) {
+    let owner = engine.admitted_owner()?;
+    if !metadata.apply_server_metadata_in(&mut snapshot.server, owner) {
         return Err(locate_error!(invalid()));
     }
     if metadata.format == NativeSettingsFormat::AzureSqlManagedInstanceSettings {
-        snapshot.server.set_platform(Some(culprit_core::Platform::AzureSqlManagedInstance));
+        snapshot.server.set_platform_in(Some(culprit_core::Platform::AzureSqlManagedInstance), owner)?;
     }
     if let Some(read) = projection.postgres {
         culprit_core::facts::postgres::set_settings_read(&mut snapshot, Some(read));

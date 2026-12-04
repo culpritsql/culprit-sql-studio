@@ -153,7 +153,7 @@ fn duplicate_node_ids_cannot_transfer_a_tvp_mismatch_to_accurate_named_counters_
         assert!(plan.root.misestimates().is_empty());
         plan.root.flag_misestimates();
         assert!(plan.nodes().iter().all(|node| !node.warnings.contains(&PlanWarning::Misestimate)));
-        let observed = insights(&plan);
+        let observed = insights_in(crate::fixture_plan_input(&plan));
         assert!(
             observed.iter().all(|insight| !matches!(insight.rule.as_str(), "misestimate" | "relational-input-access"))
         );
@@ -190,14 +190,14 @@ fn accurate_large_hash_build_and_independent_spill_evidence_do_not_create_harmfu
     let input = &mut plan.root.children[0].children[0];
     input.est_rows = 1000.0;
     input.facts_mut().access_rows.as_mut().unwrap().estimated_per_execution = Some(10_000.0);
-    let observed = insights(&plan);
+    let observed = insights_in(crate::fixture_plan_input(&plan));
     assert!(observed.iter().all(|insight| !matches!(insight.rule.as_str(), "misestimate" | "relational-input-access")));
 
     let mut plan = hash_plan();
     let hash = &mut plan.root.children[0];
     hash.warnings.push(PlanWarning::Spill);
     hash.runtime = Some(culprit_core::NodeRuntime { spill_pages: Some(128.0), ..Default::default() });
-    let observed = insights(&plan);
+    let observed = insights_in(crate::fixture_plan_input(&plan));
     assert!(observed.iter().any(|insight| insight.rule == "spill"));
     let concern = observed.iter().find(|insight| insight.rule == "misestimate").unwrap();
     assert!(concern.detail.contains(&completed_counts(&plan)));
