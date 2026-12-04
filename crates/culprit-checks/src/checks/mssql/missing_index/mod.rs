@@ -2,10 +2,30 @@
 
 use crate::checks::indexes::*;
 use crate::evidence::Requirement as Evidence;
+use culprit_check_kit::{CheckDecl, Decision, ScoreBasis, Verdict, Words, evidence::Requirement};
 #[cfg(test)]
 pub(crate) use culprit_core::index_filter::same_literal;
 pub(crate) use culprit_core::index_filter::{compared_to, filter_equalities, is_literal};
-use culprit_core::{EngineAccess, t};
+use culprit_core::{EngineAccess, Workload, t};
+use std::sync::LazyLock;
+
+use super::kit;
+
+const ID: &str = "missing-index";
+static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
+    let mut decl = kit::declaration(
+        ID,
+        Category::Indexes,
+        &[Capability::MissingIndexes],
+        &[
+            Requirement::Observed(|scan| !scan.base().fields().indexes.is_empty()),
+            Requirement::Source(culprit_core::source_id::MISSING_INDEXES),
+        ],
+    );
+    decl.refine_role = Some(culprit_model::finding::FindingRole::MissingIndex);
+    decl.explains_elapsed_time = Some(culprit_model::finding::ElapsedTimeExplanation::Direct);
+    decl
+});
 
 mod candidates;
 mod parameterized;
@@ -22,13 +42,13 @@ pub(crate) use parameterized::{Remainder, parameterized_filter};
 
 use candidates::{
     CandidateFix, LastAsked, MEASURED_READS, Remedy, TooSmall, candidate_remedy, candidate_remedy_fix, reads_per_run,
-    request_severity, too_small, too_small_finding, wanted_before_window,
+    request_severity, too_small, too_small_words, wanted_before_window,
 };
 use parameterized::{LiteralFilter, literal_filter, literal_filter_finding};
 
 pub fn missing_index_info() -> CheckInfo {
     CheckInfo {
-        id: "missing-index".into(),
+        id: ID.into(),
         title: t!("check.missing_index.info.title"),
         category: Category::Indexes,
         engines: vec![culprit_core::engine_ids::MSSQL],
@@ -216,32 +236,106 @@ fn missing_index_finding(snapshot: &Snapshot, case: IndexRequest<'_>) -> Finding
     f
 }
 
-/// The finding every request starts from: its id, subject and keys.
-pub(super) fn request_base(c: &Candidate) -> Finding {
-    let keys = c.keys();
-    let table_name = format!("{}.{}", c.schema, c.table);
-    let mut f = finding(
-        "missing-index",
-        &format!("{table_name}({})", keys.join(",")),
-        Category::Indexes,
-        subject(SubjectKind::Table, &table_name),
-    );
-    f.facts.workload_dependency = Some(culprit_core::WorkloadDependency::CurrentStatements);
-    f.facts.index_keys = keys;
-    f
-}
-
 /// Under a day: none of the window's statements asked for it, too soon to say they stopped.
-fn lately_sentence(snapshot: &Snapshot, a: &LastAsked) -> String {
+fn lately_sentence(workload: Option<&Workload>, a: &LastAsked) -> String {
     t!(
         "check.missing_index.lately",
-        window = a.window_possessive(snapshot),
+        window = a.window_possessive(workload),
         when = crate::queries::when_phrase(&a.last),
         silence = format::duration(a.silence * 1000.0)
     )
 }
 
+struct RequestWords<'a> {
+    period: kit::CounterPeriod,
+    workload: Option<&'a Workload>,
+    taken_at: &'a str,
+    writes_measured_per_day: bool,
+}
+
+impl RequestWords<'_> {
+    fn writes(&self, total: f64, days: f64) -> String {
+        self.period.how_many(total, days, culprit_core::key!("common.noun.write"), self.writes_measured_per_day)
+    }
+}
+
+fn request_verdict(r: &Request<'_>) -> Verdict {
+    Verdict {
+        actionability: r.actionability.unwrap_or_default(),
+        ..kit::verdict(Category::Indexes, r.severity, r.confidence)
+    }
+}
+
+fn request_metrics(r: &Request<'_>) -> Vec<culprit_check_kit::MetricEvidence> {
+    let mut metrics = Vec::new();
+    if let Some(impact) = r.impact.as_ref().filter(|_| !matches!(r.shape, Shape::Previous)) {
+        metrics.push(kit::metric(culprit_core::key!("common.metric.share_of_db_time"), impact.share, Unit::Ratio));
+    }
+    metrics.push(kit::metric(
+        culprit_core::key!("check.missing_index.metric.lookups"),
+        r.c.seeks + r.c.scans,
+        Unit::Count,
+    ));
+    metrics.push(kit::metric(
+        culprit_core::key!("check.missing_index.metric.improvement"),
+        r.c.impact_pct / 100.0,
+        Unit::Ratio,
+    ));
+    if let Some(rows) = r.rows {
+        metrics.push(kit::metric(culprit_core::key!("common.metric.rows_in_table"), rows, Unit::Rows));
+    }
+    metrics
+}
+
+fn request_decision(r: &Request<'_>) -> Decision<()> {
+    let table = format!("{}.{}", r.c.schema, r.c.table);
+    let keys = r.c.keys();
+    let mut d = kit::decision((), format!("{table}({})", keys.join(",")), SubjectKind::Table, table);
+    d.facts.workload_dependency = Some(culprit_core::WorkloadDependency::CurrentStatements);
+    d.facts.index_keys = keys;
+    d.facts.focuses_plan_view = true;
+    d.evidence.impact.score = ScoreBasis::Explicit(r.score);
+    if let Some(impact) = r.impact.as_ref().filter(|_| !matches!(r.shape, Shape::Previous)) {
+        d.evidence.impact.db_time_share = Some(impact.share);
+        d.evidence.impact.time_ms_per_day = impact.per_day_ms;
+    }
+    d.facts.nothing_to_check = match r.shape {
+        Shape::TooSmall(_) => Some(culprit_core::NothingToCheck::WhileSmall),
+        Shape::Stopped { .. } => Some(culprit_core::NothingToCheck::UntilItReturns),
+        _ => None,
+    };
+    d.evidence.inactive = r.inactive;
+    d.evidence.last_seen = r.last_seen.as_deref().and_then(|at| culprit_model::UtcInstant::parse(at).ok());
+    d.evidence.queries = query_refs(&r.linked);
+    d.evidence.metrics = request_metrics(r);
+    d
+}
+
 fn request_finding(snapshot: &Snapshot, r: Request<'_>) -> Finding {
+    let native_fix = match &r.shape {
+        Shape::Advice { remedy, .. } => Some(candidate_remedy_fix(snapshot, &r.c, &r.linked, remedy, r.access)),
+        _ => None,
+    };
+    let write_days = match &r.shape {
+        Shape::TooSmall(small) => small.writes.map(|(_, days)| days),
+        Shape::Stopped { writes } => writes.map(|(_, days)| days),
+        _ => None,
+    };
+    let context = RequestWords {
+        period: kit::CounterPeriod::from_snapshot(snapshot, r.access),
+        workload: snapshot.workload.as_ref(),
+        taken_at: &snapshot.taken_at,
+        writes_measured_per_day: write_days
+            .is_some_and(|days| counters_measure_a_day_in(snapshot, days, r.access.profile())),
+    };
+    let mut finding =
+        kit::legacy(&DECLARATION, request_decision(&r), request_verdict(&r), request_words(&r, &context, native_fix));
+    // The existing upper wire projection preserves the original clock spelling.
+    finding.last_seen = r.last_seen;
+    finding
+}
+
+fn request_words(r: &Request<'_>, context: &RequestWords<'_>, native_fix: Option<CandidateFix>) -> Words {
     let c = &r.c;
     let linked = &r.linked;
     let keys = c.keys();
@@ -249,7 +343,7 @@ fn request_finding(snapshot: &Snapshot, r: Request<'_>) -> Finding {
     let key_text = format::list(&keys);
     let lookups = c.seeks + c.scans;
     let tense = if r.history { "past" } else { "present" };
-    let mut f = request_base(c);
+    let mut f = Words { metric_labels: kit::metric_labels(&request_metrics(r)), ..Words::default() };
     f.title = t!("check.missing_index.title", table = &c.table, keys = &key_text, tense = tense);
     let mut summary = vec![
         t!(
@@ -257,7 +351,7 @@ fn request_finding(snapshot: &Snapshot, r: Request<'_>) -> Finding {
             table = &table_name,
             keys = &key_text,
             lookups = format::count(lookups),
-            since = since_phrase_in(snapshot, r.access)
+            since = context.period.say()
         ),
         t!(
             "check.missing_index.summary.reads_more",
@@ -276,16 +370,17 @@ fn request_finding(snapshot: &Snapshot, r: Request<'_>) -> Finding {
                 tense = tense,
                 share = format::percent(impact.share)
             ));
-            apply_query_impact(&mut f, impact);
+            f.impact_label = share_label(impact.share);
+            f.impact_label_key = culprit_core::key!("support.impact.share").into();
         }
         None => {
-            if linked.is_empty() && snapshot.workload.is_some() {
+            if linked.is_empty() && context.workload.is_some() {
                 summary.push(match r.asked.as_ref().filter(|a| !a.stopped()) {
-                    Some(a) => lately_sentence(snapshot, a),
+                    Some(a) => lately_sentence(context.workload, a),
                     None => t!("check.missing_index.summary.no_query"),
                 });
             }
-            f.impact.set_label(t!("check.missing_index.impact.lookups", lookups = format::count(lookups)));
+            f.impact_label = t!("check.missing_index.impact.lookups", lookups = format::count(lookups));
         }
     }
     if let Some(score) = r.azure {
@@ -296,56 +391,31 @@ fn request_finding(snapshot: &Snapshot, r: Request<'_>) -> Finding {
         ));
     }
     f.summary = summary.join(" ");
-    f.severity = r.severity;
-    f.impact.score = r.score;
-    f.confidence = r.confidence;
-    if let Some(actionability) = r.actionability {
-        f.actionability = actionability;
-    }
-    f.inactive = r.inactive;
-    f.last_seen = r.last_seen.clone();
-    f.queries = query_refs(linked);
-    // A request made before the window is context: no share of the window's time is its.
-    if let Some(impact) = r.impact.as_ref().filter(|_| !matches!(r.shape, Shape::Previous)) {
-        f.metrics.push(Metric::said(culprit_core::key!("common.metric.share_of_db_time"), impact.share, Unit::Ratio));
-    }
-    f.metrics.push(Metric::said(culprit_core::key!("check.missing_index.metric.lookups"), lookups, Unit::Count));
-    f.metrics.push(Metric::said(
-        culprit_core::key!("check.missing_index.metric.improvement"),
-        c.impact_pct / 100.0,
-        Unit::Ratio,
-    ));
-    if let Some(rows) = r.rows {
-        f.metrics.push(Metric::said(culprit_core::key!("common.metric.rows_in_table"), rows, Unit::Rows));
-    }
     match &r.asked {
         Some(a) if a.stopped() => f.caveats.push(t!(
             "check.missing_index.caveat.last_asked",
-            date = format::friendly_date(&a.last, &snapshot.taken_at),
+            date = format::friendly_date(&a.last, context.taken_at),
             silence = format::duration(a.silence * 1000.0)
         )),
         // Said in the summary when no query of the window is linked to it; beside linked ones, as a caveat.
-        Some(a) if !linked.is_empty() => f.caveats.push(lately_sentence(snapshot, a)),
+        Some(a) if !linked.is_empty() => f.caveats.push(lately_sentence(context.workload, a)),
         _ => {}
     }
     match &r.shape {
-        Shape::TooSmall(small) => too_small_finding(snapshot, &mut f, c, linked, small, r.access),
+        Shape::TooSmall(small) => too_small_words(&mut f, c, linked, small, context),
         Shape::Previous => {
             let a = r.asked.as_ref().expect("a request made before the window");
             f.title = t!("check.missing_index.title.previous", table = &c.table, keys = &key_text);
             f.summary = t!(
                 "check.missing_index.summary.previous",
                 when = crate::queries::when_phrase(&a.last),
-                window = a.window(snapshot),
+                window = a.window(context.workload),
                 lookups = format::count(lookups),
-                since = since_phrase_in(snapshot, r.access)
+                since = context.period.say()
             );
-            f.impact.db_time_share = None;
-            f.impact.time_ms_per_day = None;
-            f.impact.set_label(t!("check.missing_index.impact.previous"));
-            for q in &mut f.queries {
-                q.note = Some(t!("check.missing_index.query_note.previous"));
-            }
+            f.impact_label = t!("check.missing_index.impact.previous");
+            f.impact_label_key.clear();
+            f.query_notes = (0..linked.len()).map(|_| Some(t!("check.missing_index.query_note.previous"))).collect();
             f.fix = Some(Fix { summary: t!("check.missing_index.fix.previous"), sql: None, cost: None });
             f.verify = vec![t!("check.missing_index.verify.previous")];
         }
@@ -356,8 +426,7 @@ fn request_finding(snapshot: &Snapshot, r: Request<'_>) -> Finding {
                         "check.missing_index.fix.stopped_written",
                         keys = &key_text,
                         table = &table_name,
-                        how_many =
-                            how_many_in(snapshot, *writes, *days, culprit_core::key!("common.noun.write"), r.access)
+                        how_many = context.writes(*writes, *days)
                     ),
                     None => t!("check.missing_index.fix.stopped"),
                 },
@@ -365,16 +434,15 @@ fn request_finding(snapshot: &Snapshot, r: Request<'_>) -> Finding {
                 cost: None,
             });
             f.verify = vec![t!("check.missing_index.verify.stopped")];
-            f.facts.nothing_to_check = Some(culprit_core::NothingToCheck::UntilItReturns);
         }
-        Shape::Advice { large, wide, remedy } => {
+        Shape::Advice { large, wide, .. } => {
             if let Some(large) = large {
                 f.caveats.push(large.note(&c.schema, &c.table));
             }
             if let Some(more) = wide {
                 f.caveats.push(t!("check.missing_index.caveat.wide_include", count = more.to_string()));
             }
-            let CandidateFix { fix, widens } = candidate_remedy_fix(snapshot, c, linked, remedy, r.access);
+            let CandidateFix { fix, widens } = native_fix.expect("the legacy host supplies index advice");
             // A widen rebuilds an existing index under its own name: the queries seek that one, not a new one.
             f.verify = vec![match (&widens, fix.sql.is_some()) {
                 (Some(name), true) => t!("check.missing_index.verify.rebuilt", index = name),

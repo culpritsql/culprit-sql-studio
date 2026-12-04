@@ -118,10 +118,41 @@ fn investigation(participants: &[Participant<'_>], reservations: &[Reservation])
     }
 }
 
-pub(super) fn render(case: RecordedQueue<'_>, grammar: &culprit_core::dialect::GrammarProfile) -> Finding {
+pub(super) fn verdict() -> Verdict {
+    Verdict {
+        actionability: Actionability::Information,
+        ..kit::verdict(Category::Configuration, Severity::Low, Confidence::High)
+    }
+}
+
+pub(super) fn decision(case: &RecordedQueue<'_>) -> Decision<()> {
     let database = case.captured.context.target.database().expect("the typed case requires a database target");
-    let mut finding =
-        finding("memory-queue", &case.key, Category::Configuration, subject(SubjectKind::Database, &database.database));
+    let mut decided = kit::decision((), &case.key, SubjectKind::Database, &database.database);
+    decided.facts.workload_dependency = Some(WorkloadDependency::Independent);
+    for (participant, role) in contexts(case) {
+        decided.evidence.metrics.extend(context_metrics(participant, role));
+    }
+    decided
+}
+
+fn contexts<'a, 's>(case: &'a RecordedQueue<'s>) -> Vec<(&'a Participant<'s>, ContextRole)> {
+    case.waiting
+        .iter()
+        .take(MAX_AFFECTED_REQUESTS)
+        .map(|index| (*index, ContextRole::Waiting))
+        .chain(case.reservations.iter().map(|reservation| (reservation.index, reservation.role)))
+        .take(MAX_DISPLAYED_CONTEXTS)
+        .map(|(index, role)| (&case.participants[index], role))
+        .collect()
+}
+
+#[cfg(test)]
+fn render(case: RecordedQueue<'_>, grammar: &culprit_core::dialect::GrammarProfile) -> Finding {
+    kit::legacy(&DECLARATION, decision(&case), verdict(), words(&case, grammar))
+}
+
+pub(super) fn words(case: &RecordedQueue<'_>, grammar: &culprit_core::dialect::GrammarProfile) -> Words {
+    let mut finding = Words::default();
     finding.title = t!("check.memory_queue.recorded.title");
     finding.summary = if case.source_state == SourceState::Partial {
         t!(
@@ -153,26 +184,13 @@ pub(super) fn render(case: RecordedQueue<'_>, grammar: &culprit_core::dialect::G
         finding.summary.push(' ');
         finding.summary.push_str(&t!("check.memory_queue.recorded.output_context"));
     }
-    finding.actionability = Actionability::Information;
-    finding.severity = Severity::Low;
-    finding.confidence = Confidence::High;
-    finding.impact.score = base_score(Severity::Low);
-    finding
-        .impact
-        .set_keyed_label(key!("check.memory_queue.recorded.impact"), t!("check.memory_queue.recorded.impact"));
-    finding.facts.workload_dependency = Some(WorkloadDependency::Independent);
-    let displayed = case
-        .waiting
-        .iter()
-        .take(MAX_AFFECTED_REQUESTS)
-        .map(|index| (*index, ContextRole::Waiting))
-        .chain(case.reservations.iter().map(|reservation| (reservation.index, reservation.role)))
-        .take(MAX_DISPLAYED_CONTEXTS)
-        .collect::<Vec<_>>();
-    for (index, role) in &displayed {
-        append_context(&mut finding, &case.participants[*index], *role, grammar);
+    finding.impact_label_key = key!("check.memory_queue.recorded.impact").into();
+    finding.impact_label = t!("check.memory_queue.recorded.impact");
+    let display = contexts(case);
+    for &(participant, role) in &display {
+        word_context(&mut finding, participant, role, grammar);
     }
-    let omitted = case.waiting.len() + case.reservations.len() - displayed.len();
+    let omitted = case.waiting.len() + case.reservations.len() - display.len();
     if omitted > 0 {
         finding.caveats.push(t!("check.memory_queue.recorded.omitted", count = format::count(omitted as f64)));
     }
@@ -214,8 +232,24 @@ enum ContextRole {
     Reservation,
     OutputReservation,
 }
-fn append_context(
-    finding: &mut Finding,
+fn context_metrics(participant: &Participant<'_>, role: ContextRole) -> Vec<culprit_check_kit::MetricEvidence> {
+    let request = participant.request().expect("context attaches only to an admitted request");
+    let native = request.key.request.as_ref().expect("an admitted request has its native identity");
+    // Word supplies the bounded, grammar-masked preview, or the localized unavailable value.
+    let mut metrics = vec![kit::text_metric(&format!("request-context:{}", participant.key()), String::new())];
+    let memory = match role {
+        ContextRole::Waiting => &participant.observation().requested_kibibytes,
+        ContextRole::Reservation | ContextRole::OutputReservation => &participant.observation().granted_kibibytes,
+    };
+    if let Some(memory) = memory {
+        metrics.push(kit::text_metric(&format!("request-memory:{}", participant.key()), memory));
+    }
+    metrics.push(kit::text_metric(&format!("request-identity:{}", participant.key()), &native.id));
+    metrics
+}
+
+fn word_context(
+    finding: &mut Words,
     participant: &Participant<'_>,
     role: ContextRole,
     grammar: &culprit_core::dialect::GrammarProfile,
@@ -235,8 +269,8 @@ fn append_context(
             request = &native.id
         ),
     };
-    let statement = statement_preview(participant.current_statement(), grammar);
-    finding.metrics.push(Metric::text(label, statement).keyed(&format!("request-context:{}", participant.key())));
+    finding.metric_labels.push(label);
+    finding.metric_texts.push(Some(statement_preview(participant.current_statement(), grammar)));
     let (memory, label) = match role {
         ContextRole::Waiting => {
             (&participant.observation().requested_kibibytes, t!("check.memory_queue.recorded.requested"))
@@ -246,23 +280,17 @@ fn append_context(
         }
     };
     if let Some(memory) = memory {
-        finding.metrics.push(
-            Metric::text(label, format::digits(memory.clone())).keyed(&format!("request-memory:{}", participant.key())),
-        );
+        finding.metric_labels.push(label);
+        finding.metric_texts.push(Some(format::digits(memory.clone())));
     }
-    finding.metrics.push(
-        Metric::text(
-            t!("check.memory_queue.recorded.identity"),
-            t!(
-                "check.memory_queue.recorded.identity.value",
-                session = &request.key.session.id,
-                session_generation = &request.key.session.generation,
-                request = &native.id,
-                request_generation = &native.generation
-            ),
-        )
-        .keyed(&format!("request-identity:{}", participant.key())),
-    );
+    finding.metric_labels.push(t!("check.memory_queue.recorded.identity"));
+    finding.metric_texts.push(Some(t!(
+        "check.memory_queue.recorded.identity.value",
+        session = &request.key.session.id,
+        session_generation = &request.key.session.generation,
+        request = &native.id,
+        request_generation = &native.generation
+    )));
 }
 
 fn statement_preview(statement: Option<&DefinitionPayload>, grammar: &culprit_core::dialect::GrammarProfile) -> String {

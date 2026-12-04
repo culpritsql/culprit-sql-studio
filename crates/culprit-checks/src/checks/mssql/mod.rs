@@ -7,6 +7,7 @@ pub(crate) mod compile_queue;
 pub(crate) mod config;
 pub(crate) mod heap_table;
 pub(crate) mod hot_rows;
+pub(crate) mod kit;
 pub(crate) mod last_page_insert;
 pub(crate) mod lock_escalations;
 pub(crate) mod log_reuse_blocked;

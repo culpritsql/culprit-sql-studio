@@ -1,12 +1,35 @@
 //! Measured Azure SQL Database resource use near its tier's limit, over the available selected-period samples.
 
+use std::sync::LazyLock;
+
+use super::kit;
+use culprit_check_kit::{CheckDecl, Decision, Verdict, Words, evidence::Requirement};
+
 use crate::checks::pressure::*;
 use crate::evidence::Requirement as Evidence;
 use culprit_core::{ResourceSample, telemetry::DataIoAccounting};
 
+const ID: &str = "tier-limit";
+static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
+    let mut decl = kit::declaration(
+        ID,
+        Category::Configuration,
+        &[],
+        &[Requirement::Observed(|scan| scan.base().fields().resources.len() >= 8)],
+    );
+    decl.refine_role = Some(culprit_model::finding::FindingRole::TierLimit);
+    decl
+});
+
+kit::native_diagnosis!(
+    TierLimitCheck, case<'native> = TierLimit, declaration = DECLARATION,
+    decide = |input| tier_limits(input.snapshot).into_iter().map(|case| decision(case, &input.snapshot.server.database)).collect(),
+    verdict = verdict, word = words,
+);
+
 pub fn tier_limit_info() -> CheckInfo {
     CheckInfo {
-        id: "tier-limit".into(),
+        id: ID.into(),
         title: t!("check.tier_limit.info.title"),
         category: Category::Configuration,
         engines: vec![culprit_core::engine_ids::MSSQL],
@@ -120,13 +143,34 @@ fn tier_limits(snapshot: &Snapshot) -> Vec<TierLimit> {
         .collect()
 }
 
-fn tier_limit_finding(snapshot: &Snapshot, l: TierLimit) -> Finding {
-    let mut f = finding(
-        "tier-limit",
-        l.resource.key(),
-        Category::Configuration,
-        subject(SubjectKind::Database, snapshot.server.database.clone()),
-    );
+fn verdict(case: &TierLimit) -> Verdict {
+    kit::verdict(Category::Configuration, case.severity, Confidence::High)
+}
+
+fn metrics(l: &TierLimit) -> Vec<culprit_check_kit::MetricEvidence> {
+    vec![
+        kit::metric(culprit_core::key!("check.tier_limit.metric.at_limit"), l.at_limit, Unit::Ratio),
+        kit::metric(culprit_core::key!("check.tier_limit.metric.peak"), l.peak / 100.0, Unit::Ratio),
+    ]
+}
+
+fn decision(case: TierLimit, database: &str) -> Decision<TierLimit> {
+    let key = case.resource.key();
+    let mut decided = kit::decision(case, key, SubjectKind::Database, database);
+    decided.evidence.metrics = metrics(&decided.case);
+    decided.evidence.impact.score =
+        culprit_check_kit::ScoreBasis::Explicit(base_score(decided.case.severity) + decided.case.at_limit * 30.0);
+    decided
+}
+
+fn tier_limit_finding(snapshot: &Snapshot, case: TierLimit) -> Finding {
+    let words = words(&case);
+    let verdict = verdict(&case);
+    kit::legacy(&DECLARATION, decision(case, &snapshot.server.database), verdict, words)
+}
+
+fn words(l: &TierLimit) -> Words {
+    let mut f = Words { metric_labels: kit::metric_labels(&metrics(l)), ..Default::default() };
     let span = culprit_core::last_span(l.hours);
     let share = format::percent(l.at_limit);
     let (name, caps, effect, fix, verify) = match l.resource {
@@ -185,14 +229,7 @@ fn tier_limit_finding(snapshot: &Snapshot, l: TierLimit) -> Finding {
         t!("check.tier_limit.summary.not_proof"),
     ]
     .join(" ");
-    f.severity = l.severity;
-    f.impact.score = base_score(f.severity) + l.at_limit * 30.0;
-    f.impact.set_label(t!("check.tier_limit.impact", share = &share));
-    f.confidence = Confidence::High;
-    f.metrics = vec![
-        Metric::said(culprit_core::key!("check.tier_limit.metric.at_limit"), l.at_limit, Unit::Ratio),
-        Metric::said(culprit_core::key!("check.tier_limit.metric.peak"), l.peak / 100.0, Unit::Ratio),
-    ];
+    f.impact_label = t!("check.tier_limit.impact", share = &share);
     f.fix = Some(Fix { summary: fix, sql: None, cost: None });
     f.verify = vec![verify];
     f

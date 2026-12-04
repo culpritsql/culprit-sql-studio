@@ -1,14 +1,50 @@
+use std::sync::LazyLock;
+
+use super::kit;
 use crate::checks::signals::*;
 use crate::evidence::{Observation, Requirement as Evidence};
+use culprit_check_kit::{CheckDecl, Decision, Verdict, Words, evidence::Requirement};
 use culprit_core::operations::SpaceUsage;
 use culprit_core::{Actionability, FileScope, t};
 
 const CAPACITY_WARNING_PERCENT: u32 = 90;
 const CAPACITY_ATTENTION_PERCENT: u32 = 95;
 
+const ID: &str = "storage-capacity";
+
+static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
+    let mut decl = kit::declaration(
+        ID,
+        Category::Configuration,
+        &[],
+        &[Requirement::Observed(|scan| {
+            let sources = &scan.base().fields().sources;
+            [
+                culprit_core::source_id::LOG_CAPACITY,
+                culprit_core::source_id::FILE_CAPACITY,
+                culprit_core::source_id::TEMP_CAPACITY,
+            ]
+            .iter()
+            .all(|name| {
+                culprit_model::coverage::source_outcome(sources, name).is_some_and(|source| {
+                    matches!(source.state, culprit_model::SourceState::Collected | culprit_model::SourceState::Empty)
+                })
+            })
+        })],
+    );
+    decl.dashboard_slot = Some(culprit_model::finding::DashboardSignalSlot::OperationalHealth);
+    decl
+});
+
+kit::native_diagnosis!(
+    StorageCapacityCheck, case<'native> = FullSpace<'native>, declaration = DECLARATION,
+    decide = |input| full_spaces(input.snapshot).into_iter().map(decision).collect(),
+    verdict = verdict, word = words,
+);
+
 pub fn storage_capacity_info() -> CheckInfo {
     CheckInfo {
-        id: "storage-capacity".into(),
+        id: ID.into(),
         title: t!("check.storage_capacity.info.title"),
         category: Category::Configuration,
         engines: vec![culprit_core::engine_ids::MSSQL],
@@ -165,13 +201,53 @@ fn full_spaces(s: &Snapshot) -> Vec<FullSpace<'_>> {
         .collect()
 }
 
+fn verdict(full: &FullSpace<'_>) -> Verdict {
+    Verdict {
+        actionability: if full.actionable { Actionability::NeedsAttention } else { Actionability::Information },
+        ..kit::verdict(
+            Category::Configuration,
+            if full.actionable { Severity::Medium } else { Severity::Low },
+            Confidence::High,
+        )
+    }
+}
+
+fn metrics(full: &FullSpace<'_>) -> Vec<culprit_check_kit::MetricEvidence> {
+    vec![
+        kit::metric(culprit_core::key!("check.storage_capacity.metric.used"), full.used, Unit::Bytes),
+        kit::metric(culprit_core::key!("check.storage_capacity.metric.allocation"), full.capacity, Unit::Bytes),
+        kit::metric(culprit_core::key!("check.storage_capacity.metric.free"), full.free, Unit::Bytes),
+    ]
+}
+
+fn decision(full: FullSpace<'_>) -> Decision<FullSpace<'_>> {
+    let name = &full.space.name;
+    let key = culprit_core::redact::shareable_name(name);
+    let mut decision = kit::decision(full, key, SubjectKind::Database, name);
+    decision.evidence.metrics = metrics(&decision.case);
+    decision.evidence.metrics.extend(
+        decision.case.space.parts.iter().filter(|part| part.bytes.is_finite() && part.bytes >= 0.0).map(|part| {
+            culprit_check_kit::MetricEvidence {
+                key: None,
+                value: culprit_check_kit::MetricValue::Number { value: part.bytes, unit: Unit::Bytes },
+            }
+        }),
+    );
+    decision
+}
+
 fn storage_capacity_finding(_: &Snapshot, full: FullSpace<'_>) -> Finding {
+    let words = words(&full);
+    let verdict = verdict(&full);
+    kit::legacy(&DECLARATION, decision(full), verdict, words)
+}
+
+fn words(full: &FullSpace<'_>) -> Words {
     let space = full.space;
-    let mut f = finding(
-        "storage-capacity",
-        &culprit_core::redact::shareable_name(&space.name),
-        Category::Configuration,
-        subject(SubjectKind::Database, &space.name),
+    let mut f = Words::default();
+    f.metric_labels = kit::metric_labels(&metrics(full));
+    f.metric_labels.extend(
+        space.parts.iter().filter(|part| part.bytes.is_finite() && part.bytes >= 0.0).map(|part| part.name.clone()),
     );
     let (name, used, capacity) = (&space.name, format::bytes(full.used), format::bytes(full.capacity));
     f.title = match full.allocation {
@@ -199,23 +275,7 @@ fn storage_capacity_finding(_: &Snapshot, full: FullSpace<'_>) -> Finding {
     }
     // Two spaces before the last sentence, as this summary has always read.
     f.summary = format!("{} {}", summary.join(" "), t!("check.storage_capacity.summary.not_measured"));
-    f.severity = if full.actionable { Severity::Medium } else { Severity::Low };
-    f.actionability = if full.actionable { Actionability::NeedsAttention } else { Actionability::Information };
-    f.confidence = Confidence::High;
-    f.impact.score = base_score(f.severity);
-    f.impact.set_label(t!("check.storage_capacity.impact", share = format::percent(full.share)));
-    f.metrics = vec![
-        Metric::said(culprit_core::key!("check.storage_capacity.metric.used"), full.used, Unit::Bytes),
-        Metric::said(culprit_core::key!("check.storage_capacity.metric.allocation"), full.capacity, Unit::Bytes),
-        Metric::said(culprit_core::key!("check.storage_capacity.metric.free"), free, Unit::Bytes),
-    ];
-    f.metrics.extend(
-        space
-            .parts
-            .iter()
-            .filter(|p| p.bytes.is_finite() && p.bytes >= 0.0)
-            .map(|p| Metric::new(&p.name, p.bytes, Unit::Bytes)),
-    );
+    f.impact_label = t!("check.storage_capacity.impact", share = format::percent(full.share));
     f.fix = Some(Fix {
         summary: if space.kind == FileKind::Log {
             t!("check.storage_capacity.fix.log")

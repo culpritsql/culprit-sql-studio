@@ -2,17 +2,33 @@
 //! truncation blocker (`ACTIVE_TRANSACTION`, `REPLICATION`/CDC, `AVAILABILITY_REPLICA`, `LOG_BACKUP`, etc.) before
 //! writes fail with Error 9002.
 
+use std::sync::LazyLock;
+
+use super::kit;
 use crate::checks::signals::*;
 use crate::evidence::{Observation, Requirement as Evidence};
+use culprit_check_kit::{CheckDecl, Decision, Verdict, Words, evidence::Requirement};
 use culprit_core::operations::SpaceUsage;
 use culprit_core::{Actionability, FileScope, key, t};
 
 const LOG_REUSE_WARNING_PERCENT: u32 = 75;
 const LOG_REUSE_HIGH_PERCENT: u32 = 85;
 
+const ID: &str = "log-reuse-blocked";
+
+static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
+    kit::declaration(ID, Category::Configuration, &[], &[Requirement::Source(culprit_core::source_id::LOG_CAPACITY)])
+});
+
+kit::native_diagnosis!(
+    LogReuseBlockedCheck, case<'native> = BlockedLog<'native>, declaration = DECLARATION,
+    decide = |input| blocked_logs(input.snapshot).into_iter().map(decision).collect(),
+    verdict = verdict, word = words,
+);
+
 pub fn log_reuse_blocked_info() -> CheckInfo {
     CheckInfo {
-        id: "log-reuse-blocked".into(),
+        id: ID.into(),
         title: t!("check.log_reuse_blocked.info.title"),
         category: Category::Configuration,
         engines: vec![culprit_core::engine_ids::MSSQL],
@@ -161,14 +177,45 @@ fn blocked_logs(snapshot: &Snapshot) -> Vec<BlockedLog<'_>> {
         .collect()
 }
 
+fn verdict(case: &BlockedLog<'_>) -> Verdict {
+    Verdict {
+        actionability: Actionability::NeedsAttention,
+        ..kit::verdict(
+            Category::Configuration,
+            if case.high { Severity::High } else { Severity::Medium },
+            Confidence::High,
+        )
+    }
+}
+
+fn metrics(case: &BlockedLog<'_>) -> Vec<culprit_check_kit::MetricEvidence> {
+    vec![
+        kit::metric(key!("check.log_reuse_blocked.metric.used"), case.used, Unit::Bytes),
+        kit::metric(key!("check.log_reuse_blocked.metric.capacity"), case.capacity, Unit::Bytes),
+        kit::metric(key!("check.log_reuse_blocked.metric.free"), case.free, Unit::Bytes),
+    ]
+}
+
+fn decision(case: BlockedLog<'_>) -> Decision<BlockedLog<'_>> {
+    let name = &case.space.name;
+    let key = culprit_core::redact::shareable_name(name);
+    let mut decision = kit::decision(case, key, SubjectKind::Database, name);
+    decision.evidence.metrics = metrics(&decision.case);
+
+    decision
+}
+
 fn log_reuse_blocked_finding(_: &Snapshot, case: BlockedLog<'_>) -> Finding {
+    let words = words(&case);
+    let verdict = verdict(&case);
+    kit::legacy(&DECLARATION, decision(case), verdict, words)
+}
+
+fn words(case: &BlockedLog<'_>) -> Words {
     let space = case.space;
-    let mut f = finding(
-        "log-reuse-blocked",
-        &culprit_core::redact::shareable_name(&space.name),
-        Category::Configuration,
-        subject(SubjectKind::Database, &space.name),
-    );
+    let mut f = Words::default();
+    f.metric_labels = kit::metric_labels(&metrics(case));
+
     let share = format::percent(case.share);
     f.title = t!("check.log_reuse_blocked.title", name = &space.name, share = &share, reason = case.reason);
     let summary_tail = if case.constrained {
@@ -188,16 +235,7 @@ fn log_reuse_blocked_finding(_: &Snapshot, case: BlockedLog<'_>) -> Finding {
         summary_tail,
     ]
     .join(" ");
-    f.severity = if case.high { Severity::High } else { Severity::Medium };
-    f.actionability = Actionability::NeedsAttention;
-    f.confidence = Confidence::High;
-    f.impact.score = base_score(f.severity);
-    f.impact.set_label(t!("check.log_reuse_blocked.impact", share = &share, reason = case.reason));
-    f.metrics = vec![
-        Metric::said(key!("check.log_reuse_blocked.metric.used"), case.used, Unit::Bytes),
-        Metric::said(key!("check.log_reuse_blocked.metric.capacity"), case.capacity, Unit::Bytes),
-        Metric::said(key!("check.log_reuse_blocked.metric.free"), case.free, Unit::Bytes),
-    ];
+    f.impact_label = t!("check.log_reuse_blocked.impact", share = &share, reason = case.reason);
     let fix_summary = match case.blocker {
         LogReuseBlocker::ActiveTransaction => t!("check.log_reuse_blocked.fix.active_transaction"),
         LogReuseBlocker::Replication => t!("check.log_reuse_blocked.fix.replication"),

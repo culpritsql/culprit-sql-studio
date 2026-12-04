@@ -3,7 +3,30 @@
 use crate::checks::tuning::scope::{PlanCommand, plan_command};
 use crate::checks::tuning::*;
 use crate::evidence::Requirement as Evidence;
+use culprit_check_kit::{CheckDecl, Decision, ScoreBasis, Verdict, Words, evidence::Requirement};
 use culprit_core::{AutomaticTuningOption, EngineAccess, QueryHint, t};
+use std::sync::LazyLock;
+
+use super::kit;
+
+const ID: &str = "tuning-advice";
+static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
+    let mut decl = kit::declaration(
+        ID,
+        Category::Queries,
+        &[Capability::QueryStore],
+        &[Requirement::Source(culprit_core::source_id::TUNING)],
+    );
+    decl.refine_role = Some(culprit_model::finding::FindingRole::TuningAdvice);
+    decl.explains_elapsed_time = Some(culprit_model::finding::ElapsedTimeExplanation::Direct);
+    decl
+});
+
+fn tuning_decision(key: impl Into<String>, kind: SubjectKind, name: impl Into<String>) -> Decision<()> {
+    let mut d = kit::decision((), key, kind, name);
+    d.facts.focuses_plan_view = true;
+    d
+}
 
 mod forced_plans;
 mod index_advice;
@@ -17,7 +40,7 @@ use index_advice::{
 
 pub fn tuning_advice_info() -> CheckInfo {
     CheckInfo {
-        id: "tuning-advice".into(),
+        id: ID.into(),
         title: t!("check.tuning_advice.info.title"),
         category: Category::Queries,
         engines: vec![culprit_core::engine_ids::MSSQL],
@@ -252,9 +275,24 @@ fn tuning_finding(snapshot: &Snapshot, case: TuningCase<'_>) -> Finding {
         TuningFinding::ForcingFails(p) => forcing_fails_finding(snapshot, p),
         TuningFinding::ForcedScan(scan) => forced_scan_finding(snapshot, scan),
         TuningFinding::ForcedPlans(plans) => forced_plans_finding(snapshot, plans),
-        TuningFinding::HintFails(h) => hint_fails_finding(h),
-        TuningFinding::CorrectionNotRunning(plan) => correction_not_running_finding(snapshot, plan, case.access),
-        TuningFinding::CorrectionOff(waiting) => correction_off_finding(snapshot, waiting, case.access),
+        TuningFinding::HintFails(h) => kit::legacy(
+            &DECLARATION,
+            hint_fails_decision(h),
+            kit::verdict(Category::Queries, Severity::Low, Confidence::High),
+            hint_fails_words(h),
+        ),
+        TuningFinding::CorrectionNotRunning(plan) => kit::legacy(
+            &DECLARATION,
+            correction_decision(Severity::Medium, 0.0),
+            kit::verdict(Category::Configuration, Severity::Medium, Confidence::High),
+            correction_not_running_words(plan, &snapshot.server.database, case.access.profile().dialect()),
+        ),
+        TuningFinding::CorrectionOff(waiting) => kit::legacy(
+            &DECLARATION,
+            correction_decision(Severity::Low, 4.0),
+            kit::verdict(Category::Configuration, Severity::Low, Confidence::Medium),
+            correction_off_words(waiting, &snapshot.server.database, case.access.profile().dialect()),
+        ),
     };
     finding.facts.focuses_plan_view = true;
     match case.permission {
@@ -282,34 +320,77 @@ fn statement(query: Option<&QueryStat>, id: &str) -> String {
 
 /// The statement isn't in the window and hasn't run for a day: most likely a deploy replaced it, and the advice is
 /// about code that is gone.
-fn gone_caveat(f: &mut Finding, query_id: &str, (silence, last): (f64, &str)) {
-    f.inactive = true;
-    f.impact.score *= 0.25;
-    f.last_seen = Some(last.to_string());
-    f.caveats.insert(
-        0,
-        t!(
-            "check.tuning_advice.caveat.not_run_since",
-            query = query_id,
-            last = last.get(..16).unwrap_or(last).replace('T', " "),
-            silence = format::duration(silence * 1000.0)
-        ),
-    );
+fn gone_decision(d: &mut Decision<()>, last: &str, score: f64) {
+    d.evidence.inactive = true;
+    d.evidence.impact.score = ScoreBasis::Explicit(score * 0.25);
+    d.evidence.last_seen = culprit_model::UtcInstant::parse(last).ok();
+}
+
+fn gone_caveat(query_id: &str, (silence, last): (f64, &str)) -> String {
+    t!(
+        "check.tuning_advice.caveat.not_run_since",
+        query = query_id,
+        last = last.get(..16).unwrap_or(last).replace('T', " "),
+        silence = format::duration(silence * 1000.0)
+    )
+}
+
+fn force_plan_decision(p: &ForcePlan<'_>) -> Decision<()> {
+    let mut d = tuning_decision(format!("force:{}", p.query_id), SubjectKind::Query, p.query_id);
+    let r = p.r;
+    if let Some(impact) = &p.impact {
+        d.evidence.impact.score = ScoreBasis::DatabaseTimeShare(impact.share);
+        d.evidence.impact.db_time_share = Some(impact.share);
+        d.evidence.impact.time_ms_per_day = impact.per_day_ms;
+    }
+    if let Some(gain) = r.estimated_gain {
+        d.evidence.metrics.push(kit::metric(
+            culprit_core::key!("check.tuning_advice.metric.cpu_saved"),
+            gain,
+            Unit::Ratio,
+        ));
+    }
+    d.evidence
+        .metrics
+        .push(kit::text_metric(culprit_core::key!("check.tuning_advice.metric.recommended_plan"), p.plan_id));
+    if let Some(bad) = &r.regressed_plan_id {
+        d.evidence.metrics.push(kit::text_metric(culprit_core::key!("check.tuning_advice.metric.current_plan"), bad));
+    }
+    d.facts.recommended_plan =
+        Some(culprit_core::FindingPlanRecommendation { plan: p.plan_id.into(), cpu_saved_share: r.estimated_gain });
+    if let Some(query) = p.query {
+        d.evidence.queries = query_refs(&[query]);
+    } else if let Some((_, last)) = p.gone {
+        let score = p.impact.as_ref().map_or_else(|| base_score(p.severity), |impact| score_for_share(impact.share));
+        gone_decision(&mut d, last, score);
+    }
+    d
 }
 
 fn force_plan_finding(snapshot: &Snapshot, p: ForcePlan<'_>) -> Finding {
+    let sql = plan_command(snapshot, PlanCommand::Force, p.query_id, p.plan_id).map(|command| {
+        match &snapshot.tuning.as_ref().expect("qualified tuning").plan_scope {
+            culprit_core::QueryStoreScope::Local => p.r.script.clone().unwrap_or(command),
+            _ => command,
+        }
+    });
+    let undo = plan_command(snapshot, PlanCommand::Unforce, p.query_id, p.plan_id);
+    let decision = force_plan_decision(&p);
+    let words = force_plan_words(&p, sql, undo, kit::metric_labels(&decision.evidence.metrics));
+    let mut finding =
+        kit::legacy(&DECLARATION, decision, kit::verdict(Category::Queries, p.severity, Confidence::High), words);
+    finding.last_seen = p.gone.filter(|_| p.query.is_none()).map(|(_, time)| time.to_owned());
+    finding
+}
+
+fn force_plan_words(p: &ForcePlan<'_>, sql: Option<String>, undo: Option<String>, labels: Vec<String>) -> Words {
     let ForcePlan { r, query_id, plan_id, query, .. } = p;
-    let mut f = finding(
-        "tuning-advice",
-        &format!("force:{query_id}"),
-        Category::Queries,
-        subject(SubjectKind::Query, query_id.to_string()),
-    );
+    let mut f = Words { metric_labels: labels, ..Words::default() };
     // SQL Server's gain compares the two plans' average CPU per run, not their duration.
     f.title = t!(
         "check.tuning_advice.force.title",
         plan = plan_id,
-        statement = statement(query, query_id),
+        statement = statement(*query, query_id),
         gained = if r.estimated_gain.is_some() { "yes" } else { "no" },
         gain = r.estimated_gain.map(format::percent).unwrap_or_default()
     );
@@ -333,58 +414,61 @@ fn force_plan_finding(snapshot: &Snapshot, p: ForcePlan<'_>) -> Finding {
         },
     ]
     .join(" ");
-    f.severity = p.severity;
-    match &p.impact {
-        Some(impact) => apply_query_impact(&mut f, impact),
-        None => {
-            f.impact.score = base_score(f.severity);
-            f.impact.set_label(t!("check.tuning_advice.force.impact"));
-        }
+    if let Some(impact) = &p.impact {
+        f.impact_label = share_label(impact.share);
+        f.impact_label_key = culprit_core::key!("support.impact.share").into();
+    } else {
+        f.impact_label = t!("check.tuning_advice.force.impact");
     }
-    f.confidence = Confidence::High;
-    if let Some(g) = r.estimated_gain {
-        f.metrics.push(Metric::said(culprit_core::key!("check.tuning_advice.metric.cpu_saved"), g, Unit::Ratio));
-    }
-    f.metrics.push(Metric::said_text(culprit_core::key!("check.tuning_advice.metric.recommended_plan"), plan_id));
-    f.facts.recommended_plan =
-        Some(culprit_core::FindingPlanRecommendation { plan: plan_id.to_string(), cpu_saved_share: r.estimated_gain });
-    if let Some(bad) = &r.regressed_plan_id {
-        f.metrics.push(Metric::said_text(culprit_core::key!("check.tuning_advice.metric.current_plan"), bad.clone()));
-    }
-    if let Some(q) = query {
-        f.queries = vec![QueryRef { id: q.id.clone(), plan_node: None, note: None }];
-    } else if let Some(gone) = p.gone {
-        gone_caveat(&mut f, query_id, gone);
+    if let Some(gone) = p.gone.filter(|_| query.is_none()) {
+        f.caveats.push(gone_caveat(query_id, gone));
     }
     let automatic = match p.correcting {
         true => t!("check.tuning_advice.hand_forcing_note"),
         false => t!("check.tuning_advice.force.fix_turn_on_correction"),
     };
-    f.fix = Some(Fix {
-        summary: [t!("check.tuning_advice.force.fix"), automatic].join(" "),
-        sql: plan_command(snapshot, PlanCommand::Force, query_id, plan_id).map(|command| {
-            match &snapshot.tuning.as_ref().expect("qualified tuning").plan_scope {
-                culprit_core::QueryStoreScope::Local => r.script.clone().unwrap_or(command),
-                _ => command,
-            }
-        }),
-        cost: None,
-    });
+    f.fix = Some(Fix { summary: [t!("check.tuning_advice.force.fix"), automatic].join(" "), sql, cost: None });
     f.verify = vec![t!("check.tuning_advice.force.verify", query = query_id, plan = plan_id)];
-    if let Some(sql) = plan_command(snapshot, PlanCommand::Unforce, query_id, plan_id) {
+    if let Some(sql) = undo {
         f.verify.push(t!("check.tuning_advice.force.verify_undo", sql = sql));
     }
     f
 }
 
+fn forcing_fails_decision(failing: &ForcingFails<'_>) -> Decision<()> {
+    let p = failing.plan;
+    let mut d = tuning_decision(format!("forced-failing:{}", p.query_id), SubjectKind::Query, &p.query_id);
+    let score = base_score(failing.severity) + p.failures.log10().max(0.0);
+    d.evidence.impact.score = ScoreBasis::Explicit(score);
+    d.evidence.metrics = vec![
+        kit::metric(culprit_core::key!("check.tuning_advice.metric.forcing_failures"), p.failures, Unit::Count),
+        kit::text_metric(
+            culprit_core::key!("check.tuning_advice.metric.last_reason"),
+            p.last_failure_reason.clone().unwrap_or_default(),
+        ),
+    ];
+    if let Some(query) = failing.query {
+        d.evidence.queries = query_refs(&[query]);
+    } else if let Some((_, last)) = failing.gone {
+        gone_decision(&mut d, last, score);
+    }
+    d
+}
+
 fn forcing_fails_finding(snapshot: &Snapshot, failing: ForcingFails<'_>) -> Finding {
     let p = failing.plan;
-    let mut f = finding(
-        "tuning-advice",
-        &format!("forced-failing:{}", p.query_id),
-        Category::Queries,
-        subject(SubjectKind::Query, p.query_id.to_string()),
-    );
+    let sql = plan_command(snapshot, PlanCommand::Unforce, &p.query_id, &p.plan_id);
+    let decision = forcing_fails_decision(&failing);
+    let words = forcing_fails_words(&failing, sql, kit::metric_labels(&decision.evidence.metrics));
+    let mut finding =
+        kit::legacy(&DECLARATION, decision, kit::verdict(Category::Queries, failing.severity, Confidence::High), words);
+    finding.last_seen = failing.gone.filter(|_| failing.query.is_none()).map(|(_, time)| time.to_owned());
+    finding
+}
+
+fn forcing_fails_words(failing: &ForcingFails<'_>, sql: Option<String>, labels: Vec<String>) -> Words {
+    let p = failing.plan;
+    let mut f = Words { metric_labels: labels, ..Words::default() };
     let reason = p.last_failure_reason.clone().unwrap_or_else(|| t!("check.tuning_advice.unknown_reason"));
     let count = format::count(p.failures);
     f.title = t!(
@@ -407,38 +491,27 @@ fn forcing_fails_finding(snapshot: &Snapshot, failing: ForcingFails<'_>) -> Find
         failing.hint.map(FailureHint::said).unwrap_or_default(),
     ]
     .join(" ");
-    f.severity = failing.severity;
-    f.impact.score = base_score(f.severity) + p.failures.log10().max(0.0);
-    f.impact.set_label(t!("check.tuning_advice.forcing_fails.impact", n = p.failures, count = &count));
-    f.confidence = Confidence::High;
-    f.metrics.push(Metric::said(
-        culprit_core::key!("check.tuning_advice.metric.forcing_failures"),
-        p.failures,
-        Unit::Count,
-    ));
-    f.metrics.push(Metric::said_text(culprit_core::key!("check.tuning_advice.metric.last_reason"), reason));
-    if let Some(q) = failing.query {
-        f.queries = vec![QueryRef { id: q.id.clone(), plan_node: None, note: None }];
-    } else if let Some(gone) = failing.gone {
-        gone_caveat(&mut f, &p.query_id, gone);
+    f.impact_label = t!("check.tuning_advice.forcing_fails.impact", n = p.failures, count = &count);
+    f.metric_texts = vec![None, Some(reason)];
+    if let Some(gone) = failing.gone.filter(|_| failing.query.is_none()) {
+        f.caveats.push(gone_caveat(&p.query_id, gone));
     }
-    f.fix = Some(Fix {
-        summary: t!("check.tuning_advice.forcing_fails.fix"),
-        sql: plan_command(snapshot, PlanCommand::Unforce, &p.query_id, &p.plan_id),
-        cost: None,
-    });
+    f.fix = Some(Fix { summary: t!("check.tuning_advice.forcing_fails.fix"), sql, cost: None });
     f.verify = vec![t!("check.tuning_advice.forcing_fails.verify", plan = &p.plan_id)];
     f
 }
 
-fn hint_fails_finding(h: &QueryHint) -> Finding {
+fn hint_fails_decision(h: &QueryHint) -> Decision<()> {
     let subject_id = match &h.scope {
         culprit_core::QueryStoreScope::ReplicaGroup { id } => format!("hint-failing:{}:replica:{id}", h.query_id),
         culprit_core::QueryStoreScope::Local => format!("hint-failing:{}", h.query_id),
         culprit_core::QueryStoreScope::Unknown => format!("hint-failing:{}:unknown:{}", h.query_id, h.hint_id),
     };
-    let mut f =
-        finding("tuning-advice", &subject_id, Category::Queries, subject(SubjectKind::Query, h.query_id.to_string()));
+    tuning_decision(subject_id, SubjectKind::Query, &h.query_id)
+}
+
+fn hint_fails_words(h: &QueryHint) -> Words {
+    let mut f = Words::default();
     let reason = h.last_failure_reason.clone().unwrap_or_else(|| t!("check.tuning_advice.unknown_reason"));
     let count = format::count(h.failures);
     f.title = t!(
@@ -455,10 +528,7 @@ fn hint_fails_finding(h: &QueryHint) -> Finding {
         n = h.failures,
         count = &count
     );
-    f.severity = Severity::Low;
-    f.impact.score = base_score(f.severity);
-    f.impact.set_label(t!("check.tuning_advice.hint_fails.impact", n = h.failures, count = &count));
-    f.confidence = Confidence::High;
+    f.impact_label = t!("check.tuning_advice.hint_fails.impact", n = h.failures, count = &count);
     f.fix = Some(Fix {
         summary: t!("check.tuning_advice.hint_fails.fix"),
         sql: match &h.scope {
@@ -484,20 +554,19 @@ fn hint_fails_finding(h: &QueryHint) -> Finding {
     f
 }
 
-fn correction_finding() -> Finding {
-    let mut f = finding(
-        "tuning-advice",
-        "automatic-plan-correction",
-        Category::Configuration,
-        subject(SubjectKind::Setting, "FORCE_LAST_GOOD_PLAN"),
-    );
-    f.impact.set_label(t!("common.impact.setting"));
-    f
+fn correction_decision(severity: Severity, extra_score: f64) -> Decision<()> {
+    let mut d = tuning_decision("automatic-plan-correction", SubjectKind::Setting, "FORCE_LAST_GOOD_PLAN");
+    d.evidence.impact.score = ScoreBasis::Explicit(base_score(severity) + extra_score);
+    d
 }
 
-fn correction_not_running_finding(snapshot: &Snapshot, plan: &AutomaticTuningOption, access: EngineAccess) -> Finding {
-    let db = quote_in(access.profile().dialect(), &snapshot.server.database);
-    let mut f = correction_finding();
+fn correction_not_running_words(
+    plan: &AutomaticTuningOption,
+    database: &str,
+    dialect: &dyn culprit_core::Dialect,
+) -> Words {
+    let db = quote_in(dialect, database);
+    let mut f = Words { impact_label: t!("common.impact.setting"), ..Words::default() };
     f.title = t!("check.tuning_advice.correction_not_running.title");
     f.summary = t!(
         "check.tuning_advice.correction_not_running.summary",
@@ -505,9 +574,6 @@ fn correction_not_running_finding(snapshot: &Snapshot, plan: &AutomaticTuningOpt
         reasoned = if plan.reason.is_some() { "yes" } else { "no" },
         reason = plan.reason.as_deref().unwrap_or_default()
     );
-    f.severity = Severity::Medium;
-    f.impact.score = base_score(f.severity);
-    f.confidence = Confidence::High;
     f.fix = Some(Fix {
         summary: t!("check.tuning_advice.correction_not_running.fix"),
         sql: Some(format!("ALTER DATABASE {db} SET QUERY_STORE (OPERATION_MODE = READ_WRITE);")),
@@ -517,14 +583,11 @@ fn correction_not_running_finding(snapshot: &Snapshot, plan: &AutomaticTuningOpt
     f
 }
 
-fn correction_off_finding(snapshot: &Snapshot, waiting: usize, access: EngineAccess) -> Finding {
-    let db = quote_in(access.profile().dialect(), &snapshot.server.database);
-    let mut f = correction_finding();
+fn correction_off_words(waiting: usize, database: &str, dialect: &dyn culprit_core::Dialect) -> Words {
+    let db = quote_in(dialect, database);
+    let mut f = Words { impact_label: t!("common.impact.setting"), ..Words::default() };
     f.title = t!("check.tuning_advice.correction_off.title");
     f.summary = t!("check.tuning_advice.correction_off.summary", n = waiting, count = waiting.to_string());
-    f.severity = Severity::Low;
-    f.impact.score = base_score(f.severity) + 4.0;
-    f.confidence = Confidence::Medium;
     f.fix = Some(Fix {
         summary: t!("check.tuning_advice.correction_off.fix"),
         sql: Some(format!("ALTER DATABASE {db} SET AUTOMATIC_TUNING (FORCE_LAST_GOOD_PLAN = ON);")),
