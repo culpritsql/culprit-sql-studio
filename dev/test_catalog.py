@@ -18,6 +18,27 @@ merge_catalog = importlib.util.module_from_spec(merge_spec)
 merge_spec.loader.exec_module(merge_catalog)
 
 
+class CatalogSourcePaths(unittest.TestCase):
+    def test_browser_scans_model_facets_and_the_manifest_owners(self):
+        from types import SimpleNamespace
+        root = Path("/source")
+        manifest = SimpleNamespace(owners=[SimpleNamespace(path="crates/engines/example/portable")])
+        sources = catalog.browser_catalog_source_dirs(root, manifest)
+        self.assertIn(root / "crates/culprit-model/src", sources)
+        self.assertIn(root / "crates/engines/example/portable/src", sources)
+        self.assertIn(root / "crates/engines/postgres-family/portable/src", sources)
+        moved = {
+            "engines/mod.rs": "engine_facts.rs",
+            "engines/profile.rs": "profile.rs",
+            "engines/presentation.rs": "presentation.rs",
+            "model/capability.rs": "capability.rs",
+            "model/span.rs": "span.rs",
+        }
+        for previous, current in moved.items():
+            self.assertIn(f"crates/culprit-model/src/{current}", catalog.BROWSER_CATALOG_RAW)
+            self.assertNotIn(f"crates/culprit-core/src/{previous}", catalog.BROWSER_CATALOG_RAW)
+
+
 class TranslationSources(unittest.TestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()

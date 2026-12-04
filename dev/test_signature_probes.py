@@ -18,45 +18,41 @@ from signature_probes import (
 
 
 PROFILE = """
-    use culprit_core::{Engine, Profile, builtin_roster};
-    pub fn exercise() {
-        let roster = builtin_roster();
-        let admitted_postgres = roster.require(&Engine::Postgres).unwrap();
-        let sqlite = roster.require(&Engine::Sqlite).unwrap();
-        let postgres = admitted_postgres.spec();
-        let profile = Profile {
-            connection: sqlite.spec().connection,
-            products: postgres.products,
-            plan: postgres.plan,
-            grammar: postgres.grammar,
-            wire_sql_syntax: postgres.wire_sql_syntax,
-            catalog: postgres.catalog,
-            capabilities: postgres.capabilities,
-            reporting: postgres.reporting,
-            archive_placeholder_sources: postgres.archive_placeholder_sources,
-        };
+    use culprit_model::Profile;
+    pub fn exercise(profile: &Profile) {
         CALL;
     }
 """
+ADMITTED_OWNER = """
+    use culprit_model::Roster;
+    use culprit_postgres_portable::{ID, PROFILE};
+    pub fn exercise() {
+        let roster = Roster::new([&PROFILE], &[&ID]).unwrap();
+        let admitted_postgres = roster.resolve(&ID).unwrap();
+        CALL;
+    }
+"""
+MODEL_ARTIFACT = ("culprit_model", "crates/culprit-model/Cargo.toml")
+POSTGRES_ARTIFACT = ("culprit_postgres_portable", "crates/engines/postgres/portable/Cargo.toml")
 CALLS = {
     name: f'let _ = culprit_core::sql::{name}("SELECT 1", OWNER)'
     for name in ("reads_only_for_grammar", "read_only_statement_for_grammar", "check_for_grammar")
 }
-CALLS["capability_label"] = "let _ = culprit_core::Capability::Showplan.label_for_in(OWNER)"
+CALLS["capability_label"] = "let _ = culprit_model::Capability::Showplan.label_for_in(OWNER)"
 CORE_PROBES = tuple(
-    Probe(name, PROFILE.replace("CALL", call.replace("OWNER", "/*arg*/&profile/*end*/")),
-          expected="ResolvedEngine", found="&Profile")
+    Probe(name, PROFILE.replace("CALL", call.replace("OWNER", "/*arg*/profile/*end*/")),
+          expected="Engine", found="&Profile")
     for name, call in CALLS.items()
 )
-ADMITTED_CALLS = PROFILE.replace("CALL", ";\n".join(call.replace("OWNER", "admitted_postgres") for call in CALLS.values()))
+ADMITTED_CALLS = ADMITTED_OWNER.replace("CALL", ";\n".join(call.replace("OWNER", "admitted_postgres") for call in CALLS.values()))
 
 
 RETIRED_ENGINE_PROBES = tuple(
-    Probe(name, f"pub fn exercise() {{ let _ = {expression}; }}", code="E0599")
+    Probe(name, f"pub fn exercise(_id: culprit_model::EngineId) {{ let _ = {expression}; }}", code="E0599")
     for name, expression in (
-        ("bare engine profile", "culprit_core::Engine::Postgres./*arg*/spec/*end*/()"),
-        ("bare engine grammar", "culprit_core::Engine::Postgres./*arg*/grammar/*end*/()"),
-        ("bare engine list", "culprit_core::Engine::/*arg*/ALL/*end*/"),
+        ("bare engine profile", "_id./*arg*/spec/*end*/()"),
+        ("bare engine grammar", "_id./*arg*/grammar/*end*/()"),
+        ("bare engine list", "culprit_model::Engine::/*arg*/ALL/*end*/"),
         ("legacy access constructor", "culprit_core::EngineAccess::/*arg*/for_legacy_entry/*end*/"),
         ("saved check context", "culprit_core::CheckEngines::/*arg*/Saved/*end*/"),
     )
@@ -214,7 +210,8 @@ def plan_operand_types(signature, kinds):
 
 def old_export_signature_probe():
     source = """
-        use culprit_core::{Roster, engines::PlanView, export::{ExportFormat, ExportOptions}};
+        use culprit_core::{engines::PlanView, export::{ExportFormat, ExportOptions}};
+        use culprit_model::Roster;
         use culprit_plans::{CompareCatalogs, PlanDiff, export::export_diff_in};
         pub fn exercise(a: PlanView<'_>, b: PlanView<'_>, catalogs: CompareCatalogs<'_>,
                         diff: &PlanDiff, options: &ExportOptions, roster: &Roster) {
@@ -312,7 +309,8 @@ class SignatureProbeTests(unittest.TestCase):
 
     def test_core_external_signatures(self):
         with current_check_dependencies(
-            "crates/culprit-core/Cargo.toml", "culprit_core", {"default", "locales", "telemetry"}
+            "crates/culprit-core/Cargo.toml", "culprit_core", {"default", "locales", "telemetry"},
+            additional=(MODEL_ARTIFACT, POSTGRES_ARTIFACT),
         ) as args:
             check_success("admitted public API", ADMITTED_CALLS, args)
             for probe in (*CORE_PROBES, *RETIRED_ENGINE_PROBES):
@@ -550,7 +548,7 @@ class SignatureProbeTests(unittest.TestCase):
         ]
         with current_check_dependencies(
             "crates/culprit-plans/Cargo.toml", "culprit_plans", {"default", "locales", "telemetry"},
-            additional=(("culprit_core", "crates/culprit-core/Cargo.toml"),),
+            additional=(("culprit_core", "crates/culprit-core/Cargo.toml"), MODEL_ARTIFACT),
         ) as build:
             check_success(RETIRED_PLAN_PROBE.name, ADMITTED_PLAN_INPUT, build)
             check(RETIRED_PLAN_PROBE, build)

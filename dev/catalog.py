@@ -28,6 +28,43 @@ OWNERSHIP = ROOT / "dev/catalog-owners.toml"
 BROWSER_MANIFEST = ROOT / "crates/culprit-model/browser-catalog.keys"
 
 
+BROWSER_CATALOG_RAW = {
+    # Native analysis, engine descriptors, and shared presentation tables.
+    "crates/culprit-core/src/changes.rs": ("i18n::t(key)", "i18n::t(MONTHS[t.month0()asusize])"),
+    "crates/culprit-core/src/coverage.rs": ("i18n::t(self.reads)", "Message::catalog(source.reads)", "Message::catalog(source.reads)"),
+    "crates/culprit-core/src/derived_diagnosis/redaction.rs": ("Message::Catalog",),
+    "crates/culprit-model/src/engine_facts.rs": (
+        "i18n::t(i18n::borrow_catalog_key(&r.message))", "i18n::t(i18n::borrow_catalog_key(&hint))",
+    ),
+    "crates/culprit-model/src/presentation.rs": ("i18n::t(self.key)",),
+    "crates/culprit-model/src/profile.rs": ("i18n::t(key)", "i18n::t(key)"),
+    "crates/culprit-core/src/events.rs": ("i18n::t(key)",),
+    "crates/culprit-core/src/finding.rs": ("i18n::t(key)", "i18n::t(key)"),
+    "crates/culprit-model/src/capability.rs": ("i18n::t(key)",),
+    "crates/culprit-model/src/span.rs": ("Message::catalog(key)",),
+    "crates/culprit-core/src/model/workload.rs": ("Message::catalog(key)",),
+    "crates/culprit-core/src/redact/mod.rs": ("Message::Catalog", "Message::Catalog"),
+    "crates/culprit-core/src/sql/safety.rs": ("i18n::t(boundary.error_hint)",),
+    "crates/culprit-core/src/waits.rs": ("i18n::t(reason)", "i18n::t(reason)"),
+    # Unit/month dispatch and previously recorded, locally built messages.
+    "crates/culprit-model/src/format.rs": ("i18n::t(UNITS[unit])", "i18n::t(name)"),
+    "crates/culprit-model/src/i18n/recorded.rs": (
+        "Self::Catalog", "Self::Catalog", "Self::catalog(pair)", "Self::Catalog", "super::t(borrow_catalog_key(key))",
+    ),
+    # Rules and variants selected from checked catalog_key! literals.
+    "crates/culprit-plans/src/insights/mod.rs": ("i18n::t(key)",),
+    "crates/culprit-plans/src/insights/parallelism.rs": ("i18n::t(message)",),
+    "crates/culprit-plans/src/plan_diff.rs": ("i18n::t(key)", "i18n::t(key)"),
+}
+def browser_catalog_source_dirs(root, manifest):
+    # During 2c, Plans and Wasm still compile Core as well as the portable owners.
+    crates = ("culprit-model", "culprit-core", "culprit-plans", "culprit-wasm", "culprit-portable-roster")
+    paths = [root / "crates" / crate / "src" for crate in crates]
+    paths.extend(root / owner.path / "src" for owner in manifest.owners)
+    paths.append(root / "crates/engines/postgres-family/portable/src")
+    return paths
+
+
 def load(code):
     return json.loads((LOCALES / f"{code}.json").read_text(encoding="utf-8"))
 
