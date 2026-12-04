@@ -7,7 +7,7 @@ use culprit_core::engine_ids;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{
     AuthKind, ConnectionSpec, EngineId, Environment, Error, ExplainMode, LiveState, Plan, Provider, ResultSet,
-    ServerInfo, Snapshot, SnapshotOptions, SshConfig,
+    ServerInfo, SnapshotDraft as Snapshot, SnapshotOptions, SshConfig,
 };
 use std::{collections::BTreeMap, sync::Mutex, time::Duration};
 use tokio::{sync::Notify, time::Instant};

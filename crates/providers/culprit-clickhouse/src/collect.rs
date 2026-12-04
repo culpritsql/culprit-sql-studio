@@ -5,7 +5,9 @@ use crate::{
     sources,
     workload::{self, Window},
 };
-use culprit_core::{Capability, Coverage, Result, SNAPSHOT_FORMAT, Snapshot, SnapshotOptions, message};
+use culprit_core::{
+    Capability, Coverage, Result, SNAPSHOT_FORMAT, SnapshotDraft as Snapshot, SnapshotOptions, message,
+};
 use std::time::Instant;
 
 pub(crate) async fn snapshot(provider: &Provider, connection: &str, options: &SnapshotOptions) -> Result<Snapshot> {

@@ -367,7 +367,7 @@ mod tests {
     #[test]
     fn lightweight_profile_zero_times_withdraw_typed_placeholders_and_keep_measured_fallbacks() {
         let roster = culprit_portable_roster::builtin_roster();
-        let snapshot: culprit_core::Snapshot =
+        let snapshot: culprit_core::SnapshotDraft =
             serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
         let mut portable = snapshot.queries()[0].plan.as_ref().unwrap().portable().clone();
         portable.kind = PlanKind::Actual;

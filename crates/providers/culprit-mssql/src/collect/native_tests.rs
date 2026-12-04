@@ -117,7 +117,7 @@ async fn seed_catalog(app: &mut MsClient) {
      EXEC sys.sp_query_store_flush_db;").await;
 }
 
-async fn verify_partition_boundaries(pool: &Arc<Pool>, snapshot: &culprit_core::Snapshot) {
+async fn verify_partition_boundaries(pool: &Arc<Pool>, snapshot: &culprit_core::SnapshotDraft) {
     use crate::{partitions, read::Parameter};
     let native = pool
         .observe(|reader| {
@@ -163,7 +163,7 @@ async fn verify_partition_boundaries(pool: &Arc<Pool>, snapshot: &culprit_core::
     );
 }
 
-async fn verify_trigger_metadata(pool: &Arc<Pool>, snapshot: &culprit_core::Snapshot) {
+async fn verify_trigger_metadata(pool: &Arc<Pool>, snapshot: &culprit_core::SnapshotDraft) {
     use crate::{read::Parameter, triggers};
     let native = pool
         .observe(|reader| {

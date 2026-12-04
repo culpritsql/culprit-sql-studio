@@ -148,6 +148,10 @@ pub struct Coverage {
 }
 
 impl Coverage {
+    pub fn is_empty(&self) -> bool {
+        self.have.is_empty() && self.missing.is_empty() && self.notes.is_empty() && self.sources.is_empty()
+    }
+
     /// Start from what a probe already found: the capabilities the login and server settings allow, and what they
     /// don't. Sources then confirm them, or [`Coverage::lost`] one they couldn't read after all.
     pub fn with(have: Vec<Capability>, missing: Vec<MissingCapability>) -> Self {

@@ -70,7 +70,7 @@ fn old_server_metadata_cannot_authorize_a_counter_rate_or_a_week_of_absence() {
     assert!(crate::indexes::watched_long_enough(&snapshot));
     assert!(matches!(
         {
-            let snapshot: &culprit_core::Snapshot = &snapshot;
+            let snapshot: &culprit_core::SnapshotDraft = &snapshot;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -88,7 +88,7 @@ fn old_server_metadata_cannot_authorize_a_counter_rate_or_a_week_of_absence() {
     assert_eq!(watched_days(&snapshot), None);
     assert_eq!(
         {
-            let snapshot: &culprit_core::Snapshot = &snapshot;
+            let snapshot: &culprit_core::SnapshotDraft = &snapshot;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -98,7 +98,7 @@ fn old_server_metadata_cannot_authorize_a_counter_rate_or_a_week_of_absence() {
     );
     assert_ne!(
         {
-            let snapshot: &culprit_core::Snapshot = &snapshot;
+            let snapshot: &culprit_core::SnapshotDraft = &snapshot;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -108,7 +108,7 @@ fn old_server_metadata_cannot_authorize_a_counter_rate_or_a_week_of_absence() {
     );
     assert_ne!(
         {
-            let snapshot: &culprit_core::Snapshot = &snapshot;
+            let snapshot: &culprit_core::SnapshotDraft = &snapshot;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -119,7 +119,7 @@ fn old_server_metadata_cannot_authorize_a_counter_rate_or_a_week_of_absence() {
     assert!(!crate::indexes::watched_long_enough(&snapshot));
     assert!(matches!(
         {
-            let snapshot: &culprit_core::Snapshot = &snapshot;
+            let snapshot: &culprit_core::SnapshotDraft = &snapshot;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -284,7 +284,7 @@ fn usage_windows_say_how_long_the_server_has_been_up() {
         s.pressure.get_or_insert_with(Default::default).uptime_hours =
             Some(days_between(started, &s.taken_at).expect("controlled counter lifetime") * 24.0);
         {
-            let snapshot: &culprit_core::Snapshot = &s;
+            let snapshot: &culprit_core::SnapshotDraft = &s;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -311,7 +311,7 @@ fn postgres_counters_that_outlived_a_restart_say_so() {
     s.pressure = Some(culprit_core::Pressure { uptime_hours: Some(10.9), ..Default::default() });
     assert_eq!(
         {
-            let snapshot: &culprit_core::Snapshot = &s;
+            let snapshot: &culprit_core::SnapshotDraft = &s;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -324,7 +324,7 @@ fn postgres_counters_that_outlived_a_restart_say_so() {
     s.pressure = Some(culprit_core::Pressure { uptime_hours: Some(5.0), ..Default::default() });
     assert_eq!(
         {
-            let snapshot: &culprit_core::Snapshot = &s;
+            let snapshot: &culprit_core::SnapshotDraft = &s;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -344,7 +344,7 @@ fn counts_are_per_day_only_over_a_day_of_counters() {
     // 5 hours: what was counted, not "~1.6K times a day".
     assert_eq!(
         {
-            let snapshot: &culprit_core::Snapshot = &s;
+            let snapshot: &culprit_core::SnapshotDraft = &s;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -363,7 +363,7 @@ fn counts_are_per_day_only_over_a_day_of_counters() {
     let days = counter_days(&s).unwrap();
     assert_eq!(
         {
-            let snapshot: &culprit_core::Snapshot = &s;
+            let snapshot: &culprit_core::SnapshotDraft = &s;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -402,7 +402,7 @@ fn native_internal_catalog_reads_are_not_application_queries() {
     workload.queries = vec![catalog];
     assert_eq!(
         {
-            let snapshot: &culprit_core::Snapshot = &s;
+            let snapshot: &culprit_core::SnapshotDraft = &s;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -414,7 +414,7 @@ fn native_internal_catalog_reads_are_not_application_queries() {
     s.workload.as_mut().unwrap().queries[0].text = "SELECT 'pg_class', pg_class_hint FROM public.orders".into();
     assert_eq!(
         {
-            let snapshot: &culprit_core::Snapshot = &s;
+            let snapshot: &culprit_core::SnapshotDraft = &s;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -426,7 +426,7 @@ fn native_internal_catalog_reads_are_not_application_queries() {
     s.workload.as_mut().unwrap().queries[0].text = "SELECT * FROM public.pg_class".into();
     assert_eq!(
         {
-            let snapshot: &culprit_core::Snapshot = &s;
+            let snapshot: &culprit_core::SnapshotDraft = &s;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -438,7 +438,7 @@ fn native_internal_catalog_reads_are_not_application_queries() {
     s.workload.as_mut().unwrap().queries[0].text = "SELECT 'pg_class' FROM \"PG_CLASS\"".into();
     assert_eq!(
         {
-            let snapshot: &culprit_core::Snapshot = &s;
+            let snapshot: &culprit_core::SnapshotDraft = &s;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -451,7 +451,7 @@ fn native_internal_catalog_reads_are_not_application_queries() {
     s.workload.as_mut().unwrap().queries[0].text = "SELECT * FROM pg_class".into();
     assert_eq!(
         {
-            let snapshot: &culprit_core::Snapshot = &s;
+            let snapshot: &culprit_core::SnapshotDraft = &s;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -905,7 +905,7 @@ fn support_phrases_read_as_english_writes_them() {
     let mut yb = crate::waits::snapshot_with(culprit_core::engine_ids::YUGABYTE);
     yb.pressure = None;
     pin("since yugabyte", {
-        let snapshot: &culprit_core::Snapshot = &yb;
+        let snapshot: &culprit_core::SnapshotDraft = &yb;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::support::since_phrase_in(snapshot, culprit_core::EngineAccess::admitted(owner))
@@ -914,7 +914,7 @@ fn support_phrases_read_as_english_writes_them() {
     userstat.server.capabilities.retain(|c| *c != Capability::PerformanceSchema);
     userstat.server.capabilities.push(Capability::IndexUsage);
     pin("since userstat", {
-        let snapshot: &culprit_core::Snapshot = &userstat;
+        let snapshot: &culprit_core::SnapshotDraft = &userstat;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::support::since_phrase_in(snapshot, culprit_core::EngineAccess::admitted(owner))
@@ -926,7 +926,7 @@ fn support_phrases_read_as_english_writes_them() {
     pin(
         "since reset",
         format!("{} | {}", counters_may_be_reset(&reset), {
-            let snapshot: &culprit_core::Snapshot = &reset;
+            let snapshot: &culprit_core::SnapshotDraft = &reset;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -1193,7 +1193,7 @@ fn unqualified_catalog_reads_require_the_engine_and_relation_to_agree() {
         ] {
             snapshot.workload.as_mut().unwrap().queries[0].text = text.into();
             let excluded = {
-                let snapshot: &culprit_core::Snapshot = &snapshot;
+                let snapshot: &culprit_core::SnapshotDraft = &snapshot;
                 let roster =
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();

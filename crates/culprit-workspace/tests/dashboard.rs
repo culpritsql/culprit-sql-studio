@@ -3,7 +3,7 @@ use async_trait::async_trait;
 use culprit_core::engine_ids;
 use culprit_core::{
     AuthKind, Dashboard, EngineId, Error, ErrorCode, ExplainMode, LiveState, Plan, Provider, Report, Result, ResultSet,
-    ServerInfo, Snapshot, SnapshotOptions, TileKey, TileStatus,
+    ServerInfo, SnapshotDraft as Snapshot, SnapshotOptions, TileKey, TileStatus,
 };
 use culprit_workspace::{NewConnection, Workspace};
 use std::sync::{

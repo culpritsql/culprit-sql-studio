@@ -48,8 +48,12 @@ pub(crate) fn progress(plan: &Plan) -> Vec<culprit_core::NodeProgress> {
             Some(NodeProgress {
                 node_id: n.id,
                 state,
-                rows: n.rows_read.filter(|_| loops > 0.0).unwrap_or(0.0),
-                est_rows: n.props.get("rows").and_then(|r| r.parse::<f64>().ok()).unwrap_or(0.0) * n.est_executions,
+                rows: if loops == 0.0 { Some(0.0) } else { n.rows_read },
+                est_rows: n
+                    .props
+                    .get("rows")
+                    .and_then(|rows| rows.parse::<f64>().ok())
+                    .map(|rows| rows * n.est_executions),
                 elapsed_ms: n.act_time_ms,
                 cpu_ms: None,
                 logical_reads: n.runtime.as_ref().and_then(|r| r.logical_reads),

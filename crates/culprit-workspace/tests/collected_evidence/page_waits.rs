@@ -1,6 +1,6 @@
 use super::fixture::Fixture;
 use culprit_core::engine_ids;
-use culprit_core::{Snapshot, SourceOutcome, SourceState, telemetry::*};
+use culprit_core::{SnapshotDraft as Snapshot, SourceOutcome, SourceState, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
 use culprit_evidence::analytical::test_support::page_wait_evidence_cases;

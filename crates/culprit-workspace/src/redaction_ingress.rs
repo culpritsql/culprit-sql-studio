@@ -7,7 +7,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use culprit_core::Secret;
+use culprit_core::{Error, ErrorCode, Secret, SnapshotDraft};
 use culprit_model::{RedactionToken, SensitiveValue};
 use ring::{digest, hmac, rand::SystemRandom};
 
@@ -23,6 +23,36 @@ const TOKEN_DOMAIN: &[u8] = b"culprit:redaction:token\0";
 pub(crate) struct RedactionKeyUnavailable;
 
 type KeyResult<T> = Result<T, RedactionKeyUnavailable>;
+
+impl From<RedactionKeyUnavailable> for Error {
+    fn from(_: RedactionKeyUnavailable) -> Self {
+        Self::new(ErrorCode::PermissionDenied, culprit_core::t!("engine.secrets.redaction_key_unavailable"))
+    }
+}
+
+pub(crate) fn stamp_snapshot(
+    snapshot: &mut SnapshotDraft,
+    config: &Path,
+    store: &dyn SecretStore,
+) -> culprit_core::Result<()> {
+    let Some(pressure) = &mut snapshot.pressure else { return Ok(()) };
+    if pressure.files.is_empty() {
+        return Ok(());
+    }
+    let ingress = RedactionIngress::load(config, store)?;
+    for file in &mut pressure.files {
+        file.name_token = ingress.stamp(file.name.clone()).token;
+    }
+    Ok(())
+}
+
+pub(crate) fn detach_snapshot(snapshot: &mut SnapshotDraft) {
+    if let Some(pressure) = &mut snapshot.pressure {
+        for file in &mut pressure.files {
+            file.name_token = None;
+        }
+    }
+}
 
 pub(crate) struct RedactionIngress {
     key: hmac::Key,
@@ -59,8 +89,7 @@ impl RedactionIngress {
         }
         let material =
             ring::rand::generate::<[u8; KEY_BYTES]>(&SystemRandom::new()).map_err(|_| RedactionKeyUnavailable)?;
-        let random = Secret::new(Vec::from(material.expose()));
-        let material = Secret::from(hex(random.expose_secret()));
+        let material = Secret::from(hex(&material.expose()));
         let ingress = Self::from_secret(&material)?;
         store.set(&account, &material).map_err(|_| RedactionKeyUnavailable)?;
         // The marker is the last publication. If it fails, loading refuses the incomplete workspace.
@@ -130,6 +159,30 @@ mod tests {
     fn workspace_path(root: &Path, label: &str) -> Paths {
         let config = root.join(label);
         Paths { data: config.clone(), config }
+    }
+
+    #[test]
+    fn qualified_projection_keeps_the_original_bytes_and_detaches_unbound_tokens() {
+        let home = tempfile::tempdir().unwrap();
+        let paths = workspace_path(home.path(), "workspace");
+        let store = Memory::default();
+        let fixture: serde_json::Value =
+            serde_json::from_str(include_str!("../../../fixtures/mssql-demo.report.json")).unwrap();
+        let original: SnapshotDraft = serde_json::from_value(fixture["snapshot"].clone()).unwrap();
+        let bytes = serde_json::to_vec(&original).unwrap();
+        let mut projection = original.clone();
+        let raw = projection.pressure.as_ref().unwrap().files[0].name.clone();
+
+        assert!(stamp_snapshot(&mut projection, &paths.config, &store).is_err());
+        RedactionIngress::initialize_new(&paths, &store).unwrap();
+        stamp_snapshot(&mut projection, &paths.config, &store).unwrap();
+        let file = &projection.pressure.as_ref().unwrap().files[0];
+        assert_eq!(file.name, raw);
+        assert!(file.name_token.is_some());
+        assert_eq!(serde_json::to_vec(&original).unwrap(), bytes);
+
+        detach_snapshot(&mut projection);
+        assert!(projection.pressure.as_ref().unwrap().files[0].name_token.is_none());
     }
 
     #[test]

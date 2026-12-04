@@ -7,7 +7,7 @@ use crate::{
     dialect::GrammarProfile, t,
 };
 #[cfg(feature = "telemetry")]
-use crate::{Report, ResolvedServer, Snapshot};
+use crate::{Report, ResolvedServer, SnapshotDraft as Snapshot};
 
 /// The admitted engine policy for a check and its helpers.
 #[derive(Clone, Copy)]

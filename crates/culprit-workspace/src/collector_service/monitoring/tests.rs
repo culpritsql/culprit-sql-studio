@@ -7,8 +7,8 @@ use culprit_collector::outbox::{NativeQualificationSource, Outbox};
 use culprit_core::engine_ids;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{
-    AuthKind, ExplainMode, LiveState, Plan, Provider, RecipeQualificationState, ResultSet, ServerInfo, Snapshot,
-    SnapshotOptions,
+    AuthKind, ExplainMode, LiveState, Plan, Provider, RecipeQualificationState, ResultSet, ServerInfo,
+    SnapshotDraft as Snapshot, SnapshotOptions,
 };
 use std::sync::{
     Mutex,

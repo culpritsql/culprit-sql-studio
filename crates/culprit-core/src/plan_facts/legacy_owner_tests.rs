@@ -9,7 +9,8 @@ fn a_showplan_cache_verdict_keeps_its_owner_without_parameter_rows() {
     let sqlite = culprit_portable_roster::builtin_subset(&[crate::engine_ids::SQLITE]).unwrap();
     let mut plan = sqlite_report().snapshot.workload.unwrap().queries.into_iter().find_map(|q| q.plan).unwrap();
     let sql_server = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
-    let native: crate::Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
+    let native: crate::SnapshotDraft =
+        serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
     let native_plan = native.queries().iter().find_map(|q| q.plan.as_ref()).unwrap();
     assert_eq!(sql_server.admit_value(native_plan), Ok(()));
     assert_eq!(sqlite.admit_value(&plan), Ok(()));
@@ -31,7 +32,8 @@ fn a_showplan_cache_verdict_keeps_its_owner_without_parameter_rows() {
 
 #[test]
 fn postgres_plan_metadata_uses_the_yugabyte_producer_when_shared() {
-    let owned: crate::Snapshot = serde_json::from_str(include_str!("../../../../fixtures/yugabyte-demo.json")).unwrap();
+    let owned: crate::SnapshotDraft =
+        serde_json::from_str(include_str!("../../../../fixtures/yugabyte-demo.json")).unwrap();
     let mut plan = owned.queries().iter().find_map(|q| q.plan.clone()).unwrap();
     let yugabyte = culprit_portable_roster::builtin_subset(&[crate::engine_ids::YUGABYTE]).unwrap();
     assert_eq!(yugabyte.admit_value(&plan), Ok(()));

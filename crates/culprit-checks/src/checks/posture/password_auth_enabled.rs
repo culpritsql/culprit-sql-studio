@@ -6,7 +6,7 @@ use culprit_core::t;
 
 pub fn password_auth_enabled_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
-        id: "password-auth-enabled".into(),
+        id: culprit_core::CheckId::parse("password-auth-enabled").expect("declared check ID"),
         title: t!("check.password_auth_enabled.info.title"),
         category: Category::Posture,
         engines: engines.where_supported(|s| s.server_posture),

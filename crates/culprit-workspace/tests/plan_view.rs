@@ -4,7 +4,7 @@ pub(super) mod inputs;
 mod owner_admission;
 
 fn mark_fixture_plans(
-    snapshot: &mut culprit_core::Snapshot,
+    snapshot: &mut culprit_core::SnapshotDraft,
     mark: impl FnOnce(culprit_core::ResolvedSnapshot<'_>) -> culprit_core::ResolveResult<Vec<Option<culprit_core::Plan>>>,
 ) {
     let projected = mark(crate::fixture_admission::admit_snapshot(snapshot)).unwrap();
@@ -86,8 +86,8 @@ fn landing_two_pin_stopped_catalog_requires_known_and_unambiguous_names() {
 use async_trait::async_trait;
 use culprit_core::engine_ids;
 use culprit_core::{
-    Error, ExplainMode, LiveState, Plan, Provider, Result, ResultSet, ServerInfo, Snapshot, SnapshotOptions,
-    telemetry::*,
+    Error, ExplainMode, LiveState, Plan, Provider, Result, ResultSet, ServerInfo, SnapshotDraft as Snapshot,
+    SnapshotOptions, telemetry::*,
 };
 
 #[derive(Clone)]
@@ -673,7 +673,7 @@ mod native_presentation;
 mod page_server_io;
 
 fn fixture_plan() -> culprit_core::Plan {
-    let snapshot: culprit_core::Snapshot =
+    let snapshot: culprit_core::SnapshotDraft =
         serde_json::from_str(include_str!("../../../fixtures/mssql-demo.json")).unwrap();
     snapshot.queries().iter().find_map(|query| query.plan.clone()).unwrap()
 }

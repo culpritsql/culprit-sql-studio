@@ -109,6 +109,14 @@ class TypeScope:
         if text.startswith("for<"):
             _, rest = generic_header(text[3:])
             return self.type(rest)
+        if text.startswith("<"):
+            receiver, suffix = generic_header(text)
+            target, separator, interface = receiver.rpartition(" as ")
+            name = re.fullmatch(r"::\s*(\w+)", suffix)
+            trait = self.resolve(path_parts(interface)) if separator and re.fullmatch(rf"(?:::)?{PATH.pattern}", interface) else None
+            if name and trait:
+                return Type(("<associated>", trait, name[1]), (self.type(target),))
+            raise RuntimeError(f"{self.path}: unresolved qualified associated type {text!r}")
         match = PATH.match(text.lstrip(":"))
         if not match:
             raise RuntimeError(f"{self.path}: unresolved Rust type {text!r}")
@@ -175,9 +183,10 @@ def matches(pattern, value, bindings=None):
 
 class Storage:
     """An edge is between actual instantiations. A safe specialization cannot inherit another's trait violation."""
-    def __init__(self, definitions, projections, local_items):
+    def __init__(self, definitions, projections, local_items, associated):
         self.definitions = definitions
         self.projections = projections
+        self.associated = associated
         self.local_items = local_items
         self.edges = defaultdict(set)
         self.instances = set()
@@ -270,6 +279,10 @@ class Storage:
             if receiver.name[0] == SYMBOL or self.matches(pattern, receiver, bindings):
                 found.append(output.substitute(bindings))
         if not found:
+            # A declaration with no concrete implementor has no storage. A concrete
+            # application of the alias still must resolve against an indexed impl.
+            if receiver.name[0] == SYMBOL and member in self.associated.get(interface, ()):
+                return ()
             path = self.definitions[receiver.name].path if receiver.name in self.definitions else interface[0]
             raise RuntimeError(f"{path}: unresolved associated type {receiver.name[-1]}::{member}")
         return found

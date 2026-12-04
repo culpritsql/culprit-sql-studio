@@ -8,7 +8,7 @@ const MAX_INTEGRITY_AGE_DAYS: f64 = 14.0;
 
 pub fn integrity_check_overdue_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
-        id: "integrity-check-overdue".into(),
+        id: culprit_core::CheckId::parse("integrity-check-overdue").expect("declared check ID"),
         title: t!("check.integrity_check_overdue.info.title"),
         category: Category::Posture,
         engines: engines.where_supported(|s| s.server_posture),

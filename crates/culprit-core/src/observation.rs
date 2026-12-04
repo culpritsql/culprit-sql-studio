@@ -1,4 +1,4 @@
-//! Single typed observation envelope carried on [`crate::Snapshot::observations`], [`crate::telemetry::TelemetryRecord::Operational`],
+//! Single typed observation envelope carried on [`crate::SnapshotDraft::observations`], [`crate::telemetry::TelemetryRecord::Operational`],
 //! and [`crate::telemetry::CapturedOperationalRead`].
 //!
 //! Portable observations use engine-free [`ObservationBody`] variants (`Space`, `Counter`, `Sequence`, `Posture`, …)
@@ -144,7 +144,7 @@ fn default_observation_scope() -> MeasurementScope {
     MeasurementScope::Database
 }
 
-/// One source-qualified observation recorded in [`crate::Snapshot::observations`],
+/// One source-qualified observation recorded in [`crate::SnapshotDraft::observations`],
 /// [`crate::telemetry::TelemetryRecord::Operational`], and [`crate::telemetry::CapturedOperationalRead`].
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -423,7 +423,7 @@ impl ObservationBody {
 }
 
 fn set_portable_singleton(
-    snapshot: &mut crate::Snapshot,
+    snapshot: &mut crate::SnapshotDraft,
     source: &str,
     scope: MeasurementScope,
     matches_variant: impl Fn(&ObservationBody) -> bool,
@@ -436,7 +436,7 @@ fn set_portable_singleton(
 }
 
 fn take_portable_singleton<T>(
-    snapshot: &mut crate::Snapshot,
+    snapshot: &mut crate::SnapshotDraft,
     matches_variant: impl Fn(&ObservationBody) -> bool,
     unwrap: impl FnOnce(ObservationBody) -> T,
 ) -> Option<T> {
@@ -444,7 +444,7 @@ fn take_portable_singleton<T>(
     Some(unwrap(snapshot.observations.remove(idx).body))
 }
 
-impl crate::Snapshot {
+impl crate::SnapshotDraft {
     pub fn push_observation(&mut self, observation: Observation) {
         self.observations.push(observation);
     }

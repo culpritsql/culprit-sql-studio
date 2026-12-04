@@ -1,7 +1,7 @@
 //! A verified historical query capture can feed the existing pure checks without a database provider or credentials.
 use culprit_core::{
     AnalysisOrigin, CheckEngines, CollectorNote, Environment, MissingCapability, Result, Roster, SNAPSHOT_FORMAT,
-    ServerInfo, Snapshot, SourceOutcome, SourceState, Workload,
+    ServerInfo, SnapshotDraft as Snapshot, SourceOutcome, SourceState, Workload,
     collected_analysis::*,
     locate_error,
     serialization::{JsonSizeError, json_size},

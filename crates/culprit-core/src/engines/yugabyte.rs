@@ -171,7 +171,7 @@ impl NativeEngineSpec for Yugabyte {
     #[cfg(feature = "telemetry")]
     fn wait_report_notes(
         &self,
-        _snapshot: &crate::Snapshot,
+        _snapshot: &crate::SnapshotDraft,
         _scope: crate::WaitScope,
         _io_timing_change: Option<&SettingChange>,
     ) -> Vec<String> {

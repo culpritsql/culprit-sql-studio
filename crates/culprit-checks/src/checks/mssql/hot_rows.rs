@@ -7,7 +7,7 @@ use culprit_core::signals::ContentionBaseline;
 
 pub fn hot_rows_info() -> CheckInfo {
     CheckInfo {
-        id: "hot-rows".into(),
+        id: culprit_core::CheckId::parse("hot-rows").expect("declared check ID"),
         title: t!("check.hot_rows.info.title"),
         category: Category::Indexes,
         engines: vec![culprit_core::engine_ids::MSSQL],
@@ -304,7 +304,7 @@ fn refused_plan_table_links_match_missing_plan() {
     query.waits = vec![culprit_core::WaitStat {
         mechanism: None,
         category: "Lock".into(),
-        wait_ms: 10_000.0,
+        wait_ms: Some(10_000.0),
         tasks: Some(1.0),
         wait_type: None,
     }];

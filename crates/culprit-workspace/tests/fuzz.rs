@@ -393,7 +393,7 @@ proptest! {
     /// applying the fixes twice changes nothing more.
     #[test]
     fn the_ddl_linter_answers_arbitrary_sql(before in sql_context(), text in "\\PC{0,200}", after in sql_context()) {
-        let snapshot: culprit_core::Snapshot =
+        let snapshot: culprit_core::SnapshotDraft =
             serde_json::from_str(include_str!("../../../fixtures/postgres-demo.json")).unwrap();
         let sql = format!("{before}{text}{after}");
         let snapshot = crate::fixture_admission::admit_snapshot(&snapshot);

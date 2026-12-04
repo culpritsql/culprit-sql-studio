@@ -2,7 +2,8 @@
 pub(super) mod interval;
 mod profile;
 use culprit_core::{
-    InstanceResourceField, ProcessCpuReport, Result, Snapshot, SourceState, locate_error, t, telemetry::*,
+    InstanceResourceField, ProcessCpuReport, Result, SnapshotDraft as Snapshot, SourceState, locate_error, t,
+    telemetry::*,
 };
 pub(super) use interval::explain as compare_originals;
 pub(super) use profile::explain as explain_profile;

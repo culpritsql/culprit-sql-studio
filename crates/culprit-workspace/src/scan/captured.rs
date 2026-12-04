@@ -1,6 +1,6 @@
 //! Independently authenticated originals attach once, after the scan's native owner has settled.
 use culprit_core::{
-    Result, Snapshot,
+    Result, SnapshotDraft as Snapshot,
     telemetry::{CapturedOperationalRead, DeliveryProblem, memory_clerk_candidate},
 };
 

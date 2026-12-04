@@ -1,7 +1,8 @@
 //! Connection outcomes reuse one native status read and remain provisional until the shared reader settles.
 use crate::{native, read::QueryRead, sources};
 use culprit_core::{
-    ConnectionOutcomeObservation, ConnectionOutcomeSnapshot, Coverage, Error, Result, Snapshot, telemetry::*,
+    ConnectionOutcomeObservation, ConnectionOutcomeSnapshot, Coverage, Error, Result, SnapshotDraft as Snapshot,
+    telemetry::*,
 };
 use std::time::SystemTime;
 

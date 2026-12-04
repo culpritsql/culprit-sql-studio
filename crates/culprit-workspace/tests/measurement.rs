@@ -2,7 +2,7 @@
 use culprit_core::engine_ids;
 use culprit_core::{
     CountBaseline, DatabaseIdentity, EscalationBaseline, IndexContention, MeasurementPeriod, MeasurementScope, Period,
-    Snapshot, VerifyStatus,
+    SnapshotDraft as Snapshot, VerifyStatus,
 };
 use culprit_workspace::{
     history,

@@ -8,7 +8,7 @@ fn has_clickhouse_observations(s: &Snapshot) -> bool {
 
 pub fn clickhouse_health_info() -> CheckInfo {
     CheckInfo {
-        id: "clickhouse-health".into(),
+        id: culprit_core::CheckId::parse("clickhouse-health").expect("declared check ID"),
         title: t!("provider.clickhouse.check"),
         category: Category::Maintenance,
         engines: vec![culprit_core::engine_ids::CLICKHOUSE],

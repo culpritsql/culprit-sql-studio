@@ -8,7 +8,7 @@ use std::{
 use async_trait::async_trait;
 use culprit_core::{
     AuthKind, Environment, Error, ErrorCode, ExplainMode, LiveState, Plan, Provider, Result, ResultSet, ServerInfo,
-    Snapshot, SnapshotOptions,
+    SnapshotDraft as Snapshot, SnapshotOptions,
 };
 use culprit_workspace::{
     EventsRequest, NewConnection, Workspace,

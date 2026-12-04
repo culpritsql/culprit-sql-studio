@@ -83,7 +83,7 @@ async fn disposable_http_source() {
     };
     let comparison = provider.period_stats(&period, &period, None).await.unwrap().unwrap();
     assert_eq!(comparison.baseline_total, comparison.recent_total);
-    assert_eq!(comparison.baseline_total.executions, workload.total_executions);
+    assert_eq!(comparison.baseline_total.executions, Some(workload.total_executions));
     assert!(snapshot.tables.iter().any(|t| t.name == "events" && t.rows == Some(3.0)));
     assert!(snapshot.columns.iter().any(|c| c.table == "events" && c.name == "n"));
     let result = provider.run("SELECT n FROM events ORDER BY n", 2).await.unwrap();

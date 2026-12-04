@@ -9,7 +9,7 @@ const MAX_FULL_BACKUP_AGE_DAYS: f64 = 7.0;
 
 pub fn backup_retention_short_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
-        id: "backup-retention-short".into(),
+        id: culprit_core::CheckId::parse("backup-retention-short").expect("declared check ID"),
         title: t!("check.backup_retention_short.info.title"),
         category: Category::Posture,
         engines: engines.where_supported(|s| s.network_and_backup_posture),

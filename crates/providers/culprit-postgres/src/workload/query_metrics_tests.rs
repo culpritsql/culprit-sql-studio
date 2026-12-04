@@ -49,7 +49,7 @@ fn scan_uses_the_shared_metric_owner_without_losing_its_native_resource_fields()
     assert_eq!(query.logical_reads, Some(16.0));
     assert_eq!(query.physical_reads, Some(3.0));
     assert_eq!(query.waits.len(), 1);
-    assert_eq!(query.waits[0].wait_ms, 4.0);
+    assert_eq!(query.waits[0].wait_ms, Some(4.0));
     assert!(matches!(query.temporary_work, Some(culprit_core::StatementTemporaryWork::BlockIo {
         bytes_per_block: Some(8192), read_blocks: Some(ref read), written_blocks: Some(ref written), ..
     }) if read == "2" && written == "0"));

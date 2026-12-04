@@ -37,8 +37,8 @@ use std::time::Instant;
 use async_trait::async_trait;
 use culprit_core::{
     ConnectionSpec, EngineId, Error, ErrorCode, ExplainMode, LiveState, Plan, PlanKind, Provider, Result, ResultSet,
-    ServerInfo, Session, SessionAction, SessionActionOutcome, SessionActionTarget, Snapshot, SnapshotOptions, WaitStat,
-    format, t,
+    ServerInfo, Session, SessionAction, SessionActionOutcome, SessionActionTarget, SnapshotDraft as Snapshot,
+    SnapshotOptions, WaitStat, format, t,
 };
 use mysql_async::consts::ColumnType;
 use mysql_async::prelude::Queryable;
@@ -496,7 +496,7 @@ impl Provider for MysqlProvider {
             match waits.iter_mut().find(|w| w.category == category) {
                 Some(existing) => existing.tasks = Some(existing.tasks.unwrap_or(0.0) + 1.0),
                 None => {
-                    waits.push(WaitStat { mechanism: None, category, wait_type: None, wait_ms: 0.0, tasks: Some(1.0) })
+                    waits.push(WaitStat { mechanism: None, category, wait_type: None, wait_ms: None, tasks: Some(1.0) })
                 }
             }
         }

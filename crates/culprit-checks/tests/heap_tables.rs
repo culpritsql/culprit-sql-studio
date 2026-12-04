@@ -1,7 +1,7 @@
 //! A heap costs the extra reads it causes, not its size: an insert-only log heap costs nothing. Medium needs forwarded
 //! reads measured as a rate (at least an hour of counters), at 100K a day.
 
-use culprit_core::{Severity, Snapshot};
+use culprit_core::{Severity, SnapshotDraft as Snapshot};
 
 fn snapshot(forwarded: Option<f64>, counter_hours: f64) -> (Snapshot, String) {
     let text = std::fs::read_to_string(format!("{}/../../fixtures/mssql-demo.json", env!("CARGO_MANIFEST_DIR")))

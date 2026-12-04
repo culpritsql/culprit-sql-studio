@@ -1,5 +1,5 @@
 //! Native projections of a sealed operational capture for snapshot analysis, finding references and archive windows.
-use culprit_core::{DerivedQuery, Finding, Result, Snapshot, WindowTelemetry, telemetry::*};
+use culprit_core::{DerivedQuery, Finding, Result, SnapshotDraft as Snapshot, WindowTelemetry, telemetry::*};
 use culprit_evidence::{analytical::evidence::EvidenceCapture, original_projection::OriginalProjection};
 mod clickhouse;
 

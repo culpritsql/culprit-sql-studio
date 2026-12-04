@@ -1,7 +1,7 @@
 use super::*;
 
 fn failed_insert() -> ClickHouseFailure {
-    let snapshot: crate::Snapshot =
+    let snapshot: crate::SnapshotDraft =
         serde_json::from_str(include_str!("../../../../../fixtures/clickhouse-demo.json")).unwrap();
     crate::facts::clickhouse::observations(&snapshot)
         .find_map(|point| match point {

@@ -94,7 +94,7 @@ impl NativeEngineSpec for Sqlite {
     }
 
     #[cfg(feature = "telemetry")]
-    fn compare_engine_observations(&self, previous: &crate::Snapshot, current: &mut crate::Snapshot) {
+    fn compare_engine_observations(&self, previous: &crate::SnapshotDraft, current: &mut crate::SnapshotDraft) {
         let previous_wal = crate::facts::sqlite::file_health(previous).and_then(|p| p.wal_bytes);
         if let Some(sqlite) = crate::facts::sqlite::file_health_mut(current) {
             sqlite.before = previous_wal.map(|count| crate::operations::CounterReading {
@@ -108,7 +108,7 @@ impl NativeEngineSpec for Sqlite {
     #[cfg(feature = "telemetry")]
     fn snapshot_baseline_reference<'a>(
         &self,
-        snapshot: &'a crate::Snapshot,
+        snapshot: &'a crate::SnapshotDraft,
     ) -> Option<&'a crate::operations::CounterReading> {
         crate::facts::sqlite::file_health(snapshot).and_then(|s| s.before.as_ref())
     }

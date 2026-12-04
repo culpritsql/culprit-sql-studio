@@ -2,7 +2,7 @@
 //! it cannot establish that an unobserved problem is absent. Requirements live beside each check.
 
 use culprit_core::telemetry::WaitClass;
-use culprit_core::{CheckEvidence, Snapshot, SourceState, source_id, t};
+use culprit_core::{CheckEvidence, SnapshotDraft as Snapshot, SourceState, source_id, t};
 
 /// Facts a source can contribute, independent of any check's identifier.
 #[derive(Clone, Copy, Debug)]

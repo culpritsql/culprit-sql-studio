@@ -199,7 +199,7 @@ mod tests {
         assert_eq!(query.measured_wait_ms(WaitClass::Lock), None);
         query.waits.push(WaitStat {
             mechanism: None,
-            category: Some(WaitClass::Lock),
+            category: WaitClass::Lock.category().into(),
             wait_type: None,
             wait_ms: Some(15.0),
             tasks: None,
@@ -272,7 +272,7 @@ mod tests {
         let mut query = query_with_waits();
         query.waits.push(WaitStat {
             mechanism: None,
-            category: Some(WaitClass::Lock),
+            category: WaitClass::Lock.category().into(),
             wait_type: None,
             wait_ms: Some(15.0),
             tasks: None,

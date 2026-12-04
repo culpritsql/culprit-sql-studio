@@ -13,7 +13,7 @@ fn capture(recorded_ms: f64) -> Snapshot {
         mechanism: None,
         category: WaitClass::Lock.category().into(),
         wait_type: Some("Native.SchemaLock".into()),
-        wait_ms: recorded_ms,
+        wait_ms: Some(recorded_ms),
         tasks: None,
     }];
     snapshot.taken_at = "2026-11-13T00:00:00Z".into();
@@ -32,7 +32,7 @@ fn capture(recorded_ms: f64) -> Snapshot {
 fn parallel_lock_totals_do_not_establish_elapsed_shares_or_a_longest_run() {
     let snapshot = capture(40_000.0);
     let findings = {
-        let snapshot: &culprit_core::Snapshot = &snapshot;
+        let snapshot: &culprit_core::SnapshotDraft = &snapshot;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
@@ -190,7 +190,7 @@ fn recent_execution_cadence_cannot_turn_lifetime_lock_totals_into_current_wait_r
     let cases = lock_waits_in(&snapshot, access, plans);
     assert_eq!(cases[0].severity, Severity::Low, "ten native minutes over ten days are one minute a day");
     let finding = {
-        let snapshot: &culprit_core::Snapshot = &snapshot;
+        let snapshot: &culprit_core::SnapshotDraft = &snapshot;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(

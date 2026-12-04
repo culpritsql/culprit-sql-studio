@@ -7,7 +7,7 @@ pub(super) struct CaptureFinding {
 impl Check for CaptureFinding {
     fn info_in(&self, engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
         CheckInfo {
-            id: "controlled-capture".into(),
+            id: culprit_core::CheckId::parse("controlled-capture").expect("declared check ID"),
             title: "Controlled capture".into(),
             category: Category::Queries,
             engines: engines.where_supported(|_| true),

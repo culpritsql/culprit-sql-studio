@@ -6,7 +6,7 @@ use culprit_core::{QueryStat, key, t};
 
 pub fn stale_stats_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
-        id: "stale-stats".into(),
+        id: culprit_core::CheckId::parse("stale-stats").expect("declared check ID"),
         title: t!("check.stale_stats.info.title"),
         category: Category::Maintenance,
         engines: engines.where_supported(|s| s.stale_stats),
@@ -27,7 +27,7 @@ check!(
 #[cfg(test)]
 pub(crate) fn stale_stats(snapshot: &Snapshot) -> Vec<Finding> {
     {
-        let snapshot: &culprit_core::Snapshot = snapshot;
+        let snapshot: &culprit_core::SnapshotDraft = snapshot;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(

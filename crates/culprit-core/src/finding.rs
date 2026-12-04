@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 #[cfg(feature = "telemetry")]
-use crate::{model::Snapshot, t};
+use crate::{SnapshotDraft, t};
 
 pub use culprit_model::finding::{
     Actionability, Category, Confidence, Impact, QueryRef, Subject, SubjectKind, VerificationBasis,
@@ -53,7 +53,7 @@ mod telemetry_finding {
 
     /// Which captured query plans touch each index, heaviest queries first, resolving unqualified `n.object` plan names
     /// against `snapshot.indexes` / `snapshot.tables` when unambiguous.
-    pub fn snapshot_index_usage(snapshot: &crate::Snapshot) -> Vec<PlanIndexUse> {
+    pub fn snapshot_index_usage(snapshot: &crate::SnapshotDraft) -> Vec<PlanIndexUse> {
         let Some(w) = snapshot.workload.as_ref() else { return Vec::new() };
         let mut queries: Vec<&crate::QueryStat> = w.queries.iter().filter(|q| q.plan.is_some()).collect();
         queries.sort_by(|a, b| b.total_time_ms.total_cmp(&a.total_time_ms));
@@ -270,7 +270,7 @@ mod telemetry_finding {
     pub struct Report {
         #[serde(flatten)]
         pub operational: OperationalReports,
-        pub snapshot: Snapshot,
+        pub snapshot: SnapshotDraft,
         pub findings: Vec<Finding>,
         pub locked: Vec<LockedCheck>,
         pub summary: Summary,
@@ -304,7 +304,7 @@ mod telemetry_finding {
             self.snapshot.identity_names_this_database()
                 && self.evidence.as_ref().is_none_or(|evidence| {
                     evidence.input.identity_names_this_database()
-                        && evidence.collected.as_deref().is_none_or(Snapshot::identity_names_this_database)
+                        && evidence.collected.as_deref().is_none_or(SnapshotDraft::identity_names_this_database)
                 })
         }
 
@@ -317,7 +317,7 @@ mod telemetry_finding {
 
         /// The input the analysis read: the retained original, or, for a report without retained evidence (`--json`
         /// output), its prepared snapshot, without claiming it is original.
-        pub fn analysis_input(&self) -> &Snapshot {
+        pub fn analysis_input(&self) -> &SnapshotDraft {
             self.evidence.as_ref().map_or(&self.snapshot, |e| e.input.as_ref())
         }
 
@@ -413,12 +413,9 @@ mod tests {
     fn finding_keeps_native_and_portable_facts_in_the_same_wire_object() {
         let mut finding = Finding {
             base: culprit_model::finding::Finding {
-                id: culprit_model::FindingId::new(
-                    &culprit_model::CheckId::parse("table-advice").unwrap(),
-                    "sales.orders",
-                )
-                .unwrap(),
-                check: culprit_model::CheckId::parse("table-advice").unwrap(),
+                id: culprit_model::FindingId::new(&crate::CheckId::parse("table-advice").unwrap(), "sales.orders")
+                    .unwrap(),
+                check: crate::CheckId::parse("table-advice").unwrap(),
                 category: Category::Indexes,
                 severity: Severity::Low,
                 actionability: Actionability::Information,

@@ -278,7 +278,7 @@ fn compact_baselines_have_independent_count_and_serialized_byte_limits_without_s
 
 #[test]
 fn sharing_preserves_exact_counts_and_native_equality_without_exposing_read_namespace_or_baseline_location() {
-    let mut snapshot: culprit_core::Snapshot =
+    let mut snapshot: culprit_core::SnapshotDraft =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();
     let row = current("3");
@@ -300,7 +300,7 @@ fn sharing_preserves_exact_counts_and_native_equality_without_exposing_read_name
     });
     snapshot.compilations_before = Some(previous);
     let shared = {
-        let snapshot: &culprit_core::Snapshot = &snapshot;
+        let snapshot: &culprit_core::SnapshotDraft = &snapshot;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         culprit_core::redact::redact_snapshot_in(&culprit_core::ResolvedSnapshot::resolve(snapshot, &roster).unwrap())
             .unwrap()
@@ -318,7 +318,7 @@ fn sharing_preserves_exact_counts_and_native_equality_without_exposing_read_name
     assert_eq!(
         serde_json::to_value(&shared).unwrap(),
         serde_json::to_value({
-            let snapshot: &culprit_core::Snapshot = &shared;
+            let snapshot: &culprit_core::SnapshotDraft = &shared;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             culprit_core::redact::redact_snapshot_in(

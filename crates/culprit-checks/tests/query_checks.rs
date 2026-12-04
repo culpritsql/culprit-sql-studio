@@ -3,8 +3,8 @@
 //! plants one condition on a demo snapshot, with the case that must be flagged next to the ones that must not.
 
 use culprit_core::{
-    Finding, ForcedPlan, NodeKind, Plan, PlanVariant, PlanWarning, QueryFamily, QueryStat, Setting, Severity, Snapshot,
-    Spread, TuningAdvice, TuningRecommendation, Unit, WaitStat,
+    Finding, ForcedPlan, NodeKind, Plan, PlanVariant, PlanWarning, QueryFamily, QueryStat, Setting, Severity,
+    SnapshotDraft as Snapshot, Spread, TuningAdvice, TuningRecommendation, Unit, WaitStat,
 };
 
 fn snapshot(name: &str) -> Snapshot {
@@ -968,7 +968,7 @@ fn a_stopped_unstable_insert_points_at_what_runs_now() {
         mechanism: None,
         category: "IO".into(),
         wait_type: Some("data file reads and writes".into()),
-        wait_ms: 86.0,
+        wait_ms: Some(86.0),
         tasks: None,
     }];
     let next = query(&mut s, "2885972271926804069");
@@ -1116,7 +1116,8 @@ fn unstable_queries_say_what_their_slow_runs_waited_for_in_english() {
     });
     let q = query(&mut keyed, PG);
     q.rows = Some(q.executions * 0.25);
-    q.waits = vec![WaitStat { mechanism: None, category: "IO".into(), wait_type: None, wait_ms: 86.0, tasks: None }];
+    q.waits =
+        vec![WaitStat { mechanism: None, category: "IO".into(), wait_type: None, wait_ms: Some(86.0), tasks: None }];
     let mut rare = keyed.clone();
     rare.workload.as_mut().unwrap().window_hours = Some(30_000.0);
     let events = || insert("INSERT INTO events (customer_id, kind) VALUES ($1, $2)", "public.events");
@@ -1163,7 +1164,7 @@ fn unstable_queries_say_what_their_slow_runs_waited_for_in_english() {
         mechanism: None,
         category: category.into(),
         wait_type: Some(wait_type.into()),
-        wait_ms: ms,
+        wait_ms: Some(ms),
         tasks: None,
     };
     let mut plan_cache = mssql(Vec::new());
@@ -1873,7 +1874,7 @@ fn query_store_waits_name_what_a_statement_waited_for() {
         mechanism: None,
         category: "Latch".into(),
         wait_type: Some("Buffer Latch".into()),
-        wait_ms: q.total_time_ms * 0.9,
+        wait_ms: Some(q.total_time_ms * 0.9),
         tasks: None,
     }];
     let total: f64 = s.workload.as_ref().unwrap().queries.iter().map(|q| q.total_time_ms).sum();
@@ -2164,7 +2165,7 @@ fn a_stopped_heavy_query_keeps_its_measured_share_without_an_inferred_wait_cause
 fn heavy_queries(s: &Snapshot) -> Vec<culprit_core::Finding> {
     let check = culprit_checks::all().into_iter().find(|c| { let roster = culprit_portable_roster::builtin_roster(); c.info_in(culprit_core::CheckEngines::Admitted(&roster)) }.id == "heavy-query").expect("heavy-query");
     {
-        let snapshot: &culprit_core::Snapshot = s;
+        let snapshot: &culprit_core::SnapshotDraft = s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         check.run_in(
@@ -2797,7 +2798,7 @@ fn a_material_native_wait_is_a_lower_bound_without_an_elapsed_share_or_cache_cau
         mechanism: None,
         category: "IO".into(),
         wait_type: Some("Buffer IO".into()),
-        wait_ms: q.total_time_ms * 0.85,
+        wait_ms: Some(q.total_time_ms * 0.85),
         tasks: None,
     }];
     let f = find(
@@ -2828,7 +2829,7 @@ fn a_material_native_wait_is_a_lower_bound_without_an_elapsed_share_or_cache_cau
         mechanism: None,
         category: "IO".into(),
         wait_type: Some("Buffer IO".into()),
-        wait_ms: q.total_time_ms * 0.3,
+        wait_ms: Some(q.total_time_ms * 0.3),
         tasks: None,
     }];
     let f = find(
@@ -2883,7 +2884,7 @@ fn a_check_for_a_row_names_the_unique_index_its_plan_seeks() {
         mechanism: None,
         category: "IO".into(),
         wait_type: Some("Buffer IO".into()),
-        wait_ms: q.total_time_ms * 0.86,
+        wait_ms: Some(q.total_time_ms * 0.86),
         tasks: None,
     }];
     s.indexes.iter_mut().find(|i| i.name == "ix_customers_email").unwrap().is_unique = true;
@@ -2973,7 +2974,7 @@ fn storage_wait_share_does_not_diagnose_eviction_or_insufficient_memory() {
         mechanism: None,
         category: "IO".into(),
         wait_type: Some("Buffer IO".into()),
-        wait_ms: q.total_time_ms * 0.86,
+        wait_ms: Some(q.total_time_ms * 0.86),
         tasks: None,
     }];
     let f = find(

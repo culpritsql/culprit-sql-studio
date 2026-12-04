@@ -6,7 +6,7 @@ use culprit_core::operations::{OperationalCounter, OperationalCounterKind};
 use culprit_core::{
     AnalysisOrigin, AuthKind, BaselinePurpose, CollectionProvenance, ComponentVersion, ContentionBaseline,
     CountBaseline, DatabaseIdentity, Error, EscalationBaseline, ExplainMode, FileScope, IndexContention, LiveState,
-    Plan, Provider, Result, ResultSet, Setting, SizeBaseline, Snapshot, SnapshotOptions,
+    Plan, Provider, Result, ResultSet, Setting, SizeBaseline, SnapshotDraft as Snapshot, SnapshotOptions,
 };
 use culprit_workspace::{
     NewConnection, Workspace, reading, reports,

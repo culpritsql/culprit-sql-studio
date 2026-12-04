@@ -243,6 +243,7 @@ def secret_access_ceilings(root, rust, location):
         files[crate].update(m.path for m in modules)
     for crate, package in sorted(packages.items()):
         sites = {method: [] for method in ACCESS_METHODS}
+        workspace_redaction_key = []
         for path in sorted(files[crate]):
             body = rust.read(path).code
             if not any(method in body for method in ACCESS_METHODS):
@@ -250,7 +251,15 @@ def secret_access_ceilings(root, rust, location):
             for use in ACCESS_USE.finditer(mask_tokens(body, literals=True)):
                 method = use["call"] or use["item"]
                 if method:
-                    sites[method].append(location(path.relative_to(root), body, use.start(), method))
+                    relative = path.relative_to(root)
+                    site = location(relative, body, use.start(), method)
+                    if method == "expose_secret" and relative.as_posix() == "crates/culprit-workspace/src/redaction_ingress.rs":
+                        workspace_redaction_key.append(site)
+                    else:
+                        sites[method].append(site)
+        if package == "culprit-workspace":
+            # The ingress key owner decodes its stored secret once into the HMAC context.
+            yield "redaction key expose_secret", package, 1, workspace_redaction_key
         for method, ceiling in zip(ACCESS_METHODS, ACCESS_CEILINGS.get(package, (0, 0)), strict=True):
             yield method, package, ceiling, sites[method]
 
@@ -503,7 +512,7 @@ class HolderCatalog:
                     self.credential_slots.append((key, module.path, value))
 
     def verify(self):
-        storage = Storage(self.definitions, self.projections, self.local_items)
+        storage = Storage(self.definitions, self.projections, self.local_items, self.associated)
         for value, path in self.clone_impls:
             if storage.canonical(value).name == self.secret:
                 raise RuntimeError(f"{path}: secret holder Secret implements Clone")

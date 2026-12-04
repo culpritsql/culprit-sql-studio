@@ -1,6 +1,7 @@
 use super::*;
 use culprit_core::{
-    AuthKind, Environment, Error, ExplainMode, LiveState, Plan, Provider, ServerInfo, Snapshot, SnapshotOptions,
+    AuthKind, Environment, Error, ExplainMode, LiveState, Plan, Provider, ServerInfo, SnapshotDraft as Snapshot,
+    SnapshotOptions,
 };
 use culprit_workspace::{NewConnection, ProviderConstructionPolicy, ProviderRegistration, Workspace};
 use std::sync::{

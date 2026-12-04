@@ -3,8 +3,8 @@
 //! condition on the SQL Server demo snapshot.
 
 use culprit_core::{
-    CandidateSource, Finding, MissingIndex, Pressure, Severity, Signal, SignalScope, SignalUnit, Snapshot,
-    TuningAdvice, TuningRecommendation,
+    CandidateSource, Finding, MissingIndex, Pressure, Severity, Signal, SignalScope, SignalUnit,
+    SnapshotDraft as Snapshot, TuningAdvice, TuningRecommendation,
 };
 use serde_json::json;
 

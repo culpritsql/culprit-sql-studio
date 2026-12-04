@@ -2,7 +2,7 @@
 //! the rows a write changed apart from rows returned, and returns none for a write, so a busy INSERT must not read as a
 //! poll.
 
-use culprit_core::Snapshot;
+use culprit_core::SnapshotDraft as Snapshot;
 
 fn snapshot() -> Snapshot {
     let text = std::fs::read_to_string(format!("{}/../../fixtures/mysql-demo.json", env!("CARGO_MANIFEST_DIR")))
@@ -261,14 +261,14 @@ fn a_counter_says_its_share_apart_from_the_lock_waits_measured() {
             mechanism: None,
             category: "Lock".into(),
             wait_type: Some("Lock".into()),
-            wait_ms: 1.0,
+            wait_ms: Some(1.0),
             tasks: None,
         },
         culprit_core::WaitStat {
             mechanism: None,
             category: "IO".into(),
             wait_type: Some("Buffer IO".into()),
-            wait_ms: 179.0,
+            wait_ms: Some(179.0),
             tasks: None,
         },
     ];
@@ -317,7 +317,7 @@ fn a_counter_says_its_share_apart_from_the_lock_waits_measured() {
         mechanism: None,
         category: "IO".into(),
         wait_type: None,
-        wait_ms: 179.0,
+        wait_ms: Some(179.0),
         tasks: None,
     }];
     q.waits_coverage =
@@ -506,7 +506,7 @@ fn chatty_statements_say_what_their_round_trips_do_in_english() {
             mechanism: None,
             category: "Lock".into(),
             wait_type: None,
-            wait_ms: 40.0,
+            wait_ms: Some(40.0),
             tasks: None,
         }];
     };

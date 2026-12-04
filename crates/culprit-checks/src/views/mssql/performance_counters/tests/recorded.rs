@@ -169,7 +169,7 @@ fn missing_original_body_preserves_native_counts_without_zero_or_a_counter_lifet
 fn sharing_withdraws_the_indivisible_original_with_a_typed_selected_gap_and_no_shared_source_transfer() {
     let scan = snapshot(captured(original()));
     let shared = {
-        let snapshot: &culprit_core::Snapshot = &scan;
+        let snapshot: &culprit_core::SnapshotDraft = &scan;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         culprit_core::redact::redact_snapshot_in(&culprit_core::ResolvedSnapshot::resolve(snapshot, &roster).unwrap())
             .unwrap()
@@ -204,7 +204,7 @@ fn sharing_withdraws_the_indivisible_original_with_a_typed_selected_gap_and_no_s
     assert!(selected.context.is_none() && selected.database.is_none() && selected.native_database_id.is_none());
     assert!(selected.entries.is_empty());
     let again = {
-        let snapshot: &culprit_core::Snapshot = &shared;
+        let snapshot: &culprit_core::SnapshotDraft = &shared;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         culprit_core::redact::redact_snapshot_in(&culprit_core::ResolvedSnapshot::resolve(snapshot, &roster).unwrap())
             .unwrap()

@@ -373,9 +373,24 @@ pub struct WaitSample {
     pub notes: Vec<String>,
 }
 
-impl crate::workload::QueryStat {
-    fn waits_for(&self, class: WaitClass) -> impl Iterator<Item = &WaitStat> {
-        self.waits.iter().filter(move |wait| wait.category == Some(class))
+pub trait RecordedWait {
+    fn class(&self) -> Option<WaitClass>;
+    fn duration_ms(&self) -> Option<f64>;
+}
+
+impl RecordedWait for WaitStat {
+    fn class(&self) -> Option<WaitClass> {
+        self.category
+    }
+
+    fn duration_ms(&self) -> Option<f64> {
+        self.wait_ms
+    }
+}
+
+impl<P, C, V, W: RecordedWait, T> crate::workload::QueryStat<P, C, V, W, T> {
+    fn waits_for(&self, class: WaitClass) -> impl Iterator<Item = &W> {
+        self.waits.iter().filter(move |wait| wait.class() == Some(class))
     }
     fn native_lock_timer(&self, class: WaitClass) -> Option<f64> {
         (class == WaitClass::Lock).then(|| self.spread.as_ref().and_then(|spread| spread.lock_ms)).flatten()
@@ -407,7 +422,7 @@ impl crate::workload::QueryStat {
     /// Withdrawing invalid measurements must also withdraw their qualification; otherwise an erased value could
     /// become a fabricated measured zero on the next read.
     pub fn invalidate_wait_class(&mut self, class: WaitClass) {
-        self.waits.retain(|wait| wait.category != Some(class));
+        self.waits.retain(|wait| wait.class() != Some(class));
         if let Some(coverage) = &mut self.waits_coverage {
             coverage.classes.retain(|covered| *covered != class);
         }
@@ -419,8 +434,8 @@ impl crate::workload::QueryStat {
     }
 }
 
-fn add_wait_ms(total: f64, wait: &WaitStat) -> Option<f64> {
-    let measured = wait.wait_ms?;
+fn add_wait_ms(total: f64, wait: &impl RecordedWait) -> Option<f64> {
+    let measured = wait.duration_ms()?;
     let next = total + measured;
     (measured.is_finite() && measured >= 0.0 && next.is_finite()).then_some(next)
 }

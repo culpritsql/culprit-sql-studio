@@ -28,7 +28,7 @@ pub trait NativeEngineSpec: Send + Sync {
 
     /// Whether the engine's typed snapshot evidence accounts for this request without a top-level source outcome.
     #[cfg(feature = "telemetry")]
-    fn snapshot_opt_in_has_evidence(&self, _opt_in: crate::SnapshotOptIn, _snapshot: &crate::Snapshot) -> bool {
+    fn snapshot_opt_in_has_evidence(&self, _opt_in: crate::SnapshotOptIn, _snapshot: &crate::SnapshotDraft) -> bool {
         false
     }
 
@@ -159,7 +159,7 @@ pub trait NativeEngineSpec: Send + Sync {
     #[cfg(feature = "telemetry")]
     fn wait_report_notes(
         &self,
-        _snapshot: &crate::Snapshot,
+        _snapshot: &crate::SnapshotDraft,
         _scope: crate::WaitScope,
         _io_timing_change: Option<&SettingChange>,
     ) -> Vec<String> {
@@ -168,13 +168,13 @@ pub trait NativeEngineSpec: Send + Sync {
 
     /// Attach prior-scan baselines to engine-specific operational observations when comparing two snapshots.
     #[cfg(feature = "telemetry")]
-    fn compare_engine_observations(&self, _previous: &crate::Snapshot, _current: &mut crate::Snapshot) {}
+    fn compare_engine_observations(&self, _previous: &crate::SnapshotDraft, _current: &mut crate::SnapshotDraft) {}
 
     /// Baseline reading recorded on an engine-specific operational observation, if any.
     #[cfg(feature = "telemetry")]
     fn snapshot_baseline_reference<'a>(
         &self,
-        _snapshot: &'a crate::Snapshot,
+        _snapshot: &'a crate::SnapshotDraft,
     ) -> Option<&'a crate::operations::CounterReading> {
         None
     }

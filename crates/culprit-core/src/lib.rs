@@ -7,6 +7,7 @@ pub mod actual;
 pub mod changes;
 pub mod cloud;
 pub use culprit_model::Secret;
+pub use culprit_model::{CheckId, Counter, FindingId, MetricKey};
 pub mod connection;
 pub mod connection_security;
 pub mod deadlock;

@@ -9,7 +9,7 @@ const CALLS_PER_RETRY: u64 = 2;
 
 pub fn internal_retries_info() -> CheckInfo {
     CheckInfo {
-        id: "internal-retries".into(),
+        id: culprit_core::CheckId::parse("internal-retries").expect("declared check ID"),
         title: t!("check.internal_retries.info.title"),
         category: Category::Queries,
         engines: vec![culprit_core::engine_ids::YUGABYTE],

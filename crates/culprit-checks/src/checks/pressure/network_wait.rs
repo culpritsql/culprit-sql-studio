@@ -7,7 +7,7 @@ use culprit_core::telemetry::WaitClass;
 
 pub fn network_wait_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
-        id: "network-wait".into(),
+        id: culprit_core::CheckId::parse("network-wait").expect("declared check ID"),
         title: t!("check.network_wait.info.title"),
         category: Category::Queries,
         engines: engines.where_supported(|_| true),
@@ -28,7 +28,7 @@ check!(
 #[cfg(test)]
 pub(crate) fn network_wait(snapshot: &Snapshot) -> Vec<Finding> {
     {
-        let snapshot: &culprit_core::Snapshot = snapshot;
+        let snapshot: &culprit_core::SnapshotDraft = snapshot;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(

@@ -1,5 +1,7 @@
 //! Native allocation codes survive the real application-log parser and existing pure diagnosis pipeline.
-use culprit_core::{Actionability, Capability, Report, Severity, Snapshot, SourceOutcome, SourceState, source_id};
+use culprit_core::{
+    Actionability, Capability, Report, Severity, SnapshotDraft as Snapshot, SourceOutcome, SourceState, source_id,
+};
 use serde_json::{Value, json};
 
 fn analyze_log(code: Value) -> Report {

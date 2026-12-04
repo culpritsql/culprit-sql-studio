@@ -1,6 +1,8 @@
 //! The MCP scan publishes only the saved route granted at dispatch or its own committed query-log successor.
 use super::*;
-use culprit_core::{AuthKind, ExplainMode, LiveState, Plan, Provider, ResultSet, ServerInfo, Snapshot};
+use culprit_core::{
+    AuthKind, ExplainMode, LiveState, Plan, Provider, ResultSet, ServerInfo, SnapshotDraft as Snapshot,
+};
 use culprit_workspace::{NewConnection, ProviderConstructionPolicy, ProviderRegistration, Workspace};
 use std::cell::RefCell;
 use std::path::PathBuf;

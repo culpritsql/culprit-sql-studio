@@ -7,7 +7,7 @@ use culprit_core::{ForeignKey, t};
 
 pub fn unindexed_fk_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
-        id: "unindexed-fk".into(),
+        id: culprit_core::CheckId::parse("unindexed-fk").expect("declared check ID"),
         title: t!("check.unindexed_fk.info.title"),
         category: Category::Indexes,
         engines: engines.where_supported(|s| s.btree_duplicate_or_fk),
@@ -28,7 +28,7 @@ check!(
 #[cfg(test)]
 pub(crate) fn unindexed_fk(snapshot: &Snapshot) -> Vec<Finding> {
     {
-        let snapshot: &culprit_core::Snapshot = snapshot;
+        let snapshot: &culprit_core::SnapshotDraft = snapshot;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(

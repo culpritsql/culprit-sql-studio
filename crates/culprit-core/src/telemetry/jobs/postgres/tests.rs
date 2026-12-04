@@ -302,7 +302,7 @@ fn sharing_withholds_the_read_endpoint_owner_and_paths_but_preserves_valid_exact
     snapshot.records = 1;
     snapshot.sources[0] = StateSourceCoverage::collected(TIMESCALE_JOBS_SOURCE.into(), 1);
     let original = TimescaleJobsSnapshot::from_source(&source, vec![row]).unwrap();
-    let mut snapshot: crate::Snapshot =
+    let mut snapshot: crate::SnapshotDraft =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/postgres-demo.json")))
             .unwrap();
     crate::facts::postgres::set_timescale_jobs(&mut snapshot, Some((Box::new(original.clone()), true)));

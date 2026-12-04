@@ -319,7 +319,7 @@ fn sharing_hides_physical_pool_identity_without_changing_native_memory_failure_e
     pool.native = NativeIdentity::new("private-pool-canary").qualified("native_group", "private-group-canary");
     captured.resource = Some(pool.clone());
     assert!(captured.is_valid());
-    let mut original: crate::Snapshot =
+    let mut original: crate::SnapshotDraft =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();
     crate::facts::mssql::set_memory_failures(&mut original, Some(captured.clone()));
@@ -391,7 +391,7 @@ fn observation_and_snapshot_counts_have_an_explicit_bound() {
 
 #[test]
 fn native_buffers_are_omitted_from_the_counters_only_projection() {
-    let mut snap: crate::Snapshot =
+    let mut snap: crate::SnapshotDraft =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();
     crate::facts::mssql::set_memory_failures(&mut snap, Some(snapshot(vec![observation()])));

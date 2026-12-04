@@ -157,7 +157,7 @@ fn typed_node_membership_survives_opaque_sharing_without_reparsing_private_nativ
     context.partition =
         SourcePartition::InstanceLocal { member: Some(member), epoch: Some("private-process-canary".into()) };
     assert!(input.is_valid());
-    let mut data: Box<crate::Snapshot> =
+    let mut data: Box<crate::SnapshotDraft> =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mysql-demo.json")))
             .unwrap();
     data.set_statement_work(Some(Box::new(input)));

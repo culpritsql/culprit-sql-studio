@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 #[cfg(feature = "telemetry")]
-use crate::{ChangeEvent, Snapshot};
+use crate::{ChangeEvent, SnapshotDraft as Snapshot};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]

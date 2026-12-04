@@ -3,7 +3,7 @@
 //! connection.
 
 #[cfg(feature = "telemetry")]
-use crate::{Period, Snapshot, Workload, WorkloadKind};
+use crate::{Period, SnapshotDraft as Snapshot, Workload, WorkloadKind};
 #[cfg(feature = "telemetry")]
 use serde::Serialize;
 

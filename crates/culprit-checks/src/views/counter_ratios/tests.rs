@@ -1,5 +1,5 @@
 use super::*;
-use culprit_core::{MeasurementScope, ResetMarker, Snapshot, telemetry::*};
+use culprit_core::{MeasurementScope, ResetMarker, SnapshotDraft as Snapshot, telemetry::*};
 
 fn sample() -> NativeCounterSet {
     let counters = [

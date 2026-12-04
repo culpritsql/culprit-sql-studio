@@ -12,7 +12,7 @@ pub use predicates::*;
 
 use culprit_core::{
     Category, Confidence, DashboardSignalSlot, ElapsedTimeExplanation, Finding, FindingFacts, FindingRole, Impact,
-    QueryRef, QueryStat, Severity, Snapshot, Subject, SubjectKind, format, key, t,
+    QueryRef, QueryStat, Severity, SnapshotDraft as Snapshot, Subject, SubjectKind, format, key, t,
 };
 
 pub fn finding(check: &str, key: &str, category: Category, subject: Subject) -> Finding {
@@ -47,7 +47,7 @@ pub fn finding(check: &str, key: &str, category: Category, subject: Subject) -> 
         "replica-lag" => Some(DashboardSignalSlot::ReplicaLag),
         "logged-errors" => Some(DashboardSignalSlot::LoggedErrors),
         "failing-query" => Some(DashboardSignalSlot::FailingQuery),
-        "clickhouse-health" => Some(DashboardSignalSlot::ClickHouseHealth),
+        "clickhouse-health" => Some(DashboardSignalSlot::ColumnarHealth),
         "storage-capacity" | "sequence-capacity" | "multixact-age" | "operational-errors" | "cluster-health"
         | "sqlite-wal" => Some(DashboardSignalSlot::OperationalHealth),
         _ => None,
@@ -72,26 +72,30 @@ pub fn finding(check: &str, key: &str, category: Category, subject: Subject) -> 
         | "query-family" => Some(ElapsedTimeExplanation::Direct),
         _ => None,
     };
+    let check = culprit_core::CheckId::parse(check).expect("declared check ID");
+    let id = culprit_core::FindingId::new(&check, key).expect("bounded finding subject key");
     Finding {
-        id: format!("{check}:{key}"),
-        check: check.to_string(),
-        category,
-        severity: Severity::Low,
-        actionability: Default::default(),
-        confidence: Confidence::Medium,
-        title: String::new(),
-        summary: String::new(),
-        subject,
-        impact: Impact::default(),
-        metrics: Vec::new(),
-        queries: Vec::new(),
-        fix: None,
-        verify: Vec::new(),
-        verification_basis: Default::default(),
-        caveats: Vec::new(),
-        last_seen: None,
-        inactive: false,
-        facts: FindingFacts { refine_role, signal_slot, explains_elapsed_time, ..Default::default() },
+        base: culprit_model::finding::Finding {
+            id,
+            check,
+            category,
+            severity: Severity::Low,
+            actionability: Default::default(),
+            confidence: Confidence::Medium,
+            title: String::new(),
+            summary: String::new(),
+            subject,
+            impact: Impact::default(),
+            metrics: Vec::new(),
+            queries: Vec::new(),
+            fix: None,
+            verify: Vec::new(),
+            verification_basis: Default::default(),
+            caveats: Vec::new(),
+            last_seen: None,
+            inactive: false,
+            facts: FindingFacts { refine_role, signal_slot, explains_elapsed_time, ..Default::default() },
+        },
     }
 }
 

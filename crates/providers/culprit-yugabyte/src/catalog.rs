@@ -1,7 +1,8 @@
 use crate::read::{QueryRead, Row, query, query_bounded};
 use crate::{probe::Probe, sources};
 use culprit_core::{
-    ColumnInfo, ConstraintIssue, Coverage, ForeignKey, IndexStat, Result, Setting, Snapshot, TableStat,
+    ColumnInfo, ConstraintIssue, Coverage, ForeignKey, IndexStat, Result, Setting, SnapshotDraft as Snapshot,
+    TableStat,
     signals::{DocdbIndex, DocdbTable, TableStorage},
 };
 use serde_json::json;

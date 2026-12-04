@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
-    RuntimePopulation, RuntimePopulationCatalog, RuntimePopulationMembership, Snapshot, WorkloadKind, i18n::Message,
-    telemetry::NativeIdentity,
+    RuntimePopulation, RuntimePopulationCatalog, RuntimePopulationMembership, SnapshotDraft as Snapshot, WorkloadKind,
+    i18n::Message, telemetry::NativeIdentity,
 };
 
 fn snapshot() -> Snapshot {

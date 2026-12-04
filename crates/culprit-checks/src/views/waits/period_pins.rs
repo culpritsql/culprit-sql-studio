@@ -20,12 +20,12 @@ fn wait_periods_keep_recorded_clocks_and_each_engines_missing_data_policy() {
             snapshot.server.capabilities.clear();
             snapshot.pressure = None;
             let wait =
-                WaitStat { mechanism: None, category: "CPU".into(), wait_type: None, wait_ms: 10.0, tasks: None };
+                WaitStat { mechanism: None, category: "CPU".into(), wait_type: None, wait_ms: Some(10.0), tasks: None };
             snapshot.waits = vec![wait.clone()];
             let mut workload = snapshot.workload.take().unwrap();
             let assert_source = |snapshot: &_, scope, source: &str| {
                 let report = {
-                    let snapshot: &culprit_core::Snapshot = snapshot;
+                    let snapshot: &culprit_core::SnapshotDraft = snapshot;
                     let roster =
                         culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                     let owner = roster.require(&snapshot.server.engine).unwrap();

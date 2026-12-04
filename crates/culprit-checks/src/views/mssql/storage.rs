@@ -1,7 +1,7 @@
 //! The source's allocation populations and visible files remain separate, exact and bounded in every consumer.
 use culprit_core::{
-    Result, Snapshot, SourceOutcome, SourceState, StorageEntry, StorageField, StorageReport, format, locate_error, t,
-    telemetry::*,
+    Result, SnapshotDraft as Snapshot, SourceOutcome, SourceState, StorageEntry, StorageField, StorageReport, format,
+    locate_error, t, telemetry::*,
 };
 pub const MAX_STORAGE_ENTRIES: usize = 256;
 mod allocations;

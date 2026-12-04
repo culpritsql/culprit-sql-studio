@@ -50,7 +50,8 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
     Counter AuthKind Environment ScanRequestSummary PopulationIntent RedactionToken SensitiveValue
     StatisticsInfo ColumnInfo ForeignKey MissingIndex Setting QueryFamily ConstraintIssue ColumnHistogram
     ConstraintKind RequestEvidence NodeProgress NodeState Timeline TimelineSource QueryTrend Spread
-    StatementCost StatementActivity CounterSet CounterScope PlanHistoryKind
+    StatementCost StatementActivity CounterSet CounterScope PlanHistoryKind DashboardSignalSlot PortableFindingFacts
+    FileIo FileReference FileScope FileWriteOperation FileIoContext IoAccounting
 """.split())
 
 PROTOCOL = frozenset(name + ".ts" for name in """

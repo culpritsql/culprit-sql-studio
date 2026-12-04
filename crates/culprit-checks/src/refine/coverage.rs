@@ -448,7 +448,7 @@ mod tests {
         let s = spilling_sort_snapshot();
         let id = &s.queries()[0].id;
         let native = {
-            let snapshot: &culprit_core::Snapshot = &s;
+            let snapshot: &culprit_core::SnapshotDraft = &s;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();

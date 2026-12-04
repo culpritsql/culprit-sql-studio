@@ -169,7 +169,7 @@ fn sharing_withdraws_the_entire_original_history_and_is_idempotent() {
     let source = fixture_source();
     let row = row(point());
     let read = SuspectPageHistoryRead::from_source(&source, &[&row], true).unwrap();
-    let mut snapshot: crate::Snapshot =
+    let mut snapshot: crate::SnapshotDraft =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();
     crate::facts::mssql::set_suspect_pages(&mut snapshot, Some(Box::new(read)));

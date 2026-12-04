@@ -187,11 +187,11 @@ pub(crate) fn fold<'a>(items: impl IntoIterator<Item = &'a Summary>) -> Folded {
             mechanism: None,
             category: category.into(),
             wait_type: sources.into_iter().max_by(|a, b| a.1.total_cmp(&b.1)).map(|(source, _)| source),
-            wait_ms,
+            wait_ms: Some(wait_ms),
             tasks: None,
         })
         .collect::<Vec<_>>();
-    values.sort_by(|a, b| b.wait_ms.total_cmp(&a.wait_ms));
+    values.sort_by(|a, b| b.compare_duration(a));
     Folded { values, unknown_categories }
 }
 

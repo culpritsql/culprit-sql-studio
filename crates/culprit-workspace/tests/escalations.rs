@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use async_trait::async_trait;
 use culprit_core::{
     AuthKind, DatabaseIdentity, DatabaseLocation, Digest, Error, ExplainMode, IndexContention, LiveState, Plan,
-    Provider, Report, Result, ResultSet, ServerInfo, Severity, Snapshot, SnapshotOptions,
+    Provider, Report, Result, ResultSet, ServerInfo, Severity, SnapshotDraft as Snapshot, SnapshotOptions,
 };
 use culprit_workspace::{NewConnection, Workspace};
 

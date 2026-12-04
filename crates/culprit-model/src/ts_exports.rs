@@ -58,6 +58,12 @@ pub fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::Environment::export(&config)?;
     crate::RedactionToken::export(&config)?;
     crate::SensitiveValue::export(&config)?;
+    crate::resources::FileIo::export(&config)?;
+    crate::resources::FileReference::export(&config)?;
+    crate::resources::FileScope::export(&config)?;
+    crate::resources::FileWriteOperation::export(&config)?;
+    crate::resources::FileIoContext::export(&config)?;
+    crate::resources::IoAccounting::export(&config)?;
     crate::resources::ScanRequestSummary::export(&config)?;
     crate::resources::PopulationIntent::export(&config)?;
     crate::catalog::StatisticsInfo::export(&config)?;
@@ -81,6 +87,8 @@ pub fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::workload::CounterSet::export(&config)?;
     crate::workload::CounterScope::export(&config)?;
     crate::workload::PlanHistoryKind::export(&config)?;
+    crate::finding::DashboardSignalSlot::export(&config)?;
+    crate::finding::FindingFacts::export(&config)?;
     EngineFacts::export(&config)?;
     ProductFacts::export(&config)?;
     ServerInfo::export(&config)?;

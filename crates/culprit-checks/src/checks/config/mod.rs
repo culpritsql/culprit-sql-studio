@@ -6,7 +6,7 @@ pub(crate) use crate::support::*;
 pub(crate) use culprit_core::waits::category_key;
 pub(crate) use culprit_core::{
     Capability, Category, Check, CheckInfo, Confidence, EngineAccess, Finding, Fix, Metric, ServerInfo, Severity,
-    Snapshot, SubjectKind, Unit, format, t,
+    SnapshotDraft as Snapshot, SubjectKind, Unit, format, t,
 };
 
 #[cfg(test)]
@@ -24,7 +24,7 @@ pub(crate) const CHECKS: &[&dyn Check] = &[&ConfigCheck];
 
 pub fn config_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
-        id: "config".into(),
+        id: culprit_core::CheckId::parse("config").expect("declared check ID"),
         title: t!("check.config.info.title"),
         category: Category::Configuration,
         engines: engines.where_supported(|s| s.config),

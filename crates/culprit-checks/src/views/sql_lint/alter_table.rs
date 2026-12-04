@@ -2,8 +2,8 @@
 
 use culprit_core::engines::OnlineIndexDdlKind;
 use culprit_core::{
-    Actionability, Category, Confidence, Finding, FindingCause, Fix, Profile, Severity, Snapshot, SubjectKind,
-    TableStat, t,
+    Actionability, Category, Confidence, Finding, FindingCause, Fix, Profile, Severity, SnapshotDraft as Snapshot,
+    SubjectKind, TableStat, t,
 };
 
 use crate::support::{base_score, finding, subject};

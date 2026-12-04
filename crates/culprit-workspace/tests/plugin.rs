@@ -8,7 +8,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use culprit_core::{
     AuthKind, Capability, Category, Check, CheckInfo, EngineId, Environment, Error, ErrorCode, ExplainMode, Finding,
-    LiveState, Plan, Provider, Result, ResultSet, ServerInfo, Snapshot, SnapshotOptions,
+    LiveState, Plan, Provider, Result, ResultSet, ServerInfo, SnapshotDraft as Snapshot, SnapshotOptions,
 };
 use culprit_workspace::saved::SaveQuery;
 use culprit_workspace::{NewConnection, Workspace};
@@ -144,7 +144,7 @@ struct Marker(Arc<culprit_core::Roster>);
 impl Check for Marker {
     fn info_in(&self, _engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
         CheckInfo {
-            id: "acme.marker".into(),
+            id: culprit_core::CheckId::parse("acme.marker").expect("declared check ID"),
             title: "Marker".into(),
             category: Category::Configuration,
             engines: vec![engine_ids::POSTGRES],

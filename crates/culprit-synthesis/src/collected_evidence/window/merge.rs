@@ -162,9 +162,10 @@ fn query(
     };
     let mut query = first.clone();
     query.id = id.into();
-    query.executions = stats.executions;
-    query.total_time_ms = stats.total_ms;
-    query.mean_time_ms = stats.mean_ms;
+    let Some((executions, total_time_ms, mean_time_ms)) = groups::known_runtime(&stats) else { return Ok(None) };
+    query.executions = executions;
+    query.total_time_ms = total_time_ms;
+    query.mean_time_ms = mean_time_ms;
     query.max_time_ms = stats.max_ms;
     query.spread = Some(Spread { min_ms: stats.min_ms, ..Default::default() });
     query.cpu_time_ms = optional_sum(group.queries.iter().map(|query| query.cpu_time_ms));
@@ -191,7 +192,7 @@ fn query(
     Ok(Some(query))
 }
 fn stats(parts: impl IntoIterator<Item = (f64, f64, Option<f64>, Option<f64>)>) -> Option<PeriodStats> {
-    let mut total = PeriodStats::default();
+    let mut total = PeriodStats::measured(0.0, 0.0);
     let mut count = 0u64;
     let mut complete_min = true;
     let mut complete_max = true;
@@ -206,20 +207,12 @@ fn stats(parts: impl IntoIterator<Item = (f64, f64, Option<f64>, Option<f64>)>) 
             return None;
         }
         count = count.checked_add(executions as u64).filter(|count| *count <= groups::MAX_EXACT_COUNT)?;
-        total.add(&PeriodStats {
-            executions,
-            total_ms: time,
-            mean_ms: if executions > 0.0 { time / executions } else { 0.0 },
-            min_ms: min,
-            max_ms: max,
-        });
+        total.add(&PeriodStats { min_ms: min, max_ms: max, ..PeriodStats::measured(executions, time) });
         complete_min &= min.is_some();
         complete_max &= max.is_some();
-        if !total.total_ms.is_finite() {
-            return None;
-        }
+        total.total_ms?;
     }
-    total.executions = count as f64;
+    total.executions = Some(count as f64);
     if !complete_min {
         total.min_ms = None;
     }
@@ -248,9 +241,10 @@ fn plans(queries: &[QueryStat], limitations: &mut Vec<CollectedAnalysisLimitatio
             continue;
         };
         let mut plan = (**first).clone();
-        plan.executions = total.executions;
-        plan.total_time_ms = total.total_ms;
-        plan.mean_time_ms = total.mean_ms;
+        let Some((executions, total_time_ms, mean_time_ms)) = groups::known_runtime(&total) else { continue };
+        plan.executions = executions;
+        plan.total_time_ms = total_time_ms;
+        plan.mean_time_ms = mean_time_ms;
         plan.min_time_ms = total.min_ms;
         plan.max_time_ms = total.max_ms;
         plan.cpu_time_ms = optional_sum(parts.iter().map(|plan| plan.cpu_time_ms));
@@ -279,14 +273,17 @@ fn merge_waits(query: &mut QueryStat, parts: &[QueryStat]) -> Result<()> {
             let key =
                 culprit_core::waits::known_category_key(&wait.category).ok_or_else(|| locate_error!(invalid()))?;
             if let Some(existing) = waits.get_mut(key) {
-                existing.wait_ms = finite(existing.wait_ms, wait.wait_ms).ok_or_else(|| locate_error!(invalid()))?;
+                existing.wait_ms = match (existing.wait_ms, wait.wait_ms) {
+                    (Some(left), Some(right)) => Some(finite(left, right).ok_or_else(|| locate_error!(invalid()))?),
+                    _ => None,
+                };
             } else {
                 waits.insert(key, wait.clone());
             }
         }
     }
     query.waits = waits.into_values().collect();
-    query.waits.sort_by(|a, b| b.wait_ms.total_cmp(&a.wait_ms).then_with(|| a.category.cmp(&b.category)));
+    query.waits.sort_by(|a, b| b.compare_duration(a).then_with(|| a.category.cmp(&b.category)));
     if let Some(coverage) = &mut query.waits_coverage {
         coverage.complete &= parts.iter().all(|part| {
             part.waits_coverage.as_ref().is_some_and(|next| next.complete && next.classes == coverage.classes)

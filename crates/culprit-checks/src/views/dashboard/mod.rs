@@ -8,8 +8,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use culprit_core::{
     Capability, Dashboard, DashboardSignalSlot, Finding, ItemKind, LiveState, Profile, QueryStat, Report, ServerInfo,
-    Severity, Signal, SignalStatus, SignalUnit, Snapshot, Tile, TileItem, TileKey, TileMetric, TileStatus, WaitScope,
-    Workload, format, t,
+    Severity, Signal, SignalStatus, SignalUnit, SnapshotDraft as Snapshot, Tile, TileItem, TileKey, TileMetric,
+    TileStatus, WaitScope, Workload, format, t,
 };
 
 use crate::support::{app_queries_with_profile, query_handle, statement_handle, top_findings_share, window_phrase};

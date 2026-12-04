@@ -9,7 +9,7 @@ use recorded::Recorded;
 
 pub fn unstable_query_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
-        id: "unstable-query".into(),
+        id: culprit_core::CheckId::parse("unstable-query").expect("declared check ID"),
         title: t!("check.unstable_query.info.title"),
         category: Category::Queries,
         engines: engines.where_supported(|_| true),
@@ -79,7 +79,7 @@ pub struct UnstableQuery<'s> {
 #[cfg(test)]
 pub(crate) fn unstable_query(snapshot: &Snapshot) -> Vec<Finding> {
     {
-        let snapshot: &culprit_core::Snapshot = snapshot;
+        let snapshot: &culprit_core::SnapshotDraft = snapshot;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
@@ -373,7 +373,7 @@ impl<'a> WriteWaits<'a> {
             .waits
             .iter()
             .filter(|w| w.category == "IO")
-            .map(|w| w.wait_ms)
+            .filter_map(|w| w.measured_wait_ms())
             .reduce(|a, b| a + b)
             .filter(|io| *io < excess * SMALL_RECORDED_IO);
         let stopped = crate::query_stopped(snapshot, q).is_some();
@@ -882,7 +882,7 @@ mod tests {
             mechanism: None,
             category: category.into(),
             wait_type: Some(wait_type.into()),
-            wait_ms: ms,
+            wait_ms: Some(ms),
             tasks: None,
         };
         q.waits =
@@ -933,7 +933,7 @@ mod tests {
                 mechanism: None,
                 category: "IO".into(),
                 wait_type: Some("native read wait".into()),
-                wait_ms: 1000.0,
+                wait_ms: Some(1000.0),
                 tasks: None,
             }];
             let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
@@ -967,7 +967,7 @@ mod tests {
                 mechanism: None,
                 category: "Lock".into(),
                 wait_type: None,
-                wait_ms: 10_000.0,
+                wait_ms: Some(10_000.0),
                 tasks: None,
             }];
             let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();

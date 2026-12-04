@@ -2216,7 +2216,11 @@ mod tests {
             async fn probe(&self) -> Result<ServerInfo> {
                 unreachable!()
             }
-            async fn snapshot(&self, _: &str, _: &culprit_core::SnapshotOptions) -> Result<culprit_core::Snapshot> {
+            async fn snapshot(
+                &self,
+                _: &str,
+                _: &culprit_core::SnapshotOptions,
+            ) -> Result<culprit_core::SnapshotDraft> {
                 unreachable!()
             }
             async fn live(&self) -> Result<culprit_core::LiveState> {

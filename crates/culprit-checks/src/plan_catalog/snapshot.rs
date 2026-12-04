@@ -1,7 +1,7 @@
 //! Project the workload and catalog facts read by the native snapshot into plan inputs.
 
 use culprit_core::{
-    ColumnInfo, IndexStat, QueryStat, ResolvedSnapshot, Snapshot,
+    ColumnInfo, IndexStat, QueryStat, ResolvedSnapshot, SnapshotDraft as Snapshot,
     engines::{ParallelCatalogSettings, PlanCatalogNumbers, PlanView},
     format,
 };

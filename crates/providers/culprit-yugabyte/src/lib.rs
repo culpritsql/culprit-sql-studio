@@ -29,8 +29,8 @@ use async_trait::async_trait;
 use culprit_core::engine_ids;
 use culprit_core::limits::OBSERVE_TIMEOUT;
 use culprit_core::{
-    AuthKind, ConnectionSpec, Error, ExplainMode, LiveState, Plan, Provider, Result, ResultSet, ServerInfo, Snapshot,
-    SnapshotOptions, t,
+    AuthKind, ConnectionSpec, Error, ExplainMode, LiveState, Plan, Provider, Result, ResultSet, ServerInfo,
+    SnapshotDraft as Snapshot, SnapshotOptions, t,
 };
 use culprit_pgwire::{Connector, INTERACTIVE, SqlExecutor, query_one};
 

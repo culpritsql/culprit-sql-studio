@@ -3,7 +3,8 @@
 
 use culprit_core::{
     ColumnInfo, ConstraintIssue, ConstraintKind, FileIo, FileKind, Finding, IndexContention, Pressure, QueryCosts,
-    Replica, ReplicaRole, Report, Setting, Severity, Signal, SignalScope, SignalUnit, Snapshot, TableStorage, WaitStat,
+    Replica, ReplicaRole, Report, Setting, Severity, Signal, SignalScope, SignalUnit, SnapshotDraft as Snapshot,
+    TableStorage, WaitStat,
 };
 
 const MB: f64 = 1024.0 * 1024.0;
@@ -598,6 +599,7 @@ fn file(name: &str, db: &str, kind: FileKind, reads: (f64, f64, f64), writes: (f
     FileIo {
         context: culprit_core::FileIoContext::STORAGE,
         name: name.into(),
+        name_token: None,
         kind,
         database: Some(db.into()),
         reads: reads.0,
@@ -1098,7 +1100,7 @@ fn a_short_lock_incident_in_a_quiet_database_is_not_high() {
             mechanism: None,
             category: "Lock".into(),
             wait_type: None,
-            wait_ms: 119_000.0,
+            wait_ms: Some(119_000.0),
             tasks: None,
         }];
         // Runs over the whole window, not the fixture's two minutes: a burst would be graded on its total.
@@ -1138,7 +1140,7 @@ fn aggregate_read_lock_waits_require_resource_proof_before_row_versioning() {
             mechanism: None,
             category: "Lock".into(),
             wait_type: wait_type.map(str::to_owned),
-            wait_ms: 110_000.0,
+            wait_ms: Some(110_000.0),
             tasks: None,
         }];
         let id = format!("lock-time:{}", q.id);
@@ -1194,8 +1196,13 @@ fn overlapping_lock_totals_keep_each_query_without_a_native_episode() {
         let q = w.queries.iter_mut().find(|q| q.id == id).expect("demo query");
         (q.text, q.executions, q.total_time_ms, q.mean_time_ms) =
             (text.into(), runs, lock + 50.0, (lock + 50.0) / runs);
-        q.waits =
-            vec![WaitStat { mechanism: None, category: "Lock".into(), wait_type: None, wait_ms: lock, tasks: None }];
+        q.waits = vec![WaitStat {
+            mechanism: None,
+            category: "Lock".into(),
+            wait_type: None,
+            wait_ms: Some(lock),
+            tasks: None,
+        }];
         (q.first_seen, q.last_seen) = (Some(first.into()), Some(last.into()));
         q.plan = None;
         q.plans.clear();

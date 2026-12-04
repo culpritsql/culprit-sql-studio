@@ -141,7 +141,7 @@ fn rewrite_observation_is_shared_without_premature_index_sql() {
     q.plan = Some(apps_plan());
     let p = q.plan.as_ref().unwrap();
     let insight = {
-        let snapshot: &culprit_core::Snapshot = &s;
+        let snapshot: &culprit_core::SnapshotDraft = &s;
         let plan: &culprit_core::Plan = p;
         let roster = if snapshot.server.engine == plan.engine.clone() {
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap()
@@ -753,7 +753,7 @@ fn wait(category: &str, wait_type: &str, ms: f64) -> culprit_core::WaitStat {
         mechanism: None,
         category: category.into(),
         wait_type: Some(wait_type.into()),
-        wait_ms: ms,
+        wait_ms: Some(ms),
         tasks: None,
     }
 }
@@ -1070,7 +1070,8 @@ fn embedded_native_timers_and_declared_read_units_do_not_require_a_provider_iden
             owner.spec()
         });
         assert!(
-            material.contains("Native.ParallelLock") && material.contains(&format::duration(query.waits[0].wait_ms))
+            material.contains("Native.ParallelLock")
+                && material.contains(&format::duration(query.waits[0].wait_ms.unwrap()))
         );
 
         let query = query_mut(&mut snapshot, "10");
@@ -1148,7 +1149,7 @@ fn recorded_waits_remain_totals_even_when_parallel_waits_exceed_execution_time()
         query.mean_time_ms = 200.0;
         query.total_time_ms = 1000.0;
         query.cpu_time_ms = Some(20.0);
-        query.waits[0].wait_ms = wait_ms;
+        query.waits[0].wait_ms = Some(wait_ms);
         query.waits_coverage = Some(culprit_core::QueryWaitCoverage {
             classes: vec![culprit_core::telemetry::WaitClass::Lock],
             complete: false,
@@ -1209,7 +1210,7 @@ fn material_io_waits_do_not_prove_a_cache_miss_or_an_elapsed_share() {
     let mut snapshot = query_store_wait("IO", "Native.TableHandler", 2.5);
     let query = query_mut(&mut snapshot, "10");
     query.waits_coverage = None;
-    let wait_ms = query.waits[0].wait_ms;
+    let wait_ms = query.waits[0].wait_ms.unwrap();
     // An opaque, larger category does not erase a recognized positive I/O observation.
     query.waits.push(wait("FutureNativeCategory", "unknown-native", wait_ms * 2.0));
     let query = snapshot.queries().iter().find(|query| query.id == "10").unwrap();
@@ -1234,7 +1235,7 @@ fn invalid_wait_totals_do_not_become_material_positive_evidence() {
     for wait_ms in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -1.0, 0.0] {
         let mut snapshot = query_store_wait("IO", "native-io", 0.8);
         let query = query_mut(&mut snapshot, "10");
-        query.waits[0].wait_ms = wait_ms;
+        query.waits[0].wait_ms = Some(wait_ms);
         assert!(dominant_wait(query).is_none(), "invalid recorded wait: {wait_ms}");
     }
 }

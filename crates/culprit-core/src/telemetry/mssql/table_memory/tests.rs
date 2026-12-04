@@ -336,7 +336,7 @@ fn original_collection_coexists_by_native_object_generation_member_and_capture_a
 #[test]
 fn sharing_withdraws_each_original_indivisibly_and_is_idempotent_without_source_owner_or_native_quantities() {
     let roster = culprit_portable_roster::builtin_roster();
-    let mut snapshot: crate::Snapshot =
+    let mut snapshot: crate::SnapshotDraft =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();
     crate::facts::mssql::set_table_memory(

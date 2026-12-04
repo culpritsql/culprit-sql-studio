@@ -4,7 +4,8 @@
 
 use culprit_checks::dashboard::{refresh, with_now};
 use culprit_core::{
-    Dashboard, DeadlockReport, LiveState, Report, Session, Signal, SignalStatus, Snapshot, Tile, TileKey, Timeline,
+    Dashboard, DeadlockReport, LiveState, Report, Session, Signal, SignalStatus, SnapshotDraft as Snapshot, Tile,
+    TileKey, Timeline,
 };
 use serde_json::json;
 

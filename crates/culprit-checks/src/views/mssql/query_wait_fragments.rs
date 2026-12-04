@@ -15,7 +15,7 @@ pub fn explain_recorded(original: &RecordedQueryHistoryRead) -> Result<QueryWait
     }
 }
 
-pub fn explain_snapshot(snapshot: &culprit_core::Snapshot) -> Result<Option<QueryWaitFragmentReport>> {
+pub fn explain_snapshot(snapshot: &culprit_core::SnapshotDraft) -> Result<Option<QueryWaitFragmentReport>> {
     culprit_core::facts::mssql::query_wait_fragments(snapshot).map(explain_recorded).transpose()
 }
 

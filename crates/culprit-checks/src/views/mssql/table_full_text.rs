@@ -1,7 +1,7 @@
 //! One catalog explanation serves scan tables and original retained table rows. It never diagnoses search health.
 use culprit_core::{
-    EngineId, Metric, Result, Snapshot, SourceOutcome, SourceState, TableFullTextEntry, TableFullTextReport, TableStat,
-    format, locate_error, source_id, t, telemetry::*,
+    EngineId, Metric, Result, SnapshotDraft as Snapshot, SourceOutcome, SourceState, TableFullTextEntry,
+    TableFullTextReport, TableStat, format, locate_error, source_id, t, telemetry::*,
 };
 
 pub fn explain_snapshot(snapshot: &Snapshot) -> Result<Option<TableFullTextReport>> {

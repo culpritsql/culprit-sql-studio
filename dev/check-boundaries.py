@@ -856,7 +856,9 @@ CHECK_INFO_FUNCTION = re.compile(
     r"\bfn\s+(\w+)\s*\(\s*(?:engines\s*:\s*culprit_core::CheckEngines\s*<\s*'_\s*>\s*)?\)"
     r"\s*->\s*(?:\w+::)*CheckInfo\s*\{"
 )
-CHECK_INFO_ID = re.compile(r'\bCheckInfo\s*\{[^{}]*?\bid\s*:\s*"([a-z0-9_-]+)"')
+CHECK_INFO_ID = re.compile(
+    r'\bCheckInfo\s*\{[^{}]*?\bid\s*:\s*(?:(?:culprit_core::|culprit_model::)?CheckId::parse\(\s*)?"([a-z0-9_-]+)"'
+)
 
 
 def location(path, body, offset, description):

@@ -36,7 +36,7 @@ pub(crate) fn statement_io_waits(statements_io_ms: f64) -> Vec<WaitStat> {
         mechanism: None,
         category: "IO".into(),
         wait_type: Some(t!("provider.postgres.wait.data_files")),
-        wait_ms: statements_io_ms,
+        wait_ms: Some(statements_io_ms),
         tasks: None,
     }]
 }
@@ -420,11 +420,11 @@ pub async fn sample(client: &mut impl QueryRead, seconds: u32) -> Result<WaitSam
             mechanism: None,
             category: category.into(),
             wait_type: Some(top),
-            wait_ms: n / samples * elapsed * 1000.0,
+            wait_ms: Some(n / samples * elapsed * 1000.0),
             tasks: Some(n),
         })
         .collect();
-    categories.sort_by(|a, b| b.wait_ms.total_cmp(&a.wait_ms));
+    categories.sort_by(|a, b| b.compare_duration(a));
     let mut signals = Vec::new();
     if let (Some(a), Some(b)) = (before, after) {
         signals.push(Signal::new(
@@ -511,7 +511,7 @@ mod tests {
     }
 
     fn category_ms(waits: &[WaitStat], category: &str) -> f64 {
-        waits.iter().filter(|w| w.category == category).map(|w| w.wait_ms).sum()
+        waits.iter().filter(|w| w.category == category).filter_map(|w| w.measured_wait_ms()).sum()
     }
 
     #[test]
@@ -531,7 +531,7 @@ mod tests {
         // A 100 ms query can accumulate 150 ms of worker I/O; execution time is deliberately not a function input.
         let waits = statement_io_waits(150.0);
         assert_eq!(waits.len(), 1);
-        assert_eq!(waits[0].wait_ms, 150.0);
+        assert_eq!(waits[0].wait_ms, Some(150.0));
         assert!(waits[0].tasks.is_none());
     }
 

@@ -249,7 +249,7 @@ pub fn cte_write_target_for_grammar(text: &str, grammar: &GrammarProfile) -> Opt
 }
 
 #[cfg(feature = "telemetry")]
-pub fn resolve_write_targets_for_grammar(snapshot: &mut crate::Snapshot, grammar: &GrammarProfile) {
+pub fn resolve_write_targets_for_grammar(snapshot: &mut crate::SnapshotDraft, grammar: &GrammarProfile) {
     if let Some(w) = &mut snapshot.workload {
         for q in &mut w.queries {
             q.resolved_write_target = cte_write_target_for_grammar(&q.text, grammar);

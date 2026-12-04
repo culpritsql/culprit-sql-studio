@@ -1,5 +1,7 @@
 //! Bind retained interpretation to the authenticated original and the operation's roster.
-use culprit_core::{EngineId, Plan, PlanPolicy, ResolvedEngine, Result, Roster, Snapshot, telemetry::DeliveryProblem};
+use culprit_core::{
+    EngineId, Plan, PlanPolicy, ResolvedEngine, Result, Roster, SnapshotDraft as Snapshot, telemetry::DeliveryProblem,
+};
 use culprit_plans::{PlanReadError, PlanReadStep, PlanSource};
 
 #[derive(Clone, Copy)]

@@ -1,6 +1,6 @@
 //! Corroborate display names against the admitted catalog. The original finding and its reference keys are untouched.
 
-use crate::{CatalogObjectRef, Finding, Snapshot, SubjectKind, dialect::GrammarProfile};
+use crate::{CatalogObjectRef, Finding, SnapshotDraft as Snapshot, SubjectKind, dialect::GrammarProfile};
 
 pub(super) fn redact_display_names(finding: &mut Finding, snapshot: Option<&Snapshot>, grammars: &[&GrammarProfile]) {
     let kind = finding.subject.kind;

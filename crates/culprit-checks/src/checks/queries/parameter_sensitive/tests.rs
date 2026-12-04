@@ -33,7 +33,7 @@ fn snapshot(query: QueryStat) -> Snapshot {
 fn observation(query: QueryStat) -> Finding {
     let snapshot = snapshot(query);
     let mut findings = {
-        let snapshot: &culprit_core::Snapshot = &snapshot;
+        let snapshot: &culprit_core::SnapshotDraft = &snapshot;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
@@ -279,7 +279,7 @@ fn the_same_typed_distribution_remains_an_observation_on_every_engine() {
         snapshot.server.engine = engine.clone();
         snapshot.pressure.get_or_insert_default().uptime_hours = Some(0.5);
         let findings = {
-            let snapshot: &culprit_core::Snapshot = &snapshot;
+            let snapshot: &culprit_core::SnapshotDraft = &snapshot;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();

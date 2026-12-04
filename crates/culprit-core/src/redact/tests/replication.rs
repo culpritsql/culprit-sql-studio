@@ -7,7 +7,7 @@ const FROM: &str = "2026-11-16T10:00:00.123456Z";
 const UNTIL: &str = "2026-11-16T10:00:01.123456Z";
 const STARTED: &str = "2026-11-01T08:00:00.123456Z";
 
-fn snapshot(engine: crate::EngineId, read: ReplicationSnapshot) -> Snapshot {
+fn snapshot(engine: crate::EngineId, read: ReplicationSnapshot) -> SnapshotDraft {
     let text = match engine {
         ref owner if *owner == crate::engine_ids::MSSQL => include_str!("../../../../../fixtures/mssql-demo.json"),
         ref owner if *owner == crate::engine_ids::POSTGRES => {
@@ -163,11 +163,11 @@ fn geo() -> GeoReplicationSample {
     }
 }
 
-fn shared_read(snapshot: &Snapshot) -> &ReplicationSnapshot {
+fn shared_read(snapshot: &SnapshotDraft) -> &ReplicationSnapshot {
     snapshot.pressure.as_ref().unwrap().replication.as_ref().unwrap()
 }
 
-fn assert_private_and_idempotent(original: &Snapshot, shared: &Snapshot) {
+fn assert_private_and_idempotent(original: &SnapshotDraft, shared: &SnapshotDraft) {
     let roster = culprit_portable_roster::builtin_roster();
     assert!(serde_json::to_string(original).unwrap().contains(PRIVATE), "the original must exercise private fields");
     assert!(!serde_json::to_string(shared).unwrap().contains(PRIVATE));

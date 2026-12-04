@@ -1,6 +1,6 @@
 //! Read-only operational evidence. Each counter keeps its own scope/reset, and a comparison is made only between
 //! matching sources in scans of the same database. Missing measurements never become zero.
-use crate::{FileKind, FileScope, Snapshot};
+use crate::{FileKind, FileScope, SnapshotDraft as Snapshot};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 

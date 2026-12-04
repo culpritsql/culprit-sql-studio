@@ -1,5 +1,5 @@
 use crate::checks::maintenance::{Stale, stale_stats};
-use culprit_core::{EngineId, Snapshot};
+use culprit_core::{EngineId, SnapshotDraft as Snapshot};
 
 /// Whether the database says AUTO_UPDATE_STATISTICS is off (unknown counts as on, SQL Server's default).
 pub(crate) fn auto_update_enabled(snapshot: &Snapshot, engine: EngineId) -> bool {

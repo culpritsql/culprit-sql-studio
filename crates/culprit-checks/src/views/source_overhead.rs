@@ -12,7 +12,7 @@ pub(super) enum WorkScope {
     Capture,
     Provider,
 }
-pub fn explain_snapshot(snapshot: &culprit_core::Snapshot) -> Vec<culprit_core::HistoricalSourceOverhead> {
+pub fn explain_snapshot(snapshot: &culprit_core::SnapshotDraft) -> Vec<culprit_core::HistoricalSourceOverhead> {
     history::explain(snapshot)
 }
 

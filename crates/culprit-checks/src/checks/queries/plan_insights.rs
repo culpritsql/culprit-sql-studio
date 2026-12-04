@@ -5,7 +5,7 @@ use crate::evidence::{QueryMeasure, Requirement as Evidence};
 use culprit_core::plan::{PlanRuleId, PortablePlanRule};
 use culprit_core::{
     Capability, Category, CheckInfo, Confidence, Finding, Fix, Metric, Plan, PlanKind, QueryRef, QueryStat, Severity,
-    Snapshot, SubjectKind, Unit, format, t,
+    SnapshotDraft as Snapshot, SubjectKind, Unit, format, t,
 };
 use culprit_mssql_portable::plan::MssqlPlanRule;
 use culprit_plans::insights::PlanInsight;
@@ -33,7 +33,7 @@ const WEIGHED_BY_THE_STATEMENT: &[PlanRuleId] = &[culprit_core::PlanRuleId::from
 
 pub fn plan_insights_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
-        id: "plan-insights".into(),
+        id: culprit_core::CheckId::parse("plan-insights").expect("declared check ID"),
         title: t!("check.plan_insights.info.title"),
         category: Category::Queries,
         engines: engines.where_supported(|s| s.btree_duplicate_or_fk),
@@ -74,7 +74,7 @@ pub struct PlanInsightCase<'s> {
 #[cfg(test)]
 pub(crate) fn plan_insights(snapshot: &Snapshot) -> Vec<Finding> {
     {
-        let snapshot: &culprit_core::Snapshot = snapshot;
+        let snapshot: &culprit_core::SnapshotDraft = snapshot;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
@@ -383,7 +383,7 @@ mod tests {
         workload.queries = vec![query];
 
         let found = {
-            let snapshot: &culprit_core::Snapshot = &snapshot;
+            let snapshot: &culprit_core::SnapshotDraft = &snapshot;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();

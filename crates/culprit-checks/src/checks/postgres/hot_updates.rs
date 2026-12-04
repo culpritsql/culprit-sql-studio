@@ -5,7 +5,7 @@ use crate::evidence::Requirement as Evidence;
 
 pub fn hot_updates_info() -> CheckInfo {
     CheckInfo {
-        id: "hot-updates".into(),
+        id: culprit_core::CheckId::parse("hot-updates").expect("declared check ID"),
         title: t!("check.hot_updates.info.title"),
         category: Category::Maintenance,
         engines: vec![culprit_core::engine_ids::POSTGRES],

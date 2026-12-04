@@ -367,7 +367,7 @@ fn the_generic_carrier_preserves_other_operational_snapshot_domains_without_gran
 #[test]
 fn sharing_drops_the_whole_original_carrier_and_retains_only_independent_live_counters() {
     let roster = culprit_portable_roster::builtin_roster();
-    let mut snapshot: crate::Snapshot =
+    let mut snapshot: crate::SnapshotDraft =
         serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
     let live = NativeCounterSet {
         identity: NativeIdentity::new("independent-live-counter"),
@@ -424,7 +424,7 @@ fn sharing_drops_the_whole_original_carrier_and_retains_only_independent_live_co
 
 #[test]
 fn counters_only_projection_never_includes_captured_proof_or_rows() {
-    let mut snap: crate::Snapshot =
+    let mut snap: crate::SnapshotDraft =
         serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
     crate::facts::mssql::set_memory_clerks(&mut snap, Some(Box::new(read())));
     let encoded = serde_json::to_string(&snap.counters_summary()).unwrap();

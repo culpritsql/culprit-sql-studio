@@ -6,7 +6,7 @@ pub(crate) mod missing_histogram;
 pub(crate) mod row_lock_waits;
 
 pub(crate) fn config_cases(
-    s: &culprit_core::Snapshot,
+    s: &culprit_core::SnapshotDraft,
     access: culprit_core::EngineAccess,
 ) -> Vec<crate::checks::config::ConfigCase<'_>> {
     if access.id() == culprit_core::engine_ids::MYSQL {

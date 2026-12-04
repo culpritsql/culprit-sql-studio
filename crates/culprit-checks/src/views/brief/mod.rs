@@ -2,7 +2,7 @@ use std::fmt::Write;
 
 use culprit_core::{
     Category, CheckEngines, CheckPlans, Finding, Metric, NodeKind, Plan, PlanNode, Profile, QueryRef, QueryStat,
-    Report, ResolvedReport, ResolvedSnapshot, Snapshot, SubjectKind, Unit, Workload, format, t,
+    Report, ResolvedReport, ResolvedSnapshot, SnapshotDraft as Snapshot, SubjectKind, Unit, Workload, format, t,
 };
 
 use crate::queries::IdleKind;

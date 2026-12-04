@@ -1,6 +1,6 @@
 use super::{SqliteFileHealth, compare};
 use crate::facts::sqlite::{file_health, set_file_health};
-use crate::{BaselinePurpose, DatabaseIdentity, DatabaseLocation, Snapshot};
+use crate::{BaselinePurpose, DatabaseIdentity, DatabaseLocation, SnapshotDraft as Snapshot};
 
 #[test]
 fn sqlite_baselines_keep_the_first_wal_read_and_clear_it_when_the_next_input_is_unknown() {

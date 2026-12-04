@@ -1,5 +1,5 @@
 //! A tuning fact may join runtime statistics only within the same positively identified native population.
-use culprit_core::{QueryStoreScope, Snapshot, Workload, WorkloadKind, engines::QueryStoreReadMode};
+use culprit_core::{QueryStoreScope, SnapshotDraft as Snapshot, Workload, WorkloadKind, engines::QueryStoreReadMode};
 
 pub(crate) fn plan_workload(snapshot: &Snapshot) -> Option<&Workload> {
     let scope = &snapshot.tuning.as_ref()?.plan_scope;

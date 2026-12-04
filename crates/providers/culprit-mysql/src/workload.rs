@@ -850,7 +850,11 @@ mod tests {
             q.waits[0].wait_type.as_deref(),
             Some("performance_schema.events_statements_summary_by_digest.SUM_LOCK_TIME")
         );
-        assert_eq!(q.waits[0].wait_ms, raw as f64 / PICOS_PER_MS, "do not clamp a native subtotal to elapsed time");
+        assert_eq!(
+            q.waits[0].wait_ms,
+            Some(raw as f64 / PICOS_PER_MS),
+            "do not clamp a native subtotal to elapsed time"
+        );
         assert_eq!(q.waits_coverage, None);
         assert_eq!(q.measured_wait_ms(WaitClass::Lock), None);
     }

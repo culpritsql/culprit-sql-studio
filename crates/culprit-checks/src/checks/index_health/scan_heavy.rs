@@ -8,7 +8,7 @@ use culprit_core::t;
 
 pub fn scan_heavy_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
-        id: "scan-heavy".into(),
+        id: culprit_core::CheckId::parse("scan-heavy").expect("declared check ID"),
         title: t!("check.scan_heavy.info.title"),
         category: Category::Indexes,
         engines: engines.where_supported(|s| s.scan_heavy),

@@ -3,8 +3,8 @@ use crate::{NewConnection, Workspace};
 use async_trait::async_trait;
 use culprit_core::engine_ids;
 use culprit_core::{
-    AuthKind, EngineId, Error, ErrorCode, ExplainMode, LiveState, Plan, Provider, ResultSet, ServerInfo, Snapshot,
-    SnapshotOptions,
+    AuthKind, EngineId, Error, ErrorCode, ExplainMode, LiveState, Plan, Provider, ResultSet, ServerInfo,
+    SnapshotDraft as Snapshot, SnapshotOptions,
     telemetry::{CollectionRequest, CollectionSelection, SnapshotDataset},
 };
 use culprit_read::cancellation::CollectionCancellation;
@@ -810,7 +810,7 @@ struct BlockingAnalysis {
 impl culprit_core::Check for BlockingAnalysis {
     fn info_in(&self, _engines: culprit_core::CheckEngines<'_>) -> culprit_core::CheckInfo {
         culprit_core::CheckInfo {
-            id: "test.offline-analysis".into(),
+            id: culprit_core::CheckId::parse("test.offline-analysis").expect("declared check ID"),
             title: "offline fixture".into(),
             description: "blocks offline analysis".into(),
             category: culprit_core::Category::Configuration,
@@ -1402,7 +1402,7 @@ struct RevokeDuringAnalysis(crate::store::Store);
 impl culprit_core::Check for RevokeDuringAnalysis {
     fn info_in(&self, _: culprit_core::CheckEngines<'_>) -> culprit_core::CheckInfo {
         culprit_core::CheckInfo {
-            id: "fixture.revoke".into(),
+            id: culprit_core::CheckId::parse("fixture.revoke").expect("declared check ID"),
             title: "Revoke access".into(),
             category: culprit_core::Category::Configuration,
             engines: vec![engine_ids::POSTGRES],

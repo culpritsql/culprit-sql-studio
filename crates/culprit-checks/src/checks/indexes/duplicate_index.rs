@@ -6,7 +6,7 @@ use culprit_core::t;
 
 pub fn duplicate_index_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
-        id: "duplicate-index".into(),
+        id: culprit_core::CheckId::parse("duplicate-index").expect("declared check ID"),
         title: t!("check.duplicate_index.info.title"),
         category: Category::Indexes,
         engines: engines.where_supported(|s| s.btree_duplicate_or_fk),
@@ -27,7 +27,7 @@ check!(
 #[cfg(test)]
 pub(crate) fn duplicate_index(snapshot: &Snapshot) -> Vec<Finding> {
     {
-        let snapshot: &culprit_core::Snapshot = snapshot;
+        let snapshot: &culprit_core::SnapshotDraft = snapshot;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
@@ -177,7 +177,7 @@ mod tests {
         snapshot.indexes = vec![a, b];
         assert!(
             {
-                let snapshot: &culprit_core::Snapshot = &snapshot;
+                let snapshot: &culprit_core::SnapshotDraft = &snapshot;
                 let roster =
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -190,7 +190,7 @@ mod tests {
         snapshot.indexes[1].docdb.as_mut().unwrap().hash_columns = vec!["tenant_id".into(), "id".into()];
         assert!(
             {
-                let snapshot: &culprit_core::Snapshot = &snapshot;
+                let snapshot: &culprit_core::SnapshotDraft = &snapshot;
                 let roster =
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -204,7 +204,7 @@ mod tests {
         snapshot.indexes[1].docdb.as_mut().unwrap().hash_columns.pop();
         assert_eq!(
             {
-                let snapshot: &culprit_core::Snapshot = &snapshot;
+                let snapshot: &culprit_core::SnapshotDraft = &snapshot;
                 let roster =
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -217,7 +217,7 @@ mod tests {
         snapshot.indexes[1].docdb = None;
         assert!(
             {
-                let snapshot: &culprit_core::Snapshot = &snapshot;
+                let snapshot: &culprit_core::SnapshotDraft = &snapshot;
                 let roster =
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();

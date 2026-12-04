@@ -229,7 +229,7 @@ fn report_with_planted_values() -> Report {
     let owner = roster.require(&engine_ids::MSSQL).unwrap();
     let text = std::fs::read_to_string(format!("{}/../../fixtures/mssql-demo.json", env!("CARGO_MANIFEST_DIR")))
         .expect("fixture");
-    let mut snapshot: culprit_core::Snapshot = serde_json::from_str(&text).expect("snapshot");
+    let mut snapshot: culprit_core::SnapshotDraft = serde_json::from_str(&text).expect("snapshot");
     let w = snapshot.workload.as_mut().expect("workload");
     for q in &mut w.queries {
         q.text = format!("{} /* x */ AND note = N'PLANTED-1'", q.text);

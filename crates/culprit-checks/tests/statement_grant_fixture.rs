@@ -1,6 +1,6 @@
 //! Exact native cache-entry fixtures; these are not a query-hash aggregate or native cost qualification.
 use culprit_core::telemetry::MssqlDataset;
-use culprit_core::{ResetMarker, Snapshot, SourceState, source_id, telemetry::*};
+use culprit_core::{ResetMarker, SnapshotDraft as Snapshot, SourceState, source_id, telemetry::*};
 
 pub(crate) fn read(snapshot: &Snapshot) -> StatementGrantSnapshot {
     let statement = "SELECT value FROM dbo.grant_input";

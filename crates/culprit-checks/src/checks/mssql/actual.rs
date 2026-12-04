@@ -2,7 +2,9 @@
 //! live per-operator progress.
 
 use crate::evidence::Requirement as Evidence;
-use culprit_core::{Category, CheckInfo, Confidence, EngineAccess, Finding, Fix, Severity, Snapshot, SubjectKind, t};
+use culprit_core::{
+    Category, CheckInfo, Confidence, EngineAccess, Finding, Fix, Severity, SnapshotDraft as Snapshot, SubjectKind, t,
+};
 
 use culprit_core::Check;
 
@@ -13,7 +15,7 @@ pub(crate) const CHECKS: &[&dyn Check] = &[&LastActualPlansCheck];
 
 pub fn last_actual_plans_info() -> CheckInfo {
     CheckInfo {
-        id: "last-actual-plans".into(),
+        id: culprit_core::CheckId::parse("last-actual-plans").expect("declared check ID"),
         title: t!("check.last_actual_plans.info.title"),
         category: Category::Configuration,
         engines: vec![culprit_core::engine_ids::MSSQL],
@@ -113,7 +115,7 @@ fn setting_off_finding(_snapshot: &Snapshot, off: SettingOff) -> Finding {
 #[cfg(test)]
 fn last_actual_plans(snapshot: &Snapshot) -> Vec<Finding> {
     {
-        let snapshot: &culprit_core::Snapshot = snapshot;
+        let snapshot: &culprit_core::SnapshotDraft = snapshot;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(

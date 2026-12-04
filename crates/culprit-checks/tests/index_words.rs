@@ -1,7 +1,9 @@
 //! What the index checks say, word for word, in shapes the demo goldens don't reach. Their words come from the language
 //! catalog (locales/en.json); these tests hold the English to what the checks said when they wrote it in code.
 
-use culprit_core::{ColumnInfo, Finding, ForeignKey, IndexStat, MissingIndex, NodeKind, PlanNode, QueryStat, Snapshot};
+use culprit_core::{
+    ColumnInfo, Finding, ForeignKey, IndexStat, MissingIndex, NodeKind, PlanNode, QueryStat, SnapshotDraft as Snapshot,
+};
 
 fn snapshot(name: &str) -> Snapshot {
     let text =
@@ -27,7 +29,7 @@ fn ten_hours(mut s: Snapshot) -> Snapshot {
 /// One check's findings on a snapshot, as the check makes them (before the pipeline refines them).
 fn run(check: &str, s: &Snapshot) -> Vec<Finding> {
     {
-        let snapshot: &culprit_core::Snapshot = s;
+        let snapshot: &culprit_core::SnapshotDraft = s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_checks::all().into_iter().find(|c| { let roster = culprit_portable_roster::builtin_roster(); c.info_in(culprit_core::CheckEngines::Admitted(&roster)) }.id == check).expect("a check").run_in(snapshot, culprit_core::EngineAccess::admitted(owner), culprit_core::CheckEngines::Admitted(&roster).plans())

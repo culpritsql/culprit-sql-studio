@@ -3,7 +3,7 @@ use culprit_core::Secret;
 use culprit_core::engine_ids;
 use culprit_core::{
     AuthKind, ConnectionSecurity, EngineId, Environment, Error, ErrorCode, ExplainMode, LiveState, Plan, Provider,
-    Result, ResultSet, ServerInfo, Snapshot, SnapshotOptions,
+    Result, ResultSet, ServerInfo, SnapshotDraft as Snapshot, SnapshotOptions,
 };
 use culprit_workspace::{
     ConnectionSettings, NewConnection, Workspace,

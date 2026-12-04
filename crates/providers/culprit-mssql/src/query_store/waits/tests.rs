@@ -30,7 +30,7 @@ fn documented_native_id_name_and_policy_have_one_owner_for_scans_and_capture() {
                 assert_eq!(actual.values.len(), 1);
                 assert_eq!(actual.values[0].category, class.category());
                 assert_eq!(actual.values[0].wait_type.as_deref(), Some(meaning.native_name.as_str()));
-                assert_eq!(actual.values[0].wait_ms, 7.0);
+                assert_eq!(actual.values[0].wait_ms, Some(7.0));
                 assert!(actual.unknown_categories.is_empty());
             }
             WaitDisposition::Ignore => {
@@ -65,9 +65,9 @@ fn folds_known_waits_without_idle_time_or_a_worker_wait_becoming_cpu_consumption
     assert_eq!(folded.values.len(), 3);
     assert_eq!(folded.values[0].category, "Workers");
     assert_eq!(folded.values[1].category, "CPU");
-    assert_eq!(folded.values[1].wait_ms, 20.0);
+    assert_eq!(folded.values[1].wait_ms, Some(20.0));
     assert_eq!(folded.values[2].category, "IO");
-    assert_eq!(folded.values[2].wait_ms, 15.0);
+    assert_eq!(folded.values[2].wait_ms, Some(15.0));
     assert_eq!(folded.values[2].wait_type.as_deref(), Some("Buffer IO"));
 }
 
@@ -78,7 +78,7 @@ fn unknown_ids_names_and_native_unknown_are_explicit_without_inventing_other_or_
     assert_eq!(folded.unknown_categories, ["0:Unknown".into(), "250:Lock".into(), "3:Memory".into()].into());
     assert_eq!(folded.values.len(), 1);
     assert_eq!(folded.values[0].category, "Lock");
-    assert_eq!(folded.values[0].wait_ms, 10.0);
+    assert_eq!(folded.values[0].wait_ms, Some(10.0));
     assert!(!semantics(WaitCaptureState::Enabled).categories.contains_key("250"));
     assert!(fold([]).values.is_empty());
     assert!(coverage(true).complete);

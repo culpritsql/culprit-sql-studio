@@ -5,7 +5,7 @@
 use crate::read::QueryRead;
 use crate::{probe::Probe, read::query, rows::Row, sources};
 use culprit_core::signals::{HypertableChunk, HypertableStorage};
-use culprit_core::{Coverage, Snapshot, TableStorage};
+use culprit_core::{Coverage, SnapshotDraft as Snapshot, TableStorage};
 use std::collections::{BTreeMap, BTreeSet};
 
 fn managed_schema(schema: &str) -> bool {

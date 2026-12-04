@@ -8,8 +8,8 @@ pub(crate) use std::collections::BTreeMap;
 pub(crate) use crate::support::*;
 pub(crate) use culprit_core::{
     Category, Check, CheckInfo, Confidence, ConstraintIssue, ConstraintKind, EngineAccess, FileIo, FileKind, Finding,
-    Fix, IndexStat, Metric, QueryRef, QueryStat, Replica, ReplicaCondition, ReplicaRole, Severity, Snapshot,
-    SubjectKind, TableStat, Unit, format, key, signals::plan_row_bytes, t,
+    Fix, IndexStat, Metric, QueryRef, QueryStat, Replica, ReplicaCondition, ReplicaRole, Severity,
+    SnapshotDraft as Snapshot, SubjectKind, TableStat, Unit, format, key, signals::plan_row_bytes, t,
 };
 
 mod big_result;

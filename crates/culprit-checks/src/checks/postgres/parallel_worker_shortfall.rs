@@ -4,7 +4,7 @@ use culprit_core::EngineAccess;
 
 pub fn parallel_worker_shortfall_info() -> CheckInfo {
     CheckInfo {
-        id: "parallel-worker-shortfall".into(),
+        id: culprit_core::CheckId::parse("parallel-worker-shortfall").expect("declared check ID"),
         title: t!("check.worker_shortfall.info.title"),
         category: Category::Queries,
         engines: vec![culprit_core::engine_ids::POSTGRES],

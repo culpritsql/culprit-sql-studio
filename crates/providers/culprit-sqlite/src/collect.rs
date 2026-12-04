@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use culprit_core::i18n::{Message, MessageValue};
 use culprit_core::{
     Capability, ColumnInfo, Coverage, Environment, ForeignKey, IndexStat, MissingCapability, Result, ResultSet,
-    SNAPSHOT_FORMAT, ServerInfo, Setting, Snapshot, TableStat, format, t,
+    SNAPSHOT_FORMAT, ServerInfo, Setting, SnapshotDraft as Snapshot, TableStat, format, t,
 };
 use rusqlite::Connection;
 use rusqlite::types::ValueRef;

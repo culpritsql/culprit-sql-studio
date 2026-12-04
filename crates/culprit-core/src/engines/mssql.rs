@@ -157,7 +157,7 @@ impl NativeEngineSpec for Mssql {
     }
 
     #[cfg(feature = "telemetry")]
-    fn snapshot_opt_in_has_evidence(&self, opt_in: crate::SnapshotOptIn, snapshot: &crate::Snapshot) -> bool {
+    fn snapshot_opt_in_has_evidence(&self, opt_in: crate::SnapshotOptIn, snapshot: &crate::SnapshotDraft) -> bool {
         use crate::{SnapshotOptIn::*, facts::mssql};
         match opt_in {
             RequestMemory => snapshot.pressure.as_ref().is_some_and(|pressure| pressure.request_memory.is_some()),
@@ -384,7 +384,7 @@ impl NativeEngineSpec for Mssql {
     #[cfg(feature = "telemetry")]
     fn wait_report_notes(
         &self,
-        snapshot: &crate::Snapshot,
+        snapshot: &crate::SnapshotDraft,
         scope: crate::WaitScope,
         _io_timing_change: Option<&SettingChange>,
     ) -> Vec<String> {

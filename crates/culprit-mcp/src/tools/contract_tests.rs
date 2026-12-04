@@ -994,7 +994,9 @@ async fn saved_tools_refuse_a_same_engine_replacement_after_the_grant() {
 
 #[tokio::test]
 async fn by_name_waits_never_publish_after_the_native_call_replaces_the_alias() {
-    use culprit_core::{ExplainMode, LiveState, Plan, Provider, ResultSet, ServerInfo, Snapshot, WaitSample};
+    use culprit_core::{
+        ExplainMode, LiveState, Plan, Provider, ResultSet, ServerInfo, SnapshotDraft as Snapshot, WaitSample,
+    };
     use culprit_workspace::{ProviderConstructionPolicy, ProviderRegistration, Workspace, store::Store};
     use std::sync::{
         Arc,
@@ -1128,7 +1130,9 @@ async fn revoked_snapshot_grants_hide_early_query_and_progress_policy_refusals()
 #[tokio::test]
 async fn scan_and_progress_publish_the_same_plain_refusal_for_late_store_damage() {
     use culprit_core::telemetry::SourceShutdown;
-    use culprit_core::{ExplainMode, LiveState, Plan, Provider, QueryProgress, ResultSet, ServerInfo, Snapshot};
+    use culprit_core::{
+        ExplainMode, LiveState, Plan, Provider, QueryProgress, ResultSet, ServerInfo, SnapshotDraft as Snapshot,
+    };
     use culprit_workspace::{ProviderConstructionPolicy, ProviderRegistration, Workspace};
     use std::sync::{
         Arc,

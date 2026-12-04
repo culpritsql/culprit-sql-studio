@@ -345,7 +345,8 @@ fn scoped_write_target_resolution_matches_saved_entry() {
         "7088a5955f8dd9e823f68d29037bc8fc25faeb934cdb7d14576b2b517a3f4aec",
     ]
     .into_iter();
-    let source: crate::Snapshot = serde_json::from_str(include_str!("../../../../fixtures/sqlite-demo.json")).unwrap();
+    let source: crate::SnapshotDraft =
+        serde_json::from_str(include_str!("../../../../fixtures/sqlite-demo.json")).unwrap();
     for owner in culprit_portable_roster::builtin_roster().engines() {
         let engine = owner.id();
         let mut scoped = source.clone();

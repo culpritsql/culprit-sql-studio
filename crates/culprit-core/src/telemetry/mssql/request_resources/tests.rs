@@ -202,7 +202,7 @@ fn resource_ids_remain_native_and_export_payloads_and_redaction_use_the_existing
 #[test]
 fn sharing_request_memory_removes_client_identity_and_literals_without_changing_the_collected_evidence() {
     let roster = culprit_portable_roster::builtin_roster();
-    let mut snapshot: crate::Snapshot =
+    let mut snapshot: crate::SnapshotDraft =
         serde_json::from_str(include_str!("../../../../../../fixtures/mssql-demo.json")).unwrap();
     let mut value = grant();
     value.resource_observation = Some(resource_observation());

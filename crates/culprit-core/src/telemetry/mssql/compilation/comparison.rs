@@ -94,7 +94,7 @@ impl CompilationBaseline {
         Ok(baseline)
     }
 
-    pub fn from_snapshot(snapshot: &crate::Snapshot) -> Option<Self> {
+    pub fn from_snapshot(snapshot: &crate::SnapshotDraft) -> Option<Self> {
         let captured = crate::facts::mssql::query_compilation(snapshot)
             .filter(|value| value.is_valid() && value.fits_database(&snapshot.database_identity()))?;
         let source = snapshot.sources.iter().find(|source| source.source == captured.source);

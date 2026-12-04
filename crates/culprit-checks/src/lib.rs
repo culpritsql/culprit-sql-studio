@@ -44,7 +44,7 @@ pub use views::{
 
 use std::sync::Arc;
 
-use culprit_core::{Capability, Check, CheckInfo, LockedCheck, Report, ServerInfo, Snapshot};
+use culprit_core::{Capability, Check, CheckInfo, LockedCheck, Report, ServerInfo, SnapshotDraft as Snapshot};
 
 pub use advisor::index_advice_in;
 pub use brief::{

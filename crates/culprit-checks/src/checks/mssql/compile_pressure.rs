@@ -5,7 +5,7 @@ use crate::evidence::Requirement as Evidence;
 
 pub fn compile_pressure_info() -> CheckInfo {
     CheckInfo {
-        id: "compile-pressure".into(),
+        id: culprit_core::CheckId::parse("compile-pressure").expect("declared check ID"),
         title: t!("check.compile_pressure.info.title"),
         category: Category::Configuration,
         engines: vec![culprit_core::engine_ids::MSSQL],
@@ -30,7 +30,7 @@ check!(
 #[cfg(test)]
 pub(crate) fn compile_pressure(snapshot: &Snapshot) -> Vec<Finding> {
     {
-        let snapshot: &culprit_core::Snapshot = snapshot;
+        let snapshot: &culprit_core::SnapshotDraft = snapshot;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(

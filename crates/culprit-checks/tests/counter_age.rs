@@ -2,7 +2,7 @@
 //! across a clean restart and discards them in a crash recovery that keeps the server's start time, so only the age the
 //! scan measured counts there, never the time since the start.
 
-use culprit_core::Snapshot;
+use culprit_core::SnapshotDraft as Snapshot;
 use culprit_core::format::{epoch_seconds, iso_from_epoch};
 
 /// For a test that ages the usage counters by moving the server's start back: performance_schema's statement digests

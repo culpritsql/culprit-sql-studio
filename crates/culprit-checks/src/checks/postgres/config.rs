@@ -121,7 +121,12 @@ fn health<'s>(
         && data >= 2.0 * 1024.0 * 1024.0 * 1024.0
     {
         // A miss can be an operating-system cache hit. Only this database's measured I/O time establishes a cost.
-        let io_ms: f64 = snapshot.waits.iter().filter(|w| category_key(&w.category) == "io").map(|w| w.wait_ms).sum();
+        let io_ms: f64 = snapshot
+            .waits
+            .iter()
+            .filter(|w| category_key(&w.category) == "io")
+            .filter_map(|w| w.measured_wait_ms())
+            .sum();
         let runtime = snapshot.workload.as_ref().map(|w| w.total_time_ms).unwrap_or(0.0);
         let slow_io = runtime > 0.0 && severity_for_time(snapshot, io_ms, io_ms / runtime) >= Severity::Medium;
         out.push(Case::SharedBuffers { shared, data, slow_io });

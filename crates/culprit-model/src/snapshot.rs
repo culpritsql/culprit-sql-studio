@@ -83,12 +83,18 @@ impl SnapshotBase {
         }) {
             return Err(crate::invalid_source());
         }
-        coverage.apply_to(&mut fields.server, &mut fields.notes, &mut fields.sources);
+        if !coverage.is_empty() {
+            coverage.apply_to(&mut fields.server, &mut fields.notes, &mut fields.sources);
+        }
         Ok(Self { fields })
     }
 
     pub fn fields(&self) -> &SnapshotBaseFields {
         &self.fields
+    }
+
+    pub fn into_fields(self) -> SnapshotBaseFields {
+        self.fields
     }
 
     pub fn table(&self, schema: &str, table: &str) -> Option<&TableStat> {

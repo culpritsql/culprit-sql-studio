@@ -10,7 +10,7 @@ pub(crate) fn connection<'a>(roster: &Roster, route: &'a ConnectionSpec) -> Reso
 }
 
 #[cfg(feature = "telemetry")]
-pub(crate) fn snapshot<'a>(roster: &'a Roster, wire: &'a crate::Snapshot) -> crate::ResolvedSnapshot<'a> {
+pub(crate) fn snapshot<'a>(roster: &'a Roster, wire: &'a crate::SnapshotDraft) -> crate::ResolvedSnapshot<'a> {
     crate::ResolvedSnapshot::resolve(wire, roster).expect("fixture snapshot engines must be admitted by its roster")
 }
 

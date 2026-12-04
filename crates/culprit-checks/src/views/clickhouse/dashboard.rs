@@ -13,7 +13,7 @@ pub(crate) fn health(report: &Report) -> Tile {
                 .is_some_and(|source| matches!(source.state, SourceState::Collected | SourceState::Empty))
         })
         .count();
-    let (status, headline) = if let Some(finding) = worst_finding(report, DashboardSignalSlot::ClickHouseHealth) {
+    let (status, headline) = if let Some(finding) = worst_finding(report, DashboardSignalSlot::ColumnarHealth) {
         (severity_status(finding.severity), finding.title.clone())
     } else if complete == CLICKHOUSE_INCIDENT_SOURCES.len() {
         (TileStatus::Info, t!("provider.clickhouse.health_observed"))

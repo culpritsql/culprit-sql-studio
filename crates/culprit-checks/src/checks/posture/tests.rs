@@ -1,4 +1,4 @@
-use culprit_core::{Category, CheckStatus, Environment, PostureSnapshot, Severity, Snapshot};
+use culprit_core::{Category, CheckStatus, Environment, PostureSnapshot, Severity, SnapshotDraft as Snapshot};
 
 fn demo_mssql_snapshot() -> Snapshot {
     serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap()

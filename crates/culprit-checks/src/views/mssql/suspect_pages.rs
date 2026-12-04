@@ -1,6 +1,7 @@
 //! One informational interpretation for scan facts and independently authenticated native originals.
 use culprit_core::{
-    Metric, Result, Snapshot, SourceState, SuspectPageHistoryReport, format, locate_error, t, telemetry::*,
+    Metric, Result, SnapshotDraft as Snapshot, SourceState, SuspectPageHistoryReport, format, locate_error, t,
+    telemetry::*,
 };
 
 pub fn explain_snapshot(snapshot: &Snapshot) -> Result<Option<SuspectPageHistoryReport>> {

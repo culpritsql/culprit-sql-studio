@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use culprit_core::{
     Comparison, ComparisonReason, CounterTransition, MeasurementContext, Plan, QueryTrend, Report, ResetMarker,
-    Snapshot, Timeline, TimelineSource, Workload, WorkloadKind,
+    SnapshotDraft as Snapshot, Timeline, TimelineSource, Workload, WorkloadKind,
 };
 use serde::{Deserialize, Serialize};
 
@@ -197,7 +197,7 @@ impl Counters {
 }
 
 /// How many entries the source says it has evicted, when it says (pg_stat_statements 14+).
-pub fn evictions(snapshot: &culprit_core::Snapshot) -> Option<f64> {
+pub fn evictions(snapshot: &culprit_core::SnapshotDraft) -> Option<f64> {
     snapshot.setting(EVICTIONS_SETTING).and_then(|s| s.value.trim().parse().ok())
 }
 
@@ -208,7 +208,7 @@ pub fn evictions(snapshot: &culprit_core::Snapshot) -> Option<f64> {
 /// before is the baseline then.
 pub fn evictions_baseline(
     history: &[Counters],
-    snapshot: &culprit_core::Snapshot,
+    snapshot: &culprit_core::SnapshotDraft,
 ) -> Option<culprit_core::CountBaseline> {
     let now = evictions(snapshot)?;
     let current = Counters::from_snapshot(snapshot)?;

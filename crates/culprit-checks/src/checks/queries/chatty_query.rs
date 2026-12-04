@@ -7,7 +7,7 @@ use culprit_core::{ScanSpan, key, t};
 
 pub fn chatty_query_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
-        id: "chatty-query".into(),
+        id: culprit_core::CheckId::parse("chatty-query").expect("declared check ID"),
         title: t!("check.chatty_query.info.title"),
         category: Category::Queries,
         engines: engines.where_supported(|s| s.chatty_query),

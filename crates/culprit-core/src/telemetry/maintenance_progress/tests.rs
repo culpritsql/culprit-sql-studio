@@ -416,7 +416,7 @@ fn snapshot_sharing_redacts_native_owner_and_original_sql_without_breaking_bindi
         sha256: digest(b"CREATE INDEX ix ON sample(value) WHERE value = 'private-canary'"),
         redaction_version: REDACTION_VERSION,
     };
-    let mut snapshot: crate::Snapshot =
+    let mut snapshot: crate::SnapshotDraft =
         serde_json::from_str(include_str!("../../../../../fixtures/postgres-demo.json")).unwrap();
     crate::facts::postgres::set_maintenance_progress_read(&mut snapshot, Some(point.clone()));
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();

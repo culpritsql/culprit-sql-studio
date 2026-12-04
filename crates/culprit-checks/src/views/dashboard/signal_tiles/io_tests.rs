@@ -4,6 +4,7 @@ use culprit_core::{FileIoContext, FileScope, FileWriteOperation};
 fn file(name: &str, kind: FileKind) -> FileIo {
     FileIo {
         name: name.into(),
+        name_token: None,
         kind,
         context: FileIoContext::STORAGE,
         database: Some("shop".into()),
@@ -161,7 +162,7 @@ fn coherent_quiet_log_files_use_native_total_time_and_zero_operation_rows_do_not
 
 #[test]
 fn governance_and_file_gauges_keep_the_dashboard_summary_concise_and_native_accounting_unchanged() {
-    use culprit_core::telemetry::{FileSize, FileSizeLimit};
+    use culprit_model::resources::{FileSize, FileSizeLimit};
     let native = file("native-data", FileKind::Data);
     let before = storage(&report(vec![native.clone()]), {
         let engine_id = culprit_core::engine_ids::MSSQL;
@@ -170,9 +171,9 @@ fn governance_and_file_gauges_keep_the_dashboard_summary_concise_and_native_acco
         owner.spec()
     });
     let mut with_context = native;
-    with_context.queued_read_ms = Some("9007199254740993".into());
-    with_context.queued_write_ms = Some("0".into());
-    with_context.logical_size = Some(FileSize::Bytes { bytes: "0".into() });
+    with_context.queued_read_ms = Some(culprit_core::Counter::new(9007199254740993));
+    with_context.queued_write_ms = Some(culprit_core::Counter::new(0));
+    with_context.logical_size = Some(FileSize::Bytes { bytes: culprit_core::Counter::new(0) });
     with_context.maximum_size = Some(FileSizeLimit::Unlimited);
     let after = storage(&report(vec![with_context.clone()]), {
         let engine_id = culprit_core::engine_ids::MSSQL;

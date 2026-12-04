@@ -1,7 +1,8 @@
 //! MariaDB rides on the MySQL engine: the same checks, in MariaDB's words and syntax, on the MariaDB demo scan.
 
 use culprit_core::{
-    Capability, DeadlockReport, Finding, MeasurementScope, Report, Setting, Severity, Snapshot, WaitStat,
+    Capability, DeadlockReport, Finding, MeasurementScope, Report, Setting, Severity, SnapshotDraft as Snapshot,
+    WaitStat,
 };
 
 fn snapshot() -> Snapshot {
@@ -187,7 +188,7 @@ fn as_scanned() -> Snapshot {
             mechanism: None,
             category: "Lock".into(),
             wait_type: Some("lock time".into()),
-            wait_ms: lock,
+            wait_ms: Some(lock),
             tasks: None,
         });
     }

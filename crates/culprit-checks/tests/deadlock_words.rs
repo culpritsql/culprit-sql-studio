@@ -2,7 +2,9 @@
 //! from locales/en.json.
 
 use crate::pins::{fixture, info, pin, pin_text, run};
-use culprit_core::{Deadlock, DeadlockProcess, DeadlockReport, DeadlockResource, EngineId, LockHolder, Snapshot};
+use culprit_core::{
+    Deadlock, DeadlockProcess, DeadlockReport, DeadlockResource, EngineId, LockHolder, SnapshotDraft as Snapshot,
+};
 
 fn process(id: &str, victim: bool, statement: &str) -> DeadlockProcess {
     DeadlockProcess {

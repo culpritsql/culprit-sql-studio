@@ -282,12 +282,13 @@ fn query(
         let Some(definition) = group.plan else { continue };
         let Some(part) = aggregate(capture, &definition.id, &group.rows, limitations)? else { continue };
         let parsed = plan(Some(definition), engine, limitations)?;
+        let Some((executions, total_time_ms, mean_time_ms)) = known_runtime(&part.stats) else { continue };
         variants.push(PlanVariant {
             native_identity: Some(definition.identity.clone()),
             id: definition.id.clone(),
-            executions: part.stats.executions,
-            total_time_ms: part.stats.total_ms,
-            mean_time_ms: part.stats.mean_ms,
+            executions,
+            total_time_ms,
+            mean_time_ms,
             first_seen: part.first,
             last_seen: part.last,
             // Definitions do not capture a typed forcing observation. Missing source evidence is not false.
@@ -300,10 +301,11 @@ fn query(
             logical_reads: None,
             page_server_reads: page_server_summary(group, limitations),
         });
-        if captured.as_ref().is_none_or(|(time, id, _)| {
-            part.stats.total_ms > *time || part.stats.total_ms == *time && definition.id < *id
-        }) {
-            captured = Some((part.stats.total_ms, definition.id.clone(), parsed));
+        if captured
+            .as_ref()
+            .is_none_or(|(time, id, _)| total_time_ms > *time || total_time_ms == *time && definition.id < *id)
+        {
+            captured = Some((total_time_ms, definition.id.clone(), parsed));
         }
     }
     variants
@@ -329,6 +331,7 @@ fn query(
             groups.iter().filter_map(|group| group.plan).find(|definition| Some(&definition.id) == plan_id.as_ref())
         })
         .map(|definition| definition.identity.clone());
+    let Some((executions, total_time_ms, mean_time_ms)) = known_runtime(&total.stats) else { return Ok(None) };
     Ok(Some(QueryStat {
         native_identity: Some(first.query.identity.clone()),
         native_plan_identity,
@@ -337,9 +340,9 @@ fn query(
         query_hash: None,
         parameters: None,
         object_name: None,
-        executions: total.stats.executions,
-        total_time_ms: total.stats.total_ms,
-        mean_time_ms: total.stats.mean_ms,
+        executions,
+        total_time_ms,
+        mean_time_ms,
         max_time_ms: total.stats.max_ms,
         stddev_time_ms: total.stddev,
         cpu_time_ms: total.cpu,
@@ -365,6 +368,10 @@ fn query(
     }))
 }
 
+pub(super) fn known_runtime(stats: &culprit_core::PeriodStats) -> Option<(f64, f64, f64)> {
+    Some((stats.executions?, stats.total_ms?, stats.mean_ms?))
+}
+
 fn aggregate(
     capture: &dyn OriginalProjection,
     id: &str,
@@ -372,7 +379,7 @@ fn aggregate(
     limitations: &mut Vec<CollectedAnalysisLimitation>,
 ) -> Result<Option<RuntimeSummary>> {
     let interval = &capture.source().query_history().ok_or_else(|| locate_error!(invalid()))?.interval;
-    let mut stats = culprit_core::PeriodStats::default();
+    let mut stats = culprit_core::PeriodStats::measured(0.0, 0.0);
     let mut executions = 0u64;
     let (mut cpu, mut rows) = (Some(0.0), Some(0.0));
     let (mut first, mut last) = (None, None);
@@ -403,7 +410,7 @@ fn aggregate(
         if !total.is_finite() {
             return omitted(export, CollectedAnalysisLimit::CounterPrecision, limitations);
         }
-        let mut part = culprit_core::PeriodStats::new(n as f64, total);
+        let mut part = culprit_core::PeriodStats::measured(n as f64, total);
         part.min_ms = duration
             .minimum
             .as_ref()
@@ -446,7 +453,7 @@ fn aggregate(
             limitations.push(limit(export.record_id.clone(), CollectedAnalysisLimit::MetricNotProjected));
         }
     }
-    if executions == 0 || !stats.total_ms.is_finite() {
+    if executions == 0 || stats.total_ms.is_none() {
         return Ok(None);
     }
     // The native standard deviation does not declare population/sample conventions. Multiple fragments therefore

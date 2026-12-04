@@ -13,7 +13,7 @@ pub(crate) mod table_bloat;
 pub(crate) mod xid_age;
 
 pub(crate) fn config_cases(
-    s: &culprit_core::Snapshot,
+    s: &culprit_core::SnapshotDraft,
     access: culprit_core::EngineAccess,
 ) -> Vec<crate::checks::config::ConfigCase<'_>> {
     if access.id() == culprit_core::engine_ids::POSTGRES {

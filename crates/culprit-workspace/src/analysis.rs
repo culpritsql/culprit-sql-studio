@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use culprit_core::{
     AnalysisOrigin, BaselinePurpose, BaselineReference, ChangeEvent, Check, CollectionProvenance, ComponentVersion,
-    EngineRefusal, OwnerVisitor, OwnerWalkError, Report, Snapshot,
+    EngineRefusal, OwnerVisitor, OwnerWalkError, Report, SnapshotDraft as Snapshot,
     telemetry::{ObservationBounds, parse_utc_instant},
 };
 

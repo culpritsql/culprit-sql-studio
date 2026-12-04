@@ -1,6 +1,6 @@
 //! Which of SQL Server's conversion warnings are a type mismatch worth a finding.
 
-use culprit_core::Snapshot;
+use culprit_core::SnapshotDraft as Snapshot;
 
 fn snapshot() -> Snapshot {
     serde_json::from_str(include_str!("../../../fixtures/mssql-demo.json")).expect("fixture is a snapshot")

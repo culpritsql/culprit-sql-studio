@@ -48,7 +48,7 @@ fn failing_runs_name_the_timeout() {
         ..Default::default()
     });
     let f = {
-        let snapshot: &culprit_core::Snapshot = &s;
+        let snapshot: &culprit_core::SnapshotDraft = &s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
@@ -66,7 +66,7 @@ fn failing_runs_name_the_timeout() {
     first_query(&mut s).costs = Some(QueryCosts { failed: Some(3.0), ..Default::default() });
     assert!(
         {
-            let snapshot: &culprit_core::Snapshot = &s;
+            let snapshot: &culprit_core::SnapshotDraft = &s;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -91,7 +91,7 @@ fn mysql_errors_carry_the_code_not_the_message() {
     q.costs =
         Some(QueryCosts { failed: Some(30.0), top_error: Some("1205 lock wait timeout".into()), ..Default::default() });
     let f = {
-        let snapshot: &culprit_core::Snapshot = &s;
+        let snapshot: &culprit_core::SnapshotDraft = &s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
@@ -118,7 +118,7 @@ fn planning_share_preserves_measured_work_without_inventing_plan_reuse() {
     q.mean_time_ms = 2.0;
     q.costs = Some(QueryCosts { plan_ms: Some(30_000.0), plans: Some(10_000.0), ..Default::default() });
     let f = {
-        let snapshot: &culprit_core::Snapshot = &s;
+        let snapshot: &culprit_core::SnapshotDraft = &s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
@@ -158,7 +158,7 @@ fn repeated_compilation_keeps_per_query_memory_separate_from_frequency_and_execu
     });
     let query_id = query.id.clone();
     let finding = {
-        let snapshot: &culprit_core::Snapshot = &snapshot;
+        let snapshot: &culprit_core::SnapshotDraft = &snapshot;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
@@ -189,7 +189,7 @@ fn jit_longer_than_the_query() {
     q.mean_time_ms = 40.0;
     q.costs = Some(QueryCosts { jit_ms: Some(2_500.0), jit_functions: Some(800.0), ..Default::default() });
     let f = {
-        let snapshot: &culprit_core::Snapshot = &s;
+        let snapshot: &culprit_core::SnapshotDraft = &s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
@@ -221,7 +221,7 @@ fn log_volume_per_row_and_share() {
     });
     // Whether wal_compression is on decides both what the image count means and the advice: it was assumed off.
     let f = {
-        let snapshot: &culprit_core::Snapshot = &s;
+        let snapshot: &culprit_core::SnapshotDraft = &s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
@@ -236,7 +236,7 @@ fn log_volume_per_row_and_share() {
     assert!(f[0].fix.as_ref().unwrap().sql.is_none(), "unknown wal_compression: no setting to change");
     set(&mut s, "wal_compression", "off");
     let f = {
-        let snapshot: &culprit_core::Snapshot = &s;
+        let snapshot: &culprit_core::SnapshotDraft = &s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
@@ -254,7 +254,7 @@ fn log_volume_per_row_and_share() {
     // Already compressed: the checkpoint interval is the lever, not the setting it already has.
     set(&mut s, "wal_compression", "lz4");
     let f = {
-        let snapshot: &culprit_core::Snapshot = &s;
+        let snapshot: &culprit_core::SnapshotDraft = &s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
@@ -275,7 +275,7 @@ fn log_volume_per_row_and_share() {
         server.set_platform_in(Some(culprit_core::Platform::AmazonRds), owner).unwrap()
     };
     let fix = {
-        let snapshot: &culprit_core::Snapshot = &s;
+        let snapshot: &culprit_core::SnapshotDraft = &s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
@@ -293,7 +293,7 @@ fn log_volume_per_row_and_share() {
     first_query(&mut s).text = "SELECT 1".into();
     assert!(
         {
-            let snapshot: &culprit_core::Snapshot = &s;
+            let snapshot: &culprit_core::SnapshotDraft = &s;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -319,7 +319,7 @@ fn a_log_share_needs_a_daily_volume() {
     s.workload.as_mut().unwrap().window_hours = Some(0.5);
     assert!(
         {
-            let snapshot: &culprit_core::Snapshot = &s;
+            let snapshot: &culprit_core::SnapshotDraft = &s;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -337,7 +337,7 @@ fn a_log_share_needs_a_daily_volume() {
     first_query(&mut s).costs.as_mut().unwrap().log_bytes = Some(2.0 * GB);
     assert_eq!(
         {
-            let snapshot: &culprit_core::Snapshot = &s;
+            let snapshot: &culprit_core::SnapshotDraft = &s;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -354,7 +354,7 @@ fn a_log_share_needs_a_daily_volume() {
     s.workload.as_mut().unwrap().window_hours = Some(24.0);
     assert_eq!(
         {
-            let snapshot: &culprit_core::Snapshot = &s;
+            let snapshot: &culprit_core::SnapshotDraft = &s;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -372,7 +372,7 @@ fn a_log_share_needs_a_daily_volume() {
     s.server.version = "13.16".into();
     assert!(
         {
-            let snapshot: &culprit_core::Snapshot = &s;
+            let snapshot: &culprit_core::SnapshotDraft = &s;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -408,11 +408,11 @@ fn lock_time_keeps_the_native_total_and_recorded_mean() {
         mechanism: None,
         category: "Lock".into(),
         wait_type: Some("lock time".into()),
-        wait_ms: 60_000.0,
+        wait_ms: Some(60_000.0),
         tasks: None,
     }];
     let f = {
-        let snapshot: &culprit_core::Snapshot = &s;
+        let snapshot: &culprit_core::SnapshotDraft = &s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
@@ -438,7 +438,7 @@ fn big_results_with_bytes_from_the_plan_width() {
     q.rows = Some(200.0 * 80_000.0);
     q.costs = Some(QueryCosts { row_bytes: Some(150.0), ..Default::default() });
     let f = {
-        let snapshot: &culprit_core::Snapshot = &s;
+        let snapshot: &culprit_core::SnapshotDraft = &s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
@@ -488,7 +488,7 @@ fn slow_tempdb_and_log() {
         ];
     });
     let titles: Vec<String> = {
-        let snapshot: &culprit_core::Snapshot = &s;
+        let snapshot: &culprit_core::SnapshotDraft = &s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
@@ -515,7 +515,7 @@ fn churn_thresholds_differ_per_engine() {
     let pg = with_pressure(culprit_core::engine_ids::POSTGRES, |p| p.signals = vec![signal(3.0)]);
     assert_eq!(
         {
-            let snapshot: &culprit_core::Snapshot = &pg;
+            let snapshot: &culprit_core::SnapshotDraft = &pg;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -532,7 +532,7 @@ fn churn_thresholds_differ_per_engine() {
     let mssql = with_pressure(culprit_core::engine_ids::MSSQL, |p| p.signals = vec![signal(3.0)]);
     assert!(
         {
-            let snapshot: &culprit_core::Snapshot = &mssql;
+            let snapshot: &culprit_core::SnapshotDraft = &mssql;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -548,7 +548,7 @@ fn churn_thresholds_differ_per_engine() {
     let mysql = with_pressure(culprit_core::engine_ids::MYSQL, |p| p.signals = vec![signal(40.0)]);
     assert_eq!(
         {
-            let snapshot: &culprit_core::Snapshot = &mysql;
+            let snapshot: &culprit_core::SnapshotDraft = &mysql;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -584,7 +584,7 @@ fn hot_rows_and_last_page() {
         ..Default::default()
     });
     let hot = {
-        let snapshot: &culprit_core::Snapshot = &s;
+        let snapshot: &culprit_core::SnapshotDraft = &s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
@@ -598,7 +598,7 @@ fn hot_rows_and_last_page() {
     assert_eq!(hot[0].actionability, culprit_core::Actionability::Information);
     assert!(hot[0].summary.contains("escalated"));
     let page = {
-        let snapshot: &culprit_core::Snapshot = &s;
+        let snapshot: &culprit_core::SnapshotDraft = &s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
@@ -670,7 +670,7 @@ fn index_contention_never_borrows_server_or_workload_uptime() {
     }
     for check in [&LockEscalationsCheck as &dyn culprit_core::Check, &LastPageInsertCheck] {
         let findings = {
-            let snapshot: &culprit_core::Snapshot = &s;
+            let snapshot: &culprit_core::SnapshotDraft = &s;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -684,7 +684,7 @@ fn index_contention_never_borrows_server_or_workload_uptime() {
         assert!(findings.iter().all(|f| f.severity == Severity::Low && !f.is_actionable()));
     }
     let finding = &{
-        let snapshot: &culprit_core::Snapshot = &s;
+        let snapshot: &culprit_core::SnapshotDraft = &s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
@@ -704,7 +704,7 @@ fn aggregating_indexes_with_different_reset_epochs_establishes_no_rate() {
     s.indexes.last_mut().unwrap().contention.as_mut().unwrap().reset =
         culprit_core::ResetMarker::At("2026-10-11T06:00:00Z".into());
     let finding = &{
-        let snapshot: &culprit_core::Snapshot = &s;
+        let snapshot: &culprit_core::SnapshotDraft = &s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
@@ -729,7 +729,7 @@ fn lock_escalations_add_up_per_table_and_name_the_write_that_changes_the_most_ro
     q.rows = Some(40_000.0);
     let id = q.id.clone();
     let f = {
-        let snapshot: &culprit_core::Snapshot = &s;
+        let snapshot: &culprit_core::SnapshotDraft = &s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
@@ -769,7 +769,7 @@ fn lock_escalation_attempts_alone_are_not_a_finding() {
     let s = escalations_on("audit_archive", escalating(0.0, 24.0, 0.0), escalating(0.0, 24.0, 0.0));
     assert!(
         {
-            let snapshot: &culprit_core::Snapshot = &s;
+            let snapshot: &culprit_core::SnapshotDraft = &s;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -785,7 +785,7 @@ fn lock_escalation_attempts_alone_are_not_a_finding() {
     let s = escalations_on("orders", escalating(0.0, 0.0, 90_000.0), IndexContention::default());
     assert!(
         {
-            let snapshot: &culprit_core::Snapshot = &s;
+            let snapshot: &culprit_core::SnapshotDraft = &s;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -804,7 +804,7 @@ fn lock_escalation_attempts_alone_are_not_a_finding() {
 fn a_table_with_no_statement_writing_to_it_says_where_to_look() {
     let s = escalations_on("audit_archive", escalating(2.0, 0.0, 0.0), IndexContention::default());
     let f = {
-        let snapshot: &culprit_core::Snapshot = &s;
+        let snapshot: &culprit_core::SnapshotDraft = &s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
@@ -827,7 +827,7 @@ fn a_table_with_no_statement_writing_to_it_says_where_to_look() {
 fn a_single_lock_escalation_is_high() {
     let s = escalations_on("orders", escalating(1.0, 1.0, 0.0), IndexContention::default());
     let f = {
-        let snapshot: &culprit_core::Snapshot = &s;
+        let snapshot: &culprit_core::SnapshotDraft = &s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
@@ -871,7 +871,7 @@ fn with_earlier_scan(mut s: Snapshot, counts: &[(&str, f64)], started_at: Option
 fn escalations_without_an_earlier_scan_require_their_own_reset_epoch_for_a_rate() {
     let mut s = escalations_on("orders", escalating(2.0, 0.0, 0.0), IndexContention::default());
     let f = &{
-        let snapshot: &culprit_core::Snapshot = &s;
+        let snapshot: &culprit_core::SnapshotDraft = &s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
@@ -898,7 +898,7 @@ fn escalations_without_an_earlier_scan_require_their_own_reset_epoch_for_a_rate(
     // Counted for days, they may be old.
     reset_contention_at(&mut s, "2026-10-08T00:13:03Z");
     let f = &{
-        let snapshot: &culprit_core::Snapshot = &s;
+        let snapshot: &culprit_core::SnapshotDraft = &s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
@@ -928,7 +928,7 @@ fn one_escalation_in_six_months_is_low_history_on_a_first_scan() {
     let mut s = escalations_on("orders", escalating(1.0, 0.0, 0.0), IndexContention::default());
     reset_contention_at(&mut s, "2026-04-11T12:00:00Z");
     let f = &{
-        let snapshot: &culprit_core::Snapshot = &s;
+        let snapshot: &culprit_core::SnapshotDraft = &s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
@@ -946,7 +946,7 @@ fn one_escalation_in_six_months_is_low_history_on_a_first_scan() {
     s.indexes.iter_mut().filter_map(|i| i.contention.as_mut()).for_each(|c| c.lock_escalations = 3.0);
     assert_eq!(
         {
-            let snapshot: &culprit_core::Snapshot = &s;
+            let snapshot: &culprit_core::SnapshotDraft = &s;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -962,7 +962,7 @@ fn one_escalation_in_six_months_is_low_history_on_a_first_scan() {
     );
     assert!(
         {
-            let snapshot: &culprit_core::Snapshot = &s;
+            let snapshot: &culprit_core::SnapshotDraft = &s;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -978,7 +978,7 @@ fn one_escalation_in_six_months_is_low_history_on_a_first_scan() {
     // Minutes of counting make no rate: the demo's server started 44 seconds before the scan.
     reset_contention_at(&mut s, "2026-10-11T12:13:03Z");
     let f = &{
-        let snapshot: &culprit_core::Snapshot = &s;
+        let snapshot: &culprit_core::SnapshotDraft = &s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
@@ -1003,7 +1003,7 @@ fn escalations_since_the_previous_scan_are_high_and_counted() {
     let s = with_earlier_scan(s, &[("pk_orders", 2.0), ("ix_orders_created_at", 2.0)], None);
     assert_eq!(s.escalations_before.as_ref().unwrap().since(&s, "dbo", "orders"), Some(1.0));
     let f = &{
-        let snapshot: &culprit_core::Snapshot = &s;
+        let snapshot: &culprit_core::SnapshotDraft = &s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
@@ -1035,7 +1035,7 @@ fn a_count_that_fell_without_a_restart_is_not_new_escalations() {
     let s = escalations_on("orders", escalating(2.0, 0.0, 0.0), IndexContention::default());
     let s = with_earlier_scan(s, &[("pk_orders", 5.0)], None);
     let f = &{
-        let snapshot: &culprit_core::Snapshot = &s;
+        let snapshot: &culprit_core::SnapshotDraft = &s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
@@ -1059,7 +1059,7 @@ fn escalations_with_none_since_the_previous_scan_are_low_history() {
     q.plan = None;
     q.rows = Some(q.executions * 900.0);
     let f = &{
-        let snapshot: &culprit_core::Snapshot = &with_earlier_scan(s, &[("pk_orders", 2.0)], None);
+        let snapshot: &culprit_core::SnapshotDraft = &with_earlier_scan(s, &[("pk_orders", 2.0)], None);
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
@@ -1110,7 +1110,7 @@ fn all_timespan_windows_require_baseline_to_cover_the_window_before_silencing_es
         // A baseline covering only a fraction of the selected window must never silence escalations into History.
         s.escalations_before.as_mut().unwrap().taken_at = partial_at.into();
         let f = &{
-            let snapshot: &culprit_core::Snapshot = &s;
+            let snapshot: &culprit_core::SnapshotDraft = &s;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -1128,7 +1128,7 @@ fn all_timespan_windows_require_baseline_to_cover_the_window_before_silencing_es
         // When the baseline covers the full selected window with zero delta, it is History.
         s.escalations_before.as_mut().unwrap().taken_at = full_at.into();
         let f = &{
-            let snapshot: &culprit_core::Snapshot = &s;
+            let snapshot: &culprit_core::SnapshotDraft = &s;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -1154,7 +1154,7 @@ fn a_probe_restart_cannot_reinterpret_shrinking_native_escalation_totals_as_new(
     let s = with_earlier_scan(s, &[("pk_orders", 9.0)], Some("2026-10-01T00:00:00Z"));
     assert!(s.escalations_before.is_none());
     let f = &{
-        let snapshot: &culprit_core::Snapshot = &s;
+        let snapshot: &culprit_core::SnapshotDraft = &s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
@@ -1176,7 +1176,7 @@ fn a_probe_restart_cannot_reinterpret_shrinking_native_escalation_totals_as_new(
 fn the_fix_starts_an_event_session_that_keeps_the_statement() {
     let s = escalations_on("orders", escalating(2.0, 0.0, 0.0), IndexContention::default());
     let sql = {
-        let snapshot: &culprit_core::Snapshot = &s;
+        let snapshot: &culprit_core::SnapshotDraft = &s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
@@ -1219,7 +1219,7 @@ fn the_fix_starts_an_event_session_that_keeps_the_statement() {
     );
     let other = escalations_on("customers", escalating(2.0, 0.0, 0.0), IndexContention::default());
     let again = {
-        let snapshot: &culprit_core::Snapshot = &other;
+        let snapshot: &culprit_core::SnapshotDraft = &other;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
@@ -1244,7 +1244,7 @@ fn the_fix_starts_an_event_session_that_keeps_the_statement() {
         server.set_platform_in(Some(culprit_core::Platform::AzureSqlDatabase), owner).unwrap()
     };
     let sql = {
-        let snapshot: &culprit_core::Snapshot = &azure;
+        let snapshot: &culprit_core::SnapshotDraft = &azure;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
@@ -1277,7 +1277,7 @@ fn untrusted_constraints_group_per_table() {
     };
     s.constraints = vec![c("FK_orders_customers", ConstraintKind::ForeignKey, false)];
     let f = {
-        let snapshot: &culprit_core::Snapshot = &s;
+        let snapshot: &culprit_core::SnapshotDraft = &s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
@@ -1294,7 +1294,7 @@ fn untrusted_constraints_group_per_table() {
     );
     s.constraints.push(c("CK_orders_total", ConstraintKind::Check, true));
     let f = {
-        let snapshot: &culprit_core::Snapshot = &s;
+        let snapshot: &culprit_core::SnapshotDraft = &s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
@@ -1311,7 +1311,7 @@ fn untrusted_constraints_group_per_table() {
         vec![ConstraintIssue { schema: "public".into(), ..c("orders_total_check", ConstraintKind::Check, false) }];
     assert_eq!(
         {
-            let snapshot: &culprit_core::Snapshot = &pg;
+            let snapshot: &culprit_core::SnapshotDraft = &pg;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -1349,7 +1349,7 @@ fn ysql_deferred_constraints_name_foreign_keys_without_postgres_planner_or_lock_
         scope: "YSQL node".into(),
     });
     let findings = {
-        let snapshot: &culprit_core::Snapshot = &s;
+        let snapshot: &culprit_core::SnapshotDraft = &s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
@@ -1394,7 +1394,7 @@ fn ysql_deferred_constraints_name_foreign_keys_without_postgres_planner_or_lock_
     });
     assert_eq!(
         {
-            let snapshot: &culprit_core::Snapshot = &s;
+            let snapshot: &culprit_core::SnapshotDraft = &s;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -1411,7 +1411,7 @@ fn ysql_deferred_constraints_name_foreign_keys_without_postgres_planner_or_lock_
     s.constraints.remove(0);
     assert_eq!(
         {
-            let snapshot: &culprit_core::Snapshot = &s;
+            let snapshot: &culprit_core::SnapshotDraft = &s;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -1428,7 +1428,7 @@ fn ysql_deferred_constraints_name_foreign_keys_without_postgres_planner_or_lock_
     s.constraints.clear();
     assert!(
         {
-            let snapshot: &culprit_core::Snapshot = &s;
+            let snapshot: &culprit_core::SnapshotDraft = &s;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -1459,7 +1459,7 @@ fn histograms_for_guessed_filter_columns() {
     crate::plan_fixture::edit(plan, |plan| plan.root.facts_mut().estimated_filtered_percent = Some(10.0));
     s.histograms = Some(vec![]);
     let all = {
-        let snapshot: &culprit_core::Snapshot = &s;
+        let snapshot: &culprit_core::SnapshotDraft = &s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
@@ -1482,7 +1482,7 @@ fn histograms_for_guessed_filter_columns() {
     }]);
     assert!(
         !{
-            let snapshot: &culprit_core::Snapshot = &s;
+            let snapshot: &culprit_core::SnapshotDraft = &s;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -1502,7 +1502,7 @@ fn histograms_for_guessed_filter_columns() {
     s.server.product = "MariaDB 11.8.9".into();
     assert!(
         {
-            let snapshot: &culprit_core::Snapshot = &s;
+            let snapshot: &culprit_core::SnapshotDraft = &s;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -1523,7 +1523,7 @@ fn histograms_for_guessed_filter_columns() {
         root.facts_mut().estimated_filtered_percent = Some(100.0);
     });
     let maria = {
-        let snapshot: &culprit_core::Snapshot = &s;
+        let snapshot: &culprit_core::SnapshotDraft = &s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
@@ -1540,7 +1540,7 @@ fn histograms_for_guessed_filter_columns() {
     s.histograms = None;
     assert!(
         {
-            let snapshot: &culprit_core::Snapshot = &s;
+            let snapshot: &culprit_core::SnapshotDraft = &s;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -1569,7 +1569,7 @@ fn hot_updates_say_why() {
     });
     let name = t.name.clone();
     let f = {
-        let snapshot: &culprit_core::Snapshot = &s;
+        let snapshot: &culprit_core::SnapshotDraft = &s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
@@ -1583,7 +1583,7 @@ fn hot_updates_say_why() {
     assert!(f[0].fix.as_ref().unwrap().sql.as_ref().unwrap().contains("fillfactor = 85"));
     s.tables[0].storage.as_mut().unwrap().new_page_updates = Some(1_000.0);
     let f = {
-        let snapshot: &culprit_core::Snapshot = &s;
+        let snapshot: &culprit_core::SnapshotDraft = &s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
@@ -1606,7 +1606,7 @@ fn bloat_needs_size_and_share() {
     let name = t.name.clone();
     assert_eq!(
         {
-            let snapshot: &culprit_core::Snapshot = &s;
+            let snapshot: &culprit_core::SnapshotDraft = &s;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -1623,7 +1623,7 @@ fn bloat_needs_size_and_share() {
     s.tables[0].storage.as_mut().unwrap().bloat_bytes = Some(50.0 * MB);
     assert!(
         {
-            let snapshot: &culprit_core::Snapshot = &s;
+            let snapshot: &culprit_core::SnapshotDraft = &s;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -1677,7 +1677,7 @@ fn large_rows_of(s: &Snapshot) -> Option<Finding> {
     let name =
         if s.server.engine == culprit_core::engine_ids::POSTGRES { "public.events" } else { "shop.support_tickets" };
     {
-        let snapshot: &culprit_core::Snapshot = s;
+        let snapshot: &culprit_core::SnapshotDraft = s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
@@ -1731,7 +1731,7 @@ fn large_rows_stay_quiet_for_small_tables_small_rows_or_rows_kept_in_row() {
     (t.rows, t.in_row_bytes, t.lob_bytes) = (Some(1_000.0), Some(10.0 * MB), Some(100.0 * MB));
     assert!(
         {
-            let snapshot: &culprit_core::Snapshot = &s;
+            let snapshot: &culprit_core::SnapshotDraft = &s;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -1749,7 +1749,7 @@ fn large_rows_stay_quiet_for_small_tables_small_rows_or_rows_kept_in_row() {
     (t.rows, t.in_row_bytes, t.lob_bytes) = (Some(10_000.0), Some(300.0 * MB), Some(100.0 * MB));
     assert!(
         {
-            let snapshot: &culprit_core::Snapshot = &s;
+            let snapshot: &culprit_core::SnapshotDraft = &s;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -1767,7 +1767,7 @@ fn large_rows_stay_quiet_for_small_tables_small_rows_or_rows_kept_in_row() {
     (t.in_row_bytes, t.lob_bytes) = (None, None);
     assert!(
         {
-            let snapshot: &culprit_core::Snapshot = &s;
+            let snapshot: &culprit_core::SnapshotDraft = &s;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -1914,7 +1914,7 @@ fn large_rows_on_postgres_count_toast() {
     m.tables.iter_mut().for_each(|t| (t.rows, t.data_bytes) = (Some(9_728.0), Some(2_931.0 * MB)));
     assert!(
         {
-            let snapshot: &culprit_core::Snapshot = &m;
+            let snapshot: &culprit_core::SnapshotDraft = &m;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -1947,7 +1947,7 @@ fn replicas_lagging_stopped_and_slots() {
         ];
     });
     let titles: Vec<String> = {
-        let snapshot: &culprit_core::Snapshot = &s;
+        let snapshot: &culprit_core::SnapshotDraft = &s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
@@ -1970,7 +1970,7 @@ fn replicas_lagging_stopped_and_slots() {
     // What it finds holds in another language: it decides on the conditions, not on their words.
     let ids = |s: &Snapshot| {
         {
-            let snapshot: &culprit_core::Snapshot = s;
+            let snapshot: &culprit_core::SnapshotDraft = s;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -1990,7 +1990,7 @@ fn replicas_lagging_stopped_and_slots() {
     stopped.error = Some("1062 duplicate key".into());
     let s = with_pressure(culprit_core::engine_ids::MYSQL, |p| p.replicas = vec![stopped]);
     let f = {
-        let snapshot: &culprit_core::Snapshot = &s;
+        let snapshot: &culprit_core::SnapshotDraft = &s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
@@ -2015,7 +2015,7 @@ fn bloated_default_partition_is_flagged() {
     part.storage = Some(TableStorage { options: vec!["partition_bound=DEFAULT".into()], ..Default::default() });
     s.tables.push(part);
     let out = {
-        let snapshot: &culprit_core::Snapshot = &s;
+        let snapshot: &culprit_core::SnapshotDraft = &s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
@@ -2043,7 +2043,7 @@ fn expiring_range_partition_is_flagged_unless_default_exists() {
     });
     s.tables.push(oct);
     let out = {
-        let snapshot: &culprit_core::Snapshot = &s;
+        let snapshot: &culprit_core::SnapshotDraft = &s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
@@ -2068,7 +2068,7 @@ fn expiring_range_partition_is_flagged_unless_default_exists() {
     s.tables.push(def);
     assert!(
         !{
-            let snapshot: &culprit_core::Snapshot = &s;
+            let snapshot: &culprit_core::SnapshotDraft = &s;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -2092,7 +2092,7 @@ fn expiring_range_partition_is_flagged_unless_default_exists() {
     });
     let qual = mysql.tables[0].qualified();
     let out = {
-        let snapshot: &culprit_core::Snapshot = &mysql;
+        let snapshot: &culprit_core::SnapshotDraft = &mysql;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
@@ -2113,7 +2113,7 @@ fn expiring_range_partition_is_flagged_unless_default_exists() {
     mssql.server.engine = culprit_core::engine_ids::MSSQL;
     assert!(
         !{
-            let snapshot: &culprit_core::Snapshot = &mssql;
+            let snapshot: &culprit_core::SnapshotDraft = &mssql;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -2132,7 +2132,7 @@ fn expiring_range_partition_is_flagged_unless_default_exists() {
     mysql.tables[0].storage.as_mut().unwrap().options.push("partition_bound=VALUES LESS THAN (MAXVALUE):pmax".into());
     assert!(
         !{
-            let snapshot: &culprit_core::Snapshot = &mysql;
+            let snapshot: &culprit_core::SnapshotDraft = &mysql;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -2165,7 +2165,7 @@ fn large_rows_flags_json_column_on_large_postgres_tables() {
         ordinal: 77,
     });
     let out = {
-        let snapshot: &culprit_core::Snapshot = &s;
+        let snapshot: &culprit_core::SnapshotDraft = &s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
@@ -2248,7 +2248,7 @@ fn checksum_failures_raise_high_database_attention_while_shared_connection_failu
         },
     ]);
     let out = {
-        let snapshot: &culprit_core::Snapshot = &s;
+        let snapshot: &culprit_core::SnapshotDraft = &s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
@@ -2298,7 +2298,7 @@ fn sequence_capacity_flags_32bit_int_primary_keys_on_hundred_million_row_tables(
         ordinal: 1,
     });
     let out = {
-        let snapshot: &culprit_core::Snapshot = &s;
+        let snapshot: &culprit_core::SnapshotDraft = &s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
@@ -2324,7 +2324,7 @@ fn postgres_non_hot_updates_on_referenced_parent_escalate_fk_lock_contention() {
     st.counter_hours = Some(24.0);
 
     let hot = {
-        let snapshot: &culprit_core::Snapshot = &s;
+        let snapshot: &culprit_core::SnapshotDraft = &s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
@@ -2372,7 +2372,7 @@ fn large_btree_index_on_append_only_postgres_time_series_table_recommends_brin()
     s.indexes.push(idx);
 
     let out = {
-        let snapshot: &culprit_core::Snapshot = &s;
+        let snapshot: &culprit_core::SnapshotDraft = &s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
@@ -2415,7 +2415,7 @@ fn genuine_cumulative_checksum_events_keep_exact_new_counts_and_database_attenti
     culprit_core::operations::compare(&previous, &mut current);
     assert_eq!(current.counters_mut().next().unwrap().before.as_ref().unwrap().count, 3.0);
     let findings = {
-        let snapshot: &culprit_core::Snapshot = &current;
+        let snapshot: &culprit_core::SnapshotDraft = &current;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
@@ -2450,7 +2450,7 @@ fn checksum_counter_reset_unknown_reset_and_shrink_do_not_manufacture_new_events
         culprit_core::operations::compare(&previous, &mut current);
         assert!(current.counters_mut().next().unwrap().before.is_none());
         let findings = {
-            let snapshot: &culprit_core::Snapshot = &current;
+            let snapshot: &culprit_core::SnapshotDraft = &current;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();

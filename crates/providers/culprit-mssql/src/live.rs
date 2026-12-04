@@ -232,6 +232,6 @@ fn current_waits(sessions: &[Session]) -> Vec<WaitStat> {
             tasks: Some(tasks),
         })
         .collect();
-    out.sort_by(|a, b| b.wait_ms.total_cmp(&a.wait_ms));
+    out.sort_by(|a, b| b.compare_duration(a));
     out
 }

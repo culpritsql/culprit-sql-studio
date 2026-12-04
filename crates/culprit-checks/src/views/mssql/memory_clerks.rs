@@ -1,7 +1,7 @@
 //! Grouped native allocations provide context, not grants, memory pressure, a leak or a query owner.
 use culprit_core::{
-    Error, MeasurementScope, MemoryClerkEntry, MemoryClerkField, MemoryClerkReport, Result, Snapshot, SourceOutcome,
-    SourceState, format, locate_error, t,
+    Error, MeasurementScope, MemoryClerkEntry, MemoryClerkField, MemoryClerkReport, Result, SnapshotDraft as Snapshot,
+    SourceOutcome, SourceState, format, locate_error, t,
     telemetry::{
         CapturedOperationalRead, CollectionBudget, CounterNature, CounterUnit, MEMORY_CLERK_NATIVE_OBJECT,
         MeasurementValue, NativeCounterSet, NativeReadContext, ObservationReadContext, StateSourceCoverage, digest,

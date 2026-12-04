@@ -10,7 +10,7 @@ use culprit_plans::insights::{
 
 pub fn plan_warnings_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
-        id: "plan-warnings".into(),
+        id: culprit_core::CheckId::parse("plan-warnings").expect("declared check ID"),
         title: t!("check.plan_warnings.info.title"),
         category: Category::Queries,
         engines: engines.where_supported(|s| s.query_plans_or_regression),

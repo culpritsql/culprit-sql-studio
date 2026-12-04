@@ -1,5 +1,5 @@
 //! A current scan supplies no replacement pool membership or values for an independently saved original.
-use culprit_core::{PoolSettingsReport, Snapshot, telemetry::RecordedPoolSettingsRead};
+use culprit_core::{PoolSettingsReport, SnapshotDraft as Snapshot, telemetry::RecordedPoolSettingsRead};
 pub(crate) fn explain(snapshot: &Snapshot) -> Option<Box<PoolSettingsReport>> {
     let original = culprit_core::facts::mssql::pool_settings(snapshot)?;
     Some(Box::new(match original {

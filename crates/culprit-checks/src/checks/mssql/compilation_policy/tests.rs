@@ -39,7 +39,7 @@ fn recorded() -> Snapshot {
 fn recorded_policy_needs_no_runtime_denominator_and_cannot_borrow_live_waits_or_costs() {
     let snapshot = recorded();
     let finding = {
-        let snapshot: &culprit_core::Snapshot = &snapshot;
+        let snapshot: &culprit_core::SnapshotDraft = &snapshot;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
@@ -95,7 +95,7 @@ fn comparable_material_compilation_keeps_its_supported_severity_and_impact_inste
     snapshot.workload = Some(workload);
     assert!(
         {
-            let snapshot: &culprit_core::Snapshot = &snapshot;
+            let snapshot: &culprit_core::SnapshotDraft = &snapshot;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -109,7 +109,7 @@ fn comparable_material_compilation_keeps_its_supported_severity_and_impact_inste
         .is_empty()
     );
     let finding = {
-        let snapshot: &culprit_core::Snapshot = &snapshot;
+        let snapshot: &culprit_core::SnapshotDraft = &snapshot;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
@@ -125,7 +125,7 @@ fn comparable_material_compilation_keeps_its_supported_severity_and_impact_inste
     assert!(finding.fix.unwrap().summary.contains("keep the hint if"));
     snapshot.workload.as_mut().unwrap().queries[0].costs.as_mut().unwrap().plan_ms = None;
     let historical = {
-        let snapshot: &culprit_core::Snapshot = &snapshot;
+        let snapshot: &culprit_core::SnapshotDraft = &snapshot;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
@@ -146,7 +146,7 @@ fn comparable_material_compilation_keeps_its_supported_severity_and_impact_inste
         .insert("context_settings_id".into(), "other-context".into());
     assert!(
         {
-            let snapshot: &culprit_core::Snapshot = &snapshot;
+            let snapshot: &culprit_core::SnapshotDraft = &snapshot;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -171,7 +171,7 @@ fn incomplete_optional_policy_and_conflicting_native_rows_do_not_become_a_findin
         DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
     assert!(
         {
-            let snapshot: &culprit_core::Snapshot = &snapshot;
+            let snapshot: &culprit_core::SnapshotDraft = &snapshot;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -189,7 +189,7 @@ fn incomplete_optional_policy_and_conflicting_native_rows_do_not_become_a_findin
     raw.observations.push(raw.observations[0].clone());
     assert!(
         {
-            let snapshot: &culprit_core::Snapshot = &snapshot;
+            let snapshot: &culprit_core::SnapshotDraft = &snapshot;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -222,7 +222,7 @@ fn unknown_or_foreign_database_namespace_cannot_lend_a_query_link_or_comparable_
     snapshot.workload = Some(workload);
     culprit_core::facts::mssql::query_compilation_mut(&mut snapshot).unwrap().context = None;
     let finding = {
-        let snapshot: &culprit_core::Snapshot = &snapshot;
+        let snapshot: &culprit_core::SnapshotDraft = &snapshot;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
@@ -241,7 +241,7 @@ fn unknown_or_foreign_database_namespace_cannot_lend_a_query_link_or_comparable_
     }
     assert!(
         {
-            let snapshot: &culprit_core::Snapshot = &foreign;
+            let snapshot: &culprit_core::SnapshotDraft = &foreign;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();

@@ -144,7 +144,7 @@ thread_local! {
 struct LintSnapshot {
     generation: String,
     report_id: String,
-    snapshot: Arc<culprit_core::Snapshot>,
+    snapshot: Arc<culprit_core::SnapshotDraft>,
 }
 
 pub struct Workspace {
@@ -179,6 +179,12 @@ impl Workspace {
     /// `CULPRIT_KEYCHAIN=off`).
     pub fn open(roster: Arc<culprit_core::Roster>) -> Result<Workspace> {
         let paths = Paths::resolve()?;
+        let secrets = secrets::default_store();
+        if secrets::keychain_enabled()
+            && matches!(paths.config.symlink_metadata(), Err(error) if error.kind() == std::io::ErrorKind::NotFound)
+        {
+            redaction_ingress::RedactionIngress::initialize_new(&paths, secrets.as_ref())?;
+        }
         // Folders older versions created with the default permissions. Only Culprit's own: the reports folder, and the
         // data and config folders when they are the default `…/culprit` ones (never a CULPRIT_HOME someone pointed
         // at a folder of their own).
@@ -188,7 +194,7 @@ impl Workspace {
                 private_fs::tighten(dir);
             }
         }
-        Ok(Workspace::with_paths(paths, secrets::default_store(), roster))
+        Ok(Workspace::with_paths(paths, secrets, roster))
     }
 
     /// A workspace whose connections and reports live in `dir`, without reading `CULPRIT_HOME`. Secrets stay in memory
@@ -196,6 +202,18 @@ impl Workspace {
     pub fn open_in(dir: impl Into<std::path::PathBuf>, roster: Arc<culprit_core::Roster>) -> Workspace {
         let dir = dir.into();
         Workspace::with_paths(Paths { config: dir.clone(), data: dir }, Arc::new(secrets::Memory::default()), roster)
+    }
+
+    /// Create a new workspace whose secret store can retain its redaction key.
+    pub fn create_in(
+        dir: impl Into<std::path::PathBuf>,
+        roster: Arc<culprit_core::Roster>,
+        secrets: Arc<dyn SecretStore>,
+    ) -> Result<Workspace> {
+        let config = dir.into();
+        let paths = Paths { data: config.clone(), config };
+        redaction_ingress::RedactionIngress::initialize_new(&paths, secrets.as_ref())?;
+        Ok(Workspace::with_paths(paths, secrets, roster))
     }
 
     fn with_paths(paths: Paths, secrets: Arc<dyn SecretStore>, roster: Arc<culprit_core::Roster>) -> Workspace {
@@ -806,7 +824,9 @@ impl Workspace {
                 collected.attach_cloud_posture(posture);
             }
             connections.require_current_route(route)?;
-            let completed = collected.finish(connections.durable_routes(), route.clone()).await;
+            let completed = collected
+                .finish(connections.durable_routes(), route.clone(), self.paths.config.clone(), self.secrets.clone())
+                .await;
             connections.require_current_route(route)?;
             Ok(culprit_core::ProviderCall::completed(completed, finalization, acquisition))
         }
@@ -867,7 +887,7 @@ impl Workspace {
     }
 
     /// The newest saved snapshot for `name`, without re-parsing execution plans or re-running the check pipeline.
-    pub fn latest_snapshot(&self, name: &str) -> Result<Option<culprit_core::Snapshot>> {
+    pub fn latest_snapshot(&self, name: &str) -> Result<Option<culprit_core::SnapshotDraft>> {
         self.report_service().latest_snapshot(name)
     }
 
@@ -1214,28 +1234,28 @@ pub fn explain_jobs(snapshot: &culprit_core::ResolvedSnapshot<'_>) -> Result<Opt
 
 /// Explain retained cache entries under the same namespace policy as snapshot analysis, without native I/O.
 pub fn explain_completed_spills(
-    snapshot: &culprit_core::Snapshot,
+    snapshot: &culprit_core::SnapshotDraft,
 ) -> Result<Option<culprit_core::CompletedSpillReport>> {
     culprit_checks::completed_spills::explain_snapshot(snapshot)
 }
 
 /// Reword original connection/session counter evidence from a snapshot without credentials, source or archive I/O.
 pub fn explain_connection_outcomes(
-    snapshot: &culprit_core::Snapshot,
+    snapshot: &culprit_core::SnapshotDraft,
 ) -> Result<Option<culprit_core::ConnectionOutcomeReport>> {
     culprit_checks::connection_outcomes::explain_snapshot(snapshot)
 }
 
 /// Reword retained configuration points under the same namespace policy without source or archive I/O.
 pub fn explain_configured_log_rates(
-    snapshot: &culprit_core::Snapshot,
+    snapshot: &culprit_core::SnapshotDraft,
 ) -> Result<Option<culprit_core::ConfiguredLogRateReport>> {
     culprit_checks::configured_log_rates::explain_snapshot(snapshot)
 }
 
 /// Reword retained page-server runtime facts without provider, credential, archive or definition reads.
 pub fn explain_page_server_reads(
-    snapshot: &culprit_core::Snapshot,
+    snapshot: &culprit_core::SnapshotDraft,
 ) -> Result<Option<culprit_core::page_server_read_report::PageServerReadReport>> {
     culprit_checks::page_server_reads::explain_snapshot(snapshot)
 }
@@ -1279,7 +1299,7 @@ fn ensure_source_quiet(provider: &dyn culprit_core::Provider) -> culprit_core::R
 
 /// One selected scan table's recorded temporal configuration; no cleanup or parent inference.
 pub fn explain_table_temporal(
-    snapshot: &culprit_core::Snapshot,
+    snapshot: &culprit_core::SnapshotDraft,
     table: &culprit_core::TableStat,
 ) -> culprit_core::Result<Option<culprit_core::TableTemporalReport>> {
     culprit_checks::table_temporal::explain_table(snapshot, table)
@@ -1287,7 +1307,7 @@ pub fn explain_table_temporal(
 
 /// One selected scan table's informational native full-text catalog details.
 pub fn explain_table_full_text(
-    snapshot: &culprit_core::Snapshot,
+    snapshot: &culprit_core::SnapshotDraft,
     table: &culprit_core::TableStat,
 ) -> culprit_core::Result<Option<culprit_core::TableFullTextReport>> {
     culprit_checks::table_full_text::explain_table(snapshot, table)
@@ -1297,13 +1317,13 @@ pub use local_captures::LocalManagedInstanceResources;
 
 /// One current index's original catalog child, qualified by the same pure interpreter as retained originals.
 pub fn explain_index_configuration(
-    snapshot: &culprit_core::Snapshot,
+    snapshot: &culprit_core::SnapshotDraft,
     index: &culprit_core::IndexStat,
 ) -> culprit_core::Result<Option<culprit_core::IndexConfigurationReport>> {
     culprit_checks::index_configuration::explain_index(snapshot, index)
 }
 pub fn explain_heap_configuration(
-    snapshot: &culprit_core::Snapshot,
+    snapshot: &culprit_core::SnapshotDraft,
     table: &culprit_core::TableStat,
 ) -> culprit_core::Result<Option<culprit_core::IndexConfigurationReport>> {
     culprit_checks::index_configuration::explain_heap(snapshot, table)

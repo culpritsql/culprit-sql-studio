@@ -4,10 +4,10 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 pub use culprit_model::finding::{
-    AdviceDisposition, AdviceFacts, ApplicationAdvice, CatalogObjectRef, ElapsedTimeExplanation, FindingBloat,
-    FindingCause, FindingLargeRows, FindingLockWait, FindingLogWrite, FindingPlanChange, FindingPlanRecommendation,
-    FindingRole, FindingRuntimeVariation, FixActionKind, NothingToCheck, StatementEvidence, StatementQuote,
-    WorkloadDependency,
+    AdviceDisposition, AdviceFacts, ApplicationAdvice, CatalogObjectRef, DashboardSignalSlot, ElapsedTimeExplanation,
+    FindingBloat, FindingCause, FindingLargeRows, FindingLockWait, FindingLogWrite, FindingPlanChange,
+    FindingPlanRecommendation, FindingRole, FindingRuntimeVariation, FixActionKind, NothingToCheck, StatementEvidence,
+    StatementQuote, WorkloadDependency,
 };
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
@@ -42,10 +42,6 @@ pub struct FindingFacts {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub plan_baseline: Option<PlanBaseline>,
-    /// Dashboard tile signal slot this finding headlines, eliminating check-ID string switches in `views/dashboard/`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub signal_slot: Option<DashboardSignalSlot>,
 }
 
 impl FindingFacts {
@@ -66,23 +62,6 @@ impl std::ops::DerefMut for FindingFacts {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.base
     }
-}
-
-/// Dashboard signal tile slot headlined by a finding.
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum DashboardSignalSlot {
-    Deadlocks,
-    SlowStorage,
-    HeldCleanup,
-    ConnectionChurn,
-    ReplicaLag,
-    LoggedErrors,
-    FailingQuery,
-    OperationalHealth,
-    ClickHouseHealth,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
@@ -111,7 +90,7 @@ pub struct PlanBaseline {
 pub const PLAN_VARIANT_MIN_RUNS: f64 = 5.0;
 
 impl PlanBaseline {
-    pub(crate) fn recovery_problem(&self, snapshot: &crate::Snapshot) -> Option<String> {
+    pub(crate) fn recovery_problem(&self, snapshot: &crate::SnapshotDraft) -> Option<String> {
         let unknown = || {
             Some("Fresh, sufficiently sampled plan runs have not established recovery against the earlier fast-plan baseline.".into())
         };

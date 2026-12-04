@@ -6,7 +6,7 @@ use culprit_core::t;
 
 pub fn plan_regression_info() -> CheckInfo {
     CheckInfo {
-        id: "plan-regression".into(),
+        id: culprit_core::CheckId::parse("plan-regression").expect("declared check ID"),
         title: t!("check.plan_regression.info.title"),
         category: Category::Queries,
         engines: vec![culprit_core::engine_ids::MSSQL],

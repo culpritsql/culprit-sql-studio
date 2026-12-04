@@ -108,7 +108,7 @@ mod fixtures {
     use super::*;
     use crate::{
         BaselinePurpose, BaselineReference, PlanHistory, PlanHistoryKind, Report, ResolvedSnapshot, ScanReference,
-        Snapshot,
+        SnapshotDraft as Snapshot,
     };
     use serde::de::DeserializeOwned;
 

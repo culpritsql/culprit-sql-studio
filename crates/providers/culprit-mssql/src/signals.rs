@@ -6,7 +6,8 @@ use std::collections::HashMap;
 
 use culprit_core::telemetry::NativeQueryIdentity;
 use culprit_core::{
-    Coverage, Pressure, QueryStat, QueryStoreScope, Signal, SignalScope, SignalUnit, Snapshot, WorkloadKind,
+    Coverage, Pressure, QueryStat, QueryStoreScope, Signal, SignalScope, SignalUnit, SnapshotDraft as Snapshot,
+    WorkloadKind,
 };
 
 use crate::probe::Probe;

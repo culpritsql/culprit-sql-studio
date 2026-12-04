@@ -448,7 +448,7 @@ pub mod source_id {
     }
 }
 
-impl crate::Snapshot {
+impl crate::SnapshotDraft {
     /// Withheld or uninterpretable evidence remains an explicit gap rather than an empty successful read.
     pub fn record_unavailable_evidence(&mut self, source_id: &str, message: crate::i18n::Message) {
         if let Ok(source) = SourceId::parse(source_id) {
@@ -468,13 +468,13 @@ impl crate::Snapshot {
 
 /// Attach portable coverage to a Core snapshot and record unavailable native opt-ins.
 pub trait CoverageExt {
-    fn append_to(self, snapshot: &mut crate::Snapshot);
+    fn append_to(self, snapshot: &mut crate::SnapshotDraft);
     fn shared_resource_details_unavailable_in(&mut self, engine_label: &str);
     fn request_memory_unavailable_in(&mut self, engine_label: &str);
 }
 
 impl CoverageExt for Coverage {
-    fn append_to(self, snapshot: &mut crate::Snapshot) {
+    fn append_to(self, snapshot: &mut crate::SnapshotDraft) {
         self.apply_to(&mut snapshot.server, &mut snapshot.notes, &mut snapshot.sources);
     }
 
@@ -500,7 +500,7 @@ impl CoverageExt for Coverage {
     }
 }
 
-impl crate::Snapshot {
+impl crate::SnapshotDraft {
     pub fn source_outcome(&self, name: &str) -> Option<&SourceOutcome> {
         culprit_model::coverage::source_outcome(&self.sources, name)
     }
@@ -729,7 +729,7 @@ mod tests {
 
     #[test]
     fn detail_collectors_retain_their_source_account() {
-        let mut s: crate::Snapshot =
+        let mut s: crate::SnapshotDraft =
             serde_json::from_str(include_str!("../../../fixtures/postgres-demo.json")).unwrap();
         s.sources.retain(|o| o.source != "indexes");
         let mut main = Coverage::default();
@@ -749,7 +749,7 @@ mod tests {
         );
         assert_eq!(s.notes.len(), 1);
         let saved = serde_json::to_string(&s).unwrap();
-        let loaded: crate::Snapshot = serde_json::from_str(&saved).unwrap();
+        let loaded: crate::SnapshotDraft = serde_json::from_str(&saved).unwrap();
         assert_eq!(loaded.sources, s.sources);
         assert_eq!(loaded.source_problem(&["indexes"]).as_deref(), Some("details timed out"));
     }

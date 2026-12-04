@@ -5,7 +5,7 @@ const EXPORTED_AT: &str = "2026-11-22 12:30 UTC";
 
 #[test]
 fn comparison_exports_rebuild_scenarios_from_redacted_plans() {
-    let snapshot: culprit_core::Snapshot =
+    let snapshot: culprit_core::SnapshotDraft =
         serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
     let mut a = snapshot.queries().iter().find_map(|q| q.plan.clone()).unwrap();
     let mut b = a.clone();
@@ -161,7 +161,7 @@ mod redact_plan_tests {
 
     #[test]
     fn plan_redaction_keeps_scan_restrictions_from_facts_even_when_the_prose_matches() {
-        let snapshot: culprit_core::Snapshot =
+        let snapshot: culprit_core::SnapshotDraft =
             serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
         let mut plan = snapshot
             .queries()

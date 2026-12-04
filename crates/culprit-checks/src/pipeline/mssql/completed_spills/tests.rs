@@ -1,5 +1,5 @@
 use crate::completed_spills::tests::fixture;
-use culprit_core::{Snapshot, SourceState, telemetry::*};
+use culprit_core::{SnapshotDraft as Snapshot, SourceState, telemetry::*};
 
 fn snapshot() -> Snapshot {
     let mut snapshot: Snapshot =

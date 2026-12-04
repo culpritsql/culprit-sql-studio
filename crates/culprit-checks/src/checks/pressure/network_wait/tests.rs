@@ -13,7 +13,7 @@ fn capture(recorded_ms: f64) -> Snapshot {
         mechanism: None,
         category: WaitClass::Network.category().into(),
         wait_type: Some("Native.TransportWait".into()),
-        wait_ms: recorded_ms,
+        wait_ms: Some(recorded_ms),
         tasks: None,
     }];
     snapshot.taken_at = "2026-11-13T00:00:00Z".into();

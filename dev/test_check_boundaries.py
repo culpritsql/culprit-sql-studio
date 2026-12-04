@@ -1097,7 +1097,7 @@ class ArchitectureCeilingTests(unittest.TestCase):
         owner = "crates/culprit-checks/src/checks/mssql/heap_table.rs"
         self.write(owner, '''
             fn heap_table_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
-                CheckInfo { id: "heap-table".into() }
+                CheckInfo { id: culprit_core::CheckId::parse("heap-table").expect("declared check ID") }
             }
             check!(HeapTableCheck: heap_table_info, select = roster, decide = d);
         ''')

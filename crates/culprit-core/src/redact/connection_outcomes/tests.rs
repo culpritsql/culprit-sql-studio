@@ -68,7 +68,7 @@ fn sharing_preserves_native_semantics_and_rates_without_physical_identity_or_pri
 #[test]
 fn invalid_original_identity_is_withheld_with_a_stable_visible_gap_when_sharing() {
     let roster = culprit_portable_roster::builtin_roster();
-    let mut snapshot: crate::Snapshot =
+    let mut snapshot: crate::SnapshotDraft =
         serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
     let mut read = sample();
     read.observations[0].counters.identity.id.clear();
@@ -98,7 +98,7 @@ fn invalid_original_identity_is_withheld_with_a_stable_visible_gap_when_sharing(
 #[test]
 fn a_forged_public_issue_with_private_arguments_is_still_masked() {
     let roster = culprit_portable_roster::builtin_roster();
-    let mut snapshot: crate::Snapshot =
+    let mut snapshot: crate::SnapshotDraft =
         serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
     snapshot.record_unavailable_evidence(
         crate::source_id::SESSIONS,
@@ -279,7 +279,7 @@ fn masking_collisions_withhold_the_carrier_without_overwriting_evidence_and_keep
             Some(crate::ErrorDetail::CollectionStopped(CollectionStop::InvalidPage)),
             "{kind}"
         );
-        let mut snapshot: crate::Snapshot =
+        let mut snapshot: crate::SnapshotDraft =
             serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
         snapshot.pressure.get_or_insert_default().connection_outcomes = Some(read);
         let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();

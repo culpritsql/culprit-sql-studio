@@ -1,8 +1,8 @@
 use super::*;
 use culprit_core::{ComparisonReason, DatabaseIdentity, SourceState};
 
-fn snapshot() -> Box<culprit_core::Snapshot> {
-    let mut snapshot: Box<culprit_core::Snapshot> =
+fn snapshot() -> Box<culprit_core::SnapshotDraft> {
+    let mut snapshot: Box<culprit_core::SnapshotDraft> =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/postgres-demo.json")))
             .unwrap();
     let read = input();
@@ -15,7 +15,7 @@ fn snapshot() -> Box<culprit_core::Snapshot> {
     )));
     snapshot
 }
-fn replace_target(snapshot: &mut culprit_core::Snapshot, change: &str) {
+fn replace_target(snapshot: &mut culprit_core::SnapshotDraft, change: &str) {
     let culprit_core::facts::EngineFact::Postgres(culprit_core::facts::PostgresFact::TimescaleJobs {
         snapshot: read,
         ..

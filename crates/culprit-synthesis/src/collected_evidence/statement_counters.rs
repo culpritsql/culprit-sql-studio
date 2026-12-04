@@ -739,7 +739,7 @@ fn build_query_stat(
             mechanism: None,
             category: "IO".into(),
             wait_type: Some(t!("provider.postgres.wait.data_files")),
-            wait_ms,
+            wait_ms: Some(wait_ms),
             tasks: None,
         });
     }

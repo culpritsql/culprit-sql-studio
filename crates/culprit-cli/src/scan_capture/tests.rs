@@ -7,7 +7,7 @@ use super::*;
 use clap::Parser;
 use culprit_collector::analytical::test_support::LocalCaptureFixture;
 use culprit_core::{
-    AuthKind, ExplainMode, LiveState, Plan, Provider, ServerInfo, Snapshot, SnapshotOptions,
+    AuthKind, ExplainMode, LiveState, Plan, Provider, ServerInfo, SnapshotDraft as Snapshot, SnapshotOptions,
     telemetry::{CollectionStop, SourceShutdown},
 };
 use culprit_evidence::analytical::test_support::MemoryClerkCase;

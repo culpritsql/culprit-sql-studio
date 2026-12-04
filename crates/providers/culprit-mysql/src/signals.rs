@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use culprit_core::telemetry::NativeReplicationSample;
 use culprit_core::{
     ColumnHistogram, Coverage, FileIo, FileKind, Pressure, QueryStat, Replica, ReplicaCondition, ReplicaRole, Setting,
-    Snapshot, t,
+    SnapshotDraft as Snapshot, t,
 };
 use mysql_async::Value;
 

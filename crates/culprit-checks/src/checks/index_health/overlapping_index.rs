@@ -6,7 +6,7 @@ use culprit_core::t;
 
 pub fn overlapping_index_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
-        id: "overlapping-index".into(),
+        id: culprit_core::CheckId::parse("overlapping-index").expect("declared check ID"),
         title: t!("check.overlapping_index.info.title"),
         category: Category::Indexes,
         engines: engines.where_supported(|s| s.index_usage_or_filtered),

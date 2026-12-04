@@ -155,7 +155,7 @@ fn retained_plan_bodies_are_redacted_with_their_parent_snapshot() {
 const CURRENT_PLAN_SAMPLE: &str = "current-plan-sample";
 const RETAINED_PLAN_SAMPLE: &str = "retained-plan-sample";
 
-fn snapshot_with_foreign_plans() -> Snapshot {
+fn snapshot_with_foreign_plans() -> SnapshotDraft {
     let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/sqlite-demo.json")).unwrap();
     let mysql: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mysql-demo.json")).unwrap();
     let query = &mut snapshot.workload.as_mut().unwrap().queries[0];
@@ -1214,7 +1214,7 @@ fn scoped_partition_bounds_use_the_engines_default_quotes() {
     assert!(snapshot_digests.next().is_none());
 }
 
-fn finding_with_current_plan() -> (Snapshot, Finding) {
+fn finding_with_current_plan() -> (SnapshotDraft, Finding) {
     let report: crate::Report =
         serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.report.json")).unwrap();
     let mut snapshot = report.snapshot;

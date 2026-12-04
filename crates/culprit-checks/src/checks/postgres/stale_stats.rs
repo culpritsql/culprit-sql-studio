@@ -1,5 +1,5 @@
 use crate::checks::maintenance::{DEAD_MARGIN, Stale, autovacuum_trigger, stale_stats};
-use culprit_core::{EngineId, Snapshot};
+use culprit_core::{EngineId, SnapshotDraft as Snapshot};
 
 pub(crate) fn stale_tables(snapshot: &Snapshot, engine: EngineId) -> Vec<Stale> {
     if engine != culprit_core::engine_ids::POSTGRES {

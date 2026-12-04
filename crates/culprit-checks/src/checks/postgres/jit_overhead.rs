@@ -5,7 +5,7 @@ use crate::evidence::{QueryMeasure, Requirement as Evidence};
 
 pub fn jit_overhead_info() -> CheckInfo {
     CheckInfo {
-        id: "jit-overhead".into(),
+        id: culprit_core::CheckId::parse("jit-overhead").expect("declared check ID"),
         title: t!("check.jit_overhead.info.title"),
         category: Category::Queries,
         engines: vec![culprit_core::engine_ids::POSTGRES],

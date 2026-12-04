@@ -672,7 +672,7 @@ fn demo_reports_quiet_for(hours: f64) -> Vec<(String, Report)> {
         .collect()
 }
 
-fn quiet_for(s: &mut culprit_core::Snapshot, hours: f64) {
+fn quiet_for(s: &mut culprit_core::SnapshotDraft, hours: f64) {
     use culprit_core::format::{epoch_seconds, iso_from_epoch};
     let taken = s.taken_at.clone();
     // The optimizer's requests went quiet with the statements that made them.
@@ -1043,7 +1043,7 @@ fn demo_reports_with_long_totals() -> Vec<(String, Report)> {
                 }
                 ten(&mut q.rows_affected);
                 for wait in &mut q.waits {
-                    wait.wait_ms *= 10.0;
+                    wait.wait_ms = wait.wait_ms.map(|ms| ms * 10.0);
                 }
             }
             let label = format!("{name}, long totals");
@@ -1261,7 +1261,7 @@ fn demo_reports_in_a_burst(hours: f64) -> Vec<(String, Report)> {
         .collect()
 }
 
-fn in_a_burst(s: &mut culprit_core::Snapshot, hours: f64) {
+fn in_a_burst(s: &mut culprit_core::SnapshotDraft, hours: f64) {
     use culprit_core::format::{epoch_seconds, iso_from_epoch};
     let taken = s.taken_at.clone();
     let Some(w) = s.workload.as_mut() else { return };

@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 
 use culprit_core::format::friendly_date;
 use culprit_core::{
-    Category, CheckInfo, Confidence, Deadlock, DeadlockPattern, Finding, Fix, Metric, Severity, Snapshot, SubjectKind,
-    Unit, format, t,
+    Category, CheckInfo, Confidence, Deadlock, DeadlockPattern, Finding, Fix, Metric, Severity,
+    SnapshotDraft as Snapshot, SubjectKind, Unit, format, t,
 };
 
 use culprit_core::Check;
@@ -18,7 +18,7 @@ pub(crate) const CHECKS: &[&dyn Check] = &[&DeadlocksCheck];
 
 pub fn deadlocks_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
-        id: "deadlocks".into(),
+        id: culprit_core::CheckId::parse("deadlocks").expect("declared check ID"),
         title: t!("check.deadlocks.info.title"),
         category: Category::Queries,
         engines: engines.where_supported(|s| s.deadlocks),
@@ -323,7 +323,7 @@ fn counted_finding(snapshot: &Snapshot, c: Counted<'_>) -> Finding {
 #[cfg(test)]
 fn deadlocks(snapshot: &Snapshot) -> Vec<Finding> {
     {
-        let snapshot: &culprit_core::Snapshot = snapshot;
+        let snapshot: &culprit_core::SnapshotDraft = snapshot;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(

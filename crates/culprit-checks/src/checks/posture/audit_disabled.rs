@@ -6,7 +6,7 @@ use culprit_core::t;
 
 pub fn audit_disabled_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
-        id: "audit-disabled".into(),
+        id: culprit_core::CheckId::parse("audit-disabled").expect("declared check ID"),
         title: t!("check.audit_disabled.info.title"),
         category: Category::Posture,
         engines: engines.where_supported(|s| s.server_posture),

@@ -912,7 +912,7 @@ impl culprit_core::Check for CheckScopeProbe {
     fn info_in(&self, engines: culprit_core::CheckEngines<'_>) -> culprit_core::CheckInfo {
         self.0.lock().unwrap().push(engines.roster().map(|roster| roster.engines().map(|owner| owner.id()).collect()));
         culprit_core::CheckInfo {
-            id: "archive-check-scope".into(),
+            id: culprit_core::CheckId::parse("archive-check-scope").expect("declared check ID"),
             title: "Archive check scope".into(),
             category: culprit_core::Category::Queries,
             engines: engines.where_supported(|_| true),

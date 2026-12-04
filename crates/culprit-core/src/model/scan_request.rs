@@ -13,14 +13,14 @@ use crate::provider::SnapshotOptions;
 pub(super) struct RecordedScanRequest {
     // The summary is a required wire property even when this snapshot has no recorded request.
     #[serde(deserialize_with = "Option::deserialize")]
-    scan_request: Option<ScanRequestSummary>,
+    pub(super) scan_request: Option<ScanRequestSummary>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    native_workload_selector: Option<NativeIdentity>,
+    pub(super) native_workload_selector: Option<NativeIdentity>,
 }
 
 impl RecordedScanRequest {
-    fn from_options(options: Option<&SnapshotOptions>) -> Self {
+    pub(super) fn from_options(options: Option<&SnapshotOptions>) -> Self {
         let native_workload_selector = options.and_then(|options| options.workload_population.clone());
         let population =
             if native_workload_selector.is_some() { PopulationIntent::Explicit } else { PopulationIntent::Default };
@@ -40,7 +40,7 @@ impl RecordedScanRequest {
         Self { scan_request, native_workload_selector }
     }
 
-    fn into_options(self) -> Result<Option<SnapshotOptions>, &'static str> {
+    pub(super) fn into_options(self) -> Result<Option<SnapshotOptions>, &'static str> {
         if self.scan_request.as_ref().is_some_and(|summary| summary.population == PopulationIntent::Explicit)
             != self.native_workload_selector.is_some()
         {

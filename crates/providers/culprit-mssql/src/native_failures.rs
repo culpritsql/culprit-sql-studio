@@ -12,7 +12,7 @@ use crate::{
 };
 use culprit_core::read_adapter::{FrozenObservation, FrozenSource, ObservationReader};
 use culprit_core::{
-    Coverage, Error, ErrorCode, NativeLogLimits, Result, Snapshot, t,
+    Coverage, Error, ErrorCode, NativeLogLimits, Result, SnapshotDraft as Snapshot, t,
     telemetry::{
         CollectionBudget, CollectionDescription, CollectionRequest, CollectionSelection, CollectionStop,
         CollectionSubject, CollectionTarget, MSSQL_DATABASE_EVENTS_SOURCE, MSSQL_SYSTEM_HEALTH_EVENTS_SOURCE,

@@ -48,7 +48,7 @@ impl PostgresRecoveryRelationEdge {
 pub enum PostgresRecoveryConflictKind {
     Tablespace,
     Lock,
-    Snapshot,
+    SnapshotDraft,
     BufferPin,
     Deadlock,
     LogicalSlot,

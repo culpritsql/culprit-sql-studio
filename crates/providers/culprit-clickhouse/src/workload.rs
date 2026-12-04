@@ -237,7 +237,7 @@ pub(crate) async fn periods(
         let rows = families(&session, &owner, &window, 500, SAMPLE_BYTES).await?;
         let total = rows
             .first()
-            .map(|r| PeriodStats::new(r.population_executions as f64, r.population_elapsed_ms as f64))
+            .map(|r| PeriodStats::measured(r.population_executions as f64, r.population_elapsed_ms as f64))
             .unwrap_or_default();
         if older {
             data.baseline_total = total;
@@ -251,7 +251,7 @@ pub(crate) async fn periods(
                 untracked: Some(t!("provider.clickhouse.timeline")),
                 ..Default::default()
             });
-            let mut stats = PeriodStats::new(row.executions as f64, row.elapsed_ms as f64);
+            let mut stats = PeriodStats::measured(row.executions as f64, row.elapsed_ms as f64);
             stats.max_ms = Some(row.max_ms as f64);
             if older {
                 query.baseline = Some(stats);

@@ -39,7 +39,7 @@ pub(crate) fn words(f: &Finding) -> String {
 /// Every finding `check` makes of `s`, said.
 pub(crate) fn said(check: &dyn Check, s: &Snapshot) -> String {
     let findings = {
-        let snapshot: &culprit_core::Snapshot = s;
+        let snapshot: &culprit_core::SnapshotDraft = s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         check.run_in(
@@ -248,7 +248,7 @@ fn network_wait_words() {
             mechanism: None,
             category: "Network".into(),
             wait_type: Some("Network IO".into()),
-            wait_ms: q.total_time_ms * 0.6,
+            wait_ms: Some(q.total_time_ms * 0.6),
             tasks: None,
         }];
         q.rows = rows.map(|r| q.executions * r);
@@ -280,7 +280,7 @@ fn row_lock_waits_words() {
         mechanism: None,
         category: "Lock".into(),
         wait_type: None,
-        wait_ms: q.total_time_ms * 0.8,
+        wait_ms: Some(q.total_time_ms * 0.8),
         tasks: None,
     }];
     let server = uptime(
@@ -300,7 +300,7 @@ fn memory_waits(mut s: Snapshot, ms: f64) -> Snapshot {
         mechanism: None,
         category: "Memory".into(),
         wait_type: Some("Memory".into()),
-        wait_ms: ms,
+        wait_ms: Some(ms),
         tasks: None,
     });
     s
@@ -313,8 +313,13 @@ fn memory_queue_words() {
         azure(with_signals(culprit_core::engine_ids::MSSQL, vec![sig("grant-wait-ms", 72.0 * 30.0 * MINUTE_MS)]));
     // Query Store's window: the waits are this database's.
     let mut windowed = snapshot_with(culprit_core::engine_ids::MSSQL);
-    windowed.workload.as_mut().unwrap().queries[0].waits =
-        vec![WaitStat { mechanism: None, category: "Memory".into(), wait_type: None, wait_ms: 1_000.0, tasks: None }];
+    windowed.workload.as_mut().unwrap().queries[0].waits = vec![WaitStat {
+        mechanism: None,
+        category: "Memory".into(),
+        wait_type: None,
+        wait_ms: Some(1_000.0),
+        tasks: None,
+    }];
     let hours = windowed.workload.as_ref().unwrap().window_hours.unwrap();
     let windowed = memory_waits(windowed, 20.0 * MINUTE_MS * hours * 4.0);
     // The instance's totals since it started, with queries queueing now.

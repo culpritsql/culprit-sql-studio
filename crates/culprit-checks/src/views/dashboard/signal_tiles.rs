@@ -222,7 +222,9 @@ pub(super) fn storage(report: &Report, profile: &Profile) -> Tile {
     t.detail = Some(
         rows.iter()
             .take(4)
-            .map(|(_, file, _)| format!("{}: {} {}", file_name(file, profile), file.coverage(s), io_context(file)))
+            .map(|(_, file, _)| {
+                format!("{}: {} {}", file_name(file, profile), file.coverage(&s.server.database), io_context(file))
+            })
             .collect::<Vec<_>>()
             .join("; "),
     );

@@ -2,7 +2,7 @@ use super::*;
 use crate::telemetry::MssqlDataset;
 use crate::{DatabaseIdentity, PlanVariant, ResetMarker, source_id, telemetry::*};
 
-fn private_context(snapshot: &Snapshot) -> NativeReadContext {
+fn private_context(snapshot: &SnapshotDraft) -> NativeReadContext {
     let mut database = DatabaseIdentity::server(
         crate::engine_ids::MSSQL,
         &snapshot.server.database,

@@ -81,7 +81,7 @@ fn invalid_clock_incarnation_and_numeric_payloads_are_rejected_before_rendering(
 #[test]
 fn outer_namespace_uses_shared_incarnation_comparison_and_keeps_unknown_display_qualified() {
     let original = read();
-    let mut snapshot: culprit_core::Snapshot =
+    let mut snapshot: culprit_core::SnapshotDraft =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();
     snapshot.server.database = "app".into();

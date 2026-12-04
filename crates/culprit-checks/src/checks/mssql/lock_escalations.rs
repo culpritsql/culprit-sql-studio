@@ -16,7 +16,7 @@ const ESCALATIONS_MEDIUM_PER_DAY: f64 = 1.0 / 7.0;
 
 pub fn lock_escalations_info() -> CheckInfo {
     CheckInfo {
-        id: "lock-escalations".into(),
+        id: culprit_core::CheckId::parse("lock-escalations").expect("declared check ID"),
         title: t!("check.lock_escalations.info.title"),
         category: Category::Indexes,
         engines: vec![culprit_core::engine_ids::MSSQL],
@@ -679,7 +679,7 @@ mod unindexed_fk_escalation_tests {
             }
         }
         let findings = {
-            let snapshot: &culprit_core::Snapshot = &s;
+            let snapshot: &culprit_core::SnapshotDraft = &s;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();

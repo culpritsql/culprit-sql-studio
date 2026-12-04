@@ -80,7 +80,7 @@ fn saved_storage_reanalysis_is_identical_and_sharing_withholds_private_originals
     let replay = explain_snapshot(&restored).unwrap().unwrap();
     assert_eq!(serde_json::to_value(original).unwrap(), serde_json::to_value(replay).unwrap());
     let shared = {
-        let snapshot: &culprit_core::Snapshot = &snapshot;
+        let snapshot: &culprit_core::SnapshotDraft = &snapshot;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         culprit_core::redact::redact_snapshot_in(&culprit_core::ResolvedSnapshot::resolve(snapshot, &roster).unwrap())
             .unwrap()

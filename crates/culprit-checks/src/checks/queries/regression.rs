@@ -2,8 +2,8 @@
 
 use crate::evidence::{QueryMeasure, Requirement as Evidence};
 use culprit_core::{
-    Category, CheckInfo, Confidence, Finding, Fix, Metric, PlanVariant, QueryStat, QueryTrend, Severity, Snapshot,
-    SubjectKind, Timeline, TimelineSource, Unit, format, key, t,
+    Category, CheckInfo, Confidence, Finding, Fix, Metric, PlanVariant, QueryStat, QueryTrend, Severity,
+    SnapshotDraft as Snapshot, SubjectKind, Timeline, TimelineSource, Unit, format, key, t,
 };
 
 use crate::queries::{apply_impact, time_noun};
@@ -21,7 +21,7 @@ pub(super) const MIN_RECENT_RUNS: f64 = 10.0;
 
 pub fn regression_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
-        id: "regression".into(),
+        id: culprit_core::CheckId::parse("regression").expect("declared check ID"),
         title: t!("check.regression.info.title"),
         category: Category::Queries,
         engines: engines.where_supported(|s| s.query_plans_or_regression),

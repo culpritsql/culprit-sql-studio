@@ -455,6 +455,9 @@ pub enum FileWriteOperation {
 pub struct FileIo {
     /// The file's logical name or path; on PostgreSQL the kind of object read ("tables and indexes").
     pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub name_token: Option<crate::RedactionToken>,
     pub kind: FileKind,
     pub context: FileIoContext,
     /// The database the file belongs to, when the engine says (tempdb, the scanned database).
@@ -497,6 +500,9 @@ pub struct FileIo {
 #[engine_owners(api = crate)]
 pub struct FileReference {
     pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub name_token: Option<crate::RedactionToken>,
     pub kind: FileKind,
     pub context: FileIoContext,
     pub database: Option<String>,
@@ -509,6 +515,7 @@ impl FileIo {
     pub fn reference(&self) -> FileReference {
         FileReference {
             name: self.name.clone(),
+            name_token: self.name_token.clone(),
             kind: self.kind,
             context: self.context.clone(),
             database: self.database.clone(),

@@ -26,7 +26,7 @@ pub fn display(report: &Report) -> impl Serialize + '_ {
     struct View<'a> {
         #[serde(flatten)]
         operational: &'a culprit_core::OperationalReports,
-        snapshot: &'a culprit_core::Snapshot,
+        snapshot: &'a culprit_core::SnapshotDraft,
         findings: &'a [culprit_core::Finding],
         locked: &'a [culprit_core::LockedCheck],
         summary: &'a culprit_core::Summary,
@@ -291,7 +291,11 @@ pub fn counters_history(dir: &Path, now: &str) -> Vec<Counters> {
 }
 
 /// Admit a snapshot before rebasing it against the scans in `dir`.
-pub fn rebase_on_scans_for_roster(dir: &Path, snapshot: &mut culprit_core::Snapshot, roster: &Roster) -> Result<()> {
+pub fn rebase_on_scans_for_roster(
+    dir: &Path,
+    snapshot: &mut culprit_core::SnapshotDraft,
+    roster: &Roster,
+) -> Result<()> {
     let owner = culprit_core::ResolvedSnapshot::resolve(snapshot, roster)?.engine();
     rebase_on_scans_in(dir, snapshot, roster, owner);
     Ok(())
@@ -299,7 +303,7 @@ pub fn rebase_on_scans_for_roster(dir: &Path, snapshot: &mut culprit_core::Snaps
 
 pub(crate) fn rebase_on_scans_in(
     dir: &Path,
-    snapshot: &mut culprit_core::Snapshot,
+    snapshot: &mut culprit_core::SnapshotDraft,
     roster: &Roster,
     engine: culprit_core::ResolvedEngine,
 ) {
@@ -315,9 +319,9 @@ thread_local! {
 
 fn rebase_on_scans_with(
     dir: &Path,
-    snapshot: &mut culprit_core::Snapshot,
+    snapshot: &mut culprit_core::SnapshotDraft,
     roster: Option<&Roster>,
-    compare: impl FnOnce(&culprit_core::Snapshot, &mut culprit_core::Snapshot),
+    compare: impl FnOnce(&culprit_core::SnapshotDraft, &mut culprit_core::SnapshotDraft),
 ) {
     #[cfg(test)]
     REPLAY_REBASES.with(|count| count.set(count.get() + 1));
@@ -336,16 +340,16 @@ fn rebase_on_scans_with(
 #[cfg(test)]
 fn apply_counter_baselines(
     dir: &Path,
-    snapshot: &mut culprit_core::Snapshot,
-    immediate: Option<&culprit_core::Snapshot>,
+    snapshot: &mut culprit_core::SnapshotDraft,
+    immediate: Option<&culprit_core::SnapshotDraft>,
 ) {
     apply_counter_baselines_with(dir, snapshot, immediate, None, culprit_core::operations::compare);
 }
 
 pub(crate) fn apply_counter_baselines_in(
     dir: &Path,
-    snapshot: &mut culprit_core::Snapshot,
-    immediate: Option<&culprit_core::Snapshot>,
+    snapshot: &mut culprit_core::SnapshotDraft,
+    immediate: Option<&culprit_core::SnapshotDraft>,
     engine: culprit_core::ResolvedEngine,
 ) {
     apply_counter_baselines_with(dir, snapshot, immediate, None, |before, current| {
@@ -355,10 +359,10 @@ pub(crate) fn apply_counter_baselines_in(
 
 fn apply_counter_baselines_with(
     dir: &Path,
-    snapshot: &mut culprit_core::Snapshot,
-    immediate: Option<&culprit_core::Snapshot>,
+    snapshot: &mut culprit_core::SnapshotDraft,
+    immediate: Option<&culprit_core::SnapshotDraft>,
     roster: Option<&Roster>,
-    compare: impl FnOnce(&culprit_core::Snapshot, &mut culprit_core::Snapshot),
+    compare: impl FnOnce(&culprit_core::SnapshotDraft, &mut culprit_core::SnapshotDraft),
 ) {
     if !snapshot.indexes.iter().any(|i| i.contention.is_some())
         && (snapshot.counters().next().is_none())
@@ -405,10 +409,10 @@ fn apply_counter_baselines_with(
         Some(previous)
     });
 
-    let mut first_candidate: Option<culprit_core::Snapshot> = None;
-    let mut chosen: Option<culprit_core::Snapshot> = None;
-    let mut zero_escalation_cover: Option<culprit_core::Snapshot> = None;
-    let mut zero_contention_cover: Option<culprit_core::Snapshot> = None;
+    let mut first_candidate: Option<culprit_core::SnapshotDraft> = None;
+    let mut chosen: Option<culprit_core::SnapshotDraft> = None;
+    let mut zero_escalation_cover: Option<culprit_core::SnapshotDraft> = None;
+    let mut zero_contention_cover: Option<culprit_core::SnapshotDraft> = None;
 
     for candidate in immediate_candidate.into_iter().chain(disk_candidates) {
         if first_candidate.is_none() {
@@ -484,11 +488,11 @@ fn apply_counter_baselines_with(
 /// that outran the whole database, everything since a reset in one bucket) reads as the counters say, and a step they
 /// can't account for in full stays marked so. The saved timeline stays where no earlier counters are kept, and only
 /// counters files already saved are read: nothing is written.
-pub fn rebuild_timeline(dir: &Path, snapshot: &mut culprit_core::Snapshot) {
+pub fn rebuild_timeline(dir: &Path, snapshot: &mut culprit_core::SnapshotDraft) {
     rebuild_timeline_scoped(dir, snapshot, None);
 }
 
-fn rebuild_timeline_scoped(dir: &Path, snapshot: &mut culprit_core::Snapshot, roster: Option<&Roster>) {
+fn rebuild_timeline_scoped(dir: &Path, snapshot: &mut culprit_core::SnapshotDraft, roster: Option<&Roster>) {
     let evictions = trends::evictions(snapshot);
     let taken_at = snapshot.taken_at.clone();
     let Some(workload) = snapshot.workload.as_mut().filter(|w| {
@@ -528,13 +532,13 @@ fn rebuild_timeline_scoped(dir: &Path, snapshot: &mut culprit_core::Snapshot, ro
 
 /// [`trends::evictions_baseline`] over the scans saved in `dir` (the last [`trends::HISTORY_DAYS`] days, a day or more
 /// before `snapshot`), oldest first, stopping at the first the count continues: the oldest. Writes nothing.
-pub fn evictions_baseline(dir: &Path, snapshot: &culprit_core::Snapshot) -> Option<culprit_core::CountBaseline> {
+pub fn evictions_baseline(dir: &Path, snapshot: &culprit_core::SnapshotDraft) -> Option<culprit_core::CountBaseline> {
     evictions_baseline_scoped(dir, snapshot, None)
 }
 
 fn evictions_baseline_scoped(
     dir: &Path,
-    snapshot: &culprit_core::Snapshot,
+    snapshot: &culprit_core::SnapshotDraft,
     roster: Option<&Roster>,
 ) -> Option<culprit_core::CountBaseline> {
     trends::evictions(snapshot)?;
@@ -631,7 +635,7 @@ pub fn load(path: &Path) -> Result<Report> {
 
 #[derive(Deserialize)]
 struct WrappedSnapshot {
-    snapshot: culprit_core::Snapshot,
+    snapshot: culprit_core::SnapshotDraft,
 }
 
 #[derive(Deserialize)]
@@ -653,11 +657,11 @@ struct CounterBaselineSnapshot {
 }
 
 impl CounterBaselineSnapshot {
-    fn into_snapshot(self) -> Option<culprit_core::Snapshot> {
+    fn into_snapshot(self) -> Option<culprit_core::SnapshotDraft> {
         if self.format != culprit_core::SNAPSHOT_FORMAT {
             return None;
         }
-        Some(culprit_core::Snapshot {
+        Some(culprit_core::SnapshotDraft {
             runtime_populations: None,
             identity: self.identity,
             sources: Vec::new(),
@@ -704,7 +708,7 @@ struct WrappedCounterBaselineSnapshot {
 
 /// Lightweight reader for `apply_counter_baselines`: deserializes only database identity, index contention/escalation
 /// counters, and operational counters, skipping workloads, execution plans, catalog tables, findings, and `_culprit_store`.
-fn load_counter_baseline_snapshot(path: &Path) -> Result<culprit_core::Snapshot> {
+fn load_counter_baseline_snapshot(path: &Path) -> Result<culprit_core::SnapshotDraft> {
     let bytes = fs::read(path).map_err(|e| Error::not_found(format!("{}: {e}", path.display())))?;
     let snapshot = read_history_json(
         path,
@@ -719,7 +723,7 @@ fn load_counter_baseline_snapshot(path: &Path) -> Result<culprit_core::Snapshot>
 #[cfg(test)]
 #[derive(Deserialize)]
 struct StoredHistoryScan {
-    snapshot: culprit_core::Snapshot,
+    snapshot: culprit_core::SnapshotDraft,
     #[serde(default, rename = "_culprit_store")]
     stored: Option<StoredRecordedChanges>,
 }
@@ -733,17 +737,17 @@ struct StoredRecordedChanges {
 /// The prepared picture in a snapshot or report file, used to compare historical measurements.
 /// Deserializes only `snapshot`, skipping findings and retained evidence differences directly in the JSON parser.
 /// Analysis replay separately reads retained original input through `load_analysis_input`.
-pub fn load_snapshot(path: &Path) -> Result<culprit_core::Snapshot> {
+pub fn load_snapshot(path: &Path) -> Result<culprit_core::SnapshotDraft> {
     let mut snapshot = decode_snapshot(path)?;
     snapshot.render_recorded_messages();
     Ok(snapshot)
 }
 
-pub(crate) fn decode_snapshot(path: &Path) -> Result<culprit_core::Snapshot> {
+pub(crate) fn decode_snapshot(path: &Path) -> Result<culprit_core::SnapshotDraft> {
     decode_snapshot_in(path, None)
 }
 
-pub(crate) fn decode_snapshot_in(path: &Path, roster: Option<&Roster>) -> Result<culprit_core::Snapshot> {
+pub(crate) fn decode_snapshot_in(path: &Path, roster: Option<&Roster>) -> Result<culprit_core::SnapshotDraft> {
     read_saved_snapshot(path, roster, None)
 }
 
@@ -752,7 +756,7 @@ pub(crate) fn decode_comparison_snapshot(
     roster: &Roster,
     source: &crate::PlanComparisonSource,
     expected_owner: Option<&EngineId>,
-) -> Result<culprit_core::Snapshot> {
+) -> Result<culprit_core::SnapshotDraft> {
     read_saved_snapshot(path, Some(roster), Some((source, expected_owner)))
 }
 
@@ -760,7 +764,7 @@ fn read_saved_snapshot(
     path: &Path,
     roster: Option<&Roster>,
     comparison: Option<(&crate::PlanComparisonSource, Option<&EngineId>)>,
-) -> Result<culprit_core::Snapshot> {
+) -> Result<culprit_core::SnapshotDraft> {
     let bytes = fs::read(path).map_err(|e| Error::not_found(format!("{}: {e}", path.display())))?;
     if let Some(roster) = roster {
         storage::preflight_history_plans(&bytes, roster, comparison)?;
@@ -768,7 +772,7 @@ fn read_saved_snapshot(
     decode_snapshot_bytes(path, &bytes)
 }
 
-pub(crate) fn load_snapshot_for_history(path: &Path, roster: Option<&Roster>) -> Result<culprit_core::Snapshot> {
+pub(crate) fn load_snapshot_for_history(path: &Path, roster: Option<&Roster>) -> Result<culprit_core::SnapshotDraft> {
     let mut snapshot = decode_snapshot_in(path, roster)?;
     admit_history(&snapshot, roster)?;
     snapshot.render_recorded_messages();
@@ -790,7 +794,7 @@ pub(crate) fn admit_history(value: &(impl EngineOwners<EngineId> + ?Sized), rost
     }
 }
 
-fn decode_snapshot_bytes(path: &Path, bytes: &[u8]) -> Result<culprit_core::Snapshot> {
+fn decode_snapshot_bytes(path: &Path, bytes: &[u8]) -> Result<culprit_core::SnapshotDraft> {
     read_history_json(path, bytes, |wrapped: WrappedSnapshot| wrapped.snapshot, |bytes| serde_json::from_slice(bytes))
 }
 
@@ -872,7 +876,9 @@ pub(crate) fn malformed_report(path: &Path, bytes: &[u8], error: &serde_json::Er
 /// Historical event backfills need only the prepared snapshot and any database-dated recorded changes,
 /// skipping findings and the retained snapshot differences.
 #[cfg(test)]
-fn load_snapshot_and_recorded_changes(path: &Path) -> Result<(culprit_core::Snapshot, Vec<culprit_core::ChangeEvent>)> {
+fn load_snapshot_and_recorded_changes(
+    path: &Path,
+) -> Result<(culprit_core::SnapshotDraft, Vec<culprit_core::ChangeEvent>)> {
     let bytes = fs::read(path).map_err(|e| Error::not_found(format!("{}: {e}", path.display())))?;
     decode_snapshot_and_recorded_changes(path, &bytes)
 }
@@ -881,7 +887,7 @@ fn load_snapshot_and_recorded_changes(path: &Path) -> Result<(culprit_core::Snap
 fn decode_snapshot_and_recorded_changes(
     path: &Path,
     bytes: &[u8],
-) -> Result<(culprit_core::Snapshot, Vec<culprit_core::ChangeEvent>)> {
+) -> Result<(culprit_core::SnapshotDraft, Vec<culprit_core::ChangeEvent>)> {
     read_history_json(
         path,
         bytes,
@@ -901,7 +907,7 @@ thread_local! {
 pub(crate) fn load_timeline_scan(
     path: &Path,
     roster: Option<&Roster>,
-) -> Result<(culprit_core::Snapshot, crate::analysis::Input, Vec<culprit_core::ChangeEvent>)> {
+) -> Result<(culprit_core::SnapshotDraft, crate::analysis::Input, Vec<culprit_core::ChangeEvent>)> {
     let bytes = fs::read(path).map_err(|e| Error::not_found(format!("{}: {e}", path.display())))?;
     let scan = decode_snapshot_bytes(path, &bytes)?;
     #[cfg(test)]
@@ -1103,7 +1109,7 @@ mod tests {
         use culprit_core::{PlanSampleSource, i18n::scope};
         let dir = std::env::temp_dir().join(format!("culprit-sample-language-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
-        let mut snapshot: culprit_core::Snapshot =
+        let mut snapshot: culprit_core::SnapshotDraft =
             serde_json::from_str(include_str!("../../../fixtures/mysql-demo.json")).unwrap();
         let query = snapshot.workload.as_mut().unwrap().queries.iter_mut().find(|q| q.plan.is_some()).unwrap();
         let query_id = query.id.clone();
@@ -1130,7 +1136,7 @@ mod tests {
         use culprit_core::i18n::scope;
         let dir = std::env::temp_dir().join(format!("culprit-source-language-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
-        let mut snapshot: culprit_core::Snapshot =
+        let mut snapshot: culprit_core::SnapshotDraft =
             serde_json::from_str(include_str!("../../../fixtures/yugabyte-demo.json")).unwrap();
         let workload = snapshot.workload.as_mut().unwrap();
         let source = workload.source.clone();
@@ -1246,7 +1252,7 @@ mod tests {
         use culprit_core::i18n::scope;
         let dir = std::env::temp_dir().join(format!("culprit-summary-language-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
-        let snapshot: culprit_core::Snapshot =
+        let snapshot: culprit_core::SnapshotDraft =
             serde_json::from_str(include_str!("../../../fixtures/mssql-demo.json")).unwrap();
         let french = scope("fr", || culprit_checks::analyze_admitted(snapshot.clone(), &[], &roster, engine).unwrap());
         save(&dir, &french).unwrap();
@@ -1282,7 +1288,7 @@ mod tests {
         use culprit_core::i18n::scope;
         let dir = std::env::temp_dir().join(format!("culprit-capability-language-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
-        let mut snapshot: culprit_core::Snapshot =
+        let mut snapshot: culprit_core::SnapshotDraft =
             serde_json::from_str(include_str!("../../../fixtures/postgres-demo.json")).unwrap();
         snapshot.workload = None;
         snapshot.server.capabilities.retain(|c| !c.is_workload_source());

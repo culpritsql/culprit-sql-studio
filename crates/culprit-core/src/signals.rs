@@ -12,7 +12,7 @@ use ts_rs::TS;
 
 use crate::Plan;
 #[cfg(feature = "telemetry")]
-use crate::{QueryStat, Snapshot, format, t};
+use crate::{QueryStat, SnapshotDraft as Snapshot, format, t};
 
 /// Estimated bytes per row a plan returns: SQL Server's AvgRowSize or PostgreSQL's width on the top operator.
 pub fn plan_row_bytes(plan: &Plan) -> Option<f64> {
@@ -174,226 +174,47 @@ mod telemetry_signals {
         }
     }
 
+    pub use culprit_model::resources::{FileIo, FileReference, FileScope, FileWriteOperation, merged_from};
     #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
     #[serde(rename_all = "kebab-case")]
     #[ts(export)]
-    #[derive(crate::EngineOwners)]
-    pub enum FileScope {
-        Database,
-        Server,
+    pub use culprit_model::resources::{FileSize as PortableFileSize, FileSizeLimit as PortableFileSizeLimit};
+
+    /// Stable within the source namespace only when workspace ingress bound the file label.
+    pub fn file_reference_key(file: &FileReference) -> crate::Result<String> {
+        let mut identity = file.clone();
+        identity.name = identity
+            .name_token
+            .as_ref()
+            .ok_or_else(|| crate::telemetry::CollectionStop::InvalidPage.error())?
+            .as_str()
+            .to_owned();
+        serde_json::to_vec(&identity)
+            .map(|bytes| crate::telemetry::digest(&bytes))
+            .map_err(|_| crate::telemetry::CollectionStop::InvalidPage.error())
     }
 
-    #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-    #[serde(rename_all = "kebab-case")]
-    #[ts(export)]
-    #[derive(crate::EngineOwners)]
-    pub enum FileWriteOperation {
-        Write,
-        Flush,
-    }
-
-    /// Reads and writes against one database file (or, on PostgreSQL, one kind of I/O), since the server started or
-    /// its statistics were reset. Latency is time per operation as the engine measured it.
-    #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-    #[ts(export)]
-    #[derive(crate::EngineOwners)]
-    pub struct FileIo {
-        /// The file's logical name or path; on PostgreSQL the kind of object read ("tables and indexes").
-        pub name: String,
-        pub kind: FileKind,
-        pub context: crate::FileIoContext,
-        /// The database the file belongs to, when the engine says (tempdb, the scanned database).
-        pub database: Option<String>,
-        pub reads: f64,
-        /// Total time reads took; `None` when the engine doesn't time them (PostgreSQL without track_io_timing).
-        pub read_ms: Option<f64>,
-        /// Exact cumulative milliseconds introduced by native read I/O resource governance, when recorded.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        pub queued_read_ms: Option<String>,
-        pub read_bytes: Option<f64>,
-        pub writes: f64,
-        pub write_ms: Option<f64>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        pub queued_write_ms: Option<String>,
-        pub write_bytes: Option<f64>,
-        /// Independent catalog gauges. They do not enter I/O deltas or establish available capacity.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        pub logical_size: Option<crate::telemetry::FileSize>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        pub maximum_size: Option<crate::telemetry::FileSizeLimit>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        pub scope: Option<FileScope>,
-        /// This source's own reset timestamp; another source's reset is not its measurement period.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        pub stats_reset: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        pub write_operation: Option<FileWriteOperation>,
-    }
-
-    /// Two files of one log, as [`merge_logs`] makes them one.
-    fn same_log(a: &FileIo, b: &FileIo) -> bool {
-        a.kind == FileKind::Log
-            && b.kind == FileKind::Log
-            && a.database == b.database
-            && a.scope == b.scope
-            && a.stats_reset == b.stats_reset
-            && a.write_operation == b.write_operation
-            && a.context == b.context
-    }
-
-    /// Identity of a measured storage source, without its display wording or counters.
-    #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-    #[ts(export)]
-    #[derive(crate::EngineOwners)]
-    pub struct FileReference {
-        pub name: String,
-        pub kind: FileKind,
-        pub context: crate::FileIoContext,
-        pub database: Option<String>,
-        pub scope: Option<FileScope>,
-        pub stats_reset: Option<String>,
-        pub write_operation: Option<FileWriteOperation>,
-    }
-
-    impl FileReference {
-        /// Stable within this captured source namespace. Native replica/accounting/reset facts are part of identity;
-        /// timing counters and translated descriptions are not. A missing reset is still unknown, not a generation.
-        pub fn key(&self) -> crate::Result<String> {
-            let mut identity = self.clone();
-            identity.name = crate::redact::shareable_name(&identity.name);
-            serde_json::to_vec(&identity)
-                .map(|bytes| crate::telemetry::digest(&bytes))
-                .map_err(|_| crate::telemetry::CollectionStop::InvalidPage.error())
-        }
-    }
-
-    impl FileIo {
-        pub fn reference(&self) -> FileReference {
-            FileReference {
-                name: self.name.clone(),
-                kind: self.kind,
-                context: self.context.clone(),
-                database: self.database.clone(),
-                scope: self.scope,
-                stats_reset: self.stats_reset.clone(),
-                write_operation: self.write_operation,
-            }
-        }
-    }
-
-    /// The files in `files` that [`merge_logs`] made `merged` of: itself, or each file of its log.
-    pub fn merged_from(merged: &FileIo, files: &[FileIo]) -> Vec<FileReference> {
-        if merged.kind != FileKind::Log {
-            return vec![merged.reference()];
-        }
-        files.iter().filter(|f| same_log(f, merged)).map(FileIo::reference).collect()
-    }
-
-    /// Log files of the same database as one: MySQL 8.0.30+ spreads redo over many `#ib_redo*` files, each too quiet on
-    /// its own to average, and what commits wait on is the log as a whole. Other files pass through unchanged.
+    /// Comparable pieces of the same log share counters and accounting. Keep individual file identities separately.
     pub fn merge_logs(files: &[FileIo]) -> Vec<FileIo> {
         let mut out: Vec<FileIo> = Vec::new();
-        for f in files {
-            if f.kind != FileKind::Log {
-                out.push(f.clone());
+        for file in files {
+            if file.kind != FileKind::Log {
+                out.push(file.clone());
                 continue;
             }
-            match out.iter_mut().find(|o| same_log(o, f)) {
-                Some(log) => {
-                    // Unknown timing or bytes for part of the log cannot become a zero and dilute its average.
-                    let sum = |a: Option<f64>, b: Option<f64>| a.zip(b).map(|(a, b)| a + b);
-                    log.reads += f.reads;
-                    log.writes += f.writes;
-                    log.read_ms = sum(log.read_ms, f.read_ms);
-                    log.write_ms = sum(log.write_ms, f.write_ms);
-                    log.queued_read_ms = sum_exact(log.queued_read_ms.as_deref(), f.queued_read_ms.as_deref());
-                    log.queued_write_ms = sum_exact(log.queued_write_ms.as_deref(), f.queued_write_ms.as_deref());
-                    log.read_bytes = sum(log.read_bytes, f.read_bytes);
-                    log.write_bytes = sum(log.write_bytes, f.write_bytes);
-                    // Per-file settings cannot describe an aggregate of independently configured log files.
-                    log.logical_size = None;
-                    log.maximum_size = None;
-                    if log.name.contains("ib_redo") || log.name.contains("ib_logfile") {
-                        log.name = "redo log".into();
-                    }
+            if let Some(log) = out.iter_mut().find(|log| log.same_log(file)) {
+                log.merge_log(file);
+                if log.name.contains("ib_redo") || log.name.contains("ib_logfile") {
+                    log.name = "redo log".into();
+                    log.name_token = None;
                 }
-                None => out.push(f.clone()),
+            } else {
+                out.push(file.clone());
             }
         }
         out
     }
 
-    fn sum_exact(left: Option<&str>, right: Option<&str>) -> Option<String> {
-        left?.parse::<u64>().ok()?.checked_add(right?.parse().ok()?).map(|value| value.to_string())
-    }
-
-    impl FileIo {
-        /// Independent native facts for this exact file; none are a current bottleneck or a derived capacity verdict.
-        pub fn recorded_details(&self) -> Vec<String> {
-            use crate::telemetry::{FileSize, FileSizeLimit};
-            let mut details = Vec::new();
-            for (direction, value) in [("read", &self.queued_read_ms), ("write", &self.queued_write_ms)] {
-                if let Some(value) = value {
-                    details.push(t!(
-                        "core.io.recorded.governance",
-                        direction = direction,
-                        milliseconds = format::digits(value.clone())
-                    ));
-                }
-            }
-            if let Some(size) = &self.logical_size {
-                details.push(match size {
-                    FileSize::NotApplicable => t!("core.io.recorded.logical_not_applicable"),
-                    FileSize::Bytes { bytes } => {
-                        t!("core.io.recorded.logical_bytes", bytes = format::digits(bytes.clone()))
-                    }
-                });
-            }
-            if let Some(limit) = &self.maximum_size {
-                details.push(match limit {
-                    FileSizeLimit::NoGrowth => t!("core.io.recorded.maximum_no_growth"),
-                    FileSizeLimit::Unlimited => t!("core.io.recorded.maximum_unlimited"),
-                    FileSizeLimit::Bytes { bytes } => {
-                        t!("core.io.recorded.maximum_bytes", bytes = format::digits(bytes.clone()))
-                    }
-                });
-            }
-            details
-        }
-
-        pub fn coverage(&self, snapshot: &Snapshot) -> String {
-            let database = self.database.as_deref().unwrap_or_default();
-            let scope = match self.scope {
-                Some(FileScope::Server) => "server",
-                Some(FileScope::Database) if !database.is_empty() && database != snapshot.server.database => "named",
-                Some(FileScope::Database) => "database",
-                None => "unknown",
-            };
-            match self.stats_reset.as_deref() {
-                Some(at) => t!("core.io.coverage.since", scope = scope, database = database, at = at),
-                None => t!("core.io.coverage.unknown", scope = scope, database = database),
-            }
-        }
-
-        pub fn avg_read_ms(&self) -> Option<f64> {
-            self.read_ms.filter(|_| self.reads > 0.0).map(|ms| ms / self.reads)
-        }
-
-        pub fn avg_write_ms(&self) -> Option<f64> {
-            self.write_ms.filter(|_| self.writes > 0.0).map(|ms| ms / self.writes)
-        }
-    }
-
-    #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-    #[serde(rename_all = "kebab-case")]
-    #[ts(export)]
     #[derive(crate::EngineOwners)]
     pub enum ReplicaRole {
         /// A copy this server sends changes to (PostgreSQL pg_stat_replication, SQL Server availability replicas).
@@ -1219,6 +1040,7 @@ mod telemetry_signals {
             FileIo {
                 context: crate::FileIoContext::STORAGE,
                 name: name.into(),
+                name_token: None,
                 kind,
                 database: None,
                 reads: 0.0,
@@ -1267,24 +1089,26 @@ mod telemetry_signals {
         fn merged_logs_keep_exact_governance_totals_and_withhold_independent_file_capacities() {
             use crate::telemetry::{FileSize, FileSizeLimit};
             let mut first = file("log-a", FileKind::Log, 1000.0, 50_000.0);
-            first.queued_read_ms = Some("9007199254740993".into());
-            first.queued_write_ms = Some("0".into());
-            first.logical_size = Some(FileSize::Bytes { bytes: "8192".into() });
+            first.queued_read_ms = Some(culprit_model::Counter::new(9007199254740993));
+            first.queued_write_ms = Some(culprit_model::Counter::new(0));
+            first.logical_size = Some(FileSize::Bytes { bytes: culprit_model::Counter::new(8192) });
             first.maximum_size = Some(FileSizeLimit::NoGrowth);
             assert_eq!(merge_logs(&[first.clone()]), [first.clone()], "one file retains its own settings");
             let mut second = first.clone();
             second.name = "log-b".into();
-            second.queued_read_ms = Some("2".into());
+            second.queued_read_ms = Some(culprit_model::Counter::new(2));
             second.maximum_size = Some(FileSizeLimit::Unlimited);
             let merged = merge_logs(&[first.clone(), second.clone()]);
-            assert_eq!(merged[0].queued_read_ms.as_deref(), Some("9007199254740995"));
-            assert_eq!(merged[0].queued_write_ms.as_deref(), Some("0"));
+            assert_eq!(merged[0].queued_read_ms, Some(culprit_model::Counter::new(9007199254740995)));
+            assert_eq!(merged[0].queued_write_ms, Some(culprit_model::Counter::new(0)));
             assert_eq!(merged[0].logical_size, None);
             assert_eq!(merged[0].maximum_size, None, "one file's maximum cannot describe the log aggregate");
             assert_eq!(merged[0].avg_write_ms(), Some(50.0), "governance counters do not alter measured latency");
             for (left, right) in [(Some("1"), None), (Some("18446744073709551615"), Some("1"))] {
-                first.queued_read_ms = left.map(str::to_owned);
-                second.queued_read_ms = right.map(str::to_owned);
+                first.queued_read_ms =
+                    left.and_then(|value| value.parse::<u64>().ok()).map(culprit_model::Counter::new);
+                second.queued_read_ms =
+                    right.and_then(|value| value.parse::<u64>().ok()).map(culprit_model::Counter::new);
                 assert_eq!(merge_logs(&[first.clone(), second.clone()])[0].queued_read_ms, None);
             }
         }
@@ -1294,33 +1118,40 @@ mod telemetry_signals {
             use crate::telemetry::{FileSize, FileSizeLimit};
             let file = file("native-data", FileKind::Data, 1000.0, 50_000.0);
             let mut changed = file.clone();
-            changed.queued_read_ms = Some("9007199254740993".into());
-            changed.queued_write_ms = Some("0".into());
-            changed.logical_size = Some(FileSize::Bytes { bytes: "0".into() });
+            changed.queued_read_ms = Some(culprit_model::Counter::new(9007199254740993));
+            changed.queued_write_ms = Some(culprit_model::Counter::new(0));
+            changed.logical_size = Some(FileSize::Bytes { bytes: culprit_model::Counter::new(0) });
             changed.maximum_size = Some(FileSizeLimit::Unlimited);
-            assert_eq!(changed.reference().key().unwrap(), file.reference().key().unwrap());
+            assert_eq!(
+                file_reference_key(&changed.reference()).unwrap(),
+                file_reference_key(&file.reference()).unwrap()
+            );
         }
 
         #[test]
         fn file_identity_survives_sharing_without_collapsing_distinct_paths_or_native_populations() {
             let mut native = file("/private/first/data.db", FileKind::Data, 1000.0, 50_000.0);
+            assert!(file_reference_key(&native.reference()).is_err());
+            let token =
+                |byte: &str| culprit_model::RedactionToken::parse(&format!("redacted-{}", byte.repeat(64))).unwrap();
+            native.name_token = Some(token("a"));
             native.database = Some("shop".into());
             native.scope = Some(FileScope::Database);
             native.stats_reset = Some("2026-11-12T10:00:00Z".into());
             native.context.replica_id = Some("native-replica-1".into());
-            let key = native.reference().key().unwrap();
+            let key = file_reference_key(&native.reference()).unwrap();
             let mut shared = native.clone();
-            shared.name = crate::redact::shareable_name(&shared.name);
+            shared.name = shared.name_token.as_ref().unwrap().as_str().into();
             assert!(!shared.name.contains("/private/"));
-            assert_eq!(shared.reference().key().unwrap(), key);
-            shared.name = crate::redact::shareable_name(&shared.name);
-            assert_eq!(shared.reference().key().unwrap(), key, "sharing is idempotent");
+            assert_eq!(file_reference_key(&shared.reference()).unwrap(), key);
+            shared.name = shared.name_token.as_ref().unwrap().as_str().into();
+            assert_eq!(file_reference_key(&shared.reference()).unwrap(), key, "sharing is idempotent");
             for change in
                 ["path", "read-accounting", "write-accounting", "replica", "reset", "scope", "database", "operation"]
             {
                 let mut different = native.clone();
                 match change {
-                    "path" => different.name = "/private/second/data.db".into(),
+                    "path" => different.name_token = Some(token("b")),
                     "read-accounting" => different.context.read = crate::IoAccounting::CachePage,
                     "write-accounting" => different.context.write = crate::IoAccounting::Unknown,
                     "replica" => different.context.replica_id = Some("native-replica-2".into()),
@@ -1330,13 +1161,13 @@ mod telemetry_signals {
                     "operation" => different.write_operation = Some(FileWriteOperation::Flush),
                     _ => unreachable!(),
                 }
-                assert_ne!(different.reference().key().unwrap(), key, "{change}");
+                assert_ne!(file_reference_key(&different.reference()).unwrap(), key, "{change}");
             }
             shared.reads = 50_000.0;
             shared.read_ms = Some(250_000.0);
             shared.writes = 0.0;
             shared.write_ms = None;
-            assert_eq!(shared.reference().key().unwrap(), key, "counters do not become file identity");
+            assert_eq!(file_reference_key(&shared.reference()).unwrap(), key, "counters do not become file identity");
         }
     }
 }

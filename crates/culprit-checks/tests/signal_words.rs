@@ -1,7 +1,7 @@
 //! What each signal check says, word for word, in every shape of finding it makes (the demo goldens reach only a few):
 //! its words come from locales/en.json, and these pin them, so a change to a message or to the code that says it shows.
 
-use culprit_core::{FileKind, FileScope, Finding, Snapshot};
+use culprit_core::{FileKind, FileScope, Finding, SnapshotDraft as Snapshot};
 
 fn fixture(name: &str) -> Snapshot {
     let path = format!("{}/../../fixtures/{name}.json", env!("CARGO_MANIFEST_DIR"));
@@ -12,7 +12,7 @@ fn fixture(name: &str) -> Snapshot {
 fn run(check: &str, s: &Snapshot) -> Vec<Finding> {
     let c = culprit_checks::all().into_iter().find(|c| { let roster = culprit_portable_roster::builtin_roster(); c.info_in(culprit_core::CheckEngines::Admitted(&roster)) }.id == check).expect("a check");
     {
-        let snapshot: &culprit_core::Snapshot = s;
+        let snapshot: &culprit_core::SnapshotDraft = s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         c.run_in(
@@ -1291,7 +1291,7 @@ fn locked(name: &str, text: &str, runs: f64, total_ms: f64, lock_ms: f64, max_ms
         mechanism: None,
         category: "Lock".into(),
         wait_type: Some("lock time".into()),
-        wait_ms: lock_ms,
+        wait_ms: Some(lock_ms),
         tasks: None,
     }];
     s
@@ -1970,6 +1970,7 @@ fn file(name: &str, db: &str, kind: FileKind, reads: (f64, f64, f64), writes: (f
     culprit_core::FileIo {
         context: culprit_core::FileIoContext::STORAGE,
         name: name.into(),
+        name_token: None,
         kind,
         database: Some(db.into()),
         reads: reads.0,

@@ -158,7 +158,7 @@ async fn an_earlier_pooled_probe_cannot_supply_the_lifetime_of_the_current_nativ
             assert_eq!(captured.pressure.signal(culprit_core::signal_id::PAGE_LIFE).unwrap().value, 400.0);
             assert_eq!(captured.pressure.signal(culprit_core::signal_id::THREADPOOL_WAIT_MS).unwrap().value, 10_000.0);
             assert_eq!(captured.pressure.signal(culprit_core::signal_id::GRANT_WAIT_MS).unwrap().value, 20_000.0);
-            assert!(captured.waits.iter().any(|wait| wait.wait_ms > 0.0));
+            assert!(captured.waits.iter().any(|wait| wait.measured_wait_ms().is_some_and(|ms| ms > 0.0)));
             assert_eq!(io.calls.len(), 2, "qualifying lifetime cannot introduce native metadata queries");
             assert_eq!(io.closed, 1);
         }

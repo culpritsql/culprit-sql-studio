@@ -2,7 +2,7 @@
 use crate::read::QueryRead;
 use crate::{read::query, rows::iso, sources};
 use culprit_core::operations::{FreezeAge, OperationalCounter, OperationalCounterKind as Kind};
-use culprit_core::{Coverage, FileScope, Snapshot};
+use culprit_core::{Coverage, FileScope, SnapshotDraft as Snapshot};
 
 pub async fn collect(client: &mut impl QueryRead, version: u32, snapshot: &mut Snapshot) {
     let mut coverage = Coverage::default();

@@ -1,4 +1,4 @@
-use crate::{MeasurementScope, Snapshot, SourceOutcome, SourceState, telemetry::*};
+use crate::{MeasurementScope, SnapshotDraft as Snapshot, SourceOutcome, SourceState, telemetry::*};
 use std::collections::BTreeMap;
 
 #[test]

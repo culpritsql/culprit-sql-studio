@@ -6,7 +6,7 @@ use culprit_core::telemetry::WaitClass;
 
 pub fn lock_time_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
-        id: "lock-time".into(),
+        id: culprit_core::CheckId::parse("lock-time").expect("declared check ID"),
         title: t!("check.lock_time.info.title"),
         category: Category::Queries,
         engines: engines.where_supported(|_| true),

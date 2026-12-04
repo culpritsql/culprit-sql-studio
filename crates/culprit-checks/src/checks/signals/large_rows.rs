@@ -6,7 +6,7 @@ use crate::support::{check_monitoring_query, check_queries_touching};
 
 pub fn large_rows_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
-        id: "large-rows".into(),
+        id: culprit_core::CheckId::parse("large-rows").expect("declared check ID"),
         title: t!("check.large_rows.info.title"),
         category: Category::Maintenance,
         engines: engines.where_supported(|s| s.large_rows_or_log_or_planning),

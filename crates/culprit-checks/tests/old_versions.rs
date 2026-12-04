@@ -1,7 +1,7 @@
 //! Older servers get advice they can run: MySQL 5.7 has no invisible indexes (8.0) and MariaDB before 10.6 can't
 //! ignore one, so both get the definition-saving drop instead.
 
-use culprit_core::{Report, Snapshot};
+use culprit_core::{Report, SnapshotDraft as Snapshot};
 
 fn snapshot(name: &str) -> Snapshot {
     let path = format!("{}/../../fixtures/{name}.report.json", env!("CARGO_MANIFEST_DIR"));

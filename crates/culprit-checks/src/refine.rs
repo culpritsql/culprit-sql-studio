@@ -7,7 +7,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use culprit_core::{
-    Finding, FindingCause, FindingRole, QueryStat, Severity, Snapshot, SubjectKind, WorkloadDependency, format, key, t,
+    Finding, FindingCause, FindingRole, QueryStat, Severity, SnapshotDraft as Snapshot, SubjectKind,
+    WorkloadDependency, format, key, t,
 };
 
 use crate::pipeline::Refine;
@@ -456,7 +457,7 @@ mod tests {
             plan.root.facts.disk_usage_kb = Some(65_536.0);
         });
         let native = {
-            let snapshot: &culprit_core::Snapshot = &snapshot;
+            let snapshot: &culprit_core::SnapshotDraft = &snapshot;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();

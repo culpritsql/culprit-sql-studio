@@ -3,47 +3,7 @@ use super::*;
 pub(in crate::telemetry) mod mssql;
 pub use mssql::*;
 
-/// What the native data-I/O utilization percentage accounts for. Its measurement scope and limit denominator
-/// remain independent; an unknown deployment must not inherit conventional storage semantics.
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum DataIoAccounting {
-    #[default]
-    Unknown,
-    /// Governed data-file I/O includes both reads and writes; it is independent of transaction-log throughput.
-    DataFiles,
-    /// Local SSD operations from the compute cache and temporary database, excluding remote page-server I/O.
-    ComputeLocalSsd,
-}
-impl DataIoAccounting {
-    /// A mixed population has no common accounting basis. The original samples remain independently available.
-    pub fn common(values: impl IntoIterator<Item = Self>) -> Option<Self> {
-        let mut values = values.into_iter();
-        let first = values.next()?;
-        values.all(|value| value == first).then_some(first)
-    }
-
-    pub fn label_message(self) -> crate::i18n::Message {
-        match self {
-            Self::Unknown => crate::message!("core.resource_io.unknown.label"),
-            Self::DataFiles => crate::message!("core.resource_io.data_files.label"),
-            Self::ComputeLocalSsd => crate::message!("core.resource_io.compute_local_ssd.label"),
-        }
-    }
-    pub fn label(self) -> String {
-        self.label_message().render()
-    }
-
-    pub fn meaning(self) -> String {
-        match self {
-            Self::Unknown => crate::t!("core.resource_io.unknown.meaning"),
-            Self::DataFiles => crate::t!("core.resource_io.data_files.meaning"),
-            Self::ComputeLocalSsd => crate::t!("core.resource_io.compute_local_ssd.meaning"),
-        }
-    }
-}
+pub use culprit_model::resources::DataIoAccounting;
 
 /// A native role observation is independent from the identity of the member that supplied a historical row.
 /// The source tag establishes the native vocabulary; no role supplies physical-member continuity.

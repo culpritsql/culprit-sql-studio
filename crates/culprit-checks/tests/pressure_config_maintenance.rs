@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use culprit_core::{
     Actionability, CatalogObjectRef, Check, CheckInfo, CleanupHolder, Finding, OpenTransaction, PlanCacheUse, Pressure,
-    Report, Setting, Severity, Signal, SignalScope, SignalUnit, Snapshot, StatementTemporaryWork, StatisticsInfo,
-    TableStorage, Unit, WaitStat,
+    Report, Setting, Severity, Signal, SignalScope, SignalUnit, SnapshotDraft as Snapshot, StatementTemporaryWork,
+    StatisticsInfo, TableStorage, Unit, WaitStat,
 };
 
 fn snapshot(name: &str) -> Snapshot {
@@ -57,7 +57,7 @@ impl Check for MaintenanceExtension {
 fn extension(detector: &str, subject: &str, references: Vec<CatalogObjectRef>, sql: &str) -> Arc<dyn Check> {
     let builtin = culprit_checks::all().into_iter().find(|c| { let roster = culprit_portable_roster::builtin_roster(); c.info_in(culprit_core::CheckEngines::Admitted(&roster)) }.id == detector).unwrap();
     let mut finding = {
-        let snapshot: &culprit_core::Snapshot = &report_snapshot("pg-demo");
+        let snapshot: &culprit_core::SnapshotDraft = &report_snapshot("pg-demo");
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         builtin.run_in(
@@ -897,7 +897,7 @@ fn network_waits_do_not_hide_a_heavy_query_without_an_exclusive_causal_measureme
             mechanism: None,
             category: "Network".into(),
             wait_type: None,
-            wait_ms: q.total_time_ms * share,
+            wait_ms: Some(q.total_time_ms * share),
             tasks: None,
         }];
         {

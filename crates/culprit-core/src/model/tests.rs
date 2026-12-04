@@ -505,10 +505,10 @@ fn cached_plan_statistics_never_substitute_for_workload_variants() {
 fn a_snapshot_saved_in_another_format_is_refused_not_half_read() {
     let mut saved: serde_json::Value =
         serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
-    assert!(serde_json::from_value::<Snapshot>(saved.clone()).is_ok());
+    assert!(serde_json::from_value::<SnapshotDraft>(saved.clone()).is_ok());
     for format in [1, SNAPSHOT_FORMAT - 1] {
         saved["format"] = format.into();
-        let refused = serde_json::from_value::<Snapshot>(saved.clone()).unwrap_err().to_string();
+        let refused = serde_json::from_value::<SnapshotDraft>(saved.clone()).unwrap_err().to_string();
         assert!(refused.contains(&format!("saved by another version of Culprit (format {format})")), "{refused}");
     }
 }

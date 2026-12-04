@@ -1,7 +1,7 @@
 //! Snapshot consumers share native source admission and one exact, unambiguous workload-query binding.
 use super::{QueryCompilation, cases};
 use culprit_core::{
-    QueryStat, Snapshot, SourceOutcome,
+    QueryStat, SnapshotDraft as Snapshot, SourceOutcome,
     telemetry::{CompilationSnapshot, MssqlQueryCompilation},
 };
 

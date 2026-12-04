@@ -2,7 +2,7 @@
 use super::*;
 use crate::telemetry::PageServerReadSummary;
 
-pub(super) fn redact(snapshot: &mut Snapshot) -> crate::Result<()> {
+pub(super) fn redact(snapshot: &mut SnapshotDraft) -> crate::Result<()> {
     let mut malformed = false;
     if let Some(workload) = &mut snapshot.workload {
         for plan in workload.queries.iter_mut().flat_map(|query| &mut query.plans) {
@@ -23,7 +23,7 @@ mod tests {
     use super::*;
     use crate::telemetry::{NativeIdentity, PageServerReadAvailability, PageServerReadStatistics};
 
-    fn original() -> Snapshot {
+    fn original() -> SnapshotDraft {
         let mut snapshot: Snapshot =
             serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
         let plan = snapshot
@@ -48,7 +48,7 @@ mod tests {
         snapshot
     }
 
-    fn first_summary(snapshot: &Snapshot) -> &PageServerReadSummary {
+    fn first_summary(snapshot: &SnapshotDraft) -> &PageServerReadSummary {
         snapshot
             .workload
             .as_ref()

@@ -855,7 +855,7 @@ mod tests {
             mechanism: None,
             category: "Lock".into(),
             wait_type: None,
-            wait_ms: 4000.0,
+            wait_ms: Some(4000.0),
             tasks: None,
         }];
         let rendered = render_fixture_report(&data).unwrap();

@@ -247,7 +247,7 @@ fn load_or_empty_snapshot(
     engine: &culprit_core::EngineId,
     db: &str,
     format: Format,
-) -> Result<culprit_core::Snapshot> {
+) -> Result<culprit_core::SnapshotDraft> {
     if matches!(format, Format::Sarif) {
         if let Some(path) = path {
             culprit_workspace::reports::validate_analysis_file(path)?;
@@ -258,7 +258,7 @@ fn load_or_empty_snapshot(
         return Ok(ws.analyze_file(p)?.snapshot);
     }
     let engine = ws.roster().require(engine)?;
-    Ok(culprit_core::Snapshot {
+    Ok(culprit_core::SnapshotDraft {
         observations: Vec::new(),
         format: culprit_core::SNAPSHOT_FORMAT,
         id: "offline-triage".into(),

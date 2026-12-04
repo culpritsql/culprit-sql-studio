@@ -65,10 +65,32 @@ pub struct FindingFacts {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub fix_kind: Option<FixActionKind>,
+    /// Dashboard tile signal slot this finding headlines, eliminating check-ID string switches in `views/dashboard/`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub signal_slot: Option<DashboardSignalSlot>,
     /// Whether this finding concerns where a query's plan spends its work (so brief/export views may fall back to the
     /// plan's working step when no explicit `plan_node` is pinned).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub focuses_plan_view: bool,
+}
+
+/// Dashboard signal tile slot headlined by a finding.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub enum DashboardSignalSlot {
+    Deadlocks,
+    SlowStorage,
+    HeldCleanup,
+    ConnectionChurn,
+    ReplicaLag,
+    LoggedErrors,
+    FailingQuery,
+    OperationalHealth,
+    #[serde(rename = "click-house-health")]
+    ColumnarHealth,
 }
 
 /// How a finding's `impact.db_time_share` explains query elapsed time for `heavy-query` coverage.

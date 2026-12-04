@@ -1,5 +1,5 @@
 use super::*;
-use culprit_core::{Snapshot, telemetry::*};
+use culprit_core::{SnapshotDraft as Snapshot, telemetry::*};
 
 fn statistics() -> PageServerReadStatistics {
     PageServerReadStatistics {

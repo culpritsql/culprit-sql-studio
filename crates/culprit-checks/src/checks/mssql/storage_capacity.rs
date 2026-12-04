@@ -8,7 +8,7 @@ const CAPACITY_ATTENTION_PERCENT: u32 = 95;
 
 pub fn storage_capacity_info() -> CheckInfo {
     CheckInfo {
-        id: "storage-capacity".into(),
+        id: culprit_core::CheckId::parse("storage-capacity").expect("declared check ID"),
         title: t!("check.storage_capacity.info.title"),
         category: Category::Configuration,
         engines: vec![culprit_core::engine_ids::MSSQL],

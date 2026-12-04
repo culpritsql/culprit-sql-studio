@@ -256,7 +256,7 @@ fn shared_scope_and_original_native_bounds_must_match_the_actual_capture_not_an_
 #[test]
 fn sharing_a_shared_page_snapshot_redacts_resource_authority_and_rebinds_identities_idempotently() {
     let roster = culprit_portable_roster::builtin_roster();
-    let mut original: crate::Snapshot =
+    let mut original: crate::SnapshotDraft =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();
     let mut pages = snapshot();
@@ -498,7 +498,7 @@ fn primary_file_database_epoch_qualifiers_cannot_be_substituted_without_rebindin
 #[test]
 fn sharing_primary_file_witnesses_keeps_structural_facts_and_redacts_native_authority_idempotently() {
     let roster = culprit_portable_roster::builtin_roster();
-    let mut original: crate::Snapshot =
+    let mut original: crate::SnapshotDraft =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();
     let mut pages = snapshot();
@@ -541,7 +541,7 @@ fn sharing_primary_file_witnesses_keeps_structural_facts_and_redacts_native_auth
 fn sharing_cannot_launder_a_primary_file_witness_after_its_basis_was_swapped() {
     let roster = culprit_portable_roster::builtin_roster();
     for basis in [PageTargetIdentityBasis::DatabaseIncarnation, PageTargetIdentityBasis::LocalDatabaseFileEpoch] {
-        let mut original: crate::Snapshot =
+        let mut original: crate::SnapshotDraft =
             serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
                 .unwrap();
         let mut row = primary_file_observation(PageWaitTargetKind::Pfs);

@@ -3,7 +3,7 @@
 use crate::facts::EngineFact;
 use crate::operations::ClusterHealth;
 use crate::telemetry::*;
-use crate::{MeasurementScope, Observation, ObservationBody, Result, Snapshot, source_id};
+use crate::{MeasurementScope, Observation, ObservationBody, Result, SnapshotDraft as Snapshot, source_id};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 

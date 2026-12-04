@@ -111,7 +111,7 @@ fn body_completion_native_partial_and_duplicate_component_identity_are_independe
 #[test]
 fn snapshot_sharing_withholds_private_component_topology_and_keeps_the_explicit_gap() {
     let roster = culprit_portable_roster::builtin_roster();
-    let mut snapshot: crate::Snapshot =
+    let mut snapshot: crate::SnapshotDraft =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();
     let description = source();

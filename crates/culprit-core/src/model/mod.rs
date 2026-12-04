@@ -13,6 +13,8 @@ mod server;
 mod session_action;
 #[cfg(all(test, feature = "telemetry"))]
 mod snapshot_admission_tests;
+#[cfg(feature = "telemetry")]
+mod snapshot_pair;
 #[cfg(all(test, feature = "telemetry"))]
 mod tests;
 #[cfg(feature = "telemetry")]
@@ -23,7 +25,10 @@ pub use culprit_model::{
     Ability, Capability, CapabilityAction, Engine, EngineAbilities, EngineId, IndexState, MissingCapability, wire_name,
 };
 pub use culprit_model::{SessionAction, session_number};
+pub use culprit_model::{SnapshotBase, SnapshotBaseFields};
 pub use server::{ServerInfo, version_at_least};
+#[cfg(feature = "telemetry")]
+pub use snapshot_pair::{IndexNative, Snapshot, SnapshotNative, TableNative};
 
 #[cfg(feature = "telemetry")]
 pub use session_action::{SessionActionOutcome, SessionActionRequest, SessionActionRoute, SessionActionTarget};
@@ -317,15 +322,7 @@ mod telemetry_model {
         }
     }
 
-    #[derive(Serialize, Deserialize, TS, Clone, Debug)]
-    #[ts(export)]
-    #[derive(crate::EngineOwners)]
-    pub struct IndexFilterFacts {
-        pub fingerprint: String,
-        pub matching_queries: Vec<String>,
-        // Only column names and redacted values; positive coverage is retained separately by statement identity.
-        pub equalities: Option<Vec<(String, String)>>,
-    }
+    pub use culprit_model::catalog::IndexFilterFacts;
 
     pub use culprit_model::catalog::ColumnInfo;
 
@@ -340,8 +337,34 @@ mod telemetry_model {
         pub mechanism: Option<crate::telemetry::WaitMechanism>,
         pub category: String,
         pub wait_type: Option<String>,
-        pub wait_ms: f64,
+        pub wait_ms: Option<f64>,
         pub tasks: Option<f64>,
+    }
+
+    impl WaitStat {
+        pub fn measured_wait_ms(&self) -> Option<f64> {
+            self.wait_ms.filter(|ms| ms.is_finite() && *ms >= 0.0)
+        }
+
+        pub fn compare_duration(&self, other: &Self) -> std::cmp::Ordering {
+            match (self.measured_wait_ms(), other.measured_wait_ms()) {
+                (Some(left), Some(right)) => left.total_cmp(&right),
+                (Some(_), None) => std::cmp::Ordering::Greater,
+                (None, Some(_)) => std::cmp::Ordering::Less,
+                (None, None) => std::cmp::Ordering::Equal,
+            }
+        }
+    }
+
+    impl culprit_model::waits::RecordedWait for WaitStat {
+        fn class(&self) -> Option<crate::telemetry::WaitClass> {
+            crate::waits::known_category_key(&self.category)
+                .and_then(|key| crate::telemetry::WaitClass::ALL.iter().copied().find(|class| class.key() == key))
+        }
+
+        fn duration_ms(&self) -> Option<f64> {
+            self.measured_wait_ms()
+        }
     }
 
     /// The setting a provider adds when the connection reached a replica (a readable secondary, a standby, a replicating
@@ -436,10 +459,11 @@ mod telemetry_model {
     pub use culprit_model::CollectorNote;
 
     #[derive(Serialize, Deserialize, TS, Clone, Debug)]
-    #[ts(export)]
+    #[ts(export, rename = "Snapshot")]
+    #[serde(remote = "SnapshotDraft")]
     #[derive(crate::EngineOwners)]
     #[engine_owners(owner = Self::admission_owner, validate = Self::validate_admission_identity)]
-    pub struct Snapshot {
+    pub struct SnapshotDraft {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         pub observations: Vec<crate::Observation>,
         #[serde(with = "current_format")]
@@ -510,7 +534,7 @@ mod telemetry_model {
         pub identity: Option<crate::measurement::DatabaseIdentity>,
     }
 
-    impl Snapshot {
+    impl SnapshotDraft {
         fn admission_owner(&self) -> Option<crate::EngineId> {
             Some(self.server.engine.clone())
         }

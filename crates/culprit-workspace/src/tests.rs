@@ -208,7 +208,7 @@ impl Provider for Sessions {
     async fn probe(&self) -> Result<ServerInfo> {
         Err(Error::new(ErrorCode::Unsupported, "test double"))
     }
-    async fn snapshot(&self, _: &str, _: &SnapshotOptions) -> Result<culprit_core::Snapshot> {
+    async fn snapshot(&self, _: &str, _: &SnapshotOptions) -> Result<culprit_core::SnapshotDraft> {
         Err(Error::new(ErrorCode::Unsupported, "test double"))
     }
     async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {

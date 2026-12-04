@@ -6,7 +6,8 @@ use std::collections::HashSet;
 
 use culprit_core::{
     AdviceQuery, CandidateSource, Capability, CleanupKind, EngineAccess, IndexAdvice, IndexCandidate, IndexCleanup,
-    MergedRequest, Profile, QueryStat, Report, Snapshot, SubjectKind, TableAdvice, TableAdviceKind, format, t,
+    MergedRequest, Profile, QueryStat, Report, SnapshotDraft as Snapshot, SubjectKind, TableAdvice, TableAdviceKind,
+    format, t,
 };
 
 use crate::indexes::{asking_queries, backs_foreign_key, is_unused_in, same_keys, writes_per_day};

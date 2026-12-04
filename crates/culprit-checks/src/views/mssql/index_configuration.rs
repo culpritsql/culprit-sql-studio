@@ -2,7 +2,7 @@
 use super::table_catalog::MssqlCatalogEvidence;
 use culprit_core::{
     IndexConfigurationEntry, IndexConfigurationField, IndexConfigurationReport, PartitionConfigurationEntry, Result,
-    Snapshot, SourceOutcome, SourceState, format, key, locate_error, source_id, t, telemetry::*,
+    SnapshotDraft as Snapshot, SourceOutcome, SourceState, format, key, locate_error, source_id, t, telemetry::*,
 };
 const MAX_ENTRIES: usize = 64;
 const MAX_PARTITIONS: usize = 16;

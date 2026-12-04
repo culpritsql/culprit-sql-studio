@@ -1,7 +1,7 @@
 //! Catalog identity checks for automatic SQL. Diagnostic lookup belongs to the individual lint rules.
 
 use culprit_core::dialect::{CatalogIdentifier, GrammarProfile, catalog_identifier_parts_for_grammar};
-use culprit_core::{IndexStat, Snapshot, TableStat};
+use culprit_core::{IndexStat, SnapshotDraft as Snapshot, TableStat};
 
 use super::rewrite::SourceName;
 

@@ -10,8 +10,8 @@ use std::{
 };
 
 use culprit_core::{
-    Check, CollectorNote, ErrorCode, PopulationSnapshots, Provider, Report, Result, RuntimePopulationCatalog, Snapshot,
-    SnapshotOptIn, SnapshotOptions,
+    Check, CollectorNote, ErrorCode, PopulationSnapshots, Provider, Report, Result, RuntimePopulationCatalog,
+    SnapshotDraft as Snapshot, SnapshotOptIn, SnapshotOptions,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -267,13 +267,15 @@ impl CollectedPopulationScan {
         self,
         routes: crate::connection::RouteStore,
         route: crate::connection::SavedRoute,
+        config: PathBuf,
+        secrets: Arc<dyn crate::secrets::SecretStore>,
     ) -> Result<PopulationReports> {
         crate::RequestOperation::expect_reports(1 + self.populations.len());
         crate::run_blocking(move || {
-            let requested = self.requested.prepare()?;
+            let requested = self.requested.prepare(&config, secrets.as_ref())?;
             let mut populations = Vec::with_capacity(self.populations.len());
             for population in self.populations {
-                let prepared = population.prepare();
+                let prepared = population.prepare(&config, secrets.as_ref());
                 let failed = prepared.is_err();
                 populations.push(prepared);
                 if failed {
@@ -308,8 +310,9 @@ fn record_unreported_optional_sources_in(
         let source = opt_in.fallback_source();
         let reason = culprit_core::message!("provider.optional_source.unreported");
         snapshot.notes.push(CollectorNote::recorded(source, reason.clone()));
+        let source = culprit_model::SourceId::parse(source).expect("optional source ID is registered");
         snapshot.sources.push(SourceOutcome {
-            source: source.into(),
+            source,
             state: SourceState::Unavailable,
             reason: Some(culprit_core::LocalizedText::new(reason)),
         });
@@ -377,9 +380,14 @@ pub(crate) struct CollectedScan {
     collection: culprit_core::CollectionProvenance,
 }
 impl CollectedScan {
-    fn prepare(self) -> Result<PreparedScan> {
+    fn prepare(self, config: &std::path::Path, store: &dyn crate::secrets::SecretStore) -> Result<PreparedScan> {
         let Self { dir, checks, roster, engine, mut snapshot, recorded, previous, collection } = self;
+        culprit_core::ResolvedSnapshot::open(&snapshot, &roster, engine)?;
+        // The settled original and its receipts keep the bytes authenticated by the reader.
         let collected = snapshot.clone();
+        crate::redaction_ingress::stamp_snapshot(&mut snapshot, config, store)?;
+        let checked = culprit_core::Snapshot::try_from(snapshot)?;
+        let mut snapshot = checked.into_draft()?;
         let recorded_evidence = recorded.clone();
         let previous = previous
             .filter(|p| p.id != snapshot.id)

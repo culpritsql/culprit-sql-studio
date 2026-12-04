@@ -2,7 +2,9 @@
 //! measures, and the sentence under each category. Its words come from the language catalog (locales/en.json); these
 //! tests hold the English to what it said when it wrote it in code.
 
-use culprit_core::{Capability, Platform, Signal, SignalScope, SignalUnit, Snapshot, WaitStat, WaitsReport};
+use culprit_core::{
+    Capability, Platform, Signal, SignalScope, SignalUnit, SnapshotDraft as Snapshot, WaitStat, WaitsReport,
+};
 
 fn snapshot(name: &str) -> Snapshot {
     let text =
@@ -15,7 +17,13 @@ fn snapshot(name: &str) -> Snapshot {
 }
 
 fn wait(category: &str, ms: f64) -> WaitStat {
-    WaitStat { mechanism: None, category: category.into(), wait_type: Some(category.into()), wait_ms: ms, tasks: None }
+    WaitStat {
+        mechanism: None,
+        category: category.into(),
+        wait_type: Some(category.into()),
+        wait_ms: Some(ms),
+        tasks: None,
+    }
 }
 
 /// Everything the report says in words, one line a part.
@@ -60,7 +68,7 @@ fn sql_server_categories_say_what_their_queries_did() {
     same(
         &said(
             &{
-                let snapshot: &culprit_core::Snapshot = &s;
+                let snapshot: &culprit_core::SnapshotDraft = &s;
                 let roster =
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -98,7 +106,7 @@ fn sql_server_categories_say_what_else_their_numbers_show() {
     same(
         &said(
             &{
-                let snapshot: &culprit_core::Snapshot = &s;
+                let snapshot: &culprit_core::SnapshotDraft = &s;
                 let roster =
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -133,7 +141,7 @@ compilation: Inspect compilation counts, plan reuse and native cache evidence be
     same(
         &said(
             &{
-                let snapshot: &culprit_core::Snapshot = &s;
+                let snapshot: &culprit_core::SnapshotDraft = &s;
                 let roster =
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -158,7 +166,7 @@ fn sql_server_totals_say_why_they_are_not_per_query() {
     let note = |s: &Snapshot| {
         said(
             &{
-                let snapshot: &culprit_core::Snapshot = s;
+                let snapshot: &culprit_core::SnapshotDraft = s;
                 let roster =
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -224,7 +232,7 @@ fn sql_server_totals_report_unknown_query_store_state_without_enable_advice() {
             .into();
         let saved = serde_json::to_string(&s).unwrap();
         let report = {
-            let snapshot: &culprit_core::Snapshot = &serde_json::from_str(&saved).unwrap();
+            let snapshot: &culprit_core::SnapshotDraft = &serde_json::from_str(&saved).unwrap();
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -270,7 +278,7 @@ fn sql_server_totals_require_observed_capture_off_before_giving_configuration_ad
             }];
             assert_eq!(
                 {
-                    let snapshot: &culprit_core::Snapshot = &s;
+                    let snapshot: &culprit_core::SnapshotDraft = &s;
                     let roster =
                         culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                     let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -304,7 +312,7 @@ fn sql_server_totals_require_query_wait_coverage_before_reporting_no_waits() {
     let totals = "These are server totals since startup and can't be tied to queries.";
     assert_eq!(
         {
-            let snapshot: &culprit_core::Snapshot = &s;
+            let snapshot: &culprit_core::SnapshotDraft = &s;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -334,7 +342,7 @@ fn sql_server_totals_require_query_wait_coverage_before_reporting_no_waits() {
         });
         assert_eq!(
             {
-                let snapshot: &culprit_core::Snapshot = &s;
+                let snapshot: &culprit_core::SnapshotDraft = &s;
                 let roster =
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -358,7 +366,7 @@ fn postgres_says_where_its_timing_comes_from() {
     s.waits = vec![wait("IO", 1000.0)];
     let mut out = vec![said(
         &{
-            let snapshot: &culprit_core::Snapshot = &s;
+            let snapshot: &culprit_core::SnapshotDraft = &s;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -369,7 +377,7 @@ fn postgres_says_where_its_timing_comes_from() {
     set(&mut s, "track_io_timing", "off");
     out.push(said(
         &{
-            let snapshot: &culprit_core::Snapshot = &s;
+            let snapshot: &culprit_core::SnapshotDraft = &s;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -385,7 +393,7 @@ fn postgres_says_where_its_timing_comes_from() {
     };
     out.push(said(
         &{
-            let snapshot: &culprit_core::Snapshot = &s;
+            let snapshot: &culprit_core::SnapshotDraft = &s;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -396,7 +404,7 @@ fn postgres_says_where_its_timing_comes_from() {
     s.workload = None;
     out.push(said(
         &{
-            let snapshot: &culprit_core::Snapshot = &s;
+            let snapshot: &culprit_core::SnapshotDraft = &s;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -437,7 +445,7 @@ fn mysql_says_what_performance_schema_counts() {
     s.waits = vec![wait("Table IO", 900.0), wait("Lock", 100.0)];
     let mut out = vec![said(
         &{
-            let snapshot: &culprit_core::Snapshot = &s;
+            let snapshot: &culprit_core::SnapshotDraft = &s;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -448,7 +456,7 @@ fn mysql_says_what_performance_schema_counts() {
     s.pressure.get_or_insert_with(Default::default).uptime_hours = Some(5.0);
     out.push(said(
         &{
-            let snapshot: &culprit_core::Snapshot = &s;
+            let snapshot: &culprit_core::SnapshotDraft = &s;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -459,7 +467,7 @@ fn mysql_says_what_performance_schema_counts() {
     s.server.capabilities.retain(|c| *c != Capability::PerformanceSchema);
     out.push(said(
         &{
-            let snapshot: &culprit_core::Snapshot = &s;
+            let snapshot: &culprit_core::SnapshotDraft = &s;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -495,7 +503,7 @@ fn yugabyte_and_sqlite_say_what_they_keep() {
     s.waits = vec![wait("RPC", 100.0)];
     let mut out = vec![said(
         &{
-            let snapshot: &culprit_core::Snapshot = &s;
+            let snapshot: &culprit_core::SnapshotDraft = &s;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -508,7 +516,7 @@ fn yugabyte_and_sqlite_say_what_they_keep() {
     s.waits = vec![wait("Other", 100.0)];
     out.push(said(
         &{
-            let snapshot: &culprit_core::Snapshot = &s;
+            let snapshot: &culprit_core::SnapshotDraft = &s;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -562,7 +570,7 @@ fn sampled_activity_says_what_it_retained() {
     );
     let mut out = vec![said(
         &{
-            let snapshot: &culprit_core::Snapshot = &s;
+            let snapshot: &culprit_core::SnapshotDraft = &s;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -577,7 +585,7 @@ fn sampled_activity_says_what_it_retained() {
     );
     out.push(said(
         &{
-            let snapshot: &culprit_core::Snapshot = &s;
+            let snapshot: &culprit_core::SnapshotDraft = &s;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();

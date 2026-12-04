@@ -363,7 +363,7 @@ fn sharing_withholds_clerk_labels_but_keeps_an_explicit_repeatable_gap() {
     let mut original = snapshot();
     original.pressure.get_or_insert_with(Default::default).resource_counters = Some(vec![sample(0)]);
     let shared = {
-        let snapshot: &culprit_core::Snapshot = &original;
+        let snapshot: &culprit_core::SnapshotDraft = &original;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         culprit_core::redact::redact_snapshot_in(&culprit_core::ResolvedSnapshot::resolve(snapshot, &roster).unwrap())
             .unwrap()
@@ -374,7 +374,7 @@ fn sharing_withholds_clerk_labels_but_keeps_an_explicit_repeatable_gap() {
     assert_eq!(report.observed_rows, 0);
     assert!(report.entries.is_empty());
     let again = {
-        let snapshot: &culprit_core::Snapshot = &shared;
+        let snapshot: &culprit_core::SnapshotDraft = &shared;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         culprit_core::redact::redact_snapshot_in(&culprit_core::ResolvedSnapshot::resolve(snapshot, &roster).unwrap())
             .unwrap()

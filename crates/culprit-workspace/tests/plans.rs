@@ -297,7 +297,7 @@ fn compares_postgres_index_and_sequential_plans() {
     assert!(cross.headlines[0].contains("different engines"));
 }
 
-fn saved_plan<'a>(snapshot: &'a culprit_core::Snapshot, id: &str) -> &'a Plan {
+fn saved_plan<'a>(snapshot: &'a culprit_core::SnapshotDraft, id: &str) -> &'a Plan {
     let q = snapshot.workload.as_ref().unwrap().queries.iter().find(|q| q.id == id).expect("the statement");
     q.plan.as_ref().expect("its plan")
 }

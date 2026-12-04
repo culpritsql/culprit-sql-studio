@@ -576,7 +576,7 @@ mod tests {
         let text = std::fs::read_to_string(format!("{}/../../fixtures/mssql-demo.json", env!("CARGO_MANIFEST_DIR")))
             .expect("fixture");
         {
-            let snapshot: culprit_core::Snapshot = serde_json::from_str(&text).expect("snapshot");
+            let snapshot: culprit_core::SnapshotDraft = serde_json::from_str(&text).expect("snapshot");
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -1038,7 +1038,7 @@ mod tests {
         assert_eq!(d.top_queries.len(), 2);
         assert!(d.top_queries[0].total_ms >= d.top_queries[1].total_ms);
         let heaviest = {
-            let snapshot: &culprit_core::Snapshot = &r.snapshot;
+            let snapshot: &culprit_core::SnapshotDraft = &r.snapshot;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();

@@ -2,7 +2,7 @@
 use super::*;
 const MAX_COLUMNS: usize = 16;
 
-pub(super) fn configuration(snapshot: &culprit_core::Snapshot, index: &culprit_core::IndexStat) -> Option<Value> {
+pub(super) fn configuration(snapshot: &culprit_core::SnapshotDraft, index: &culprit_core::IndexStat) -> Option<Value> {
     if snapshot.server.engine != culprit_core::engine_ids::MSSQL {
         return None;
     }

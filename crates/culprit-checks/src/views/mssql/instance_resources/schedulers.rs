@@ -1,7 +1,7 @@
 //! Per-scheduler context is independent of the aggregate resource point and identifies no database cause.
 use culprit_core::{
     ResetMarker, Result, SchedulerEntry, SchedulerField, SchedulerFieldAvailability, SchedulerReport,
-    SchedulerUnqualifiedValue, Snapshot, SourceState, format, locate_error, t, telemetry::*,
+    SchedulerUnqualifiedValue, SnapshotDraft as Snapshot, SourceState, format, locate_error, t, telemetry::*,
 };
 use std::collections::BTreeSet;
 

@@ -4,7 +4,7 @@
 //! afternoon and stopped.
 
 use culprit_core::format::{epoch_seconds, iso_from_epoch};
-use culprit_core::{QueryTrend, Severity, Snapshot, Timeline, TimelineSource, WaitStat};
+use culprit_core::{QueryTrend, Severity, SnapshotDraft as Snapshot, Timeline, TimelineSource, WaitStat};
 
 fn fixture(name: &str) -> Snapshot {
     let text =
@@ -162,8 +162,13 @@ fn reads_that_waited_one_afternoon_and_stopped_are_said_by_when() {
     q.last_seen = Some("2026-10-11T14:19:10Z".into());
     q.total_time_ms = 71_698.8;
     q.mean_time_ms = q.total_time_ms / 3.0;
-    q.waits =
-        vec![WaitStat { mechanism: None, category: "Lock".into(), wait_type: None, wait_ms: 71_600.0, tasks: None }];
+    q.waits = vec![WaitStat {
+        mechanism: None,
+        category: "Lock".into(),
+        wait_type: None,
+        wait_ms: Some(71_600.0),
+        tasks: None,
+    }];
     w.total_time_ms = w.queries.iter().map(|q| q.total_time_ms).sum();
     let report = {
         let snapshot = s;

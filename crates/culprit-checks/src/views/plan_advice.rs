@@ -2,7 +2,7 @@
 //! visible when cheap or historical; urgency and executable changes require current supporting evidence.
 
 use crate::plan_presentation::PlanInput;
-use culprit_core::{CheckPlans, EngineAccess, Plan, QueryStat, Severity, Snapshot, t};
+use culprit_core::{CheckPlans, EngineAccess, Plan, QueryStat, Severity, SnapshotDraft as Snapshot, t};
 use culprit_plans::insights::{PlanInsight, PlanInsights};
 
 use crate::{indexes::*, support::*};
@@ -441,7 +441,7 @@ mod tests {
                     "{engine:?}"
                 );
                 let reading = {
-                    let snapshot: &culprit_core::Snapshot = &s;
+                    let snapshot: &culprit_core::SnapshotDraft = &s;
                     let plan: &culprit_core::Plan = p;
                     assert_eq!(snapshot.server.engine, plan.engine);
                     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
@@ -468,7 +468,7 @@ mod tests {
         let read = |s: &Snapshot| {
             let q = &s.queries()[0];
             {
-                let snapshot: &culprit_core::Snapshot = s;
+                let snapshot: &culprit_core::SnapshotDraft = s;
                 let plan: &culprit_core::Plan = q.plan.as_ref().unwrap();
                 assert_eq!(snapshot.server.engine, plan.engine);
                 let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
@@ -500,7 +500,7 @@ mod tests {
         });
         let q = &s.queries()[0];
         let reading = {
-            let snapshot: &culprit_core::Snapshot = &s;
+            let snapshot: &culprit_core::SnapshotDraft = &s;
             let plan: &culprit_core::Plan = q.plan.as_ref().unwrap();
             assert_eq!(snapshot.server.engine, plan.engine);
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
@@ -532,7 +532,7 @@ mod tests {
         let q = &s.queries()[0];
         assert!(
             {
-                let snapshot: &culprit_core::Snapshot = &s;
+                let snapshot: &culprit_core::SnapshotDraft = &s;
                 let plan: &culprit_core::Plan = q.plan.as_ref().unwrap();
                 assert_eq!(snapshot.server.engine, plan.engine);
                 let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
@@ -582,7 +582,7 @@ mod tests {
         });
         let q = &s.queries()[0];
         let reading = {
-            let snapshot: &culprit_core::Snapshot = &s;
+            let snapshot: &culprit_core::SnapshotDraft = &s;
             let plan: &culprit_core::Plan = q.plan.as_ref().unwrap();
             assert_eq!(snapshot.server.engine, plan.engine);
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
@@ -606,7 +606,7 @@ mod tests {
         s.indexes[0].filter = Some("is_deleted = 0".into());
         let q = &s.queries()[0];
         let reading = {
-            let snapshot: &culprit_core::Snapshot = &s;
+            let snapshot: &culprit_core::SnapshotDraft = &s;
             let plan: &culprit_core::Plan = q.plan.as_ref().unwrap();
             assert_eq!(snapshot.server.engine, plan.engine);
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
@@ -645,7 +645,7 @@ mod tests {
         }
         let q = &s.queries()[0];
         let found = {
-            let snapshot: &culprit_core::Snapshot = &s;
+            let snapshot: &culprit_core::SnapshotDraft = &s;
             let plan: &culprit_core::Plan = q.plan.as_ref().unwrap();
             assert_eq!(snapshot.server.engine, plan.engine);
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
@@ -682,7 +682,7 @@ mod tests {
         let q = &s.queries()[0];
         let mut p = q.plan.clone().unwrap();
         let insights = {
-            let snapshot: &culprit_core::Snapshot = &s;
+            let snapshot: &culprit_core::SnapshotDraft = &s;
             let plan: &culprit_core::Plan = &p;
             assert_eq!(snapshot.server.engine, plan.engine);
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
@@ -720,7 +720,7 @@ mod tests {
         });
         let q = &s.queries()[0];
         let found = {
-            let snapshot: &culprit_core::Snapshot = &s;
+            let snapshot: &culprit_core::SnapshotDraft = &s;
             let plan: &culprit_core::Plan = q.plan.as_ref().unwrap();
             assert_eq!(snapshot.server.engine, plan.engine);
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
@@ -783,7 +783,7 @@ mod tests {
         let q = &s.queries()[0];
         let mut plan = q.plan.clone().unwrap();
         let mut insight = {
-            let snapshot: &culprit_core::Snapshot = &s;
+            let snapshot: &culprit_core::SnapshotDraft = &s;
             let plan: &culprit_core::Plan = &plan;
             assert_eq!(snapshot.server.engine, plan.engine);
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
@@ -852,7 +852,7 @@ mod tests {
     fn read(s: &Snapshot) -> PlanInsights {
         let q = &s.queries()[0];
         {
-            let snapshot: &culprit_core::Snapshot = s;
+            let snapshot: &culprit_core::SnapshotDraft = s;
             let plan: &culprit_core::Plan = q.plan.as_ref().unwrap();
             assert_eq!(snapshot.server.engine, plan.engine);
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
@@ -1028,7 +1028,7 @@ note: Estimated plan: misestimates, spills, unused memory grants and uneven thre
         let q = &s.queries()[0];
         let mut plan = q.plan.clone().unwrap();
         let mut insight = {
-            let snapshot: &culprit_core::Snapshot = &s;
+            let snapshot: &culprit_core::SnapshotDraft = &s;
             let plan: &culprit_core::Plan = &plan;
             assert_eq!(snapshot.server.engine, plan.engine);
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();

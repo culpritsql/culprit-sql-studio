@@ -107,7 +107,7 @@ pub(crate) fn lock_waits(milliseconds: Option<f64>) -> Vec<WaitStat> {
             mechanism: None,
             category: "Lock".into(),
             wait_type: Some(LOCK_TIME_FIELD.into()),
-            wait_ms,
+            wait_ms: Some(wait_ms),
             tasks: None,
         })
         .into_iter()
@@ -454,7 +454,7 @@ pub fn periods(
     };
     let mut by_key: HashMap<String, QueryPeriods> = HashMap::new();
     let add = |stats: &mut Option<PeriodStats>, ms: f64| {
-        let mut one = PeriodStats::new(1.0, ms);
+        let mut one = PeriodStats::measured(1.0, ms);
         one.min_ms = Some(ms);
         one.max_ms = Some(ms);
         match stats {
@@ -485,8 +485,8 @@ pub fn periods(
             add(&mut recent_total, run.ms);
         }
     }
-    data.baseline_total = baseline_total.unwrap_or_else(|| PeriodStats::new(0.0, 0.0));
-    data.recent_total = recent_total.unwrap_or_else(|| PeriodStats::new(0.0, 0.0));
+    data.baseline_total = baseline_total.unwrap_or_else(|| PeriodStats::measured(0.0, 0.0));
+    data.recent_total = recent_total.unwrap_or_else(|| PeriodStats::measured(0.0, 0.0));
     // The log only covers the time since it was turned on (or last emptied).
     let since = logged_since.unwrap_or(b0);
     data.baseline_coverage = if b1 > b0 { ((b1 - since.max(b0)) / (b1 - b0)).clamp(0.0, 1.0) } else { 0.0 };
@@ -556,7 +556,7 @@ mod tests {
         );
         let q = &collected.workload.queries[0];
         assert_eq!(q.spread.as_ref().unwrap().lock_ms, Some(19.876));
-        assert_eq!(q.waits[0].wait_ms, 19.876);
+        assert_eq!(q.waits[0].wait_ms, Some(19.876));
         assert_eq!(q.waits[0].wait_type.as_deref(), Some("mysql.slow_log.lock_time"));
         assert_eq!(q.waits_coverage, None);
         assert_eq!(q.measured_wait_ms(WaitClass::Lock), None);

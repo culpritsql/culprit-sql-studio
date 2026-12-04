@@ -4,7 +4,7 @@ use culprit_core::operations::{LowSequenceHeadroom, SequenceCapacity};
 
 pub fn sequence_capacity_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
-        id: "sequence-capacity".into(),
+        id: culprit_core::CheckId::parse("sequence-capacity").expect("declared check ID"),
         title: t!("check.sequence_capacity.info.title"),
         category: Category::Maintenance,
         engines: engines.where_supported(|s| s.operational_signals),

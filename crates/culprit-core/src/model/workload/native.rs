@@ -22,15 +22,24 @@ pub struct QueryNative {
     pub direct_plan: Option<PlanAttachment>,
     pub history_plan: Option<PlanAttachment>,
     pub costs: Option<QueryCostsNative>,
+    pub wait_categories: BTreeMap<usize, String>,
     pub variant_page_server_reads: BTreeMap<usize, Box<PageServerReadSummary>>,
 }
 
 /// A native companion cannot be swapped between the captured plan slots of a query.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize, crate::EngineOwners)]
 #[serde(deny_unknown_fields)]
+#[engine_owners(owner = Self::owner)]
 pub struct PlanAttachment {
-    pub plan_id: String,
+    pub plan_id: Option<String>,
     pub facts: AnyNativePlan,
+}
+
+impl PlanAttachment {
+    fn owner(&self) -> Option<crate::EngineId> {
+        use culprit_model::plan::NativePlanFacts;
+        Some(self.facts.owner().clone())
+    }
 }
 
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize, crate::EngineOwners)]
@@ -65,7 +74,7 @@ impl WorkloadNative {
         };
         let attached = self.queries.get(&query).and_then(|row| row.plan(slot));
         let native = match attached {
-            Some(attached) if Some(attached.plan_id.as_str()) == id => Some(attached.facts.clone()),
+            Some(attached) if attached.plan_id.as_deref() == id => Some(attached.facts.clone()),
             Some(_) => return Err(invalid_slot()),
             None => None,
         };
@@ -90,6 +99,7 @@ impl WorkloadNative {
             let row = workload.queries.get(position).ok_or_else(invalid_slot)?;
             if (native.costs.is_some() && row.costs.is_none())
                 || native.variant_page_server_reads.keys().any(|slot| *slot >= row.plans.len())
+                || native.wait_categories.keys().any(|slot| *slot >= row.waits.len())
             {
                 return Err(invalid_slot());
             }

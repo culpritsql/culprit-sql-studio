@@ -2,7 +2,8 @@ use std::path::Path;
 
 use culprit_core::changes::epoch;
 use culprit_core::{
-    Capability, ChangeEvent, EventAction, EventKind, EventSource, IndexStat, MissingCapability, SizeBaseline, Snapshot,
+    Capability, ChangeEvent, EventAction, EventKind, EventSource, IndexStat, MissingCapability, SizeBaseline,
+    SnapshotDraft as Snapshot,
 };
 
 use super::{MAX_BACKFILL, SAME_TIME, events_traced, is_usage_reset, same_database};

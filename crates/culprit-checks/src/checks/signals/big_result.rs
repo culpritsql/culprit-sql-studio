@@ -5,7 +5,7 @@ use crate::evidence::{QueryMeasure, Requirement as Evidence};
 
 pub fn big_result_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
-        id: "big-result".into(),
+        id: culprit_core::CheckId::parse("big-result").expect("declared check ID"),
         title: t!("check.big_result.info.title"),
         category: Category::Queries,
         engines: engines.where_supported(|s| s.query_plans_or_regression),

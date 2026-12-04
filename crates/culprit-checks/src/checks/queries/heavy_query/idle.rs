@@ -283,10 +283,9 @@ pub(super) fn dominant_wait(q: &QueryStat) -> Option<DominantWait<'_>> {
     }
     q.waits
         .iter()
-        .filter(|w| {
-            w.wait_ms.is_finite() && w.wait_ms > 0.0 && w.wait_ms >= q.total_time_ms * MATERIAL_WAIT_RUNTIME_RATIO
-        })
         .filter_map(|w| {
+            let wait_ms =
+                w.measured_wait_ms().filter(|ms| *ms > 0.0 && *ms >= q.total_time_ms * MATERIAL_WAIT_RUNTIME_RATIO)?;
             let on = match wait_class(w)? {
                 WaitClass::Io => WaitOn::Storage,
                 WaitClass::Lock => WaitOn::Locks,
@@ -297,7 +296,7 @@ pub(super) fn dominant_wait(q: &QueryStat) -> Option<DominantWait<'_>> {
                 WaitClass::Compilation => WaitOn::Compilation,
                 _ => return None,
             };
-            Some(DominantWait { on, wait_ms: w.wait_ms, native_name: w.wait_type.as_deref() })
+            Some(DominantWait { on, wait_ms, native_name: w.wait_type.as_deref() })
         })
         .max_by(|a, b| a.wait_ms.total_cmp(&b.wait_ms))
 }
@@ -357,14 +356,14 @@ pub(in crate::checks::queries) fn idle_time(snapshot: &Snapshot, q: &QueryStat, 
         let top = q
             .waits
             .iter()
-            .filter(|w| {
-                w.wait_ms.is_finite()
-                    && w.wait_ms > 0.0
-                    && wait_class(w) != Some(WaitClass::Cpu)
-                    && w.wait_ms >= q.total_time_ms * IDLE_WAIT_RUNTIME_RATIO
+            .filter(|w| wait_class(w) != Some(WaitClass::Cpu))
+            .filter_map(|w| {
+                let ms =
+                    w.measured_wait_ms().filter(|ms| *ms > 0.0 && *ms >= q.total_time_ms * IDLE_WAIT_RUNTIME_RATIO)?;
+                Some((w, ms))
             })
-            .max_by(|a, b| a.wait_ms.total_cmp(&b.wait_ms));
-        let class = top.and_then(wait_class);
+            .max_by(|a, b| a.1.total_cmp(&b.1));
+        let class = top.and_then(|(wait, _)| wait_class(wait));
         let explains_idle = match class {
             Some(WaitClass::Lock | WaitClass::Network | WaitClass::Memory | WaitClass::Latch) => true,
             // These classes need their own diagnosis, not a guessed idle cause.
@@ -377,12 +376,12 @@ pub(in crate::checks::queries) fn idle_time(snapshot: &Snapshot, q: &QueryStat, 
             ) => return None,
             Some(_) | None => false,
         };
-        if let (true, Some(w), Some(class)) = (explains_idle, top, class) {
+        if let (true, Some((w, wait_ms)), Some(class)) = (explains_idle, top, class) {
             return Some(Idle {
                 shown: Shown::RecordedWait {
                     source: WaitSource::of(snapshot),
                     cpu_ms,
-                    wait_ms: w.wait_ms,
+                    wait_ms,
                     class,
                     native_name: w.wait_type.clone(),
                 },

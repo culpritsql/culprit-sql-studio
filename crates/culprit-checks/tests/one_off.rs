@@ -1,7 +1,7 @@
 //! A statement that ran once in the window is what happened, not a pattern to fix: the same on every engine and for
 //! every check that rests on how statements ran.
 
-use culprit_core::{Severity, Snapshot};
+use culprit_core::{Severity, SnapshotDraft as Snapshot};
 
 fn snapshot(name: &str) -> Snapshot {
     let text =

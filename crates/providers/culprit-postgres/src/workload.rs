@@ -77,7 +77,7 @@ fn query_stat(row: &crate::rows::Row) -> Result<QueryStat> {
             mechanism: None,
             category: "IO".into(),
             wait_type: Some(t!("provider.postgres.wait.data_files")),
-            wait_ms: ms,
+            wait_ms: Some(ms),
             tasks: None,
         });
     }

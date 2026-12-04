@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 
 use culprit_core::changes::epoch;
 use culprit_core::events::in_range;
-use culprit_core::{ChangeEvent, EventKind, Snapshot};
+use culprit_core::{ChangeEvent, EventKind, SnapshotDraft as Snapshot};
 
 use crate::{private_fs, reports};
 

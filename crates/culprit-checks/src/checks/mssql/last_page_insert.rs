@@ -9,7 +9,7 @@ const MIN_PAGE_LATCH_WAIT_MS: f64 = 10_000.0;
 
 pub fn last_page_insert_info() -> CheckInfo {
     CheckInfo {
-        id: "last-page-insert".into(),
+        id: culprit_core::CheckId::parse("last-page-insert").expect("declared check ID"),
         title: t!("check.last_page_insert.info.title"),
         category: Category::Indexes,
         engines: vec![culprit_core::engine_ids::MSSQL],

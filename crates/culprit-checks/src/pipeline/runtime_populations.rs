@@ -1,5 +1,5 @@
 //! A positive observed group remains usable without becoming a complete replica inventory or an absence claim.
-use culprit_core::{Snapshot, SourceOutcome, SourceState};
+use culprit_core::{SnapshotDraft as Snapshot, SourceOutcome, SourceState};
 
 pub(super) fn qualify(snapshot: &mut Snapshot) {
     let catalog = snapshot

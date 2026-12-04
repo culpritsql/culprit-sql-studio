@@ -7,7 +7,7 @@ use culprit_core::{CleanupEvidence, OpenTransaction};
 
 pub fn held_cleanup_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
-        id: "held-cleanup".into(),
+        id: culprit_core::CheckId::parse("held-cleanup").expect("declared check ID"),
         title: t!("check.held_cleanup.info.title"),
         category: Category::Maintenance,
         engines: engines.where_supported(|s| s.operational_signals),
@@ -28,7 +28,7 @@ check!(
 #[cfg(test)]
 pub(crate) fn held_cleanup(snapshot: &Snapshot) -> Vec<Finding> {
     {
-        let snapshot: &culprit_core::Snapshot = snapshot;
+        let snapshot: &culprit_core::SnapshotDraft = snapshot;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(

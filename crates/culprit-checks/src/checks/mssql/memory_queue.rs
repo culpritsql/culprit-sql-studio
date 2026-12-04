@@ -6,7 +6,7 @@ mod recorded;
 
 pub fn memory_queue_info() -> CheckInfo {
     CheckInfo {
-        id: "memory-queue".into(),
+        id: culprit_core::CheckId::parse("memory-queue").expect("declared check ID"),
         title: t!("check.memory_queue.info.title"),
         category: Category::Configuration,
         engines: vec![culprit_core::engine_ids::MSSQL],
@@ -31,7 +31,7 @@ check!(
 #[cfg(test)]
 pub(crate) fn memory_queue(snapshot: &Snapshot) -> Vec<Finding> {
     {
-        let snapshot: &culprit_core::Snapshot = snapshot;
+        let snapshot: &culprit_core::SnapshotDraft = snapshot;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
@@ -90,13 +90,18 @@ fn memory_queues(snapshot: &Snapshot, access: EngineAccess) -> Vec<MemoryQueue<'
     cases
 }
 fn aggregate_queues(snapshot: &Snapshot, access: EngineAccess) -> Vec<AggregateQueue> {
-    let total: f64 = snapshot.waits.iter().map(|w| w.wait_ms).sum();
-    let memory: f64 = snapshot.waits.iter().filter(|w| category_key(&w.category) == "memory").map(|w| w.wait_ms).sum();
-    let share = if total > 0.0 { memory / total } else { 0.0 };
+    let total = snapshot.waits.iter().map(|w| w.measured_wait_ms()).sum::<Option<f64>>();
+    let memory: f64 = snapshot
+        .waits
+        .iter()
+        .filter(|w| category_key(&w.category) == "memory")
+        .filter_map(|w| w.measured_wait_ms())
+        .sum();
+    let share = total.filter(|total| *total > 0.0).map(|total| memory / total);
     // A share needs an amount behind it: 6% of a few seconds of waiting over hours is nobody queueing.
     let (window, windowed) = waits_window(snapshot, access);
     let memory_per_hour = window.map(|h| memory / h);
-    let history = share >= 0.05 && memory_per_hour.is_some_and(|m| m >= MINUTE_MS);
+    let history = share.is_some_and(|share| share >= 0.05) && memory_per_hour.is_some_and(|m| m >= MINUTE_MS);
     // Memory grants alone (RESOURCE_SEMAPHORE), from the wait totals since the server started. The Memory category
     // also holds allocation waits (CMEMTHREAD, MEMORY_ALLOCATION_EXT), which no grant change helps.
     let grant_ms = signal(snapshot, culprit_core::signal_id::GRANT_WAIT_MS).unwrap_or(0.0);
@@ -115,7 +120,7 @@ fn aggregate_queues(snapshot: &Snapshot, access: EngineAccess) -> Vec<AggregateQ
     // Without Query Store's per-database waits, the totals are the instance's since it started: every database's.
     let shared = instance && !windowed;
     vec![AggregateQueue {
-        share,
+        share: share.unwrap_or_default(),
         memory_per_hour: memory_per_hour.unwrap_or(0.0),
         history,
         windowed,
@@ -131,7 +136,11 @@ fn aggregate_queues(snapshot: &Snapshot, access: EngineAccess) -> Vec<AggregateQ
         // don't say this database is the one waiting: Low.
         severity: if (seen_once && pending < 5.0) || (shared && pending <= 0.0) {
             Severity::Low
-        } else if history && windowed && share >= 0.2 && memory_per_hour.is_some_and(|m| m >= 10.0 * MINUTE_MS) {
+        } else if history
+            && windowed
+            && share.is_some_and(|share| share >= 0.2)
+            && memory_per_hour.is_some_and(|m| m >= 10.0 * MINUTE_MS)
+        {
             Severity::High
         } else {
             Severity::Medium

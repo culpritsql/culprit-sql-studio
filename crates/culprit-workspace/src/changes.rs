@@ -205,8 +205,8 @@ pub fn from_scans(history: &[Counters], baseline: &Period, recent: &Period) -> P
     if before.unknown_steps + after.unknown_steps > 0 {
         data.notes.push(t!("engine.changes.lower_bound"));
     }
-    data.baseline_total = PeriodStats::new(before.executions, before.time_ms);
-    data.recent_total = PeriodStats::new(after.executions, after.time_ms);
+    data.baseline_total = PeriodStats::measured(before.executions, before.time_ms);
+    data.recent_total = PeriodStats::measured(after.executions, after.time_ms);
 
     let meta_at = |i: usize, id: &str| -> Option<&QueryMeta> { points[i].1.meta.get(id) };
     // Scans that recorded no queries at all (statistics just reset, or nothing ran): a new query isn't "untracked", there
@@ -216,8 +216,8 @@ pub fn from_scans(history: &[Counters], baseline: &Period, recent: &Period) -> P
     let ids: BTreeSet<String> = before.queries.keys().chain(after.queries.keys()).cloned().collect();
     for id in ids {
         let known = |s: &Span| s.queries.get(&id).copied().flatten();
-        let b = known(&before).filter(|v| v[1] > 0.0).map(|v| PeriodStats::new(v[1], v[0]));
-        let r = known(&after).filter(|v| v[1] > 0.0).map(|v| PeriodStats::new(v[1], v[0]));
+        let b = known(&before).filter(|v| v[1] > 0.0).map(|v| PeriodStats::measured(v[1], v[0]));
+        let r = known(&after).filter(|v| v[1] > 0.0).map(|v| PeriodStats::measured(v[1], v[0]));
         let unknown_before = before.queries.get(&id).is_none_or(Option::is_none);
         let unknown_after = after.queries.get(&id).is_none_or(Option::is_none);
         let meta = latest_meta(&id, start, end);
@@ -397,8 +397,8 @@ mod tests {
         ];
         let (baseline, recent) = default_scan_periods(&history).unwrap();
         let data = from_scans(&history, &baseline, &recent);
-        assert_eq!(data.recent_total.mean_ms, 10.0);
-        assert!(data.recent_total.executions < 100.0, "{:?}", data.recent_total);
+        assert_eq!(data.recent_total.mean_ms, Some(10.0));
+        assert!(data.recent_total.executions.is_some_and(|runs| runs < 100.0), "{:?}", data.recent_total);
         assert!(data.notes.iter().any(|n| n.contains("lower bound")), "{:?}", data.notes);
     }
 
@@ -619,8 +619,8 @@ mod tests {
         let (baseline, recent) = default_scan_periods(&history).unwrap();
         let data = from_scans(&history, &baseline, &recent);
         assert_eq!(data.population, Some(NativeIdentity::new("7")));
-        assert_eq!(data.baseline_total.executions, 150.0);
-        assert_eq!(data.recent_total.executions, 400.0);
+        assert_eq!(data.baseline_total.executions, Some(150.0));
+        assert_eq!(data.recent_total.executions, Some(400.0));
         let changes = culprit_core::changes::compare_in(
             "shop",
             crate::fixture_admission::fixture_engine(engine_ids::POSTGRES),

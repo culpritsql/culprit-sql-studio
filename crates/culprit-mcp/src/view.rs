@@ -557,7 +557,7 @@ pub fn live(live: &LiveState) -> Value {
             "transaction_ms": s.transaction_ms.map(|v| round(v, 0)),
             "sql": s.sql.as_deref().map(|t| clip(t, TEXT_SHORT)),
         })).collect::<Vec<_>>(),
-        "waits": live.waits.iter().take(10).map(|w| json!({ "category": w.category, "type": w.wait_type, "ms": round(w.wait_ms, 0) })).collect::<Vec<_>>(),
+        "waits": live.waits.iter().take(10).map(|w| json!({ "category": w.category, "type": w.wait_type, "ms": w.measured_wait_ms().map(|ms| round(ms, 0)) })).collect::<Vec<_>>(),
     })
 }
 
@@ -1026,7 +1026,7 @@ mod tests {
         // MySQL costs the scan and not the filesort above it: the scan isn't "100%" of the work, nor the hottest step.
         let text = std::fs::read_to_string(format!("{}/../../fixtures/mysql-demo.json", env!("CARGO_MANIFEST_DIR")))
             .expect("fixture");
-        let snapshot: culprit_core::Snapshot = serde_json::from_str(&text).expect("snapshot");
+        let snapshot: culprit_core::SnapshotDraft = serde_json::from_str(&text).expect("snapshot");
         let plan =
             snapshot.workload.as_ref().and_then(|w| w.query("19bd4ff468839ea3")?.plan.clone()).expect("its plan");
         let view = PlanView::resolve(&plan, &culprit_portable_roster::builtin_roster()).unwrap();

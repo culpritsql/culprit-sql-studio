@@ -2,7 +2,7 @@
 
 use crate::facts::EngineFact;
 use crate::operations::SqliteFileHealth;
-use crate::{Observation, ObservationBody, Snapshot, source_id};
+use crate::{Observation, ObservationBody, SnapshotDraft as Snapshot, source_id};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 

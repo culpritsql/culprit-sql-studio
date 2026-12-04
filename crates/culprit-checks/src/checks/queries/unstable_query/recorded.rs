@@ -1,5 +1,5 @@
 use super::super::recorded_waits::{LockTotal, RecordedLocks, WaitSource};
-use culprit_core::{QueryStat, Snapshot, format, t, telemetry::WaitClass};
+use culprit_core::{QueryStat, SnapshotDraft as Snapshot, format, t, telemetry::WaitClass};
 
 /// Aggregate waits qualify an observation, not which calls were slow or whether their parameters mattered.
 pub(super) enum Recorded {

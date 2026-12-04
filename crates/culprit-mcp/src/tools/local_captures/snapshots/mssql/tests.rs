@@ -170,7 +170,7 @@ fn bounded_database_property_disclosure_retains_recorded_check_metadata_without_
         (Some("1900-01-01T00:00:00.000"), Some(culprit_core::t!("view.database_properties.checkdb_not_recorded"))),
         (None, None),
     ] {
-        let mut snapshot: culprit_core::Snapshot =
+        let mut snapshot: culprit_core::SnapshotDraft =
             serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
                 .unwrap();
         let mut point: DatabasePropertiesObservation = serde_json::from_str(include_str!(concat!(

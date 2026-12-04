@@ -1,4 +1,4 @@
-use culprit_core::{InstanceResourceReport, Snapshot, telemetry::*};
+use culprit_core::{InstanceResourceReport, SnapshotDraft as Snapshot, telemetry::*};
 pub(super) fn attach(
     snapshot: &Snapshot,
     current: Option<Box<InstanceResourceReport>>,

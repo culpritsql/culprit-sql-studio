@@ -322,7 +322,7 @@ fn built_in_refinement_treats_finding_ids_as_opaque() {
                     && info.requires.iter().all(|capability| s.server.has(*capability))
             })
             .flat_map(|check| {
-                let snapshot: &culprit_core::Snapshot = &s;
+                let snapshot: &culprit_core::SnapshotDraft = &s;
                 let roster =
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();

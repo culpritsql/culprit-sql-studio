@@ -5,7 +5,7 @@ use crate::queries::apply_impact;
 use crate::support::*;
 use culprit_core::{
     Actionability, Category, CheckInfo, Confidence, Finding, FindingRuntimeVariation, Fix, Metric, PlanVariant,
-    QueryStat, RuntimeDistribution, RuntimeQuantile, Snapshot, SubjectKind, Unit, format, t,
+    QueryStat, RuntimeDistribution, RuntimeQuantile, SnapshotDraft as Snapshot, SubjectKind, Unit, format, t,
 };
 use std::collections::BTreeSet;
 
@@ -22,7 +22,7 @@ pub(crate) const MIN_TAIL_RUNS: f64 = 3.0;
 
 pub fn parameter_sensitive_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
-        id: "parameter-sensitive".into(),
+        id: culprit_core::CheckId::parse("parameter-sensitive").expect("declared check ID"),
         title: t!("check.parameter_sensitive.info.title"),
         category: Category::Queries,
         engines: engines.where_supported(|_| true),

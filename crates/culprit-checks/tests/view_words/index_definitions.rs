@@ -1,4 +1,6 @@
-use culprit_core::{ChangeEvent, DriftItem, DriftKind, DriftPresence, EventAction, EventKind, IndexStat, Snapshot};
+use culprit_core::{
+    ChangeEvent, DriftItem, DriftKind, DriftPresence, EventAction, EventKind, IndexStat, SnapshotDraft as Snapshot,
+};
 
 use super::{names, snapshot};
 
@@ -92,7 +94,7 @@ fn index_changes(before: &Snapshot, after: &Snapshot) -> (Vec<DriftItem>, Vec<Ch
         )
     };
     let history = {
-        let snapshot: &culprit_core::Snapshot = after;
+        let snapshot: &culprit_core::SnapshotDraft = after;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_checks::history_diff::diff_in(
@@ -281,7 +283,7 @@ fn redacted_predicates_keep_each_views_legacy_display_comparison() {
     before.indexes[0].filter = Some("amount > 1".into());
     after.indexes[0].filter = Some("amount < 1".into());
     let mut shared_after = {
-        let snapshot: &culprit_core::Snapshot = &after;
+        let snapshot: &culprit_core::SnapshotDraft = &after;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         culprit_core::redact::redact_snapshot_in(&culprit_core::ResolvedSnapshot::resolve(snapshot, &roster).unwrap())
             .unwrap()

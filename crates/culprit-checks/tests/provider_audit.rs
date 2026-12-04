@@ -1,5 +1,7 @@
 use culprit_core::operations::*;
-use culprit_core::{Actionability, CheckStatus, CollectorNote, EngineId, FileKind, FileScope, Snapshot};
+use culprit_core::{
+    Actionability, CheckStatus, CollectorNote, EngineId, FileKind, FileScope, SnapshotDraft as Snapshot,
+};
 
 fn snapshot(engine: EngineId) -> Snapshot {
     let name = match engine.as_str() {

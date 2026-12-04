@@ -211,8 +211,8 @@ fn read_reference_changes_with_native_scope_and_clock_but_is_not_counter_continu
     assert_ne!(changed.read_key().unwrap(), key);
 }
 
-fn snapshot(read: CachedRuntimeRead) -> crate::Snapshot {
-    let mut snapshot: crate::Snapshot =
+fn snapshot(read: CachedRuntimeRead) -> crate::SnapshotDraft {
+    let mut snapshot: crate::SnapshotDraft =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();
     crate::facts::mssql::set_cached_runtime(&mut snapshot, Some(Box::new(read)));

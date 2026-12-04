@@ -378,7 +378,7 @@ fn everything_else_says_what_it_said() {
 }
 
 fn snapshot_with_sessions_issue(directory: &Path, also_docdb: bool) -> PathBuf {
-    let mut snapshot: culprit_core::Snapshot =
+    let mut snapshot: culprit_core::SnapshotDraft =
         serde_json::from_str(include_str!("../../../fixtures/postgres-demo.json")).unwrap();
     snapshot.workload = None;
     snapshot.pressure = None;

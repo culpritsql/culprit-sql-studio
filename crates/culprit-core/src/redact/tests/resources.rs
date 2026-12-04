@@ -19,7 +19,7 @@ fn measurement() -> ResourceMeasurement {
         }],
     }
 }
-fn snapshot() -> Snapshot {
+fn snapshot() -> SnapshotDraft {
     let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
     snapshot.resources = vec![ResourceSample::from_measurement(measurement())];
     snapshot

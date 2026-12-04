@@ -6,7 +6,7 @@ use culprit_core::t;
 
 pub fn unused_index_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
-        id: "unused-index".into(),
+        id: culprit_core::CheckId::parse("unused-index").expect("declared check ID"),
         title: t!("check.unused_index.info.title"),
         category: Category::Indexes,
         engines: engines.where_supported(|s| s.index_usage_or_filtered),
@@ -27,7 +27,7 @@ check!(
 #[cfg(test)]
 pub(crate) fn unused_index(snapshot: &Snapshot) -> Vec<Finding> {
     {
-        let snapshot: &culprit_core::Snapshot = snapshot;
+        let snapshot: &culprit_core::SnapshotDraft = snapshot;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(

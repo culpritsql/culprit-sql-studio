@@ -5,7 +5,8 @@
 
 use culprit_checks::history_diff::diff_in;
 use culprit_core::{
-    Capability, ChangeEvent, ConstraintIssue, ConstraintKind, EngineAccess, ForeignKey, Report, Setting, Snapshot,
+    Capability, ChangeEvent, ConstraintIssue, ConstraintKind, EngineAccess, ForeignKey, Report, Setting,
+    SnapshotDraft as Snapshot,
 };
 use culprit_workspace::history;
 

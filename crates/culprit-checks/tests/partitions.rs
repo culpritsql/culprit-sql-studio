@@ -1,7 +1,7 @@
 //! PostgreSQL partitions and operator classes: what the index checks judge at the parent, and which indexes on the same
 //! column serve different queries.
 
-use culprit_core::{ForeignKey, IndexStat, Snapshot, TableStat};
+use culprit_core::{ForeignKey, IndexStat, SnapshotDraft as Snapshot, TableStat};
 
 fn snapshot() -> Snapshot {
     let text = std::fs::read_to_string(format!("{}/../../fixtures/postgres-demo.json", env!("CARGO_MANIFEST_DIR")))

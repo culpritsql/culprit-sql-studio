@@ -1,7 +1,7 @@
 //! One informational interpretation of recorded selected-database properties; no configuration advice is inferred.
 use culprit_core::{
-    DatabasePropertiesReport, DatabasePropertyField, Result, Snapshot, SourceState, format, locate_error, t,
-    telemetry::*,
+    DatabasePropertiesReport, DatabasePropertyField, Result, SnapshotDraft as Snapshot, SourceState, format,
+    locate_error, t, telemetry::*,
 };
 
 mod origin;
