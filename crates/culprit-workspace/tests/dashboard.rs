@@ -51,7 +51,9 @@ fn recorded() -> LiveState {
 
 fn dashboard() -> Dashboard {
     let report: Report = serde_json::from_str(include_str!("../../../fixtures/pg-demo.report.json")).unwrap();
-    let mut dashboard = culprit_checks::dashboard(&report);
+    let roster = culprit_core::Roster::new([Engine::Postgres]).unwrap();
+    let admitted = culprit_workspace::resolve_report(&report, &roster).unwrap();
+    let mut dashboard = culprit_workspace::dashboard_report_in(&admitted).unwrap();
     dashboard.connection = "replayed".into();
     dashboard.report_id = "chosen-report".into();
     dashboard.coverage = Some("The selected report's coverage".into());

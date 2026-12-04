@@ -94,7 +94,8 @@ async fn retained_native_plans_open_offline_without_borrowing_current_catalog_or
         captured_plan: Some(cached),
     });
     let query = q.id.clone();
-    let report = culprit_checks::analyze(snapshot);
+    let engine = ws.roster().require(&Engine::Yugabyte).unwrap();
+    let report = culprit_checks::analyze_admitted(snapshot, &[], ws.roster(), engine).unwrap();
     culprit_workspace::reports::save(&ws.connection_reports_dir("native-cache"), &report).unwrap();
     let plan = ws.query_plan_at("native-cache", &query, Some("-123"), Some(&report.snapshot.id)).await.unwrap();
     assert!(plan.facts().constants_redacted && plan.facts().estimated_cost_unavailable);
@@ -137,7 +138,7 @@ async fn completion_uses_the_registered_catalog_and_retains_columns_when_a_suppl
     assert!(catalog.truncated);
 }
 
-struct Marker;
+struct Marker(Arc<culprit_core::Roster>);
 
 impl Check for Marker {
     fn info_in(&self, _engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
@@ -154,10 +155,11 @@ impl Check for Marker {
     fn run_in(
         &self,
         snapshot: &Snapshot,
-        _engine: culprit_core::EngineAccess,
+        engine: culprit_core::EngineAccess,
         _plans: culprit_core::CheckPlans<'_>,
     ) -> Vec<Finding> {
-        let report = culprit_checks::analyze(snapshot.clone());
+        let owner = engine.resolved().expect("the plug-in receives the admitted engine");
+        let report = culprit_checks::analyze_admitted(snapshot.clone(), &[], &self.0, owner).unwrap();
         let mut f = report.findings.into_iter().next().expect("the demo has findings");
         f.id = "acme.marker:demo".into();
         f.check = "acme.marker".into();
@@ -542,8 +544,8 @@ async fn a_plugged_in_provider_can_answer_shared_resources_with_captured_memory_
 #[test]
 fn plugged_in_checks_reach_listing_and_offline_analysis() {
     let home = temp_home("checks");
-    let ws =
-        Workspace::open_in(&home, std::sync::Arc::new(culprit_core::builtin_roster())).with_check(Arc::new(Marker));
+    let roster = Arc::new(culprit_core::Roster::new([Engine::Postgres]).unwrap());
+    let ws = Workspace::open_in(&home, roster.clone()).with_check(Arc::new(Marker(roster)));
     assert!(ws.checks().iter().any(|c| c.id == "acme.marker"));
     let report = ws.analyze_file(&fixture()).expect("analyze");
     assert!(report.findings.iter().any(|f| f.id == "acme.marker:demo"));
@@ -593,7 +595,8 @@ async fn testing_an_unsaved_connection_uses_its_provider_without_persisting_it()
 #[tokio::test]
 async fn a_plugged_in_provider_serves_a_full_scan() {
     let home = temp_home("provider");
-    let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_core::builtin_roster()))
+    let roster = Arc::new(culprit_core::Roster::new([Engine::Postgres]).unwrap());
+    let ws = Workspace::open_in(&home, roster.clone())
         .with_provider(
             Engine::Postgres,
             culprit_workspace::ProviderRegistration::new(
@@ -603,7 +606,7 @@ async fn a_plugged_in_provider_serves_a_full_scan() {
             )
             .unwrap(),
         )
-        .with_check(Arc::new(Marker));
+        .with_check(Arc::new(Marker(roster)));
     ws.add_connection(NewConnection {
         name: "replayed".into(),
         input: "postgres://reader@replay.invalid:5432/demo".into(),
@@ -697,16 +700,17 @@ async fn advice_and_fetched_plans_follow_the_selected_report_not_the_latest_poin
     let mut snapshot = recorded();
     snapshot.id = "20260828T120000.000Z".into();
     snapshot.connection = "replayed".into();
-    let selected = culprit_checks::analyze(snapshot.clone());
+    let owner = ws.roster().require(&Engine::Postgres).unwrap();
+    let selected = culprit_checks::analyze_admitted(snapshot.clone(), &[], ws.roster(), owner).unwrap();
     let q = selected.snapshot.queries().iter().find(|q| q.plan.is_some() && q.executions > 1.0).unwrap();
     let dir = ws.connection_reports_dir("replayed");
     culprit_workspace::reports::save(&dir, &selected).unwrap();
     snapshot.id = "20260828T130000.000Z".into();
     snapshot.workload = None;
-    let latest = culprit_checks::analyze(snapshot);
+    let latest = culprit_checks::analyze_admitted(snapshot, &[], ws.roster(), owner).unwrap();
     culprit_workspace::reports::save(&dir, &latest).unwrap();
     let actual = ws.index_advice_at("replayed", &selected.snapshot.id).unwrap();
-    let expected = ws.index_advice_for(selected.clone());
+    let expected = ws.index_advice_for_in(selected.clone()).unwrap();
     assert_eq!(serde_json::to_value(actual).unwrap(), serde_json::to_value(expected).unwrap());
     assert_ne!(
         serde_json::to_value(ws.index_advice("replayed").unwrap()).unwrap(),
