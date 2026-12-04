@@ -21,7 +21,7 @@ pub mod fingerprint;
 pub use culprit_model::{LocalizedText, catalog_key, error, format, i18n, key, locate_error, message, t};
 pub mod index_filter;
 pub mod io_accounting;
-#[cfg(all(test, feature = "telemetry"))]
+#[cfg(test)]
 mod label_tests;
 pub mod limits;
 pub mod measurement;
@@ -33,29 +33,21 @@ pub mod plan_format;
 pub mod plan_view;
 pub mod platform;
 pub mod provenance;
-#[cfg(feature = "telemetry")]
 pub mod read_adapter;
 pub mod redact;
 pub mod serialization;
 pub mod signals;
 pub mod sql;
-#[cfg(feature = "telemetry")]
-pub mod telemetry;
-#[cfg(not(feature = "telemetry"))]
-#[path = "portable_telemetry.rs"]
 pub mod telemetry;
 pub mod wait_resources;
 pub mod window;
 
 pub use actual::page_server_io::{PlanPageServerIo, PlanPageServerIoIssue, PlanPageServerMetric};
 pub use actual::{ActualSummary, NodeProgress, NodeRuntime, NodeState, self_times};
-#[cfg(feature = "telemetry")]
 pub use actual::{QueryProgress, SessionProgressContext};
 pub use changes::Period;
-#[cfg(feature = "telemetry")]
 pub use changes::{ChangeRequest, ChangeStatus, Changes, PeriodStats, PlanSwitch, QueryChange};
 pub use cloud::CloudProvider;
-#[cfg(feature = "telemetry")]
 pub use cloud::{CloudLimitKind, CloudPoint, CloudSeries, CloudSignals, CloudUnit, ThrottleEpisode, ThrottleKind};
 pub use connection::{
     AuthKind, ConnectionAttempt, ConnectionEndpoint, ConnectionSpec, ConnectionTransport, SshConfig,
@@ -71,7 +63,6 @@ pub use deadlock::{
     Deadlock, DeadlockFix, DeadlockFixKind, DeadlockPattern, DeadlockProcess, DeadlockReport, DeadlockResource,
     LockHolder,
 };
-#[cfg(feature = "telemetry")]
 pub use dialect::snapshot_table_ddls_for;
 pub use dialect::{Dialect, NewIndex, Online, TableDdl, TableDdlItem};
 pub use engines::{
@@ -83,7 +74,6 @@ pub use engines::{
     RosterBuildError,
 };
 pub use engines::{NativeEngineSpec, native_spec};
-#[cfg(feature = "telemetry")]
 pub use engines::{ResolvedReport, ResolvedSnapshot};
 pub use error::{Error, ErrorCode, ErrorDetail, Result};
 pub use finding::*;
@@ -94,7 +84,6 @@ pub use native_log_analysis::{
     ExtendedEventsBatch, ExtendedEventsFormat, ImportedEventDeadlock, ImportedEventLocation, NativeLogArtifact,
     NativeLogFormat, NativeLogIssue, NativeLogLimits, NativeLogProblem,
 };
-#[cfg(feature = "telemetry")]
 pub use native_log_analysis::{ImportedNativeEvents, NativeLogAnalysis};
 pub use plan::*;
 pub use plan_facts::{
@@ -105,13 +94,11 @@ pub use plan_facts::{
 pub use plan_format::PlanFormat;
 pub use plan_view::{PlanInsightShare, PlanOperatorView, PlanPageServerIoView, PlanView};
 pub use platform::Platform;
-#[cfg(feature = "telemetry")]
 pub use provenance::ReportEvidence;
 pub use provenance::{
     AnalysisExtension, AnalysisOrigin, AnalysisProvenance, AnalysisStage, BaselinePurpose, BaselineReference,
     CollectionProvenance, ComponentVersion, PipelineProvenance, ScanReference,
 };
-#[cfg(feature = "telemetry")]
 pub use signals::{
     ColumnHistogram, ConstraintIssue, ConstraintKind, ContentionBaseline, CountBaseline, EscalationBaseline, FileIo,
     FileKind, FileScope, FileWriteOperation, IndexContention, IndexEscalationCounts, IndexLockCounts, QueryCosts,
@@ -122,94 +109,50 @@ pub use telemetry::{FileSize, FileSizeLimit};
 pub use wait_resources::{ObservedWaitResource, WaitResourceKind};
 pub use window::{MAX_WINDOW_MINUTES, MINUTES_PER_DAY, parse_window, window_label};
 
-#[cfg(feature = "telemetry")]
 pub mod advice;
-#[cfg(feature = "telemetry")]
 pub mod blocking;
-#[cfg(feature = "telemetry")]
 pub mod catalog_projection;
-#[cfg(feature = "telemetry")]
 pub mod check;
-#[cfg(feature = "telemetry")]
 pub mod collected_analysis;
-#[cfg(feature = "telemetry")]
 pub mod collected_resource_analysis;
-#[cfg(feature = "telemetry")]
 mod collected_window;
-#[cfg(feature = "telemetry")]
 mod commit_pipeline;
-#[cfg(feature = "telemetry")]
 pub mod compilation;
-#[cfg(feature = "telemetry")]
 pub mod connection_outcomes;
-#[cfg(feature = "telemetry")]
 pub mod counter_rates;
-#[cfg(feature = "telemetry")]
 pub mod coverage;
-#[cfg(feature = "telemetry")]
 pub mod dashboard;
-#[cfg(feature = "telemetry")]
 pub mod derived_diagnosis;
-#[cfg(feature = "telemetry")]
 mod diagnostic_ancestry;
-#[cfg(feature = "telemetry")]
 pub mod digest;
-#[cfg(feature = "telemetry")]
 pub mod drift;
-#[cfg(feature = "telemetry")]
 pub mod events;
-#[cfg(feature = "telemetry")]
 pub mod facts;
-#[cfg(feature = "telemetry")]
 pub mod finding_facts;
-#[cfg(feature = "telemetry")]
 mod incident_read;
-#[cfg(feature = "telemetry")]
 pub mod local_capture_analysis;
-#[cfg(feature = "telemetry")]
 pub mod maintenance;
-#[cfg(feature = "telemetry")]
 pub mod memory_participants;
-#[cfg(feature = "telemetry")]
 pub mod observation;
-#[cfg(feature = "telemetry")]
 pub mod operations;
-#[cfg(feature = "telemetry")]
 pub mod posture;
-#[cfg(feature = "telemetry")]
 pub mod provider;
-#[cfg(feature = "telemetry")]
 mod provider_observation;
-#[cfg(feature = "telemetry")]
 mod published_resources;
-#[cfg(feature = "telemetry")]
 pub mod query_temporary_work;
-#[cfg(feature = "telemetry")]
 mod recipe_qualification;
-#[cfg(feature = "telemetry")]
 pub mod refinement;
-#[cfg(feature = "telemetry")]
 pub mod reports;
-#[cfg(feature = "telemetry")]
 pub mod runtime_distribution;
-#[cfg(feature = "telemetry")]
 pub mod runtime_population;
-#[cfg(feature = "telemetry")]
 mod source_acquisition;
-#[cfg(feature = "telemetry")]
 pub mod verification;
-#[cfg(feature = "telemetry")]
 pub mod waits;
-#[cfg(feature = "telemetry")]
 mod warehouse_artifact;
-#[cfg(feature = "telemetry")]
 mod warehouse_connection;
-#[cfg(feature = "telemetry")]
 mod warehouse_fleet;
-#[cfg(feature = "telemetry")]
 mod warehouse_window;
 
-#[cfg(feature = "telemetry")]
 mod telemetry_reexports {
     pub use crate::advice::*;
     pub use crate::blocking::{BlockNode, Blocking, BlockingChain, HeadKind, LockWait};
@@ -375,7 +318,6 @@ mod telemetry_reexports {
     pub use crate::warehouse_fleet::*;
     pub use crate::warehouse_window::*;
 }
-#[cfg(feature = "telemetry")]
 pub use telemetry_reexports::*;
 
 #[cfg(test)]

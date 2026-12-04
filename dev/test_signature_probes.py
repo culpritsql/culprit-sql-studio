@@ -134,7 +134,7 @@ class SignatureProbeTests(unittest.TestCase):
 
     def test_core_external_signatures(self):
         with current_check_dependencies(
-            "crates/culprit-core/Cargo.toml", "culprit_core", {"default", "locales", "telemetry"},
+            "crates/culprit-core/Cargo.toml", "culprit_core", {"default", "locales"},
             additional=(MODEL_ARTIFACT, POSTGRES_ARTIFACT),
         ) as args:
             check_success("admitted public API", ADMITTED_CALLS, args)
@@ -276,7 +276,7 @@ class SignatureProbeTests(unittest.TestCase):
         with TemporaryDirectory() as temporary:
             log = Path(temporary) / "log.jsonl"
             library = Path(temporary) / "libculprit_core.rmeta"
-            features = {"default", "locales", "telemetry"}
+            features = {"default", "locales"}
             with self.assertRaisesRegex(ValueError, "missing Cargo artifact log"):
                 dependencies(log, "culprit_core")
             log.touch()
@@ -294,7 +294,7 @@ class SignatureProbeTests(unittest.TestCase):
 
             for incompatible in (
                 dict(artifact, profile=dict(artifact["profile"], opt_level="3")),
-                dict(artifact, features=["telemetry"]),
+                dict(artifact, features=["locales"]),
                 dict(artifact, target=dict(artifact["target"], kind=["bin"])),
             ):
                 write(incompatible)

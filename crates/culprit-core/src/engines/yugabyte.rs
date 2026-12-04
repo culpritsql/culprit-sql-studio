@@ -21,7 +21,6 @@ pub fn node_member(node: &str) -> Option<crate::telemetry::SharedResourceIdentit
     })
 }
 
-#[cfg(feature = "telemetry")]
 const ARCHIVE_PLACEHOLDERS: &[&str] = crate::source_id::archive_sources![
     crate::source_id::TABLES,
     crate::source_id::INDEXES,
@@ -46,11 +45,9 @@ impl NativeEngineSpec for Yugabyte {
         Some(&culprit_yugabyte_portable::PROFILE)
     }
 
-    #[cfg(feature = "telemetry")]
     fn archive_placeholder_sources(&self) -> &'static [&'static str] {
         ARCHIVE_PLACEHOLDERS
     }
-    #[cfg(feature = "telemetry")]
     fn snapshot_opt_in_sources(&self, opt_in: crate::SnapshotOptIn) -> &'static [&'static str] {
         use crate::{SnapshotOptIn::*, source_id};
 
@@ -69,7 +66,6 @@ impl NativeEngineSpec for Yugabyte {
         Some(super::postgres::EDITOR_CATALOG)
     }
 
-    #[cfg(feature = "telemetry")]
     fn operational_dashboard(&self) -> OperationalDashboard {
         OperationalDashboard::ReplicaLag {
             empty_status: crate::TileStatus::Unavailable,
@@ -77,7 +73,6 @@ impl NativeEngineSpec for Yugabyte {
         }
     }
 
-    #[cfg(feature = "telemetry")]
     fn missing_wait_evidence(&self) -> MissingWaitEvidence {
         MissingWaitEvidence::Unavailable {
             explanation: key!("view.dashboard.waits.yugabyte"),
@@ -85,7 +80,6 @@ impl NativeEngineSpec for Yugabyte {
         }
     }
 
-    #[cfg(feature = "telemetry")]
     fn native_wait_class(&self, native_type: &str) -> Option<crate::telemetry::WaitClass> {
         super::postgres::postgres_wait_class(self.native_wait_mechanism(native_type), native_type)
     }
@@ -112,7 +106,6 @@ impl NativeEngineSpec for Yugabyte {
         node_member(identity.qualifiers.get("node")?)
     }
 
-    #[cfg(feature = "telemetry")]
     fn statement_retries(
         &self,
         source: &str,
@@ -140,7 +133,6 @@ impl NativeEngineSpec for Yugabyte {
         )
     }
 
-    #[cfg(feature = "telemetry")]
     fn query_retries(
         &self,
         query: &crate::QueryStat,
@@ -163,7 +155,6 @@ impl NativeEngineSpec for Yugabyte {
         Some((member, counts))
     }
 
-    #[cfg(feature = "telemetry")]
     fn modify_existing_index(&self, change: &ExistingIndexChange<'_>) -> ExistingIndexAdvice {
         if !change.index.is_disabled {
             return change.separate_index(|| t!("common.widen_index.yugabyte", index = &change.index.name));
@@ -171,7 +162,6 @@ impl NativeEngineSpec for Yugabyte {
         change.restore(None, t!("common.bring_back.yugabyte", index = &change.index.name))
     }
 
-    #[cfg(feature = "telemetry")]
     fn wait_report_notes(
         &self,
         _snapshot: &crate::Snapshot,
@@ -181,12 +171,10 @@ impl NativeEngineSpec for Yugabyte {
         vec![t!("view.waits.note.yugabyte")]
     }
 
-    #[cfg(feature = "telemetry")]
     fn table_ddl_primary_key_columns(&self, pk: &crate::IndexStat, quote: &dyn Fn(&str) -> String) -> String {
         ysql_native_keys(pk, quote)
     }
 
-    #[cfg(feature = "telemetry")]
     fn table_ddl_table_suffix(&self, table: &crate::TableStat) -> String {
         let Some(native) = table.storage.as_ref().and_then(|s| s.docdb.as_ref()) else {
             return String::new();
@@ -200,13 +188,11 @@ impl NativeEngineSpec for Yugabyte {
         format!(" WITH (colocation = {}){split}", if native.colocated { "true" } else { "false" })
     }
 
-    #[cfg(feature = "telemetry")]
     fn table_ddl_leading_note(&self, table: &crate::TableStat) -> Option<crate::i18n::Message> {
         table.storage.as_ref().and_then(|s| s.docdb.as_ref()).map(|_| crate::message!("ui.schema_model.logical_ysql"))
     }
 }
 
-#[cfg(feature = "telemetry")]
 fn ysql_native_keys(index: &crate::IndexStat, quote: &dyn Fn(&str) -> String) -> String {
     let bare_column = |column: &str| {
         crate::model::strip_direction(column)

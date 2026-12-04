@@ -206,7 +206,7 @@ class BrowserCatalogTests(unittest.TestCase):
             (root / "en.json").write_text('{"browser.used": "Used", "native.only": "Native"}')
             source = root / "plan.rs"
             source.write_text('const USED: &str = key!("browser.used");\n'
-                              '#[cfg(feature = "telemetry")]\nconst NATIVE: &str = "native.only";')
+                              '#[cfg(feature = "native-profile")]\nconst NATIVE: &str = "native.only";')
             BOUNDARIES.verify_named_browser_catalog_keys(root, paths=[source.name])
             (root / "keys").write_text("browser.used\nnative.only\n")
             with self.assertRaisesRegex(RuntimeError, r"no reference in compiler inputs: native\.only"):
@@ -720,6 +720,54 @@ class DependencyBoundaryTests(unittest.TestCase):
                 with self.subTest(package=package, enabled=enabled), patch.object(BOUNDARIES, "tree_output", return_value=reply):
                     with self.assertRaisesRegex(RuntimeError, "non-English"):
                         BOUNDARIES.verify_english_wasm("", BOUNDARIES.WASM_TARGET)
+
+    def test_standalone_wasm_refuses_native_profile_unification(self):
+        for package in [BOUNDARIES.MODEL_PACKAGE, BOUNDARIES.ROSTER_PACKAGE, *sorted(BOUNDARIES.PORTABLE_ENGINE_PACKAGES)]:
+            graph = ["culprit-model v0.6.5|browser-catalog", f"{package} v0.6.5|native-profile"]
+            with self.subTest(package=package), patch.object(BOUNDARIES, "tree_output", return_value=graph):
+                with self.assertRaisesRegex(RuntimeError, r"standalone culprit-wasm enables native-profile"):
+                    BOUNDARIES.verify_english_wasm("", BOUNDARIES.WASM_TARGET)
+
+    def test_retired_telemetry_feature_rejects_declarations_and_requests(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / "Cargo.toml"
+            path.write_text('[workspace.dependencies]\ncoverage = { path = "crates/telemetry/coverage" }')
+            BOUNDARIES.verify_retired_telemetry_feature(root)
+            for text in (
+                '[features]\ntelemetry = []',
+                '[features]\ndefault = ["telemetry"]',
+                '[features]\nother = ["cover?/telemetry"]',
+                '[workspace.dependencies]\ncover = { path = "crates/cover", features = ["telemetry"] }',
+                '[target."cfg(unix)".dev-dependencies]\ncover = { features = ["telemetry"] }',
+            ):
+                with self.subTest(text=text):
+                    path.write_text(text)
+                    with self.assertRaisesRegex(RuntimeError, "Cargo.toml: retired telemetry Cargo feature"):
+                        BOUNDARIES.verify_retired_telemetry_feature(root)
+
+    def test_retired_telemetry_feature_rejects_rust_cfg_only(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / "crates/culprit-example/src/lib.rs"
+            path.parent.mkdir(parents=True)
+            path.write_text('#[cfg(feature = "native-profile")] mod native;\n'
+                            '// #[cfg(feature = "telemetry")]\n'
+                            'const TEXT: &str = r#"cfg!(feature = "telemetry")"#;')
+            BOUNDARIES.verify_retired_telemetry_feature(root)
+            for text in (
+                '#[cfg(not(feature = "telemetry"))] mod unused;',
+                '#![cfg(all(test, feature = "telemetry"))]',
+                '#[cfg_attr(feature = "telemetry", derive(Debug))] struct Example;',
+                'const ACTIVE: bool = cfg!(feature = "telemetry");',
+                '#[cfg(feature = r#"telemetry"#)] mod unused;',
+                '#[cfg(feature = /* retired */ "telemetry")] mod unused;',
+                r'#[cfg(feature = "teleme\u{74}ry")] mod unused;',
+            ):
+                with self.subTest(text=text):
+                    path.write_text(text)
+                    with self.assertRaisesRegex(RuntimeError, "lib.rs:1.*retired telemetry cfg"):
+                        BOUNDARIES.verify_retired_telemetry_feature(root)
 
     def test_subset_feature_must_be_on_the_wasm_model_only(self):
         for target in (None, BOUNDARIES.WASM_TARGET):
@@ -1954,14 +2002,14 @@ core_bridge = { package = "culprit-model", path = "../culprit-model" }
     def test_refuses_nested_feature_gated_guarded_update(self):
         self.write("engines/mssql/portable.rs", """
             use crate::profile::{Profile, PlanProfile};
-            #[cfg(feature = "telemetry")]
+            #[cfg(feature = "native-profile")]
             fn f() { Profile { plan: &PlanProfile { threshold: 1, ..base } } }
         """)
         with self.assertRaisesRegex(RuntimeError, "struct update on PlanProfile"):
             self.check(BOUNDARIES.verify_profile_literals)
 
     def test_refuses_default_derive(self):
-        self.write("profile.rs", '#[cfg_attr(feature = "telemetry", derive(Clone, Default))] pub struct Profile {}')
+        self.write("profile.rs", '#[cfg_attr(feature = "native-profile", derive(Clone, Default))] pub struct Profile {}')
         with self.assertRaisesRegex(RuntimeError, "Profile may not derive Default"):
             self.check(BOUNDARIES.verify_profile_literals)
 

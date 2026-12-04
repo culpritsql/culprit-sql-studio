@@ -10,7 +10,6 @@ const EDITOR_CATALOG: EditorCatalogQueries = EditorCatalogQueries {
     supplemental: None,
 };
 
-#[cfg(feature = "telemetry")]
 const ARCHIVE_PLACEHOLDERS: &[&str] = crate::source_id::archive_sources![
     reads::source_id::TABLES,
     reads::source_id::COLUMNS,
@@ -22,11 +21,9 @@ impl NativeEngineSpec for ClickHouse {
         Some(&culprit_clickhouse_portable::PROFILE)
     }
 
-    #[cfg(feature = "telemetry")]
     fn archive_placeholder_sources(&self) -> &'static [&'static str] {
         ARCHIVE_PLACEHOLDERS
     }
-    #[cfg(feature = "telemetry")]
     fn snapshot_opt_in_sources(&self, opt_in: crate::SnapshotOptIn) -> &'static [&'static str] {
         use crate::SnapshotOptIn::*;
 
@@ -45,22 +42,18 @@ impl NativeEngineSpec for ClickHouse {
         Some(EDITOR_CATALOG)
     }
 
-    #[cfg(feature = "telemetry")]
     fn operational_dashboard(&self) -> OperationalDashboard {
         OperationalDashboard::ClickHouseSystemTables
     }
 
-    #[cfg(feature = "telemetry")]
     fn missing_wait_evidence(&self) -> MissingWaitEvidence {
         MissingWaitEvidence::Unavailable { explanation: key!("core.engines.clickhouse.waits"), source: None }
     }
 
-    #[cfg(feature = "telemetry")]
     fn modify_existing_index(&self, _change: &ExistingIndexChange<'_>) -> ExistingIndexAdvice {
         ExistingIndexAdvice::Refused(t!("core.engines.clickhouse.sort_key"))
     }
 
-    #[cfg(feature = "telemetry")]
     fn table_ddl_captured_only(&self) -> Option<crate::i18n::Message> {
         Some(crate::message!("provider.clickhouse.ddl"))
     }

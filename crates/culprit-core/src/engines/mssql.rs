@@ -1,16 +1,11 @@
 //! SQL Server and Azure SQL.
 
 use super::*;
-#[cfg(feature = "telemetry")]
 use crate::Fix;
-#[cfg(feature = "telemetry")]
 mod execution_profile;
-#[cfg(feature = "telemetry")]
 mod performance_counters;
-#[cfg(feature = "telemetry")]
 use culprit_mssql_portable as portable;
 pub use culprit_mssql_portable::ID;
-#[cfg(feature = "telemetry")]
 pub(super) use portable::PRIMARY_PRODUCT;
 
 pub(super) struct Mssql;
@@ -24,7 +19,6 @@ const EDITOR_CATALOG: EditorCatalogQueries = EditorCatalogQueries {
     supplemental: None,
 };
 
-#[cfg(feature = "telemetry")]
 const ARCHIVE_PLACEHOLDERS: &[&str] = crate::source_id::archive_sources![
     crate::source_id::TABLES,
     crate::source_id::INDEXES,
@@ -127,11 +121,9 @@ impl NativeEngineSpec for Mssql {
         Some(&culprit_mssql_portable::PROFILE)
     }
 
-    #[cfg(feature = "telemetry")]
     fn archive_placeholder_sources(&self) -> &'static [&'static str] {
         ARCHIVE_PLACEHOLDERS
     }
-    #[cfg(feature = "telemetry")]
     fn snapshot_opt_in_sources(&self, opt_in: crate::SnapshotOptIn) -> &'static [&'static str] {
         use crate::telemetry::{
             INSTANCE_RESOURCES_SOURCE, MSSQL_AGENT_CONTEXT_SOURCE, MSSQL_AGENT_HISTORY_SOURCE, MSSQL_AGENT_JOBS_SOURCE,
@@ -156,7 +148,6 @@ impl NativeEngineSpec for Mssql {
         }
     }
 
-    #[cfg(feature = "telemetry")]
     fn snapshot_opt_in_has_evidence(&self, opt_in: crate::SnapshotOptIn, snapshot: &crate::Snapshot) -> bool {
         use crate::{SnapshotOptIn::*, facts::mssql};
         match opt_in {
@@ -185,12 +176,10 @@ impl NativeEngineSpec for Mssql {
         Some(EDITOR_CATALOG)
     }
 
-    #[cfg(feature = "telemetry")]
     fn execution_task_wait(&self, native_type: &str) -> Option<crate::telemetry::ExecutionTaskWaitKind> {
         execution_profile::wait_kind(native_type)
     }
 
-    #[cfg(feature = "telemetry")]
     fn commit_counter_kind(
         &self,
         source: &str,
@@ -200,7 +189,6 @@ impl NativeEngineSpec for Mssql {
         commit_pipeline::counter_kind(source, set, counter)
     }
 
-    #[cfg(feature = "telemetry")]
     fn commit_wait_stage(&self, native_type: &str) -> Option<crate::CommitPipelineStage> {
         commit_pipeline::wait_stage(native_type).or_else(|| match self.native_wait_mechanism(native_type) {
             Some(crate::telemetry::WaitMechanism::LogRateGovernance(component)) => {
@@ -210,7 +198,6 @@ impl NativeEngineSpec for Mssql {
         })
     }
 
-    #[cfg(feature = "telemetry")]
     fn operational_dashboard(&self) -> OperationalDashboard {
         OperationalDashboard::ReplicaLag {
             empty_status: crate::TileStatus::Good,
@@ -218,12 +205,10 @@ impl NativeEngineSpec for Mssql {
         }
     }
 
-    #[cfg(feature = "telemetry")]
     fn missing_wait_evidence(&self) -> MissingWaitEvidence {
         MissingWaitEvidence::WaitCounters
     }
 
-    #[cfg(feature = "telemetry")]
     fn normalize_native_settings_version(
         &self,
         format: crate::telemetry::NativeSettingsFormat,
@@ -246,18 +231,15 @@ impl NativeEngineSpec for Mssql {
         }
     }
 
-    #[cfg(feature = "telemetry")]
     fn performance_counters(&self) -> Option<&'static crate::telemetry::PerformanceCounterProfile> {
         Some(&performance_counters::PROFILE)
     }
 
-    #[cfg(feature = "telemetry")]
     fn client_result_output_wait_type(&self) -> Option<&'static str> {
         // https://learn.microsoft.com/troubleshoot/sql/database-engine/performance/troubleshoot-query-async-network-io
         Some("ASYNC_NETWORK_IO")
     }
 
-    #[cfg(feature = "telemetry")]
     fn native_wait_mechanism(&self, native_type: &str) -> Option<crate::telemetry::WaitMechanism> {
         use crate::telemetry::{LogRateGovernanceReason as Reason, WaitMechanism};
         if self.client_result_output_wait_type() == Some(native_type) {
@@ -278,7 +260,6 @@ impl NativeEngineSpec for Mssql {
         Some(WaitMechanism::LogRateGovernance(reason))
     }
 
-    #[cfg(feature = "telemetry")]
     fn native_wait_class(&self, native_type: &str) -> Option<crate::telemetry::WaitClass> {
         use crate::telemetry::{WaitClass, mssql_lock_wait_type};
         if let Some(mechanism) = self.native_wait_mechanism(native_type) {
@@ -323,7 +304,6 @@ impl NativeEngineSpec for Mssql {
         true
     }
 
-    #[cfg(feature = "telemetry")]
     fn modify_existing_index(&self, change: &ExistingIndexChange<'_>) -> ExistingIndexAdvice {
         let portable = &portable::PROFILE;
         let existing = change.index;
@@ -381,7 +361,6 @@ impl NativeEngineSpec for Mssql {
         })
     }
 
-    #[cfg(feature = "telemetry")]
     fn wait_report_notes(
         &self,
         snapshot: &crate::Snapshot,
@@ -453,15 +432,12 @@ impl NativeEngineSpec for Mssql {
 
 pub use culprit_mssql::query_store::QueryStoreReadMode;
 
-#[cfg(feature = "telemetry")]
 mod commit_pipeline;
 
-#[cfg(feature = "telemetry")]
 const MIN_NEVER_CHECKED_DB_AGE_DAYS: f64 = 14.0;
 
 /// Derive conservative `DBCC CHECKDB` age in days for SQL Server / Azure SQL Managed Instance writable primaries.
 /// Azure SQL Database manages physical page verification in cloud storage and reports `1900-01-01`, so it stays `None`.
-#[cfg(feature = "telemetry")]
 pub fn integrity_check_age_days(
     properties: &crate::telemetry::DatabasePropertiesObservation,
     is_azure_sql_database: bool,
@@ -486,7 +462,7 @@ pub fn integrity_check_age_days(
     crate::posture::conservative_offset_free_age_days(raw, &properties.observed_at)
 }
 
-#[cfg(all(test, feature = "telemetry"))]
+#[cfg(test)]
 mod posture_tests {
     use super::integrity_check_age_days;
     use crate::telemetry::{

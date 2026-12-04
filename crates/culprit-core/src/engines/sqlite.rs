@@ -3,7 +3,6 @@
 
 use super::*;
 
-#[cfg(feature = "telemetry")]
 use culprit_sqlite_portable as portable;
 
 pub(super) struct Sqlite;
@@ -30,7 +29,6 @@ fn virtual_columns(name: &str) -> String {
     )
 }
 
-#[cfg(feature = "telemetry")]
 const ARCHIVE_PLACEHOLDERS: &[&str] = &{
     const SOURCES: &[crate::Source] = culprit_sqlite_knowledge::reads::SOURCES;
     const OWNED_COUNT: usize = SOURCES.len() - 1;
@@ -52,7 +50,6 @@ const ARCHIVE_PLACEHOLDERS: &[&str] = &{
     )
 };
 
-#[cfg(feature = "telemetry")]
 const fn same_source_name(left: &[u8], right: &[u8]) -> bool {
     if left.len() != right.len() {
         return false;
@@ -72,11 +69,9 @@ impl NativeEngineSpec for Sqlite {
         Some(&culprit_sqlite_portable::PROFILE)
     }
 
-    #[cfg(feature = "telemetry")]
     fn archive_placeholder_sources(&self) -> &'static [&'static str] {
         ARCHIVE_PLACEHOLDERS
     }
-    #[cfg(feature = "telemetry")]
     fn snapshot_opt_in_sources(&self, opt_in: crate::SnapshotOptIn) -> &'static [&'static str] {
         use crate::{SnapshotOptIn::*, source_id};
 
@@ -95,7 +90,6 @@ impl NativeEngineSpec for Sqlite {
         Some(EDITOR_CATALOG)
     }
 
-    #[cfg(feature = "telemetry")]
     fn operational_dashboard(&self) -> OperationalDashboard {
         OperationalDashboard::ReplicaLag {
             empty_status: crate::TileStatus::Good,
@@ -103,12 +97,10 @@ impl NativeEngineSpec for Sqlite {
         }
     }
 
-    #[cfg(feature = "telemetry")]
     fn missing_wait_evidence(&self) -> MissingWaitEvidence {
         MissingWaitEvidence::Unavailable { explanation: key!("view.dashboard.waits.sqlite"), source: None }
     }
 
-    #[cfg(feature = "telemetry")]
     fn modify_existing_index(&self, change: &ExistingIndexChange<'_>) -> ExistingIndexAdvice {
         if !change.index.is_disabled {
             return change.separate_index(|| {
@@ -121,7 +113,6 @@ impl NativeEngineSpec for Sqlite {
         )
     }
 
-    #[cfg(feature = "telemetry")]
     fn compare_engine_observations(&self, previous: &crate::Snapshot, current: &mut crate::Snapshot) {
         let previous_wal = crate::facts::sqlite::file_health(previous).and_then(|p| p.wal_bytes);
         if let Some(sqlite) = crate::facts::sqlite::file_health_mut(current) {
@@ -133,7 +124,6 @@ impl NativeEngineSpec for Sqlite {
         }
     }
 
-    #[cfg(feature = "telemetry")]
     fn snapshot_baseline_reference<'a>(
         &self,
         snapshot: &'a crate::Snapshot,
@@ -141,7 +131,6 @@ impl NativeEngineSpec for Sqlite {
         crate::facts::sqlite::file_health(snapshot).and_then(|s| s.before.as_ref())
     }
 
-    #[cfg(feature = "telemetry")]
     fn table_ddl_skips_undefined_secondary_indexes(&self) -> bool {
         true
     }

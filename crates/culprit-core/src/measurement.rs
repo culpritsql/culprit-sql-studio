@@ -4,12 +4,10 @@
 
 use crate::WorkloadKind;
 use crate::{EngineId, Period, t};
-#[cfg(feature = "telemetry")]
 use crate::{Snapshot, Workload, format::epoch_seconds};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-#[cfg(feature = "telemetry")]
 fn counter_generation(value: &impl Serialize) -> Option<String> {
     use sha2::{Digest, Sha256};
     let encoded = serde_json::to_vec(value).ok()?;
@@ -261,7 +259,6 @@ pub struct MeasurementContext {
     pub reset: ResetMarker,
 }
 
-#[cfg(feature = "telemetry")]
 mod telemetry_measurement {
     use super::*;
 
@@ -871,5 +868,4 @@ mod telemetry_measurement {
     }
 }
 
-#[cfg(feature = "telemetry")]
 pub use telemetry_measurement::*;

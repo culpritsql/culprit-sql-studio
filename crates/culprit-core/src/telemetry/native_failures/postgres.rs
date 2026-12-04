@@ -164,7 +164,6 @@ impl PostgresLogFailureObservation {
             })
     }
 
-    #[cfg(feature = "telemetry")]
     pub(crate) fn redact(&mut self) {
         redact_statement(&mut self.statement);
         if let Some(graph) = &mut self.deadlock {
@@ -355,14 +354,12 @@ fn valid_statement(payload: &DefinitionPayload) -> bool {
             DefinitionPayload::Unavailable { .. } => true,
         }
 }
-#[cfg(feature = "telemetry")]
 fn redact_statement(payload: &mut DefinitionPayload) {
     if let DefinitionPayload::Available { text, .. } = payload {
         *payload = DefinitionPayload::sql_with_grammar(text, crate::engines::native_policy::postgres().grammar());
     }
 }
 
-#[cfg(feature = "telemetry")]
 native_failure_snapshot!(
     PostgresLogFailuresSnapshot,
     PostgresLogFailureObservation,
@@ -370,7 +367,7 @@ native_failure_snapshot!(
     |_| {}
 );
 
-#[cfg(all(test, feature = "telemetry"))]
+#[cfg(test)]
 mod tests {
     use super::*;
 

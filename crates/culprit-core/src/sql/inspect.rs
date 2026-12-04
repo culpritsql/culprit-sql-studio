@@ -248,7 +248,6 @@ pub fn cte_write_target_for_grammar(text: &str, grammar: &GrammarProfile) -> Opt
     readings.iter().all(|t| read(t, grammar).as_deref() == Some(first.as_str())).then_some(first)
 }
 
-#[cfg(feature = "telemetry")]
 pub fn resolve_write_targets_for_grammar(snapshot: &mut crate::Snapshot, grammar: &GrammarProfile) {
     if let Some(w) = &mut snapshot.workload {
         for q in &mut w.queries {

@@ -7,14 +7,11 @@
 
 pub mod aws;
 
-#[cfg(feature = "telemetry")]
 use serde::{Deserialize, Serialize};
-#[cfg(feature = "telemetry")]
 use ts_rs::TS;
 
 pub use culprit_model::CloudProvider;
 
-#[cfg(feature = "telemetry")]
 mod telemetry_cloud {
     use super::*;
     use crate::changes::epoch;
@@ -562,5 +559,4 @@ mod telemetry_cloud {
     }
 }
 
-#[cfg(feature = "telemetry")]
 pub use telemetry_cloud::*;

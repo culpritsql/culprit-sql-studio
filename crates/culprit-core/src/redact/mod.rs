@@ -5,46 +5,29 @@
 //! backslash escapes.
 
 use crate::dialect::GrammarProfile;
-#[cfg(feature = "telemetry")]
 use crate::finding::Finding;
-#[cfg(feature = "telemetry")]
 use crate::model::Snapshot;
 
-#[cfg(feature = "telemetry")]
 pub(crate) mod clickhouse;
-#[cfg(feature = "telemetry")]
 mod connection_outcomes;
-#[cfg(feature = "telemetry")]
 mod finding_names;
-#[cfg(feature = "telemetry")]
 mod instance_resources;
 pub(crate) mod mssql;
-#[cfg(feature = "telemetry")]
 pub(crate) mod mysql;
-#[cfg(feature = "telemetry")]
 mod page_server_reads;
 mod plan;
-#[cfg(feature = "telemetry")]
 pub(crate) mod postgres;
-#[cfg(feature = "telemetry")]
 mod replication;
-#[cfg(feature = "telemetry")]
 mod resource_counters;
-#[cfg(feature = "telemetry")]
 mod resources;
 mod sql;
-#[cfg(feature = "telemetry")]
 pub(crate) mod sqlite;
-#[cfg(feature = "telemetry")]
 mod statement_work;
-#[cfg(feature = "telemetry")]
 mod wait_counters;
-#[cfg(feature = "telemetry")]
 pub(crate) mod yugabyte;
 
 pub use plan::is_showplan_xml_document;
 pub(crate) use plan::redact_mssql_parameter_context;
-#[cfg(feature = "telemetry")]
 pub(crate) use plan::redact_native_for_profile;
 pub use plan::{redact_native_in, redact_parameter_context_in, redact_plan_in};
 pub use sql::{redact_prose_for_grammar, strip_database};
@@ -53,7 +36,6 @@ pub use sql::{
     redact_strings_for_grammar,
 };
 
-#[cfg(feature = "telemetry")]
 pub(crate) enum FactShareDisposition {
     Keep,
     DropAndRecordUnavailable { order: u8, source: &'static str, message: crate::i18n::Message },
@@ -130,7 +112,6 @@ pub(in crate::redact) fn redact_native_qualifiers(identity: &mut crate::telemetr
     }
 }
 
-#[cfg(feature = "telemetry")]
 pub(in crate::redact) fn redact_page_target(target: &mut crate::telemetry::MappedPageTarget) -> bool {
     use crate::telemetry::{PageTargetIdentityBasis, PageTargetScope};
     if !target.is_valid() {
@@ -160,7 +141,6 @@ pub(in crate::redact) fn redact_page_target(target: &mut crate::telemetry::Mappe
     target.is_valid()
 }
 
-#[cfg(feature = "telemetry")]
 fn redact_qualifiers_except(identity: &mut crate::telemetry::NativeIdentity, structural: &[&str]) {
     for (key, value) in &mut identity.qualifiers {
         if !structural.contains(&key.as_str()) {
@@ -170,7 +150,6 @@ fn redact_qualifiers_except(identity: &mut crate::telemetry::NativeIdentity, str
 }
 
 /// Ordinary export retains native evidence. Only this explicit sharing boundary withdraws private context.
-#[cfg(feature = "telemetry")]
 pub(in crate::redact) fn redact_activity_context_for_sharing(observation: &mut crate::telemetry::ActivityObservation) {
     observation.client = None;
     if let Some(crate::telemetry::SessionNativeContext::Mssql(native)) =
@@ -180,7 +159,6 @@ pub(in crate::redact) fn redact_activity_context_for_sharing(observation: &mut c
     }
 }
 
-#[cfg(feature = "telemetry")]
 pub(in crate::redact) fn redact_target(target: &mut crate::telemetry::CollectionTarget) {
     match target {
         crate::telemetry::CollectionTarget::Database(identity) => redact_identity(identity),
@@ -189,7 +167,6 @@ pub(in crate::redact) fn redact_target(target: &mut crate::telemetry::Collection
     }
 }
 
-#[cfg(feature = "telemetry")]
 pub(in crate::redact) fn redact_partition(partition: &mut crate::telemetry::SourcePartition) {
     if let crate::telemetry::SourcePartition::InstanceLocal { member, epoch } = partition {
         if let Some(member) = member {
@@ -199,7 +176,6 @@ pub(in crate::redact) fn redact_partition(partition: &mut crate::telemetry::Sour
     }
 }
 
-#[cfg(feature = "telemetry")]
 pub(in crate::redact) fn redact_read_context(context: &mut crate::telemetry::NativeReadContext) {
     redact_target(&mut context.target);
     redact_partition(&mut context.partition);
@@ -245,7 +221,6 @@ fn redact_scope(text: &str) -> String {
 }
 
 // Retained observation labels carry private scope identifiers separately from translated words.
-#[cfg(feature = "telemetry")]
 pub(in crate::redact) fn redact_scoped_message(message: &mut crate::i18n::Message) {
     use crate::i18n::{Message, MessageValue};
     match message {
@@ -283,7 +258,6 @@ pub fn redact_baseline(reference: &mut crate::BaselineReference) {
 }
 
 /// Only fixed, argument-free evidence rejection messages may survive sharing unchanged.
-#[cfg(feature = "telemetry")]
 fn public_evidence_issue(source: &str, message: Option<&crate::i18n::Message>) -> bool {
     let Some(crate::i18n::Message::Catalog { key, arguments }) = message else { return false };
     arguments.is_empty()
@@ -319,7 +293,6 @@ fn public_evidence_issue(source: &str, message: Option<&crate::i18n::Message>) -
         )
 }
 
-#[cfg(feature = "telemetry")]
 fn admit_shared_evidence<T>(
     snapshot: &mut Snapshot,
     source: &str,
@@ -337,21 +310,18 @@ fn admit_shared_evidence<T>(
 
 /// Redact a checked snapshot and its plans under the same roster.
 /// Check each plan again as it enters the redaction code.
-#[cfg(feature = "telemetry")]
 pub fn redact_snapshot_in(snapshot: &crate::ResolvedSnapshot<'_>) -> crate::Result<Snapshot> {
     redact_snapshot_with(snapshot.wire(), snapshot.engine().spec(), |plan| {
         redact_plan_in_roster(plan, snapshot.roster())
     })
 }
 
-#[cfg(feature = "telemetry")]
 fn redact_plan_in_roster(plan: &crate::Plan, roster: &crate::Roster) -> crate::Result<crate::Plan> {
     let engine = roster.require(&plan.engine)?;
     let view = crate::engines::PlanView::open(plan, engine.plan_policy())?;
     Ok(redact_plan_in(view))
 }
 
-#[cfg(feature = "telemetry")]
 fn redact_snapshot_with<E>(
     snapshot: &Snapshot,
     profile: &crate::Profile,
@@ -767,7 +737,6 @@ use culprit_model::sql::redact_partition_bound_for_grammar;
 /// and removing its private receipts. Unresolved provenance requires every grammar in the roster.
 /// Display names can survive a literal-looking spelling when the admitted catalog corroborates
 /// them. Use the original for joins.
-#[cfg(feature = "telemetry")]
 pub fn redact_finding_in(finding: &Finding, snapshot: &crate::ResolvedSnapshot<'_>) -> crate::Result<Finding> {
     let mut grammars = vec![snapshot.engine().grammar()];
     add_finding_evidence_grammars(finding, snapshot.wire(), snapshot.roster(), &mut grammars)?;
@@ -775,7 +744,6 @@ pub fn redact_finding_in(finding: &Finding, snapshot: &crate::ResolvedSnapshot<'
     Ok(redact_finding_with_grammars(finding, &grammars, &display_grammars, Some(snapshot.wire())))
 }
 
-#[cfg(feature = "telemetry")]
 fn add_finding_evidence_grammars(
     finding: &Finding,
     snapshot: &Snapshot,
@@ -861,12 +829,10 @@ fn add_finding_evidence_grammars(
     Ok(())
 }
 
-#[cfg(feature = "telemetry")]
 pub(crate) fn redact_finding_for_grammar(finding: &Finding, grammar: &GrammarProfile) -> Finding {
     redact_finding_with_grammars(finding, &[grammar], &[grammar], None)
 }
 
-#[cfg(feature = "telemetry")]
 fn redact_finding_with_grammars(
     finding: &Finding,
     grammars: &[&GrammarProfile],
@@ -906,7 +872,6 @@ fn redact_finding_with_grammars(
     f
 }
 
-#[cfg(feature = "telemetry")]
 fn mask_finding_text(
     text: &str,
     grammars: &[&GrammarProfile],
@@ -928,10 +893,10 @@ fn mask_finding_text(
     Some(masked.unwrap_or_else(|| text.to_owned()))
 }
 
-#[cfg(all(test, feature = "telemetry"))]
+#[cfg(test)]
 mod tests;
 
-#[cfg(all(test, feature = "telemetry"))]
+#[cfg(test)]
 #[test]
 fn admitted_snapshot_redaction_matches_saved_snapshot_redaction() {
     let snapshot: crate::Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mysql-demo.json")).unwrap();
@@ -943,7 +908,7 @@ fn admitted_snapshot_redaction_matches_saved_snapshot_redaction() {
     );
 }
 
-#[cfg(all(test, feature = "telemetry"))]
+#[cfg(test)]
 #[test]
 fn admitted_postgres_and_mssql_snapshot_redaction_matches_saved_output() {
     let mut expected = [

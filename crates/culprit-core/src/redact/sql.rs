@@ -1,6 +1,5 @@
 //! Model SQL redaction shared by plans and captured evidence.
 
-#[cfg(feature = "telemetry")]
 pub use culprit_model::sql::redact_finding_label_for_grammar;
 
 pub use culprit_model::sql::{

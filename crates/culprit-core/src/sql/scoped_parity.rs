@@ -297,7 +297,6 @@ fn preview_cannot_receive_grammar_from_an_excluded_or_mismatched_route() {
     }
 }
 
-#[cfg(feature = "telemetry")]
 #[test]
 fn scoped_maintenance_matches_saved_entry() {
     let answers = [
@@ -333,7 +332,6 @@ fn scoped_maintenance_matches_saved_entry() {
     assert!(expected.next().is_none());
 }
 
-#[cfg(feature = "telemetry")]
 #[test]
 fn scoped_write_target_resolution_matches_saved_entry() {
     let mut expected = [

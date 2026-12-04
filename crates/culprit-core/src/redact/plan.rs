@@ -262,7 +262,6 @@ pub fn redact_native_in(raw: &str, policy: PlanPolicy) -> String {
     redact_native_for(raw, policy.grammar(), policy.redact_xml_plan())
 }
 
-#[cfg(feature = "telemetry")]
 pub(crate) fn redact_native_for_profile(raw: &str, profile: &crate::Profile) -> String {
     redact_native_for(raw, profile.grammar(), profile.redact_xml_plan())
 }

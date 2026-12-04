@@ -67,7 +67,6 @@ impl SourcePartition {
     }
 }
 
-#[cfg(feature = "telemetry")]
 impl CollectionDescription {
     /// Structural native-instance census ownership; storage authenticity and selected-source admission stay separate.
     pub fn has_qualified_instance_activity(&self) -> bool {
@@ -290,5 +289,5 @@ impl CollectionDescription {
     }
 }
 
-#[cfg(all(test, feature = "telemetry"))]
+#[cfg(test)]
 mod tests;

@@ -427,13 +427,42 @@ def verify_engine_owner_implementations(root, rust):
                                                 f"handwritten EngineOwners implementation for {item}; derive it instead"))
 
 
-def verify_no_telemetry_feature(package, features=None, target=None):
-    for line in tree_output(package, features, "{p}|{f}", target):
-        identity, _, enabled = line.partition("|")
-        if identity.split() and identity.split()[0] in {"culprit-core", "culprit-model", "culprit-plans", "culprit-read", "culprit-wasm"}:
-            if "telemetry" in feature_names(enabled):
-                selection = "default" if features is None else features or "no-default-features"
-                raise RuntimeError(f"{package} [{selection}] enables telemetry feature on {identity.split()[0]}: {enabled}")
+def verify_retired_telemetry_feature(root=ROOT):
+    """Refuse the retired switch in manifests and Rust cfg, including unused declarations."""
+    paths = [root / "Cargo.toml", *sorted((root / "crates").rglob("Cargo.toml")),
+             root / "app/src-tauri/Cargo.toml"]
+    for path in paths:
+        if not path.is_file():
+            continue
+        manifest = tomllib.loads(path.read_text())
+        features = manifest.get("features", {})
+        requested = [value for entries in features.values() for value in entries]
+        dependencies = [spec for _, _, _, spec in dependency_entries(manifest)]
+        dependencies.extend(manifest.get("workspace", {}).get("dependencies", {}).values())
+        for spec in dependencies:
+            if isinstance(spec, dict):
+                requested.extend(spec.get("features", ()))
+        if ("telemetry" in features
+                or any(name == "telemetry" or name.endswith("/telemetry") for name in requested)):
+            raise RuntimeError(f"{path.relative_to(root)}: retired telemetry Cargo feature")
+
+    cfg = re.compile(r"\bcfg(?:_attr)?\s*!?\s*\(")
+    property_name = re.compile(r"\bfeature\s*=")
+    for path in boundary_source_files(root):
+        source = path.read_text()
+        if "feature" not in source or "cfg" not in source:
+            continue
+        code = mask_tokens(source)
+        syntax = mask_tokens(code, literals=True)
+        for attribute in cfg.finditer(syntax):
+            end = after_balanced(syntax, attribute.end(), PARENTHESES, "(")
+            for prop in property_name.finditer(syntax, attribute.end(), end):
+                start = prop.end()
+                while start < end and code[start].isspace():
+                    start += 1
+                value = RUST_TOKENS.match(code, start, end)
+                if value and value[0].startswith(('"', 'r')) and rust_ascii_string(value[0]) == "telemetry":
+                    raise RuntimeError(location(path.relative_to(root), source, start, "retired telemetry cfg"))
 
 
 def verify_english_wasm(features, target=None):
@@ -443,8 +472,6 @@ def verify_english_wasm(features, target=None):
         if identity.split() and identity.split()[0] in PORTABLE_OWNERS["culprit-wasm"] | {"culprit-wasm"}:
             if "locales" in feature_names(enabled):
                 raise RuntimeError("standalone culprit-wasm enables non-English catalogs")
-            if "telemetry" in feature_names(enabled):
-                raise RuntimeError(f"standalone culprit-wasm enables telemetry feature on {identity.split()[0]}")
             if "native-profile" in feature_names(enabled):
                 raise RuntimeError(f"standalone culprit-wasm enables native-profile on {identity.split()[0]}")
             if identity.split()[0] == "culprit-model":
@@ -536,6 +563,7 @@ def verify_browser_filters(root=ROOT, *, compiled=False):
 
 
 def verify_portable_graphs():
+    verify_retired_telemetry_feature()
     verify_plan_manifests()
     verify_narrow_browser_plan_surface()
     verify_portable_owner_dependencies()
@@ -545,7 +573,6 @@ def verify_portable_graphs():
         verify(package, ALL_FEATURES, PORTABLE_FORBIDDEN, target="all", allowed_workspace=allowed)
         verify(package, None, PORTABLE_FORBIDDEN, allowed_workspace=allowed)
         verify(package, "", PORTABLE_FORBIDDEN, target=WASM_TARGET, allowed_workspace=allowed)
-    verify_no_telemetry_feature("culprit-plans", "", WASM_TARGET)
     verify_english_wasm(None)
     verify_english_wasm("", WASM_TARGET)
     verify_wasm_build_selection()
@@ -2593,7 +2620,7 @@ def without_native_browser_items(code):
         if ranges and attr.start() < ranges[-1][1]:
             continue
         end = after_balanced(syntax, attr.end(), BRACKETS, "[")
-        if not re.fullmatch(r'\s*cfg\(\s*feature\s*=\s*"(?:telemetry|native-profile)"\s*\)\s*', code[attr.end():end - 1]):
+        if not re.fullmatch(r'\s*cfg\(\s*feature\s*=\s*"native-profile"\s*\)\s*', code[attr.end():end - 1]):
             continue
         while other := FOLLOWING_ATTRIBUTE.match(syntax, end):
             end = after_balanced(syntax, other.end(), BRACKETS, "[")
@@ -3281,11 +3308,8 @@ def main(*, final=False):
         | CLOUD | SOURCES | PGWIRE_SHARED | AUTHENTICATION | LOCAL_DATABASE_FILES | DATABASE_DRIVERS,
     )
     verify_read_features("culprit-archive-web", "")
-    verify_no_telemetry_feature("culprit-read", "")
     verify("culprit-read", "", {"roxmltree"})
     verify("culprit-core", "", {"roxmltree"})
-    for package in sorted({"culprit-auth"} | AUTHENTICATION | NOTIFICATIONS):
-        verify_no_telemetry_feature(package)
     verify_portable_graphs()
 
 

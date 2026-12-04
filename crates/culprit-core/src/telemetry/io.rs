@@ -43,7 +43,6 @@ impl FileSizeLimit {
     }
 }
 
-#[cfg(feature = "telemetry")]
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
 #[derive(crate::EngineOwners)]
@@ -74,7 +73,6 @@ pub struct FileIoCounters {
     /// Native uptime ticks, when available. These are neither a UTC timestamp nor a reset generation.
     pub sample_uptime_ms: Option<String>,
 }
-#[cfg(feature = "telemetry")]
 impl FileIoCounters {
     pub fn is_valid(&self) -> bool {
         valid_key(&self.native_database_id)
@@ -102,5 +100,5 @@ impl FileIoCounters {
     }
 }
 
-#[cfg(all(test, feature = "telemetry"))]
+#[cfg(test)]
 mod tests;

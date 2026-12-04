@@ -25,5 +25,5 @@ impl MssqlCurrentTypeSchemaExt for MssqlCurrentTypeSchema {
     }
 }
 
-#[cfg(all(test, feature = "telemetry"))]
+#[cfg(test)]
 pub(crate) mod tests;

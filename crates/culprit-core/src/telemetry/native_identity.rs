@@ -76,7 +76,6 @@ impl StatementReferences {
     }
 }
 
-#[cfg(feature = "telemetry")]
 impl StatementReferences {
     /// One pure source-scoped definition binding, reused by workload joins and archive detail links.
     /// A numerically equal identifier in another incarnation/namespace is never a fallback.

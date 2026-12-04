@@ -1,13 +1,10 @@
 //! Portable policy facade and source-owned native evidence.
 
-#[cfg(feature = "telemetry")]
 use crate::{key, t};
 pub use culprit_model::{ReplicaLagKind, SequenceAllocationAdvice};
 
 pub(crate) mod clickhouse;
-#[cfg(feature = "telemetry")]
 mod existing_index;
-#[cfg(feature = "telemetry")]
 pub use existing_index::{ExistingIndexAdvice, ExistingIndexChange};
 mod inputs;
 #[cfg(any(test, feature = "test-support"))]
@@ -17,20 +14,18 @@ pub(crate) mod mssql;
 pub(crate) mod mysql;
 mod native;
 pub(crate) mod postgres;
-#[cfg(all(test, feature = "telemetry"))]
+#[cfg(test)]
 mod product_tests;
 #[cfg(test)]
 mod roster_tests;
 pub(crate) mod sqlite;
-#[cfg(all(test, feature = "telemetry"))]
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod value_admission_tests;
 pub(crate) mod yugabyte;
 
-#[cfg(feature = "telemetry")]
 pub(crate) use culprit_model::IndexVisibility;
-#[cfg(feature = "telemetry")]
 pub use culprit_model::WaitPolicyPeriod;
 pub use culprit_model::{Ability, Dialect, EngineAbilities, GrammarProfile, ServerInfo, SessionAction, wire_name};
 pub use culprit_model::{
@@ -44,27 +39,20 @@ pub use culprit_model::{
     SettingChange, SqlSyntax, StatementMetrics, StatisticsFreshness, StorageFileGrouping, StorageWaitComparison,
     UnstableQueryGuidance, UuidStorage, ValueAdmissionError, WaitSampling, WriteLog, WriteRows,
 };
-#[cfg(all(test, feature = "telemetry"))]
+#[cfg(test)]
 pub(crate) use culprit_mssql_portable::mssql_statement_keywords;
 pub use culprit_postgres_portable::TIMESCALE_FRESHNESS_OPTION;
 pub use inputs::{EngineAccess, PlanView, ResolvedConnection};
-#[cfg(feature = "telemetry")]
 pub use inputs::{ResolvedReport, ResolvedSnapshot};
 pub use mssql::QueryStoreReadMode;
-#[cfg(feature = "telemetry")]
 pub use mssql::integrity_check_age_days as mssql_integrity_check_age_days;
-#[cfg(feature = "telemetry")]
 pub use mysql::{
     activity_statement_identity as mysql_activity_statement_identity, wait_category as mysql_wait_category,
 };
-#[cfg(feature = "telemetry")]
 pub(crate) use native::native_spec_for_id;
-#[cfg(feature = "telemetry")]
 pub use native::recorded_capability_label;
-#[cfg(feature = "telemetry")]
 pub(crate) use native::retained_settings_product_id;
 pub use native::{NativeEngineSpec, native_spec};
-#[cfg(feature = "telemetry")]
 pub use postgres::activity_statement_identity as postgres_activity_statement_identity;
 pub use yugabyte::node_member as ysql_node_member;
 pub use yugabyte::session_target as ysql_session_target;
@@ -79,7 +67,6 @@ pub mod ids {
 }
 
 pub(crate) mod admission_ids {
-    #[cfg(feature = "telemetry")]
     pub(crate) use super::ids::CLICKHOUSE;
     pub(crate) use super::ids::{MSSQL, MYSQL, POSTGRES, YUGABYTE};
 
@@ -99,7 +86,6 @@ pub(crate) mod native_policy {
     pub(crate) fn mysql() -> &'static super::Profile {
         &culprit_mysql_portable::PROFILE
     }
-    #[cfg(feature = "telemetry")]
     pub(crate) fn clickhouse() -> &'static super::Profile {
         &culprit_clickhouse_portable::PROFILE
     }
@@ -128,7 +114,6 @@ pub struct SupplementalCatalogQueries {
     pub columns_for: fn(&str) -> String,
 }
 
-#[cfg(feature = "telemetry")]
 pub enum MissingWaitEvidence {
     SampledSessions,
     InstrumentedWaits,
@@ -137,7 +122,6 @@ pub enum MissingWaitEvidence {
 }
 
 /// Source of the dashboard's health and replication evidence. Lag counters also describe what an empty set proves.
-#[cfg(feature = "telemetry")]
 pub enum OperationalDashboard {
     ReplicaLag { empty_status: crate::TileStatus, empty_message: &'static str },
     ClickHouseSystemTables,

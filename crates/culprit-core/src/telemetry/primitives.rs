@@ -12,12 +12,10 @@ pub use crate::engines::TIMESCALE_FRESHNESS_OPTION;
 pub use culprit_model::plan::digest;
 pub use culprit_model::valid_digest;
 
-#[cfg(feature = "telemetry")]
 pub(crate) fn exact_counter(value: &str) -> bool {
     valid_counter(value) && value.parse::<u64>().is_ok_and(|number| number.to_string() == value)
 }
 
-#[cfg(feature = "telemetry")]
 pub(crate) fn positive_id(value: &str) -> bool {
     exact_counter(value) && value != "0"
 }
@@ -173,7 +171,6 @@ pub use culprit_model::plan::ActivityClient;
 
 /// Decode SQL Server Agent's client `program_name` convention (`SQLAgent - TSQL JobStep (Job 0x..., Step N)`).
 /// Any SQL client may supply `Application Name`, so this remains DB-reported client metadata rather than verified scheduler ownership.
-#[cfg(feature = "telemetry")]
 pub(crate) fn mssql_agent_tsql_step(client: &ActivityClient) -> Option<ReportedMssqlAgentStep> {
     let raw = client.application.as_deref()?.trim();
     let rest = raw.strip_prefix("SQLAgent - TSQL JobStep (Job 0x")?.strip_suffix(')')?;

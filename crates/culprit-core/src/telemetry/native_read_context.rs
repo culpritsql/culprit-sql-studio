@@ -17,7 +17,6 @@ pub struct NativeReadContext {
 impl NativeReadContext {
     /// Native Activity header bounds and source ownership only. The caller authenticates the original capture
     /// and its rows independently; this does not grant native admission or a request generation.
-    #[cfg(feature = "telemetry")]
     pub fn from_activity(source: &CollectionDescription) -> Result<Self> {
         let native =
             source.observation.activity().ok_or_else(|| crate::locate_error!(CollectionStop::InvalidPage.error()))?;
@@ -46,7 +45,6 @@ impl NativeReadContext {
 
     /// Confirm one already-acquired read owner while preserving its original start. This is neither data
     /// namespace qualification nor permission to run a source question on that member.
-    #[cfg(feature = "telemetry")]
     pub fn completes_read(&self, original: &Self) -> bool {
         self.same_qualified_owner(original)
             && same_time(&self.observed_from, &original.observed_from)
@@ -62,7 +60,6 @@ impl NativeReadContext {
             && self.database_writable == original.database_writable
     }
 
-    #[cfg(feature = "telemetry")]
     pub fn from_snapshot(source: &CollectionDescription) -> Result<Self> {
         let snapshot =
             source.observation.snapshot().ok_or_else(|| crate::locate_error!(CollectionStop::InvalidPage.error()))?;
@@ -95,7 +92,6 @@ impl NativeReadContext {
         Ok(context)
     }
 
-    #[cfg(feature = "telemetry")]
     pub fn from_investigation_description(source: &CollectionDescription) -> Result<Self> {
         match &source.observation {
             SourceObservation::Snapshot {
@@ -180,7 +176,6 @@ impl NativeReadContext {
     }
 
     /// Cache identity for one observed native request; it grants neither admission nor incident attribution.
-    #[cfg(feature = "telemetry")]
     pub fn request_key(&self, actor: &ActivityKey, statement: &NativeIdentity) -> Option<String> {
         if !self.has_qualified_local_owner() || !actor.is_valid() || actor.request.is_none() || !statement.is_valid() {
             return None;
@@ -197,5 +192,5 @@ impl NativeReadContext {
     }
 }
 
-#[cfg(all(test, feature = "telemetry"))]
+#[cfg(test)]
 pub(super) mod tests;

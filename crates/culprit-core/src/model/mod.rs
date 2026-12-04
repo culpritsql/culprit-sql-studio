@@ -1,17 +1,14 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-#[cfg(feature = "telemetry")]
 use crate::provider::SnapshotOptions;
 
 mod server;
-#[cfg(feature = "telemetry")]
 mod session_action;
-#[cfg(all(test, feature = "telemetry"))]
+#[cfg(test)]
 mod snapshot_admission_tests;
-#[cfg(all(test, feature = "telemetry"))]
+#[cfg(test)]
 mod tests;
-#[cfg(feature = "telemetry")]
 mod workload;
 
 pub use crate::dialect::grammar::strip_direction;
@@ -21,16 +18,13 @@ pub use culprit_model::{
 pub use culprit_model::{SessionAction, session_number};
 pub use server::{ServerInfo, version_at_least};
 
-#[cfg(feature = "telemetry")]
 pub use session_action::{SessionActionOutcome, SessionActionRequest, SessionActionRoute, SessionActionTarget};
 
-#[cfg(feature = "telemetry")]
 pub use culprit_model::span::{
     SpanLength, last_span, last_span_message, log_span, log_span_message, since_reset_span, since_reset_span_message,
     span_length, span_words, span_words_message,
 };
 
-#[cfg(feature = "telemetry")]
 pub use workload::{
     Cadence, CounterScope, CounterSet, PER_DAY_MIN_HOURS, PlanHistory, PlanHistoryKind, PlanVariant, QueryStat,
     QueryTrend, QueryVariantFamily, RATE_MIN_HOURS, ScanSpan, Spread, StatementActivity, StatementCost, Timeline,
@@ -39,11 +33,9 @@ pub use workload::{
 
 /// The format a snapshot is saved in. One saved in another (by an older Culprit) isn't read: its fields may be missing
 /// or mean something else.
-#[cfg(feature = "telemetry")]
 pub const SNAPSHOT_FORMAT: u32 = 64;
 
 /// [`SNAPSHOT_FORMAT`] as a snapshot writes it, and the refusal of any other as it is read.
-#[cfg(feature = "telemetry")]
 mod current_format {
     use super::SNAPSHOT_FORMAT;
     use serde::{Deserialize, Deserializer, Serializer};
@@ -120,11 +112,9 @@ pub struct StatisticsInfo {
     pub auto_created: bool,
 }
 
-#[cfg(feature = "telemetry")]
 pub(crate) use culprit_model::format::moments;
 pub use culprit_model::format::span_when;
 
-#[cfg(feature = "telemetry")]
 mod telemetry_model {
     use super::*;
 
@@ -811,7 +801,6 @@ mod telemetry_model {
     }
 }
 
-#[cfg(feature = "telemetry")]
 pub use telemetry_model::*;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]

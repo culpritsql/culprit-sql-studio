@@ -8,7 +8,6 @@ use ts_rs::TS;
 
 mod inspect;
 mod lexer;
-#[cfg(feature = "telemetry")]
 pub(crate) mod maintenance;
 mod mssql;
 mod predicate;
@@ -17,11 +16,10 @@ mod safety;
 pub(crate) mod scanner;
 #[cfg(test)]
 mod scoped_parity;
-#[cfg(all(test, feature = "telemetry"))]
+#[cfg(test)]
 mod tests;
 
 pub use culprit_model::error_detail::StatementProblem;
-#[cfg(feature = "telemetry")]
 pub use inspect::resolve_write_targets_for_grammar;
 pub use inspect::{creates_index_for_grammar, creates_unfiltered_index_for_grammar};
 pub use inspect::{
@@ -35,7 +33,6 @@ pub use lexer::{
     opaque_identifier_spans, quoted_end, skip_quoted_bytes, split_top_level_and, unquote_identifier,
 };
 pub(crate) use lexer::{readings_for_grammar, strip_outer_parens};
-#[cfg(feature = "telemetry")]
 pub use maintenance::maintenance_statement_for_grammar;
 pub use mssql::*;
 pub use predicate::same_predicate;

@@ -1,7 +1,6 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-#[cfg(feature = "telemetry")]
 use crate::model::{Capability, EngineId, Snapshot};
 use crate::t;
 pub use culprit_model::{Metric, Severity, Unit};
@@ -142,7 +141,6 @@ pub struct QueryRef {
 
 pub use culprit_model::Fix;
 
-#[cfg(feature = "telemetry")]
 mod telemetry_finding {
     use super::*;
 
@@ -701,7 +699,6 @@ mod telemetry_finding {
     }
 }
 
-#[cfg(feature = "telemetry")]
 pub use telemetry_finding::*;
 
 #[cfg(test)]

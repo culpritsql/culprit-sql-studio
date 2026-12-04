@@ -1,23 +1,19 @@
 //! Source identity is separate from payload availability and redacted representation.
 use super::valid_digest;
-#[cfg(feature = "telemetry")]
 use super::{CollectionDescription, CollectionStop, digest};
-#[cfg(feature = "telemetry")]
 use crate::Result;
 pub use culprit_protocol::{DefinitionCoverage, ReferenceCoverage};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-#[cfg(all(test, feature = "telemetry"))]
+#[cfg(test)]
 #[path = "definitions/source_tests.rs"]
 mod source_tests;
-#[cfg(all(test, feature = "telemetry"))]
+#[cfg(test)]
 #[path = "definitions/variant_tests.rs"]
 mod variant_tests;
 
-#[cfg(feature = "telemetry")]
 mod mssql;
-#[cfg(feature = "telemetry")]
 pub use mssql::{
     query_store_database_namespace, query_store_query_identity_is_complete, query_store_query_incarnation_key,
 };
@@ -30,7 +26,6 @@ pub struct NativeQueryIdentity {
     pub qualifiers: std::collections::BTreeMap<String, String>,
 }
 impl NativeQueryIdentity {
-    #[cfg(feature = "telemetry")]
     pub(crate) fn statement_counter_key(&self) -> Result<String> {
         serde_json::to_vec(self)
             .map(|bytes| digest(&bytes))
@@ -39,7 +34,6 @@ impl NativeQueryIdentity {
     pub fn native(&self) -> super::NativeIdentity {
         super::NativeIdentity { id: self.query_id.clone(), qualifiers: self.qualifiers.clone() }
     }
-    #[cfg(feature = "telemetry")]
     pub fn definition_id(&self, source: &CollectionDescription) -> Result<String> {
         if !source.is_partition_qualified() {
             return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
@@ -63,7 +57,6 @@ impl NativePlanIdentity {
     pub fn native(&self) -> super::NativeIdentity {
         super::NativeIdentity { id: self.plan_id.clone(), qualifiers: self.qualifiers.clone() }
     }
-    #[cfg(feature = "telemetry")]
     pub fn definition_id(&self, source: &CollectionDescription) -> Result<String> {
         if !source.is_partition_qualified() {
             return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
@@ -85,7 +78,6 @@ pub fn plan_in(raw: &str, policy: crate::PlanPolicy) -> DefinitionPayload {
     redacted_plan(raw, text, policy.native_plan_extension())
 }
 
-#[cfg(feature = "telemetry")]
 pub(crate) fn plan_for_profile(raw: &str, profile: &crate::Profile) -> DefinitionPayload {
     let text = crate::redact::redact_native_for_profile(raw, profile);
     redacted_plan(raw, text, profile.native_plan_extension())
@@ -144,7 +136,6 @@ impl StatementOrigin {
     }
 }
 
-#[cfg(feature = "telemetry")]
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
 #[derive(crate::EngineOwners)]
@@ -164,7 +155,6 @@ pub struct QueryDefinition {
     pub sql: DefinitionPayload,
 }
 
-#[cfg(feature = "telemetry")]
 impl QueryDefinition {
     /// Exact native definition namespace only. Payload availability and wrapper hashes cannot repair a foreign ID.
     pub(super) fn matches_source(&self, source: &CollectionDescription) -> Result<bool> {
@@ -183,7 +173,6 @@ impl QueryDefinition {
     }
 }
 
-#[cfg(feature = "telemetry")]
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
 #[derive(crate::EngineOwners)]
@@ -198,7 +187,6 @@ pub struct PlanDefinition {
     pub plan: DefinitionPayload,
 }
 
-#[cfg(feature = "telemetry")]
 impl PlanDefinition {
     pub fn is_valid(&self) -> bool {
         valid_digest(&self.id)
@@ -210,9 +198,7 @@ impl PlanDefinition {
     }
 }
 
-#[cfg(feature = "telemetry")]
-#[cfg(feature = "telemetry")]
-#[cfg(all(test, feature = "telemetry"))]
+#[cfg(test)]
 mod coverage_tests {
     use super::*;
 

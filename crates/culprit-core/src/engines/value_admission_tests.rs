@@ -103,7 +103,6 @@ fn a_manual_visitor_cannot_swallow_the_first_refusal() {
     assert_eq!(roster.admit_value(&Claims), Err(refused(&roster, crate::engine_ids::MYSQL)));
 }
 
-#[cfg(feature = "telemetry")]
 mod fixtures {
     use super::*;
     use crate::{

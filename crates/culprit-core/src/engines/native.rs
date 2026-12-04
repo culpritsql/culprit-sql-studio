@@ -1,5 +1,4 @@
 use super::EditorCatalogQueries;
-#[cfg(feature = "telemetry")]
 use super::{ExistingIndexAdvice, ExistingIndexChange, MissingWaitEvidence, OperationalDashboard, SettingChange};
 use crate::Engine;
 
@@ -16,36 +15,29 @@ pub trait NativeEngineSpec: Send + Sync {
     }
 
     /// Ordered archive coverage placeholders contributed by this native owner.
-    #[cfg(feature = "telemetry")]
     fn archive_placeholder_sources(&self) -> &'static [&'static str] {
         &[]
     }
 
     /// Source IDs the built-in collector reports in response to this request.
     /// An empty slice means the collector leaves accounting to the scan backstop.
-    #[cfg(feature = "telemetry")]
     fn snapshot_opt_in_sources(&self, opt_in: crate::SnapshotOptIn) -> &'static [&'static str];
 
     /// Whether the engine's typed snapshot evidence accounts for this request without a top-level source outcome.
-    #[cfg(feature = "telemetry")]
     fn snapshot_opt_in_has_evidence(&self, _opt_in: crate::SnapshotOptIn, _snapshot: &crate::Snapshot) -> bool {
         false
     }
 
-    #[cfg(feature = "telemetry")]
     fn missing_wait_evidence(&self) -> MissingWaitEvidence;
 
-    #[cfg(feature = "telemetry")]
     fn operational_dashboard(&self) -> OperationalDashboard;
 
     /// Fixed native counter vocabulary is source-owned, not inferred by common consumers from an engine name.
-    #[cfg(feature = "telemetry")]
     fn performance_counters(&self) -> Option<&'static crate::telemetry::PerformanceCounterProfile> {
         None
     }
 
     /// Only the native source owner defines connection-counter populations and optional same-read clocks.
-    #[cfg(feature = "telemetry")]
     fn connection_outcome_profile(
         &self,
         _source: &str,
@@ -64,7 +56,6 @@ pub trait NativeEngineSpec: Send + Sync {
     }
 
     /// Additional native retry counts from a qualified statement row. Engines without this evidence leave it absent.
-    #[cfg(feature = "telemetry")]
     fn statement_retries(
         &self,
         _source: &str,
@@ -74,7 +65,6 @@ pub trait NativeEngineSpec: Send + Sync {
     }
 
     /// Retry accounting for a recorded query population with a native identity.
-    #[cfg(feature = "telemetry")]
     fn query_retries(
         &self,
         _query: &crate::QueryStat,
@@ -83,32 +73,27 @@ pub trait NativeEngineSpec: Send + Sync {
     }
 
     /// Native wait that observes a stalled result transfer. Only a source that declares it can produce that signal.
-    #[cfg(feature = "telemetry")]
     fn client_result_output_wait_type(&self) -> Option<&'static str> {
         None
     }
 
     /// Meaning of an individual source-native wait type, independently of translated category labels.
-    #[cfg(feature = "telemetry")]
     fn native_wait_mechanism(&self, native_type: &str) -> Option<crate::telemetry::WaitMechanism> {
         (self.client_result_output_wait_type() == Some(native_type))
             .then_some(crate::telemetry::WaitMechanism::ClientResultOutput)
     }
 
     /// Broad wait class for an individual source-native wait type when its mechanism does not already imply one.
-    #[cfg(feature = "telemetry")]
     fn native_wait_class(&self, _native_type: &str) -> Option<crate::telemetry::WaitClass> {
         None
     }
 
     /// Exact endpoint task-wait meaning, independent of a plan operator or a causal diagnosis.
-    #[cfg(feature = "telemetry")]
     fn execution_task_wait(&self, _native_type: &str) -> Option<crate::telemetry::ExecutionTaskWaitKind> {
         None
     }
 
     /// Exact native commit-stage meaning, separate from historical wait-counter classification.
-    #[cfg(feature = "telemetry")]
     fn commit_wait_stage(&self, native_type: &str) -> Option<crate::CommitPipelineStage> {
         match self.native_wait_mechanism(native_type) {
             Some(crate::telemetry::WaitMechanism::LogRateGovernance(component)) => {
@@ -119,7 +104,6 @@ pub trait NativeEngineSpec: Send + Sync {
     }
 
     /// Native log-counter meaning. Source/type/unit/reset/scope are preserved by the pure consumer.
-    #[cfg(feature = "telemetry")]
     fn commit_counter_kind(
         &self,
         _source: &str,
@@ -142,7 +126,6 @@ pub trait NativeEngineSpec: Send + Sync {
 
     /// Normalizes and validates a raw version string for a native telemetry Settings format owned by this engine.
     /// Fails closed (`None`) on unsupported or unrecognized major versions.
-    #[cfg(feature = "telemetry")]
     fn normalize_native_settings_version(
         &self,
         _format: crate::telemetry::NativeSettingsFormat,
@@ -152,11 +135,9 @@ pub trait NativeEngineSpec: Send + Sync {
     }
 
     /// A safe edit of the recorded definition, or the reason a separate index is needed.
-    #[cfg(feature = "telemetry")]
     fn modify_existing_index(&self, change: &ExistingIndexChange<'_>) -> ExistingIndexAdvice;
 
     /// Engine-specific explanatory notes for the Waits report.
-    #[cfg(feature = "telemetry")]
     fn wait_report_notes(
         &self,
         _snapshot: &crate::Snapshot,
@@ -167,11 +148,9 @@ pub trait NativeEngineSpec: Send + Sync {
     }
 
     /// Attach prior-scan baselines to engine-specific operational observations when comparing two snapshots.
-    #[cfg(feature = "telemetry")]
     fn compare_engine_observations(&self, _previous: &crate::Snapshot, _current: &mut crate::Snapshot) {}
 
     /// Baseline reading recorded on an engine-specific operational observation, if any.
-    #[cfg(feature = "telemetry")]
     fn snapshot_baseline_reference<'a>(
         &self,
         _snapshot: &'a crate::Snapshot,
@@ -180,37 +159,31 @@ pub trait NativeEngineSpec: Send + Sync {
     }
 
     /// When `Some(note)`, `table_ddl` emits only a captured original table definition or `note` (never synthesized DDL).
-    #[cfg(feature = "telemetry")]
     fn table_ddl_captured_only(&self) -> Option<crate::i18n::Message> {
         None
     }
 
     /// Primary-key column list rendered inside `CONSTRAINT ... PRIMARY KEY (...)` in synthesized `CREATE TABLE` DDL.
-    #[cfg(feature = "telemetry")]
     fn table_ddl_primary_key_columns(&self, pk: &crate::IndexStat, quote: &dyn Fn(&str) -> String) -> String {
         pk.columns.iter().map(|c| quote(crate::dialect::strip_asc_desc(c).0)).collect::<Vec<_>>().join(", ")
     }
 
     /// Trailing storage/distribution clause appended before `;` on synthesized `CREATE TABLE` DDL (`YugabyteDB`).
-    #[cfg(feature = "telemetry")]
     fn table_ddl_table_suffix(&self, _table: &crate::TableStat) -> String {
         String::new()
     }
 
     /// Optional explanatory comment emitted ahead of `CREATE TABLE` in `TableDdl` (`YugabyteDB`).
-    #[cfg(feature = "telemetry")]
     fn table_ddl_leading_note(&self, _table: &crate::TableStat) -> Option<crate::i18n::Message> {
         None
     }
 
     /// Whether `table_ddl` skips secondary indexes that have no captured `CREATE INDEX` definition (`SQLite`).
-    #[cfg(feature = "telemetry")]
     fn table_ddl_skips_undefined_secondary_indexes(&self) -> bool {
         false
     }
 }
 
-#[cfg(feature = "telemetry")]
 pub(crate) fn retained_settings_product_id(format: crate::telemetry::NativeSettingsFormat) -> &'static str {
     use crate::telemetry::NativeSettingsFormat;
 
@@ -225,7 +198,6 @@ pub(crate) fn retained_settings_product_id(format: crate::telemetry::NativeSetti
 }
 
 /// The label of a recorded capability. Branded capabilities identify their own contribution.
-#[cfg(feature = "telemetry")]
 pub fn recorded_capability_label(capability: crate::Capability) -> String {
     use crate::Capability;
     let profile = match capability {
@@ -270,17 +242,14 @@ struct UnregisteredNativeSpec;
 static UNREGISTERED_NATIVE_SPEC: UnregisteredNativeSpec = UnregisteredNativeSpec;
 
 impl NativeEngineSpec for UnregisteredNativeSpec {
-    #[cfg(feature = "telemetry")]
     fn snapshot_opt_in_sources(&self, _: crate::SnapshotOptIn) -> &'static [&'static str] {
         &[]
     }
 
-    #[cfg(feature = "telemetry")]
     fn missing_wait_evidence(&self) -> MissingWaitEvidence {
         MissingWaitEvidence::Unavailable { explanation: crate::key!("view.dashboard.waits.none"), source: None }
     }
 
-    #[cfg(feature = "telemetry")]
     fn operational_dashboard(&self) -> OperationalDashboard {
         OperationalDashboard::ReplicaLag {
             empty_status: crate::TileStatus::Unavailable,
@@ -288,7 +257,6 @@ impl NativeEngineSpec for UnregisteredNativeSpec {
         }
     }
 
-    #[cfg(feature = "telemetry")]
     fn modify_existing_index(&self, change: &ExistingIndexChange<'_>) -> ExistingIndexAdvice {
         change.separate_index(|| crate::t!("common.widen_index.no_include", engine = change.server.engine.as_str()))
     }

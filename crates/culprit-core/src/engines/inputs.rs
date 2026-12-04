@@ -6,7 +6,6 @@ use crate::{
     ConnectionSpec, EngineId, Error, Plan, PlanPolicy, ResolveResult, ResolvedEngine, Result, Roster,
     dialect::GrammarProfile, t,
 };
-#[cfg(feature = "telemetry")]
 use crate::{Report, ResolvedServer, Snapshot};
 
 /// The admitted engine policy for a check and its helpers.
@@ -41,12 +40,10 @@ impl EngineAccess {
     }
 
     /// Preparation must preserve the admitted snapshot owner.
-    #[cfg(feature = "telemetry")]
     pub fn after_prepare(&mut self, id: impl Borrow<EngineId>) -> Result<()> {
         self.require_owner(id)
     }
 
-    #[cfg(feature = "telemetry")]
     pub fn refused(self, ability: crate::Ability) -> Error {
         self.engine.refused(ability)
     }
@@ -74,7 +71,6 @@ impl<'a> ResolvedConnection<'a> {
     }
 }
 
-#[cfg(feature = "telemetry")]
 #[derive(Clone, Copy)]
 pub struct ResolvedSnapshot<'a> {
     wire: &'a Snapshot,
@@ -82,7 +78,6 @@ pub struct ResolvedSnapshot<'a> {
     roster: &'a Roster,
 }
 
-#[cfg(feature = "telemetry")]
 impl<'a> ResolvedSnapshot<'a> {
     pub fn resolve(wire: &'a Snapshot, roster: &'a Roster) -> ResolveResult<Self> {
         let claims = collect_claims(wire)?;
@@ -154,13 +149,11 @@ impl<'a> ResolvedSnapshot<'a> {
     }
 }
 
-#[cfg(feature = "telemetry")]
 pub struct ResolvedReport<'a> {
     wire: &'a Report,
     snapshot: ResolvedSnapshot<'a>,
 }
 
-#[cfg(feature = "telemetry")]
 impl<'a> ResolvedReport<'a> {
     pub fn resolve(wire: &'a Report, roster: &'a Roster) -> ResolveResult<Self> {
         let claims = collect_claims(wire)?;
@@ -178,7 +171,6 @@ impl<'a> ResolvedReport<'a> {
     }
 }
 
-#[cfg(feature = "telemetry")]
 fn admit_children(
     claims: culprit_model::engine_owners::OwnerClaims<EngineId>,
     root: EngineId,
@@ -262,7 +254,7 @@ pub(super) fn invalid_source() -> Error {
     Error::invalid(t!("collection.invalid_source"))
 }
 
-#[cfg(all(test, feature = "telemetry"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::{BaselinePurpose, BaselineReference, EngineRefusal, ReportEvidence, ScanReference};

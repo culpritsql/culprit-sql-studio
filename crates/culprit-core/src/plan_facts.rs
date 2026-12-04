@@ -2,8 +2,8 @@
 
 pub use culprit_model::plan::facts::*;
 
-#[cfg(all(test, feature = "telemetry"))]
+#[cfg(test)]
 mod native_admission_tests;
 
-#[cfg(all(test, feature = "telemetry"))]
+#[cfg(test)]
 mod legacy_owner_tests;

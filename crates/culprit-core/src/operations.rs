@@ -376,5 +376,5 @@ fn compare_for_owner(previous: &Snapshot, current: &mut Snapshot, id: crate::Eng
     crate::engines::native_spec_for_id(&id).compare_engine_observations(previous, current);
 }
 
-#[cfg(all(test, feature = "telemetry"))]
+#[cfg(test)]
 mod sqlite_baseline_tests;

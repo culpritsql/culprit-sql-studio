@@ -1,5 +1,3 @@
-#![cfg(feature = "telemetry")]
-
 use culprit_core::{source_id, telemetry};
 use std::collections::BTreeSet;
 

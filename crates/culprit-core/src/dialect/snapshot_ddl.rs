@@ -5,9 +5,7 @@ use ts_rs::TS;
 
 use crate::i18n::Message;
 
-#[cfg(feature = "telemetry")]
 use super::strip_asc_desc;
-#[cfg(feature = "telemetry")]
 use crate::model::{ColumnInfo, ForeignKey, IndexStat, Snapshot, TableStat};
 
 /// One SQL block or localized comment note in a rebuilt table DDL script.
@@ -24,12 +22,10 @@ pub struct TableDdlItem {
 }
 
 impl TableDdlItem {
-    #[cfg(feature = "telemetry")]
     fn sql(sql: String) -> Self {
         Self { sql: Some(sql), note: None }
     }
 
-    #[cfg(feature = "telemetry")]
     fn note(note: Message) -> Self {
         Self { sql: None, note: Some(note) }
     }
@@ -59,7 +55,6 @@ pub struct TableDdl {
 }
 
 impl TableDdl {
-    #[cfg(feature = "telemetry")]
     fn from_items(schema: &str, table: &str, original: bool, items: Vec<TableDdlItem>) -> Self {
         let text = items.iter().map(TableDdlItem::render).collect::<Vec<_>>().join("\n\n");
         Self { schema: schema.into(), table: table.into(), original, text, items }
@@ -76,7 +71,6 @@ fn sql_note(note: &str) -> String {
     note.lines().map(|line| format!("-- {line}")).collect::<Vec<_>>().join("\n")
 }
 
-#[cfg(feature = "telemetry")]
 pub fn snapshot_table_ddls_for(snapshot: &Snapshot, engine: crate::EngineAccess) -> Vec<TableDdl> {
     snapshot
         .tables
@@ -105,7 +99,6 @@ pub fn snapshot_table_ddls_for(snapshot: &Snapshot, engine: crate::EngineAccess)
         .collect()
 }
 
-#[cfg(feature = "telemetry")]
 fn table_ddl_refs(
     engine: crate::EngineAccess,
     table: &TableStat,
@@ -256,6 +249,6 @@ fn table_ddl_refs(
     TableDdl::from_items(&table.schema, &table.name, has_original, items)
 }
 
-#[cfg(all(test, feature = "telemetry"))]
+#[cfg(test)]
 #[path = "tests/catalog_ddls.rs"]
 mod catalog_tests;

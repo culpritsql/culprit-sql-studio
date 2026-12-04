@@ -4,14 +4,12 @@
 //!
 //! Every engine keeps a different subset. A value the engine doesn't keep is `None` (or absent), never zero.
 
-#[cfg(feature = "telemetry")]
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::Plan;
-#[cfg(feature = "telemetry")]
 use crate::{QueryStat, Snapshot, format, t};
 
 /// Estimated bytes per row a plan returns: SQL Server's AvgRowSize or PostgreSQL's width on the top operator.
@@ -39,10 +37,8 @@ pub struct DocdbIndex {
     pub tablets: Option<u32>,
 }
 
-#[cfg(feature = "telemetry")]
 pub use culprit_model::FileKind;
 
-#[cfg(feature = "telemetry")]
 mod telemetry_signals {
     use super::*;
 
@@ -1348,8 +1344,7 @@ mod telemetry_signals {
     }
 }
 
-#[cfg(feature = "telemetry")]
 pub use telemetry_signals::*;
 
-#[cfg(all(test, feature = "telemetry"))]
+#[cfg(test)]
 mod contention_tests;

@@ -2,16 +2,12 @@
 
 use super::*;
 
-#[cfg(feature = "telemetry")]
 use culprit_postgres_portable as portable;
-#[cfg(feature = "telemetry")]
 pub use culprit_postgres_portable::ID;
-#[cfg(feature = "telemetry")]
 pub(super) use portable::PRIMARY_PRODUCT;
 
 /// Source-owned token bytes shared by PostgreSQL Activity and selected current-request readers.
 /// The caller validates native PID and generation facts; no SQL text or query hash establishes this token.
-#[cfg(feature = "telemetry")]
 pub fn activity_statement_identity(
     pid: &str,
     backend_start: &str,
@@ -25,7 +21,6 @@ pub fn activity_statement_identity(
 
 pub(super) struct Postgres;
 
-#[cfg(feature = "telemetry")]
 pub(super) fn postgres_wait_class(
     mechanism: Option<crate::telemetry::WaitMechanism>,
     native_type: &str,
@@ -62,7 +57,6 @@ pub(super) const EDITOR_CATALOG: EditorCatalogQueries = EditorCatalogQueries {
     supplemental: None,
 };
 
-#[cfg(feature = "telemetry")]
 const ARCHIVE_PLACEHOLDERS: &[&str] = crate::source_id::archive_sources![
     crate::source_id::TABLES,
     crate::source_id::INDEXES,
@@ -102,11 +96,9 @@ impl NativeEngineSpec for Postgres {
         Some(&culprit_postgres_portable::PROFILE)
     }
 
-    #[cfg(feature = "telemetry")]
     fn archive_placeholder_sources(&self) -> &'static [&'static str] {
         ARCHIVE_PLACEHOLDERS
     }
-    #[cfg(feature = "telemetry")]
     fn snapshot_opt_in_sources(&self, opt_in: crate::SnapshotOptIn) -> &'static [&'static str] {
         use crate::telemetry::{
             TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE, TIMESCALE_JOB_RUNS_SOURCE, TIMESCALE_JOBS_SOURCE,
@@ -126,7 +118,6 @@ impl NativeEngineSpec for Postgres {
         }
     }
 
-    #[cfg(feature = "telemetry")]
     fn snapshot_opt_in_has_evidence(&self, opt_in: crate::SnapshotOptIn, snapshot: &crate::Snapshot) -> bool {
         use crate::{SnapshotOptIn::*, facts::postgres};
         match opt_in {
@@ -141,7 +132,6 @@ impl NativeEngineSpec for Postgres {
         Some(EDITOR_CATALOG)
     }
 
-    #[cfg(feature = "telemetry")]
     fn commit_counter_kind(
         &self,
         source: &str,
@@ -151,7 +141,6 @@ impl NativeEngineSpec for Postgres {
         commit_pipeline::counter_kind(source, set, counter)
     }
 
-    #[cfg(feature = "telemetry")]
     fn commit_wait_stage(&self, native_type: &str) -> Option<crate::CommitPipelineStage> {
         commit_pipeline::wait_stage(native_type).or_else(|| match self.native_wait_mechanism(native_type) {
             Some(crate::telemetry::WaitMechanism::LogRateGovernance(component)) => {
@@ -161,17 +150,14 @@ impl NativeEngineSpec for Postgres {
         })
     }
 
-    #[cfg(feature = "telemetry")]
     fn client_result_output_wait_type(&self) -> Option<&'static str> {
         Some("Client: ClientWrite")
     }
 
-    #[cfg(feature = "telemetry")]
     fn native_wait_class(&self, native_type: &str) -> Option<crate::telemetry::WaitClass> {
         postgres_wait_class(self.native_wait_mechanism(native_type), native_type)
     }
 
-    #[cfg(feature = "telemetry")]
     fn operational_dashboard(&self) -> OperationalDashboard {
         OperationalDashboard::ReplicaLag {
             empty_status: crate::TileStatus::Good,
@@ -179,12 +165,10 @@ impl NativeEngineSpec for Postgres {
         }
     }
 
-    #[cfg(feature = "telemetry")]
     fn missing_wait_evidence(&self) -> MissingWaitEvidence {
         MissingWaitEvidence::SampledSessions
     }
 
-    #[cfg(feature = "telemetry")]
     fn normalize_native_settings_version(
         &self,
         format: crate::telemetry::NativeSettingsFormat,
@@ -205,7 +189,6 @@ impl NativeEngineSpec for Postgres {
         })
     }
 
-    #[cfg(feature = "telemetry")]
     fn connection_outcome_profile(
         &self,
         source: &str,
@@ -246,7 +229,6 @@ impl NativeEngineSpec for Postgres {
         })
     }
 
-    #[cfg(feature = "telemetry")]
     fn modify_existing_index(&self, change: &ExistingIndexChange<'_>) -> ExistingIndexAdvice {
         if !change.index.is_disabled {
             return change.separate_index(|| t!("common.widen_index.postgres", index = &change.index.name));
@@ -266,7 +248,6 @@ impl NativeEngineSpec for Postgres {
         }
     }
 
-    #[cfg(feature = "telemetry")]
     fn wait_report_notes(
         &self,
         _snapshot: &crate::Snapshot,
@@ -284,5 +265,4 @@ impl NativeEngineSpec for Postgres {
     }
 }
 
-#[cfg(feature = "telemetry")]
 mod commit_pipeline;

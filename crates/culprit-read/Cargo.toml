@@ -9,10 +9,6 @@ publish.workspace = true
 [lib]
 doctest = false
 
-[features]
-default = ["telemetry"]
-telemetry = ["culprit-core/telemetry"]
-
 [dependencies]
 serde.workspace = true
 ring.workspace = true

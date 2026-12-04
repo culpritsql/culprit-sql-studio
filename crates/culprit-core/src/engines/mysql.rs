@@ -1,21 +1,16 @@
 //! MySQL and MariaDB, told apart by the server's product where they differ.
 
 use super::*;
-#[cfg(feature = "telemetry")]
 use crate::model::Capability;
 
-#[cfg(feature = "telemetry")]
 mod connection_outcomes;
-#[cfg(feature = "telemetry")]
 use culprit_mysql_portable as portable;
 pub use culprit_mysql_portable::ID;
-#[cfg(feature = "telemetry")]
 pub(super) use portable::{MARIADB_PRODUCT, PRIMARY_PRODUCT};
 
 pub(super) struct Mysql;
 
 /// One Performance Schema event belongs to a physical thread and its native timer generation.
-#[cfg(feature = "telemetry")]
 pub fn activity_statement_identity(
     session: &crate::telemetry::NativeActivityIdentity,
     request: &crate::telemetry::NativeActivityIdentity,
@@ -39,7 +34,6 @@ pub fn activity_statement_identity(
     )
 }
 
-#[cfg(feature = "telemetry")]
 fn mysql_product(server: &ServerInfo) -> &'static ProductDescriptor {
     if server.engine != crate::engine_ids::MYSQL {
         return &PRIMARY_PRODUCT;
@@ -47,14 +41,12 @@ fn mysql_product(server: &ServerInfo) -> &'static ProductDescriptor {
     portable::PROFILE.product(&server.product).unwrap_or(&PRIMARY_PRODUCT)
 }
 
-#[cfg(feature = "telemetry")]
 fn index_visibility(server: &ServerInfo) -> IndexVisibility {
     mysql_product(server).index_visibility.unwrap_or(IndexVisibility::Invisible)
 }
 
 /// Performance Schema names encode their instrument class in the path. A lock protecting a redo
 /// structure measures synchronization, even when its object name contains "redo".
-#[cfg(feature = "telemetry")]
 fn wait_instrument(event: &str) -> Option<(crate::telemetry::WaitClass, &'static str)> {
     use crate::telemetry::WaitClass;
     let path = event.to_ascii_lowercase();
@@ -77,7 +69,6 @@ fn wait_instrument(event: &str) -> Option<(crate::telemetry::WaitClass, &'static
     };
     Some((class, category))
 }
-#[cfg(feature = "telemetry")]
 pub fn wait_category(event: &str) -> &'static str {
     wait_instrument(event).map_or("Other", |(_, category)| category)
 }
@@ -93,7 +84,6 @@ const EDITOR_CATALOG: EditorCatalogQueries = EditorCatalogQueries {
     supplemental: None,
 };
 
-#[cfg(feature = "telemetry")]
 const ARCHIVE_PLACEHOLDERS: &[&str] = &{
     const SOURCES: &[crate::Source] = culprit_mysql_knowledge::reads::sources::ALL;
     const OWNED_COUNT: usize = SOURCES.len() - 1;
@@ -115,7 +105,6 @@ const ARCHIVE_PLACEHOLDERS: &[&str] = &{
     )
 };
 
-#[cfg(feature = "telemetry")]
 const fn same_source_name(left: &[u8], right: &[u8]) -> bool {
     if left.len() != right.len() {
         return false;
@@ -135,11 +124,9 @@ impl NativeEngineSpec for Mysql {
         Some(&culprit_mysql_portable::PROFILE)
     }
 
-    #[cfg(feature = "telemetry")]
     fn archive_placeholder_sources(&self) -> &'static [&'static str] {
         ARCHIVE_PLACEHOLDERS
     }
-    #[cfg(feature = "telemetry")]
     fn snapshot_opt_in_sources(&self, opt_in: crate::SnapshotOptIn) -> &'static [&'static str] {
         use crate::telemetry::MYSQL_SCHEDULED_EVENTS_SOURCE;
         use crate::{SnapshotOptIn::*, source_id};
@@ -155,7 +142,6 @@ impl NativeEngineSpec for Mysql {
         }
     }
 
-    #[cfg(feature = "telemetry")]
     fn snapshot_opt_in_has_evidence(&self, opt_in: crate::SnapshotOptIn, snapshot: &crate::Snapshot) -> bool {
         use crate::{SnapshotOptIn::*, facts::mysql};
         match opt_in {
@@ -169,7 +155,6 @@ impl NativeEngineSpec for Mysql {
         Some(EDITOR_CATALOG)
     }
 
-    #[cfg(feature = "telemetry")]
     fn commit_counter_kind(
         &self,
         source: &str,
@@ -179,7 +164,6 @@ impl NativeEngineSpec for Mysql {
         commit_pipeline::counter_kind(source, set, counter)
     }
 
-    #[cfg(feature = "telemetry")]
     fn operational_dashboard(&self) -> OperationalDashboard {
         OperationalDashboard::ReplicaLag {
             empty_status: crate::TileStatus::Good,
@@ -187,12 +171,10 @@ impl NativeEngineSpec for Mysql {
         }
     }
 
-    #[cfg(feature = "telemetry")]
     fn missing_wait_evidence(&self) -> MissingWaitEvidence {
         MissingWaitEvidence::InstrumentedWaits
     }
 
-    #[cfg(feature = "telemetry")]
     fn normalize_native_settings_version(
         &self,
         format: crate::telemetry::NativeSettingsFormat,
@@ -243,12 +225,10 @@ impl NativeEngineSpec for Mysql {
         }
     }
 
-    #[cfg(feature = "telemetry")]
     fn native_wait_class(&self, native_type: &str) -> Option<crate::telemetry::WaitClass> {
         wait_instrument(native_type).map(|(class, _)| class)
     }
 
-    #[cfg(feature = "telemetry")]
     fn connection_outcome_profile(
         &self,
         source: &str,
@@ -257,7 +237,6 @@ impl NativeEngineSpec for Mysql {
         connection_outcomes::profile(source, counters)
     }
 
-    #[cfg(feature = "telemetry")]
     fn modify_existing_index(&self, change: &ExistingIndexChange<'_>) -> ExistingIndexAdvice {
         if !change.index.is_disabled {
             return change.separate_index(|| {
@@ -274,7 +253,6 @@ impl NativeEngineSpec for Mysql {
         change.restore(Some(format!("ALTER TABLE {target} ALTER INDEX {name} {visibility};")), summary)
     }
 
-    #[cfg(feature = "telemetry")]
     fn wait_report_notes(
         &self,
         snapshot: &crate::Snapshot,
@@ -293,5 +271,4 @@ impl NativeEngineSpec for Mysql {
     }
 }
 
-#[cfg(feature = "telemetry")]
 mod commit_pipeline;

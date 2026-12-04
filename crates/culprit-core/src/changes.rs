@@ -4,21 +4,15 @@
 //! source has no data for is never read as zero. The comparison itself is a pure function of what a source measured,
 //! so Query Store intervals and Culprit's own scan history go through the same rules and the same wording.
 
-#[cfg(feature = "telemetry")]
 use serde::{Deserialize, Serialize};
-#[cfg(feature = "telemetry")]
 use ts_rs::TS;
 
-#[cfg(feature = "telemetry")]
 use crate::format::{self, digits};
-#[cfg(feature = "telemetry")]
 use crate::model::{EngineId, TimelineSource};
-#[cfg(feature = "telemetry")]
 use crate::{catalog_key, t};
 
 pub use culprit_model::Period;
 
-#[cfg(feature = "telemetry")]
 mod telemetry_changes {
     use super::*;
 
@@ -1273,5 +1267,4 @@ not a time: not a time | not a time
     }
 }
 
-#[cfg(feature = "telemetry")]
 pub use telemetry_changes::*;
