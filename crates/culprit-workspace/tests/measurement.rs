@@ -18,9 +18,11 @@ fn snapshot(host: &str, at: &str, time: f64, runs: f64) -> Snapshot {
     let w = s.workload.as_mut().unwrap();
     w.window_start = Some("2026-10-01T00:00:00Z".into());
     w.window_end = Some(at.into());
-    w.window_hours = (culprit_core::format::epoch_seconds(at).unwrap()
-        - culprit_core::format::epoch_seconds(w.window_start.as_deref().unwrap()).unwrap())
-        / 3600.0;
+    w.window_hours = Some(
+        (culprit_core::format::epoch_seconds(at).unwrap()
+            - culprit_core::format::epoch_seconds(w.window_start.as_deref().unwrap()).unwrap())
+            / 3600.0,
+    );
     w.timeline = None;
     w.queries.truncate(1);
     let q = &mut w.queries[0];
@@ -173,7 +175,7 @@ fn verification_and_digest_do_not_call_another_database_a_fix() {
     let verification = culprit_core::compare_reports(
         &before,
         &after,
-        &before.findings.iter().map(|f| f.id.clone()).collect::<Vec<_>>(),
+        &before.findings.iter().map(|f| f.id.to_string()).collect::<Vec<_>>(),
     );
     assert!(verification.findings.iter().all(|f| f.status == VerifyStatus::Unknown));
     assert!(verification.new_findings.is_empty());

@@ -8,7 +8,11 @@ use culprit_evidence::analytical::test_support::session_memory_evidence_cases;
 
 fn source_outcome(source: &CollectionDescription) -> SourceOutcome {
     let coverage = &source.observation.snapshot().unwrap().sources[0];
-    SourceOutcome { source: coverage.source.clone(), state: coverage.state, reason: None }
+    SourceOutcome {
+        source: culprit_core::coverage::SourceId::parse(&coverage.source).expect("a valid source identifier"),
+        state: coverage.state,
+        reason: None,
+    }
 }
 
 fn request_report(source: &CollectionDescription, rows: &[TelemetryRecord]) -> MemoryParticipantsReport {

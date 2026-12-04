@@ -124,7 +124,11 @@ fn quiet_report(original: &super::super::durable_capture::Captured) -> Result<cu
     let source = &snapshot.sources[0];
     culprit_checks::page_waits::explain(
         &[],
-        Some(&SourceOutcome { source: source.source.clone(), state: source.state, reason: None }),
+        Some(&SourceOutcome {
+            source: culprit_core::coverage::SourceId::parse(&source.source).expect("a valid source identifier"),
+            state: source.state,
+            reason: None,
+        }),
         None,
         culprit_core::EngineAccess::admitted(crate::native_owner()),
     )

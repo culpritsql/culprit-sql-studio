@@ -3,6 +3,7 @@ use crate::{
     read::{OwnedRead, test_support::Read},
     rows::Rec,
 };
+use culprit_core::coverage::CoverageExt as _;
 use culprit_core::{ErrorCode, Pressure, SourceState};
 use mysql_async::Value;
 

@@ -4,6 +4,7 @@
 
 use crate::read::QueryRead;
 use crate::{probe::Probe, rows::Row};
+use culprit_core::coverage::CoverageExt as _;
 use culprit_core::signals::{HypertableChunk, HypertableStorage};
 use culprit_core::{Coverage, SnapshotDraft as Snapshot, TableStorage};
 use std::collections::{BTreeMap, BTreeSet};

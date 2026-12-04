@@ -27,8 +27,12 @@ fn report(case: PageTaskHolderCase, row_available: bool, source_available: bool)
     else {
         panic!()
     };
-    let outcome =
-        SourceOutcome { source: snapshot.sources[0].source.clone(), state: snapshot.sources[0].state, reason: None };
+    let outcome = SourceOutcome {
+        source: culprit_core::coverage::SourceId::parse(&snapshot.sources[0].source)
+            .expect("a valid source identifier"),
+        state: snapshot.sources[0].state,
+        reason: None,
+    };
     culprit_checks::page_waits::explain_task_holders(
         focus,
         &NativeReadContext::from_snapshot(&source).unwrap(),

@@ -179,7 +179,7 @@ pub(super) fn finding_page(export: ReportExport<'_>, finding: &Finding) -> culpr
     let mut body = String::new();
     let title = export.finding(finding)?;
     finding_body(&mut body, &export, finding, "h1", 0)?;
-    let chip = t!("engine.export.page.finding_chip", id = &finding.id);
+    let chip = t!("engine.export.page.finding_chip", id = finding.id.as_str());
     Ok(page(&title.title, &[export.label().to_string(), chip], &body, export.options, &exported_at()))
 }
 

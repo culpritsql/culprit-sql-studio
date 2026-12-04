@@ -87,7 +87,11 @@ async fn prove(fixture: &mut Fixture) -> Result<()> {
         let [coverage] = snapshot.sources.as_slice() else { return Err(invalid("native source coverage changed")) };
         culprit_checks::page_waits::explain(
             &[],
-            Some(&SourceOutcome { source: coverage.source.clone(), state: coverage.state, reason: None }),
+            Some(&SourceOutcome {
+                source: culprit_core::coverage::SourceId::parse(&coverage.source).expect("a valid source identifier"),
+                state: coverage.state,
+                reason: None,
+            }),
             Some(PageWaitActivityEvidence::Focused { source, original: &focus.participant, frame }),
             culprit_core::EngineAccess::admitted(crate::native_owner()),
         )

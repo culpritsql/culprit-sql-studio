@@ -144,7 +144,7 @@ fn clickhouse_live_comparison_rejects_an_unlisted_opt_in_outcome_beside_the_fall
     let source = opt_in.fallback_source();
     let reason = culprit_core::message!("provider.optional_source.unreported");
     snapshot.sources.push(culprit_core::SourceOutcome {
-        source: source.into(),
+        source: culprit_core::coverage::SourceId::parse(source).expect("a valid source identifier"),
         state: SourceState::Unavailable,
         reason: Some(LocalizedText::new(reason.clone())),
     });

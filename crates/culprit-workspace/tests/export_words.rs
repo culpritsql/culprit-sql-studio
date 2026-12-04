@@ -422,12 +422,12 @@ fn verification_markdown_says_what_it_said() {
         let at = chrono::DateTime::parse_from_rfc3339(&after.snapshot.taken_at).unwrap() + chrono::Duration::hours(1);
         after.snapshot.taken_at = at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
         let gone = after.findings.remove(0);
-        if let Some(assessed) = after.assessments.iter_mut().find(|a| a.check == gone.check) {
+        if let Some(assessed) = after.assessments.iter_mut().find(|a| a.check == gone.check.as_str()) {
             assessed.status = culprit_core::CheckStatus::Assessed;
             assessed.reason = None;
         }
         let mut added = after.findings[0].clone();
-        added.id = "missing-index:shop.brand_new(col)".into();
+        added.id = culprit_core::FindingId::parse("missing-index:shop.brand_new(col)").expect("fixture finding ID");
         added.title = "A new finding".into();
         after.findings.push(added);
         let mut v = compare_reports(&before, &after, &[]);

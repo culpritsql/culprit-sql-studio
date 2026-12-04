@@ -244,8 +244,12 @@ async fn authentic_original_parent_exposes_every_mars_context_and_exact_receipt_
     else {
         unreachable!()
     };
-    let source =
-        SourceOutcome { source: snapshot.sources[0].source.clone(), state: SourceState::Partial, reason: None };
+    let source = SourceOutcome {
+        source: culprit_core::coverage::SourceId::parse(&snapshot.sources[0].source)
+            .expect("a valid source identifier"),
+        state: SourceState::Partial,
+        reason: None,
+    };
     let pure = culprit_checks::page_waits::explain(
         &observations(&investigation.page_rows),
         Some(&source),

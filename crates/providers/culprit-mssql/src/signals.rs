@@ -2,6 +2,7 @@
 //! storage latency per file, logins, availability replicas; lock and latch waits per index; constraints SQL Server
 //! doesn't trust. Reads use owned native sessions; a source failure becomes a note.
 
+use culprit_core::coverage::CoverageExt as _;
 use std::collections::HashMap;
 
 use culprit_core::telemetry::NativeQueryIdentity;
