@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { QueryCompilation } from "../views/mssql/QueryCompilation";
-import { HealthTab } from "../components/Health";
+import { HealthTab } from "../views/ReportHealth";
 import { compilationComparisonReport, compilationEvidence, compilationObservation, compilationReport, unavailableCompilationComparisonReport } from "../test/compilation";
 import { t } from "./i18n";
 import { healthReportFixture } from "../test/health-report";

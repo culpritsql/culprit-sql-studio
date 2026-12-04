@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { HealthTab } from "../components/Health";
+import { HealthTab } from "../views/ReportHealth";
 import { SourceAcquisitions } from "../components/SourceAcquisitions";
 import { ACQUISITION_TEMPLATE_ID, historicalAcquisition } from "../test/source-acquisitions";
 import { healthReportFixture } from "../test/health-report";

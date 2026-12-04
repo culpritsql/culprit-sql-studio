@@ -3,7 +3,7 @@ import type { Plan } from "../gen/Plan";
 import type { QueryStat } from "../gen/QueryStat";
 import type { DatabaseProduct } from "../gen/DatabaseProduct";
 import { api, errorMessage, type ApiError } from "./api";
-import { engineFacts, PRODUCTS } from "./engines";
+import { engineFacts, ENGINES, PRODUCTS } from "./engines";
 import { t } from "./i18n";
 import { planSamples } from "./plan-samples";
 import { LatestRequest } from "./requests";
@@ -141,6 +141,23 @@ export async function importText(text: string, name: string, origin: string): Pr
   }
 }
 
+const planFileExtensions = () => new Set([
+  ...ENGINES.flatMap((engine) => {
+    const extension = engineFacts(engine).native_plan_extension;
+    return extension ? [extension] : [];
+  }),
+  "json", "txt", "xml",
+]);
+
+export function planFileAccept(): string {
+  return [...planFileExtensions()].map((extension) => `.${extension}`).join(",");
+}
+
+function planFileName(name: string): string {
+  const dot = name.lastIndexOf(".");
+  return dot >= 0 && planFileExtensions().has(name.slice(dot + 1).toLowerCase()) ? name.slice(0, dot) : name;
+}
+
 /** Read a plan file: UTF-8, or UTF-16 with a byte-order mark (SSMS saves .sqlplan that way). */
 export async function importFile(file: File): Promise<boolean> {
   if (file.size > 64 * 1024 * 1024) {
@@ -151,21 +168,7 @@ export async function importFile(file: File): Promise<boolean> {
   const bytes = new Uint8Array(await file.arrayBuffer());
   const encoding = bytes[0] === 0xff && bytes[1] === 0xfe ? "utf-16le" : bytes[0] === 0xfe && bytes[1] === 0xff ? "utf-16be" : "utf-8";
   const text = new TextDecoder(encoding).decode(bytes);
-  return importText(text, file.name.replace(/\.(sqlplan|json|txt|xml)$/i, ""), file.name);
-}
-
-/** Cheap shape check so pasting ordinary text outside the Plans view never hijacks the clipboard. */
-export function looksLikePlan(text: string): boolean {
-  const t = text.trimStart();
-  return (
-    t.includes("ShowPlanXML") ||
-    /"Plan"\s*:\s*\{/.test(t) ||
-    /"query_block"\s*:/.test(t) ||
-    /\(cost=[\d.]+\.\.[\d.]+ rows=/.test(t) ||
-    /^(EXPLAIN: )?-> .+\(cost=/m.test(t) ||
-    // SQLite's EXPLAIN QUERY PLAN as the sqlite3 shell prints it.
-    /^QUERY PLAN\s*\n[|`]--/.test(t)
-  );
+  return importText(text, planFileName(file.name), file.name);
 }
 
 function editable(target: EventTarget | null): boolean {
@@ -174,7 +177,7 @@ function editable(target: EventTarget | null): boolean {
 }
 
 /** ⌘V anywhere outside a text field: a plan opens in the Plans view. In the Plans view any paste is tried. */
-export function installPlanPaste(currentView: () => string): () => void {
+export function installPlanPaste(currentView: () => string, looksLikePlan: (text: string) => boolean): () => void {
   const onPaste = (e: ClipboardEvent) => {
     if (editable(e.target)) return;
     const text = e.clipboardData?.getData("text/plain") ?? "";

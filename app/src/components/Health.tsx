@@ -14,30 +14,21 @@ import { t } from "../lib/i18n";
 import { tx } from "../lib/message-parts";
 import { statementWork as statementWorkOf } from "../lib/observations";
 import { SIGNAL_SCOPE, isHistoricalSignalScope, signalValue } from "../lib/waits";
-import {
-  engineUi,
-  extractNativeCleanupReads,
-  extractNativeFailures,
-  extractNativeJobs,
-  extractNativeSessionMemory,
-  hasNativeHealthEvidence,
-  hasNativeHealthReadIssue,
-  jobSources,
-  hasNativeInstanceResourceOriginals,
-  NativeHealthPanels,
-  resolveNativeJobsHeader,
-} from "../views/engine-registry";
+import type { ReactNode } from "react";
+import type { CleanupSnapshot } from "../gen/CleanupSnapshot";
+import type { SessionMemorySnapshot } from "../gen/SessionMemorySnapshot";
+import type { JobsHeaderPresentation, JobsViewEvidence } from "./Jobs";
+import type { NativeFailureViewEvidence } from "./RetainedNativeFailures";
 import { Replication, StorageLatency } from "./BeyondTime";
-import { CleanupEvidence } from "./CleanupEvidence";
+import type { CleanupEvidence } from "./CleanupEvidence";
+import type { ComponentProps } from "react";
 import { ConnectionOutcomes } from "./ConnectionOutcomes";
 import { IncidentHistoryImport } from "./IncidentHistory";
-import { Jobs } from "./Jobs";
 import { RequestMemoryParticipants, SessionMemoryParticipants } from "./MemoryParticipants";
 import { ObservationExplanationIssue, ObservationSourceIssue, observationReadIssue } from "./ObservationList";
-import { OperationalHealth, hasOperationalHealth } from "./OperationalHealth";
+import { OperationalHealth, hasOperationalHealth, type OperationalHealthPanels } from "./OperationalHealth";
 import { ProviderAcquisition } from "./ProviderAcquisition";
-import { healthPanelFor } from "./ProviderEvidencePanels";
-import { NativeFailureSourceIssue, RetainedNativeFailures, nativeFailureReadIssue } from "./RetainedNativeFailures";
+import { NativeFailureSourceIssue, nativeFailureReadIssue } from "./RetainedNativeFailures";
 import { SourceAcquisitions } from "./SourceAcquisitions";
 import { StatementWork } from "./StatementWork";
 import { WaitCounters } from "./WaitCounters";
@@ -89,36 +80,52 @@ function OpenTransactionCard({ txn, status }: { txn: OpenTransaction; status: Si
   );
 }
 
-export function HealthTab({
-  pressure,
-  resources,
-  report,
-  engineLabel,
-  engine,
-}: {
+export type HealthTabProps = {
   pressure: Pressure | null;
   resources: ResourceSample[];
   report: Report;
   engineLabel: string;
   engine?: Engine;
-}) {
+};
+
+type HealthSection = { hasEvidence: boolean; content: ReactNode };
+export type HealthPresentation = {
+  lead?: ReactNode;
+  panels?: ReactNode;
+  hasEvidence: boolean;
+  hasReadIssue: boolean;
+  jobs: JobsViewEvidence | null;
+  jobsHeader: JobsHeaderPresentation | null;
+  jobSources: readonly string[];
+  jobPanel?: ReactNode;
+  failures: NativeFailureViewEvidence | null;
+  failurePanel?: ReactNode;
+  sessions: SessionMemorySnapshot | null;
+  cleanupReads: CleanupSnapshot[];
+  renderCleanup: (props: Omit<ComponentProps<typeof CleanupEvidence>, "matchFact">) => ReactNode;
+  operational?: OperationalHealthPanels;
+  configuredLogRate?: HealthSection;
+  instance?: HealthSection;
+};
+
+export function HealthTab({ pressure, resources, report, engineLabel, engine, presentation }: HealthTabProps & { presentation: HealthPresentation }) {
   const signals = [...(pressure?.signals ?? [])].sort((a, b) => RANK[a.status] - RANK[b.status]);
   const currentSignals = signals.filter((s) => !isHistoricalSignalScope(s.scope));
   const historicalSignals = signals.filter((s) => isHistoricalSignalScope(s.scope));
   const sources = report.snapshot.sources ?? [];
-  const nativeFailures = extractNativeFailures(report.snapshot);
+  const nativeFailures = presentation.failures;
   const nativeReport = report.native_failures;
-  const jobs = extractNativeJobs(report.snapshot);
+  const jobs = presentation.jobs;
   const jobsReport = report.jobs;
-  const jobsHeader = resolveNativeJobsHeader(jobs, sources);
-  const knownJobSources = jobSources();
+  const jobsHeader = presentation.jobsHeader;
+  const knownJobSources = presentation.jobSources;
   const jobsAssessed = Boolean(jobs) || sources.some((outcome) => knownJobSources.some((source) => source === outcome.source));
   const explicitNativeFailureSource = sources.some((outcome) => outcome.source === (nativeFailures?.source ?? SOURCE_IDS.NATIVE_FAILURES));
   const nativeIssue = nativeFailureReadIssue(nativeFailures?.source, sources, report.snapshot.options?.collect_native_failures === true && (!jobsAssessed || explicitNativeFailureSource));
   const requests = report.snapshot.pressure?.request_memory;
   const requestReport = report.request_memory;
   const requestIssue = observationReadIssue(requests?.source ?? SOURCE_IDS.CURRENT_REQUEST_MEMORY, sources, report.snapshot.options?.collect_request_memory === true);
-  const sessions = extractNativeSessionMemory(report.snapshot);
+  const sessions = presentation.sessions;
   const sessionReport = report.session_memory;
   const sessionIssue = observationReadIssue(sessions?.source ?? SOURCE_IDS.SESSION_MEMORY, sources, report.snapshot.options?.collect_session_memory === true);
   const jobsSources = sources.filter((outcome) => knownJobSources.some((source) => source === outcome.source));
@@ -134,19 +141,17 @@ export function HealthTab({
   const connectionOutcomesRead = report.snapshot.pressure?.connection_outcomes;
   const connectionOutcomesIssue = observationReadIssue(SOURCE_IDS.SESSIONS, sources);
   const cleanup = report.cleanup;
-  const cleanupReads = extractNativeCleanupReads(report.snapshot);
+  const cleanupReads = presentation.cleanupReads;
   const retention = pressure?.retention ?? null;
   const cleanupSources = new Set([SOURCE_IDS.PERSISTENT_VERSION_STORE, SOURCE_IDS.OPEN_TRANSACTIONS, ...cleanupReads.map((read) => read.source), ...(retention?.sources.map((source) => source.source) ?? [])]);
   const cleanupIssues = [...cleanupSources].map((source) => observationReadIssue(source, sources)).filter((source) => source !== undefined);
   const cleanupUnexplained = !cleanup && (cleanupReads.length > 0 || retention !== null);
   const reportEngine = report.snapshot.server?.engine;
   const targetEngine = engine ?? reportEngine;
-  const HealthPanel = healthPanelFor(targetEngine);
-  const views = reportEngine === undefined ? undefined : engineUi(reportEngine)?.views;
-  const configuredLogRateEvidence = views?.configuredLogRateHealth?.(report);
-  const instanceEvidence = views?.instanceHealth?.({ report, pressure, hasResourceOriginals: hasNativeInstanceResourceOriginals(report.snapshot) });
+  const configuredLogRateEvidence = presentation.configuredLogRate;
+  const instanceEvidence = presentation.instance;
   const hasDetailedEvidence = [
-    HealthPanel,
+    presentation.lead,
     report.provider_acquisition,
     sourceAcquisitions.length > 0,
     nativeFailures && nativeReport,
@@ -164,7 +169,7 @@ export function HealthTab({
     cleanup,
     cleanupUnexplained,
     report.replication,
-    hasNativeHealthEvidence(report),
+    presentation.hasEvidence,
   ].some(Boolean);
   const hasReadIssue = [
     nativeIssue,
@@ -172,9 +177,9 @@ export function HealthTab({
     sessionIssue,
     waitCounterIssue,
     connectionOutcomesIssue,
-    hasNativeHealthReadIssue(report),
+    presentation.hasReadIssue,
   ].some(Boolean) || cleanupIssues.length > 0;
-  if (!signals.length && !resources.length && !hasOperationalHealth(report) && !hasDetailedEvidence && !hasReadIssue) {
+  if (!signals.length && !resources.length && !hasOperationalHealth(report, presentation.operational) && !hasDetailedEvidence && !hasReadIssue) {
     return (
       <div className="health-tab">
         <div className="waits-empty">
@@ -216,17 +221,17 @@ export function HealthTab({
       {pressure?.oldest_transaction && <OpenTransactionCard txn={pressure.oldest_transaction} status={findingStatus(worstFinding(report, (f) => f.check === "held-cleanup"))} />}
       {engine && <StorageLatency files={pressure?.files ?? []} engine={engine} report={report} />}
       <Replication replicas={pressure?.replicas ?? []} report={report} />
-      <OperationalHealth report={report} />
-      {HealthPanel && <HealthPanel key={report.snapshot.id} snapshot={report.snapshot} />}
+      <OperationalHealth report={report} panels={presentation.operational} />
+      {presentation.lead}
       <ProviderAcquisition key={`provider-acquisition:${report.snapshot.id}`} report={report.provider_acquisition}/>
       <SourceAcquisitions reports={sourceAcquisitions} />
-      {nativeFailures && nativeReport && <RetainedNativeFailures key={`retained-native-failures:${nativeFailures.observed_until}`} evidence={nativeFailures} report={nativeReport} />}
+      {presentation.failurePanel}
       {!(nativeFailures && nativeReport) && nativeIssue && <NativeFailureSourceIssue source={nativeIssue} />}
       {requests && requestReport && <RequestMemoryParticipants key={`request-memory-participants:${requests.observed_at}`} evidence={requests} report={requestReport} />}
       {!(requests && requestReport) && requestIssue && <ObservationSourceIssue source={requestIssue} title={t("view.request_memory.title")} />}
       {sessions && sessionReport && <SessionMemoryParticipants key={`session-memory-participants:${sessions.observed_until}`} evidence={sessions} report={sessionReport} />}
       {!(sessions && sessionReport) && sessionIssue && <ObservationSourceIssue source={sessionIssue} title={t("view.session_memory.title")} />}
-      {jobs && jobsReport && <Jobs key={`jobs:${report.snapshot.id}`} evidence={jobs} report={jobsReport} />}
+      {presentation.jobPanel}
       {jobsHeader && !(jobs && jobsReport) && jobsIssues.length > 0 && <ObservationSourceIssue sources={jobsIssues} title={jobsHeader.title} />}
       {jobsHeader && !(jobs && jobsReport) && jobsIssues.length === 0 && <ObservationExplanationIssue title={jobsHeader.title} reason={t("view.jobs.invalid")} />}
       {statementWork && statementWorkReport && <StatementWork key={`statement-work:${report.snapshot.id}`} evidence={statementWork} report={statementWorkReport} />}
@@ -236,11 +241,11 @@ export function HealthTab({
       {!waitCounters && waitCounterIssue && <ObservationSourceIssue source={waitCounterIssue} title={t("view.wait_counters.title")} />}
       {!waitCounters && waitCounterRead && !waitCounterIssue && <ObservationExplanationIssue title={t("view.wait_counters.title")} reason={t("view.wait_counters.invalid")} />}
       {instanceEvidence?.content}
-      <NativeHealthPanels report={report} />
+      {presentation.panels}
       {connectionOutcomes && <ConnectionOutcomes key={`connection-outcomes:${report.snapshot.id}`} report={connectionOutcomes} />}
       {!connectionOutcomes && connectionOutcomesIssue && <ObservationSourceIssue source={connectionOutcomesIssue} title={t("view.connection_outcomes.title")} />}
       {connectionOutcomesRead && !connectionOutcomes && !connectionOutcomesIssue && <ObservationExplanationIssue title={t("view.connection_outcomes.title")} reason={t("view.connection_outcomes.invalid")} />}
-      {cleanup && <CleanupEvidence key={`cleanup-evidence:${report.snapshot.id}`} reads={cleanupReads} retention={retention} report={cleanup} />}
+      {cleanup && presentation.renderCleanup({ reads: cleanupReads, retention, report: cleanup })}
       {!cleanup && cleanupIssues.length > 0 && <ObservationSourceIssue sources={cleanupIssues} title={t("view.cleanup.title")} />}
       {cleanupUnexplained && cleanupIssues.length === 0 && <ObservationExplanationIssue title={t("view.cleanup.title")} reason={t("view.cleanup.invalid")} />}
       {resources.length >= 4 && <ResourceCharts samples={resources} signals={signals} />}

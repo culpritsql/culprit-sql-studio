@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { TaskSpace } from "../views/mssql/TaskSpace";
-import { HealthTab } from "../components/Health";
+import { HealthTab } from "../views/ReportHealth";
 import { taskSpace, taskSpaceEvidence, taskSpaceReport } from "../test/task-space";
 import { t } from "./i18n";
 import { healthReportFixture } from "../test/health-report";

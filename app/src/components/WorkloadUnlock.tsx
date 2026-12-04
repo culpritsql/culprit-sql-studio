@@ -1,6 +1,6 @@
 import { Copy, FileText, KeyRound, RefreshCw, SquarePen } from "lucide-react";
-import type { Capability } from "../gen/Capability";
 import type { MissingCapability } from "../gen/MissingCapability";
+import type { Capability } from "../gen/Capability";
 import type { Report } from "../gen/Report";
 
 import { scan, setState } from "../lib/store";
@@ -11,20 +11,14 @@ import { canOpenFixInEditor } from "../lib/editor-sql";
 import { queryHistoryEmptyState } from "../lib/query-history";
 import { QueryHistoryEmpty } from "./QueryHistoryEmpty";
 
-/** "Culprit reads … only", for each source of query statistics. */
-const READS_ONLY: Partial<Record<Capability, () => string>> = {
-  "pg-stat-statements": () => t("ui.workload_unlock.reads_only.pg_stat_statements"),
-  "query-store": () => t("ui.workload_unlock.reads_only.query_store"),
-  "plan-cache": () => t("ui.workload_unlock.reads_only.plan_cache"),
-  "performance-schema": () => t("ui.workload_unlock.reads_only.performance_schema"),
-  "slow-log": () => t("ui.workload_unlock.reads_only.slow_log"),
-};
-
 /**
  * Shown when the database keeps no query statistics Culprit can read. Says what that costs, what one step unlocks it,
  * and offers the exact statement: copy it, or open it in the editor (which asks before it changes a production database).
  */
-export function WorkloadUnlock({ report }: { report: Report }) {
+export function WorkloadUnlock({ report, readNote }: {
+  report: Report;
+  readNote?: (capability: Capability) => string | undefined;
+}) {
   if (queryHistoryEmptyState(report)?.kind === "choose-group") return <QueryHistoryEmpty report={report} className="unlock" />;
   if (report.snapshot.workload || !report.summary.no_workload) return null;
   const missing: MissingCapability | undefined = report.snapshot.server.missing.find((m) => m.capability === report.summary.no_workload_capability);
@@ -77,7 +71,7 @@ export function WorkloadUnlock({ report }: { report: Report }) {
       {rest && <p className="muted">{rest}</p>}
       <div className="unlock-foot">
         <span className="muted">
-          {READS_ONLY[missing.capability]?.() ?? ""}
+          {readNote?.(missing.capability)}
         </span>
         <button type="button" className="btn small" onClick={() => scan(report.snapshot.connection)} title={keys(t("ui.workload_unlock.rescan_title"))}>
           <RefreshCw size={12} /> {t("ui.workload_unlock.rescan")}

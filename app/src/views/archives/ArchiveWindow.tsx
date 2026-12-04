@@ -1,4 +1,5 @@
 import { ArchiveTelemetryPanels } from "../../components/ProviderEvidencePanels";
+import { archivePanels } from "../engine-registry";
 import type { InspectArtifacts } from "../../lib/archive-artifacts";
 import { PlanView } from "../../components/PlanView";
 import type { WarehouseWindowReport } from "../../gen/WarehouseWindowReport";
@@ -36,7 +37,7 @@ export function ArchiveWindow({ value, onArtifacts }: { value: WarehouseWindowRe
       <h4>{t("ui.window.native_sections")}</h4><p className="muted">{t("ui.window.native_scope")}</p>
       {value.workload.analysis.sections.map((section) => <NativeSection key={section.analysis_id} section={section} />)}
     </>}
-    {value.telemetry && <ArchiveTelemetryPanels telemetry={value.telemetry} />}
+    {value.telemetry && <ArchiveTelemetryPanels telemetry={value.telemetry} panels={archivePanels()} />}
     {value.next && <p role="status">{t("window.reader.more")}</p>}
   </section>;
 }

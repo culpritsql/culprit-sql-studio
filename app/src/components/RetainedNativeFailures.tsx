@@ -4,23 +4,34 @@ import type { RetainedFailureReport } from "../gen/RetainedFailureReport";
 import type { SourceOutcome } from "../gen/SourceOutcome";
 import { SOURCE_IDS } from "../lib/health-sources";
 import { t } from "../lib/i18n";
-import { fromNativeFailureFact, matchNativeFailureRow, type NativeFailureViewEvidence } from "../views/engine-registry";
+import type { ReactNode } from "react";
+import type { SharedResourceIdentity } from "../gen/SharedResourceIdentity";
 import { DeadlockGraph } from "./DeadlockGraph";
 import { ObservationList, ObservationSourceIssue, observationReadIssue } from "./ObservationList";
 
+export type NativeFailureViewEvidence = {
+  source: string;
+  observed_from: string;
+  observed_until: string;
+  resource: SharedResourceIdentity | null;
+  fact: EngineFact;
+};
+
+export type NativeFailureRowPresentation = { eventTime: ReactNode; metadata: ReactNode };
+
 export function RetainedNativeFailures({
-  evidence: rawEvidence,
+  evidence,
+  matchRow,
   report,
   importedDeadlocks = [],
 }: {
-  evidence: NativeFailureViewEvidence | EngineFact;
+  evidence: NativeFailureViewEvidence;
+  matchRow: (position: number) => NativeFailureRowPresentation | null;
   report: RetainedFailureReport;
   importedDeadlocks?: ImportedEventDeadlock[];
 }) {
-  const evidence = "engine" in rawEvidence ? fromNativeFailureFact(rawEvidence) : rawEvidence;
-  if (!evidence) return null;
   return <ObservationList collapseEntries source={evidence.source} time={t("ui.memory_failures.read_between", { from: evidence.observed_from, until: evidence.observed_until })} report={report} scope={t(evidence.resource?.kind === "instance" ? "ui.memory_failures.scope.server" : "ui.memory_failures.scope.unqualified")} renderEntry={(entry) => {
-    const matched = matchNativeFailureRow(evidence.fact, entry.position);
+    const matched = matchRow(entry.position);
     const deadlocks = importedDeadlocks.filter((graph) => graph.position === entry.position);
     return matched
       ? <article className="operational-card" key={entry.position}>

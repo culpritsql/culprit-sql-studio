@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import english from "../../../locales/en.json" with { type: "json" };
-import { CleanupEvidence } from "../components/CleanupEvidence";
-import { HealthTab } from "../components/Health";
+import { CleanupEvidence } from "../views/report-evidence";
+import { HealthTab } from "../views/ReportHealth";
 import type { CleanupReport } from "../gen/CleanupReport";
 import type { CleanupSnapshot } from "../gen/CleanupSnapshot";
 import type { RetentionSnapshot } from "../gen/RetentionSnapshot";

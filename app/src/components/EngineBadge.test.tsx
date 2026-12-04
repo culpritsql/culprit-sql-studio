@@ -9,7 +9,13 @@ import mariadbLogo from "../../../assets/providers/mariadb.svg";
 import sqliteLogo from "../../../assets/providers/sqlite.svg";
 import clickhouseLogo from "../../../assets/providers/clickhouse.svg";
 import { seventh, withSeventhProfile } from "../test/seventh-engine";
-import { EngineBadge } from "./EngineBadge";
+import { EngineBadge as Badge, EngineBadgeLogo } from "./EngineBadge";
+import { engineBadgeLogo } from "../views/engine-registry";
+import type { ComponentProps } from "react";
+
+function EngineBadge(props: ComponentProps<typeof Badge>) {
+  return <EngineBadgeLogo value={engineBadgeLogo}><Badge {...props} /></EngineBadgeLogo>;
+}
 
 const badges = [
   ["mssql", null, "mssql", "SQL Server", mssqlLogo],

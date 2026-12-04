@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { HealthTab } from "../components/Health";
+import { HealthTab } from "../views/ReportHealth";
 import { MemoryClerks } from "../views/mssql/MemoryClerks";
 import type { NativeReadContext } from "../gen/NativeReadContext";
 import { partial } from "../test/fixtures";

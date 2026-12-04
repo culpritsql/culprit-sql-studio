@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ConnectionOutcomes } from "../components/ConnectionOutcomes";
-import { HealthTab } from "../components/Health";
+import { HealthTab } from "../views/ReportHealth";
 import type { ConnectionOutcomeReport } from "../gen/ConnectionOutcomeReport";
 import { DISPLAY_SESSION_COUNT, EXACT_SESSION_COUNT, connectionOutcomeHealthReport, connectionOutcomeReport,
   unavailableConnectionOutcomes } from "../test/connection-outcomes";

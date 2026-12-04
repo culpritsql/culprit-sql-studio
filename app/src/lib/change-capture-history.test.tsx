@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ChangeCaptureHistory, CDC_HISTORY_SOURCES, CHANGE_FEED_HISTORY_SOURCES } from "../views/mssql/ChangeCaptureHistory";
-import { HealthTab } from "../components/Health";
+import { HealthTab } from "../views/ReportHealth";
 import { cdcHistoryCase, changeFeedHistoryCase, changeCaptureUnavailable } from "../test/change-capture";
 import { pageServerReadHealthReport } from "../test/page-server-reads";
 import { t } from "./i18n";

@@ -12,7 +12,7 @@ import type { Finding } from "../../gen/Finding";
 import type { Report } from "../../gen/Report";
 import { completionConfig } from "../../lib/completion";
 import { locateFindingSpan } from "../../lib/editor-sql";
-import { engineUi } from "../engine-registry";
+import { engineUi, engineViews } from "../engine-registry";
 
 /** Replace the lint marks with these findings' spans. */
 export const setLintEffect = StateEffect.define<{ engine: Engine; findings: Finding[] }>();
@@ -72,7 +72,7 @@ export function sqlLanguage(engine: Engine, product: string | null | undefined, 
   const keywords = languages.keywordCompletionSource(dialect, true);
   const keywordsOutsideMembers: CompletionSource = (context) => inMemberName(context) ? null : keywords(context);
   return new LanguageSupport(dialect.language, [
-    dialect.language.data.of({ autocomplete: languages.schemaCompletionSource({ dialect, ...completionConfig(engine, catalog, report) }) }),
+    dialect.language.data.of({ autocomplete: languages.schemaCompletionSource({ dialect, ...completionConfig(catalog, report, engineViews(engine)?.defaultSchema) }) }),
     dialect.language.data.of({ autocomplete: keywordsOutsideMembers }),
   ]);
 }

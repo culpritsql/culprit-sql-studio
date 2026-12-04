@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { CompletedSpills } from "../views/mssql/CompletedSpills";
-import { HealthTab } from "../components/Health";
+import { HealthTab } from "../views/ReportHealth";
 import type { Report } from "../gen/Report";
 import { COMPLETED_SPILL_SOURCE, EXACT_SPILL_COUNT, SPILL_FROM, SPILL_UNTIL, completedSpillFixture, partialCompletedSpillFixture } from "../test/completed-spills";
 import { t } from "./i18n";

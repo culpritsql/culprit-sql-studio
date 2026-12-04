@@ -26,6 +26,8 @@ function SqliteOperationalHealthCards({ report }: { report: Report }) {
 }
 
 export const sqliteViews: NativeEngineViews = {
+  defaultSchema: "main",
+  matchesPlanPaste: (text) => /^QUERY PLAN\s*\n[|`]--/.test(text),
   hasOperationalHealth: (report: Report) => Boolean(sqliteFileHealth(report.snapshot)),
   OperationalHealthCards: SqliteOperationalHealthCards,
 };

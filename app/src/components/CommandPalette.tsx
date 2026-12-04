@@ -3,7 +3,6 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { can } from "../lib/engines";
 import { useFocusTrap } from "../lib/focus";
 import { rowCount } from "../lib/format";
-import { openLive } from "../views/Live";
 import { languages, setLanguage, t, useLanguage } from "../lib/i18n";
 import { useTheme } from "../lib/theme";
 import { EngineBadge } from "./EngineBadge";
@@ -63,7 +62,7 @@ function matchTier(text: string, query: string): number {
   return at === 0 || /[\s._\-·/]/.test(lower[at - 1] ?? "") ? 2 : 1;
 }
 
-export function CommandPalette() {
+export function CommandPalette({ openDeadlocks }: { openDeadlocks: () => void }) {
   const connections = useStore((s) => s.connections);
   const archives = useStore((s) => s.view === "archives");
   const report = useStore((s) => s.view === "archives" ? null : currentReport(s));
@@ -127,7 +126,7 @@ export function CommandPalette() {
       list.push({ id: `view:${v.view}`, section: goTo, title: v.title, icon: icon(v.icon), run: () => setState({ view: v.view, palette: false }) }),
     );
     if (active && engine && can(engine, "deadlocks")) {
-      list.push({ id: "view:deadlocks", section: goTo, title: t("ui.palette.deadlocks"), hint: t("ui.palette.deadlocks_hint"), icon: icon(<Skull size={13} />), run: () => (close(), openLive("deadlocks")) });
+      list.push({ id: "view:deadlocks", section: goTo, title: t("ui.palette.deadlocks"), hint: t("ui.palette.deadlocks_hint"), icon: icon(<Skull size={13} />), run: () => (close(), openDeadlocks()) });
     }
     if (!archives) saved?.forEach((q) => {
       const hint = q.connection ? t("ui.palette.saved_query_on", { connection: q.connection }) : t("ui.palette.saved_query");
@@ -154,7 +153,7 @@ export function CommandPalette() {
     );
     list.push({ id: "new", section: actions, title: t("ui.palette.add_connection"), icon: icon(<Plus size={13} />), run: () => setState({ view: "connections", palette: false }) });
     return list;
-  }, [connections, report, active, saved, theme, setTheme, update, autoCheck, language, archives]);
+  }, [connections, report, active, saved, theme, setTheme, update, autoCheck, language, archives, openDeadlocks]);
 
   const results = useMemo(() => {
     const scored = items

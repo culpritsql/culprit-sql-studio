@@ -1,3 +1,5 @@
+import { EngineBadgeLogo } from "./components/EngineBadge";
+import { engineBadgeLogo } from "./views/engine-registry";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import "./styles.css";
@@ -29,6 +31,6 @@ document.documentElement.dataset.platform = isMac ? "mac" : "other";
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <App />
+    <EngineBadgeLogo value={engineBadgeLogo}><App /></EngineBadgeLogo>
   </StrictMode>,
 );

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { CachedGrantStatement } from "../components/CachedGrantStatement";
+import { CachedGrantStatement } from "../views/engine-registry";
 import type { Engine } from "../gen/Engine";
 import type { PayloadUnavailable } from "../gen/PayloadUnavailable";
 import type { Snapshot } from "../gen/Snapshot";

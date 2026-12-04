@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { NativeEventsImport, NativeEventsRead } from "../components/NativeEvents";
+import { NativeEventsImport, NativeEventsRead } from "../views/NativeEvents";
 import type { NativeLogAnalysis } from "../gen/NativeLogAnalysis";
 import { nativeEventArtifact as artifact } from "../test/native-events";
 import { unknownEngine } from "../test/seventh-engine";

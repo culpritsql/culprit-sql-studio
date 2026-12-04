@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { HealthTab } from "../components/Health";
+import { HealthTab } from "../views/ReportHealth";
 import { RequestMemoryParticipants, SessionMemoryParticipants } from "../components/MemoryParticipants";
 import { ObservationSourceIssue, observationReadIssue } from "../components/ObservationList";
 import type { ExecutionGrantObservation } from "../gen/ExecutionGrantObservation";

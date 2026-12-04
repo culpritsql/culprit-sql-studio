@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { HealthTab, SignalTile } from "../components/Health";
+import { HealthTab } from "../views/ReportHealth";
+import { SignalTile } from "../components/Health";
 import type { Pressure } from "../gen/Pressure";
 import type { Signal } from "../gen/Signal";
 import { partial } from "../test/fixtures";

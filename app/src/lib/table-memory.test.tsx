@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { HealthTab } from "../components/Health";
+import { HealthTab } from "../views/ReportHealth";
 import { TableMemory } from "../views/mssql/TableMemory";
 import { tableMemoryHealthReport, tableMemoryReport } from "../test/table-memory";
 import { contextPreview } from "./context-preview";

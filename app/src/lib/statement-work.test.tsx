@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { StatementWork } from "../components/StatementWork";
-import { HealthTab } from "../components/Health";
+import { HealthTab } from "../views/ReportHealth";
 import type { Report } from "../gen/Report";
 import { statementEvidence, statementPoint, statementReport } from "../test/statement-work";
 import { t } from "./i18n";

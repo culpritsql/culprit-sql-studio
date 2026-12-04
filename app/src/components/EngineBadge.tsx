@@ -1,8 +1,11 @@
 import { Database } from "lucide-react";
+import { createContext, useContext } from "react";
 import type { Engine } from "../gen/Engine";
 import type { Environment } from "../gen/Environment";
+import type { DatabaseProduct } from "../gen/DatabaseProduct";
 import { databaseProduct, engineLabel, serverName } from "../lib/engines";
-import { engineUi } from "../views/engine-registry";
+type ResolveLogo = (engine: Engine, product: DatabaseProduct) => string | undefined;
+export const EngineBadgeLogo = createContext<ResolveLogo>(() => undefined);
 
 /**
  * The database engine's logo, with the environment as a dot on its corner (production stays unmistakable).
@@ -21,9 +24,8 @@ export function EngineBadge({
   size?: "sm" | "md";
 }) {
   const brand = databaseProduct(engine, product);
-  const ui = engineUi(engine);
-  const label = ui ? serverName(engine, product) : engineLabel(engine);
-  const logo = ui?.productLogos?.[brand] ?? ui?.logo;
+  const logo = useContext(EngineBadgeLogo)(engine, brand);
+  const label = logo ? serverName(engine, product) : engineLabel(engine);
   const title = environment ? `${label} · ${environment}` : label;
   return (
     <span className={`engine-badge engine-${logo ? brand : "neutral"} size-${size}`} title={title} role="img" aria-label={title}>

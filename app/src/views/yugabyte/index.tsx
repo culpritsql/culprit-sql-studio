@@ -72,6 +72,8 @@ function YugabyteQueryWork({ query }: { query: QueryStat; target: DatabaseIdenti
 }
 
 export const yugabyteViews: NativeEngineViews = {
+  defaultSchema: "public",
+  waitHistoryReason: (snapshot) => snapshot.sources?.find((source) => source.source === "docdb-activity-history")?.reason?.text,
   SchemaTableFacts: TableSignalFacts,
   SchemaIndexKeyDetail: IndexKeyDetail,
   hasOperationalHealth: (report: Report) => {

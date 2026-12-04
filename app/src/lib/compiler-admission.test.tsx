@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { CompilerAdmission } from "../views/mssql/CompilerAdmission";
-import { HealthTab } from "../components/Health";
+import { HealthTab } from "../views/ReportHealth";
 import type { NativeReadContext } from "../gen/NativeReadContext";
 import { compilerAdmissionEvidence, compilerAdmissionReport, compilerGateway, compilerWaiter, COMPILER_ADMISSION_SOURCE } from "../test/compiler-admission";
 import { partial } from "../test/fixtures";

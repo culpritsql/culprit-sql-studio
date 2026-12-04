@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { HealthTab } from "../components/Health";
+import { HealthTab } from "../views/ReportHealth";
 import { TempdbMetadataMemory } from "../views/mssql/TempdbMetadataMemory";
 import { EXACT_TEMPDB_RESERVATION, tempdbMetadataHealthReport, tempdbMetadataReport } from "../test/tempdb-metadata-memory";
 import { t } from "./i18n";

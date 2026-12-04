@@ -9,8 +9,8 @@ import { QueryTrend, Sparkline } from "../components/Trends";
 import { RuntimeSpread } from "../components/RuntimeSpread";
 import { PlanForcingStatus } from "../components/PlanForcingStatus";
 import { QueryCostsPanel } from "../components/BeyondTime";
-import { QueryWorkEvidence } from "../components/QueryWorkEvidence";
-import { RESOURCE_MEASURES, formatResource, hasExecutionWindow, hasStorageEntries, isResourceMeasure, readsPerRun, resourceLabel, resourceValue, type ResourceMeasure } from "../lib/query-measurements";
+import { NativeQueryWork } from "./engine-registry";
+import { RESOURCE_MEASURES, formatResource, hasExecutionWindow, hasStorageEntries, isResourceMeasure, readsPerRun, resourceLabel, resourceValue, type ResourceMeasure } from "./query-measurements";
 import { Sql } from "../components/Sql";
 import type { Plan } from "../gen/Plan";
 import type { QueryStat } from "../gen/QueryStat";
@@ -392,7 +392,7 @@ function QueryDetail({ report, query }: { report: Report; query: QueryStat }) {
               <p className="muted">{query.requests.sample_truncated ? t("ui.queries.requests.note_partial") : t("ui.queries.requests.note")}</p>
             </section>}
             <QueryCostsPanel report={report} query={query} />
-            <QueryWorkEvidence query={query} target={report.snapshot.identity} />
+            <NativeQueryWork query={query} target={report.snapshot.identity ?? null} />
             {related.length > 0 && (
               <section>
                 <h3>{t("ui.queries.findings")}</h3>

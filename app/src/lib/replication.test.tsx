@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ReplicationEvidence, ReplicationFields } from "../components/ReplicationEvidence";
 import { Replication } from "../components/BeyondTime";
-import { HealthTab } from "../components/Health";
+import { HealthTab } from "../views/ReportHealth";
 import type { Replica } from "../gen/Replica";
 import { replicationFields, replicationOnlyReport, replicationReport } from "../test/replication";
 import { partial } from "../test/fixtures";

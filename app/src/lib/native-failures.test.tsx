@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { NativeFailureSourceIssue, RetainedNativeFailures, nativeFailureReadIssue } from "../components/RetainedNativeFailures";
+import { RetainedNativeFailures } from "../views/report-evidence";
+import { NativeFailureSourceIssue, nativeFailureReadIssue } from "../components/RetainedNativeFailures";
 import type { EngineFact } from "../gen/EngineFact";
 import type { RetainedFailureReport } from "../gen/RetainedFailureReport";
 import type { SourceOutcome } from "../gen/SourceOutcome";

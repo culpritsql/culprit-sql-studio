@@ -9,7 +9,7 @@ import type { TableStat } from "../gen/TableStat";
 import type { TablePreviewOptions } from "../gen/TablePreviewOptions";
 import type { ColumnSort } from "../gen/ColumnSort";
 import { sqlSyntax } from "./engines";
-import { key, t } from "./i18n";
+import { t } from "./i18n";
 
 export const tableKey = (t: { schema: string; name: string }) => `${t.schema}.${t.name}`;
 
@@ -137,8 +137,6 @@ function sqlNote(note: string): string {
   return note.split("\n").map((line) => `-- ${line}`).join("\n");
 }
 
-const CLICKHOUSE_DDL_NOTE = key("provider.clickhouse.ddl");
-
 function renderMessage(msg: Message): string {
   switch (msg.kind) {
     case "text":
@@ -157,7 +155,6 @@ function renderMessage(msg: Message): string {
 
 /** Rebuilt or captured DDL for `table`, produced by the Rust dialect (`Summary.table_ddls`). */
 export function tableDdl(report: Report, table: Pick<TableStat, "schema" | "name" | "definition">): string {
-  void CLICKHOUSE_DDL_NOTE;
   const entry = report.summary.table_ddls?.find(
     (d) => d.schema.toLowerCase() === table.schema.toLowerCase() && d.table.toLowerCase() === table.name.toLowerCase(),
   );

@@ -5,19 +5,21 @@ import { bytes, count } from "../lib/format";
 import { t } from "../lib/i18n";
 import { slot, withElements } from "../lib/message-parts";
 import { counters, sequences as sequencesOf, spaces as spacesOf } from "../lib/observations";
-import {
-  hasNativeOperationalHealth,
-  NativeOperationalHealthCards,
-  NativeOperationalHealthDetails,
-  NativeOperationalHealthLeadCards,
-} from "../views/engine-registry";
+import type { ReactNode } from "react";
 
-export function hasOperationalHealth(report: Report): boolean {
+export type OperationalHealthPanels = {
+  hasEvidence: boolean;
+  leadCards: ReactNode;
+  cards: ReactNode;
+  details: ReactNode;
+};
+
+export function hasOperationalHealth(report: Report, panels?: OperationalHealthPanels): boolean {
   const s = report.snapshot;
   return spacesOf(s).length > 0
     || counters(s).length > 0
     || sequencesOf(s).length > 0
-    || hasNativeOperationalHealth(report);
+    || panels?.hasEvidence === true;
 }
 
 const COUNTERS: Record<OperationalCounterKind, () => string> = {
@@ -40,8 +42,8 @@ const ACTIONABILITY: Record<Actionability, () => string> = {
 const scopeLabel = (scope: string) => (scope === "server" ? t("ui.operational_health.scope.server") : t("ui.operational_health.scope.database"));
 
 /** Display the source's measurements and period. Findings determine whether they need attention. */
-export function OperationalHealth({ report }: { report: Report }) {
-  if (!hasOperationalHealth(report)) return null;
+export function OperationalHealth({ report, panels }: { report: Report; panels?: OperationalHealthPanels }) {
+  if (!hasOperationalHealth(report, panels)) return null;
   const s = report.snapshot;
   const spaces = spacesOf(s);
   const counterRows = counters(s);
@@ -52,7 +54,7 @@ export function OperationalHealth({ report }: { report: Report }) {
   return <section className="operational-health">
     <h3>{t("ui.operational_health.title")}</h3>
     <p className="muted">{t("ui.operational_health.intro")}</p>
-    <NativeOperationalHealthLeadCards report={report} />
+    {panels?.leadCards}
     {spaces.length > 0 && <div className="operational-grid">{spaces.map((sp) => {
       const growth = sp.growth_enabled === null ? "unmeasured" : sp.growth_enabled ? "configured" : "unavailable";
       return <div className="operational-card" key={`${sp.scope}:${sp.name}`}>
@@ -63,7 +65,7 @@ export function OperationalHealth({ report }: { report: Report }) {
         {sp.reuse_wait && <p>{withElements(t("ui.operational_health.log_reuse", { reason: slot(0) }), [<code key="reason">{sp.reuse_wait}</code>])}</p>}
       </div>;
     })}</div>}
-    <NativeOperationalHealthCards report={report} />
+    {panels?.cards}
     {counterRows.length > 0 && <details><summary>{t("ui.operational_health.counters", { count: String(counterRows.length) })}</summary><div className="operational-grid">{counterRows.map((c) => <div className="operational-card" key={`${c.kind}:${c.subject}`}>
       <h4>{COUNTERS[c.kind]()}</h4><p>{withElements(t("ui.operational_health.counter_recorded", { subject: c.subject, count: slot(0) }), [<b key="count">{count(c.count)}</b>])}</p>
       <p className="muted">{c.since ? t("ui.operational_health.counter_since", { scope: scopeLabel(c.scope), since: c.since }) : t("ui.operational_health.counter_reset_unknown", { scope: scopeLabel(c.scope) })}</p>
@@ -74,7 +76,7 @@ export function OperationalHealth({ report }: { report: Report }) {
       <h4>{seq.name}</h4><dl><div><dt>{t("ui.operational_health.sequence_allocation")}</dt><dd>{seq.current}</dd></div><div><dt>{t("ui.operational_health.sequence_increment")}</dt><dd>{seq.increment}</dd></div><div><dt>{t("ui.operational_health.sequence_bounds")}</dt><dd>{t("ui.operational_health.sequence_range", { minimum: seq.minimum, maximum: seq.maximum })}</dd></div></dl>
       <p className="muted">{t("ui.operational_health.sequence_cycling", { cycling: seq.cycles ? "enabled" : "disabled" })}</p>
     </div>)}</div></details>}
-    <NativeOperationalHealthDetails report={report} />
+    {panels?.details}
     {issues.length > 0 && <details><summary>{t("ui.operational_health.related_findings", { count: String(issues.length) })}</summary><ul>{issues.map((f) => <li key={f.id}>{f.title} <span className="muted">· {ACTIONABILITY[f.actionability]()}</span></li>)}</ul></details>}
   </section>;
 }

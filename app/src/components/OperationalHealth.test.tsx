@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { Report } from "../gen/Report";
 import { partial } from "../test/fixtures";
-import { OperationalHealth } from "./OperationalHealth";
+import { OperationalHealth } from "../views/report-evidence";
 
 test("the operational-health slot includes a finding and prioritizes its sequence without a check-name list", () => {
   const report = partial<Report>({

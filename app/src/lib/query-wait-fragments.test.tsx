@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { QueryWaitFragments } from "../views/mssql/QueryWaitFragments";
-import { HealthTab } from "../components/Health";
+import { HealthTab } from "../views/ReportHealth";
 import { queryWaitFragmentReport } from "../test/query-wait-fragments";
 import { pageServerReadHealthReport } from "../test/page-server-reads";
 import { t } from "./i18n";

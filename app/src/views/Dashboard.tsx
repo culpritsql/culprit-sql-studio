@@ -42,7 +42,7 @@ import {
 } from "./dashboard/Tiles";
 import { compareSince } from "./Overview";
 
-const WaitsPanel = lazy(() => import("../components/WaitsPanel"));
+const WaitsPanel = lazy(() => import("./ReportWaits"));
 
 type Loaded = { status: "loading" } | { status: "ready"; scope: string; selection: [DashboardModel, string | null] } | { status: "error"; scope: string; error: ApiError };
 

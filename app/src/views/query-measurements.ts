@@ -1,7 +1,7 @@
 import type { QueryStat } from "../gen/QueryStat";
-import { queryExecutionWindow, queryStorageEntries } from "../views/engine-registry";
-import { bytes, duration } from "./format";
-import { t } from "./i18n";
+import { queryExecutionWindow, queryStorageEntries } from "./engine-registry";
+import { bytes, duration } from "../lib/format";
+import { t } from "../lib/i18n";
 
 /** Table columns consume observed values. A missing sample sorts after every measured value, including zero. */
 export const RESOURCE_MEASURES = ["cpu", "bytes_read", "memory", "p95"] as const;

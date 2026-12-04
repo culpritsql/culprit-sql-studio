@@ -10,7 +10,12 @@ import { t } from "../lib/i18n";
 import { waitKey } from "../lib/waits";
 import { fileIoKey, ioContext, recordedIoDetails, storageAverage } from "../lib/file-io";
 import { querySignalStatus, replicaState, replicaStatus, storageStatus, worstFinding } from "../lib/health";
-import { engineUi, type FindingEvidenceProps, type TableSignalProps } from "../views/engine-registry";
+import type { ReactNode } from "react";
+import type { Finding } from "../gen/Finding";
+import type { TableStat } from "../gen/TableStat";
+
+export type TableSignalProps = { report: Report; table: TableStat };
+export type FindingEvidenceProps = { report: Report; finding: Finding };
 import { IoHeader, IoRow, TableFact } from "./EvidenceLayout";
 import { SignalTile } from "./Health";
 import { ReplicationEvidence } from "./ReplicationEvidence";
@@ -388,12 +393,11 @@ export function Replication({ replicas, report }: { replicas: Replica[]; report:
 // ── table hot spots ─────────────────────────────────────────────────────────────────────────────
 
 /** Table evidence stays in the header, around the shared constraint status. */
-export function TableSignalFacts({ report, table }: TableSignalProps) {
+export function TableSignalFacts({ report, table, facts, statistics }: TableSignalProps & { facts?: ReactNode; statistics?: ReactNode }) {
   const { snapshot } = report;
-  const { SchemaTableFacts, SchemaColumnStatistics } = engineUi(snapshot.server.engine)?.views ?? {};
   const untrusted = snapshot.constraints.filter((c) => c.schema === table.schema && c.table === table.name);
   return <>
-    {SchemaTableFacts && <SchemaTableFacts report={report} table={table} />}
+    {facts}
     {untrusted.length > 0 && (
       <TableFact
         label={constraintLabel(snapshot.server.engine)}
@@ -402,7 +406,7 @@ export function TableSignalFacts({ report, table }: TableSignalProps) {
         detail={untrusted.map((c) => c.name).join(", ")}
       />
     )}
-    {SchemaColumnStatistics && <SchemaColumnStatistics report={report} table={table} />}
+    {statistics}
   </>;
 }
 
@@ -411,7 +415,7 @@ export function TableSignalFacts({ report, table }: TableSignalProps) {
 const CHURN = ["new-connections", "session-length", "sessions-abandoned", "pooled-reuse", "thread-cache-misses", "aborted-connects", "aborted-clients"];
 
 /** The data behind server and object findings, which have no query to show. */
-export function SignalEvidence({ report, finding }: FindingEvidenceProps) {
+export function SignalEvidence({ report, finding, nativeEvidence }: FindingEvidenceProps & { nativeEvidence?: ReactNode }) {
   const { snapshot } = report;
   const p = snapshot.pressure ?? null;
   switch (finding.check) {
@@ -442,9 +446,7 @@ export function SignalEvidence({ report, finding }: FindingEvidenceProps) {
         </section>
       ) : null;
     }
-    default: {
-      const Panel = engineUi(snapshot.server.engine)?.views.FindingEvidence;
-      return Panel ? <Panel report={report} finding={finding} /> : null;
-    }
+    default:
+      return nativeEvidence ?? null;
   }
 }

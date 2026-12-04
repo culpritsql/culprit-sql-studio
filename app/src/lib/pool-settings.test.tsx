@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { HealthTab } from "../components/Health";
+import { HealthTab } from "../views/ReportHealth";
 import { PoolSettingFields, PoolSettings } from "../views/mssql/PoolSettings";
 import { databasePoolSettingsReport, poolSettingsHealthReport, poolSettingsReport } from "../test/pool-settings";
 import { t } from "./i18n";

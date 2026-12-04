@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import type { Error as NativeError } from "../gen/Error";
 import type { Report } from "../gen/Report";
 import type { ServerInfo } from "../gen/ServerInfo";
-import { HealthTab } from "../components/Health";
+import { HealthTab } from "../views/ReportHealth";
 import { healthReportFixture } from "../test/health-report";
 import { ProviderAcquisition } from "../components/ProviderAcquisition";
 import { currentAcquisition, CURRENT_TEMPLATE_ID } from "../test/provider-acquisition";

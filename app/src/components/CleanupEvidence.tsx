@@ -10,11 +10,12 @@ import { findingMetric } from "../lib/format";
 import { key, t } from "../lib/i18n";
 import { nativeIdentityKey } from "../lib/native-identity";
 import { observationRowsBySource } from "../lib/observation-rows";
-import { matchNativeCleanupFact } from "../views/engine-registry";
+import type { ObservationBody } from "../gen/ObservationBody";
 import { NativeReference, NativeValue } from "./NativeObservationFields";
 import { ObservationList } from "./ObservationList";
 
-export function CleanupEvidence({ reads, retention, report }: {
+export function CleanupEvidence({ reads, retention, report, matchFact }: {
+  matchFact: (body?: ObservationBody) => { detail: ReactNode } | null;
   reads: CleanupSnapshot[];
   retention: RetentionSnapshot | null;
   report: CleanupReport;
@@ -31,7 +32,7 @@ export function CleanupEvidence({ reads, retention, report }: {
       const reference = entry.reference;
       const holder = reference.identity ? holders.get(reference.source)?.get(nativeIdentityKey(reference.identity)) : null;
       const row = reference.identity ? null : native.get(reference.source)?.get(reference.observation_key);
-      const nativeMatch = matchNativeCleanupFact(row?.body);
+      const nativeMatch = matchFact(row?.body);
       const matched = Boolean(holder || nativeMatch);
       const entryKey = JSON.stringify([reference.source, reference.observation_key]);
       return matched ? <CleanupEntry key={entryKey} entry={entry}>

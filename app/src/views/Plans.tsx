@@ -1,7 +1,8 @@
+import { planFileAccept } from "../lib/plans";
 import { Braces, ClipboardCopy, ClipboardPaste, Copy, FileCode, FileDown, FileUp, GitCompareArrows, Trash2, TriangleAlert, X } from "lucide-react";
 import { useRef, useState, type DragEvent } from "react";
 import { ShareMenu } from "../components/ShareMenu";
-import { NativeEventsImport } from "../components/NativeEvents";
+import { NativeEventsImport } from "./NativeEvents";
 import { PlanCatalog } from "../components/PlanCatalog";
 import { WorkspaceWelcome } from "../components/WorkspaceWelcome";
 import { PlanCompare } from "./PlanCompare";
@@ -96,7 +97,7 @@ export function Plans() {
       <input
         ref={fileInput}
         type="file"
-        accept=".sqlplan,.json,.txt,.xml"
+        accept={planFileAccept()}
         multiple
         hidden
         onChange={async (e) => {

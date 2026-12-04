@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ConfiguredLogRates } from "../views/mssql/ConfiguredLogRates";
-import { HealthTab } from "../components/Health";
+import { HealthTab } from "../views/ReportHealth";
 import { configuredLogRateHealthReport, configuredLogRateReport } from "../test/configured-log-rates";
 import { t } from "./i18n";
 

@@ -1,7 +1,13 @@
 import { expect, test } from "bun:test";
 import type { Catalog } from "../gen/Catalog";
 import type { Engine } from "../gen/Engine";
-import { completionConfig } from "./completion";
+import { completionConfig as complete } from "./completion";
+import { engineViews } from "../views/engine-registry";
+
+function completionConfig(engine: Engine, catalog: Catalog) {
+  return complete(catalog, null, engineViews(engine)?.defaultSchema);
+}
+
 
 const cases = [
   ["SQL Server", "mssql", "dbo"],

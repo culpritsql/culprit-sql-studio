@@ -8,8 +8,10 @@ import type { QueryStat } from "../gen/QueryStat";
 import type { Report } from "../gen/Report";
 import type { Snapshot } from "../gen/Snapshot";
 import type { TableStat } from "../gen/TableStat";
-import { ENGINES } from "../lib/engines";
-import { readsPerRun, resourceValue } from "../lib/query-measurements";
+import { admitEngine, ENGINES } from "../lib/engines";
+import { planFileAccept } from "../lib/plans";
+import { seventh, withSeventhProfile } from "../test/seventh-engine";
+import { readsPerRun, resourceValue } from "./query-measurements";
 import { partial } from "../test/fixtures";
 import { jobsEvidence, JOBS_SOURCE } from "../test/jobs";
 import { t } from "../lib/i18n";
@@ -17,7 +19,7 @@ import {
   archiveLookupPanels, archivePanels, extractNativeActivityHistory, extractNativeCleanupReads,
   extractNativeFailures, extractNativeJobs, extractNativeSessionMemory, fromNativeFailureFact,
   fromNativeJobsFact, hasNativeHealthEvidence, hasNativeHealthReadIssue, hasNativeInstanceResourceOriginals,
-  engineUi, jobSources, hasNativeOperationalHealth, hasNativeTerminationHistory, healthLeadPanelFor, matchNativeCleanupFact,
+  engineUi, engineViews, looksLikePlan, jobSources, hasNativeOperationalHealth, hasNativeTerminationHistory, healthLeadPanelFor, matchNativeCleanupFact,
   matchNativeFailureRow, matchNativeJobEntry, NativeHealthPanels, NativeOperationalHealthCards,
   NativeOperationalHealthDetails, NativeOperationalHealthLeadCards, NativeQueryWork, NativeSchemaIndexRows,
   NativeSchemaTableHeaderPanels, renderNativeJobExecutionTime, resolveNativeJobsHeader, resolveNativeNodeHealthSummary,
@@ -140,4 +142,26 @@ test("job sources retain their order even when the roster begins with an unregis
   } finally {
     ENGINES.shift();
   }
+});
+
+test("an admitted engine can have a complete profile and an empty native registry", () => {
+  withSeventhProfile(() => {
+    expect(admitEngine(seventh)?.label).toBe("Seventh");
+    expect(engineViews(seventh)).toEqual({});
+    expect(healthLeadPanelFor(seventh)).toBeUndefined();
+    expect(engineViews(engine)).toBeUndefined();
+  });
+});
+
+test("registered clipboard hints preserve native plan detection and the generated file choices", () => {
+  for (const text of [
+    "   <ShowPlanXML />",
+    '[{"Plan": {"Node Type": "Seq Scan"}}]',
+    '{"query_block": {}}',
+    'Seq Scan (cost=0.00..1.07 rows=7 width=12)',
+    'EXPLAIN: -> Table scan on orders (cost=0.4 rows=1)',
+    'QUERY PLAN\n`--SCAN orders',
+  ]) expect(looksLikePlan(text), text).toBe(true);
+  expect(looksLikePlan("SELECT id FROM orders")).toBe(false);
+  expect(planFileAccept()).toBe(".sqlplan,.json,.txt,.xml");
 });

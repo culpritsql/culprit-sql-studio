@@ -1,8 +1,8 @@
 import { actionLabel, isActionable } from "../lib/findings";
 import { ArrowUpRight, Bot, Check, Copy, EyeOff, Flame, History, SquarePen } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
-import { SignalEvidence } from "../components/BeyondTime";
-import { CachedGrantStatement } from "../components/CachedGrantStatement";
+import { SignalEvidence } from "./report-evidence";
+import { CachedGrantStatement } from "./engine-registry";
 import { FindingShareMenu, VerifyButton, VerifyResult, useVerify } from "../components/FindingShare";
 import { PlanView, shortPredicate } from "../components/PlanView";
 import { Prose } from "../components/Prose";

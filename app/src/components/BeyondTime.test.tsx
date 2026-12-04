@@ -7,7 +7,7 @@ import type { Report } from "../gen/Report";
 import type { TableStat } from "../gen/TableStat";
 import { partial } from "../test/fixtures";
 import { seventh, withSeventhProfile } from "../test/seventh-engine";
-import { SignalEvidence, TableSignalFacts } from "./BeyondTime";
+import { SignalEvidence, TableSignalFacts } from "../views/report-evidence";
 
 const table = partial<TableStat>({ schema: "sales", name: "orders" });
 const index = partial<IndexStat>({

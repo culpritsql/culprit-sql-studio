@@ -1,4 +1,4 @@
-import { changesSourceNote } from "../lib/timeline-source";
+import { changesSourceNote, namesPlans } from "../lib/timeline-source";
 import { ArrowRight, ChevronDown, ChevronRight, GitCompareArrows, SquarePen, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ChangeRequest } from "../gen/ChangeRequest";
@@ -16,11 +16,10 @@ import { samePopulation } from "../lib/report-selection";
 import { querySummary } from "../lib/query-summary";
 import { eventTime, useEventsVersion } from "../lib/events";
 import { changeRequest, setState } from "../lib/store";
-import { extractNativeJobs } from "../views/engine-registry";
+import type { ReactNode } from "react";
 import { AroundThen, PeriodStrip } from "./ChangeTimeline";
 import { EventIcon, eventTone } from "./EventIcon";
 import { MarkButton } from "./MarkButton";
-import { JobComparisonContext } from "./Jobs";
 import { rangeLabel, when } from "./TimeChart";
 
 type State = { status: "loading" } | { status: "ready"; changes: Changes } | { status: "error"; error: ApiError };
@@ -64,16 +63,12 @@ function ratioWords(c: QueryChange): string | null {
 }
 
 /** Query Store names its plans; scan-based sources only know the shapes Culprit captured. */
-function namedPlans(changes: Changes): boolean {
-  return changes.source === "query-store";
-}
-
 /** The sentence for a row, in local time; the CLI and agents get the same facts in UTC. */
 function sentence(c: QueryChange, changes: Changes): string {
   // `String`: a change without a ratio reads as it always has.
   const ratio = String(ratioWords(c));
   const s = c.plan_switch;
-  const named = namedPlans(changes);
+  const named = namesPlans(changes.source);
   const moved = (direction: "slower" | "faster"): string => {
     if (!s) return t("ui.what_changed.sentence.changed", { direction, ratio });
     const at = s.at ? when(Date.parse(s.at)) : null;
@@ -134,7 +129,7 @@ function toInputLocal(iso: string | null | undefined): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-export default function WhatChanged({ report, request, onClose }: { report: Report; request: ChangeRequest; onClose: () => void }) {
+export default function WhatChanged({ report, request, onClose, jobComparison }: { report: Report; request: ChangeRequest; onClose: () => void; jobComparison?: ReactNode }) {
   const language = useLanguage();
   const [state, setLocal] = useState<State>({ status: "loading" });
   const [open, setOpen] = useState<string | null>(null);
@@ -284,7 +279,7 @@ export default function WhatChanged({ report, request, onClose }: { report: Repo
               }
             }}
           />
-          <JobComparisonContext evidence={extractNativeJobs(report.snapshot)} report={report.jobs} />
+          {jobComparison}
           {GROUPS.map((g) => {
             const group = rows.filter((q) => q.status === g.status);
             if (!group.length) return null;
@@ -331,7 +326,7 @@ export default function WhatChanged({ report, request, onClose }: { report: Repo
                           {ratioWords(q) && <span className={`wc-ratio ${g.tone}`}>{ratioWords(q)}</span>}
                           {q.plan_switch && (
                             <span className="wc-plan" title={switchTitle}>
-                              {namedPlans(changes) ? t("ui.what_changed.plan_switch", { from: q.plan_switch.from, to: q.plan_switch.to }) : t("ui.what_changed.plan_changed")}
+                              {namesPlans(changes.source) ? t("ui.what_changed.plan_switch", { from: q.plan_switch.from, to: q.plan_switch.to }) : t("ui.what_changed.plan_changed")}
                             </span>
                           )}
                         </span>
@@ -452,7 +447,7 @@ function Detail({ q, changes, report, inReport }: { q: QueryChange; changes: Cha
       </table>
       {q.plan_switch && (
         <div className="wc-switch">
-          <b>{namedPlans(changes) ? t("ui.what_changed.plan_switch_detail", { from: q.plan_switch.from, to: q.plan_switch.to }) : t("ui.what_changed.captured_plan_changed")}</b>
+          <b>{namesPlans(changes.source) ? t("ui.what_changed.plan_switch_detail", { from: q.plan_switch.from, to: q.plan_switch.to }) : t("ui.what_changed.captured_plan_changed")}</b>
           {q.plan_switch.what && <span>{q.plan_switch.what}</span>}
           {!q.plan_switch.what && (q.plan_switch.from_label || q.plan_switch.to_label) && (
             <span>

@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { JobComparisonContext, Jobs } from "../components/Jobs";
+import { JobComparisonContext, Jobs } from "../views/report-evidence";
 import { chartEvents } from "../components/ChangeTimeline";
-import { HealthTab } from "../components/Health";
+import { HealthTab } from "../views/ReportHealth";
 import type { Observation } from "../gen/Observation";
 import { partial } from "../test/fixtures";
 import { JOBS_SOURCE, jobPoint, jobsEvidence, jobsReport, agentJobEvidence, agentJobsReport, mysqlEventEvidence, mysqlEventsReport } from "../test/jobs";

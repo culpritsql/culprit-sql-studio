@@ -5,7 +5,7 @@ import { contextPreview } from "../lib/context-preview";
 import { admitEngine, unsupportedEngineMessage } from "../lib/engines";
 import { useFocusTrap } from "../lib/focus";
 import { t, useLanguage } from "../lib/i18n";
-import { RetainedNativeFailures } from "./RetainedNativeFailures";
+import { RetainedNativeFailures } from "./report-evidence";
 
 type OpenArtifact = (signal: AbortSignal) => Promise<NativeLogAnalysis | null>;
 const openArtifact: OpenArtifact = async (signal) => (await api()).openNativeEvents(signal);

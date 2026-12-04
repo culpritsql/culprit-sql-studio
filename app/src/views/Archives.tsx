@@ -36,6 +36,7 @@ import { ArchiveArtifacts } from "./archives/ArchiveArtifacts";
 import { ArchiveConnectionForm } from "./archives/ArchiveConnectionForm";
 import { ArchiveFleet } from "./archives/ArchiveFleet";
 import { ArchiveIncident } from "./archives/ArchiveIncident";
+import { archiveLookupPanels } from "./engine-registry";
 import { ArchiveLookupPanels } from "../components/ProviderEvidencePanels";
 import { ArchiveWindow } from "./archives/ArchiveWindow";
 import { ArchiveWindowCompare } from "./archives/ArchiveWindowCompare";
@@ -712,9 +713,10 @@ export default function Archives({ load = client }: { load?: () => Promise<Wareh
                 <ArchiveWindow value={windowReport} onArtifacts={(selectionTarget) => void inspectArtifacts(selectionTarget)} />
                 <ArchiveLookupPanels
                   key={JSON.stringify([selected.reference.revision, windowReport.request])}
+                  panels={archiveLookupPanels()}
                   report={windowReport}
-                  fleet={fleet?.rows ?? []}
-                  publications={page?.resources ?? []}
+                  fleet={fleet?.rows.filter((row) => admitEngine(row.engine)) ?? []}
+                  publications={page?.resources.filter((row) => admitEngine(row.engine)) ?? []}
                   read={(resource, signal) => readVerifiedWindow(selected.reference,
                     { ...windowReport.request, resource, view: "compatible-workload", after: null }, signal)}
                 />

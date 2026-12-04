@@ -1,3 +1,5 @@
+import { extractNativeActivityHistory, extractNativeJobs, resolveNativeNodeHealthSummary, workloadReadNote } from "./engine-registry";
+import { JobComparisonContext } from "./report-evidence";
 import { GitCompareArrows, Search } from "lucide-react";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import type { Category } from "../gen/Category";
@@ -46,7 +48,7 @@ function categoryCounts(findings: Finding[]): { category: Category; count: numbe
 }
 
 // The waits and "What changed" panels load on first use, so Overview's first paint stays as light as before.
-const WaitsPanel = lazy(() => import("../components/WaitsPanel"));
+const WaitsPanel = lazy(() => import("./ReportWaits"));
 const WhatChanged = lazy(() => import("../components/WhatChanged"));
 
 /** Compare everything since `at` (a plan change, a deploy) with the same length of time before it. */
@@ -150,7 +152,7 @@ export function Overview({ report }: { report: Report }) {
           </label>
         </div>
         <div className="list" ref={listRef}>
-          <WorkloadUnlock report={report} />
+          <WorkloadUnlock report={report} readNote={workloadReadNote} />
           {visible.map((f, i) => (
             <div key={f.id}>
               {(!visible[i - 1] || actionLabel(f) !== actionLabel(visible[i - 1]!)) && (
@@ -188,7 +190,8 @@ export function Overview({ report }: { report: Report }) {
       )}
       {changes ? (
         <Suspense fallback={<div className="wc" />}>
-          <WhatChanged report={report} request={changes} onClose={() => setState({ changes: null })} />
+          <WhatChanged report={report} request={changes} onClose={() => setState({ changes: null })}
+            jobComparison={<JobComparisonContext evidence={extractNativeJobs(report.snapshot)} report={report.jobs} />} />
         </Suspense>
       ) : current ? (
         <EngineBoundary key={JSON.stringify([report.snapshot.connection, report.snapshot.id, current.id, language])}><FindingDetail report={report} finding={current} /></EngineBoundary>
@@ -260,7 +263,7 @@ function Header({
               : emptyHistory?.kind === "choose-group" ? emptyHistory.detail : t("ui.overview.no_workload")}
           </div>
         </div>
-        <WaitsVital report={report} onOpen={onOpenWaits} />
+        <WaitsVital report={report} onOpen={onOpenWaits} activity={extractNativeActivityHistory(report.snapshot)} />
         <div className="vital">
           <div className="label">{t("common.metric.size")}</div>
           <div className="value">{bytes(snapshot.server.database_size_bytes)}</div>
@@ -274,7 +277,7 @@ function Header({
           </div>
         </div>
       </div>
-      <HealthLine report={report} onOpen={onOpenWaits} />
+      <HealthLine report={report} onOpen={onOpenWaits} nodeSummary={resolveNativeNodeHealthSummary(report.snapshot)} />
       {w?.timeline && w.timeline.starts.length >= 2 ? (
         <WorkloadTrend
           timeline={w.timeline}

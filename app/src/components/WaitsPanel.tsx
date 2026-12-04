@@ -1,5 +1,5 @@
 import { ArrowUpRight, Info, Lightbulb, Radio, RotateCw, X } from "lucide-react";
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type ComponentType } from "react";
 import type { Report } from "../gen/Report";
 import type { WaitCategory } from "../gen/WaitCategory";
 import type { WaitSample } from "../gen/WaitSample";
@@ -12,7 +12,7 @@ import { LatestRequest } from "../lib/requests";
 import { WAIT_LABEL, foldWaits, startSample, useSample, waitColor } from "../lib/waits";
 import { CloudLimits } from "./CloudLimits";
 import { ActivityHistoryView } from "./ActivityHistory";
-import { HealthTab, SignalTile } from "./Health";
+import { type HealthTabProps, SignalTile } from "./Health";
 import type { WaitsTab } from "./Waits";
 import type { Engine } from "../gen/Engine";
 import { EngineBoundary } from "./EngineBoundary";
@@ -31,7 +31,9 @@ const TABS: { key: WaitsTab; label: () => string }[] = [
 ];
 
 /** Where database time goes, explained: categories with their queries, a live sample, and the health signals. */
-type WaitsPanelProps = {
+export type WaitsPanelProps = {
+  Health: ComponentType<HealthTabProps>;
+  waitHistoryReason?: string;
   report: Report;
   initialTab: WaitsTab;
   initialCategory?: string;
@@ -44,7 +46,7 @@ export default function WaitsPanel(props: WaitsPanelProps) {
   </EngineBoundary>;
 }
 
-function WaitsContents({ report, initialTab, initialCategory, onClose }: WaitsPanelProps) {
+function WaitsContents({ report, initialTab, initialCategory, onClose, Health, waitHistoryReason }: WaitsPanelProps) {
   const connection = report.snapshot.connection;
   const reportId = report.snapshot.id;
   const language = useLanguage();
@@ -148,14 +150,14 @@ function WaitsContents({ report, initialTab, initialCategory, onClose }: WaitsPa
             ) : activity ? (
               <ActivityHistoryView activity={activity} selected={selected} onSelect={setSelected} onClose={onClose} />
             ) : !loaded.report || !current ? (
-              <NoHistory report={report} engine={report.snapshot.server.engine} product={report.snapshot.server.product} reason={report.snapshot.sources?.find((s) => s.source === "docdb-activity-history")?.reason?.text} onSample={sampling ? () => setTab("now") : undefined} />
+              <NoHistory report={report} engine={report.snapshot.server.engine} product={report.snapshot.server.product} reason={waitHistoryReason} onSample={sampling ? () => setTab("now") : undefined} />
             ) : (
               <WaitsView report={loaded.report} current={current} onSelect={setSelected} onClose={onClose} onSample={() => setTab("now")} />
             ))}
           {tab === "now" && <RightNow key={connection} connection={connection} onSample={readSample} failure={sampleFailure} history={loaded.status === "ready" ? loaded.report : null} engine={report.snapshot.server.engine} />}
           {tab === "health" && (
             <>
-              <HealthTab report={report} pressure={report.snapshot.pressure ?? null} resources={report.snapshot.resources} engineLabel={engine} engine={report.snapshot.server.engine} />
+              <Health report={report} pressure={report.snapshot.pressure ?? null} resources={report.snapshot.resources} engineLabel={engine} engine={report.snapshot.server.engine} />
               <CloudLimits
                 connection={connection}
                 windowMinutes={windowMinutes ?? report.snapshot.options?.window_minutes ?? 7 * 1440}

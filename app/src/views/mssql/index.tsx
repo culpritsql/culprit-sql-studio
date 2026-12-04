@@ -289,6 +289,13 @@ function MssqlMetadata({ row }: { row: MssqlExtendedEventObservation }) {
 }
 
 export const mssqlViews: NativeEngineViews = {
+  defaultSchema: "dbo",
+  workloadReadNote: (capability) => {
+    if (capability === "query-store") return t("ui.workload_unlock.reads_only.query_store");
+    if (capability === "plan-cache") return t("ui.workload_unlock.reads_only.plan_cache");
+    return undefined;
+  },
+  matchesPlanPaste: (text) => text.includes("ShowPlanXML"),
   configuredLogRateHealth,
   instanceHealth,
   StatementGrantPanel: CachedGrantStatement,

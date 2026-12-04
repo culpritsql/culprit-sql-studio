@@ -14,9 +14,10 @@ import { editorScope } from "./lib/editor-tabs";
 import { when, windowSpan } from "./lib/format";
 import { useHotkeys } from "./lib/hotkeys";
 import { installPlanPaste } from "./lib/plans";
+import { looksLikePlan } from "./views/engine-registry";
 import { getState, lastConnection, loadConnections, notifyError, onScanFailureDisplay, openConnection, scan, setState, useStore, type View } from "./lib/store";
 import { Connections } from "./views/Connections";
-import { Live } from "./views/Live";
+import { Live, openLive } from "./views/Live";
 import { Overview } from "./views/Overview";
 import { Queries } from "./views/Queries";
 import { Schema } from "./views/Schema";
@@ -77,7 +78,7 @@ export function App() {
   const connectionListFailure = useStore((s) => s.connectionListFailure);
   useEffect(() => onScanFailureDisplay(setScanFailure), []);
 
-  useEffect(() => installPlanPaste(() => getState().view), []);
+  useEffect(() => installPlanPaste(() => getState().view, looksLikePlan), []);
   useEffect(() => startUpdateChecks(), []);
 
   useEffect(() => {
@@ -156,7 +157,7 @@ export function App() {
           </EngineBoundary>
         </div>
       </main>
-      {palette && <CommandPalette />}
+      {palette && <CommandPalette openDeadlocks={() => openLive("deadlocks")} />}
       <SignInDialog />
       {toast && <div className="toast">{toast}</div>}
       <Suspense fallback={null}>

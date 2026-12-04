@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { HealthTab } from "../components/Health";
+import { HealthTab } from "../views/ReportHealth";
 import { PageServerReads } from "../views/mssql/PageServerReads";
 import { EXACT_PAGE_SERVER_PAGES, pageServerReadHealthReport, pageServerReadReport, unavailablePageServerReads } from "../test/page-server-reads";
 import { t } from "./i18n";

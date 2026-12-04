@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { IncidentHistory, IncidentHistoryImport, IncidentRevision } from "../components/IncidentHistory";
-import { HealthTab } from "../components/Health";
+import { HealthTab } from "../views/ReportHealth";
 import { incidentHistoryCase } from "../test/incident-history";
 import { healthReportFixture } from "../test/health-report";
 import { t } from "./i18n";

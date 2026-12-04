@@ -1,7 +1,7 @@
 import { evidencePresentation } from "../../lib/engines";
 import { ChevronRight, Copy } from "lucide-react";
 import { useState, type ReactNode } from "react";
-import { TableSignalFacts } from "../../components/BeyondTime";
+import { TableSignalFacts } from "../report-evidence";
 import { NativeSchemaTableHeaderPanels } from "../engine-registry";
 import type { Report } from "../../gen/Report";
 import type { TableStat } from "../../gen/TableStat";

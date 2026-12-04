@@ -6,7 +6,7 @@ import { percent } from "../lib/format";
 import { foldActivity, foldWaits, signalValue, waitColor } from "../lib/waits";
 import { can, waitHistoryExplanation } from "../lib/engines";
 import { t, useLanguage } from "../lib/i18n";
-import { extractNativeActivityHistory, resolveNativeNodeHealthSummary } from "../views/engine-registry";
+import type { ActivityHistory } from "../gen/ActivityHistory";
 
 /** Which part of the waits panel to open. */
 export type WaitsTab = "waits" | "now" | "health";
@@ -42,8 +42,7 @@ function activate(e: KeyboardEvent, run: () => void) {
  * The Overview's "Where time goes" card: the biggest category, a bar you can click by segment, and a legend. It keeps its
  * place on every engine; when the scan recorded no waits it offers a live sample instead.
  */
-export function WaitsVital({ report, onOpen }: { report: Report; onOpen: OpenWaits }) {
-  const activity = extractNativeActivityHistory(report.snapshot);
+export function WaitsVital({ report, onOpen, activity }: { report: Report; onOpen: OpenWaits; activity?: ActivityHistory | null }) {
   // Folding labels the activity in the app's language, so a new language folds it again.
   const language = useLanguage();
   const sampled = useMemo(() => {
@@ -119,9 +118,8 @@ export function WaitsVital({ report, onOpen }: { report: Report; onOpen: OpenWai
 const RANK: Record<Signal["status"], number> = { bad: 0, watch: 1, info: 2, good: 3 };
 
 /** One calm line under the vitals: the signals that need a look, or a note that all is well. */
-export function HealthLine({ report, onOpen }: { report: Report; onOpen: OpenWaits }) {
+export function HealthLine({ report, onOpen, nodeSummary }: { report: Report; onOpen: OpenWaits; nodeSummary?: "available" | "unavailable" | null }) {
   const signals = report.snapshot.pressure?.signals ?? [];
-  const nodeSummary = resolveNativeNodeHealthSummary(report.snapshot);
   if (signals.length === 0 && !nodeSummary) return null;
   const notable = signals.filter((s) => s.status === "bad" || s.status === "watch").sort((a, b) => RANK[a.status] - RANK[b.status]);
   const graded = signals.filter((s) => s.status !== "info").length;

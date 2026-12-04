@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { SuspectPageHistory } from "../views/mssql/SuspectPageHistory";
-import { HealthTab } from "../components/Health";
+import { HealthTab } from "../views/ReportHealth";
 import { suspectPageHistoryReport, suspectPageHealthReport } from "../test/suspect-pages";
 import { t } from "./i18n";
 

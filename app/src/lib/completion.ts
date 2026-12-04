@@ -1,8 +1,6 @@
-import { sqlSyntax } from "./engines";
 import type { Completion } from "@codemirror/autocomplete";
 import type { SQLConfig, SQLNamespace } from "@codemirror/lang-sql";
 import type { Catalog } from "../gen/Catalog";
-import type { Engine } from "../gen/Engine";
 import type { Report } from "../gen/Report";
 import { rowCount } from "./format";
 import { t } from "./i18n";
@@ -34,7 +32,7 @@ function tableFacts(report: Report | null) {
 }
 
 /** Completion for the editor: schema → table → column, with column types, keys and table sizes as detail. */
-export function completionConfig(engine: Engine, catalog: Catalog | null, report: Report | null = null): Pick<SQLConfig, "schema" | "defaultSchema"> {
+export function completionConfig(catalog: Catalog | null, report: Report | null = null, preferredSchema?: string): Pick<SQLConfig, "schema" | "defaultSchema"> {
   if (!catalog || catalog.tables.length === 0) return {};
   const facts = tableFacts(report);
   const schemas: Record<string, Record<string, SQLNamespace>> = {};
@@ -72,13 +70,11 @@ export function completionConfig(engine: Engine, catalog: Catalog | null, report
   for (const database of catalog.databases) {
     if (!(database in schema)) schema[database] = { self: { label: database, type: "namespace", detail: t("ui.completion.database") }, children: {} };
   }
-  return { schema, defaultSchema: defaultSchema(engine, Object.keys(schemas)) };
+  return { schema, defaultSchema: defaultSchema(preferredSchema, Object.keys(schemas)) };
 }
 
 /** Unqualified table names resolve against this schema. */
-function defaultSchema(engine: Engine, schemas: string[]): string | undefined {
-  const syntax = sqlSyntax(engine);
-  const preferred = syntax && { clickhouse: undefined, mssql: "dbo", postgres: "public", mysql: undefined, sqlite: "main" }[syntax];
+function defaultSchema(preferred: string | undefined, schemas: string[]): string | undefined {
   if (preferred && schemas.includes(preferred)) return preferred;
   // MySQL's catalog only holds the current database; elsewhere, a database with one schema uses it.
   return schemas.length === 1 ? schemas[0] : preferred;

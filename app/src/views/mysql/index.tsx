@@ -87,6 +87,12 @@ function MysqlMetadata({ row }: { row: MysqlErrorLogObservation }) {
 }
 
 export const mysqlViews: NativeEngineViews = {
+  workloadReadNote: (capability) => {
+    if (capability === "performance-schema") return t("ui.workload_unlock.reads_only.performance_schema");
+    if (capability === "slow-log") return t("ui.workload_unlock.reads_only.slow_log");
+    return undefined;
+  },
+  matchesPlanPaste: (text) => /"query_block"\s*:/.test(text) || /^(EXPLAIN: )?-> .+\(cost=/m.test(text),
   SchemaColumnStatistics: ColumnStatistics,
   hasOperationalHealth: (report: Report) => Boolean(mysqlClusterHealth(report.snapshot)),
   OperationalHealthCards: MysqlOperationalHealthCards,

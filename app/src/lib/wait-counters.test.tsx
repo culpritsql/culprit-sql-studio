@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { HealthTab } from "../components/Health";
+import { HealthTab } from "../views/ReportHealth";
 import { WaitCounters } from "../components/WaitCounters";
 import type { Pressure } from "../gen/Pressure";
 import type { Report } from "../gen/Report";
