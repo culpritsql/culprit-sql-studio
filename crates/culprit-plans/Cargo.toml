@@ -11,19 +11,10 @@ autotests = false
 doctest = false
 
 [features]
-default = ["locales", "telemetry"]
-locales = ["culprit-core/locales"]
-telemetry = ["culprit-core/telemetry"]
-test-support = ["telemetry"]
+default = ["locales"]
+locales = ["culprit-model/locales"]
 
 [dependencies]
-# Standalone consumers can select English only without changing native workspace defaults.
-culprit-core = { path = "../culprit-core", default-features = false }
-culprit-mssql-portable = { path = "../engines/mssql/portable", default-features = false }
-roxmltree.workspace = true
-serde_json.workspace = true
+culprit-model = { path = "../culprit-model", default-features = false }
 serde.workspace = true
 ts-rs.workspace = true
-
-[dev-dependencies]
-culprit-portable-roster = { path = "../culprit-portable-roster", default-features = false }

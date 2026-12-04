@@ -31,7 +31,7 @@ fn summary(
     });
     let raw_plan = row.str("query_plan");
     let xml = raw_plan.as_deref().and_then(|xml| {
-        culprit_plans::xml::read(xml, |document| {
+        culprit_mssql_portable::plan::xml::read(xml, |document| {
             let document = document.ok()?;
             let statements = document.descendants().filter(|node| node.is_element() && node.tag_name().name() == "StmtSimple");
             let matching = statements.clone().filter(|node| {

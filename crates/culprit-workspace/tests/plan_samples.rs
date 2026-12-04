@@ -24,9 +24,13 @@ fn every_product_has_a_parseable_comparison_from_its_native_parser() {
         }
         let before = PlanView::resolve(&sample.plans[0], &roster).unwrap();
         let after = PlanView::resolve(&sample.plans[1], &roster).unwrap();
-        let comparison =
-            plan_diff_for_views(before, &sample.names[0], after, &sample.names[1], CompareCatalogs::default(), &roster)
-                .unwrap();
+        let comparison = culprit_workspace::plan_io::compare(
+            (before.wire(), &sample.names[0]),
+            (after.wire(), &sample.names[1]),
+            CompareCatalogs::default(),
+            &roster,
+        )
+        .unwrap();
         assert!(!comparison.changes.is_empty(), "{:?} needs distinct plans", sample.product);
     }
     assert_eq!(

@@ -16,7 +16,7 @@ pub(crate) fn feature(visible: i64, present: i64) -> Rec {
 
 #[test]
 fn oversized_optional_native_binding_rosters_keep_retained_sql_plan_and_statement_counters() {
-    let source = culprit_plans::mssql::test_support::test_source(SnapshotDataset::RetainedPlans);
+    let source = crate::plan_fixture::test_source(SnapshotDataset::RetainedPlans);
     let layout = Layout {
         maximum_bytes: 128 * 1024,
         maximum_statement_bytes: retained::MAX_STATEMENT_BYTES,
@@ -142,9 +142,9 @@ fn same_read_original_module_and_selected_statement_reach_actual_tvp_analysis_wi
     let definition = decode(&tvp_row(), &layout, None).unwrap();
     assert!(definition.statement.payload.is_available());
     assert!(definition.module_parameters.is_some());
-    let plan = culprit_plans::mssql::parse_retained_definition(
+    let plan = culprit_checks::mssql_plan_capture::parse_retained_definition(
         &definition,
-        &culprit_plans::mssql::test_support::test_source(culprit_core::telemetry::SnapshotDataset::RetainedPlans),
+        &crate::plan_fixture::test_source(culprit_core::telemetry::SnapshotDataset::RetainedPlans),
     )
     .unwrap();
     assert_eq!(
@@ -154,12 +154,15 @@ fn same_read_original_module_and_selected_statement_reach_actual_tvp_analysis_wi
     assert_eq!(plan.root.act_rows, Some(1000.0));
     assert_eq!(plan.root.facts().access_rows.unwrap().actual_total, Some(10000.0));
     assert!(plan.root.facts().scan_completion.as_ref().unwrap().is_single_completed_serial_scan());
-    let insight = culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(
-        culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap(),
-    ))
-    .into_iter()
-    .find(|insight| insight.rule.as_str() == "misestimate")
-    .unwrap();
+    let insight =
+        culprit_checks::plan_presentation::insights_in(culprit_checks::plan_presentation::PlanInput::from_view(
+            culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap(),
+        ))
+        .unwrap()
+        .items
+        .into_iter()
+        .find(|insight| insight.rule == "misestimate")
+        .unwrap();
     assert!(insight.detail.contains(&culprit_core::t!(
         "insight.relational_input.completed_input_counts",
         estimated = "100",
@@ -179,20 +182,16 @@ fn same_read_original_module_and_selected_statement_reach_actual_tvp_analysis_wi
         }
         if field == "scope" {
             assert!(
-                culprit_plans::mssql::parse_retained_definition(
+                culprit_checks::mssql_plan_capture::parse_retained_definition(
                     &missing,
-                    &culprit_plans::mssql::test_support::test_source(
-                        culprit_core::telemetry::SnapshotDataset::RetainedPlans
-                    )
+                    &crate::plan_fixture::test_source(culprit_core::telemetry::SnapshotDataset::RetainedPlans)
                 )
                 .is_err()
             );
         } else {
-            let unknown = culprit_plans::mssql::parse_retained_definition(
+            let unknown = culprit_checks::mssql_plan_capture::parse_retained_definition(
                 &missing,
-                &culprit_plans::mssql::test_support::test_source(
-                    culprit_core::telemetry::SnapshotDataset::RetainedPlans,
-                ),
+                &crate::plan_fixture::test_source(culprit_core::telemetry::SnapshotDataset::RetainedPlans),
             )
             .unwrap();
             assert_eq!(
@@ -221,9 +220,9 @@ async fn statement_retention_intersects_the_existing_budget_and_never_adds_a_nat
         DefinitionPayload::Unavailable { reason: PayloadUnavailable::Oversized }
     ));
     assert!(record.batch_plan.payload.is_available());
-    let plan = culprit_plans::mssql::parse_retained_definition(
+    let plan = culprit_checks::mssql_plan_capture::parse_retained_definition(
         &record,
-        &culprit_plans::mssql::test_support::test_source(culprit_core::telemetry::SnapshotDataset::RetainedPlans),
+        &crate::plan_fixture::test_source(culprit_core::telemetry::SnapshotDataset::RetainedPlans),
     )
     .unwrap();
     assert_eq!(

@@ -40,7 +40,7 @@ impl TerminalPlan {
         if self.plan_bytes != self.payload.len() as u64 {
             return Err(invalid_response());
         }
-        culprit_plans::clickhouse::parse_recorded(&self.payload)
+        crate::native_plan::parse_recorded(&self.payload)
     }
 }
 
@@ -143,7 +143,7 @@ pub(super) async fn comparison(
             return Err(invalid_response());
         }
         let plan = row.plan(max_bytes).map_err(|_| invalid_response())?;
-        Ok(plan.as_ref().and_then(Plan::clickhouse_facts).and_then(|facts| facts.operator_shape.clone()))
+        Ok(plan.as_ref().and_then(crate::native_plan::recorded_operator_shape))
     };
     let (Some(earlier_shape), Some(recent_shape)) = (shape(earlier)?, shape(recent)?) else { return Ok(None) };
     Ok(Some(ClickHousePlanComparison {

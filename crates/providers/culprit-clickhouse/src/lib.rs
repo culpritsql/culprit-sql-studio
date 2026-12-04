@@ -155,3 +155,5 @@ impl Provider for ClickHouseProvider {
 
 #[cfg(test)]
 mod tests;
+
+mod native_plan;

@@ -3,8 +3,9 @@ use super::operation_error::{DesktopError, DesktopResult};
 use super::workspace::{Ws, blocking_workspace};
 use culprit_core::{ExplainMode, Plan, PlanPolicy, Result};
 use culprit_plans::PlanDiff;
-use culprit_plans::admission::{BUILTIN_PLAN_FORMATS, PlanReadError, PlanReadStep, PlanRoster};
+use culprit_plans::{PlanReadError, PlanReadStep, PlanScope, PlanSource};
 use culprit_workspace::export::{ExportFile, ExportFormat, ExportOptions};
+use culprit_workspace::plan_io::{self, AnyNativePlan, ExtendedEventsBatch, PLAN_REGISTRATIONS};
 use std::sync::Arc;
 
 #[tauri::command]
@@ -77,17 +78,24 @@ pub(crate) async fn query_progress(
 /// A plan pasted or opened in the Plans view (.sqlplan, EXPLAIN JSON or text, MySQL JSON or tree).
 #[tauri::command]
 pub(crate) async fn parse_plan(ws: Ws<'_>, text: String) -> Result<Plan> {
-    parse_plan_in(ws.inner().clone(), text, BUILTIN_PLAN_FORMATS, |_, _| {}).await
+    parse_plan_in(ws.inner().clone(), text, PLAN_REGISTRATIONS, |_, _| {}).await
 }
 
 async fn parse_plan_in(
     ws: Arc<culprit_workspace::Workspace>,
     text: String,
-    installed: &'static [culprit_plans::PlanFormat],
-    observe: impl FnMut(PlanReadStep, PlanPolicy) + Send + 'static,
+    installed: &'static [culprit_model::plan::PlanRegistration<AnyNativePlan, ExtendedEventsBatch>],
+    observe: impl FnMut(PlanReadStep, &'static PlanPolicy) + Send + 'static,
 ) -> Result<Plan> {
     culprit_workspace::run_blocking(move || {
-        PlanRoster::new(ws.roster(), installed).parse(&text, None, observe).map_err(PlanReadError::into_error)
+        culprit_plans::read_plan_in(
+            &text,
+            PlanSource::Detect,
+            true,
+            PlanScope { registrations: installed, admission: Some(ws.roster()) },
+            observe,
+        )
+        .map_err(PlanReadError::into_error)
     })
     .await
 }
@@ -102,10 +110,7 @@ pub(crate) async fn diff_plans(
     sources: Option<[Option<culprit_workspace::PlanComparisonSource>; 2]>,
 ) -> Result<PlanDiff> {
     blocking_workspace(ws.inner().clone(), move |ws| {
-        let [a, b] = PlanRoster::new(ws.roster(), &[])
-            .open_pair(&a, &b)
-            .map_err(PlanReadError::from)
-            .map_err(PlanReadError::into_error)?;
+        let [a, b] = plan_io::open_pair(&a, &b, ws.roster())?;
         ws.diff_plans_in(
             a,
             &name_a,
@@ -168,13 +173,8 @@ pub(crate) async fn export_query_plan(
 mod tests;
 
 #[cfg(test)]
-fn fixture_parse_plan(text: &str) -> std::result::Result<Plan, culprit_plans::admission::PlanReadError> {
-    let roster = culprit_portable_roster::builtin_roster();
-    culprit_plans::admission::PlanRoster::new(&roster, culprit_plans::admission::BUILTIN_PLAN_FORMATS).parse(
-        text,
-        None,
-        |_, _| {},
-    )
+fn fixture_parse_plan(text: &str) -> std::result::Result<Plan, PlanReadError> {
+    plan_io::read(text, &culprit_portable_roster::builtin_roster())
 }
 
 #[cfg(test)]
@@ -207,7 +207,7 @@ mod admission_tests {
     async fn parse_refuses_an_excluded_owner_before_the_codec() {
         let ws = workspace(culprit_portable_roster::builtin_subset(&[]).unwrap());
         for document in [VALID, UNREADABLE] {
-            let error = parse_plan_in(ws.clone(), document.into(), BUILTIN_PLAN_FORMATS, |step, _| {
+            let error = parse_plan_in(ws.clone(), document.into(), PLAN_REGISTRATIONS, |step, _| {
                 panic!("excluded plan reached {step:?}");
             })
             .await
@@ -220,12 +220,16 @@ mod admission_tests {
 
     #[tokio::test]
     async fn parse_refuses_a_missing_parser_before_the_codec() {
-        let error =
-            parse_plan_in(workspace(culprit_portable_roster::builtin_roster()), UNREADABLE.into(), &[], |step, _| {
+        let error = parse_plan_in(
+            workspace(culprit_portable_roster::builtin_roster()),
+            UNREADABLE.into(),
+            without_native_codecs(),
+            |step, _| {
                 panic!("plan with no parser reached {step:?}");
-            })
-            .await
-            .unwrap_err();
+            },
+        )
+        .await
+        .unwrap_err();
         assert_eq!(error.code, culprit_core::ErrorCode::Unsupported);
         assert_eq!(error.message, "This JSON isn't a plan Culprit knows");
         assert_eq!(error.hint.as_deref(), Some("postgres"));
@@ -258,8 +262,8 @@ mod admission_tests {
         .unwrap_err();
         let mut no_native = a;
         no_native
-            .edit_portable(|plan_fields| {
-                plan_fields.raw = None;
+            .edit_portable(|plan| {
+                plan.raw = None;
                 Ok(())
             })
             .unwrap();
@@ -272,4 +276,41 @@ mod admission_tests {
             assert_eq!(error.hint, expected.hint);
         }
     }
+}
+/// Keep format recognition available in tests with all native decoders disabled.
+#[cfg(test)]
+fn without_native_codecs() -> &'static [culprit_model::plan::PlanRegistration<AnyNativePlan, ExtendedEventsBatch>] {
+    use culprit_model::plan::{CodecRegistration, PlanRegistration};
+    use culprit_workspace::plan_io::{AnyNativePlan, ExtendedEventsBatch, PLAN_REGISTRATIONS};
+    type Registrations = [PlanRegistration<AnyNativePlan, ExtendedEventsBatch>];
+    static DISABLED: std::sync::OnceLock<Box<Registrations>> = std::sync::OnceLock::new();
+    let registrations = DISABLED.get_or_init(|| {
+        PLAN_REGISTRATIONS
+            .iter()
+            .map(|entry| {
+                let codecs = entry
+                    .codecs
+                    .iter()
+                    .map(|codec| CodecRegistration {
+                        tag: codec.tag,
+                        label: codec.label,
+                        priority: codec.priority,
+                        detect: codec.detect,
+                        preflight: codec.preflight,
+                        codec: None,
+                    })
+                    .collect::<Vec<_>>()
+                    .into_boxed_slice();
+                PlanRegistration {
+                    id: entry.id,
+                    policy: entry.policy,
+                    codecs: Box::leak(codecs),
+                    deadlocks: &[],
+                    events: &[],
+                    hooks: None,
+                }
+            })
+            .collect()
+    });
+    registrations
 }

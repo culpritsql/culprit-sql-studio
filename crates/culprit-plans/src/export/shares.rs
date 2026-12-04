@@ -1,15 +1,12 @@
 //! One cost-share explanation for plan views, brief findings, native exports and portable exports.
-use culprit_core::{Plan, PlanNode, engines::PlanView, format, t};
+use culprit_model::{PlanNode, PortablePlan as Plan, format, t};
 
-use crate::insights::{
-    CheapPlanRuns, PlanInput, PlanRunContext, PlanRunTimes, WorkloadPlan, cheap_plan_runs_with_context,
-};
+use crate::insights::{CheapPlanRuns, PlanInput, PlanRunContext, PlanRunTimes, cheap_plan_runs_with_context};
 
 /// Explain an operator's missing share using the admitted plan and any capture-matched run context.
-pub fn no_share_reason_in(view: PlanView<'_>, node: &PlanNode, runs: Option<&WorkloadPlan<'_>>) -> Option<String> {
+pub fn no_share_reason_in(view: PlanInput<'_>, node: &PlanNode, runs: Option<&PlanRunContext>) -> Option<String> {
     let node = view.wire().nodes().into_iter().find(|&owned| std::ptr::eq(owned, node))?;
-    let runs = matched_context(view, runs).ok()?;
-    no_share_reason_for(PlanInput::Resolved(view), node, runs)
+    no_share_reason_for(view, node, runs)
 }
 
 pub(crate) fn no_share_reason_for(
@@ -27,8 +24,8 @@ pub(crate) fn no_share_reason_for(
         return Some(t!("view.plan_shares.uncosted_steps", n = steps.len(), steps = format::list(&steps)));
     }
     match plan.guess(node) {
-        Some(culprit_core::Guess::Rows) => return Some(t!("view.plan_shares.guessed_rows")),
-        Some(culprit_core::Guess::Runs) => return Some(t!("view.plan_shares.guessed_runs")),
+        Some(culprit_model::plan::Guess::Rows) => return Some(t!("view.plan_shares.guessed_rows")),
+        Some(culprit_model::plan::Guess::Runs) => return Some(t!("view.plan_shares.guessed_runs")),
         None => {}
     }
     if !input.does_real_work() {
@@ -39,13 +36,12 @@ pub(crate) fn no_share_reason_for(
 
 /// Explain a finding's missing share using the admitted plan and any capture-matched run context.
 pub fn finding_no_share_reason_in(
-    view: PlanView<'_>,
+    view: PlanInput<'_>,
     node: &PlanNode,
-    runs: Option<&WorkloadPlan<'_>>,
+    runs: Option<&PlanRunContext>,
 ) -> Option<String> {
     let node = view.wire().nodes().into_iter().find(|&owned| std::ptr::eq(owned, node))?;
-    let runs = matched_context(view, runs).ok()?;
-    finding_no_share_reason_for(PlanInput::Resolved(view), node, runs)
+    finding_no_share_reason_for(view, node, runs)
 }
 
 pub(crate) fn finding_no_share_reason_for(
@@ -67,7 +63,8 @@ pub(crate) fn finding_no_share_reason_for(
 }
 
 /// "…too small for a share…, but `Seq Scan` reads all 3.9K rows of public.apps on every run."
-fn whole_read_reason(plan: &Plan, scan: &PlanNode) -> String {
+#[doc(hidden)]
+pub fn whole_read_reason(plan: &Plan, scan: &PlanNode) -> String {
     let cost = cost_text(plan.total_cost.max(plan.root.subtree_cost));
     let table = if scan.object.is_some() { "named" } else { "unidentified" };
     let object = scan.object.as_deref().unwrap_or_default();
@@ -92,28 +89,21 @@ fn whole_read_reason(plan: &Plan, scan: &PlanNode) -> String {
 }
 
 /// Explain why the admitted plan withholds shares of its cost.
-pub fn shares_note_in(view: PlanView<'_>, runs: Option<&WorkloadPlan<'_>>) -> Option<String> {
-    let runs = matched_context(view, runs).ok()?;
-    shares_note_for(PlanInput::Resolved(view), runs)
+pub fn shares_note_in(view: PlanInput<'_>, runs: Option<&PlanRunContext>) -> Option<String> {
+    shares_note_for(view, runs)
 }
 
-fn matched_context<'a>(
-    view: PlanView<'_>,
-    runs: Option<&'a WorkloadPlan<'_>>,
-) -> Result<Option<&'a PlanRunContext>, ()> {
-    runs.map(|runs| runs.matches(view).then(|| runs.context()).ok_or(())).transpose()
-}
-
-/// Word a finding's step from the selected workload row, optionally through its redacted plan.
-pub fn workload_finding_no_share_reason_in(runs: &WorkloadPlan<'_>, node_id: u32, redact: bool) -> Option<String> {
-    let source = runs.view();
-    let redacted = redact.then(|| crate::redact_plan_in(source));
-    let view = match &redacted {
-        Some(plan) => PlanView::open(plan, source.policy()).ok()?,
-        None => source,
-    };
+/// Word the selected step using its already associated run context.
+pub fn workload_finding_no_share_reason_in(
+    source: PlanInput<'_>,
+    runs: &PlanRunContext,
+    node_id: u32,
+    redact: bool,
+) -> Option<String> {
+    let redacted = redact.then(|| crate::redact::portable(source));
+    let view = redacted.as_ref().map_or(source, |plan| PlanInput::for_policy(plan, source.policy()));
     let node = view.wire().nodes().into_iter().find(|node| node.id == node_id)?;
-    finding_no_share_reason_for(PlanInput::Resolved(view), node, Some(runs.context()))
+    finding_no_share_reason_for(view, node, Some(runs))
 }
 
 pub(crate) fn shares_note_for(input: PlanInput<'_>, runs: Option<&PlanRunContext>) -> Option<String> {
@@ -131,14 +121,15 @@ pub(crate) fn shares_note_for(input: PlanInput<'_>, runs: Option<&PlanRunContext
     if guesses.is_empty() {
         return None;
     }
-    Some(if guesses.iter().any(|(_, guess)| *guess == culprit_core::Guess::Runs) {
+    Some(if guesses.iter().any(|(_, guess)| *guess == culprit_model::plan::Guess::Runs) {
         t!("view.plan_shares.guess_note_repeated")
     } else {
         t!("view.plan_shares.guess_note")
     })
 }
 
-fn cheap_plan_reason(input: PlanInput<'_>, runs: Option<&PlanRunContext>) -> String {
+#[doc(hidden)]
+pub fn cheap_plan_reason(input: PlanInput<'_>, runs: Option<&PlanRunContext>) -> String {
     let plan = input.wire();
     if input.estimated_work_threshold().is_none() {
         return t!("view.plan_shares.uncalibrated");
@@ -220,6 +211,3 @@ fn step_name(node: &PlanNode) -> String {
         None => format!("`{}`", node.op),
     }
 }
-
-#[cfg(test)]
-mod tests;

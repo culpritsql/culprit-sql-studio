@@ -188,7 +188,7 @@ async fn competing_blocking(fixture: &OwnedSourceFixture, database: &str) {
     let counterpart = probe.record_native(1, CacheExpectation::New).await;
     eprintln!("owned scalar blocking phase=counterpart-execution-and-metadata-verified");
     assert_eq!(original.result, counterpart.result);
-    let pair = culprit_plans::mssql::runtime_input_pair(&original.plan, &counterpart.plan);
+    let pair = culprit_checks::mssql_plan_capture::runtime_input_pair(&original.plan, &counterpart.plan);
     assert_eq!(pair.relation(), NativeRuntimeInputRelation::Same);
     let lookup = original.operator("Key Lookup");
     let scan = counterpart.operator("Clustered Index Scan");
@@ -197,9 +197,8 @@ async fn competing_blocking(fixture: &OwnedSourceFixture, database: &str) {
     assert!(lookup_reads >= 1000.0 && scan_reads < lookup_reads);
     let comparison = {
         let roster = culprit_portable_roster::builtin_roster();
-        let [a, b] = culprit_plans::admission::PlanRoster::new(&roster, &[])
-            .open_pair(&original.plan, &counterpart.plan)
-            .unwrap();
+        let [a, b] =
+            culprit_checks::plan_presentation::scope(&roster).open_pair(&original.plan, &counterpart.plan).unwrap();
         culprit_plans::plan_compare::compare_native_pair_in(pair, a, b, "Blocked original", "Scan", Default::default())
             .unwrap()
     };
@@ -212,9 +211,11 @@ async fn competing_blocking(fixture: &OwnedSourceFixture, database: &str) {
         .unwrap();
     assert!(observed.detail.as_ref().unwrap().contains(&culprit_core::t!("core.plan_compare.scalar_reuse.limit")));
     assert!(
-        culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(
+        culprit_checks::plan_presentation::insights_in(culprit_checks::plan_presentation::PlanInput::from_view(
             culprit_core::engines::PlanView::resolve(&original.plan, &roster).unwrap()
         ))
+        .unwrap()
+        .items
         .iter()
         .filter(|insight| insight.rule.as_str() == "parameter-context")
         .all(|insight| insight.severity == Severity::Low && insight.impact == 0.0 && insight.fix_sql.is_none())
@@ -228,7 +229,7 @@ async fn competing_blocking(fixture: &OwnedSourceFixture, database: &str) {
     }
     require_original_blocking(&blocked, &actor, &blocker_actor, &original.context);
     assert_eq!(
-        culprit_plans::mssql::runtime_input_pair(&retained.explain(), &counterpart.plan).relation(),
+        culprit_checks::mssql_plan_capture::runtime_input_pair(&retained.explain(), &counterpart.plan).relation(),
         NativeRuntimeInputRelation::Unavailable
     );
     let captures = [&blocked, &retained.capture, &recovered];

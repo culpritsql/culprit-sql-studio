@@ -11,10 +11,10 @@ autotests = false
 doctest = false
 
 [features]
-test-support = ["culprit-evidence/test-support", "dep:culprit-portable-roster"]
+test-support = ["culprit-evidence/test-support", "culprit-portable-roster/native-profile"]
 
 [dependencies]
-culprit-portable-roster = { path = "../culprit-portable-roster", default-features = false, features = ["native-profile"], optional = true }
+culprit-portable-roster = { path = "../culprit-portable-roster", default-features = false, features = ["plan-codecs"] }
 culprit-core.workspace = true
 culprit-plans.workspace = true
 culprit-checks.workspace = true

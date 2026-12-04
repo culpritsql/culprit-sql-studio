@@ -1,5 +1,5 @@
 //! Parameter compilation context and native variant relationships retain their original query/plan lifetimes.
-use culprit_plans::mssql;
+use culprit_checks::mssql_plan_capture as mssql;
 use std::collections::HashMap;
 
 use culprit_core::{Coverage, QueryStat, Result, telemetry::NativePlanIdentity};

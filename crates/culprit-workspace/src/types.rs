@@ -11,7 +11,6 @@ use ts_rs::TS;
 use crate::{AgentAccess, ReportSummary};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
 pub struct ConnectionInfo {
     pub name: String,
     pub engine: EngineId,
@@ -43,14 +42,12 @@ pub struct ConnectionInfo {
 /// A save committed successfully but could not finish a post-commit action.
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
-#[ts(export)]
 pub enum ConnectionSaveWarning {
     LegacyReportsNotMoved,
 }
 
 /// A period on a connection's timeline. Everything is optional: by default the last 7 days.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
-#[ts(export)]
 pub struct EventsRequest {
     #[serde(default)]
     pub start: Option<String>,
@@ -96,9 +93,7 @@ impl EventsRequest {
 }
 
 /// What changed around a connection over a period.
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
-#[derive(culprit_core::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, culprit_core::EngineOwners)]
 pub struct EventLog {
     pub connection: String,
     pub start: String,
@@ -110,7 +105,6 @@ pub struct EventLog {
 
 /// What the UI and CLI send to save a connection. `input` is anything `connstr::parse` understands; explicit fields win over it.
 #[derive(Deserialize, TS, Default)]
-#[ts(export)]
 pub struct NewConnection {
     pub name: String,
     #[ts(as = "String")]
@@ -141,7 +135,6 @@ pub fn database_file_input(path: &std::path::Path) -> String {
 
 /// The non-secret result of parsing a pasted connection string, for live feedback while typing.
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
 pub struct ParsedConnection {
     pub engine: Option<EngineId>,
     pub host: String,
@@ -160,10 +153,24 @@ pub struct ParsedConnection {
 
 /// Editable metadata. Endpoints, credentials, SSH routes and report ownership are retained.
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
 pub struct ConnectionSettings {
     pub environment: Environment,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub security: Option<ConnectionSecurity>,
+}
+
+#[cfg(test)]
+#[test]
+fn export_types() {
+    if let Some(dir) = std::env::var_os("TS_RS_EXPORT_DIR") {
+        let config = ts_rs::Config::new().with_out_dir(dir);
+        <ConnectionInfo as ts_rs::TS>::export_all(&config).unwrap();
+        <ConnectionSaveWarning as ts_rs::TS>::export_all(&config).unwrap();
+        <EventsRequest as ts_rs::TS>::export_all(&config).unwrap();
+        <EventLog as ts_rs::TS>::export_all(&config).unwrap();
+        <NewConnection as ts_rs::TS>::export_all(&config).unwrap();
+        <ParsedConnection as ts_rs::TS>::export_all(&config).unwrap();
+        <ConnectionSettings as ts_rs::TS>::export_all(&config).unwrap();
+    }
 }

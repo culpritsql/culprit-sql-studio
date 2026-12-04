@@ -1,11 +1,12 @@
 //! Sharing and the verify loop on top of the workspace: compare plans with what the latest scan knows, export findings,
 //! reports, plans and comparisons, and check whether fixes worked.
 
+use crate::plan_io;
 #[cfg(test)]
 use culprit_core::engine_ids;
 use culprit_core::engines::PlanView;
 use culprit_core::{Error, Plan, Result, SnapshotOptions, Verification, compare_reports, t};
-use culprit_plans::admission::{PlanReadError, PlanRoster};
+use culprit_plans::PlanReadError;
 use culprit_plans::{CompareCatalog, CompareCatalogs, PlanDiff};
 
 use crate::Workspace;
@@ -124,8 +125,7 @@ impl Workspace {
         for (source, snapshot) in [sources[0].zip(first.as_ref()), sources[1].zip(next)].into_iter().flatten() {
             required_comparison_plan(snapshot, source)?;
         }
-        let parser = PlanRoster::new(self.roster(), &[]);
-        let [before, after] = parser.open_pair(before, after)?;
+        let [before, after] = plan_io::open_pair(before, after, self.roster())?;
         // Complete all ownership checks before wording recorded messages on either side.
         self.bind_comparison_catalog(before, sources[0].zip(first.as_ref()))?;
         self.bind_comparison_catalog(after, sources[1].zip(next))?;
@@ -174,8 +174,8 @@ impl Workspace {
         snapshot: &'a culprit_core::Snapshot,
     ) -> Result<(PlanView<'a>, CompareCatalog<'a>)> {
         let snapshot = crate::resolve_snapshot(snapshot, self.roster())?;
-        let stored = PlanRoster::new(self.roster(), &[]).open(plan)?;
-        let catalog = CompareCatalog::from_snapshot(stored, snapshot)?;
+        let stored = PlanView::resolve(plan, self.roster())?;
+        let catalog = culprit_checks::plan_catalog::compare_catalog_in(stored, snapshot)?;
         Ok((stored, catalog))
     }
 
@@ -194,7 +194,7 @@ impl Workspace {
         sources: [Option<&PlanComparisonSource>; 2],
     ) -> Result<PlanDiff> {
         self.with_comparison_catalogs([a.wire(), b.wire()], sources, false, |[a, b], catalogs| {
-            culprit_plans::compare_plans_in(a, name_a, b, name_b, catalogs, self.roster())
+            plan_io::compare((a.wire(), name_a), (b.wire(), name_b), catalogs, self.roster())
         })
     }
 
@@ -206,7 +206,14 @@ impl Workspace {
         format: ExportFormat,
         options: &ExportOptions,
     ) -> Result<ExportFile> {
-        culprit_plans::export::export_plan_in(plan, title, format, options, &export::exported_at())
+        culprit_plans::export_plan_in(
+            plan.wire(),
+            title,
+            format,
+            options,
+            &export::exported_at(),
+            plan_io::scope(self.roster()),
+        )
     }
 
     /// Export a comparison computed from these plans and their separately selected catalogs.
@@ -231,13 +238,13 @@ impl Workspace {
     ) -> Result<ExportFile> {
         self.with_comparison_catalogs([before.0, after.0], sources, options.redact, |[a, b], catalogs| {
             culprit_plans::export::export_diff_in(
-                (a, before.1),
-                (b, after.1),
+                (a.wire(), before.1),
+                (b.wire(), after.1),
                 catalogs,
                 format,
                 options,
                 &export::exported_at(),
-                self.roster(),
+                plan_io::scope(self.roster()),
             )
         })
     }
@@ -247,7 +254,7 @@ impl Workspace {
         operands: &'a [ComparisonOperand<'a>; 2],
     ) -> Result<([PlanView<'a>; 2], CompareCatalogs<'a>)> {
         self.require_comparison_routes(operands)?;
-        let [a, b] = PlanRoster::new(self.roster(), &[]).open_pair(operands[0].plan(), operands[1].plan())?;
+        let [a, b] = plan_io::open_pair(operands[0].plan(), operands[1].plan(), self.roster())?;
         let bind = |operand: &ComparisonOperand<'a>, view: PlanView<'a>| {
             if let ComparisonOperand::Selected(selection) = operand
                 && let SelectedOperand::Report { snapshot, .. } = &selection.operand
@@ -262,7 +269,7 @@ impl Workspace {
 
     pub fn diff_comparison_operands(&self, operands: [ComparisonOperand<'_>; 2], names: [&str; 2]) -> Result<PlanDiff> {
         let ([a, b], catalogs) = self.bind_comparison_operands(&operands)?;
-        let diff = culprit_plans::compare_plans_in(a, names[0], b, names[1], catalogs, self.roster())?;
+        let diff = plan_io::compare((a.wire(), names[0]), (b.wire(), names[1]), catalogs, self.roster())?;
         self.require_comparison_routes(&operands)?;
         Ok(diff)
     }
@@ -276,13 +283,13 @@ impl Workspace {
     ) -> Result<ExportFile> {
         let ([a, b], catalogs) = self.bind_comparison_operands(&operands)?;
         let file = culprit_plans::export::export_diff_in(
-            (a, names[0]),
-            (b, names[1]),
+            (a.wire(), names[0]),
+            (b.wire(), names[1]),
             catalogs,
             format,
             options,
             &export::exported_at(),
-            self.roster(),
+            plan_io::scope(self.roster()),
         )?;
         self.require_comparison_routes(&operands)?;
         Ok(file)
@@ -777,11 +784,9 @@ mod context_tests {
             let recorded = workspace.plan_view(plan).unwrap();
             let catalog = CompareCatalog::from_snapshot(recorded, checked).unwrap();
             let expected: Error = culprit_core::EngineRefusal::InvalidSource.into();
-            let refusal = culprit_plans::compare_plans_in(
-                recorded,
-                "Before",
-                b_view,
-                "After",
+            let refusal = crate::plan_io::compare(
+                (recorded.wire(), "Before"),
+                (b_view.wire(), "After"),
                 CompareCatalogs::new(Some(catalog), Some(catalog)),
                 workspace.roster(),
             )
@@ -979,22 +984,22 @@ mod context_tests {
                     ] {
                         let safe = ExportOptions::default();
                         let expected = culprit_plans::export::export_diff_in(
-                            (a, "Before"),
-                            (b, "After"),
+                            (a.wire(), "Before"),
+                            (b.wire(), "After"),
                             CompareCatalogs::default(),
                             format,
                             &safe,
                             "2026-10-01T00:00:00Z",
-                            workspace.roster(),
+                            plan_io::scope(workspace.roster()),
                         )?;
                         let actual = culprit_plans::export::export_diff_in(
-                            (a, "Before"),
-                            (b, "After"),
+                            (a.wire(), "Before"),
+                            (b.wire(), "After"),
                             catalogs,
                             format,
                             &safe,
                             "2026-10-01T00:00:00Z",
-                            workspace.roster(),
+                            plan_io::scope(workspace.roster()),
                         )?;
                         assert!(!expected.contents.contains("Statistics on orders are stale"));
                         assert_eq!(actual.contents.as_bytes(), expected.contents.as_bytes(), "{format:?}");
@@ -1055,13 +1060,13 @@ mod context_tests {
                         (ExportFormat::Html, "43b4fd71eac2fa314930e626750e442f3f0ea638631a0e49595e55c10fc6630a"),
                     ] {
                         let file = culprit_plans::export::export_diff_in(
-                            (a, "Before"),
-                            (b, "After"),
+                            (a.wire(), "Before"),
+                            (b.wire(), "After"),
                             catalogs,
                             format,
                             &ExportOptions::default(),
                             "2026-10-01T00:00:00Z",
-                            workspace.roster(),
+                            plan_io::scope(workspace.roster()),
                         )?;
                         assert_eq!(
                             culprit_core::telemetry::digest(file.contents.as_bytes()),

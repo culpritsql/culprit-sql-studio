@@ -2,8 +2,8 @@
 
 use super::*;
 use crate::evidence::Requirement as Evidence;
+use crate::plan_presentation::PlanInput;
 use culprit_core::{ForeignKey, t};
-use culprit_plans::insights::PlanInput;
 
 pub fn unindexed_fk_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {

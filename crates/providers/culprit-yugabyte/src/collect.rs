@@ -193,7 +193,7 @@ pub(crate) async fn capture_plans(
             provider
                 .explain_ysql(&text, culprit_core::ExplainMode::Estimated)
                 .await
-                .and_then(culprit_plans::yugabyte::native)
+                .and_then(crate::native_plan::native)
         };
         match timeout_at(deadline, capture).await {
             Ok(Ok(plan)) => {

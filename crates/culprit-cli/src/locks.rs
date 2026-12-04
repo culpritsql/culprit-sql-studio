@@ -125,7 +125,7 @@ pub async fn deadlocks(ws: &Workspace, args: DeadlocksArgs, out: &Out) -> Result
                 std::fs::read_to_string(path).map_err(|e| Error::invalid(format!("{}: {e}", path.display())))?
             };
             DeadlockReport {
-                deadlocks: culprit_plans::parse_deadlocks(&text)?,
+                deadlocks: culprit_workspace::plan_io::deadlocks(&text, ws.roster())?,
                 source: t!("cli.deadlocks.from_file"),
                 ..Default::default()
             }

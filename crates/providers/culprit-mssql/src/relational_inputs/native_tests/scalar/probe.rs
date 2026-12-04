@@ -271,7 +271,10 @@ impl Probe {
     pub async fn record(&mut self, bucket: i32, expected: CacheExpectation<'_>) -> Box<RecordedRun> {
         let roster = culprit_portable_roster::builtin_roster();
         let mut run = self.record_native(bucket, expected).await;
-        run.plan = culprit_plans::redact_plan_in(culprit_core::engines::PlanView::resolve(&run.plan, &roster).unwrap());
+        run.plan = culprit_checks::plan_presentation::redact_plan_in(
+            culprit_core::engines::PlanView::resolve(&run.plan, &roster).unwrap(),
+        )
+        .unwrap();
         run
     }
 
@@ -361,13 +364,13 @@ impl Probe {
                     .filter(|xml| super::super::expressions::has_statement(xml, hash))
                     .collect::<Vec<_>>();
                 let [xml] = selected.as_slice() else { panic!("one selected native scalar statement") };
-                let plan = culprit_plans::mssql::parse_cached_statement(
+                let plan = culprit_checks::mssql_plan_capture::parse_cached_statement(
                     xml,
-                    culprit_plans::mssql::CachedInputContext {
+                    culprit_checks::mssql_plan_capture::CachedInputContext {
                         statement: &current.context,
                         module_parameters: Some(&current.module_parameters),
                         text: Some(&current.statement),
-                        origin: culprit_plans::mssql::PlanInputOrigin::OriginalNative { read: None },
+                        origin: culprit_checks::mssql_plan_capture::PlanInputOrigin::OriginalNative { read: None },
                     },
                 )
                 .unwrap();

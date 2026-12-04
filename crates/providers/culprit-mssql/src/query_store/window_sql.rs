@@ -69,7 +69,7 @@ impl FrozenWindow {
         if native_xml.len() > MAX_INTERVAL_XML_BYTES {
             return Err(culprit_core::telemetry::CollectionStop::RowLimit.error());
         }
-        let intervals = culprit_plans::xml::read(&native_xml, |document| {
+        let intervals = culprit_mssql_portable::plan::xml::read(&native_xml, |document| {
             let document = document.map_err(|_| invalid_data())?;
             if document.root_element().tag_name().name() != "intervals" {
                 return Err(invalid_data());

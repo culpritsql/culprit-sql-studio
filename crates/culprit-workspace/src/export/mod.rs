@@ -59,7 +59,11 @@ impl<'a> ReportExport<'a> {
 
     fn prepare_plan<'p>(&self, plan: &'p Plan) -> Result<Cow<'p, Plan>> {
         let view = self.plan_view(plan)?;
-        Ok(if self.options.redact { Cow::Owned(culprit_plans::redact_plan_in(view)) } else { Cow::Borrowed(plan) })
+        Ok(if self.options.redact {
+            Cow::Owned(culprit_plans::redact_plan_in(view.wire(), crate::plan_io::scope(self.snapshot.roster()))?)
+        } else {
+            Cow::Borrowed(plan)
+        })
     }
 
     fn sql_text(&self, sql: &str) -> String {
@@ -107,8 +111,13 @@ fn finding_no_share_reason(
 ) -> Option<String> {
     let snapshot = export.snapshot;
     let view = PlanView::resolve(query.plan.as_ref()?, snapshot.roster()).ok()?;
-    let runs = culprit_plans::insights::WorkloadPlan::open(view, snapshot, query)?;
-    culprit_plans::export::workload_finding_no_share_reason_in(&runs, node.id, export.options.redact)
+    let runs = culprit_checks::plan_runs::WorkloadPlan::open(view, snapshot, query)?;
+    culprit_plans::export::workload_finding_no_share_reason_in(
+        culprit_checks::plan_presentation::PlanInput::from_view(runs.view()).portable(),
+        runs.context(),
+        node.id,
+        export.options.redact,
+    )
 }
 
 fn environment_id(environment: Environment) -> String {

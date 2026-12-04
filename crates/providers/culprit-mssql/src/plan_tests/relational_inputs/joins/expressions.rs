@@ -21,7 +21,7 @@ pub(super) fn completed_counts() -> String {
 #[test]
 fn a_native_count_aggregate_preserves_qualified_consumed_filtered_and_final_output_populations() {
     let roster = culprit_portable_roster::builtin_roster();
-    let read = culprit_plans::mssql::test_support::test_read_context("app");
+    let read = crate::plan_fixture::test_read_context("app");
     let plan = parse(COUNTED, &counted(COUNTED), Some(&read));
     let input = &plan.root.children[0];
     assert_eq!(input.facts().relational_input.unwrap().qualified_kind(), Kind::TableValuedParameter);
@@ -29,10 +29,13 @@ fn a_native_count_aggregate_preserves_qualified_consumed_filtered_and_final_outp
     assert_eq!(input.act_rows, Some(10000.0));
     assert_eq!(plan.root.act_rows, Some(1.0));
     assert_eq!(plan.root.facts().serial_execution_count.as_deref(), Some("1"));
-    let insights = culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(
-        culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap(),
-    ));
-    let concern = insights.iter().find(|insight| insight.rule.as_str() == "misestimate").unwrap();
+    let insights =
+        culprit_checks::plan_presentation::insights_in(culprit_checks::plan_presentation::PlanInput::from_view(
+            culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap(),
+        ))
+        .unwrap()
+        .items;
+    let concern = insights.iter().find(|insight| insight.rule == "misestimate").unwrap();
     assert!(concern.detail.contains(&completed_counts()));
     assert!(concern.detail.contains(&culprit_core::t!("insight.relational_input.root_output", actual = "1")));
     assert!(concern.fix_sql.is_none());
@@ -42,7 +45,7 @@ fn a_native_count_aggregate_preserves_qualified_consumed_filtered_and_final_outp
 #[test]
 fn reported_runtime_rows_and_a_completed_scan_do_not_supply_missing_serial_ancestor_proof() {
     let roster = culprit_portable_roster::builtin_roster();
-    let read = culprit_plans::mssql::test_support::test_read_context("app");
+    let read = crate::plan_fixture::test_read_context("app");
     for xml in [
         counted(COUNTED).replacen("Parallel=\"0\"", "Parallel=\"1\"", 1),
         counted(COUNTED).replacen("Parallel=\"0\"", "", 1),
@@ -54,10 +57,13 @@ fn reported_runtime_rows_and_a_completed_scan_do_not_supply_missing_serial_ances
         let input = &plan.root.children[0];
         assert!(input.facts().scan_completion.as_ref().unwrap().is_single_completed_serial_scan());
         assert_eq!(input.facts().relational_input.unwrap().qualified_kind(), Kind::TableValuedParameter);
-        let insights = culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(
-            culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap(),
-        ));
-        let concern = insights.iter().find(|insight| insight.rule.as_str() == "misestimate").unwrap();
+        let insights =
+            culprit_checks::plan_presentation::insights_in(culprit_checks::plan_presentation::PlanInput::from_view(
+                culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap(),
+            ))
+            .unwrap()
+            .items;
+        let concern = insights.iter().find(|insight| insight.rule == "misestimate").unwrap();
         assert!(!concern.detail.contains(&completed_counts()));
         assert!(concern.detail.contains(&culprit_core::t!(
             "insight.relational_input.access_counts",
@@ -70,7 +76,7 @@ fn reported_runtime_rows_and_a_completed_scan_do_not_supply_missing_serial_ances
 #[test]
 fn count_expressions_do_not_repair_unknown_function_scope_or_a_changed_native_statement() {
     let roster = culprit_portable_roster::builtin_roster();
-    let read = culprit_plans::mssql::test_support::test_read_context("app");
+    let read = crate::plan_fixture::test_read_context("app");
     for (requested, observed) in [
         (COUNTED, COUNTED.replace("COUNT_BIG(*)", "dbo.hidden(r.id)")),
         (COUNTED, COUNTED.replace("r.id", "r.other_id")),
@@ -80,9 +86,11 @@ fn count_expressions_do_not_repair_unknown_function_scope_or_a_changed_native_st
         let plan = parse(requested, &counted(&observed), Some(&read));
         assert_eq!(plan.root.children[0].facts().relational_input.unwrap().qualified_kind(), Kind::Unknown);
         assert!(
-            culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(
+            culprit_checks::plan_presentation::insights_in(culprit_checks::plan_presentation::PlanInput::from_view(
                 culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap()
             ))
+            .unwrap()
+            .items
             .iter()
             .all(|insight| !insight.detail.contains(&completed_counts()))
         );
@@ -95,7 +103,7 @@ fn original_native_count_binding_survives_bounded_definition_redaction_and_refus
     use culprit_core::telemetry::*;
     let xml = counted(COUNTED);
     let row = crate::cached_definitions::tests::module_row(COUNTED, &xml);
-    let source = culprit_plans::mssql::test_support::test_source(SnapshotDataset::RetainedPlans);
+    let source = crate::plan_fixture::test_source(SnapshotDataset::RetainedPlans);
     let layout = crate::retained_definitions::Layout {
         maximum_bytes: 32 * 1024,
         maximum_statement_bytes: 4096,
@@ -103,15 +111,17 @@ fn original_native_count_binding_survives_bounded_definition_redaction_and_refus
     };
     let native = crate::retained_definitions::decode(&row, &layout, Some(&source)).unwrap();
     assert!(native.relational_input_proof.is_some());
-    let plan = culprit_plans::mssql::parse_retained_definition(&native, &source).unwrap();
+    let plan = culprit_checks::mssql_plan_capture::parse_retained_definition(&native, &source).unwrap();
     assert!(
-        culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(
+        culprit_checks::plan_presentation::insights_in(culprit_checks::plan_presentation::PlanInput::from_view(
             culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap()
         ))
+        .unwrap()
+        .items
         .iter()
         .any(|insight| insight.detail.contains(&completed_counts()))
     );
     let mut changed = native;
     changed.module_parameters.as_mut().unwrap().sql_handle.replace_range(2..4, "99");
-    assert!(culprit_plans::mssql::parse_retained_definition(&changed, &source).is_err());
+    assert!(culprit_checks::mssql_plan_capture::parse_retained_definition(&changed, &source).is_err());
 }

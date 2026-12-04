@@ -16,9 +16,11 @@ fn loop_xml() -> String {
 
 fn concern(plan: &Plan) -> Option<culprit_plans::insights::PlanInsight> {
     let roster = culprit_portable_roster::builtin_roster();
-    culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(
+    culprit_checks::plan_presentation::insights_in(culprit_checks::plan_presentation::PlanInput::from_view(
         culprit_core::engines::PlanView::resolve(plan, &roster).unwrap(),
     ))
+    .unwrap()
+    .items
     .into_iter()
     .find(|insight| insight.rule.as_str() == "nested-loops")
 }
@@ -35,7 +37,7 @@ fn wrapped_loop_xml() -> String {
 
 #[test]
 fn a_native_scalar_wrapper_preserves_exact_tvp_binding_and_measured_inner_work() {
-    let read = culprit_plans::mssql::test_support::test_read_context("app");
+    let read = crate::plan_fixture::test_read_context("app");
     let plan = parse(SQL, &wrapped_loop_xml(), Some(&read));
     let wrapper = &plan.root.children[0];
     assert_eq!(wrapper.kind, culprit_core::NodeKind::Compute);
@@ -49,7 +51,7 @@ fn a_native_scalar_wrapper_preserves_exact_tvp_binding_and_measured_inner_work()
 
 #[test]
 fn native_deferred_compute_retains_measured_endpoints_without_projecting_scalar_runtime() {
-    let read = culprit_plans::mssql::test_support::test_read_context("app");
+    let read = crate::plan_fixture::test_read_context("app");
     let xml = wrapped_loop_xml().replace(
         "<RunTimeInformation><RunTimeCountersPerThread Thread=\"0\" ActualRows=\"10000\" ActualExecutions=\"1\" /></RunTimeInformation>\n<ComputeScalar>",
         "<ComputeScalar>",
@@ -85,7 +87,7 @@ fn native_deferred_compute_retains_measured_endpoints_without_projecting_scalar_
 
 #[test]
 fn native_wrapper_population_gaps_and_healthy_variants_never_supply_a_tvp_loop_fault() {
-    let read = culprit_plans::mssql::test_support::test_read_context("app");
+    let read = crate::plan_fixture::test_read_context("app");
     let xml = wrapped_loop_xml();
     for invalid in [
         xml.replace("ActualRows=\"10000\" ActualExecutions=\"1\" /></RunTimeInformation>\n<ComputeScalar>", "ActualRows=\"9999\" ActualExecutions=\"1\" /></RunTimeInformation>\n<ComputeScalar>"),
@@ -111,26 +113,30 @@ fn native_wrapper_population_gaps_and_healthy_variants_never_supply_a_tvp_loop_f
 fn the_same_wrapped_loop_requires_original_native_module_and_retained_binding_proof() {
     use culprit_core::telemetry::*;
     let xml = wrapped_loop_xml();
-    for read in [None, Some(culprit_plans::mssql::test_support::test_read_context("other"))] {
+    for read in [None, Some(crate::plan_fixture::test_read_context("other"))] {
         assert!(concern(&parse(SQL, &xml, read.as_ref())).is_none());
     }
     let row = crate::cached_definitions::tests::module_row(SQL, &xml);
-    let source = culprit_plans::mssql::test_support::test_source(SnapshotDataset::RetainedPlans);
+    let source = crate::plan_fixture::test_source(SnapshotDataset::RetainedPlans);
     let layout = crate::retained_definitions::Layout {
         maximum_bytes: 32 * 1024,
         maximum_statement_bytes: 4096,
         database_setting: Some(true),
     };
     let original = crate::retained_definitions::decode(&row, &layout, Some(&source)).unwrap();
-    assert!(concern(&culprit_plans::mssql::parse_retained_definition(&original, &source).unwrap()).is_some());
+    assert!(
+        concern(&culprit_checks::mssql_plan_capture::parse_retained_definition(&original, &source).unwrap()).is_some()
+    );
     let mut missing = original;
     missing.relational_input_proof = None;
-    assert!(concern(&culprit_plans::mssql::parse_retained_definition(&missing, &source).unwrap()).is_none());
+    assert!(
+        concern(&culprit_checks::mssql_plan_capture::parse_retained_definition(&missing, &source).unwrap()).is_none()
+    );
 }
 
 #[test]
 fn one_selected_actual_plan_binds_native_tvp_output_to_measured_inner_access() {
-    let read = culprit_plans::mssql::test_support::test_read_context("app");
+    let read = crate::plan_fixture::test_read_context("app");
     let plan = parse(SQL, &loop_xml(), Some(&read));
     assert_eq!(plan.kind, culprit_core::PlanKind::Actual);
     assert_eq!(plan.root.facts().inner_join, Some(true));
@@ -147,7 +153,7 @@ fn one_selected_actual_plan_binds_native_tvp_output_to_measured_inner_access() {
 
 #[test]
 fn native_parallelism_missing_access_and_efficient_inner_seeks_do_not_fall_back_to_statistics_advice() {
-    let read = culprit_plans::mssql::test_support::test_read_context("app");
+    let read = crate::plan_fixture::test_read_context("app");
     let original = loop_xml();
     for xml in [
         original.replace("Parallel=\"0\"", "Parallel=\"1\""),
@@ -168,12 +174,12 @@ fn native_parallelism_missing_access_and_efficient_inner_seeks_do_not_fall_back_
 #[test]
 fn current_or_missing_namespaces_and_changed_original_statement_cannot_supply_a_tvp_binding() {
     let xml = loop_xml();
-    for read in [None, Some(culprit_plans::mssql::test_support::test_read_context("other"))] {
+    for read in [None, Some(crate::plan_fixture::test_read_context("other"))] {
         let plan = parse(SQL, &xml, read.as_ref());
         assert_eq!(kinds(&plan), vec![Kind::Unknown]);
         assert!(concern(&plan).is_none());
     }
-    let read = culprit_plans::mssql::test_support::test_read_context("app");
+    let read = crate::plan_fixture::test_read_context("app");
     let changed = xml.replace(SQL, &SQL.replace("r.id", "r.other_id"));
     let plan = parse(SQL, &changed, Some(&read));
     assert!(concern(&plan).is_none());
@@ -182,7 +188,7 @@ fn current_or_missing_namespaces_and_changed_original_statement_cannot_supply_a_
 
 #[test]
 fn sibling_runtime_or_a_matching_display_join_cannot_authorize_the_selected_statement() {
-    let read = culprit_plans::mssql::test_support::test_read_context("app");
+    let read = crate::plan_fixture::test_read_context("app");
     let runtime = loop_xml();
     let estimated =
         runtime.lines().filter(|line| !line.contains("<RunTimeInformation>")).collect::<Vec<_>>().join("\n");
@@ -207,7 +213,7 @@ fn retained_native_module_proof_survives_redaction_without_borrowing_todays_modu
     use culprit_core::telemetry::*;
     let xml = loop_xml();
     let row = crate::cached_definitions::tests::module_row(SQL, &xml);
-    let source = culprit_plans::mssql::test_support::test_source(SnapshotDataset::RetainedPlans);
+    let source = crate::plan_fixture::test_source(SnapshotDataset::RetainedPlans);
     let layout = crate::retained_definitions::Layout {
         maximum_bytes: 32 * 1024,
         maximum_statement_bytes: 4096,
@@ -215,13 +221,13 @@ fn retained_native_module_proof_survives_redaction_without_borrowing_todays_modu
     };
     let native = crate::retained_definitions::decode(&row, &layout, Some(&source)).unwrap();
     assert!(native.relational_input_proof.is_some());
-    let plan = culprit_plans::mssql::parse_retained_definition(&native, &source).unwrap();
+    let plan = culprit_checks::mssql_plan_capture::parse_retained_definition(&native, &source).unwrap();
     assert!(concern(&plan).is_some());
     let mut missing = native.clone();
     missing.relational_input_proof = None;
-    let plan = culprit_plans::mssql::parse_retained_definition(&missing, &source).unwrap();
+    let plan = culprit_checks::mssql_plan_capture::parse_retained_definition(&missing, &source).unwrap();
     assert!(concern(&plan).is_none());
     let mut changed = native;
     changed.module_parameters.as_mut().unwrap().sql_handle.replace_range(2..4, "99");
-    assert!(culprit_plans::mssql::parse_retained_definition(&changed, &source).is_err());
+    assert!(culprit_checks::mssql_plan_capture::parse_retained_definition(&changed, &source).is_err());
 }

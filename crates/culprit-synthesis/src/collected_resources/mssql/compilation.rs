@@ -2,7 +2,7 @@
 use crate::collected_resources::query_store_definitions::QueryStoreDefinitionCapture;
 use crate::collected_resources::*;
 use crate::remap_integrity;
-use culprit_checks::compilation::CompilationEvidence;
+use culprit_checks::compilation::{CompilationEvidence, check_definition_binding};
 use culprit_core::collected_resource_analysis::CollectedCompilationAnalysis;
 use culprit_core::locate_error;
 use culprit_core::telemetry::MssqlDataset;
@@ -39,16 +39,18 @@ fn compilation_impl(
     let source = input.outcome(rows.len())?;
     let context = NativeReadContext::from_snapshot(capture.source())?;
     let definition_capture = definitions.map(QueryStoreDefinitionCapture::new).transpose()?;
+    let definitions_read = definition_capture.as_ref().map(QueryStoreDefinitionCapture::evidence);
+    let bind_error = |cause| remap_integrity(&cause, |error| locate_error!(error));
+    let bound = check_definition_binding(Some(&context), &rows, Some(&source), definitions_read).map_err(bind_error)?;
     let engine = culprit_core::EngineAccess::admitted(roster.require(&context.target.engine())?);
     let evidence = CompilationEvidence {
         engine,
         context: Some(&context),
         observations: &rows,
         source: Some(&source),
-        definitions: definition_capture.as_ref().map(QueryStoreDefinitionCapture::evidence),
+        definitions: definitions_read,
     };
-    let qualified = culprit_checks::compilation::qualify(evidence)
-        .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
+    let qualified = bound.qualify(engine).map_err(bind_error)?;
     let selected_baseline = baseline.map(select_baseline).transpose()?;
     {
         for selected in std::iter::once(capture).chain(baseline).chain(definitions) {

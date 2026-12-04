@@ -62,8 +62,8 @@ mod partition_storage;
 mod partitions;
 mod performance;
 mod periods;
+use culprit_checks::mssql_plan_capture as mssql;
 use culprit_core::engine_ids;
-use culprit_plans::mssql;
 #[cfg(all(feature = "native-test-support", debug_assertions))]
 pub mod native_test_support;
 #[cfg(test)]
@@ -493,3 +493,6 @@ pub(crate) fn waits_unreadable(grant: String) -> culprit_core::Error {
 pub(crate) fn preview_stopped() -> culprit_core::Error {
     culprit_core::Error::internal(culprit_core::t!("provider.mssql.preview_stopped"))
 }
+
+#[cfg(test)]
+mod plan_fixture;

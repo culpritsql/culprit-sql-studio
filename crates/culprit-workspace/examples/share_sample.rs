@@ -5,7 +5,7 @@
 //!     cargo run -p culprit-workspace --example share_sample
 
 use culprit_core::Report;
-use culprit_plans::{CompareCatalogs, admission::PlanRoster, plan_diff_for_views};
+use culprit_plans::CompareCatalogs;
 use culprit_workspace::export::{self, ExportFormat, ExportOptions};
 #[path = "support/plan_samples.rs"]
 mod plan_samples;
@@ -15,7 +15,7 @@ fn main() {
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
     let options = ExportOptions::default();
     let roster = culprit_portable_roster::builtin_roster();
-    let plans = PlanRoster::new(&roster, &[]);
+    let plans = culprit_workspace::plan_io::scope(&roster);
     let exported_at = chrono::Utc::now().format("%Y-%m-%d %H:%M UTC").to_string();
     let samples = plan_samples::samples();
     let bundled = format!("{root}/fixtures/plan-samples.json");
@@ -25,10 +25,11 @@ fn main() {
         let [pa, pb] = sample.plans;
         let [name_a, name_b] = sample.names;
         let (name_a, name_b) = (name_a.as_str(), name_b.as_str());
-        let a = plans.open(&pa).unwrap();
-        let b = plans.open(&pb).unwrap();
-        let forward = plan_diff_for_views(a, name_a, b, name_b, CompareCatalogs::default(), &roster).unwrap();
-        let backward = plan_diff_for_views(b, name_b, a, name_a, CompareCatalogs::default(), &roster).unwrap();
+        let (a, b) = (&pa, &pb);
+        let forward =
+            culprit_workspace::plan_io::compare((a, name_a), (b, name_b), CompareCatalogs::default(), &roster).unwrap();
+        let backward =
+            culprit_workspace::plan_io::compare((b, name_b), (a, name_a), CompareCatalogs::default(), &roster).unwrap();
         let diff = |format| {
             culprit_plans::export::export_diff_in(
                 (a, name_a),
@@ -37,13 +38,13 @@ fn main() {
                 format,
                 &options,
                 &exported_at,
-                &roster,
+                plans,
             )
             .unwrap()
             .contents
         };
         let plan_markdown = |plan, title| {
-            culprit_plans::export::export_plan_in(plan, title, ExportFormat::Markdown, &options, &exported_at)
+            culprit_plans::export::export_plan_in(plan, title, ExportFormat::Markdown, &options, &exported_at, plans)
                 .unwrap()
                 .contents
         };

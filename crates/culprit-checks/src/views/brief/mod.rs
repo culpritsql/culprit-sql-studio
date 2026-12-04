@@ -153,7 +153,7 @@ fn plan_line(
     finding: &Finding,
     r: &QueryRef,
     q: &QueryStat,
-    input: culprit_plans::insights::PlanInput<'_>,
+    input: crate::plan_presentation::PlanInput<'_>,
     snapshot: Option<ResolvedSnapshot<'_>>,
 ) {
     let plan = input.wire();
@@ -198,8 +198,12 @@ fn plan_line(
         )
     );
     let view = input.admitted_view();
-    let runs = snapshot.and_then(|snapshot| culprit_plans::insights::WorkloadPlan::open(view, snapshot, q));
-    let reason = culprit_plans::export::finding_no_share_reason_in(view, node, runs.as_ref());
+    let runs = snapshot.and_then(|snapshot| crate::plan_runs::WorkloadPlan::open(view, snapshot, q));
+    let reason = culprit_plans::export::finding_no_share_reason_in(
+        input.portable(),
+        node,
+        runs.as_ref().map(crate::plan_runs::WorkloadPlan::context),
+    );
     if let Some(why) = reason.filter(|_| finding.facts.uncosted_plan_explained != Some(true)) {
         let why = if input.uncosted_steps().is_empty() { why } else { t!("view.brief.plan.uncosted") };
         let _ = write!(out, " {why}");

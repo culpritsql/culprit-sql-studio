@@ -127,7 +127,7 @@ pub(super) fn reader_budget() -> CollectionBudget {
 }
 
 pub(super) fn has_statement(xml: &str, hash: &str) -> bool {
-    culprit_plans::xml::read(xml, |document| {
+    culprit_mssql_portable::plan::xml::read(xml, |document| {
         document.is_ok_and(|document| {
             document.descendants().any(|node| {
                 node.is_element()
@@ -181,9 +181,12 @@ fn assert_native_evidence(case: Probe, plan: &Plan) {
     assert_eq!(access.actual_total, Some(LARGE_INPUT as f64));
     assert!(input.facts().scan_completion.as_ref().unwrap().is_single_completed_serial_scan());
     assert_eq!(input.facts().serial_execution_count.as_deref(), Some("1"));
-    let insights = culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(
-        culprit_core::engines::PlanView::resolve(plan, &roster).unwrap(),
-    ));
+    let insights =
+        culprit_checks::plan_presentation::insights_in(culprit_checks::plan_presentation::PlanInput::from_view(
+            culprit_core::engines::PlanView::resolve(plan, &roster).unwrap(),
+        ))
+        .unwrap()
+        .items;
     if case.is_healthy() {
         assert_eq!(
             access.estimated_per_execution,
@@ -282,13 +285,13 @@ async fn capture_probe(application: &mut MsClient, pool: &Arc<Pool>, case: Probe
     );
     let selected = plans.iter().filter(|xml| has_statement(xml, &hash)).collect::<Vec<_>>();
     let [xml] = selected.as_slice() else { panic!("one original statement actual plan for {case:?}") };
-    let plan = culprit_plans::mssql::parse_cached_statement(
+    let plan = culprit_checks::mssql_plan_capture::parse_cached_statement(
         xml,
-        culprit_plans::mssql::CachedInputContext {
+        culprit_checks::mssql_plan_capture::CachedInputContext {
             statement: &detail.context,
             module_parameters: detail.module_parameters.as_ref(),
             text: detail.statement.text(),
-            origin: culprit_plans::mssql::PlanInputOrigin::OriginalNative { read: None },
+            origin: culprit_checks::mssql_plan_capture::PlanInputOrigin::OriginalNative { read: None },
         },
     )
     .unwrap();

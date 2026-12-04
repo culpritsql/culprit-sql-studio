@@ -124,7 +124,7 @@ fn guessed_filters<'s>(
             let Some(filtered) = node.facts().estimated_filtered_percent else { continue };
             let guess = match histogram_strategy {
                 HistogramStrategy::AnalyzePersistent => (filtered - 100.0).abs() < 0.01,
-                HistogramStrategy::AnalyzeUpdateHistogram => culprit_plans::insights::mysql_guessed_filtered(
+                HistogramStrategy::AnalyzeUpdateHistogram => culprit_plans::insights::fixed_filtered_guess(
                     filtered,
                     culprit_plans::insights::condition_count(&predicate),
                 ),

@@ -16,7 +16,6 @@ const MAX_MARKS: usize = 500;
 const MAX_TEXT: usize = 200;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
 pub struct Mark {
     pub id: String,
     /// When it happened (UTC, ISO 8601), which can be earlier than when it was marked.
@@ -160,5 +159,14 @@ mod tests {
         assert_eq!(e.message, "No mark 'nope' on this connection");
         assert_eq!(e.hint.as_deref(), Some("`culprit events <connection>` lists them"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn export_types() {
+    if let Some(dir) = std::env::var_os("TS_RS_EXPORT_DIR") {
+        let config = ts_rs::Config::new().with_out_dir(dir);
+        <Mark as ts_rs::TS>::export_all(&config).unwrap();
     }
 }

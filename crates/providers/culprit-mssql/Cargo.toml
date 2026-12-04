@@ -15,7 +15,8 @@ doctest = false
 native-test-support = []
 
 [dependencies]
-culprit-mssql-portable = { path = "../../engines/mssql/portable", default-features = false, features = ["native-profile"] }
+culprit-checks.workspace = true
+culprit-mssql-portable = { path = "../../engines/mssql/portable", default-features = false, features = ["native-profile", "plan-codecs"] }
 culprit-plans.workspace = true
 culprit-core.workspace = true
 culprit-read.workspace = true
@@ -32,7 +33,6 @@ tokio-util.workspace = true
 
 [dev-dependencies]
 culprit-portable-roster = { path = "../../culprit-portable-roster", default-features = false }
-culprit-plans = { workspace = true, features = ["test-support"] }
 culprit-evidence = { workspace = true, features = ["test-support"] }
 culprit-checks.workspace = true
 culprit-collector = { workspace = true, features = ["test-support"] }

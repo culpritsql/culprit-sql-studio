@@ -101,6 +101,7 @@ impl SqlExecutor {
                         trust::begin(&mut &*client, elevated).await?;
                         let explained = explain_text(
                             client,
+                            self.connector.owner(),
                             &format!("EXPLAIN (FORMAT JSON, VERBOSE) {statement}"),
                             PlanKind::Estimated,
                             statement,
@@ -112,7 +113,7 @@ impl SqlExecutor {
                         let json =
                             generic::plan_json(&mut &*client, statement, server_version(client).await?, elevated)
                                 .await?;
-                        culprit_plans::postgres::parse(&json, PlanKind::Generic, Some(statement))
+                        parse_explain(&json, PlanKind::Generic, statement, self.connector.owner())
                     }
                 }
                 .await;
@@ -133,6 +134,7 @@ impl SqlExecutor {
                         }
                         explain_text(
                             client,
+                            self.connector.owner(),
                             &format!("EXPLAIN (ANALYZE, {analyze_option}, VERBOSE, FORMAT JSON) {statement}"),
                             PlanKind::Actual,
                             statement,
@@ -211,6 +213,7 @@ impl SqlExecutor {
                 trust::begin(&mut &*client, elevated).await?;
                 let explained = explain_text(
                     client,
+                    self.connector.owner(),
                     &format!("EXPLAIN (FORMAT JSON, VERBOSE) {statement}"),
                     PlanKind::Estimated,
                     statement,
@@ -221,7 +224,7 @@ impl SqlExecutor {
             } else {
                 let json =
                     generic::plan_json(&mut &*client, statement, server_version(client).await?, elevated).await?;
-                culprit_plans::postgres::parse(&json, PlanKind::Generic, Some(statement))?
+                parse_explain(&json, PlanKind::Generic, statement, self.connector.owner())?
             };
             if !virtual_names.is_empty() {
                 plan.edit_portable(|plan| {
@@ -264,13 +267,44 @@ pub async fn server_version(client: &Client) -> Result<u32> {
     Ok(row.and_then(|r| r.number("v")).unwrap_or(0.0) as u32)
 }
 
-pub async fn explain_text(client: &Client, sql: &str, kind: PlanKind, statement: &str) -> Result<Plan> {
+async fn explain_text(
+    client: &Client,
+    owner: culprit_core::ResolvedEngine,
+    sql: &str,
+    kind: PlanKind,
+    statement: &str,
+) -> Result<Plan> {
     let rows = query(client, sql).await?;
     let json = rows
         .first()
         .and_then(|r| r.text("QUERY PLAN"))
         .ok_or_else(|| Error::internal(t!("provider.postgres.error.no_plan")))?;
-    culprit_plans::postgres::parse(&json, kind, Some(statement))
+    parse_explain(&json, kind, statement, owner)
+}
+
+fn parse_explain(json: &str, kind: PlanKind, statement: &str, owner: culprit_core::ResolvedEngine) -> Result<Plan> {
+    use culprit_portable_roster::{AnyNativePlan, PLAN_REGISTRATIONS};
+    let value = serde_json::from_str(json)
+        .map_err(|error| Error::invalid(culprit_plans::json_parse_message(&error, Some(json.as_bytes()))))?;
+    let id = owner.id();
+    let plan = if id == culprit_postgres_portable::ID {
+        Plan::new(culprit_postgres_portable::plan::from_value(&value, kind, Some(statement), Some(json))?.plan)?
+    } else if id == culprit_yugabyte_portable::ID {
+        let parsed = culprit_yugabyte_portable::plan::from_value(&value, kind, Some(statement), Some(json))?;
+        Plan::from_parts(parsed.plan, parsed.native.map(AnyNativePlan::Yugabyte))?
+    } else {
+        return Err(culprit_core::EngineRefusal::InvalidSource.into());
+    };
+    struct BoundOwner(culprit_core::EngineId);
+    impl culprit_model::plan::PlanAdmission for BoundOwner {
+        fn admit(&self, id: &culprit_core::EngineId) -> culprit_core::ResolveResult<()> {
+            if id == &self.0 { Ok(()) } else { Err(culprit_core::EngineRefusal::InvalidSource) }
+        }
+    }
+    culprit_plans::finish_in(
+        plan,
+        culprit_plans::PlanScope { registrations: PLAN_REGISTRATIONS, admission: Some(&BoundOwner(id)) },
+    )
 }
 
 pub async fn run_in_transaction(client: &Client, statement: &str, limit: usize, cursor: bool) -> Result<ResultSet> {

@@ -1,6 +1,6 @@
 //! Bind retained interpretation to the authenticated original and the operation's roster.
 use culprit_core::{EngineId, Plan, PlanPolicy, ResolvedEngine, Result, Roster, Snapshot, telemetry::DeliveryProblem};
-use culprit_plans::admission::{BUILTIN_PLAN_FORMATS, PlanReadError, PlanReadStep, PlanRoster};
+use culprit_plans::{PlanReadError, PlanReadStep, PlanSource};
 
 #[derive(Clone, Copy)]
 pub(crate) enum RetainedAccess<'a> {
@@ -43,20 +43,44 @@ impl<'a> RetainedAccess<'a> {
         Some(roster)
     }
 
-    pub(crate) fn require_parser(self, format: culprit_plans::PlanFormat) -> Result<()> {
+    pub(crate) fn require_parser(self, tag: &str) -> Result<()> {
         let Self::Admitted { roster, owner } = self;
-        PlanRoster::new(roster, BUILTIN_PLAN_FORMATS)
-            .require_parser(owner.plan_policy(), format)
-            .map_err(|refusal| PlanReadError::Refused(refusal).into_error())
+        culprit_checks::plan_presentation::scope(roster)
+            .require_codec(&owner.id(), tag)
+            .map_err(|refusal| PlanReadError::from(refusal).into_error())
+    }
+
+    pub(crate) fn detect(self, text: &str) -> Result<Option<culprit_plans::DetectedFormat>> {
+        let Self::Admitted { roster, owner } = self;
+        match culprit_plans::detect_in(
+            text,
+            PlanSource::Retained(&owner.id()),
+            false,
+            culprit_checks::plan_presentation::scope(roster),
+        ) {
+            Ok(format) => Ok(format),
+            Err(PlanReadError::Invalid(_)) => Ok(None),
+            Err(refusal) => Err(refusal.into_error()),
+        }
     }
 
     pub(crate) fn parse(self, text: &str) -> Result<Option<Plan>> {
         self.parse_observing(text, |_, _| {})
     }
 
-    fn parse_observing(self, text: &str, observe: impl FnMut(PlanReadStep, PlanPolicy)) -> Result<Option<Plan>> {
+    fn parse_observing(
+        self,
+        text: &str,
+        observe: impl FnMut(PlanReadStep, &'static PlanPolicy),
+    ) -> Result<Option<Plan>> {
         let Self::Admitted { roster, owner } = self;
-        match PlanRoster::new(roster, BUILTIN_PLAN_FORMATS).parse_retained(text, owner, observe) {
+        match culprit_plans::read_plan_in(
+            text,
+            PlanSource::Retained(&owner.id()),
+            false,
+            culprit_checks::plan_presentation::scope(roster),
+            observe,
+        ) {
             Ok(plan) => Ok(Some(plan)),
             Err(PlanReadError::Invalid(_)) => Ok(None),
             Err(refusal) => Err(refusal.into_error()),

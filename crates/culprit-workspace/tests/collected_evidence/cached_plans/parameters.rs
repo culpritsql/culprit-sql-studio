@@ -227,7 +227,7 @@ fn verify_plan(
     else {
         panic!()
     };
-    let direct = culprit_plans::mssql::parse_retained_definition(native, source).unwrap();
+    let direct = culprit_checks::mssql_plan_capture::parse_retained_definition(native, source).unwrap();
     let plan = entry.plan.as_ref().unwrap();
     assert_eq!(plan.facts().parameter_context, direct.facts().parameter_context, "{case:?}");
     if let Some(proof) = &native.parameter_context_proof {
@@ -318,7 +318,7 @@ fn scalar_proof_cannot_move_to_another_scope_statement_node_or_native_body() {
             "native-body" => native.batch_plan.native_sha256 = Some(digest(b"another-native-parameter-body")),
             _ => unreachable!(),
         }
-        let error = culprit_plans::mssql::parse_retained_definition(&native, &source).unwrap_err();
+        let error = culprit_checks::mssql_plan_capture::parse_retained_definition(&native, &source).unwrap_err();
         assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)), "{changed}");
     }
 }

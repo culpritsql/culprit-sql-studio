@@ -1,142 +1,33 @@
-//! Plans from outside a connection: pasted text or files saved by other tools. Reads SQL Server showplan XML
-//! (.sqlplan), Postgres EXPLAIN as JSON or text, MySQL EXPLAIN FORMAT=JSON (versions 1 and 2) and MySQL's tree output
-//! (EXPLAIN ANALYZE, FORMAT=TREE), SQLite's EXPLAIN QUERY PLAN as the sqlite3 shell prints it, plus Culprit's own plan
-//! JSON. psql and mysql client decorations are stripped first.
+//! Registered codecs read native plan documents. Analysis and presentation work over Model's checked wire pair.
 
-use culprit_core::engines::ids;
-
-use admission::{PlanReadError, PlanReadStep, PlanRoster};
-use culprit_core::PlanKind;
-use culprit_core::{EngineId, Error, Plan, PlanPolicy, Result, engines::PlanView, message, t};
-use serde_json::{Map, Value};
+use culprit_model::plan::{
+    Claim, CodecRegistration, ContributionInput, MAX_PLAN_DEPTH, NativePlanFacts, PlanRegistration, PlanViewContext,
+    PlanWire, Probe, WireDepth, WireShape,
+};
+use culprit_model::{EngineId, EngineOwners, EngineRefusal, Error, PlanPolicy, Result, message, t};
 use std::collections::BTreeMap;
 
 pub mod admission;
-#[cfg(test)]
-mod availability_tests;
 mod compare;
-mod deadlocks;
-#[cfg(test)]
-mod plan_facts_tests;
-
-#[cfg(test)]
-fn fixture_plan_roster() -> admission::PlanRoster<'static> {
-    static ROSTER: std::sync::OnceLock<culprit_core::Roster> = std::sync::OnceLock::new();
-    admission::PlanRoster::new(
-        ROSTER.get_or_init(culprit_portable_roster::builtin_roster),
-        admission::BUILTIN_PLAN_FORMATS,
-    )
-}
-
-#[cfg(test)]
-fn parse_fixture_plan(text: &str) -> culprit_core::Result<Plan> {
-    fixture_plan_roster().parse(text, None, |_, _| {}).map_err(admission::PlanReadError::into_error)
-}
-
-#[cfg(test)]
-fn parse_retained_fixture(text: &str, engine: EngineId) -> culprit_core::Result<Plan> {
-    let roster = culprit_portable_roster::builtin_roster();
-    let owner = roster.require(&engine)?;
-    admission::PlanRoster::new(&roster, admission::BUILTIN_PLAN_FORMATS)
-        .parse_retained(text, owner, |_, _| {})
-        .map_err(admission::PlanReadError::into_error)
-}
-
-#[cfg(test)]
-fn fixture_plan(plan: &Plan) -> PlanView<'_> {
-    PlanView::resolve(plan, &culprit_portable_roster::builtin_roster()).unwrap()
-}
-
-#[cfg(test)]
-fn fixture_plan_input(plan: &Plan) -> insights::PlanInput<'_> {
-    insights::PlanInput::Resolved(fixture_plan(plan))
-}
-
-#[cfg(test)]
-fn fixture_diff_named(a: &Plan, a_name: &str, b: &Plan, b_name: &str) -> PlanDiff {
-    let roster = culprit_portable_roster::builtin_roster();
-    plan_diff_for_views(
-        PlanView::resolve(a, &roster).unwrap(),
-        a_name,
-        PlanView::resolve(b, &roster).unwrap(),
-        b_name,
-        CompareCatalogs::default(),
-        &roster,
-    )
-    .unwrap()
-}
-
-pub use culprit_core::PlanFormat;
-pub use deadlocks::parse_deadlocks;
-pub use export::format_plan_tree_in;
-pub use mssql::events::{parse_xel_batch as parse_xel_events, parse_xml_batch as parse_extended_events_xml};
-pub mod clickhouse;
+pub mod deadlocks;
+pub mod events;
 pub mod export;
-mod ingress_shape;
-mod portable_shape;
-pub use portable_shape::PortablePlan;
 pub mod insights;
-pub mod mssql;
-pub mod mysql;
-mod parse_failure;
-pub use parse_failure::{ParseFailure, json_parse_message};
-#[cfg(test)]
-mod parse_failure_tests;
 pub mod plan_compare;
 pub mod plan_diff;
-pub mod postgres;
-#[cfg(test)]
-mod saved_plan_tests;
-#[cfg(all(test, feature = "telemetry"))]
-mod scoped_twins_tests;
-pub mod sqlite;
-mod value_depth;
-#[cfg(test)]
-mod value_depth_tests;
+mod redact;
 pub mod view;
-pub mod xml;
-pub mod yugabyte;
+
+pub use admission::PlanScope;
+pub use culprit_model::plan::{PlanReadError, PlanReadStep, json_parse_message};
+pub use export::{export_diff_in, export_plan_in, format_plan_tree_in};
 pub use plan_compare::{CompareCatalog, CompareCatalogs, CompareContext, Scenario, ScenarioKind};
 pub use plan_diff::{
     ChangeKind, HypotheticalIndexVerification, NodeMatch, PlanChange, PlanDiff, PlanRegion, plan_cost_basis,
-    plan_diff_for_views, verify_hypothetical_index_in,
+    verify_hypothetical_index_in,
 };
 
-/// Compare two complete plans admitted by the same roster.
-pub fn compare_plans_in(
-    a: PlanView<'_>,
-    name_a: &str,
-    b: PlanView<'_>,
-    name_b: &str,
-    catalogs: CompareCatalogs<'_>,
-    roster: &culprit_core::Roster,
-) -> Result<PlanDiff> {
-    let [a, b] = PlanRoster::new(roster, &[]).open_pair(a.wire(), b.wire())?;
-    Ok(compare::compare_in(a, name_a, b, name_b, catalogs.for_pair(a, b)?))
-}
-
-pub fn redact_plan_in(view: PlanView<'_>) -> Plan {
-    let mut redacted = culprit_core::redact::redact_plan_in(view);
-    if view.wire().insights.is_some() {
-        let redacted_view = PlanView::open(&redacted, view.policy()).expect("redaction preserves plan identity");
-        let insights = crate::insights::reopen_with_restrictions(redacted_view, view.wire().insights.as_ref());
-        redacted
-            .edit_portable(|plan| {
-                plan.insights = Some(insights);
-                Ok(())
-            })
-            .expect("replacing derived advice preserves the paired plan");
-        redacted.render_recorded_messages();
-    }
-    redacted
-}
-
-/// The largest SQL Server plans run to a few megabytes; anything far beyond that is not a plan.
-pub const MAX_PLAN_BYTES: usize = 32 * 1024 * 1024;
-
-const XML_ENCODINGS: [(&str, &str); 2] =
-    [("encoding=\"utf-16\"", "encoding=\"utf-8\""), ("encoding='utf-16'", "encoding='utf-8'")];
-
+pub use culprit_model::plan::MAX_PLAN_BYTES;
 /// Plan text from a file, with the provenance needed to report source positions.
 #[derive(Debug)]
 pub struct DecodedPlan {
@@ -150,8 +41,11 @@ impl DecodedPlan {
     }
 
     /// Read a decoded file with its admitted parser, preserving its error-position policy.
-    pub fn parse_in(&self, roster: &PlanRoster<'_>) -> Result<Plan> {
-        read_plan_with(&self.text, PlanSource::Detect, !self.transformed, roster, |_, _| {})
+    pub fn parse_in<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
+        &self,
+        scope: PlanScope<'_, F, E>,
+    ) -> Result<PlanWire<F>> {
+        read_plan_in(&self.text, PlanSource::Detect, !self.transformed, scope, |_, _| {})
             .map_err(PlanReadError::into_error)
     }
 }
@@ -185,387 +79,284 @@ fn text(bytes: &[u8]) -> Result<String> {
         .map_err(|_| Error::invalid(t!("engine.plans.not_text")).with_hint(t!("engine.plans.not_text_hint")))
 }
 
-/// Which plan format the text is in, if Culprit reads it.
-pub fn detect(text: &str) -> Option<PlanFormat> {
-    let text = clean(text);
-    detect_clean(text.trim(), false).ok().flatten().map(|plan| plan.format)
-}
+const XML_ENCODINGS: [(&str, &str); 2] =
+    [("encoding=\"utf-16\"", "encoding=\"utf-8\""), ("encoding='utf-16'", "encoding='utf-8'")];
 
-/// A verified native source selects its engine's parser when multiple engines share a serialization format.
-pub fn detect_native(text: &str, engine: EngineId) -> Option<PlanFormat> {
-    detect(text).map(|format| native_format(format, &engine))
-}
-
-fn native_format(format: PlanFormat, engine: &EngineId) -> PlanFormat {
-    if format == PlanFormat::PostgresJson && engine == &ids::YUGABYTE { PlanFormat::YugabyteJson } else { format }
-}
-
-/// A format hint can route a shared serialization. Retained evidence instead has an authenticated owner.
-enum PlanSource {
+#[derive(Clone, Copy)]
+pub enum PlanSource<'a> {
     Detect,
-    Hint(EngineId),
-    Retained(culprit_core::ResolvedEngine),
+    Hint(&'a EngineId),
+    Retained(&'a EngineId),
 }
 
-impl PlanSource {
-    fn hint(engine: Option<EngineId>) -> Self {
-        engine.map_or(Self::Detect, Self::Hint)
-    }
-
-    fn id(&self) -> Option<EngineId> {
+impl PlanSource<'_> {
+    fn expected(&self) -> Option<&EngineId> {
         match self {
             Self::Detect => None,
-            Self::Hint(id) => Some(id.clone()),
-            Self::Retained(owner) => Some(owner.id()),
+            Self::Hint(id) | Self::Retained(id) => Some(id),
         }
     }
 }
 
-fn read_plan_with(
-    input: &str,
-    source: PlanSource,
-    original_input: bool,
-    roster: &PlanRoster<'_>,
-    mut observe: impl FnMut(PlanReadStep, PlanPolicy),
-) -> std::result::Result<Plan, PlanReadError> {
-    if input.len() > MAX_PLAN_BYTES {
-        return Err(too_large(input.len()).into());
+pub struct DetectedFormat {
+    pub tag: &'static str,
+    pub owner: EngineId,
+}
+
+pub type NamedPlan<'a, F> = (&'a PlanWire<F>, &'a str);
+
+enum Selected<'a, F: NativePlanFacts, E: EngineOwners<EngineId> + 'static> {
+    Saved(WireShape<'a>),
+    Native(&'a PlanRegistration<F, E>, &'static CodecRegistration<F>),
+}
+
+fn selected<'a, F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
+    probe: &Probe<'a>,
+    source: PlanSource<'_>,
+    scope: PlanScope<'a, F, E>,
+) -> std::result::Result<Option<Selected<'a, F, E>>, PlanReadError> {
+    if probe.is_saved_plan() {
+        let wire = WireShape::new(probe.document.as_bytes(), WireDepth::Import)?;
+        return Ok(Some(Selected::Saved(wire)));
     }
-    let cleaned = clean(input);
-    // Keep the first line's indentation: text plans are read by column, and psql indents every line by one space.
-    let block = cleaned.trim_end().trim_start_matches(['\n', '\r']);
-    let block = match block.find(|c: char| !c.is_whitespace()) {
-        Some(first) => &block[block[..first].rfind('\n').map_or(0, |n| n + 1)..],
-        None => "",
-    };
-    let text = block.trim_start();
-    if text.is_empty() {
-        return Err(Error::invalid(t!("engine.plans.empty")).into());
-    }
-    // Use the original document whenever cleaning only removed surrounding whitespace.
-    let without_bom = input.trim_start_matches('\u{feff}');
-    let preserves_document = without_bom.len() == input.len() && input.trim_matches([' ', '\t', '\r', '\n']) == text;
-    let document = if preserves_document { input } else { text };
-    let positioned = original_input && preserves_document;
-    let detected = detect_clean(document, positioned)?.ok_or_else(|| unrecognized(text))?;
-    let owner_hint = source.id();
-    let format = owner_hint.as_ref().map_or(detected.format, |engine| native_format(detected.format, engine));
-    let unreadable = |e: Error| {
-        let error =
-            Error::invalid(message!("engine.plans.unreadable", format = format.label(), why = e.message_source()));
-        match e.hint_source() {
-            Some(hint) => error.with_hint(hint),
-            None => error,
-        }
-    };
-    let mysql_v1 = {
-        let shape = match format {
-            PlanFormat::ShowplanXml => mssql::require_operator_depth(document),
-            PlanFormat::PostgresText => postgres::text::require_operator_depth(block),
-            PlanFormat::MysqlTree => mysql::tree::require_operator_depth(text),
-            PlanFormat::SqliteText if is_sqlite_text(without_bom) => {
-                sqlite::require_text_depth(without_bom, original_input)
+    let mut candidates: Vec<_> =
+        scope.registrations.iter().flat_map(|owner| owner.codecs.iter().map(move |codec| (owner, codec))).collect();
+    candidates.sort_by_key(|(_, codec)| codec.priority);
+    let mut shared = None;
+    for (owner, registration) in candidates {
+        let claim = (registration.detect)(probe)?;
+        match claim {
+            Claim::NoMatch => continue,
+            Claim::Match => {
+                (registration.preflight)(probe).map_err(|error| unreadable(registration, error))?;
+                return Ok(Some(Selected::Native(owner, registration)));
             }
-            PlanFormat::SqliteText => sqlite::require_text_depth(text, false),
-            _ => Ok(()),
-        };
-        shape.map_err(unreadable)?;
-        detected.native_json_shape(format, document, positioned).map_err(unreadable)?
-    };
-    // Detection no longer needs its untitled JSON tree once the native shape has been checked.
-    drop(detected);
-    // Portable inputs enter the same checked decoder used by browser diff and export.
-    let portable = match format {
-        PlanFormat::Culprit => Some(decode_admitted_portable(
-            document,
-            PortableInput::Text { positioned },
-            owner_hint.as_ref(),
-            roster,
-            &mut observe,
-            unreadable,
-        )?),
-        _ => None,
-    };
-    let admitted = if let Some((_, policy)) = &portable {
-        *policy
-    } else {
-        let owner = codec_owner(format).expect("native formats have a codec owner");
-        if matches!(&source, PlanSource::Retained(source) if source.id() != owner) {
-            return Err(source_engine_mismatch().into());
-        }
-        if let PlanSource::Hint(hint) = &source {
-            roster.resolve(hint)?;
-        }
-        let policy = roster.resolve(&owner)?;
-        roster.require_parser(policy, format)?;
-        observe(PlanReadStep::Codec, policy);
-        policy
-    };
-    let mut plan = if let Some((mut plan, _)) = portable {
-        renumber_saved_plan(&mut plan)?;
-        plan
-    } else {
-        match format {
-            PlanFormat::ClickHouseJson => clickhouse::parse_at(document, positioned),
-            PlanFormat::ShowplanXml => showplan(document, positioned),
-            PlanFormat::PostgresJson => postgres_json(document, positioned),
-            PlanFormat::YugabyteJson => yugabyte_json(document, positioned),
-            PlanFormat::PostgresText => postgres_text(block),
-            PlanFormat::MysqlJson => {
-                if let Some((ordered, statement)) = mysql_v1 {
-                    mysql::from_normalized_json(
-                        &ordered,
-                        document,
-                        PlanKind::Estimated,
-                        statement.as_deref(),
-                        None,
-                        admitted,
-                    )
-                } else {
-                    mysql_json(document, positioned, admitted)
+            Claim::Shared(group) => {
+                if shared.is_none() {
+                    shared = Some((owner, registration, group));
+                }
+                if shared.is_some_and(|(_, _, first_group)| group == first_group) && source.expected() == Some(owner.id)
+                {
+                    (registration.preflight)(probe).map_err(|error| unreadable(registration, error))?;
+                    return Ok(Some(Selected::Native(owner, registration)));
                 }
             }
-
-            PlanFormat::MysqlTree => mysql_tree(text),
-            PlanFormat::SqliteText if is_sqlite_text(without_bom) => {
-                sqlite::parse_text_at(without_bom, original_input, admitted)
-            }
-            PlanFormat::SqliteText => sqlite::parse_text_at(text, false, admitted),
-            PlanFormat::Culprit => unreachable!("portable plans are decoded before native formats"),
         }
-        .map_err(unreadable)?
-    };
-    if owner_hint.is_some_and(|engine| engine != plan.engine) {
-        return Err(source_engine_mismatch().into());
     }
-    require_codec_owner(&plan, admitted)?;
-    // Before anything walks the tree: a deeper one would make the scan or file it's saved in unreadable.
-    if plan.depth() > culprit_core::plan::MAX_PLAN_DEPTH {
-        return Err(unreadable(culprit_core::plan::too_deep()).into());
-    }
-    if format != PlanFormat::Culprit {
-        plan.edit_portable(|plan| {
-            plan.raw = Some(block.into());
-            Ok(())
-        })?;
-    }
-    let view = roster.open(&plan)?;
-    let policy = view.policy();
-    observe(PlanReadStep::Insights, policy);
-    let insights = crate::insights::reopen_insights(view);
-    plan.edit_portable(|plan| {
-        plan.insights = Some(insights);
-        Ok(())
-    })?;
-    let view = roster.open(&plan)?;
-    observe(PlanReadStep::Presentation, policy);
-    let presentation =
-        crate::view::with_prepared_insights(crate::insights::PlanInput::Resolved(view), None, plan.insights.as_ref());
-    plan.edit_portable(|plan| {
-        plan.view = Some(presentation);
-        Ok(())
-    })?;
-    // A number past what a double holds (1e309) reads as infinity, which a saved plan writes as nothing: the scan or
-    // file it's saved in would never read back.
-    if !can_reopen(&plan) {
-        return Err(unreadable(Error::invalid(t!("engine.plans.number_too_large"))).into());
-    }
-    roster.open(&plan)?;
-    Ok(plan)
-}
-
-fn source_engine_mismatch() -> Error {
-    Error::invalid(t!("engine.plans.source_engine_mismatch"))
-}
-
-fn codec_owner(format: PlanFormat) -> Option<EngineId> {
-    Some(match format {
-        PlanFormat::ClickHouseJson => ids::CLICKHOUSE,
-        PlanFormat::ShowplanXml => ids::MSSQL,
-        PlanFormat::PostgresJson | PlanFormat::PostgresText => postgres::ENGINE,
-        PlanFormat::YugabyteJson => ids::YUGABYTE,
-        PlanFormat::MysqlJson | PlanFormat::MysqlTree => ids::MYSQL,
-        PlanFormat::SqliteText => ids::SQLITE,
-        PlanFormat::Culprit => return None,
-    })
-}
-
-/// Validate the complete pair, including native entries that refer to child operators.
-fn can_reopen(plan: &Plan) -> bool {
-    serde_json::to_value(plan).ok().is_some_and(|wire| serde_json::from_value::<Plan>(wire).is_ok())
-}
-
-struct DetectedPlan {
-    format: PlanFormat,
-    json: Option<Value>,
-}
-
-impl DetectedPlan {
-    fn format(format: PlanFormat) -> Self {
-        Self { format, json: None }
-    }
-
-    fn native_json_shape(
-        &self,
-        format: PlanFormat,
-        document: &str,
-        positioned: bool,
-    ) -> Result<Option<(Value, Option<String>)>> {
-        let Some(value) = self.json.as_ref() else { return Ok(None) };
-        match format {
-            PlanFormat::ClickHouseJson => clickhouse::require_operator_depth(value)?,
-            PlanFormat::PostgresJson | PlanFormat::YugabyteJson => postgres::require_json_depth(value)?,
-            PlanFormat::MysqlJson if mysql::is_v1(value) => {
-                let (ordered, statement) = read_json_with(document, positioned, mysql::json_members::parse)?;
-                let ordered = first_plan_value(ordered);
-                mysql::require_v1_depth(&ordered)?;
-                return Ok(Some((ordered, statement)));
-            }
-            PlanFormat::MysqlJson => mysql::require_v2_depth(value)?,
-            _ => {}
-        }
-        Ok(None)
-    }
-}
-
-fn detect_clean(text: &str, positioned: bool) -> Result<Option<DetectedPlan>> {
-    let prefix = text.trim_start();
-    if prefix.starts_with('<') {
-        return Ok(text.contains("ShowPlanXML").then(|| DetectedPlan::format(PlanFormat::ShowplanXml)));
-    }
-    if prefix.starts_with('{') || prefix.starts_with('[') {
-        let (value, _) = read_json(text, positioned)?;
-        return Ok(json_format(&value).map(|format| DetectedPlan { format, json: Some(value) }));
-    }
-    let first = prefix.lines().next().unwrap_or("").trim();
-    if is_sqlite_text(text) {
-        return Ok(Some(DetectedPlan::format(PlanFormat::SqliteText)));
-    }
-    if first.starts_with("-> ") {
-        return Ok(Some(DetectedPlan::format(PlanFormat::MysqlTree)));
-    }
-    let pg_marks =
-        |line: &str| line.contains("(cost=") || line.contains("(actual ") || line.contains("(never executed)");
-    if pg_marks(first) || text.lines().any(|l| l.trim_start().starts_with("->  ")) {
-        return Ok(Some(DetectedPlan::format(PlanFormat::PostgresText)));
+    if let Some((owner, registration, _)) = shared {
+        (registration.preflight)(probe).map_err(|error| unreadable(registration, error))?;
+        return Ok(Some(Selected::Native(owner, registration)));
     }
     Ok(None)
 }
 
-fn read_json(text: &str, positioned: bool) -> Result<(Value, Option<String>)> {
-    read_json_with(text, positioned, |document| serde_json::from_str(document))
-}
-
-fn read_json_with(
+pub fn detect_in<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
     text: &str,
-    positioned: bool,
-    decode: fn(&str) -> serde_json::Result<Value>,
-) -> Result<(Value, Option<String>)> {
-    let invalid = |reason: culprit_core::i18n::Message| {
-        Error::invalid(message!("plans.parse.invalid_json", reason = reason))
-            .with_hint(t!("engine.plans.unrecognized.hint"))
+    source: PlanSource<'_>,
+    original_input: bool,
+    scope: PlanScope<'_, F, E>,
+) -> std::result::Result<Option<DetectedFormat>, PlanReadError> {
+    check_input_size(text)?;
+    let cleaned = clean(text);
+    let probe = prepare(text, &cleaned, original_input)?;
+    let Some(selection) = selected(&probe, source, scope)? else { return Ok(None) };
+    let (tag, id) = match &selection {
+        Selected::Saved(wire) => ("culprit", wire.engine_id()),
+        Selected::Native(owner, format) => (format.tag, owner.id),
     };
-    let value =
-        decode(text).map_err(|error| invalid(json_parse_message(&error, positioned.then_some(text.as_bytes()))))?;
-    unwrap_json(value, decode).map_err(|error| invalid(json_parse_message(&error, None)))
+    scope.check_expected(id, source.expected())?;
+    scope.registration(id)?;
+    Ok(Some(DetectedFormat { tag, owner: id.clone() }))
 }
 
-/// The plan object inside tool-specific wrappers: `[{"QUERY PLAN": [...]}]` (pgAdmin, psql -A), `{"EXPLAIN": "…"}`.
-/// Returns the value and the statement text when a wrapper carried it.
-fn unwrap_json(
-    value: Value,
-    decode: fn(&str) -> serde_json::Result<Value>,
-) -> serde_json::Result<(Value, Option<String>)> {
-    let mut value = value;
-    let mut statement = None;
-    for _ in 0..3 {
-        let inner = match &value {
-            Value::Array(items) if items.len() == 1 => items[0].as_object().and_then(wrapper_value),
-            Value::Object(o) => wrapper_value(o),
-            _ => None,
-        };
-        let Some(inner) = inner else { break };
-        value = match inner {
-            Value::String(s) => decode(&s)?,
-            other => other,
-        };
+pub fn read_plan_in<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
+    text: &str,
+    source: PlanSource<'_>,
+    original_input: bool,
+    scope: PlanScope<'_, F, E>,
+    mut observe: impl FnMut(PlanReadStep, &'static PlanPolicy),
+) -> std::result::Result<PlanWire<F>, PlanReadError> {
+    check_input_size(text)?;
+    let cleaned = clean(text);
+    let probe = prepare(text, &cleaned, original_input)?;
+    if probe.text.is_empty() {
+        return Err(Error::invalid(t!("engine.plans.empty")).into());
     }
-    let top = match &value {
-        Value::Array(items) => items.first().and_then(Value::as_object),
-        Value::Object(o) => Some(o),
-        _ => None,
+    let mut plan = match selected(&probe, source, scope)? {
+        Some(Selected::Saved(wire)) => {
+            scope.check_expected(wire.engine_id(), source.expected())?;
+            let owner = scope.registration(wire.engine_id())?;
+            observe(PlanReadStep::Codec, owner.policy);
+            let mut plan = wire.decode_in::<F>(&scope, source.expected())?;
+            renumber_saved_plan(&mut plan)?;
+            plan
+        }
+        Some(Selected::Native(owner, registration)) => {
+            scope.check_expected(owner.id, source.expected())?;
+            scope.registration(owner.id)?;
+            let codec = registration.codec.ok_or_else(|| EngineRefusal::ParserNotInstalled { id: owner.id.clone() })?;
+            observe(PlanReadStep::Codec, owner.policy);
+            let mut parsed = codec.parse(&probe, owner.policy).map_err(|error| unreadable(registration, error))?;
+            if &parsed.plan.engine != owner.id {
+                return Err(EngineRefusal::InvalidSource.into());
+            }
+            if parsed.plan.depth() > MAX_PLAN_DEPTH {
+                return Err(unreadable(registration, culprit_model::plan::too_deep()).into());
+            }
+            parsed.plan.raw = Some(probe.block.into());
+            PlanWire::from_parts(parsed.plan, parsed.native)?
+        }
+        None => return Err(unrecognized(probe.text).into()),
     };
-    if let Some(top) = top {
-        statement =
-            ["Query Text", "query"].iter().find_map(|k| top.get(*k).and_then(Value::as_str)).map(str::to_string);
+    finalize(&mut plan, scope, &mut observe)?;
+    if !can_reopen_in(&plan, scope)? {
+        return Err(Error::invalid(t!("engine.plans.number_too_large")).into());
     }
-    Ok((value, statement))
+    Ok(plan)
 }
 
-fn wrapper_value(o: &Map<String, Value>) -> Option<Value> {
-    if o.len() != 1 {
-        return None;
-    }
-    ["QUERY PLAN", "EXPLAIN", "explain"].iter().find_map(|k| o.get(*k).cloned())
+/// Finish an owner-selected plan from a native acquisition, using the same pipeline as a pasted plan.
+pub fn finish_in<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
+    mut plan: PlanWire<F>,
+    scope: PlanScope<'_, F, E>,
+) -> Result<PlanWire<F>> {
+    finalize(&mut plan, scope, &mut |_, _| {})?;
+    Ok(plan)
 }
 
-fn json_format(value: &Value) -> Option<PlanFormat> {
-    let top = match value {
-        Value::Array(items) => items.first()?,
-        other => other,
-    };
-    let o = top.as_object()?;
-    if clickhouse::recognized(value) {
-        return Some(PlanFormat::ClickHouseJson);
+/// Redact an admitted plan and regenerate the advice its portable and native facts still justify.
+pub fn redact_plan_in<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
+    wire: &PlanWire<F>,
+    scope: PlanScope<'_, F, E>,
+) -> Result<PlanWire<F>> {
+    let input = scope.open(wire)?;
+    let owner = scope.registration(wire.engine_id())?;
+    let mut redacted = wire.clone();
+    redacted.edit_portable(|plan| {
+        *plan = redact::portable(input);
+        Ok(())
+    })?;
+    redacted.redact_native(owner.policy)?;
+    let context = PlanViewContext { measurement: None, runs: None, insights: None };
+    let mut insights = insights::with_owner(&redacted, owner, &context)?;
+    if let Some(recorded) = &wire.insights {
+        insights::restrict_recorded(&mut insights, recorded);
+        redacted.edit_portable(|plan| {
+            plan.insights = Some(insights);
+            Ok(())
+        })?;
     }
-    if o.contains_key("Plan") {
-        Some(
-            if ["Storage Read Requests", "Storage Table Read Requests", "Storage Filter", "Storage Index Filter"]
-                .iter()
-                .any(|key| contains_key(value, key))
-            {
-                PlanFormat::YugabyteJson
-            } else {
-                PlanFormat::PostgresJson
-            },
-        )
-    } else if o.contains_key("query_block") || (o.contains_key("operation") && o.contains_key("access_type")) {
-        Some(PlanFormat::MysqlJson)
-    } else if o.contains_key("root") && o.contains_key("engine") && o.contains_key("total_cost") {
-        Some(PlanFormat::Culprit)
-    } else {
-        None
+    Ok(redacted)
+}
+
+/// Recompute advice from admitted facts, carrying the supplied run context to the owner hook.
+pub fn insights_in<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
+    plan: &PlanWire<F>,
+    context: &PlanViewContext<'_>,
+    scope: PlanScope<'_, F, E>,
+) -> Result<culprit_model::plan::PlanInsights> {
+    scope.admit_value(plan)?;
+    let owner = scope.registration(plan.engine_id())?;
+    insights::with_owner(plan, owner, context)
+}
+
+fn finalize<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
+    plan: &mut PlanWire<F>,
+    scope: PlanScope<'_, F, E>,
+    observe: &mut impl FnMut(PlanReadStep, &'static PlanPolicy),
+) -> Result<()> {
+    scope.admit_value(plan)?;
+    let owner = scope.registration(plan.engine_id())?;
+    plan.edit_portable(|plan| {
+        plan.root.flag_misestimates();
+        plan.compute_self_costs();
+        Ok(())
+    })?;
+    observe(PlanReadStep::Insights, owner.policy);
+    let insights =
+        insights::with_owner(plan, owner, &PlanViewContext { measurement: None, runs: None, insights: None })?;
+    observe(PlanReadStep::Presentation, owner.policy);
+    let context = PlanViewContext { measurement: None, runs: None, insights: Some(&insights) };
+    let mut view = view::plan_view_in(insights::PlanInput::for_policy(plan.portable(), *owner.policy), context);
+    if let Some(hooks) = owner.hooks {
+        let context = PlanViewContext { measurement: None, runs: None, insights: Some(&insights) };
+        (hooks.view)(
+            ContributionInput { plan: plan.portable(), policy: owner.policy, context: &context },
+            plan.native(),
+            &mut view,
+        )?;
+    }
+    plan.edit_portable(|plan| {
+        plan.insights = Some(insights);
+        plan.view = Some(view);
+        Ok(())
+    })
+}
+
+pub fn can_reopen_in<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
+    plan: &PlanWire<F>,
+    scope: PlanScope<'_, F, E>,
+) -> Result<bool> {
+    scope.admit_value(plan)?;
+    let bytes = plan.encode_wire()?;
+    Ok(PlanWire::<F>::decode_wire(&bytes, &scope, Some(plan.engine_id())).is_ok())
+}
+
+pub fn compare_in<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
+    (before, before_name): NamedPlan<'_, F>,
+    (after, after_name): NamedPlan<'_, F>,
+    catalogs: CompareCatalogs<'_>,
+    scope: PlanScope<'_, F, E>,
+) -> Result<PlanDiff> {
+    let [a, b] = scope.open_pair(before, after)?;
+    Ok(plan_diff::diff_for_admitted_pair(a, before_name, b, after_name, catalogs.for_pair(a, b)?))
+}
+
+fn check_input_size(text: &str) -> Result<()> {
+    if text.len() > MAX_PLAN_BYTES {
+        return Err(too_large(text.len()));
+    }
+    Ok(())
+}
+
+fn prepare<'a>(input: &'a str, cleaned: &'a str, original_input: bool) -> Result<Probe<'a>> {
+    let block = cleaned.trim_end().trim_start_matches(['\n', '\r']);
+    let block = match block.find(|character: char| !character.is_whitespace()) {
+        Some(first) => &block[block[..first].rfind('\n').map_or(0, |position| position + 1)..],
+        None => "",
+    };
+    let text = block.trim_start();
+    let preserves_document = input.trim_matches([' ', '\t', '\r', '\n']) == text;
+    let document = if preserves_document { input } else { text };
+    Probe::new(input, document, block, text, original_input && preserves_document)
+}
+
+fn too_large(bytes: usize) -> Error {
+    Error::invalid(t!("engine.plans.too_large", size = (bytes / (1024 * 1024)).to_string()))
+}
+
+fn unreadable<F: NativePlanFacts>(codec: &CodecRegistration<F>, cause: Error) -> Error {
+    let label = culprit_model::i18n::t(codec.label, &[]);
+    let error = Error::invalid(message!("engine.plans.unreadable", format = label, why = cause.message_source()));
+    match cause.hint_source() {
+        Some(hint) => error.with_hint(hint),
+        None => error,
     }
 }
 
 fn unrecognized(text: &str) -> Error {
-    let first = text.lines().next().unwrap_or("").trim();
-    let message = if text.contains("<explain xmlns=\"http://www.postgresql.org") || first.starts_with("- Plan:") {
-        t!("engine.plans.unrecognized.postgres_xml_yaml")
-    } else if text.starts_with('<') {
-        t!("engine.plans.unrecognized.xml")
-    } else if text.contains("|--") {
-        t!("engine.plans.unrecognized.showplan_text")
-    } else if text.starts_with('{') || text.starts_with('[') {
-        t!("engine.plans.unrecognized.json")
+    let prefix = text.trim_start();
+    if prefix.starts_with('<') {
+        Error::invalid(t!("engine.plans.unrecognized.xml"))
+    } else if prefix.starts_with(['{', '[']) {
+        Error::invalid(t!("engine.plans.unrecognized.json"))
     } else {
-        t!("engine.plans.unrecognized.other")
-    };
-    Error::invalid(message).with_hint(t!("engine.plans.unrecognized.hint"))
+        Error::invalid(t!("engine.plans.unrecognized.other")).with_hint(t!("engine.plans.unrecognized.hint"))
+    }
 }
 
-fn too_large(len: usize) -> Error {
-    Error::invalid(t!("engine.plans.too_large", size = (len / (1024 * 1024)).to_string()))
-}
-
-/// Strip what database clients wrap around a plan: psql's `QUERY PLAN` header, dashes, `+` continuations and
-/// `(26 rows)` footer; the mysql client's table borders and `*** 1. row ***` / `EXPLAIN:` labels; quoted grid copies.
 fn clean(text: &str) -> String {
     let text = text.trim_start_matches('\u{feff}');
-    // The sqlite3 shell heads its tree with the `QUERY PLAN` line psql prints above a plan, dropped below: keep it.
-    if is_sqlite_text(text) {
-        return text.trim_end().to_string();
-    }
     let is_border = |t: &str| !t.is_empty() && t.chars().all(|c| matches!(c, '-' | '+'));
     let is_header = |t: &str| matches!(t.trim_matches('|').trim(), "QUERY PLAN" | "EXPLAIN");
     let is_footer = |t: &str| {
@@ -574,6 +365,9 @@ fn clean(text: &str) -> String {
             .is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
     };
     let is_banner = |t: &str| t.starts_with("***") && t.ends_with("***") && t.contains(". row");
+    if text.lines().any(|line| ["|--", "`--"].iter().any(|prefix| line.trim_start().starts_with(prefix))) {
+        return text.to_owned();
+    }
     let decorated = text.lines().any(|l| is_header(l.trim())) && text.lines().any(|l| is_border(l.trim()));
     let mut lines: Vec<String> = Vec::new();
     for line in text.lines() {
@@ -611,164 +405,11 @@ fn clean(text: &str) -> String {
     lines.join("\n")
 }
 
-fn showplan(text: &str, positioned: bool) -> Result<Plan> {
-    // Declarations may have been rewritten by decode. Keep accepting a pasted declaration
-    // preceded by whitespace, which the XML parser itself would reject.
-    let (xml, original) = xml::document_text(text);
-    let has_encoding_marker = XML_ENCODINGS.iter().any(|&(old, new)| xml.contains(old) || xml.contains(new));
-    mssql::parse_statement_at(xml, None, positioned && original && !has_encoding_marker)
-}
-
-fn postgres_json(text: &str, positioned: bool) -> Result<Plan> {
-    let (value, statement) = read_json(text, positioned)?;
-    postgres_value(&value, statement.as_deref())
-}
-
-fn postgres_value(value: &Value, statement: Option<&str>) -> Result<Plan> {
-    let kind = if contains_key(value, "Actual Loops") { PlanKind::Actual } else { PlanKind::Estimated };
-    postgres::from_value(value, kind, statement)
-}
-
-fn yugabyte_json(text: &str, positioned: bool) -> Result<Plan> {
-    let (value, statement) = read_json(text, positioned)?;
-    let kind = if contains_key(&value, "Actual Loops") { PlanKind::Actual } else { PlanKind::Estimated };
-    yugabyte::from_value(&value, kind, statement.as_deref())
-}
-
-fn postgres_text(text: &str) -> Result<Plan> {
-    postgres_value(&postgres::text::to_json(text)?, None)
-}
-
-fn first_plan_value(value: Value) -> Value {
-    match value {
-        Value::Array(mut items) if !items.is_empty() => items.swap_remove(0),
-        other => other,
-    }
-}
-
-fn mysql_json(text: &str, positioned: bool, policy: PlanPolicy) -> Result<Plan> {
-    let (value, statement) = read_json(text, positioned)?;
-    let value = first_plan_value(value);
-    if value.get("query_block").is_some() {
-        // A generic JSON map has already collapsed and reordered old MariaDB join members.
-        // Re-read that native format from the saved document, including a tool wrapper's inner text.
-        let (ordered, _) = read_json_with(text, positioned, mysql::json_members::parse)?;
-        let ordered = first_plan_value(ordered);
-        return mysql::from_normalized_json(&ordered, text, PlanKind::Estimated, statement.as_deref(), None, policy);
-    }
-    // Version 2 nodes carry the same operation text as the tree format; draw them through the tree reader.
-    let mut tree = String::new();
-    mysql_v2::tree(&value, 0, &mut tree);
-    let mut plan = mysql::tree::parse(&tree, statement.as_deref(), None)?;
-    plan.edit_portable(|plan| {
-        plan.kind = if contains_key(&value, "actual_rows") { PlanKind::Actual } else { PlanKind::Estimated };
-        mysql_v2::fill_objects(&value, &mut plan.root);
-        Ok(())
-    })?;
-    Ok(plan)
-}
-
-fn is_sqlite_text(text: &str) -> bool {
-    sqlite::is_text_plan(text)
-}
-
-fn mysql_tree(text: &str) -> Result<Plan> {
-    let mut plan = mysql::tree::parse(text, None, None)?;
-    if !text.contains("(actual ") && !text.contains("(never executed)") {
-        plan.edit_portable(|plan| {
-            plan.kind = PlanKind::Estimated;
-            Ok(())
-        })?;
-    }
-    Ok(plan)
-}
-
-fn require_codec_owner(plan: &Plan, policy: PlanPolicy) -> Result<()> {
-    if plan.engine != policy.id() {
-        return Err(source_engine_mismatch());
-    }
-    Ok(())
-}
-
-#[derive(Clone, Copy)]
-enum PortableInput {
-    Text { positioned: bool },
-    Wire,
-}
-
-impl PortableInput {
-    fn require_operator_depth<'a, T: 'a>(self, root: &'a T, children: impl Fn(&'a T) -> &'a [T]) -> Result<()> {
-        match self {
-            Self::Text { .. } => ingress_shape::require_tree_depth(root, children),
-            Self::Wire => ingress_shape::require_portable_tree_depth(root, children).map_err(Into::into),
-        }
-    }
-
-    fn error(self, reason: culprit_core::i18n::Message) -> Error {
-        match self {
-            Self::Text { .. } => saved_json_error(reason),
-            Self::Wire => Error::invalid(reason),
-        }
-    }
-
-    fn coordinates(self, text: &str) -> Option<&[u8]> {
-        matches!(self, Self::Text { positioned: true }).then_some(text.as_bytes())
-    }
-}
-
-fn decode_admitted_portable(
-    text: &str,
-    input: PortableInput,
-    expected: Option<&EngineId>,
-    roster: &PlanRoster<'_>,
-    mut observe: impl FnMut(PlanReadStep, PlanPolicy),
-    unreadable: impl Fn(Error) -> Error,
-) -> std::result::Result<(Plan, PlanPolicy), PlanReadError> {
-    let envelope = PortablePlan::read(text, input).map_err(&unreadable)?;
-    decode_preflighted_portable(envelope, expected, roster, &mut observe, unreadable)
-}
-
-fn decode_preflighted_portable(
-    envelope: PortablePlan<'_>,
-    expected: Option<&EngineId>,
-    roster: &PlanRoster<'_>,
-    mut observe: impl FnMut(PlanReadStep, PlanPolicy),
-    unreadable: impl Fn(Error) -> Error,
-) -> std::result::Result<(Plan, PlanPolicy), PlanReadError> {
-    envelope.require_header()?;
-    let tag = envelope.tag();
-    if expected.is_some_and(|id| tag != id.as_str()) {
-        return Err(source_engine_mismatch().into());
-    }
-    let policy = roster.resolve_tag(tag)?;
-    roster.require_parser(policy, PlanFormat::Culprit)?;
-    admission::require_portable_fact_owners(&envelope, policy.id())?;
-    let plan =
-        envelope.decode(roster.roster(), expected, || observe(PlanReadStep::Codec, policy)).map_err(&unreadable)?;
-    require_codec_owner(&plan, policy)?;
-    roster.open(&plan)?;
-    Ok((plan, policy))
-}
-
-fn saved_json_error(reason: culprit_core::i18n::Message) -> Error {
-    Error::invalid(message!("engine.plans.saved_json_unreadable", reason = reason))
-        .with_hint(message!("engine.plans.saved_json_hint"))
-}
-
-fn decode_saved_json<T: serde::de::DeserializeOwned>(
-    text: &str,
-    input: PortableInput,
-    enter_decoder: impl FnOnce(),
-) -> Result<T> {
-    enter_decoder();
-    serde_json::from_str(text).map_err(|error| input.error(json_parse_message(&error, input.coordinates(text))))
-}
-
-fn renumber_saved_plan(plan: &mut Plan) -> Result<()> {
+fn renumber_saved_plan<F: NativePlanFacts>(plan: &mut PlanWire<F>) -> Result<()> {
     let ids =
         plan.nodes().into_iter().enumerate().map(|(next, node)| (node.id, next as u32)).collect::<BTreeMap<_, _>>();
     let mut root = plan.root.clone();
-    fn renumber(node: &mut culprit_core::PlanNode, ids: &BTreeMap<u32, u32>) {
+    fn renumber(node: &mut culprit_model::plan::PlanNode, ids: &BTreeMap<u32, u32>) {
         node.id = ids[&node.id];
         for child in &mut node.children {
             renumber(child, ids);
@@ -792,76 +433,26 @@ fn renumber_saved_plan(plan: &mut Plan) -> Result<()> {
     })
 }
 
-fn contains_key(value: &Value, key: &str) -> bool {
-    match value {
-        Value::Object(o) => o.contains_key(key) || o.values().any(|v| contains_key(v, key)),
-        Value::Array(items) => items.iter().any(|v| contains_key(v, key)),
-        _ => false,
-    }
-}
-
-mod mysql_v2 {
-    use culprit_core::{
-        PlanNode,
-        plan::{PlanRelationName, SqlIdent},
-    };
-    use serde_json::Value;
-
-    /// Render a version 2 node as an EXPLAIN tree line, then its inputs four spaces deeper.
-    pub fn tree(node: &Value, depth: usize, out: &mut String) {
-        let op = node.get("operation").and_then(Value::as_str).unwrap_or("Operation");
-        out.push_str(&"    ".repeat(depth));
-        out.push_str("-> ");
-        out.push_str(op.lines().next().unwrap_or(op));
-        let num = |k: &str| node.get(k).and_then(Value::as_f64);
-        let mut stats = Vec::new();
-        if let Some(cost) = num("estimated_total_cost") {
-            stats.push(format!("cost={cost}"));
-        }
-        if let Some(rows) = num("estimated_rows") {
-            stats.push(format!("rows={rows}"));
-        }
-        if !stats.is_empty() {
-            out.push_str(&format!("  ({})", stats.join(" ")));
-        }
-        if let Some(rows) = num("actual_rows") {
-            let first = num("actual_first_row_ms").unwrap_or(0.0);
-            let last = num("actual_last_row_ms").unwrap_or(first);
-            let loops = num("actual_loops").unwrap_or(1.0);
-            out.push_str(&format!(" (actual time={first}..{last} rows={rows} loops={loops})"));
-        }
-        out.push('\n');
-        for input in node.get("inputs").and_then(Value::as_array).into_iter().flatten() {
-            tree(input, depth + 1, out);
-        }
-    }
-
-    /// Version 2 names each table and its schema, which the tree text only gives as an alias. Walks both trees
-    /// together and stops wherever their shapes differ.
-    pub fn fill_objects(json: &Value, node: &mut PlanNode) {
-        if let Some(table) = json.get("table_name").and_then(Value::as_str) {
-            let schema = json.get("schema_name").and_then(Value::as_str);
-            node.names.relation = SqlIdent::new(table).ok().and_then(|relation| {
-                let schema = schema.map(SqlIdent::new).transpose().ok()?;
-                Some(PlanRelationName { catalog: None, schema, relation })
-            });
-            node.object = Some(match json.get("schema_name").and_then(Value::as_str) {
-                Some(schema) => format!("{schema}.{table}"),
-                None => table.to_string(),
-            });
-        }
-        if let Some(index) = json.get("index_name").and_then(Value::as_str) {
-            node.index = Some(index.to_string());
-            node.names.index = SqlIdent::new(index).ok();
-        }
-        let inputs: &[Value] = json.get("inputs").and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[]);
-        if inputs.len() == node.children.len() {
-            for (input, child) in inputs.iter().zip(node.children.iter_mut()) {
-                fill_objects(input, child);
-            }
-        }
-    }
-}
-
 #[cfg(test)]
-mod plan_fixture;
+mod tests {
+    use super::*;
+    use culprit_model::plan::NoNativePlanFacts;
+
+    fn empty_scope() -> PlanScope<'static, NoNativePlanFacts, EngineId> {
+        PlanScope { registrations: &[], admission: None }
+    }
+
+    #[test]
+    fn malformed_json_is_refused_before_any_reader_callback() {
+        let id = EngineId::from_static("external-test-owner");
+        let failure = read_plan_in("[", PlanSource::Hint(&id), true, empty_scope(), |step, _| {
+            panic!("malformed input reached {step:?}");
+        });
+        assert!(matches!(failure, Err(PlanReadError::Invalid(_))));
+    }
+
+    #[test]
+    fn unrecognized_input_needs_no_installed_codec() {
+        assert!(detect_in("an unrelated document", PlanSource::Detect, true, empty_scope()).unwrap().is_none());
+    }
+}

@@ -6,9 +6,9 @@ use std::collections::{HashMap, HashSet};
 use culprit_core::{DeadlockReport, LockWait, MeasurementScope, Result, t};
 use mysql_async::Value;
 
+use crate::native_plan::deadlocks::{local_time, parse_at};
 use crate::rows::{query, query_one, query_with};
 use crate::{connect::Flavor, native::locks};
-use culprit_plans::mysql::deadlocks::{local_time, parse_at};
 pub(crate) const LATEST_SQL: &str = "SHOW ENGINE INNODB STATUS";
 
 pub(crate) struct BlockingEvidence {

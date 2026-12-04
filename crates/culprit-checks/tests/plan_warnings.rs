@@ -678,10 +678,12 @@ fn a_native_tvp_conversion_finding_reuses_the_plans_type_contract_advice_and_ver
         let plan: &culprit_core::Plan = plan;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
         let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
-        culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(view))
+        culprit_checks::plan_presentation::insights_in(crate::plan_presentation::PlanInput::from_view(view))
+            .unwrap()
+            .items
     }
     .into_iter()
-    .find(|insight| insight.rule == culprit_plans::insights::MssqlPlanRule::ImplicitConversion.id())
+    .find(|insight| insight.rule == culprit_mssql_portable::plan::MssqlPlanRule::ImplicitConversion.id())
     .unwrap();
     let report = {
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
@@ -889,7 +891,9 @@ fn conversion_findings_share_the_native_warning_verdict_and_exact_operator_with_
             let plan: &culprit_core::Plan = plan;
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
             let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
-            culprit_plans::insights::conversion_evidence_in(culprit_plans::insights::PlanInput::Resolved(view))
+            culprit_plans::insights::conversion_evidence_in(
+                crate::plan_presentation::PlanInput::from_view(view).portable(),
+            )
         };
         let expected = evidence
             .as_ref()
@@ -1062,7 +1066,9 @@ fn counterpart_finding_reuses_core_guidance_and_keeps_both_native_column_roles()
                 let plan: &culprit_core::Plan = plan;
                 let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
                 let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
-                culprit_plans::insights::conversion_evidence_in(culprit_plans::insights::PlanInput::Resolved(view))
+                culprit_plans::insights::conversion_evidence_in(
+                    crate::plan_presentation::PlanInput::from_view(view).portable(),
+                )
             }
             .unwrap();
             let advice = culprit_plans::insights::MismatchAdvice::from_evidence(&evidence);

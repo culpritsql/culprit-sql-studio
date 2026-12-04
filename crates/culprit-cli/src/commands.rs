@@ -196,7 +196,7 @@ pub(super) async fn explain(ws: &Workspace, args: ExplainArgs, out: &Out) -> Res
         let mode = if args.analyze { ExplainMode::Analyze } else { ExplainMode::Estimated };
         ws.explain(&args.connection, &sql, mode, args.yes_execute_on_production).await?
     };
-    out.plan_in(ws.plan_view(&plan)?);
+    out.plan_in(ws.plan_view(&plan)?)?;
     Ok(0)
 }
 

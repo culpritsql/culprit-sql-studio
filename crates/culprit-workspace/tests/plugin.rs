@@ -80,10 +80,9 @@ async fn retained_native_plans_open_offline_without_borrowing_current_catalog_or
     let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../fixtures/yugabyte-demo.json")).unwrap();
     snapshot.connection = "native-cache".into();
     let q = &mut snapshot.workload.as_mut().unwrap().queries[0];
-    let mut cached = culprit_plans::yugabyte::parse(
+    let mut cached = crate::fixture_admission::parse_native_plan_fixture(
         include_str!("../../providers/culprit-yugabyte/tests/data/qpm.json"),
-        culprit_core::PlanKind::Estimated,
-        None,
+        culprit_core::engine_ids::YUGABYTE,
     )
     .unwrap();
     cached.facts_mut().constants_redacted = true;
@@ -364,9 +363,11 @@ async fn a_plugin_hands_the_engines_plan_text_to_the_built_in_parser() {
         .expect("explained");
     assert_eq!((plan.root.facts().sort_space_kb, plan.root.facts().sort_on_disk), (Some(20480.0), Some(true)));
     assert_eq!(plan.facts().elapsed_ms, Some(815.1));
-    let spill = culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(
-        crate::fixture_admission::admit_plan(&plan),
-    ))
+    let spill = culprit_checks::plan_presentation::insights_in(
+        culprit_checks::plan_presentation::PlanInput::from_view(crate::fixture_admission::admit_plan(&plan)),
+    )
+    .unwrap()
+    .items
     .into_iter()
     .find(|i| i.rule.as_str() == "spill")
     .expect("the spill");

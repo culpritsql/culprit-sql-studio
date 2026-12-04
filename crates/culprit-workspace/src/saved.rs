@@ -11,7 +11,6 @@ use ts_rs::TS;
 use crate::private_fs;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
 pub struct SavedQuery {
     /// The alias it is found and run by, unique ignoring case.
     pub name: String,
@@ -29,7 +28,6 @@ pub struct SavedQuery {
 
 /// What the UI and CLI send to save a query. `previous_name` renames an existing one.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default)]
-#[ts(export)]
 pub struct SaveQuery {
     pub name: String,
     pub sql: String,
@@ -205,5 +203,15 @@ mod tests {
         assert!(saved.get("Late").is_err());
         assert!(saved.delete("Late").is_err());
         let _ = fs::remove_dir_all(dir);
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn export_types() {
+    if let Some(dir) = std::env::var_os("TS_RS_EXPORT_DIR") {
+        let config = ts_rs::Config::new().with_out_dir(dir);
+        <SavedQuery as ts_rs::TS>::export_all(&config).unwrap();
+        <SaveQuery as ts_rs::TS>::export_all(&config).unwrap();
     }
 }

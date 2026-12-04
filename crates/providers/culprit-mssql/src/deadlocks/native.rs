@@ -29,7 +29,7 @@ pub(crate) struct Event {
 #[derive(Debug)]
 pub(super) struct ReadFailure {
     pub error: culprit_core::Error,
-    pub parser: Option<culprit_plans::ParseFailure>,
+    pub parser: Option<culprit_mssql_portable::plan::XmlFailure>,
 }
 
 impl From<culprit_core::Error> for ReadFailure {
@@ -117,11 +117,13 @@ fn decode_with_parser(row: &Rec) -> EventRead<Event> {
     let position =
         digest(&serde_json::to_vec(&("xml_deadlock_report", &file, offset, &at, &xml)).map_err(|_| invalid_data())?);
     let mut parser = None;
-    let mut graphs =
-        culprit_plans::mssql::deadlocks::parse_with_time_observed(&xml, "system_health", Some(&at), |failure| {
-            parser = Some(failure)
-        })
-        .map_err(|error| ReadFailure { error, parser })?;
+    let mut graphs = culprit_checks::mssql_plan_capture::deadlocks::parse_with_time_observed(
+        &xml,
+        "system_health",
+        Some(&at),
+        |failure| parser = Some(failure),
+    )
+    .map_err(|error| ReadFailure { error, parser })?;
     // Content/time/participants can repeat even within one native clock tick. Only this file decoder has
     // the original event position; imported XML retains its independent content identity.
     for (ordinal, graph) in graphs.iter_mut().enumerate() {
@@ -131,7 +133,7 @@ fn decode_with_parser(row: &Rec) -> EventRead<Event> {
         );
     }
     // Invalid/unparseable native XML must not look like an empty successful event.
-    culprit_plans::xml::read(&xml, |doc| {
+    culprit_mssql_portable::plan::xml::read(&xml, |doc| {
         doc.map(|_| ()).map_err(|failure| ReadFailure {
             error: invalid_data().with_hint(failure.message()),
             parser: Some(failure),
@@ -144,8 +146,8 @@ fn decode_with_parser(row: &Rec) -> EventRead<Event> {
 mod tests {
     use super::*;
     use crate::deadlocks::tests::file_row;
+    use crate::plan_fixture::deadlocks::{KEY_LOOKUP_XDL, event};
     use crate::{resources::test_support::FakeRead, value::Val};
-    use culprit_plans::mssql::test_support::deadlocks::{KEY_LOOKUP_XDL, event};
 
     #[tokio::test]
     async fn malformed_file_rows_produce_a_position_without_the_graph_xml() {
@@ -179,7 +181,9 @@ mod tests {
         assert!(decode(&file_row(at, &valid)).is_ok());
         let prefixed = format!("\u{feff}\u{feff}{valid}");
         assert_eq!(
-            culprit_plans::mssql::deadlocks::parse_with_time(&prefixed, "system_health", Some(at)).unwrap().len(),
+            culprit_checks::mssql_plan_capture::deadlocks::parse_with_time(&prefixed, "system_health", Some(at))
+                .unwrap()
+                .len(),
             1
         );
         let row = crate::resources::test_support::replace(
@@ -260,11 +264,14 @@ mod tests {
             assert_eq!(distinct.graphs, decode(row).unwrap().graphs, "an exact native row replays its original ID");
         }
         assert_eq!(first.graphs, decode(&original).unwrap().graphs);
-        let imported = culprit_plans::mssql::deadlocks::parse_deadlock_xml(&xml, "pasted").unwrap();
-        assert_eq!(imported, culprit_plans::mssql::deadlocks::parse_deadlock_xml(&xml, "pasted").unwrap());
+        let imported = culprit_checks::mssql_plan_capture::deadlocks::parse_deadlock_xml(&xml, "pasted").unwrap();
+        assert_eq!(
+            imported,
+            culprit_checks::mssql_plan_capture::deadlocks::parse_deadlock_xml(&xml, "pasted").unwrap()
+        );
         assert_eq!(
             imported[0].id,
-            culprit_plans::mssql::deadlocks::parse_deadlock_xml(&xml, "system_health").unwrap()[0].id
+            culprit_checks::mssql_plan_capture::deadlocks::parse_deadlock_xml(&xml, "system_health").unwrap()[0].id
         );
         assert_ne!(first.graphs[0].id, imported[0].id, "a source label cannot supply native position authority");
         assert_eq!(first.graphs[0].processes, imported[0].processes);
@@ -286,7 +293,7 @@ mod tests {
         let mut second = found.graphs[1].clone();
         second.id = found.graphs[0].id.clone();
         assert_eq!(found.graphs[0], second, "only the native occurrence ordinal separates identical graphs");
-        let imported = culprit_plans::mssql::deadlocks::parse_deadlock_xml(&xml, "pasted").unwrap();
+        let imported = culprit_checks::mssql_plan_capture::deadlocks::parse_deadlock_xml(&xml, "pasted").unwrap();
         assert_eq!(imported[0].id, imported[1].id, "imports keep their original content-ID contract");
     }
 

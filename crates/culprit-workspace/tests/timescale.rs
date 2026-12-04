@@ -49,9 +49,11 @@ fn replay_rebuilds_chunk_ownership_from_saved_native_plans() {
             && parent.relation.as_str() == "sensor_readings"
     })));
     for insight in queries.iter().filter_map(|q| q.plan.as_ref()).flat_map(|plan| {
-        culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(
+        culprit_checks::plan_presentation::insights_in(culprit_checks::plan_presentation::PlanInput::from_view(
             crate::fixture_admission::admit_plan(plan),
         ))
+        .unwrap()
+        .items
     }) {
         if let Some(sql) = insight.fix_sql {
             assert!(!sql.contains("ON _timescaledb_"), "{sql}");

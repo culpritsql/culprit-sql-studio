@@ -3,10 +3,10 @@
 
 use std::collections::HashMap;
 
-use culprit_core::engines::DateCastIndexUse;
-use culprit_core::plan::{INDEX_KEEPS_AT_MOST, NodeKind, Plan, PlanNode};
-use culprit_core::sql::{balanced_parens as balanced, identifier_parts, split_top_level_and as top_level_and};
-use culprit_core::t;
+use culprit_model::DateCastIndexUse;
+use culprit_model::plan::{INDEX_KEEPS_AT_MOST, NodeKind, PlanNode, PortablePlan as Plan};
+use culprit_model::sql::{balanced_parens as balanced, identifier_parts, split_top_level_and as top_level_and};
+use culprit_model::t;
 
 use super::{ConversionEvidence, Cx, MANY_ROWS, column_leaf, conditions, rows_read};
 
@@ -288,7 +288,7 @@ pub(super) fn filter_columns(text: &str) -> Vec<String> {
 /// The share of the rows a scan reads that its filter keeps, from the plan's own numbers: measured counts when the
 /// plan has them (MySQL's EXPLAIN ANALYZE keeps the filter in a Filter node above the scan), else the optimizer's
 /// estimate ([`PlanNode::kept_share`]). None when the plan can't say: no rows-read figure (a PostgreSQL estimate without
-/// the table's size), or one of MySQL's fixed guesses ([`mysql_guessed_filtered`]).
+/// the table's size), or one of MySQL's fixed guesses ([`culprit_model::plan::fixed_filtered_guess`]).
 pub(super) fn filter_keeps(cx: &Cx, n: &PlanNode) -> Option<f64> {
     if let (Some(read), Some(filter)) = (n.act_rows, cx.parent(n).filter(|p| p.op == "Filter"))
         && n.rows_read.is_none()
@@ -355,7 +355,7 @@ pub(super) fn blocker(cx: &Cx, n: &PlanNode, filter: &str) -> Option<Blocker> {
 
 /// MySQL's possible keys for a scan that could serve its filter. MySQL lists keys for the WHERE clause and for joins
 /// alike, and names them without their columns: with one table in the query every key comes from the filter. In a
-/// join, a key counts when it leads with a filtered column, by the catalog ([`super::mark_possible_keys`]), so an index
+/// join, a key counts when it leads with a filtered column, by the catalog from the caller, so an index
 /// on the join column isn't taken for one on the filter; on a plan the catalog didn't mark, when its name carries a
 /// filtered column (`ix_orders_promo_code` for `promo_code`).
 pub(super) fn possible_keys_for_filter(cx: &Cx, n: &PlanNode) -> Vec<String> {
@@ -397,7 +397,7 @@ pub(super) fn convert_operands(text: &str) -> Vec<&str> {
 }
 
 /// Each CONVERT_IMPLICIT as (the type it converts to, its operand): `nvarchar(64)`, `[db].[s].[t].[c]`.
-pub(super) fn convert_calls(text: &str) -> Vec<(&str, &str)> {
+pub fn convert_calls(text: &str) -> Vec<(&str, &str)> {
     const CALL: &str = "CONVERT_IMPLICIT(";
     let mut out = Vec::new();
     let mut rest = text;
@@ -472,14 +472,14 @@ pub fn current_conversions(plan: &Plan, text: &str) -> Vec<(String, String)> {
         .collect()
 }
 
-pub(super) struct ColumnReference {
-    pub(super) label: String,
-    pub(super) schema: Option<String>,
-    pub(super) table: Option<String>,
-    pub(super) column: String,
+pub struct ColumnReference {
+    pub label: String,
+    pub schema: Option<String>,
+    pub table: Option<String>,
+    pub column: String,
 }
 
-pub(super) fn column_reference(plan: &Plan, operand: &str) -> Option<ColumnReference> {
+pub fn column_reference(plan: &Plan, operand: &str) -> Option<ColumnReference> {
     let parts = column_reference_parts(operand)?;
     let column = parts.last()?.clone();
     let label = match parts.as_slice() {
@@ -705,7 +705,7 @@ struct NativeComparisonColumn<'a> {
 }
 
 impl<'a> NativeComparisonColumn<'a> {
-    fn read(plan: &'a Plan, dialect: &dyn culprit_core::dialect::Dialect, operand: &str) -> Option<Self> {
+    fn read(plan: &'a Plan, dialect: &dyn culprit_model::dialect::Dialect, operand: &str) -> Option<Self> {
         let node = native_conversion_owner(plan, dialect, operand)?;
         let references = native_conversion_references(dialect, operand)?;
         let column = references.first()?.last()?.clone();
@@ -736,7 +736,7 @@ impl<'a> NativeConversionEquality<'a> {
     }
 }
 
-fn tvp_column_input(plan: &Plan, dialect: &dyn culprit_core::dialect::Dialect, operand: &str) -> Option<String> {
+fn tvp_column_input(plan: &Plan, dialect: &dyn culprit_model::dialect::Dialect, operand: &str) -> Option<String> {
     let mut ids = std::collections::BTreeSet::new();
     let nodes = plan.nodes();
     if !nodes.iter().all(|node| ids.insert(node.id)) {
@@ -745,7 +745,7 @@ fn tvp_column_input(plan: &Plan, dialect: &dyn culprit_core::dialect::Dialect, o
     let input = native_conversion_owner(plan, dialect, operand)?;
     if !matches!(input.kind, NodeKind::Scan | NodeKind::Seek)
         || input.facts().relational_input?.qualified_kind()
-            != culprit_core::plan_facts::RelationalInputKind::TableValuedParameter
+            != culprit_model::plan::RelationalInputKind::TableValuedParameter
     {
         return None;
     }
@@ -754,7 +754,7 @@ fn tvp_column_input(plan: &Plan, dialect: &dyn culprit_core::dialect::Dialect, o
 
 pub(super) fn native_conversion_owner<'a>(
     plan: &'a Plan,
-    dialect: &dyn culprit_core::dialect::Dialect,
+    dialect: &dyn culprit_model::dialect::Dialect,
     operand: &str,
 ) -> Option<&'a PlanNode> {
     let references = native_conversion_references(dialect, operand)?;
@@ -769,7 +769,7 @@ pub(super) fn native_conversion_owner<'a>(
 }
 
 pub(super) fn native_conversion_references(
-    dialect: &dyn culprit_core::dialect::Dialect,
+    dialect: &dyn culprit_model::dialect::Dialect,
     operand: &str,
 ) -> Option<Vec<Vec<String>>> {
     let expression = column_reference_expression(operand);
@@ -780,7 +780,7 @@ pub(super) fn native_conversion_references(
     Some(references)
 }
 
-fn native_column_parts(dialect: &dyn culprit_core::dialect::Dialect, expression: &str) -> Option<Vec<String>> {
+fn native_column_parts(dialect: &dyn culprit_model::dialect::Dialect, expression: &str) -> Option<Vec<String>> {
     let parts = identifier_parts(expression)?;
     let names: Vec<_> = parts.iter().map(String::as_str).collect();
     // Native SQL Server column references are delimited. Validate the complete physical or AS reference;
@@ -793,16 +793,16 @@ fn unique_conversion_relation<'a>(nodes: &[&'a PlanNode], parts: &[String]) -> O
     let mut matches = nodes.iter().copied().filter(|node| {
         node.names.relation.as_ref().is_some_and(|name| {
             name.catalog.iter().chain(&name.schema).chain(std::iter::once(&name.relation))
-                .map(culprit_core::plan::SqlIdent::as_str).eq(relation.iter().map(String::as_str))
+                .map(culprit_model::plan::SqlIdent::as_str).eq(relation.iter().map(String::as_str))
         })
-            || matches!(relation, [alias] if node.names.alias.as_ref().map(culprit_core::plan::SqlIdent::as_str) == Some(alias.as_str()))
+            || matches!(relation, [alias] if node.names.alias.as_ref().map(culprit_model::plan::SqlIdent::as_str) == Some(alias.as_str()))
     });
     let matched = matches.next()?;
     matches.next().is_none().then_some(matched)
 }
 
 /// Whether a column of type `now` needs no conversion to `converted_to`: the same type, or text of the same kind.
-pub(super) fn same_type(now: &str, converted_to: &str) -> bool {
+pub fn same_type(now: &str, converted_to: &str) -> bool {
     let norm = |t: &str| t.to_ascii_lowercase().replace(' ', "");
     let (now, to) = (norm(now), norm(converted_to));
     let base = |t: &str| t.split('(').next().unwrap_or("").to_string();
@@ -828,7 +828,7 @@ pub fn mismatch_fix(column: Option<&str>, target: Option<&str>) -> String {
 
 /// A CONVERT_IMPLICIT operand that is a column, not a parameter (`@1`), variable, literal or a value the optimizer made
 /// up (`[Expr1002]`, `[Union1006]`, `[Bmk1000]`: letters then a number, never qualified by a table).
-pub(super) fn is_column_operand(op: &str) -> bool {
+pub fn is_column_operand(op: &str) -> bool {
     let last = op.rsplit('.').next().unwrap_or(op).trim_matches(|c| c == '[' || c == ']' || c == '"');
     let digits = last.trim_start_matches(|c: char| c.is_ascii_alphabetic());
     let computed = !op.contains('.')
@@ -957,12 +957,6 @@ pub(super) fn column_wrapping(
         }
     }
     if unclassified { Err(UnclassifiedDateCast) } else { Ok(None) }
-}
-
-#[cfg(test)]
-pub(super) fn wrapped_column(text: &str, engine: culprit_core::EngineId) -> Option<(String, String)> {
-    let owner = culprit_portable_roster::builtin_roster().require(&engine).unwrap();
-    column_wrapping(text, owner.plan_policy().date_cast_index_use()).unwrap()
 }
 
 /// Where a LIKE with a leading wildcard starts in a condition.

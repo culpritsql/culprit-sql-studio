@@ -1,7 +1,8 @@
 use super::*;
+use crate::plan_presentation::PlanInput;
 use culprit_core::engines::ReadUnit;
 use culprit_core::{t, wire_name};
-use culprit_plans::insights::{PlanInput, PlanInsight};
+use culprit_plans::insights::PlanInsight;
 
 /// The advice a heavy statement's evidence permits: chosen with the rest of its finding ([`decide`]), worded by
 /// [`Remedy::fix`].
@@ -110,15 +111,23 @@ pub(super) fn heavy_remedy<'a>(
         }
         // A covering index or a sorted index only where the plan's own rule says the step is worth it: covering a
         // seek that finds a row or two copies the selected columns into the index for nothing.
-        if culprit_plans::insights::has_insight_in(input, culprit_plans::insights::MssqlPlanRule::KeyLookups.id(), node)
-            && let Some(i) =
-                crate::views::plan_advice::catalog_insights_in(snapshot, q, input, Some(engine)).into_iter().find(|i| {
-                    i.rule == culprit_plans::insights::MssqlPlanRule::KeyLookups.id() && i.nodes.contains(&node.id)
-                })
+        if crate::plan_presentation::insights_in(input).is_ok_and(|insights| {
+            insights.items.iter().any(|item| {
+                item.rule == culprit_mssql_portable::plan::MssqlPlanRule::KeyLookups.id()
+                    && item.nodes.contains(&node.id)
+            })
+        }) && let Some(i) =
+            crate::views::plan_advice::catalog_insights_in(snapshot, q, input, Some(engine)).into_iter().find(|i| {
+                i.rule == culprit_mssql_portable::plan::MssqlPlanRule::KeyLookups.id() && i.nodes.contains(&node.id)
+            })
         {
             return (Remedy::KeyLookups(i), Shows::CheaperRuns);
         }
-        if culprit_plans::insights::has_insight_in(input, culprit_core::plan::PortablePlanRule::BigSort.id(), node) {
+        if culprit_plans::insights::has_insight_in(
+            input.portable(),
+            culprit_core::plan::PortablePlanRule::BigSort.id(),
+            node,
+        ) {
             // "Most of the work" only from half of what the plan costs, and a share only where the plan can state one.
             let part = match input.step_share(node) {
                 Some(share) if share >= 0.5 => Part::Most,

@@ -249,3 +249,9 @@ mod tests {
 
 #[cfg(test)]
 mod plan_fixture;
+
+pub mod mssql_plan_capture;
+pub mod plan_catalog;
+pub mod plan_presentation;
+mod plan_rule_labels;
+pub mod plan_runs;

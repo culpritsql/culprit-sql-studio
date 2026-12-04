@@ -5,7 +5,7 @@ pub(super) const SQL: &str = "SELECT d.id FROM (SELECT * FROM @Rows AS r) AS d J
 #[test]
 fn a_closed_derived_input_uses_the_original_inner_alias_and_captured_namespace() {
     let roster = culprit_portable_roster::builtin_roster();
-    let read = culprit_plans::mssql::test_support::test_read_context("app");
+    let read = crate::plan_fixture::test_read_context("app");
     let xml = join(SQL, &scan(1, ROWS), &scan(2, ITEMS), "");
     let plan = parse(SQL, &xml, Some(&read));
     assert_eq!(kinds(&plan), vec![Kind::TableValuedParameter]);
@@ -13,10 +13,13 @@ fn a_closed_derived_input_uses_the_original_inner_alias_and_captured_namespace()
     assert_eq!(input.facts().table_alias.as_deref(), Some("r"));
     assert_eq!(input.facts().relational_input.unwrap().provenance, Provenance::NativeParameterMetadata);
     assert_eq!(input.facts().access_rows.unwrap().actual_total, Some(20000.0));
-    let insights = culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(
-        culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap(),
-    ));
-    let concern = insights.iter().find(|insight| insight.rule.as_str() == "misestimate").unwrap();
+    let insights =
+        culprit_checks::plan_presentation::insights_in(culprit_checks::plan_presentation::PlanInput::from_view(
+            culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap(),
+        ))
+        .unwrap()
+        .items;
+    let concern = insights.iter().find(|insight| insight.rule == "misestimate").unwrap();
     assert_eq!(
         concern.fix,
         format!(
@@ -35,11 +38,8 @@ fn a_closed_derived_input_uses_the_original_inner_alias_and_captured_namespace()
         "a derived SQL wrapper does not establish the entire join input population"
     );
     assert_eq!(kinds(&parse(SQL, &xml, None)), vec![Kind::Unknown]);
-    assert_eq!(
-        kinds(&parse(SQL, &xml, Some(&culprit_plans::mssql::test_support::test_read_context("other")))),
-        vec![Kind::Unknown]
-    );
-    assert_eq!(kinds(&culprit_plans::mssql::parse(&xml).unwrap()), vec![Kind::Unknown]);
+    assert_eq!(kinds(&parse(SQL, &xml, Some(&crate::plan_fixture::test_read_context("other")))), vec![Kind::Unknown]);
+    assert_eq!(kinds(&culprit_checks::mssql_plan_capture::parse(&xml).unwrap()), vec![Kind::Unknown]);
 
     let healthy = xml
         .replace("ActualRows=\"10000\"", "ActualRows=\"100\"")
@@ -47,9 +47,11 @@ fn a_closed_derived_input_uses_the_original_inner_alias_and_captured_namespace()
     let plan = parse(SQL, &healthy, Some(&read));
     assert_eq!(kinds(&plan), vec![Kind::TableValuedParameter]);
     assert!(
-        !culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(
+        !culprit_checks::plan_presentation::insights_in(culprit_checks::plan_presentation::PlanInput::from_view(
             culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap()
         ))
+        .unwrap()
+        .items
         .iter()
         .any(|insight| insight.rule.as_str() == "misestimate")
     );
@@ -74,7 +76,7 @@ fn a_passthrough_preserves_local_scalar_and_unknown_input_provenance() {
 
 #[test]
 fn derived_syntax_cannot_repair_changed_native_objects_statement_or_expanded_scope() {
-    let read = culprit_plans::mssql::test_support::test_read_context("app");
+    let read = crate::plan_fixture::test_read_context("app");
     let base = join(SQL, &scan(1, ROWS), &scan(2, ITEMS), "");
     for xml in [
         base.replace("Alias=\"[r]\"", "Alias=\"[d]\""),
@@ -100,7 +102,7 @@ fn derived_syntax_cannot_repair_changed_native_objects_statement_or_expanded_sco
 
 #[test]
 fn native_object_and_original_module_matches_do_not_authorize_unclosed_derived_sql() {
-    let read = culprit_plans::mssql::test_support::test_read_context("app");
+    let read = crate::plan_fixture::test_read_context("app");
     for from in [
         "(SELECT id FROM @Rows AS r) AS d",
         "(SELECT * FROM @Rows AS r WHERE r.id > 0) AS d",

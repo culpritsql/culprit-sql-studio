@@ -1459,12 +1459,12 @@ fn plan_rule_holds(name: &str, report: &Report) -> usize {
         read += 1;
         let guessed: Vec<u32> = plan.guesses().into_iter().map(|(id, _)| id).collect();
         for n in plan.nodes() {
-            if culprit_plans::insights::PlanInput::Resolved(crate::fixture_admission::admit_plan(plan))
+            if culprit_checks::plan_presentation::PlanInput::from_view(crate::fixture_admission::admit_plan(plan))
                 .step_share(n)
                 .is_some()
             {
                 assert!(
-                    culprit_plans::insights::PlanInput::Resolved(crate::fixture_admission::admit_plan(plan))
+                    culprit_checks::plan_presentation::PlanInput::from_view(crate::fixture_admission::admit_plan(plan))
                         .does_real_work()
                         && !guessed.contains(&n.id),
                     "{name} {}: a share for step {}",
@@ -1477,11 +1477,12 @@ fn plan_rule_holds(name: &str, report: &Report) -> usize {
         let view = culprit_plans::view::plan_view_resolved(policy);
         for (index, i) in plan.insights.iter().flat_map(|i| &i.items).enumerate() {
             let says = format!("{} {}", i.title, i.detail).contains("of this plan's work");
-            let may = culprit_plans::insights::PlanInput::Resolved(crate::fixture_admission::admit_plan(plan))
-                .states_shares()
-                && !i.nodes.iter().any(|id| guessed.contains(id));
-            assert!(!says || may, "{name} {}: insight {} states a share it can't: {}", q.id, i.rule.as_str(), i.detail);
-            assert!(view.insights[index].share.is_none() || may, "{name} {} {}", q.id, i.rule.as_str());
+            let may =
+                culprit_checks::plan_presentation::PlanInput::from_view(crate::fixture_admission::admit_plan(plan))
+                    .states_shares()
+                    && !i.nodes.iter().any(|id| guessed.contains(id));
+            assert!(!says || may, "{name} {}: insight {} states a share it can't: {}", q.id, i.rule, i.detail);
+            assert!(view.insights[index].share.is_none() || may, "{name} {} {}", q.id, i.rule);
         }
         if let Some(note) = crate::plan_view::inputs::with_plan(plan, Some(q), culprit_plans::export::shares_note_in)
             && note.contains("is cheap")
@@ -1498,7 +1499,9 @@ fn plan_rule_holds(name: &str, report: &Report) -> usize {
         )
         .unwrap()
         .contents;
-        if !culprit_plans::insights::PlanInput::Resolved(crate::fixture_admission::admit_plan(plan)).states_shares() {
+        if !culprit_checks::plan_presentation::PlanInput::from_view(crate::fixture_admission::admit_plan(plan))
+            .states_shares()
+        {
             assert!(!md.contains("Where the cost goes"), "{name} {}: the export puts a share on a step", q.id);
             let costs = md
                 .lines()
@@ -1524,7 +1527,7 @@ fn plan_rule_holds(name: &str, report: &Report) -> usize {
             let Some(line) = rest.lines().find(|l| l.starts_with("Plan:")) else { continue };
             if line.contains("of estimated cost)") {
                 assert!(
-                    culprit_plans::insights::PlanInput::Resolved(crate::fixture_admission::admit_plan(plan))
+                    culprit_checks::plan_presentation::PlanInput::from_view(crate::fixture_admission::admit_plan(plan))
                         .does_real_work()
                         && plan.guess(node).is_none(),
                     "{name} {}: {line}",
@@ -1574,12 +1577,12 @@ fn a_whole_table_read_is_said_only_where_it_can_matter() {
         for q in &w.queries {
             let Some(plan) = &q.plan else { continue };
             let view = crate::fixture_admission::admit_plan(plan);
-            let workload = culprit_plans::insights::WorkloadPlan::open(view, snapshot, q).unwrap();
-            let input = PlanInput::Resolved(view);
+            let workload = culprit_checks::plan_runs::WorkloadPlan::open(view, snapshot, q).unwrap();
+            let input = PlanInput::from_view(view);
             let matters: Vec<&culprit_core::PlanNode> =
                 plan.nodes().into_iter().filter(|n| whole_read_matters_in(input, n)).collect();
             if plan.weighed()
-                && !culprit_plans::insights::PlanInput::Resolved(crate::fixture_admission::admit_plan(plan))
+                && !culprit_checks::plan_presentation::PlanInput::from_view(crate::fixture_admission::admit_plan(plan))
                     .does_real_work()
                 && matters.is_empty()
             {
@@ -1629,7 +1632,7 @@ fn a_whole_table_read_is_said_only_where_it_can_matter() {
                 {
                     let ok = f.queries.iter().filter_map(|r| w.query(&r.id)?.plan.as_ref()).any(|p| {
                         p.nodes().into_iter().any(|n| {
-                            whole_read_matters_in(PlanInput::Resolved(crate::fixture_admission::admit_plan(p)), n)
+                            whole_read_matters_in(PlanInput::from_view(crate::fixture_admission::admit_plan(p)), n)
                                 && n.object.as_deref().is_some_and(|o| line.contains(&format!(" of {o} ")))
                         })
                     });
@@ -1909,9 +1912,11 @@ fn parallelism_notes_agree_with_the_cost_threshold_advice() {
         for q in &w.queries {
             let Some(plan) = &q.plan else { continue };
             seen += 1;
-            let blocked = culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(
-                crate::fixture_admission::admit_plan(plan),
-            ))
+            let blocked = culprit_checks::plan_presentation::insights_in(
+                culprit_checks::plan_presentation::PlanInput::from_view(crate::fixture_admission::admit_plan(plan)),
+            )
+            .unwrap()
+            .items
             .into_iter()
             .any(|i| i.rule.as_str() == "parallelism-blocked");
             assert!(

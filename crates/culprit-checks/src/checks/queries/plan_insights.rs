@@ -7,7 +7,8 @@ use culprit_core::{
     Capability, Category, CheckInfo, Confidence, Finding, Fix, Metric, Plan, PlanKind, QueryRef, QueryStat, Severity,
     Snapshot, SubjectKind, Unit, format, t,
 };
-use culprit_plans::insights::{MssqlPlanRule, MysqlPlanRule, PlanInsight, SqlitePlanRule};
+use culprit_mssql_portable::plan::MssqlPlanRule;
+use culprit_plans::insights::PlanInsight;
 
 use crate::support::*;
 
@@ -28,7 +29,7 @@ pub(crate) const MIN_SHARE: f64 = 0.01;
 
 /// The engine's own verdict, shown on a plan without costs to say how much it matters (SQLite builds an index for itself
 /// on every run): Low on the plan alone, weighed here by the statement's share of database time.
-const WEIGHED_BY_THE_STATEMENT: &[PlanRuleId] = &[SqlitePlanRule::AutomaticIndex.id()];
+const WEIGHED_BY_THE_STATEMENT: &[PlanRuleId] = &[culprit_core::PlanRuleId::from_static("automatic-index")];
 
 pub fn plan_insights_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
@@ -120,10 +121,10 @@ fn cases_for_queries_in<'s>(
         if impact.share < MIN_SHARE {
             continue;
         }
-        let Ok(culprit_plans::insights::PlanInput::Resolved(view)) = crate::views::plan_advice::plan_input(plan, plans)
-        else {
+        let Ok(input) = crate::views::plan_advice::plan_input(plan, plans) else {
             continue;
         };
+        let view = input.admitted_view();
         for (i, plan_share) in crate::views::plan_advice::catalog_insights_with_shares(snapshot, q, view, engine) {
             let weighed_here = WEIGHED_BY_THE_STATEMENT.contains(&i.rule);
             if COVERED.contains(&i.rule) || (i.severity == Severity::Low && !weighed_here) {
@@ -199,12 +200,16 @@ fn plan_insight_finding(_: &Snapshot, case: PlanInsightCase<'_>) -> Finding {
         rule if [PortablePlanRule::NonSargable.id(), PortablePlanRule::LeadingWildcard.id()].contains(rule) => {
             Some(culprit_core::FindingCause::PredicateRewrite)
         }
-        rule if [PortablePlanRule::BigSort.id(), MysqlPlanRule::TempTableSort.id()].contains(rule) => {
+        rule if [PortablePlanRule::BigSort.id(), culprit_core::PlanRuleId::from_static("temp-table-sort")]
+            .contains(rule) =>
+        {
             Some(culprit_core::FindingCause::Sort)
         }
         rule if *rule == PortablePlanRule::Spill.id() => Some(culprit_core::FindingCause::Spill),
         rule if *rule == MssqlPlanRule::MissingIndexHint.id() => Some(culprit_core::FindingCause::IndexRequest),
-        rule if *rule == SqlitePlanRule::AutomaticIndex.id() => Some(culprit_core::FindingCause::AutomaticIndex),
+        rule if *rule == culprit_core::PlanRuleId::from_static("automatic-index") => {
+            Some(culprit_core::FindingCause::AutomaticIndex)
+        }
         _ => None,
     };
     f.severity = case.severity;
@@ -255,7 +260,7 @@ fn plan_insight_finding(_: &Snapshot, case: PlanInsightCase<'_>) -> Finding {
 /// Rules about the whole plan that weigh it by a time of their own (compiling it, JIT-compiling it) rather than a share
 /// of a step's cost.
 const TIMED_WHOLE_PLAN: &[PlanRuleId] =
-    &[PortablePlanRule::SlowCompile.id(), culprit_plans::insights::PostgresPlanRule::Jit.id()];
+    &[PortablePlanRule::SlowCompile.id(), culprit_core::PlanRuleId::from_static("jit")];
 
 /// An insight about the plan as a whole (it runs on one CPU, the optimizer stopped searching, its compile, a grant for
 /// the whole run): it points at the plan's root with a rule's own weight, or a time of its own, not at a step whose
@@ -265,11 +270,7 @@ fn whole_plan(plan: &culprit_core::Plan, i: &PlanInsight) -> bool {
 }
 
 fn rule_label(i: &PlanInsight) -> String {
-    culprit_plans::insights::RULES
-        .iter()
-        .find(|r| r.0 == i.rule.as_str())
-        .map(|r| r.2.to_string())
-        .unwrap_or_else(|| i.rule.to_string())
+    crate::plan_rule_labels::label(&i.rule)
 }
 
 #[cfg(test)]

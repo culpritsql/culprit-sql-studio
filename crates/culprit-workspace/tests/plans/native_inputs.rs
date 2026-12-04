@@ -3,7 +3,6 @@ use super::*;
 use crate::fixture_admission::{admit_plan, fixture_roster};
 use culprit_core::t;
 use culprit_plans::CompareCatalogs;
-use culprit_plans::compare_plans_in;
 use culprit_workspace::{
     Workspace,
     export::{ExportFormat, ExportOptions},
@@ -44,11 +43,9 @@ fn different_native_statistics_refresh_context_keeps_only_same_input_observed_wo
     let b = with_statistics(&b, "2020-01-01T12:00:00.003");
     let original_a = a.raw.clone();
     let original_b = b.raw.clone();
-    let comparison = compare_plans_in(
-        admit_plan(&a),
-        "Original",
-        admit_plan(&b),
-        "After statistics",
+    let comparison = culprit_workspace::plan_io::compare(
+        (admit_plan(&a).wire(), "Original"),
+        (admit_plan(&b).wire(), "After statistics"),
         CompareCatalogs::default(),
         fixture_roster(),
     )
@@ -232,12 +229,14 @@ fn imported_json_flags_redaction_and_edited_runtime_cannot_supply_the_missing_na
             Ok(())
         })
         .unwrap();
-    for unavailable in [detached, culprit_plans::redact_plan_in(crate::fixture_admission::admit_plan(&a)), edited] {
-        let comparison = compare_plans_in(
-            admit_plan(&unavailable),
-            "Reused",
-            admit_plan(&b),
-            "Scan",
+    for unavailable in [
+        detached,
+        culprit_checks::plan_presentation::redact_plan_in(crate::fixture_admission::admit_plan(&a)).unwrap(),
+        edited,
+    ] {
+        let comparison = culprit_workspace::plan_io::compare(
+            (admit_plan(&unavailable).wire(), "Reused"),
+            (admit_plan(&b).wire(), "Scan"),
             CompareCatalogs::default(),
             fixture_roster(),
         )
@@ -259,11 +258,9 @@ fn estimated_and_other_engine_plans_keep_the_ordinary_comparison_without_a_scala
         })
         .unwrap();
     assert!(!observed(
-        &compare_plans_in(
-            admit_plan(&estimated),
-            "Estimated",
-            admit_plan(&b),
-            "Actual",
+        &culprit_workspace::plan_io::compare(
+            (admit_plan(&estimated).wire(), "Estimated"),
+            (admit_plan(&b).wire(), "Actual"),
             CompareCatalogs::default(),
             fixture_roster()
         )
@@ -273,11 +270,9 @@ fn estimated_and_other_engine_plans_keep_the_ordinary_comparison_without_a_scala
     let mut other_b = b;
     other_a.engine = culprit_core::engine_ids::POSTGRES;
     other_b.engine = culprit_core::engine_ids::POSTGRES;
-    let actual = compare_plans_in(
-        admit_plan(&other_a),
-        "A",
-        admit_plan(&other_b),
-        "B",
+    let actual = culprit_workspace::plan_io::compare(
+        (admit_plan(&other_a).wire(), "A"),
+        (admit_plan(&other_b).wire(), "B"),
         CompareCatalogs::default(),
         fixture_roster(),
     )

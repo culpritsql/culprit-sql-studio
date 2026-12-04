@@ -92,7 +92,7 @@ fn scan_groups_for<'s>(
             continue;
         }
         for node in plan.nodes() {
-            if culprit_plans::insights::original_indexed_view_input(plan.engine.clone(), node) {
+            if culprit_plans::insights::original_indexed_view_input(node) {
                 continue;
             }
             if !matches!(node.kind, culprit_core::NodeKind::Scan | culprit_core::NodeKind::Seek) {
@@ -125,7 +125,7 @@ fn scan_groups_for<'s>(
             let guessed = node.facts().selectivity_guess.is_some()
                 || (profile.statement_metrics().reads == culprit_core::ReadUnit::RowsExamined
                     && node.facts().estimated_filtered_percent.is_some_and(|f| {
-                        culprit_plans::insights::mysql_guessed_filtered(
+                        culprit_plans::insights::fixed_filtered_guess(
                             f,
                             culprit_plans::insights::condition_count(predicate),
                         )

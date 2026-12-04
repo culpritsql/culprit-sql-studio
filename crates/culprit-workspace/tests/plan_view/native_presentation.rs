@@ -123,10 +123,12 @@ fn timescale_chunk_advice_targets_the_hypertable_with_native_ddl() {
     mark_selected_plan(&mut p, &snapshot);
     assert_eq!(p.root.names.partition_parent.as_ref(), Some(&parent));
     assert_eq!(p.root.facts().table_kind.as_deref(), Some("timescale-chunk"));
-    let found = culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(
-        crate::fixture_admission::admit_plan(&p),
-    ));
-    let advice = found.iter().find(|i| i.rule.as_str() == "scan-filter").expect("selective chunk scan is actionable");
+    let found = culprit_checks::plan_presentation::insights_in(
+        culprit_checks::plan_presentation::PlanInput::from_view(crate::fixture_admission::admit_plan(&p)),
+    )
+    .unwrap()
+    .items;
+    let advice = found.iter().find(|i| i.rule == "scan-filter").expect("selective chunk scan is actionable");
     let sql = advice.fix_sql.as_ref().expect("known chunk owner can be indexed");
     assert!(sql.contains("transaction_per_chunk") && !sql.contains("CONCURRENTLY"), "{sql}");
     assert!(!sql.contains("_timescaledb_internal"), "{sql}");
@@ -134,9 +136,11 @@ fn timescale_chunk_advice_targets_the_hypertable_with_native_ddl() {
     snapshot.tables[0].storage.as_mut().unwrap().hypertable.as_mut().unwrap().chunk_details = None;
     mark_selected_plan(&mut p, &snapshot);
     assert!(
-        !culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(
+        !culprit_checks::plan_presentation::insights_in(culprit_checks::plan_presentation::PlanInput::from_view(
             crate::fixture_admission::admit_plan(&p)
         ))
+        .unwrap()
+        .items
         .iter()
         .any(|i| i.fix_sql.is_some()),
         "an unknown managed chunk must not receive DDL"
@@ -211,20 +215,28 @@ fn native_costs_remain_uncalibrated_while_logical_catalog_rows_explain_scans() {
     let scan = plan.nodes().into_iter().find(|node| node.kind == NodeKind::Scan).unwrap();
     assert_eq!(scan.table_rows, Some(20_000.0));
     assert_eq!(
-        culprit_plans::insights::PlanInput::Resolved(crate::fixture_admission::admit_plan(plan))
+        culprit_checks::plan_presentation::PlanInput::from_view(crate::fixture_admission::admit_plan(plan))
             .estimated_work_threshold(),
         None
     );
-    assert!(!culprit_plans::insights::PlanInput::Resolved(crate::fixture_admission::admit_plan(plan)).does_real_work());
+    assert!(
+        !culprit_checks::plan_presentation::PlanInput::from_view(crate::fixture_admission::admit_plan(plan))
+            .does_real_work()
+    );
     assert_eq!(cheap_plan_runs(plan, Some(query)), CheapPlanRuns::Unmeasured);
     assert!(
-        culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(
+        culprit_checks::plan_presentation::insights_in(culprit_checks::plan_presentation::PlanInput::from_view(
             crate::fixture_admission::admit_plan(plan)
         ))
+        .unwrap()
+        .items
         .iter()
         .any(|item| item.rule.as_str() == "scan-filter" && item.nodes.contains(&scan.id))
     );
-    assert!(!culprit_plans::insights::PlanInput::Resolved(crate::fixture_admission::admit_plan(plan)).states_shares());
+    assert!(
+        !culprit_checks::plan_presentation::PlanInput::from_view(crate::fixture_admission::admit_plan(plan))
+            .states_shares()
+    );
 }
 
 // A scan under a TOP that stops at its first row is different from reading a whole table on every run.
@@ -273,7 +285,7 @@ fn a_cheap_plans_runs_say_why_they_are_not_cheap() {
     let p = plan(engine_ids::MSSQL, scan.clone());
     assert_eq!(cheap_plan_runs(&p, Some(&q)), CheapPlanRuns::ScansTable(1));
     let policy = admit_plan(&p);
-    assert!(!runs_cheaply_in(PlanInput::Resolved(policy), &q, policy.policy().read_unit()));
+    assert!(!runs_cheaply_in(PlanInput::from_view(policy), &q, policy.policy().read_unit()));
     // A whole read that can't weigh on a run is no reason: all 13 rows of a small table, or the catalog's rows, are
     // read as if the scan weren't there (cheap runs are cheap, slow ones slow). The runs aren't "cheap" to heavy-query
     // all the same: what the scan reads grows with its table.
@@ -282,12 +294,12 @@ fn a_cheap_plans_runs_say_why_they_are_not_cheap() {
     small.rows_read = Some(13.0);
     let p = plan(engine_ids::MSSQL, small.clone());
     assert!(!culprit_plans::insights::whole_read_matters_in(
-        culprit_plans::insights::PlanInput::Resolved(crate::fixture_admission::admit_plan(&p)),
+        culprit_checks::plan_presentation::PlanInput::from_view(crate::fixture_admission::admit_plan(&p)).portable(),
         &p.root
     ));
     assert_eq!(cheap_plan_runs(&p, Some(&q)), CheapPlanRuns::Cheap);
     let policy = admit_plan(&p);
-    assert!(!runs_cheaply_in(PlanInput::Resolved(policy), &q, policy.policy().read_unit()));
+    assert!(!runs_cheaply_in(PlanInput::from_view(policy), &q, policy.policy().read_unit()));
     let mut slow = q.clone();
     slow.total_time_ms = 2026.0 * 25.0;
     slow.mean_time_ms = 25.0;
@@ -300,7 +312,8 @@ fn a_cheap_plans_runs_say_why_they_are_not_cheap() {
         let p = plan(engine_ids::POSTGRES, read);
         assert!(
             !culprit_plans::insights::whole_read_matters_in(
-                culprit_plans::insights::PlanInput::Resolved(crate::fixture_admission::admit_plan(&p)),
+                culprit_checks::plan_presentation::PlanInput::from_view(crate::fixture_admission::admit_plan(&p))
+                    .portable(),
                 &p.root
             ),
             "{catalog}"
@@ -312,7 +325,7 @@ fn a_cheap_plans_runs_say_why_they_are_not_cheap() {
     small.rows_read = Some(13_000.0);
     let p = plan(engine_ids::MSSQL, small);
     assert!(culprit_plans::insights::whole_read_matters_in(
-        culprit_plans::insights::PlanInput::Resolved(crate::fixture_admission::admit_plan(&p)),
+        culprit_checks::plan_presentation::PlanInput::from_view(crate::fixture_admission::admit_plan(&p)).portable(),
         &p.root
     ));
     // Of unknown size, a whole read isn't said to matter either.
@@ -320,7 +333,7 @@ fn a_cheap_plans_runs_say_why_they_are_not_cheap() {
     (unknown.table_rows, unknown.rows_read) = (None, None);
     let p = plan(engine_ids::MSSQL, unknown);
     assert!(!culprit_plans::insights::whole_read_matters_in(
-        culprit_plans::insights::PlanInput::Resolved(crate::fixture_admission::admit_plan(&p)),
+        culprit_checks::plan_presentation::PlanInput::from_view(crate::fixture_admission::admit_plan(&p)).portable(),
         &p.root
     ));
     assert_eq!(cheap_plan_runs(&p, None), CheapPlanRuns::Cheap);
@@ -351,7 +364,7 @@ fn index_methods_require_one_catalog_identity_and_stale_marks_are_withdrawn() {
     child.id = root.id + 1;
     root.children = vec![child];
     s.workload.as_mut().unwrap().queries[0].plan.as_mut().unwrap().replace_tree(root, &Default::default()).unwrap();
-    culprit_plans::insights::mark_snapshot_index_kinds(&mut s);
+    culprit_checks::plan_catalog::mark_snapshot_index_kinds(&mut s);
     assert!(s.queries()[0].plan.as_ref().unwrap().root.children[0].reads_brin());
     s.workload.as_mut().unwrap().queries[0]
         .plan
@@ -363,12 +376,12 @@ fn index_methods_require_one_catalog_identity_and_stale_marks_are_withdrawn() {
             Ok(())
         })
         .unwrap();
-    culprit_plans::insights::mark_snapshot_index_kinds(&mut s);
+    culprit_checks::plan_catalog::mark_snapshot_index_kinds(&mut s);
     let child = &s.queries()[0].plan.as_ref().unwrap().root.children[0];
     assert_eq!(child.facts().index_method, None);
     assert!(!child.props.contains_key(culprit_core::plan::INDEX_KIND));
     s.indexes.clear();
-    culprit_plans::insights::mark_snapshot_index_kinds(&mut s);
+    culprit_checks::plan_catalog::mark_snapshot_index_kinds(&mut s);
     assert_eq!(s.queries()[0].plan.as_ref().unwrap().root.children[0].facts().index_method, None);
 }
 
@@ -397,7 +410,7 @@ fn candidate_index_columns_are_qualified_and_refresh_removes_obsolete_evidence()
     p.root.names.relation = Some(relation("shop", "orders"));
     p.root.facts = PlanNodeFacts { possible_index_names: vec!["same_name".into()], ..Default::default() };
     let mut p = Plan::new(p).unwrap();
-    culprit_plans::insights::mark_possible_keys(&mut p, &[index.clone(), other.clone()]);
+    culprit_checks::plan_catalog::mark_possible_keys(&mut p, &[index.clone(), other.clone()]);
     assert_eq!(p.root.facts().possible_index_columns.as_ref().unwrap()[0].columns, vec!["wanted"]);
     p.edit_portable(|p| {
         p.root.object = Some("orders".into());
@@ -406,10 +419,10 @@ fn candidate_index_columns_are_qualified_and_refresh_removes_obsolete_evidence()
         Ok(())
     })
     .unwrap();
-    culprit_plans::insights::mark_possible_keys(&mut p, &[index, other]);
+    culprit_checks::plan_catalog::mark_possible_keys(&mut p, &[index, other]);
     assert_eq!(p.root.facts().possible_index_columns, None);
     assert!(!p.root.props.contains_key("possible_keys_columns"));
-    culprit_plans::insights::mark_possible_keys(&mut p, &[]);
+    culprit_checks::plan_catalog::mark_possible_keys(&mut p, &[]);
     assert_eq!(p.root.facts().possible_index_columns, None);
 }
 
@@ -434,13 +447,11 @@ fn catalog_scan() -> PlanNode {
 }
 
 fn share_plan(engine: EngineId, cost: f64) -> Plan {
-    let parsed = culprit_plans::postgres::parse(
+    let plan = crate::fixture_admission::parse_plan_fixture(
         r#"[{"Plan":{"Node Type":"Index Scan","Relation Name":"items","Plan Rows":1,"Total Cost":1}}]"#,
-        PlanKind::Estimated,
-        None,
     )
     .unwrap();
-    let mut plan = parsed.portable().clone();
+    let mut plan = plan.portable().clone();
     plan.engine = engine;
     plan.total_cost = cost;
     plan.root.subtree_cost = cost;
@@ -548,9 +559,11 @@ fn current_catalog_enrichment_never_promotes_or_rewrites_original_native_parent_
     mark_selected_plan(&mut original, &snapshot);
     assert_eq!(original.root.facts().relation_kind, Some(PlanRelationKind::IndexedView));
     assert!(
-        !culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(
+        !culprit_checks::plan_presentation::insights_in(culprit_checks::plan_presentation::PlanInput::from_view(
             crate::fixture_admission::admit_plan(&original)
         ))
+        .unwrap()
+        .items
         .iter()
         .any(|item| item.area == InsightArea::Index)
     );

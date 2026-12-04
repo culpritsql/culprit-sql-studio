@@ -56,7 +56,7 @@ fn verify_plan(
         )));
         return;
     }
-    let direct = culprit_plans::mssql::parse_retained_definition(native, source).unwrap();
+    let direct = culprit_checks::mssql_plan_capture::parse_retained_definition(native, source).unwrap();
     let plan = entry.plan.as_ref().unwrap();
     let io = |plan: &culprit_core::Plan| {
         plan.mssql_facts().and_then(|facts| facts.page_server_io.get(&plan.root.id)).cloned()

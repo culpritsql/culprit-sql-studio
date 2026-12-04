@@ -1,7 +1,7 @@
 use culprit_core::{MAX_PLAN_DEPTH, Plan};
 
 fn unary_plan(depth: usize) -> Plan {
-    let plan = culprit_plans::mysql::tree::parse("-> Sort", None, None).unwrap();
+    let plan = crate::fixture_admission::parse_plan_fixture("-> Sort").unwrap();
     Plan::new(crate::fixture_admission::unary_plan_fields(&plan, depth)).unwrap()
 }
 
@@ -36,7 +36,7 @@ fn deepest_accepted_plan_can_be_reopened_on_its_own_and_in_a_report() {
             // SQLite adds a statement root above the scan chain. One more row than fits in a saved plan must fail.
             let rows: Vec<_> = (1..=MAX_PLAN_DEPTH as i64).map(|id| (id, id - 1, "SCAN items".into())).collect();
             let parse = |length| {
-                culprit_plans::sqlite::plan_from_rows_for_grammar(
+                culprit_sqlite_portable::plan::plan_from_rows_for_grammar(
                     "SELECT * FROM items",
                     &rows[..length],
                     crate::fixture_admission::fixture_engine(culprit_core::engine_ids::SQLITE).grammar(),

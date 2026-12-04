@@ -23,7 +23,7 @@ struct NativeStatement {
     context_settings_id: Option<i64>,
 }
 fn native_statement(xml: &str) -> Option<NativeStatement> {
-    culprit_plans::xml::read(xml, |document| {
+    culprit_mssql_portable::plan::xml::read(xml, |document| {
         let document = document.ok()?;
         if document.root_element().tag_name().name() != "ShowPlanXML" {
             return None;

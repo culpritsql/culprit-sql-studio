@@ -83,7 +83,7 @@ fn detail_plan(
     use culprit_core::engines::PlanView;
 
     let view = PlanView::resolve(plan, snapshot.roster())?;
-    let plan = culprit_plans::redact_plan_in(view);
+    let plan = culprit_plans::redact_plan_in(view.wire(), crate::plan_io::scope(snapshot.roster()))?;
     let view = PlanView::resolve(&plan, snapshot.roster())?;
     let Some(node) = culprit_checks::finding_step_in(finding, reference, view) else { return Ok(None) };
     let share = culprit_checks::finding_step_share_in(view, node);

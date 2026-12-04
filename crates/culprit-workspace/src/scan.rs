@@ -42,7 +42,6 @@ pub(crate) struct Scan<'a> {
 
 /// Independent reports from one bounded acquisition. Catalog membership is not a combined runtime denominator.
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
 pub struct PopulationReports {
     /// Completed reports are allocated by the analysis worker and stay owned on the heap across async boundaries.
     pub requested: Box<Report>,
@@ -819,3 +818,12 @@ mod tests {
 
 #[cfg(test)]
 mod typed_opt_in_pins;
+
+#[cfg(test)]
+#[test]
+fn export_types() {
+    if let Some(dir) = std::env::var_os("TS_RS_EXPORT_DIR") {
+        let config = ts_rs::Config::new().with_out_dir(dir);
+        <PopulationReports as ts_rs::TS>::export_all(&config).unwrap();
+    }
+}

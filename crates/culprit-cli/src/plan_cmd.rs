@@ -8,8 +8,8 @@ use std::path::PathBuf;
 use clap::Subcommand;
 use culprit_core::{Error, Plan, Result};
 use culprit_plans as plans;
-use culprit_plans::admission::{BUILTIN_PLAN_FORMATS, PlanRoster};
 use culprit_workspace::export::{ExportFormat, ExportOptions};
+use culprit_workspace::plan_io;
 use culprit_workspace::{ComparisonOperand, SelectedPlanComparison, Workspace};
 
 use crate::output::Out;
@@ -48,21 +48,21 @@ pub enum PlanCommand {
 }
 
 pub async fn run(ws: &Workspace, command: PlanCommand, out: &Out) -> Result<u8> {
-    let plan_roster = PlanRoster::new(ws.roster(), BUILTIN_PLAN_FORMATS);
+    let plan_roster = plan_io::scope(ws.roster());
     match command {
         PlanCommand::Show { source } => {
-            let (plan, _) = load(ws, &plan_roster, &source, false).await?;
+            let (plan, _) = load(ws, plan_roster, &source, false).await?;
             match &plan {
                 LoadedPlan::Prepared(plan) => out.prepared_plan(plan),
-                _ => out.plan_in(ws.plan_view(plan.plan())?),
+                _ => out.plan_in(ws.plan_view(plan.plan())?)?,
             }
         }
         PlanCommand::Diff { a, b } => {
             if a == "-" && b == "-" {
                 return Err(Error::invalid(culprit_core::t!("cli.plan_cmd.one_stdin")));
             }
-            let (plan_a, name_a) = load(ws, &plan_roster, &a, true).await?;
-            let (plan_b, name_b) = load(ws, &plan_roster, &b, true).await?;
+            let (plan_a, name_a) = load(ws, plan_roster, &a, true).await?;
+            let (plan_b, name_b) = load(ws, plan_roster, &b, true).await?;
             let (name_a, name_b) = if name_a == name_b { sides() } else { (name_a, name_b) };
             let diff = ws.diff_comparison_operands([plan_a.operand(), plan_b.operand()], [&name_a, &name_b])?;
             out.plan_diff(&diff, &name_a, &name_b);
@@ -76,13 +76,13 @@ pub async fn run(ws: &Workspace, command: PlanCommand, out: &Out) -> Result<u8> 
             } else {
                 ExportFormat::Markdown
             };
-            let (plan_a, name_a) = load(ws, &plan_roster, &a, b.is_some()).await?;
+            let (plan_a, name_a) = load(ws, plan_roster, &a, b.is_some()).await?;
             let file = match b {
                 Some(b) => {
                     if format == ExportFormat::Native {
                         return Err(Error::invalid(culprit_core::t!("cli.plan_cmd.native_one")));
                     }
-                    let (plan_b, name_b) = load(ws, &plan_roster, &b, true).await?;
+                    let (plan_b, name_b) = load(ws, plan_roster, &b, true).await?;
                     let (name_a, name_b) = if name_a == name_b { sides() } else { (name_a, name_b) };
                     ws.export_comparison_operands(
                         [plan_a.operand(), plan_b.operand()],
@@ -131,7 +131,7 @@ impl LoadedPlan {
 /// Read a plan and its display name, carrying the acquired report only for comparisons.
 async fn load(
     ws: &Workspace,
-    plan_roster: &PlanRoster<'_>,
+    plan_roster: plan_io::PlanScope<'_>,
     source: &str,
     comparison: bool,
 ) -> Result<(LoadedPlan, String)> {
@@ -170,9 +170,8 @@ async fn load(
 
 #[cfg(test)]
 fn fixture_plan(text: &str) -> Result<Plan> {
-    use culprit_plans::admission::{BUILTIN_PLAN_FORMATS, PlanReadError, PlanRoster};
     let roster = culprit_portable_roster::builtin_roster();
-    PlanRoster::new(&roster, BUILTIN_PLAN_FORMATS).parse(text, None, |_, _| {}).map_err(PlanReadError::into_error)
+    plan_io::read(text, &roster).map_err(plans::PlanReadError::into_error)
 }
 
 #[cfg(test)]
@@ -274,7 +273,7 @@ mod tests {
         let a = format!("saved:{}", row.id);
         let b = "saved:provider-query:provider-plan";
         culprit_workspace::reports::save(&ws.connection_reports_dir("saved"), &report).unwrap();
-        let roster = PlanRoster::new(ws.roster(), BUILTIN_PLAN_FORMATS);
+        let roster = plan_io::scope(ws.roster());
         let (before, _) = load(&ws, &roster, &a, true).await.unwrap();
         let (after, _) = load(&ws, &roster, b, true).await.unwrap();
         assert_eq!((before.plan().root.op.as_str(), after.plan().root.op.as_str()), ("Index Scan", "Sort"));
@@ -307,10 +306,10 @@ mod tests {
     async fn show_keeps_the_retained_acquisition_note_without_standalone_fix_sql() {
         let directory = std::env::temp_dir().join(format!("culprit-retained-plan-{}", std::process::id()));
         let ws = comparison_workspace(&directory, Arc::new(ComparisonCalls::default()));
-        let roster = PlanRoster::new(ws.roster(), BUILTIN_PLAN_FORMATS);
+        let roster = plan_io::scope(ws.roster());
         let (loaded, _) = load(&ws, &roster, "saved:provider-query:retained-plan", false).await.unwrap();
         let LoadedPlan::Prepared(plan) = loaded else { panic!("retained lookup must carry its preparation") };
-        let standalone = plans::insights::insight_set_in(plan.view());
+        let standalone = culprit_checks::plan_presentation::insight_set_in(plan.view()).unwrap();
         assert!(
             standalone
                 .insights()
@@ -338,8 +337,7 @@ mod tests {
         std::fs::write(&file, bytes).unwrap();
 
         let ws = Workspace::open_in(&dir, Arc::new(culprit_portable_roster::builtin_roster()));
-        let result =
-            load(&ws, &PlanRoster::new(ws.roster(), BUILTIN_PLAN_FORMATS), file.to_str().unwrap(), false).await;
+        let result = load(&ws, &plan_io::scope(ws.roster()), file.to_str().unwrap(), false).await;
         std::fs::remove_dir_all(&dir).unwrap();
 
         let error = result.err().unwrap();
@@ -360,26 +358,64 @@ mod tests {
 
         for document in [UNREADABLE, VALID] {
             std::fs::write(&file, document).unwrap();
-            let roster = PlanRoster::new(excluded.roster(), BUILTIN_PLAN_FORMATS);
-            let error = load(&excluded, &roster, name, false).await.err().unwrap();
+            let roster = plan_io::scope(excluded.roster());
+            let error = load(&excluded, roster, name, false).await.err().unwrap();
             assert_eq!(error.code, ErrorCode::InvalidInput);
             assert_eq!(error.message, "Can't tell which database engine this is");
             assert_eq!(error.hint.as_deref(), Some("postgres"));
         }
 
         std::fs::write(&file, UNREADABLE).unwrap();
-        let missing = PlanRoster::new(full.roster(), &[]);
-        let no_parser = load(&full, &missing, name, false).await.err().unwrap();
+        let missing = without_native_codecs(full.roster());
+        let no_parser = load(&full, missing, name, false).await.err().unwrap();
         assert_eq!(no_parser.code, ErrorCode::Unsupported);
         assert_eq!(no_parser.message, "This JSON isn't a plan Culprit knows");
         assert_eq!(no_parser.hint.as_deref(), Some("postgres"));
 
-        let installed = PlanRoster::new(full.roster(), BUILTIN_PLAN_FORMATS);
-        let unreadable = load(&full, &installed, name, false).await.err().unwrap();
+        let installed = plan_io::scope(full.roster());
+        let unreadable = load(&full, installed, name, false).await.err().unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
         let raw_error = fixture_plan(UNREADABLE).unwrap_err();
         assert_eq!(unreadable.code, raw_error.code);
         assert_eq!(unreadable.message, raw_error.message);
         assert_eq!(unreadable.hint, raw_error.hint);
     }
+}
+/// Keep format recognition available in tests with all native decoders disabled.
+#[cfg(test)]
+fn without_native_codecs(roster: &culprit_core::Roster) -> plan_io::PlanScope<'_> {
+    use culprit_model::plan::{CodecRegistration, PlanRegistration};
+    use culprit_plans::PlanScope;
+    use culprit_workspace::plan_io::{AnyNativePlan, ExtendedEventsBatch, PLAN_REGISTRATIONS};
+    type Registrations = [PlanRegistration<AnyNativePlan, ExtendedEventsBatch>];
+    static DISABLED: std::sync::OnceLock<Box<Registrations>> = std::sync::OnceLock::new();
+    let registrations = DISABLED.get_or_init(|| {
+        PLAN_REGISTRATIONS
+            .iter()
+            .map(|entry| {
+                let codecs = entry
+                    .codecs
+                    .iter()
+                    .map(|codec| CodecRegistration {
+                        tag: codec.tag,
+                        label: codec.label,
+                        priority: codec.priority,
+                        detect: codec.detect,
+                        preflight: codec.preflight,
+                        codec: None,
+                    })
+                    .collect::<Vec<_>>()
+                    .into_boxed_slice();
+                PlanRegistration {
+                    id: entry.id,
+                    policy: entry.policy,
+                    codecs: Box::leak(codecs),
+                    deadlocks: &[],
+                    events: &[],
+                    hooks: None,
+                }
+            })
+            .collect()
+    });
+    PlanScope { registrations, admission: Some(roster) }
 }

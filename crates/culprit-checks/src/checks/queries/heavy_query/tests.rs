@@ -99,7 +99,7 @@ fn scan_fix_on(snapshot: &Snapshot, rows: f64) -> Fix {
     let (remedy, _) = heavy_remedy(
         snapshot,
         (access, Some(plans)),
-        Some((culprit_plans::insights::PlanInput::Resolved(view), scan)),
+        Some((crate::plan_presentation::PlanInput::from_view(view), scan)),
         None,
         &q,
         statement_kind(&q.text),
@@ -153,7 +153,7 @@ fn rewrite_observation_is_shared_without_premature_index_sql() {
         crate::query_plan_insights_in(
             snapshot,
             &q,
-            culprit_plans::insights::PlanInput::Resolved(view),
+            crate::plan_presentation::PlanInput::from_view(view),
             Some(culprit_core::EngineAccess::admitted(owner)),
         )
     }
@@ -248,7 +248,7 @@ fn fetched_plan_requires_application_evidence_for_rewrite_advice() {
     let scoped = crate::query_plan_insights_in(
         &snapshot,
         &query,
-        culprit_plans::insights::PlanInput::Resolved(view),
+        crate::plan_presentation::PlanInput::from_view(view),
         Some(culprit_core::EngineAccess::admitted(owner)),
     );
     assert!(!scoped.items.iter().any(|item| item.rule == culprit_core::plan::PortablePlanRule::CrossTableOr.id()));
@@ -266,7 +266,7 @@ fn fetched_plan_requires_application_evidence_for_rewrite_advice() {
     let scoped = crate::query_plan_insights_in(
         &snapshot,
         &query,
-        culprit_plans::insights::PlanInput::Resolved(view),
+        crate::plan_presentation::PlanInput::from_view(view),
         Some(culprit_core::EngineAccess::admitted(owner)),
     );
     assert!(scoped.items.iter().any(|item| item.rule == culprit_core::plan::PortablePlanRule::CrossTableOr.id()));
@@ -448,7 +448,7 @@ fn a_plan_that_reads_a_whole_table_is_not_called_cheap() {
     let unit = roster.require(&snapshot.server.engine).unwrap().plan_policy().read_unit();
     let runs_cheaply = |plan: &culprit_core::Plan| {
         let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
-        culprit_plans::insights::runs_cheaply_in(culprit_plans::insights::PlanInput::Resolved(view), &q, unit)
+        crate::plan_runs::runs_cheaply_in(crate::plan_presentation::PlanInput::from_view(view).portable(), &q, unit)
     };
     assert!(!runs_cheaply(&plan));
     // The same plan finding its rows through indexes.
@@ -1578,7 +1578,7 @@ fn lead_scenarios(add: &mut impl FnMut(&'static str, Snapshot, &str)) {
         let plan: &culprit_core::Plan = plan;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
         let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
-        culprit_plans::insights::working_step_in(culprit_plans::insights::PlanInput::Resolved(view))
+        culprit_plans::insights::working_step_in(crate::plan_presentation::PlanInput::from_view(view).portable())
     }
     .expect("a working step")
     .id;
@@ -1970,7 +1970,7 @@ fn other_scenarios() -> Vec<(&'static str, String)> {
                     let plan: &culprit_core::Plan = &plan;
                     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
                     let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
-                    culprit_plans::insights::PlanInput::Resolved(view)
+                    crate::plan_presentation::PlanInput::from_view(view)
                 },
                 scan,
             )),
@@ -3706,7 +3706,7 @@ fn rewrite_for_fixture(
     super::rewrite::late_filter_rewrite_in(
         snapshot,
         query,
-        culprit_plans::insights::PlanInput::Resolved(view),
+        crate::plan_presentation::PlanInput::from_view(view),
         Some(culprit_core::EngineAccess::admitted(owner)),
     )
 }

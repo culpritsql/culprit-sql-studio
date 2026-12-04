@@ -75,7 +75,7 @@ pub async fn explain(client: &Client, statement: &str, mode: ExplainMode) -> Res
     let result = result_table(client, &format!("EXPLAIN PLAN json=1, indexes=1 {statement}"), output).await?;
     let [row] = result.data.as_slice() else { return Err(invalid_response()) };
     let [Value::String(raw)] = row.as_slice() else { return Err(invalid_response()) };
-    let mut plan = culprit_plans::clickhouse::parse(raw)?;
+    let mut plan = crate::native_plan::parse(raw)?;
     plan.edit_portable(|plan| {
         plan.statement = Some(statement.into());
         Ok(())

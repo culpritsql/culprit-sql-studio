@@ -260,9 +260,9 @@ pub(super) fn decode(fields: Fields) -> std::result::Result<Option<PostgresLogRe
     let statement = optional_text(&fields, "statement")?;
     let deadlock = if kind == PostgresFailureKind::Deadlock {
         detail.as_deref().and_then(|detail| {
-            culprit_plans::postgres::deadlocks::parse_deadlock_details(
+            crate::native_plan::deadlocks::parse_deadlock_details(
                 detail,
-                culprit_plans::postgres::deadlocks::DeadlockLogContext {
+                crate::native_plan::deadlocks::DeadlockLogContext {
                     context: context.as_deref(),
                     reporter: process_id.as_deref(),
                     statement: statement.as_deref(),

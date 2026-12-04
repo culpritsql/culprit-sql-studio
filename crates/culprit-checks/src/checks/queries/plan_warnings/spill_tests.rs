@@ -64,7 +64,7 @@ fn the_finding_reuses_qualified_native_spill_guidance_size_and_verification() {
         let plan: &culprit_core::Plan = plan;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
         let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
-        culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(view))
+        crate::plan_presentation::insights_in(crate::plan_presentation::PlanInput::from_view(view)).unwrap().items
     }
     .into_iter()
     .find(|insight| insight.rule == culprit_core::plan::PortablePlanRule::Spill.id())

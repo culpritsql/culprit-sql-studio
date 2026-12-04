@@ -162,14 +162,14 @@ fn preparation() -> Vec<Arc<dyn Prepare>> {
         }),
         Arc::new(PlanCatalogStep {
             name: "plans captured before a column changed type",
-            project: culprit_plans::insights::mark_snapshot_in,
+            project: crate::plan_catalog::mark_snapshot_in,
         }),
         Arc::new(PlanCatalogStep {
             name: "MySQL's possible keys named with their columns",
-            project: culprit_plans::insights::mark_snapshot_keys_in,
+            project: crate::plan_catalog::mark_snapshot_keys_in,
         }),
         step("plan operators marked with their index's kind", |snapshot, _| {
-            culprit_plans::insights::mark_snapshot_index_kinds(snapshot)
+            crate::plan_catalog::mark_snapshot_index_kinds(snapshot)
         }),
         step("health counters graded only on the evidence", |snapshot, access| {
             crate::pressure::grade_on_evidence_in(snapshot, access)

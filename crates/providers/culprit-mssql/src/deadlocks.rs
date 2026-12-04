@@ -122,7 +122,7 @@ pub(crate) async fn recent<R: NativeRead>(io: &mut R, since_hours: f64) -> Resul
     Ok(report)
 }
 
-fn with_parser_note(recovery: String, failure: Option<culprit_plans::ParseFailure>) -> String {
+fn with_parser_note(recovery: String, failure: Option<culprit_mssql_portable::plan::XmlFailure>) -> String {
     match failure {
         Some(failure) => format!("{recovery}\n{failure}"),
         None => recovery,
@@ -138,7 +138,7 @@ pub(crate) mod tests {
         value::{Rec, Val},
     };
 
-    use culprit_plans::mssql::test_support::deadlocks::event;
+    use crate::plan_fixture::deadlocks::event;
 
     pub(crate) fn file_row(at: &str, xml: &str) -> Rec {
         Rec::of(&[

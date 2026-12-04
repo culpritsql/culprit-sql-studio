@@ -14,9 +14,8 @@ struct Case {
 }
 
 fn parse_fixture(native: &str) -> Plan {
-    use culprit_plans::admission::{BUILTIN_PLAN_FORMATS, PlanRoster};
     let roster = culprit_portable_roster::builtin_roster();
-    PlanRoster::new(&roster, BUILTIN_PLAN_FORMATS).parse(native, None, |_, _| {}).unwrap()
+    culprit_workspace::plan_io::read(native, &roster).unwrap()
 }
 fn pg_plan(root: Value) -> Plan {
     parse_fixture(&json!([{ "Plan": root, "Execution Time": 100 }]).to_string())
@@ -110,11 +109,11 @@ async fn cli_mcp_and_viewer_select_the_same_plan_operator() {
     for Case { name, plan, operator, time_share } in cases() {
         let roster = ws.roster();
         let admitted = culprit_core::engines::PlanView::resolve(&plan, roster).unwrap();
-        let view = culprit_plans::view::plan_view_resolved(admitted);
+        let view = culprit_checks::plan_presentation::plan_view_resolved(admitted).unwrap();
         let selected = if view.timed_total_ms.is_some() { view.hottest_time } else { view.hottest_cost };
         assert_eq!(selected, Some(operator), "{name}");
         let node = plan.nodes().into_iter().find(|node| node.id == operator).unwrap();
-        let cost_share = culprit_plans::insights::PlanInput::Resolved(admitted).step_share(node).unwrap();
+        let cost_share = culprit_checks::plan_presentation::PlanInput::from_view(admitted).step_share(node).unwrap();
         let op = node.op.clone();
         let mut label = op.clone();
         if let Some(object) = &node.object {

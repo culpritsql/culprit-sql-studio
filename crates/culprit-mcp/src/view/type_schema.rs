@@ -1,5 +1,6 @@
 //! A compact projection of separately timed catalog context. SQL bodies and original evidence tokens stay outside.
 use culprit_core::{
+    BuiltinPlanExt,
     engines::PlanView,
     telemetry::{MssqlCurrentTableType, MssqlCurrentTypeIndex, MssqlCurrentTypeSchema, MssqlCurrentTypeSchemaStatus},
 };
@@ -11,7 +12,7 @@ const MAX_INDEXES: usize = 4;
 const MAX_INDEX_COLUMNS: usize = 8;
 
 pub(super) fn value(view: PlanView<'_>) -> Option<Value> {
-    let words = culprit_plans::view::plan_type_schema_in(view)?;
+    let words = culprit_checks::plan_presentation::plan_view_resolved(view).ok()?.current_type_schema?;
     let schema = view.wire().mssql_facts()?.current_type_schema.as_deref()?;
     let available = schema.status == MssqlCurrentTypeSchemaStatus::Available;
     Some(json!({

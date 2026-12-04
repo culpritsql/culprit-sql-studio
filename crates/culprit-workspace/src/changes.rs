@@ -41,11 +41,9 @@ pub fn options(request: &ChangeRequest) -> CompareOptions {
 
 /// "orders: Index Seek (ix_orders) → Index Scan (ix_orders)" from Culprit's comparison of the two plans.
 fn what_differs(a: PlanView<'_>, b: PlanView<'_>, roster: &Roster) -> culprit_core::Result<Option<String>> {
-    let diff = culprit_plans::plan_diff_for_views(
-        a,
-        &t!("core.plan_diff.name.plan_a"),
-        b,
-        &t!("core.plan_diff.name.plan_b"),
+    let diff = crate::plan_io::compare(
+        (a.wire(), &t!("core.plan_diff.name.plan_a")),
+        (b.wire(), &t!("core.plan_diff.name.plan_b")),
         culprit_plans::CompareCatalogs::default(),
         roster,
     )?;

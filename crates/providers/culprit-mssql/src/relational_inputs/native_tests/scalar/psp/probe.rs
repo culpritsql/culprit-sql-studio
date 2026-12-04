@@ -112,13 +112,13 @@ impl<'a> Probe<'a> {
                 };
                 let selected = identity::bind(&captured.plans, &current, original, routing);
                 let definition = &current[selected.definition];
-                let plan = culprit_plans::mssql::parse_cached_statement(
+                let plan = culprit_checks::mssql_plan_capture::parse_cached_statement(
                     &captured.plans[selected.xml],
-                    culprit_plans::mssql::CachedInputContext {
+                    culprit_checks::mssql_plan_capture::CachedInputContext {
                         statement: &definition.fact.context,
                         module_parameters: definition.fact.module_parameters.as_ref(),
                         text: Some(&definition.original_statement),
-                        origin: culprit_plans::mssql::PlanInputOrigin::OriginalNative { read: None },
+                        origin: culprit_checks::mssql_plan_capture::PlanInputOrigin::OriginalNative { read: None },
                     },
                 )
                 .unwrap();
@@ -136,8 +136,10 @@ impl<'a> Probe<'a> {
                     skew::expected_result(bucket),
                     "neither routing nor intervention may change query semantics"
                 );
-                let plan =
-                    culprit_plans::redact_plan_in(culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap());
+                let plan = culprit_checks::plan_presentation::redact_plan_in(
+                    culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap(),
+                )
+                .unwrap();
                 Run {
                     recorded: Box::new(super::super::probe::RecordedRun {
                         plan,

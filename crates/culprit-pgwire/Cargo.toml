@@ -13,6 +13,10 @@ doctest = false
 native-test-support = []
 
 [dependencies]
+culprit-model = { path = "../culprit-model", default-features = false }
+culprit-yugabyte-portable = { path = "../engines/yugabyte/portable", default-features = false, features = ["plan-codecs"] }
+culprit-postgres-portable = { path = "../engines/postgres/portable", default-features = false, features = ["plan-codecs"] }
+culprit-portable-roster = { path = "../culprit-portable-roster", default-features = false, features = ["plan-codecs"] }
 culprit-plans.workspace = true
 culprit-core.workspace = true
 culprit-read.workspace = true
@@ -28,4 +32,3 @@ tokio-postgres-rustls.workspace = true
 webpki-roots.workspace = true
 
 [dev-dependencies]
-culprit-portable-roster = { path = "../culprit-portable-roster", default-features = false }

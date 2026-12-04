@@ -42,7 +42,6 @@ pub fn display(report: &Report) -> impl Serialize + '_ {
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
 pub struct ReportSummary {
     /// The format of the report it points to ([`culprit_core::SNAPSHOT_FORMAT`]). A summary without it, or with
     /// another, points to a report another version saved, which this one doesn't read: it is passed over as if absent.
@@ -1631,5 +1630,14 @@ mod tests {
         assert_eq!(current.counters_mut().next().unwrap().before.as_ref().map(|b| b.count), Some(10.0));
 
         fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn export_types() {
+    if let Some(dir) = std::env::var_os("TS_RS_EXPORT_DIR") {
+        let config = ts_rs::Config::new().with_out_dir(dir);
+        <ReportSummary as ts_rs::TS>::export_all(&config).unwrap();
     }
 }

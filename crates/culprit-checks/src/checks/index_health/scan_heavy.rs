@@ -2,9 +2,9 @@
 
 use super::*;
 use crate::evidence::Requirement as Evidence;
+use crate::plan_presentation::PlanInput;
 use crate::support::{check_monitoring_query, check_queries_touching};
 use culprit_core::t;
-use culprit_plans::insights::PlanInput;
 
 pub fn scan_heavy_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {

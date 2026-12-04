@@ -8,7 +8,6 @@ use crate::{connection_preview::PendingPreview, store::StoredConnection};
 /// The desktop's choices for a row in its current import preview.
 #[derive(Serialize, Deserialize, TS, Debug)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
 pub struct ImportSelection {
     pub candidate_id: String,
     pub alias: String,
@@ -94,4 +93,13 @@ fn echo_digest(candidate: &ImportCandidate) -> Option<Vec<u8>> {
 
 fn preview_changed() -> Error {
     Error::invalid(t!("engine.import.preview_changed"))
+}
+
+#[cfg(test)]
+#[test]
+fn export_types() {
+    if let Some(dir) = std::env::var_os("TS_RS_EXPORT_DIR") {
+        let config = ts_rs::Config::new().with_out_dir(dir);
+        <ImportSelection as ts_rs::TS>::export_all(&config).unwrap();
+    }
 }

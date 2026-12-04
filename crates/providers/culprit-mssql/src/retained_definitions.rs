@@ -76,13 +76,13 @@ pub(crate) fn decode_in(
     })?;
     let evidence = source.filter(|source| MssqlRelationalInputProof::supports_source(source)).and_then(|source| {
         native.payload.text().and_then(|xml| {
-            culprit_plans::mssql::original_statement_evidence(
+            culprit_checks::mssql_plan_capture::original_statement_evidence(
                 xml,
-                culprit_plans::mssql::CachedInputContext {
+                culprit_checks::mssql_plan_capture::CachedInputContext {
                     statement: &native.context,
                     module_parameters: native.module_parameters.as_ref(),
                     text: native.statement.text(),
-                    origin: culprit_plans::mssql::PlanInputOrigin::OriginalCapture { source },
+                    origin: culprit_checks::mssql_plan_capture::PlanInputOrigin::OriginalCapture { source },
                 },
             )
         })

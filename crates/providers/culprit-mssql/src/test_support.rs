@@ -141,7 +141,7 @@ pub(crate) async fn observe_metadata_execution_grant(
 #[cfg(test)]
 fn assert_plans_without_execution_grant(plans: &[String]) {
     for xml in plans {
-        culprit_plans::xml::read(xml, |document| {
+        culprit_mssql_portable::plan::xml::read(xml, |document| {
             let document = document.unwrap();
             assert_eq!(document.root_element().tag_name().name(), "ShowPlanXML");
             for node in document.descendants().filter(|node| node.is_element()) {

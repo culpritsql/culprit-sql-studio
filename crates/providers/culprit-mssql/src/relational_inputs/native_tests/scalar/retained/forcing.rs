@@ -209,7 +209,7 @@ async fn exercise(probe: &mut Probe, fixture: &OwnedSourceFixture, database: &st
     assert_eq!(identity, metadata::read(probe, &prime, Some(&identity)).await);
     assert_eq!(original.result, counterpart.result);
     assert_eq!(prime.plan.statement, original.plan.statement);
-    let pair = culprit_plans::mssql::runtime_input_pair(&original.plan, &counterpart.plan);
+    let pair = culprit_checks::mssql_plan_capture::runtime_input_pair(&original.plan, &counterpart.plan);
     let input_relation = pair.relation();
     let original_hash = original.plan.facts().query_hash.as_ref().expect("original native query hash");
     let counterpart_hash = counterpart.plan.facts().query_hash.as_ref().expect("counterpart native query hash");
@@ -231,9 +231,8 @@ async fn exercise(probe: &mut Probe, fixture: &OwnedSourceFixture, database: &st
     assert_eq!(scan.act_rows, Some(counterpart.result as f64));
     let comparison = {
         let roster = culprit_portable_roster::builtin_roster();
-        let [a, b] = culprit_plans::admission::PlanRoster::new(&roster, &[])
-            .open_pair(&original.plan, &counterpart.plan)
-            .unwrap();
+        let [a, b] =
+            culprit_checks::plan_presentation::scope(&roster).open_pair(&original.plan, &counterpart.plan).unwrap();
         culprit_plans::plan_compare::compare_native_pair_in(
             pair,
             a,
@@ -317,7 +316,7 @@ async fn forced_context(fixture: &OwnedSourceFixture, database: &str) {
     }
     let recovered = episode.retained.explain();
     assert_eq!(
-        culprit_plans::mssql::runtime_input_pair(&recovered, &episode.counterpart.plan).relation(),
+        culprit_checks::mssql_plan_capture::runtime_input_pair(&recovered, &episode.counterpart.plan).relation(),
         NativeRuntimeInputRelation::Unavailable
     );
     let captures =

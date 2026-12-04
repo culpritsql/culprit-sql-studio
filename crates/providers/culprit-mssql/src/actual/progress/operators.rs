@@ -1,6 +1,6 @@
 //! The existing selected-statement parser owns XML/semantic decisions. No runtime from cached XML is copied.
+use culprit_checks::mssql_plan_capture as mssql;
 use culprit_core::{PlanNode, dialect::GrammarProfile, telemetry::*};
-use culprit_plans::mssql;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) fn selected(

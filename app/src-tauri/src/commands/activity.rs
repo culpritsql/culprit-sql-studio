@@ -90,8 +90,9 @@ pub(crate) async fn deadlocks(
 }
 /// Deadlocks in pasted or dropped text: SQL Server .xdl XML, InnoDB status, Postgres log lines. No connection needed.
 #[tauri::command]
-pub(crate) async fn parse_deadlock(text: String) -> Result<Vec<culprit_core::Deadlock>> {
-    culprit_workspace::run_blocking(move || culprit_plans::parse_deadlocks(&text)).await
+pub(crate) async fn parse_deadlock(ws: Ws<'_>, text: String) -> Result<Vec<culprit_core::Deadlock>> {
+    let ws = ws.inner().clone();
+    culprit_workspace::run_blocking(move || culprit_workspace::plan_io::deadlocks(&text, ws.roster())).await
 }
 
 #[cfg(test)]

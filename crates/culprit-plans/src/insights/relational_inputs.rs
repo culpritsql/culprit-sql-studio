@@ -69,7 +69,7 @@ impl AccessComparison {
 
     pub(super) fn overestimated_complete_input(&self) -> bool {
         self.completed_input
-            && self.estimated >= culprit_core::plan::MISESTIMATE_MIN_ROWS
+            && self.estimated >= culprit_model::plan::MISESTIMATE_MIN_ROWS
             && self.estimated > self.actual
             && differs_materially(self.estimated, self.actual)
     }
@@ -119,7 +119,7 @@ impl AccessComparison {
 
     pub(super) fn underestimated(&self) -> bool {
         self.actual > self.estimated
-            && self.actual >= culprit_core::plan::MISESTIMATE_MIN_ROWS
+            && self.actual >= culprit_model::plan::MISESTIMATE_MIN_ROWS
             && differs_materially(self.estimated, self.actual)
     }
 
@@ -160,7 +160,7 @@ fn exact_observed_rows(rows: f64) -> bool {
 /// EOF proves only this native operator exhausted its stream. Input size additionally needs one complete serial
 /// TVP table scan, actual before-filter counts, and an enclosing path without repetition or early-stop semantics.
 fn completed_tvp_input(cx: &Cx, node: &PlanNode, accessed: f64, output: Option<f64>) -> bool {
-    use culprit_core::plan_facts::RelationalInputKind;
+    use culprit_model::plan::RelationalInputKind;
     cx.plan.kind == PlanKind::Actual
         && cx.node_ids_unique
         && node
@@ -265,7 +265,7 @@ pub(super) fn access_misestimates(cx: &Cx, output_concerns: &[Draft]) -> Vec<Dra
 fn access_concern(
     cx: &Cx,
     node: &PlanNode,
-    kind: culprit_core::plan_facts::RelationalInputKind,
+    kind: culprit_model::plan::RelationalInputKind,
     access: &AccessComparison,
 ) -> Draft {
     let input = what(node);
@@ -295,5 +295,5 @@ fn access_concern(
 fn differs_materially(left: f64, right: f64) -> bool {
     let smaller = left.min(right);
     let larger = left.max(right);
-    larger > 0.0 && (smaller == 0.0 || larger / smaller >= culprit_core::plan::MISESTIMATE_FACTOR)
+    larger > 0.0 && (smaller == 0.0 || larger / smaller >= culprit_model::plan::MISESTIMATE_FACTOR)
 }

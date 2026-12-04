@@ -130,12 +130,16 @@ async fn explicit_hydration_restores_large_native_plans_and_original_tvp_context
         assert!(native.module_parameters.is_some());
 
         {
-            let direct = culprit_plans::mssql::parse_cached_definition(native, capture.source()).unwrap();
+            let direct = culprit_checks::mssql_plan_capture::parse_cached_definition(native, capture.source()).unwrap();
             let direct_insights = {
                 let plan: &culprit_core::Plan = &direct;
                 let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
                 let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
-                culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(view))
+                culprit_checks::plan_presentation::insights_in(culprit_checks::plan_presentation::PlanInput::from_view(
+                    view,
+                ))
+                .unwrap()
+                .items
             };
             let plan = entry.plan.as_ref().unwrap();
             assert_eq!(plan.kind, PlanKind::Estimated);
@@ -470,7 +474,7 @@ async fn retained_input_completion_survives_authenticated_hydration_and_requires
         else {
             panic!()
         };
-        let direct = culprit_plans::mssql::parse_retained_definition(native, &source).unwrap();
+        let direct = culprit_checks::mssql_plan_capture::parse_retained_definition(native, &source).unwrap();
         let fixture = Fixture::new(source.clone(), records.clone()).await;
         let preview = fixture.read_families(&[EvidenceFamily::ObjectDefinitions]).await;
         assert!(!preview.is_read_complete());
@@ -797,13 +801,17 @@ async fn missing_current_metadata_withholds_optimizer_requested_index_sql_withou
         panic!()
     };
     let key = definition(&rows[0]).key.clone();
-    let direct = culprit_plans::mssql::parse_cached_definition(native, &source).unwrap();
+    let direct = culprit_checks::mssql_plan_capture::parse_cached_definition(native, &source).unwrap();
     assert!(
         {
             let plan: &culprit_core::Plan = &direct;
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
             let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
-            culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(view))
+            culprit_checks::plan_presentation::insights_in(culprit_checks::plan_presentation::PlanInput::from_view(
+                view,
+            ))
+            .unwrap()
+            .items
         }
         .iter()
         .any(|insight| insight.fix_sql.is_some())

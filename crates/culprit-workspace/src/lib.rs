@@ -981,7 +981,7 @@ impl Workspace {
         name: &str,
         sql: &str,
         indexes: &[String],
-    ) -> Result<culprit_plans::HypotheticalIndexVerification> {
+    ) -> Result<culprit_plans::HypotheticalIndexVerification<culprit_core::AnyNativePlan>> {
         self.execution_service().verify_index(name, sql, indexes).await
     }
 
@@ -1328,3 +1328,5 @@ pub use culprit_read::{
 };
 #[cfg(feature = "evidence")]
 mod warehouse_connections;
+
+pub mod plan_io;

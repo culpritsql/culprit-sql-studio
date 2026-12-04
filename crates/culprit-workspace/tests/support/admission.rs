@@ -22,7 +22,7 @@ pub(crate) fn admit_report(report: &Report) -> ResolvedReport<'_> {
 }
 
 pub(crate) fn admit_plan(plan: &Plan) -> PlanView<'_> {
-    culprit_plans::admission::PlanRoster::new(fixture_roster(), &[]).open(plan).unwrap()
+    culprit_core::engines::PlanView::resolve(plan, fixture_roster()).unwrap()
 }
 
 pub(crate) fn analyze_fixture(snapshot: Snapshot) -> Report {
@@ -37,11 +37,9 @@ pub(crate) fn fixture_plan_diff(
     after: &Plan,
     after_name: &str,
 ) -> culprit_plans::PlanDiff {
-    culprit_plans::plan_diff_for_views(
-        admit_plan(before),
-        before_name,
-        admit_plan(after),
-        after_name,
+    culprit_workspace::plan_io::compare(
+        (admit_plan(before).wire(), before_name),
+        (admit_plan(after).wire(), after_name),
         culprit_plans::CompareCatalogs::default(),
         fixture_roster(),
     )
@@ -55,7 +53,14 @@ pub(crate) fn fixture_plan_file(
     options: &culprit_core::export::ExportOptions,
     exported_at: &str,
 ) -> culprit_core::Result<culprit_core::export::ExportFile> {
-    culprit_plans::export::export_plan_in(admit_plan(plan), title, format, options, exported_at)
+    culprit_plans::export_plan_in(
+        admit_plan(plan).wire(),
+        title,
+        format,
+        options,
+        exported_at,
+        culprit_workspace::plan_io::scope(crate::support::fixture_roster()),
+    )
 }
 
 pub(crate) fn fixture_diff_file(
@@ -66,28 +71,29 @@ pub(crate) fn fixture_diff_file(
     exported_at: &str,
 ) -> culprit_core::Result<culprit_core::export::ExportFile> {
     culprit_plans::export::export_diff_in(
-        (admit_plan(before), before_name),
-        (admit_plan(after), after_name),
+        (before, before_name),
+        (after, after_name),
         culprit_plans::CompareCatalogs::default(),
         format,
         options,
         exported_at,
-        fixture_roster(),
+        culprit_workspace::plan_io::scope(fixture_roster()),
     )
 }
 
 pub(crate) fn parse_plan_fixture(text: &str) -> culprit_core::Result<Plan> {
-    use culprit_plans::admission::{BUILTIN_PLAN_FORMATS, PlanReadError, PlanRoster};
-    PlanRoster::new(fixture_roster(), BUILTIN_PLAN_FORMATS)
-        .parse(text, None, |_, _| {})
-        .map_err(PlanReadError::into_error)
+    culprit_workspace::plan_io::read(text, fixture_roster()).map_err(PlanReadError::into_error)
 }
 
 pub(crate) fn parse_native_plan_fixture(text: &str, engine: EngineId) -> culprit_core::Result<Plan> {
-    use culprit_plans::admission::{BUILTIN_PLAN_FORMATS, PlanReadError, PlanRoster};
-    PlanRoster::new(fixture_roster(), BUILTIN_PLAN_FORMATS)
-        .parse_retained(text, fixture_engine(engine), |_, _| {})
-        .map_err(PlanReadError::into_error)
+    culprit_plans::read_plan_in(
+        text,
+        culprit_plans::PlanSource::Retained(&(fixture_engine(engine)).id()),
+        false,
+        culprit_workspace::plan_io::scope(fixture_roster()),
+        |_, _| {},
+    )
+    .map_err(PlanReadError::into_error)
 }
 
 #[cfg(test)]

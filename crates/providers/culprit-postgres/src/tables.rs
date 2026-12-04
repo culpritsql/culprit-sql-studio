@@ -9,9 +9,9 @@
 
 use std::collections::HashMap;
 
+use crate::native_plan::{guessed_selectivity, parameter_guess};
 use crate::read::QueryRead;
 use culprit_core::{NodeKind, Plan, PlanNode, t};
-use culprit_plans::postgres::{guessed_selectivity, parameter_guess};
 
 type TableKey = (Option<String>, String);
 
@@ -183,7 +183,7 @@ mod tests {
     fn measured_rows_withdraw_saved_generic_pruning_and_default_guess_annotations() {
         let json = r#"[{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders","Schema":"public",
             "Plan Rows":10,"Total Cost":100,"Filter":"(created_at > $1)"}}]"#;
-        let mut plan = culprit_plans::postgres::parse(json, PlanKind::Generic, None).unwrap();
+        let mut plan = crate::native_plan::parse(json, PlanKind::Generic, None).unwrap();
         plan.edit_portable(|plan_fields| {
             apply(&mut plan_fields.root, &sizes(&[("public", "orders", 100000.0, true)]), true);
             Ok(())
@@ -226,7 +226,7 @@ mod tests {
         let roster = culprit_portable_roster::builtin_roster();
         let json = r#"[{"Plan": {"Node Type": "Seq Scan", "Relation Name": "orders", "Schema": "public",
             "Plan Rows": 5, "Total Cost": 4500.0, "Filter": "(customer_id = $1)"}}]"#;
-        let mut plan = culprit_plans::postgres::parse(json, PlanKind::Generic, Some("SELECT 1")).unwrap();
+        let mut plan = crate::native_plan::parse(json, PlanKind::Generic, Some("SELECT 1")).unwrap();
         plan.edit_portable(|plan_fields| {
             apply(&mut plan_fields.root, &sizes(&[("public", "orders", 2_000_000.0, false)]), false);
             Ok(())
@@ -235,9 +235,12 @@ mod tests {
         assert_eq!(plan.root.table_rows, Some(2_000_000.0));
         assert_eq!(plan.root.rows_read, Some(2_000_000.0));
         // And the plan's insights now see a scan that throws almost everything away.
-        let found = culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(
-            culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap(),
-        ));
+        let found =
+            culprit_checks::plan_presentation::insights_in(culprit_checks::plan_presentation::PlanInput::from_view(
+                culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap(),
+            ))
+            .unwrap()
+            .items;
         assert!(
             found.iter().any(|i| i.rule.as_str() == "scan-filter"),
             "{:?}",
@@ -255,7 +258,7 @@ mod tests {
              "Total Cost": 4500.0, "Filter": "(tenant_id = $1)"},
             {"Node Type": "Seq Scan", "Relation Name": "events_2026_10", "Schema": "public", "Plan Rows": 5,
              "Total Cost": 4500.0, "Filter": "(tenant_id = $1)"}]}}]"#;
-        let mut plan = culprit_plans::postgres::parse(json, PlanKind::Generic, Some("SELECT 1")).unwrap();
+        let mut plan = crate::native_plan::parse(json, PlanKind::Generic, Some("SELECT 1")).unwrap();
         let known =
             sizes(&[("public", "events_2026_09", 2_000_000.0, true), ("public", "events_2026_10", 1_500_000.0, true)]);
         plan.edit_portable(|plan_fields| {
@@ -268,9 +271,12 @@ mod tests {
             assert_eq!(scan.rows_read, None);
             assert!(scan.props.contains_key("Partition Pruning"));
         }
-        let found = culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(
-            culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap(),
-        ));
+        let found =
+            culprit_checks::plan_presentation::insights_in(culprit_checks::plan_presentation::PlanInput::from_view(
+                culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap(),
+            ))
+            .unwrap()
+            .items;
         assert!(
             !found.iter().any(|i| i.rule.as_str() == "scan-filter"),
             "{:?}",
@@ -278,7 +284,7 @@ mod tests {
         );
 
         // A UNION ALL of two plain tables is an Append too; its scans do read their tables.
-        let mut plan = culprit_plans::postgres::parse(json, PlanKind::Generic, Some("SELECT 1")).unwrap();
+        let mut plan = crate::native_plan::parse(json, PlanKind::Generic, Some("SELECT 1")).unwrap();
         let tables = sizes(&[
             ("public", "events_2026_09", 2_000_000.0, false),
             ("public", "events_2026_10", 1_500_000.0, false),
@@ -295,7 +301,7 @@ mod tests {
     fn a_range_on_a_parameter_is_a_guess_in_a_generic_plan() {
         let json = r#"[{"Plan": {"Node Type": "Seq Scan", "Relation Name": "orders", "Schema": "public",
             "Plan Rows": 5, "Total Cost": 4500.0, "Filter": "(created_at > ($1)::timestamp with time zone)"}}]"#;
-        let mut plan = culprit_plans::postgres::parse(json, PlanKind::Generic, Some("SELECT 1")).unwrap();
+        let mut plan = crate::native_plan::parse(json, PlanKind::Generic, Some("SELECT 1")).unwrap();
         plan.edit_portable(|plan_fields| {
             apply(&mut plan_fields.root, &sizes(&[("public", "orders", 2_000_000.0, false)]), false);
             Ok(())
@@ -318,7 +324,7 @@ mod tests {
 
         let json = r#"[{"Plan": {"Node Type": "Seq Scan", "Relation Name": "orders", "Schema": "public",
             "Plan Rows": 277777, "Total Cost": 4500.0, "Filter": "(orders.created_at > (now() - $1))"}}]"#;
-        let mut plan = culprit_plans::postgres::parse(json, PlanKind::Generic, Some("SELECT 1")).unwrap();
+        let mut plan = crate::native_plan::parse(json, PlanKind::Generic, Some("SELECT 1")).unwrap();
         plan.edit_portable(|plan_fields| {
             apply(&mut plan_fields.root, &sizes(&[("public", "orders", 2_000_000.0, false)]), false);
             Ok(())
@@ -336,7 +342,7 @@ mod tests {
             "Total Cost": 70.54, "Plan Rows": 10, "Recheck Cond": "((id)::text = ANY ($1))", "Plans": [
               {"Node Type": "Bitmap Index Scan", "Index Name": "PK_apps", "Total Cost": 38.90, "Plan Rows": 10,
                "Index Cond": "((id)::text = ANY ($1))"}]}}]"#;
-        let mut plan = culprit_plans::postgres::parse(json, PlanKind::Generic, Some("SELECT 1")).unwrap();
+        let mut plan = crate::native_plan::parse(json, PlanKind::Generic, Some("SELECT 1")).unwrap();
         plan.edit_portable(|plan_fields| {
             apply(&mut plan_fields.root, &sizes(&[("public", "apps", 6_285.0, false)]), false);
             Ok(())
@@ -347,13 +353,13 @@ mod tests {
         assert!(plan.root.facts().selectivity_guess.is_some());
         let roster = culprit_portable_roster::builtin_roster();
         let view = culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap();
-        let admitted = culprit_plans::insights::PlanInput::Resolved(view);
+        let admitted = culprit_checks::plan_presentation::PlanInput::from_view(view);
         assert_eq!(admitted.step_share(index_scan), None);
         assert_eq!(admitted.step_share(&plan.root), None);
         // An equality on a parameter is estimated from statistics: no mark.
         let json = r#"[{"Plan": {"Node Type": "Index Scan", "Relation Name": "apps", "Schema": "public",
             "Index Name": "PK_apps", "Total Cost": 8.3, "Plan Rows": 1, "Index Cond": "((id)::text = $1)"}}]"#;
-        let mut plan = culprit_plans::postgres::parse(json, PlanKind::Generic, Some("SELECT 1")).unwrap();
+        let mut plan = crate::native_plan::parse(json, PlanKind::Generic, Some("SELECT 1")).unwrap();
         plan.edit_portable(|plan_fields| {
             apply(&mut plan_fields.root, &sizes(&[("public", "apps", 6_285.0, false)]), false);
             Ok(())
@@ -367,7 +373,7 @@ mod tests {
     fn a_guess_note_never_promises_an_index_the_table_lacks() {
         let json = r#"[{"Plan": {"Node Type": "Seq Scan", "Relation Name": "orders", "Schema": "public",
             "Plan Rows": 10000, "Total Cost": 45000.0, "Filter": "((o.note)::text ~~ $1)"}}]"#;
-        let saved = culprit_plans::postgres::parse(json, PlanKind::Generic, Some("SELECT 1")).unwrap();
+        let saved = crate::native_plan::parse(json, PlanKind::Generic, Some("SELECT 1")).unwrap();
         // The size and index columns a scan's lookup (`fill`) finds for the table.
         let note = |plan: &Plan, indexed: &[&str]| {
             let mut plan = plan.clone();
@@ -392,7 +398,7 @@ mod tests {
         let json = r#"[{"Plan": {"Node Type": "Seq Scan", "Relation Name": "orders", "Schema": "public",
             "Plan Rows": 1111, "Total Cost": 45000.0,
             "Filter": "((o.total >= $3) AND (o.customer_id > $4) AND ((o.id % $1) = $2))"}}]"#;
-        let saved = culprit_plans::postgres::parse(json, PlanKind::Generic, Some("SELECT 1")).unwrap();
+        let saved = crate::native_plan::parse(json, PlanKind::Generic, Some("SELECT 1")).unwrap();
         let text = note(&saved, &["id"]);
         assert!(!text.contains("use an index"), "{text}");
     }
@@ -417,11 +423,13 @@ mod tests {
              "Sort Key": ["note"], "Plans": [
               {"Node Type": "Seq Scan", "Relation Name": "orders", "Schema": "public", "Plan Rows": 277777,
                "Total Cost": 30000.0, "Filter": "(orders.created_at > (now() - $1))"}]}]}}]"#;
-        let mut plan = culprit_plans::postgres::parse(json, PlanKind::Generic, Some("SELECT 1")).unwrap();
+        let mut plan = crate::native_plan::parse(json, PlanKind::Generic, Some("SELECT 1")).unwrap();
         let rules = |plan: &culprit_core::Plan| {
-            culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(
+            culprit_checks::plan_presentation::insights_in(culprit_checks::plan_presentation::PlanInput::from_view(
                 culprit_core::engines::PlanView::resolve(plan, &roster).unwrap(),
             ))
+            .unwrap()
+            .items
             .into_iter()
             .map(|i| i.rule.as_str().to_owned())
             .collect::<Vec<_>>()
@@ -447,7 +455,7 @@ mod tests {
         let index = format!("{guess}with a real value the planner may well use an index instead.");
         let json = r#"[{"Plan": {"Node Type": "Seq Scan", "Relation Name": "orders", "Schema": "public",
             "Plan Rows": 10000, "Total Cost": 45000.0, "Filter": "((o.note)::text ~~ $1)"}}]"#;
-        let saved = culprit_plans::postgres::parse(json, PlanKind::Generic, Some("SELECT 1")).unwrap();
+        let saved = crate::native_plan::parse(json, PlanKind::Generic, Some("SELECT 1")).unwrap();
         assert_eq!(parameter_guess(&saved.root).map(|s| s.to_string()), Some(step.clone()));
         let said = |indexed: Option<&[&str]>, partition: bool, under_append: bool| {
             let mut plan = saved.clone();

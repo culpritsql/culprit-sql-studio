@@ -4,14 +4,14 @@ use crate::fixture_admission::parse_plan_fixture as parse_plan;
 use culprit_core::engine_ids;
 use culprit_core::{ErrorCode, NodeKind, Plan, PlanKind, PlanNode};
 use culprit_plans::ChangeKind;
-use culprit_plans::{PlanFormat, decode, detect};
+use culprit_plans::decode;
 mod hash_build;
 mod native_inputs;
 
 #[test]
 fn native_docdb_plans_are_imported_as_yugabyte_with_total_rows_and_native_metrics() {
     let text = include_str!("../../providers/culprit-yugabyte/tests/data/loops.json");
-    assert_eq!(detect(text), Some(PlanFormat::YugabyteJson));
+    assert_eq!(detect(text), Some("yugabyte-json"));
     let plan = parse_plan(text).unwrap();
     assert_eq!(plan.engine, engine_ids::YUGABYTE);
     assert_eq!(plan.kind, PlanKind::Actual);
@@ -30,7 +30,7 @@ fn a_saved_plan_missing_required_facts_reports_the_shape_error() {
     let mut older = serde_json::to_value(&plan).unwrap();
     older["root"].as_object_mut().unwrap().remove("facts");
     let text = serde_json::to_string(&older).unwrap();
-    assert_eq!(detect(&text), Some(PlanFormat::Culprit));
+    assert_eq!(detect(&text), Some("culprit"));
     let refused = parse_plan(&text).unwrap_err();
     assert_eq!(refused.code, ErrorCode::InvalidInput);
     assert!(
@@ -54,7 +54,7 @@ fn ops(plan: &Plan) -> Vec<String> {
 #[test]
 fn reads_sql_server_plans() {
     let text = fixture("mssql-seek.sqlplan");
-    assert_eq!(detect(&text), Some(PlanFormat::ShowplanXml));
+    assert_eq!(detect(&text), Some("showplan-xml"));
     let plan = parse_plan(&text).unwrap();
     assert_eq!(plan.engine, engine_ids::MSSQL);
     assert_eq!(plan.kind, PlanKind::Estimated);
@@ -75,12 +75,7 @@ fn reads_sqlplan_files_saved_as_utf16() {
     bytes.extend(declared.encode_utf16().flat_map(u16::to_le_bytes));
     let decoded = decode(&bytes).unwrap();
     assert!(decoded.as_str().starts_with("<?xml version=\"1.0\" encoding=\"utf-8\"?>"));
-    let plan = decoded
-        .parse_in(&culprit_plans::admission::PlanRoster::new(
-            crate::fixture_admission::fixture_roster(),
-            culprit_plans::admission::BUILTIN_PLAN_FORMATS,
-        ))
-        .unwrap();
+    let plan = decoded.parse_in(culprit_workspace::plan_io::scope(crate::fixture_admission::fixture_roster())).unwrap();
     assert!(plan.nodes().iter().any(|n| n.op == "Index Scan"));
     assert_eq!(decode(b"\xEF\xBB\xBFhello").unwrap().as_str(), "hello");
     assert_eq!(decode(&[0xC3, 0x28]).unwrap_err().code, ErrorCode::InvalidInput);
@@ -111,7 +106,7 @@ fn never_resolves_xml_entities() {
 #[test]
 fn reads_postgres_json_and_psql_wrapped_json() {
     let text = fixture("pg-index.json");
-    assert_eq!(detect(&text), Some(PlanFormat::PostgresJson));
+    assert_eq!(detect(&text), Some("postgres-json"));
     let plan = parse_plan(&text).unwrap();
     assert_eq!(plan.engine, engine_ids::POSTGRES);
     assert_eq!(plan.kind, PlanKind::Estimated);
@@ -137,7 +132,7 @@ fn reads_postgres_json_and_psql_wrapped_json() {
 #[test]
 fn reads_postgres_text_explain_analyze() {
     let text = fixture("pg-analyze.txt");
-    assert_eq!(detect(&text), Some(PlanFormat::PostgresText));
+    assert_eq!(detect(&text), Some("postgres-text"));
     let plan = parse_plan(&text).unwrap();
     assert_eq!(plan.kind, PlanKind::Actual);
     assert_eq!(ops(&plan), ["Limit", "Nested Loop", "Index Scan", "Memoize", "Index Scan"]);
@@ -181,7 +176,7 @@ fn reads_mysql_json_tree_and_version_2() {
     assert!(v1.nodes().iter().any(|n| n.index.as_deref() == Some("ix_orders_status_created")));
 
     let v2_text = fixture("mysql-v2.json");
-    assert_eq!(detect(&v2_text), Some(PlanFormat::MysqlJson));
+    assert_eq!(detect(&v2_text), Some("mysql-json"));
     let v2 = parse_plan(&v2_text).unwrap();
     assert_eq!(v2.kind, PlanKind::Estimated);
     let orders = v2.nodes().into_iter().find(|n| n.index.as_deref() == Some("ix_orders_status_created")).unwrap();
@@ -194,7 +189,7 @@ fn reads_mysql_json_tree_and_version_2() {
 
     let tree = fixture("mysql-tree-g.txt");
     assert!(tree.contains("EXPLAIN: ->"));
-    assert_eq!(detect(&tree), Some(PlanFormat::MysqlTree));
+    assert_eq!(detect(&tree), Some("mysql-tree"));
     let tree = parse_plan(&tree).unwrap();
     assert_eq!(tree.kind, PlanKind::Estimated);
     assert_eq!(ops(&tree), ops(&analyze));
@@ -206,7 +201,7 @@ fn round_trips_culprit_json() {
     let mut exported = serde_json::to_value(&plan).unwrap();
     exported["root"]["children"][0]["id"] = serde_json::json!(0);
     let text = exported.to_string();
-    assert_eq!(detect(&text), Some(PlanFormat::Culprit));
+    assert_eq!(detect(&text), Some("culprit"));
     let back = parse_plan(&text).unwrap();
     let ids: Vec<u32> = back.nodes().iter().map(|n| n.id).collect();
     assert_eq!(ids, (0..ids.len() as u32).collect::<Vec<_>>());
@@ -222,7 +217,7 @@ fn reads_the_sqlite_shells_plans() {
     let list = "id|parent|notused|detail\n2|0|0|SCAN o\n9|0|0|USE TEMP B-TREE FOR ORDER BY\n";
     let rows = list.split_once('\n').unwrap().1;
     for text in [tree, list, rows] {
-        assert_eq!(detect(text), Some(PlanFormat::SqliteText), "{text}");
+        assert_eq!(detect(text), Some("sqlite-text"), "{text}");
         let plan = parse_plan(text).unwrap_or_else(|e| panic!("{text}: {}", e.message));
         assert_eq!(plan.engine, engine_ids::SQLITE);
         assert_eq!(plan.root.children.len(), 2, "{text}");
@@ -326,3 +321,11 @@ fn the_demo_scan_carries_its_plans_as_todays_parsers_read_them() {
 }
 
 mod reopen;
+
+fn detect(text: &str) -> Option<&'static str> {
+    let scope = culprit_workspace::plan_io::scope(crate::fixture_admission::fixture_roster());
+    culprit_plans::detect_in(text, culprit_plans::PlanSource::Detect, true, scope)
+        .ok()
+        .flatten()
+        .map(|format| format.tag)
+}

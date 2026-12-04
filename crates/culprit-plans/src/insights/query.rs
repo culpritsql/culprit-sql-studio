@@ -1,87 +1,7 @@
 //! Plan insights about how a statement is written: predicates an index can't use, conversions, joins, loops and
 //! functions the plan runs row by row.
 
-use culprit_core::engines::ids;
-
 use super::*;
-
-pub(super) fn implicit_conversion(cx: &Cx) -> Vec<Draft> {
-    let Some(evidence) = conversion_evidence_in(cx.input) else { return Vec::new() };
-    let node = evidence.node();
-    let text = evidence.expression();
-    let effect = evidence.effect();
-    let blocks_seek = evidence.blocks_seek();
-    let column = Some(evidence.column().to_string());
-    let target = Some(evidence.target().to_string());
-    let advice = MismatchAdvice::from_evidence(&evidence);
-    let impact = node.map_or(0.05, |n| cx.share(n));
-    let mut d = Draft::new(
-        MssqlPlanRule::ImplicitConversion.id(),
-        InsightArea::Query,
-        impact,
-        node.map(|n| vec![n.id]).unwrap_or_default(),
-    );
-    // The column and the type it is converted to, where the plan names them.
-    let (named, col) = (known(column.is_some()), column.clone().unwrap_or_default());
-    let (typed, to) = (known(target.is_some()), target.clone().unwrap_or_default());
-    let expression = format::predicate(text);
-    if blocks_seek {
-        d.floor = Severity::Medium;
-        d.title = t!("insight.implicit_conversion.title.blocks_seek", named = named, column = &col);
-        d.detail = t!(
-            "insight.implicit_conversion.detail.blocks_seek",
-            named = named,
-            column = &col,
-            typed = typed,
-            target = &to,
-            expression = &expression
-        );
-    } else if let Some(title) = effect.warning_title(&col) {
-        d.cap = Severity::Low;
-        d.title = title;
-        d.detail = format!(
-            "{} {}",
-            advice.summary().unwrap_or_else(|| t!(
-                "insight.implicit_conversion.detail.warning",
-                column = &col,
-                target = &to,
-                expression = &expression
-            )),
-            effect.consequence().expect("a neutral native warning retains its qualified consequence")
-        );
-    } else if effect == ConversionEffect::Estimates {
-        d.cap = Severity::Low;
-        d.title = t!("insight.implicit_conversion.title.estimates", named = named, column = &col);
-        d.detail = t!(
-            "insight.implicit_conversion.detail.estimates",
-            named = named,
-            column = &col,
-            typed = typed,
-            target = &to,
-            expression = &expression
-        );
-    } else {
-        d.cap = Severity::Low;
-        d.title = t!("insight.implicit_conversion.title.per_row", named = named, column = &col);
-        d.detail = t!(
-            "insight.implicit_conversion.detail.per_row",
-            named = named,
-            column = &col,
-            typed = typed,
-            target = &to,
-            expression = &expression
-        );
-    }
-    d.fix = advice.fix(column.as_deref(), target.as_deref());
-    d.verify = advice.verification().unwrap_or_else(|| {
-        if blocks_seek {
-            t!("insight.implicit_conversion.verify_seek")
-        } else {
-            t!("insight.implicit_conversion.verify", named = named, column = &col)
-        }
-    });
-    vec![d]
-}
 
 pub(super) fn non_sargable(cx: &Cx) -> Vec<Draft> {
     let mut out = Vec::new();
@@ -131,24 +51,7 @@ pub(super) fn non_sargable(cx: &Cx) -> Vec<Draft> {
         } else if cast {
             t!("insight.non_sargable.fix.cast", column = &col)
         } else {
-            match cx.engine().as_str() {
-                "yugabyte" => {
-                    t!("insight.non_sargable.fix.yugabyte", column = &col, table = &leaf, function = &lower)
-                }
-                "postgres" => {
-                    t!("insight.non_sargable.fix.postgres", column = &col, table = &leaf, function = &lower)
-                }
-                "mysql" if is_mariadb(cx.plan) => {
-                    t!("insight.non_sargable.fix.mariadb", column = &col, function = &func)
-                }
-                "mysql" => t!("insight.non_sargable.fix.mysql", column = &col, table = &leaf, function = &lower),
-                "mssql" => t!("insight.non_sargable.fix.mssql", column = &col, function = &func),
-                "clickhouse" => t!("core.engines.clickhouse.sort_key"),
-                "sqlite" => {
-                    t!("insight.non_sargable.fix.sqlite", column = &col, table = &leaf, function = &lower)
-                }
-                _ => continue,
-            }
+            t!("insight.non_sargable.fix.cast", column = &col)
         };
         d.verify = t!("insight.non_sargable.verify", table = &leaf, column = &col);
         out.push(d);
@@ -178,31 +81,7 @@ pub(super) fn leading_wildcard(cx: &Cx) -> Vec<Draft> {
             rows = format::count(read),
             kept = format::percent(filter_keeps(cx, n).unwrap_or(1.0))
         );
-        d.fix = match cx.engine().as_str() {
-            "yugabyte" => t!("insight.leading_wildcard.fix.yugabyte"),
-            "postgres" => t!("insight.leading_wildcard.fix.postgres", named = named, column = &col),
-            "mssql" => t!("insight.leading_wildcard.fix.mssql", named = named, column = &col),
-            "mysql" => t!("insight.leading_wildcard.fix.mysql"),
-            "clickhouse" => t!("core.engines.clickhouse.sort_key"),
-            "sqlite" => t!("insight.leading_wildcard.fix.sqlite"),
-            _ => continue,
-        };
-        let facts = n.facts();
-        let kind = facts.table_kind.as_deref();
-        // An index needs the column the pattern is on: none to create where the filter doesn't name it.
-        let trigram = cx.engine() == ids::POSTGRES && kind != Some("timescale-unresolved");
-        d.fix_sql = column.filter(|_| trigram).and_then(|column| {
-            let column = culprit_core::plan::SqlIdent::new(column).ok()?;
-            let target = cx.input.qualified(actionable_relation(n)?)?;
-            let column = column.as_str();
-            let concurrently = if matches!(kind, Some("hypertable" | "timescale-chunk")) { "" } else { " CONCURRENTLY" };
-            Some(format!(
-                "CREATE EXTENSION IF NOT EXISTS pg_trgm;\nCREATE INDEX{concurrently} {}\n    ON {} USING gin ({} gin_trgm_ops);",
-                cx.input.dialect().quote(&format!("ix_{}_{}_trgm", leaf.to_ascii_lowercase(), column.to_ascii_lowercase())),
-                target,
-                cx.input.dialect().quote(column)
-            ))
-        });
+        d.fix = t!("core.redact.plan.index_context");
         d.verify = t!("insight.leading_wildcard.verify", table = &leaf);
         out.push(d);
     }
@@ -221,7 +100,7 @@ pub(super) fn cross_joins(cx: &Cx) -> Vec<u32> {
             n.op == "Nested Loop"
                 && !matches!(
                     n.facts().join_kind,
-                    Some(culprit_core::plan::PlanJoinKind::Semi | culprit_core::plan::PlanJoinKind::Anti)
+                    Some(culprit_model::plan::PlanJoinKind::Semi | culprit_model::plan::PlanJoinKind::Anti)
                 )
                 && n.children.len() == 2
         }) {
@@ -238,14 +117,12 @@ pub(super) fn cross_joins(cx: &Cx) -> Vec<u32> {
             }
         }
     }
-    if cx.engine() == ids::MYSQL {
-        ids.extend(
-            cx.nodes
-                .iter()
-                .filter(|n| n.facts().join_buffer.is_some() && n.predicate.is_none() && n.seek_predicate.is_none())
-                .map(|n| n.id),
-        );
-    }
+    ids.extend(
+        cx.nodes
+            .iter()
+            .filter(|n| n.facts().join_buffer.is_some() && n.predicate.is_none() && n.seek_predicate.is_none())
+            .map(|n| n.id),
+    );
     ids
 }
 
@@ -256,9 +133,8 @@ pub(super) fn not_in_work<'a>(cx: &Cx<'a>, n: &'a PlanNode) -> Option<Vec<&'a Pl
     let statement = cx.statement();
     // The same plan shapes come from NOT EXISTS under an OR; when the statement is known, it must say NOT IN.
     let says_not_in = statement.is_empty() || statement.contains("not in");
-    match cx.engine().as_str() {
-        // EXPLAIN QUERY PLAN shows no per-row work to weigh.
-        "mssql" => {
+    match () {
+        () if n.facts().join_kind == Some(culprit_model::PlanJoinKind::Anti) => {
             let spools: Vec<&PlanNode> = n
                 .children
                 .iter()
@@ -266,10 +142,13 @@ pub(super) fn not_in_work<'a>(cx: &Cx<'a>, n: &'a PlanNode) -> Option<Vec<&'a Pl
                 .filter(|c| c.op == "Row Count Spool")
                 .collect();
             // NOT EXISTS gets the same spool under an anti semi join (a correlated condition the inner side can't use).
-            (n.facts().join_kind == Some(culprit_core::plan::PlanJoinKind::Anti) && !spools.is_empty() && says_not_in)
+            (n.facts().join_kind == Some(culprit_model::plan::PlanJoinKind::Anti) && !spools.is_empty() && says_not_in)
                 .then_some(spools)
         }
-        "postgres" | "yugabyte" => {
+        () if n.children.iter().any(|child| {
+            child.facts().parent_relationship == Some(culprit_model::plan::PlanParentRelationship::SubPlan)
+        }) =>
+        {
             let l = n.predicate.as_deref()?.to_ascii_lowercase();
             let per_row = l.contains("not (") && l.contains("subplan") && !l.contains("hashed subplan");
             let subplans: Vec<&PlanNode> = n
@@ -278,20 +157,19 @@ pub(super) fn not_in_work<'a>(cx: &Cx<'a>, n: &'a PlanNode) -> Option<Vec<&'a Pl
                 .filter(|c| {
                     matches!(
                         c.facts().parent_relationship.as_ref(),
-                        Some(culprit_core::PlanParentRelationship::SubPlan)
+                        Some(culprit_model::plan::PlanParentRelationship::SubPlan)
                     )
                 })
                 .collect();
             (per_row && says_not_in).then_some(subplans)
         }
-        "mysql" => {
+        () => {
             let l = n.predicate.as_deref()?.to_ascii_lowercase();
             let negated = l.contains("<not>(<in_optimizer>") || l.contains("not(<in_optimizer>");
             // `<exists>` is the subquery run for each row; `<materialize>` is built once and looked up.
             let per_row = negated && l.contains("<exists>") && !l.contains("<materialize>");
             (per_row && says_not_in && n.facts().anti_join != Some(true)).then(|| n.children.iter().collect())
         }
-        _ => None,
     }
 }
 
@@ -305,85 +183,17 @@ pub(super) fn not_in(cx: &Cx) -> Vec<Draft> {
         let mut nodes = vec![n.id];
         nodes.extend(work.iter().map(|w| w.id));
         let mut d = Draft::new(PortablePlanRule::NotIn.id(), InsightArea::Query, impact, nodes);
-        d.title = match cx.engine().as_str() {
-            "mssql" => t!("insight.not_in.title.mssql"),
-            "postgres" | "yugabyte" => t!("insight.not_in.title.postgres"),
-            "sqlite" => t!("insight.not_in.title.sqlite"),
-            "mysql" => t!("insight.not_in.title.mysql"),
-            _ => continue,
-        };
-        d.detail = match cx.engine().as_str() {
-            "mssql" => t!("insight.not_in.detail.mssql", op = &n.op),
-            "postgres" | "yugabyte" => t!("insight.not_in.detail.postgres"),
-            "sqlite" => t!("insight.not_in.detail.sqlite"),
-            "mysql" => t!("insight.not_in.detail.mysql"),
-            _ => continue,
+        (d.title, d.detail) = if n.facts().join_kind == Some(culprit_model::PlanJoinKind::Anti) {
+            (t!("insight.not_in.title.mssql"), t!("insight.not_in.detail.mssql", op = &n.op))
+        } else if work.iter().any(|child| {
+            child.facts().parent_relationship == Some(culprit_model::plan::PlanParentRelationship::SubPlan)
+        }) {
+            (t!("insight.not_in.title.postgres"), t!("insight.not_in.detail.postgres"))
+        } else {
+            (t!("insight.not_in.title.mysql"), t!("insight.not_in.detail.mysql"))
         };
         d.fix = t!("insight.not_in.fix");
         d.verify = t!("insight.not_in.verify");
-        out.push(d);
-    }
-    out
-}
-
-pub(super) fn scalar_udf(cx: &Cx) -> Vec<Draft> {
-    if cx.engine() != ids::MSSQL {
-        return Vec::new();
-    }
-    let blocks_parallel =
-        cx.plan.facts().parallelism_blocker.as_deref() == Some("TSQLUserDefinedFunctionsNotParallelizable");
-    let mut out = Vec::new();
-    // Time spent in scalar functions, measured apart from the plan's costs (SQL Server 2016 SP2+ actual plans).
-    let measured = match (cx.plan.facts().udf_elapsed_ms, elapsed_ms(cx.plan)) {
-        (Some(udf), Some(total)) if total > 0.0 => Some((udf, (udf / total).min(1.0))),
-        _ => None,
-    };
-    for n in cx.nodes.iter().filter(|n| !n.facts().user_functions.is_empty()) {
-        let names = n.facts().user_functions.join(", ");
-        // In a seek's keys a function is worked out once per seek, not per row.
-        let in_seek = n.facts().functions_in_seek_only == Some(true);
-        let calls = if in_seek { n.runs() } else { rows_out(n).max(n.children.first().map_or(0.0, rows_out)) };
-        // The plan's costs leave the function's body out, so its own share says little: the measured time does, and
-        // without it the number of calls is the evidence.
-        let impact = measured.map_or_else(|| cx.share(n), |(_, share)| share);
-        let mut d = Draft::new(MssqlPlanRule::ScalarUdf.id(), InsightArea::Query, impact, vec![n.id]);
-        if measured.is_none() && calls >= MANY_ROWS {
-            d.floor = Severity::Medium;
-        }
-        d.title = if in_seek {
-            t!("insight.scalar_udf.title.per_seek", names = &names, n = calls, calls = format::count(calls))
-        } else {
-            t!("insight.scalar_udf.title.per_row", names = &names, n = calls, calls = format::count(calls))
-        };
-        d.detail = [
-            if blocks_parallel {
-                t!("insight.scalar_udf.detail.per_row_serial")
-            } else {
-                t!("insight.scalar_udf.detail.per_row")
-            },
-            match measured {
-                Some((ms, share)) => t!(
-                    "insight.scalar_udf.detail.measured",
-                    time = format::duration(ms),
-                    share = format::percent(share)
-                ),
-                None => t!("insight.scalar_udf.detail.unmeasured"),
-            },
-        ]
-        .join(" ");
-        d.fix = t!("insight.scalar_udf.fix");
-        d.verify = t!("insight.scalar_udf.verify");
-        out.push(d);
-    }
-    if out.is_empty() && blocks_parallel {
-        let mut d = Draft::new(MssqlPlanRule::ScalarUdf.id(), InsightArea::Query, 0.1, vec![cx.plan.root.id]);
-        d.fixed_weight = true;
-        d.subtree = true;
-        d.floor = Severity::Medium;
-        d.title = t!("insight.scalar_udf.serial.title");
-        d.detail = t!("insight.scalar_udf.serial.detail");
-        d.fix = t!("insight.scalar_udf.serial.fix");
-        d.verify = t!("insight.scalar_udf.serial.verify");
         out.push(d);
     }
     out
@@ -482,7 +292,7 @@ pub(super) fn nested_loops(cx: &Cx) -> Vec<Draft> {
         let impact = (cx.subtree(inner) + cx.share(n)).min(1.0);
         let mut d = Draft::new(PortablePlanRule::NestedLoops.id(), InsightArea::Query, impact, vec![n.id, inner.id]);
         d.cap = Severity::Medium;
-        let mysql = cx.engine() == ids::MYSQL;
+        let buffer_join = n.facts().join_buffer.is_some();
         let inner_op = &inner.op;
         d.title = if repeated {
             t!(
@@ -515,7 +325,7 @@ pub(super) fn nested_loops(cx: &Cx) -> Vec<Draft> {
                     outer = &outer_name,
                     got = rows_text(rows_out(outer))
                 ),
-                if mysql {
+                if buffer_join {
                     t!("insight.nested_loops.detail.misjudged_mysql")
                 } else {
                     t!("insight.nested_loops.detail.misjudged_hash")
@@ -558,7 +368,7 @@ pub(super) fn nested_loops(cx: &Cx) -> Vec<Draft> {
         d.fix = if hinted {
             t!("insight.nested_loops.fix.hint")
         } else if misjudged && repeated {
-            if mysql {
+            if buffer_join {
                 t!("insight.nested_loops.fix.estimate_mysql", outer = &outer_name)
             } else {
                 t!("insight.nested_loops.fix.estimate", outer = &outer_name)
@@ -571,7 +381,7 @@ pub(super) fn nested_loops(cx: &Cx) -> Vec<Draft> {
         } else {
             t!("insight.nested_loops.fix.condition", outer = &outer_name)
         };
-        d.verify = if mysql {
+        d.verify = if buffer_join {
             t!("insight.nested_loops.verify.mysql", inner = &inner_name)
         } else if hinted {
             t!("insight.nested_loops.verify.hint")
@@ -645,76 +455,9 @@ impl OptimizationLimit {
     }
 }
 
-pub(super) fn optimizer_limits(cx: &Cx) -> Vec<Draft> {
-    let mut out = Vec::new();
-    let facts = cx.plan.facts();
-    if cx.engine() == ids::MSSQL
-        && let Some(limit) = facts.optimization_early_abort.as_deref().and_then(OptimizationLimit::from_native)
-    {
-        let mut d = Draft::new(MssqlPlanRule::OptimizerTimeout.id(), InsightArea::Query, 0.1, vec![cx.plan.root.id]);
-        // TimeOut is an optimizer task threshold, not elapsed time or a client execution timeout. Neither native
-        // limit proves the selected plan is poor or identifies an incident-time compiler-memory owner.
-        // https://learn.microsoft.com/troubleshoot/sql/database-engine/performance/troubleshoot-optimizer-timeout-performance
-        d.fixed_weight = true;
-        d.subtree = true;
-        d.cap = Severity::Low;
-        let (title, detail, fix) = match limit {
-            OptimizationLimit::SearchBudget => (
-                t!("insight.optimizer_timeout.title"),
-                t!("insight.optimizer_timeout.detail.search_budget"),
-                t!("insight.optimizer_timeout.fix.search_budget"),
-            ),
-            OptimizationLimit::CompilerMemory => (
-                t!("insight.optimizer_timeout.title_memory"),
-                t!("insight.optimizer_timeout.detail.compiler_memory"),
-                t!("insight.optimizer_timeout.fix.compiler_memory"),
-            ),
-        };
-        d.title = title;
-        let mut context = vec![detail];
-        context.extend(optimizer_compilation_context(facts));
-        d.detail = context.join(" ");
-        d.fix = fix;
-        d.verify = t!("insight.optimizer_timeout.verify");
-        out.push(d);
-    }
-    if cx.plan.facts().cardinality_estimator == Some(70) {
-        let mut d = Draft::new(MssqlPlanRule::LegacyCe.id(), InsightArea::Server, 0.02, vec![cx.plan.root.id]);
-        d.fixed_weight = true;
-        d.subtree = true;
-        d.cap = Severity::Low;
-        d.title = t!("insight.legacy_ce.title");
-        d.detail = t!("insight.legacy_ce.detail");
-        d.fix = t!("insight.legacy_ce.fix");
-        d.verify = t!("insight.legacy_ce.verify");
-        out.push(d);
-    }
-    out
-}
-
-fn optimizer_compilation_context(facts: &culprit_core::PlanFacts) -> Vec<String> {
-    let mut context = Vec::new();
-    if let Some(elapsed) = facts.compile_ms.and_then(culprit_core::plan_facts::nonnegative) {
-        context.push(t!("insight.optimizer_timeout.context.elapsed", elapsed = format::duration(elapsed)));
-    }
-    if let Some(cpu) = facts.compile_cpu_ms.and_then(culprit_core::plan_facts::nonnegative) {
-        context.push(t!("insight.optimizer_timeout.context.cpu", cpu = format::duration(cpu)));
-    }
-    if let Some(memory) = facts.compile_memory_kb.and_then(culprit_core::plan_facts::nonnegative) {
-        context.push(t!(
-            "insight.optimizer_timeout.context.memory",
-            memory = t!("common.bytes.kib", n = format::digits(memory.to_string()))
-        ));
-    }
-    context
-}
-
 pub(super) fn slow_compile(cx: &Cx) -> Vec<Draft> {
-    let (planning, running) = match cx.engine().as_str() {
-        "mssql" => (cx.plan.facts().compile_ms, None),
-        "postgres" | "yugabyte" => (cx.plan.facts().planning_ms, cx.plan.facts().elapsed_ms),
-        _ => (None, None),
-    };
+    let facts = cx.plan.facts();
+    let (planning, running) = (facts.planning_ms.or(facts.compile_ms), facts.planning_ms.and(facts.elapsed_ms));
     let Some(planning) = planning else { return Vec::new() };
     let slower_than_running = running.is_some_and(|r| planning > r && planning >= 20.0);
     if planning < 500.0 && !slower_than_running {
@@ -730,7 +473,7 @@ pub(super) fn slow_compile(cx: &Cx) -> Vec<Draft> {
     d.cap = Severity::Medium;
     // PostgreSQL's first planning on a connection also loads the tables' metadata into the backend's caches, and
     // Culprit's EXPLAIN runs on a fresh connection: a few tens of milliseconds may never recur.
-    let cold = matches!(cx.engine().as_str(), "postgres" | "yugabyte");
+    let cold = facts.planning_ms.is_some();
     if cold && planning < 500.0 {
         d.cap = Severity::Low;
     }
@@ -747,41 +490,13 @@ pub(super) fn slow_compile(cx: &Cx) -> Vec<Draft> {
         detail.push(t!("insight.slow_compile.detail_cold"));
     }
     d.detail = detail.join(" ");
-    d.fix = match cx.engine().as_str() {
-        "postgres" | "yugabyte" => t!("insight.slow_compile.fix_prepared"),
-        _ => t!("insight.slow_compile.fix"),
+    d.fix = if facts.planning_ms.is_some() {
+        t!("insight.slow_compile.fix_prepared")
+    } else {
+        t!("insight.slow_compile.fix")
     };
     d.verify = t!("insight.slow_compile.verify");
     vec![d]
-}
-
-pub(super) fn remote_query(cx: &Cx) -> Vec<Draft> {
-    cx.nodes
-        .iter()
-        .filter(|n| n.op.starts_with("Remote"))
-        .take(1)
-        .map(|n| {
-            let mut d = Draft::new(MssqlPlanRule::RemoteQuery.id(), InsightArea::Query, cx.subtree(n), vec![n.id]);
-            d.cap = Severity::Medium;
-            // Remote Insert, Update and Delete send rows the other way: each one is a round trip to the other server.
-            let writes = ["Remote Insert", "Remote Update", "Remote Delete"].contains(&n.op.as_str());
-            if writes {
-                let rows = n.children.first().map_or_else(|| rows_out(n), rows_out);
-                d.title =
-                    t!("insight.remote_query.writes.title", n = plural_n(rows), count = rows_text(rows), op = &n.op);
-                d.detail = t!("insight.remote_query.writes.detail");
-                d.fix = t!("insight.remote_query.writes.fix");
-                d.verify = t!("insight.remote_query.writes.verify");
-            } else {
-                let rows = rows_out(n);
-                d.title = t!("insight.remote_query.reads.title", n = plural_n(rows), count = rows_text(rows));
-                d.detail = t!("insight.remote_query.reads.detail");
-                d.fix = t!("insight.remote_query.reads.fix");
-                d.verify = t!("insight.remote_query.reads.verify");
-            }
-            d
-        })
-        .collect()
 }
 
 pub(super) fn correlated_subquery(cx: &Cx) -> Vec<Draft> {
@@ -794,11 +509,12 @@ pub(super) fn correlated_subquery(cx: &Cx) -> Vec<Draft> {
         }
         // Without measured runs, the parent's rows bound them from above: "up to" that many.
         let mut at_most = false;
-        let (runs, outer, impact) = match cx.engine().as_str() {
-            "postgres" | "yugabyte" => {
+        let per_use_cost = n.facts().dependent == Some(true);
+        let (runs, outer, impact) = match () {
+            () if !per_use_cost => {
                 if !matches!(
                     n.facts().parent_relationship.as_ref(),
-                    Some(culprit_core::PlanParentRelationship::SubPlan)
+                    Some(culprit_model::plan::PlanParentRelationship::SubPlan)
                 ) {
                     continue;
                 }
@@ -830,7 +546,7 @@ pub(super) fn correlated_subquery(cx: &Cx) -> Vec<Draft> {
                 // PostgreSQL charges every run of the SubPlan to the parent's own cost.
                 (runs, first_object(parent), (cx.share(parent) + cx.subtree(n)).min(1.0))
             }
-            "mysql" => {
+            () => {
                 if n.facts().dependent != Some(true) || n.facts().cacheable == Some(true) {
                     continue;
                 }
@@ -860,7 +576,6 @@ pub(super) fn correlated_subquery(cx: &Cx) -> Vec<Draft> {
                 let impact = if all > 0.0 { all / (cx.total - one + all) } else { 0.0 };
                 (runs, outer, impact.clamp(0.0, 1.0))
             }
-            _ => continue,
         };
         if runs < MANY_RUNS {
             continue;
@@ -873,11 +588,10 @@ pub(super) fn correlated_subquery(cx: &Cx) -> Vec<Draft> {
         } else {
             t!("insight.correlated_subquery.title", n = runs, count = count, named = named, outer = &outer_name)
         };
-        let mysql = cx.engine() == ids::MYSQL;
         d.detail = match first_object(n).map(|t| table_leaf(&t)) {
-            Some(table) if mysql => t!("insight.correlated_subquery.detail.mysql_reading", table = table),
+            Some(table) if per_use_cost => t!("insight.correlated_subquery.detail.mysql_reading", table = table),
             Some(table) => t!("insight.correlated_subquery.detail.postgres_reading", table = table),
-            None if mysql => t!("insight.correlated_subquery.detail.mysql"),
+            None if per_use_cost => t!("insight.correlated_subquery.detail.mysql"),
             None => t!("insight.correlated_subquery.detail.postgres"),
         };
         d.fix = t!("insight.correlated_subquery.fix");
@@ -900,6 +614,3 @@ fn names_subplan(n: &PlanNode, name: &str) -> bool {
             text.match_indices(name).any(|(at, _)| !text[at + name.len()..].starts_with(|c: char| c.is_ascii_digit()))
         })
 }
-
-mod temporary;
-pub(super) use temporary::temp_table_sort;

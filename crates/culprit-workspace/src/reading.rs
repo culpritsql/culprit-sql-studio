@@ -21,15 +21,17 @@ pub fn open_in(path: &Path, roster: &culprit_core::Roster) -> Result<Report> {
 /// Write the transcript using the report and plan owners supplied by the caller.
 pub fn text_in(report: &culprit_core::ResolvedReport<'_>) -> Result<String> {
     let snapshot = *report.snapshot();
-    let plans = culprit_plans::admission::PlanRoster::new(snapshot.roster(), &[]);
     text_projecting(
         report.wire(),
         |finding| crate::agent_brief_in(report, finding),
         |out, plan, query| {
-            let view = plans.open(plan)?;
-            let runs = culprit_plans::insights::WorkloadPlan::open(view, snapshot, query);
-            let projected = culprit_plans::view::plan_view_resolved(view);
-            let note = culprit_plans::export::shares_note_in(view, runs.as_ref());
+            let view = culprit_core::engines::PlanView::resolve(plan, snapshot.roster())?;
+            let runs = culprit_checks::plan_runs::WorkloadPlan::open(view, snapshot, query);
+            let projected = culprit_checks::plan_presentation::plan_view_resolved(view)?;
+            let note = culprit_plans::export::shares_note_in(
+                culprit_checks::plan_presentation::PlanInput::from_view(view).portable(),
+                runs.as_ref().map(culprit_checks::plan_runs::WorkloadPlan::context),
+            );
             plan_section(out, plan, |index, _| projected.insights.get(index).and_then(|item| item.share), note);
             Ok(())
         },

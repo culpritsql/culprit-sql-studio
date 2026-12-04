@@ -79,7 +79,7 @@ pub(super) async fn plan<R: QueryRead>(
         return Err(CollectionStop::ByteLimit.error());
     }
     let kind = if flavor == Flavor::Mariadb { PlanKind::Actual } else { PlanKind::Estimated };
-    let mut plan = match culprit_plans::mysql::parse_in(
+    let mut plan = match crate::native_plan::parse_in(
         &json,
         kind,
         point.sql.as_deref(),
@@ -145,7 +145,7 @@ pub(super) fn project(session: &str, captured: Captured, with_plan: bool) -> Que
     progress.note = plan.note;
     if let Some(plan) = plan.plan {
         if flavor == Flavor::Mariadb {
-            progress.nodes = culprit_plans::mysql::plan_maria::progress(&plan);
+            progress.nodes = crate::native_plan::progress(&plan);
         }
         if with_plan {
             progress.plan = Some(*plan);

@@ -2,7 +2,7 @@
 use super::{EvidenceMetadataLookup, EvidenceReadPermit, EvidenceService, EvidenceSession, session::ReadFence};
 use culprit_core::{telemetry::*, *};
 use culprit_evidence::analytical::evidence::{EvidenceReadBudget, RecoveryPayloadBudget, SelectedEvidenceRecords};
-use culprit_plans::admission::{BUILTIN_PLAN_FORMATS, PlanReadError, PlanRoster};
+use culprit_plans::{PlanReadError, PlanScope, PlanSource};
 use culprit_read::cancellation::CollectionCancellation;
 use std::{collections::BTreeMap, sync::Arc};
 mod text;
@@ -355,18 +355,26 @@ impl ArtifactProjection {
     }
 }
 fn parsed_plan(text: &str, owner: ResolvedEngine, roster: &Roster) -> Result<(Option<Box<Plan>>, Vec<String>)> {
-    Ok(match PlanRoster::new(roster, BUILTIN_PLAN_FORMATS).parse_retained(text, owner, |_, _| {}) {
-        Ok(mut plan) => {
-            plan.edit_portable(|plan| {
-                plan.raw = None;
-                Ok(())
-            })?;
-            plan.facts_mut().constants_redacted = true;
-            (Some(Box::new(plan)), vec![])
-        }
-        Err(PlanReadError::Invalid(_)) => (None, vec![t!("artifact.reader.plan_unavailable")]),
-        Err(refusal) => return Err(refusal.into_error()),
-    })
+    Ok(
+        match culprit_plans::read_plan_in(
+            text,
+            PlanSource::Retained(&owner.id()),
+            false,
+            PlanScope { registrations: culprit_portable_roster::PLAN_REGISTRATIONS, admission: Some(roster) },
+            |_, _| {},
+        ) {
+            Ok(mut plan) => {
+                plan.edit_portable(|plan| {
+                    plan.raw = None;
+                    plan.facts.constants_redacted = true;
+                    Ok(())
+                })?;
+                (Some(Box::new(plan)), vec![])
+            }
+            Err(PlanReadError::Invalid(_)) => (None, vec![t!("artifact.reader.plan_unavailable")]),
+            Err(refusal) => return Err(refusal.into_error()),
+        },
+    )
 }
 fn capacity() -> Error {
     DeliveryProblem::Capacity.error()

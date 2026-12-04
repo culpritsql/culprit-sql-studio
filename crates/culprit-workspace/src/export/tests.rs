@@ -37,10 +37,9 @@ fn report_labels_use_the_same_product_identity_as_the_model() {
 #[cfg(feature = "yugabyte")]
 #[test]
 fn retained_native_exports_preserve_missing_costs_and_row_estimates() {
-    let mut plan = culprit_plans::yugabyte::parse(
+    let mut plan = crate::fixture_admission::parse_native_plan_fixture(
         include_str!("../../../providers/culprit-yugabyte/tests/data/qpm.json"),
-        culprit_core::PlanKind::Estimated,
-        None,
+        culprit_core::engine_ids::YUGABYTE,
     )
     .unwrap();
     let policy = crate::fixture_admission::admit_plan(&plan).policy();

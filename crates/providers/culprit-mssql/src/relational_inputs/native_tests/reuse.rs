@@ -91,13 +91,13 @@ async fn record_run(
     };
     let selected = plans.iter().filter(|xml| super::expressions::has_statement(xml, hash)).collect::<Vec<_>>();
     let [xml] = selected.as_slice() else { panic!("one original native statement in {procedure}") };
-    let plan = culprit_plans::mssql::parse_cached_statement(
+    let plan = culprit_checks::mssql_plan_capture::parse_cached_statement(
         xml,
-        culprit_plans::mssql::CachedInputContext {
+        culprit_checks::mssql_plan_capture::CachedInputContext {
             statement: &detail.context,
             module_parameters: detail.module_parameters.as_ref(),
             text: Some(&original.original_statement),
-            origin: culprit_plans::mssql::PlanInputOrigin::OriginalNative { read: source.as_ref() },
+            origin: culprit_checks::mssql_plan_capture::PlanInputOrigin::OriginalNative { read: source.as_ref() },
         },
     )
     .unwrap();
@@ -161,12 +161,15 @@ async fn compare_grant_after_fresh_compilation(fixture: &OwnedSourceFixture, dat
     let access = input(&reused.plan).facts().access_rows.unwrap();
     assert_eq!(access.estimated_per_execution, Some(INPUT_ROWS as f64));
     assert_eq!(access.actual_total, Some(1.0));
-    let insight = culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(
-        culprit_core::engines::PlanView::resolve(&reused.plan, &roster).unwrap(),
-    ))
-    .into_iter()
-    .find(|insight| insight.rule.as_str() == "memory-grant")
-    .expect("the controlled large-to-small reuse must actually retain an oversized native grant");
+    let insight =
+        culprit_checks::plan_presentation::insights_in(culprit_checks::plan_presentation::PlanInput::from_view(
+            culprit_core::engines::PlanView::resolve(&reused.plan, &roster).unwrap(),
+        ))
+        .unwrap()
+        .items
+        .into_iter()
+        .find(|insight| insight.rule == "memory-grant")
+        .expect("the controlled large-to-small reuse must actually retain an oversized native grant");
     assert!(insight.nodes.contains(&input(&reused.plan).id));
     assert!(insight.fix_sql.is_none());
     assert_eq!(insight.fix, culprit_core::t!("insight.memory_grant.tvp.investigate"));
@@ -183,9 +186,11 @@ async fn compare_grant_after_fresh_compilation(fixture: &OwnedSourceFixture, dat
     let after = fresh.plan.facts().memory_granted_kb.unwrap();
     assert!(after < before, "the predicted execution-memory reservation must actually decrease: {before} -> {after}");
     assert!(
-        !culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(
+        !culprit_checks::plan_presentation::insights_in(culprit_checks::plan_presentation::PlanInput::from_view(
             culprit_core::engines::PlanView::resolve(&fresh.plan, &roster).unwrap()
         ))
+        .unwrap()
+        .items
         .iter()
         .any(|insight| insight.rule.as_str() == "memory-grant")
     );
@@ -218,9 +223,12 @@ async fn compare_equal_input_different_distribution(fixture: &OwnedSourceFixture
     }
     assert_eq!(input(&before.plan).act_rows, Some(1.0));
     assert_eq!(input(&after.plan).act_rows, Some(INPUT_ROWS as f64));
-    let insights = culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(
-        culprit_core::engines::PlanView::resolve(&after.plan, &roster).unwrap(),
-    ));
+    let insights =
+        culprit_checks::plan_presentation::insights_in(culprit_checks::plan_presentation::PlanInput::from_view(
+            culprit_core::engines::PlanView::resolve(&after.plan, &roster).unwrap(),
+        ))
+        .unwrap()
+        .items;
     let concern =
         insights.iter().find(|insight| insight.rule.as_str() == "misestimate").expect("native selectivity discrepancy");
     assert!(concern.detail.contains(&culprit_core::t!("insight.relational_input.selectivity")));
@@ -298,12 +306,15 @@ async fn compare_wrapped_loop_after_fresh_compilation(fixture: &OwnedSourceFixtu
     assert_eq!(tvp.facts().access_rows.unwrap().actual_total, Some(INPUT_ROWS as f64));
     assert_eq!(inner.facts().serial_execution_count.as_ref().unwrap(), &INPUT_ROWS.to_string());
     assert_eq!(inner.facts().access_rows.unwrap().actual_total, Some((INPUT_ROWS * INNER_ROWS_PER_SEEK) as f64));
-    let concern = culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(
-        culprit_core::engines::PlanView::resolve(&reused.plan, &roster).unwrap(),
-    ))
-    .into_iter()
-    .find(|insight| insight.rule.as_str() == "nested-loops")
-    .expect("the actual wrapped TVP must retain actionable measured repeated-work advice");
+    let concern =
+        culprit_checks::plan_presentation::insights_in(culprit_checks::plan_presentation::PlanInput::from_view(
+            culprit_core::engines::PlanView::resolve(&reused.plan, &roster).unwrap(),
+        ))
+        .unwrap()
+        .items
+        .into_iter()
+        .find(|insight| insight.rule == "nested-loops")
+        .expect("the actual wrapped TVP must retain actionable measured repeated-work advice");
     assert!(concern.nodes.contains(&tvp.id));
     assert!(concern.fix_sql.is_none());
     assert_eq!(concern.fix, culprit_core::t!("insight.misestimate.fix.tvp", table = "@Rows"));
@@ -318,9 +329,11 @@ async fn compare_wrapped_loop_after_fresh_compilation(fixture: &OwnedSourceFixtu
     assert_eq!(input(&fresh.plan).facts().access_rows.unwrap().estimated_per_execution, Some(INPUT_ROWS as f64));
     assert_eq!(fresh.plan.root.act_rows, reused.plan.root.act_rows);
     assert!(
-        !culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(
+        !culprit_checks::plan_presentation::insights_in(culprit_checks::plan_presentation::PlanInput::from_view(
             culprit_core::engines::PlanView::resolve(&fresh.plan, &roster).unwrap()
         ))
+        .unwrap()
+        .items
         .iter()
         .any(|insight| insight.rule.as_str() == "nested-loops"
             && insight.fix == culprit_core::t!("insight.misestimate.fix.tvp", table = "@Rows"))
@@ -425,9 +438,13 @@ async fn compare_complete_hash_build_after_fresh_compilation(fixture: &OwnedSour
     let large = populate("hash_probe", INPUT_ROWS, InputShape::DistinctIds);
     let reused = record_run(&mut application, &pool, "hash_probe", &large, Some(fixture)).await;
     let tvp = assert_hash_input(&reused, HASH_PRIME_ROWS);
-    let concern = culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(
-        culprit_core::engines::PlanView::resolve(&reused.plan, &roster).unwrap(),
-    ))
+    let concern = culprit_checks::plan_presentation::insights_in(
+        culprit_checks::plan_presentation::PlanInput::from_view(
+            culprit_core::engines::PlanView::resolve(&reused.plan, &roster).unwrap(),
+        ),
+    )
+    .unwrap()
+    .items
     .into_iter()
     .find(|insight| {
         matches!(insight.rule.as_str(), "misestimate" | "relational-input-access") && insight.nodes.contains(&tvp.id)
@@ -451,9 +468,11 @@ async fn compare_complete_hash_build_after_fresh_compilation(fixture: &OwnedSour
     let fresh_input = assert_input_population(&fresh, INPUT_ROWS);
     assert_ne!(reused.identity, fresh.identity);
     assert!(
-        !culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(
+        !culprit_checks::plan_presentation::insights_in(culprit_checks::plan_presentation::PlanInput::from_view(
             culprit_core::engines::PlanView::resolve(&fresh.plan, &roster).unwrap()
         ))
+        .unwrap()
+        .items
         .iter()
         .any(|insight| {
             matches!(insight.rule.as_str(), "misestimate" | "relational-input-access")

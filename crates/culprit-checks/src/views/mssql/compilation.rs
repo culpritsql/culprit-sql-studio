@@ -40,14 +40,45 @@ pub struct QualifiedCompilation<'a> {
 }
 
 pub fn qualify(input: CompilationEvidence<'_>) -> Result<QualifiedCompilation<'_>> {
-    validate_context(input.context)?;
-    if let Some(context) = input.context {
-        input.engine.require_owner(context.target.engine())?;
+    check_definition_binding(input.context, input.observations, input.source, input.definitions)?.qualify(input.engine)
+}
+
+/// Definition receipts and observations are checked before selecting the source's policy.
+pub struct BoundCompilationEvidence<'a> {
+    context: Option<&'a culprit_core::telemetry::NativeReadContext>,
+    observations: &'a [&'a culprit_core::Observation],
+    source: Option<&'a SourceOutcome>,
+    evidence: Option<QueryStoreDefinitionEvidence<'a>>,
+    definitions: Option<definitions::Definitions<'a>>,
+    cases: Vec<BoundCompilation<'a>>,
+}
+
+pub fn check_definition_binding<'a>(
+    context: Option<&'a culprit_core::telemetry::NativeReadContext>,
+    observations: &'a [&'a culprit_core::Observation],
+    source: Option<&'a SourceOutcome>,
+    evidence: Option<QueryStoreDefinitionEvidence<'a>>,
+) -> Result<BoundCompilationEvidence<'a>> {
+    validate_context(context)?;
+    let definitions = evidence.map(|evidence| definitions::Definitions::new(context, evidence)).transpose()?;
+    let cases = bind_cases(observations, source, definitions.as_ref())?;
+    Ok(BoundCompilationEvidence { context, observations, source, evidence, definitions, cases })
+}
+
+impl<'a> BoundCompilationEvidence<'a> {
+    pub fn qualify(self, engine: culprit_core::EngineAccess) -> Result<QualifiedCompilation<'a>> {
+        if let Some(context) = self.context {
+            engine.require_owner(context.target.engine())?;
+        }
+        let input = CompilationEvidence {
+            engine,
+            context: self.context,
+            observations: self.observations,
+            source: self.source,
+            definitions: self.evidence,
+        };
+        Ok(QualifiedCompilation { input, definitions: self.definitions, cases: self.cases })
     }
-    let definitions =
-        input.definitions.map(|definitions| definitions::Definitions::new(input.context, definitions)).transpose()?;
-    let cases = bind_cases(input.observations, input.source, definitions.as_ref())?;
-    Ok(QualifiedCompilation { input, definitions, cases })
 }
 
 impl QualifiedCompilation<'_> {

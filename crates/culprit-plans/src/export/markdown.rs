@@ -1,7 +1,7 @@
 //! Markdown plan/diff rendering and escaped text primitives with an explicit caller-owned footer time.
 use super::{ExportNote, ExportOptions, estimated_cost, kind_inline, rows_text, where_};
 use crate::ChangeKind;
-use culprit_core::{Plan, PlanNode, format, t};
+use culprit_model::{PlanNode, PortablePlan as Plan, format, t};
 use std::fmt::Write;
 
 const MAX_STEPS: usize = 40;
@@ -60,7 +60,7 @@ pub fn footer(out: &mut String, finding: Option<&str>, exported_at: &str) {
 
 /// The table's column of rows: estimated, or estimated and actual when the plan ran.
 pub fn rows_column(plan: &Plan) -> String {
-    if plan.kind == culprit_core::PlanKind::Actual {
+    if plan.kind == culprit_model::plan::PlanKind::Actual {
         t!("engine.export.column.rows_actual")
     } else {
         t!("engine.export.column.rows_estimated")
@@ -69,7 +69,7 @@ pub fn rows_column(plan: &Plan) -> String {
 
 /// One plan: where the cost goes, the operators as an indented table, warnings, notes and the statement.
 pub fn plan_markdown_in(
-    view: culprit_core::engines::PlanView<'_>,
+    view: crate::insights::PlanInput<'_>,
     title: &str,
     options: &ExportOptions,
     exported_at: &str,
@@ -94,7 +94,7 @@ pub fn plan_markdown_in(
     out
 }
 
-fn plan_body_for(out: &mut String, plan: &Plan, notes: &[ExportNote], policy: culprit_core::PlanPolicy) {
+fn plan_body_for(out: &mut String, plan: &Plan, notes: &[ExportNote], policy: culprit_model::PlanPolicy) {
     let share = |node: &PlanNode| super::share_for(plan, node, policy);
     let costs: Vec<String> = super::top_costs_for(plan, 4, policy)
         .iter()
@@ -124,7 +124,7 @@ fn plan_body_for(out: &mut String, plan: &Plan, notes: &[ExportNote], policy: cu
             notes_cell.insert(0, t!("engine.export.most_expensive"));
         }
         // An exchange's cost is the charge for passing rows between threads: never the step where the work is.
-        if node.kind == culprit_core::NodeKind::Parallelism && share(node).is_some_and(|s| s >= 0.05) {
+        if node.kind == culprit_model::plan::NodeKind::Parallelism && share(node).is_some_and(|s| s >= 0.05) {
             notes_cell.insert(0, t!("engine.export.passing_rows"));
         }
         let _ = writeln!(
@@ -236,7 +236,7 @@ pub(super) fn diff_markdown_for(
     comparison: &super::DiffExport<'_>,
     options: &ExportOptions,
     exported_at: &str,
-    policies: [culprit_core::PlanPolicy; 2],
+    policies: [culprit_model::PlanPolicy; 2],
 ) -> String {
     let super::DiffExport { before: a, after: b, difference: diff, before_name: name_a, after_name: name_b } =
         *comparison;

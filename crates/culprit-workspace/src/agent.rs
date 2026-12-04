@@ -40,7 +40,6 @@ const AUDIT_ROTATE_BYTES: u64 = 10 * 1024 * 1024;
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "lowercase")]
-#[ts(export)]
 pub enum AgentAccess {
     /// Agents don't see the connection at all.
     Off,
@@ -71,7 +70,6 @@ impl AgentAccess {
 
 /// A statement an agent wants to run, waiting for a person to approve or deny it in the desktop app.
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
 pub struct ApprovalRequest {
     pub id: String,
     pub connection: String,
@@ -96,7 +94,6 @@ struct Decision {
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
-#[ts(export)]
 pub enum ApprovalOutcome {
     Approved,
     Denied,
@@ -134,7 +131,6 @@ impl ApprovalOutcome {
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
-#[ts(export)]
 pub enum AuditOutcome {
     Ok,
     Error,
@@ -143,7 +139,6 @@ pub enum AuditOutcome {
 
 /// One tool call by a coding agent. SQL text is recorded for tools that send SQL to the database.
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
 pub struct AuditEntry {
     pub ts: String,
     pub client: String,
@@ -1283,5 +1278,18 @@ mod tests {
             (ErrorCode::PermissionDenied, "The statement changed after it was shown, so it was denied")
         );
         let _ = fs::remove_dir_all(dir);
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn export_types() {
+    if let Some(dir) = std::env::var_os("TS_RS_EXPORT_DIR") {
+        let config = ts_rs::Config::new().with_out_dir(dir);
+        <AgentAccess as ts_rs::TS>::export_all(&config).unwrap();
+        <ApprovalRequest as ts_rs::TS>::export_all(&config).unwrap();
+        <ApprovalOutcome as ts_rs::TS>::export_all(&config).unwrap();
+        <AuditOutcome as ts_rs::TS>::export_all(&config).unwrap();
+        <AuditEntry as ts_rs::TS>::export_all(&config).unwrap();
     }
 }

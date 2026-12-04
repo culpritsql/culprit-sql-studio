@@ -508,8 +508,8 @@ fn sample_plan(
     digest_text: &str,
     policy: culprit_core::PlanPolicy,
 ) -> Result<Plan> {
-    let plan = culprit_plans::mysql::parse_in(json, PlanKind::Estimated, Some(sample), Some(database), policy)?;
-    let mut clean = culprit_plans::redact_plan_in(culprit_core::engines::PlanView::open(&plan, policy)?);
+    let plan = crate::native_plan::parse_in(json, PlanKind::Estimated, Some(sample), Some(database), policy)?;
+    let mut clean = crate::native_plan::redact(&plan)?;
     clean.edit_portable(|clean| {
         clean.raw = plan.raw.as_deref().map(|raw| culprit_core::redact::redact_native_in(raw, policy).into());
         clean.statement = Some(digest_text.to_string());
@@ -1071,7 +1071,7 @@ mod tests {
         let plan = sample_plan(json, sample, "shop", digest, crate::fixture_owner().plan_policy()).unwrap();
         assert_eq!(plan.props.get(culprit_plans::insights::LIMIT_ROWS).map(String::as_str), Some("50"));
         // Redacting the plan again (an export, a share) keeps it: it is a number, not a value from the data.
-        let again = culprit_plans::redact_plan_in(culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap());
+        let again = crate::native_plan::redact(&plan).unwrap();
         assert_eq!(again.props.get(culprit_plans::insights::LIMIT_ROWS).map(String::as_str), Some("50"));
         assert!(!serde_json::to_string(&again).unwrap().contains("SPRING"));
         // A LIMIT written inside the sample's literal is the application's data, not the statement's shape: it never

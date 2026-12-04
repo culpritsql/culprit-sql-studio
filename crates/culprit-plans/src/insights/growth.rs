@@ -1,5 +1,4 @@
 //! Structural scaling observations. They preserve pagination/partition semantics and never infer an index from shape.
-use culprit_core::engines::ids;
 
 use super::*;
 
@@ -8,7 +7,7 @@ pub(super) fn deep_pagination(cx: &Cx) -> Vec<Draft> {
         .plan
         .statement
         .as_deref()
-        .and_then(|s| culprit_core::sql::offset_count_for_grammar(s, cx.input.grammar()))
+        .and_then(|s| culprit_model::sql::offset_count_for_grammar(s, cx.input.grammar()))
         .filter(|v| *v >= 10_000.0)
     else {
         return vec![];
@@ -27,59 +26,4 @@ pub(super) fn deep_pagination(cx: &Cx) -> Vec<Draft> {
     d.fix = t!("insight.deep_pagination.fix");
     d.verify = t!("insight.deep_pagination.verify");
     vec![d]
-}
-
-pub(super) fn partition_filtering(cx: &Cx) -> Vec<Draft> {
-    if cx.engine() != ids::POSTGRES || cx.plan.kind != PlanKind::Actual {
-        return vec![];
-    }
-    let mut groups: std::collections::BTreeMap<_, Vec<&PlanNode>> = Default::default();
-    for n in &cx.nodes {
-        if n.act_executions.is_some_and(|v| v > 0.0)
-            && n.predicate.is_some()
-            && n.act_rows.is_some()
-            && let Some(parent) = n.names.partition_parent.as_ref()
-        {
-            groups.entry((parent.catalog.clone(), parent.schema.clone(), parent.relation.clone())).or_default().push(n);
-        }
-    }
-    groups
-        .into_iter()
-        .filter_map(|((catalog, schema, relation), nodes)| {
-            let parent = relation_label(&culprit_core::plan::PlanRelationName { catalog, schema, relation });
-            let unique: std::collections::HashSet<_> = nodes
-                .iter()
-                .filter_map(|n| n.names.relation.as_ref())
-                .map(|name| (&name.catalog, &name.schema, &name.relation))
-                .collect();
-            let read: f64 = nodes.iter().map(|n| rows_read(n)).sum();
-            let kept: f64 = nodes.iter().map(|n| rows_out(n)).sum();
-            if unique.len() < 16 || read < 100_000.0 || kept / read.max(1.0) > INDEX_KEEPS_AT_MOST {
-                return None;
-            }
-            let mut d = Draft::new(
-                PostgresPlanRule::PartitionFiltering.id(),
-                InsightArea::Query,
-                0.1,
-                nodes.iter().map(|n| n.id).collect(),
-            );
-            d.fixed_weight = true;
-            d.cap = Severity::Low;
-            d.title = t!(
-                "insight.partition_filtering.title",
-                n = unique.len(),
-                count = format::digits(unique.len().to_string()),
-                table = &parent
-            );
-            d.detail = t!(
-                "insight.partition_filtering.detail",
-                n = read,
-                read = format::count(read),
-                returned = format::count(kept)
-            );
-            d.fix = t!("insight.partition_filtering.fix");
-            d.verify = t!("insight.partition_filtering.verify");
-            Some(d)
-        })
-        .collect()
 }

@@ -7,7 +7,6 @@ use culprit_core::{
     Plan, WarehouseArtifactQuery, WarehouseArtifactReport, WarehouseArtifactTextRead,
     telemetry::{DefinitionContentKind, DeliveryProblem, DiagnosticEvidenceRef},
 };
-use culprit_plans::plan_diff_for_views;
 use culprit_read::cancellation::CollectionCancellation;
 
 pub(crate) const WAREHOUSE_PLAN_INSIGHTS_TOOL: &str = "warehouse_plan_insights";
@@ -119,7 +118,7 @@ impl CulpritMcp {
             return Err(DeliveryProblem::DestinationChanged.error().into());
         }
         let (plan, collected_until, limitations) = extract_verified_plan(&report, &reference)?;
-        let mut insights_view = crate::view::plan_insights_in(self.ws.plan_view(&plan)?);
+        let mut insights_view = crate::view::plan_insights_in(self.ws.plan_view(&plan)?)?;
         insights_view["collected_until"] = Value::String(collected_until);
         insights_view["qualifications"] = json!(report.qualifications);
         insights_view["limitations"] = json!(limitations);
@@ -191,11 +190,9 @@ impl CulpritMcp {
         }
         let before = self.ws.plan_view(&plan_a)?;
         let after = self.ws.plan_view(&plan_b)?;
-        let diff = plan_diff_for_views(
-            before,
-            &label_a,
-            after,
-            &label_b,
+        let diff = culprit_workspace::plan_io::compare(
+            (before.wire(), &label_a),
+            (after.wire(), &label_b),
             culprit_plans::CompareCatalogs::default(),
             self.ws.roster(),
         )?;
@@ -228,7 +225,7 @@ impl CulpritMcp {
             "collected_until_b": collected_b,
             "changes_total": diff.changes.len(),
             "changes": changes,
-            "plan_b_insights": crate::view::plan_insights_in(after)["insights"],
+            "plan_b_insights": crate::view::plan_insights_in(after)?["insights"],
             "qualifications": rep_b.qualifications,
         });
         let output = super::response::bounded_tool_result(output)?;

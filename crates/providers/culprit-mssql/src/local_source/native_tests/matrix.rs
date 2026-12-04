@@ -181,7 +181,7 @@ async fn grant_control(fixture: &OwnedSourceFixture, detail: Detail) -> Result<V
     let plan_receipts = plans
         .iter()
         .map(|xml| {
-            culprit_plans::xml::read(xml, |document| {
+            culprit_mssql_portable::plan::xml::read(xml, |document| {
                 let document = document.expect("actual native metadata plan XML");
                 let executed = document.descendants().any(|node| {
                     node.has_tag_name("RunTimeCountersPerThread")

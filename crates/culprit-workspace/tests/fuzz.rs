@@ -170,14 +170,14 @@ proptest! {
 /// stack and depth regressions are in culprit-plans' saved_plan_tests.
 #[test]
 fn a_deeply_nested_plan_is_refused_not_a_stack_overflow() {
-    use culprit_core::{MAX_PLAN_DEPTH, PlanFormat};
+    use culprit_core::MAX_PLAN_DEPTH;
 
     std::thread::Builder::new()
         .stack_size(2 * 1024 * 1024)
         .spawn(|| {
             for (format, root, child, indent) in [
-                (PlanFormat::MysqlTree, "-> Sort", "-> Sort", 4),
-                (PlanFormat::PostgresText, "Sort  (cost=0..1 rows=1 width=4)", "->  Sort", 6),
+                ("mysql-tree", "-> Sort", "-> Sort", 4),
+                ("postgres-text", "Sort  (cost=0..1 rows=1 width=4)", "->  Sort", 6),
             ] {
                 let mut text = root.to_string();
                 for level in 1..MAX_PLAN_DEPTH {
@@ -186,9 +186,9 @@ fn a_deeply_nested_plan_is_refused_not_a_stack_overflow() {
                 let over_limit = format!("{text}\n{}{child}", " ".repeat(MAX_PLAN_DEPTH * indent));
                 assert!(over_limit.len() < culprit_plans::MAX_PLAN_BYTES);
                 let too_deep = culprit_core::plan::too_deep();
-                if format == PlanFormat::MysqlTree {
+                if format == "mysql-tree" {
                     // The live provider calls the tree reader directly, before the importer's final depth check.
-                    let result = culprit_plans::mysql::tree::parse(&over_limit, None, None).map(|p| p.depth());
+                    let result = culprit_mysql_portable::plan::parse_tree(&over_limit, None, None).map(|p| p.depth());
                     assert_eq!(result.unwrap_err().message, too_deep.message);
                 }
                 let error = crate::fixture_admission::parse_plan_fixture(&over_limit).unwrap_err();

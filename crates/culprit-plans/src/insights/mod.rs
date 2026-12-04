@@ -6,19 +6,18 @@
 //! (or an estimated plan) doesn't record something a rule needs, the rule stays silent and [`coverage_note_in`] says so in one
 //! sentence instead of pretending there's nothing to find.
 
-use culprit_core::engines::ids;
-
 use std::collections::HashMap;
 
-use culprit_core::EngineId;
-use culprit_core::finding::Severity;
-use culprit_core::format;
-use culprit_core::plan::{INDEX_KEEPS_AT_MOST, MISESTIMATE_FACTOR, NodeKind, Plan, PlanKind, PlanNode, PlanWarning};
-use culprit_core::sql::{clean_identifier, split_top_level_and as top_level_and};
-use culprit_core::{
-    PlanPolicy, PortablePlanRule, catalog_key,
-    engines::{CoverageInput, DateCastIndexUse, ParallelWorkerRows, ParallelWorkerUnit, PlanCoverageWording, PlanView},
-    t,
+use culprit_model::EngineId;
+use culprit_model::Severity;
+use culprit_model::format;
+use culprit_model::plan::{
+    INDEX_KEEPS_AT_MOST, MISESTIMATE_FACTOR, NodeKind, PlanKind, PlanNode, PlanWarning, PortablePlan as Plan,
+};
+use culprit_model::sql::{clean_identifier, split_top_level_and as top_level_and};
+use culprit_model::{
+    CoverageInput, DateCastIndexUse, ParallelWorkerRows, ParallelWorkerUnit, PlanCoverageWording, PlanPolicy,
+    PortablePlanRule, t,
 };
 
 mod catalog;
@@ -27,50 +26,34 @@ mod growth;
 mod index;
 mod index_parent;
 pub use index_parent::original_indexed_view_input;
-mod memory;
 mod parallelism;
 mod parameters;
-mod predicates;
+pub mod predicates;
 mod query;
 mod relational_inputs;
 mod relational_loops;
-mod runs;
-pub use runs::{PlanRunContext, PlanRunTimes, WorkloadPlan};
-mod server;
+pub use culprit_model::plan::{PlanRunContext, PlanRunTimes};
 mod statistics;
-#[cfg(test)]
-mod tests;
 
-#[cfg(test)]
-pub(crate) use catalog::mark_parallel_settings;
-#[cfg(test)]
-use catalog::mark_table_indexes;
 pub use catalog::{
-    CHANGED_SINCE_CAPTURE, COST_THRESHOLD, CatalogColumn, CatalogIndex, CatalogTable, DATABASE_MAXDOP, LIMIT_ROWS,
-    SERVER_MAXDOP, TABLE_GONE, TABLE_INDEXES, apply_changed_columns, apply_index_methods, apply_possible_keys,
-    catalog_table_matches, mark_query_in, statistics_maintenance_note,
-};
-#[cfg(feature = "telemetry")]
-pub use catalog::{
-    mark_changed_columns, mark_plan_in, mark_possible_keys, mark_report_plan_in, mark_snapshot_in,
-    mark_snapshot_index_kinds, mark_snapshot_keys, mark_snapshot_keys_in,
+    CHANGED_SINCE_CAPTURE, COST_THRESHOLD, DATABASE_MAXDOP, LIMIT_ROWS, SERVER_MAXDOP, TABLE_GONE, TABLE_INDEXES,
+    catalog_table_matches,
 };
 use catalog::{table_indexes, updates_statistics};
 pub use conversions::{ConversionEffect, ConversionEvidence, conversion_evidence_in};
+pub use culprit_model::plan::{CatalogColumn, CatalogIndex, CatalogTable};
 use index::*;
-use memory::*;
 use parallelism::*;
 pub(crate) use parameters::{LookupReadComparison, lookup_read_comparison};
 pub use parameters::{RetainedParameterMechanism, retained_parameter_mechanism_in};
 use predicates::*;
 pub use predicates::{MismatchAdvice, converts_column, current_conversions, mismatch_fix};
 use query::*;
-use server::*;
 use statistics::*;
 pub use statistics::{StaleIndexStatistics, stale_index_statistics_detail, stale_index_statistics_in};
 
-pub use culprit_core::plan::{
-    InsightArea, MATERIAL_MS, PlanInsight, PlanInsights, condition_count, mysql_guessed_filtered,
+pub use culprit_model::plan::{
+    InsightArea, MATERIAL_MS, PlanInsight, PlanInsights, condition_count, fixed_filtered_guess,
 };
 
 /// The table an index insight is about, where it is gone from the database: there is nothing to create, whatever the
@@ -82,75 +65,6 @@ pub fn table_gone(plan: &Plan, insight: &PlanInsight) -> Option<String> {
     let nodes = plan.nodes();
     insight.nodes.iter().find_map(|id| nodes.iter().find(|n| n.id == *id)?.facts().table_missing.clone())
 }
-
-mod owner_rules;
-pub use owner_rules::{MssqlPlanRule, MysqlPlanRule, PostgresPlanRule, SqlitePlanRule};
-
-/// Native feedback and spill consumers reference the same independent mechanism insight.
-pub const MEMORY_GRANT_FEEDBACK_RULE: culprit_core::plan::PlanRuleId = MssqlPlanRule::MemoryGrantFeedback.id();
-
-/// Every rule, for docs and `culprit checks`-style listings: (id, engines, one line).
-pub static RULES: &[(&str, &[EngineId], RuleLine)] = &[
-    ("deep-pagination", ALL, RuleLine(catalog_key!("insight.deep_pagination.rule"))),
-    ("partition-filtering", &[ids::POSTGRES], RuleLine(catalog_key!("insight.partition_filtering.rule"))),
-    ("cross-table-or", ALL, RuleLine(catalog_key!("insight.cross_table_or.rule"))),
-    ("key-lookups", &[ids::MSSQL], RuleLine(catalog_key!("insight.key_lookups.rule"))),
-    ("scan-filter", ALL, RuleLine(catalog_key!("insight.scan_filter.rule"))),
-    ("missing-index-hint", &[ids::MSSQL], RuleLine(catalog_key!("insight.missing_index_hint.rule"))),
-    ("implicit-conversion", &[ids::MSSQL], RuleLine(catalog_key!("insight.implicit_conversion.rule"))),
-    ("non-sargable", ALL, RuleLine(catalog_key!("insight.non_sargable.rule"))),
-    ("leading-wildcard", ALL, RuleLine(catalog_key!("insight.leading_wildcard.rule"))),
-    ("not-in", ALL, RuleLine(catalog_key!("insight.not_in.rule"))),
-    ("scalar-udf", &[ids::MSSQL], RuleLine(catalog_key!("insight.scalar_udf.rule"))),
-    ("parallelism-blocked", &[ids::MSSQL], RuleLine(catalog_key!("insight.parallelism_blocked.rule"))),
-    ("parallel-skew", &[ids::MSSQL, ids::POSTGRES], RuleLine(catalog_key!("insight.parallel_skew.rule"))),
-    ("eager-spool", &[EAGER_SPOOL_OWNER], RuleLine(catalog_key!("insight.eager_spool.rule"))),
-    ("automatic-index", &[ids::SQLITE], RuleLine(catalog_key!("insight.automatic_index.rule"))),
-    ("spill", ALL, RuleLine(catalog_key!("insight.spill.rule"))),
-    ("memory-grant", &[ids::MSSQL], RuleLine(catalog_key!("insight.memory_grant.rule"))),
-    ("memory-grant-feedback", &[ids::MSSQL], RuleLine(catalog_key!("insight.memory_grant_feedback.rule"))),
-    ("misestimate", ALL, RuleLine(catalog_key!("insight.misestimate.rule"))),
-    ("relational-input-access", ALL, RuleLine(catalog_key!("insight.relational_input_access.rule"))),
-    ("parameter-context", ALL, RuleLine(catalog_key!("insight.parameter_context.rule"))),
-    ("nested-loops", ALL, RuleLine(catalog_key!("insight.nested_loops.rule"))),
-    ("big-sort", ALL, RuleLine(catalog_key!("insight.big_sort.rule"))),
-    ("no-join-predicate", ALL, RuleLine(catalog_key!("insight.no_join_predicate.rule"))),
-    ("missing-statistics", &[ids::MSSQL], RuleLine(catalog_key!("insight.missing_statistics.rule"))),
-    ("optimizer-timeout", &[ids::MSSQL], RuleLine(catalog_key!("insight.optimizer_timeout.rule"))),
-    ("legacy-ce", &[ids::MSSQL], RuleLine(catalog_key!("insight.legacy_ce.rule"))),
-    ("slow-compile", &[ids::MSSQL, ids::POSTGRES, ids::YUGABYTE], RuleLine(catalog_key!("insight.slow_compile.rule"))),
-    ("many-to-many", &[ids::MSSQL], RuleLine(catalog_key!("insight.many_to_many.rule"))),
-    ("remote-query", &[ids::MSSQL], RuleLine(catalog_key!("insight.remote_query.rule"))),
-    ("heap-fetches", &[ids::POSTGRES], RuleLine(catalog_key!("insight.heap_fetches.rule"))),
-    ("lossy-bitmap", &[ids::POSTGRES], RuleLine(catalog_key!("insight.lossy_bitmap.rule"))),
-    ("workers-short", &[ids::POSTGRES], RuleLine(catalog_key!("insight.workers_short.rule"))),
-    ("jit", &[ids::POSTGRES], RuleLine(catalog_key!("insight.jit.rule"))),
-    (
-        "correlated-subquery",
-        &[ids::POSTGRES, ids::YUGABYTE, ids::MYSQL],
-        RuleLine(catalog_key!("insight.correlated_subquery.rule")),
-    ),
-    ("join-buffer", &[ids::MYSQL], RuleLine(catalog_key!("insight.join_buffer.rule"))),
-    ("temp-table-sort", &[ids::MYSQL], RuleLine(catalog_key!("insight.temp_table_sort.rule"))),
-    ("index-ignored", &[ids::MYSQL], RuleLine(catalog_key!("insight.index_ignored.rule"))),
-];
-
-/// A rule's one line in [`RULES`]: the key of its message, said in the reader's language wherever it is shown
-/// (`to_string`, `{}`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct RuleLine(culprit_core::i18n::CatalogKey<'static>);
-
-impl std::fmt::Display for RuleLine {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&render_plan_key(self.0))
-    }
-}
-
-fn render_plan_key(key: culprit_core::i18n::CatalogKey<'static>) -> String {
-    culprit_core::i18n::t(key, &[])
-}
-
-static ALL: &[EngineId] = &[ids::MSSQL, ids::POSTGRES, ids::YUGABYTE, ids::MYSQL];
 
 /// Rows of the lookups/loops a rule needs before it's worth saying anything.
 const MANY_RUNS: f64 = 1_000.0;
@@ -165,40 +79,37 @@ fn statistics_note() -> String {
     t!("insight.note.statistics_maintenance")
 }
 
-/// A plan with its admitted policy.
+/// The portable plan and the policy supplied by its admitted owner.
 #[derive(Clone, Copy)]
-pub enum PlanInput<'a> {
-    Resolved(PlanView<'a>),
+pub struct PlanInput<'a> {
+    plan: &'a Plan,
+    policy: PlanPolicy,
 }
 
 impl<'a> PlanInput<'a> {
-    pub(crate) fn pair(a: &'a Plan, b: &'a Plan, [policy_a, policy_b]: [PlanPolicy; 2]) -> [Self; 2] {
-        [Self::for_policy(a, policy_a), Self::for_policy(b, policy_b)]
+    pub fn for_policy(plan: &'a Plan, policy: PlanPolicy) -> Self {
+        debug_assert_eq!(&plan.engine, policy.id);
+        Self { plan, policy }
     }
 
-    pub(crate) fn for_policy(plan: &'a Plan, policy: PlanPolicy) -> Self {
-        Self::Resolved(PlanView::open(plan, policy).expect("plan has its admitted policy"))
-    }
-
-    pub(crate) fn view(self) -> PlanView<'a> {
-        let Self::Resolved(view) = self;
-        view
-    }
-
-    pub fn admitted_view(self) -> PlanView<'a> {
-        self.view()
+    pub(crate) fn pair(a: &'a Plan, b: &'a Plan, [a_policy, b_policy]: [PlanPolicy; 2]) -> [Self; 2] {
+        [Self::for_policy(a, a_policy), Self::for_policy(b, b_policy)]
     }
 
     pub fn wire(self) -> &'a Plan {
-        self.view().wire()
+        self.plan
+    }
+
+    pub fn id(self) -> EngineId {
+        self.plan.engine.clone()
     }
 
     fn engine(self) -> EngineId {
-        self.view().id()
+        self.id()
     }
 
-    fn policy(self) -> PlanPolicy {
-        self.view().policy()
+    pub fn policy(self) -> PlanPolicy {
+        self.policy
     }
 
     pub(crate) fn label(self) -> &'static str {
@@ -209,11 +120,11 @@ impl<'a> PlanInput<'a> {
         self.policy().label_for_saved_flavor(self.wire().facts().flavor.as_deref())
     }
 
-    pub(super) fn dialect(self) -> &'static dyn culprit_core::dialect::Dialect {
+    pub(super) fn dialect(self) -> &'static dyn culprit_model::dialect::Dialect {
         self.policy().dialect()
     }
 
-    pub(super) fn qualified(self, table: &culprit_core::plan::PlanRelationName) -> Option<String> {
+    pub(super) fn qualified(self, table: &culprit_model::plan::PlanRelationName) -> Option<String> {
         qualified_relation(self.dialect(), table)
     }
 
@@ -221,12 +132,12 @@ impl<'a> PlanInput<'a> {
         self.policy().plan_work_threshold(self.wire().cost_input())
     }
 
-    pub fn grammar(self) -> &'static culprit_core::dialect::GrammarProfile {
+    pub fn grammar(self) -> &'static culprit_model::dialect::GrammarProfile {
         self.policy().grammar()
     }
 
     pub fn does_real_work(self) -> bool {
-        culprit_core::plan::does_real_work_for(self.wire(), || self.estimated_work_threshold())
+        culprit_model::plan::does_real_work_for(self.wire(), || self.estimated_work_threshold())
     }
 
     pub fn uncosted_steps(self) -> Vec<&'a PlanNode> {
@@ -267,18 +178,23 @@ impl<'a> PlanInput<'a> {
     }
 }
 
-pub fn annotate_in(view: PlanView<'_>) -> PlanInsights {
-    annotation_for(PlanInput::Resolved(view))
+pub fn annotate_in(view: PlanInput<'_>) -> PlanInsights {
+    annotation_for(view)
 }
 
 /// Regenerate findings from the admitted facts. Recorded output can only restrict the result.
-pub fn reopen_insights(view: PlanView<'_>) -> PlanInsights {
+pub fn reopen_insights(view: PlanInput<'_>) -> PlanInsights {
     reopen_with_restrictions(view, view.wire().insights.as_ref())
 }
 
-pub(crate) fn reopen_with_restrictions(view: PlanView<'_>, recorded: Option<&PlanInsights>) -> PlanInsights {
+pub(crate) fn reopen_with_restrictions(view: PlanInput<'_>, recorded: Option<&PlanInsights>) -> PlanInsights {
     let mut regenerated = annotate_in(view);
     let Some(recorded) = recorded else { return regenerated };
+    restrict_recorded(&mut regenerated, recorded);
+    regenerated
+}
+
+pub(crate) fn restrict_recorded(regenerated: &mut PlanInsights, recorded: &PlanInsights) {
     let contextual = recorded.scan_context != Some(false);
     if contextual {
         regenerated.scan_context = Some(true);
@@ -303,7 +219,6 @@ pub(crate) fn reopen_with_restrictions(view: PlanView<'_>, recorded: Option<&Pla
             insight.verify = t!("core.redact.plan.verify_context");
         }
     }
-    regenerated
 }
 
 fn annotation_for(input: PlanInput<'_>) -> PlanInsights {
@@ -365,40 +280,19 @@ pub fn insights_in(input: PlanInput<'_>) -> Vec<PlanInsight> {
     let cx = Cx::from_input(input);
     let rules: &[fn(&Cx) -> Vec<Draft>] = &[
         growth::deep_pagination,
-        growth::partition_filtering,
-        key_lookups,
-        missing_index_hint,
         scan_filter,
-        implicit_conversion,
         non_sargable,
         leading_wildcard,
         not_in,
-        scalar_udf,
-        parallelism_blocked,
         parallel_skew,
-        eager_spool,
-        automatic_index,
         spill,
-        memory_grant,
-        memory::memory_grant_feedback,
         misestimate,
         parameters::context,
         nested_loops,
         big_sort,
         no_join_predicate,
-        missing_statistics,
-        optimizer_limits,
         slow_compile,
-        many_to_many,
-        remote_query,
-        heap_fetches,
-        lossy_bitmap,
-        workers_short,
-        jit,
         correlated_subquery,
-        join_buffer,
-        temp_table_sort,
-        index_ignored,
     ];
     let mut out: Vec<PlanInsight> = Vec::new();
     for rule in rules {
@@ -474,37 +368,18 @@ pub fn whole_read_matters_in(input: PlanInput<'_>, n: &PlanNode) -> bool {
     if input.is_system_object(object) || (!object.contains('.') && reads_only_the_catalog(input)) {
         return false;
     }
-    let bar = culprit_core::plan::SCAN_ROWS;
+    let bar = culprit_model::plan::SCAN_ROWS;
     n.table_rows.is_some_and(|rows| rows >= bar) || n.rows_read_total().is_some_and(|rows| rows >= bar)
 }
 
-/// Engine-aware check for whether `object` belongs to the engine's catalog or [`culprit_core::Profile::system_databases`].
-#[cfg(test)]
-fn is_engine_system_object(engine: &EngineId, object: &str) -> bool {
-    let owner = culprit_portable_roster::builtin_roster().require(engine).unwrap();
-    in_system_databases(object, || owner.plan_policy().system_databases())
-}
-
 fn in_system_databases(object: &str, databases: impl FnOnce() -> &'static [&'static str]) -> bool {
-    if is_system_object(object) {
-        return true;
-    }
-    let parts: Vec<String> = object.split('.').map(|p| clean_identifier(p).to_ascii_lowercase()).collect();
+    let Some(parts) = culprit_model::sql::identifier_parts(object) else { return false };
     let schema = parts.len().checked_sub(2).and_then(|at| parts.get(at)).map(String::as_str);
-    let db = (parts.len() >= 3).then(|| parts[0].as_str());
-    let sys_dbs = databases();
-    schema.is_some_and(|s| sys_dbs.iter().any(|sys| sys.eq_ignore_ascii_case(s)))
-        || db.is_some_and(|d| sys_dbs.iter().any(|sys| sys.eq_ignore_ascii_case(d)))
-}
-
-/// Whether a plan's object is an unambiguously engine-owned catalog or statistics relation across dialects.
-pub fn is_system_object(object: &str) -> bool {
-    let parts: Vec<String> = object.split('.').map(|p| clean_identifier(p).to_ascii_lowercase()).collect();
-    let schema = parts.len().checked_sub(2).and_then(|at| parts.get(at)).map(String::as_str);
-    matches!(schema, Some("sys" | "information_schema" | "pg_catalog" | "pg_toast" | "performance_schema" | "mysql"))
-        || schema.is_some_and(|s| s.starts_with("_timescaledb_") || s == "timescaledb_information")
-        || parts.first().is_some_and(|db| db == "mssqlsystemresource")
-        || parts.last().is_some_and(|table| table.starts_with("sqlite_"))
+    let database = (parts.len() >= 3).then(|| parts[0].as_str());
+    let system = databases();
+    schema.into_iter().chain(database).any(|name| {
+        name.eq_ignore_ascii_case("information_schema") || system.iter().any(|entry| name.eq_ignore_ascii_case(entry))
+    })
 }
 
 // ── context ──────────────────────────────────────────────────────────────────────────────────────
@@ -571,10 +446,6 @@ impl<'a> Cx<'a> {
         self.nodes.iter().find(|n| n.id == id).copied()
     }
 
-    fn mariadb(&self) -> bool {
-        is_mariadb(self.plan)
-    }
-
     fn share(&self, n: &PlanNode) -> f64 {
         (n.self_cost / self.total).clamp(0.0, 1.0)
     }
@@ -605,13 +476,13 @@ impl<'a> Cx<'a> {
 }
 
 struct Draft {
-    rule: culprit_core::plan::PlanRuleId,
+    rule: culprit_model::plan::PlanRuleId,
     area: InsightArea,
     floor: Severity,
     cap: Severity,
     impact: f64,
     nodes: Vec<u32>,
-    index_hint: Option<culprit_core::plan::PlanIndexHint>,
+    index_hint: Option<culprit_model::plan::PlanIndexHint>,
     /// Exact original node selected as an objectless operator’s index-advice subject.
     index_subject_node: Option<u32>,
     /// The insight is about everything below its first operator (the whole plan, a parallel branch): the materiality
@@ -630,7 +501,7 @@ struct Draft {
 }
 
 impl Draft {
-    fn new(rule: culprit_core::plan::PlanRuleId, area: InsightArea, impact: f64, nodes: Vec<u32>) -> Draft {
+    fn new(rule: culprit_model::plan::PlanRuleId, area: InsightArea, impact: f64, nodes: Vec<u32>) -> Draft {
         Draft {
             rule,
             area,
@@ -703,7 +574,7 @@ impl Draft {
 
 /// The plan and the insights rendered from it form one presentation input.
 pub struct AdmittedInsights<'a> {
-    plan: PlanView<'a>,
+    plan: PlanInput<'a>,
     insights: PlanInsights,
 }
 
@@ -728,12 +599,17 @@ impl<'a> AdmittedInsights<'a> {
         if insight.nodes.is_empty() || insight.nodes.iter().any(|id| !nodes.iter().any(|node| node.id == *id)) {
             return None;
         }
-        stated_share_for(PlanInput::Resolved(self.plan), insight)
+        stated_share_for(self.plan, insight)
     }
 }
 
+/// Keep shares associated with the exact plan that produced the insights.
+pub fn associated_insights(view: PlanInput<'_>, insights: PlanInsights) -> AdmittedInsights<'_> {
+    AdmittedInsights { plan: view, insights }
+}
+
 /// Derive evidence from this plan under its admitted policy. Saved annotations are output, not proof.
-pub fn insight_set_in(view: PlanView<'_>) -> AdmittedInsights<'_> {
+pub fn insight_set_in(view: PlanInput<'_>) -> AdmittedInsights<'_> {
     AdmittedInsights { plan: view, insights: annotate_in(view) }
 }
 
@@ -768,9 +644,8 @@ pub enum CheapPlanRuns {
 }
 
 /// Classify plan runs using observations from the row that carries this admitted plan.
-pub fn cheap_plan_runs_in(view: PlanView<'_>, workload: Option<&WorkloadPlan<'_>>) -> CheapPlanRuns {
-    let runs = workload.filter(|workload| workload.matches(view)).map(WorkloadPlan::context);
-    cheap_plan_runs_with_context(PlanInput::Resolved(view), runs)
+pub fn cheap_plan_runs_in(view: PlanInput<'_>, runs: Option<&PlanRunContext>) -> CheapPlanRuns {
+    cheap_plan_runs_with_context(view, runs)
 }
 
 pub(crate) fn cheap_plan_runs_with_context(input: PlanInput<'_>, runs: Option<&PlanRunContext>) -> CheapPlanRuns {
@@ -798,7 +673,7 @@ pub(crate) fn cheap_plan_runs_with_context(input: PlanInput<'_>, runs: Option<&P
     let rows = runs.and_then(|runs| runs.rows_handled_per_execution);
     let mean = runs.and_then(|runs| runs.times.as_ref()).map(|times| times.mean_time_ms);
     if let Some(rows) =
-        rows.filter(|rows| *rows >= expected * MISESTIMATE_FACTOR && *rows >= culprit_core::plan::MISESTIMATE_MIN_ROWS)
+        rows.filter(|rows| *rows >= expected * MISESTIMATE_FACTOR && *rows >= culprit_model::plan::MISESTIMATE_MIN_ROWS)
     {
         return CheapPlanRuns::MoreRows { expected, rows };
     }
@@ -820,22 +695,9 @@ pub(crate) fn cheap_plan_runs_with_context(input: PlanInput<'_>, runs: Option<&P
 /// row for a lookup, so the bar is generous there.
 const LOOKUP_PAGES_PER_ROW: f64 = 32.0;
 
-#[cfg(feature = "telemetry")]
 /// Transitional saved entry retained for callers still moving to checked inputs.
 #[doc(hidden)]
-pub fn runs_cheaply_in(
-    input: PlanInput<'_>,
-    q: &culprit_core::QueryStat,
-    read_unit: culprit_core::engines::ReadUnit,
-) -> bool {
-    let runs = PlanRunContext::from_query_with_read_unit(q, read_unit);
-    cheap_plan_runs_with_context(input, Some(&runs)) == CheapPlanRuns::Cheap
-        && !input.wire().nodes().iter().any(|n| n.reads_table_whole())
-}
-
-/// Transitional saved entry retained for callers still moving to checked inputs.
-#[doc(hidden)]
-pub fn has_insight_in(input: PlanInput<'_>, rule: culprit_core::plan::PlanRuleId, node: &PlanNode) -> bool {
+pub fn has_insight_in(input: PlanInput<'_>, rule: culprit_model::plan::PlanRuleId, node: &PlanNode) -> bool {
     insights_in(input).iter().any(|i| i.rule == rule && i.nodes.contains(&node.id))
 }
 
@@ -859,21 +721,15 @@ fn elapsed_ms(plan: &Plan) -> Option<f64> {
     plan.facts()
         .elapsed_ms
         .or_else(|| plan.root.act_time_ms.filter(|_| plan.kind == PlanKind::Actual))
-        .filter(|ms| ms.is_finite() && *ms >= 0.0 && (*ms > 0.0 || culprit_core::actual::self_times(plan).is_some()))
+        .filter(|ms| ms.is_finite() && *ms >= 0.0 && (*ms > 0.0 || culprit_model::plan::self_times(plan).is_some()))
 }
 
 /// A scoped native leaf can interpret only evidence belonging to its plan's owner.
 fn owns_native_evidence(
     input: PlanInput<'_>,
-    evidence: &impl culprit_core::EngineOwners<culprit_core::EngineId>,
+    evidence: &impl culprit_model::EngineOwners<culprit_model::EngineId>,
 ) -> bool {
-    culprit_core::OwnerVisitor::walk(evidence, &mut |id| *id == input.engine()).is_ok()
-}
-
-/// MariaDB's own plan reader sets the flavor; plans of logged statements carry the server's version instead.
-fn is_mariadb(plan: &Plan) -> bool {
-    plan.facts().flavor.as_ref().is_some_and(|f| f.eq_ignore_ascii_case("MariaDB"))
-        || plan.facts().server_version.as_ref().is_some_and(|v| v.contains("MariaDB"))
+    culprit_model::OwnerVisitor::walk(evidence, &mut |id| *id == input.engine()).is_ok()
 }
 
 /// Rows an operator handles: what it reads, returns, or takes from its inputs.
@@ -935,7 +791,7 @@ fn rows_text(n: f64) -> String {
 }
 
 /// Everything an operator compares: seek/index condition and filter.
-fn conditions(n: &PlanNode) -> String {
+pub fn conditions(n: &PlanNode) -> String {
     [n.seek_predicate.as_deref(), n.predicate.as_deref()].into_iter().flatten().collect::<Vec<_>>().join(" AND ")
 }
 
@@ -945,14 +801,8 @@ fn column_leaf(raw: &str) -> String {
     clean_identifier(leaf)
 }
 
-#[cfg(test)]
-fn quote(engine: EngineId, name: &str) -> String {
-    let owner = culprit_portable_roster::builtin_roster().require(&engine).unwrap();
-    owner.plan_policy().dialect().quote(name)
-}
-
 /// The typed target of advice. A chunk must name its parent before advice can address it.
-pub fn actionable_relation(node: &PlanNode) -> Option<&culprit_core::plan::PlanRelationName> {
+pub fn actionable_relation(node: &PlanNode) -> Option<&culprit_model::plan::PlanRelationName> {
     if node.facts().table_kind.as_deref() == Some("timescale-chunk") {
         node.names.partition_parent.as_ref()
     } else {
@@ -960,19 +810,19 @@ pub fn actionable_relation(node: &PlanNode) -> Option<&culprit_core::plan::PlanR
     }
 }
 
-pub(super) fn relation_label(name: &culprit_core::plan::PlanRelationName) -> String {
+pub fn relation_label(name: &culprit_model::plan::PlanRelationName) -> String {
     name.catalog
         .iter()
         .chain(&name.schema)
         .chain(std::iter::once(&name.relation))
-        .map(culprit_core::plan::SqlIdent::as_str)
+        .map(culprit_model::plan::SqlIdent::as_str)
         .collect::<Vec<_>>()
         .join(".")
 }
 
 pub(super) fn qualified_relation(
-    dialect: &dyn culprit_core::dialect::Dialect,
-    name: &culprit_core::plan::PlanRelationName,
+    dialect: &dyn culprit_model::dialect::Dialect,
+    name: &culprit_model::plan::PlanRelationName,
 ) -> Option<String> {
     let schema = name.schema.as_ref()?.as_str();
     let relation = name.relation.as_str();
@@ -988,13 +838,13 @@ fn table_leaf(table: &str) -> String {
 
 /// A native classification can establish kind. A variable/temporary-shaped identifier without classification can
 /// only withhold advice that requires a persistent table; it cannot establish a local table variable or TVP.
-fn relational_input_kind(n: &PlanNode) -> Option<culprit_core::plan_facts::RelationalInputKind> {
+pub fn relational_input_kind(n: &PlanNode) -> Option<culprit_model::plan::RelationalInputKind> {
     n.facts().relational_input.map(|input| input.qualified_kind()).or_else(|| {
         n.object
             .as_deref()
             .map(table_leaf)
             .filter(|name| name.starts_with(['@', '#']))
-            .map(|_| culprit_core::plan_facts::RelationalInputKind::Unknown)
+            .map(|_| culprit_model::plan::RelationalInputKind::Unknown)
     })
 }
 
@@ -1020,9 +870,6 @@ pub struct EngineBuiltIndex {
 /// expression or a subquery it materialized (`MATERIALIZE recent`, `CO-ROUTINE x`, `(subquery-1)`) is on rows that
 /// exist only while the statement runs: no index can be created on them, so it isn't listed.
 pub fn engine_built_indexes(plan: &Plan) -> Vec<EngineBuiltIndex> {
-    if plan.engine != ids::SQLITE {
-        return Vec::new();
-    }
     let nodes = plan.nodes();
     let transient: Vec<String> = nodes
         .iter()
@@ -1049,4 +896,36 @@ pub fn engine_built_indexes(plan: &Plan) -> Vec<EngineBuiltIndex> {
             Some(EngineBuiltIndex { node: n.id, table, keys })
         })
         .collect()
+}
+
+pub(crate) fn with_owner<
+    F: culprit_model::plan::NativePlanFacts,
+    E: culprit_model::EngineOwners<EngineId> + 'static,
+>(
+    wire: &culprit_model::plan::PlanWire<F>,
+    owner: &culprit_model::plan::PlanRegistration<F, E>,
+    context: &culprit_model::plan::PlanViewContext<'_>,
+) -> culprit_model::Result<PlanInsights> {
+    let input = PlanInput::for_policy(wire.portable(), *owner.policy);
+    let mut insights = annotation_for(input);
+    if !changes_schema(wire)
+        && !updates_statistics(wire)
+        && let Some(hooks) = owner.hooks
+    {
+        let contribution =
+            culprit_model::plan::ContributionInput { plan: wire.portable(), policy: owner.policy, context };
+        (hooks.insights)(contribution, wire.native(), &mut insights.items)?;
+    }
+    for insight in &mut insights.items {
+        if let Some(table) = table_gone(wire, insight) {
+            insight.fix = t!("insight.table_gone.fix", table = table_leaf(&table));
+            insight.fix_sql = None;
+            insight.verify = t!("insight.table_gone.verify");
+        }
+    }
+    if let Some(recorded) = &wire.insights {
+        restrict_recorded(&mut insights, recorded);
+    }
+    insights.items.sort_by(|a, b| b.severity.cmp(&a.severity).then(b.impact.total_cmp(&a.impact)));
+    Ok(insights)
 }

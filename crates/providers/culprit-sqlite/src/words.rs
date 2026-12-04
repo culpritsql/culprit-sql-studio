@@ -156,7 +156,7 @@ Sessions: SQLite has no server, so no sessions to list. | -"
 #[test]
 fn plans() {
     use crate::plan::explain;
-    use culprit_plans::sqlite::{parse_text_in, plan_from_rows_for_grammar};
+    use culprit_sqlite_portable::plan::{parse_text_in, plan_from_rows_for_grammar};
     let conn = Connection::open_in_memory().unwrap();
     conn.execute_batch("CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT)").unwrap();
     let roster = culprit_portable_roster::builtin_roster();

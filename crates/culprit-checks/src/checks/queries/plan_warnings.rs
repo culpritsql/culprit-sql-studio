@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::evidence::{QueryMeasure, Requirement as Evidence};
+use crate::plan_presentation::PlanInput;
 use culprit_core::t;
 use culprit_plans::insights::{
     ConversionEffect, ConversionEvidence, MismatchAdvice, PlanInput, PlanInsight, StaleIndexStatistics,
@@ -290,7 +291,7 @@ fn plan_warning_case<'s>(
             let severity = match join {
                 JoinCondition::Missing => severity_for_impact(snapshot, &[q], impact),
                 JoinCondition::Present => {
-                    informational = culprit_plans::insights::runs_cheaply_in(input, q, read_unit);
+                    informational = crate::plan_runs::runs_cheaply_in(input.portable(), q, read_unit);
                     Severity::Low
                 }
                 JoinCondition::CrossJoin => Severity::Low,
@@ -300,13 +301,13 @@ fn plan_warning_case<'s>(
         PlanWarning::MissingStatistics => {
             informational = true;
             // The plan viewer and finding use the same compilation-time evidence and diagnostic guidance.
-            let insight = culprit_plans::insights::insights_in(input)
+            let insight = crate::plan_presentation::insights_in(input)
                 .into_iter()
-                .find(|i| i.rule == culprit_plans::insights::MssqlPlanRule::MissingStatistics.id());
+                .flat_map(|insights| insights.items)
+                .find(|i| i.rule == culprit_mssql_portable::plan::MssqlPlanRule::MissingStatistics.id());
             // The catalog is current context; a saved compilation warning cannot establish staleness now.
-            let stale = insight
-                .as_ref()
-                .and_then(|_| culprit_plans::insights::stale_index_statistics_in(input.admitted_view()));
+            let stale =
+                insight.as_ref().and_then(|_| culprit_plans::insights::stale_index_statistics_in(input.portable()));
             let now = stale.as_ref().and_then(|stale| statistics_now(snapshot, stale));
             (
                 Warned::MissingStatistics(Box::new(StatisticsWarning { insight, stale, now })),
@@ -387,7 +388,8 @@ fn plan_warning_finding(snapshot: &Snapshot, case: PlanWarningCase<'_>) -> Findi
         }
         Warned::Spill { node } => {
             f.facts.cause = Some(culprit_core::FindingCause::Spill);
-            let native_insights = culprit_plans::insights::insights_in(case.input);
+            let native_insights = crate::plan_presentation::insights_in(case.input)
+                .map_or_else(|_| Vec::new(), |insights| insights.items);
             let insight = node.and_then(|node| {
                 native_insights.iter().find(|insight| {
                     insight.rule == culprit_core::plan::PortablePlanRule::Spill.id() && insight.nodes.contains(&node)
@@ -410,7 +412,7 @@ fn plan_warning_finding(snapshot: &Snapshot, case: PlanWarningCase<'_>) -> Findi
             };
             if let Some(feedback) = native_insights
                 .iter()
-                .find(|insight| insight.rule == culprit_plans::insights::MEMORY_GRANT_FEEDBACK_RULE)
+                .find(|insight| insight.rule == culprit_mssql_portable::plan::MssqlPlanRule::MemoryGrantFeedback.id())
             {
                 f.summary = t!(
                     "check.plan_warnings.summary.spill_with_feedback",

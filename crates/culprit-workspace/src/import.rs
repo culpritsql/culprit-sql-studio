@@ -31,7 +31,6 @@ const MAX_FILE_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_DEPTH: usize = 4;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "lowercase")]
-#[ts(export)]
 pub enum ImportSource {
     Ads,
     Vscode,
@@ -56,7 +55,6 @@ impl ImportSource {
 /// A connection found in another tool, ready to save under `alias`.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
 pub struct ImportCandidate {
     pub alias: String,
     pub source: ImportSource,
@@ -92,7 +90,6 @@ pub struct ImportCandidate {
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
-#[ts(export)]
 pub enum ImportNotice {
     WindowsAuthentication,
     EntraFromAnotherHost,
@@ -542,7 +539,7 @@ fn parse_datagrip(
     users: &BTreeMap<String, String>,
     roster: &Roster,
 ) -> Result<Vec<SourceCandidate>> {
-    culprit_plans::xml::read(text, |doc| {
+    culprit_mssql_portable::plan::xml::read(text, |doc| {
         let doc = doc.map_err(|e| {
             Error::invalid(culprit_core::message!("engine.import.invalid_xml", file = file, why = e.message()))
         })?;
@@ -603,7 +600,7 @@ fn datagrip_sources(
 
 /// User names from `dataSources.local.xml`, by data source uuid (and name).
 fn datagrip_users(text: &str) -> BTreeMap<String, String> {
-    culprit_plans::xml::read(text, |doc| doc.map(|doc| datagrip_user_names(&doc)).unwrap_or_default())
+    culprit_mssql_portable::plan::xml::read(text, |doc| doc.map(|doc| datagrip_user_names(&doc)).unwrap_or_default())
 }
 
 fn datagrip_user_names(doc: &roxmltree::Document) -> BTreeMap<String, String> {
@@ -1271,5 +1268,16 @@ mod tests {
             target_key(engine_ids::YUGABYTE, "db.example", None, Some("shop"), Some("app")),
             target_key(engine_ids::YUGABYTE, "db.example", Some(5433), Some("shop"), Some("app"))
         );
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn export_types() {
+    if let Some(dir) = std::env::var_os("TS_RS_EXPORT_DIR") {
+        let config = ts_rs::Config::new().with_out_dir(dir);
+        <ImportSource as ts_rs::TS>::export_all(&config).unwrap();
+        <ImportCandidate as ts_rs::TS>::export_all(&config).unwrap();
+        <ImportNotice as ts_rs::TS>::export_all(&config).unwrap();
     }
 }

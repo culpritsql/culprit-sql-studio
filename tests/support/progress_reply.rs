@@ -5,7 +5,7 @@ use culprit_core::{
     SnapshotOptions,
     telemetry::{MssqlCurrentTypeSchema, MssqlCurrentTypeSchemaStatus},
 };
-use culprit_plans::admission::{BUILTIN_PLAN_FORMATS, PlanRoster};
+use culprit_workspace::plan_io;
 use culprit_workspace::{NewConnection, ProviderConstructionPolicy, ProviderRegistration, Workspace};
 use std::sync::Arc;
 
@@ -15,9 +15,8 @@ pub const SESSION: &str = "42";
 pub fn configure(workspace: Workspace, foreign_child: bool) -> Workspace {
     let at = "2026-01-01T12:00:01Z";
     let mut reply = QueryProgress::unobserved(SESSION, engine_ids::POSTGRES, at.into());
-    let mut plan = PlanRoster::new(workspace.roster(), BUILTIN_PLAN_FORMATS)
-        .parse(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#, None, |_, _| {})
-        .unwrap();
+    let mut plan =
+        plan_io::read(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#, workspace.roster()).unwrap();
     if foreign_child {
         plan.set_current_type_schema(Some(Box::new(MssqlCurrentTypeSchema::unavailable(
             at.into(),

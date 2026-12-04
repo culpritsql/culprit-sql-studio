@@ -103,7 +103,7 @@ async fn compare_native_task(pool: Arc<Pool>, observed: &TaskSpaceObservation) {
 
 fn record_plan_work(query: usize, plan: &str) {
     // Preserve native per-operator measurements; their absence is unknown, and parent/child reads are not summed.
-    culprit_plans::xml::read(plan, |document| {
+    culprit_mssql_portable::plan::xml::read(plan, |document| {
         let document = document.unwrap();
         for node in document.descendants().filter(|node| node.is_element()) {
             if matches!(node.tag_name().name(), "RunTimeCountersPerThread" | "QueryTimeStats") {

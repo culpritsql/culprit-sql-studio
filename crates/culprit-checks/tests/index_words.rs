@@ -1240,7 +1240,6 @@ verify: Re-scan after representative runs and compare reads and time per run wit
 #[test]
 fn a_scan_on_yugabyte() {
     use culprit_core::{CheckEngines, DatabaseIdentity, EngineAccess, EngineRefusal, ResolvedSnapshot};
-    use culprit_plans::admission::{BUILTIN_PLAN_FORMATS, PlanRoster};
 
     let mut relabelled = snapshot("postgres-demo.json");
     relabelled.server.engine = culprit_core::engine_ids::YUGABYTE;
@@ -1288,12 +1287,7 @@ fn a_scan_on_yugabyte() {
     query.plans.clear();
     query.plan_id = None;
     query.plan_history = None;
-    let plan = PlanRoster::new(&roster, BUILTIN_PLAN_FORMATS)
-        .parse_retained(
-            r#"[{"Plan":{"Node Type":"Seq Scan","Schema":"public","Relation Name":"orders","Alias":"orders","Total Cost":43201.64,"Plan Rows":12,"Storage Filter":"(orders.customer_id = $1)"}}]"#,
-            owner,
-            |_, _| {},
-        )
+    let plan = culprit_plans::read_plan_in(r#"[{"Plan":{"Node Type":"Seq Scan","Schema":"public","Relation Name":"orders","Alias":"orders","Total Cost":43201.64,"Plan Rows":12,"Storage Filter":"(orders.customer_id = $1)"}}]"#, culprit_plans::PlanSource::Retained(&(owner).id()), false, culprit_checks::plan_presentation::scope(&roster), |_, _| {})
         .unwrap();
     assert_eq!(plan.engine, culprit_core::engine_ids::YUGABYTE);
     query.plan = Some(plan);

@@ -215,10 +215,10 @@ impl Provider for YugabyteProvider {
                 t!("provider.yugabyte.error.production_analyze"),
             ));
         }
-        culprit_plans::yugabyte::native(self.explain_ysql(sql, mode).await?)
+        crate::native_plan::native(self.explain_ysql(sql, mode).await?)
     }
     async fn explain_hypothetical(&self, sql: &str, indexes: &[String]) -> Result<Plan> {
-        culprit_plans::yugabyte::native(self.hypothetical_ysql(sql, indexes).await?)
+        crate::native_plan::native(self.hypothetical_ysql(sql, indexes).await?)
     }
     async fn explain_recorded(&self, statement: culprit_core::RecordedStatement<'_>) -> Result<Plan> {
         let mut session = read::interactive_observe(self.connector.clone(), OBSERVE_TIMEOUT);
@@ -303,3 +303,5 @@ impl Provider for YugabyteProvider {
         sessions::interrupt(&self.connector, target, action).await
     }
 }
+
+mod native_plan;

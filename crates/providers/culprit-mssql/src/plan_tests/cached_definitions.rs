@@ -1,7 +1,7 @@
+use culprit_checks::mssql_plan_capture::{parse_cached_definition, parse_retained_definition};
 use culprit_core::engine_ids;
 use culprit_core::telemetry::*;
 use culprit_core::{PlanKind, plan_facts::RelationalInputKind};
-use culprit_plans::mssql::{parse_cached_definition, parse_retained_definition};
 
 const HASH: &str = "0x0123456789ABCDEF";
 const SQL: &str = "SELECT * FROM @Rows";
@@ -91,14 +91,18 @@ fn native_statement_selection_does_not_substitute_the_heaviest_plan() {
     let xml = document(&format!("{}{}", statement(HASH, 1, false), statement("0xFEDCBA9876543210", 99, false)));
     let selected = parse_cached_definition(
         &cached(&xml),
-        &culprit_plans::mssql::test_support::test_source(culprit_core::telemetry::SnapshotDataset::Mssql(
+        &crate::plan_fixture::test_source(culprit_core::telemetry::SnapshotDataset::Mssql(
             MssqlDataset::CachedDefinitions,
         )),
     )
     .unwrap();
     assert_eq!(selected.total_cost, 1.0);
     assert_eq!(selected.facts().query_hash.as_deref(), Some(HASH));
-    assert_eq!(culprit_plans::mssql::parse(&xml).unwrap().total_cost, 99.0, "pasted-plan behavior is independent");
+    assert_eq!(
+        culprit_checks::mssql_plan_capture::parse(&xml).unwrap().total_cost,
+        99.0,
+        "pasted-plan behavior is independent"
+    );
 }
 
 #[test]
@@ -111,13 +115,16 @@ fn missing_and_duplicate_native_hash_matches_cannot_become_another_statement() {
         assert!(
             parse_cached_definition(
                 &cached(&xml),
-                &culprit_plans::mssql::test_support::test_source(culprit_core::telemetry::SnapshotDataset::Mssql(
+                &crate::plan_fixture::test_source(culprit_core::telemetry::SnapshotDataset::Mssql(
                     MssqlDataset::CachedDefinitions
                 ))
             )
             .is_err()
         );
-        assert!(culprit_plans::mssql::parse(&xml).is_ok(), "a pasted batch remains independently inspectable");
+        assert!(
+            culprit_checks::mssql_plan_capture::parse(&xml).is_ok(),
+            "a pasted batch remains independently inspectable"
+        );
     }
 }
 
@@ -128,7 +135,7 @@ fn a_missing_hash_requires_one_statement_and_nonzero_native_tokens() {
     assert!(
         parse_cached_definition(
             &definition,
-            &culprit_plans::mssql::test_support::test_source(culprit_core::telemetry::SnapshotDataset::Mssql(
+            &crate::plan_fixture::test_source(culprit_core::telemetry::SnapshotDataset::Mssql(
                 MssqlDataset::CachedDefinitions
             ))
         )
@@ -142,7 +149,7 @@ fn a_missing_hash_requires_one_statement_and_nonzero_native_tokens() {
     assert!(
         parse_cached_definition(
             &definition,
-            &culprit_plans::mssql::test_support::test_source(culprit_core::telemetry::SnapshotDataset::Mssql(
+            &crate::plan_fixture::test_source(culprit_core::telemetry::SnapshotDataset::Mssql(
                 MssqlDataset::CachedDefinitions
             ))
         )
@@ -159,7 +166,7 @@ fn a_missing_hash_requires_one_statement_and_nonzero_native_tokens() {
         assert!(
             parse_cached_definition(
                 &definition,
-                &culprit_plans::mssql::test_support::test_source(culprit_core::telemetry::SnapshotDataset::Mssql(
+                &crate::plan_fixture::test_source(culprit_core::telemetry::SnapshotDataset::Mssql(
                     MssqlDataset::CachedDefinitions
                 ))
             )
@@ -174,7 +181,7 @@ fn cached_module_classification_does_not_manufacture_actual_rows_or_a_tvp_proble
     let definition = cached(&document(&statement(HASH, 1, false)));
     let plan = parse_cached_definition(
         &definition,
-        &culprit_plans::mssql::test_support::test_source(culprit_core::telemetry::SnapshotDataset::Mssql(
+        &crate::plan_fixture::test_source(culprit_core::telemetry::SnapshotDataset::Mssql(
             MssqlDataset::CachedDefinitions,
         )),
     )
@@ -184,9 +191,11 @@ fn cached_module_classification_does_not_manufacture_actual_rows_or_a_tvp_proble
     assert_eq!(plan.root.est_rows, 100.0);
     assert_eq!(plan.root.act_rows, None);
     assert!(
-        !culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(
+        !culprit_checks::plan_presentation::insights_in(culprit_checks::plan_presentation::PlanInput::from_view(
             culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap()
         ))
+        .unwrap()
+        .items
         .iter()
         .any(|insight| insight.rule.as_str() == "misestimate")
     );
@@ -195,7 +204,7 @@ fn cached_module_classification_does_not_manufacture_actual_rows_or_a_tvp_proble
     assert!(
         parse_cached_definition(
             &foreign,
-            &culprit_plans::mssql::test_support::test_source(culprit_core::telemetry::SnapshotDataset::Mssql(
+            &crate::plan_fixture::test_source(culprit_core::telemetry::SnapshotDataset::Mssql(
                 MssqlDataset::CachedDefinitions
             ))
         )
@@ -223,7 +232,7 @@ fn retained_actual_rows_have_no_borrowed_module_kind_cache_population_or_placeho
     };
     let plan = parse_retained_definition(
         &definition,
-        &culprit_plans::mssql::test_support::test_source(culprit_core::telemetry::SnapshotDataset::RetainedPlans),
+        &crate::plan_fixture::test_source(culprit_core::telemetry::SnapshotDataset::RetainedPlans),
     )
     .unwrap();
     assert_eq!(plan.kind, PlanKind::Actual);
@@ -243,7 +252,7 @@ fn unavailable_and_malformed_native_plans_remain_unusable() {
     assert!(
         parse_cached_definition(
             &definition,
-            &culprit_plans::mssql::test_support::test_source(culprit_core::telemetry::SnapshotDataset::Mssql(
+            &crate::plan_fixture::test_source(culprit_core::telemetry::SnapshotDataset::Mssql(
                 MssqlDataset::CachedDefinitions
             ))
         )
@@ -258,7 +267,7 @@ fn unavailable_and_malformed_native_plans_remain_unusable() {
     assert!(
         parse_cached_definition(
             &definition,
-            &culprit_plans::mssql::test_support::test_source(culprit_core::telemetry::SnapshotDataset::Mssql(
+            &crate::plan_fixture::test_source(culprit_core::telemetry::SnapshotDataset::Mssql(
                 MssqlDataset::CachedDefinitions
             ))
         )
@@ -283,7 +292,7 @@ fn unavailable_and_malformed_native_plans_remain_unusable() {
     assert!(
         parse_retained_definition(
             &retained,
-            &culprit_plans::mssql::test_support::test_source(culprit_core::telemetry::SnapshotDataset::RetainedPlans)
+            &crate::plan_fixture::test_source(culprit_core::telemetry::SnapshotDataset::RetainedPlans)
         )
         .is_err()
     );
@@ -291,7 +300,7 @@ fn unavailable_and_malformed_native_plans_remain_unusable() {
 
 #[test]
 fn cached_statement_parser_refuses_malformed_xml_independently_of_redaction() {
-    use culprit_plans::mssql::{CachedInputContext, PlanInputOrigin, parse_cached_statement};
+    use culprit_checks::mssql_plan_capture::{CachedInputContext, PlanInputOrigin, parse_cached_statement};
     let good = document(&statement(HASH, 1, false));
     let definition = cached(&good);
     let inputs = || CachedInputContext {
@@ -309,9 +318,9 @@ fn cached_statement_parser_refuses_malformed_xml_independently_of_redaction() {
 #[test]
 fn raw_native_namespace_requires_valid_database_read_context() {
     let definition = cached(&document(&statement(HASH, 1, false)));
-    let mut reversed = culprit_plans::mssql::test_support::test_read_context("app");
+    let mut reversed = crate::plan_fixture::test_read_context("app");
     reversed.observed_until = "2026-11-14T11:59:59Z".into();
-    let mut shared = culprit_plans::mssql::test_support::test_read_context("app");
+    let mut shared = crate::plan_fixture::test_read_context("app");
     shared.target = CollectionTarget::Shared(SharedResourceIdentity {
         engine: engine_ids::MSSQL,
         kind: SharedResourceKind::Instance,
@@ -320,19 +329,19 @@ fn raw_native_namespace_requires_valid_database_read_context() {
     });
     shared.partition = SourcePartition::Target;
     assert!(shared.is_valid());
-    let mut foreign = culprit_plans::mssql::test_support::test_read_context("app");
+    let mut foreign = crate::plan_fixture::test_read_context("app");
     let CollectionTarget::Database(database) = &mut foreign.target else { panic!() };
     database.engine = engine_ids::POSTGRES;
     let DefinitionPayload::Available { text, .. } = &definition.estimated_plan.payload else { panic!() };
     for read in [reversed, shared, foreign] {
         assert!(
-            culprit_plans::mssql::parse_cached_statement(
+            culprit_checks::mssql_plan_capture::parse_cached_statement(
                 text,
-                culprit_plans::mssql::CachedInputContext {
+                culprit_checks::mssql_plan_capture::CachedInputContext {
                     statement: &definition.context,
                     module_parameters: definition.module_parameters.as_ref(),
                     text: Some(SQL),
-                    origin: culprit_plans::mssql::PlanInputOrigin::OriginalNative { read: Some(&read) },
+                    origin: culprit_checks::mssql_plan_capture::PlanInputOrigin::OriginalNative { read: Some(&read) },
                 },
             )
             .is_err()

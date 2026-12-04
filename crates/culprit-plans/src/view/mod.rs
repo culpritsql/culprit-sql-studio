@@ -1,15 +1,11 @@
 //! One interpretation for plan renderers: Rust's timings, estimates, cost shares and explanations.
-#[cfg(feature = "telemetry")]
-use culprit_core::QueryStat;
-use culprit_core::engines::PlanView as AdmittedPlanView;
-use culprit_core::{NodeKind, Plan, PlanInsightShare, PlanKind, PlanNode, PlanOperatorView, PlanView};
+pub use culprit_model::plan::PlanViewContext;
+use culprit_model::plan::{
+    NodeKind, PlanInsightShare, PlanKind, PlanNode, PlanOperatorView, PlanView, PortablePlan as Plan,
+};
 use std::collections::{BTreeMap, HashMap};
 
-use crate::insights::{PlanInput, PlanInsights, PlanRunContext};
-
-mod current_type_schema;
-mod page_server_io;
-pub use current_type_schema::explain_in as plan_type_schema_in;
+use crate::insights::PlanInput;
 
 #[derive(Clone, Copy)]
 pub enum StepShare {
@@ -26,8 +22,8 @@ impl StepShare {
 }
 
 /// The hottest displayed operator and share under the admitted plan's policy.
-pub fn hottest_step_in(view: AdmittedPlanView<'_>) -> Option<(&PlanNode, StepShare)> {
-    let input = PlanInput::Resolved(view);
+pub fn hottest_step_in(view: PlanInput<'_>) -> Option<(&PlanNode, StepShare)> {
+    let input = view;
     hottest_step_for(view.wire(), input.does_real_work(), |node| input.step_share(node))
 }
 
@@ -39,7 +35,7 @@ fn hottest_step_for(
     if !real_work {
         return None;
     }
-    if let Some(times) = culprit_core::self_times(plan) {
+    if let Some(times) = culprit_model::plan::self_times(plan) {
         let nodes = plan.nodes();
         let (node, ms) = hottest_timed_node(&nodes, &times)?;
         let total: f64 = nodes.iter().filter_map(|n| times.get(&n.id)).sum();
@@ -58,57 +54,15 @@ fn hottest_timed_node<'a>(nodes: &[&'a PlanNode], times: &HashMap<u32, f64>) -> 
         .max_by(|a, b| a.1.total_cmp(&b.1))
 }
 
-/// Measurements and advice admitted by the caller for this presentation of the plan.
-pub struct PlanViewContext<'a> {
-    pub measurement: Option<culprit_core::plan_view::PlanMeasurementRef>,
-    pub runs: Option<&'a PlanRunContext>,
-    pub insights: Option<&'a PlanInsights>,
-}
-
-/// Transitional saved/prepared presentation. Lane callers replace it with a checked workload plan.
-#[cfg(feature = "telemetry")]
-#[doc(hidden)]
-pub fn with_prepared_insights(
-    input: PlanInput<'_>,
-    measured: Option<(&QueryStat, culprit_core::engines::ReadUnit)>,
-    insights: Option<&PlanInsights>,
-) -> PlanView {
-    let measurement = measured.map(|(query, _)| culprit_core::plan_view::PlanMeasurementRef {
-        query_id: query.id.clone(),
-        plan_id: query.plan_id.clone(),
-    });
-    let runs = measured.map(|(query, unit)| PlanRunContext::from_query_with_read_unit(query, unit));
-    plan_view_in(input, PlanViewContext { measurement, runs: runs.as_ref(), insights })
-}
-
-/// Present a bound plan and the exact workload row to which it is attached.
-#[cfg(feature = "telemetry")]
-pub fn with_insights_in(view: AdmittedPlanView<'_>, workload: &crate::insights::WorkloadPlan<'_>) -> Option<PlanView> {
-    if !workload.matches(view) {
-        return None;
-    }
-    let row = workload.row();
-    let measurement =
-        Some(culprit_core::plan_view::PlanMeasurementRef { query_id: row.id.clone(), plan_id: row.plan_id.clone() });
-    Some(plan_view_in(
-        PlanInput::Resolved(view),
-        PlanViewContext {
-            measurement,
-            runs: Some(workload.context()),
-            insights: Some(&crate::insights::reopen_insights(view)),
-        },
-    ))
-}
-
 /// Present a standalone plan under its admitted policy.
-pub fn plan_view_resolved(view: AdmittedPlanView<'_>) -> PlanView {
+pub fn plan_view_resolved(view: PlanInput<'_>) -> PlanView {
     plan_view_in(
-        PlanInput::Resolved(view),
+        view,
         PlanViewContext { measurement: None, runs: None, insights: Some(&crate::insights::reopen_insights(view)) },
     )
 }
 
-fn plan_view_in(input: PlanInput<'_>, context: PlanViewContext<'_>) -> PlanView {
+pub fn plan_view_in(input: PlanInput<'_>, context: PlanViewContext<'_>) -> PlanView {
     let plan = input.wire();
     let PlanViewContext { measurement, runs, insights } = context;
     let nodes = plan.nodes();
@@ -118,9 +72,11 @@ fn plan_view_in(input: PlanInput<'_>, context: PlanViewContext<'_>) -> PlanView 
     let real_work = input.does_real_work();
     let guessed: BTreeMap<_, _> = plan.guesses().into_iter().collect();
     let uncosted: Vec<_> = input.uncosted_steps().iter().map(|n| n.id).collect();
-    let actual = culprit_core::actual::actual_summary_in(input.view());
+    let actual = culprit_model::plan::actual_summary_for(plan, || {
+        culprit_model::plan::trigger_timings_for(plan, input.policy().supports_plan_trigger_timings())
+    });
     let timed_total_ms = actual.as_ref().and_then(|a| a.operator_time_ms);
-    let times = timed_total_ms.and_then(|_| culprit_core::self_times(plan));
+    let times = timed_total_ms.and_then(|_| culprit_model::plan::self_times(plan));
     let mut subtree = BTreeMap::new();
     fn sum(node: &PlanNode, times: &HashMap<u32, f64>, out: &mut BTreeMap<u32, (f64, bool)>) -> (f64, bool) {
         let mut total = times.get(&node.id).copied().unwrap_or(0.0);
@@ -150,10 +106,7 @@ fn plan_view_in(input: PlanInput<'_>, context: PlanViewContext<'_>) -> PlanView 
             let cost_share = (states_shares && n.self_cost > 0.0 && guess.is_none()).then(|| plan.cost_share(n));
             PlanOperatorView {
                 id: n.id,
-                page_server_io: plan
-                    .mssql_facts()
-                    .and_then(|facts| facts.page_server_io.get(&n.id))
-                    .map(page_server_io::explain),
+                page_server_io: None,
                 runs: (n.act_executions.is_some() || !n.facts().estimated_rows_unavailable).then(|| n.runs()),
                 estimated_rows: (!n.facts().estimated_rows_unavailable).then(|| n.est_rows_total()),
                 estimated_rows_for_runs: (!n.facts().estimated_rows_unavailable).then(|| n.est_rows_for_runs()),
@@ -180,10 +133,10 @@ fn plan_view_in(input: PlanInput<'_>, context: PlanViewContext<'_>) -> PlanView 
         })
         .collect();
     PlanView {
-        current_type_schema: plan_type_schema_in(input.view()),
+        current_type_schema: None,
         kind: plan.kind,
         query: measurement,
-        focus_checks: culprit_core::plan_view::PLAN_FOCUS_CHECKS.iter().map(|id| (*id).into()).collect(),
+        focus_checks: culprit_model::plan::PLAN_FOCUS_CHECKS.iter().map(|id| (*id).into()).collect(),
         cost_basis,
         weighed,
         states_shares,
@@ -193,7 +146,7 @@ fn plan_view_in(input: PlanInput<'_>, context: PlanViewContext<'_>) -> PlanView 
         timed_total_ms,
         cost_note: crate::export::shares::shares_note_for(input, runs),
         time_note: (times.is_some() && nodes.iter().any(|n| n.act_time_ms.is_none()))
-            .then(|| culprit_core::t!("view.plan_view.time_note")),
+            .then(|| culprit_model::t!("view.plan_view.time_note")),
         actual,
         nodes: operators,
         insights: insights
@@ -213,20 +166,34 @@ fn plan_view_in(input: PlanInput<'_>, context: PlanViewContext<'_>) -> PlanView 
 }
 
 /// Build the estimated layout for an admitted in-flight plan. Assign it to the original plan's view.
-pub fn present_progress_plan_in(view: AdmittedPlanView<'_>) -> PlanView {
-    let estimated = estimated_progress_plan(view.wire());
-    let view = AdmittedPlanView::open(&estimated, view.policy()).expect("progress layout preserves plan identity");
-    plan_view_resolved(view)
+pub fn present_progress_plan_in(view: PlanInput<'_>) -> PlanView {
+    let mut estimated = view.wire().clone();
+    estimated.kind = PlanKind::Estimated;
+    estimated.view = None;
+    plan_view_resolved(PlanInput::for_policy(&estimated, view.policy()))
 }
 
-fn estimated_progress_plan(plan: &Plan) -> Plan {
-    let mut estimated = plan.clone();
-    estimated
-        .edit_portable(|plan| {
-            plan.kind = PlanKind::Estimated;
-            plan.view = None;
-            Ok(())
-        })
-        .expect("changing only presentation preserves the paired plan");
-    estimated
+pub fn project_in<
+    F: culprit_model::plan::NativePlanFacts,
+    E: culprit_model::EngineOwners<culprit_model::EngineId> + 'static,
+>(
+    wire: &culprit_model::plan::PlanWire<F>,
+    context: PlanViewContext<'_>,
+    scope: crate::PlanScope<'_, F, E>,
+) -> culprit_model::Result<PlanView> {
+    let input = scope.open(wire)?;
+    let owner = scope.registration(wire.engine_id())?;
+    let regenerated =
+        if context.insights.is_none() { Some(crate::insights::with_owner(wire, owner, &context)?) } else { None };
+    let context = PlanViewContext { insights: context.insights.or(regenerated.as_ref()), ..context };
+    let mut view = plan_view_in(
+        input,
+        PlanViewContext { measurement: context.measurement.clone(), runs: context.runs, insights: context.insights },
+    );
+    if let Some(hooks) = owner.hooks {
+        let contribution =
+            culprit_model::plan::ContributionInput { plan: wire.portable(), policy: owner.policy, context: &context };
+        (hooks.view)(contribution, wire.native(), &mut view)?;
+    }
+    Ok(view)
 }

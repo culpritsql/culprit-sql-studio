@@ -1,8 +1,6 @@
 //! Plan insights about the optimizer's estimates: missing or stale statistics, and steps whose rows were far from
 //! the estimate.
 
-use culprit_core::engines::ids;
-
 use super::*;
 
 pub(super) fn misestimate(cx: &Cx) -> Vec<Draft> {
@@ -102,102 +100,22 @@ fn output_misestimates(cx: &Cx) -> Vec<Draft> {
                 detail.push(t!("insight.misestimate.detail.expression"));
             }
             d.detail = detail.join(" ");
-            let mysql_histograms = !cx.plan.facts().server_version.as_deref()
-                .is_some_and(|v| !v.contains("MariaDB") && !culprit_core::version_at_least(v, [8, 0, 0]));
-            let (fix, sql) = match (input, cx.engine().as_str(), &table) {
-                (None, _, _) if parameters::access_mismatch(cx, n).is_some() => (parameters::access_advice(), None),
-                // A copied command cannot refresh session-local inputs; unknown kinds cannot authorize it either.
-                (Some(kind), _, _) => (relational_input_advice(kind, &table_leaf(&subject)), None),
-                (None, _, _) if unclassified_cast => (t!("insight.misestimate.fix.below"), None),
-                (None, "mssql", Some(t)) => (
-                    if cols.len() >= 2 {
-                        t!("insight.misestimate.fix.mssql_columns", table = table_leaf(t))
-                    } else {
-                        t!("insight.misestimate.fix.mssql", table = table_leaf(t))
-                    },
-                    Some(if cols.len() >= 2 {
-                        format!("UPDATE STATISTICS {} WITH FULLSCAN;\nCREATE STATISTICS st_{}_{} ON {} ({});", cx.input.qualified(t), table_leaf(t).to_ascii_lowercase(), cols.join("_").to_ascii_lowercase(), cx.input.qualified(t), cols.iter().map(|c| cx.input.dialect().quote(c)).collect::<Vec<_>>().join(", "))
-                    } else {
-                        format!("UPDATE STATISTICS {} WITH FULLSCAN;", cx.input.qualified(t))
-                    }),
+            let (fix, sql) = match (input, actionable_relation(n)) {
+                (None, _) if parameters::access_mismatch(cx, n).is_some() => (parameters::access_advice(), None),
+                (Some(kind), _) => (relational_input_advice(kind, &table_leaf(&subject)), None),
+                (None, Some(target)) if !unclassified_cast => (
+                    t!("insight.misestimate.fix.refresh", table = target.relation.as_str()),
+                    cx.input.qualified(target).and_then(|name| cx.input.dialect().refresh_statistics(&name)),
                 ),
-                (None, "yugabyte", Some(t)) => (
-                    t!("insight.misestimate.fix.yugabyte", table = table_leaf(t)),
-                    cx.input.dialect().refresh_statistics(&cx.input.qualified(t)),
-                ),
-                (None, "postgres", Some(t)) => (
-                    if cols.len() >= 2 {
-                        t!("insight.misestimate.fix.postgres_columns", table = table_leaf(t))
-                    } else if on_expression {
-                        t!("insight.misestimate.fix.postgres_expression", table = table_leaf(t))
-                    } else {
-                        t!("insight.misestimate.fix.postgres", table = table_leaf(t))
-                    },
-                    if cols.len() >= 2 {
-                        Some(format!("ANALYZE {};\nCREATE STATISTICS {}_{}_stats (dependencies, mcv) ON {} FROM {};\nANALYZE {};", cx.input.qualified(t), table_leaf(t).to_ascii_lowercase(), cols.join("_").to_ascii_lowercase(), cols.iter().map(|c| cx.input.dialect().quote(c)).collect::<Vec<_>>().join(", "), cx.input.qualified(t), cx.input.qualified(t)))
-                    } else {
-                        cx.input.dialect().refresh_statistics(&cx.input.qualified(t))
-                    },
-                ),
-                // MariaDB collects histograms with its engine-independent statistics; MySQL has them from 8.0.
-                (None, "mysql", Some(t)) if cx.mariadb() && !cols.is_empty() => (
-                    t!("insight.misestimate.fix.mariadb_columns", table = table_leaf(t), columns = format::list(&cols)),
-                    Some(format!("ANALYZE TABLE {} PERSISTENT FOR COLUMNS ({}) INDEXES ();", cx.input.qualified(t), cols.iter().map(|c| cx.input.dialect().quote(c)).collect::<Vec<_>>().join(", "))),
-                ),
-                (None, "mysql", Some(t)) if mysql_histograms && !cols.is_empty() => (
-                    t!("insight.misestimate.fix.mysql_columns", table = table_leaf(t), columns = format::list(&cols)),
-                    Some(format!("ANALYZE TABLE {} UPDATE HISTOGRAM ON {};", cx.input.qualified(t), cols.iter().map(|c| cx.input.dialect().quote(c)).collect::<Vec<_>>().join(", "))),
-                ),
-                (None, "mysql", Some(t)) => (
-                    t!("insight.misestimate.fix.refresh", table = table_leaf(t)),
-                    cx.input.dialect().refresh_statistics(&cx.input.qualified(t)),
-                ),
-                (None, "clickhouse", Some(_)) => (t!("core.engines.clickhouse.sort_key"), None),
-                (None, "sqlite", Some(t)) => (
-                    t!("insight.misestimate.fix.refresh", table = table_leaf(t)),
-                    cx.input.dialect().refresh_statistics(&cx.input.qualified(t)),
-                ),
-                (None, _, _) => (t!("insight.misestimate.fix.below"), None),
+                (None, _) => (t!("insight.misestimate.fix.below"), None),
             };
             d.fix = fix;
             if let Some(access) = &access {
                 d.fix = format!("{} {}", access.investigation(), d.fix);
             }
             d.fix_sql = sql;
-            d.verify = if input.is_some() { t!("insight.relational_input.verify") } else { t!("insight.misestimate.verify") };
-            d
-        })
-        .collect()
-}
-
-pub(super) fn missing_statistics(cx: &Cx) -> Vec<Draft> {
-    cx.nodes
-        .iter()
-        .filter_map(|n| missing_statistics_evidence(cx.input, n).map(|evidence| (*n, evidence)))
-        .take(1)
-        .map(|(n, evidence)| {
-            let columns = evidence.columns();
-            let mut d = Draft::new(MssqlPlanRule::MissingStatistics.id(), InsightArea::Statistics, cx.subtree(n), vec![n.id]);
-            d.cap = Severity::Low;
-            d.title = t!(
-                "insight.missing_statistics.title",
-                named = known(!columns.is_empty()),
-                columns = columns.join(", ")
-            );
-            if matches!(evidence, MissingStatisticsEvidence::Portable) {
-                return d;
-            }
-            d.detail = match keys_without_statistics(cx, n, columns) {
-                Some(context) => stale_index_statistics_detail(&context, None),
-                None => t!("insight.missing_statistics.detail"),
-            };
-            if let Some(kind) = relational_input_kind(n) {
-                d.fix = relational_input_advice(kind, &what(n));
-            } else {
-                d.fix = t!("insight.missing_statistics.fix");
-                d.fix_sql = Some("SELECT name, is_auto_create_stats_on, is_read_only\n  FROM sys.databases\n WHERE database_id = DB_ID();".into());
-            }
-            d.verify = t!("insight.missing_statistics.verify");
+            d.verify =
+                if input.is_some() { t!("insight.relational_input.verify") } else { t!("insight.misestimate.verify") };
             d
         })
         .collect()
@@ -219,20 +137,18 @@ impl<'a> MissingStatisticsEvidence<'a> {
 
 /// Admit the warning's operands before either advice route interprets them.
 fn missing_statistics_evidence<'a>(input: PlanInput<'_>, n: &'a PlanNode) -> Option<MissingStatisticsEvidence<'a>> {
-    use culprit_core::plan_facts::RelationalInputKind::*;
+    use culprit_model::plan::RelationalInputKind::*;
     if !n.warnings.contains(&PlanWarning::MissingStatistics) {
         return None;
     }
     let facts = n.facts();
     {
-        let view = input.admitted_view();
-        let evidence = culprit_core::PlanNodeFacts {
+        let evidence = culprit_model::plan::PlanNodeFacts {
             columns_without_statistics: facts.columns_without_statistics.clone(),
             relational_input: facts.relational_input,
             ..Default::default()
         };
-        let native_warning = !facts.columns_without_statistics.is_empty()
-            || crate::view::require_showplan_fact_owner(view.id(), true).is_ok();
+        let native_warning = !facts.columns_without_statistics.is_empty();
         if !owns_native_evidence(input, &evidence) || !native_warning {
             return Some(MissingStatisticsEvidence::Portable);
         }
@@ -244,8 +160,8 @@ fn missing_statistics_evidence<'a>(input: PlanInput<'_>, n: &'a PlanNode) -> Opt
     Some(MissingStatisticsEvidence::Native(&facts.columns_without_statistics))
 }
 
-fn input_key(kind: culprit_core::plan_facts::RelationalInputKind) -> &'static str {
-    use culprit_core::plan_facts::RelationalInputKind::*;
+fn input_key(kind: culprit_model::plan::RelationalInputKind) -> &'static str {
+    use culprit_model::plan::RelationalInputKind::*;
     match kind {
         TableValuedParameter => "tvp",
         LocalTableVariable => "local",
@@ -255,8 +171,8 @@ fn input_key(kind: culprit_core::plan_facts::RelationalInputKind) -> &'static st
     }
 }
 
-pub(super) fn relational_input_advice(kind: culprit_core::plan_facts::RelationalInputKind, table: &str) -> String {
-    use culprit_core::plan_facts::RelationalInputKind::*;
+pub(super) fn relational_input_advice(kind: culprit_model::plan::RelationalInputKind, table: &str) -> String {
+    use culprit_model::plan::RelationalInputKind::*;
     match kind {
         TableValuedParameter => t!("insight.misestimate.fix.tvp", table = table),
         LocalTableVariable => t!("insight.misestimate.fix.local_table_variable", table = table),
@@ -282,8 +198,8 @@ pub struct StaleIndexStatistics {
 
 /// The index keys a plan warns have no statistics, if every column it names is one (see [`StaleIndexStatistics`]).
 /// Read missing index-statistics evidence through the plan's admitted view.
-pub fn stale_index_statistics_in(view: PlanView<'_>) -> Option<StaleIndexStatistics> {
-    stale_index_statistics_for(PlanInput::Resolved(view))
+pub fn stale_index_statistics_in(view: PlanInput<'_>) -> Option<StaleIndexStatistics> {
+    stale_index_statistics_for(view)
 }
 
 fn stale_index_statistics_for(input: PlanInput<'_>) -> Option<StaleIndexStatistics> {
@@ -336,32 +252,4 @@ fn index_seeked_on(cx: &Cx, table: &str, column: &str) -> Option<String> {
         });
         n.index.as_deref().filter(|_| same_table && keyed).map(table_leaf)
     })
-}
-
-pub(super) fn index_ignored(cx: &Cx) -> Vec<Draft> {
-    if cx.engine() != ids::MYSQL {
-        return Vec::new();
-    }
-    let mut out = Vec::new();
-    for n in cx.nodes.iter().filter(|n| n.op == "Table scan" && index_could_pay(cx, n)) {
-        let keys = possible_keys_for_filter(cx, n);
-        if keys.is_empty() {
-            continue;
-        }
-        let kept = filter_keeps(cx, n).unwrap_or(1.0);
-        let mut d = Draft::new(MysqlPlanRule::IndexIgnored.id(), InsightArea::Statistics, cx.share(n), vec![n.id]);
-        d.cap = Severity::Medium;
-        d.title = t!("insight.index_ignored.title", keys = keys.join(", "), table = table_leaf(&what(n)));
-        let (kept, rows, indexes) = (format::percent(kept), format::count(rows_read(n)), keys.len());
-        d.detail = if n.act_rows.is_some() {
-            t!("insight.index_ignored.detail_kept", kept = kept, rows = rows, indexes = indexes)
-        } else {
-            t!("insight.index_ignored.detail_expected", kept = kept, rows = rows, indexes = indexes)
-        };
-        d.fix = t!("insight.index_ignored.fix");
-        d.fix_sql = n.object.as_ref().and_then(|t| cx.input.dialect().refresh_statistics(&cx.input.qualified(t)));
-        d.verify = t!("insight.index_ignored.verify");
-        out.push(d);
-    }
-    out
 }

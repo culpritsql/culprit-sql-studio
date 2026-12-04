@@ -151,7 +151,7 @@ fn union_sides(
 pub(crate) fn late_filter_rewrite_in(
     snapshot: &Snapshot,
     q: &QueryStat,
-    input: culprit_plans::insights::PlanInput<'_>,
+    input: crate::plan_presentation::PlanInput<'_>,
     engine: Option<culprit_core::EngineAccess>,
 ) -> Option<culprit_plans::insights::PlanInsight> {
     let plan = input.wire();

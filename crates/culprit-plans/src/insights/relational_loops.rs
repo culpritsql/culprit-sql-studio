@@ -1,5 +1,4 @@
 //! One actual TVP-fed loop can establish repeated access without identifying harmful reuse or an optimal join.
-use culprit_core::engines::ids;
 
 use super::{
     relational_inputs::{AccessComparison, exact_count, serial_executions},
@@ -59,7 +58,7 @@ impl<'a> ObservedTvpLoop<'a> {
         let inner = what(self.inner);
         let impact = (cx.subtree(self.inner) + cx.share(self.join)).min(1.0);
         let mut draft = Draft::new(
-            culprit_core::plan::PortablePlanRule::NestedLoops.id(),
+            culprit_model::plan::PortablePlanRule::NestedLoops.id(),
             InsightArea::Query,
             impact,
             vec![self.join.id, self.outer.id, self.inner.id],
@@ -89,10 +88,8 @@ impl<'a> ObservedTvpLoop<'a> {
         }
         detail.push(t!("insight.nested_loops.tvp.limit"));
         draft.detail = detail.join(" ");
-        draft.fix = statistics::relational_input_advice(
-            culprit_core::plan_facts::RelationalInputKind::TableValuedParameter,
-            &input,
-        );
+        draft.fix =
+            statistics::relational_input_advice(culprit_model::plan::RelationalInputKind::TableValuedParameter, &input);
         draft.verify = t!("insight.nested_loops.tvp.verify");
         draft
     }
@@ -156,7 +153,7 @@ fn qualified_tvp_scan(node: &PlanNode) -> bool {
         && node.index.is_none()
         && node.seek_predicate.is_none()
         && node.facts().relational_input.is_some_and(|input| {
-            input.qualified_kind() == culprit_core::plan_facts::RelationalInputKind::TableValuedParameter
+            input.qualified_kind() == culprit_model::plan::RelationalInputKind::TableValuedParameter
         })
         && node.facts().scan_completion.as_ref().is_some_and(|completion| completion.is_single_completed_serial_scan())
 }
@@ -171,7 +168,6 @@ fn direct_inner_access(node: &PlanNode) -> bool {
 fn single_serial_path(cx: &Cx, join: &PlanNode) -> bool {
     let mut ids = std::collections::BTreeSet::new();
     cx.plan.kind == PlanKind::Actual
-        && cx.engine() == ids::MSSQL
         && join.facts().inner_join == Some(true)
         && serial_executions(join) == Some(1.0)
         && cx.nodes.iter().all(|node| ids.insert(node.id))

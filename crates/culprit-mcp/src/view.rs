@@ -9,7 +9,6 @@ use culprit_core::{
     BlockNode, Category, Changes, Error, Finding, LiveState, Plan, PlanNode, QueryStat, Report, Result, ResultSet,
     Session, Severity, Workload, dialect::GrammarProfile, format, redact::redact_sql_for_grammar,
 };
-use culprit_plans::insights;
 use culprit_workspace::AgentAccess;
 use serde_json::{Value, json};
 
@@ -313,7 +312,10 @@ fn query_with(
 }
 
 fn plan_summary_in(view: PlanView<'_>) -> Value {
-    plan_summary_with(view.wire(), culprit_plans::view::hottest_step_in(view))
+    plan_summary_with(
+        view.wire(),
+        culprit_plans::view::hottest_step_in(culprit_checks::plan_presentation::PlanInput::from_view(view).portable()),
+    )
 }
 
 fn plan_summary_with(plan: &Plan, hot: Option<(&PlanNode, culprit_plans::view::StepShare)>) -> Value {
@@ -350,12 +352,12 @@ fn node_label(node: &PlanNode) -> String {
 }
 
 fn plan_tree_in(view: PlanView<'_>) -> String {
-    culprit_plans::format_plan_tree_in(view)
+    culprit_plans::format_plan_tree_in(culprit_checks::plan_presentation::PlanInput::from_view(view).portable())
 }
 
-pub fn plan_insights_in(view: PlanView<'_>) -> Value {
-    let admitted = insights::insight_set_in(view);
-    plan_insights_with(view, admitted.insights(), |insight| admitted.stated_share(insight))
+pub fn plan_insights_in(view: PlanView<'_>) -> culprit_core::Result<Value> {
+    let admitted = culprit_checks::plan_presentation::insight_set_in(view)?;
+    Ok(plan_insights_with(view, admitted.insights(), |insight| admitted.stated_share(insight)))
 }
 
 pub fn prepared_plan_insights(plan: &culprit_workspace::PreparedPlan) -> Value {
@@ -389,9 +391,9 @@ fn plan_insights_with(
     })
 }
 
-pub fn plan_in(view: PlanView<'_>) -> Value {
-    let admitted = insights::insight_set_in(view);
-    plan_with_insights(view, admitted.insights())
+pub fn plan_in(view: PlanView<'_>) -> culprit_core::Result<Value> {
+    let admitted = culprit_checks::plan_presentation::insight_set_in(view)?;
+    Ok(plan_with_insights(view, admitted.insights()))
 }
 
 pub fn prepared_plan(plan: &culprit_workspace::PreparedPlan) -> Value {
@@ -1055,9 +1057,9 @@ mod tests {
                 "Actual Total Time": 100, "Actual Rows": 40000, "Actual Loops": 1, "Plans": children
             }
         }]);
-        use culprit_plans::admission::{BUILTIN_PLAN_FORMATS, PlanRoster};
+
         let roster = culprit_portable_roster::builtin_roster();
-        let plan = PlanRoster::new(&roster, BUILTIN_PLAN_FORMATS).parse(&native.to_string(), None, |_, _| {}).unwrap();
+        let plan = culprit_workspace::plan_io::read(&native.to_string(), &roster).unwrap();
         let expected =
             json!({"hottest": "Seq Scan part_0", "hottest_cost_pct": 60.0, "kind": "actual", "warnings": []});
         let view = PlanView::resolve(&plan, &roster).unwrap();

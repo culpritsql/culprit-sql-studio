@@ -1,6 +1,11 @@
+use culprit_core::BuiltinPlanExt;
 use culprit_core::telemetry::MssqlCurrentTypeSchema;
 use culprit_core::{Plan, t, telemetry::MssqlCurrentTypeSchemaStatus};
-use culprit_plans::view::plan_type_schema_in;
+fn plan_type_schema_in(
+    view: culprit_core::engines::PlanView<'_>,
+) -> Option<culprit_core::plan_view::PlanCurrentTypeSchemaView> {
+    culprit_checks::plan_presentation::plan_view_resolved(view).ok()?.current_type_schema
+}
 
 use crate::fixture_admission::admit_plan;
 
@@ -31,18 +36,26 @@ fn schema() -> MssqlCurrentTypeSchema {
 #[test]
 fn current_type_context_has_its_own_clock_without_changing_native_plan_advice() {
     let mut plan = plan();
-    let before = serde_json::to_value(culprit_plans::insights::insights_in(
-        culprit_plans::insights::PlanInput::Resolved(crate::fixture_admission::admit_plan(&plan)),
-    ))
+    let before = serde_json::to_value(
+        culprit_checks::plan_presentation::insights_in(culprit_checks::plan_presentation::PlanInput::from_view(
+            crate::fixture_admission::admit_plan(&plan),
+        ))
+        .unwrap()
+        .items,
+    )
     .unwrap();
     plan.set_current_type_schema(Some(Box::new(schema()))).unwrap();
     let view = plan_type_schema_in(admit_plan(&plan)).unwrap();
     assert_eq!(view.summary, t!("view.plan_type_schema.available", n = 1, count = "1", at = "2026-11-19T12:00:00Z"));
     assert_eq!(view.limitations, [t!("view.plan_type_schema.limit.current")]);
     assert_eq!(
-        serde_json::to_value(culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(
-            crate::fixture_admission::admit_plan(&plan)
-        )))
+        serde_json::to_value(
+            culprit_checks::plan_presentation::insights_in(culprit_checks::plan_presentation::PlanInput::from_view(
+                crate::fixture_admission::admit_plan(&plan)
+            ))
+            .unwrap()
+            .items
+        )
         .unwrap(),
         before
     );
@@ -76,7 +89,10 @@ fn unavailable_context_preserves_each_reason_without_retaining_partial_schema() 
         assert_eq!(plan_type_schema_in(admit_plan(&plan)).unwrap().summary, expected);
         let mut invalid = schema();
         invalid.status = status;
-        assert!(plan.set_current_type_schema(Some(Box::new(invalid))).is_err());
+        assert!(
+            plan.set_current_type_schema(Some(Box::new(invalid))).is_err(),
+            "partial context must not escape an unavailable status"
+        );
         assert_eq!(plan_type_schema_in(admit_plan(&plan)).unwrap().summary, expected);
     }
 }

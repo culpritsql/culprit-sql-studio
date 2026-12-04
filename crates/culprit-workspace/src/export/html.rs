@@ -79,7 +79,13 @@ fn finding_body(
             let _ = write!(
                 out,
                 r#"<div class="wrap" style="margin-top:12px">{}</div>"#,
-                diagram_in(view, &HashMap::new(), focus, &label, &format!("f{index}q{qi}"))
+                diagram_in(
+                    culprit_checks::plan_presentation::PlanInput::from_view(view).portable(),
+                    &HashMap::new(),
+                    focus,
+                    &label,
+                    &format!("f{index}q{qi}")
+                )
             );
             if let Some(node) = focus.and_then(|id| plan.nodes().into_iter().find(|n| n.id == id)) {
                 let step = format!("<b>{}</b>", escape(&node_label(node)));

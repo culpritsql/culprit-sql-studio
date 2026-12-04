@@ -1,13 +1,13 @@
 //! Plan definitions are analyzed inside their authenticated capture, without live metadata or counter joins.
 use super::super::*;
 use crate::retained_access::RetainedAccess;
+use culprit_checks::plan_presentation::PlanInput;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{
     CachedPlanEntry, CachedPlanIdentity, CachedPlanLimit, CachedPlanLimitation, CachedPlanPayload, CachedPlanReport,
     CollectedCachedPlanAnalysis, Plan, PlanKind, format, locate_error, plan_facts::RelationalInputKind,
 };
 use culprit_core::{Roster, engines::PlanView};
-use culprit_plans::insights::PlanInput;
 use std::collections::BTreeSet;
 
 #[cfg(any(test, feature = "test-support"))]
@@ -153,8 +153,10 @@ fn explain_definition(
             entry.identity = Some(CachedPlanIdentity::Mssql(native.context.identity.clone()));
             payload_available(&native.statement.payload, CachedPlanPayload::Statement, &mut entry);
             if payload_available(&native.estimated_plan.payload, CachedPlanPayload::EstimatedPlan, &mut entry) {
-                engine.require_parser(culprit_plans::PlanFormat::ShowplanXml)?;
-                attach_mssql(&mut entry, || culprit_plans::mssql::parse_cached_definition(native, source))?;
+                engine.require_parser("showplan-xml")?;
+                attach_mssql(&mut entry, || {
+                    culprit_checks::mssql_plan_capture::parse_cached_definition(native, source)
+                })?;
             }
         }
         (
@@ -166,8 +168,10 @@ fn explain_definition(
             entry.identity = Some(CachedPlanIdentity::Mssql(native.context.identity.clone()));
             payload_available(&native.statement.payload, CachedPlanPayload::Statement, &mut entry);
             if payload_available(&native.batch_plan.payload, CachedPlanPayload::RetainedPlan, &mut entry) {
-                engine.require_parser(culprit_plans::PlanFormat::ShowplanXml)?;
-                attach_mssql(&mut entry, || culprit_plans::mssql::parse_retained_definition(native, source))?;
+                engine.require_parser("showplan-xml")?;
+                attach_mssql(&mut entry, || {
+                    culprit_checks::mssql_plan_capture::parse_retained_definition(native, source)
+                })?;
             }
         }
         (
@@ -184,19 +188,20 @@ fn explain_definition(
     if let Some(plan) = &mut entry.plan {
         plan.facts_mut().constants_redacted = true;
         let policy = engine.admitted_owner()?.plan_policy();
-        use culprit_plans::insights::{PlanInsights, coverage_note_in, insights_in};
-        let input = PlanInput::Resolved(PlanView::open(plan, policy)?);
-        let mut items = insights_in(input);
-        // A captured definition has no current schema, indexes or settings to authorize executable changes.
-        for item in &mut items {
-            item.fix_sql = None;
-        }
-        let insights = PlanInsights { scan_context: Some(false), items, note: coverage_note_in(input) };
+        use culprit_plans::insights::{PlanInsights, coverage_note_in};
+        let input = PlanInput::from_view(PlanView::open(plan, policy)?);
+        let insights = PlanInsights {
+            scan_context: Some(false),
+            items: culprit_checks::plan_presentation::insights_in(input)?.items,
+            note: coverage_note_in(input.portable()),
+        };
         plan.edit_portable(|plan| {
             plan.insights = Some(insights);
             Ok(())
         })?;
-        let view = culprit_plans::view::plan_view_resolved(PlanView::open(plan, policy)?);
+        // A captured definition has no current schema, indexes or settings. Withhold executable changes.
+        crate::archived_advice::withhold_plan_sql(plan);
+        let view = culprit_checks::plan_presentation::plan_view_resolved(PlanView::open(plan, policy)?)?;
         plan.edit_portable(|plan| {
             plan.view = Some(view);
             plan.raw = None;
@@ -244,13 +249,13 @@ fn attach_mssql(entry: &mut CachedPlanEntry, parse: impl FnOnce() -> Result<Plan
 
 fn attach_native(entry: &mut CachedPlanEntry, native: &NativeRetainedPlan, engine: RetainedAccess<'_>) -> Result<()> {
     let DefinitionPayload::Available { text, .. } = &native.definition.plan else { return Ok(()) };
-    let Some(format) = culprit_plans::detect_native(text, engine.id()) else {
+    let Some(format) = engine.detect(text)? else {
         add_limit(entry, CachedPlanLimit::UnusablePlan);
         return Ok(());
     };
     // A generic batch XML has no SQL Server statement-offset context. Its heaviest statement cannot stand in for
     // this native definition; the source-owned SQL Server definition above supplies strict selection instead.
-    if format == culprit_plans::PlanFormat::ShowplanXml {
+    if format.tag == "showplan-xml" {
         add_limit(entry, CachedPlanLimit::UnusablePlan);
         return Ok(());
     }

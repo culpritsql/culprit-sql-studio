@@ -92,7 +92,7 @@ fn job_execution_briefs_keep_scope_and_placement_when_retained_local_rows_cannot
         let report = culprit_checks::jobs::explain(
             &read,
             culprit_core::EngineAccess::admitted(
-                culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
+                culprit_portable_roster::builtin_roster().require(&read.engine()).unwrap(),
             ),
         )
         .unwrap();

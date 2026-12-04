@@ -1,11 +1,11 @@
 //! One retained conversion supplies its native verdict, expression and operator relationship together.
-use culprit_core::engines::ids;
 
 use super::predicates::{
     column_reference, convert_calls, current_conversions, native_conversion_owner, native_conversion_references,
 };
 use super::{PlanInput, conditions};
-use culprit_core::{EngineId, NodeKind, Plan, PlanConversion, PlanConversionIssue, PlanNode, dialect::Dialect};
+use culprit_model::Dialect;
+use culprit_model::plan::{NodeKind, PlanConversion, PlanConversionIssue, PlanNode, PortablePlan as Plan};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ConversionEffect {
@@ -20,18 +20,18 @@ impl ConversionEffect {
     pub fn warning_title(self, column: &str) -> Option<String> {
         match self {
             Self::SeekObserved => {
-                Some(culprit_core::t!("insight.implicit_conversion.title.seek_observed", column = column))
+                Some(culprit_model::t!("insight.implicit_conversion.title.seek_observed", column = column))
             }
             Self::OtherWarning => {
-                Some(culprit_core::t!("insight.implicit_conversion.title.other_warning", column = column))
+                Some(culprit_model::t!("insight.implicit_conversion.title.other_warning", column = column))
             }
             _ => None,
         }
     }
     pub fn consequence(self) -> Option<String> {
         match self {
-            Self::SeekObserved => Some(culprit_core::t!("insight.implicit_conversion.consequence.seek_observed")),
-            Self::OtherWarning => Some(culprit_core::t!("insight.implicit_conversion.consequence.other_warning")),
+            Self::SeekObserved => Some(culprit_model::t!("insight.implicit_conversion.consequence.seek_observed")),
+            Self::OtherWarning => Some(culprit_model::t!("insight.implicit_conversion.consequence.other_warning")),
             _ => None,
         }
     }
@@ -108,17 +108,13 @@ impl<'a> ConversionEvidence<'a> {
 /// Transitional saved entry retained for callers still moving to checked inputs.
 #[doc(hidden)]
 pub fn conversion_evidence_in(input: PlanInput<'_>) -> Option<ConversionEvidence<'_>> {
-    conversion_evidence_for(input.wire(), input.engine(), || input.dialect())
+    conversion_evidence_for(input.wire(), || input.dialect())
 }
 
 fn conversion_evidence_for(
     plan: &Plan,
-    owner: EngineId,
     dialect: impl FnOnce() -> &'static dyn Dialect,
 ) -> Option<ConversionEvidence<'_>> {
-    if owner != ids::MSSQL {
-        return None;
-    }
     let dialect = dialect();
     let nodes = plan.nodes();
     let mut identities = std::collections::BTreeSet::new();

@@ -43,6 +43,7 @@ ureq.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
+culprit-model = { path = "../culprit-model", default-features = false }
 culprit-evidence = { workspace = true, features = ["test-support"] }
 async-trait.workspace = true
 culprit-checks.workspace = true

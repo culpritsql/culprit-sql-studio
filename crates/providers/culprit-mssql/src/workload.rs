@@ -4,8 +4,8 @@ use culprit_core::{Coverage, PlanVariant, QueryStat, SnapshotOptions, StatementT
 
 use crate::query_store::waits;
 use crate::read::NativeRead;
+use culprit_checks::mssql_plan_capture as mssql;
 use culprit_core::telemetry::{NativePlanIdentity, NativeQueryIdentity, WaitCaptureState};
-use culprit_plans::mssql;
 
 #[cfg(test)]
 #[path = "workload/identity_tests.rs"]

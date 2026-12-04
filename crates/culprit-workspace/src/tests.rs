@@ -489,7 +489,7 @@ fn periods_and_pasted_deadlocks_that_cannot_be_read_say_why_in_english() {
     };
     assert_eq!(backwards.range().unwrap_err().message, "The period is empty: its start must come before its end");
 
-    let e = culprit_plans::parse_deadlocks("nothing to see").unwrap_err();
+    let e = crate::plan_io::deadlocks("nothing to see", &culprit_portable_roster::builtin_roster()).unwrap_err();
     assert_eq!(e.message, "No deadlock found in that text");
     assert_eq!(
         e.hint.as_deref(),
@@ -499,7 +499,9 @@ fn periods_and_pasted_deadlocks_that_cannot_be_read_say_why_in_english() {
         )
     );
     assert_eq!(
-        culprit_plans::parse_deadlocks(&"x".repeat(8 * 1024 * 1024 + 1)).unwrap_err().message,
+        crate::plan_io::deadlocks(&"x".repeat(8 * 1024 * 1024 + 1), &culprit_portable_roster::builtin_roster())
+            .unwrap_err()
+            .message,
         "That text is larger than 8 MB; paste one deadlock at a time"
     );
 }

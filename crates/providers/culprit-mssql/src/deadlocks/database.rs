@@ -183,7 +183,7 @@ fn decode_with_parser(
         return Err(invalid_data().into());
     }
     let mut parser = None;
-    culprit_plans::xml::read(xml, |document| {
+    culprit_mssql_portable::plan::xml::read(xml, |document| {
         let document = document.map_err(|failure| {
             parser = Some(failure);
             invalid_data().with_hint(failure.message())
@@ -238,7 +238,7 @@ fn decode_with_parser(
                 .descendants()
                 .filter(|node| node.has_tag_name("deadlock"))
                 .map(|node| {
-                    culprit_plans::mssql::deadlocks::parse_deadlock_node(node, &label, Some(at.clone()))
+                    culprit_checks::mssql_plan_capture::deadlocks::parse_deadlock_node(node, &label, Some(at.clone()))
                         .ok_or_else(invalid_data)
                 })
                 .collect::<Result<Vec<_>>>()?;

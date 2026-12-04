@@ -1224,5 +1224,5 @@ fn detached_plan_can_classify_an_unqualified_monitoring_relation() {
         let plans = roster.as_ref().map(|r| culprit_core::CheckEngines::Admitted(r).plans());
         crate::support::check_monitoring_query(query, crate::support::check_query_plan(query, plans))
     });
-    assert!(is_monitoring_query_in(&q, culprit_plans::insights::PlanInput::Resolved(view)));
+    assert!(is_monitoring_query_in(&q, crate::plan_presentation::PlanInput::from_view(view)));
 }

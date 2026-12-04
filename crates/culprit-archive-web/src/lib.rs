@@ -16,9 +16,11 @@ use culprit_core::{
     t,
     telemetry::digest,
 };
+use culprit_model::plan::{WireDepth, WireShape};
 use culprit_plans::PlanDiff;
-use culprit_plans::admission::{BUILTIN_PLAN_FORMATS, PlanReadError, PlanRoster};
 use culprit_plans::export::{export_diff_in, export_plan_in};
+use culprit_plans::{PlanReadError, PlanScope, PlanSource};
+use culprit_portable_roster::{AnyNativePlan, ExtendedEventsBatch, PLAN_REGISTRATIONS};
 use culprit_read::{cancellation::CollectionCancellation, warehouse_fleet::FleetReadFailure};
 use culprit_warehouse::{WarehouseFleetReader, WarehouseIncidentReader, evidence::EvidenceConfig};
 use serde::{Deserialize, Serialize};
@@ -377,7 +379,7 @@ impl ArchiveWebApp {
                                     self.roster.require(&record.engine)?;
                                     for plan in record.artifacts.iter().filter_map(|artifact| artifact.plan.as_deref())
                                     {
-                                        PlanRoster::new(&self.roster, &[]).open(plan)?;
+                                        plan_scope(&self.roster).open(plan)?;
                                     }
                                 }
                                 Ok(report)
@@ -396,8 +398,9 @@ impl ArchiveWebApp {
                         let roster = self.roster.clone();
                         let res = run_blocking(move || {
                             culprit_core::i18n::scope(&lang, || {
-                                let plans = PlanRoster::new(&roster, BUILTIN_PLAN_FORMATS);
-                                plans.parse(&req.text, None, |_, _| {}).map_err(PlanReadError::into_error)
+                                let plans = plan_scope(&roster);
+                                culprit_plans::read_plan_in(&req.text, PlanSource::Detect, true, plans, |_, _| {})
+                                    .map_err(PlanReadError::into_error)
                             })
                         })
                         .await;
@@ -414,16 +417,13 @@ impl ArchiveWebApp {
                         let roster = self.roster.clone();
                         let res = run_blocking(move || -> Result<PlanDiff> {
                             culprit_core::i18n::scope(&lang, || {
-                                let plans = PlanRoster::new(&roster, BUILTIN_PLAN_FORMATS);
+                                let plans = plan_scope(&roster);
                                 let [a, b] = decode_plan_pair(&plans, &req.a, &req.b)?;
-                                let [a, b] = plans.open_pair(&a, &b)?;
-                                culprit_plans::compare_plans_in(
-                                    a,
-                                    &req.name_a,
-                                    b,
-                                    &req.name_b,
+                                culprit_plans::compare_in(
+                                    (&a, &req.name_a),
+                                    (&b, &req.name_b),
                                     culprit_plans::CompareCatalogs::default(),
-                                    &roster,
+                                    plans,
                                 )
                             })
                         })
@@ -441,12 +441,10 @@ impl ArchiveWebApp {
                         let roster = self.roster.clone();
                         let res = run_blocking(move || -> Result<ExportFile> {
                             culprit_core::i18n::scope(&lang, || {
-                                let plans = PlanRoster::new(&roster, BUILTIN_PLAN_FORMATS);
-                                let wire = plans
-                                    .decode_portable(req.plan.get(), |_, _| {})
-                                    .map_err(PlanReadError::into_error)?;
-                                let plan = plans.open(&wire)?;
-                                export_plan_in(plan, &req.title, req.format, &req.options, &exported_at())
+                                let plans = plan_scope(&roster);
+                                let plan: Plan = WireShape::new(req.plan.get().as_bytes(), WireDepth::Saved)?
+                                    .decode_in(&plans, None)?;
+                                export_plan_in(&plan, &req.title, req.format, &req.options, &exported_at(), plans)
                             })
                         })
                         .await;
@@ -463,17 +461,16 @@ impl ArchiveWebApp {
                         let roster = self.roster.clone();
                         let res = run_blocking(move || -> Result<ExportFile> {
                             culprit_core::i18n::scope(&lang, || {
-                                let plans = PlanRoster::new(&roster, BUILTIN_PLAN_FORMATS);
+                                let plans = plan_scope(&roster);
                                 let [a, b] = decode_plan_pair(&plans, &req.a, &req.b)?;
-                                let [a, b] = plans.open_pair(&a, &b)?;
                                 export_diff_in(
-                                    (a, &req.name_a),
-                                    (b, &req.name_b),
+                                    (&a, &req.name_a),
+                                    (&b, &req.name_b),
                                     culprit_plans::CompareCatalogs::default(),
                                     req.format,
                                     &req.options,
                                     &exported_at(),
-                                    &roster,
+                                    plans,
                                 )
                             })
                         })
@@ -662,17 +659,20 @@ fn respond_result<T: Serialize>(result: Result<T>) -> HttpResponse {
 
 static BLOCKING_TASKS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
 
+type ArchivePlanScope<'a> = PlanScope<'a, AnyNativePlan, ExtendedEventsBatch>;
+
+fn plan_scope(roster: &culprit_core::Roster) -> ArchivePlanScope<'_> {
+    PlanScope { registrations: PLAN_REGISTRATIONS, admission: Some(roster) }
+}
+
 fn decode_plan_pair(
-    plans: &PlanRoster<'_>,
+    plans: &ArchivePlanScope<'_>,
     before: &serde_json::value::RawValue,
     after: &serde_json::value::RawValue,
 ) -> Result<[Plan; 2]> {
-    let before = culprit_plans::PortablePlan::from_wire(before.get()).map_err(PlanReadError::into_error)?;
-    let after = culprit_plans::PortablePlan::from_wire(after.get()).map_err(PlanReadError::into_error)?;
-    before.require_header()?;
-    after.require_header()?;
-    let decode = |plan| plans.decode_preflighted(plan, |_, _| {}).map_err(PlanReadError::into_error);
-    Ok([decode(before)?, decode(after)?])
+    let before = WireShape::new(before.get().as_bytes(), WireDepth::Saved)?;
+    let after = WireShape::new(after.get().as_bytes(), WireDepth::Saved)?;
+    Ok([before.decode_in(plans, None)?, after.decode_in(plans, None)?])
 }
 
 fn exported_at() -> String {
@@ -885,7 +885,7 @@ mod tests {
             .spawn(move || {
                 let request: DiffPlansBody = parse_plan_json(body.as_bytes(), "en").unwrap();
                 let roster = culprit_portable_roster::builtin_roster();
-                let plans = PlanRoster::new(&roster, BUILTIN_PLAN_FORMATS);
+                let plans = plan_scope(&roster);
                 let [a, b] = decode_plan_pair(&plans, &request.a, &request.b).unwrap();
                 assert_eq!(a.depth(), culprit_core::MAX_PLAN_DEPTH);
                 assert_eq!(b.depth(), culprit_core::MAX_PLAN_DEPTH);
@@ -946,7 +946,7 @@ mod tests {
             } else {
                 let text = plan.to_string();
                 let error = culprit_core::i18n::scope("fr", || {
-                    culprit_plans::PortablePlan::from_wire(&text).err().unwrap().into_error()
+                    WireShape::new(text.as_bytes(), WireDepth::Saved).err().unwrap()
                 });
                 assert_eq!(value, serde_json::to_value(error).unwrap(), "{endpoint}");
             }
@@ -982,13 +982,9 @@ mod tests {
         }
     }
 
-    fn fixture_parse_plan(text: &str) -> std::result::Result<Plan, culprit_plans::admission::PlanReadError> {
+    fn fixture_parse_plan(text: &str) -> std::result::Result<Plan, PlanReadError> {
         let roster = culprit_portable_roster::builtin_roster();
-        culprit_plans::admission::PlanRoster::new(&roster, culprit_plans::admission::BUILTIN_PLAN_FORMATS).parse(
-            text,
-            None,
-            |_, _| {},
-        )
+        culprit_plans::read_plan_in(text, PlanSource::Detect, true, plan_scope(&roster), |_, _| {})
     }
 
     #[tokio::test]
@@ -997,14 +993,15 @@ mod tests {
         let plan = fixture_parse_plan(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#).unwrap();
         let other = fixture_parse_plan("QUERY PLAN\n`--SCAN orders").unwrap();
         let roster = culprit_portable_roster::builtin_roster();
-        let [a, b] = culprit_plans::admission::PlanRoster::new(&roster, &[]).open_pair(&plan, &other).unwrap();
-        let diff = culprit_plans::compare_plans_in(a, "a", b, "b", Default::default(), &roster).unwrap();
+        let scope = plan_scope(&roster);
+        let diff = culprit_plans::compare_in((&plan, "a"), (&other, "b"), Default::default(), scope).unwrap();
         let export = culprit_plans::export::export_plan_in(
-            a,
+            &plan,
             "orders",
             ExportFormat::Native,
             &ExportOptions::default(),
             &exported_at(),
+            scope,
         )
         .unwrap();
         let headers = BTreeMap::from([

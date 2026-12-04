@@ -1,7 +1,7 @@
 //! A native representation difference describes this plan's parameter context, not harmful plan reuse.
 use super::relational_inputs::{AccessComparison, exact_count, serial_executions};
 use super::*;
-use culprit_core::plan_facts::{PlanParameter, PlanParameterComparison, PlanParameterContext};
+use culprit_model::plan::{PlanParameter, PlanParameterComparison, PlanParameterContext};
 
 mod lookup;
 pub(super) use lookup::LookupWork;
@@ -17,8 +17,8 @@ pub enum RetainedParameterMechanism {
 /// Qualified operator-work mismatch on an actual plan whose recorded runtime parameters differ from compilation.
 /// Healthy variants, formatting-only differences for equal integers, and unused parameters return `None`.
 /// Interpret retained parameter evidence under the plan's admitted policy.
-pub fn retained_parameter_mechanism_in(view: PlanView<'_>) -> Option<RetainedParameterMechanism> {
-    retained_parameter_mechanism_for(PlanInput::Resolved(view))
+pub fn retained_parameter_mechanism_in(view: PlanInput<'_>) -> Option<RetainedParameterMechanism> {
+    retained_parameter_mechanism_for(view)
 }
 
 fn retained_parameter_mechanism_for(input: PlanInput<'_>) -> Option<RetainedParameterMechanism> {
@@ -50,10 +50,10 @@ fn retained_parameter_mechanism_for(input: PlanInput<'_>) -> Option<RetainedPara
         || context.issues.iter().any(|issue| {
             matches!(
                 issue,
-                culprit_core::plan_facts::PlanParameterIssue::AmbiguousUse
-                    | culprit_core::plan_facts::PlanParameterIssue::DuplicateName
-                    | culprit_core::plan_facts::PlanParameterIssue::InvalidMetadata
-                    | culprit_core::plan_facts::PlanParameterIssue::UnboundStatement
+                culprit_model::plan::PlanParameterIssue::AmbiguousUse
+                    | culprit_model::plan::PlanParameterIssue::DuplicateName
+                    | culprit_model::plan::PlanParameterIssue::InvalidMetadata
+                    | culprit_model::plan::PlanParameterIssue::UnboundStatement
             )
         })
     {
@@ -75,7 +75,7 @@ fn owns_access_evidence(input: PlanInput<'_>, node: &PlanNode) -> bool {
     let facts = node.facts();
     owns_native_evidence(
         input,
-        &culprit_core::PlanNodeFacts {
+        &culprit_model::plan::PlanNodeFacts {
             access_rows: facts.access_rows,
             serial_execution_count: facts.serial_execution_count.clone(),
             inner_join: facts.inner_join,
@@ -188,10 +188,10 @@ pub(super) fn context(cx: &Cx) -> Vec<Draft> {
     if context.issues.iter().any(|issue| {
         matches!(
             issue,
-            culprit_core::plan_facts::PlanParameterIssue::UnsupportedUse
-                | culprit_core::plan_facts::PlanParameterIssue::AmbiguousUse
-                | culprit_core::plan_facts::PlanParameterIssue::UseLimit
-                | culprit_core::plan_facts::PlanParameterIssue::MetadataLimit
+            culprit_model::plan::PlanParameterIssue::UnsupportedUse
+                | culprit_model::plan::PlanParameterIssue::AmbiguousUse
+                | culprit_model::plan::PlanParameterIssue::UseLimit
+                | culprit_model::plan::PlanParameterIssue::MetadataLimit
         )
     }) {
         detail.push(t!("insight.parameter_context.binding_withheld"));

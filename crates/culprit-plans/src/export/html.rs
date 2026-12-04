@@ -3,7 +3,7 @@ use super::markdown::{change_word, rows_column};
 use super::svg::{Mark, escape, heat_class};
 use super::{ExportNote, ExportOptions, estimated_cost, kind_inline, kind_label, node_label, rows_text, where_};
 use crate::{ChangeKind, PlanDiff, ScenarioKind};
-use culprit_core::{Plan, PlanNode, format, t};
+use culprit_model::{PlanNode, PortablePlan as Plan, format, t};
 use std::collections::HashMap;
 use std::fmt::Write;
 
@@ -139,7 +139,7 @@ pub fn page(title: &str, chips: &[String], body: &str, options: &ExportOptions, 
 {body}
 <footer><span>{}</span>{}</footer></main></body></html>
 "#,
-        escape(&culprit_core::i18n::current().code),
+        escape(&culprit_model::i18n::current().code),
         escape(title),
         escape(&t!("engine.export.page.footer", when = exported_at)),
         if options.redact {
@@ -150,7 +150,7 @@ pub fn page(title: &str, chips: &[String], body: &str, options: &ExportOptions, 
     )
 }
 
-fn strip(plan: &Plan, policy: culprit_core::PlanPolicy) -> String {
+fn strip(plan: &Plan, policy: culprit_model::PlanPolicy) -> String {
     let costs = super::top_costs_for(plan, 6, policy);
     // A plan that states no share for any step (no costs, or a step it doesn't cost) has no strip, only why.
     let note = super::shares_note_for(plan, policy)
@@ -188,7 +188,7 @@ fn strip(plan: &Plan, policy: culprit_core::PlanPolicy) -> String {
     format!("{bar}{legend}{note}")
 }
 
-fn steps_for(plan: &Plan, policy: culprit_core::PlanPolicy) -> String {
+fn steps_for(plan: &Plan, policy: culprit_model::PlanPolicy) -> String {
     let mut rows = Vec::new();
     fn walk<'a>(n: &'a PlanNode, depth: usize, out: &mut Vec<(&'a PlanNode, usize)>) {
         out.push((n, depth));
@@ -261,7 +261,7 @@ pub fn notes_html(notes: &[ExportNote], plan: &Plan) -> String {
     out
 }
 
-fn plan_figures_for(plan: &Plan, policy: culprit_core::PlanPolicy) -> String {
+fn plan_figures_for(plan: &Plan, policy: culprit_model::PlanPolicy) -> String {
     let mut out = String::from(r#"<div class="figures">"#);
     if plan.weighed() || plan.facts().estimated_cost_unavailable {
         out.push_str(&figure(&estimated_cost(plan), &t!("engine.export.page.figure.estimated_cost")));
@@ -290,7 +290,7 @@ fn figure(value: &str, label: &str) -> String {
 
 /// One plan: its numbers, where the cost goes, the diagram, every step, notes and the statement.
 pub fn plan_html_in(
-    view: culprit_core::engines::PlanView<'_>,
+    view: crate::insights::PlanInput<'_>,
     title: &str,
     options: &ExportOptions,
     exported_at: &str,
@@ -422,7 +422,7 @@ pub(super) fn diff_html_for(
     comparison: &super::DiffExport<'_>,
     options: &ExportOptions,
     exported_at: &str,
-    policies: [culprit_core::PlanPolicy; 2],
+    policies: [culprit_model::PlanPolicy; 2],
 ) -> String {
     let super::DiffExport { before: a, after: b, difference: diff, before_name: name_a, after_name: name_b } =
         *comparison;

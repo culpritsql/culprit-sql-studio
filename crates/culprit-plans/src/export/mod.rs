@@ -1,21 +1,18 @@
 //! Source-free plan/diff export rendering. The caller supplies the clock; renderers perform no I/O or analysis.
 pub mod html;
 pub mod markdown;
-pub(crate) mod shares;
+pub mod shares;
 pub mod svg;
 use crate::PlanDiff;
 use crate::insights::PlanInput;
-pub use culprit_core::export::{ExportFile, ExportFormat, ExportNote, ExportOptions};
-use culprit_core::{Error, Plan, PlanKind, PlanNode, PlanPolicy, Result, engines::PlanView, t};
+use crate::{NamedPlan, PlanScope, PlanSource, Selected};
+pub use culprit_model::plan::{ExportFile, ExportFormat, ExportNote, ExportOptions};
+use culprit_model::plan::{NativePlanFacts, PlanKind, PlanNode, PlanWire, PortablePlan as Plan};
+use culprit_model::{EngineId, EngineOwners, Error, PlanPolicy, Result, t};
 pub use html::plan_html_in;
 pub use markdown::plan_markdown_in;
 pub use shares::{finding_no_share_reason_in, no_share_reason_in, shares_note_in, workload_finding_no_share_reason_in};
 use std::borrow::Cow;
-
-pub fn plan_native_in(view: PlanView<'_>, options: &ExportOptions) -> Option<String> {
-    let raw = view.wire().raw.as_deref()?;
-    Some(if options.redact { culprit_core::redact::redact_native_in(raw, view.policy()) } else { raw.to_string() })
-}
 
 pub fn native_extension(plan: &Plan) -> &'static str {
     let raw = plan.raw.as_deref().unwrap_or("").trim_start();
@@ -44,8 +41,8 @@ pub fn file_stem(title: &str) -> String {
     if out.is_empty() { "culprit".into() } else { out }
 }
 
-pub fn prepared_in<'a>(view: PlanView<'a>, options: &ExportOptions) -> Cow<'a, Plan> {
-    if options.redact { Cow::Owned(crate::redact_plan_in(view)) } else { Cow::Borrowed(view.wire()) }
+pub fn prepared_in<'a>(view: PlanInput<'a>, options: &ExportOptions) -> Cow<'a, Plan> {
+    if options.redact { Cow::Owned(crate::redact::portable(view)) } else { Cow::Borrowed(view.wire()) }
 }
 
 fn prepared_for<'a>(plan: &'a Plan, options: &ExportOptions, policy: PlanPolicy) -> Cow<'a, Plan> {
@@ -54,19 +51,19 @@ fn prepared_for<'a>(plan: &'a Plan, options: &ExportOptions, policy: PlanPolicy)
 
 pub fn sql_text_for_grammar(
     text: &str,
-    grammar: &culprit_core::dialect::GrammarProfile,
+    grammar: &culprit_model::dialect::GrammarProfile,
     options: &ExportOptions,
 ) -> String {
     let text = text.trim();
-    if options.redact { culprit_core::redact::redact_sql_for_grammar(text, grammar) } else { text.to_string() }
+    if options.redact { culprit_model::sql::redact_sql_for_grammar(text, grammar) } else { text.to_string() }
 }
 
-pub fn plan_engine_label_in(view: PlanView<'_>) -> &'static str {
-    PlanInput::Resolved(view).label_for_saved_flavor()
+pub fn plan_engine_label_in(view: PlanInput<'_>) -> &'static str {
+    view.policy().label_for_saved_flavor(view.wire().facts().flavor.as_deref())
 }
 
 fn plan_engine_label_for(plan: &Plan, policy: PlanPolicy) -> &'static str {
-    PlanInput::for_policy(plan, policy).label_for_saved_flavor()
+    policy.label_for_saved_flavor(plan.facts().flavor.as_deref())
 }
 
 pub fn kind_label(kind: PlanKind) -> String {
@@ -87,12 +84,12 @@ pub fn kind_inline(kind: PlanKind) -> String {
     }
 }
 
-pub fn share_in(view: PlanView<'_>, node: &PlanNode) -> Option<f64> {
-    PlanInput::Resolved(view).step_share(node)
+pub fn share_in(view: PlanInput<'_>, node: &PlanNode) -> Option<f64> {
+    view.step_share(node)
 }
 
-fn plan_with_policy(plan: &Plan, policy: PlanPolicy) -> PlanView<'_> {
-    PlanView::open(plan, policy).expect("export preparation preserves plan identity")
+fn plan_with_policy(plan: &Plan, policy: PlanPolicy) -> PlanInput<'_> {
+    PlanInput::for_policy(plan, policy)
 }
 
 fn shares_note_for(plan: &Plan, policy: PlanPolicy) -> Option<String> {
@@ -126,12 +123,12 @@ fn tree_node_label(node: &PlanNode) -> String {
     label
 }
 
-pub fn format_plan_tree_in(view: PlanView<'_>) -> String {
+pub fn format_plan_tree_in(view: PlanInput<'_>) -> String {
     format_plan_tree_for(view.wire(), view.policy())
 }
 
 fn format_plan_tree_for(plan: &Plan, policy: PlanPolicy) -> String {
-    let own_times = culprit_core::self_times(plan);
+    let own_times = culprit_model::plan::self_times(plan);
     let node_share = |node: &PlanNode| -> Option<f64> {
         if let Some(own) = &own_times {
             let total: f64 = own.values().sum();
@@ -147,17 +144,17 @@ fn format_plan_tree_for(plan: &Plan, policy: PlanPolicy) -> String {
         out: &mut String,
     ) {
         let cost = node_share(node)
-            .map(|s| format!("{:>4}", culprit_core::format::percent(s)))
+            .map(|s| format!("{:>4}", culprit_model::format::percent(s)))
             .unwrap_or_else(|| "   -".into());
         let mut line = format!("{cost}  {}{}", "  ".repeat(depth), tree_node_label(node));
         if plan.weighed() {
-            line.push_str(&format!("  rows est {}", culprit_core::format::count(node.est_rows_total())));
+            line.push_str(&format!("  rows est {}", culprit_model::format::count(node.est_rows_total())));
         }
         if let Some(actual) = node.act_rows {
-            line.push_str(&format!(" actual {}", culprit_core::format::count(actual)));
+            line.push_str(&format!(" actual {}", culprit_model::format::count(actual)));
         }
         if let Some(read) = node.rows_read {
-            line.push_str(&format!(" read {}", culprit_core::format::count(read)));
+            line.push_str(&format!(" read {}", culprit_model::format::count(read)));
         }
         if let Some(seek) = &node.seek_predicate {
             line.push_str(&format!("  seek: {}", clip_inline(seek, 160)));
@@ -195,7 +192,7 @@ pub fn estimated_cost(plan: &Plan) -> String {
     } else if plan.total_cost < 10.0 {
         format!("{:.3}", plan.total_cost)
     } else {
-        culprit_core::format::count(plan.total_cost)
+        culprit_model::format::count(plan.total_cost)
     }
 }
 
@@ -216,13 +213,13 @@ pub fn rows_text(node: &PlanNode) -> String {
     if node.facts().estimated_rows_unavailable {
         return node.act_rows.map_or_else(
             || t!("engine.export.unavailable"),
-            |act| format!("{} → {}", t!("engine.export.unavailable"), culprit_core::format::count(act)),
+            |act| format!("{} → {}", t!("engine.export.unavailable"), culprit_model::format::count(act)),
         );
     }
     let est = node.est_rows_total();
     match node.act_rows {
-        Some(act) => format!("{} → {}", culprit_core::format::count(est), culprit_core::format::count(act)),
-        None => culprit_core::format::count(est),
+        Some(act) => format!("{} → {}", culprit_model::format::count(est), culprit_model::format::count(act)),
+        None => culprit_model::format::count(est),
     }
 }
 
@@ -231,7 +228,7 @@ pub fn rows_phrase(node: &PlanNode) -> String {
     t!("engine.export.rows_phrase", n = last.round(), rows = rows_text(node))
 }
 
-pub fn top_costs_in(view: PlanView<'_>, limit: usize) -> Vec<(&PlanNode, f64)> {
+pub fn top_costs_in(view: PlanInput<'_>, limit: usize) -> Vec<(&PlanNode, f64)> {
     top_costs_for(view.wire(), limit, view.policy())
 }
 
@@ -249,13 +246,15 @@ pub fn node_label(node: &PlanNode) -> String {
     }
 }
 
-pub fn export_plan_in(
-    plan: PlanView<'_>,
+pub fn export_plan_in<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
+    wire: &PlanWire<F>,
     title: &str,
     format: ExportFormat,
     options: &ExportOptions,
     exported_at: &str,
+    scope: PlanScope<'_, F, E>,
 ) -> Result<ExportFile> {
+    let plan = scope.open(wire)?;
     let policy = plan.policy();
     let title = share_title(title, policy, options.redact);
     let stem = if options.redact { "plan".into() } else { file_stem(&title) };
@@ -271,9 +270,24 @@ pub fn export_plan_in(
             format,
         },
         ExportFormat::Native => {
-            let contents = plan_native_in(plan, options).ok_or_else(|| {
-                Error::invalid(t!("engine.share.no_native")).with_hint(t!("engine.share.no_native_hint"))
-            })?;
+            let missing_native =
+                || Error::invalid(t!("engine.share.no_native")).with_hint(t!("engine.share.no_native_hint"));
+            let raw = plan.wire().raw.as_deref().ok_or_else(missing_native)?;
+            let contents = if options.redact {
+                let cleaned = crate::clean(raw);
+                let probe = crate::prepare(raw, &cleaned, false).map_err(crate::PlanReadError::into_error)?;
+                let selected = crate::selected(&probe, PlanSource::Retained(wire.engine_id()), scope)
+                    .map_err(crate::PlanReadError::into_error)?;
+                let Some(Selected::Native(owner, registration)) = selected else { return Err(missing_native()) };
+                scope.check_expected(owner.id, Some(wire.engine_id()))?;
+                registration
+                    .codec
+                    .ok_or_else(missing_native)?
+                    .redact_raw(raw, owner.policy)?
+                    .ok_or_else(missing_native)?
+            } else {
+                raw.to_owned()
+            };
             ExportFile { name: format!("{stem}.{}", native_extension(plan.wire())), contents, format }
         }
     })
@@ -281,7 +295,7 @@ pub fn export_plan_in(
 
 fn share_title(title: &str, policy: PlanPolicy, redact: bool) -> Cow<'_, str> {
     if redact {
-        Cow::Owned(culprit_core::redact::redact_prose_for_grammar(title, policy.grammar()))
+        Cow::Owned(culprit_model::sql::redact_prose_for_grammar(title, policy.grammar()))
     } else {
         Cow::Borrowed(title)
     }
@@ -296,23 +310,23 @@ struct DiffExport<'a> {
     pub after_name: &'a str,
 }
 
-pub fn export_diff_in(
-    (before, before_name): (PlanView<'_>, &str),
-    (after, after_name): (PlanView<'_>, &str),
+pub fn export_diff_in<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
+    (before, before_name): NamedPlan<'_, F>,
+    (after, after_name): NamedPlan<'_, F>,
     catalogs: crate::CompareCatalogs<'_>,
     format: ExportFormat,
     options: &ExportOptions,
     exported_at: &str,
-    roster: &culprit_core::Roster,
+    scope: PlanScope<'_, F, E>,
 ) -> Result<ExportFile> {
-    let [before, after] = crate::admission::PlanRoster::new(roster, &[]).open_pair(before.wire(), after.wire())?;
+    let [before, after] = scope.open_pair(before, after)?;
     let catalogs = catalogs.for_pair(before, after)?;
     let before_name = share_title(before_name, before.policy(), options.redact);
     let after_name = share_title(after_name, after.policy(), options.redact);
     let difference = if options.redact {
         crate::compare::compare_redacted_in(before, &before_name, after, &after_name)
     } else {
-        crate::compare::compare_unredacted_export(before, &before_name, after, &after_name, catalogs)
+        crate::plan_diff::diff_for_admitted_pair(before, &before_name, after, &after_name, catalogs)
     };
     let comparison = DiffExport {
         before: before.wire(),
@@ -349,6 +363,3 @@ fn render_diff_file(
         },
     })
 }
-
-#[cfg(test)]
-mod tests;

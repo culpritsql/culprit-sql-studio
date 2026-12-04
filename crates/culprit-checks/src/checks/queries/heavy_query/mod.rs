@@ -186,7 +186,7 @@ enum Lead<'a> {
     Idle(Idle),
     /// The step of its plan that does the work, with the share of the plan's estimated cost on it where the plan can
     /// state one: beside a step it puts no cost on, a scan would read as "100%".
-    Step { plan: culprit_plans::insights::PlanInput<'a>, node: &'a PlanNode, share: Option<f64> },
+    Step { plan: crate::plan_presentation::PlanInput<'a>, node: &'a PlanNode, share: Option<f64> },
     /// A seek's residual filter may explain the reads, but only an actual plan can establish its row counts.
     Lookups(ResidualRead<'a>),
     /// A write whose plan costs next to nothing whatever its runs cost: the time is the write itself.
@@ -249,10 +249,12 @@ fn decide_in<'a>(
     };
     let profile = engine.profile();
     let idle = idle_time(snapshot, q, profile.statement_metrics().reads);
-    let hot = input.and_then(|p| Some((p, culprit_plans::insights::working_step_in(p)?))).filter(|_| idle.is_none());
+    let hot = input
+        .and_then(|p| Some((p, culprit_plans::insights::working_step_in(p.portable())?)))
+        .filter(|_| idle.is_none());
     // A plan that does no real work (a point lookup), run cheaply as measured.
     let cheap_plan =
-        input.is_some_and(|p| culprit_plans::insights::runs_cheaply_in(p, q, profile.statement_metrics().reads));
+        input.is_some_and(|p| crate::plan_runs::runs_cheaply_in(p.portable(), q, profile.statement_metrics().reads));
     // A residual filter may explain the reads, but only an actual plan can establish its row counts.
     let lookups = reads_for_nothing
         .filter(|_| hot.is_none() && idle.is_none())
@@ -776,7 +778,7 @@ pub(super) const MANY_READS_PER_ROW: f64 = 1000.0;
 /// filesort and temporary tables), or whose rows rest on a guess, in plain words: " Its only step with a cost is a table
 /// scan of shop.orders that examines 500K rows a run (MySQL puts no cost on the sort)." No share is said:
 /// [`Plan::step_share`] gives none.
-fn uncosted_step(engine_name: &str, input: culprit_plans::insights::PlanInput<'_>, step: &str) -> String {
+fn uncosted_step(engine_name: &str, input: crate::plan_presentation::PlanInput<'_>, step: &str) -> String {
     let mut steps: Vec<Uncosted> = Vec::new();
     for n in input.uncosted_steps() {
         let temporary = [Some(n.op.as_str()), n.detail.as_deref()]

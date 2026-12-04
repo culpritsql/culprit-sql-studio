@@ -14,11 +14,14 @@ pub(super) fn assert_own_metadata(definition: &MssqlRetainedPlanDefinition, plan
     let DefinitionPayload::Available { text: xml, .. } = &definition.batch_plan.payload else {
         panic!("canonical retained XML")
     };
-    culprit_plans::xml::read(xml, |document| {
+    culprit_mssql_portable::plan::xml::read(xml, |document| {
         let document = document.unwrap();
-        let statement =
-            culprit_plans::mssql::select_native_statement(&document, definition.context.query_hash.as_deref()).unwrap();
-        let query_plan = culprit_plans::mssql::query_plan_of(statement).unwrap();
+        let statement = culprit_checks::mssql_plan_capture::select_native_statement(
+            &document,
+            definition.context.query_hash.as_deref(),
+        )
+        .unwrap();
+        let query_plan = culprit_checks::mssql_plan_capture::query_plan_of(statement).unwrap();
         let lists = query_plan
             .children()
             .filter(|node| node.is_element() && node.tag_name().name() == "ParameterList")
@@ -52,9 +55,11 @@ pub(super) fn assert_own_metadata(definition: &MssqlRetainedPlanDefinition, plan
     });
     if context.parameters.iter().all(|parameter| parameter.comparison == PlanParameterComparison::Unavailable) {
         assert!(
-            !culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(
+            !culprit_checks::plan_presentation::insights_in(culprit_checks::plan_presentation::PlanInput::from_view(
                 culprit_core::engines::PlanView::resolve(plan, &roster).unwrap()
             ))
+            .unwrap()
+            .items
             .iter()
             .any(|insight| insight.rule.as_str() == "parameter-context"),
             "missing source runtime values never become a difference finding"
@@ -101,7 +106,7 @@ mod tests {
             ],
         );
         assert_eq!(text(&row, "text_prefix").unwrap(), sql);
-        let source = culprit_plans::mssql::test_support::test_source(SnapshotDataset::RetainedPlans);
+        let source = crate::plan_fixture::test_source(SnapshotDataset::RetainedPlans);
         let limits = crate::retained_definitions::Layout {
             maximum_bytes: 128 * 1024,
             maximum_statement_bytes: crate::actual::retained::MAX_STATEMENT_BYTES,
@@ -114,20 +119,20 @@ mod tests {
     #[test]
     fn absent_retained_runtime_stays_unavailable_through_canonical_payload_and_safe_proof_restore() {
         let (source, definition) = original(NativeValues::CompiledOnly);
-        let plan = culprit_plans::mssql::parse_retained_definition(&definition, &source).unwrap();
+        let plan = culprit_checks::mssql_plan_capture::parse_retained_definition(&definition, &source).unwrap();
         assert_own_metadata(&definition, &plan);
         let parameter = &plan.facts().parameter_context.as_ref().unwrap().parameters[0];
         assert_eq!(parameter.compiled, PlanParameterValueState::Recorded);
         assert_eq!(parameter.runtime, PlanParameterValueState::NotRecorded);
         assert_eq!(parameter.comparison, PlanParameterComparison::Unavailable);
         assert_eq!(parameter.integer_values_equal, None);
-        let again = culprit_plans::mssql::parse_retained_definition(&definition, &source).unwrap();
+        let again = culprit_checks::mssql_plan_capture::parse_retained_definition(&definition, &source).unwrap();
         assert_eq!(plan.facts().parameter_context, again.facts().parameter_context);
     }
     #[test]
     fn retained_runtime_present_preserves_its_own_comparison_without_an_executed_companion() {
         let (source, definition) = original(NativeValues::Both);
-        let plan = culprit_plans::mssql::parse_retained_definition(&definition, &source).unwrap();
+        let plan = culprit_checks::mssql_plan_capture::parse_retained_definition(&definition, &source).unwrap();
         assert_own_metadata(&definition, &plan);
         let parameter = &plan.facts().parameter_context.as_ref().unwrap().parameters[0];
         assert_eq!(parameter.runtime, PlanParameterValueState::Recorded);
@@ -144,7 +149,7 @@ mod tests {
         definition.parameter_context_proof =
             Some(MssqlParameterContextProof::for_retained(&source, &definition, context).unwrap());
         assert!(definition.is_valid(), "a content digest alone is not native attribute evidence");
-        let error = culprit_plans::mssql::parse_retained_definition(&definition, &source).unwrap_err();
+        let error = culprit_checks::mssql_plan_capture::parse_retained_definition(&definition, &source).unwrap_err();
         assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
     }
 
@@ -159,7 +164,7 @@ mod tests {
         definition.parameter_context_proof =
             Some(MssqlParameterContextProof::for_retained(&source, &definition, context).unwrap());
         assert!(definition.is_valid());
-        let error = culprit_plans::mssql::parse_retained_definition(&definition, &source).unwrap_err();
+        let error = culprit_checks::mssql_plan_capture::parse_retained_definition(&definition, &source).unwrap_err();
         assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
     }
 
@@ -178,7 +183,8 @@ mod tests {
             definition.parameter_context_proof =
                 Some(MssqlParameterContextProof::for_retained(&source, &definition, context).unwrap());
             assert!(definition.is_valid());
-            let error = culprit_plans::mssql::parse_retained_definition(&definition, &source).unwrap_err();
+            let error =
+                culprit_checks::mssql_plan_capture::parse_retained_definition(&definition, &source).unwrap_err();
             assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
         }
     }

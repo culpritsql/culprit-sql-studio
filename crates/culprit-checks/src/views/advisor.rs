@@ -1333,10 +1333,14 @@ mod tests {
         let roster = culprit_portable_roster::builtin_roster();
         let owner = roster.require(&ambiguous.server.engine).unwrap();
         let plans = culprit_core::CheckEngines::Admitted(&roster).plans();
-        let mut plan =
-            culprit_plans::admission::PlanRoster::new(&roster, culprit_plans::admission::BUILTIN_PLAN_FORMATS)
-                .parse("QUERY PLAN\n`--SCAN orders", None, |_, _| {})
-                .unwrap();
+        let mut plan = culprit_plans::read_plan_in(
+            "QUERY PLAN\n`--SCAN orders",
+            culprit_plans::PlanSource::Detect,
+            true,
+            crate::plan_presentation::scope(&roster),
+            |_, _| {},
+        )
+        .unwrap();
         crate::plan_fixture::edit(&mut plan, |plan| {
             plan.root.facts.automatic_index =
                 Some(culprit_core::PlanAutomaticIndex { table: "orders".into(), columns: vec!["customer_id".into()] })

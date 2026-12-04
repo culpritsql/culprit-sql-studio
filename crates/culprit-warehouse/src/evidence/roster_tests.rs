@@ -201,7 +201,10 @@ async fn excluded_sql_server_plan_is_refused_by_both_readers() {
 
 #[tokio::test]
 async fn malformed_excluded_plan_is_refused_before_it_can_become_a_limitation() {
-    assert_eq!(culprit_plans::detect(MALFORMED_SHOWPLAN), Some(culprit_plans::PlanFormat::ShowplanXml));
+    let detection_roster = culprit_portable_roster::builtin_roster();
+    let scope = culprit_checks::plan_presentation::scope(&detection_roster);
+    let detection = culprit_plans::detect_in(MALFORMED_SHOWPLAN, culprit_plans::PlanSource::Detect, true, scope);
+    assert_eq!(detection.unwrap().unwrap().tag, "showplan-xml");
     assert!(fixture_native_plan(MALFORMED_SHOWPLAN, culprit_core::engine_ids::MSSQL).is_err());
     assert_sqlite_refuses(MALFORMED_SHOWPLAN, true).await;
 }
@@ -582,9 +585,13 @@ async fn canonical_demo_artifact_and_window_serialize_identically_to_saved_inter
 }
 
 fn fixture_native_plan(text: &str, engine: culprit_core::EngineId) -> culprit_core::Result<culprit_core::Plan> {
-    use culprit_plans::admission::{BUILTIN_PLAN_FORMATS, PlanReadError, PlanRoster};
     let roster = culprit_portable_roster::builtin_roster();
-    PlanRoster::new(&roster, BUILTIN_PLAN_FORMATS)
-        .parse_retained(text, roster.require(&engine)?, |_, _| {})
-        .map_err(PlanReadError::into_error)
+    culprit_plans::read_plan_in(
+        text,
+        culprit_plans::PlanSource::Retained(&(roster.require(&engine)?).id()),
+        false,
+        culprit_checks::plan_presentation::scope(&roster),
+        |_, _| {},
+    )
+    .map_err(PlanReadError::into_error)
 }

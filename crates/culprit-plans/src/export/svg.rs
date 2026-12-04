@@ -6,7 +6,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 
-use culprit_core::{NodeKind, Plan, PlanNode, engines::PlanView, format, t};
+use culprit_model::{NodeKind, PlanNode, PortablePlan as Plan, engines::PlanView, format, t};
 
 use super::{rows_out, table};
 
@@ -121,7 +121,13 @@ fn path_to(node: &PlanNode, id: u32, out: &mut Vec<u32>) -> bool {
 }
 
 /// Draw the plan's cost shares using its admitted owner's policy.
-pub fn diagram_in(view: PlanView<'_>, marks: &HashMap<u32, Mark>, focus: Option<u32>, label: &str, id: &str) -> String {
+pub fn diagram_in(
+    view: PlanInput<'_>,
+    marks: &HashMap<u32, Mark>,
+    focus: Option<u32>,
+    label: &str,
+    id: &str,
+) -> String {
     diagram_for(view.wire(), marks, focus, label, id, view.policy())
 }
 
@@ -131,7 +137,7 @@ pub(super) fn diagram_for(
     focus: Option<u32>,
     label: &str,
     id: &str,
-    policy: culprit_core::PlanPolicy,
+    policy: culprit_model::PlanPolicy,
 ) -> String {
     let mut placed = Vec::new();
     let mut slot = 0.0;

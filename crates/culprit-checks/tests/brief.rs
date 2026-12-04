@@ -1405,8 +1405,12 @@ fn workload_share_note(snapshot: &Snapshot, query: &culprit_core::model::QuerySt
     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
     let snapshot = culprit_core::ResolvedSnapshot::resolve(snapshot, &roster).unwrap();
     let view = culprit_core::engines::PlanView::resolve(query.plan.as_ref().unwrap(), &roster).unwrap();
-    let row = culprit_plans::insights::WorkloadPlan::open(view, snapshot, query).unwrap();
-    culprit_plans::export::shares_note_in(view, Some(&row)).unwrap()
+    let row = crate::plan_runs::WorkloadPlan::open(view, snapshot, query).unwrap();
+    culprit_plans::export::shares_note_in(
+        culprit_checks::plan_presentation::PlanInput::from_view(view).portable(),
+        Some(row.context()),
+    )
+    .unwrap()
 }
 
 #[test]

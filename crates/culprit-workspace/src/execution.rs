@@ -50,7 +50,7 @@ pub struct PreparedPlan {
 
 impl PreparedPlan {
     fn open(plan: Plan, roster: &culprit_core::Roster, retained: bool) -> Result<Self> {
-        let policy = culprit_plans::admission::PlanRoster::new(roster, &[]).open(&plan)?.policy();
+        let policy = PlanView::resolve(&plan, roster)?.policy();
         Ok(Self { plan, policy, retained })
     }
 
@@ -288,14 +288,14 @@ impl Execution<'_> {
         name: &str,
         sql: &str,
         indexes: &[String],
-    ) -> Result<culprit_plans::HypotheticalIndexVerification> {
+    ) -> Result<culprit_plans::HypotheticalIndexVerification<culprit_core::AnyNativePlan>> {
         if indexes.is_empty() {
             return Err(Error::invalid(t!("engine.execution.no_index")));
         }
         let route = self.connections.saved_route(name)?;
         let hypothetical = self.explain_hypothetical_on(name, Some(&route), sql, indexes).await?;
         let baseline = self.explain_on(name, Some(&route), sql, ExplainMode::Estimated, false).await?;
-        culprit_plans::verify_hypothetical_index_in(baseline, hypothetical, self.reports.roster)
+        culprit_plans::verify_hypothetical_index_in(baseline, hypothetical, crate::plan_io::scope(self.reports.roster))
     }
 
     /// The actual plan of a query's last run as the engine kept it (SQL Server 2019+ with LAST_QUERY_PLAN_STATS).
@@ -597,8 +597,8 @@ impl Execution<'_> {
             let admitted = ResolvedSnapshot::open(snapshot, self.reports.roster, engine)?;
             let view = PlanView::open(&plan, policy)?;
             if view.id() == engine.id() {
-                plan = culprit_plans::insights::mark_report_plan_in(view, admitted, q)?;
-                culprit_plans::insights::mark_query_in(&mut plan, &q.text, policy)?;
+                plan = culprit_checks::plan_catalog::mark_report_plan_in(view, admitted, q)?;
+                culprit_checks::plan_catalog::mark_query_in(&mut plan, &q.text, policy)?;
                 if plan_id.is_none_or(|id| {
                     q.plan_history_matches_workload()
                         && (q.plan_id.as_deref() == Some(id) || q.plans.iter().any(|p| p.id == id))
@@ -621,10 +621,10 @@ impl Execution<'_> {
                     return Ok((plan, false));
                 }
             } else {
-                plan = culprit_plans::insights::mark_plan_in(view, admitted)?;
+                plan = culprit_checks::plan_catalog::mark_plan_in(view, admitted)?;
             }
         }
-        let mut items = culprit_plans::insights::insights_in(plan_input(&plan, policy)?);
+        let mut items = culprit_checks::plan_presentation::insights_in(plan_input(&plan, policy)?)?.items;
         for i in &mut items {
             i.severity = culprit_core::Severity::Low;
             i.fix_sql = None;
@@ -1218,8 +1218,8 @@ fn present_explained_plan(plan: &mut Plan, policy: PlanPolicy) -> Result<()> {
     let input = plan_input(plan, policy)?;
     let insights = culprit_plans::insights::PlanInsights {
         scan_context: Some(false),
-        items: culprit_plans::insights::insights_in(input),
-        note: culprit_plans::insights::coverage_note_in(input),
+        items: culprit_checks::plan_presentation::insights_in(input)?.items,
+        note: culprit_plans::insights::coverage_note_in(input.portable()),
     };
     plan.edit_portable(|plan| {
         plan.insights = Some(insights);
@@ -1228,8 +1228,8 @@ fn present_explained_plan(plan: &mut Plan, policy: PlanPolicy) -> Result<()> {
     present_plan_in(plan, policy, None)
 }
 
-fn plan_input(plan: &Plan, policy: PlanPolicy) -> Result<culprit_plans::insights::PlanInput<'_>> {
-    Ok(culprit_plans::insights::PlanInput::Resolved(PlanView::open(plan, policy)?))
+fn plan_input(plan: &Plan, policy: PlanPolicy) -> Result<culprit_checks::plan_presentation::PlanInput<'_>> {
+    Ok(culprit_checks::plan_presentation::PlanInput::from_view(PlanView::open(plan, policy)?))
 }
 
 #[cfg(all(test, feature = "collector"))]
@@ -1242,7 +1242,7 @@ fn present_plan_in(
     policy: PlanPolicy,
     query: Option<(&culprit_core::QueryStat, culprit_core::engines::ReadUnit)>,
 ) -> Result<()> {
-    let view = culprit_plans::view::with_prepared_insights(plan_input(plan, policy)?, query, plan.insights.as_ref());
+    let view = culprit_checks::plan_presentation::project_in(plan_input(plan, policy)?, query, plan.insights.as_ref())?;
     plan.edit_portable(|plan| {
         plan.view = Some(view);
         Ok(())

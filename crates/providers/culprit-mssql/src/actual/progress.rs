@@ -7,12 +7,12 @@ use crate::{
     read::{NativeRead, Parameter, ReadError, boolean, integer, invalid_data, optional_text, text},
     value::Rec,
 };
+use culprit_checks::mssql_plan_capture as mssql;
 use culprit_core::engine_ids;
 use culprit_core::{
     QueryProgress, Result, session_number, t,
     telemetry::{CollectionStop, NativeIdentity, ObservationBounds, canonical_time},
 };
-use culprit_plans::mssql;
 use std::sync::Arc;
 pub(crate) mod operators;
 pub(crate) mod selected;

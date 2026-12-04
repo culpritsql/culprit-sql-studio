@@ -69,7 +69,7 @@ fn landing_two_pin_stopped_catalog_requires_known_and_unambiguous_names() {
         })
         .unwrap();
         snapshot.workload.as_mut().unwrap().queries[0].plan = Some(plan);
-        mark_fixture_plans(snapshot, culprit_plans::insights::mark_snapshot_in);
+        mark_fixture_plans(snapshot, culprit_checks::plan_catalog::mark_snapshot_in);
         let facts = snapshot.queries()[0].plan.as_ref().unwrap().root.facts();
         (facts.table_indexes.clone(), facts.table_missing.clone())
     };
@@ -399,7 +399,8 @@ async fn landing_three_pin_redacted_retained_plan_bytes() {
     let (_directory, workspace, report) = retained_workspace(query, Some(target), Some(reader));
     let plan =
         workspace.last_actual_plan_at("replayed", &query_id, Some("slow"), Some(&report.snapshot.id)).await.unwrap();
-    let shared = culprit_plans::redact_plan_in(crate::fixture_admission::admit_plan(&plan));
+    let shared =
+        culprit_checks::plan_presentation::redact_plan_in(crate::fixture_admission::admit_plan(&plan)).unwrap();
     let bytes = serde_json::to_vec(&shared).unwrap();
     let text = std::str::from_utf8(&bytes).unwrap();
     for withheld in ["private-plan-marker", "owned-test-machine", "replay.invalid", "\"retained\""] {

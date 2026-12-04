@@ -6,7 +6,6 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
-#[ts(export)]
 pub struct Catalog {
     /// Other databases on the server (schemas, for MySQL), for `database.` completion.
     pub databases: Vec<String>,
@@ -16,7 +15,6 @@ pub struct Catalog {
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
-#[ts(export)]
 pub struct CatalogTable {
     pub schema: String,
     pub name: String,
@@ -25,7 +23,6 @@ pub struct CatalogTable {
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
-#[ts(export)]
 pub struct CatalogColumn {
     pub name: String,
     pub data_type: String,
@@ -125,5 +122,16 @@ mod tests {
         assert_eq!(catalog.tables.len(), 2);
         assert_eq!(catalog.tables[0].columns.len(), 2);
         assert!(catalog.tables[1].view);
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn export_types() {
+    if let Some(dir) = std::env::var_os("TS_RS_EXPORT_DIR") {
+        let config = ts_rs::Config::new().with_out_dir(dir);
+        <Catalog as ts_rs::TS>::export_all(&config).unwrap();
+        <CatalogTable as ts_rs::TS>::export_all(&config).unwrap();
+        <CatalogColumn as ts_rs::TS>::export_all(&config).unwrap();
     }
 }

@@ -2,7 +2,7 @@
 use crate::map_error;
 use culprit_core::dialect::GrammarProfile;
 use culprit_core::{Plan, Result, t};
-use culprit_plans::sqlite::plan_from_rows_for_grammar;
+use culprit_sqlite_portable::plan::plan_from_rows_for_grammar;
 use rusqlite::Connection;
 
 /// The plan of a statement, never run. A statement with placeholders (`?`, as logs and fingerprints write it) is planned
@@ -25,5 +25,7 @@ pub fn explain(conn: &Connection, statement: &str, grammar: &GrammarProfile) -> 
             Ok(())
         })?;
     }
-    Ok(plan)
+    let scope =
+        culprit_plans::PlanScope { registrations: culprit_portable_roster::PLAN_REGISTRATIONS, admission: None };
+    culprit_plans::finish_in(Plan::new(plan)?, scope)
 }

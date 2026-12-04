@@ -16,7 +16,7 @@ pub(crate) mod retained;
 use crate::conn::{Pool, permission_hint};
 use crate::read::{NativeRead, optional_nonnegative_number};
 use crate::value::Rec;
-use culprit_plans::mssql;
+use culprit_checks::mssql_plan_capture as mssql;
 pub(crate) use layout::{Availability, Layout};
 use std::sync::Arc;
 
@@ -302,7 +302,7 @@ mod tests {
         assert!(row.last_start_without_offset.is_some());
         let plan = plan_from_retained(
             retained::Read { setting_on: Some(false), plan: Some(row) },
-            &culprit_plans::mssql::test_support::test_read_context("app"),
+            &crate::plan_fixture::test_read_context("app"),
         )
         .unwrap();
         assert_eq!(plan.kind, PlanKind::Actual);
@@ -326,7 +326,7 @@ mod tests {
         );
         let error = plan_from_retained(
             retained::Read { setting_on: Some(true), plan: Some(row) },
-            &culprit_plans::mssql::test_support::test_read_context("app"),
+            &crate::plan_fixture::test_read_context("app"),
         )
         .unwrap_err();
         assert_eq!(error.code, ErrorCode::NotFound);
@@ -336,7 +336,7 @@ mod tests {
     #[test]
     fn retained_type_metadata_keeps_its_point_inside_the_original_native_read() {
         use culprit_core::telemetry::{CollectionStop, MssqlCurrentTypeSchema, MssqlCurrentTypeSchemaStatus};
-        let context = culprit_plans::mssql::test_support::test_read_context("app");
+        let context = crate::plan_fixture::test_read_context("app");
         for (clock, accepted) in
             [("2026-11-14T11:59:59Z", false), ("2026-11-14T12:00:00.5Z", true), ("2026-11-14T12:00:02Z", false)]
         {

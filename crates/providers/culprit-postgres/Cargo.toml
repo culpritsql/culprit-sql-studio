@@ -15,7 +15,10 @@ doctest = false
 native-test-support = ["dep:culprit-collector", "culprit-pgwire/native-test-support"]
 
 [dependencies]
-culprit-postgres-portable = { path = "../../engines/postgres/portable", default-features = false, features = ["native-profile"] }
+culprit-postgres-family-portable = { path = "../../engines/postgres-family/portable", default-features = false, features = ["plan-codecs"] }
+culprit-model = { path = "../../culprit-model", default-features = false }
+culprit-portable-roster = { path = "../../culprit-portable-roster", default-features = false, features = ["plan-codecs"] }
+culprit-postgres-portable = { path = "../../engines/postgres/portable", default-features = false, features = ["native-profile", "plan-codecs"] }
 culprit-pgwire.workspace = true
 culprit-plans.workspace = true
 culprit-collector = { workspace = true, optional = true }
@@ -29,7 +32,6 @@ tokio.workspace = true
 tokio-postgres.workspace = true
 
 [dev-dependencies]
-culprit-portable-roster = { path = "../../culprit-portable-roster", default-features = false }
 culprit-pgwire = { workspace = true, features = ["native-test-support"] }
 culprit-evidence = { workspace = true, features = ["test-support"] }
 culprit-checks.workspace = true

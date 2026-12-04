@@ -109,9 +109,11 @@ impl Original {
             "resolved history keeps its own original lookup evidence, without borrowing the executed plan's parameter facts"
         );
         assert!(
-            culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(
+            culprit_checks::plan_presentation::insights_in(culprit_checks::plan_presentation::PlanInput::from_view(
                 culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap()
             ))
+            .unwrap()
+            .items
             .iter()
             .filter(|insight| insight.rule.as_str() == "parameter-context")
             .all(|insight| insight.severity == Severity::Low && insight.impact == 0.0 && insight.fix_sql.is_none())
@@ -121,9 +123,11 @@ impl Original {
 
 fn lookup_insights(plan: &Plan) -> Vec<culprit_plans::insights::PlanInsight> {
     let roster = culprit_portable_roster::builtin_roster();
-    culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(
+    culprit_checks::plan_presentation::insights_in(culprit_checks::plan_presentation::PlanInput::from_view(
         culprit_core::engines::PlanView::resolve(plan, &roster).unwrap(),
     ))
+    .unwrap()
+    .items
     .into_iter()
     .filter(|insight| insight.rule.as_str() == "key-lookups")
     .collect()
@@ -148,7 +152,7 @@ pub(super) fn explain(capture: &Captured, position: usize, statement: &CachedSta
         diagnostics::report(source, definition);
     }
     assert!(definition.parameter_context_proof.is_some());
-    let plan = culprit_plans::mssql::parse_retained_definition(definition, source).unwrap();
+    let plan = culprit_checks::mssql_plan_capture::parse_retained_definition(definition, source).unwrap();
     source_parameters::assert_own_metadata(definition, &plan);
     let encoded = serde_json::to_string(&plan.facts().parameter_context).unwrap();
     assert!(!encoded.contains("ParameterCompiledValue") && !encoded.contains("ParameterRuntimeValue"));

@@ -36,16 +36,18 @@ fn supplied_plan(tvp_build: bool) -> Plan {
 
 fn complete_input(plan: &Plan) -> bool {
     let counts = t!("insight.relational_input.completed_input_counts", estimated = "100", actual = "20K");
-    culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(
+    culprit_checks::plan_presentation::insights_in(culprit_checks::plan_presentation::PlanInput::from_view(
         crate::fixture_admission::admit_plan(plan),
     ))
+    .unwrap()
+    .items
     .iter()
     .any(|insight| insight.detail.contains(&counts))
 }
 
 fn import(plan: &Plan) -> Plan {
     let json = serde_json::to_string(plan).unwrap();
-    assert_eq!(detect(&json), Some(PlanFormat::Culprit));
+    assert_eq!(detect(&json), Some("culprit"));
     parse_plan(&json).unwrap()
 }
 

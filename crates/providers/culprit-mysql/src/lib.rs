@@ -181,7 +181,7 @@ impl MysqlProvider {
                     result => result?.ok_or_else(|| no_plan(PlanCommand::Explain))?,
                 };
                 let json = row.text("explain").ok_or_else(|| no_plan(PlanCommand::Explain))?;
-                culprit_plans::mysql::parse_in(
+                crate::native_plan::parse_in(
                     &json,
                     PlanKind::Estimated,
                     Some(statement),
@@ -210,11 +210,11 @@ impl MysqlProvider {
                 match flavor {
                     Flavor::Mysql => {
                         let tree = row.text("explain").ok_or_else(|| no_plan(PlanCommand::ExplainAnalyze))?;
-                        culprit_plans::mysql::tree::parse(&tree, Some(statement), schema)
+                        crate::native_plan::parse_tree(&tree, Some(statement), schema)
                     }
                     Flavor::Mariadb => {
                         let json = row.first_text().ok_or_else(|| no_plan(PlanCommand::Analyze))?;
-                        culprit_plans::mysql::parse_in(
+                        crate::native_plan::parse_in(
                             &json,
                             PlanKind::Actual,
                             Some(statement),
@@ -954,3 +954,5 @@ mod tests {
 mod group_replication;
 
 mod galera;
+
+mod native_plan;

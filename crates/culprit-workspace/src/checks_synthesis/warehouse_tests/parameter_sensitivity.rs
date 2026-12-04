@@ -765,7 +765,7 @@ async fn competing_forcing_and_same_input_ab_comparisons_keep_conditional_non_ex
 
     // Current-source same-input A/B comparison distinguishes unequal vs equal compile-time integers without exclusive blame.
     let sql = "SELECT payload FROM dbo.orders WHERE customer = @customer";
-    let reused = culprit_plans::mssql::parse_statement(&scalar_lookup_xml(sql), None).unwrap();
+    let reused = culprit_checks::mssql_plan_capture::parse_statement(&scalar_lookup_xml(sql), None).unwrap();
     let fresh_scan_xml = r#"<ShowPlanXML Version="1.539" Build="16.0.1000.6" xmlns="http://schemas.microsoft.com/sqlserver/2004/07/showplan"><BatchSequence><Batch><Statements><StmtSimple StatementId="1" StatementText="SELECT payload FROM dbo.orders WHERE customer = @customer" StatementType="SELECT" QueryHash="0x0123456789ABCDEF" StatementSubTreeCost="5" RetrievedFromCache="false"><QueryPlan>
 <ParameterList><ColumnReference Column="@customer" ParameterDataType="int" ParameterCompiledValue="(1)" ParameterRuntimeValue="(1)"/></ParameterList>
 <RelOp NodeId="10" PhysicalOp="Clustered Index Scan" LogicalOp="Clustered Index Scan" Parallel="false" EstimateRows="5000" EstimatedRowsRead="5000" EstimatedTotalSubtreeCost="5">
@@ -773,8 +773,8 @@ async fn competing_forcing_and_same_input_ab_comparisons_keep_conditional_non_ex
   <RunTimeInformation><RunTimeCountersPerThread Thread="0" ActualRows="5000" ActualRowsRead="5000" ActualExecutions="1" ActualLogicalReads="500"/></RunTimeInformation>
   <IndexScan Ordered="false"><Object Database="[app]" Schema="[dbo]" Table="[orders]" Index="[pk_orders]" Alias="[o]" IndexKind="Clustered"/></IndexScan>
 </RelOp></QueryPlan></StmtSimple></Statements></Batch></BatchSequence></ShowPlanXML>"#;
-    let fresh_scan = culprit_plans::mssql::parse_statement(fresh_scan_xml, None).unwrap();
-    let pair = culprit_plans::mssql::runtime_input_pair(&reused, &fresh_scan);
+    let fresh_scan = culprit_checks::mssql_plan_capture::parse_statement(fresh_scan_xml, None).unwrap();
+    let pair = culprit_checks::mssql_plan_capture::runtime_input_pair(&reused, &fresh_scan);
     assert_eq!(pair.relation(), NativeRuntimeInputRelation::Same);
     let cmp = culprit_plans::plan_compare::compare_native_pair_in(
         pair,

@@ -8,20 +8,24 @@ use culprit_core::{
 };
 
 pub(super) fn decode(input: &[u8], limits: NativeLogLimits, artifact: &str) -> DecodedLog {
-    match culprit_plans::mssql::events::parse_xml(input, limits) {
+    match culprit_mssql_portable::plan::events::parse_xml(input, limits) {
         Ok(batch) => project_batch(batch, artifact, false),
         Err(problem) => DecodedLog::stopped(problem),
     }
 }
 
 pub(super) fn decode_xel(input: &[u8], limits: NativeLogLimits, artifact: &str) -> DecodedLog {
-    match culprit_plans::mssql::xel::parse_xel(input, limits) {
+    match culprit_mssql_portable::plan::events::parse_xel(input, limits) {
         Ok(batch) => project_batch(batch, artifact, true),
         Err(problem) => DecodedLog::stopped(problem),
     }
 }
 
-fn project_batch(batch: culprit_plans::mssql::events::ParsedEventXml, artifact: &str, binary_xel: bool) -> DecodedLog {
+fn project_batch(
+    batch: culprit_mssql_portable::plan::events::ParsedEventXml,
+    artifact: &str,
+    binary_xel: bool,
+) -> DecodedLog {
     let mut timeline = vec![];
     let mut unplaced_positions = vec![];
     for row in &batch.records {

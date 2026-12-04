@@ -1,8 +1,9 @@
 //! A plan's structural observations, checked against the scan's catalog and measured workload. The shape remains
 //! visible when cheap or historical; urgency and executable changes require current supporting evidence.
 
+use crate::plan_presentation::PlanInput;
 use culprit_core::{CheckPlans, EngineAccess, Plan, QueryStat, Severity, Snapshot, t};
-use culprit_plans::insights::{PlanInput, PlanInsight, PlanInsights};
+use culprit_plans::insights::{PlanInsight, PlanInsights};
 
 use crate::{indexes::*, support::*};
 
@@ -16,7 +17,7 @@ pub fn annotate_admitted_plans(
 
 pub(crate) fn plan_input<'a>(plan: &'a Plan, plans: Option<CheckPlans<'_>>) -> culprit_core::Result<PlanInput<'a>> {
     if let Some(view) = plans.map(|plans| plans.plan_view(plan)).transpose()?.flatten() {
-        return Ok(PlanInput::Resolved(view));
+        return Ok(PlanInput::from_view(view));
     }
     Err(culprit_core::EngineRefusal::InvalidSource.into())
 }
@@ -28,15 +29,17 @@ fn annotate(snapshot: &mut Snapshot, admitted: Option<(EngineAccess, CheckPlans<
         .queries()
         .iter()
         .map(|q| {
-            check_query_plan(q, plans).map(|plan| {
-                let insights = query_plan_insights_in(snapshot, q, plan, engine);
-                let reads = engine.map(|engine| engine.profile().statement_metrics().reads);
-                let view =
-                    culprit_plans::view::with_prepared_insights(plan, reads.map(|reads| (q, reads)), Some(&insights));
-                (insights, view)
-            })
+            check_query_plan(q, plans)
+                .map(|plan| {
+                    let insights = query_plan_insights_in(snapshot, q, plan, engine);
+                    let reads = engine.map(|engine| engine.profile().statement_metrics().reads);
+                    let view =
+                        crate::plan_presentation::project_in(plan, reads.map(|reads| (q, reads)), Some(&insights))?;
+                    Ok::<_, culprit_core::Error>((insights, view))
+                })
+                .transpose()
         })
-        .collect();
+        .collect::<culprit_core::Result<_>>()?;
     if let Some(w) = &mut snapshot.workload {
         for (q, reading) in w.queries.iter_mut().zip(readings) {
             if let (Some(p), Some((insights, view))) = (&mut q.plan, reading) {
@@ -47,7 +50,7 @@ fn annotate(snapshot: &mut Snapshot, admitted: Option<(EngineAccess, CheckPlans<
                 && let Ok(input) = plan_input(plan, plans)
             {
                 let insights = retained_insights(input, history.note.text());
-                let view = culprit_plans::view::with_prepared_insights(input, None, Some(&insights));
+                let view = crate::plan_presentation::project_in(input, None, Some(&insights))?;
                 store_presentation(plan, insights, view)?;
             }
         }
@@ -60,9 +63,9 @@ pub fn present_retained_plan_in(
     note: &str,
     policy: culprit_core::PlanPolicy,
 ) -> culprit_core::Result<()> {
-    let input = PlanInput::Resolved(culprit_core::engines::PlanView::open(plan, policy)?);
+    let input = PlanInput::from_view(culprit_core::engines::PlanView::open(plan, policy)?);
     let insights = retained_insights(input, note);
-    let view = culprit_plans::view::with_prepared_insights(input, None, Some(&insights));
+    let view = crate::plan_presentation::project_in(input, None, Some(&insights))?;
     store_presentation(plan, insights, view)
 }
 
@@ -80,11 +83,11 @@ fn store_presentation(
 
 fn native_statistics_note(input: PlanInput<'_>, statement: &str) -> Option<String> {
     let owner = input.admitted_view().id();
-    culprit_plans::insights::statistics_maintenance_note(owner, statement)
+    crate::plan_catalog::statistics_maintenance_note(owner, statement)
 }
 
 fn retained_insights(plan: PlanInput<'_>, note: &str) -> PlanInsights {
-    let mut items = culprit_plans::insights::insights_in(plan);
+    let mut items = crate::plan_presentation::insights_in(plan).map_or_else(|_| Vec::new(), |insights| insights.items);
     for item in &mut items {
         item.severity = Severity::Low;
         item.fix_sql = None;
@@ -122,7 +125,7 @@ pub fn query_plan_insights_in(
             i.fix_sql = None;
             i.fix = format!("{} {}", context.as_deref().unwrap_or_default(), i.fix);
         }
-        if i.rule == culprit_plans::insights::MssqlPlanRule::MissingStatistics.id() {
+        if i.rule == culprit_mssql_portable::plan::MssqlPlanRule::MissingStatistics.id() {
             i.severity = Severity::Low;
             i.fix_sql = None;
         }
@@ -138,7 +141,7 @@ pub fn query_plan_insights_in(
         })
         .then(|| t!("view.plan_advice.growth"));
     let notes: Vec<_> =
-        [culprit_plans::insights::coverage_note_in(input), context, growth].into_iter().flatten().collect();
+        [culprit_plans::insights::coverage_note_in(input.portable()), context, growth].into_iter().flatten().collect();
     let note = (!notes.is_empty()).then(|| notes.join(" "));
     PlanInsights { scan_context: Some(true), items, note }
 }
@@ -154,7 +157,7 @@ pub(crate) fn catalog_insights_in(
     if native_statistics_note(input, &query.text).is_some() {
         return Vec::new();
     }
-    let mut found = culprit_plans::insights::insights_in(input);
+    let mut found = crate::plan_presentation::insights_in(input).map_or_else(|_| Vec::new(), |insights| insights.items);
     for insight in &mut found {
         qualify_catalog_insight(snapshot, query, plan, engine, insight);
     }
@@ -167,10 +170,11 @@ pub(crate) fn catalog_insights_with_shares(
     view: culprit_core::engines::PlanView<'_>,
     engine: Option<EngineAccess>,
 ) -> Vec<(PlanInsight, Option<f64>)> {
-    if native_statistics_note(PlanInput::Resolved(view), &query.text).is_some() {
+    if native_statistics_note(PlanInput::from_view(view), &query.text).is_some() {
         return Vec::new();
     }
-    let mut found = culprit_plans::insights::insight_set_in(view).into_items_with_shares();
+    let mut found = crate::plan_presentation::insight_set_in(view)
+        .map_or_else(|_| Vec::new(), |insights| insights.into_items_with_shares());
     for (insight, _) in &mut found {
         qualify_catalog_insight(snapshot, query, view.wire(), engine, insight);
     }
@@ -195,12 +199,12 @@ fn qualify_catalog_insight(
         i.fix = t!("view.plan_advice.index.definitions_unavailable");
         return;
     }
-    if i.rule == culprit_plans::insights::MssqlPlanRule::KeyLookups.id() {
+    if i.rule == culprit_mssql_portable::plan::MssqlPlanRule::KeyLookups.id() {
         lookup_advice(snapshot, query, plan, i, engine);
         return;
     }
     let request = match &i.rule {
-        rule if *rule == culprit_plans::insights::MssqlPlanRule::MissingIndexHint.id() => {
+        rule if *rule == culprit_mssql_portable::plan::MssqlPlanRule::MissingIndexHint.id() => {
             i.index_hint.as_ref().and_then(|hint| {
                 let (schema, table) = crate::indexes::relation_target(snapshot, hint.target.as_ref()?)?;
                 let columns =
@@ -429,7 +433,9 @@ mod tests {
                         let roster =
                             culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
                         let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
-                        culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(view))
+                        crate::plan_presentation::insights_in(crate::plan_presentation::PlanInput::from_view(view))
+                            .unwrap()
+                            .items
                     }
                     .is_empty(),
                     "{engine:?}"
@@ -444,7 +450,7 @@ mod tests {
                     crate::query_plan_insights_in(
                         snapshot,
                         q,
-                        culprit_plans::insights::PlanInput::Resolved(view),
+                        crate::plan_presentation::PlanInput::from_view(view),
                         Some(culprit_core::EngineAccess::admitted(owner)),
                     )
                 };
@@ -471,7 +477,7 @@ mod tests {
                 crate::query_plan_insights_in(
                     snapshot,
                     q,
-                    culprit_plans::insights::PlanInput::Resolved(view),
+                    crate::plan_presentation::PlanInput::from_view(view),
                     Some(culprit_core::EngineAccess::admitted(owner)),
                 )
             }
@@ -503,7 +509,7 @@ mod tests {
             crate::query_plan_insights_in(
                 snapshot,
                 q,
-                culprit_plans::insights::PlanInput::Resolved(view),
+                crate::plan_presentation::PlanInput::from_view(view),
                 Some(culprit_core::EngineAccess::admitted(owner)),
             )
         };
@@ -535,7 +541,7 @@ mod tests {
                 crate::query_plan_insights_in(
                     snapshot,
                     q,
-                    culprit_plans::insights::PlanInput::Resolved(view),
+                    crate::plan_presentation::PlanInput::from_view(view),
                     Some(culprit_core::EngineAccess::admitted(owner)),
                 )
             }
@@ -585,14 +591,14 @@ mod tests {
             crate::query_plan_insights_in(
                 snapshot,
                 q,
-                culprit_plans::insights::PlanInput::Resolved(view),
+                crate::plan_presentation::PlanInput::from_view(view),
                 Some(culprit_core::EngineAccess::admitted(owner)),
             )
         };
         let i = reading
             .items
             .iter()
-            .find(|i| i.rule == culprit_plans::insights::MssqlPlanRule::MissingIndexHint.id())
+            .find(|i| i.rule == culprit_mssql_portable::plan::MssqlPlanRule::MissingIndexHint.id())
             .unwrap();
         assert!(i.fix_sql.is_none());
         assert_eq!(i.severity, Severity::Low);
@@ -609,14 +615,14 @@ mod tests {
             crate::query_plan_insights_in(
                 snapshot,
                 q,
-                culprit_plans::insights::PlanInput::Resolved(view),
+                crate::plan_presentation::PlanInput::from_view(view),
                 Some(culprit_core::EngineAccess::admitted(owner)),
             )
         };
         let i = reading
             .items
             .iter()
-            .find(|i| i.rule == culprit_plans::insights::MssqlPlanRule::MissingIndexHint.id())
+            .find(|i| i.rule == culprit_mssql_portable::plan::MssqlPlanRule::MissingIndexHint.id())
             .unwrap();
         assert!(i.fix_sql.as_deref().unwrap().contains("CREATE"), "unproven filtered coverage cannot suppress advice");
         assert!(!i.fix_sql.as_deref().unwrap().contains("payload"));
@@ -648,14 +654,14 @@ mod tests {
             crate::query_plan_insights_in(
                 snapshot,
                 q,
-                culprit_plans::insights::PlanInput::Resolved(view),
+                crate::plan_presentation::PlanInput::from_view(view),
                 Some(culprit_core::EngineAccess::admitted(owner)),
             )
         };
         let hints: Vec<_> = found
             .items
             .iter()
-            .filter(|i| i.rule == culprit_plans::insights::MssqlPlanRule::MissingIndexHint.id())
+            .filter(|i| i.rule == culprit_mssql_portable::plan::MssqlPlanRule::MissingIndexHint.id())
             .collect();
         // Core keeps the strongest request per operator. Its identity must survive that choice, rather than
         // retrieving the first request that happens to name the same table.
@@ -682,7 +688,7 @@ mod tests {
             crate::query_plan_insights_in(
                 snapshot,
                 q,
-                culprit_plans::insights::PlanInput::Resolved(view),
+                crate::plan_presentation::PlanInput::from_view(view),
                 Some(culprit_core::EngineAccess::admitted(owner)),
             )
         };
@@ -691,7 +697,7 @@ mod tests {
             let plan: &culprit_core::Plan = &p;
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
             let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
-            culprit_plans::redact_plan_in(view)
+            crate::plan_presentation::redact_plan_in(view).unwrap()
         };
         let reading = redacted.insights.as_ref().unwrap();
         assert!(!reading.items.is_empty());
@@ -720,7 +726,7 @@ mod tests {
             crate::query_plan_insights_in(
                 snapshot,
                 q,
-                culprit_plans::insights::PlanInput::Resolved(view),
+                crate::plan_presentation::PlanInput::from_view(view),
                 Some(culprit_core::EngineAccess::admitted(owner)),
             )
         };
@@ -783,7 +789,7 @@ mod tests {
             crate::query_plan_insights_in(
                 snapshot,
                 q,
-                culprit_plans::insights::PlanInput::Resolved(view),
+                crate::plan_presentation::PlanInput::from_view(view),
                 Some(culprit_core::EngineAccess::admitted(owner)),
             )
         }
@@ -852,7 +858,7 @@ mod tests {
             crate::query_plan_insights_in(
                 snapshot,
                 q,
-                culprit_plans::insights::PlanInput::Resolved(view),
+                crate::plan_presentation::PlanInput::from_view(view),
                 Some(culprit_core::EngineAccess::admitted(owner)),
             )
         }
@@ -1028,7 +1034,7 @@ note: Estimated plan: misestimates, spills, unused memory grants and uneven thre
             crate::query_plan_insights_in(
                 snapshot,
                 q,
-                culprit_plans::insights::PlanInput::Resolved(view),
+                crate::plan_presentation::PlanInput::from_view(view),
                 Some(culprit_core::EngineAccess::admitted(owner)),
             )
         }
@@ -1093,7 +1099,7 @@ verify: Compare a newly compiled plan, lookup counts, reads and time under equiv
                 let plan: &culprit_core::Plan = &plan;
                 let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
                 let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
-                culprit_plans::view::plan_view_resolved(view)
+                crate::plan_presentation::plan_view_resolved(view).unwrap()
             }
             .time_note
             .as_deref()

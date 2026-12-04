@@ -1,5 +1,5 @@
+use culprit_checks::plan_presentation::PlanInput;
 use culprit_core::{LiveState, PlanNode, ResultSet, Severity, format, t};
-use culprit_plans::insights::{self, PlanInput};
 use culprit_plans::view::{StepShare, hottest_step_in};
 use serde_json::{Value, json};
 
@@ -17,9 +17,10 @@ fn plan_json(view: culprit_core::engines::PlanView<'_>, found: &culprit_core::Pl
 }
 
 impl Out {
-    pub fn plan_in(&self, view: culprit_core::engines::PlanView<'_>) {
-        let found = insights::insight_set_in(view);
+    pub fn plan_in(&self, view: culprit_core::engines::PlanView<'_>) -> culprit_core::Result<()> {
+        let found = culprit_checks::plan_presentation::insight_set_in(view)?;
         self.render_plan(view, found.insights(), |insight| found.stated_share(insight));
+        Ok(())
     }
 
     pub fn prepared_plan(&self, plan: &culprit_workspace::PreparedPlan) {
@@ -32,7 +33,7 @@ impl Out {
         found: &culprit_core::PlanInsights,
         stated_share: impl Fn(&culprit_core::PlanInsight) -> Option<f64>,
     ) {
-        let input = PlanInput::Resolved(view);
+        let input = PlanInput::from_view(view);
         let plan = view.wire();
         if self.format == Format::Json {
             return self.json(&plan_json(view, found));
@@ -107,7 +108,7 @@ impl Out {
         let total_time = own.as_ref().map(|t| t.values().sum::<f64>()).filter(|t| *t > 0.0);
         let flagged: Vec<u32> = found.items.iter().filter_map(|i| i.nodes.first().copied()).collect();
         self.plan_node(input, &plan.root, 0, own.as_ref().zip(total_time), &flagged);
-        if let Some((node, StepShare::MeasuredTime { share, own_ms })) = hottest_step_in(view) {
+        if let Some((node, StepShare::MeasuredTime { share, own_ms })) = hottest_step_in(input.portable()) {
             println!(
                 "{}",
                 self.paint(
@@ -123,12 +124,14 @@ impl Out {
         }
         // Shares of the estimated cost: why a step shows none ("—").
         if total_time.is_none()
-            && let Some(note) = culprit_plans::export::shares_note_in(view, None)
+            && let Some(note) = culprit_plans::export::shares_note_in(input.portable(), None)
         {
             println!("{}", self.paint(DIM, &format!("   —  {note}")));
         }
         print!("{}", self.plan_insights_text(found, stated_share));
-        if let Some(schema) = culprit_plans::view::plan_type_schema_in(view) {
+        if let Some(schema) =
+            culprit_checks::plan_presentation::plan_view_resolved(view).ok().and_then(|view| view.current_type_schema)
+        {
             println!("\n{}", self.paint(BOLD, &schema.title));
             println!("{}", schema.summary);
             for limitation in schema.limitations {

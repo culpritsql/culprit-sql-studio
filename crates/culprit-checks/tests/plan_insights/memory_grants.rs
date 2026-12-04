@@ -32,11 +32,13 @@ fn estimated_desired_memory_stays_informational_even_for_an_expensive_high_share
     });
     let roster = culprit_portable_roster::builtin_roster();
     let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
-    let input = culprit_plans::insights::PlanInput::Resolved(view);
+    let input = crate::plan_presentation::PlanInput::from_view(view);
     assert!(input.does_real_work());
-    let context = culprit_plans::insights::insights_in(input)
+    let context = culprit_checks::plan_presentation::insights_in(input)
+        .unwrap()
+        .items
         .into_iter()
-        .find(|insight| insight.rule == culprit_plans::insights::MssqlPlanRule::MemoryGrant.id())
+        .find(|insight| insight.rule == culprit_mssql_portable::plan::MssqlPlanRule::MemoryGrant.id())
         .expect("the plan viewer retains the estimated memory context");
     assert_eq!(context.severity, Severity::Low);
     assert_eq!(context.title, culprit_core::t!("insight.memory_grant.desired.title", size = "1.9 GB"));

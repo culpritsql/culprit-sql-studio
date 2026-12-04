@@ -126,7 +126,13 @@ fn postgres_wire_plan(depth: usize) -> Plan {
     let leaf = r#"{"Node Type":"Seq Scan","Relation Name":"orders","Total Cost":12,"Plan Rows":100}"#;
     let end = "]}".repeat(depth - 1);
     let wire = format!(r#"[{{"Plan":{branch}{leaf}{end}}}]"#);
-    let plan = culprit_plans::postgres::parse(&wire, PlanKind::Estimated, Some("SELECT id FROM orders")).unwrap();
+    let plan = crate::fixture_admission::parse_plan_fixture(&wire).unwrap();
+    let mut plan = plan;
+    plan.edit_portable(|plan| {
+        plan.statement = Some("SELECT id FROM orders".into());
+        Ok(())
+    })
+    .unwrap();
     assert_eq!(plan.depth(), depth);
     plan
 }

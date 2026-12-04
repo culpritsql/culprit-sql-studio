@@ -244,7 +244,7 @@ pub(crate) async fn capture(
 }
 
 fn decode_stored(raw: &str) -> Result<Plan> {
-    let mut plan = culprit_plans::yugabyte::parse(raw, PlanKind::Estimated, None).map_err(|cause| {
+    let mut plan = crate::native_plan::parse(raw, PlanKind::Estimated, None).map_err(|cause| {
         let next_step = culprit_core::message!("provider.yugabyte.error.retained_plan_unreadable_hint");
         let hint = match cause.hint_source() {
             Some(reason) => culprit_core::i18n::Message::sequence(vec![reason, next_step], "\n"),
@@ -252,7 +252,10 @@ fn decode_stored(raw: &str) -> Result<Plan> {
         };
         Error::invalid(culprit_core::message!("provider.yugabyte.error.retained_plan_unreadable")).with_hint(hint)
     })?;
-    culprit_plans::yugabyte::redacted_constants(&mut plan)?;
+    plan.edit_portable(|plan| {
+        crate::native_plan::redacted_constants(plan);
+        Ok(())
+    })?;
     Ok(plan)
 }
 

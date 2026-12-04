@@ -10,7 +10,9 @@ publish.workspace = true
 doctest = false
 
 [dependencies]
-culprit-yugabyte-portable = { path = "../../engines/yugabyte/portable", default-features = false, features = ["native-profile"] }
+culprit-model = { path = "../../culprit-model", default-features = false }
+culprit-portable-roster = { path = "../../culprit-portable-roster", default-features = false, features = ["plan-codecs"] }
+culprit-yugabyte-portable = { path = "../../engines/yugabyte/portable", default-features = false, features = ["native-profile", "plan-codecs"] }
 culprit-pgwire.workspace = true
 culprit-plans.workspace = true
 culprit-core.workspace = true
@@ -22,5 +24,4 @@ tokio.workspace = true
 tokio-postgres.workspace = true
 
 [dev-dependencies]
-culprit-portable-roster = { path = "../../culprit-portable-roster", default-features = false }
 futures-util.workspace = true

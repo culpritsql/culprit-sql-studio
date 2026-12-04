@@ -12,7 +12,7 @@ fn statements(projection: &str) -> [String; 2] {
 #[test]
 fn direct_projected_columns_keep_original_tvp_provenance_native_counts_and_healthy_counterexamples() {
     let roster = culprit_portable_roster::builtin_roster();
-    let read = culprit_plans::mssql::test_support::test_read_context("app");
+    let read = crate::plan_fixture::test_read_context("app");
     for sql in [DERIVED_SQL, CTE_SQL] {
         let xml = join(sql, &scan(1, ROWS), &scan(2, ITEMS), "");
         let plan = parse(sql, &xml, Some(&read));
@@ -22,10 +22,13 @@ fn direct_projected_columns_keep_original_tvp_provenance_native_counts_and_healt
         assert_eq!(input.facts().relational_input.unwrap().provenance, Provenance::NativeParameterMetadata);
         assert_eq!(input.facts().access_rows.unwrap().actual_total, Some(20000.0));
         assert_eq!(input.act_rows, Some(10000.0));
-        let insights = culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(
-            culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap(),
-        ));
-        let concern = insights.iter().find(|insight| insight.rule.as_str() == "misestimate").unwrap();
+        let insights =
+            culprit_checks::plan_presentation::insights_in(culprit_checks::plan_presentation::PlanInput::from_view(
+                culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap(),
+            ))
+            .unwrap()
+            .items;
+        let concern = insights.iter().find(|insight| insight.rule == "misestimate").unwrap();
         assert_eq!(
             concern.fix,
             format!(
@@ -43,9 +46,11 @@ fn direct_projected_columns_keep_original_tvp_provenance_native_counts_and_healt
         let healthy = parse(sql, &healthy, Some(&read));
         assert_eq!(kinds(&healthy), vec![Kind::TableValuedParameter]);
         assert!(
-            !culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(
+            !culprit_checks::plan_presentation::insights_in(culprit_checks::plan_presentation::PlanInput::from_view(
                 culprit_core::engines::PlanView::resolve(&healthy, &roster).unwrap()
             ))
+            .unwrap()
+            .items
             .iter()
             .any(|insight| insight.rule.as_str() == "misestimate")
         );
@@ -54,7 +59,7 @@ fn direct_projected_columns_keep_original_tvp_provenance_native_counts_and_healt
 
 #[test]
 fn projected_sql_cannot_repair_a_changed_original_native_alias_namespace_statement_or_inventory() {
-    let read = culprit_plans::mssql::test_support::test_read_context("app");
+    let read = crate::plan_fixture::test_read_context("app");
     for sql in [DERIVED_SQL, CTE_SQL] {
         let base = join(sql, &scan(1, ROWS), &scan(2, ITEMS), "");
         for xml in [
@@ -123,10 +128,14 @@ fn direct_projections_do_not_supply_missing_completed_scan_or_serial_ancestor_pr
                 plan.root.children[0].facts().relational_input.unwrap().qualified_kind(),
                 Kind::TableValuedParameter
             );
-            let insights = culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(
-                culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap(),
-            ));
-            let concern = insights.iter().find(|insight| insight.rule.as_str() == "misestimate").unwrap();
+            let insights = culprit_checks::plan_presentation::insights_in(
+                culprit_checks::plan_presentation::PlanInput::from_view(
+                    culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap(),
+                ),
+            )
+            .unwrap()
+            .items;
+            let concern = insights.iter().find(|insight| insight.rule == "misestimate").unwrap();
             assert_eq!(concern.detail.contains(&expressions::completed_counts()), completed, "{sql}: {xml}");
             assert!(concern.fix_sql.is_none());
         }
@@ -135,7 +144,7 @@ fn direct_projections_do_not_supply_missing_completed_scan_or_serial_ancestor_pr
 
 #[test]
 fn foreign_ambiguous_and_computed_columns_remain_unknown_with_original_module_proof() {
-    let read = culprit_plans::mssql::test_support::test_read_context("app");
+    let read = crate::plan_fixture::test_read_context("app");
     for projection in [
         "id",
         "other.id",
@@ -171,7 +180,7 @@ fn aliased_statements() -> [String; 2] {
 #[test]
 fn explicit_output_column_aliases_keep_original_native_tvp_ownership_counts_and_healthy_controls() {
     let roster = culprit_portable_roster::builtin_roster();
-    let read = culprit_plans::mssql::test_support::test_read_context("app");
+    let read = crate::plan_fixture::test_read_context("app");
     for sql in aliased_statements() {
         let xml = join(&sql, &scan(1, ROWS), &scan(2, ITEMS), "");
         let plan = parse(&sql, &xml, Some(&read));
@@ -181,9 +190,12 @@ fn explicit_output_column_aliases_keep_original_native_tvp_ownership_counts_and_
         assert_eq!(input.facts().relational_input.unwrap().provenance, Provenance::NativeParameterMetadata);
         assert_eq!(input.facts().access_rows.unwrap().actual_total, Some(20_000.0));
         assert_eq!(input.act_rows, Some(10_000.0));
-        let observed = culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(
-            culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap(),
-        ));
+        let observed =
+            culprit_checks::plan_presentation::insights_in(culprit_checks::plan_presentation::PlanInput::from_view(
+                culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap(),
+            ))
+            .unwrap()
+            .items;
         let concern =
             observed.iter().find(|insight| insight.rule.as_str() == "misestimate" && insight.nodes == vec![1]).unwrap();
         assert!(concern.fix.ends_with(&culprit_core::t!("insight.misestimate.fix.tvp", table = "@Rows")));
@@ -195,9 +207,11 @@ fn explicit_output_column_aliases_keep_original_native_tvp_ownership_counts_and_
         let healthy = parse(&sql, &healthy, Some(&read));
         assert_eq!(kinds(&healthy), vec![Kind::TableValuedParameter]);
         assert!(
-            culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(
+            culprit_checks::plan_presentation::insights_in(culprit_checks::plan_presentation::PlanInput::from_view(
                 culprit_core::engines::PlanView::resolve(&healthy, &roster).unwrap()
             ))
+            .unwrap()
+            .items
             .iter()
             .all(|insight| !matches!(insight.rule.as_str(), "misestimate" | "relational-input-access"))
         );
@@ -206,7 +220,7 @@ fn explicit_output_column_aliases_keep_original_native_tvp_ownership_counts_and_
 
 #[test]
 fn aliases_do_not_repair_changed_original_statement_native_input_or_database_scope() {
-    let read = culprit_plans::mssql::test_support::test_read_context("app");
+    let read = crate::plan_fixture::test_read_context("app");
     for sql in aliased_statements() {
         let base = join(&sql, &scan(1, ROWS), &scan(2, ITEMS), "");
         assert_eq!(kinds(&parse(&sql, &base, None)), vec![Kind::Unknown]);
@@ -261,7 +275,7 @@ fn original_cached_and_retained_alias_bindings_replay_without_reconstructing_cur
             } else {
                 raw.lines().filter(|line| !line.contains("<RunTimeInformation>")).collect::<Vec<_>>().join("\n")
             };
-            let source = culprit_plans::mssql::test_support::test_source(if retained {
+            let source = crate::plan_fixture::test_source(if retained {
                 SnapshotDataset::RetainedPlans
             } else {
                 SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions)
@@ -275,18 +289,18 @@ fn original_cached_and_retained_alias_bindings_replay_without_reconstructing_cur
                 };
                 let original = crate::retained_definitions::decode(&row, &layout, Some(&source)).unwrap();
                 assert_eq!(original.relational_input_proof.as_ref().unwrap().bindings[0].node_id, 1);
-                let plan = culprit_plans::mssql::parse_retained_definition(&original, &source).unwrap();
+                let plan = culprit_checks::mssql_plan_capture::parse_retained_definition(&original, &source).unwrap();
                 let mut missing = original;
                 missing.relational_input_proof = None;
-                (plan, culprit_plans::mssql::parse_retained_definition(&missing, &source).unwrap())
+                (plan, culprit_checks::mssql_plan_capture::parse_retained_definition(&missing, &source).unwrap())
             } else {
                 let limits = crate::cached_definitions::Limits::from_budget(&CollectionBudget::default()).unwrap();
                 let original = crate::cached_definitions::decode(&row, &limits, Some(&source)).unwrap();
                 assert_eq!(original.relational_input_proof.as_ref().unwrap().bindings[0].node_id, 1);
-                let plan = culprit_plans::mssql::parse_cached_definition(&original, &source).unwrap();
+                let plan = culprit_checks::mssql_plan_capture::parse_cached_definition(&original, &source).unwrap();
                 let mut missing = original;
                 missing.relational_input_proof = None;
-                (plan, culprit_plans::mssql::parse_cached_definition(&missing, &source).unwrap())
+                (plan, culprit_checks::mssql_plan_capture::parse_cached_definition(&missing, &source).unwrap())
             };
             assert_eq!(kinds(&plan), vec![Kind::TableValuedParameter]);
             assert_eq!(plan.root.children[0].facts().table_alias.as_deref(), Some("r"));
@@ -312,10 +326,14 @@ fn explicit_column_names_do_not_supply_missing_scan_completion_or_ancestor_runti
             let plan = parse(sql, &xml, None);
             let input = &plan.root.children[0];
             assert_eq!(input.facts().relational_input.unwrap().qualified_kind(), Kind::TableValuedParameter);
-            let observed = culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(
-                culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap(),
-            ));
-            let concern = observed.iter().find(|insight| insight.rule.as_str() == "misestimate").unwrap();
+            let observed = culprit_checks::plan_presentation::insights_in(
+                culprit_checks::plan_presentation::PlanInput::from_view(
+                    culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap(),
+                ),
+            )
+            .unwrap()
+            .items;
+            let concern = observed.iter().find(|insight| insight.rule == "misestimate").unwrap();
             assert_eq!(concern.detail.contains(&expressions::completed_counts()), complete);
             assert!(concern.fix_sql.is_none());
         }

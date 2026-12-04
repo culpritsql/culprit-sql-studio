@@ -220,6 +220,9 @@ fn valid_foreign_carriers_are_refused_even_when_a_cached_report_claims_matching_
                 report.snapshot.identity.as_mut().unwrap().incarnation = Some("other-native-db".into());
             }
         }
+        let identity = report.snapshot.identity.as_mut().unwrap();
+        identity.engine = report.snapshot.server.engine.clone();
+        identity.database.clone_from(&report.snapshot.server.database);
         assert!(report.snapshot.jobs_fact().unwrap().is_valid_jobs_read());
         assert!(report.jobs.is_some(), "a stale cached view must not admit foreign facts");
         let mut output = json!({});
