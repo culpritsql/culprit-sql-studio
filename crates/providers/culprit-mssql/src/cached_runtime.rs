@@ -149,26 +149,12 @@ pub(crate) async fn summary<R: crate::read::NativeRead>(reader: &mut R) -> Resul
     crate::read::rows(reader, &summary_sql()).await?.iter().map(Summary::decode).collect()
 }
 pub(crate) fn summary_sql() -> String {
-    format!(
-        r#"WITH db_stats AS (
- SELECT qs.* {relation} WHERE {database} AND {application}
-)
-SELECT CONVERT(varchar(18),query_hash,1) AS query_hash,
- SUM(execution_count) AS executions, SUM(total_elapsed_time) AS duration_us,
- MAX(max_elapsed_time) AS maximum_us, MIN(min_elapsed_time) AS minimum_us,
- SUM(total_worker_time) AS worker_us, SUM(total_logical_reads) AS logical_reads,
- SUM(total_physical_reads) AS physical_reads, SUM(total_rows) AS row_total,
- COUNT(DISTINCT query_plan_hash) AS plan_count,
- SUM(CASE WHEN plan_handle={zero_handle} THEN CAST(1 AS bigint) ELSE 0 END) AS unqualified_entries,
- {first} AS first_seen, {last} AS last_seen,
- DATEDIFF(second,MIN(creation_time),GETDATE()) AS age_seconds
-FROM db_stats GROUP BY query_hash OPTION(MAXDOP 1)"#,
-        relation = cached_statements::relation(),
-        database = cached_statements::DATABASE_PREDICATE,
-        application = crate::statement_origin::application_candidates_sql("st.text"),
-        zero_handle = format_args!("0x{}", "00".repeat(64)),
-        first = crate::sql_time::utc_local_iso("MIN(creation_time)"),
-        last = crate::sql_time::utc_local_iso("MAX(last_execution_time)")
+    culprit_mssql_knowledge::query_store::sql::cached_workload_summary(
+        cached_statements::relation(),
+        cached_statements::DATABASE_PREDICATE,
+        &crate::statement_origin::application_candidates_sql("st.text"),
+        &crate::sql_time::utc_local_iso("MIN(creation_time)"),
+        &crate::sql_time::utc_local_iso("MAX(last_execution_time)"),
     )
 }
 

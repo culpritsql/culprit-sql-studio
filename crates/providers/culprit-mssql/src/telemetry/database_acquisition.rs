@@ -46,10 +46,8 @@ impl DatabaseAcquisition {
         self.native.database_id
     }
     pub(super) fn require_database_id(&self, database_id: u32) -> Result<()> {
-        if database_id != self.native.database_id {
-            return Err(CollectionStop::SourceChanged.error());
-        }
-        Ok(())
+        culprit_mssql_knowledge::catalog::CatalogScope::from_database_id(self.native.database_id)
+            .require_database(database_id)
     }
     fn observed(context: Context, connection_generation: Option<u64>) -> Result<Self> {
         let profile = match (context.activity.edition, context.activity.major) {

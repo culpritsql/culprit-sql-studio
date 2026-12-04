@@ -158,28 +158,7 @@ impl<R: NativeRead> ActivityReader<R> {
 }
 
 fn participants_sql() -> String {
-    format!(
-        r#"
-DECLARE /* culprit */ @targets xml=CAST(@P1 AS xml),@tasks xml=CAST(@P2 AS xml),@at datetime2=SYSUTCDATETIME();
-SELECT /* culprit */ {columns},
- CONVERT(varchar(16),task.task_address,2) AS checked_task_address,
- task.session_id AS checked_task_session_id,task.request_id AS checked_task_request_id,
- task.exec_context_id AS checked_task_execution_context_id,
- w.wait_type AS checked_task_wait_type,w.resource_description AS checked_task_resource
-FROM @targets.nodes('/activity/row') t(n)
-CROSS APPLY(SELECT t.n.value('@ordinal[1]','int') AS ordinal,t.n.value('@session[1]','int') AS session_id,
- t.n.value('@request[1]','int') AS request_id) a
-LEFT JOIN sys.dm_exec_sessions s ON s.session_id=a.session_id
-LEFT JOIN sys.dm_exec_requests r ON r.session_id=a.session_id AND r.request_id=a.request_id
-OUTER APPLY(SELECT n.value('@address[1]','varchar(16)') AS address,n.value('@context[1]','int') AS execution_context_id
- FROM @tasks.nodes('/tasks/task') selected(n) WHERE n.value('@ordinal[1]','int')=a.ordinal) selected
-LEFT JOIN sys.dm_os_tasks task ON task.task_address=CONVERT(varbinary(8),selected.address,2)
- AND task.session_id=r.session_id AND task.request_id=r.request_id AND task.exec_context_id=selected.execution_context_id
-LEFT JOIN sys.dm_os_waiting_tasks w ON w.waiting_task_address=task.task_address
- AND w.session_id=task.session_id AND w.exec_context_id=task.exec_context_id
-OPTION(MAXDOP 1,LOOP JOIN)"#,
-        columns = super::super::participants::CHECK_COLUMNS
-    )
+    culprit_mssql_knowledge::activity::checked_page_wait_participants(super::super::participants::CHECK_COLUMNS)
 }
 
 impl Check {

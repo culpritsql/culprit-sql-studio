@@ -1,7 +1,7 @@
 use culprit_core::telemetry::CollectionStop;
 use culprit_core::{Capability, Error, ErrorCode, ErrorDetail, MissingCapability, ServerInfo, message, t};
 
-use crate::read::{NativeRead, boolean, one as query_one, optional_boolean, rows as query};
+use crate::read::{NativeRead, one as query_one, optional_boolean, rows as query};
 
 /// A principal name as a bracketed T-SQL identifier. Names come from the server and end up in fixes an administrator runs.
 fn bracket(name: &str) -> String {
@@ -9,9 +9,11 @@ fn bracket(name: &str) -> String {
 }
 use crate::value::Rec;
 
+use culprit_mssql_knowledge::platform::{Deployment, PlatformCapabilities, query_store_catalog_possible};
 /// SERVERPROPERTY('EngineEdition') values that change what the server exposes.
-pub(crate) const ENGINE_EDITION_AZURE_SQL_DATABASE: i64 = 5;
-pub(crate) const ENGINE_EDITION_MANAGED_INSTANCE: i64 = 8;
+pub(crate) use culprit_mssql_knowledge::platform::{
+    ENGINE_EDITION_AZURE_SQL_DATABASE, ENGINE_EDITION_MANAGED_INSTANCE, supports_current_type_schema,
+};
 
 const PROBE_SQL: &str = r#"
 SELECT
@@ -19,6 +21,9 @@ SELECT
   CAST(SERVERPROPERTY('ProductMajorVersion') AS nvarchar(16)) AS major,
   CAST(SERVERPROPERTY('Edition') AS nvarchar(128)) AS edition,
   CAST(SERVERPROPERTY('EngineEdition') AS int) AS engine_edition,
+  CAST(@@VERSION AS nvarchar(300)) AS version_banner,
+  CAST(DATABASEPROPERTYEX(DB_NAME(),'Edition') AS nvarchar(128)) AS database_edition,
+  CAST(DATABASEPROPERTYEX(DB_NAME(),'Updateability') AS nvarchar(32)) AS updateability,
   DB_NAME() AS database_name,
   (SELECT CAST(SUM(CAST(size AS bigint)) * 8192 AS bigint) FROM sys.database_files WHERE type = 0) AS data_bytes,
   HAS_PERMS_BY_NAME(NULL, 'DATABASE', 'VIEW DATABASE STATE') AS can_view_database_state,
@@ -66,9 +71,7 @@ pub(crate) enum QueryStoreProbe {
 
 impl QueryStoreProbe {
     async fn read(client: &mut impl NativeRead, edition: i64, major: u32) -> Self {
-        const FIRST_QUERY_STORE_MAJOR: u32 = 13;
-        // Only boxed editions use the SQL Server release numbering. Unknown values still need a native read.
-        if matches!(edition, 1..=4) && (1..FIRST_QUERY_STORE_MAJOR).contains(&major) {
+        if !query_store_catalog_possible(edition, major) {
             return Self::UnsupportedVersion;
         }
         match query_one(client, &crate::query_store::catalog_sql::options()).await {
@@ -122,31 +125,23 @@ pub(crate) struct Probe {
     pub(crate) user: String,
     pub(crate) started_at: Option<String>,
     pub(crate) query_store: QueryStoreProbe,
-    /// Amazon RDS for SQL Server, which keeps its own `rdsadmin` database. Its server settings are a DB parameter
-    /// group's, and sp_configure is refused.
-    pub(crate) rds: bool,
+    pub(crate) deployment: Deployment,
 }
 
 impl Probe {
     pub(crate) fn is_azure_sql_database(&self) -> bool {
-        self.engine_edition == ENGINE_EDITION_AZURE_SQL_DATABASE
+        matches!(self.deployment, Deployment::AzureSqlDatabase | Deployment::AzureHyperscale)
     }
 
     pub(crate) fn platform(&self) -> Option<culprit_core::Platform> {
-        use culprit_core::Platform;
-        match self.engine_edition {
-            ENGINE_EDITION_AZURE_SQL_DATABASE => Some(Platform::AzureSqlDatabase),
-            ENGINE_EDITION_MANAGED_INSTANCE => Some(Platform::AzureSqlManagedInstance),
-            _ if self.rds => Some(Platform::AmazonRds),
-            _ => None,
-        }
+        self.deployment.display_platform()
     }
 
     pub(crate) fn product(&self) -> String {
         if self.is_azure_sql_database() {
             return "Azure SQL Database".into();
         }
-        if self.engine_edition == ENGINE_EDITION_MANAGED_INSTANCE {
+        if self.deployment == Deployment::ManagedInstance {
             return "Azure SQL Managed Instance".into();
         }
         match self.major {
@@ -216,14 +211,9 @@ pub(crate) async fn run(client: &mut impl NativeRead) -> culprit_core::Result<Pr
         .and_then(|rows| rows.into_iter().next())
         .and_then(|r| r.str("started_at"));
     let version = r.string("version");
-    // Early SQL Server 2014 builds expose ProductVersion but not ProductMajorVersion.
-    let major = r
-        .str("major")
-        .as_deref()
-        .or_else(|| version.split_once('.').map(|(major, _)| major))
-        .and_then(|major| major.parse().ok())
-        .unwrap_or(0);
-    let engine_edition = r.f64("engine_edition").unwrap_or(0.0) as i64;
+    let capabilities = PlatformCapabilities::from_probe(&r, &version)?;
+    let major = capabilities.version.major;
+    let engine_edition = i64::from(capabilities.version.edition);
     let query_store = QueryStoreProbe::read(client, engine_edition, major).await;
     Ok(Probe {
         version,
@@ -240,7 +230,7 @@ pub(crate) async fn run(client: &mut impl NativeRead) -> culprit_core::Result<Pr
         user: r.string("user_name"),
         started_at,
         query_store,
-        rds: boolean(&r, "rds")?,
+        deployment: capabilities.deployment,
     })
 }
 
@@ -335,12 +325,6 @@ pub(crate) fn server_info(
     }
 }
 
-/// SQL grammar capability from the already-observed native platform, independent of permissions or role.
-pub(crate) fn supports_current_type_schema(edition: i64, major: u32) -> bool {
-    const FIRST_JSON_MAJOR: u32 = 13;
-    major >= FIRST_JSON_MAJOR || matches!(edition, ENGINE_EDITION_AZURE_SQL_DATABASE | ENGINE_EDITION_MANAGED_INSTANCE)
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -361,7 +345,7 @@ pub(crate) mod tests {
             user: "dbo".into(),
             started_at: None,
             query_store: QueryStoreProbe::Failed(crate::read::invalid_data()),
-            rds,
+            deployment: Deployment::from_observation(engine_edition, None, rds, None),
         }
     }
 

@@ -18,7 +18,6 @@ pub(crate) use database::read_current;
 pub(crate) use ratios::PerformanceRead;
 pub(crate) use resource_governor::{read as read_for_instance, read_pool as read_for_pool};
 pub(crate) const MAX_COUNTERS: usize = MAX_NATIVE_COUNTERS;
-const COUNTER_COLUMNS: &str = "RTRIM(object_name) AS native_object, RTRIM(counter_name) AS native_name,\nRTRIM(instance_name) AS native_instance, cntr_value AS value, cntr_type AS native_type";
 #[derive(Clone, Copy)]
 enum Population<'a> {
     Shared,
@@ -80,15 +79,7 @@ fn query_with_context(governed: bool, native_context: &str) -> String {
     } else {
         (selectors::shared_relation(), String::new())
     };
-    format!(
-        "DECLARE @counter_observed_at datetime2(7)=SYSUTCDATETIME();
-/* culprit */ SELECT {COUNTER_COLUMNS},
-CONVERT(nvarchar(40),@counter_observed_at,127)+N'Z' AS counter_observed_at,
-CONVERT(int,SERVERPROPERTY(N'EngineEdition')) AS engine_edition,
-CONVERT(nvarchar(128),DATABASEPROPERTYEX(DB_NAME(),N'Edition')) AS database_edition,
-CONVERT(nvarchar(128),DATABASEPROPERTYEX(DB_NAME(),N'ReplicaID')) AS replica_id{native_context}{extra}
-{relation} OPTION(MAXDOP 1)"
-    )
+    culprit_mssql_knowledge::resources::performance_counters(&relation, &extra, native_context)
 }
 pub(crate) async fn read<R: NativeRead>(reader: &mut R, limit: usize) -> Result<PerformanceRead> {
     if specs().is_empty() {

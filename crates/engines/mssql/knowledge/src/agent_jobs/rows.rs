@@ -10,7 +10,8 @@ const MAX_LABEL_BYTES: usize = 1024;
 const MAX_SERVICES: usize = 3;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
 pub struct MssqlAgentJobActivity {
     /// An msdb Agent startup-session ID. It is never a SQL session ID/SPID.
     pub agent_session_id: String,
@@ -42,7 +43,8 @@ impl MssqlAgentJobActivity {
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
 pub struct MssqlAgentJob {
     pub observed_at: UtcInstant,
     pub job_id: String,
@@ -68,7 +70,8 @@ impl MssqlAgentJob {
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
 pub struct MssqlAgentStep {
     pub observed_at: UtcInstant,
     pub job_id: String,
@@ -89,7 +92,8 @@ impl MssqlAgentStep {
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
 pub struct MssqlAgentHistory {
     pub observed_at: UtcInstant,
     pub job_id: String,
@@ -128,21 +132,24 @@ impl MssqlAgentHistory {
 }
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "kebab-case")]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
 pub enum MssqlAgentContextBound {
     Before,
     After,
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
 pub struct MssqlAgentSession {
     pub session_id: String,
     pub started_without_offset: Option<String>,
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
 pub struct MssqlAgentService {
     pub name: String,
     pub status: Option<i32>,
@@ -150,7 +157,8 @@ pub struct MssqlAgentService {
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
 pub struct MssqlAgentContext {
     pub observed_at: UtcInstant,
     pub bound: MssqlAgentContextBound,

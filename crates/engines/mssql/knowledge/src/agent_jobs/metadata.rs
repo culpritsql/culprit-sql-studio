@@ -7,7 +7,8 @@ use ts_rs::TS;
 use super::{CONTEXT, HISTORY, JOBS, MAX_ROWS, SOURCES, STEPS};
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "kebab-case")]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
 pub enum MssqlAgentObject {
     Jobs,
     Steps,
@@ -30,7 +31,8 @@ impl MssqlAgentObject {
 }
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
 pub enum MssqlAgentAccess {
     Available,
     PermissionDenied,
@@ -40,7 +42,8 @@ pub enum MssqlAgentAccess {
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
 pub struct MssqlAgentCapability {
     pub object: MssqlAgentObject,
     pub access: MssqlAgentAccess,
@@ -49,14 +52,16 @@ pub struct MssqlAgentCapability {
 }
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
 pub enum MssqlAgentAvailability {
     Supported,
     NotApplicable,
 }
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
 pub enum MssqlAgentVisibility {
     Sysadmin,
     ExplicitSelect,
@@ -64,7 +69,8 @@ pub enum MssqlAgentVisibility {
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
 pub enum MssqlAgentMetadataRecheck {
     NotRead,
     Unchanged,
@@ -74,7 +80,8 @@ pub enum MssqlAgentMetadataRecheck {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
 pub struct MssqlAgentJobsMetadata {
     pub engine_edition: u32,
     pub major_version: u32,

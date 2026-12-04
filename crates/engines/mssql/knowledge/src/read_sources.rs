@@ -1,0 +1,136 @@
+//! Source inventory consumed by the provider and its read recipes.
+use culprit_model::i18n::CatalogKey;
+
+pub struct SourceDeclaration {
+    pub id: &'static str,
+    pub reads: CatalogKey<'static>,
+}
+
+macro_rules! source {
+    ($id:literal, $message:expr) => {
+        super::SourceDeclaration { id: $id, reads: $message }
+    };
+}
+
+#[derive(Clone, Copy)]
+pub struct Recipe {
+    pub id: &'static str,
+    pub version: u32,
+}
+
+impl Recipe {
+    pub const fn new(id: &'static str, version: u32) -> Self {
+        Self { id, version }
+    }
+}
+
+pub mod catalog {
+    pub const TABLES_RECIPE: super::Recipe = super::Recipe::new("mssql.tables", 9);
+    pub const FOREIGN_KEYS_RECIPE: super::Recipe = super::Recipe::new("mssql.foreign-keys", 3);
+    pub const COLUMNS_RECIPE: super::Recipe = super::Recipe::new("mssql.columns", 3);
+    pub const STATISTICS_RECIPE: super::Recipe = super::Recipe::new("mssql.statistics", 3);
+    pub const INDEXES_RECIPE: super::Recipe = super::Recipe::new("mssql.indexes", 6);
+    pub const CHECK_CONSTRAINTS_RECIPE: super::Recipe = super::Recipe::new("mssql.check-constraints", 3);
+    pub const OBJECTS_RECIPE: super::Recipe = super::Recipe::new("mssql.objects", 3);
+    pub const TRIGGERS_RECIPE: super::Recipe = super::Recipe::new("mssql.triggers", 3);
+    pub const PARTITIONS_RECIPE: super::Recipe = super::Recipe::new("mssql.partitions", 3);
+    pub const MISSING_INDEXES_RECIPE: super::Recipe = super::Recipe::new("mssql.missing-indexes", 3);
+
+    pub const TABLES: super::SourceDeclaration =
+        source!("tables", culprit_model::catalog_key!("provider.mssql.source.tables"));
+    pub const INDEXES: super::SourceDeclaration =
+        source!("indexes", culprit_model::catalog_key!("provider.mssql.source.indexes"));
+    pub const COLUMNS: super::SourceDeclaration =
+        source!("columns", culprit_model::catalog_key!("provider.mssql.source.columns"));
+    pub const FOREIGN_KEYS: super::SourceDeclaration =
+        source!("foreign_keys", culprit_model::catalog_key!("provider.mssql.source.foreign_keys"));
+    pub const STATISTICS: super::SourceDeclaration =
+        source!("statistics", culprit_model::catalog_key!("provider.mssql.source.statistics"));
+    pub const CHECK_CONSTRAINTS: super::SourceDeclaration =
+        source!("check_constraints", culprit_model::catalog_key!("provider.mssql.source.check_constraints"));
+    pub const PARTITIONS: super::SourceDeclaration =
+        source!("partitions", culprit_model::catalog_key!("provider.mssql.source.partitions"));
+    pub const TRIGGERS: super::SourceDeclaration =
+        source!("triggers", culprit_model::catalog_key!("provider.mssql.source.triggers"));
+    pub const OBJECTS: super::SourceDeclaration =
+        source!("objects", culprit_model::catalog_key!("provider.mssql.source.objects"));
+    pub const SEQUENCE_CAPACITY: super::SourceDeclaration =
+        source!("sequence_capacity", culprit_model::catalog_key!("provider.mssql.source.sequence_capacity"));
+    pub const MISSING_INDEXES: super::SourceDeclaration =
+        source!("missing_indexes", culprit_model::catalog_key!("provider.mssql.source.missing_indexes"));
+}
+
+pub mod query_store {
+    pub const QUERY_HISTORY_RECIPE: super::Recipe = super::Recipe::new("mssql.query-history", 8);
+    pub const QUERY_COMPILATION_RECIPE: super::Recipe = super::Recipe::new("mssql.query-compilation", 6);
+    pub const CACHED_RUNTIME_RECIPE: super::Recipe = super::Recipe::new("mssql.cached-runtime", 4);
+    pub const PLAN_CACHE_SUMMARY_RECIPE: super::Recipe = super::Recipe::new("mssql.plan-cache-summary", 2);
+    pub const RETAINED_PLANS_RECIPE: super::Recipe = super::Recipe::new("mssql.retained-plans", 9);
+    pub const CACHED_DEFINITIONS_RECIPE: super::Recipe = super::Recipe::new("mssql.cached-definitions", 7);
+
+    pub const QUERY_STORE: super::SourceDeclaration =
+        source!("query_store", culprit_model::catalog_key!("provider.mssql.source.query_store"));
+    pub const QUERY_WAITS: super::SourceDeclaration =
+        source!("query_waits", culprit_model::catalog_key!("provider.mssql.source.query_waits"));
+    pub const QUERY_STORE_SETTINGS: super::SourceDeclaration =
+        source!("query store settings", culprit_model::catalog_key!("provider.mssql.source.query_store_settings"));
+    pub const PLAN_CACHE: super::SourceDeclaration =
+        source!("plan_cache", culprit_model::catalog_key!("provider.mssql.source.plan_cache"));
+    pub const QUERY_FAMILIES: super::SourceDeclaration =
+        source!("query_families", culprit_model::catalog_key!("provider.mssql.source.query_families"));
+    pub const COMPILATION_GATEWAYS: super::SourceDeclaration =
+        source!("compilation gateways", culprit_model::catalog_key!("provider.mssql.source.compilation_gateways"));
+    pub const COMPILATION_QUEUE: super::SourceDeclaration =
+        source!("compilation queue", culprit_model::catalog_key!("provider.mssql.source.compilation_queue"));
+}
+
+pub mod activity {
+    pub const ACTIVITY_RECIPE: super::Recipe = super::Recipe::new("mssql.activity", 8);
+    pub const INSTANCE_ACTIVITY_RECIPE: super::Recipe = super::Recipe::new("mssql.instance-activity", 1);
+    pub const BLOCKING_RECIPE: super::Recipe = super::Recipe::new("mssql.blocking", 3);
+    pub const PAGE_WAIT_TARGETS_RECIPE: super::Recipe = super::Recipe::new("mssql.page-wait-targets", 4);
+    pub const PAGE_WAIT_TASKS_RECIPE: super::Recipe = super::Recipe::new("mssql.page-wait-tasks", 5);
+    pub const SHARED_TEMPDB_PAGE_WAIT_TARGETS_RECIPE: super::Recipe =
+        super::Recipe::new("mssql.shared-tempdb-page-wait-targets", 5);
+    pub const STATEMENT_GRANTS_RECIPE: super::Recipe = super::Recipe::new("mssql.statement-grants", 3);
+
+    pub const WAITS: super::SourceDeclaration =
+        source!("waits", culprit_model::catalog_key!("provider.mssql.source.waits"));
+    pub const PENDING_GRANTS: super::SourceDeclaration =
+        source!("memory grants", culprit_model::catalog_key!("provider.mssql.source.pending_grants"));
+}
+
+pub mod resources {
+    pub const RESOURCE_HISTORY_RECIPE: super::Recipe = super::Recipe::new("mssql.resource-history", 4);
+    pub const MANAGED_INSTANCE_RESOURCE_HISTORY_RECIPE: super::Recipe =
+        super::Recipe::new("mssql.managed-instance-resource-history", 1);
+    pub const POOL_RESOURCE_HISTORY_RECIPE: super::Recipe = super::Recipe::new("mssql.pool-resource-history", 2);
+
+    pub const RESOURCES: super::SourceDeclaration =
+        source!("resources", culprit_model::catalog_key!("provider.mssql.source.resources"));
+    pub const POOL_RESOURCES: super::SourceDeclaration =
+        source!("pool resources", culprit_model::catalog_key!("provider.mssql.source.pool_resources"));
+    pub const INSTANCE_RESOURCES: super::SourceDeclaration =
+        source!("instance-resources", culprit_model::catalog_key!("view.instance_resources.source"));
+    pub const PERFORMANCE_COUNTERS: super::SourceDeclaration =
+        source!("performance counters", culprit_model::catalog_key!("provider.mssql.source.performance_counters"));
+    pub const RESOURCE_USE: super::SourceDeclaration =
+        source!("resource use", culprit_model::catalog_key!("provider.mssql.source.resource_use"));
+    pub const LOGINS: super::SourceDeclaration =
+        source!("logins", culprit_model::catalog_key!("provider.mssql.source.logins"));
+}
+
+pub mod replication {
+    pub const REPLICATION_RECIPE: super::Recipe = super::Recipe::new("mssql.replication", 4);
+    pub const READABLE_SECONDARY_RECOVERY_RECIPE: super::Recipe =
+        super::Recipe::new("mssql.readable-secondary-recovery", 1);
+
+    pub const REPLICATION: super::SourceDeclaration =
+        source!("replication", culprit_model::catalog_key!("provider.mssql.source.replication"));
+    pub const AVAILABILITY_GROUP_STATE: super::SourceDeclaration = source!(
+        "availability-group-state",
+        culprit_model::catalog_key!("provider.mssql.source.availability_group_state")
+    );
+    pub const GEO_REPLICATION_LINKS: super::SourceDeclaration =
+        source!("geo-replication-links", culprit_model::catalog_key!("provider.mssql.source.geo_replication_links"));
+}

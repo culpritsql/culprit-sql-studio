@@ -22,17 +22,7 @@ impl Inventory {
         Self::decode_history(row, window, None)
     }
     fn decode_history(row: &Rec, window: &super::Window, period_ms: Option<u32>) -> Result<Self> {
-        let expected_samples = u32::try_from(integer(row, "selected_count")?).map_err(|_| invalid_data())?;
-        let retained = integer(row, "retained_count")?;
-        if retained < 0 {
-            return Err(invalid_data());
-        }
-        if retained > i64::from(MAX_RETAINED_SAMPLES) {
-            return Err(CollectionStop::RowLimit.error());
-        }
-        if i64::from(expected_samples) > retained {
-            return Err(invalid_data());
-        }
+        let (expected_samples, _) = culprit_mssql_knowledge::resources::retention_counts(row, MAX_RETAINED_SAMPLES)?;
         let value = Self {
             replica_role: None,
             history: SampleHistoryDescription {

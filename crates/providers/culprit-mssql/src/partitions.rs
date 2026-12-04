@@ -6,50 +6,13 @@ use crate::{
 };
 use culprit_core::{Result, telemetry::*};
 const MAX_APPLICATION_BOUNDARIES: usize = 20_000;
-const MAX_NATIVE_HASH_BYTES: usize = 8_000; // HASHBYTES input ceiling on supported pre-2016 SQL Server layouts.
-#[derive(Clone, Copy)]
-pub(crate) enum Selection {
-    BaseStorage,
-    AllIndexes,
-}
+pub(crate) use culprit_mssql_knowledge::catalog::sql::PartitionSelection as Selection;
 pub(crate) struct Boundary {
     pub definition: MssqlPartitionBoundary,
     pub raw_display_value: Option<String>,
 }
-pub(crate) fn select_sql(selection: Selection, maximum_bytes: usize) -> String {
-    let predicate = match selection {
-        Selection::BaseStorage => "AND i.index_id IN(0,1)",
-        Selection::AllIndexes => "",
-    };
-    let display = catalog_expression::select("display.value", "boundary", maximum_bytes);
-    format!(
-        r#"SELECT TOP (@P1) DB_ID() AS database_id,t.object_id,s.name AS schema_name,t.name AS table_name,
- CONVERT(varchar(40),t.create_date,126) AS created_without_offset,
- i.index_id,i.name AS index_name,i.is_disabled AS index_disabled,i.is_hypothetical AS index_hypothetical,
- ps.data_space_id AS scheme_id,ps.name AS scheme_name,pf.function_id,pf.name AS function_name,
- CONVERT(varchar(40),pf.create_date,126) AS function_created_without_offset,
- CONVERT(varchar(40),pf.modify_date,126) AS function_modified_without_offset,
- pf.fanout,pf.boundary_value_on_right,pp.parameter_id,ts.name AS parameter_type_schema,ty.name AS parameter_type,
- pp.system_type_id,pp.user_type_id,pp.max_length,pp.precision,pp.scale,pp.collation_name,
- prv.boundary_id,CASE WHEN prv.boundary_id IS NULL THEN NULL WHEN prv.value IS NULL THEN CAST(1 AS bit) ELSE CAST(0 AS bit) END AS value_is_null,
- CONVERT(nvarchar(128),SQL_VARIANT_PROPERTY(prv.value,'BaseType')) AS native_value_type,
- CONVERT(varchar(64),HASHBYTES('SHA2_256',CASE WHEN DATALENGTH(native.value)<={MAX_NATIVE_HASH_BYTES} THEN native.value END),2) AS native_value_sha256,
- {display}
-FROM sys.tables t JOIN sys.schemas s ON s.schema_id=t.schema_id
-JOIN sys.indexes i ON i.object_id=t.object_id
-JOIN sys.partition_schemes ps ON ps.data_space_id=i.data_space_id
-JOIN sys.partition_functions pf ON pf.function_id=ps.function_id
-JOIN sys.partition_parameters pp ON pp.function_id=pf.function_id
-JOIN sys.types ty ON ty.user_type_id=pp.user_type_id JOIN sys.schemas ts ON ts.schema_id=ty.schema_id
-LEFT JOIN sys.partition_range_values prv ON prv.function_id=pf.function_id AND prv.parameter_id=pp.parameter_id
-CROSS APPLY(SELECT CONVERT(varbinary(max),prv.value) AS value) native
-CROSS APPLY(SELECT CASE WHEN prv.boundary_id IS NULL THEN NULL WHEN prv.value IS NULL THEN CAST(N'NULL' AS nvarchar(max))
- WHEN CONVERT(nvarchar(128),SQL_VARIANT_PROPERTY(prv.value,'BaseType')) IN(N'binary',N'varbinary') THEN CONVERT(nvarchar(max),native.value,1)
- ELSE CAST(N'N''' AS nvarchar(max))+REPLACE(CONVERT(nvarchar(max),prv.value,126),N'''',N'''''')+N'''' END AS value) display
-WHERE t.is_ms_shipped=0 {predicate}
-ORDER BY t.object_id,i.index_id,pp.parameter_id,prv.boundary_id OPTION(MAXDOP 1)"#
-    )
-}
+pub(crate) use culprit_mssql_knowledge::catalog::sql::partitions as select_sql;
+
 #[cfg(test)]
 pub(crate) fn decode(row: &Rec, maximum_bytes: usize) -> Result<Boundary> {
     decode_in(row, maximum_bytes, crate::conn::standalone_owner().grammar())

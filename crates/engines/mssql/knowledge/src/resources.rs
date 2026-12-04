@@ -1,0 +1,88 @@
+//! One native field projection per source, shared by scans, admission and retained-history capture.
+pub mod log_rates;
+
+pub struct HistoryTable {
+    relation: &'static str,
+    columns: fn() -> String,
+    replica: Option<&'static str>,
+    profile: &'static str,
+}
+impl HistoryTable {
+    pub const fn database(columns: fn() -> String, profile: &'static str) -> Self {
+        Self { relation: "sys.dm_db_resource_stats", columns, replica: Some("replica_role"), profile }
+    }
+
+    pub const fn pool(columns: fn() -> String) -> Self {
+        Self { relation: "sys.dm_elastic_pool_resource_stats", columns, replica: None, profile: "" }
+    }
+
+    pub fn retained(&self) -> String {
+        self.select("TOP (@P1) ", "", "ASC", self.profile)
+    }
+    pub fn latest(&self) -> String {
+        // Admission needs the same utilization values, not a deployment interpretation. Keep its existing
+        // native template unchanged; missing profile facts decode explicitly as Unknown.
+        self.select("TOP (1) CONVERT(varchar(40),SYSUTCDATETIME(),126)+'Z' AS observed_at, ", "", "DESC", "")
+    }
+    pub fn windowed(&self) -> String {
+        self.select(
+            "TOP (@P1) ",
+            r#"WHERE end_time >= CAST(CONVERT(datetimeoffset,@P2,127) AS datetime2)
+ AND end_time < CAST(CONVERT(datetimeoffset,@P3,127) AS datetime2)
+ AND (NULLIF(@P4,'') IS NULL OR end_time > CAST(CONVERT(datetimeoffset,NULLIF(@P4,''),127) AS datetime))"#,
+            "ASC",
+            self.profile,
+        )
+    }
+    fn select(&self, prefix: &str, filter: &str, order: &str, profile: &str) -> String {
+        format!(
+            "SELECT /* culprit */ {prefix}CONVERT(varchar(40),CAST(end_time AS datetime2),126)+'Z' AS sample_at,{}{profile} FROM {} {filter} ORDER BY end_time {order} OPTION(MAXDOP 1)",
+            (self.columns)(),
+            self.relation
+        )
+    }
+    pub fn inventory(&self) -> String {
+        let replica = self.replica.map(|column| format!(", MAX({column}) AS replica_role")).unwrap_or_default();
+        format!(
+            r#"SELECT /* culprit */ CONVERT(varchar(40),SYSUTCDATETIME(),126)+'Z' AS observed_at,
+ CONVERT(varchar(40),CAST(MIN(end_time) AS datetime2),126)+'Z' AS available_from,
+ CONVERT(varchar(40),CAST(MAX(end_time) AS datetime2),126)+'Z' AS available_until,
+ COUNT(CASE WHEN end_time >= CAST(CONVERT(datetimeoffset,@P1,127) AS datetime2)
+             AND end_time < CAST(CONVERT(datetimeoffset,@P2,127) AS datetime2) THEN 1 END) AS selected_count,
+ CONVERT(varchar(40),CAST(MIN(CASE WHEN end_time >= CAST(CONVERT(datetimeoffset,@P1,127) AS datetime2)
+             AND end_time < CAST(CONVERT(datetimeoffset,@P2,127) AS datetime2) THEN end_time END) AS datetime2),126)+'Z' AS selected_first,
+ CONVERT(varchar(40),CAST(MAX(CASE WHEN end_time >= CAST(CONVERT(datetimeoffset,@P1,127) AS datetime2)
+             AND end_time < CAST(CONVERT(datetimeoffset,@P2,127) AS datetime2) THEN end_time END) AS datetime2),126)+'Z' AS selected_last,
+ COUNT(*) AS retained_count{} FROM {} OPTION(MAXDOP 1)"#,
+            replica, self.relation
+        )
+    }
+}
+
+/// Inventory counts say whether an exact retained window can be read, independently of any sample value.
+pub fn retention_counts(row: &crate::row::NativeRow, maximum: u32) -> culprit_model::Result<(u32, i64)> {
+    use crate::row::{integer, invalid_data};
+    let selected = u32::try_from(integer(row, "selected_count")?).map_err(|_| invalid_data())?;
+    let retained = integer(row, "retained_count")?;
+    if retained > i64::from(maximum) {
+        return Err(culprit_protocol::CollectionStop::RowLimit.error());
+    }
+    if i64::from(selected) > retained {
+        return Err(invalid_data());
+    }
+    Ok((selected, retained))
+}
+
+pub const COUNTER_COLUMNS: &str = "RTRIM(object_name) AS native_object, RTRIM(counter_name) AS native_name,\nRTRIM(instance_name) AS native_instance, cntr_value AS value, cntr_type AS native_type";
+
+pub fn performance_counters(relation: &str, extra: &str, native_context: &str) -> String {
+    format!(
+        "DECLARE @counter_observed_at datetime2(7)=SYSUTCDATETIME();
+/* culprit */ SELECT {COUNTER_COLUMNS},
+CONVERT(nvarchar(40),@counter_observed_at,127)+N'Z' AS counter_observed_at,
+CONVERT(int,SERVERPROPERTY(N'EngineEdition')) AS engine_edition,
+CONVERT(nvarchar(128),DATABASEPROPERTYEX(DB_NAME(),N'Edition')) AS database_edition,
+CONVERT(nvarchar(128),DATABASEPROPERTYEX(DB_NAME(),N'ReplicaID')) AS replica_id{native_context}{extra}
+{relation} OPTION(MAXDOP 1)"
+    )
+}

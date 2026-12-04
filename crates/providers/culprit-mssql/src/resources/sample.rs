@@ -1,7 +1,7 @@
 //! Native units, scopes and aggregation are defined once, before either consumer renders or exports them.
 use crate::{
     read::{invalid_data, optional_integer},
-    value::{Rec, Val},
+    value::Rec,
 };
 use ResourceLimitBasis::{Absolute, DatabaseLimit, InstanceLimit, PoolLimit};
 use ResourceStatistic::{Maximum, Mean, Point};
@@ -224,11 +224,4 @@ pub(super) fn columns() -> String {
     std::iter::once("replica_role").chain(FIELDS.iter().map(|field| field.column)).collect::<Vec<_>>().join(",")
 }
 pub(super) const PROFILE_COLUMNS: &str = ",CAST(SERVERPROPERTY('EngineEdition') AS int) AS engine_edition,\n CAST(DATABASEPROPERTYEX(DB_NAME(),'Edition') AS nvarchar(128)) AS database_edition,\n CAST(DATABASEPROPERTYEX(DB_NAME(),'ReplicaID') AS nvarchar(128)) AS replica_id";
-pub(super) fn number(row: &Rec, name: &str) -> Result<Option<f64>> {
-    match row.columns().find(|(column, _)| *column == name).map(|(_, value)| value) {
-        Some(Val::Null) => Ok(None),
-        Some(Val::Int(value)) if *value >= 0 => Ok(Some(*value as f64)),
-        Some(Val::Float(value)) if value.is_finite() && *value >= 0.0 => Ok(Some(*value)),
-        _ => Err(invalid_data()),
-    }
-}
+pub(super) use culprit_mssql_knowledge::row::optional_nonnegative_number as number;

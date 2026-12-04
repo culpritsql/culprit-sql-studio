@@ -237,7 +237,7 @@ fn probe() -> Probe {
         user: "reader".into(),
         started_at: None,
         query_store: QueryStoreProbe::Present(QueryStoreState { actual: "READ_WRITE".into(), options: Rec::default() }),
-        rds: false,
+        deployment: culprit_mssql_knowledge::platform::Deployment::Boxed,
     }
 }
 

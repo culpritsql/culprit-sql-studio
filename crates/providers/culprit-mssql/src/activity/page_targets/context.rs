@@ -206,13 +206,4 @@ fn qualify(authority: Context, row: &crate::value::Rec) -> Result<LookupContext>
     })
 }
 
-/// Managed service product versions do not identify their storage-engine feature generation. Require the
-/// observed function on every route; boxed SQL Server additionally needs its documented 2019+ native layout.
-pub(super) fn supports_page_info(edition: i64, major: u32, available: bool) -> bool {
-    available
-        && match edition {
-            5 | 8 => true,
-            2..=4 => major >= 15,
-            _ => false,
-        }
-}
+pub(super) use culprit_mssql_knowledge::activity::supports_page_info;

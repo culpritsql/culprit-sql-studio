@@ -10,18 +10,11 @@ use std::collections::BTreeMap;
 mod filter;
 pub(super) use filter::IntervalFilter;
 
-pub(crate) const MAX_INTERVALS: usize = 4096;
+pub(crate) use culprit_mssql_knowledge::query_store::sql::{DECLARATION, MAX_INTERVALS, MEMBERSHIP};
 const MAX_INTERVAL_XML_BYTES: usize = MAX_INTERVALS * 256;
-pub(crate) const DECLARATION: &str = "DECLARE /* culprit */ @culprit_intervals xml=CONVERT(xml,@P1);\n";
-pub(crate) const MEMBERSHIP: &str = "EXISTS(SELECT 1 FROM @culprit_intervals.nodes('/intervals/interval') n(x) WHERE i.runtime_stats_interval_id=x.value('@id[1]','bigint'))";
 const CAPPED_END: &str = "CASE WHEN b.ends>@at THEN @at ELSE b.ends END";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum WindowVerification {
-    Unchanged,
-    WaitCaptureChanged,
-    RuntimePopulationChanged,
-}
+pub(crate) use culprit_mssql_knowledge::query_store::WindowVerification;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Interval {
@@ -197,14 +190,10 @@ impl FrozenWindow {
         self.hours = current.hours;
         self.retained = current.retained;
         self.capture = current.capture;
-        Ok(if !current.retained {
+        if !current.retained {
             self.invalidate_endpoint();
-            WindowVerification::RuntimePopulationChanged
-        } else if capture_changed {
-            WindowVerification::WaitCaptureChanged
-        } else {
-            WindowVerification::Unchanged
-        })
+        }
+        Ok(culprit_mssql_knowledge::query_store::verify_window_state(current.retained, capture_changed))
     }
     pub(crate) fn invalidate_endpoint(&mut self) {
         self.end = None;

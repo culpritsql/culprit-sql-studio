@@ -68,7 +68,7 @@ async fn native_permission_nulls_are_unknown_and_measured_zeroes_are_denials() {
         assert_eq!(probe.can_view_server_state, expected);
         assert_eq!(probe.can_showplan, expected);
         assert_eq!(probe.can_view_definition, expected);
-        assert!(!probe.rds, "the native CASE returned zero");
+        assert_eq!(probe.deployment, culprit_mssql_knowledge::platform::Deployment::Boxed);
         let (_, expected_missing) = probe::expected_capabilities(&probe);
         let mut coverage = Coverage::default();
         crate::collect::plan_cache_unreadable(&mut coverage, &probe);

@@ -354,19 +354,7 @@ const TEMP_SQL: &str = "DECLARE /* culprit */ @observed_at varchar(40)=CONVERT(v
  SUM(version_store_reserved_page_count)*CONVERT(bigint,8192) AS versions
  FROM tempdb.sys.dm_db_file_space_usage";
 
-const SEQUENCES_SQL: &str = "SELECT CONCAT('sequence:',q.object_id) AS native_id,s.name + '.' + q.name AS name, CAST(NULL AS nvarchar(512)) AS table_name,
- CONVERT(nvarchar(40), q.current_value) AS current_value, CONVERT(nvarchar(40), q.increment) AS step,
- CONVERT(nvarchar(40), q.minimum_value) AS min_value, CONVERT(nvarchar(40), q.maximum_value) AS max_value,
- CAST(q.is_cycling AS int) AS cycles, 1 AS allocated
- FROM sys.sequences q JOIN sys.schemas s ON s.schema_id = q.schema_id
- WHERE q.current_value IS NOT NULL
- UNION ALL
- SELECT CONCAT('identity:',c.object_id,':',c.column_id),s.name + '.' + t.name + '.' + c.name, s.name + '.' + t.name,
- CONVERT(nvarchar(40), c.last_value), CONVERT(nvarchar(40), c.increment_value),
- CASE TYPE_NAME(c.system_type_id) WHEN 'tinyint' THEN '0' WHEN 'smallint' THEN '-32768' WHEN 'int' THEN '-2147483648' WHEN 'bigint' THEN '-9223372036854775808' WHEN 'numeric' THEN '-' + REPLICATE('9', c.precision) WHEN 'decimal' THEN '-' + REPLICATE('9', c.precision) END,
- CASE TYPE_NAME(c.system_type_id) WHEN 'tinyint' THEN '255' WHEN 'smallint' THEN '32767' WHEN 'int' THEN '2147483647' WHEN 'bigint' THEN '9223372036854775807' WHEN 'numeric' THEN REPLICATE('9', c.precision) WHEN 'decimal' THEN REPLICATE('9', c.precision) END,
- 0, 1 FROM sys.identity_columns c JOIN sys.tables t ON t.object_id = c.object_id
- JOIN sys.schemas s ON s.schema_id = t.schema_id WHERE t.is_ms_shipped = 0 AND c.last_value IS NOT NULL";
+use culprit_mssql_knowledge::catalog::sql::SEQUENCES_SQL;
 
 #[cfg(test)]
 mod native_tests;

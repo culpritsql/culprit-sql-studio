@@ -86,8 +86,8 @@ fn available(version: SqlServerVersion, route: ReadRoute) -> bool {
 #[serde(tag = "route", rename_all = "kebab-case", deny_unknown_fields)]
 #[engine_owners(api = culprit_model, fixed = ID)]
 pub enum SuspectPagesScope {
-    Scan { version: SqlServerVersion },
-    Selected { version: SqlServerVersion, authority: LocalDatabaseAuthority, database_writable: bool },
+    Scan { database_writable: Option<bool> },
+    Selected { native_database: culprit_model::NativeIdentity, database_writable: bool },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, culprit_model::EngineOwners)]
@@ -141,20 +141,19 @@ fn admit_description(description: &CollectionDescription<SuspectPages>) -> Resul
         return invalid();
     }
     match &description.scope {
-        SuspectPagesScope::Scan { version }
-            if available(*version, ReadRoute::Scan) && description.partition == SourcePartition::Target =>
-        {
-            Ok(())
-        }
-        SuspectPagesScope::Selected { version, authority, database_writable }
-            if available(*version, ReadRoute::Selected) && *database_writable =>
-        {
+        SuspectPagesScope::Scan { .. } if description.partition == SourcePartition::Target => Ok(()),
+        SuspectPagesScope::Selected { native_database, database_writable: true } => {
             let context = NativeReadContext {
                 target: description.target.clone(),
                 partition: description.partition.clone(),
                 observed_from: observed_from.to_string(),
                 observed_until: observed_until.to_string(),
-                database_writable: Some(*database_writable),
+                database_writable: Some(true),
+            };
+            let encoded = serde_json::to_vec(native_database).map_err(|_| crate::row::invalid_data())?;
+            let authority = LocalDatabaseAuthority {
+                identity: native_database.clone(),
+                recovery_epoch: culprit_model::Digest::parse(&culprit_model::plan::digest(&encoded))?,
             };
             if authority.matches(&context) { Ok(()) } else { invalid() }
         }
@@ -251,9 +250,15 @@ fn explain(read: Option<&CapturedRead<SuspectPages>>, coverage: &Coverage) -> Re
         {
             return invalid();
         }
-        if let SuspectPagesScope::Selected { authority, .. } = &read.description.scope
-            && (authority.database_id() != Some(row.native_database_id) || row.database_writable != Some(true))
-        {
+        let matches_scope = match &read.description.scope {
+            SuspectPagesScope::Scan { database_writable } => {
+                database_writable.zip(row.database_writable).is_none_or(|(scope, observed)| scope == observed)
+            }
+            SuspectPagesScope::Selected { native_database, .. } => {
+                native_database.id == row.native_database_id.to_string() && row.database_writable == Some(true)
+            }
+        };
+        if !matches_scope {
             return invalid();
         }
         section.active_rows = Some(row.active_rows);

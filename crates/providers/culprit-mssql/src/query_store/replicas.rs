@@ -74,6 +74,14 @@ impl Population {
     }
 }
 
+pub(super) fn population_sql(population: Population) -> culprit_mssql_knowledge::query_store::sql::PopulationSql {
+    culprit_mssql_knowledge::query_store::sql::PopulationSql {
+        predicate: population.predicate("rs"),
+        projection: population.projection("rs"),
+        group_by: population.group_by("rs"),
+    }
+}
+
 impl Catalog {
     pub(crate) fn decode(rows: &[Rec]) -> Result<Self> {
         if rows.is_empty() || rows.len() > MAX_REPLICA_GROUP_ROWS {

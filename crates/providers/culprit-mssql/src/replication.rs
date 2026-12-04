@@ -17,31 +17,8 @@ mod selection;
 use fields::{availability_replica, geo_link};
 pub(crate) use selection::read_selected;
 
-pub(crate) const MAX_REPLICAS: usize = 1024;
-const LAYOUT: &str = r#"SELECT CAST(SERVERPROPERTY('IsHadrEnabled') AS int) AS hadr_enabled,
- CASE WHEN EXISTS(SELECT 1 FROM sys.all_columns
- WHERE object_id=OBJECT_ID(N'sys.dm_hadr_database_replica_states') AND name=N'secondary_lag_seconds')
- THEN 1 ELSE 0 END AS lag_column,
- CASE WHEN EXISTS(SELECT 1 FROM sys.all_columns
- WHERE object_id=OBJECT_ID(N'sys.dm_hadr_database_replica_states') AND name=N'is_primary_replica')
- THEN 1 ELSE 0 END AS primary_column,
- CASE WHEN EXISTS(SELECT 1 FROM sys.all_columns WHERE object_id=OBJECT_ID(N'sys.availability_groups') AND name=N'is_distributed') THEN 1 ELSE 0 END AS distributed_column,
- CASE WHEN EXISTS(SELECT 1 FROM sys.all_columns WHERE object_id=OBJECT_ID(N'sys.availability_groups') AND name=N'basic_features') THEN 1 ELSE 0 END AS basic_column,
- CASE WHEN EXISTS(SELECT 1 FROM sys.all_columns WHERE object_id=OBJECT_ID(N'sys.availability_groups') AND name=N'dtc_support') THEN 1 ELSE 0 END AS dtc_column,
- CASE WHEN EXISTS(SELECT 1 FROM sys.all_columns WHERE object_id=OBJECT_ID(N'sys.availability_groups') AND name=N'db_failover') THEN 1 ELSE 0 END AS database_failover_column,
- CASE WHEN EXISTS(SELECT 1 FROM sys.all_columns WHERE object_id=OBJECT_ID(N'sys.availability_groups') AND name=N'cluster_type') THEN 1 ELSE 0 END AS cluster_column,
- CASE WHEN EXISTS(SELECT 1 FROM sys.all_columns WHERE object_id=OBJECT_ID(N'sys.availability_groups') AND name=N'required_synchronized_secondaries_to_commit') THEN 1 ELSE 0 END AS required_secondaries_column,
- CASE WHEN EXISTS(SELECT 1 FROM sys.all_columns WHERE object_id=OBJECT_ID(N'sys.availability_groups') AND name=N'sequence_number') THEN 1 ELSE 0 END AS sequence_column,
- CASE WHEN EXISTS(SELECT 1 FROM sys.all_columns WHERE object_id=OBJECT_ID(N'sys.availability_replicas') AND name=N'seeding_mode') THEN 1 ELSE 0 END AS seeding_column,
- CASE WHEN EXISTS(SELECT 1 FROM sys.all_columns WHERE object_id=OBJECT_ID(N'sys.availability_replicas') AND name=N'read_write_routing_url') THEN 1 ELSE 0 END AS read_write_routing_column"#;
-const GEO: &str = r#"SELECT link_guid AS link_id, partner_server, partner_database, role,
- role_desc AS native_role, secondary_allow_connections,
- secondary_allow_connections_desc AS native_secondary_allow_connections,
- replication_state AS state, replication_state_desc AS native_state,
- CASE WHEN role=0 THEN replication_lag_sec END AS lag_seconds,
- CASE WHEN role=0 THEN CONVERT(varchar(40),last_replication,127) END AS last_replication_at,
- CONVERT(varchar(40),last_commit,127) AS last_commit_at
- FROM sys.dm_geo_replication_link_status OPTION(MAXDOP 1)"#;
+pub(crate) use culprit_mssql_knowledge::replication::{AvailabilityColumns, MAX_REPLICAS, availability_sql};
+use culprit_mssql_knowledge::replication::{GEO, LAYOUT, availability_sql_for_scope};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Selection {
@@ -49,111 +26,6 @@ pub(crate) enum Selection {
     GeoLinks,
     Hyperscale,
     AzureLocalState,
-}
-
-#[derive(Default)]
-pub(crate) struct AvailabilityColumns {
-    pub lag: bool,
-    pub primary_role: bool,
-    pub distributed: bool,
-    pub basic: bool,
-    pub dtc: bool,
-    pub database_failover: bool,
-    pub cluster: bool,
-    pub required_secondaries: bool,
-    pub sequence: bool,
-    pub seeding: bool,
-    pub read_write_routing: bool,
-}
-
-pub(crate) fn availability_sql(columns: AvailabilityColumns) -> String {
-    availability_sql_for_scope(columns, false)
-}
-fn availability_sql_for_scope(columns: AvailabilityColumns, local_only: bool) -> String {
-    let frame = if local_only { "CONVERT(varchar(40),SYSUTCDATETIME(),127)+'Z' AS recovery_observed_at," } else { "" };
-    let local = if local_only { " AND drs.is_local=1" } else { "" };
-    let lag = if columns.lag { "drs.secondary_lag_seconds" } else { "CAST(NULL AS bigint)" };
-    let primary = if columns.primary_role { "CAST(drs.is_primary_replica AS int)" } else { "CAST(NULL AS int)" };
-    let distributed = optional_column(columns.distributed, "ag.is_distributed", "bit");
-    let basic = optional_column(columns.basic, "ag.basic_features", "bit");
-    let dtc = optional_column(columns.dtc, "ag.dtc_support", "bit");
-    let database_failover = optional_column(columns.database_failover, "ag.db_failover", "bit");
-    let cluster = optional_column(columns.cluster, "ag.cluster_type", "tinyint");
-    let native_cluster = optional_column(columns.cluster, "ag.cluster_type_desc", "nvarchar(60)");
-    let required_secondaries =
-        optional_column(columns.required_secondaries, "ag.required_synchronized_secondaries_to_commit", "int");
-    let sequence = optional_column(columns.sequence, "ag.sequence_number", "bigint");
-    let seeding = optional_column(columns.seeding, "ar.seeding_mode", "tinyint");
-    let native_seeding = optional_column(columns.seeding, "ar.seeding_mode_desc", "nvarchar(60)");
-    let read_write_routing = optional_column(columns.read_write_routing, "ar.read_write_routing_url", "nvarchar(256)");
-    format!(
-        r#"SELECT {frame}drs.group_id, drs.group_database_id, drs.replica_id,
- drs.database_id, DB_NAME(drs.database_id) AS database_name,
- ar.replica_server_name AS native_name, CAST(drs.is_local AS int) AS is_local,
- {primary} AS is_primary,
- drs.synchronization_state AS state, drs.synchronization_state_desc AS native_state,
- ar.availability_mode AS mode, ar.availability_mode_desc AS native_mode,
- CAST(drs.is_suspended AS int) AS is_suspended, drs.suspend_reason, drs.synchronization_health,
- drs.is_commit_participant, drs.database_state, drs.database_state_desc AS native_database_state,
- drs.synchronization_health_desc AS native_synchronization_health, drs.suspend_reason_desc AS native_suspend_reason,
- drs.log_send_queue_size AS log_send_queue_kb, drs.redo_queue_size AS redo_queue_kb,
- drs.log_send_rate AS log_send_rate_kb_per_second, drs.redo_rate AS redo_rate_kb_per_second,
- {lag} AS secondary_lag_seconds, drs.filestream_send_rate AS filestream_send_rate_kb_per_second,
- drs.low_water_mark_for_ghosts,
- CONVERT(varchar(25),drs.recovery_lsn) AS recovery_lsn, CONVERT(varchar(25),drs.truncation_lsn) AS truncation_lsn,
- CONVERT(varchar(25),drs.last_sent_lsn) AS last_sent_lsn, CONVERT(varchar(25),drs.last_received_lsn) AS last_received_lsn,
- CONVERT(varchar(25),drs.last_hardened_lsn) AS last_hardened_lsn, CONVERT(varchar(25),drs.last_redone_lsn) AS last_redone_lsn,
- CONVERT(varchar(25),drs.end_of_log_lsn) AS end_of_log_lsn, CONVERT(varchar(25),drs.last_commit_lsn) AS last_commit_lsn,
- CONVERT(varchar(40),drs.last_sent_time,126) AS last_sent_without_offset,
- CONVERT(varchar(40),drs.last_received_time,126) AS last_received_without_offset,
- CONVERT(varchar(40),drs.last_hardened_time,126) AS last_hardened_without_offset,
- CONVERT(varchar(40),drs.last_redone_time,126) AS last_redone_without_offset,
- CONVERT(varchar(40),drs.last_commit_time,126) AS last_commit_without_offset,
- ag.group_id AS group_catalog_id, ags.group_id AS group_state_id,
- ag.name AS group_name, ags.primary_replica AS group_primary_replica,
- ags.primary_recovery_health AS group_primary_recovery_health,
- ags.primary_recovery_health_desc AS group_native_primary_recovery_health,
- ags.secondary_recovery_health AS group_secondary_recovery_health,
- ags.secondary_recovery_health_desc AS group_native_secondary_recovery_health,
- ags.synchronization_health AS group_synchronization_health,
- ags.synchronization_health_desc AS group_native_synchronization_health,
- ag.failure_condition_level AS group_failure_condition_level, ag.health_check_timeout AS group_health_check_timeout_ms,
- ag.automated_backup_preference AS group_automated_backup_preference,
- ag.automated_backup_preference_desc AS group_native_automated_backup_preference,
- {distributed} AS group_is_distributed, {basic} AS group_is_basic, {dtc} AS group_dtc_support,
- {database_failover} AS group_database_failover, {cluster} AS group_cluster_type,
- {native_cluster} AS group_native_cluster_type, {required_secondaries} AS group_required_secondaries,
- {sequence} AS group_configuration_sequence,
- ar.replica_id AS replica_catalog_id, ars.replica_id AS replica_state_id,
- ars.role AS replica_role, ars.role_desc AS replica_native_role,
- ars.operational_state AS replica_operational_state, ars.operational_state_desc AS replica_native_operational_state,
- ars.connected_state AS replica_connected_state, ars.connected_state_desc AS replica_native_connected_state,
- ars.recovery_health AS replica_recovery_health, ars.recovery_health_desc AS replica_native_recovery_health,
- ars.synchronization_health AS replica_synchronization_health,
- ars.synchronization_health_desc AS replica_native_synchronization_health,
- ars.last_connect_error_number AS replica_last_connect_error_number,
- CONVERT(varchar(40),ars.last_connect_error_timestamp,126) AS replica_last_connect_error_without_offset,
- ar.failover_mode AS replica_failover_mode, ar.failover_mode_desc AS replica_native_failover_mode,
- ar.session_timeout AS replica_session_timeout_seconds,
- ar.primary_role_allow_connections AS replica_primary_role_allow_connections,
- ar.primary_role_allow_connections_desc AS replica_native_primary_role_allow_connections,
- ar.secondary_role_allow_connections AS replica_secondary_role_allow_connections,
- ar.secondary_role_allow_connections_desc AS replica_native_secondary_role_allow_connections,
- {seeding} AS replica_seeding_mode, {native_seeding} AS replica_native_seeding_mode,
- ar.endpoint_url AS replica_endpoint_url, ar.read_only_routing_url AS replica_read_only_routing_url,
- {read_write_routing} AS replica_read_write_routing_url, ar.backup_priority AS replica_backup_priority,
- CONVERT(varchar(40),ar.create_date,126) AS replica_created_without_offset,
- CONVERT(varchar(40),ar.modify_date,126) AS replica_modified_without_offset
- FROM sys.dm_hadr_database_replica_states drs
- LEFT JOIN sys.availability_replicas ar ON ar.replica_id=drs.replica_id AND ar.group_id=drs.group_id
- LEFT JOIN sys.dm_hadr_availability_replica_states ars ON ars.replica_id=drs.replica_id AND ars.group_id=drs.group_id
- LEFT JOIN sys.availability_groups ag ON ag.group_id=drs.group_id
- LEFT JOIN sys.dm_hadr_availability_group_states ags ON ags.group_id=drs.group_id
- WHERE drs.database_id=DB_ID(){local} OPTION(MAXDOP 1)"#
-    )
-}
-fn optional_column(available: bool, expression: &'static str, native_type: &'static str) -> String {
-    if available { expression.into() } else { format!("CAST(NULL AS {native_type})") }
 }
 
 async fn read<R: NativeRead>(
@@ -461,10 +333,11 @@ pub(crate) async fn local_secondary<R: NativeRead>(
     reader: &mut R,
     owner: &crate::local_source::Context,
 ) -> Result<(AvailabilityReplicaSample, String)> {
-    if owner.activity.major != 16
-        || owner.activity.edition != 3
-        || owner.activity.writable != Some(false)
-        || !owner.is_qualified()
+    if !culprit_mssql_knowledge::replication::permits_local_recovery(
+        owner.activity.edition,
+        owner.activity.major,
+        owner.activity.writable,
+    ) || !owner.is_qualified()
     {
         return Err(CollectionStop::SourceUnavailable.error());
     }
@@ -480,9 +353,12 @@ pub(crate) async fn local_secondary<R: NativeRead>(
         _ => return Err(CollectionStop::SourceUnavailable.error()),
     };
     if row.database_id != Some(owner.database_id)
-        || row.is_local != Some(true)
-        || row.progress.is_primary != Some(false)
-        || row.replica.as_ref().is_none_or(|replica| replica.role != Some(2))
+        || !culprit_mssql_knowledge::replication::confirms_local_secondary(
+            owner.activity.writable,
+            row.is_local,
+            row.progress.is_primary,
+            row.replica.as_ref().and_then(|replica| replica.role),
+        )
     {
         return Err(CollectionStop::SourceChanged.error());
     }
