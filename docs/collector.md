@@ -203,7 +203,8 @@ the database resource/incident picker intentionally cannot substitute for that m
 
 | Component | Responsibility |
 |---|---|
-| Provider native reader | One implementation of a source's SQL, paging, scope, units and native completion |
+| Engine knowledge | Declares the read, its SQL, typed rows, units and evidence rules |
+| Provider native reader | Acquires the declared rows and owns paging, native scope, cancellation and settlement |
 | `TelemetrySource` / `SourceFactory` | Describe and read one bounded native observation; settle cancellation |
 | `FleetBackend` / `FleetRunner` | Source authentication, static assignments, due work, backfill and coverage gaps |
 | `Outbox` | Exclusive local ownership, capture revisions, private files, quota and diagnostic working sets |
@@ -214,7 +215,7 @@ the database resource/incident picker intentionally cannot substitute for that m
 | `TelemetrySink` | Destination dispatch, exact value/membership readback and completion publication |
 | `DeliveryWorker` | Independent native archive and analytical loops, with separate durable progress journals |
 | `CollectorService` | Stop admission and await both source and delivery owners during shutdown |
-| Engine service configuration | Compose credentials, provider registry, recovery adapter, destination and probes |
+| Native host composition | Installs providers, credentials and adapters and supplies native interpretation to the service contracts |
 
 Additional sources implement the existing provider/telemetry contracts. Additional recovery or analytical adapters
 implement their respective interfaces. The source's owner declares the read and its typed evidence, and the provider

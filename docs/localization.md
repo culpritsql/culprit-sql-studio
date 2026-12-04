@@ -75,7 +75,7 @@ upstream sample vectors in `locales/.tests/plurals.json`. Review the data/versio
 
 ## Writing code that shows text
 
-English lives in `locales/en.json`, never in code. Rust says a message with `t!` (from `culprit_core`), the app with
+Author English in the owner's `en.json` fragment. Rust renders a message with `t!` (from `culprit_model`), the app with
 `t` (from `app/src/lib/i18n.ts`):
 
 ```rust
@@ -124,26 +124,25 @@ f.title = t!("check.heap_table.title.no_clustered_index", table = &t.name, rows 
 
 ## Checks: decide, then render
 
-Every built-in check is a `culprit_core::Diagnosis`, declared with
-`check!(Name: info, decide = .., render = .., case<'s> = .., evidence = ..)`:
+Use [Check Kit's `Diagnosis`](../crates/culprit-check-kit/src/check.rs) for typed check wording.
 
-- **`decide(&Snapshot) -> Vec<Case>`** establishes what the evidence supports: typed cases holding facts (the table, the
-  numbers, which advice applies, the severity), never prose.
-- **`render(&Snapshot, Case) -> Finding`** words one case from the catalog, making no further judgement.
-
-`crates/culprit-checks/src/checks/maintenance/heap_table.rs` is the reference.
+- **`decide(&Scan)`** establishes typed cases from the admitted evidence.
+- **`verdict(&Case)`** sets severity, confidence and actionability.
+- **`word(&Wording, &Case)`** renders the case in the selected language.
 
 ## The language Culprit speaks
 
 The app remembers the chosen language on the device and tells the desktop app, which renders findings in it when it reads
 a report (reports are analyzed again on every read, so a saved scan reads in the language chosen now). The CLI takes
 `--lang <code>` or `CULPRIT_LANG`. Output for coding agents (the brief, digests, MCP tools, CLI JSON) stays in English.
-Rust code runs in the language `culprit_core::i18n::scope` sets for the work on its thread.
+Select an immutable `culprit_model::i18n::LanguageContext` at the request boundary and pass it to
+rendering. The synchronous `scope` helper sets the formatter language for a bounded call.
 
 ## Merging catalogs
 
-Branches that each add keys to `locales/en.json` merge key by key with the `catalog` merge driver
-(`.gitattributes`). Enable it once per clone:
+Resolve changes in the owner fragments and refresh the assembled catalogs with
+`python3 dev/catalog.py bundle --write`. The `catalog` merge driver in `.gitattributes` can merge
+the tracked projections key by key. Enable it once per clone:
 
 ```sh
 git config merge.catalog.driver "python3 dev/merge-catalog.py %O %A %B"
@@ -151,7 +150,10 @@ git config merge.catalog.driver "python3 dev/merge-catalog.py %O %A %B"
 
 ## Portable Rust builds
 
-Core enables its `locales` feature by default, so native applications embed every catalog in `locales/`. A standalone consumer can disable default features to embed English only. Requesting an unavailable language uses the English fallback. `culprit-plans` forwards the same feature.
+Model's `locales` feature embeds the complete catalogs assembled from owner fragments. Native
+hosts select it for multilingual output. A standalone consumer can disable default features to
+embed English only. Requesting an unavailable language uses English. Plans forwards the Model
+locale feature.
 
 The browser package selects Model's `browser-catalog` feature only for its WASM target. Without the explicit `locales` opt-in, Model embeds the English keys in `crates/culprit-model/browser-catalog.keys`. The build generates a named constant and a macro arm for each listed key. Use ordinary `"key"` string literals in `t!`, `key!`, `catalog_key!`, and `message!`. Use `catalog_key!` for tables and selectors that feed a lookup or a recorded message. Use `key!` for string metadata, such as a key sent to the desktop UI. A subset lookup or recorded catalog message requires an opaque key. Deserializing text cannot create one. Native callers can continue to use arbitrary strings for lookups and to load saved messages.
 
