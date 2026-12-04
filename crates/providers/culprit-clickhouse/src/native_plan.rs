@@ -13,7 +13,10 @@ impl culprit_model::plan::PlanAdmission for NativeOwner {
 fn lift(portable: culprit_model::plan::PortablePlan, native: Option<ClickHousePlanFacts>) -> Result<Plan> {
     let scope: culprit_plans::PlanScope<'static, AnyNativePlan, ExtendedEventsBatch> =
         culprit_plans::PlanScope { registrations: PLAN_REGISTRATIONS, admission: Some(&NativeOwner) };
-    culprit_plans::finish_in(Plan::from_parts(portable, native.map(|facts| AnyNativePlan::ClickHouse(Box::new(facts))))?, scope)
+    culprit_plans::finish_in(
+        Plan::from_parts(portable, native.map(|facts| AnyNativePlan::ClickHouse(Box::new(facts))))?,
+        scope,
+    )
 }
 
 pub(crate) fn parse(raw: &str) -> Result<Plan> {

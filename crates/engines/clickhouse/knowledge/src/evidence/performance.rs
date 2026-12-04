@@ -40,7 +40,7 @@ impl ClickHouseQueryResources {
                     && e.memory_usage <= self.max_memory_bytes
             })
     }
-    pub(crate) fn redact_examples(&mut self, opaque: fn(&str) -> String) {
+    pub fn redact_examples(&mut self, opaque: fn(&str) -> String) {
         for example in &mut self.examples {
             example.endpoint = None;
             example.focus.node = opaque(&example.focus.node);

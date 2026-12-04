@@ -18,6 +18,8 @@ name = "all"
 path = "tests/all.rs"
 
 [dependencies]
+culprit-clickhouse-knowledge.workspace = true
+culprit-mysql-knowledge.workspace = true
 culprit-mssql-portable = { path = "../engines/mssql/portable", default-features = false, features = ["plan-codecs"] }
 culprit-model = { path = "../culprit-model", default-features = false }
 culprit-portable-roster = { path = "../culprit-portable-roster", default-features = false, features = ["plan-codecs"] }

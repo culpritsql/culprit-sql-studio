@@ -48,7 +48,7 @@ pub fn explain_bounded(
         return Err(locate_error!(Error::invalid(t!("view.jobs.invalid"))));
     }
     let executions = executions::project(fact, max_entries)?;
-    let mut report = crate::views::mysql::event_jobs::try_explain(fact, max_entries, &executions)
+    let mut report = crate::views::mysql::event_jobs::try_explain(fact, max_entries, &executions, engine)
         .or_else(|| crate::views::postgres::timescale_jobs::try_explain(fact, max_entries, &executions, engine))
         .or_else(|| crate::views::mssql::agent_jobs::try_explain(fact, max_entries, &executions))
         .ok_or_else(|| locate_error!(invalid()))??;

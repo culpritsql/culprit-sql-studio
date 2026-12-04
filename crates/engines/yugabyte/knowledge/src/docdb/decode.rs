@@ -61,10 +61,10 @@ impl crate::DocdbRead {
             }),
             Self::PlanHistory => YugabyteRow::PlanHistory(PlanHistoryRow {
                 query: row.required("query")?,
-                plan: row.required("id")?,
+                id: row.required("id")?,
                 calls: row.counter("calls")?.filter(|calls| calls.get() > 0).ok_or_else(invalid)?,
-                total_ms: row.real("total_ms")?.ok_or_else(invalid)?,
-                mean_ms: row.real("mean_ms")?.ok_or_else(invalid)?,
+                total_ms: row.real("total_ms")?,
+                mean_ms: row.real("mean_ms")?,
                 max_ms: row.real("max_ms")?,
                 first: row.at("first")?,
                 last: row.at("last")?,
@@ -163,5 +163,23 @@ mod tests {
         let YugabyteRow::IndexUsage(row) = decoded else { panic!("index row expected") };
         assert_eq!(row.reads, Some(Counter::new(9_007_199_254_740_993)));
         assert!(read.decode(|_| None).is_err());
+    }
+
+    #[test]
+    fn history_uses_the_plan_id_and_distinguishes_null_from_zero() {
+        let decoded = DocdbRead::PlanHistory
+            .decode(|column| match column {
+                "query" => Some(Some("8")),
+                "id" => Some(Some("13")),
+                "calls" => Some(Some("3")),
+                "total_ms" => Some(Some("0")),
+                "mean_ms" | "max_ms" | "first" | "last" => Some(None),
+                _ => None,
+            })
+            .unwrap();
+        let YugabyteRow::PlanHistory(row) = decoded else { panic!("plan history row expected") };
+        assert_eq!(row.id, 13);
+        assert_eq!(row.total_ms, Some(0.0));
+        assert_eq!(row.mean_ms, None);
     }
 }

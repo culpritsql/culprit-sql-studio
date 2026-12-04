@@ -10,6 +10,9 @@ publish.workspace = true
 default = ["locales", "telemetry"]
 locales = ["culprit-model/locales"]
 telemetry = [
+    "dep:culprit-mysql-knowledge",
+    "dep:culprit-protocol",
+    "dep:culprit-sqlite-knowledge",
     "culprit-model/native-profile",
     "culprit-mssql-portable/native-profile",
     "culprit-postgres-portable/native-profile",
@@ -24,7 +27,11 @@ test-support = ["culprit-model/test-support"]
 async-trait.workspace = true
 chrono.workspace = true
 culprit-model = { path = "../culprit-model", default-features = false }
-culprit-mssql = { path = "../engines/mssql/knowledge" }
+culprit-clickhouse-knowledge.workspace = true
+culprit-mssql.workspace = true
+culprit-mysql-knowledge = { workspace = true, optional = true }
+culprit-protocol = { workspace = true, optional = true }
+culprit-sqlite-knowledge = { workspace = true, optional = true }
 culprit-portable-roster = { path = "../culprit-portable-roster", default-features = false }
 culprit-mssql-portable = { path = "../engines/mssql/portable", default-features = false }
 culprit-postgres-portable = { path = "../engines/postgres/portable", default-features = false }
