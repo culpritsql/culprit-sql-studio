@@ -5,6 +5,7 @@ members = [
     "crates/culprit-model/engine-owners-derive",
     "crates/providers/culprit-*",
     "crates/engines/*/knowledge",
+    "crates/engines/*/portable",
     "crates/telemetry/culprit-*",
     "crates/recovery/culprit-*",
     "crates/authentication/culprit-*",

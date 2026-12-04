@@ -309,7 +309,9 @@ mod tests {
         let prefer = TLS.modes.iter().find(|mode| mode.value == "prefer").unwrap();
         assert_eq!(prefer.raw_aliases, &["allow"]);
         let full = TLS.modes.iter().find(|mode| mode.value == "verify-full").unwrap();
-        assert!(full.verifies_identity && full.verifies_chain && !full.allows_plaintext);
+        assert_eq!((full.verifies_identity, full.verifies_chain, full.allows_plaintext), (true, false, false));
+        let ca = TLS.modes.iter().find(|mode| mode.value == "verify-ca").unwrap();
+        assert_eq!((ca.verifies_identity, ca.verifies_chain, ca.allows_plaintext), (false, true, false));
     }
 
     #[test]

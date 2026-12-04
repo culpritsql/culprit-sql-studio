@@ -205,6 +205,7 @@ static CATALOG: CatalogProfile = CatalogProfile {
 };
 
 static CAPABILITIES: CapabilityProfile = CapabilityProfile {
+    capability_labels: &[(Capability::QueryStore, catalog_key!("core.model.capability.query_store"))],
     index_write_accounting: IndexWriteAccounting::Statements,
     uuid_storage: Some(UuidStorage { data_type: "uniqueidentifier", cost_context: "mssql" }),
     evidence_presentation: EvidenceValues {

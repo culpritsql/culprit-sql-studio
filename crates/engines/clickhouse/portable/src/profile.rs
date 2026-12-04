@@ -1,7 +1,7 @@
 //! ClickHouse portable policy and grammar.
 
 #[cfg(feature = "native-profile")]
-use culprit_model::dialect::maintenance_tokens::word;
+use culprit_model::dialect::maintenance::word;
 use culprit_model::dialect::{
     Backslash, DashCommentRule, Dialect, DoubleQuote, GrammarProfile, IdentifierQuote, PredicateCase, PreviewLimit,
     ReadSafetyProfile, SettingTextLiteral, SqlMode,
@@ -16,7 +16,7 @@ use culprit_model::profile::{
 #[cfg(feature = "native-profile")]
 use culprit_model::profile::{WaitPolicyPeriod, storage_file_name};
 use culprit_model::{
-    CheckSupport, CleanupEvidence, ConnectionChurnDetail, ConnectionChurnFix, ConnectionChurnSpec,
+    Capability, CheckSupport, CleanupEvidence, ConnectionChurnDetail, ConnectionChurnFix, ConnectionChurnSpec,
     ConstraintValidation, CounterResetBasis, DateCastIndexUse, EngineAbilities, Fix, IndexState, IndexWriteAccounting,
     LockCapture, LockHistory, MeasurementScope, OnlineIndexDdlKind, PartitionTail, PlanCoverageWording, PlanPolicy,
     PlanningStep, ProductDescriptor, Profile, ReadUnit, ReferencedKeyLockKind, ReplicaLagKind,
@@ -228,6 +228,7 @@ static CATALOG: CatalogProfile = CatalogProfile {
 };
 
 static CAPABILITIES: CapabilityProfile = CapabilityProfile {
+    capability_labels: &[(Capability::ClickHouseQueryLog, catalog_key!("provider.clickhouse.history"))],
     index_write_accounting: IndexWriteAccounting::Changes,
     uuid_storage: None,
     evidence_presentation: EvidenceValues {
@@ -396,6 +397,7 @@ pub static PLAN_POLICY: PlanPolicy = PlanPolicy {
     system_databases: CONNECTION.system_databases,
     products: PRODUCTS,
     read_unit: REPORTING.statement_metrics.reads,
+    read_per_run_key: REPORTING.statement_metrics.reads_label,
     monitoring_relations: REPORTING.unqualified_monitoring_relations,
 };
 

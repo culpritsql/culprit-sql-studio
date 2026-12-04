@@ -1,7 +1,7 @@
 //! MySQL-family portable policy and grammar.
 
 #[cfg(feature = "native-profile")]
-use culprit_model::dialect::maintenance_tokens::{group_end, invalid, name_end, word};
+use culprit_model::dialect::maintenance::{group_end, invalid, name_end, word};
 use culprit_model::dialect::{
     Backslash::{Escapes, Literal},
     DashCommentRule, Dialect,
@@ -235,6 +235,7 @@ static CATALOG: CatalogProfile = CatalogProfile {
 };
 
 static CAPABILITIES: CapabilityProfile = CapabilityProfile {
+    capability_labels: &[(Capability::PerformanceSchema, catalog_key!("core.model.capability.performance_schema"))],
     index_write_accounting: IndexWriteAccounting::Changes,
     uuid_storage: Some(UuidStorage { data_type: "binary(16)", cost_context: "mysql" }),
     evidence_presentation: EvidenceValues {
@@ -269,7 +270,7 @@ static CAPABILITIES: CapabilityProfile = CapabilityProfile {
     advisor_strips_database_prefix: false,
     foreign_key_requires_backing_index: true,
     requires_native_index_definition: false,
-    online_index_ddl: OnlineIndexDdlKind::MysqlInplaceLockNone,
+    online_index_ddl: OnlineIndexDdlKind::InplaceLockNone,
     supports_vacuum_and_not_valid_constraints: false,
     refusals: &[
         (
@@ -422,6 +423,7 @@ pub static PLAN_POLICY: PlanPolicy = PlanPolicy {
     system_databases: CONNECTION.system_databases,
     products: PRODUCTS,
     read_unit: REPORTING.statement_metrics.reads,
+    read_per_run_key: REPORTING.statement_metrics.reads_label,
     monitoring_relations: REPORTING.unqualified_monitoring_relations,
 };
 
@@ -655,8 +657,8 @@ fn connection_churn_spec(_: ServerPolicyInput<'_>) -> Option<ConnectionChurnSpec
         check_long_session_length: false,
         check_high_pooled_reuse: false,
         check_thread_cache: true,
-        detail: ConnectionChurnDetail::MysqlThreadCacheMisses,
-        fix: ConnectionChurnFix::MysqlThreadCache,
+        detail: ConnectionChurnDetail::ThreadCacheMisses,
+        fix: ConnectionChurnFix::ThreadCache,
     })
 }
 

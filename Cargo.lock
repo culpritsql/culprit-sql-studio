@@ -1112,6 +1112,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "culprit-clickhouse-portable"
+version = "0.6.5"
+dependencies = [
+ "culprit-model",
+]
+
+[[package]]
 name = "culprit-clickhouse-provider"
 version = "0.6.5"
 dependencies = [
@@ -1240,6 +1247,13 @@ name = "culprit-mssql"
 version = "0.6.5"
 
 [[package]]
+name = "culprit-mssql-portable"
+version = "0.6.5"
+dependencies = [
+ "culprit-model",
+]
+
+[[package]]
 name = "culprit-mssql-provider"
 version = "0.6.5"
 dependencies = [
@@ -1260,6 +1274,13 @@ dependencies = [
  "tiberius",
  "tokio",
  "tokio-util",
+]
+
+[[package]]
+name = "culprit-mysql-portable"
+version = "0.6.5"
+dependencies = [
+ "culprit-model",
 ]
 
 [[package]]
@@ -1399,6 +1420,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "culprit-portable-roster"
+version = "0.6.5"
+dependencies = [
+ "culprit-clickhouse-portable",
+ "culprit-model",
+ "culprit-mssql-portable",
+ "culprit-mysql-portable",
+ "culprit-postgres-portable",
+ "culprit-sqlite-portable",
+ "culprit-yugabyte-portable",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "culprit-postgres-family-portable"
+version = "0.6.5"
+dependencies = [
+ "culprit-model",
+]
+
+[[package]]
+name = "culprit-postgres-portable"
+version = "0.6.5"
+dependencies = [
+ "culprit-model",
+ "culprit-postgres-family-portable",
+]
+
+[[package]]
 name = "culprit-postgres-provider"
 version = "0.6.5"
 dependencies = [
@@ -1442,6 +1493,13 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
+]
+
+[[package]]
+name = "culprit-sqlite-portable"
+version = "0.6.5"
+dependencies = [
+ "culprit-model",
 ]
 
 [[package]]
@@ -1600,6 +1658,15 @@ dependencies = [
  "ts-rs",
  "ureq",
  "winapi-util",
+]
+
+[[package]]
+name = "culprit-yugabyte-portable"
+version = "0.6.5"
+dependencies = [
+ "chrono",
+ "culprit-model",
+ "culprit-postgres-family-portable",
 ]
 
 [[package]]

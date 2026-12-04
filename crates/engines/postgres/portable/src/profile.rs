@@ -303,7 +303,7 @@ pub(crate) static CAPABILITIES: CapabilityProfile = CapabilityProfile {
     advisor_strips_database_prefix: false,
     foreign_key_requires_backing_index: false,
     requires_native_index_definition: false,
-    online_index_ddl: OnlineIndexDdlKind::PostgresConcurrently,
+    online_index_ddl: OnlineIndexDdlKind::Concurrently,
     supports_vacuum_and_not_valid_constraints: true,
     refusals: &[
         (
@@ -414,7 +414,7 @@ pub(crate) static REPORTING: ReportingProfile = ReportingProfile {
     failing_query_windowed_aborts_without_codes: false,
     replica_lag_kind: ReplicaLagKind::WalSlots,
     replica_table_write_counters_unavailable: true,
-    storage_file_grouping: StorageFileGrouping::PostgresClusterFiles,
+    storage_file_grouping: StorageFileGrouping::ClusterFiles,
     connection_slot_uses_processes: Some(true),
     session_wait_reports_lock_type: true,
     idle_in_transaction_prevention_advice: family::IDLE_IN_TRANSACTION_ADVICE,
@@ -497,7 +497,7 @@ fn connection_churn_spec(_: ServerPolicyInput<'_>) -> Option<ConnectionChurnSpec
         check_long_session_length: true,
         check_high_pooled_reuse: false,
         check_thread_cache: false,
-        detail: ConnectionChurnDetail::PostgresSessionLength,
+        detail: ConnectionChurnDetail::SessionLength,
         fix: ConnectionChurnFix::Static(key!("check.connection_churn.fix.postgres")),
     })
 }

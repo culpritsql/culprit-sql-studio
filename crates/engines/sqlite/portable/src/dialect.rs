@@ -148,6 +148,7 @@ fn classify_maintenance(tokens: &[SqlToken<'_>]) -> Result<Option<MaintenanceKin
 #[cfg(test)]
 mod tests {
     use super::*;
+    use culprit_model::dialect::Online;
 
     #[test]
     fn index_ddl_places_the_schema_on_the_index_name() {

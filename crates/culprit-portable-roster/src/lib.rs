@@ -60,7 +60,7 @@ mod tests {
     fn disjoint_subsets_keep_the_builtin_orders() {
         let [first, second, third, ..] = PLAN_REGISTRATIONS else { panic!("at least three built-in profiles") };
         let left = builtin_subset(&[third.id.clone(), first.id.clone()]).unwrap();
-        let right = builtin_subset(&[second.id.clone()]).unwrap();
+        let right = builtin_subset(std::slice::from_ref(second.id)).unwrap();
         assert!(left.engines().map(|engine| engine.id()).eq([first.id.clone(), third.id.clone()]));
         assert!(right.engines().map(|engine| engine.id()).eq([second.id.clone()]));
         assert!(left.resolve(second.id).is_err());
