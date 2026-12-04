@@ -1,6 +1,6 @@
 //! Freeze independent native quantile populations before delivery; never borrow a counter epoch or query text.
 use crate::{
-    connect::{Connector, Flavor, Scope},
+    connect::{Connector, Scope},
     native::{
         self,
         metadata::{self, ConnectionContext},
@@ -80,23 +80,30 @@ impl<R: OwnedRead> ObservationReader for Reader<R> {
         let mut digests = BTreeSet::new();
         let mut points = Vec::new();
         for row in selected {
-            let identity = distributions::identity(&row, &before.database_name)?;
-            if !digests.insert(identity.id.clone()) {
+            let typed = distributions::retained_summary(&row, &before.database_name)?;
+            if !digests.insert(typed.digest.clone()) {
                 return Err(native::invalid());
             }
-            if let Some(distribution) = distributions::summary(&row) {
+            if let Some(distribution) = typed.distribution() {
                 points.push(StatementRuntimeDistribution {
-                    identity,
+                    identity: NativeIdentity::new(typed.digest).qualified("schema", &before.database_name),
                     scope: MeasurementScope::Database,
-                    observed_at: native::text(&row, "observed_at")?,
+                    observed_at: typed.observed_at.into(),
                     reset: ResetMarker::Unknown,
                     distribution: distributions::valid_observation(distribution),
                 });
             }
         }
         let summary_supported = columns.contains("QUANTILE_95") || columns.contains("QUANTILE_99");
-        let histogram_supported =
-            before.flavor == Flavor::Mysql && culprit_core::version_at_least(&before.version, [8, 0, 19]);
+        let features = culprit_mysql_knowledge::reads::ServerFeatures {
+            flavor: before.flavor.declaration(),
+            version: &before.version,
+            performance_schema: before.performance_schema,
+            slow_log_table: false,
+            quantile_columns: summary_supported,
+        };
+        use culprit_mysql_knowledge::reads::{Availability, AvailabilityRule};
+        let histogram_supported = AvailabilityRule::StatementHistogram.available(features) == Availability::Available;
         let digests: Vec<_> = digests.into_iter().collect();
         let remaining = (self.budget.max_snapshot_rows as usize).saturating_sub(points.len());
         let histogram_digests = &digests[..digests.len().min(remaining)];

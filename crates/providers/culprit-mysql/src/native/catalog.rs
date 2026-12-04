@@ -2,6 +2,8 @@
 use super::*;
 use crate::connect::Flavor;
 use culprit_core::{MeasurementScope, telemetry::*};
+use culprit_model::Counter;
+use culprit_mysql_knowledge::catalog::CatalogRow;
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug)]
@@ -33,18 +35,25 @@ impl Kind {
             Self::Sequences => SnapshotDataset::Sequences,
         }
     }
-    pub(crate) fn source(self) -> &'static str {
+    fn declaration(self) -> culprit_mysql_knowledge::catalog::Kind {
+        use culprit_mysql_knowledge::catalog::Kind as Declared;
         match self {
-            Self::Tables | Self::Sequences => "information_schema.tables",
-            Self::Indexes | Self::Statistics => "information_schema.statistics",
-            Self::Columns => "information_schema.columns",
-            Self::Histograms => "column-histogram-metadata",
-            Self::ForeignKeys => "information_schema.key_column_usage",
-            Self::Checks => "information_schema.table_constraints",
-            Self::Objects => "information_schema.routines",
-            Self::Triggers => "information_schema.triggers",
-            Self::Partitions => "information_schema.partitions",
+            Self::Tables => Declared::Tables,
+            Self::Indexes => Declared::Indexes,
+            Self::Columns => Declared::Columns,
+            Self::ForeignKeys => Declared::ForeignKeys,
+            Self::Checks => Declared::Checks,
+            Self::Objects => Declared::Objects,
+            Self::Triggers => Declared::Triggers,
+            Self::Partitions => Declared::Partitions,
+            Self::Statistics => Declared::Statistics,
+            Self::Histograms => Declared::Histograms,
+            Self::Sequences => Declared::Sequences,
         }
+    }
+
+    pub(crate) fn source(self) -> &'static str {
+        self.declaration().source()
     }
     fn object_type(self) -> &'static str {
         match self {
@@ -62,38 +71,112 @@ impl Kind {
         }
     }
     pub(crate) fn query(self, flavor: Flavor, version: &str, limit: usize) -> String {
-        let sql = match self {
-            Self::Tables => tables_query(),
-            Self::Histograms => histogram_query(flavor),
-            Self::Columns => columns_query(false),
-            Self::Indexes | Self::Statistics => indexes_query(flavor, version, false),
-            Self::ForeignKeys => foreign_keys_query(),
-            Self::Checks => "SELECT TABLE_NAME AS table_name, CONSTRAINT_NAME AS name
-                FROM information_schema.TABLE_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=? AND CONSTRAINT_TYPE='CHECK'"
-                .into(),
-            Self::Objects => "SELECT ROUTINE_NAME AS name, ROUTINE_TYPE AS routine_type, DATA_TYPE AS data_type,
-                SECURITY_TYPE AS security_type, IS_DETERMINISTIC AS is_deterministic, SQL_DATA_ACCESS AS sql_data_access
-                FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA=?"
-                .into(),
-            Self::Triggers => {
-                "SELECT TRIGGER_NAME AS name, EVENT_OBJECT_TABLE AS table_name, EVENT_MANIPULATION AS event,
-                ACTION_TIMING AS timing, CAST(ACTION_ORDER AS CHAR) AS action_order
-                FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA=?"
-                    .into()
-            }
-            Self::Partitions => {
-                "SELECT TABLE_NAME AS table_name, PARTITION_NAME AS name, SUBPARTITION_NAME AS subpartition_name,
-                PARTITION_METHOD AS method, SUBPARTITION_METHOD AS subpartition_method,
-                CAST(PARTITION_ORDINAL_POSITION AS CHAR) AS ordinal, TABLE_ROWS AS row_estimate,
-                DATA_LENGTH AS data_bytes, INDEX_LENGTH AS index_bytes
-                FROM information_schema.PARTITIONS WHERE TABLE_SCHEMA=? AND PARTITION_NAME IS NOT NULL"
-                    .into()
-            }
-            Self::Sequences => AUTO_INCREMENT_QUERY.into(),
+        self.declaration().query(flavor.declaration(), version, limit)
+    }
+    pub(crate) fn decode_declared(self, row: &Rec) -> Result<CatalogRow> {
+        use CatalogRow::*;
+        let text = |name| super::text(row, name);
+        let optional = |name| row.native_text(name);
+        let count = |name| row.unsigned(name).map(|value| value.map(Counter::new));
+        let required = |name| integer(row, name).map(Counter::new);
+        let ordinal = |name| u32::try_from(integer(row, name)?).map_err(|_| invalid());
+        let optional_flag = |name, yes: &str, no: &str| {
+            optional(name)?
+                .map(|value| match value.as_str() {
+                    value if value == yes => Ok(true),
+                    value if value == no => Ok(false),
+                    _ => Err(invalid()),
+                })
+                .transpose()
         };
-        format!("{sql} LIMIT {limit}")
+        let decoded = match self {
+            Self::Tables => Table {
+                name: text("name")?,
+                engine: optional("engine")?,
+                row_estimate: count("row_estimate")?,
+                data_bytes: count("data_bytes")?,
+                index_bytes: count("index_bytes")?,
+                has_pk: optional_flag("has_pk", "1", "0")?,
+            },
+            Self::Indexes | Self::Statistics => IndexColumn {
+                table: text("table_name")?,
+                index: text("index_name")?,
+                ordinal: ordinal("seq")?,
+                column: optional("column_name")?,
+                descending: optional_flag("collation", "D", "A")?,
+                unique: !super::flag(row, "non_unique")?,
+                visible: optional_flag("visible", "YES", "NO")?,
+                prefix_length: count("sub_part")?,
+                cardinality: count("cardinality")?,
+                index_type: text("index_type")?,
+            },
+            Self::Columns => Column {
+                table: text("table_name")?,
+                name: text("name")?,
+                ordinal: ordinal("ordinal")?,
+                data_type: text("data_type")?,
+                nullable: optional_flag("nullable", "YES", "NO")?.ok_or_else(invalid)?,
+                extra: optional("extra")?,
+                collation: optional("collation_name")?,
+            },
+            Self::ForeignKeys => ForeignKey {
+                table: text("table_name")?,
+                name: text("name")?,
+                ordinal: ordinal("ordinal")?,
+                column: text("column_name")?,
+                parent_schema: text("ref_schema")?,
+                parent_table: text("ref_table")?,
+                parent_column: text("ref_column")?,
+                delete_rule: optional("delete_rule")?,
+                update_rule: optional("update_rule")?,
+            },
+            Self::Checks => CheckConstraint { table: text("table_name")?, name: text("name")? },
+            Self::Objects => Routine {
+                name: text("name")?,
+                routine_type: text("routine_type")?,
+                data_type: optional("data_type")?,
+                security_type: optional("security_type")?,
+                deterministic: optional_flag("is_deterministic", "YES", "NO")?,
+                sql_data_access: optional("sql_data_access")?,
+            },
+            Self::Triggers => Trigger {
+                table: text("table_name")?,
+                name: text("name")?,
+                event: text("event")?,
+                timing: text("timing")?,
+                order: count("action_order")?
+                    .map(|value| u32::try_from(value.get()).map_err(|_| invalid()))
+                    .transpose()?,
+            },
+            Self::Partitions => Partition {
+                table: text("table_name")?,
+                name: text("name")?,
+                subpartition: optional("subpartition_name")?,
+                method: optional("method")?,
+                subpartition_method: optional("subpartition_method")?,
+                ordinal: ordinal("ordinal")?,
+                row_estimate: count("row_estimate")?,
+                data_bytes: count("data_bytes")?,
+                index_bytes: count("index_bytes")?,
+            },
+            Self::Histograms => Histogram {
+                table: text("table_name")?,
+                column: text("column_name")?,
+                histogram_kind: optional("kind")?,
+                buckets: count("buckets")?,
+            },
+            Self::Sequences => AutoIncrement {
+                table: text("table_name")?,
+                name: text("name")?,
+                column_type: text("column_type")?,
+                next_value: required("next_value")?,
+                step: required("step")?,
+            },
+        };
+        decoded.valid_for(self.declaration()).then_some(decoded).ok_or_else(invalid)
     }
     pub(crate) fn decode(self, row: &Rec, database: &str) -> Result<TelemetryRecord> {
+        let declared = self.decode_declared(row)?;
         let keys: &[&str] = match self {
             Self::Tables => &["name"],
             Self::Objects => &["name", "routine_type"],
@@ -125,7 +208,7 @@ impl Kind {
             predicate: None,
         };
         if matches!(self, Self::Tables | Self::Indexes | Self::Statistics | Self::Histograms | Self::Sequences) {
-            let counters = self.counters(row)?;
+            let counters = self.counters(&declared);
             let record = NativeCatalogCounters {
                 catalog: definition,
                 counters: NativeCounterSet {
@@ -190,93 +273,41 @@ impl Kind {
             Self::Histograms => &["schema_name", "table_name", "column_name", "kind"],
         }
     }
-    fn counters(self, row: &Rec) -> Result<Vec<NativeCounterSample>> {
-        let specs: &[(&str, CounterUnit)] = match self {
-            Self::Tables => &[
-                ("row_estimate", CounterUnit::Count),
-                ("data_bytes", CounterUnit::Bytes),
-                ("index_bytes", CounterUnit::Bytes),
+    fn counters(self, row: &CatalogRow) -> Vec<NativeCounterSample> {
+        use CatalogRow::*;
+        let samples: Vec<(&str, Option<Counter>, CounterUnit)> = match row {
+            Table { row_estimate, data_bytes, index_bytes, .. } => vec![
+                ("row_estimate", *row_estimate, CounterUnit::Count),
+                ("data_bytes", *data_bytes, CounterUnit::Bytes),
+                ("index_bytes", *index_bytes, CounterUnit::Bytes),
             ],
-            Self::Indexes | Self::Statistics => &[("cardinality", CounterUnit::Count)],
-            Self::Sequences => &[("next_value", CounterUnit::Count)],
-            Self::Histograms => &[("buckets", CounterUnit::Count)],
-            _ => &[],
+            IndexColumn { cardinality, .. } => vec![("cardinality", *cardinality, CounterUnit::Count)],
+            AutoIncrement { next_value, .. } => vec![("next_value", Some(*next_value), CounterUnit::Count)],
+            Histogram { buckets, .. } => vec![("buckets", *buckets, CounterUnit::Count)],
+            _ => Vec::new(),
         };
-        let mut counters = vec![];
-        for &(name, unit) in specs {
-            if let Some(value) = row.unsigned(name)? {
-                counters.push(NativeCounterSample::gauge(
+        samples
+            .into_iter()
+            .filter_map(|(name, value, unit)| {
+                Some(NativeCounterSample::gauge(
                     name,
-                    value,
+                    value?.get(),
                     unit,
                     MeasurementScope::Database,
                     self.source(),
                     name,
-                ));
-            }
-        }
-        Ok(counters)
+                ))
+            })
+            .collect()
     }
 }
 
-pub(crate) fn tables_query() -> String {
-    "SELECT t.TABLE_NAME AS name, t.TABLE_ROWS AS row_estimate, t.DATA_LENGTH AS data_bytes, t.INDEX_LENGTH AS index_bytes,
-        t.ENGINE AS engine, t.TABLE_TYPE AS table_type,
-        CAST(EXISTS (SELECT 1 FROM information_schema.TABLE_CONSTRAINTS c
-            WHERE c.TABLE_SCHEMA=t.TABLE_SCHEMA AND c.TABLE_NAME=t.TABLE_NAME AND c.CONSTRAINT_TYPE='PRIMARY KEY') AS CHAR) AS has_pk
-        FROM information_schema.TABLES t WHERE t.TABLE_SCHEMA=? AND t.TABLE_TYPE='BASE TABLE'".into()
-}
-pub(crate) fn columns_query(defaults: bool) -> String {
-    let default = if defaults { "COLUMN_DEFAULT" } else { "NULL" };
-    format!(
-        "SELECT TABLE_NAME AS table_name, COLUMN_NAME AS name, COLUMN_TYPE AS data_type,
-        IS_NULLABLE AS nullable, {default} AS default_value, EXTRA AS extra,
-        CAST(ORDINAL_POSITION AS CHAR) AS ordinal, COLLATION_NAME AS collation_name
-        FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=? ORDER BY TABLE_NAME, ORDINAL_POSITION"
-    )
-}
+pub(crate) use culprit_mysql_knowledge::catalog::{
+    AUTO_INCREMENT_QUERY, columns_query, foreign_keys_query, tables_query,
+};
 pub(crate) fn indexes_query(flavor: Flavor, version: &str, expressions: bool) -> String {
-    let visible = match flavor {
-        Flavor::Mysql if culprit_core::version_at_least(version, [8, 0, 0]) => "IS_VISIBLE",
-        Flavor::Mariadb if culprit_core::version_at_least(version, [10, 6, 0]) => {
-            "CASE WHEN IGNORED='YES' THEN 'NO' WHEN IGNORED='NO' THEN 'YES' ELSE NULL END"
-        }
-        _ => "NULL",
-    };
-    let expression = if expressions && flavor == Flavor::Mysql && culprit_core::version_at_least(version, [8, 0, 13]) {
-        "EXPRESSION"
-    } else {
-        "NULL"
-    };
-    // Expression bodies are fetched separately by interactive scans, never in the metadata export.
-    format!(
-        "SELECT TABLE_NAME AS table_name, INDEX_NAME AS index_name, CAST(NON_UNIQUE AS CHAR) AS non_unique,
-        CAST(SEQ_IN_INDEX AS CHAR) AS seq, COLUMN_NAME AS column_name, COLLATION AS collation,
-        CAST(SUB_PART AS CHAR) AS sub_part, INDEX_TYPE AS index_type, {visible} AS visible,
-        CARDINALITY AS cardinality, {expression} AS expression FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=?
-        ORDER BY TABLE_NAME, INDEX_NAME, SEQ_IN_INDEX"
-    )
+    culprit_mysql_knowledge::catalog::indexes_query(flavor.declaration(), version, expressions)
 }
-pub(crate) fn foreign_keys_query() -> String {
-    "SELECT k.CONSTRAINT_NAME AS name, k.TABLE_NAME AS table_name, k.COLUMN_NAME AS column_name,
-        k.REFERENCED_TABLE_SCHEMA AS ref_schema, k.REFERENCED_TABLE_NAME AS ref_table,
-        k.REFERENCED_COLUMN_NAME AS ref_column, rc.DELETE_RULE AS delete_rule, rc.UPDATE_RULE AS update_rule,
-        CAST(k.ORDINAL_POSITION AS CHAR) AS ordinal
-        FROM information_schema.KEY_COLUMN_USAGE k LEFT JOIN information_schema.REFERENTIAL_CONSTRAINTS rc
-        ON rc.CONSTRAINT_SCHEMA=k.TABLE_SCHEMA AND rc.TABLE_NAME=k.TABLE_NAME AND rc.CONSTRAINT_NAME=k.CONSTRAINT_NAME
-        WHERE k.TABLE_SCHEMA=? AND k.REFERENCED_TABLE_NAME IS NOT NULL ORDER BY k.TABLE_NAME,k.CONSTRAINT_NAME,k.ORDINAL_POSITION".into()
-}
-pub(crate) const AUTO_INCREMENT_QUERY: &str =
-    "SELECT CONCAT(t.TABLE_SCHEMA,'.',t.TABLE_NAME,'.',c.COLUMN_NAME) AS name,
-    CONCAT(t.TABLE_SCHEMA,'.',t.TABLE_NAME) AS table_name, CAST(t.AUTO_INCREMENT AS CHAR) AS next_value,
-    c.COLUMN_TYPE AS column_type, CAST(@@GLOBAL.auto_increment_increment AS CHAR) AS step
-    FROM information_schema.TABLES t JOIN information_schema.COLUMNS c
-    ON c.TABLE_SCHEMA=t.TABLE_SCHEMA AND c.TABLE_NAME=t.TABLE_NAME
-    WHERE t.TABLE_SCHEMA=? AND c.EXTRA LIKE '%auto_increment%' AND t.AUTO_INCREMENT IS NOT NULL";
-
 pub(crate) fn histogram_query(flavor: Flavor) -> String {
-    match flavor {
-        Flavor::Mariadb=>"SELECT db_name AS schema_name,table_name,column_name,hist_type AS kind,NULL AS buckets FROM mysql.column_stats WHERE db_name=?".into(),
-        Flavor::Mysql=>"SELECT SCHEMA_NAME AS schema_name,TABLE_NAME AS table_name,COLUMN_NAME AS column_name,JSON_UNQUOTE(JSON_EXTRACT(HISTOGRAM,'$.\"histogram-type\"')) AS kind,JSON_LENGTH(JSON_EXTRACT(HISTOGRAM,'$.buckets')) AS buckets FROM information_schema.COLUMN_STATISTICS WHERE SCHEMA_NAME=?".into(),
-    }
+    culprit_mysql_knowledge::catalog::histogram_query(flavor.declaration())
 }

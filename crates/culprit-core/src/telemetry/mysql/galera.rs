@@ -3,7 +3,7 @@ use super::*;
 use crate::telemetry::MysqlDataset;
 
 pub const MARIADB_SERVER_UID_NAMESPACE: &str = "mariadb-server-uid";
-pub const MARIADB_GALERA_SOURCE: &str = "mariadb-galera";
+pub use culprit_mysql_knowledge::reads::GALERA_SOURCE as MARIADB_GALERA_SOURCE;
 pub const MARIADB_GALERA_FIELDS: [&str; 17] = [
     "wsrep_ready",
     "wsrep_connected",

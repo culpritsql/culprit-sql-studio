@@ -37,7 +37,7 @@ fn the_file_catalog_drives_every_constructor_without_opening_or_creating_a_file(
         let request = request(dataset, CollectionBudget::default());
         assert!(recipe.accepts(&request));
         assert_eq!(select(&request).unwrap().id, recipe.id);
-        assert_eq!(REGISTRATIONS.iter().filter(|entry| entry.selector().matches(&request)).count(), 1);
+        assert_eq!(registrations().filter(|entry| entry.selector().matches(&request)).count(), 1);
         let source = provider.telemetry_source(&request).unwrap();
         assert_eq!(source.query_count(), 0);
         assert!(source.read_metrics().is_none_or(|metrics| metrics.active_tasks == 0));

@@ -2,8 +2,12 @@
 use super::*;
 use std::collections::BTreeSet;
 
-pub const MYSQL_SCHEDULED_EVENTS_SOURCE: &str = "mysql-scheduled-events";
-pub const MAX_MYSQL_SCHEDULED_EVENTS: usize = 128;
+mod typed;
+
+pub use culprit_mysql_knowledge::jobs::SOURCE as MYSQL_SCHEDULED_EVENTS_SOURCE;
+pub use typed::declared_event_budget;
+
+pub const MAX_MYSQL_SCHEDULED_EVENTS: usize = culprit_mysql_knowledge::jobs::MAX_EVENTS as usize;
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]

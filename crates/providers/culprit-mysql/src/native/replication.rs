@@ -9,13 +9,7 @@ use culprit_core::{MeasurementScope, telemetry::*};
 use std::collections::BTreeMap;
 pub(crate) const SOURCE: &str = "replication-channels";
 pub(crate) fn query(flavor: Flavor, version: &str) -> &'static str {
-    let version = if flavor == Flavor::Mariadb { version.strip_prefix("5.5.5-").unwrap_or(version) } else { version };
-    match flavor {
-        Flavor::Mysql if culprit_core::version_at_least(version, [8, 0, 22]) => "SHOW REPLICA STATUS",
-        Flavor::Mysql => "SHOW SLAVE STATUS",
-        Flavor::Mariadb if culprit_core::version_at_least(version, [10, 5, 1]) => "SHOW ALL REPLICAS STATUS",
-        Flavor::Mariadb => "SHOW ALL SLAVES STATUS",
-    }
+    culprit_mysql_knowledge::operations::replication_query(flavor.declaration(), version)
 }
 pub(crate) async fn read(
     reader: &mut impl QueryRead,

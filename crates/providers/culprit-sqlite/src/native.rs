@@ -4,19 +4,7 @@ use culprit_core::{Result, telemetry::*};
 use rusqlite::{Connection, Params, types::ValueRef};
 use std::{collections::BTreeMap, sync::atomic::Ordering};
 
-pub(crate) const SCHEMA: &str = "/* culprit */ SELECT s.type, s.name, s.sql, t.type, t.wr, s.tbl_name, s.rootpage
- FROM main.sqlite_schema s LEFT JOIN pragma_table_list t ON t.schema='main' AND t.name=s.name AND s.type='table'
- WHERE s.type IN ('table','index','view','trigger') AND s.name NOT LIKE 'sqlite\\_%' ESCAPE '\\'
- AND coalesce(t.type,'') <> 'shadow' ORDER BY s.name";
-pub(crate) const COLUMNS: &str =
-    "/* culprit */ SELECT cid,name,type,\"notnull\",dflt_value,pk,hidden FROM pragma_table_xinfo(?1)";
-pub(crate) const INDEXES: &str = "/* culprit */ SELECT name,\"unique\",origin,partial FROM pragma_index_list(?1)";
-pub(crate) const INDEX_KEYS: &str =
-    "/* culprit */ SELECT seqno,name,\"desc\",coll,cid,key FROM pragma_index_xinfo(?1) WHERE key=1 ORDER BY seqno";
-pub(crate) const FOREIGN_KEYS: &str = "/* culprit */ SELECT id,seq,\"table\",\"from\",\"to\",on_delete,on_update,match FROM pragma_foreign_key_list(?1) ORDER BY id,seq";
-pub(crate) const STATISTICS: &str = "/* culprit */ SELECT tbl,idx,stat FROM main.sqlite_stat1";
-pub(crate) const FILE_PRAGMAS: &[&str] =
-    &["journal_mode", "auto_vacuum", "page_size", "page_count", "freelist_count", "encoding"];
+pub(crate) use culprit_sqlite_knowledge::catalog::{COLUMNS, FOREIGN_KEYS, INDEX_KEYS, INDEXES, SCHEMA, STATISTICS};
 pub(crate) type NativeRow = Vec<Option<String>>;
 pub(crate) fn invalid() -> culprit_core::Error {
     CollectionStop::InvalidPage.error()

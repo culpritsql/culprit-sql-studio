@@ -195,7 +195,7 @@ async fn runtime_distribution_source_preserves_real_native_populations_without_b
             else {
                 panic!("exact native picoseconds")
             };
-            (low.parse::<u64>().unwrap(), high.parse::<u64>().unwrap(), bin.samples.parse::<u64>().unwrap())
+            (low.get(), high.get(), bin.samples.get())
         })
         .collect::<Vec<_>>();
     assert_eq!(captured_bins, native_bins);

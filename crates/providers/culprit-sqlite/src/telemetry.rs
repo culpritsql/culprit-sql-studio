@@ -14,7 +14,7 @@ use culprit_read::{
 use std::{path::PathBuf, time::Duration};
 
 // Bound native file ownership for metadata capture before handing pages to the caller.
-const METADATA_READ_CAP: Duration = Duration::from_millis(250);
+const METADATA_READ_CAP: Duration = Duration::from_millis(culprit_sqlite_knowledge::file::METADATA_TIMEOUT_MS as u64);
 pub(crate) mod recipes;
 
 pub(crate) fn source(reader: FileReader, path: PathBuf, request: &CollectionRequest) -> Result<SnapshotSource<Reader>> {

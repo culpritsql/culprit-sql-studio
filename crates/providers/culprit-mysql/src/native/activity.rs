@@ -1,6 +1,8 @@
 //! Current foreground metadata only. No SQL text, transaction scan or lock-manager walk precedes baseline persistence.
 use super::*;
 use culprit_core::{Error, ErrorCode, telemetry::*};
+use culprit_model::{Counter, UtcInstant};
+use culprit_mysql_knowledge::activity::ActivityRow;
 use mysql_async::Value;
 #[cfg(test)]
 pub(crate) mod test_support;
@@ -8,24 +10,7 @@ pub(crate) mod test_support;
 mod tests;
 
 pub(crate) mod payload;
-pub(crate) const SOURCE: &str = "mysql-current-activity";
-// Native status codes documented as waits, unlike the ambiguous System lock/User lock states.
-// https://dev.mysql.com/doc/refman/8.4/en/general-thread-states.html
-const LOCK_WAIT_STATES: &[&str] = &[
-    "Waiting for commit lock",
-    "Waiting for table level lock",
-    "Waiting for event metadata lock",
-    "Waiting for global read lock",
-    "Waiting for schema metadata lock",
-    "Waiting for stored function metadata lock",
-    "Waiting for stored procedure metadata lock",
-    "Waiting for table metadata lock",
-    "Waiting for trigger metadata lock",
-];
-pub(crate) fn waiting_on_lock(state: Option<&str>, native_owner: bool) -> Option<bool> {
-    (native_owner || state.is_some_and(|state| LOCK_WAIT_STATES.iter().any(|known| state.eq_ignore_ascii_case(known))))
-        .then_some(true)
-}
+pub(crate) use culprit_mysql_knowledge::activity::{GENERATION_COLUMNS, SOURCE, waiting_on_lock};
 pub(crate) struct Frame {
     pub observations: Vec<ActivityObservation>,
     pub native_rows: u32,
@@ -61,6 +46,7 @@ pub(crate) async fn observe<R: QueryRead>(
             return Err(invalid());
         }
         if let Some(observation) = decode(row, &meta.connection.database_name, instrumented)? {
+            validate_census_row(row, &observation, &meta.connection.database_name, &at)?;
             fully_represented &= observation.idle || observation.key.request.is_some();
             observations.push(observation);
         } else {
@@ -80,6 +66,29 @@ pub(crate) async fn observe<R: QueryRead>(
         coverage.stopped = Some(CollectionStop::SourceUnavailable);
     }
     Ok(Frame { observations, native_rows: rows.len() as u32, at, coverage })
+}
+
+/// The census query has a database bind and thread generation. Selected participant reads use
+/// the same native projection but can observe an unknown or different default database.
+fn validate_census_row(row: &Rec, observation: &ActivityObservation, database: &str, at: &str) -> Result<()> {
+    let count = |id: &str| id.parse::<u64>().map(Counter::new).map_err(|_| invalid());
+    let request = observation.key.request.as_ref();
+    let declared = ActivityRow {
+        database: text(row, "db")?,
+        session_id: count(&observation.key.session.id)?,
+        native_thread_id: Some(count(&observation.key.session.generation)?),
+        event_id: request.map(|value| count(&value.id)).transpose()?,
+        timer_start: request.map(|value| count(&value.generation)).transpose()?,
+        observed_at: UtcInstant::parse(at)?,
+        actor: observation.client.as_ref().and_then(|client| client.user.clone()),
+        client: observation.client.as_ref().and_then(|client| client.host.clone()),
+        command: observation.command.clone().ok_or_else(invalid)?,
+        state: Some(observation.state.clone()),
+        elapsed_seconds: row.unsigned("seconds")?.map(Counter::new),
+        transaction_ms: None,
+        statement: None,
+    };
+    declared.valid_for(database, true).then_some(()).ok_or_else(invalid)
 }
 
 pub(crate) async fn instrumentation_enabled<R: QueryRead>(reader: &mut R) -> Result<bool> {
@@ -119,11 +128,6 @@ pub(crate) async fn consumers<R: QueryRead>(reader: &mut R, stages: bool) -> Res
         .all(|name| values.get(*name) == Some(&true));
     Ok(Consumers { statements, stages: stages.then(|| values.get("events_stages_current").copied()).flatten() })
 }
-
-pub(crate) const GENERATION_COLUMNS: &str = "t.THREAD_ID AS thread_id, t.TYPE AS thread_type,t.NAME AS thread_name,t.INSTRUMENTED AS instrumented,
-        e.EVENT_ID AS event_id, e.TIMER_START AS timer_start, e.TIMER_WAIT AS elapsed_ps, e.END_EVENT_ID AS end_event_id,
-        e.CURRENT_SCHEMA AS request_db, e.DIGEST AS query_hash,
-        DATE_FORMAT(UTC_TIMESTAMP(6), '%Y-%m-%dT%H:%i:%s.%fZ') AS observed_at";
 
 pub(crate) fn target_query() -> String {
     selected_request_query("t.PROCESSLIST_INFO AS info", 1)
@@ -170,12 +174,8 @@ fn selected_query(projection: &str, rows: SelectedRows, limit: usize) -> String 
 }
 
 async fn sessions<R: QueryRead>(reader: &mut R, database: &str, limit: usize) -> Result<Vec<Rec>> {
-    let sql = format!("SELECT t.PROCESSLIST_ID AS id, t.PROCESSLIST_DB AS db,
-        t.PROCESSLIST_USER AS user_name, t.PROCESSLIST_HOST AS host, t.PROCESSLIST_COMMAND AS command,
-        t.PROCESSLIST_STATE AS state, t.PROCESSLIST_TIME AS seconds, {GENERATION_COLUMNS}
-        FROM performance_schema.threads t LEFT JOIN performance_schema.events_statements_current e ON e.THREAD_ID=t.THREAD_ID
-        WHERE t.TYPE='FOREGROUND' AND t.PROCESSLIST_ID<>CONNECTION_ID() AND t.PROCESSLIST_DB=?
-          AND t.PROCESSLIST_COMMAND NOT IN ('Daemon','Binlog Dump','Binlog Dump GTID') LIMIT {limit}");
+    let limit_for_sql = u32::try_from(limit).map_err(|_| invalid())?;
+    let sql = culprit_mysql_knowledge::activity::instrumented_query(limit_for_sql);
     reader.read(&sql, vec![Value::from(database)], limit).await
 }
 pub(crate) fn decode(row: &Rec, database: &str, instrumentation_enabled: bool) -> Result<Option<ActivityObservation>> {

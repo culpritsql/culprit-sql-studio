@@ -6,85 +6,46 @@
 use super::{instance, invalid, one, text};
 use crate::{connect::Flavor, read::QueryRead, rows::Rec};
 use culprit_core::{Error, ErrorCode, Result, telemetry::*};
+use culprit_mysql_knowledge::{
+    operations::{GROUP_LAYOUT, GroupKind, GroupLayout},
+    reads::{Availability, AvailabilityRule, ServerFeatures},
+};
 use mysql_async::Value;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
+#[cfg(test)]
 const MEMBERS: &str = "replication_group_members";
+#[cfg(test)]
 const STATISTICS: &str = "replication_group_member_stats";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Layout {
-    columns: BTreeMap<String, BTreeSet<String>>,
-}
+pub(crate) struct Layout(GroupLayout);
 impl Layout {
     async fn read(reader: &mut impl QueryRead) -> Result<Self> {
-        let rows = reader
-            .read(
-                "SELECT TABLE_NAME AS table_name, COLUMN_NAME AS column_name
-            FROM information_schema.COLUMNS WHERE TABLE_SCHEMA='performance_schema'
-            AND TABLE_NAME IN ('replication_group_members','replication_group_member_stats') LIMIT 65",
-                vec![],
-                65,
-            )
-            .await?;
+        let rows = reader.read(GROUP_LAYOUT, vec![], 65).await?;
         if rows.len() > 64 {
             return Err(CollectionStop::RowLimit.error());
         }
-        let mut columns = BTreeMap::<String, BTreeSet<String>>::new();
-        for row in rows {
-            let table = text(&row, "table_name")?;
-            if !matches!(table.as_str(), MEMBERS | STATISTICS)
-                || !columns.entry(table).or_default().insert(text(&row, "column_name")?.to_ascii_uppercase())
-            {
-                return Err(invalid());
-            }
-        }
-        Ok(Self { columns })
+        let columns = rows
+            .iter()
+            .map(|row| Ok((text(row, "table_name")?, text(row, "column_name")?)))
+            .collect::<Result<Vec<_>>>()?;
+        Ok(Self(GroupLayout::from_columns(columns.iter().map(|(table, column)| (table.as_str(), column.as_str())))?))
     }
-    fn has(&self, table: &str, column: &str) -> bool {
-        self.columns.get(table).is_some_and(|set| set.contains(column))
-    }
+
     pub(crate) fn members(&self) -> bool {
-        ["CHANNEL_NAME", "MEMBER_ID", "MEMBER_STATE"].into_iter().all(|field| self.has(MEMBERS, field))
+        self.0.members()
     }
+
     pub(crate) fn statistics(&self) -> bool {
-        [
-            "CHANNEL_NAME",
-            "MEMBER_ID",
-            "VIEW_ID",
-            "COUNT_TRANSACTIONS_IN_QUEUE",
-            "COUNT_TRANSACTIONS_CHECKED",
-            "COUNT_CONFLICTS_DETECTED",
-            "COUNT_TRANSACTIONS_ROWS_VALIDATING",
-        ]
-        .into_iter()
-        .all(|field| self.has(STATISTICS, field))
+        self.0.statistics()
     }
-    fn optional(&self, table: &str, column: &str, alias: &str) -> String {
-        format!("{} AS {alias}", if self.has(table, column) { column } else { "NULL" })
-    }
+
     pub(crate) fn query(&self, kind: Kind) -> String {
-        let mut fields = vec![
-            "CHANNEL_NAME AS channel".into(),
-            "MEMBER_ID AS member_id".into(),
-            "@@GLOBAL.server_uuid AS observer_id".into(),
-            "@@GLOBAL.group_replication_group_name AS group_id".into(),
-            "DATE_FORMAT(UTC_TIMESTAMP(6), '%Y-%m-%dT%H:%i:%s.%fZ') AS observed_at".into(),
-        ];
-        let table = match kind {
-            Kind::Members => {
-                fields.push("MEMBER_STATE AS member_state".into());
-                fields.push(self.optional(MEMBERS, "MEMBER_ROLE", "member_role"));
-                fields.push(self.optional(MEMBERS, "MEMBER_VERSION", "member_version"));
-                MEMBERS
-            }
-            Kind::Statistics => {
-                fields.push("VIEW_ID AS view_id".into());
-                fields.extend(Counter::ALL.map(|field| self.optional(STATISTICS, field.native(), field.alias())));
-                STATISTICS
-            }
-        };
-        format!("SELECT {} FROM performance_schema.{table} LIMIT ?", fields.join(", "))
+        self.0.query(match kind {
+            Kind::Members => GroupKind::Members,
+            Kind::Statistics => GroupKind::Statistics,
+        })
     }
 }
 
@@ -134,7 +95,13 @@ pub(crate) async fn context(reader: &mut impl QueryRead) -> Result<(Context, Str
     Ok((Context { instance, metadata, layout }, observed_at))
 }
 pub(crate) fn supported(flavor: Flavor, version: &str, performance_schema: bool) -> bool {
-    flavor == Flavor::Mysql && culprit_core::version_at_least(version, [5, 7, 17]) && performance_schema
+    AvailabilityRule::GroupReplication.available(ServerFeatures {
+        flavor: flavor.declaration(),
+        version,
+        performance_schema,
+        slow_log_table: false,
+        quantile_columns: false,
+    }) == Availability::Available
 }
 pub(crate) fn unsupported() -> Error {
     Error::new(ErrorCode::Unsupported, culprit_core::message!("provider.mysql.group_replication.unsupported"))
@@ -204,6 +171,7 @@ enum Counter {
     LocalRollback,
 }
 impl Counter {
+    #[cfg(test)]
     const ALL: [Self; 8] = [
         Self::CertificationQueue,
         Self::Checked,
@@ -214,6 +182,7 @@ impl Counter {
         Self::LocalProposed,
         Self::LocalRollback,
     ];
+    #[cfg(test)]
     fn native(self) -> &'static str {
         match self {
             Self::CertificationQueue => "COUNT_TRANSACTIONS_IN_QUEUE",

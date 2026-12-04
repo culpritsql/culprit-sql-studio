@@ -169,12 +169,7 @@ impl Layout {
 
 pub(crate) async fn columns<R: QueryRead>(reader: &mut R) -> Result<BTreeSet<String>> {
     reader
-        .read(
-            "SELECT COLUMN_NAME AS name FROM information_schema.COLUMNS
-                  WHERE TABLE_SCHEMA='performance_schema' AND TABLE_NAME='events_statements_summary_by_digest'",
-            vec![],
-            128,
-        )
+        .read(culprit_mysql_knowledge::workload::DIGEST_COLUMNS_QUERY, vec![], 128)
         .await?
         .iter()
         .map(|row| text(row, "name").map(|name| name.to_ascii_uppercase()))
@@ -268,28 +263,99 @@ fn identity(row: &Rec, database: &str) -> Result<NativeQueryIdentity> {
     Ok(NativeQueryIdentity { query_id: digest, qualifiers })
 }
 pub(crate) fn counters(row: &Rec, layout: &Layout, database: &str) -> Result<StatementCounterSample> {
-    let mut totals = metrics()
+    use culprit_model::{Counter, UtcInstant};
+    use culprit_mysql_knowledge::workload::DigestRow;
+
+    let identity = identity(row, database)?;
+    let required = |field| integer(row, field).map(Counter::new);
+    let known = |field| match layout.has(field) {
+        true => required(field).map(Some),
+        false => Ok(None),
+    };
+    let optional = |field| match layout.has(field) {
+        true => row.unsigned(field).map(|value| value.map(Counter::new)),
+        false => Ok(None),
+    };
+    let measured = DigestRow {
+        schema: database.into(),
+        digest: identity.query_id.clone(),
+        observed_at: UtcInstant::parse(&text(row, "observed_at")?)?,
+        first_seen: None,
+        first_seen_us: identity.qualifiers.get("first_seen_us").map(|value| Counter::parse(value)).transpose()?,
+        last_seen: None,
+        calls: required("COUNT_STAR")?,
+        total_ps: required("SUM_TIMER_WAIT")?,
+        rows_sent: known("SUM_ROWS_SENT")?,
+        rows_examined: known("SUM_ROWS_EXAMINED")?,
+        lock_time_ps: known(LOCK_TIME_COLUMN)?,
+        cpu_time_ps: if layout.cpu_enabled { known("SUM_CPU_TIME")? } else { None },
+        min_ps: None,
+        max_ps: None,
+        errors: optional("SUM_ERRORS")?,
+        warnings: optional("SUM_WARNINGS")?,
+        rows_affected: known("SUM_ROWS_AFFECTED")?,
+        temp_tables: optional("SUM_CREATED_TMP_TABLES")?,
+        disk_temp_tables: optional("SUM_CREATED_TMP_DISK_TABLES")?,
+        full_joins: known("SUM_SELECT_FULL_JOIN")?,
+        table_scans: known("SUM_SELECT_SCAN")?,
+        sorted_rows: known("SUM_SORT_ROWS")?,
+        no_index_used: known("SUM_NO_INDEX_USED")?,
+        no_good_index_used: known("SUM_NO_GOOD_INDEX_USED")?,
+        sample_sql: None,
+        digest_text: None,
+    };
+    if !measured.valid_for(database) {
+        return Err(invalid());
+    }
+    let mut totals: Vec<_> = metrics()
         .into_iter()
-        .filter(|spec| layout.has(spec.column) && (spec.column != "SUM_CPU_TIME" || layout.cpu_enabled))
-        .map(|spec| {
-            Ok(StatementCounter {
+        .zip([
+            Some(measured.calls),
+            Some(measured.total_ps),
+            measured.cpu_time_ps,
+            measured.rows_sent,
+            measured.lock_time_ps,
+            measured.rows_examined,
+            measured.rows_affected,
+            measured.full_joins,
+            measured.table_scans,
+            measured.sorted_rows,
+            measured.no_index_used,
+            measured.no_good_index_used,
+        ])
+        .chain(outcome_metrics().into_iter().zip([measured.errors, measured.warnings]))
+        .filter_map(|(spec, value)| {
+            Some(StatementCounter {
                 key: spec.key,
                 unit: spec.unit,
-                total: MeasurementValue::Integer(integer(row, spec.column)?.to_string()),
+                total: MeasurementValue::Integer(value?.get().to_string()),
             })
         })
-        .collect::<Result<Vec<_>>>()?;
-    totals.extend(outcome_counters(row, &layout.columns)?);
-    for spec in TEMPORARY_COLUMNS {
-        if let Some(total) = spec.read(row, &layout.columns)? {
+        .collect();
+    // Sort merge passes have no field on the declared digest today and remain in the current export.
+    for (spec, value) in TEMPORARY_COLUMNS.into_iter().zip([
+        measured.temp_tables,
+        measured.disk_temp_tables,
+        optional("SUM_SORT_MERGE_PASSES")?,
+    ]) {
+        if let Some(value) = value {
             totals.push(StatementCounter {
                 key: spec.key,
                 unit: RuntimeMetricUnit::Count,
-                total: MeasurementValue::Integer(total),
+                total: MeasurementValue::Integer(value.get().to_string()),
             });
         }
     }
-    counter_sample(row, database, totals)
+    let sample = StatementCounterSample {
+        member: None,
+        scope: culprit_core::MeasurementScope::Database,
+        identity,
+        observed_at: measured.observed_at.into(),
+        reset: ResetMarker::Unknown,
+        totals,
+        distributions: vec![],
+    };
+    if sample.is_valid() { Ok(sample) } else { Err(invalid()) }
 }
 
 fn counter_sample(row: &Rec, database: &str, totals: Vec<StatementCounter>) -> Result<StatementCounterSample> {

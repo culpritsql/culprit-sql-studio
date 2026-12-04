@@ -7,12 +7,13 @@ use culprit_core::{
     DistributionPopulation, MAX_RUNTIME_HISTOGRAM_BUCKETS, RuntimeDistribution, RuntimeDistributionIssue,
     RuntimeDistributionOrigin, RuntimeDuration, RuntimeHistogramBucket, RuntimeQuantile,
 };
+use culprit_model::{Counter, UtcInstant};
+use culprit_mysql_knowledge::workload::{HistogramRow, SummaryRow};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub(crate) const SUMMARY: &str = "performance_schema.events_statements_summary_by_digest";
-pub(crate) const HISTOGRAM: &str = "performance_schema.events_statements_histogram_by_digest";
-pub(crate) const MAX_DIGESTS: usize = 128;
-pub(crate) const MAX_TOTAL_BINS: usize = 4096;
+pub(crate) use culprit_mysql_knowledge::workload::{
+    HISTOGRAM, MAX_DIGESTS, MAX_TOTAL_BINS, SUMMARY, native_digest, summary_projection,
+};
 
 pub(crate) fn summary(row: &Rec) -> Option<RuntimeDistribution> {
     let mut issue = None;
@@ -23,7 +24,7 @@ pub(crate) fn summary(row: &Rec) -> Option<RuntimeDistribution> {
         match row.unsigned(field) {
             Ok(value) => value.map(|value| RuntimeQuantile::HistogramUpperBound {
                 lower: None,
-                upper: RuntimeDuration::Picoseconds { value: value.to_string() },
+                upper: RuntimeDuration::Picoseconds { value: Counter::new(value) },
             }),
             Err(_) => {
                 issue = Some(RuntimeDistributionIssue::InvalidNativeValues);
@@ -51,11 +52,36 @@ pub(crate) fn summary(row: &Rec) -> Option<RuntimeDistribution> {
     Some(observed)
 }
 
+pub(crate) fn retained_summary(row: &Rec, database: &str) -> culprit_core::Result<SummaryRow> {
+    let identity = identity(row, database)?;
+    let p95 = row.unsigned("quantile_95");
+    let p99 = row.unsigned("quantile_99");
+    Ok(SummaryRow {
+        schema: database.into(),
+        digest: identity.id,
+        observed_at: UtcInstant::parse(&super::text(row, "observed_at")?)?,
+        invalid_native_values: p95.is_err() || p99.is_err(),
+        p95_ps: p95.ok().flatten().map(Counter::new),
+        p99_ps: p99.ok().flatten().map(Counter::new),
+    })
+}
+
+fn histogram_row(row: &Rec) -> culprit_core::Result<HistogramRow> {
+    Ok(HistogramRow {
+        schema: super::text(row, "schema_name")?,
+        digest: super::text(row, "digest")?,
+        observed_at: UtcInstant::parse(&super::text(row, "observed_at")?)?,
+        low_ps: Counter::new(super::integer(row, "low_ps")?),
+        high_ps: Counter::new(super::integer(row, "high_ps")?),
+        runs: Counter::new(super::integer(row, "runs")?),
+    })
+}
+
 fn bucket(row: &Rec) -> culprit_core::Result<RuntimeHistogramBucket> {
     Ok(RuntimeHistogramBucket {
-        lower: RuntimeDuration::Picoseconds { value: crate::native::integer(row, "low_ps")?.to_string() },
-        upper: RuntimeDuration::Picoseconds { value: crate::native::integer(row, "high_ps")?.to_string() },
-        samples: crate::native::integer(row, "runs")?.to_string(),
+        lower: RuntimeDuration::Picoseconds { value: Counter::new(crate::native::integer(row, "low_ps")?) },
+        upper: RuntimeDuration::Picoseconds { value: Counter::new(crate::native::integer(row, "high_ps")?) },
+        samples: Counter::new(crate::native::integer(row, "runs")?),
     })
 }
 
@@ -125,23 +151,7 @@ pub(crate) async fn read_histograms<R: QueryRead>(
     if digests.is_empty() {
         return Ok(Vec::new());
     }
-    if digests.len() > MAX_DIGESTS || max_bins == 0 || max_bins > MAX_TOTAL_BINS {
-        return Err(super::invalid());
-    }
-    let unique: BTreeSet<_> = digests.iter().collect();
-    if unique.len() != digests.len() || digests.iter().any(|digest| !native_digest(digest)) {
-        return Err(super::invalid());
-    }
-    let marks = vec!["?"; digests.len()].join(",");
-    let sql = format!(
-        "SELECT DIGEST AS digest, SCHEMA_NAME AS schema_name,
-           DATE_FORMAT(UTC_TIMESTAMP(6),'%Y-%m-%dT%H:%i:%s.%fZ') AS observed_at,
-           BUCKET_TIMER_LOW AS low_ps, BUCKET_TIMER_HIGH AS high_ps, COUNT_BUCKET AS runs
-         FROM {HISTOGRAM}
-         WHERE SCHEMA_NAME=? AND DIGEST IN ({marks}) AND COUNT_BUCKET>0
-         ORDER BY DIGEST, BUCKET_NUMBER LIMIT {}",
-        max_bins + 1
-    );
+    let sql = culprit_mysql_knowledge::workload::histogram_query(digests, max_bins)?;
     let mut parameters = vec![mysql_async::Value::from(database)];
     parameters.extend(digests.iter().map(|digest| mysql_async::Value::from(digest.as_str())));
     let rows = reader.read(&sql, parameters, max_bins + 1).await?;
@@ -149,11 +159,13 @@ pub(crate) async fn read_histograms<R: QueryRead>(
         return Err(culprit_core::telemetry::CollectionStop::RowLimit.error());
     }
     let mut clocks = BTreeMap::new();
+    let mut population_sizes = BTreeMap::<String, usize>::new();
     for row in &rows {
         if super::text(row, "schema_name")? != database {
             return Err(super::invalid());
         }
         let digest = super::text(row, "digest")?;
+        *population_sizes.entry(digest.clone()).or_default() += 1;
         let at = super::text(row, "observed_at")?;
         if culprit_core::telemetry::canonical_time(&at).is_err()
             || clocks.insert(digest, at.clone()).is_some_and(|previous| previous != at)
@@ -161,6 +173,21 @@ pub(crate) async fn read_histograms<R: QueryRead>(
             return Err(super::invalid());
         }
     }
+    if population_sizes.values().all(|count| *count <= MAX_RUNTIME_HISTOGRAM_BUCKETS)
+        && let Ok(typed) = rows.iter().map(histogram_row).collect::<culprit_core::Result<Vec<_>>>()
+        && typed.iter().all(|row| row.valid_for(database))
+    {
+        let points = culprit_mysql_knowledge::workload::histogram_observations(&typed, database, digests, max_bins)?;
+        return Ok(points
+            .into_iter()
+            .map(|point| HistogramObservation {
+                digest: point.digest,
+                observed_at: point.observed_at.into(),
+                distribution: point.distribution,
+            })
+            .collect());
+    }
+
     let decoded = histograms(&rows, digests);
     clocks
         .into_iter()
@@ -171,33 +198,14 @@ pub(crate) async fn read_histograms<R: QueryRead>(
         .collect()
 }
 
-pub(crate) fn summary_projection(columns: &BTreeSet<String>) -> [String; 2] {
-    ["QUANTILE_95", "QUANTILE_99"]
-        .map(|column| if columns.contains(column) { column.into() } else { format!("NULL AS {column}") })
-}
-
 pub(crate) async fn read_summary<R: QueryRead>(
     reader: &mut R,
     database: &str,
     columns: &BTreeSet<String>,
     max_digests: usize,
 ) -> culprit_core::Result<Vec<Rec>> {
-    if max_digests == 0 || max_digests > MAX_DIGESTS {
-        return Err(super::invalid());
-    }
-    let quantiles = summary_projection(columns).join(",");
-    reader
-        .read(
-            &format!(
-                "SELECT DIGEST AS digest, SCHEMA_NAME AS schema_name,
-             DATE_FORMAT(UTC_TIMESTAMP(6),'%Y-%m-%dT%H:%i:%s.%fZ') AS observed_at,{quantiles}
-             FROM {SUMMARY} WHERE SCHEMA_NAME=? AND DIGEST IS NOT NULL LIMIT {}",
-                max_digests + 1,
-            ),
-            vec![mysql_async::Value::from(database)],
-            max_digests + 1,
-        )
-        .await
+    let sql = culprit_mysql_knowledge::workload::summary_query(columns, max_digests)?;
+    reader.read(&sql, vec![mysql_async::Value::from(database)], max_digests + 1).await
 }
 
 pub(crate) fn identity(row: &Rec, database: &str) -> culprit_core::Result<culprit_core::telemetry::NativeIdentity> {
@@ -211,11 +219,6 @@ pub(crate) fn identity(row: &Rec, database: &str) -> culprit_core::Result<culpri
     Ok(culprit_core::telemetry::NativeIdentity::new(digest).qualified("schema", database))
 }
 
-pub(crate) fn native_digest(value: &str) -> bool {
-    matches!(value.len(), 32 | 64) && value.bytes().all(|byte| byte.is_ascii_hexdigit())
-}
-
-/// Malformed native values remain an explicitly unusable point, without exporting an invalid typed population.
 pub(crate) fn valid_observation(distribution: RuntimeDistribution) -> RuntimeDistribution {
     if distribution.is_valid() {
         distribution
@@ -267,7 +270,7 @@ mod tests {
         let points = read_histograms(&mut reader, "db", &[digest.into()], 512).await.unwrap();
         assert_eq!(points.len(), 1);
         assert_eq!(points[0].observed_at, at);
-        assert_eq!(points[0].distribution.histogram[0].samples, "9007199254740993");
+        assert_eq!(points[0].distribution.histogram[0].samples.get(), 9_007_199_254_740_993);
         let (sql, parameters, limit) = &reader.queries[0];
         assert!(sql.contains("UTC_TIMESTAMP(6)") && sql.contains("LIMIT 513"));
         assert!(!sql.contains(digest));
@@ -319,7 +322,7 @@ mod tests {
             observed.p99.unwrap(),
             RuntimeQuantile::HistogramUpperBound {
                 lower: None,
-                upper: RuntimeDuration::Picoseconds { value: u64::MAX.to_string() }
+                upper: RuntimeDuration::Picoseconds { value: Counter::new(u64::MAX) }
             }
         );
     }

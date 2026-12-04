@@ -63,7 +63,7 @@ pub(crate) fn event(name: &str) -> Rec {
 }
 pub(crate) fn replies(events: Vec<Rec>) -> Vec<Result<Vec<Rec>>> {
     let mut rows = context("2026-11-20T12:00:00Z");
-    rows.push(Ok(sql::COLUMNS
+    rows.push(Ok(jobs::COLUMNS
         .iter()
         .map(|(name, date)| {
             Rec::from_values(vec![

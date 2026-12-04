@@ -9,21 +9,7 @@ use culprit_core::{Coverage, Result, Snapshot, SourceState, telemetry::*};
 use culprit_read::{FrozenObservation, FrozenSource, ObservationReader};
 use std::sync::Arc;
 
-// At most seven native owner setup statements, three five-dispatch native contexts
-// (two prepared probes and one process-clock read each), layout1, prepared event projection2.
-const MAX_QUERIES: u32 = 7 + 3 * 5 + 1 + 2;
-pub(crate) fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
-    requested.intersection(&CollectionBudget {
-        max_queries: MAX_QUERIES,
-        max_snapshot_rows: MAX_MYSQL_SCHEDULED_EVENTS as u32,
-        page_rows: 32,
-        page_bytes: 64 * 1024,
-        total_bytes: 512 * 1024,
-        statement_timeout_ms: 2000,
-        total_timeout_ms: 10000,
-        ..CollectionBudget::upper_limits()
-    })
-}
+pub(crate) use culprit_core::telemetry::declared_event_budget as bounded_budget;
 fn description(snapshot: &MysqlEventsSnapshot) -> CollectionDescription {
     CollectionDescription {
         target: snapshot.context.target.clone(),

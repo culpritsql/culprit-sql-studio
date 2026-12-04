@@ -1,14 +1,21 @@
 //! Bounded native file recipes. No destination, scheduler or asynchronous worker ownership.
 use super::*;
 use crate::file::FileIdentity;
+use crate::native;
 use culprit_core::{MeasurementScope, telemetry::*};
+use culprit_model::{Counter, UtcInstant, coverage::StateSourceCoverage as TypedCoverage};
+use culprit_protocol::{CapturedRead, CapturedReadFields, CollectionDescriptionFields, ObservationFrame, Sample};
 use culprit_read::SnapshotScope;
+use culprit_sqlite_knowledge::{
+    catalog::{
+        ColumnRow, ForeignKeyRow, IndexKey, IndexOrigin, IndexRow, ObjectKind, SCHEMA_CONTAINS, SEQUENCES, SchemaRow,
+        SequenceRow, Stat1Row,
+    },
+    file::{CLOCK_SQL, FileHealth, FilePragma, JournalMode, PragmaRow, PragmaValue},
+    reads::{self, DeclaredRead, FILE_SOURCE, FileScope, SCHEMA_SOURCE, SEQUENCE_SOURCE, STAT_SOURCE},
+};
 use rusqlite::Connection;
 use std::{collections::BTreeMap, path::Path};
-const FILE_SOURCE: &str = "sqlite-file-metadata";
-const STAT_SOURCE: &str = "sqlite_stat1";
-const SCHEMA_SOURCE: &str = "sqlite_schema";
-use crate::native;
 pub(crate) struct Captured {
     pub(crate) identity: FileIdentity,
     pub(crate) description: CollectionDescription,
@@ -20,12 +27,101 @@ pub(crate) fn source_name(dataset: SnapshotDataset) -> &'static str {
     match dataset {
         SnapshotDataset::Settings | SnapshotDataset::Operational => FILE_SOURCE,
         SnapshotDataset::Statistics => STAT_SOURCE,
-        SnapshotDataset::Sequences => "sqlite_sequence",
+        SnapshotDataset::Sequences => SEQUENCE_SOURCE,
         _ => SCHEMA_SOURCE,
     }
 }
+enum ReadRows {
+    Settings(Vec<PragmaRow>),
+    Operational(FileHealth),
+    Tables(Vec<SchemaRow>),
+    Indexes(Vec<IndexRow>),
+    Columns(Vec<ColumnRow>),
+    ForeignKeys(Vec<ForeignKeyRow>),
+    Objects(Vec<SchemaRow>),
+    Triggers(Vec<SchemaRow>),
+    Statistics(Option<Vec<Stat1Row>>),
+    Sequences(Option<Vec<SequenceRow>>),
+}
+
+struct FileObservation<'a> {
+    identity: &'a FileIdentity,
+    start: &'a str,
+    until: &'a str,
+    budget: &'a CollectionBudget,
+}
+
+impl FileObservation<'_> {
+    fn validate<E: DeclaredRead>(&self, rows: Option<Vec<E::Row>>) -> Result<()> {
+        let source = E::READ.source_id()?;
+        let observed_from = UtcInstant::parse(self.start)?;
+        let observed_until = UtcInstant::parse(self.until)?;
+        let (rows, coverage) = if let Some(rows) = rows {
+            let count = u32::try_from(rows.len()).map_err(|_| CollectionStop::RowLimit.error())?;
+            (rows, TypedCoverage::collected(E::READ.source.into(), count))
+        } else {
+            (Vec::new(), TypedCoverage::not_applicable(E::READ.source.into()))
+        };
+        let observed_at = observed_until.clone();
+        let database = self.identity.database.clone();
+        let read: CapturedRead<E> = CapturedReadFields {
+            description: CollectionDescriptionFields {
+                source: source.clone(),
+                target: database.clone().into(),
+                scope: FileScope { database },
+                partition: culprit_protocol::SourcePartition::Target,
+                observation: ObservationFrame::Snapshot {
+                    observed_from,
+                    observed_until,
+                    records: coverage.records,
+                    sources: vec![coverage],
+                },
+                continuity: culprit_model::SourceContinuity::Unverified,
+            },
+            rows: rows
+                .into_iter()
+                .enumerate()
+                .map(|(position, row)| Sample {
+                    source: source.clone(),
+                    key: position.to_string(),
+                    observed_at: observed_at.clone(),
+                    row,
+                })
+                .collect(),
+            read_complete: true,
+        };
+        E::validate(&read, self.budget)
+    }
+}
+
+impl ReadRows {
+    fn validate(self, observation: FileObservation<'_>) -> Result<bool> {
+        match self {
+            Self::Settings(rows) => observation.validate::<reads::Settings>(Some(rows))?,
+            Self::Operational(row) => observation.validate::<reads::Operational>(Some(vec![row]))?,
+            Self::Tables(rows) => observation.validate::<reads::Tables>(Some(rows))?,
+            Self::Indexes(rows) => observation.validate::<reads::Indexes>(Some(rows))?,
+            Self::Columns(rows) => observation.validate::<reads::Columns>(Some(rows))?,
+            Self::ForeignKeys(rows) => observation.validate::<reads::ForeignKeys>(Some(rows))?,
+            Self::Objects(rows) => observation.validate::<reads::Objects>(Some(rows))?,
+            Self::Triggers(rows) => observation.validate::<reads::Triggers>(Some(rows))?,
+            Self::Statistics(rows) => {
+                let applicable = rows.is_some();
+                observation.validate::<reads::Statistics>(rows)?;
+                return Ok(applicable);
+            }
+            Self::Sequences(rows) => {
+                let applicable = rows.is_some();
+                observation.validate::<reads::Sequences>(rows)?;
+                return Ok(applicable);
+            }
+        }
+        Ok(true)
+    }
+}
+
 fn clock(reader: &mut CatalogReader<'_>) -> Result<String> {
-    let rows = reader.query("/* culprit */ SELECT strftime('%Y-%m-%dT%H:%M:%fZ','now')", [])?;
+    let rows = reader.query(CLOCK_SQL, [])?;
     rows.first()
         .and_then(|row| row.first())
         .and_then(Clone::clone)
@@ -48,27 +144,24 @@ pub(crate) fn capture(
     let result = (|| {
         let start = clock(&mut reader)?;
         let mut records = vec![];
-        let applicable = match dataset {
+        let sampled = match dataset {
             SnapshotDataset::Settings | SnapshotDataset::Operational => {
-                settings(&mut reader, path, dataset, &mut records)?;
-                true
+                settings(&mut reader, path, dataset, &mut records)?
             }
-            SnapshotDataset::Statistics => statistics(&mut reader, &mut records)?,
-            SnapshotDataset::Sequences => sequences(&mut reader, &mut records)?,
-            _ => {
-                schema(&mut reader, dataset, budget, &mut records)?;
-                true
-            }
+            SnapshotDataset::Statistics => ReadRows::Statistics(statistics(&mut reader, &mut records)?),
+            SnapshotDataset::Sequences => ReadRows::Sequences(sequences(&mut reader, &mut records)?),
+            _ => schema(&mut reader, dataset, budget, &mut records)?,
         };
         let until = clock(&mut reader)?;
         identity.bound_to(&tx, path)?;
-        Ok::<_, culprit_core::Error>((start, until, records, applicable))
+        Ok::<_, culprit_core::Error>((start, until, records, sampled))
     })();
     // Explicit rollback before file close and before the first destination-facing page.
     let rollback =
         accounting.cleanup("ROLLBACK", &Default::default(), || tx.rollback().map_err(|error| crate::map_error(&error)));
-    let (start, until, records, applicable) = result?;
+    let (start, until, records, sampled) = result?;
     rollback?;
+    let applicable = sampled.validate(FileObservation { identity: &identity, start: &start, until: &until, budget })?;
     Ok(Captured {
         description: CollectionDescription {
             partition: culprit_core::telemetry::SourcePartition::Target,
@@ -96,26 +189,29 @@ fn settings(
     path: &Path,
     dataset: SnapshotDataset,
     out: &mut Vec<TelemetryRecord>,
-) -> Result<()> {
-    let mut wal = false;
-    for name in native::FILE_PRAGMAS {
-        let rows = reader.query(&format!("/* culprit */ PRAGMA main.{name}"), [])?;
-        let value = rows.first().and_then(|row| row.first()).and_then(Clone::clone).ok_or_else(native::invalid)?;
-        if *name == "journal_mode" {
-            wal = value.eq_ignore_ascii_case("wal");
-        }
-        if dataset == SnapshotDataset::Settings {
+) -> Result<ReadRows> {
+    let rows = FilePragma::ALL
+        .into_iter()
+        .map(|pragma| {
+            let values = reader.query(&pragma.sql(), [])?;
+            let raw = values.first().and_then(|row| row.first()).and_then(Clone::clone).ok_or_else(native::invalid)?;
+            Ok(PragmaRow { pragma, raw })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    if dataset == SnapshotDataset::Settings {
+        for row in &rows {
+            let name = row.pragma.name();
             out.push(TelemetryRecord::Setting(SettingObservation {
                 source: FILE_SOURCE.into(),
                 namespace: "main.file".into(),
-                name: name.to_string(),
+                name: name.into(),
                 scope: MeasurementScope::Database,
-                nature: if matches!(*name, "page_count" | "freelist_count") {
+                nature: if matches!(row.pragma, FilePragma::PageCount | FilePragma::FreelistCount) {
                     SettingNature::Measurement
                 } else {
                     SettingNature::Configuration
                 },
-                value: Some(value),
+                value: Some(row.raw.clone()),
                 value_in_use: None,
                 value_for_secondary: None,
                 unit: None,
@@ -126,29 +222,42 @@ fn settings(
                 default_value: None,
                 default_source: SettingDefaultSource::Unknown,
             }));
-        } else if matches!(*name, "page_size" | "page_count" | "freelist_count") {
-            let value = value.parse::<u64>().map_err(|_| native::invalid())?;
-            out.push(counter(
-                FILE_SOURCE,
-                NativeIdentity::new(*name),
-                vec![NativeCounterSample::gauge(
-                    name,
-                    value,
-                    if *name == "page_size" { CounterUnit::Bytes } else { CounterUnit::Count },
-                    MeasurementScope::Database,
-                    FILE_SOURCE,
-                    name,
-                )],
-            )?);
         }
+        return Ok(ReadRows::Settings(rows));
     }
-    if dataset == SnapshotDataset::Operational && wal {
+
+    let pragma_value = |key| rows.iter().find(|row| row.pragma == key).ok_or_else(native::invalid)?.value();
+    let PragmaValue::JournalMode(journal_mode) = pragma_value(FilePragma::JournalMode)? else { return Err(invalid()) };
+    let count = |key| match pragma_value(key)? {
+        PragmaValue::Count(count) => Ok(count),
+        _ => Err(invalid()),
+    };
+    let health = FileHealth {
+        journal_mode,
+        page_size: count(FilePragma::PageSize)?,
+        pages: count(FilePragma::PageCount)?,
+        free_pages: count(FilePragma::FreelistCount)?,
+        wal_bytes: (journal_mode == JournalMode::Wal).then(|| native::wal_bytes(path).map(Counter::new)).transpose()?,
+    };
+    for (pragma, count, unit) in [
+        (FilePragma::PageSize, health.page_size, CounterUnit::Bytes),
+        (FilePragma::PageCount, health.pages, CounterUnit::Count),
+        (FilePragma::FreelistCount, health.free_pages, CounterUnit::Count),
+    ] {
+        let name = pragma.name();
+        out.push(counter(
+            FILE_SOURCE,
+            NativeIdentity::new(name),
+            vec![NativeCounterSample::gauge(name, count.get(), unit, MeasurementScope::Database, FILE_SOURCE, name)],
+        )?);
+    }
+    if let Some(bytes) = health.wal_bytes {
         out.push(counter(
             FILE_SOURCE,
             NativeIdentity::new("wal-file"),
             vec![NativeCounterSample::gauge(
                 "wal-file-bytes",
-                native::wal_bytes(path)?,
+                bytes.get(),
                 CounterUnit::Bytes,
                 MeasurementScope::Database,
                 "wal-file",
@@ -156,7 +265,7 @@ fn settings(
             )],
         )?);
     }
-    Ok(())
+    Ok(ReadRows::Operational(health))
 }
 fn counter(source: &str, identity: NativeIdentity, counters: Vec<NativeCounterSample>) -> Result<TelemetryRecord> {
     let counters = NativeCounterSet {
@@ -215,13 +324,102 @@ fn catalog_counters(catalog: NativeCatalogDefinition) -> Result<TelemetryRecord>
 fn value(row: &NativeRow, index: usize) -> Result<&str> {
     row.get(index).and_then(Option::as_deref).ok_or_else(native::invalid)
 }
+fn field<T: std::str::FromStr>(row: &NativeRow, index: usize) -> Result<T> {
+    value(row, index)?.parse().map_err(|_| invalid())
+}
+
+fn flag(row: &NativeRow, index: usize) -> Result<bool> {
+    match value(row, index)? {
+        "0" => Ok(false),
+        "1" => Ok(true),
+        _ => Err(invalid()),
+    }
+}
+
+fn schema_row(row: &NativeRow) -> Result<SchemaRow> {
+    let kind = match value(row, 0)? {
+        "table" => ObjectKind::Table,
+        "index" => ObjectKind::Index,
+        "view" => ObjectKind::View,
+        "trigger" => ObjectKind::Trigger,
+        _ => return Err(invalid()),
+    };
+    Ok(SchemaRow {
+        kind,
+        name: value(row, 1)?.into(),
+        table: value(row, 5)?.into(),
+        root_page: row[6].as_ref().map(|_| field::<u64>(row, 6).map(Counter::new)).transpose()?,
+        without_rowid: row[4].as_ref().map(|_| flag(row, 4)).transpose()?,
+        virtual_table: row[3].as_deref() == Some("virtual"),
+        definition: row[2].clone(),
+    })
+}
+
+fn index_row(table: &str, row: &NativeRow, keys: &[NativeRow]) -> Result<IndexRow> {
+    let origin = match value(row, 2)? {
+        "c" => IndexOrigin::Create,
+        "u" => IndexOrigin::Unique,
+        "pk" => IndexOrigin::PrimaryKey,
+        _ => return Err(invalid()),
+    };
+    Ok(IndexRow {
+        table: table.into(),
+        name: value(row, 0)?.into(),
+        unique: flag(row, 1)?,
+        origin,
+        partial: flag(row, 3)?,
+        keys: keys
+            .iter()
+            .map(|key| {
+                Ok(IndexKey {
+                    ordinal: field(key, 0)?,
+                    column: key[1].clone(),
+                    descending: flag(key, 2)?,
+                    collation: key[3].clone(),
+                    column_id: field(key, 4)?,
+                })
+            })
+            .collect::<Result<_>>()?,
+    })
+}
+
+fn column_row(table: &str, row: &NativeRow) -> Result<ColumnRow> {
+    Ok(ColumnRow {
+        table: table.into(),
+        ordinal: field(row, 0)?,
+        name: value(row, 1)?.into(),
+        declared_type: value(row, 2)?.into(),
+        not_null: flag(row, 3)?,
+        default_expression: row[4].clone(),
+        primary_key_position: field(row, 5)?,
+        hidden: field(row, 6)?,
+    })
+}
+
+fn foreign_key_row(table: &str, row: &NativeRow) -> Result<ForeignKeyRow> {
+    Ok(ForeignKeyRow {
+        table: table.into(),
+        id: field(row, 0)?,
+        ordinal: field(row, 1)?,
+        parent_table: value(row, 2)?.into(),
+        column: value(row, 3)?.into(),
+        parent_column: row[4].clone(),
+        on_delete: value(row, 5)?.into(),
+        on_update: value(row, 6)?.into(),
+    })
+}
+
 fn schema(
     reader: &mut CatalogReader<'_>,
     dataset: SnapshotDataset,
     budget: &CollectionBudget,
     out: &mut Vec<TelemetryRecord>,
-) -> Result<()> {
+) -> Result<ReadRows> {
     let objects = reader.query(native::SCHEMA, [])?;
+    let mut schema_rows = Vec::new();
+    let mut index_rows = Vec::new();
+    let mut column_rows = Vec::new();
+    let mut foreign_keys = Vec::new();
     for row in &objects {
         let kind = value(row, 0)?;
         let name = value(row, 1)?;
@@ -234,6 +432,7 @@ fn schema(
             _ => false,
         };
         if selected {
+            schema_rows.push(schema_row(row)?);
             // CHECK clauses stay in the hashed table definition; evaluating/deparsing SQL is never part of a poll.
             let catalog = definition(
                 kind,
@@ -255,6 +454,7 @@ fn schema(
                     native::properties(&index, &[(0, "name"), (1, "unique"), (2, "origin"), (3, "partial")]);
                 properties.insert("table_name".into(), name.into());
                 let keys = reader.query(native::INDEX_KEYS, [index_name])?;
+                index_rows.push(index_row(name, &index, &keys)?);
                 properties.insert("keys".into(), serde_json::to_string(&keys).map_err(|_| native::invalid())?);
                 if let Some(sql) = objects
                     .iter()
@@ -307,6 +507,11 @@ fn schema(
                 )
             };
             for item in reader.query(sql, [name])? {
+                if dataset == SnapshotDataset::Columns {
+                    column_rows.push(column_row(name, &item)?);
+                } else {
+                    foreign_keys.push(foreign_key_row(name, &item)?);
+                }
                 let id = serde_json::to_string(&(
                     name,
                     &item[0],
@@ -320,27 +525,35 @@ fn schema(
             return Err(CollectionStop::RowLimit.error());
         }
     }
-    Ok(())
+    Ok(match dataset {
+        SnapshotDataset::Tables => ReadRows::Tables(schema_rows),
+        SnapshotDataset::Objects => ReadRows::Objects(schema_rows),
+        SnapshotDataset::Triggers => ReadRows::Triggers(schema_rows),
+        SnapshotDataset::Indexes => ReadRows::Indexes(index_rows),
+        SnapshotDataset::Columns => ReadRows::Columns(column_rows),
+        SnapshotDataset::ForeignKeys => ReadRows::ForeignKeys(foreign_keys),
+        _ => return Err(invalid()),
+    })
 }
 fn exists(reader: &mut CatalogReader<'_>, name: &str) -> Result<bool> {
-    Ok(!reader
-        .query("/* culprit */ SELECT 1 FROM main.sqlite_schema WHERE type='table' AND name=?1", [name])?
-        .is_empty())
+    Ok(!reader.query(SCHEMA_CONTAINS, [name])?.is_empty())
 }
-fn statistics(reader: &mut CatalogReader<'_>, out: &mut Vec<TelemetryRecord>) -> Result<bool> {
+fn statistics(reader: &mut CatalogReader<'_>, out: &mut Vec<TelemetryRecord>) -> Result<Option<Vec<Stat1Row>>> {
     if !exists(reader, "sqlite_stat1")? {
-        return Ok(false);
+        return Ok(None);
     }
+    let mut rows = Vec::new();
     for row in reader.query(native::STATISTICS, [])? {
-        let numbers = statistics_estimates(value(&row, 2)?)?;
+        let stats = Stat1Row::decode(value(&row, 0)?.into(), row[1].clone(), value(&row, 2)?)?;
         let id = serde_json::to_string(&(&row[0], &row[1])).map_err(|_| native::invalid())?;
-        let counters = numbers
-            .into_iter()
+        let counters = stats
+            .estimates
+            .iter()
             .enumerate()
             .map(|(i, n)| {
                 NativeCounterSample::gauge(
                     &format!("estimate-{i}"),
-                    n,
+                    n.get(),
                     CounterUnit::Count,
                     MeasurementScope::Database,
                     STAT_SOURCE,
@@ -349,62 +562,46 @@ fn statistics(reader: &mut CatalogReader<'_>, out: &mut Vec<TelemetryRecord>) ->
             })
             .collect();
         out.push(counter(STAT_SOURCE, NativeIdentity::new(&id), counters)?);
+        rows.push(stats);
     }
-    Ok(true)
+    Ok(Some(rows))
 }
-fn statistics_estimates(stat: &str) -> Result<Vec<u64>> {
-    let mut numbers = vec![];
-    let mut flags = false;
-    for field in stat.split_whitespace() {
-        if let Ok(value) = field.parse::<u64>() {
-            if flags || numbers.len() >= 128 {
-                return Err(native::invalid());
-            }
-            numbers.push(value);
-        } else if matches!(field, "unordered" | "noskipscan")
-            || field.strip_prefix("sz=").is_some_and(|value| value.parse::<u64>().is_ok())
-        {
-            flags = true;
-        } else {
-            return Err(native::invalid());
-        }
+fn sequences(reader: &mut CatalogReader<'_>, out: &mut Vec<TelemetryRecord>) -> Result<Option<Vec<SequenceRow>>> {
+    if !exists(reader, SEQUENCE_SOURCE)? {
+        return Ok(None);
     }
-    if numbers.is_empty() {
-        return Err(native::invalid());
-    }
-    Ok(numbers)
-}
-
-fn sequences(reader: &mut CatalogReader<'_>, out: &mut Vec<TelemetryRecord>) -> Result<bool> {
-    if !exists(reader, "sqlite_sequence")? {
-        return Ok(false);
-    }
-    for row in reader.query("/* culprit */ SELECT name,seq FROM main.sqlite_sequence", [])? {
+    let mut rows = Vec::new();
+    for row in reader.query(SEQUENCES, [])? {
         let name = value(&row, 0)?;
-        let last = value(&row, 1)?.parse::<u64>().map_err(|_| native::invalid())?;
+        let last = field::<u64>(&row, 1)?;
+        rows.push(SequenceRow { table: name.into(), last_rowid: Counter::new(last) });
         out.push(counter(
-            "sqlite_sequence",
+            SEQUENCE_SOURCE,
             NativeIdentity::new(name),
             vec![NativeCounterSample::gauge(
                 "last-rowid",
                 last,
                 CounterUnit::Count,
                 MeasurementScope::Database,
-                "sqlite_sequence",
+                SEQUENCE_SOURCE,
                 "seq",
             )],
         )?);
     }
-    Ok(true)
+    Ok(Some(rows))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use culprit_sqlite_knowledge::catalog::statistics_estimates;
     #[test]
     fn statistics_preserve_exact_estimates_and_reject_malformed_native_data() {
         assert_eq!(
-            statistics_estimates("18446744073709551615 12 1 unordered noskipscan sz=30").unwrap(),
+            statistics_estimates("18446744073709551615 12 1 unordered noskipscan sz=30")
+                .unwrap()
+                .into_iter()
+                .map(culprit_model::Counter::get)
+                .collect::<Vec<_>>(),
             vec![u64::MAX, 12, 1]
         );
         for invalid in ["", "12 -1", "12 18446744073709551616", "12 private-value", "12 unordered 4", "12 sz=no"] {

@@ -11,6 +11,8 @@ publish.workspace = true
 doctest = false
 
 [dependencies]
+culprit-sqlite-knowledge = { path = "../../engines/sqlite/knowledge" }
+culprit-protocol = { path = "../../culprit-protocol", default-features = false }
 culprit-model = { path = "../../culprit-model", default-features = false }
 culprit-portable-roster = { path = "../../culprit-portable-roster", default-features = false, features = ["plan-codecs"] }
 culprit-sqlite-portable = { path = "../../engines/sqlite/portable", default-features = false, features = ["native-profile", "plan-codecs"] }
@@ -22,5 +24,3 @@ rusqlite.workspace = true
 same-file.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
-
-[dev-dependencies]

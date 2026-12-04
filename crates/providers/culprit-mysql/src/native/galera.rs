@@ -30,7 +30,14 @@ impl Context {
     }
 }
 pub(crate) fn supported(flavor: Flavor, version: &str) -> bool {
-    flavor == Flavor::Mariadb && super::local_context::has_mariadb_uid(version)
+    use culprit_mysql_knowledge::reads::{Availability, AvailabilityRule, ServerFeatures};
+    AvailabilityRule::Galera.available(ServerFeatures {
+        flavor: flavor.declaration(),
+        version,
+        performance_schema: false,
+        slow_log_table: false,
+        quantile_columns: false,
+    }) == Availability::Available
 }
 pub(crate) fn unsupported() -> Error {
     Error::new(ErrorCode::Unsupported, culprit_core::message!("provider.mysql.galera.unsupported"))

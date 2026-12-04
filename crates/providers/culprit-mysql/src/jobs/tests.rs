@@ -11,7 +11,7 @@ fn reader() -> Reader<Read> {
     let mut rows = replies(vec![event("first"), event("second")]);
     rows.extend(context("2026-11-20T12:00:03Z"));
     Reader {
-        io: Read::with(rows).with_query_budget(MAX_QUERIES, 7).with_native_phases(),
+        io: Read::with(rows).with_query_budget(request().budget.max_queries, 7).with_native_phases(),
         connector: connector(),
         context: None,
     }

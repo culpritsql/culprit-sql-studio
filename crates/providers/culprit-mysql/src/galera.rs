@@ -10,18 +10,9 @@ use culprit_read::{FrozenObservation, FrozenSource, ObservationReader};
 use std::sync::Arc;
 
 // Existing seven setup statements + three native three-query contexts + one fixed SHOW status query.
-const MAX_QUERIES: u32 = 17;
 pub(crate) fn budget() -> CollectionBudget {
-    CollectionBudget {
-        max_queries: MAX_QUERIES,
-        max_snapshot_rows: 1,
-        page_rows: 1,
-        page_bytes: 32 * 1024,
-        total_bytes: 32 * 1024,
-        statement_timeout_ms: 1_000,
-        total_timeout_ms: 5_000,
-        ..Default::default()
-    }
+    use culprit_mysql_knowledge::reads::{DeclaredRead, Galera};
+    (Galera::READ.budget)()
 }
 pub(crate) fn bounded_budget(request: &CollectionBudget) -> CollectionBudget {
     request.intersection(&budget())
