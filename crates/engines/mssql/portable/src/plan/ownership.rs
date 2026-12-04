@@ -1,12 +1,14 @@
-use culprit_model::plan::PortablePlan;
+use culprit_model::plan::{PlanWarning, PortablePlan};
 use culprit_model::plan_facts::{RelationalInputKind, RelationalInputProvenance};
 use culprit_model::{EngineId, OwnerVisitor, OwnerWalkResult};
 
 /// Report native producer claims even when Showplan leaves are placed on a foreign portable root.
 pub fn claim_portable_plan(plan: &PortablePlan, visitor: &mut OwnerVisitor<'_, EngineId>) -> OwnerWalkResult {
     let facts = &plan.facts;
-    if !plan.index_hints.is_empty()
+    if has_showplan_warning(&plan.warnings)
+        || !plan.index_hints.is_empty()
         || !facts.conversions.is_empty()
+        || !facts.changed_columns.is_empty()
         || facts.parameter_context.is_some()
         || facts.memory_grant_feedback.is_some()
         || facts.cardinality_estimator.is_some()
@@ -24,7 +26,8 @@ pub fn claim_portable_plan(plan: &PortablePlan, visitor: &mut OwnerVisitor<'_, E
     }
     for node in plan.nodes() {
         let facts = node.facts();
-        if facts.index_spool.is_some()
+        if has_showplan_warning(&node.warnings)
+            || facts.index_spool.is_some()
             || facts.access_rows.is_some()
             || facts.scan_completion.is_some()
             || facts.estimated_execution_mode.is_some()
@@ -53,4 +56,8 @@ pub fn claim_portable_plan(plan: &PortablePlan, visitor: &mut OwnerVisitor<'_, E
         }
     }
     Ok(())
+}
+
+fn has_showplan_warning(warnings: &[PlanWarning]) -> bool {
+    warnings.iter().any(|warning| matches!(warning, PlanWarning::MissingStatistics | PlanWarning::MemoryGrant))
 }

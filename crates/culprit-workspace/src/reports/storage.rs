@@ -328,13 +328,19 @@ pub(super) fn preflight_history_plans(
     Ok(())
 }
 
-fn preflight_plans(snapshot: &Value, roster: &culprit_core::Roster) -> culprit_core::Result<()> {
+fn preflight_plans(snapshot: &Value, roster: Option<&culprit_core::Roster>) -> Result<(), SavedInputError> {
+    use culprit_model::plan::{WireDepth, WireShape};
+
     for query in snapshot["workload"]["queries"].as_array().into_iter().flatten() {
         for plan in [&query["plan"], &query["plan_history"]["captured_plan"]] {
             if !plan.is_null() {
-                let bytes = serde_json::to_vec(plan)
-                    .map_err(|_| culprit_core::Error::invalid(message!("engine.reports.bad_evidence")))?;
-                culprit_core::Plan::preflight_wire(&bytes, roster, None)?;
+                let bytes = serde_json::to_vec(plan).map_err(|_| message!("engine.reports.bad_evidence"))?;
+                let wire =
+                    WireShape::structure(&bytes, WireDepth::Saved, false).map_err(SavedInputError::wire_shape)?;
+                if let Some(roster) = roster {
+                    wire.check_companion().map_err(SavedInputError::Plan)?;
+                    roster.require(wire.engine_id()).map_err(SavedInputError::Plan)?;
+                }
             }
         }
     }
@@ -345,6 +351,24 @@ fn preflight_plans(snapshot: &Value, roster: &culprit_core::Roster) -> culprit_c
 pub(super) enum SavedInputError {
     Decode(culprit_core::i18n::Message),
     Plan(culprit_core::Error),
+}
+
+impl SavedInputError {
+    fn wire_shape(error: culprit_core::Error) -> Self {
+        use culprit_core::i18n::{borrow_catalog_key, catalog_key_text};
+
+        let message = error.message_source();
+        if let Message::Catalog { key, .. } = &message
+            && matches!(
+                catalog_key_text(borrow_catalog_key(key)),
+                "plans.parse.io" | "plans.parse.syntax" | "plans.parse.data" | "plans.parse.end_of_input"
+            )
+        {
+            Self::Decode(message)
+        } else {
+            Self::Plan(error)
+        }
+    }
 }
 
 impl From<culprit_core::i18n::Message> for SavedInputError {
@@ -399,9 +423,36 @@ fn acquisition_header(snapshot: &Value) -> ReadResult<AcquisitionHeader<'_>> {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum ReplayPurpose {
+pub(crate) enum ReplayPurpose {
     Analyze,
     Select,
+    SelectRoute,
+}
+
+/// The collected data from the same opened report, held until a selection succeeds.
+pub(crate) struct DeferredCollection(Value);
+
+impl DeferredCollection {
+    fn check(value: Value) -> Result<Self, SavedInputError> {
+        check_snapshot_format(&value)?;
+        acquisition_header(&value)?;
+        preflight_plans(&value, None)?;
+        Ok(Self(value))
+    }
+
+    pub(super) fn admit(
+        self,
+        input: &culprit_core::Snapshot,
+        roster: &culprit_core::Roster,
+    ) -> Result<Box<culprit_core::Snapshot>, SavedInputError> {
+        if !crate::analysis::Acquisition::from(input).matches(&acquisition_header(&self.0)?.acquisition()) {
+            return Err(SavedInputError::Plan(culprit_core::EngineRefusal::InvalidSource.into()));
+        }
+        let collected = read_snapshot(self.0, Some(roster))?;
+        let owner = roster.require(&input.server.engine).map_err(SavedInputError::Plan)?;
+        culprit_core::ResolvedSnapshot::open(&collected, roster, owner).map_err(SavedInputError::Plan)?;
+        Ok(collected)
+    }
 }
 
 fn refuse_mismatched_acquisition(
@@ -435,7 +486,7 @@ pub(super) fn read_snapshot(
         if !acquisition_header(&snapshot)?.acquisition().identity_matches() {
             return Err(SavedInputError::Plan(culprit_core::EngineRefusal::InvalidSource.into()));
         }
-        preflight_plans(&snapshot, roster).map_err(SavedInputError::Plan)?;
+        preflight_plans(&snapshot, Some(roster))?;
     }
     read_value(snapshot).map_err(Into::into)
 }
@@ -472,11 +523,21 @@ pub(super) fn decode(bytes: &[u8]) -> ReadResult<Report> {
 
 /// Replay needs the retained input and collection, not typed copies of the prepared view or obsolete findings.
 /// Move the prepared JSON into the input difference rather than cloning it into a third snapshot.
+#[cfg(test)]
 pub(super) fn analysis_input(
-    mut value: Value,
+    value: Value,
     roster: Option<&culprit_core::Roster>,
     purpose: ReplayPurpose,
 ) -> Result<crate::analysis::Input, SavedInputError> {
+    replay_input(value, roster, purpose).map(|(input, _)| input)
+}
+
+pub(super) fn replay_input(
+    mut value: Value,
+    roster: Option<&culprit_core::Roster>,
+    purpose: ReplayPurpose,
+) -> Result<(crate::analysis::Input, Option<DeferredCollection>), SavedInputError> {
+    let mut deferred = None;
     let provenance = read_value(value.get_mut("provenance").map(Value::take).unwrap_or(Value::Null))?;
     let mut rejected_binding = false;
     let mut input = if let Some(stored) = value.as_object_mut().and_then(|o| o.remove(KEY)) {
@@ -502,8 +563,13 @@ pub(super) fn analysis_input(
                 } else {
                     None
                 };
-                rejected_binding = refuse_mismatched_acquisition(&snapshot, collected.as_ref(), roster, purpose)?;
-                let collected = collected.filter(|_| !rejected_binding);
+                let collected = if purpose == ReplayPurpose::SelectRoute {
+                    deferred = collected.map(DeferredCollection::check).transpose()?;
+                    None
+                } else {
+                    rejected_binding = refuse_mismatched_acquisition(&snapshot, collected.as_ref(), roster, purpose)?;
+                    collected.filter(|_| !rejected_binding)
+                };
                 (read_snapshot(snapshot, roster)?, collected.map(|value| read_snapshot(value, roster)).transpose()?)
             }
         };
@@ -518,16 +584,29 @@ pub(super) fn analysis_input(
         drop(value);
         check_evidence_format(&evidence)?;
         if let Some(roster) = roster {
-            rejected_binding =
-                refuse_mismatched_acquisition(&evidence["input"], evidence.get("collected"), Some(roster), purpose)?;
+            if purpose == ReplayPurpose::SelectRoute {
+                deferred = evidence
+                    .get_mut("collected")
+                    .map(Value::take)
+                    .filter(|value| !value.is_null())
+                    .map(DeferredCollection::check)
+                    .transpose()?;
+            } else {
+                rejected_binding = refuse_mismatched_acquisition(
+                    &evidence["input"],
+                    evidence.get("collected"),
+                    Some(roster),
+                    purpose,
+                )?;
+            }
             if !acquisition_header(&evidence["input"])?.acquisition().identity_matches() {
                 return Err(SavedInputError::Plan(culprit_core::EngineRefusal::InvalidSource.into()));
             }
             if rejected_binding {
                 evidence["collected"] = Value::Null;
             }
-            preflight_plans(&evidence["input"], roster).map_err(SavedInputError::Plan)?;
-            preflight_plans(&evidence["collected"], roster).map_err(SavedInputError::Plan)?;
+            preflight_plans(&evidence["input"], Some(roster))?;
+            preflight_plans(&evidence["collected"], Some(roster))?;
         }
         crate::analysis::Input::retained(read_value(evidence)?)
     } else {
@@ -541,7 +620,7 @@ pub(super) fn analysis_input(
         input.reject_retained_binding();
     }
     share_snapshots(std::iter::once(input.snapshot.as_mut()).chain(input.retained.collected.as_deref_mut()));
-    Ok(input)
+    Ok((input, deferred))
 }
 
 pub(super) fn share_native_text(report: &mut Report) {

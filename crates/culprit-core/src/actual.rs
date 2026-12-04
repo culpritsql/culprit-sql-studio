@@ -243,10 +243,14 @@ mod tests {
     }
 
     fn plan(root: PlanNode) -> Plan {
+        plan_for(crate::engine_ids::POSTGRES, root)
+    }
+
+    fn plan_for(engine: crate::EngineId, root: PlanNode) -> Plan {
         Plan::new(crate::PortablePlan {
             facts: Default::default(),
             view: None,
-            engine: crate::engine_ids::POSTGRES,
+            engine,
             kind: PlanKind::Actual,
             statement: None,
             total_cost: 10.0,
@@ -303,7 +307,7 @@ mod tests {
         let mut compute = node(1, 0.0, 1.0, 1.0, 1.0, vec![hash]);
         compute.act_time_ms = None;
         let root = node(0, 47.0, 1.0, 1.0, 1.0, vec![compute]);
-        let own = self_times(&plan(root)).unwrap();
+        let own = self_times(&plan_for(crate::engine_ids::MSSQL, root)).unwrap();
         assert_eq!(own[&0], 9.0, "the exchange only waited for its batch-mode inputs (38 ms)");
         assert_eq!((own[&1], own[&2], own[&3]), (0.0, 15.0, 7.0));
         assert_eq!(own.values().sum::<f64>(), 47.0);

@@ -19,7 +19,7 @@ fn roster(engine: EngineId) -> Roster {
     culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine)).unwrap()
 }
 
-fn assert_producer(name: &str, owner: EngineId, set: impl FnOnce(&mut crate::PortablePlan)) {
+pub(super) fn assert_producer(name: &str, owner: EngineId, set: impl FnOnce(&mut crate::PortablePlan)) {
     let other = if owner == crate::engine_ids::SQLITE { crate::engine_ids::MYSQL } else { crate::engine_ids::SQLITE };
     let mut portable = crate::plan::plan_fixture(other.clone());
     set(&mut portable);
@@ -30,6 +30,7 @@ fn assert_producer(name: &str, owner: EngineId, set: impl FnOnce(&mut crate::Por
         Err(ValueAdmissionError::Refused(excluding.resolve(&owner).unwrap_err())),
         "{name}"
     );
+    assert!(Plan::new(portable.clone()).is_err(), "{name}");
     portable.engine = owner.clone();
     let plan = Plan::new(portable).unwrap();
     assert_eq!(roster(owner).admit_value(&plan), Ok(()), "{name}");
@@ -138,8 +139,10 @@ fn native_plan_records_claim_their_producer_in_the_composed_plan() {
     });
     assert_producer("access rows", mssql.clone(), |plan| plan.root.facts.access_rows = Some(*rows));
     assert_producer("index hint", mssql.clone(), |plan| plan.index_hints.push(hint.clone()));
-    assert_producer("missing statistics", mssql.clone(), |plan| plan.warnings.push(warning));
-    assert_producer("memory grant warning", mssql, |plan| plan.warnings.push(grant));
+    for (name, warning) in [("missing statistics", warning), ("memory grant warning", grant)] {
+        assert_producer(name, mssql.clone(), |plan| plan.warnings.push(warning));
+        assert_producer(name, mssql.clone(), |plan| plan.root.warnings.push(warning));
+    }
     for hash_columns in
         [hash_columns, PlanIndexColumns { name: "index".into(), columns: Vec::new(), hash_columns: Some(Vec::new()) }]
     {
@@ -147,9 +150,19 @@ fn native_plan_records_claim_their_producer_in_the_composed_plan() {
             plan.root.facts.table_indexes = Some(vec![hash_columns])
         });
     }
-    assert_producer("temporary grouping", crate::engine_ids::MYSQL, |plan| {
-        plan.root.facts.temporary_table = Some(temporary_table)
-    });
+    for owner in [crate::engine_ids::MYSQL, crate::engine_ids::SQLITE] {
+        let mut portable = crate::plan::plan_fixture(owner.clone());
+        portable.root.facts.temporary_table = Some(temporary_table);
+        let plan = Plan::new(portable).unwrap();
+        assert_eq!(roster(owner).admit_value(&plan), Ok(()));
+    }
+    let mut portable = crate::plan::plan_fixture(crate::engine_ids::POSTGRES);
+    portable.root.facts.temporary_table = Some(temporary_table);
+    assert_eq!(
+        culprit_portable_roster::builtin_roster().admit_value(&PlanClaims(&portable)),
+        Err(ValueAdmissionError::InvalidValue)
+    );
+    assert!(Plan::new(portable).is_err());
     assert_producer("sample source", crate::engine_ids::MYSQL, |plan| plan.facts.sample_source = Some(sample_source));
     assert_producer("automatic index", crate::engine_ids::SQLITE, |plan| {
         plan.root.facts.automatic_index = Some(automatic_index.clone())
@@ -169,10 +182,6 @@ fn each_showplan_annotation_is_sufficient_to_claim_sql_server() {
         column: crate::SqlIdent::new("customer_id").unwrap(),
         data_type: "int".into(),
     };
-    let sqlite = roster(crate::engine_ids::SQLITE);
-    let sql_server = roster(crate::engine_ids::MSSQL);
-    let neutral = sqlite_plan();
-    assert_eq!(sqlite.admit_value(&neutral), Ok(()));
     let cases = [
         ("plan conversion", PlanFacts { conversions: vec![conversion.clone()], ..PlanFacts::default() }),
         ("changed column", PlanFacts { changed_columns: vec![column], ..PlanFacts::default() }),
@@ -183,18 +192,7 @@ fn each_showplan_annotation_is_sufficient_to_claim_sql_server() {
         ),
     ];
     for (name, facts) in cases {
-        let mut portable = crate::PortablePlan { facts, ..neutral.portable().clone() };
-        let plan = Plan::new(portable.clone()).unwrap();
-        assert_eq!(
-            sqlite.admit_value(&plan),
-            Err(ValueAdmissionError::Refused(sqlite.resolve(&crate::engine_ids::MSSQL).unwrap_err())),
-            "{name}"
-        );
-        portable.engine = crate::engine_ids::MSSQL;
-        let plan = Plan::new(portable).unwrap();
-        let bytes = serde_json::to_vec(&plan).unwrap();
-        assert_eq!(sql_server.admit_value(&plan), Ok(()), "{name}");
-        assert_eq!(serde_json::to_vec(&plan).unwrap(), bytes, "{name}");
+        assert_producer(name, crate::engine_ids::MSSQL, |plan| plan.facts = facts);
     }
     for (name, facts) in [
         ("operator conversion", PlanNodeFacts { conversions: vec![conversion], ..PlanNodeFacts::default() }),
@@ -352,12 +350,21 @@ fn shared_postgres_format_requires_a_compatible_plan_even_for_zero_and_false() {
             Err(ValueAdmissionError::InvalidValue),
             "{field}"
         );
+        assert!(Plan::new(portable.clone()).is_err(), "{field}");
+        let mut wire = serde_json::to_value(&neutral).unwrap();
+        wire["root"]["facts"] = serde_json::to_value(&portable.root.facts).unwrap();
+        let bytes = serde_json::to_vec(&wire).unwrap();
+        for policy in [&sql_server, &culprit_portable_roster::builtin_roster()] {
+            assert!(Plan::decode_wire(&bytes, policy, None).is_err(), "{field}");
+        }
         for owner in [crate::engine_ids::POSTGRES, crate::engine_ids::YUGABYTE] {
             portable.engine = owner.clone();
             let plan = Plan::new(portable.clone()).unwrap();
             let bytes = serde_json::to_vec(&plan).unwrap();
             assert_eq!(roster(owner).admit_value(&plan), Ok(()), "{field}");
             assert_eq!(serde_json::to_vec(&plan).unwrap(), bytes, "{field}");
+            let saved = Plan::decode_wire(&bytes, &roster(plan.engine.clone()), None).unwrap();
+            assert_eq!(serde_json::to_vec(&saved).unwrap(), bytes, "{field}");
         }
     }
     let relationship = PlanParentRelationship::Outer;

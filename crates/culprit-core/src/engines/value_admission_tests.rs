@@ -404,19 +404,39 @@ mod fixtures {
     }
 
     #[test]
-    fn plan_views_admit_nested_claims_even_when_the_root_matches() {
+    fn plan_views_refuse_warnings_from_a_foreign_producer_at_construction() {
         use crate::engines::PlanView;
         let mut portable = fixture_plan(fixture!("sqlite-demo")).portable().clone();
-        let roster = sqlite_only();
-        let policy = roster.require(&portable.engine).unwrap().plan_policy();
-        assert!(PlanView::open(&crate::Plan::new(portable.clone()).unwrap(), policy).is_ok());
-        portable.warnings.push(crate::PlanWarning::MemoryGrant);
-        let plan = crate::Plan::new(portable).unwrap();
-        let excluded = roster.resolve(&crate::engine_ids::MSSQL).unwrap_err();
-        assert_eq!(roster.admit_value(&plan), Err(ValueAdmissionError::Refused(excluded.clone())));
-        assert_eq!(PlanView::resolve(&plan, &roster).err(), Some(excluded));
+        let sqlite = sqlite_only();
+        let policy = sqlite.require(&portable.engine).unwrap().plan_policy();
+        let mut plan = crate::Plan::new(portable.clone()).unwrap();
         assert!(PlanView::open(&plan, policy).is_ok());
-        assert!(PlanView::resolve(&plan, &culprit_portable_roster::builtin_roster()).is_ok());
+
+        let bytes = plan.encode_wire().unwrap();
+        let warning = crate::PlanWarning::MemoryGrant;
+        assert!(
+            plan.edit_portable(|plan| {
+                plan.warnings.push(warning);
+                Ok(())
+            })
+            .is_err()
+        );
+        assert_eq!(plan.encode_wire().unwrap(), bytes);
+
+        portable.warnings.push(warning);
+        assert!(crate::Plan::new(portable).is_err());
+        let mut wire = serde_json::to_value(&plan).unwrap();
+        wire["warnings"] = serde_json::to_value([warning]).unwrap();
+        let bytes = serde_json::to_vec(&wire).unwrap();
+        for roster in [&sqlite, &culprit_portable_roster::builtin_roster()] {
+            assert!(crate::Plan::decode_wire(&bytes, roster, None).is_err());
+        }
+
+        let mssql = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
+        let mut portable = crate::plan::plan_fixture(crate::engine_ids::MSSQL);
+        portable.warnings.push(warning);
+        let plan = crate::Plan::new(portable).unwrap();
+        assert!(PlanView::resolve(&plan, &mssql).is_ok());
     }
 
     #[test]
@@ -438,6 +458,33 @@ mod fixtures {
         assert_eq!(culprit_portable_roster::builtin_roster().admit_value(&plan), Ok(()));
         let foreign = crate::plan::plan_fixture(crate::engine_ids::SQLITE);
         assert!(crate::Plan::from_parts(foreign, Some(attachment)).is_err());
+    }
+
+    #[test]
+    fn current_type_schema_cannot_be_attached_to_a_postgres_plan() {
+        use crate::BuiltinPlanExt;
+        use crate::telemetry::{MssqlCurrentTypeSchema, MssqlCurrentTypeSchemaStatus};
+
+        let mut plan = crate::Plan::new(crate::plan::plan_fixture(crate::engine_ids::POSTGRES)).unwrap();
+        let original = plan.encode_wire().unwrap();
+        let catalog = Box::new(MssqlCurrentTypeSchema::unavailable(
+            "2026-01-01T12:00:01Z".into(),
+            MssqlCurrentTypeSchemaStatus::Restricted,
+        ));
+        assert!(plan.set_current_type_schema(Some(catalog.clone())).is_err());
+        assert_eq!(plan.encode_wire().unwrap(), original);
+
+        let mut wire = serde_json::to_value(&plan).unwrap();
+        wire["native"] = serde_json::to_value(crate::AnyNativePlan::Mssql(Box::new(crate::MssqlPlanFacts {
+            current_type_schema: Some(catalog),
+            ..Default::default()
+        })))
+        .unwrap();
+        let bytes = serde_json::to_vec(&wire).unwrap();
+        let narrow = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
+        for roster in [&narrow, &culprit_portable_roster::builtin_roster()] {
+            assert!(crate::Plan::decode_wire(&bytes, roster, None).is_err());
+        }
     }
 
     #[test]

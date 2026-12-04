@@ -911,12 +911,15 @@ fn read_analysis_input(
     decode_analysis_input(path, analysis_json(path, &bytes)?, roster, purpose)
 }
 
+pub(crate) use storage::{DeferredCollection, ReplayPurpose};
+
 pub(crate) fn load_route_input(
     path: &Path,
     selected_id: &str,
     route: &crate::connection::SavedRoute,
     roster: &Roster,
-) -> Result<crate::analysis::Input> {
+    purpose: ReplayPurpose,
+) -> Result<(crate::analysis::Input, Option<DeferredCollection>)> {
     use std::io::Read;
     let read = |file: &Path| {
         private_fs::open_regular(file).and_then(|mut file| {
@@ -928,11 +931,21 @@ pub(crate) fn load_route_input(
     let bytes = read(path).map_err(|error| Error::not_found(format!("{}: {error}", path.display())))?;
     let mut value = analysis_json(path, &bytes)?;
     let owner = value.as_object_mut().and_then(|object| object.remove(storage::OWNER_KEY));
-    let input = decode_analysis_input(path, value, Some(roster), storage::ReplayPurpose::Analyze)?;
+    if purpose == ReplayPurpose::SelectRoute {
+        check_report_route(owner.as_ref(), route)?;
+    }
+    let (input, collected) = decode_replay_input(path, value, Some(roster), purpose)?;
     if input.snapshot.id != selected_id || !input.snapshot.identity_names_this_database() {
         return Err(culprit_core::EngineRefusal::InvalidSource.into());
     }
     input.validate_retained_binding()?;
+    if purpose != ReplayPurpose::SelectRoute {
+        check_report_route(owner.as_ref(), route)?;
+    }
+    Ok((input, collected))
+}
+
+fn check_report_route(owner: Option<&serde_json::Value>, route: &crate::connection::SavedRoute) -> Result<()> {
     // A report from the public path-based writer uses the selected saved directory as its association.
     // A report carrying explicit provenance must match it even when read by the owner.
     if let Some(owner) = owner {
@@ -944,7 +957,20 @@ pub(crate) fn load_route_input(
             return Err(crate::reporting::report_route_denied(&route.name));
         }
     }
-    Ok(input)
+    Ok(())
+}
+
+pub(crate) fn attach_selected_collection(
+    path: &Path,
+    report: &mut Report,
+    collected: DeferredCollection,
+    roster: &Roster,
+) -> Result<()> {
+    let evidence = report.evidence.as_mut().ok_or(EngineRefusal::InvalidSource)?;
+    evidence.collected =
+        Some(collected.admit(&evidence.input, roster).map_err(|error| saved_report_error(path, error))?);
+    storage::share_native_text(report);
+    Ok(())
 }
 
 fn analysis_json(path: &Path, bytes: &[u8]) -> Result<serde_json::Value> {
@@ -957,18 +983,31 @@ fn decode_analysis_input(
     roster: Option<&Roster>,
     purpose: storage::ReplayPurpose,
 ) -> Result<crate::analysis::Input> {
+    decode_replay_input(path, value, roster, purpose).map(|(input, _)| input)
+}
+
+fn decode_replay_input(
+    path: &Path,
+    value: serde_json::Value,
+    roster: Option<&Roster>,
+    purpose: ReplayPurpose,
+) -> Result<(crate::analysis::Input, Option<DeferredCollection>)> {
     use storage::SavedInputError;
     if value.get("snapshot").is_some() && value.get("findings").is_some() && value.get("summary").is_some() {
-        return storage::analysis_input(value, roster, purpose).map_err(|error| match error {
-            SavedInputError::Decode(reason) => not_a_report(path, reason),
-            SavedInputError::Plan(error) => error,
-        });
+        return storage::replay_input(value, roster, purpose).map_err(|error| saved_report_error(path, error));
     }
     let snapshot = storage::read_snapshot(value, roster).map_err(|error| match error {
         SavedInputError::Decode(reason) => not_a_snapshot(path, reason),
         SavedInputError::Plan(error) => error,
     })?;
-    Ok(crate::analysis::Input::from(snapshot))
+    Ok((crate::analysis::Input::from(snapshot), None))
+}
+
+fn saved_report_error(path: &Path, error: storage::SavedInputError) -> Error {
+    match error {
+        storage::SavedInputError::Decode(reason) => not_a_report(path, reason),
+        storage::SavedInputError::Plan(error) => error,
+    }
 }
 
 /// Check that a snapshot or report file can be read and decoded, without replay or engine policy.
