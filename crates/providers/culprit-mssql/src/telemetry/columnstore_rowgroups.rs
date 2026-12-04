@@ -6,13 +6,18 @@ use crate::{
     local_source::Context,
     read::{NativeRead, ReadError, ReadSession, invalid_data},
 };
-use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{
     Error, ErrorCode, Result,
     serialization::{JsonSizeError, json_size},
     telemetry::*,
 };
-use std::{collections::BTreeSet, sync::Arc};
+use culprit_core::{facts::mssql::read_contract, telemetry::MssqlDataset};
+use culprit_mssql_knowledge::{
+    SqlServerVersion,
+    columnstore_rowgroups::{self, ColumnstoreWitness},
+    declared_read::ReadRoute,
+};
+use std::sync::Arc;
 
 const MAX_READER_QUERIES: u32 = 11;
 const MAX_QUERIES: u32 = MAX_READER_QUERIES + crate::read::ReadSession::SESSION_SETUP_QUERIES;
@@ -37,7 +42,7 @@ struct RowgroupReader<R: NativeRead> {
     host: String,
     port: u16,
     target: MssqlColumnstoreTarget,
-    original: Option<(Context, native::TargetPoint)>,
+    original: Option<(Context, native::TargetPoint, ColumnstoreWitness)>,
 }
 impl RowgroupSource {
     pub fn new(pool: Arc<Pool>, request: &CollectionRequest, host: String, port: u16) -> Result<Self> {
@@ -72,9 +77,15 @@ impl<R: NativeRead> RowgroupSource<R> {
         Ok(Self { inner: culprit_read::FrozenSource::new(reader, &request)? })
     }
 }
+fn version(context: &Context) -> SqlServerVersion {
+    SqlServerVersion {
+        edition: u32::try_from(context.activity.edition).unwrap_or_default(),
+        major: context.activity.major,
+    }
+}
+
 fn require_owner(context: &Context, target: &MssqlColumnstoreTarget) -> Result<()> {
-    let activity = &context.activity;
-    if !(activity.major >= 13 || matches!(activity.edition, 5 | 8)) {
+    if !columnstore_rowgroups::available(version(context), ReadRoute::Selected) {
         return Err(Error::new(ErrorCode::Unsupported, culprit_core::t!("collection.unsupported")));
     }
     if !context.is_qualified()
@@ -88,15 +99,31 @@ fn require_owner(context: &Context, target: &MssqlColumnstoreTarget) -> Result<(
     }
     Ok(())
 }
+fn acquire_context(owner: &Context, until: String) -> Result<NativeReadContext> {
+    Ok(NativeReadContext {
+        target: owner.activity.database.clone().into(),
+        partition: owner.source_partition()?,
+        observed_from: owner.activity.at.clone(),
+        observed_until: until,
+        database_writable: owner.activity.writable,
+    })
+}
+
 #[async_trait::async_trait]
 impl<R: NativeRead> culprit_read::ObservationReader for RowgroupReader<R> {
     async fn observe(&mut self, request: &CollectionRequest) -> Result<culprit_read::FrozenObservation> {
         let before = Context::read(&mut self.io, &self.host, self.port).await?;
         require_owner(&before, &self.target)?;
         let selected = native::target(&mut self.io, &self.target).await?;
-        if ObservationBounds::new(&before.activity.at, &selected.observed_at).is_none() {
-            return Err(CollectionStop::SourceChanged.error());
-        }
+        let selected_target = native::selected_target(&self.target, selected.probe.target.schema.clone())?;
+        let initial_context = acquire_context(&before, selected.observed_at.clone())?;
+        ColumnstoreWitness::bind(
+            version(&before),
+            read_contract::context(&initial_context)?,
+            before.database_id,
+            &selected_target,
+            selected.probe.clone(),
+        )?;
         if before.activity.edition == crate::probe::ENGINE_EDITION_AZURE_SQL_DATABASE {
             crate::resources::admit_resources(&mut self.io).await
         } else {
@@ -106,29 +133,27 @@ impl<R: NativeRead> culprit_read::ObservationReader for RowgroupReader<R> {
         let limit = request.budget.max_snapshot_rows;
         let points = native::read(&mut self.io, &self.target, selected.index_type, limit).await?;
         let (until, _) = state::clock(&mut self.io).await?;
-        let bounds = ObservationBounds::new(&selected.observed_at, &until)
+        let context = acquire_context(&before, until)?;
+        let witness = ColumnstoreWitness::bind(
+            version(&before),
+            read_contract::context(&context)?,
+            before.database_id,
+            &selected_target,
+            selected.probe.clone(),
+        )?;
+        let native_rows = points.iter().map(native::Point::declared).collect::<Result<Vec<_>>>()?;
+        let bounds = ObservationBounds::new(&selected.observed_at, &context.observed_until)
             .ok_or_else(|| CollectionStop::SourceChanged.error())?;
-        if points.iter().any(|point| !bounds.contains(&point.observed_at)) {
+        if native_rows.iter().any(|row| !bounds.contains(row.observed_at.as_str())) {
             return Err(CollectionStop::SourceChanged.error());
         }
-        let context = NativeReadContext {
-            target: before.activity.database.clone().into(),
-            partition: before.source_partition()?,
-            observed_from: before.activity.at.clone(),
-            observed_until: until,
-            database_writable: before.activity.writable,
-        };
-        let mut records =
-            points.into_iter().map(|point| point.bind(&context, &self.target)).collect::<Result<Vec<_>>>()?;
-        let mut keys = BTreeSet::new();
-        if !records
-            .iter()
-            .all(|record| matches!(record, TelemetryRecord::Operational(row) if keys.insert(row.key.clone())))
-        {
-            return Err(invalid_data());
-        }
-        let complete = records.len() <= limit as usize;
-        records.truncate(limit as usize);
+        let retained = witness.retained_prefix(&native_rows, limit)?.len();
+        let complete = retained == points.len();
+        let records = points
+            .into_iter()
+            .take(retained)
+            .map(|point| point.bind(&context, &self.target))
+            .collect::<Result<Vec<_>>>()?;
         let mut coverage =
             StateSourceCoverage::observed(MSSQL_COLUMNSTORE_ROWGROUPS_SOURCE.into(), records.len() as u32, complete);
         if !complete {
@@ -158,24 +183,28 @@ impl<R: NativeRead> culprit_read::ObservationReader for RowgroupReader<R> {
             JsonSizeError::LimitExceeded => CollectionStop::ByteLimit.error(),
             JsonSizeError::Serialization => invalid_data(),
         })?;
-        self.original = Some((before, selected));
+        self.original = Some((before, selected, witness));
         Ok(culprit_read::FrozenObservation { description, records })
     }
     async fn verify(&mut self, description: &CollectionDescription) -> Result<bool> {
-        let (before, selected) = self.original.as_ref().ok_or_else(invalid_data)?;
+        let (before, selected, witness) = self.original.as_ref().ok_or_else(invalid_data)?;
         let final_target = native::target(&mut self.io, &self.target).await?;
         let until = &description.observation.snapshot().ok_or_else(invalid_data)?.observed_until;
         if final_target.index_type != selected.index_type
+            || final_target.probe.target != selected.probe.target
             || ObservationBounds::new(until, &final_target.observed_at).is_none()
         {
             return Ok(false);
         }
         let after = before.recheck(&mut self.io, &self.host, self.port).await?;
         require_owner(&after, &self.target)?;
-        Ok(before.same_source(&after)
-            && before.database_wide == after.database_wide
-            && before.completed(&after).is_ok()
-            && ObservationBounds::new(&final_target.observed_at, &after.activity.at).is_some())
+        if !before.same_source(&after) || before.database_wide != after.database_wide {
+            return Ok(false);
+        }
+        let Ok(completed) = before.completed(&after) else {
+            return Ok(false);
+        };
+        Ok(witness.recheck(&final_target.probe, &read_contract::context(&completed)?, version(&after)).is_ok())
     }
     fn query_count(&self) -> u32 {
         self.io.queries()

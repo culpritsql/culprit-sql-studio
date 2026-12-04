@@ -1,45 +1,42 @@
 //! One native aggregate supplies the original active subset and the independent all-retained population.
 use super::*;
 use crate::read::{database_writable, optional_text};
-use culprit_core::{Error, ErrorCode, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::Counter;
+use culprit_mssql_knowledge::suspect_pages::{READ, SuspectPageRow};
 
-const POINT: &str = "CONVERT(varchar(40),SYSUTCDATETIME(),127)+N'Z' AS observed_at,DB_ID() AS native_database_id,DB_NAME() AS database_name,CONVERT(nvarchar(60),DATABASEPROPERTYEX(DB_NAME(),N'Updateability')) AS updateability";
 pub(super) fn query() -> String {
-    // Dynamic compilation catches absent/hidden system metadata in this same dispatch, not a retry.
-    // The documented table retains at most1000 rows and is editable; this is neither complete error history
-    // nor a CPU-work guarantee. All table work stays under the existing native read deadline.
-    let statement = super::serial_select(&format!(
-        "SELECT /* culprit */ {POINT},0 AS native_error,COUNT_BIG(CASE WHEN event_type IN(1,2,3) THEN 1 END) AS count,COUNT_BIG(*) AS retained_rows,CONVERT(varchar(30),MAX(CASE WHEN event_type IN(1,2,3) THEN last_update_date END),126) AS last_native_at FROM msdb.dbo.suspect_pages WHERE database_id=DB_ID()"
-    )).replace('\'', "''");
-    let unavailable = super::serial_select(&format!(
-        "SELECT /* culprit */ {POINT},ERROR_NUMBER() AS native_error,CAST(NULL AS bigint) AS count,CAST(NULL AS bigint) AS retained_rows,CAST(NULL AS varchar(30)) AS last_native_at"
-    ));
-    format!(
-        "BEGIN TRY EXEC /* culprit */ sys.sp_executesql N'{statement}'; END TRY BEGIN CATCH IF ERROR_NUMBER() NOT IN(207,208,229,297,300,916) THROW; {unavailable}; END CATCH;"
-    )
+    READ.query.to_owned()
 }
+
 pub(super) fn decode(rows: &[crate::value::Rec]) -> Result<SuspectPages> {
     let [row] = rows else { return Err(invalid_data()) };
-    match integer(row, "native_error")? {
-        0 => {}
-        207 | 208 => return Err(unavailable(ErrorCode::Unsupported)),
-        229 | 297 | 300 | 916 => return Err(unavailable(ErrorCode::PermissionDenied)),
-        _ => return Err(invalid_data()),
-    }
-    let point = MssqlSuspectPageHistory {
-        database: text(row, "database_name")?,
-        native_database_id: integer(row, "native_database_id")?.to_string(),
-        observed_at: canonical_time(&text(row, "observed_at")?)?,
-        database_writable: database_writable(row)?,
-        count: integer(row, "count")?.to_string(),
-        retained_rows: integer(row, "retained_rows")?.to_string(),
-        last_reported_time_without_offset: optional_text(row, "last_native_at")?,
-        reset: culprit_core::ResetMarker::Unknown,
+    let code = integer(row, "native_error")?;
+    let point = if code == 0 {
+        Some(SuspectPageRow {
+            database: text(row, "database_name")?,
+            native_database_id: integer(row, "native_database_id")?.try_into().map_err(|_| invalid_data())?,
+            database_writable: database_writable(row)?,
+            active_rows: Counter::new(integer(row, "count")?.try_into().map_err(|_| invalid_data())?),
+            retained_rows: Counter::new(integer(row, "retained_rows")?.try_into().map_err(|_| invalid_data())?),
+            last_reported_time_without_offset: optional_text(row, "last_native_at")?,
+        })
+    } else {
+        None
     };
-    point.is_valid().then_some(point).ok_or_else(invalid_data)
-}
-fn unavailable(code: ErrorCode) -> Error {
-    Error::new(code, culprit_core::t!("view.suspect_pages.unavailable"))
+    let point = SuspectPageRow::from_batch(code, point).map_err(|error| {
+        if CollectionStop::from_error(&error) == CollectionStop::InvalidPage { invalid_data() } else { error }
+    })?;
+    Ok(MssqlSuspectPageHistory {
+        database: point.database,
+        native_database_id: point.native_database_id.to_string(),
+        observed_at: canonical_time(&text(row, "observed_at")?)?,
+        database_writable: point.database_writable,
+        count: point.active_rows.get().to_string(),
+        retained_rows: point.retained_rows.get().to_string(),
+        last_reported_time_without_offset: point.last_reported_time_without_offset,
+        reset: culprit_core::ResetMarker::Unknown,
+    })
 }
 
 #[cfg(test)]

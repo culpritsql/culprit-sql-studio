@@ -170,14 +170,9 @@ async fn one_native_decoder_preserves_all_azure_fields_and_exact_msdb_numeric_un
         let points = read(&mut io, &authority, &metadata, 64).await.unwrap();
         assert_eq!(io.inner.calls[1].limit, 65);
         assert!(matches!(io.inner.calls[1].parameters[0], Parameter::Integer(65)));
-        let context = NativeReadContext {
-            target: authority.database().into(),
-            partition: authority.partition().unwrap(),
-            observed_from: authority.at().into(),
-            observed_until: "2020-01-01T06:00:01Z".into(),
-            database_writable: Some(true),
-        };
-        points[0].validate(&context, &metadata.scope).unwrap();
+        let witness = metadata.witness(&authority, authority.at(), "2020-01-01T06:00:01Z").unwrap();
+        let declared = [points[0].declared().unwrap()];
+        assert_eq!(witness.retained_prefix(&declared, 64).unwrap(), &declared);
         match &points[0].record {
             MssqlBackupRecord::AzureSqlDatabase(row) => {
                 assert_eq!(row.logical_database_id, DATABASE);
@@ -254,7 +249,7 @@ async fn actual_layout_and_deployment_facts_control_availability_without_reading
         );
         let mut io = reader(vec![Ok(vec![row])]);
         let metadata = metadata(&mut io, &azure).await.unwrap();
-        assert!(metadata.unavailable().is_some());
+        assert!(metadata.witness(&azure, azure.at(), &metadata.observed_at).unwrap().require_layout().is_err());
         assert_eq!(metadata.scope.hyperscale, if tier == Some("Hyperscale") { Some(true) } else { None });
         assert!(read(&mut io, &azure, &metadata, 64).await.is_err());
         assert_eq!(io.queries(), 1);
@@ -262,7 +257,8 @@ async fn actual_layout_and_deployment_facts_control_availability_without_reading
     let local = held(3).await;
     let mut io =
         reader(vec![Ok(vec![replace(&metadata_row(3, "2020-01-01T06:00:00Z"), &[("layout_available", Val::Int(0))])])]);
-    assert!(metadata(&mut io, &local).await.unwrap().unavailable().is_some());
+    let metadata = metadata(&mut io, &local).await.unwrap();
+    assert!(metadata.witness(&local, local.at(), &metadata.observed_at).unwrap().require_layout().is_err());
     assert_eq!(io.queries(), 1);
 }
 #[test]

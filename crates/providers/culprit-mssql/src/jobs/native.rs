@@ -1,8 +1,33 @@
 //! Native capability, body and final checks share the caller's single ReadSession.
 use super::*;
+use culprit_core::facts::mssql::read_contract;
+use culprit_model::{Digest, UtcInstant};
+use culprit_mssql_knowledge::{
+    AzureDatabaseAuthority, SqlServerVersion,
+    agent_jobs::{self, AgentAuthority},
+    declared_read::ReadRoute,
+};
+
+#[derive(Clone, Copy)]
 pub(super) enum ReadSubject<'a> {
     Selected(&'a CollectionSubject),
     Connected,
+}
+
+impl<'a> ReadSubject<'a> {
+    fn selected(self) -> Option<&'a CollectionSubject> {
+        match self {
+            Self::Selected(subject) => Some(subject),
+            Self::Connected => None,
+        }
+    }
+
+    fn route(self) -> ReadRoute {
+        match self {
+            Self::Selected(_) => ReadRoute::Selected,
+            Self::Connected => ReadRoute::OptInScan,
+        }
+    }
 }
 pub(super) async fn capture<R: NativeRead>(
     io: &mut R,
@@ -13,11 +38,16 @@ pub(super) async fn capture<R: NativeRead>(
 ) -> Result<MssqlAgentJobsSnapshot> {
     let platform = crate::instance::observe(io).await?;
     let generation = io.connection_generation();
+    let version =
+        SqlServerVersion { edition: platform.edition.try_into().map_err(|_| invalid_data())?, major: platform.major };
+    if !agent_jobs::available(version, subject.route()) {
+        return Err(unsupported());
+    }
     if platform.edition == 5 {
         if matches!(subject, ReadSubject::Selected(CollectionSubject::Shared { .. })) {
             return Err(unsupported());
         }
-        let read = azure_not_applicable(io, host, port, platform).await?;
+        let read = azure_not_applicable(io, host, port, platform, subject).await?;
         ensure_generation(io, generation)?;
         return Ok(read);
     }
@@ -30,27 +60,18 @@ pub(super) async fn capture<R: NativeRead>(
     if matches!(subject,ReadSubject::Selected(expected) if !expected.accepts(&target)) {
         return Err(CollectionStop::SourceChanged.error());
     }
-    let edition = u32::try_from(before.engine_edition()).map_err(|_| invalid_data())?;
+    let edition = version.edition;
+    let original_authority = instance_authority(&before)?;
+    let partition =
+        SourcePartition::InstanceLocal { member: Some(before.identity.clone()), epoch: Some(before.capture_epoch()?) };
     if edition == 4 {
         let (after, until) = crate::instance::read(io).await?;
         ensure_generation(io, generation)?;
         if before != after {
             return Err(CollectionStop::SourceChanged.error());
         }
-        return not_applicable(
-            target,
-            SourcePartition::InstanceLocal {
-                member: Some(before.identity.clone()),
-                epoch: Some(before.capture_epoch()?),
-            },
-            from,
-            until,
-            edition,
-            before.major,
-        );
-    }
-    if ![2, 3, 8].contains(&edition) {
-        return Err(unsupported());
+        let read = not_applicable(target, partition, from, until, version);
+        return verify_declared(read, subject, original_authority, instance_authority(&after)?);
     }
     crate::resources::admit_instance_resources(io).await.map_err(ReadError::into_error)?;
     let initial = layout::read(io, edition, before.major).await;
@@ -124,10 +145,7 @@ pub(super) async fn capture<R: NativeRead>(
     let read = MssqlAgentJobsSnapshot {
         context: NativeReadContext {
             target,
-            partition: SourcePartition::InstanceLocal {
-                member: Some(before.identity.clone()),
-                epoch: Some(before.capture_epoch()?),
-            },
+            partition,
             database_writable: None,
             observed_from: from,
             observed_until: until,
@@ -136,7 +154,39 @@ pub(super) async fn capture<R: NativeRead>(
         sources,
         observations: rows,
     };
-    read.is_valid_read(true).then_some(read).ok_or_else(invalid_data)
+    verify_declared(read, subject, original_authority, instance_authority(&after)?)
+}
+
+fn instance_authority(owner: &crate::instance::Context) -> Result<AgentAuthority> {
+    Ok(AgentAuthority::Instance {
+        member: read_contract::shared(&owner.identity),
+        epoch: Digest::parse(&owner.capture_epoch()?)?,
+    })
+}
+
+fn azure_authority(database: &culprit_core::DatabaseIdentity, physical_guid: String) -> Result<AgentAuthority> {
+    Ok(AgentAuthority::AzureDatabase {
+        database: AzureDatabaseAuthority {
+            logical_guid: database.incarnation.clone().ok_or_else(invalid_data)?,
+            physical_guid,
+        },
+    })
+}
+
+fn verify_declared(
+    read: MssqlAgentJobsSnapshot,
+    subject: ReadSubject<'_>,
+    original: AgentAuthority,
+    current: AgentAuthority,
+) -> Result<MssqlAgentJobsSnapshot> {
+    let witness = read.bind_declared(original, subject.selected())?;
+    witness.recheck(
+        &read_contract::context(&read.context)?,
+        &current,
+        SqlServerVersion { edition: read.metadata.engine_edition, major: read.metadata.major_version },
+        &UtcInstant::parse(&read.context.observed_until)?,
+    )?;
+    Ok(read)
 }
 
 fn same_layout(before: &MssqlAgentJobsMetadata, after: &MssqlAgentJobsMetadata) -> bool {
@@ -163,9 +213,9 @@ impl Family {
     }
     fn source(self) -> &'static str {
         match self {
-            Self::Jobs => MSSQL_AGENT_JOBS_SOURCE,
-            Self::Steps => MSSQL_AGENT_STEPS_SOURCE,
-            Self::History => MSSQL_AGENT_HISTORY_SOURCE,
+            Self::Jobs => agent_jobs::JOBS,
+            Self::Steps => agent_jobs::STEPS,
+            Self::History => agent_jobs::HISTORY,
         }
     }
     fn limit(self) -> u32 {
@@ -297,7 +347,7 @@ async fn read_context<R: NativeRead>(
         Err(error) => return Ok(ContextRead::Failed(error.code)),
     };
     rows.push(culprit_core::Observation::sample(
-        MSSQL_AGENT_CONTEXT_SOURCE,
+        agent_jobs::CONTEXT,
         point.key()?,
         culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
             culprit_core::facts::MssqlFact::MssqlAgentContext(Box::new(point.clone())),
@@ -319,7 +369,7 @@ fn context_coverage(
             .chain(metadata.capability(MssqlAgentObject::Services))
             .any(|capability| capability.access == MssqlAgentAccess::PermissionDenied);
         return StateSourceCoverage::unavailable(
-            MSSQL_AGENT_CONTEXT_SOURCE.into(),
+            agent_jobs::CONTEXT.into(),
             error.unwrap_or(if denied { ErrorCode::PermissionDenied } else { ErrorCode::Unsupported }),
             None,
         );
@@ -336,7 +386,7 @@ fn context_coverage(
                 && before.session == after.session
         })
         && metadata.recheck == MssqlAgentMetadataRecheck::Unchanged;
-    let mut outcome = StateSourceCoverage::observed(MSSQL_AGENT_CONTEXT_SOURCE.into(), count, complete);
+    let mut outcome = StateSourceCoverage::observed(agent_jobs::CONTEXT.into(), count, complete);
     outcome.error_code = error;
     outcome
 }
@@ -355,6 +405,7 @@ async fn azure_not_applicable<R: NativeRead>(
     host: &str,
     port: u16,
     before: crate::instance::Observation,
+    subject: ReadSubject<'_>,
 ) -> Result<MssqlAgentJobsSnapshot> {
     let (database, physical) = crate::telemetry::query_history_identity(io, host, port).await?;
     let (after_database, after_physical) = crate::telemetry::query_history_identity(io, host, port).await?;
@@ -366,17 +417,20 @@ async fn azure_not_applicable<R: NativeRead>(
     {
         return Err(CollectionStop::SourceChanged.error());
     }
-    not_applicable(database.into(), SourcePartition::Target, before.observed_at, after.observed_at, 5, before.major)
+    let original = azure_authority(&database, physical)?;
+    let current = azure_authority(&after_database, after_physical)?;
+    let version = SqlServerVersion { edition: 5, major: before.major };
+    let read = not_applicable(database.into(), SourcePartition::Target, before.observed_at, after.observed_at, version);
+    verify_declared(read, subject, original, current)
 }
 fn not_applicable(
     target: CollectionTarget,
     partition: SourcePartition,
     from: String,
     until: String,
-    edition: u32,
-    major: u32,
-) -> Result<MssqlAgentJobsSnapshot> {
-    let read = MssqlAgentJobsSnapshot {
+    version: SqlServerVersion,
+) -> MssqlAgentJobsSnapshot {
+    MssqlAgentJobsSnapshot {
         context: NativeReadContext {
             target,
             partition,
@@ -384,14 +438,13 @@ fn not_applicable(
             observed_from: from,
             observed_until: until,
         },
-        metadata: layout::unavailable(edition, major, MssqlAgentAccess::NotApplicable),
-        sources: MSSQL_AGENT_SOURCES
+        metadata: layout::unavailable(version.edition, version.major, MssqlAgentAccess::NotApplicable),
+        sources: agent_jobs::SOURCES
             .into_iter()
             .map(|source| StateSourceCoverage::not_applicable(source.into()))
             .collect(),
         observations: vec![],
-    };
-    read.is_valid_read(true).then_some(read).ok_or_else(invalid_data)
+    }
 }
 
 fn ensure_generation<R: NativeRead>(io: &R, original: Option<u64>) -> Result<()> {

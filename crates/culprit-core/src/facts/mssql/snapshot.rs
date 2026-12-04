@@ -806,3 +806,6 @@ pub fn set_query_wait_fragments(snapshot: &mut Snapshot, value: Option<Box<Recor
         value.map(MssqlFact::QueryWaitFragments),
     );
 }
+
+#[path = "read_contract.rs"]
+pub mod read_contract;

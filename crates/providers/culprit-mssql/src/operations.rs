@@ -93,12 +93,19 @@ async fn collect_with<R: crate::read::NativeRead>(
     snapshot: &mut Snapshot,
 ) {
     use culprit_core::telemetry::*;
+    let version = culprit_mssql_knowledge::SqlServerVersion {
+        edition: u32::try_from(probe.engine_edition).unwrap_or_default(),
+        major: probe.major,
+    };
     let started = std::time::SystemTime::now();
     let mut coverage = Coverage::default();
     let mut staged = Vec::new();
     let mut stopped: Option<culprit_core::Error> = None;
     for kind in native::Kind::SCAN {
-        if kind == native::Kind::SuspectPages && probe.is_azure_sql_database() {
+        if kind == native::Kind::SuspectPages
+            && !culprit_mssql_knowledge::suspect_pages::READ
+                .available_on(version, culprit_mssql_knowledge::declared_read::ReadRoute::Scan)
+        {
             coverage
                 .not_applicable(kind.source(), culprit_core::message!("provider.mssql.suspect_pages.not_applicable"));
             continue;
@@ -114,16 +121,11 @@ async fn collect_with<R: crate::read::NativeRead>(
         }
         staged.push((kind, result));
     }
-    let shutdown = reader.close().await;
+    let shutdown = culprit_protocol::SettledSession::settle_session(&mut crate::read::ReadSettlement(reader)).await;
     let mut points = Vec::new();
     let mut sources = Vec::new();
     for (kind, result) in staged {
-        let result = if shutdown == SourceShutdown::Unconfirmed {
-            Err(CollectionStop::CancellationUnconfirmed.error())
-        } else {
-            result
-        }
-        .map_err(|error| {
+        let result = culprit_protocol::confirm_shutdown(shutdown, result).map_err(|error| {
             if error.code == culprit_core::ErrorCode::PermissionDenied {
                 error.with_hint(probe.grant_hint())
             } else {
@@ -133,7 +135,7 @@ async fn collect_with<R: crate::read::NativeRead>(
         if kind == native::Kind::SuspectPages {
             culprit_core::facts::mssql::set_suspect_pages(
                 snapshot,
-                retain_suspect_pages(&target, &result, started, shutdown == SourceShutdown::Quiescent),
+                settled_suspect_pages(&target, &result, started, shutdown),
             );
         }
         if StorageRead::recognizes(kind.source().name) {
@@ -158,7 +160,7 @@ async fn collect_with<R: crate::read::NativeRead>(
             context,
             sources,
             observations: points,
-            read_complete: shutdown == SourceShutdown::Quiescent,
+            read_complete: shutdown == culprit_protocol::SourceShutdown::Quiescent,
         };
         read.is_valid().then_some(read).ok_or_else(|| CollectionStop::InvalidPage.error())
     });
@@ -199,11 +201,11 @@ async fn read_kind<R: crate::read::NativeRead>(
 mod tests;
 
 // Source failure remains independent of the other operation families; native positive clocks come from the row.
-fn retain_suspect_pages(
+fn settled_suspect_pages(
     target: &culprit_core::telemetry::CollectionTarget,
     result: &culprit_core::Result<(native::Facts, Vec<culprit_core::Observation>)>,
     started: std::time::SystemTime,
-    settled: bool,
+    shutdown: culprit_protocol::SourceShutdown,
 ) -> Option<Box<culprit_core::telemetry::SuspectPageHistoryRead>> {
     use culprit_core::telemetry::*;
     let (source, observation, context) = match result {
@@ -236,7 +238,9 @@ fn retain_suspect_pages(
         context: context.ok()?,
         source,
         observation,
-        read_complete: settled && result.as_ref().err().is_none_or(|error| !crate::read::stops_remaining_reads(error)),
+        read_complete: shutdown == culprit_protocol::SourceShutdown::Quiescent
+            && result.as_ref().err().is_none_or(|error| !crate::read::stops_remaining_reads(error)),
     };
-    read.is_valid().then_some(Box::new(read))
+    read.declared_scan().ok()?;
+    Some(Box::new(read))
 }
