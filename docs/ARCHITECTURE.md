@@ -32,6 +32,32 @@ Generic code takes a fact from an admitted profile or an owner contribution. Por
 interpret captured evidence. A native plan companion stays attached to its own owner and is admitted
 with the plan. A section or wording recipe carries the evidence or arguments needed for presentation.
 
+### Native service graph
+
+The final graph gives each service the smallest contract it needs. Each of these five services is
+Core-free in production, including through default features, optional dependencies and target-specific
+dependencies. The native host supplies owner registrations, credentials and adapters at composition.
+
+| Service | Boundary |
+|---|---|
+| Collector | Schedules and settles admitted captures, owns the outbox and publishes through injected writer interfaces. |
+| Evidence | Owns durable capture shapes, receipts, read registrations and exact-original verification. |
+| Checks | Runs generic scan, refinement and presentation over Check Kit contracts and supplied owner contributions. |
+| Synthesis | Interprets authenticated retained inputs through the same analysis contracts as live scans. |
+| Warehouse | Selects authenticated readback, assembles replay inputs and serves read-only views. |
+
+Core assembles native owner knowledge. Owner providers also use their own knowledge. Read-only
+adapters expose typed options and read factories through Evidence's
+[`ReadRegistration`](../crates/culprit-evidence/src/adapter_registration.rs); the native host selects
+writers separately, with the adapters' `write` features. The browser links only portable owner code.
+The [final graph check](../dev/check-boundaries.py) validates default, featureless, all-feature and
+all-target dependency selections. The [warehouse read check](../dev/warehouse-read-boundary.py)
+also verifies reader and writer compositions directly from manifests.
+
+At the pre-service checkpoint `75785aeb0`, all five service manifests still declare Core. That
+checkpoint proves the portable cut and the read/write feature split. The service cuts must merge
+before the final graph check can prove the table above.
+
 ## Extending native telemetry
 
 A provider registers each collectable dataset or focused read in its recipe catalog. `culprit collect collections <connection>` reads the selected registration from saved metadata. `culprit collect once` resolves named snapshots from those same recipes. Focused requests require their original receipt and execution scope.
@@ -46,6 +72,7 @@ An engine module in `culprit-core/src/local_capture_analysis/` declares each off
 | [`culprit-portable-roster`](../crates/culprit-portable-roster), [`crates/engines`](../crates/engines) | Shipped portable registrations and owner crates. PostgreSQL and YugabyteDB share a family crate for shared portable policy. |
 | [`culprit-plans`](../crates/culprit-plans), [`culprit-wasm`](../crates/culprit-wasm) | Registered plan, deadlock and event readers, generic plan analysis and explicit-clock exports. WASM exposes the plan operations to the browser. |
 | [`culprit-protocol`](../crates/culprit-protocol), [`culprit-read`](../crates/culprit-read), [`culprit-pgwire`](../crates/culprit-pgwire) | Typed capture contracts, bounded delivery and settlement, and shared PostgreSQL wire transport. |
+| [`culprit-admission`](../crates/culprit-admission), [`culprit-auth`](../crates/culprit-auth) | Typed admission at saved and live boundaries, and credential contracts injected by a host. |
 | [`culprit-core`](../crates/culprit-core) | Native composition and the model, provider interfaces and evidence contracts still being moved to their owners. |
 | [`Database providers`](../crates/providers), [`culprit-querylog`](../crates/culprit-querylog) | Source sessions and read-only acquisition. Query Log reads existing application logs and groups statements over the logs' own period. |
 | [`culprit-check-kit`](../crates/culprit-check-kit), [`culprit-checks`](../crates/culprit-checks), [`culprit-synthesis`](../crates/culprit-synthesis) | Check and section contracts, scan analysis and report views, and reconstruction of reports from retained evidence. |
@@ -59,6 +86,12 @@ shipped defaults include `auth-aws` and `auth-azure`; a build without them keeps
 injection contracts and registers no corresponding built-in adapter. Disabled native profile kinds are refused
 when configuration is decoded. An unresolved bundled RDS certificate marker also refuses before credential or
 native acquisition; an explicit certificate file remains its own input.
+
+PostgreSQL partitions snapshot acquisition into concurrent workload, schema, settings and optional
+shared-resource reads under one application scope. MySQL and MariaDB keep the metadata reads in sequence
+on the scan's native owner to limit source pressure. In both paths, each read settles before its data
+becomes evidence. [PostgreSQL collection](../crates/providers/culprit-postgres/src/collect.rs)
+[MySQL collection](../crates/providers/culprit-mysql/src/collect.rs)
 
 ### Workspace services
 
@@ -1095,7 +1128,7 @@ An extension cannot replace a built-in check ID.
 
 ### Refinement decisions
 
-The 26 built-in policies live in focused modules under `culprit-checks/src/refine/`. Each selects a structured
+The built-in policies are listed by the pipeline and live in `culprit-checks/src/refine/`. Each selects a structured
 decision from the evidence before applying semantic state and composing its explanation. Detectors attach the
 cross-finding facts they establish to `Finding::facts`: column lists, a recorded plan transition, lock waits and
 write measurements. Human titles, metric labels and sentences do not identify those facts. Wording-only rules have
@@ -1359,17 +1392,18 @@ request. Window destruction retires its search too; other windows and CLI search
 Implemented provider coverage is indexed in [Engine parity](parity.md). The unimplemented
 [Oracle provider design](design/oracle-provider.md) is maintained separately from supported-provider documentation.
 
-- **A check**: write `<name>_info()`, its decide and render functions in a file of its own in the area's directory under
-  `checks/` (declared in the area's `mod.rs`), declare its type with `check!`, add it to the area's `CHECKS` list, give each finding a stable id, follow the evidence rules, and test it on a fixture (`fixtures/*-demo.json`)
-  for the case it should flag and the cases it must not.
+- **A check** goes with its evidence owner. Generic checks live under `culprit-checks/src/checks/`.
+  Engine checks belong in the engine's knowledge crate and contribute a [Check Kit declaration](../crates/culprit-check-kit/src/check.rs).
+  Pin its stable finding ID, positive evidence and false-flag controls.
 - **A refine rule**: a `Refine` implementation in the appropriate `refine/` module, listed in `rules()`. Select its
   evidence and outcome first, apply state, then render prose; return the decisions from `refine_traced`. Test both
   the relationship and the incomplete evidence that must leave separate findings.
 - **A prepare step**: a function `fn(&mut Snapshot)` listed in `pipeline.rs::preparation()`. It corrects only what the
   data contradicts (a plan older than its table), never to hide a problem.
-- **A source**: declare it in the provider's `src/sources.rs` (and its `ALL` list), read it through `Coverage::read`
-  (SQL Server: `sources::read`, for its driver's errors), fill the snapshot's fields (`None` for what the engine
-  doesn't keep), and follow the source rules above.
+- **A source** has one stable ID. Put the declaration, SQL, typed rows and interpretation in the
+  owner's knowledge crate. The provider binds acquisition and projects the owner declaration into
+  its source inventory. The [source-catalog check](../dev/check-source-catalog.py) validates the
+  inventory. Keep unavailable counters as `None`.
 - **A provider**: implement `culprit_core::Provider` in a crate, add it to `culprit-workspace/src/registry.rs` behind a
   cargo feature; an embedding application can also supply one at runtime with `Workspace::with_provider`.
 - **At runtime, without forking**: give `Workspace::open(roster)` the host's `Arc<Roster>`, then register a check with
@@ -1394,9 +1428,9 @@ that an authored edit in generic plan code appears in the touchpoint count.
 | Phase 16.6 measure | Evidence and scope |
 |---|---|
 | New read | The historical MySQL Event Scheduler landing (`a7befddfa`) changed 120 files, including 21 provider files and 13 generated UI files. It bundled other native configuration reads, so 120 is the landing's scope. Recount a single read after the owner switch by listing authored files for the declaration, typed rows, projection, wording and tests. |
-| Engine names outside the owner | At `20a22b069`, 134 tracked Rust or TypeScript source files contain the entire word “ClickHouse” outside its owner and provider directories. The count excludes generated files and test paths, includes comments and may include inline tests. Generic Plans has zero such files. The portable proof adds the new owner at one authored location outside its directory. |
-| New store | The plan records about 14 touchpoints across seven crates plus the UI in the earlier design. Adapter cut `4eba0bdd7` touched 51 files across four backends and the registration contract, including 14 in ClickHouse and 26 in ADX. Measure a new backend after read and write composition both consume registrations. |
-| One-line knowledge edit | At `20a22b069`, 34 other packages are possible reverse dependents of the SQL Server knowledge crate in the tracked normal/build dependency declarations, counting optional and target-specific entries. Plans and WASM are outside the closure. A warm build on the assembled graph is needed to measure actual rebuilds by feature set and elapsed time. |
+| Engine names outside the owner | At `75785aeb0`, the production scanner finds zero sites in Plans, Model, Protocol and Check Kit. The five service counts at that checkpoint are Checks 1,979, Collector 1,874, Evidence 174, Synthesis 790 and Warehouse 52. Re-run the final source rule after the service cuts. |
+| New store | The adapter cut `4eba0bdd7` touched 51 files across four backends and the registration contract, including 14 in ClickHouse and 26 in ADX. On the final graph a backend supplies the Evidence read factory and optional CLI assets, and the host selects any writer separately. A measured new backend is still pending. |
+| One-line knowledge edit | At `75785aeb0`, 25 other workspace packages can reach SQL Server knowledge through declared normal or build edges, including optional and target-specific edges. Plans and WASM are outside that closure. Actual warm rebuilds by feature set and elapsed time still need to be measured on the assembled graph. |
 
 ## Why this shape
 

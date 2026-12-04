@@ -217,9 +217,10 @@ the database resource/incident picker intentionally cannot substitute for that m
 | Engine service configuration | Compose credentials, provider registry, recovery adapter, destination and probes |
 
 Additional sources implement the existing provider/telemetry contracts. Additional recovery or analytical adapters
-implement their respective interfaces; they do not acquire database connections. Interactive analysis still consumes
-`Snapshot` through the existing pure analysis pipeline. Reading archived telemetry back into a Culprit report is a
-separate consumer; Desktop archive connections use that read-only service rather than the collector runtime.
+implement their respective interfaces. The source's owner declares the read and its typed evidence, and the provider
+acquires it. The host installs the adapter's Evidence read registration for archive reads and enables `write` only
+for a configured publisher. Desktop archive connections use the read-only Warehouse service. The
+[native service graph](ARCHITECTURE.md#native-service-graph) describes these composition boundaries.
 
 Embedders can read a specifically selected committed capture through
 `culprit_evidence::analytical::evidence::EvidenceReader`; the store crates expose `evidence::AdxReadStore` and

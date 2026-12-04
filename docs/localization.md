@@ -1,33 +1,39 @@
 # Localization
 
 Culprit speaks English, Simplified Chinese, Japanese, Korean, Russian, German, Spanish, French and Portuguese. Every word it shows (the app's buttons and headings, each finding's
-title, summary, fix and verify steps, metric labels, notes) comes from a **language catalog**: one JSON file per language
-in [`locales/`](../locales).
+title, summary, fix and verify steps, metric labels, notes) comes from a **language catalog**.
+The source is the owner fragments and the [locale metadata](../crates/culprit-model/locales/metadata).
+[`dev/catalog-owners.toml`](../dev/catalog-owners.toml) assigns each English key to one owner and
+lists the fragment directories.
 
 ## Adding a language
 
-1. Copy `locales/en.json` to `locales/<code>.json`, using a canonical BCP 47 tag (`it`, `pt-BR`, `zh-Hans`,
-   `sr-Latn-RS`). Tags are case sensitive; `pt-br` is not canonical.
-2. Fill in `_meta`:
+1. Add `crates/culprit-model/locales/metadata/<code>.json`, using a canonical BCP 47 tag
+   (`it`, `pt-BR`, `zh-Hans`, `sr-Latn-RS`). Use the same tag in each owner directory in
+   `dev/catalog-owners.toml`. A fragment can start as `{"_meta": {}}`.
+2. Fill in the central metadata file:
    - `name`: the language's name for itself (`Italiano`);
    - `english_name`: its name in English (`Italian`);
    - `plural`: the CLDR cardinal rule locale (`it`, `fr`, `pl`, `ar`, `pt-PT`); the shared CLDR data supplies its rules;
    - `direction`: `ltr` or `rtl`;
    - `decimal` and `group`: the decimal and thousands separators (`","` and `"."` in German; `","` and a narrow
      no-break space in French).
-3. Translate the values. Leave out any you haven't translated yet: those messages read in English.
-4. Run `bun test src/lib/catalogs.test.ts` in `app/` (or `cargo test -p culprit-core --lib i18n`). It checks that every
-   message reads, that no key is one English lacks, and that each uses the same arguments as English.
+3. Use `todo` and `add` below to translate messages. Missing translations read in English.
+4. Run `python3 dev/catalog.py bundle --write`, the ownership check below and
+   `bun test src/lib/catalogs.test.ts` in `app/`. Run `cargo test --locked -p culprit-model --lib i18n`
+   for the native catalog checks.
 
 To translate in batches, or to catch up after English gains messages, `dev/catalog.py` does the bookkeeping:
 
 ```sh
 python3 dev/catalog.py status                 # how much of English each language says
 python3 dev/catalog.py todo it ui.editor. > todo.json   # what Italian lacks (optionally under a prefix), as {key: English}
-python3 dev/catalog.py add it todo.json       # after translating the values in place: into locales/it.json, sorted
+python3 dev/catalog.py add it todo.json       # import the translated batch into the owner fragments
 python3 dev/catalog.py prune it               # drop messages English no longer has, or whose arguments English changed
 python3 dev/catalog.py stale it               # translations whose reviewed English changed, even with the same arguments
 python3 dev/catalog.py stale --check           # fail if any translation needs source review
+python3 dev/catalog.py bundle --write          # refresh the assembled native and UI projections
+python3 -B dev/catalog.py ownership --check   # check fragments, projections and browser key ownership
 ```
 
 A language's terminology (how it says "index", "wait", "scan", "finding"; formal or informal address) is kept in
@@ -40,7 +46,8 @@ the submitted keys' fingerprints in the language catalog. A manually authored ba
 against the current English. `review <code>` records a review of the entire catalog; use it only after reviewing every
 message. `track <code>` bootstraps older catalogs from Git history without marking old translations as current.
 
-The build embeds every language. Rust includes the complete catalogs; the app includes UI/common messages and keys
+The native build embeds all locales when its locale feature is enabled. The standalone WASM build embeds
+its selected English keys. The app includes UI/common messages and keys
 referenced by frontend code or generated engine facts. Backend prose arrives already rendered by Rust. Contributor
 fingerprints are excluded from runtime assets. Nothing loads a catalog from disk at runtime, and the bundle check
 verifies each language's selected messages in the built app.

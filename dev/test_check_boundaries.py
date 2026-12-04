@@ -514,13 +514,19 @@ class DependencyBoundaryTests(unittest.TestCase):
         def resolved(command, **_):
             self.assertIn("--all-features", command)
             self.assertEqual(command[command.index("--target") + 1], "all")
-            self.assertEqual(command[command.index("--edges") + 1], "normal,build")
             if "--invert" in command:
+                self.assertEqual(command[command.index("--edges") + 1], "normal,build")
                 self.assertIn("--workspace", command)
                 self.assertEqual(command[command.index("--depth") + 1], "1")
                 packages = ("culprit-mssql", *consumers)
             else:
                 package = command[command.index("--package") + 1]
+                edges = command[command.index("--edges") + 1]
+                if package == "culprit-check-kit":
+                    self.assertIn(edges, {"normal,build", "normal,build,dev"})
+                else:
+                    include_dev = package in {"culprit-admission", "culprit-protocol", "culprit-read"}
+                    self.assertEqual(edges, "normal,build,dev" if include_dev else "normal,build")
                 packages = (package, *dependencies.get(package, ()))
             return subprocess.CompletedProcess(command, 0, stdout="\n".join(f"{name} v0.1.0" for name in packages))
 
@@ -565,7 +571,7 @@ class DependencyBoundaryTests(unittest.TestCase):
     def test_foundations_allow_the_lower_layers(self):
         graphs = {
             "culprit-model": ("serde",),
-            "culprit-protocol": ("culprit-model", "culprit-plans"),
+            "culprit-protocol": ("culprit-model",),
             "culprit-check-kit": ("culprit-model", "culprit-plans", "culprit-protocol"),
             "culprit-mssql": ("culprit-model", "culprit-plans", "culprit-protocol", "culprit-check-kit"),
         }
@@ -677,7 +683,7 @@ class DependencyBoundaryTests(unittest.TestCase):
 
     def test_main_keeps_default_package_and_read_only_adapter_proofs_separate(self):
         calls = []
-        def graph(package, features=None, target=None):
+        def graph(package, features=None, target=None, *, edges="normal,build"):
             calls.append((package, features))
             return {"culprit-collector"} if package in BOUNDARIES.STORES | BOUNDARIES.RECOVERY and features is None else set()
         with patch.object(BOUNDARIES, "dependencies", side_effect=graph), \
@@ -702,7 +708,7 @@ class DependencyBoundaryTests(unittest.TestCase):
         portable_owners.assert_called_once_with()
         plan_manifests.assert_called_once_with()
         narrow_surface.assert_called_once_with()
-        for package in BOUNDARIES.PLAN_DIRECT:
+        for package in BOUNDARIES.PORTABLE_OWNERS:
             self.assertIn((package, BOUNDARIES.ALL_FEATURES), calls)
         read_features.assert_any_call("culprit-app")
         for package in BOUNDARIES.STORES | BOUNDARIES.RECOVERY:
@@ -2568,7 +2574,7 @@ class SecretBoundaryTests(unittest.TestCase):
         holders = BOUNDARIES.verify_secret_holders(root, BOUNDARIES.RustSources(root, strict=True))
         session = Type((root / "crates/culprit-pgwire/src/lib.rs", "read", "ReadSession"))
         reader = Type((root / "crates/providers/culprit-postgres/src/lib.rs", "jobs", "Reader"), (session,))
-        frozen = Type((root / "crates/culprit-read/src/lib.rs", "frozen", "FrozenSource"), (reader,))
+        frozen = Type((root / "crates/culprit-core/src/lib.rs", "read_adapter", "frozen", "FrozenSource"), (reader,))
         self.assertIn(reader, holders)
         self.assertIn(frozen, holders)
 
