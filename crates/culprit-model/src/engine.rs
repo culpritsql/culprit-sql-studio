@@ -12,6 +12,7 @@ use ts_rs::TS;
 /// The saved wire identity. Decoding a tag does not admit its engine.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, TS)]
 #[serde(transparent)]
+// The roster owns this declaration. Keep the type reference free of an automatic export test.
 #[ts(rename = "Engine", type = "Engine")]
 pub struct EngineId(Cow<'static, str>);
 

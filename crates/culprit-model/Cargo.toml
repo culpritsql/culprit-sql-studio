@@ -21,9 +21,13 @@ chrono.workspace = true
 culprit-engine-owners-derive = { path = "engine-owners-derive" }
 icu_locale_core.workspace = true
 serde.workspace = true
-serde_json.workspace = true
+serde_json = { workspace = true, features = ["unbounded_depth"] }
+sha2.workspace = true
 thiserror.workspace = true
 ts-rs.workspace = true
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+stacker = "0.1.25"
 
 [build-dependencies]
 icu_locale_core.workspace = true

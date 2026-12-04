@@ -3,16 +3,12 @@ use crate::{DatabaseIdentity, EngineId, Result};
 use chrono::{DateTime, Utc};
 pub use culprit_model::error_detail::{CollectionStop, OutboxProblem};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use ts_rs::TS;
 
 pub const MAX_NATIVE_FAILURE_OBSERVATIONS: usize = 4096;
 pub use crate::engines::TIMESCALE_FRESHNESS_OPTION;
 
-pub fn digest(bytes: &[u8]) -> String {
-    Sha256::digest(bytes).iter().map(|byte| format!("{byte:02x}")).collect()
-}
-
+pub use culprit_model::plan::digest;
 pub use culprit_model::valid_digest;
 
 #[cfg(feature = "telemetry")]
@@ -166,38 +162,7 @@ impl ConfiguredConnectionIdentity {
     }
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct MssqlCatalogIndexColumn {
-    pub index_column_id: u32,
-    pub column_id: u32,
-    pub name: String,
-    pub key_ordinal: u32,
-    pub descending: bool,
-    pub included: bool,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct MssqlObjectIdentity {
-    pub database_id: u32,
-    pub object_id: u32,
-    /// Native SQL Server datetime has no offset. No UTC instant is inferred from it.
-    pub created_without_offset: String,
-}
-impl MssqlObjectIdentity {
-    pub fn key(&self) -> Result<String> {
-        serde_json::to_vec(self)
-            .map(|bytes| digest(&bytes))
-            .map_err(|_| crate::locate_error!(CollectionStop::InvalidPage.error()))
-    }
-    pub(crate) fn is_valid(&self) -> bool {
-        self.database_id > 0 && self.object_id > 0 && valid_local_time(&self.created_without_offset)
-    }
-}
+pub use culprit_mssql_portable::plan::{MssqlCatalogIndexColumn, MssqlObjectIdentity};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[serde(deny_unknown_fields)]
@@ -207,58 +172,45 @@ pub struct ReportedMssqlAgentStep {
     pub step_id: String,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct ActivityClient {
-    pub application: Option<String>,
-    pub user: Option<String>,
-    pub host: Option<String>,
-}
-impl ActivityClient {
-    pub fn is_valid(&self) -> bool {
-        [&self.application, &self.user, &self.host]
-            .into_iter()
-            .all(|value| value.as_deref().is_none_or(|value| value.len() <= 512))
-    }
+pub use culprit_model::plan::ActivityClient;
 
-    /// Decode SQL Server Agent's client `program_name` convention (`SQLAgent - TSQL JobStep (Job 0x..., Step N)`).
-    /// Any SQL client may supply `Application Name`, so this remains DB-reported client metadata rather than verified scheduler ownership.
-    pub fn mssql_agent_tsql_step(&self) -> Option<ReportedMssqlAgentStep> {
-        let raw = self.application.as_deref()?.trim();
-        let rest = raw.strip_prefix("SQLAgent - TSQL JobStep (Job 0x")?.strip_suffix(')')?;
-        let (hex_job, step_id) = rest.split_once(", Step ")?;
-        if hex_job.len() != 32
-            || step_id.is_empty()
-            || step_id.starts_with('0')
-            || !step_id.bytes().all(|byte| byte.is_ascii_digit())
-            || !step_id.parse::<i32>().is_ok_and(|step| step > 0)
-        {
-            return None;
-        }
-        let mut bytes = [0u8; 16];
-        for (index, slot) in bytes.iter_mut().enumerate() {
-            *slot = u8::from_str_radix(&hex_job[index * 2..index * 2 + 2], 16).ok()?;
-        }
-        let job_id = format!(
-            "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
-            bytes[3],
-            bytes[2],
-            bytes[1],
-            bytes[0],
-            bytes[5],
-            bytes[4],
-            bytes[7],
-            bytes[6],
-            bytes[8],
-            bytes[9],
-            bytes[10],
-            bytes[11],
-            bytes[12],
-            bytes[13],
-            bytes[14],
-            bytes[15]
-        );
-        Some(ReportedMssqlAgentStep { job_id, step_id: step_id.to_owned() })
+/// Decode SQL Server Agent's client `program_name` convention (`SQLAgent - TSQL JobStep (Job 0x..., Step N)`).
+/// Any SQL client may supply `Application Name`, so this remains DB-reported client metadata rather than verified scheduler ownership.
+#[cfg(feature = "telemetry")]
+pub(crate) fn mssql_agent_tsql_step(client: &ActivityClient) -> Option<ReportedMssqlAgentStep> {
+    let raw = client.application.as_deref()?.trim();
+    let rest = raw.strip_prefix("SQLAgent - TSQL JobStep (Job 0x")?.strip_suffix(')')?;
+    let (hex_job, step_id) = rest.split_once(", Step ")?;
+    if hex_job.len() != 32
+        || step_id.is_empty()
+        || step_id.starts_with('0')
+        || !step_id.bytes().all(|byte| byte.is_ascii_digit())
+        || !step_id.parse::<i32>().is_ok_and(|step| step > 0)
+    {
+        return None;
     }
+    let mut bytes = [0u8; 16];
+    for (index, slot) in bytes.iter_mut().enumerate() {
+        *slot = u8::from_str_radix(&hex_job[index * 2..index * 2 + 2], 16).ok()?;
+    }
+    let job_id = format!(
+        "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
+        bytes[3],
+        bytes[2],
+        bytes[1],
+        bytes[0],
+        bytes[5],
+        bytes[4],
+        bytes[7],
+        bytes[6],
+        bytes[8],
+        bytes[9],
+        bytes[10],
+        bytes[11],
+        bytes[12],
+        bytes[13],
+        bytes[14],
+        bytes[15]
+    );
+    Some(ReportedMssqlAgentStep { job_id, step_id: step_id.to_owned() })
 }

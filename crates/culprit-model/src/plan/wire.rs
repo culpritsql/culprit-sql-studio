@@ -1,0 +1,458 @@
+//! The saved plan binds a portable tree and, at most, one native companion.
+
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ops::Deref,
+};
+
+use serde::{
+    Deserialize, Deserializer, Serialize,
+    de::{self, IgnoredAny},
+};
+use ts_rs::TS;
+
+use crate::{EngineId, EngineOwners, Error, OwnerVisitor, OwnerWalkResult, PlanPolicy, ResolveResult, Result, Roster};
+
+use super::{
+    MAX_PLAN_DEPTH, NativePlanFacts, NodeKind, PlanFacts, PlanIndexHint, PlanKind, PlanNode, PlanWarning, PortablePlan,
+};
+
+mod buffer;
+
+pub const PLAN_WIRE_VERSION: u32 = 1;
+
+#[derive(Clone, Debug, Serialize, TS)]
+#[ts(rename = "Plan", type = "Plan", concrete(F = super::NoNativePlanFacts))]
+pub struct PlanWire<F: NativePlanFacts> {
+    plan_version: u32,
+    #[serde(flatten)]
+    portable: PortablePlan,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    native: Option<F>,
+}
+
+impl<F: NativePlanFacts> Deref for PlanWire<F> {
+    type Target = PortablePlan;
+
+    fn deref(&self) -> &PortablePlan {
+        self.portable()
+    }
+}
+
+impl<F: NativePlanFacts> PlanWire<F> {
+    pub fn new(portable: PortablePlan) -> Result<Self> {
+        Self::from_parts(portable, None)
+    }
+
+    pub fn from_parts(portable: PortablePlan, native: Option<F>) -> Result<Self> {
+        node_ids(&portable.root)?;
+        F::validate_portable(&portable)?;
+        let native = validate_native(&portable, native)?;
+        Ok(Self { plan_version: PLAN_WIRE_VERSION, portable, native })
+    }
+
+    pub fn preflight_wire(bytes: &[u8], admission: &dyn PlanAdmission, expected: Option<&EngineId>) -> Result<()> {
+        WireShape::new(bytes, WireDepth::Saved)?.admit(admission, expected)
+    }
+
+    pub fn decode_wire(bytes: &[u8], admission: &dyn PlanAdmission, expected: Option<&EngineId>) -> Result<Self> {
+        WireShape::new(bytes, WireDepth::Saved)?.decode_in(admission, expected)
+    }
+
+    pub fn engine_id(&self) -> &EngineId {
+        &self.portable.engine
+    }
+
+    pub fn plan_version(&self) -> u32 {
+        self.plan_version
+    }
+
+    pub fn portable(&self) -> &PortablePlan {
+        &self.portable
+    }
+
+    pub fn native(&self) -> Option<&F> {
+        self.native.as_ref()
+    }
+
+    pub fn set_native(&mut self, native: Option<F>) -> Result<()> {
+        self.native = validate_native(&self.portable, native)?;
+        Ok(())
+    }
+
+    pub fn redact_native(&mut self, policy: &PlanPolicy) -> Result<()> {
+        if policy.id() != *self.engine_id() {
+            return Err(invalid_plan());
+        }
+        if let Some(mut native) = self.native.clone() {
+            native.redact(&self.portable, policy)?;
+            self.set_native((!native.is_empty()).then_some(native))?;
+        }
+        Ok(())
+    }
+
+    pub fn facts_mut(&mut self) -> &mut PlanFacts {
+        &mut self.portable.facts
+    }
+
+    pub fn nodes(&self) -> Vec<&PlanNode> {
+        self.portable.nodes()
+    }
+
+    pub fn render_recorded_messages(&mut self) {
+        self.portable.render_recorded_messages();
+    }
+
+    pub fn clear_recorded_text(&mut self) {
+        self.portable.clear_recorded_text();
+    }
+
+    pub fn compute_self_costs(&mut self) {
+        self.portable.compute_self_costs();
+    }
+
+    /// Edit nonstructural portable data without separating existing native evidence from its nodes.
+    pub fn edit_portable(&mut self, edit: impl FnOnce(&mut PortablePlan) -> Result<()>) -> Result<()> {
+        let mut changed = self.portable.clone();
+        edit(&mut changed)?;
+        if changed.engine != self.portable.engine || tree_identity(&changed.root) != tree_identity(&self.root) {
+            return Err(invalid_plan());
+        }
+        F::validate_portable(&changed)?;
+        if let Some(native) = &self.native {
+            native.validate(&changed)?;
+        }
+        self.portable = changed;
+        Ok(())
+    }
+
+    /// Replace or renumber the tree. The replacement carries its new IDs and the map names surviving old IDs.
+    /// Existing references embedded in its node facts use old IDs and are rekeyed here.
+    pub fn replace_tree(&mut self, mut root: PlanNode, old_to_new: &BTreeMap<u32, u32>) -> Result<()> {
+        let old_nodes = node_ids(&self.root)?;
+        let new_nodes = node_ids(&root)?;
+        let mut mapped = BTreeSet::new();
+        if !old_to_new
+            .iter()
+            .all(|(old, new)| old_nodes.contains(old) && new_nodes.contains(new) && mapped.insert(*new))
+        {
+            return Err(invalid_plan());
+        }
+
+        let mut native = self.native.clone();
+        if let Some(facts) = &mut native {
+            facts.rekey_nodes(old_to_new)?;
+        }
+        let native = native.filter(|facts| !facts.is_empty());
+
+        let mut changed = self.portable.clone();
+        rekey_node_links(&mut root, old_to_new);
+        if let Some(parameters) = &mut changed.facts.parameter_context {
+            parameters.uses.retain_mut(|usage| {
+                let Some(id) = old_to_new.get(&usage.node_id) else { return false };
+                usage.node_id = *id;
+                true
+            });
+            parameters.uses.sort_by_key(|usage| usage.node_id);
+        }
+        changed.root = root;
+        changed.insights = None;
+        changed.view = None;
+        F::validate_portable(&changed)?;
+        let native = validate_native(&changed, native)?;
+        self.portable = changed;
+        self.native = native;
+        Ok(())
+    }
+}
+
+impl<F: NativePlanFacts> EngineOwners<EngineId> for PlanWire<F> {
+    fn visit_engine_owners(&self, visitor: &mut OwnerVisitor<'_, EngineId>) -> OwnerWalkResult {
+        visitor.descend(|visitor| {
+            visitor.check_depth(self.portable.fits_owner_operator_budget(visitor.remaining_depth()))?;
+            visitor.in_owner(Some(self.engine_id().clone()), |visitor| {
+                F::claim_portable_owners(&self.portable, visitor)?;
+                self.portable.visit_engine_owners(visitor)?;
+                self.native.visit_engine_owners(visitor)
+            })
+        })
+    }
+}
+
+fn validate_native<F: NativePlanFacts>(plan: &PortablePlan, native: Option<F>) -> Result<Option<F>> {
+    if let Some(facts) = &native {
+        if facts.owner() != &plan.engine || facts.is_empty() {
+            return Err(invalid_plan());
+        }
+        facts.validate(plan)?;
+    }
+    Ok(native)
+}
+
+pub trait PlanAdmission {
+    fn admit(&self, id: &EngineId) -> ResolveResult<()>;
+}
+
+impl PlanAdmission for Roster {
+    fn admit(&self, id: &EngineId) -> ResolveResult<()> {
+        self.resolve(id).map(|_| ())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WireDepth {
+    Import,
+    Saved,
+}
+
+impl WireDepth {
+    fn limit(self) -> usize {
+        match self {
+            Self::Import => MAX_PLAN_DEPTH,
+            Self::Saved => usize::from(crate::engine_owners::MAX_OWNER_DEPTH) - 1,
+        }
+    }
+}
+
+/// Checked neutral shape and borrowed bytes. Checking the shape grants no owner admission.
+pub struct WireShape<'a> {
+    bytes: &'a [u8],
+    engine: EngineId,
+}
+
+impl<'a> WireShape<'a> {
+    pub fn new(bytes: &'a [u8], depth: WireDepth) -> Result<Self> {
+        check_wire_size(bytes.len())?;
+        check_json_nesting(bytes)?;
+        let shape: HeaderShape = decode_json(bytes)?;
+        shape.validate(depth)?;
+        Ok(Self { bytes, engine: shape.engine })
+    }
+
+    pub fn engine_id(&self) -> &EngineId {
+        &self.engine
+    }
+
+    fn admit(&self, admission: &dyn PlanAdmission, expected: Option<&EngineId>) -> Result<()> {
+        if expected.is_some_and(|id| id != self.engine_id()) {
+            return Err(invalid_plan());
+        }
+        admission.admit(self.engine_id())?;
+        Ok(())
+    }
+
+    pub fn decode_in<F: NativePlanFacts>(
+        self,
+        admission: &dyn PlanAdmission,
+        expected: Option<&EngineId>,
+    ) -> Result<PlanWire<F>> {
+        self.admit(admission, expected)?;
+        let plan: PlanWire<F> = decode_json(self.bytes)?;
+        let claims = crate::roster::collect_claims(&plan)?;
+        claims.admit(
+            |id| if id == &self.engine { Ok(()) } else { admission.admit(id) },
+            || crate::EngineRefusal::InvalidSource,
+        )?;
+        Ok(plan)
+    }
+}
+
+/// Feed Serde only documents whose maximum nesting is bounded. A saved operator occupies an object and a
+/// children array, with extra levels available to its leaf facts. This is separate from the operator budget.
+fn check_json_nesting(bytes: &[u8]) -> Result<()> {
+    const MAX_JSON_DEPTH: usize = 2 * crate::engine_owners::MAX_OWNER_DEPTH as usize + 64;
+    let mut depth = 0usize;
+    let mut string = false;
+    let mut escaped = false;
+    for &byte in bytes {
+        if string {
+            if escaped {
+                escaped = false;
+            } else if byte == b'\\' {
+                escaped = true;
+            } else if byte == b'"' {
+                string = false;
+            }
+        } else {
+            match byte {
+                b'"' => string = true,
+                b'{' | b'[' => {
+                    depth += 1;
+                    if depth > MAX_JSON_DEPTH {
+                        return Err(invalid_plan());
+                    }
+                }
+                b'}' | b']' => depth = depth.checked_sub(1).ok_or_else(invalid_plan)?,
+                _ => {}
+            }
+        }
+    }
+    Ok(())
+}
+
+fn decode_json<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T> {
+    with_plan_decode_stack(|| {
+        let mut reader = serde_json::Deserializer::from_slice(bytes);
+        reader.disable_recursion_limit();
+        let value = T::deserialize(&mut reader).map_err(|_| invalid_plan())?;
+        reader.end().map_err(|_| invalid_plan())?;
+        Ok(value)
+    })
+}
+
+/// The fields checked without running any payload decoder. The full portable body is decoded in `WirePlan`.
+#[derive(Deserialize)]
+#[allow(dead_code, reason = "Serde validates the required neutral plan fields before admission")]
+struct HeaderShape {
+    plan_version: u32,
+    engine: EngineId,
+    kind: PlanKind,
+    total_cost: f64,
+    root: WireNode,
+    warnings: Vec<PlanWarning>,
+    index_hints: Vec<PlanIndexHint>,
+    props: crate::model::Properties,
+    facts: BTreeMap<String, IgnoredAny>,
+    #[serde(default, deserialize_with = "present")]
+    native: Option<NativeEnvelope<BTreeMap<String, IgnoredAny>>>,
+}
+
+#[derive(Deserialize)]
+#[allow(dead_code, reason = "Serde validates the neutral operator fields before admission")]
+struct WireNode {
+    id: u32,
+    op: String,
+    kind: NodeKind,
+    #[serde(default)]
+    names: crate::PlanNodeNames,
+    facts: BTreeMap<String, IgnoredAny>,
+    children: Vec<Self>,
+}
+
+impl HeaderShape {
+    fn validate(&self, wire_depth: WireDepth) -> Result<()> {
+        validate_header(self.plan_version, &self.engine, self.native.as_ref().map(|facts| &facts.engine))?;
+        let mut pending = vec![(&self.root, 1)];
+        let mut ids = BTreeSet::new();
+        while let Some((node, depth)) = pending.pop() {
+            if depth > wire_depth.limit() {
+                return Err(match wire_depth {
+                    WireDepth::Import => super::too_deep(),
+                    WireDepth::Saved => crate::EngineRefusal::DepthLimit.into(),
+                });
+            }
+            if !ids.insert(node.id) {
+                return Err(invalid_plan());
+            }
+            pending.extend(node.children.iter().map(|child| (child, depth + 1)));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NativeEnvelope<T> {
+    engine: EngineId,
+    facts: T,
+}
+
+#[derive(Deserialize)]
+struct WirePlan {
+    plan_version: u32,
+    #[serde(flatten)]
+    portable: PortablePlan,
+    #[serde(default, deserialize_with = "present")]
+    native: Option<NativeEnvelope<buffer::NativeFacts>>,
+}
+
+fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(input: D) -> std::result::Result<Option<T>, D::Error> {
+    T::deserialize(input).map(Some)
+}
+
+impl<'de, F: NativePlanFacts> Deserialize<'de> for PlanWire<F> {
+    fn deserialize<D: Deserializer<'de>>(input: D) -> std::result::Result<Self, D::Error> {
+        with_plan_decode_stack(|| {
+            let wire = WirePlan::deserialize(input)?;
+            validate_header(wire.plan_version, &wire.portable.engine, wire.native.as_ref().map(|facts| &facts.engine))
+                .map_err(de::Error::custom)?;
+            if wire.portable.depth() > WireDepth::Saved.limit() {
+                return Err(de::Error::custom(crate::Error::from(crate::EngineRefusal::DepthLimit)));
+            }
+            node_ids(&wire.portable.root).map_err(de::Error::custom)?;
+            let native = wire.native.map(NativeEnvelope::decode).transpose().map_err(de::Error::custom)?;
+            Self::from_parts(wire.portable, native).map_err(de::Error::custom)
+        })
+    }
+}
+
+impl NativeEnvelope<buffer::NativeFacts> {
+    fn decode<F: NativePlanFacts>(self) -> Result<F> {
+        let wire = serde_json::json!({"engine": self.engine, "facts": self.facts.into_json()});
+        serde_json::from_value(wire).map_err(|_| invalid_plan())
+    }
+}
+
+fn validate_header(version: u32, engine: &EngineId, native: Option<&EngineId>) -> Result<()> {
+    if version != PLAN_WIRE_VERSION || native.is_some_and(|owner| owner != engine) {
+        return Err(invalid_plan());
+    }
+    Ok(())
+}
+
+fn check_wire_size(bytes: usize) -> Result<()> {
+    if bytes > super::MAX_PLAN_BYTES {
+        return Err(Error::invalid(crate::t!("engine.plans.too_large", size = (bytes / (1024 * 1024)).to_string())));
+    }
+    Ok(())
+}
+
+fn with_plan_decode_stack<T>(decode: impl FnOnce() -> T) -> T {
+    #[cfg(not(target_family = "wasm"))]
+    {
+        const RED_ZONE_BYTES: usize = 512 * 1024;
+        const SEGMENT_BYTES: usize = include!("decode_stack_mib.txt") * 1024 * 1024;
+        stacker::maybe_grow(RED_ZONE_BYTES, SEGMENT_BYTES, decode)
+    }
+    #[cfg(target_family = "wasm")]
+    decode()
+}
+
+fn tree_identity(root: &PlanNode) -> Vec<(u32, usize)> {
+    let mut pending = vec![root];
+    let mut identity = Vec::new();
+    while let Some(node) = pending.pop() {
+        identity.push((node.id, node.children.len()));
+        pending.extend(node.children.iter().rev());
+    }
+    identity
+}
+
+fn node_ids(root: &PlanNode) -> Result<BTreeSet<u32>> {
+    let mut ids = BTreeSet::new();
+    for (id, _) in tree_identity(root) {
+        if !ids.insert(id) {
+            return Err(invalid_plan());
+        }
+    }
+    Ok(ids)
+}
+
+fn rekey_node_links(root: &mut PlanNode, old_to_new: &BTreeMap<u32, u32>) {
+    let mut pending = vec![root];
+    while let Some(node) = pending.pop() {
+        node.facts.hash_build_input = node
+            .facts
+            .hash_build_input
+            .and_then(|id| old_to_new.get(&id).copied())
+            .filter(|id| node.children.iter().any(|child| child.id == *id));
+        pending.extend(&mut node.children);
+    }
+}
+
+fn invalid_plan() -> Error {
+    Error::invalid(crate::t!("collection.invalid_source"))
+}
+
+#[cfg(test)]
+mod tests;

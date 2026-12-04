@@ -1,14 +1,12 @@
 //! The native optimizer's feedback verdict is independent of present spill harm or execution-population ownership.
-use crate::{Plan, PlanKind};
+use super::super::{PlanKind, PortablePlan};
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::BTreeSet;
 use ts_rs::TS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
-#[ts(export)]
 #[derive(crate::EngineOwners)]
-#[engine_owners(context = crate::engines::admission_ids::mssql_owner)]
 pub enum PlanMemoryGrantFeedbackState {
     NotRecorded,
     FirstExecution,
@@ -24,19 +22,14 @@ pub enum PlanMemoryGrantFeedbackState {
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "kebab-case")]
-#[ts(export)]
 #[derive(crate::EngineOwners)]
-#[engine_owners(context = crate::engines::admission_ids::mssql_owner)]
 pub enum PlanMemoryGrantFeedbackIssue {
     InvalidState,
     InvalidPreviousGrant,
     AmbiguousMetadata,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-#[engine_owners(fixed = crate::engines::mssql::ID)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
 pub struct PlanMemoryGrantFeedback {
     pub state: PlanMemoryGrantFeedbackState,
     /// Native LastRequestedMemory: granted KB from the prior execution, not the current request or memory use.
@@ -67,11 +60,7 @@ impl PlanMemoryGrantFeedback {
 
     /// One implementation of the native-mechanism boundary for insights and finding consumers. A saved display
     /// property, a version, or runtime counters from an unselected statement cannot authorize this interpretation.
-    pub fn disabled_for_view(view: crate::engines::PlanView<'_>) -> Option<&Self> {
-        Self::disabled_for(view.wire(), || view.policy().supports_memory_grant_feedback())
-    }
-
-    fn disabled_for(plan: &Plan, supported: impl FnOnce() -> bool) -> Option<&Self> {
+    pub fn disabled_for(plan: &PortablePlan, supported: impl FnOnce() -> bool) -> Option<&Self> {
         let feedback = plan.facts().memory_grant_feedback.as_ref()?;
         (supported()
             && plan.kind == PlanKind::Actual

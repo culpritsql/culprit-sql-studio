@@ -97,7 +97,7 @@ fn bounded_partial_parameter_context_cannot_claim_comparisons_past_unread_metada
 #[test]
 fn invalid_parameter_metadata_does_not_survive_normalized_plan_deserialization_as_proof() {
     for field in ["name", "data_type"] {
-        let mut facts = serde_json::to_value(crate::PlanFacts::default()).unwrap();
+        let mut facts = serde_json::to_value(crate::plan::PlanFacts::default()).unwrap();
         let mut context = serde_json::to_value(PlanParameterContext {
             retrieved_from_cache: None,
             parameters: vec![parameter()],
@@ -107,7 +107,7 @@ fn invalid_parameter_metadata_does_not_survive_normalized_plan_deserialization_a
         .unwrap();
         context["parameters"][0][field] = serde_json::json!("private\ninvalid-metadata");
         facts["parameter_context"] = context;
-        let parsed: crate::PlanFacts = serde_json::from_value(facts).unwrap();
+        let parsed: crate::plan::PlanFacts = serde_json::from_value(facts).unwrap();
         assert!(parsed.parameter_context.is_none());
     }
 }

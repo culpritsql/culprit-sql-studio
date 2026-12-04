@@ -83,7 +83,7 @@ impl MssqlCachedDefinition {
     }
     pub(in crate::telemetry) fn redact(&mut self, profile: &crate::Profile) {
         self.statement.redact(|text| DefinitionPayload::sql_with_grammar(text, profile.grammar()));
-        self.estimated_plan.redact(|text| DefinitionPayload::plan_for_profile(text, profile));
+        self.estimated_plan.redact(|text| crate::telemetry::plan_for_profile(text, profile));
     }
 }
 
@@ -135,6 +135,6 @@ impl MssqlRetainedPlanDefinition {
     }
     pub(in crate::telemetry) fn redact(&mut self, profile: &crate::Profile) {
         self.statement.redact(|text| DefinitionPayload::sql_with_grammar(text, profile.grammar()));
-        self.batch_plan.redact(|text| DefinitionPayload::plan_for_profile(text, profile));
+        self.batch_plan.redact(|text| crate::telemetry::plan_for_profile(text, profile));
     }
 }

@@ -24,6 +24,8 @@ test-support = ["culprit-model/test-support"]
 async-trait.workspace = true
 chrono.workspace = true
 culprit-model = { path = "../culprit-model", default-features = false }
+culprit-mssql = { path = "../engines/mssql/knowledge" }
+culprit-portable-roster = { path = "../culprit-portable-roster", default-features = false }
 culprit-mssql-portable = { path = "../engines/mssql/portable", default-features = false }
 culprit-postgres-portable = { path = "../engines/postgres/portable", default-features = false }
 culprit-yugabyte-portable = { path = "../engines/yugabyte/portable", default-features = false }
@@ -36,9 +38,5 @@ sha2.workspace = true
 ts-rs.workspace = true
 zeroize.workspace = true
 
-[target.'cfg(not(target_family = "wasm"))'.dependencies]
-stacker = "0.1.25"
-
 [dev-dependencies]
 culprit-model = { path = "../culprit-model", default-features = false, features = ["test-support"] }
-culprit-portable-roster = { path = "../culprit-portable-roster", default-features = false }

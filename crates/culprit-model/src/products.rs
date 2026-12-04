@@ -6,6 +6,7 @@ use crate::TextSpec;
 /// The database product a provider identified. Product branding does not select an execution provider.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[serde(transparent)]
+// The roster owns this declaration. Keep the type reference free of an automatic export test.
 #[ts(type = "DatabaseProduct")]
 pub struct DatabaseProduct(std::borrow::Cow<'static, str>);
 

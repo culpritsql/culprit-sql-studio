@@ -1,5 +1,5 @@
 use super::*;
-use crate::PlanNodeFacts;
+use crate::plan::PlanNodeFacts;
 
 #[test]
 fn native_access_estimates_and_actual_totals_roundtrip_without_filling_each_others_gaps() {

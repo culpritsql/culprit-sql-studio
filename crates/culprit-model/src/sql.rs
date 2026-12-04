@@ -1,0 +1,140 @@
+//! Grammar-driven SQL display and scanning helpers. No policy selection happens here.
+
+use crate::{dialect::lexical::skip_quoted_bytes, error_detail::LexError};
+
+pub use crate::dialect::lexical::clean_identifier;
+
+mod redact;
+pub mod scanner;
+
+pub use redact::*;
+
+/// The byte after the closing `*/`. The grammar decides whether inner openers increase depth.
+pub fn block_comment_end(bytes: &[u8], from: usize, nests: bool) -> std::result::Result<usize, LexError> {
+    if !nests {
+        return bytes
+            .get(from..)
+            .and_then(|tail| tail.strip_prefix(b"/*"))
+            .and_then(|body| body.windows(2).position(|pair| pair == b"*/"))
+            .map(|offset| from + offset + 4)
+            .ok_or(LexError::UnclosedComment);
+    }
+    let mut depth = 0usize;
+    let mut i = from;
+    while i + 1 < bytes.len() {
+        if bytes[i] == b'/' && bytes[i + 1] == b'*' {
+            depth += 1;
+            i += 2;
+        } else if bytes[i] == b'*' && bytes[i + 1] == b'/' {
+            depth -= 1;
+            i += 2;
+            if depth == 0 {
+                return Ok(i);
+            }
+        } else {
+            i += 1;
+        }
+    }
+    Err(LexError::UnclosedComment)
+}
+
+/// The text up to the parenthesis that closes the one just opened, skipping over quoted strings and delimited names.
+pub fn balanced_parens(text: &str) -> &str {
+    let bytes = text.as_bytes();
+    let mut depth = 1i32;
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\'' | b'"' | b'`' => {
+                i = skip_quoted_bytes(bytes, i, bytes[i], false);
+                continue;
+            }
+            b'[' => {
+                i = skip_quoted_bytes(bytes, i, b']', false);
+                continue;
+            }
+            b'(' => depth += 1,
+            b')' => {
+                depth -= 1;
+                if depth == 0 {
+                    return &text[..i];
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    text
+}
+
+/// Strip outer balanced parentheses and surrounding whitespace: `((a = 1))` → `a = 1`.
+pub(crate) fn strip_outer_parens(mut text: &str) -> &str {
+    loop {
+        let s = text.trim();
+        if s.starts_with('(') && s.ends_with(')') && balanced_parens(&s[1..]).len() == s.len() - 2 {
+            text = &s[1..s.len() - 1];
+        } else {
+            return s;
+        }
+    }
+}
+
+/// The parts of a condition ANDed at its top level, outer parentheses removed:
+/// `((a = 1) AND (b > 2 OR c < 3))` → `a = 1`, `b > 2 OR c < 3`.
+/// Respects quoted strings (`'a and b'`), delimited identifiers (`[a and b]`) and `BETWEEN x AND y`.
+pub fn split_top_level_and(text: &str) -> Vec<&str> {
+    let text = strip_outer_parens(text);
+    let bytes = text.as_bytes();
+    let mut parts = Vec::new();
+    let mut depth = 0i32;
+    let mut start = 0usize;
+    let mut between_pending = false;
+    let mut i = 0;
+    let boundary_before = |pos: usize| pos > 0 && (bytes[pos - 1].is_ascii_whitespace() || bytes[pos - 1] == b')');
+    let boundary_after = |pos: usize| {
+        pos < bytes.len()
+            && (bytes[pos].is_ascii_whitespace() || matches!(bytes[pos], b'(' | b'[' | b'"' | b'`' | b'\''))
+    };
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\'' | b'"' | b'`' => {
+                i = skip_quoted_bytes(bytes, i, bytes[i], false);
+                continue;
+            }
+            b'[' => {
+                i = skip_quoted_bytes(bytes, i, b']', false);
+                continue;
+            }
+            b'(' => depth += 1,
+            b')' => depth = (depth - 1).max(0),
+            _ if depth == 0
+                && boundary_before(i)
+                && bytes.get(i..i + 7).is_some_and(|w| w.eq_ignore_ascii_case(b"between"))
+                && boundary_after(i + 7) =>
+            {
+                between_pending = true;
+                i += 7;
+                continue;
+            }
+            _ if depth == 0
+                && boundary_before(i)
+                && bytes.get(i..i + 3).is_some_and(|w| w.eq_ignore_ascii_case(b"and"))
+                && boundary_after(i + 3) =>
+            {
+                if between_pending {
+                    between_pending = false;
+                    i += 3;
+                    continue;
+                }
+                parts.push(strip_outer_parens(&text[start..i]));
+                start = i + 3;
+                i += 3;
+                continue;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    parts.push(strip_outer_parens(&text[start..]));
+    parts.into_iter().filter(|p| !p.is_empty()).collect()
+}

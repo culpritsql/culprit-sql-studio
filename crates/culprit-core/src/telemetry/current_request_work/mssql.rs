@@ -137,7 +137,7 @@ impl MssqlCurrentRequestWork {
         if let MssqlCurrentRequestPlan::Observed { plan, .. } = &mut self.current_plan
             && let DefinitionPayload::Available { text, .. } = plan
         {
-            *plan = DefinitionPayload::plan_for_profile(text, crate::engines::native_policy::mssql());
+            *plan = crate::telemetry::plan_for_profile(text, crate::engines::native_policy::mssql());
         }
     }
 }

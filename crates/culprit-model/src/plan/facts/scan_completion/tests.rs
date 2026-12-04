@@ -69,9 +69,9 @@ fn malformed_duplicate_and_unbounded_populations_withhold_the_completion_fact() 
         let mut observed = completed();
         observed.threads[0].end_of_scans = Some(count.into());
         assert!(!observed.is_valid(), "{count}");
-        let mut value = serde_json::to_value(crate::PlanNodeFacts::default()).unwrap();
+        let mut value = serde_json::to_value(crate::plan::PlanNodeFacts::default()).unwrap();
         value["scan_completion"] = serde_json::to_value(observed).unwrap();
-        let facts: crate::PlanNodeFacts = serde_json::from_value(value).unwrap();
+        let facts: crate::plan::PlanNodeFacts = serde_json::from_value(value).unwrap();
         assert!(facts.scan_completion.is_none(), "{count}");
     }
     let mut duplicate = completed();

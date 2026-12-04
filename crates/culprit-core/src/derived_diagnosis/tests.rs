@@ -727,7 +727,7 @@ fn sql_agent_tsql_step_program_name_decodes_mixed_endian_guid_and_refuses_malfor
         host: None,
     };
     assert_eq!(
-        client.mssql_agent_tsql_step(),
+        crate::telemetry::mssql_agent_tsql_step(&client),
         Some(ReportedMssqlAgentStep { job_id: "10111213-2021-3031-4041-505152535455".into(), step_id: "2".into() })
     );
     let actor = ActivityKey {
@@ -753,6 +753,6 @@ fn sql_agent_tsql_step_program_name_decodes_mixed_endian_guid_and_refuses_malfor
         "SQLAgent - TSQL JobStep (Job 0xZZZZ1110212031304041505152535455, Step 1)",
     ] {
         let client = ActivityClient { application: Some(invalid.into()), user: None, host: None };
-        assert_eq!(client.mssql_agent_tsql_step(), None, "{invalid}");
+        assert_eq!(crate::telemetry::mssql_agent_tsql_step(&client), None, "{invalid}");
     }
 }

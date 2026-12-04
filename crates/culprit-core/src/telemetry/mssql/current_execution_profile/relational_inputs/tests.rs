@@ -30,7 +30,7 @@ fn bound_point(known: bool) -> MssqlCurrentExecutionProfilePoint {
         observed_from: "2020-01-01T12:00:00.56Z".into(),
         observed_until: "2020-01-01T12:00:00.79Z".into(),
         context: context.clone(),
-        plan: crate::telemetry::DefinitionPayload::plan_in(xml, mssql.plan_policy()),
+        plan: crate::telemetry::plan_in(xml, mssql.plan_policy()),
     };
     let MssqlExecutionProfiles::Observed { operators, .. } = &mut point.profiles else { panic!() };
     let MssqlCurrentRequestPlan::Observed { plan: DefinitionPayload::Available { sha256, .. }, .. } =
@@ -148,7 +148,7 @@ fn original_parent_owner_clock_cache_and_payload_substitution_cannot_reuse_a_pos
                 else {
                     panic!()
                 };
-                *plan = crate::telemetry::DefinitionPayload::plan_in("<ShowPlanXML/>", mssql.plan_policy());
+                *plan = crate::telemetry::plan_in("<ShowPlanXML/>", mssql.plan_policy());
             }
             "native-hash" => {
                 point.relational_inputs.as_mut().unwrap().plan_native_sha256 = digest(b"another-original-plan")

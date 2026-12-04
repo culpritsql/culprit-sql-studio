@@ -360,7 +360,7 @@ fn export_refusals_distinguish_payload_identity_and_normalized_row() {
         engine_version: None,
         native_properties: Default::default(),
         source_text_bytes: None,
-        plan: crate::telemetry::DefinitionPayload::plan_in("plan", postgres.plan_policy()),
+        plan: crate::telemetry::plan_in("plan", postgres.plan_policy()),
     };
     let foreign_query = PlanDefinition { query_definition_id: Some(digest(b"other query")), ..plan.clone() };
     let foreign_plan = PlanDefinition { id: digest(b"other plan"), ..foreign_query.clone() };

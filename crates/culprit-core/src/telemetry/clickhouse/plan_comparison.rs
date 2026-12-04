@@ -1,8 +1,9 @@
 //! A fingerprint of ordered operator types deliberately excludes SQL, literals, object names and runtime values.
+#[cfg(feature = "telemetry")]
 use super::*;
 
 pub const CLICKHOUSE_PLAN_COMPARISON_SOURCE: &str = "system.query_log.plan-comparison";
-pub const CLICKHOUSE_MAX_PLAN_NODES: u32 = 4096;
+pub use culprit_clickhouse_portable::plan::CLICKHOUSE_MAX_PLAN_NODES;
 #[cfg(feature = "telemetry")]
 const TWO_REGRESSION_WINDOWS_US: i64 = 30 * 60 * 1_000_000;
 
@@ -20,23 +21,7 @@ impl ClickHouseRequestIdentity {
     }
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct ClickHouseOperatorShape {
-    pub fingerprint: crate::Digest,
-    pub steps: u32,
-    pub joins: u32,
-    pub sorts: u32,
-    pub aggregates: u32,
-}
-
-impl ClickHouseOperatorShape {
-    pub(crate) fn is_valid(&self) -> bool {
-        (1..=CLICKHOUSE_MAX_PLAN_NODES).contains(&self.steps)
-            && u64::from(self.joins) + u64::from(self.sorts) + u64::from(self.aggregates) <= u64::from(self.steps)
-    }
-}
+pub use culprit_clickhouse_portable::plan::ClickHouseOperatorShape;
 
 #[cfg(feature = "telemetry")]
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]

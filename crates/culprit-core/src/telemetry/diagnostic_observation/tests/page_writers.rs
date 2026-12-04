@@ -216,7 +216,7 @@ fn writer_read(
                     }),
                     plan_identity: current.then(|| NativeIdentity::new("same-selected-plan")),
                     plan: if current {
-                        crate::telemetry::DefinitionPayload::plan_in("<ShowPlanXML/>", mssql.plan_policy())
+                        crate::telemetry::plan_in("<ShowPlanXML/>", mssql.plan_policy())
                     } else {
                         DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing }
                     },

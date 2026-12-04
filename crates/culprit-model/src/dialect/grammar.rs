@@ -11,6 +11,7 @@ use super::maintenance_kind::MaintenanceKind;
 /// The SQL grammar a server speaks, independently of its storage engine and measurements.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[serde(transparent)]
+// The roster owns this declaration. Keep the type reference free of an automatic export test.
 #[ts(type = "SqlSyntax")]
 pub struct SqlSyntax(std::borrow::Cow<'static, str>);
 

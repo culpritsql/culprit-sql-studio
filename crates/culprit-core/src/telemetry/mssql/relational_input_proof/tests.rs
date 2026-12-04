@@ -56,7 +56,7 @@ fn cached(roster: &crate::Roster) -> MssqlCachedDefinition {
         statement: payload(sql, |sql| DefinitionPayload::sql_with_grammar(sql, owner.grammar())),
         estimated_plan: payload(
             r#"<ShowPlanXML><BatchSequence><Batch><Statements><StmtSimple StatementText="SELECT value FROM @Rows WHERE value=9264"><QueryPlan><RelOp NodeId="1" PhysicalOp="Table Scan"><TableScan><Object Table="[@Rows]" /></TableScan></RelOp></QueryPlan></StmtSimple></Statements></Batch></BatchSequence></ShowPlanXML>"#,
-            |raw| DefinitionPayload::plan_in(raw, owner.plan_policy()),
+            |raw| crate::telemetry::plan_in(raw, owner.plan_policy()),
         ),
         module_parameters: Some(MssqlModuleParameters {
             database_id: 7,
@@ -230,8 +230,7 @@ fn every_native_and_redacted_payload_header_and_original_module_is_bound_without
                     crate::telemetry::DefinitionPayload::sql_with_grammar("SELECT value FROM @Other", mssql.grammar())
             }
             "redacted-plan" => {
-                changed.estimated_plan.payload =
-                    crate::telemetry::DefinitionPayload::plan_in("<ShowPlanXML />", mssql.plan_policy())
+                changed.estimated_plan.payload = crate::telemetry::plan_in("<ShowPlanXML />", mssql.plan_policy())
             }
             "bytes" => changed.estimated_plan.source_utf16_bytes = Some("10000".into()),
             _ => changed.relational_input_proof.as_mut().unwrap().bindings[0].node_id = 2,

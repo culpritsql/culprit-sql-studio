@@ -66,7 +66,7 @@ fn original_safe_comparisons_bind_the_exact_native_statement_payload_and_source_
             "sql-handle" => definition.context.identity.sql_handle = "0x0400".into(),
             "native-body" => definition.batch_plan.native_sha256 = Some(digest(b"other original XML")),
             "redacted-body" => {
-                definition.batch_plan.payload = crate::telemetry::DefinitionPayload::plan_in(
+                definition.batch_plan.payload = crate::telemetry::plan_in(
                     "<ShowPlanXML/>",
                     crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).plan_policy(),
                 )

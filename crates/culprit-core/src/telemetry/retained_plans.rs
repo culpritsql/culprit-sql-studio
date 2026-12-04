@@ -19,7 +19,7 @@ impl NativeRetainedPlan {
     }
     pub(super) fn redact(&mut self, profile: &crate::Profile) {
         if let DefinitionPayload::Available { text, .. } = &self.definition.plan {
-            self.definition.plan = DefinitionPayload::plan_for_profile(text, profile);
+            self.definition.plan = crate::telemetry::plan_for_profile(text, profile);
         }
     }
 }

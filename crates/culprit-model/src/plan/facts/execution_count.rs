@@ -9,7 +9,7 @@ pub(super) fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<
 
 #[cfg(test)]
 mod tests {
-    use crate::PlanNodeFacts;
+    use crate::plan::PlanNodeFacts;
 
     #[test]
     fn serial_counts_preserve_exact_native_integers_and_reject_invalid_scope_counts() {

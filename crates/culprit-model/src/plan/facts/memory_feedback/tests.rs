@@ -44,7 +44,7 @@ fn absent_unrecognized_and_malformed_native_fields_remain_different() {
     assert!(missing.is_valid() && unknown.is_valid() && malformed.is_valid());
     assert_ne!(missing, unknown);
     assert_ne!(unknown, malformed);
-    assert!(crate::PlanFacts::default().memory_grant_feedback.is_none());
+    assert!(crate::plan::PlanFacts::default().memory_grant_feedback.is_none());
 }
 
 #[test]
@@ -53,9 +53,9 @@ fn contradictory_issues_or_noncanonical_counts_cannot_survive_as_normalized_evid
         let mut feedback = recorded();
         feedback.previous_grant_kb = Some(value.into());
         assert!(!feedback.is_valid(), "{value}");
-        let mut facts = serde_json::to_value(crate::PlanFacts::default()).unwrap();
+        let mut facts = serde_json::to_value(crate::plan::PlanFacts::default()).unwrap();
         facts["memory_grant_feedback"] = serde_json::to_value(feedback).unwrap();
-        let restored: crate::PlanFacts = serde_json::from_value(facts).unwrap();
+        let restored: crate::plan::PlanFacts = serde_json::from_value(facts).unwrap();
         assert!(restored.memory_grant_feedback.is_none(), "{value}");
     }
     for issues in [

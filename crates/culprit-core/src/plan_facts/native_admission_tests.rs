@@ -19,14 +19,32 @@ fn roster(engine: EngineId) -> Roster {
     culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine)).unwrap()
 }
 
-fn assert_fixed(name: &str, value: &impl EngineOwners<EngineId>, owner: EngineId) {
-    let excluding = culprit_portable_roster::builtin_subset(&[]).unwrap();
-    assert_eq!(roster(owner.clone()).admit_value(value), Ok(()), "{name}");
+fn assert_producer(name: &str, owner: EngineId, set: impl FnOnce(&mut crate::PortablePlan)) {
+    let other = if owner == crate::engine_ids::SQLITE { crate::engine_ids::MYSQL } else { crate::engine_ids::SQLITE };
+    let mut portable = crate::plan::plan_fixture(other.clone());
+    set(&mut portable);
+    let excluding = roster(other);
+    let claims = crate::OwnerVisitor::collect(&PlanClaims(&portable)).unwrap();
     assert_eq!(
-        excluding.admit_value(value),
+        culprit_model::roster::admit_claims(claims, |id| excluding.resolve(id).map(|_| ())),
         Err(ValueAdmissionError::Refused(excluding.resolve(&owner).unwrap_err())),
         "{name}"
     );
+    portable.engine = owner.clone();
+    let plan = Plan::new(portable).unwrap();
+    assert_eq!(roster(owner).admit_value(&plan), Ok(()), "{name}");
+}
+
+// Probe a producer's claim independently of the checked constructor's structural refusal.
+struct PlanClaims<'a>(&'a crate::PortablePlan);
+
+impl EngineOwners<EngineId> for PlanClaims<'_> {
+    fn visit_engine_owners(&self, visitor: &mut crate::OwnerVisitor<'_, EngineId>) -> crate::OwnerWalkResult {
+        use culprit_model::plan::NativePlanFacts;
+        visitor.in_owner(Some(self.0.engine.clone()), |visitor| {
+            crate::AnyNativePlan::claim_portable_owners(self.0, visitor)
+        })
+    }
 }
 
 fn samples() -> Vec<Plan> {
@@ -78,7 +96,7 @@ fn postgres_trigger_sample_keeps_its_portable_grant_size_and_summary() {
 }
 
 #[test]
-fn native_plan_records_keep_their_owner_without_their_plan() {
+fn native_plan_records_claim_their_producer_in_the_composed_plan() {
     let plans = samples();
     let nodes: Vec<_> = plans.iter().flat_map(Plan::nodes).collect();
     let conversion = plans.iter().flat_map(|plan| &plan.facts.conversions).next().unwrap();
@@ -113,32 +131,30 @@ fn native_plan_records_keep_their_owner_without_their_plan() {
     let warning = crate::PlanWarning::MissingStatistics;
     let grant = crate::PlanWarning::MemoryGrant;
     let sample_source = PlanSampleSource::Digest;
-    assert_fixed("conversion", conversion, crate::engine_ids::MSSQL);
-    assert_fixed("estimated execution mode", mode, crate::engine_ids::MSSQL);
-    assert_fixed("access rows", rows, crate::engine_ids::MSSQL);
-    assert_fixed("index hint", hint, crate::engine_ids::MSSQL);
-    assert_fixed("missing statistics", &warning, crate::engine_ids::MSSQL);
-    assert_fixed("memory grant warning", &grant, crate::engine_ids::MSSQL);
-    assert_fixed("DocDB hash columns", &hash_columns, crate::engine_ids::YUGABYTE);
-    assert_fixed(
-        "temporary grouping",
-        &PlanNodeFacts { temporary_table: Some(temporary_table), ..Default::default() },
-        crate::engine_ids::MYSQL,
-    );
-    assert_fixed("sample source", &sample_source, crate::engine_ids::MYSQL);
-    assert_fixed("automatic index", automatic_index, crate::engine_ids::SQLITE);
-
-    assert_eq!(
-        culprit_portable_roster::builtin_roster().admit_value(&conversion.issue),
-        Err(ValueAdmissionError::InvalidValue)
-    );
-    assert_fixed(
-        "present empty hash group",
-        &PlanIndexColumns { hash_columns: Some(vec![]), ..hash_columns.clone() },
-        crate::engine_ids::YUGABYTE,
-    );
-    let index = PlanIndexColumns { hash_columns: None, ..hash_columns };
-    assert_eq!(culprit_portable_roster::builtin_subset(&[]).unwrap().admit_value(&index), Ok(()));
+    let mssql = crate::engine_ids::MSSQL;
+    assert_producer("conversion", mssql.clone(), |plan| plan.facts.conversions.push(conversion.clone()));
+    assert_producer("estimated execution mode", mssql.clone(), |plan| {
+        plan.root.facts.estimated_execution_mode = Some(mode.clone())
+    });
+    assert_producer("access rows", mssql.clone(), |plan| plan.root.facts.access_rows = Some(rows.clone()));
+    assert_producer("index hint", mssql.clone(), |plan| plan.index_hints.push(hint.clone()));
+    assert_producer("missing statistics", mssql.clone(), |plan| plan.warnings.push(warning));
+    assert_producer("memory grant warning", mssql, |plan| plan.warnings.push(grant));
+    for hash_columns in
+        [hash_columns, PlanIndexColumns { name: "index".into(), columns: Vec::new(), hash_columns: Some(Vec::new()) }]
+    {
+        assert_producer("DocDB hash columns", crate::engine_ids::YUGABYTE, |plan| {
+            plan.root.facts.table_indexes = Some(vec![hash_columns])
+        });
+    }
+    assert_producer("temporary grouping", crate::engine_ids::MYSQL, |plan| {
+        plan.root.facts.temporary_table = Some(temporary_table)
+    });
+    assert_producer("sample source", crate::engine_ids::MYSQL, |plan| plan.facts.sample_source = Some(sample_source));
+    assert_producer("automatic index", crate::engine_ids::SQLITE, |plan| {
+        plan.root.facts.automatic_index = Some(automatic_index.clone())
+    });
+    assert!(culprit_portable_roster::builtin_subset(&[]).unwrap().admit_value(&conversion.issue).is_ok());
 }
 
 #[test]
@@ -187,7 +203,7 @@ fn each_showplan_annotation_is_sufficient_to_claim_sql_server() {
             PlanNodeFacts { columns_without_statistics: vec!["customer_id".into()], ..PlanNodeFacts::default() },
         ),
     ] {
-        assert_fixed(name, &facts, crate::engine_ids::MSSQL);
+        assert_producer(name, crate::engine_ids::MSSQL, |plan| plan.root.facts = facts);
     }
 }
 
@@ -207,7 +223,7 @@ fn each_native_option_is_sufficient_to_claim_its_format_owner() {
         compiled_parameters: Some("@p".into()),
         memory_grant_warning: Some("Excessive Grant".into()),
     }) {
-        assert_fixed(field, &facts, crate::engine_ids::MSSQL);
+        assert_producer(field, crate::engine_ids::MSSQL, |plan| plan.facts = facts);
     }
     for (field, facts) in isolated_fields!(PlanNodeFacts {
         serial_execution_count: Some("1".into()),
@@ -219,7 +235,7 @@ fn each_native_option_is_sufficient_to_claim_its_format_owner() {
         functions_in_seek_only: Some(false),
         user_functions: vec!["dbo.tax".into()],
     }) {
-        assert_fixed(field, &facts, crate::engine_ids::MSSQL);
+        assert_producer(field, crate::engine_ids::MSSQL, |plan| plan.root.facts = facts);
     }
     for (field, facts) in isolated_fields!(PlanNodeFacts {
         filesort: Some(false),
@@ -233,14 +249,14 @@ fn each_native_option_is_sufficient_to_claim_its_format_owner() {
         used_key_parts: vec!["tenant_id".into()],
         possible_index_names: vec!["ix_orders_tenant".into()],
     }) {
-        assert_fixed(field, &facts, crate::engine_ids::MYSQL);
+        assert_producer(field, crate::engine_ids::MYSQL, |plan| plan.root.facts = facts);
     }
     for (field, facts) in isolated_fields!(PlanNodeFacts {
         heap_fetches: Some(0.0),
         lossy_heap_blocks: Some(0.0),
         exact_heap_blocks: Some(0.0),
     }) {
-        assert_fixed(field, &facts, crate::engine_ids::POSTGRES);
+        assert_producer(field, crate::engine_ids::POSTGRES, |plan| plan.root.facts = facts);
     }
 }
 
@@ -297,10 +313,10 @@ fn shared_postgres_format_requires_a_compatible_plan_even_for_zero_and_false() {
         ("trigger_timings", PlanFacts { trigger_timings: vec![trigger], ..PlanFacts::default() }),
     ] {
         let mut portable = crate::PortablePlan { facts, ..neutral.portable().clone() };
-        let plan = Plan::new(portable.clone()).unwrap();
-        assert_eq!(sql_server.admit_value(&plan), Err(ValueAdmissionError::InvalidValue), "{field}");
+        let claims = PlanClaims(&portable);
+        assert_eq!(sql_server.admit_value(&claims), Err(ValueAdmissionError::InvalidValue), "{field}");
         assert_eq!(
-            culprit_portable_roster::builtin_roster().admit_value(&plan),
+            culprit_portable_roster::builtin_roster().admit_value(&claims),
             Err(ValueAdmissionError::InvalidValue),
             "{field}"
         );
@@ -329,10 +345,10 @@ fn shared_postgres_format_requires_a_compatible_plan_even_for_zero_and_false() {
     }) {
         let mut portable = neutral.portable().clone();
         portable.root.facts = facts;
-        let plan = Plan::new(portable.clone()).unwrap();
-        assert_eq!(sql_server.admit_value(&plan), Err(ValueAdmissionError::InvalidValue), "{field}");
+        let claims = PlanClaims(&portable);
+        assert_eq!(sql_server.admit_value(&claims), Err(ValueAdmissionError::InvalidValue), "{field}");
         assert_eq!(
-            culprit_portable_roster::builtin_roster().admit_value(&plan),
+            culprit_portable_roster::builtin_roster().admit_value(&claims),
             Err(ValueAdmissionError::InvalidValue),
             "{field}"
         );
@@ -345,19 +361,20 @@ fn shared_postgres_format_requires_a_compatible_plan_even_for_zero_and_false() {
         }
     }
     let relationship = PlanParentRelationship::Outer;
-    assert_eq!(
-        culprit_portable_roster::builtin_roster().admit_value(&relationship),
-        Err(ValueAdmissionError::InvalidValue)
-    );
+    assert_eq!(culprit_portable_roster::builtin_roster().admit_value(&relationship), Ok(()));
 }
 
 #[test]
-fn empty_parameters_claim_the_format_and_detached_parameters_require_their_context() {
+fn parameters_claim_the_format_when_attached_and_keep_structural_validation() {
     let mut context =
         PlanParameterContext { retrieved_from_cache: None, parameters: vec![], uses: vec![], issues: vec![] };
-    assert_fixed("present empty parameter context", &context, crate::engine_ids::MSSQL);
+    assert_producer("present empty parameter context", crate::engine_ids::MSSQL, |plan| {
+        plan.facts.parameter_context = Some(context.clone())
+    });
     context.retrieved_from_cache = Some(false);
-    assert_fixed("measured false cache verdict", &context, crate::engine_ids::MSSQL);
+    assert_producer("measured false cache verdict", crate::engine_ids::MSSQL, |plan| {
+        plan.facts.parameter_context = Some(context.clone())
+    });
     context.parameters.push(PlanParameter {
         name: Some("@p".into()),
         data_type: Some("int".into()),
@@ -367,10 +384,12 @@ fn empty_parameters_claim_the_format_and_detached_parameters_require_their_conte
         integer_values_equal: Some(false),
     });
     context.uses.push(PlanParameterUse { parameter_index: 0, node_id: 7, kind: PlanParameterUseKind::EqualitySeek });
-    assert_fixed("qualified parameter and use", &context, crate::engine_ids::MSSQL);
+    assert_producer("qualified parameter and use", crate::engine_ids::MSSQL, |plan| {
+        plan.facts.parameter_context = Some(context.clone())
+    });
     for roster in [culprit_portable_roster::builtin_subset(&[]).unwrap(), roster(crate::engine_ids::MSSQL)] {
-        assert_eq!(roster.admit_value(&context.parameters[0]), Err(ValueAdmissionError::InvalidValue));
-        assert_eq!(roster.admit_value(&context.uses[0]), Err(ValueAdmissionError::InvalidValue));
+        assert_eq!(roster.admit_value(&context.parameters[0]), Ok(()));
+        assert_eq!(roster.admit_value(&context.uses[0]), Ok(()));
     }
     context.uses[0].parameter_index = 1;
     for roster in [culprit_portable_roster::builtin_subset(&[]).unwrap(), roster(crate::engine_ids::MSSQL)] {

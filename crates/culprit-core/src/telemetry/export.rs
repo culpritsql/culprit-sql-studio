@@ -29,7 +29,7 @@ impl TelemetryRecord {
             }
             Self::PlanDefinition(row) => {
                 if let DefinitionPayload::Available { text, .. } = &row.plan {
-                    row.plan = DefinitionPayload::plan_for_profile(text, profile);
+                    row.plan = crate::telemetry::plan_for_profile(text, profile);
                 }
                 require_rule(row.id == row.identity.definition_id(source)?, || {
                     locate_error!(invalid_page(), "telemetry.export.plan_definition_id_matches")

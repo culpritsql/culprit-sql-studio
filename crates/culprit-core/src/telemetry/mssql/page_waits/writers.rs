@@ -76,7 +76,7 @@ impl PageWaitWriterCandidate {
             request.redact_for_grammar(profile.grammar());
         }
         if let DefinitionPayload::Available { text, .. } = &self.plan {
-            self.plan = DefinitionPayload::plan_for_profile(text, profile);
+            self.plan = crate::telemetry::plan_for_profile(text, profile);
         }
     }
 }

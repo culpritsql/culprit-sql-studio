@@ -341,7 +341,7 @@ impl MssqlCurrentExecutionProfilePoint {
             && let MssqlCurrentRequestPlan::Observed { plan, .. } = &mut work.current_plan
             && let DefinitionPayload::Available { text, .. } = plan
         {
-            *plan = DefinitionPayload::plan_for_profile(text, profile);
+            *plan = crate::telemetry::plan_for_profile(text, profile);
         }
         if let MssqlExecutionProfiles::Observed {
             operators: MssqlExecutionOperators::Observed { nodes, plan_sha256, .. },

@@ -1,5 +1,5 @@
 use super::*;
-use crate::PlanNodeFacts;
+use crate::plan::PlanNodeFacts;
 
 #[test]
 fn native_kind_requires_the_evidence_that_can_establish_it() {

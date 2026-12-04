@@ -19,31 +19,7 @@ pub fn plan_row_bytes(plan: &Plan) -> Option<f64> {
     plan.root.facts().estimated_row_bytes.filter(|w| w.is_finite() && *w > 0.0)
 }
 
-/// Native DocDB work; requests, operations and storage rows are different from PostgreSQL pages or SQL result rows.
-/// Timings can overlap and must not be turned into exclusive shares of execution time.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-#[engine_owners(fixed = crate::engines::yugabyte::ID)]
-pub struct DocdbMetrics {
-    pub read_requests: Option<f64>,
-    pub write_requests: Option<f64>,
-    pub read_operations: Option<f64>,
-    pub write_operations: Option<f64>,
-    pub rows_scanned: Option<f64>,
-    pub rows_returned: Option<f64>,
-    pub read_ms: Option<f64>,
-    pub write_ms: Option<f64>,
-    pub wait_ms: Option<f64>,
-    pub catalog_ms: Option<f64>,
-    pub retries: Option<f64>,
-    pub conflict_retries: Option<f64>,
-    pub read_restarts: Option<f64>,
-    pub obsolete_rows_scanned: Option<f64>,
-    pub seeks: Option<f64>,
-    pub nexts: Option<f64>,
-    pub prevs: Option<f64>,
-}
+pub use culprit_yugabyte_portable::plan::DocdbMetrics;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
 #[ts(export)]

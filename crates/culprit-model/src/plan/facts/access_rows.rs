@@ -2,10 +2,7 @@
 use serde::{Deserialize, Deserializer, Serialize};
 use ts_rs::TS;
 
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-#[engine_owners(fixed = crate::engines::mssql::ID)]
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, crate::EngineOwners)]
 pub struct PlanAccessRows {
     /// Native estimated rows accessed before the residual predicate, per operator execution.
     #[serde(default, with = "super::nonnegative_number")]

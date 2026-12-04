@@ -1,20 +1,7 @@
-use std::path::Path;
-
 use serde_json::{Value, json};
 
 use super::*;
-use crate::{PlanRelationKind, PlanRelationName, SqlIdent, plan::plan_fixture, signals::DocdbMetrics};
-
-#[test]
-fn write_plan_bindings_to_core_stage() {
-    if let Some(directory) = std::env::var_os("TS_RS_EXPORT_DIR") {
-        let config = ts_rs::Config::from_env().with_out_dir(Path::new(&directory));
-        PortablePlan::export(&config).unwrap();
-        MssqlPlanFacts::export(&config).unwrap();
-        YugabytePlanFacts::export(&config).unwrap();
-        ClickHousePlanFacts::export(&config).unwrap();
-    }
-}
+use crate::{EngineId, Error, Roster, engine_ids as ids, signals::DocdbMetrics};
 
 fn owner_roster(id: &EngineId) -> Roster {
     culprit_portable_roster::builtin_subset(std::slice::from_ref(id)).unwrap()

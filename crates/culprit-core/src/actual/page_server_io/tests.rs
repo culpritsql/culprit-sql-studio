@@ -1,4 +1,5 @@
 use super::*;
+use crate::{BuiltinPlanExt, plan_facts::MAX_PLAN_SCAN_THREADS};
 
 fn point<'a>(thread: &'a str, values: [Option<&'a str>; 4]) -> PlanPageServerThread<'a> {
     let [reads, read_aheads, lob_reads, lob_read_aheads] = values;

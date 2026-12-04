@@ -133,7 +133,7 @@ pub(in crate::telemetry::mssql::page_waits) fn fixture()
         request_state: PageWaitRequestState::SameStatement,
         request: Some(request),
         plan_identity: Some(NativeIdentity::new("native-plan")),
-        plan: crate::telemetry::DefinitionPayload::plan_in("<ShowPlanXML/>", mssql.plan_policy()),
+        plan: crate::telemetry::plan_in("<ShowPlanXML/>", mssql.plan_policy()),
         relation: PageWriterRelation::TargetObjectWrite,
         binding: None,
     };
@@ -266,7 +266,7 @@ fn writer_scope_request_and_native_binding_tampering_cannot_borrow_original_auth
             }
             "node" => changed.candidates[0].binding.as_mut().unwrap().accesses[0].node_id = 8,
             "payload" => {
-                changed.candidates[0].plan = crate::telemetry::DefinitionPayload::plan_in(
+                changed.candidates[0].plan = crate::telemetry::plan_in(
                     "<other/>",
                     crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).plan_policy(),
                 )

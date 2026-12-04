@@ -104,7 +104,10 @@ fn redact_plan_text(text: &str, policy: PlanRedaction) -> String {
 }
 
 pub fn redact_plan_in(view: PlanView<'_>) -> Plan {
-    redact_plan_for(view.wire(), view.policy().into())
+    let policy = view.policy();
+    let mut redacted = redact_plan_for(view.wire(), policy.into());
+    redacted.redact_native(&policy).expect("admitted native plan redaction preserves its owner");
+    redacted
 }
 
 fn redact_plan_for(plan: &Plan, policy: PlanRedaction) -> Plan {

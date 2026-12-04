@@ -201,7 +201,7 @@ impl DerivedCaller {
     }
 
     pub fn reported_mssql_agent_step(&self) -> Option<ReportedMssqlAgentStep> {
-        self.client.as_ref()?.mssql_agent_tsql_step()
+        crate::telemetry::mssql_agent_tsql_step(self.client.as_ref()?)
     }
 }
 

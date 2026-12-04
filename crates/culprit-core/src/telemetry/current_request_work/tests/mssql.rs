@@ -142,7 +142,7 @@ fn selected_cache_payload_keeps_both_payload_owners_and_requires_ordered_request
                 source_text_bytes: None,
                 source_text_complete: false,
             }),
-            plan: crate::telemetry::DefinitionPayload::plan_in(
+            plan: crate::telemetry::plan_in(
                 r#"<ShowPlanXML><BatchSequence><Batch><Statements><StmtSimple StatementText="SELECT 1"/></Statements></Batch></BatchSequence></ShowPlanXML>"#,
                 crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).plan_policy(),
             ),

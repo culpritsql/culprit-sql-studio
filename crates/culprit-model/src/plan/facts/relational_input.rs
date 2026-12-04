@@ -5,7 +5,6 @@ use ts_rs::TS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
-#[ts(export)]
 #[derive(crate::EngineOwners)]
 pub enum RelationalInputKind {
     TableValuedParameter,
@@ -17,7 +16,6 @@ pub enum RelationalInputKind {
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
-#[ts(export)]
 #[derive(crate::EngineOwners)]
 pub enum RelationalInputProvenance {
     /// An explicit native operator or qualified native temporary-object reference.
@@ -29,27 +27,13 @@ pub enum RelationalInputProvenance {
     Unresolved,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-#[engine_owners(owner = Self::admission_owner)]
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, crate::EngineOwners)]
 pub struct RelationalInput {
     pub kind: RelationalInputKind,
     pub provenance: RelationalInputProvenance,
 }
 
 impl RelationalInput {
-    fn admission_owner(&self) -> Option<crate::EngineId> {
-        match self.kind {
-            RelationalInputKind::TableValuedParameter | RelationalInputKind::LocalTableVariable => {
-                Some(crate::engines::admission_ids::MSSQL)
-            }
-            RelationalInputKind::TemporaryTable
-            | RelationalInputKind::TableValuedFunction
-            | RelationalInputKind::Unknown => None,
-        }
-    }
-
     pub fn is_valid(self) -> bool {
         use RelationalInputKind::*;
         use RelationalInputProvenance::*;

@@ -1,7 +1,7 @@
 //! Source identity is separate from payload availability and redacted representation.
+use super::valid_digest;
 #[cfg(feature = "telemetry")]
-use super::{CollectionDescription, CollectionStop};
-use super::{digest, valid_digest};
+use super::{CollectionDescription, CollectionStop, digest};
 #[cfg(feature = "telemetry")]
 use crate::Result;
 use serde::{Deserialize, Serialize};
@@ -20,8 +20,6 @@ mod mssql;
 pub use mssql::{
     query_store_database_namespace, query_store_query_identity_is_complete, query_store_query_incarnation_key,
 };
-
-pub const REDACTION_VERSION: u32 = 1;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
@@ -78,79 +76,28 @@ impl NativePlanIdentity {
     }
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum PayloadUnavailable {
-    Missing,
-    Restricted,
-    Encrypted,
-    Oversized,
-    RedactionFailed,
-    NotCollected,
-    SourceUnavailable,
+pub use culprit_model::plan::{DefinitionPayload, PayloadUnavailable, REDACTION_VERSION};
+
+/// Redact original native plan text using a policy from the same checked view.
+pub fn plan_in(raw: &str, policy: crate::PlanPolicy) -> DefinitionPayload {
+    let text = crate::redact::redact_native_in(raw, policy);
+    redacted_plan(raw, text, policy.native_plan_extension())
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(tag = "state", rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum DefinitionPayload {
-    Available {
-        #[engine_owners(ignore = "opaque retained text from the enclosing record's admitted source")]
-        text: String,
-        sha256: String,
-        redaction_version: u32,
-    },
-    Unavailable {
-        reason: PayloadUnavailable,
-    },
+#[cfg(feature = "telemetry")]
+pub(crate) fn plan_for_profile(raw: &str, profile: &crate::Profile) -> DefinitionPayload {
+    let text = crate::redact::redact_native_for_profile(raw, profile);
+    redacted_plan(raw, text, profile.native_plan_extension())
 }
 
-impl DefinitionPayload {
-    pub fn partition_bound_for_grammar(raw: &str, grammar: &crate::dialect::GrammarProfile) -> Self {
-        Self::available(crate::redact::redact_partition_bound_for_grammar(raw, grammar))
+fn redacted_plan(raw: &str, text: String, extension: Option<&str>) -> DefinitionPayload {
+    // An inert XML redaction error is not an available plan.
+    if (extension == Some("sqlplan") || raw.trim_start_matches('\u{feff}').trim_start().starts_with('<'))
+        && !crate::redact::is_showplan_xml_document(&text)
+    {
+        return DefinitionPayload::Unavailable { reason: PayloadUnavailable::RedactionFailed };
     }
-    /// Redact an observed statement using the admitted grammar of its capture.
-    pub fn sql_with_grammar(raw: &str, grammar: &crate::dialect::GrammarProfile) -> Self {
-        Self::available(crate::redact::redact_sql_with_grammar(raw, grammar))
-    }
-
-    // Raw retained text is owned by the source, before a parsed plan view exists.
-    #[cfg(feature = "telemetry")]
-    pub(super) fn plan_for_profile(raw: &str, profile: &crate::Profile) -> Self {
-        let text = crate::redact::redact_native_for_profile(raw, profile);
-        Self::redacted_plan(raw, text, profile.native_plan_extension())
-    }
-    /// Both the native text and the policy must come from the same checked plan view.
-    pub fn plan_in(raw: &str, policy: crate::PlanPolicy) -> Self {
-        let text = crate::redact::redact_native_in(raw, policy);
-        Self::redacted_plan(raw, text, policy.native_plan_extension())
-    }
-    fn redacted_plan(raw: &str, text: String, extension: Option<&str>) -> Self {
-        // A failed XML redaction returns an inert comment. It is not an available plan.
-        if (extension == Some("sqlplan") || raw.trim_start_matches('\u{feff}').trim_start().starts_with('<'))
-            && !crate::redact::is_showplan_xml_document(&text)
-        {
-            return Self::Unavailable { reason: PayloadUnavailable::RedactionFailed };
-        }
-        Self::available(text)
-    }
-    fn available(text: String) -> Self {
-        Self::Available { sha256: digest(text.as_bytes()), text, redaction_version: REDACTION_VERSION }
-    }
-    pub fn is_valid(&self) -> bool {
-        match self {
-            Self::Available { text, sha256, redaction_version } => {
-                *redaction_version == REDACTION_VERSION && valid_digest(sha256) && *sha256 == digest(text.as_bytes())
-            }
-            Self::Unavailable { .. } => true,
-        }
-    }
-    pub fn is_available(&self) -> bool {
-        matches!(self, Self::Available { .. })
-    }
+    DefinitionPayload::from_redacted_text(text)
 }
 
 /// Native provenance is a fact, independent of redacted text and analytical workload selection.

@@ -748,7 +748,7 @@ fn redact_snapshot_with<E>(
     }
     if let Some(report) = &mut s.deadlocks {
         for d in &mut report.deadlocks {
-            d.redact_in(profile);
+            crate::deadlock::redact_in(d, profile);
         }
         if report.note.is_some() {
             report.note = Some(
@@ -761,88 +761,7 @@ fn redact_snapshot_with<E>(
     Ok(s)
 }
 
-/// Redact literal values in a partition bound expression (`FOR VALUES IN ('tenant_a', 'tenant_b')`) while keeping
-/// `DEFAULT`, `MAXVALUE`, and ISO date/timestamp range bounds (`'2026-10-01'`) so partition expiry checks still work
-/// on shared snapshots.
-pub(crate) fn redact_partition_bound_for_grammar(bound: &str, grammar: &GrammarProfile) -> String {
-    if bound.eq_ignore_ascii_case("default") || bound.eq_ignore_ascii_case("maxvalue") {
-        return bound.to_string();
-    }
-    let mut dates: Vec<String> = Vec::new();
-    let mut masked = String::with_capacity(bound.len());
-    let mut rest = bound;
-    while let Some(open) = rest.find('\'') {
-        masked.push_str(&rest[..open]);
-        let after_open = &rest[open + 1..];
-        if let Some(close) = find_closing_single_quote(after_open) {
-            let candidate = &after_open[..close];
-            if is_iso_date_or_timestamp(candidate) {
-                let idx = dates.len();
-                dates.push(format!("'{candidate}'"));
-                masked.push_str(&format!("__culprit_date_{idx}__"));
-            } else {
-                masked.push_str(&rest[open..open + 1 + close + 1]);
-            }
-            rest = &after_open[close + 1..];
-            continue;
-        }
-        masked.push_str(&rest[open..]);
-        rest = "";
-        break;
-    }
-    masked.push_str(rest);
-    let mut redacted = redact_sql_for_grammar(&masked, grammar);
-    for (idx, date_lit) in dates.iter().enumerate() {
-        redacted = redacted.replace(&format!("__culprit_date_{idx}__"), date_lit);
-    }
-    redacted
-}
-
-fn find_closing_single_quote(s: &str) -> Option<usize> {
-    let bytes = s.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'\\' {
-            i += 2;
-            continue;
-        }
-        if bytes[i] == b'\'' {
-            if bytes.get(i + 1) == Some(&b'\'') {
-                i += 2;
-                continue;
-            }
-            return Some(i);
-        }
-        i += 1;
-    }
-    None
-}
-
-fn is_iso_date_or_timestamp(s: &str) -> bool {
-    let trimmed = s.trim();
-    if trimmed.len() < 10 || trimmed.len() > 35 {
-        return false;
-    }
-    let b = trimmed.as_bytes();
-    let is_ymd = b[0].is_ascii_digit()
-        && b[1].is_ascii_digit()
-        && b[2].is_ascii_digit()
-        && b[3].is_ascii_digit()
-        && b[4] == b'-'
-        && b[5].is_ascii_digit()
-        && b[6].is_ascii_digit()
-        && b[7] == b'-'
-        && b[8].is_ascii_digit()
-        && b[9].is_ascii_digit();
-    if !is_ymd {
-        return false;
-    }
-    if trimmed.len() == 10 {
-        crate::format::epoch_seconds(&format!("{trimmed}T00:00:00Z")).is_some()
-    } else {
-        crate::format::epoch_seconds(trimmed).is_some()
-    }
-}
+use culprit_model::sql::redact_partition_bound_for_grammar;
 
 /// Build a detached sharing projection under the admitted snapshot and evidence grammars.
 /// Admit the finding's engine-bearing references, including any statement grant, before masking

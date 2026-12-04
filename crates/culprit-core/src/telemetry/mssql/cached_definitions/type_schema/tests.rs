@@ -1,4 +1,8 @@
 use super::*;
+use crate::{
+    BuiltinPlanExt,
+    telemetry::{MssqlCatalogIndexColumn, MssqlObjectIdentity},
+};
 
 pub(crate) fn schema() -> MssqlCurrentTypeSchema {
     MssqlCurrentTypeSchema {
