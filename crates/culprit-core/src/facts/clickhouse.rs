@@ -512,6 +512,14 @@ pub fn capture_observation(source: &str, point: ClickHouseObservation) -> crate:
     ))
 }
 
+pub fn check_operational_header(source: &CollectionDescription) -> crate::Result<()> {
+    crate::telemetry::clickhouse_capture_header(source)
+}
+
+pub fn check_operational_record(source: &CollectionDescription, record: &TelemetryRecord) -> crate::Result<()> {
+    crate::telemetry::clickhouse_capture_record(source, record)
+}
+
 pub fn check_operational_capture(
     source: &CollectionDescription,
     records: &[TelemetryRecord],

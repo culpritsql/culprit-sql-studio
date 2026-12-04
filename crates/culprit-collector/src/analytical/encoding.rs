@@ -134,7 +134,7 @@ impl BatchEncoder {
         let mut bytes = 0u64;
         let mut hash = Sha256::new();
         while let Some(row) = rows.next().await? {
-            let input = envelope.input(digests.len() + 1, &row)?;
+            let input = envelope.input_in(digests.len() + 1, &row, self.catalog.publication_domain())?;
             let values = schema.project(&input)?;
             let wire = schema.encode(&values)?;
             bytes = bytes

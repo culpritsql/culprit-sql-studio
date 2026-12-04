@@ -58,6 +58,24 @@ pub struct NativeMeaning {
     entries: Vec<(MeaningKey, std::sync::Arc<dyn OperationalProjection>)>,
 }
 
+/// Install the declared ClickHouse operational meaning for this host's admitted roster.
+pub fn register_clickhouse(meaning: &mut NativeMeaning, roster: std::sync::Arc<culprit_model::Roster>) -> Result<()> {
+    let owner = culprit_core::engine_ids::CLICKHOUSE;
+    if roster.resolve(&owner).is_err() {
+        return Ok(());
+    }
+    let dataset = SnapshotDataset::Operational;
+    meaning.register(
+        MeaningKey {
+            owner,
+            stream: dataset.stream(),
+            dataset: dataset.qualified_name()?,
+            source: SourceId::parse(CLICKHOUSE_OPERATIONAL_SOURCE)?,
+        },
+        std::sync::Arc::new(clickhouse::Projection::declared(roster)),
+    )
+}
+
 impl NativeMeaning {
     pub fn register(&mut self, key: MeaningKey, meaning: std::sync::Arc<dyn OperationalProjection>) -> Result<()> {
         if self.entries.iter().any(|(registered, _)| *registered == key) {
@@ -78,7 +96,7 @@ impl NativeMeaning {
 
 pub fn for_source(source: &CollectionDescription) -> Option<&'static dyn OperationalProjection> {
     if is_clickhouse_operational_source(&source.source) && source.observation.snapshot().is_some() {
-        Some(&clickhouse::Projection)
+        Some(&clickhouse::LEGACY_PROJECTION)
     } else {
         None
     }

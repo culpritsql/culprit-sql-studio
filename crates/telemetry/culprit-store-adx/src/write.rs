@@ -12,6 +12,7 @@ use crate::{
 };
 use culprit_auth::BearerTokenProvider;
 use culprit_collector::{analytical::sink::AnalyticalSink, delivery::driver::DeliveryPolicy};
+use culprit_evidence::analytical::catalog::CatalogBinding;
 use culprit_evidence::delivery::{
     contract::Contract, object_store::transport::ObjectTransport, recovery::RecoveryRead,
 };
@@ -87,7 +88,13 @@ impl WriteDestination {
         self.staging_scope.as_deref()
     }
 
-    pub fn open(self, contract: Contract, recovery: Arc<dyn RecoveryRead>, scratch: &Path) -> Result<AnalyticalSink> {
-        sink::new(contract, recovery, self.validation, self.ingestion, self.query, scratch)
+    pub fn open(
+        self,
+        contract: Contract,
+        recovery: Arc<dyn RecoveryRead>,
+        scratch: &Path,
+        bind_catalog: &CatalogBinding<'_>,
+    ) -> Result<AnalyticalSink> {
+        sink::new_in(contract, recovery, self.validation, self.ingestion, self.query, scratch, bind_catalog)
     }
 }

@@ -106,6 +106,28 @@ fn check_description(description: &Description, target: &CollectionTarget, parti
     Ok(())
 }
 
+pub fn check_operational_header(description: &Description) -> Result<()> {
+    check_description(description, &description.target, &description.partition)?;
+    let source = match &description.scope {
+        ReadScope::Node => CLICKHOUSE_NODE_SOURCE,
+        ReadScope::Database | ReadScope::RecordedRequest { .. } => CLICKHOUSE_OPERATIONAL_SOURCE,
+        ReadScope::ProcessList { .. } => return Err(invalid_page()),
+    };
+    let (_, _, coverage) = clock(description).ok_or_else(invalid_page)?;
+    if description.source.as_str() != source
+        || coverage.iter().any(|item| {
+            !super::READS.iter().any(|read| {
+                read.source.name == item.source
+                    && item.records <= read.row_limit
+                    && operational_accepts(read, &description.scope)
+            })
+        })
+    {
+        return Err(invalid_page());
+    }
+    Ok(())
+}
+
 pub fn check_operational<'a>(
     read: &'a CapturedRead<Operational>,
     target: &CollectionTarget,
@@ -115,29 +137,16 @@ pub fn check_operational<'a>(
     let description = &read.description;
     check_description(description, target, partition)?;
     read.validate()?;
-    let source = match &description.scope {
-        ReadScope::Node => CLICKHOUSE_NODE_SOURCE,
-        ReadScope::Database | ReadScope::RecordedRequest { .. } => CLICKHOUSE_OPERATIONAL_SOURCE,
-        ReadScope::ProcessList { .. } => return Err(invalid_page()),
-    };
-    let (_, _, coverage) = clock(description).ok_or_else(invalid_page)?;
+    check_operational_header(description)?;
     let mut keys = BTreeSet::new();
-    if description.source.as_str() != source
-        || coverage.iter().any(|item| {
-            !super::READS.iter().any(|read| {
-                read.source.name == item.source
-                    && item.records <= read.row_limit
-                    && operational_accepts(read, &description.scope)
-            })
-        })
-        || read.rows.iter().any(|sample| {
-            !super::READS.iter().any(|read| {
-                read.source.name == sample.row.source_name() && operational_accepts(read, &description.scope)
-            }) || !sample.row.fits(description)
-                || sample.source.as_str() != sample.row.source_name()
-                || !matches_native_key(sample, &mut keys)
-        })
-    {
+    if read.rows.iter().any(|sample| {
+        !super::READS
+            .iter()
+            .any(|read| read.source.name == sample.row.source_name() && operational_accepts(read, &description.scope))
+            || !sample.row.fits(description)
+            || sample.source.as_str() != sample.row.source_name()
+            || !matches_native_key(sample, &mut keys)
+    }) {
         return Err(invalid_page());
     }
     // Resource distributions and population totals from different windows cannot be joined into a workload.

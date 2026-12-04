@@ -6,7 +6,7 @@ use super::{
 use crate::delivery::sink::*;
 use async_trait::async_trait;
 use culprit_evidence::analytical::{
-    indexes::ProjectionIndexWriter, read_store::AnalyticalReadStore, receipts::ReceiptReader,
+    catalog::CatalogBinding, indexes::ProjectionIndexWriter, read_store::AnalyticalReadStore, receipts::ReceiptReader,
 };
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::receipts::ReceiptPage;
@@ -47,8 +47,19 @@ impl AnalyticalSink {
         store: Arc<dyn AnalyticalStore>,
         scratch: &Path,
     ) -> Result<Self> {
+        Self::new_in(contract, recovery, indexes, store, scratch, &std::convert::identity)
+    }
+
+    pub fn new_in(
+        contract: Contract,
+        recovery: Arc<dyn RecoveryRead>,
+        indexes: Arc<ProjectionIndexWriter>,
+        store: Arc<dyn AnalyticalStore>,
+        scratch: &Path,
+        bind_catalog: &CatalogBinding<'_>,
+    ) -> Result<Self> {
         contract.validate()?;
-        let catalog = store.catalog();
+        let catalog = bind_catalog(store.catalog());
         if contract.destination() != store.destination() {
             return Err(locate_error!(DeliveryProblem::DestinationChanged.error()));
         }

@@ -10,6 +10,7 @@ use crate::{
 };
 use culprit_auth::CredentialResolver;
 use culprit_collector::analytical::sink::AnalyticalSink;
+use culprit_evidence::analytical::catalog::CatalogBinding;
 use culprit_evidence::delivery::{
     contract::Contract, object_store::transport::ObjectTransport, recovery::RecoveryRead,
 };
@@ -70,7 +71,13 @@ impl WriteDestination {
         self.catalog.digest()
     }
 
-    pub fn open(self, contract: Contract, recovery: Arc<dyn RecoveryRead>, scratch: &Path) -> Result<AnalyticalSink> {
+    pub fn open(
+        self,
+        contract: Contract,
+        recovery: Arc<dyn RecoveryRead>,
+        scratch: &Path,
+        bind_catalog: &CatalogBinding<'_>,
+    ) -> Result<AnalyticalSink> {
         let credential = self.credentials.password(&self.profile)?;
         let ingestion = Arc::new(ClickHouseIngestor::new(
             self.query,
@@ -78,6 +85,6 @@ impl WriteDestination {
             self.policy,
         )?);
         let query = ingestion.query_transport();
-        sink::new(contract, recovery, self.validation, ingestion, query, scratch)
+        sink::new_in(contract, recovery, self.validation, ingestion, query, scratch, bind_catalog)
     }
 }

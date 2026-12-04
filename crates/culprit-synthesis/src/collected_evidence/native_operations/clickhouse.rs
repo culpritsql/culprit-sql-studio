@@ -1,7 +1,17 @@
 use super::*;
 use culprit_core::{Capability, WindowClickHouseCapture, locate_error};
 
-pub(super) struct Projection;
+pub(super) static LEGACY_PROJECTION: Projection = Projection { roster: None };
+
+pub(super) struct Projection {
+    roster: Option<std::sync::Arc<culprit_model::Roster>>,
+}
+
+impl Projection {
+    pub(super) fn declared(roster: std::sync::Arc<culprit_model::Roster>) -> Self {
+        Self { roster: Some(roster) }
+    }
+}
 
 fn validated<'a>(
     row: &'a culprit_core::Observation,
@@ -26,6 +36,16 @@ fn validated<'a>(
 
 impl OperationalProjection for Projection {
     fn populate(&self, read: &CapturedOperationalRead, snapshot: &mut Snapshot) -> Result<()> {
+        if let Some(roster) = &self.roster {
+            let source = &read.description;
+            if read.read_complete {
+                let records = read.observations.iter().cloned().map(TelemetryRecord::Operational).collect::<Vec<_>>();
+                culprit_core::facts::clickhouse::check_operational_capture(source, &records, roster)?;
+            } else {
+                culprit_core::facts::clickhouse::check_operational_header(source)?;
+            }
+        }
+
         let observations = read
             .observations
             .iter()

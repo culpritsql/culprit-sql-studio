@@ -11,10 +11,10 @@ use culprit_collector::analytical::sink::AnalyticalSink;
 use culprit_collector::analytical::sink::AnalyticalStore;
 use culprit_collector::delivery::sink::DeliveryAttempt;
 use culprit_collector::delivery::sink::Submission;
-use culprit_evidence::analytical::ProjectionCatalog;
 use culprit_evidence::analytical::indexes::ProjectionIndexWriter;
 use culprit_evidence::analytical::read_store::AnalyticalReadPage;
 use culprit_evidence::analytical::read_store::AnalyticalReadStore;
+use culprit_evidence::analytical::{ProjectionCatalog, catalog::CatalogBinding};
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::object_store::transport::ObjectTransport;
 use culprit_evidence::delivery::recovery::CommittedRange;
@@ -42,8 +42,27 @@ pub fn new(
     query: Arc<dyn QueryTransport>,
     scratch: &Path,
 ) -> Result<AnalyticalSink> {
+    new_in(contract, recovery, validation, ingestion, query, scratch, &std::convert::identity)
+}
+
+pub(crate) fn new_in(
+    contract: Contract,
+    recovery: Arc<dyn RecoveryRead>,
+    validation: Arc<dyn ObjectTransport>,
+    ingestion: Arc<dyn IngestionTransport>,
+    query: Arc<dyn QueryTransport>,
+    scratch: &Path,
+    bind_catalog: &CatalogBinding<'_>,
+) -> Result<AnalyticalSink> {
     let indexes = Arc::new(ProjectionIndexWriter::new(validation));
-    AnalyticalSink::new(contract, recovery, indexes, Arc::new(AdxStore::new(query, ingestion)?), scratch)
+    AnalyticalSink::new_in(
+        contract,
+        recovery,
+        indexes,
+        Arc::new(AdxStore::new(query, ingestion)?),
+        scratch,
+        bind_catalog,
+    )
 }
 #[async_trait]
 impl AnalyticalReadStore for AdxStore {

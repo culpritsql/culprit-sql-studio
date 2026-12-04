@@ -183,10 +183,10 @@ async fn run_configured(
     private_state(&config.state)?;
     let outbox_path = config.state.join("outbox");
     let mut outbox = if outbox_path.try_exists().map_err(|_| storage())? {
-        Outbox::open(adapters.workspace.shared_roster(), &outbox_path)?
+        Outbox::open(adapters.workspace.capture_admission(), &outbox_path)?
     } else {
         Outbox::create_remote(
-            adapters.workspace.shared_roster(),
+            adapters.workspace.capture_admission(),
             &outbox_path,
             config.limits.clone(),
             adapters.recovery.id(),
@@ -252,6 +252,7 @@ async fn run_configured(
         adapters.contract.clone(),
         adapters.recovery.clone(),
         &config.state.join("scratch"),
+        &|catalog| super::native_capture::publication_catalog(catalog, adapters.workspace.shared_roster()),
     )?;
     let mut delivery = DeliveryWorker::new(
         outbox.delivery(),

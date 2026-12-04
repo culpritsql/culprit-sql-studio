@@ -25,7 +25,12 @@ impl ChecksSynthesizer {
         rules_version: impl Into<String>,
         roster: Arc<Roster>,
     ) -> Result<Self> {
-        Ok(Self { inner: culprit_synthesis::ChecksSynthesizer::new(pipeline, rules_version)?, roster })
+        let mut meaning = culprit_synthesis::collected_evidence::native_operations::NativeMeaning::default();
+        culprit_synthesis::collected_evidence::native_operations::register_clickhouse(&mut meaning, roster.clone())?;
+        let inner = culprit_synthesis::ChecksSynthesizer::new(pipeline.clone(), rules_version)?
+            .with_native_meaning(meaning)
+            .with_report_builder(pipeline);
+        Ok(Self { inner, roster })
     }
 
     /// Install the host's lower pipeline and the meaning for its registered captures.

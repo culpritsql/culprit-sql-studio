@@ -45,7 +45,7 @@ impl SourceSelection<'_> {
 #[async_trait::async_trait]
 impl SourceFactory for AuthenticatedSource<'_> {
     fn capture_admission(&self) -> std::sync::Arc<dyn capture::CaptureAdmission> {
-        self.workspace.shared_roster()
+        self.workspace.capture_admission()
     }
 
     fn admission_window(&self) -> Option<capture::CollectionAdmissionWindow> {

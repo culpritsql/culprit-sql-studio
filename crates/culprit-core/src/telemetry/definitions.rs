@@ -2,9 +2,9 @@
 use super::valid_digest;
 #[cfg(feature = "telemetry")]
 use super::{CollectionDescription, CollectionStop, digest};
-pub use culprit_protocol::{DefinitionCoverage, ReferenceCoverage};
 #[cfg(feature = "telemetry")]
 use crate::Result;
+pub use culprit_protocol::{DefinitionCoverage, ReferenceCoverage};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 

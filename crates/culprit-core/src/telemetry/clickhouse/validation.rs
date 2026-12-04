@@ -59,6 +59,22 @@ fn description(source: &CollectionDescription) -> Result<CollectionDescriptionFi
     Ok(description)
 }
 
+pub(crate) fn check_header(source: &CollectionDescription) -> Result<()> {
+    reads::check_operational_header(&description(source)?)
+}
+
+pub(crate) fn check_record(source: &CollectionDescription, record: &TelemetryRecord) -> Result<()> {
+    let TelemetryRecord::Operational(observation) = record else { return Err(invalid()) };
+    let point = record.clickhouse_observation().ok_or_else(invalid)?;
+    if !point.fits_source(source)
+        || point.source_name() != observation.source
+        || identity_key(&point.identity())? != observation.key
+    {
+        return Err(invalid());
+    }
+    Ok(())
+}
+
 /// Validate the native row before accepting an existing Core observation's saved route.
 pub trait ClickHouseSourceFit {
     fn fits_source(&self, source: &CollectionDescription) -> bool;

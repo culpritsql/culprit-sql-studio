@@ -5,8 +5,8 @@ mod writer;
 use crate::outbox::CaptureLease;
 use culprit_admission::SourceGate;
 use culprit_core::telemetry::{
-    CollectionManifest, CollectionRead, CollectionRequest, DiagnosticInvestigationIntent,
-    DiagnosticInvestigationLineage, TelemetrySource,
+    CollectionDescription, CollectionManifest, CollectionRead, CollectionRequest, DiagnosticInvestigationIntent,
+    DiagnosticInvestigationLineage, TelemetryRecord, TelemetrySource,
 };
 use culprit_model::CaptureIdentity;
 use culprit_model::error_detail::CollectionStop;
@@ -97,6 +97,14 @@ impl CollectionAdmissionWindow {
 /// Composition supplies the roster that can admit the source of a capture.
 pub trait CaptureAdmission: Send + Sync {
     fn require(&self, id: &culprit_model::EngineId) -> Result<culprit_model::Engine>;
+
+    fn check_description(&self, _source: &CollectionDescription) -> Result<()> {
+        Ok(())
+    }
+
+    fn check_record(&self, _source: &CollectionDescription, _record: &TelemetryRecord) -> Result<()> {
+        Ok(())
+    }
 }
 
 impl CaptureAdmission for culprit_model::Roster {

@@ -23,6 +23,7 @@ mod validation;
 
 pub use validation::ClickHouseSourceFit;
 pub(crate) use validation::{check_capture, protocol_partition};
+pub(crate) use validation::{check_header as clickhouse_capture_header, check_record as clickhouse_capture_record};
 
 #[cfg(test)]
 mod tests;

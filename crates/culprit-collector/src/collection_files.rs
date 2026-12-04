@@ -162,6 +162,7 @@ impl ObservationFiles {
         if owner.id() != id {
             return Err(locate_error!(CollectionStop::InvalidPage.error(), "capture.description.owner_matches_target"));
         }
+        self.admission.check_description(description)?;
         Ok(owner)
     }
 
@@ -248,6 +249,9 @@ impl ObservationFiles {
         let mut prepared = Vec::with_capacity(records.len());
         for record in records {
             let exported = ExportedRecord::new_in(source, &self.manifest.capture, record.clone(), owner)
+                .map_err(|error| CaptureStop::with_reason(CollectionStop::InvalidPage, error))?;
+            self.admission
+                .check_record(source, &exported.record)
                 .map_err(|error| CaptureStop::with_reason(CollectionStop::InvalidPage, error))?;
             let record = &exported.record;
             if record.stream() != stream
