@@ -1,11 +1,12 @@
 //! Bind retained interpretation to the authenticated original and the operation's roster.
 use crate::report_parts::{ReportInput, ReportPartsBuilder};
+use crate::retained_plan::RetainedPlans;
 use culprit_check_kit::Contributions;
-use culprit_core::{Plan, Report, ResolvedReport, ResolvedSnapshot, SnapshotDraft as Snapshot};
+use culprit_core::{Plan, Report, SnapshotDraft as Snapshot, retained_report::RetainedReportParts};
 use culprit_model::{
     EngineId, EngineRefusal, PlanPolicy, ResolvedEngine, Result, Roster, error_detail::DeliveryProblem,
 };
-use culprit_plans::{PlanReadError, PlanReadStep, PlanSource};
+use culprit_plans::PlanReadStep;
 
 #[derive(Clone, Copy)]
 pub(crate) enum RetainedAccess<'a> {
@@ -46,23 +47,12 @@ impl<'a> RetainedAccess<'a> {
 
     pub(crate) fn require_parser(self, tag: &str) -> Result<()> {
         let Self::Admitted { roster, owner } = self;
-        culprit_checks::plan_presentation::scope(roster)
-            .require_codec(&owner.id(), tag)
-            .map_err(|refusal| PlanReadError::from(refusal).into_error())
+        RetainedPlans::new(owner, culprit_checks::plan_presentation::scope(roster)).require_codec(tag)
     }
 
     pub(crate) fn detect(self, text: &str) -> Result<Option<culprit_plans::DetectedFormat>> {
         let Self::Admitted { roster, owner } = self;
-        match culprit_plans::detect_in(
-            text,
-            PlanSource::Retained(&owner.id()),
-            false,
-            culprit_checks::plan_presentation::scope(roster),
-        ) {
-            Ok(format) => Ok(format),
-            Err(PlanReadError::Invalid(_)) => Ok(None),
-            Err(refusal) => Err(refusal.into_error()),
-        }
+        RetainedPlans::new(owner, culprit_checks::plan_presentation::scope(roster)).detect(text)
     }
 
     pub(crate) fn parse(self, text: &str) -> Result<Option<Plan>> {
@@ -75,17 +65,7 @@ impl<'a> RetainedAccess<'a> {
         observe: impl FnMut(PlanReadStep, &'static PlanPolicy),
     ) -> Result<Option<Plan>> {
         let Self::Admitted { roster, owner } = self;
-        match culprit_plans::read_plan_in(
-            text,
-            PlanSource::Retained(&owner.id()),
-            false,
-            culprit_checks::plan_presentation::scope(roster),
-            observe,
-        ) {
-            Ok(plan) => Ok(Some(plan)),
-            Err(PlanReadError::Invalid(_)) => Ok(None),
-            Err(refusal) => Err(refusal.into_error()),
-        }
+        RetainedPlans::new(owner, culprit_checks::plan_presentation::scope(roster)).parse(text, observe)
     }
 
     pub(crate) fn run(self, builder: &dyn ReportPartsBuilder, snapshot: Snapshot) -> Result<Report> {
@@ -99,21 +79,10 @@ impl<'a> RetainedAccess<'a> {
         contributions: &Contributions,
     ) -> Result<Report> {
         let Self::Admitted { roster, owner } = self;
-        let owner = ResolvedSnapshot::open(&snapshot, roster, owner)?.engine();
-        culprit_model::OwnerVisitor::walk(contributions, &mut |id| *id == owner.id())
-            .map_err(|_| EngineRefusal::InvalidSource)?;
-        let database = snapshot.database_identity();
-        let id = snapshot.id.clone();
-        let taken_at = snapshot.taken_at.clone();
-        let report = builder.build(ReportInput { snapshot, roster, owner, contributions })?;
-        if report.snapshot.id != id
-            || report.snapshot.taken_at != taken_at
-            || report.snapshot.database_identity() != database
-        {
-            return Err(DeliveryProblem::Integrity.error());
-        }
-        ResolvedReport::resolve(&report, roster)?;
-        Ok(report)
+        culprit_protocol::assemble_report::<RetainedReportParts, _>(
+            ReportInput { snapshot, roster, owner, contributions },
+            |input| builder.build(input),
+        )
     }
 }
 

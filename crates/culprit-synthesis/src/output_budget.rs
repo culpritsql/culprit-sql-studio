@@ -1,0 +1,77 @@
+//! Bound projected output independently of the read budget and of native record representation.
+use culprit_model::{Result, error_detail::DeliveryProblem, plan::json_size};
+use serde::Serialize;
+
+pub struct OutputBudget {
+    capacity: usize,
+    row_limit: usize,
+    record_limit: usize,
+    remaining: usize,
+    rows: usize,
+}
+
+impl OutputBudget {
+    pub fn new(
+        header: &impl Serialize,
+        capacity_bytes: usize,
+        row_limit: usize,
+        record_limit: usize,
+        reserved_header_bytes: usize,
+    ) -> Result<Self> {
+        let used = charge(header, capacity_bytes)?;
+        let remaining = capacity_bytes
+            .checked_sub(used)
+            .and_then(|bytes| bytes.checked_sub(reserved_header_bytes))
+            .ok_or_else(capacity)?;
+        Ok(Self { capacity: capacity_bytes, row_limit, record_limit, remaining, rows: 0 })
+    }
+
+    pub fn admit_header_growth(&mut self, previous: &impl Serialize, current: &impl Serialize) -> Result<()> {
+        let before = charge(previous, self.capacity)?;
+        let after = charge(current, self.capacity)?;
+        self.remaining = self.remaining.checked_sub(after.saturating_sub(before)).ok_or_else(capacity)?;
+        Ok(())
+    }
+
+    pub fn admit(&mut self, row: &impl Serialize) -> Result<()> {
+        if self.rows >= self.row_limit {
+            return Err(capacity());
+        }
+        // One separator is conservatively charged for each retained item.
+        let available = self.remaining.checked_sub(1).ok_or_else(capacity)?;
+        let bytes = charge(row, available.min(self.record_limit))?;
+        self.remaining = available.checked_sub(bytes).ok_or_else(capacity)?;
+        self.rows += 1;
+        Ok(())
+    }
+}
+
+fn charge(value: &impl Serialize, limit: usize) -> Result<usize> {
+    json_size(value, limit).map_err(|_| capacity())
+}
+
+fn capacity() -> culprit_model::Error {
+    DeliveryProblem::Capacity.error()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn refusing_a_row_leaves_capacity_for_small_rows() {
+        let mut budget = OutputBudget::new(&[0_u8; 0], 12, 2, 4, 2).unwrap();
+        assert!(budget.admit(&"large").is_err());
+        budget.admit(&"a").unwrap();
+        budget.admit(&"b").unwrap();
+        assert!(budget.admit(&"c").is_err());
+    }
+
+    #[test]
+    fn header_growth_and_rows_share_the_same_budget() {
+        let mut budget = OutputBudget::new(&"", 7, 4, 7, 1).unwrap();
+        budget.admit_header_growth(&"", &"a").unwrap();
+        budget.admit(&0).unwrap();
+        assert!(budget.admit(&0).is_err());
+    }
+}

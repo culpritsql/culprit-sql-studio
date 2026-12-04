@@ -167,7 +167,7 @@ fn populate_projection(
 fn populate_operational(original: &dyn OriginalProjection, snapshot: &mut Snapshot) -> Result<()> {
     let read = crate::original_projection::operational_read(original)?;
     if let Some(projection) = super::native_operations::for_source(&read.description) {
-        return populate_projection(projection, &read, snapshot);
+        return populate_projection(&projection, &read, snapshot);
     }
     if read
         .description

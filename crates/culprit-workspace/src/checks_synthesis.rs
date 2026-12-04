@@ -26,7 +26,7 @@ impl ChecksSynthesizer {
         roster: Arc<Roster>,
     ) -> Result<Self> {
         let mut meaning = culprit_synthesis::collected_evidence::native_operations::NativeMeaning::default();
-        culprit_synthesis::collected_evidence::native_operations::register_clickhouse(&mut meaning, roster.clone())?;
+        culprit_synthesis::collected_evidence::native_operations::register_declared(&mut meaning, roster.clone())?;
         let inner = culprit_synthesis::ChecksSynthesizer::new(pipeline.clone(), rules_version)?
             .with_native_meaning(meaning)
             .with_report_builder(pipeline);

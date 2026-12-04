@@ -3,36 +3,13 @@ pub use culprit_protocol::{CollectedEvidenceMetrics, EvidenceGap, EvidenceGapRea
 
 use crate::{
     AnalysisProvenance, CheckAssessment, Finding, LockedCheck, Workload,
-    telemetry::{CaptureIdentity, CollectionDescription, ExportedRecord, StatementReferences, TelemetryStream},
+    telemetry::{CollectionDescription, ExportedRecord, StatementReferences},
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-#[derive(Clone, Debug, Serialize, TS)]
-#[ts(export)]
-pub struct CollectedAnalysisRecord {
-    pub batch_id: String,
-    pub row_ordinal: u32,
-    pub native_payload_sha256: String,
-    pub row: ExportedRecord,
-}
-
-/// Proof and native input for one selected capture. Domain views reference these records instead of cloning them.
-#[derive(Clone, Debug, Serialize, TS)]
-#[ts(export)]
-pub struct CollectedEvidenceContext {
-    pub range_id: String,
-    pub recovery_manifest_sha256: String,
-    pub capture_manifest_sha256: String,
-    pub source: CollectionDescription,
-    pub capture: CaptureIdentity,
-    pub collected_from: String,
-    pub collected_until: String,
-    pub selected_streams: Vec<TelemetryStream>,
-    pub read_gaps: Vec<EvidenceGap>,
-    pub metrics: CollectedEvidenceMetrics,
-    pub records: Vec<CollectedAnalysisRecord>,
-}
+pub type CollectedAnalysisRecord = culprit_protocol::CollectedAnalysisRecord<ExportedRecord>;
+pub type CollectedEvidenceContext = culprit_protocol::CollectedEvidenceContext<CollectionDescription, ExportedRecord>;
 
 #[derive(Clone, Debug, Serialize, TS)]
 #[ts(export)]

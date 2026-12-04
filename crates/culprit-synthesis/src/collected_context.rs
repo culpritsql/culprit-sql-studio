@@ -1,18 +1,24 @@
 //! Both archived-analysis views retain the same authenticated capture and native-row identity.
-use culprit_core::collected_analysis::{CollectedAnalysisRecord, CollectedEvidenceContext, CollectedEvidenceMetrics};
 use culprit_evidence::analytical::evidence::EvidenceCapture;
 use culprit_evidence::analytical::evidence::EvidenceReadMetrics;
 use culprit_evidence::original_projection::{
-    OriginalProjection, VerifiedOriginal, admit_records_in, validate_native_records,
+    LegacyProjection, OriginalProjection, OriginalProjectionTypes, VerifiedOriginal, admit_records_in,
+    validate_native_records,
 };
 use culprit_model::{Result, Roster};
+use culprit_protocol::{CollectedAnalysisRecord, CollectedEvidenceContext, CollectedEvidenceMetrics};
+
+type Context = CollectedEvidenceContext<
+    <LegacyProjection as OriginalProjectionTypes>::Source,
+    <LegacyProjection as OriginalProjectionTypes>::Row,
+>;
 
 /// Use the same verified original for context and native interpretation. A read gap stays in the context
 /// even if the native projection has no rows to report.
 pub(crate) fn verified_in<'a>(
     capture: &'a EvidenceCapture,
     roster: &Roster,
-) -> Result<(CollectedEvidenceContext, VerifiedOriginal<'a>)> {
+) -> Result<(Context, VerifiedOriginal<'a>)> {
     let original = capture.verified_original()?;
     let records = || original.records().iter().map(|record| record.row());
     validate_native_records(original.source(), records())?;
@@ -20,7 +26,7 @@ pub(crate) fn verified_in<'a>(
     Ok((from_capture(capture), original))
 }
 
-pub fn from_capture(capture: &EvidenceCapture) -> CollectedEvidenceContext {
+pub fn from_capture(capture: &EvidenceCapture) -> Context {
     CollectedEvidenceContext {
         range_id: capture.range_id().into(),
         recovery_manifest_sha256: capture.recovery_manifest_sha256().into(),

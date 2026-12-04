@@ -1089,7 +1089,7 @@ dependencies = [
 name = "culprit-check-kit"
 version = "0.6.5"
 dependencies = [
- "culprit-portable-roster",
+ "culprit-model",
 ]
 
 [[package]]
@@ -1655,11 +1655,14 @@ name = "culprit-synthesis"
 version = "0.6.5"
 dependencies = [
  "chrono",
+ "culprit-check-kit",
  "culprit-checks",
  "culprit-core",
  "culprit-evidence",
+ "culprit-model",
  "culprit-plans",
  "culprit-portable-roster",
+ "culprit-protocol",
  "serde",
  "serde_json",
  "tokio",

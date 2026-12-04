@@ -1,17 +1,11 @@
 //! The host supplies check preparation and report assembly after retained inputs have been bound.
 use culprit_check_kit::Contributions;
-use culprit_core::{Report, Snapshot};
+use culprit_core::{Report, SnapshotDraft as Snapshot};
 use culprit_model::{Capability, Engine, Result, Roster, error_detail::DeliveryProblem};
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-/// One admitted report input. The legacy snapshot remains opaque to the publication and storage layers.
-pub struct ReportInput<'a> {
-    pub snapshot: Snapshot,
-    pub roster: &'a Roster,
-    pub owner: Engine,
-    pub contributions: &'a Contributions,
-}
+pub type ReportInput<'a> = culprit_protocol::ReportInput<'a, Snapshot, Contributions>;
 
 pub trait ReportPartsBuilder: Send + Sync {
     fn archive_placeholder_sources(&self, _owner: Engine) -> &'static [&'static str] {

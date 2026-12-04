@@ -27,7 +27,11 @@ pub(super) fn findings(
     let mut evaluations = evaluation::Evaluations::new();
     evaluations.add_operational(&analysis, 0, catalogs.inputs(), engine.admitted_owner()?)?;
     let database = primary.source().target.database().map(IncidentDatabaseSelector::from_route).transpose()?;
-    let native = meaning.or_else(|| crate::collected_evidence::native_operations::for_source(primary.source()));
+    let recorded =
+        meaning.is_none().then(|| crate::collected_evidence::native_operations::for_source(primary.source())).flatten();
+    let native = meaning.or(recorded
+        .as_ref()
+        .map(|projection| projection as &dyn crate::collected_evidence::native_operations::OperationalProjection));
     let mut findings = finding_rows::FindingRows::new();
     for finding in &analysis.report.findings {
         let inputs = references(primary, finding, native)?;

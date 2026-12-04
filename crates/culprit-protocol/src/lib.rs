@@ -11,6 +11,7 @@ mod incident_read;
 mod outbox;
 mod published_resources;
 mod request;
+mod retained_analysis;
 mod session;
 mod stream;
 mod subject;
@@ -34,6 +35,10 @@ pub use published_resources::*;
 pub use request::{
     CollectionRequest, CollectionRequestFields, Dataset, DatasetFields, MAX_HISTORY_WINDOW_SECONDS, Selection,
     SelectionFields,
+};
+pub use retained_analysis::{
+    CollectedAnalysisRecord, CollectedEvidenceContext, MeaningKey, OperationalDomain, OperationalMeaning,
+    OperationalRows, OperationalWindow, ReportInput, ReportParts, assemble_report,
 };
 pub use session::{SettledSession, SourceShutdown, confirm_shutdown};
 pub use stream::{TelemetrySemantics, TelemetryStream};

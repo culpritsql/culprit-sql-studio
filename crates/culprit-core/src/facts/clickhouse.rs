@@ -6,6 +6,8 @@ use crate::{Observation, ObservationBody, SnapshotDraft as Snapshot};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+pub(crate) mod retained;
+
 /// Closed catalog of ClickHouse facts across live scans, captures, and warehouse storage.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
