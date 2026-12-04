@@ -28,8 +28,32 @@ async fn capture_selected_with_budget(
     families: &[EvidenceFamily],
     budget: EvidenceReadBudget,
 ) -> EvidenceCapture {
-    let until = (chrono::DateTime::parse_from_rfc3339(at).unwrap() + chrono::Duration::seconds(1)).to_rfc3339();
+    let until = fixture_until(at);
     let fixture = ReadOnlyFixture::capture_at(source, rows, sequence, at, &until).await;
+    read_selected_fixture(fixture, families, budget).await
+}
+
+async fn capture_selected_for_foreign_owner_refusal(
+    source: CollectionDescription,
+    rows: Vec<TelemetryRecord>,
+    sequence: u64,
+    at: &str,
+    families: &[EvidenceFamily],
+) -> EvidenceCapture {
+    let until = fixture_until(at);
+    let fixture = ReadOnlyFixture::capture_for_foreign_owner_refusal_at(source, rows, sequence, at, &until).await;
+    read_selected_fixture(fixture, families, EvidenceReadBudget::default()).await
+}
+
+fn fixture_until(at: &str) -> String {
+    (chrono::DateTime::parse_from_rfc3339(at).unwrap() + chrono::Duration::seconds(1)).to_rfc3339()
+}
+
+async fn read_selected_fixture(
+    fixture: ReadOnlyFixture,
+    families: &[EvidenceFamily],
+    budget: EvidenceReadBudget,
+) -> EvidenceCapture {
     let recovery = ObjectRecoveryReader::open(fixture.transport(), fixture.contract.clone()).await.unwrap();
     let range = reopen(&recovery, &fixture.manifest.range_id).await.unwrap();
     EvidenceReader::new(fixture.store.clone(), Arc::new(ProjectionIndexes::new(fixture.transport())))
@@ -256,7 +280,19 @@ async fn original_observation_checks_native_dataset_and_siblings_before_admissio
             foreign.key.clone(),
             foreign.body.clone(),
         ));
-        let capture = archive(malformed).await;
+        let capture = if replace_selected {
+            // The selected replacement has the same owner and the wrong dataset.
+            archive(malformed).await
+        } else {
+            capture_selected_for_foreign_owner_refusal(
+                source.clone(),
+                malformed,
+                seq,
+                "2020-01-01T12:00:00Z",
+                &[EvidenceFamily::OperationalSamples],
+            )
+            .await
+        };
         let original = capture.verified_original().unwrap();
         let key = if replace_selected { &foreign.key } else { selected };
         let selected =
@@ -303,7 +339,14 @@ async fn standalone_empty_failure_and_memory_reports_are_bound_to_the_original_s
     if let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut local.description.partition {
         member.engine = Engine::Postgres;
     }
-    let foreign = archive(local.description, vec![]).await;
+    let foreign = capture_selected_for_foreign_owner_refusal(
+        local.description,
+        vec![],
+        419,
+        "2020-01-01T12:00:00Z",
+        &[EvidenceFamily::OperationalSamples],
+    )
+    .await;
     let foreign = foreign.verified_original().unwrap().operational_read().unwrap();
     assert_eq!(
         crate::operational_reports::explain(kind, &foreign).unwrap_err().detail,
@@ -983,8 +1026,14 @@ async fn scoped_catalog_admits_and_qualifies_its_authenticated_native_rows() {
     pg.target =
         culprit_core::DatabaseIdentity::server(Engine::Postgres, "orders", "orders.example.test", 5432, None).into();
     pg.partition = SourcePartition::Target;
-    let foreign =
-        capture_selected(pg, rows.clone(), 431, "2020-01-01T11:00:00Z", &[EvidenceFamily::ObjectDefinitions]).await;
+    let foreign = capture_selected_for_foreign_owner_refusal(
+        pg,
+        rows.clone(),
+        431,
+        "2020-01-01T11:00:00Z",
+        &[EvidenceFamily::ObjectDefinitions],
+    )
+    .await;
     let mut wrong_dataset = source.clone();
     let SourceObservation::Snapshot { snapshot, .. } = &mut wrong_dataset.observation else { panic!("catalog") };
     snapshot.dataset = SnapshotDataset::Triggers;
@@ -1294,14 +1343,13 @@ async fn incident_contributors_must_share_the_scope_and_the_rows_typed_owner() {
             }));
             assert!(actor.is_valid());
         }
-        let activity = capture_selected(
-            source.clone(),
-            rows,
-            583,
-            "2020-01-01T12:00:01Z",
-            &[EvidenceFamily::ActivityObservations],
-        )
-        .await;
+        let at = "2020-01-01T12:00:01Z";
+        let families = &[EvidenceFamily::ActivityObservations];
+        let activity = if foreign_native {
+            capture_selected_for_foreign_owner_refusal(source.clone(), rows, 583, at, families).await
+        } else {
+            capture_selected(source.clone(), rows, 583, at, families).await
+        };
         let original = activity.verified_original().unwrap();
         let TelemetryRecord::Activity(actor) = &original.records()[0].row().record else { panic!("activity") };
         let reference = original.reference(0).unwrap();

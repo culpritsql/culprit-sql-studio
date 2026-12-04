@@ -383,7 +383,19 @@ async fn compatible_window_refuses_a_foreign_blocker_before_reporting_activity_c
                 serde_json::to_value(roster.require(&Engine::Postgres).unwrap_err()).unwrap()
             );
         }
-        let (mut service, manifest) = service_for(ReadOnlyFixture::capture(source, rows).await).await;
+        let fixture = if foreign {
+            ReadOnlyFixture::capture_for_foreign_owner_refusal_at(
+                source,
+                rows,
+                770_001,
+                "2020-01-01T12:00:00Z",
+                "2020-01-01T12:00:01Z",
+            )
+            .await
+        } else {
+            ReadOnlyFixture::capture(source, rows).await
+        };
+        let (mut service, manifest) = service_for(fixture).await;
         let token = CollectionCancellation::default();
         let budget = EvidenceReadBudget::default();
         let resources = service.resources(&PublishedResourceRequest::default(), budget, &token).await.unwrap();

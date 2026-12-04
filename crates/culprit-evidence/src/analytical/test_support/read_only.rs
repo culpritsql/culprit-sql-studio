@@ -44,7 +44,27 @@ impl ReadOnlyFixture {
         collected_from: &str,
         collected_until: &str,
     ) -> Self {
-        Self::capture_after(None, source, records, sequence, collected_from, collected_until).await
+        Self::capture_after(None, source, records, sequence, collected_from, collected_until, Recovery::capture).await
+    }
+
+    /// Seal an original rejected by admitted export so the reader can check its owner.
+    pub async fn capture_for_foreign_owner_refusal_at(
+        source: CollectionDescription,
+        records: Vec<TelemetryRecord>,
+        sequence: u64,
+        collected_from: &str,
+        collected_until: &str,
+    ) -> Self {
+        Self::capture_after(
+            None,
+            source,
+            records,
+            sequence,
+            collected_from,
+            collected_until,
+            Recovery::capture_for_foreign_owner_refusal,
+        )
+        .await
     }
 
     pub async fn append(
@@ -55,7 +75,8 @@ impl ReadOnlyFixture {
         collected_from: &str,
         collected_until: &str,
     ) -> Self {
-        Self::capture_after(Some(self), source, records, sequence, collected_from, collected_until).await
+        Self::capture_after(Some(self), source, records, sequence, collected_from, collected_until, Recovery::capture)
+            .await
     }
 
     async fn capture_after(
@@ -65,9 +86,10 @@ impl ReadOnlyFixture {
         sequence: u64,
         collected_from: &str,
         collected_until: &str,
+        seal: impl FnOnce(&str, &str, CollectionDescription, Vec<TelemetryRecord>, u64) -> Recovery,
     ) -> Self {
         let catalog = Arc::new(PhysicalCatalog::<JsonProjection>::new().unwrap());
-        let native = Recovery::capture("boundary:warehouse", catalog.digest(), source, records, sequence);
+        let native = seal("boundary:warehouse", catalog.digest(), source, records, sequence);
         let mut manifest = native.manifest;
         manifest.collected_from = collected_from.into();
         manifest.collected_until = collected_until.into();
