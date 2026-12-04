@@ -561,6 +561,8 @@ fn parse_relop(relop: Node, depth: usize) -> Result<PlanNode> {
 
     let execution_population = scan_completion::read(relop);
     let mut facts = culprit_core::PlanNodeFacts {
+        index_spool: (physical == "Index Spool" && logical == "Eager Spool")
+            .then_some(culprit_core::plan_facts::PlanIndexSpool::Eager),
         parallel_operator: relop.attribute("Parallel").and_then(native_boolean),
         relational_input: operator.and_then(relational_inputs::from_operator),
         hash_build_input: hash_join::build_input(relop),

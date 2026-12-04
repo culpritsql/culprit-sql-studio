@@ -610,6 +610,7 @@ fn scoped_insights_rederive_evidence_from_the_admitted_plan() {
     plan.root.kind = NodeKind::Spool;
     plan.root.op = "Index Spool".into();
     plan.root.detail = Some("Eager Spool".into());
+    plan.root.facts_mut().index_spool = Some(culprit_core::plan_facts::PlanIndexSpool::Eager);
     let mut scan = scan_plan(Engine::Mssql, "dbo.orders", 100.0).root;
     scan.id = plan.root.id + 1;
     scan.est_rows = 10_000.0;

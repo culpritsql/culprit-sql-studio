@@ -6,12 +6,17 @@ import type { PlanAutomaticIndex } from "./PlanAutomaticIndex";
 import type { PlanConversion } from "./PlanConversion";
 import type { PlanExecutionMode } from "./PlanExecutionMode";
 import type { PlanIndexColumns } from "./PlanIndexColumns";
+import type { PlanIndexSpool } from "./PlanIndexSpool";
 import type { PlanParentRelationship } from "./PlanParentRelationship";
 import type { PlanScanCompletion } from "./PlanScanCompletion";
 import type { PlanTemporaryTableUse } from "./PlanTemporaryTableUse";
 import type { RelationalInput } from "./RelationalInput";
 
 export type PlanNodeFacts = { 
+/**
+ * A native index spool established by the plan reader. The portable spool kind alone cannot establish this.
+ */
+index_spool?: PlanIndexSpool, 
 /**
  * A positive native temporary-table operation. None supplies no positive observation; Unknown preserves
  * an explicit temporary-table marker whose purpose is not established by its native wrapper.

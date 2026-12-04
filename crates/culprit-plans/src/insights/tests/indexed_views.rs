@@ -51,8 +51,9 @@ fn an_objectless_spool_keeps_its_actual_original_subject_without_borrowing_a_sib
     view.facts_mut().mssql_index_parent_kind = Some(MssqlIndexParentKind::IndexedView);
     let mut input = node(3, "Nested Loops", NodeKind::Join);
     input.children = vec![table.clone(), view.clone()];
-    let mut spool = node(0, "Index Spool", NodeKind::Other);
+    let mut spool = node(0, "Index Spool", NodeKind::Spool);
     spool.detail = Some("Eager Spool".into());
+    spool.facts_mut().index_spool = Some(culprit_core::plan_facts::PlanIndexSpool::Eager);
     spool.seek_predicate = Some("customer_id = 42".into());
     spool.children = vec![input];
     let original = plan(Engine::Mssql, spool);

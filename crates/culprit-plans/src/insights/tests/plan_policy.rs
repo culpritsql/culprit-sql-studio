@@ -243,19 +243,6 @@ fn plan_policy_coverage_precedence_matrix() {
     }
 }
 
-// F64: the remaining eager-spool shape carries no owner-bound source fact.
-fn parse_without_fixed_owner(plan: &Plan, fixed_owner: Engine) -> Vec<culprit_core::PlanInsight> {
-    let roster = Roster::new([plan.engine]).unwrap();
-    assert!(roster.resolve(&fixed_owner).is_err());
-    let reader = crate::PlanRoster::new(&roster, &[crate::PlanFormat::Culprit]);
-    let result = reader
-        .parse(&serde_json::to_string(plan).unwrap(), None, |_, policy| {
-            assert_eq!(policy.id(), plan.engine);
-        })
-        .unwrap();
-    result.insights.unwrap().items
-}
-
 fn assert_fixed_owner_refusal(plan: &Plan, expected: culprit_core::EngineRefusal) {
     let roster = Roster::new([plan.engine]).unwrap();
     let reader = crate::PlanRoster::new(&roster, &[crate::PlanFormat::Culprit]);
@@ -319,15 +306,91 @@ fn plan_policy_f64_eager_spool() {
     let mut scan = node(1, "Scan", NodeKind::Scan);
     scan.object = Some("app.orders".into());
     spool.children.push(scan);
-    let plan = plan(Engine::Sqlite, spool);
-    let items = parse_without_fixed_owner(&plan, Engine::Mssql);
-    assert_eq!(
-        fixed_owner_sql(&items, "eager-spool"),
-        concat!(
-            "CREATE NONCLUSTERED INDEX [IX_orders_customer_id]\n    ON [app].[orders] ([customer_id]);\n",
-            "-- Add WITH (ONLINE = ON) on Enterprise or Azure SQL to keep the table available while it builds.",
-        )
-    );
+    let mut plan = plan(Engine::Sqlite, spool);
+    let sqlite = Roster::new([Engine::Sqlite]).unwrap();
+    assert!(sqlite.resolve(&Engine::Mssql).is_err());
+    let reader = crate::PlanRoster::new(&sqlite, &[crate::PlanFormat::Culprit]);
+    let admitted = reader.parse(&serde_json::to_string(&plan).unwrap(), None, |_, _| {}).unwrap();
+    assert_eq!(admitted.root.kind, NodeKind::Spool);
+    assert!(!admitted.insights.unwrap().items.iter().any(|item| item.rule == "eager-spool"));
+    assert!(!insights(&plan).iter().any(|item| item.rule == "eager-spool"));
+
+    plan.engine = Engine::Mssql;
+    assert!(!insights(&plan).iter().any(|item| item.rule == "eager-spool"), "a label cannot supply the native fact");
+    plan.engine = Engine::Sqlite;
+    plan.root.facts_mut().index_spool = Some(culprit_core::plan_facts::PlanIndexSpool::Eager);
+    assert_fixed_owner_refusal(&plan, culprit_core::EngineRefusal::UnknownEngine { tag: "mssql".into() });
+    let items = parse_with_fixed_owner(&plan, Engine::Mssql);
+    assert!(!items.iter().any(|item| item.rule == "eager-spool"), "a different plan owner cannot interpret the fact");
+}
+
+#[test]
+fn native_eager_index_spool_preserves_its_advice_bytes() {
+    const SHOWPLAN: &str = r#"<ShowPlanXML xmlns="http://schemas.microsoft.com/sqlserver/2004/07/showplan">
+      <BatchSequence><Batch><Statements><StmtSimple StatementText="SELECT customer_id FROM app.orders">
+        <QueryPlan>
+          <RelOp NodeId="0" PhysicalOp="Index Spool" LogicalOp="Eager Spool" EstimateRows="100" EstimatedTotalSubtreeCost="2">
+            <Spool>
+              <SeekPredicateNew><SeekKeys><Prefix ScanType="EQ">
+                <RangeColumns><ColumnReference Column="customer_id" /></RangeColumns>
+                <RangeExpressions><ScalarOperator ScalarString="(1)" /></RangeExpressions>
+              </Prefix></SeekKeys></SeekPredicateNew>
+              <RelOp NodeId="1" PhysicalOp="Table Scan" LogicalOp="Table Scan" EstimateRows="100" EstimatedTotalSubtreeCost="1">
+                <TableScan><Object Schema="[app]" Table="[orders]" /></TableScan>
+              </RelOp>
+            </Spool>
+          </RelOp>
+        </QueryPlan>
+      </StmtSimple></Statements></Batch></BatchSequence>
+    </ShowPlanXML>"#;
+
+    i18n::scope("en", || {
+        let roster = Roster::new([Engine::Mssql]).unwrap();
+        let reader = crate::PlanRoster::new(&roster, crate::admission::BUILTIN_PLAN_FORMATS);
+        let plan = reader.parse(SHOWPLAN, None, |_, _| {}).unwrap();
+        assert_eq!(plan.root.kind, NodeKind::Spool);
+        assert_eq!(plan.root.facts().index_spool, Some(culprit_core::plan_facts::PlanIndexSpool::Eager));
+        let expected = culprit_core::PlanInsight {
+            rule: "eager-spool".into(),
+            area: InsightArea::Index,
+            severity: Severity::Low,
+            impact: 1.0,
+            fixed_weight: false,
+            nodes: vec![0],
+            title: "SQL Server builds a temporary index on orders every time this runs".into(),
+            detail: concat!(
+                "The Index Spool copies 100 rows of orders into a temporary index in tempdb on each run ",
+                "and drops it afterwards, because no index fits the lookup on customer_id."
+            )
+            .into(),
+            fix: "Create that index permanently, so the work happens once instead of on every run.".into(),
+            fix_sql: Some(
+                concat!(
+                    "CREATE NONCLUSTERED INDEX [IX_orders_customer_id]\n    ON [app].[orders] ([customer_id]);\n",
+                    "-- Add WITH (ONLINE = ON) on Enterprise or Azure SQL to keep the table available while it builds."
+                )
+                .into(),
+            ),
+            verify: "Explain again: the Index Spool is gone and the lookup seeks the new index.".into(),
+            index_hint: None,
+            scan_context: Some(false),
+        };
+        let expected = serde_json::to_vec(&expected).unwrap();
+        let saved = reader.parse(&serde_json::to_string(&plan).unwrap(), None, |_, _| {}).unwrap();
+        for items in [
+            plan.insights.unwrap().items,
+            saved.insights.unwrap().items,
+            insights(&crate::parse_plan(SHOWPLAN).unwrap()),
+        ] {
+            let actual = items.iter().find(|item| item.rule == "eager-spool").unwrap();
+            assert_eq!(serde_json::to_vec(&actual).unwrap(), expected);
+        }
+
+        let lazy = reader.parse(&SHOWPLAN.replace("Eager Spool", "Lazy Spool"), None, |_, _| {}).unwrap();
+        assert_eq!(lazy.root.kind, NodeKind::Spool);
+        assert!(lazy.root.facts().index_spool.is_none());
+        assert!(!lazy.insights.unwrap().items.iter().any(|item| item.rule == "eager-spool"));
+    });
 }
 
 #[test]

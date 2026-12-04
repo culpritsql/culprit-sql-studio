@@ -240,6 +240,7 @@ fn relational_input_filter_and_spool_evidence_never_produce_direct_table_ddl() {
         assert_eq!(filtered.fix, statistics::relational_input_advice(input.kind, "@input"));
         let mut spool = measured(0, "Index Spool", NodeKind::Spool, 100.0, 100.0, 1.0);
         spool.detail = Some("Eager Spool".into());
+        spool.facts_mut().index_spool = Some(culprit_core::plan_facts::PlanIndexSpool::Eager);
         spool.seek_predicate = Some("[value]=(42)".into());
         spool.children = vec![plan.root];
         let concern = insights(&actual(Engine::Mssql, spool, 400.0))

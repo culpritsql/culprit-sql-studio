@@ -216,6 +216,10 @@ pub enum PlanTemporaryTableUse {
 #[derive(crate::EngineOwners)]
 #[engine_owners(validate = Self::admit_native_options)]
 pub struct PlanNodeFacts {
+    /// A native index spool established by the plan reader. The portable spool kind alone cannot establish this.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub index_spool: Option<PlanIndexSpool>,
     /// A positive native temporary-table operation. None supplies no positive observation; Unknown preserves
     /// an explicit temporary-table marker whose purpose is not established by its native wrapper.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -454,6 +458,15 @@ impl PlanNodeFacts {
         }
         Ok(())
     }
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+#[ts(export)]
+#[derive(crate::EngineOwners)]
+#[engine_owners(fixed = admission_ids::MSSQL)]
+pub enum PlanIndexSpool {
+    Eager,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]

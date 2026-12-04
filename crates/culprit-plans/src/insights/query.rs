@@ -404,7 +404,7 @@ pub(super) fn nested_loops(cx: &Cx) -> Vec<Draft> {
             continue;
         }
         // An eager index spool is the eager-spool rule's: it is built once per run, not repeated per row.
-        if inner_nodes.iter().any(|x| x.op == "Index Spool" && x.detail.as_deref() == Some("Eager Spool")) {
+        if inner_nodes.iter().any(|x| is_eager_index_spool(cx.input, x)) {
             continue;
         }
         // Variable/native relational inputs do not have persistent-table statistics by default. Their stronger

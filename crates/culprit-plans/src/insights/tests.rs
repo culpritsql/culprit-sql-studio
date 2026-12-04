@@ -1159,6 +1159,7 @@ fn nested_loops_speak_only_when_the_loop_was_not_the_right_choice() {
     o.est_rows = 50_000.0;
     let mut spool = node(2, "Index Spool", NodeKind::Spool);
     spool.detail = Some("Eager Spool".into());
+    spool.facts_mut().index_spool = Some(culprit_core::plan_facts::PlanIndexSpool::Eager);
     spool.est_executions = 50_000.0;
     let mut feed = node(3, "Clustered Index Scan", NodeKind::Scan);
     feed.object = Some("shop.ticket_events".into());
@@ -2423,6 +2424,7 @@ fn rarely_said() -> Vec<(&'static str, Plan)> {
     // Names the plan doesn't give: an eager spool's table, a join buffer's columns, the columns without statistics.
     let mut spool = node(1, "Index Spool", NodeKind::Spool);
     spool.detail = Some("Eager Spool".into());
+    spool.facts_mut().index_spool = Some(culprit_core::plan_facts::PlanIndexSpool::Eager);
     spool.self_cost = 50.0;
     out.push(("eager spool, no table", plan(Engine::Mssql, spool)));
     let mut first = node(2, "Table scan", NodeKind::Scan);

@@ -102,7 +102,7 @@ pub const RULES: &[(&str, &[Engine], RuleLine)] = &[
     ("scalar-udf", &[Engine::Mssql], RuleLine(catalog_key!("insight.scalar_udf.rule"))),
     ("parallelism-blocked", &[Engine::Mssql], RuleLine(catalog_key!("insight.parallelism_blocked.rule"))),
     ("parallel-skew", &[Engine::Mssql, Engine::Postgres], RuleLine(catalog_key!("insight.parallel_skew.rule"))),
-    ("eager-spool", &[Engine::Mssql], RuleLine(catalog_key!("insight.eager_spool.rule"))),
+    ("eager-spool", &[EAGER_SPOOL_OWNER], RuleLine(catalog_key!("insight.eager_spool.rule"))),
     ("automatic-index", &[Engine::Sqlite], RuleLine(catalog_key!("insight.automatic_index.rule"))),
     ("spill", ALL, RuleLine(catalog_key!("insight.spill.rule"))),
     ("memory-grant", &[Engine::Mssql], RuleLine(catalog_key!("insight.memory_grant.rule"))),
