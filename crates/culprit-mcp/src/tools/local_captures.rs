@@ -21,8 +21,8 @@ pub(crate) const LOCAL_CAPTURE_TOOL: &str = "analyze_capture";
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-struct LocalCaptureArgs {
-    connection: String,
+pub(super) struct LocalCaptureArgs {
+    pub(super) connection: String,
     observation_id: String,
     #[schemars(with = "String")]
     analysis: LocalCaptureAnalysisKind,
@@ -30,7 +30,7 @@ struct LocalCaptureArgs {
 
 pub(super) fn definition() -> Tool {
     culprit_core::i18n::scope("en", || {
-        let mut schema = schema_for_type::<LocalCaptureArgs>().as_ref().clone();
+        let mut schema = super::ToolId::LocalCapture.input_schema().as_ref().clone();
         if let Some(Value::Object(properties)) = schema.get_mut("properties") {
             properties.insert(
                 "analysis".into(),
@@ -38,7 +38,7 @@ pub(super) fn definition() -> Tool {
             );
         }
         Tool::new(
-            LOCAL_CAPTURE_TOOL,
+            super::ToolId::LocalCapture.name(),
             format!("{}{DATA_NOTE}", culprit_core::t!("mcp.local_capture.analyze.snapshot_description")),
             schema,
         )

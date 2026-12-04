@@ -66,8 +66,8 @@ pub fn digest(ws: &Workspace, args: DigestArgs, out: &Out) -> Result<u8> {
     Ok(0)
 }
 
-/// Re-scan and report each finding as fixed, still present or can't tell, plus new findings. Exits 2 when a finding
-/// you asked about is still present, so scripts and CI can gate on it.
+/// Re-scan and report each finding as fixed, still present or can't tell, plus new findings.
+/// Return the findings exit code if a finding you asked about is still present.
 pub async fn verify(ws: &Workspace, args: VerifyArgs, out: &Out) -> Result<u8> {
     if out.format() == Format::Text {
         eprintln!("{}", t!("cli.verify.rescanning", connection = &args.connection));
@@ -109,7 +109,19 @@ pub async fn verify(ws: &Workspace, args: VerifyArgs, out: &Out) -> Result<u8> {
         .findings
         .iter()
         .any(|f| f.status == VerifyStatus::StillPresent && (args.ids.is_empty() || args.ids.contains(&f.id)));
-    Ok(if still && !args.ids.is_empty() { 2 } else { 0 })
+    Ok(verification_exit(still, !args.ids.is_empty()))
+}
+
+fn verification_exit(still_present: bool, selected: bool) -> u8 {
+    if still_present && selected { crate::EXIT_FINDINGS } else { 0 }
+}
+
+#[cfg(test)]
+#[test]
+fn targeted_verify_uses_the_same_findings_exit_as_scan_and_lint() {
+    assert_eq!(verification_exit(true, true), 3);
+    assert_eq!(verification_exit(true, false), 0);
+    assert_eq!(verification_exit(false, true), 0);
 }
 
 /// A finding or the whole latest scan as Markdown (for a PR) or one self-contained HTML page.

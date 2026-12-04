@@ -12,7 +12,7 @@ pub(crate) const INCIDENT_TOOL: &str = "incident";
 const MAX_AROUND_BYTES: usize = 64;
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-struct IncidentArgs {
+pub(super) struct IncidentArgs {
     // Copy the selector of an observed resource returned by resources. Do not construct native connection data.
     #[schemars(schema_with = "super::warehouse::resource_schema")]
     resource: PublishedResourceSelector,
@@ -22,9 +22,9 @@ struct IncidentArgs {
 pub(super) fn definition() -> Tool {
     culprit_core::i18n::scope("en", || {
         Tool::new(
-            INCIDENT_TOOL,
+            super::ToolId::Incident.name(),
             format!("{}{DATA_NOTE}", culprit_core::t!("mcp.incident.description")),
-            schema_for_type::<IncidentArgs>(),
+            super::ToolId::Incident.input_schema(),
         )
         .with_title(culprit_core::t!("mcp.incident.title"))
         .with_annotations(ToolAnnotations::new().read_only(true).destructive(false).open_world(false))

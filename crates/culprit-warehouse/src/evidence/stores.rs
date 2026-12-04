@@ -1,88 +1,48 @@
-//! Native stores own their query configuration and credentials. Common readers receive only read capabilities.
-use super::*;
+//! Native stores register their read-only configuration, metadata and query helper assets.
+use super::{EvidenceStoreConfig, invalid, store_kind};
 use culprit_auth::CredentialResolver;
+pub use culprit_evidence::adapter_registration::EvidenceStoreProvider;
 use culprit_evidence::analytical::read_store::AnalyticalReadStore;
-use serde_json::Value;
-use std::collections::BTreeMap;
-
-pub trait EvidenceStoreProvider: Send + Sync {
-    fn name(&self) -> &str;
-    fn configure(
-        &self,
-        options: &Value,
-        credential: &str,
-        credentials: &dyn CredentialResolver,
-    ) -> Result<Arc<dyn AnalyticalReadStore>>;
-}
+use culprit_model::{Result, StoreKind};
+use std::{collections::BTreeMap, sync::Arc};
 
 #[derive(Default)]
-pub struct StoreRegistry(BTreeMap<String, Arc<dyn EvidenceStoreProvider>>);
+pub struct StoreRegistry(BTreeMap<StoreKind, Arc<dyn EvidenceStoreProvider>>);
+
 impl StoreRegistry {
     pub fn builtins() -> Self {
         let providers: Vec<Arc<dyn EvidenceStoreProvider>> = vec![
             #[cfg(feature = "warehouse-adx")]
-            Arc::new(Adx),
+            Arc::new(culprit_store_adx::READ),
             #[cfg(feature = "warehouse-clickhouse")]
-            Arc::new(ClickHouse),
+            Arc::new(culprit_store_clickhouse::READ),
         ];
-        Self(providers.into_iter().map(|provider| (provider.name().into(), provider)).collect())
+        let mut registry = Self::default();
+        for provider in providers {
+            registry.register(provider).expect("built-in store kinds are valid and unique");
+        }
+        registry
     }
+
     pub fn register(&mut self, provider: Arc<dyn EvidenceStoreProvider>) -> Result<()> {
-        let name = provider.name();
-        if !crate::recovery_config::valid_provider_name(name) || self.0.contains_key(name) {
+        let kind = store_kind(provider.name())?;
+        if self.0.contains_key(&kind) {
             return Err(invalid());
         }
-        self.0.insert(name.into(), provider);
+        self.0.insert(kind, provider);
         Ok(())
     }
+
+    pub(super) fn provider(&self, name: &str) -> Result<&dyn EvidenceStoreProvider> {
+        self.0.get(&store_kind(name)?).map(Arc::as_ref).ok_or_else(invalid)
+    }
+
     pub fn configure(
         &self,
         target: &EvidenceStoreConfig,
         credentials: &dyn CredentialResolver,
     ) -> Result<Arc<dyn AnalyticalReadStore>> {
-        self.0.get(&target.provider).ok_or_else(invalid)?.configure(&target.options, &target.credential, credentials)
-    }
-}
-
-#[cfg(feature = "warehouse-adx")]
-struct Adx;
-#[cfg(feature = "warehouse-adx")]
-impl EvidenceStoreProvider for Adx {
-    fn name(&self) -> &str {
-        "adx"
-    }
-    fn configure(
-        &self,
-        options: &Value,
-        credential: &str,
-        credentials: &dyn CredentialResolver,
-    ) -> Result<Arc<dyn AnalyticalReadStore>> {
-        let query = serde_json::from_value(options.clone()).map_err(|_| invalid())?;
-        let client = Arc::new(culprit_store_adx::client::AdxClient::new(query, credentials.bearer(credential)?)?);
-        Ok(Arc::new(culprit_store_adx::evidence::AdxReadStore::new(client)?))
-    }
-}
-
-#[cfg(feature = "warehouse-clickhouse")]
-struct ClickHouse;
-#[cfg(feature = "warehouse-clickhouse")]
-impl EvidenceStoreProvider for ClickHouse {
-    fn name(&self) -> &str {
-        "clickhouse"
-    }
-    fn configure(
-        &self,
-        options: &Value,
-        credential: &str,
-        credentials: &dyn CredentialResolver,
-    ) -> Result<Arc<dyn AnalyticalReadStore>> {
-        let query = serde_json::from_value(options.clone()).map_err(|_| invalid())?;
-        let password = credentials.password(credential)?;
-        let client = Arc::new(culprit_store_clickhouse::client::ClickHouseClient::new(
-            query,
-            culprit_store_clickhouse::client::Credentials::new(password.username, password.password)?,
-        )?);
-        Ok(Arc::new(culprit_store_clickhouse::evidence::ClickHouseReadStore::new(client)?))
+        self.provider(&target.provider)?.configure(&target.options, &target.credential, credentials)
     }
 }
 
@@ -96,6 +56,6 @@ fn built_in_kinds_match_catalog() {
         "clickhouse",
     ];
     let stores = StoreRegistry::builtins();
-    let kinds: Vec<_> = stores.0.keys().map(String::as_str).collect();
+    let kinds: Vec<_> = stores.0.keys().map(StoreKind::as_str).collect();
     assert_eq!(kinds, expected);
 }

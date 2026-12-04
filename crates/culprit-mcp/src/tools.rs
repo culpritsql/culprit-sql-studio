@@ -27,8 +27,10 @@ mod local_captures;
 mod native_events;
 pub(crate) use native_events::{NATIVE_EVENTS_TOOL, NATIVE_EVENTS_XEL_TOOL};
 pub(crate) fn is_native_events_tool(tool: &str) -> bool {
-    matches!(tool, NATIVE_EVENTS_TOOL | NATIVE_EVENTS_XEL_TOOL)
+    ToolId::find(tool).is_some_and(|entry| entry.policy() == Policy::Document)
 }
+mod registry;
+pub(crate) use registry::{Policy, ToolId};
 mod resources;
 pub(crate) mod response;
 #[cfg(test)]
@@ -43,16 +45,7 @@ pub(crate) use resources::RESOURCES_TOOL;
 pub(crate) use warehouse_plans::{WAREHOUSE_PLAN_COMPARE_TOOL, WAREHOUSE_PLAN_INSIGHTS_TOOL};
 pub(crate) use windows::WINDOW_TOOL;
 pub(crate) fn is_warehouse_tool(tool: &str) -> bool {
-    matches!(
-        tool,
-        INCIDENT_TOOL
-            | RESOURCES_TOOL
-            | WINDOW_TOOL
-            | ARTIFACTS_TOOL
-            | FLEET_ATTENTION_TOOL
-            | WAREHOUSE_PLAN_INSIGHTS_TOOL
-            | WAREHOUSE_PLAN_COMPARE_TOOL
-    )
+    ToolId::find(tool).is_some_and(|entry| entry.policy() == Policy::Warehouse)
 }
 pub(crate) use local_captures::{LOCAL_CAPTURE_TOOL, check_operation as check_local_operation};
 
@@ -194,22 +187,22 @@ fn window_minutes(window: Option<&str>, window_days: Option<u32>) -> ToolResult<
     }
 }
 
-#[derive(Deserialize, JsonSchema, Clone, Copy)]
-#[serde(rename_all = "lowercase")]
-pub enum CategoryArg {
-    Indexes,
-    Queries,
-    Maintenance,
-    Configuration,
-    Posture,
+fn optional_choice_schema(choices: impl serde::Serialize) -> schemars::Schema {
+    schemars::json_schema!({"anyOf":[{"type":"null"},{"type":"string","enum":choices}]})
 }
 
-#[derive(Deserialize, JsonSchema, Clone, Copy)]
-#[serde(rename_all = "lowercase")]
-pub enum SeverityArg {
-    Low,
-    Medium,
-    High,
+fn category_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    optional_choice_schema([
+        Category::Indexes,
+        Category::Queries,
+        Category::Maintenance,
+        Category::Configuration,
+        Category::Posture,
+    ])
+}
+
+fn severity_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    optional_choice_schema([Severity::Low, Severity::Medium, Severity::High])
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -219,9 +212,11 @@ pub struct FindingsArgs {
     /// A connection name from list_connections.
     pub connection: String,
     /// Only findings in this category.
-    pub category: Option<CategoryArg>,
+    #[schemars(schema_with = "category_schema")]
+    pub category: Option<Category>,
     /// Only findings at least this severe.
-    pub min_severity: Option<SeverityArg>,
+    #[schemars(schema_with = "severity_schema")]
+    pub min_severity: Option<Severity>,
     /// At most this many findings, highest impact first. Default 30.
     pub limit: Option<usize>,
     /// Optional workload window ("6h", "2d") to select a saved scan for that window.
@@ -434,8 +429,8 @@ fn field_alias(field: &'static str, alias: &'static str) -> impl FnMut(&mut sche
     }
 }
 
-fn tool<T: JsonSchema + 'static>(name: &'static str, title: &'static str, description: String) -> Tool {
-    Tool::new(name, description, schema_for_type::<T>())
+fn tool(id: ToolId, title: &'static str, description: String) -> Tool {
+    Tool::new(id.name(), description, id.input_schema())
         .with_title(title)
         .with_annotations(ToolAnnotations::new().read_only(true).destructive(false).open_world(false))
 }
@@ -468,15 +463,15 @@ pub fn definitions(
 fn native_definitions() -> Vec<Tool> {
     vec![
         Tool::new(
-            "list_connections",
+            ToolId::ListConnections.name(),
             "List the databases Culprit can investigate for you: name, engine, environment, what agents may do with \
              each, and the latest scan. Start here; the other tools take a connection name from this list.",
-            schema_for_type::<EmptyArgs>(),
+            ToolId::ListConnections.input_schema(),
         )
         .with_title("List connections")
         .with_annotations(ToolAnnotations::new().read_only(true).destructive(false).open_world(false)),
-        tool::<ScanArgs>(
-            "scan",
+        tool(
+            ToolId::Scan,
             "Scan",
             format!(
                 "Take a fresh snapshot of a connection's statistics, run every check and return the ranked findings. \
@@ -484,8 +479,8 @@ fn native_definitions() -> Vec<Tool> {
                  are missing or stale.{DATA_NOTE}"
             ),
         ),
-        tool::<DashboardArgs>(
-            "dashboard",
+        tool(
+            ToolId::Dashboard,
             "Dashboard",
             format!(
                 "One database at a glance, a good first call: database time and its trend, findings by severity, top \
@@ -497,32 +492,32 @@ fn native_definitions() -> Vec<Tool> {
                  {DATA_NOTE}"
             ),
         ),
-        tool::<FindingsArgs>(
-            "findings",
+        tool(
+            ToolId::Findings,
             "Findings",
             format!(
                 "Ranked performance findings from the latest scan (no database access). Each has a stable id to pass \
                  to `finding`, a severity, a confidence and its impact.{DATA_NOTE}"
             ),
         ),
-        tool::<FindingArgs>(
-            "finding",
+        tool(
+            ToolId::Finding,
             "Finding detail",
             format!(
                 "One finding in full as a markdown brief: what's happening, the evidence, the queries involved, a \
                  fix (often SQL) and how to verify it after the fix ships.{DATA_NOTE}"
             ),
         ),
-        tool::<TopArgs>(
-            "top_queries",
+        tool(
+            ToolId::TopQueries,
             "Top queries",
             format!(
                 "The heaviest queries from the latest scan with their share of database time, runs per day and \
                  per-run cost. Ids work with `query` and `query_plan`.{DATA_NOTE}"
             ),
         ),
-        tool::<QueryArgs>(
-            "query",
+        tool(
+            ToolId::Query,
             "Query detail",
             format!(
                 "One query from the latest scan: full text, statistics, `costs` (failed and cancelled runs, planning \
@@ -530,8 +525,8 @@ fn native_definitions() -> Vec<Tool> {
                  and the findings that mention it.{DATA_NOTE}"
             ),
         ),
-        tool::<QueryPlanArgs>(
-            "query_plan",
+        tool(
+            ToolId::QueryPlan,
             "Query plan",
             format!(
                 "A query's execution plan as an indented operator tree with each operator's share of the cost, row \
@@ -539,15 +534,15 @@ fn native_definitions() -> Vec<Tool> {
                  estimated plan; never executes the query.{DATA_NOTE}"
             ),
         ),
-        tool::<PlanInsightsArgs>(
-            "plan_insights",
+        tool(
+            ToolId::PlanInsights,
             "Plan insights",
             format!(
                 "What's wrong in a query's plan, ranked by how much of the plan's work it affects: key lookups,                  functions on filtered columns, leading wildcards, NOT IN, scalar functions, spills, misestimates,                  repeated loops and more. Each insight has a plain sentence, the operator ids, a fix (often SQL to copy)                  and a verify step. Pass query_id for a query from the latest scan, or sql to check a statement                  (planned, never executed). `note` says what this engine's plan can't show.{DATA_NOTE}"
             ),
         ),
-        tool::<QueryPlanArgs>(
-            "last_actual_plan",
+        tool(
+            ToolId::LastActualPlan,
             "Last actual plan",
             format!(
                 "The actual plan of a query's most recent run as SQL Server kept it (2019+ with \
@@ -556,8 +551,8 @@ fn native_definitions() -> Vec<Tool> {
                  {DATA_NOTE}"
             ),
         ),
-        tool::<WhatChangedArgs>(
-            "what_changed",
+        tool(
+            ToolId::WhatChanged,
             "What changed",
             format!(
                 "What changed between two periods: queries that got slower, new ones, ones that got faster or stopped, \
@@ -567,8 +562,8 @@ fn native_definitions() -> Vec<Tool> {
                  change) to compare what ran after it with the same length of time before.{DATA_NOTE}"
             ),
         ),
-        tool::<EventsArgs>(
-            "events",
+        tool(
+            ToolId::Events,
             "What changed around",
             format!(
                 "What changed around a connection over a period, oldest first: marks (deploys, migrations), tables, \
@@ -578,8 +573,8 @@ fn native_definitions() -> Vec<Tool> {
                  of Culprit's scans. what_changed already ties these to the queries they may explain.{DATA_NOTE}"
             ),
         ),
-        tool::<EventsArgs>(
-            "cloud_metrics",
+        tool(
+            ToolId::CloudMetrics,
             "Cloud limits",
             format!(
                 "What the cloud measured for the connection's server, read-only through the person's own `aws` or `az` \
@@ -591,19 +586,19 @@ fn native_definitions() -> Vec<Tool> {
             ),
         ),
         Tool::new(
-            "mark",
+            ToolId::Mark.name(),
             "Put a moment on a connection's timeline, e.g. right after you deploy, apply a migration or change a \
              setting: \"deploy v1.4.2\". Charts and what_changed then line query regressions up with it, and a later \
              what_changed with `since` set to the mark's time compares before and after. Writes only to Culprit's \
              own timeline, never to the database.",
-            schema_for_type::<MarkArgs>(),
+            ToolId::Mark.input_schema(),
         )
         .with_title("Mark the timeline")
         .with_annotations(
             ToolAnnotations::new().read_only(false).destructive(false).idempotent(false).open_world(false),
         ),
-        tool::<ExplainArgs>(
-            "explain",
+        tool(
+            ToolId::Explain,
             "Explain",
             format!(
                 "Estimated execution plan for one SQL statement you provide. The database plans it without running \
@@ -611,13 +606,13 @@ fn native_definitions() -> Vec<Tool> {
                  PostgreSQL with `hypopg` to test virtual `CREATE INDEX` statements in planner memory).{DATA_NOTE}"
             ),
         ),
-        tool::<ConnectionArgs>(
-            "live",
+        tool(
+            ToolId::Live,
             "Live sessions",
             format!("What is running right now: sessions, what they wait on, and who blocks whom.{DATA_NOTE}"),
         ),
-        tool::<ConnectionArgs>(
-            "blocking",
+        tool(
+            ToolId::Blocking,
             "Blocking chains",
             format!(
                 "Who blocks whom right now, as a tree under each head blocker: how long the head has been idle or \
@@ -625,8 +620,8 @@ fn native_definitions() -> Vec<Tool> {
                  times out.{DATA_NOTE}"
             ),
         ),
-        tool::<DeadlocksArgs>(
-            "deadlocks",
+        tool(
+            ToolId::Deadlocks,
             "Deadlocks",
             format!(
                 "Recent deadlocks, explained: the pattern (key lookup, opposite access order, read-then-update, lock \
@@ -634,8 +629,8 @@ fn native_definitions() -> Vec<Tool> {
                  system_health, MySQL the latest InnoDB report, PostgreSQL only counts them.{DATA_NOTE}"
             ),
         ),
-        tool::<WaitsArgs>(
-            "waits",
+        tool(
+            ToolId::Waits,
             "Waits",
             format!(
                 "Where database time goes: wait categories (CPU, disk reads, locks, sending results, memory…) each \
@@ -648,8 +643,8 @@ fn native_definitions() -> Vec<Tool> {
                  seconds instead. Reads statistics views only.{DATA_NOTE}"
             ),
         ),
-        tool::<ProgressArgs>(
-            "query_progress",
+        tool(
+            ToolId::QueryProgress,
             "Query progress",
             format!(
                 "How far along a running statement is, for a session id from `live`: elapsed time, CPU, the busiest \
@@ -658,16 +653,16 @@ fn native_definitions() -> Vec<Tool> {
                  {DATA_NOTE}"
             ),
         ),
-        tool::<SchemaArgs>(
-            "schema",
+        tool(
+            ToolId::Schema,
             "Schema",
             format!(
                 "Tables from the latest scan with rows and sizes. With `table`: its columns, indexes (reads, writes, \
                  size) and which captured query plans use each index, so you can spot unused or missing ones.{DATA_NOTE}"
             ),
         ),
-        tool::<ConnectionArgs>(
-            "index_advice",
+        tool(
+            ToolId::IndexAdvice,
             "Index advisor",
             format!(
                 "The consolidated index plan from the latest scan: indexes to add (ordered by the database time of the \
@@ -676,8 +671,8 @@ fn native_definitions() -> Vec<Tool> {
                  or carrying too many indexes. Culprit never runs the SQL.{DATA_NOTE}"
             ),
         ),
-        tool::<VerifyArgs>(
-            "verify",
+        tool(
+            ToolId::Verify,
             "Verify a fix",
             format!(
                 "After a fix ships, re-scan the connection and compare with its previous scan: each finding is \
@@ -689,8 +684,8 @@ fn native_definitions() -> Vec<Tool> {
                  it ships starts that period). The result says so.{DATA_NOTE}"
             ),
         ),
-        tool::<ExportFindingArgs>(
-            "export_finding",
+        tool(
+            ToolId::ExportFinding,
             "Export a finding",
             format!(
                 "One finding as Markdown ready for a pull request or issue: what's happening, evidence, the query \
@@ -698,8 +693,8 @@ fn native_definitions() -> Vec<Tool> {
                  includes connection names, hosts or credentials.{DATA_NOTE}"
             ),
         ),
-        tool::<SqlArgs>(
-            "lint_sql",
+        tool(
+            ToolId::LintSql,
             "Lint migration SQL",
             format!(
                 "Lint migration or DDL SQL offline against the connection's latest saved snapshot (without touching \
@@ -707,8 +702,8 @@ fn native_definitions() -> Vec<Tool> {
                  a supporting index or with mismatched column types, and table-rewriting ALTER TABLE statements.{DATA_NOTE}"
             ),
         ),
-        tool::<DriftArgs>(
-            "drift",
+        tool(
+            ToolId::Drift,
             "Schema drift",
             format!(
                 "Compare two connections of the same engine (latest saved scans, no database access): differences in \
@@ -717,14 +712,14 @@ fn native_definitions() -> Vec<Tool> {
             ),
         ),
         Tool::new(
-            "run_query",
+            ToolId::RunQuery.name(),
             format!(
                 "Run one read-only statement (SELECT) and return up to {RUN_ROWS} rows, e.g. to check how selective a \
                  column is. Only on connections the person opted in (agent access `query`), and only after the person \
                  approves this exact statement in the Culprit app; you wait up to 60 seconds. Writes are always \
                  refused. Prefer the statistics tools when they answer the question.{DATA_NOTE}"
             ),
-            schema_for_type::<SqlArgs>(),
+            ToolId::RunQuery.input_schema(),
         )
         .with_title("Run a read-only query")
         .with_annotations(ToolAnnotations::new().read_only(true).destructive(false).open_world(false)),
@@ -761,24 +756,26 @@ impl CulpritMcp {
         warehouse_cancellation: Option<culprit_read::cancellation::CollectionCancellation>,
     ) -> ToolTask<'a> {
         let ToolCall { input, connections } = call;
-        match tool {
-            WINDOW_TOOL => tool_task(move || self.warehouse_window(input.value, warehouse_cancellation)),
-            ARTIFACTS_TOOL => tool_task(move || self.warehouse_artifacts(input.value, warehouse_cancellation)),
-            INCIDENT_TOOL => tool_task(move || self.incident(input.value, warehouse_cancellation)),
-            RESOURCES_TOOL => tool_task(move || self.resources(input.value, warehouse_cancellation)),
-            FLEET_ATTENTION_TOOL => tool_task(move || self.fleet_attention(input.value, warehouse_cancellation)),
-            WAREHOUSE_PLAN_INSIGHTS_TOOL => {
+        match ToolId::find(tool) {
+            Some(ToolId::Window) => tool_task(move || self.warehouse_window(input.value, warehouse_cancellation)),
+            Some(ToolId::Artifacts) => tool_task(move || self.warehouse_artifacts(input.value, warehouse_cancellation)),
+            Some(ToolId::Incident) => tool_task(move || self.incident(input.value, warehouse_cancellation)),
+            Some(ToolId::Resources) => tool_task(move || self.resources(input.value, warehouse_cancellation)),
+            Some(ToolId::FleetAttention) => {
+                tool_task(move || self.fleet_attention(input.value, warehouse_cancellation))
+            }
+            Some(ToolId::WarehousePlanInsights) => {
                 tool_task(move || self.warehouse_plan_insights(input.value, warehouse_cancellation))
             }
-            WAREHOUSE_PLAN_COMPARE_TOOL => {
+            Some(ToolId::WarehousePlanCompare) => {
                 tool_task(move || self.warehouse_plan_compare(input.value, warehouse_cancellation))
             }
-            LOCAL_CAPTURE_TOOL => {
+            Some(ToolId::LocalCapture) => {
                 tool_task(move || async move { self.analyze_capture(&connections, input, operation).await })
             }
-            NATIVE_EVENTS_TOOL => tool_task(move || self.analyze_event_xml(input.value, operation)),
-            NATIVE_EVENTS_XEL_TOOL => tool_task(move || self.analyze_event_xel(input.value, operation)),
-            "scan" => Box::pin(async move {
+            Some(ToolId::NativeEvents) => tool_task(move || self.analyze_event_xml(input.value, operation)),
+            Some(ToolId::NativeEventsXel) => tool_task(move || self.analyze_event_xel(input.value, operation)),
+            Some(ToolId::Scan) => Box::pin(async move {
                 let (a, window) = input.checked(with_window!(ScanArgs))?;
                 let source = match self.start_agent_read(&connections, &a.connection) {
                     Ok(source) => source,
@@ -807,7 +804,7 @@ impl CulpritMcp {
                 }
                 Ok(ToolOutput::ProviderScan(call?.map(|report| view::findings(&report, None, Severity::Low, 30))))
             }),
-            "dashboard" => tool_task(move || async move {
+            Some(ToolId::Dashboard) => tool_task(move || async move {
                 let (a, window) = input.checked(with_window!(DashboardArgs))?;
                 let source = self.start_agent_read(&connections, &a.connection)?;
                 let result = source.dashboard(window, a.live.unwrap_or(true)).await;
@@ -818,14 +815,14 @@ impl CulpritMcp {
                 }
                 Ok(response::value(&dashboard)?)
             }),
-            "query_plan" => tool_task(move || async move {
+            Some(ToolId::QueryPlan) => tool_task(move || async move {
                 let a: QueryPlanArgs = input.decode()?;
                 let source = self.start_agent_read(&connections, &a.connection)?;
                 let result = source.query_plan_for_display(&a.query_id, a.plan_id.as_deref()).await;
                 let plan = self.authorized_result(&source, &a.connection, result)?;
                 Ok(view::prepared_plan(&plan))
             }),
-            "plan_insights" => tool_task(move || async move {
+            Some(ToolId::PlanInsights) => tool_task(move || async move {
                 let ((connection, selector), receipt) = input.prepare(|a: PlanInsightsArgs| {
                     let selector = match (a.query_id, a.plan_id, a.sql) {
                         (Some(id), plan, None) => PlanSelector::Saved { id, plan },
@@ -858,14 +855,14 @@ impl CulpritMcp {
                 };
                 Ok(view::plan_insights_in(self.ws.plan_view(&plan)?)?)
             }),
-            "last_actual_plan" => tool_task(move || async move {
+            Some(ToolId::LastActualPlan) => tool_task(move || async move {
                 let a: QueryPlanArgs = input.decode()?;
                 let source = self.start_agent_read(&connections, &a.connection)?;
                 let result = source.last_actual_plan_for_display(&a.query_id, a.plan_id.as_deref()).await;
                 let plan = self.authorized_result(&source, &a.connection, result)?;
                 Ok(view::prepared_plan(&plan))
             }),
-            "query_progress" => tool_task(move || async move {
+            Some(ToolId::QueryProgress) => tool_task(move || async move {
                 let (a, receipt) = input.prepare::<ProgressArgs, _>(Ok)?;
                 let admitted = receipt.admit()?;
                 let source = self.start_agent_read(&connections, &a.connection)?;
@@ -877,7 +874,7 @@ impl CulpritMcp {
                 session_policy?;
                 Ok(self.probe_progress(&source, &a.connection, &a.session).await?)
             }),
-            "what_changed" => tool_task(move || async move {
+            Some(ToolId::WhatChanged) => tool_task(move || async move {
                 let (connection, request) = input.checked(|a: WhatChangedArgs| {
                     let request = culprit_workspace::changes::ChangeRequest {
                         workload_population: a.workload_population.map(culprit_core::telemetry::NativeIdentity::new),
@@ -894,7 +891,7 @@ impl CulpritMcp {
                 let result = source.changes(&request).await;
                 Ok(view::changes(&self.authorized_result(&source, &connection, result)?))
             }),
-            "events" => tool_task(move || async move {
+            Some(ToolId::Events) => tool_task(move || async move {
                 let (connection, request) = input.checked(|a: EventsArgs| {
                     let request = culprit_workspace::EventsRequest {
                         start: a.since,
@@ -909,7 +906,7 @@ impl CulpritMcp {
                 let result = source.events(&request).await;
                 Ok(view::events(&self.authorized_result(&source, &connection, result)?))
             }),
-            "cloud_metrics" => tool_task(move || async move {
+            Some(ToolId::CloudMetrics) => tool_task(move || async move {
                 let (connection, request) = input.checked(|a: EventsArgs| {
                     let request = culprit_workspace::EventsRequest {
                         hours: a.hours.or((a.since.is_none()).then_some(24.0)),
@@ -924,7 +921,7 @@ impl CulpritMcp {
                 let result = source.cloud_metrics(&request).await;
                 Ok(view::cloud(&self.authorized_result(&source, &connection, result)?))
             }),
-            "explain" => tool_task(move || async move {
+            Some(ToolId::Explain) => tool_task(move || async move {
                 let (a, receipt) = input.prepare::<ExplainArgs, _>(Ok)?;
                 let admitted = receipt.admit()?;
                 let source = self.start_agent_read(&connections, &a.connection)?;
@@ -935,21 +932,21 @@ impl CulpritMcp {
                 self.publication_connection(&source, &a.connection)?;
                 Ok(view::plan_in(self.ws.plan_view(&plan?)?)?)
             }),
-            "live" => tool_task(move || async move {
+            Some(ToolId::Live) => tool_task(move || async move {
                 let a: ConnectionArgs = input.decode()?;
                 Ok(view::live(&self.agent_live(&connections, &a.connection).await?))
             }),
-            "blocking" => tool_task(move || async move {
+            Some(ToolId::Blocking) => tool_task(move || async move {
                 let a: ConnectionArgs = input.decode()?;
                 Ok(crate::locks::blocking(&self.agent_live(&connections, &a.connection).await?))
             }),
-            "deadlocks" => tool_task(move || async move {
+            Some(ToolId::Deadlocks) => tool_task(move || async move {
                 let a: DeadlocksArgs = input.decode()?;
                 let source = self.start_agent_read(&connections, &a.connection)?;
                 let result = source.deadlocks(a.since_hours.unwrap_or(24.0)).await;
                 Ok(crate::locks::deadlocks(&self.authorized_result(&source, &a.connection, result)?))
             }),
-            "waits" => tool_task(move || async move {
+            Some(ToolId::Waits) => tool_task(move || async move {
                 let ((a, window), receipt) = input.prepare(with_window!(WaitsArgs))?;
                 if a.now.unwrap_or(false) {
                     receipt.admit()?;
@@ -970,7 +967,7 @@ impl CulpritMcp {
                 .await
                 .map_err(Into::into)
             }),
-            "verify" => tool_task(move || async move {
+            Some(ToolId::Verify) => tool_task(move || async move {
                 let a: VerifyArgs = input.decode()?;
                 let source = self.start_agent_read(&connections, &a.connection)?;
                 #[cfg(test)]
@@ -985,14 +982,14 @@ impl CulpritMcp {
                 let verification = self.authorized_result(&successor, &a.connection, result)?;
                 Ok(response::value(&verification)?)
             }),
-            "run_query" => tool_task(move || async move {
+            Some(ToolId::RunQuery) => tool_task(move || async move {
                 let (a, receipt) = input.prepare::<SqlArgs, _>(Ok)?;
                 self.run_query(&connections, client, &a.connection, &a.sql, receipt.admit()?).await
             }),
-            other => tool_task(move || async move {
+            _ => tool_task(move || async move {
                 let server = self.clone();
                 let client = client.to_owned();
-                let tool = other.to_owned();
+                let tool = tool.to_owned();
                 culprit_workspace::run_blocking(move || {
                     Ok(server.dispatch_saved(&client, &tool, ToolCall { input, connections }))
                 })
@@ -1004,18 +1001,18 @@ impl CulpritMcp {
     /// Report replay, shaping and disk-only tools share the bounded engine workers, including their policy checks.
     fn dispatch_saved(&self, client: &str, tool: &str, call: ToolCall) -> ToolResult<Value> {
         let ToolCall { input, connections } = call;
-        match tool {
+        match ToolId::find(tool) {
             #[cfg(test)]
-            contract_tests::BROKEN_TOOL => {
+            None if tool == contract_tests::BROKEN_TOOL => {
                 let args: SqlArgs = input.decode()?;
                 self.start_agent_read(&connections, &args.connection)?;
                 Ok(Value::Null)
             }
-            "list_connections" => {
+            Some(ToolId::ListConnections) => {
                 let _: EmptyArgs = input.decode()?;
                 Ok(self.list_connections(&connections)?)
             }
-            "findings" => {
+            Some(ToolId::Findings) => {
                 let (a, window) = input.checked(with_window!(FindingsArgs))?;
                 let source = self.start_agent_read(&connections, &a.connection)?;
                 #[cfg(test)]
@@ -1023,21 +1020,14 @@ impl CulpritMcp {
                     probe();
                 }
                 let report = self.report_for(&source, &a.connection, window, a.report_id.as_deref())?;
-                let category = a.category.map(|c| match c {
-                    CategoryArg::Indexes => Category::Indexes,
-                    CategoryArg::Queries => Category::Queries,
-                    CategoryArg::Maintenance => Category::Maintenance,
-                    CategoryArg::Configuration => Category::Configuration,
-                    CategoryArg::Posture => Category::Posture,
-                });
-                let min = match a.min_severity {
-                    Some(SeverityArg::High) => Severity::High,
-                    Some(SeverityArg::Medium) => Severity::Medium,
-                    _ => Severity::Low,
-                };
-                Ok(view::findings(&report, category, min, a.limit.unwrap_or(30).clamp(1, 100)))
+                Ok(view::findings(
+                    &report,
+                    a.category,
+                    a.min_severity.unwrap_or(Severity::Low),
+                    a.limit.unwrap_or(30).clamp(1, 100),
+                ))
             }
-            "finding" => {
+            Some(ToolId::Finding) => {
                 let (a, window) = input.checked(with_window!(FindingArgs))?;
                 let source = self.start_agent_read(&connections, &a.connection)?;
                 let missing =
@@ -1052,13 +1042,13 @@ impl CulpritMcp {
                 let admitted = culprit_workspace::resolve_report(&report, self.roster())?;
                 Ok(view::finding_in(&admitted, &report.findings[index])?)
             }
-            "top_queries" => {
+            Some(ToolId::TopQueries) => {
                 let (a, window) = input.checked(with_window!(TopArgs))?;
                 let source = self.start_agent_read(&connections, &a.connection)?;
                 let report = self.report_for(&source, &a.connection, window, a.report_id.as_deref())?;
                 Ok(view::top_queries(&report, a.by.unwrap_or_default(), a.limit.unwrap_or(15).clamp(1, 50)))
             }
-            "query" => {
+            Some(ToolId::Query) => {
                 let (a, window) = input.checked(with_window!(QueryArgs))?;
                 let source = self.start_agent_read(&connections, &a.connection)?;
                 let result = source.select_report_query(
@@ -1075,7 +1065,7 @@ impl CulpritMcp {
                 report.snapshot.environment = source.environment();
                 Ok(view::query_in(&report, &a.query_id, current.agent_access, self.roster())?)
             }
-            "mark" => {
+            Some(ToolId::Mark) => {
                 let a = input.checked(|a: MarkArgs| {
                     validate_argument(culprit_workspace::marks::validate(&a.text, a.at.as_deref()))?;
                     Ok(a)
@@ -1097,7 +1087,7 @@ impl CulpritMcp {
                 let mark = mark.map_err(|error| self.agent_route_error(error, &a.connection))?;
                 Ok(json!({ "marked": mark, "compare_since": mark.at }))
             }
-            "schema" => {
+            Some(ToolId::Schema) => {
                 let (a, window) = input.checked(with_window!(SchemaArgs))?;
                 let source = self.start_agent_read(&connections, &a.connection)?;
                 let report = self.report_for(&source, &a.connection, window, a.report_id.as_deref())?;
@@ -1106,32 +1096,42 @@ impl CulpritMcp {
                     None => Ok(view::tables(&report)),
                 }
             }
-            "index_advice" => {
+            Some(ToolId::IndexAdvice) => {
                 let a: ConnectionArgs = input.decode()?;
                 let source = self.start_agent_read(&connections, &a.connection)?;
                 let advice = source.index_advice();
                 self.publication_connection(&source, &a.connection)?;
                 Ok(response::value(advice?)?)
             }
-            "export_finding" => {
+            Some(ToolId::ExportFinding) => {
                 let a: ExportFindingArgs = input.decode()?;
                 let source = self.start_agent_read(&connections, &a.connection)?;
                 let options =
                     culprit_workspace::export::ExportOptions { redact: a.redact.unwrap_or(true), notes: Vec::new() };
+                if !options.redact {
+                    require_query_grant(
+                        &a.connection,
+                        self.publication_connection(&source, &a.connection)?.agent_access,
+                    )?;
+                }
                 let file =
                     source.export_finding(&a.finding_id, culprit_workspace::export::ExportFormat::Markdown, &options);
-                self.publication_connection(&source, &a.connection)?;
+                let current = self.publication_connection(&source, &a.connection)?;
+                if !options.redact {
+                    require_query_grant(&a.connection, current.agent_access)?;
+                }
                 Ok(json!({ "markdown": file?.contents, "redacted": options.redact }))
             }
-            "lint_sql" => {
+            Some(ToolId::LintSql) => {
                 let a: SqlArgs = input.decode()?;
                 let source = self.start_agent_read(&connections, &a.connection)?;
                 let report = self.report_for(&source, &a.connection, None, None)?;
                 let snapshot = culprit_workspace::resolve_snapshot(&report.snapshot, self.roster())?;
-                let findings = culprit_workspace::lint_sql_in(&snapshot, &a.sql)?;
+                let findings = culprit_workspace::lint_sql_in(&snapshot, &a.sql);
+                let findings = self.authorized_result(&source, &a.connection, findings)?;
                 Ok(view::lint_sql(&report, &findings))
             }
-            "drift" => {
+            Some(ToolId::Drift) => {
                 let a = input.checked(|a: DriftArgs| {
                     validate_argument(culprit_workspace::store::validate_name(&a.a))?;
                     validate_argument(culprit_workspace::store::validate_name(&a.b))?;
@@ -1146,7 +1146,7 @@ impl CulpritMcp {
                 self.publication_connection(&right, &a.b)?;
                 Ok(response::value(&d)?)
             }
-            other => Err(unknown_tool(other).into()),
+            _ => Err(unknown_tool(tool).into()),
         }
     }
 
@@ -1164,9 +1164,16 @@ impl CulpritMcp {
         if let Some(after) = &self.before_progress_publication {
             after();
         }
-        let progress = self.authorized_result(source, name, progress)?;
+        if let Err(error) = &progress
+            && culprit_workspace::store::is_connection_store_failure(error)
+        {
+            return Err(error.clone());
+        }
+        let current = self.publication_connection(source, name)?;
+        let progress = progress?;
         let plan = progress.plan.as_ref().map(|plan| self.ws.plan_view(plan)).transpose()?;
-        Ok(view::progress_in(&progress, plan))
+        let engine = self.roster().require(&source.engine())?;
+        Ok(view::progress_in(&progress, plan, engine.grammar(), current.agent_access))
     }
 
     fn list_connections(&self, connections: &AgentConnections) -> Result<Value> {

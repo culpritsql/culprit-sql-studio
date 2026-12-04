@@ -3,7 +3,6 @@ use super::{
     EvidenceService, EvidenceSession,
     session::{MetadataAccounting, SessionUsage},
 };
-use culprit_core::Result;
 use culprit_evidence::{
     analytical::{
         evidence::{EvidenceReadBudget, EvidenceReadMetrics},
@@ -11,6 +10,7 @@ use culprit_evidence::{
     },
     delivery::{object_store::ObjectRecoveryReader, recovery::RecoveryRead},
 };
+use culprit_model::Result;
 use culprit_read::cancellation::CollectionCancellation;
 impl EvidenceService {
     pub async fn query_helper_binding(

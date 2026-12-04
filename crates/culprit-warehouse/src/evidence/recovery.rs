@@ -1,77 +1,48 @@
-//! Read capabilities configure the same native transports without mutation or collector registration.
-use super::invalid;
-use crate::recovery_config::{RecoveryConfig, valid_provider_name};
+//! Register recovery readers without installing a write or collector capability.
+use super::{invalid, store_kind};
+use crate::recovery_config::RecoveryConfig;
 use culprit_auth::CredentialResolver;
-use culprit_core::Result;
+pub use culprit_evidence::adapter_registration::EvidenceRecoveryProvider;
 use culprit_evidence::delivery::object_store::transport::ObjectReadTransport;
-use serde_json::Value;
+use culprit_model::{Result, StoreKind};
 use std::{collections::BTreeMap, sync::Arc};
-pub trait EvidenceRecoveryProvider: Send + Sync {
-    fn name(&self) -> &str;
-    fn configure(
-        &self,
-        options: &Value,
-        credential: &str,
-        credentials: &dyn CredentialResolver,
-    ) -> Result<Arc<dyn ObjectReadTransport>>;
-}
+
 #[derive(Default)]
-pub(super) struct RecoveryRegistry(BTreeMap<String, Arc<dyn EvidenceRecoveryProvider>>);
+pub(super) struct RecoveryRegistry(BTreeMap<StoreKind, Arc<dyn EvidenceRecoveryProvider>>);
+
 impl RecoveryRegistry {
     pub fn builtins() -> Self {
         let providers: Vec<Arc<dyn EvidenceRecoveryProvider>> = vec![
             #[cfg(feature = "evidence-azure")]
-            Arc::new(Azure),
+            Arc::new(culprit_blob_azure::READ),
             #[cfg(feature = "evidence-s3")]
-            Arc::new(S3),
+            Arc::new(culprit_blob_s3::READ),
         ];
-        Self(providers.into_iter().map(|p| (p.name().to_owned(), p)).collect())
+        let mut registry = Self::default();
+        for provider in providers {
+            registry.register(provider).expect("built-in recovery kinds are valid and unique");
+        }
+        registry
     }
+
     pub fn register(&mut self, provider: Arc<dyn EvidenceRecoveryProvider>) -> Result<()> {
-        let name = provider.name();
-        if !valid_provider_name(name) || self.0.contains_key(name) {
+        let kind = store_kind(provider.name())?;
+        if self.0.contains_key(&kind) {
             return Err(invalid());
         }
-        self.0.insert(name.to_owned(), provider);
+        self.0.insert(kind, provider);
         Ok(())
     }
+
+    pub(super) fn provider(&self, name: &str) -> Result<&dyn EvidenceRecoveryProvider> {
+        self.0.get(&store_kind(name)?).map(Arc::as_ref).ok_or_else(invalid)
+    }
+
     pub fn configure(
         &self,
         config: &RecoveryConfig,
         credentials: &dyn CredentialResolver,
     ) -> Result<Arc<dyn ObjectReadTransport>> {
-        self.0.get(&config.provider).ok_or_else(invalid)?.configure(&config.options, &config.credential, credentials)
-    }
-}
-#[cfg(feature = "evidence-azure")]
-struct Azure;
-#[cfg(feature = "evidence-azure")]
-impl EvidenceRecoveryProvider for Azure {
-    fn name(&self) -> &str {
-        "azure-blob"
-    }
-    fn configure(
-        &self,
-        options: &Value,
-        credential: &str,
-        credentials: &dyn CredentialResolver,
-    ) -> Result<Arc<dyn ObjectReadTransport>> {
-        Ok(culprit_blob_azure::configure_transport(options, credential, credentials)?.transport)
-    }
-}
-#[cfg(feature = "evidence-s3")]
-struct S3;
-#[cfg(feature = "evidence-s3")]
-impl EvidenceRecoveryProvider for S3 {
-    fn name(&self) -> &str {
-        "s3"
-    }
-    fn configure(
-        &self,
-        options: &Value,
-        credential: &str,
-        credentials: &dyn CredentialResolver,
-    ) -> Result<Arc<dyn ObjectReadTransport>> {
-        Ok(culprit_blob_s3::configure_transport(options, credential, credentials)?.transport)
+        self.provider(&config.provider)?.configure(&config.options, &config.credential, credentials)
     }
 }

@@ -13,7 +13,7 @@ const PAGE_ROWS: u32 = 8;
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(transform = cursor_cutoff)]
-struct ResourcesArgs {
+pub(super) struct ResourcesArgs {
     // UTC acquisition cutoff. Omit on the first page to fix it once; reuse the returned as_of on later pages.
     as_of: Option<String>,
     #[serde(default)]
@@ -29,7 +29,7 @@ struct ResourcesArgs {
 pub(super) fn definition() -> Tool {
     culprit_core::i18n::scope("en", || {
         Tool::new(
-            RESOURCES_TOOL,
+            super::ToolId::Resources.name(),
             format!(
                 "{}{DATA_NOTE}",
                 culprit_core::t!(
@@ -37,7 +37,7 @@ pub(super) fn definition() -> Tool {
                     limit = culprit_core::format::count(f64::from(PAGE_ROWS))
                 )
             ),
-            schema_for_type::<ResourcesArgs>(),
+            super::ToolId::Resources.input_schema(),
         )
         .with_title(culprit_core::t!("mcp.resources.title"))
         .with_annotations(ToolAnnotations::new().read_only(true).destructive(false).open_world(false))

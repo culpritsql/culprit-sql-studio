@@ -14,7 +14,7 @@ pub(crate) const WAREHOUSE_PLAN_COMPARE_TOOL: &str = "warehouse_plan_compare";
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-struct WarehousePlanInsightsArgs {
+pub(super) struct WarehousePlanInsightsArgs {
     #[schemars(schema_with = "super::warehouse::resource_schema")]
     resource: culprit_core::PublishedResourceSelector,
     /// Return the opaque plan evidence reference unchanged.
@@ -24,7 +24,7 @@ struct WarehousePlanInsightsArgs {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-struct WarehousePlanCompareArgs {
+pub(super) struct WarehousePlanCompareArgs {
     #[schemars(schema_with = "super::warehouse::resource_schema")]
     resource: culprit_core::PublishedResourceSelector,
     /// Return the opaque baseline plan evidence reference unchanged.
@@ -42,9 +42,9 @@ struct WarehousePlanCompareArgs {
 pub(super) fn insights_definition() -> Tool {
     culprit_core::i18n::scope("en", || {
         Tool::new(
-            WAREHOUSE_PLAN_INSIGHTS_TOOL,
+            super::ToolId::WarehousePlanInsights.name(),
             format!("{}{DATA_NOTE}", culprit_core::t!("mcp.warehouse_plan_insights.description")),
-            schema_for_type::<WarehousePlanInsightsArgs>(),
+            super::ToolId::WarehousePlanInsights.input_schema(),
         )
         .with_title(culprit_core::t!("mcp.warehouse_plan_insights.title"))
         .with_annotations(ToolAnnotations::new().read_only(true).destructive(false).open_world(false))
@@ -54,9 +54,9 @@ pub(super) fn insights_definition() -> Tool {
 pub(super) fn compare_definition() -> Tool {
     culprit_core::i18n::scope("en", || {
         Tool::new(
-            WAREHOUSE_PLAN_COMPARE_TOOL,
+            super::ToolId::WarehousePlanCompare.name(),
             format!("{}{DATA_NOTE}", culprit_core::t!("mcp.warehouse_plan_compare.description")),
-            schema_for_type::<WarehousePlanCompareArgs>(),
+            super::ToolId::WarehousePlanCompare.input_schema(),
         )
         .with_title(culprit_core::t!("mcp.warehouse_plan_compare.title"))
         .with_annotations(ToolAnnotations::new().read_only(true).destructive(false).open_world(false))

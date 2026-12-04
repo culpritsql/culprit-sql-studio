@@ -345,3 +345,15 @@ fn cli_error_diagnostics_render_a_typed_retry_delay() {
     let lines: Vec<_> = diagnostic_lines(error.diagnostic()).collect();
     assert_eq!(lines, ["Failure class: http.throttled", "Retry after 23.0 s."]);
 }
+
+#[test]
+fn report_json_has_one_version_and_shape_with_or_without_a_saved_path() {
+    let report: Report = serde_json::from_str(include_str!("../../../../fixtures/sqlite-demo.report.json")).unwrap();
+    let scanned = serde_json::to_value(report_json(&report, Some(Path::new("fixture.json")))).unwrap();
+    let mut analyzed = serde_json::to_value(report_json(&report, None)).unwrap();
+    assert_eq!(analyzed["schema_version"], 1);
+    assert!(analyzed["snapshot"].is_object());
+    assert!(analyzed["findings"].is_array());
+    analyzed["report_path"] = json!("fixture.json");
+    assert_eq!(analyzed, scanned);
+}

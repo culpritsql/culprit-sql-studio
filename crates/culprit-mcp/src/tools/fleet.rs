@@ -19,7 +19,7 @@ fn optional_sort_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(transform = cursor_cutoff)]
-struct FleetAttentionArgs {
+pub(super) struct FleetAttentionArgs {
     /// UTC cutoff timestamp (RFC 3339). Omit on the first page; reuse the returned `as_of` when paging with `after`.
     as_of: Option<String>,
     #[serde(default)]
@@ -50,12 +50,12 @@ struct FleetAttentionArgs {
 
 pub(super) fn definition(roster: &culprit_core::Roster) -> Tool {
     culprit_core::i18n::scope("en", || {
-        let mut schema = schema_for_type::<FleetAttentionArgs>().as_ref().clone();
+        let mut schema = super::ToolId::FleetAttention.input_schema().as_ref().clone();
         let properties = schema.get_mut("properties").and_then(Value::as_object_mut).expect("fleet arguments");
         let engines: Vec<_> = roster.engines().map(|engine| engine.id()).collect();
         properties.insert("engine".into(), json!({"anyOf":[{"type":"null"},{"type":"string","enum":engines}]}));
         Tool::new(
-            FLEET_ATTENTION_TOOL,
+            super::ToolId::FleetAttention.name(),
             format!(
                 "{}{DATA_NOTE}",
                 culprit_core::t!(

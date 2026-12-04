@@ -159,13 +159,14 @@ impl CulpritMcp {
         args: JsonObject,
         cancelled: impl std::future::Future<Output = ()>,
     ) -> CallToolResult {
+        let registered = tools::ToolId::find(tool);
         let native_tool = self.options.tool_mode == ToolMode::Standard
-            && !tools::is_warehouse_tool(tool)
-            && !tools::is_native_events_tool(tool);
+            && registered
+                .is_none_or(|entry| entry.policy().saved_connection() || entry.policy() == tools::Policy::Capture);
         let (input, staged) = tools::CallArguments::new(args, native_tool);
         // Establish ownership on the first poll, before scheduling anything the runtime could drop.
         let (audit, operation) = RequestAudit::start(self.ws.clone(), client, tool, staged);
-        if !matches!(tool, "mark" | "scan" | "verify" | "run_query" | "cloud_metrics" | "events" | "what_changed") {
+        if !registered.is_some_and(tools::ToolId::settles_after_cancellation) {
             let (response, published) =
                 operation.scope(self.handle_request(client, tool, input, cancelled, &audit)).await;
             if published {

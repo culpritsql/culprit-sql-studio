@@ -57,18 +57,15 @@ pub(crate) async fn run(args: QueryAssetsArgs, out: &Out, roster: std::sync::Arc
     bounded_output::validate_json_limit(args.max_output_bytes)?;
     let policy = args.policy()?;
     let config = EvidenceConfig::from_file(&args.config)?;
-    let service = EvidenceRuntime::new(roster).evidence(&config)?;
+    let runtime = EvidenceRuntime::new(roster);
+    let service = runtime.evidence(&config)?;
     let cancellation = CollectionCancellation::default();
     let binding = crate::collection_shutdown::run(
         &cancellation,
         service.query_helper_binding(policy, EvidenceReadBudget::default(), &cancellation),
     )
     .await?;
-    let assets = match config.warehouse.provider.as_str() {
-        "adx" => culprit_store_adx::query_assets::configured(binding)?,
-        "clickhouse" => culprit_store_clickhouse::query_assets::configured(binding)?,
-        _ => return Err(DeliveryProblem::UnsupportedSchema.error()),
-    };
+    let assets = runtime.query_assets(&config, binding)?;
     emit(assets, out, args.max_output_bytes)
 }
 fn emit(assets: QueryHelperAssets, out: &Out, limit: usize) -> Result<u8> {

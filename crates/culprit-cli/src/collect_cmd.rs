@@ -367,13 +367,13 @@ pub(crate) fn schema(args: SchemaArgs, out: &Out) -> Result<u8> {
     }
     let (value, script) = match args.store {
         StoreChoice::Adx => {
-            let assets = culprit_store_adx::deployment::DeploymentAssets::new()?;
+            let assets = culprit_store_adx::WRITE.deployment()?;
             (serde_json::to_value(&assets), assets.script())
         }
         StoreChoice::Clickhouse => {
-            use culprit_store_clickhouse::deployment::{DeploymentAssets, TableLayout};
+            use culprit_store_clickhouse::deployment::TableLayout;
             let layout = if args.replicated { TableLayout::Replicated } else { TableLayout::SingleNode };
-            let assets = DeploymentAssets::with_layout(layout)?;
+            let assets = culprit_store_clickhouse::WRITE.deployment(layout)?;
             (serde_json::to_value(&assets), assets.script())
         }
     };

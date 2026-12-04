@@ -23,6 +23,7 @@ culprit-evidence.workspace = true
 culprit-auth.workspace = true
 culprit-auth-azure.workspace = true
 culprit-core.workspace = true
+culprit-checks.workspace = true
 culprit-portable-roster = { path = "../culprit-portable-roster", default-features = false, features = ["native-profile"] }
 culprit-collector.workspace = true
 culprit-notify.workspace = true
@@ -30,6 +31,7 @@ culprit-workspace = { workspace = true, features = ["store-adx", "store-clickhou
 culprit-store-adx = { workspace = true, features = ["write"] }
 culprit-store-clickhouse = { workspace = true, features = ["write"] }
 culprit-mcp.workspace = true
+culprit-warehouse.workspace = true
 base64.workspace = true
 chrono.workspace = true
 clap.workspace = true

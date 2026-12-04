@@ -1,6 +1,8 @@
 //! Read existing committed captures without creating history, acquiring write ownership or opening a source database.
 mod artifacts;
 pub use artifacts::{WindowArtifactChoice, window_artifact_choices};
+mod catalog;
+pub use catalog::Analysis;
 mod config;
 mod fleet;
 mod incidents;
@@ -15,18 +17,17 @@ pub use config::{EvidenceConfig, EvidenceStoreConfig};
 pub use session::{EvidenceMetadataLookup, EvidenceReadPermit, EvidenceSession, ReadFence};
 pub use stores::EvidenceStoreProvider;
 
-use culprit_core::{
-    Result,
-    telemetry::{DeliveryProblem, valid_digest},
-};
 use culprit_evidence::analytical::evidence::EvidenceCapture;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceReadBudget;
 use culprit_evidence::analytical::evidence::EvidenceReader;
 use culprit_evidence::analytical::indexes::ProjectionIndexes;
+use culprit_evidence::analytical::query_helpers::{QueryHelperAssets, QueryHelperBinding};
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::object_store::transport::ObjectReadTransport;
+use culprit_model::{Error, Result, Roster, StoreKind, error_detail::DeliveryProblem, valid_digest};
 use culprit_read::cancellation::CollectionCancellation;
+use serde_json::Value;
 use std::sync::Arc;
 
 pub struct EvidenceRequest {
@@ -50,7 +51,7 @@ impl EvidenceRequest {
 
 pub struct EvidenceService {
     pipeline: Arc<culprit_checks::Pipeline>,
-    roster: Arc<culprit_core::Roster>,
+    roster: Arc<Roster>,
     recovery: Arc<dyn ObjectReadTransport>,
     contract: Contract,
     reader: EvidenceReader,
@@ -58,14 +59,14 @@ pub struct EvidenceService {
 /// Source-free warehouse/recovery composition. It has no source inventory, Outbox, scheduler or write owner.
 pub struct EvidenceRuntime {
     pipeline: Arc<culprit_checks::Pipeline>,
-    roster: Arc<culprit_core::Roster>,
+    roster: Arc<Roster>,
     recovery: recovery::RecoveryRegistry,
     evidence_stores: stores::StoreRegistry,
     credentials: Option<Arc<dyn culprit_auth::CredentialResolver>>,
     aws_runner: Option<Arc<dyn culprit_auth::CommandRunner>>,
 }
 impl EvidenceRuntime {
-    pub fn new(roster: Arc<culprit_core::Roster>) -> Self {
+    pub fn new(roster: Arc<Roster>) -> Self {
         Self {
             pipeline: Arc::new(culprit_checks::Pipeline::builtin()),
             roster,
@@ -76,7 +77,7 @@ impl EvidenceRuntime {
         }
     }
 
-    pub fn empty(roster: Arc<culprit_core::Roster>) -> Self {
+    pub fn empty(roster: Arc<Roster>) -> Self {
         Self {
             pipeline: Arc::new(culprit_checks::Pipeline::builtin()),
             roster,
@@ -105,6 +106,23 @@ impl EvidenceRuntime {
         Ok(self)
     }
 
+    pub fn query_assets(&self, config: &EvidenceConfig, binding: QueryHelperBinding) -> Result<QueryHelperAssets> {
+        let store = self.evidence_stores.provider(&config.warehouse.provider)?;
+        let build = store.query_assets().ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())?;
+        build(binding)
+    }
+
+    /// Public settings come from the same registered decoders used to open readers.
+    pub fn archive_settings(&self, config: &EvidenceConfig) -> Result<(Value, Value)> {
+        let store = &config.warehouse;
+        let recovery = &config.recovery;
+        let warehouse =
+            self.evidence_stores.provider(&store.provider)?.archive_settings(&store.options, &store.credential)?;
+        let recovery =
+            self.recovery.provider(&recovery.provider)?.archive_settings(&recovery.options, &recovery.credential)?;
+        Ok((warehouse, recovery))
+    }
+
     /// Configures only warehouse and recovery identities. No source, runtime directory or remote history is opened.
     pub fn evidence(&self, config: &EvidenceConfig) -> Result<EvidenceService> {
         let credentials: Arc<dyn culprit_auth::CredentialResolver> = match &self.credentials {
@@ -131,7 +149,7 @@ impl EvidenceRuntime {
     }
 }
 impl EvidenceService {
-    pub fn roster(&self) -> &culprit_core::Roster {
+    pub fn roster(&self) -> &Roster {
         &self.roster
     }
 
@@ -164,10 +182,19 @@ impl EvidenceService {
     }
 }
 
-fn invalid() -> culprit_core::Error {
+fn invalid() -> Error {
     DeliveryProblem::InvalidContract.error()
 }
 
+fn store_kind(name: &str) -> Result<StoreKind> {
+    if !crate::recovery_config::valid_provider_name(name) {
+        return Err(invalid());
+    }
+    StoreKind::parse(name).map_err(|_| invalid())
+}
+
+#[cfg(test)]
+mod adapter_tests;
 #[cfg(test)]
 mod boundary_tests;
 

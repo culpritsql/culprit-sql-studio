@@ -7,14 +7,14 @@ pub(crate) const NATIVE_EVENTS_XEL_TOOL: &str = "analyze_event_xel";
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-struct EventXmlArgs {
+pub(super) struct EventXmlArgs {
     // XML exported from SQL Server Extended Events, supplied as text rather than a host filesystem path.
     xml: String,
 }
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-struct EventXelArgs {
+pub(super) struct EventXelArgs {
     // Base64-encoded binary SQL Server Extended Events (.xel) payload, supplied as data rather than a host path.
     xel_base64: String,
 }
@@ -22,9 +22,9 @@ struct EventXelArgs {
 pub(super) fn definition() -> Tool {
     culprit_core::i18n::scope("en", || {
         Tool::new(
-            NATIVE_EVENTS_TOOL,
+            super::ToolId::NativeEvents.name(),
             format!("{}{DATA_NOTE}", culprit_core::t!("native_events.mcp.description")),
-            schema_for_type::<EventXmlArgs>(),
+            super::ToolId::NativeEvents.input_schema(),
         )
         .with_title(culprit_core::t!("native_events.mcp.title"))
         .with_annotations(ToolAnnotations::new().read_only(true).destructive(false).open_world(false))
@@ -34,9 +34,9 @@ pub(super) fn definition() -> Tool {
 pub(super) fn xel_definition() -> Tool {
     culprit_core::i18n::scope("en", || {
         Tool::new(
-            NATIVE_EVENTS_XEL_TOOL,
+            super::ToolId::NativeEventsXel.name(),
             format!("{}{DATA_NOTE}", culprit_core::t!("native_events.mcp_xel.description")),
-            schema_for_type::<EventXelArgs>(),
+            super::ToolId::NativeEventsXel.input_schema(),
         )
         .with_title(culprit_core::t!("native_events.mcp_xel.title"))
         .with_annotations(ToolAnnotations::new().read_only(true).destructive(false).open_world(false))

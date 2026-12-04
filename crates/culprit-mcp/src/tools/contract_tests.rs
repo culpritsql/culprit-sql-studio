@@ -8,7 +8,9 @@ use rmcp::model::{CallToolResult, JsonObject};
 
 pub(super) const BROKEN_TOOL: &str = "test_broken_statement";
 fn broken_definition() -> Tool {
-    let mut broken = tool::<SqlArgs>(BROKEN_TOOL, "test", "test".into());
+    let mut broken = Tool::new(BROKEN_TOOL, "test", schema_for_type::<SqlArgs>())
+        .with_title("test")
+        .with_annotations(ToolAnnotations::new().read_only(true).destructive(false).open_world(false));
     std::sync::Arc::make_mut(&mut broken.input_schema)["properties"]["label_b"] = json!({"type":"string"});
     broken
 }
@@ -234,6 +236,23 @@ fn add_shop(server: &CulpritMcp) {
             ..Default::default()
         })
         .unwrap();
+}
+
+#[tokio::test]
+async fn unredacted_export_requires_query_access_before_selecting_a_report() {
+    let host = Host::new();
+    let server = host.standard_server_with_warehouse();
+    add_shop(&server);
+    server.ws.set_agent_access("shop", AgentAccess::Stats).unwrap();
+    let reply = server
+        .handle(
+            "contract",
+            "export_finding",
+            json!({"connection":"shop", "finding_id":"fixture", "redact":false}).as_object().unwrap().clone(),
+        )
+        .await;
+    assert_eq!(body(&reply)["error"], json!(require_query_grant("shop", AgentAccess::Stats).unwrap_err()));
+    host.assert_source_free();
 }
 
 async fn assert_replacement_is_never_opened(

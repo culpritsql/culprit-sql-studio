@@ -1,7 +1,7 @@
 //! Metadata transport accounting wraps the existing verifier; it neither loads nor interprets an original.
 use super::ReadFence;
-use culprit_core::{Result, telemetry::DeliveryProblem};
 use culprit_evidence::delivery::object_store::transport::{ObjectRead, ObjectReadTransport};
+use culprit_model::{Error, Result, error_detail::DeliveryProblem};
 use std::sync::{Arc, Mutex};
 
 /// An ordinary authenticated metadata read uses open/root/index/manifest, before its warehouse proof query.
@@ -64,7 +64,7 @@ impl ObjectReadTransport for MetadataAccounting {
         Ok(value)
     }
 }
-fn capacity() -> culprit_core::Error {
+fn capacity() -> Error {
     DeliveryProblem::Capacity.error()
 }
 

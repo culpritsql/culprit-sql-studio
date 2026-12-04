@@ -14,6 +14,7 @@ use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceReadBudget;
 use culprit_evidence::analytical::evidence::RecoveryPayloadBudget;
 use culprit_read::cancellation::CollectionCancellation;
+use culprit_warehouse::evidence::Analysis;
 use culprit_workspace::evidence::EvidenceConfig;
 use culprit_workspace::evidence::EvidenceRequest;
 use culprit_workspace::evidence::EvidenceRuntime;
@@ -41,7 +42,7 @@ pub(crate) struct ReadArgs {
 pub(crate) struct AnalyzeArgs {
     #[command(flatten)]
     common: CommonArgs,
-    #[arg(long,value_enum,help=culprit_core::t!("evidence.cli.analysis"))]
+    #[arg(long,value_parser=analysis_parser(),help=culprit_core::t!("evidence.cli.analysis"))]
     analysis: Analysis,
     #[arg(long, value_name="ID", value_parser=crate::parse_workload_population, help=culprit_core::t!("evidence.cli.workload_population"))]
     workload_population: Option<NativeIdentity>,
@@ -214,133 +215,10 @@ impl From<Family> for EvidenceFamily {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
-enum Analysis {
-    IncidentHistory,
-    Queries,
-    SourceOverhead,
-    Blocking,
-    SessionCensus,
-    MemoryFailures,
-    NativeFailures,
-    Jobs,
-    RequestMemory,
-    SessionMemory,
-    PageWaits,
-    PageWaitWriters,
-    PageTaskHolders,
-    TaskSpace,
-    StatementWork,
-    CompletedSpills,
-    PageServerReads,
-    QueryWaitFragments,
-    RuntimeFragments,
-    StatementGrants,
-    CacheEntryMemory,
-    RuntimeDistributions,
-    CachedPlans,
-    Compilation,
-    CompilerAdmission,
-    Maintenance,
-    MaintenanceProgress,
-    MaintenanceBlocking,
-    CurrentRequestWork,
-    Replication,
-    ConnectionOutcomes,
-    ConfiguredLogRates,
-    HyperscaleLogComponents,
-    CounterRatios,
-    PerformanceCounters,
-    MemoryClerks,
-    TempdbMetadataMemory,
-    DatabaseProperties,
-    TableFullText,
-    TableTemporal,
-    IndexConfiguration,
-    IndexedViews,
-    InstanceResources,
-    ManagedInstanceResources,
-    Storage,
-    WaitCounters,
-    Cleanup,
-    Cdc,
-    ChangeFeed,
-    ColumnstoreRowgroups,
-    FullTextPopulations,
-    TableMemory,
-    GroupReplication,
-    Galera,
-    PoolSettings,
-    BackupHistory,
-    Tuning,
-}
-impl Analysis {
-    fn families(self) -> Vec<EvidenceFamily> {
-        match self {
-            Self::WaitCounters => vec![EvidenceFamily::WaitCounterSamples],
-            Self::SourceOverhead => vec![], // Metadata is selected before constructing a row EvidenceRequest.
-            Self::Blocking | Self::Maintenance | Self::SessionCensus => vec![EvidenceFamily::ActivityObservations],
-            Self::CachedPlans => vec![EvidenceFamily::ObjectDefinitions],
-            Self::Tuning => vec![EvidenceFamily::TuningObservations],
-            Self::Replication => vec![EvidenceFamily::ReplicationSamples],
-            Self::PoolSettings => vec![EvidenceFamily::SettingObservations],
-            Self::ManagedInstanceResources => vec![EvidenceFamily::ResourceSamples],
-            Self::PageServerReads => vec![EvidenceFamily::QueryRuntime],
-            Self::QueryWaitFragments => vec![EvidenceFamily::QueryWaits],
-            Self::RuntimeFragments => vec![EvidenceFamily::QueryRuntime],
-            Self::Queries => vec![
-                EvidenceFamily::QueryDefinitions,
-                EvidenceFamily::PlanDefinitions,
-                EvidenceFamily::QueryRuntime,
-                EvidenceFamily::QueryWaits,
-            ],
-            Self::IncidentHistory
-            | Self::Jobs
-            | Self::MemoryFailures
-            | Self::NativeFailures
-            | Self::RequestMemory
-            | Self::SessionMemory
-            | Self::PageWaits
-            | Self::PageWaitWriters
-            | Self::PageTaskHolders
-            | Self::TaskSpace
-            | Self::StatementWork
-            | Self::CompletedSpills
-            | Self::CounterRatios
-            | Self::PerformanceCounters
-            | Self::MemoryClerks
-            | Self::Cdc
-            | Self::ChangeFeed
-            | Self::ColumnstoreRowgroups
-            | Self::FullTextPopulations
-            | Self::TableMemory
-            | Self::GroupReplication
-            | Self::Galera
-            | Self::BackupHistory
-            | Self::TempdbMetadataMemory
-            | Self::InstanceResources
-            | Self::DatabaseProperties
-            | Self::TableFullText
-            | Self::TableTemporal
-            | Self::IndexedViews
-            | Self::IndexConfiguration
-            | Self::Storage
-            | Self::ConnectionOutcomes
-            | Self::ConfiguredLogRates
-            | Self::HyperscaleLogComponents
-            | Self::StatementGrants
-            | Self::CacheEntryMemory
-            | Self::RuntimeDistributions
-            | Self::Compilation
-            | Self::CompilerAdmission
-            | Self::MaintenanceProgress
-            | Self::MaintenanceBlocking
-            | Self::CurrentRequestWork
-            | Self::Cleanup => {
-                vec![EvidenceFamily::OperationalSamples]
-            }
-        }
-    }
+fn analysis_parser() -> impl clap::builder::TypedValueParser<Value = Analysis> {
+    use clap::builder::TypedValueParser;
+    clap::builder::PossibleValuesParser::new(Analysis::ALL.iter().map(|analysis| analysis.name()))
+        .map(|name| Analysis::named(&name).expect("a parsed choice is in the warehouse catalog"))
 }
 
 impl CommonArgs {

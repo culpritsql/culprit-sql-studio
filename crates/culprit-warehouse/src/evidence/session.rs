@@ -1,10 +1,7 @@
 mod metadata;
 mod original;
 use super::{EvidenceRequest, EvidenceService};
-use culprit_core::{
-    Error, Result,
-    telemetry::{CollectionStop, DeliveryProblem, DiagnosticCaptureRef, DiagnosticEvidenceRef, valid_digest},
-};
+use culprit_core::telemetry::{DiagnosticCaptureRef, DiagnosticEvidenceRef};
 use culprit_evidence::analytical::evidence::EvidenceCapture;
 use culprit_evidence::analytical::evidence::EvidenceCaptureMetadata;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
@@ -15,6 +12,11 @@ use culprit_evidence::analytical::evidence::{EvidenceReadMetrics, SelectedEviden
 use culprit_evidence::delivery::evidence::range_id_for;
 use culprit_evidence::delivery::object_store::ObjectRecoveryReader;
 use culprit_evidence::delivery::recovery::CommittedRange;
+use culprit_model::{
+    Error, Result, Roster,
+    error_detail::{CollectionStop, DeliveryProblem},
+    valid_digest,
+};
 use culprit_read::cancellation::CollectionCancellation;
 pub(super) use metadata::MetadataAccounting;
 pub use original::EvidenceMetadataLookup;
@@ -71,7 +73,7 @@ impl<'a> EvidenceSession<'a> {
         &self.metrics
     }
 
-    pub(super) fn roster(&self) -> &culprit_core::Roster {
+    pub(super) fn roster(&self) -> &Roster {
         self.service.roster()
     }
 
@@ -93,11 +95,11 @@ impl<'a> EvidenceSession<'a> {
         fence.check()?;
         let worker_fence = fence.clone();
         let permit = self.permit.clone();
-        let language = culprit_core::i18n::current();
+        let language = culprit_model::i18n::current();
         let worker = tokio::task::spawn_blocking(move || -> Result<T> {
             // The actual CPU owner, rather than just its awaiting future, retains the caller's original slot.
             let _permit = permit;
-            culprit_core::i18n::scope(&language.code, || {
+            culprit_model::i18n::scope(&language.code, || {
                 worker_fence.check()?;
                 let result = analyze(&worker_fence)?;
                 worker_fence.check()?;
@@ -333,6 +335,6 @@ pub(super) fn add_metrics(total: &mut EvidenceReadMetrics, used: &EvidenceReadMe
     Ok(())
 }
 
-fn capacity() -> culprit_core::Error {
+fn capacity() -> Error {
     DeliveryProblem::Capacity.error()
 }

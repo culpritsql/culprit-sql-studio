@@ -1,4 +1,5 @@
 //! Shared MCP response admission. This bounds presentation, independently of original-read limits.
+pub(super) use super::registry::OUTPUT_LIMIT as MAX_OUTPUT_BYTES;
 use culprit_core::{
     Result,
     serialization::{JsonSizeError, json_size},
@@ -7,7 +8,6 @@ use culprit_core::{
 use rmcp::model::{CallToolResult, ContentBlock};
 use serde::Serialize;
 use serde_json::Value;
-pub(super) const MAX_OUTPUT_BYTES: usize = 64 * 1024;
 fn fits(value: &impl Serialize) -> Result<bool> {
     match json_size(value, MAX_OUTPUT_BYTES) {
         Ok(_) => Ok(true),

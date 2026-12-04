@@ -118,6 +118,21 @@ pub enum Format {
     Sarif,
 }
 
+const REPORT_JSON_VERSION: u32 = 1;
+
+#[derive(serde::Serialize)]
+struct ReportJson<'a, T> {
+    schema_version: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    report_path: Option<&'a Path>,
+    #[serde(flatten)]
+    report: T,
+}
+
+fn report_json<'a>(report: &'a Report, report_path: Option<&'a Path>) -> impl serde::Serialize + 'a {
+    ReportJson { schema_version: REPORT_JSON_VERSION, report_path, report: culprit_workspace::reports::display(report) }
+}
+
 #[derive(Clone, Copy)]
 pub struct Out {
     pub(super) format: Format,
@@ -189,7 +204,7 @@ impl Out {
         self.paint(BLUE, text)
     }
 
-    pub(super) fn json(&self, value: &Value) {
+    pub(super) fn json(&self, value: &impl serde::Serialize) {
         let mut stdout = std::io::stdout().lock();
         let _ = serde_json::to_writer_pretty(&mut stdout, value);
         let _ = writeln!(stdout);
@@ -516,10 +531,7 @@ impl Out {
         let report = admitted.wire();
         let path = dir.join(format!("{}.json", report.snapshot.id));
         if self.format == Format::Json {
-            if full {
-                return self.json(&json!(culprit_workspace::reports::display(report)));
-            }
-            return self.json(&compact_report_in(report, &path, admitted.snapshot().engine().spec()));
+            return self.json(&report_json(report, (!full).then_some(path.as_path())));
         }
         if self.format == Format::Sarif {
             let list: Vec<&Finding> = report.findings.iter().collect();
@@ -623,7 +635,7 @@ impl Out {
 
     pub fn analyzed(&self, report: &Report) {
         if self.format == Format::Json {
-            return self.json(&json!(culprit_workspace::reports::display(report)));
+            return self.json(&report_json(report, None));
         }
         self.findings(report, Severity::Low);
     }
@@ -676,7 +688,14 @@ impl Out {
     pub fn findings(&self, report: &Report, min: Severity) {
         let list: Vec<&Finding> = report.findings.iter().filter(|f| f.severity >= min).collect();
         if self.format == Format::Json {
-            return self.json(&json!({ "summary": report.summary, "findings": list, "locked": report.locked, "assessments": report.assessments }));
+            let filtered;
+            let report = if list.len() == report.findings.len() {
+                report
+            } else {
+                filtered = Report { findings: list.into_iter().cloned().collect(), ..report.clone() };
+                &filtered
+            };
+            return self.json(&report_json(report, None));
         }
         if self.format == Format::Sarif {
             return self.json(&sarif::findings_sarif(&list, None, None));
@@ -958,6 +977,7 @@ fn query_json_in(admitted: &culprit_core::ResolvedReport<'_>, q: &QueryStat) -> 
     }))
 }
 
+#[cfg(test)]
 pub(super) fn compact_report_in(report: &Report, path: &Path, profile: &culprit_core::Profile) -> Value {
     let s = &report.snapshot;
     json!({

@@ -119,7 +119,7 @@ fn parse_workload_population(value: &str) -> std::result::Result<culprit_core::t
 /// `6h`, `90m`, `2d`, or a bare number of hours.
 pub(crate) fn parse_hours(text: &str) -> Result<f64, String> {
     let text = text.trim();
-    let wrong = || format!("'{text}' isn't a duration like 6h, 90m or 2d");
+    let wrong = || format!("{}. {}", t!("cli.since.unreadable", text = text), t!("cli.since.hint"));
     let (number, unit) = match text.chars().last() {
         Some(c) if c.is_ascii_alphabetic() => (&text[..text.len() - 1], c.to_ascii_lowercase()),
         _ => (text, 'h'),
@@ -131,7 +131,7 @@ pub(crate) fn parse_hours(text: &str) -> Result<f64, String> {
         'd' => value * 24.0,
         _ => return Err(wrong()),
     };
-    if hours > 0.0 && hours.is_finite() { Ok(hours) } else { Err("the recent period must be longer than zero".into()) }
+    if hours > 0.0 && hours.is_finite() { Ok(hours) } else { Err(t!("cli.since.positive")) }
 }
 
 #[derive(Subcommand)]
@@ -463,7 +463,7 @@ impl From<SeverityArg> for Severity {
     }
 }
 
-const EXIT_FINDINGS: u8 = 3;
+pub(crate) const EXIT_FINDINGS: u8 = 3;
 
 fn writes_markdown(command: &Command) -> bool {
     matches!(

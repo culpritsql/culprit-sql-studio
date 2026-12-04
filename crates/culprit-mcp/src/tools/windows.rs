@@ -19,7 +19,7 @@ enum View {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(transform = window_paging)]
-struct WindowArgs {
+pub(super) struct WindowArgs {
     #[schemars(schema_with = "super::warehouse::resource_schema")]
     resource: PublishedResourceSelector,
     from: String,
@@ -43,9 +43,9 @@ fn window_paging(schema: &mut schemars::Schema) {
 pub(super) fn definition() -> Tool {
     culprit_core::i18n::scope("en", || {
         Tool::new(
-            WINDOW_TOOL,
+            super::ToolId::Window.name(),
             format!("{}{DATA_NOTE}", culprit_core::t!("mcp.window.description")),
-            schema_for_type::<WindowArgs>(),
+            super::ToolId::Window.input_schema(),
         )
         .with_title(culprit_core::t!("mcp.window.title"))
         .with_annotations(ToolAnnotations::new().read_only(true).destructive(false).open_world(false))

@@ -122,6 +122,58 @@ pub(crate) enum AuditFields {
     Statement { sql: String, indexes: Option<Vec<String>> },
 }
 
+/// Read the submitted connection from the decoded arguments. Tools with zero or two
+/// connections have no single audit connection; their handlers validate each applicable name.
+pub(super) trait ConnectionArgument {
+    fn connection(&self) -> Option<&str>;
+}
+
+macro_rules! connection_argument {
+    ($($argument:ty),+ $(,)?) => {
+        $(impl ConnectionArgument for $argument {
+            fn connection(&self) -> Option<&str> {
+                Some(&self.connection)
+            }
+        })+
+    };
+}
+
+connection_argument!(
+    ConnectionArgs,
+    DashboardArgs,
+    DeadlocksArgs,
+    WhatChangedArgs,
+    EventsArgs,
+    MarkArgs,
+    VerifyArgs,
+    ExportFindingArgs,
+    ScanArgs,
+    FindingsArgs,
+    FindingArgs,
+    TopArgs,
+    QueryArgs,
+    QueryPlanArgs,
+    PlanInsightsArgs,
+    ExplainArgs,
+    SqlArgs,
+    ProgressArgs,
+    WaitsArgs,
+    SchemaArgs,
+    local_captures::LocalCaptureArgs,
+);
+
+impl ConnectionArgument for EmptyArgs {
+    fn connection(&self) -> Option<&str> {
+        None
+    }
+}
+
+impl ConnectionArgument for DriftArgs {
+    fn connection(&self) -> Option<&str> {
+        None
+    }
+}
+
 pub(crate) struct CallArguments {
     pub(super) value: Value,
     audit: Option<mpsc::UnboundedSender<AuditFields>>,
@@ -141,21 +193,23 @@ impl CallArguments {
     }
 
     /// Stage one has no access to the workspace or its engines. Checked fields are staged privately. The pool releases them to the audit owner on admission.
-    pub(super) fn prepare<T: serde::de::DeserializeOwned + JsonSchema + 'static, V>(
+    pub(super) fn prepare<T: serde::de::DeserializeOwned + JsonSchema + 'static + ConnectionArgument, V>(
         self,
         check: impl FnOnce(T) -> ToolResult<V>,
     ) -> ToolResult<(V, PendingReceipt)> {
-        let decoded = decode(&self.value, invalid_arguments)?;
-        let name = self.value.get("connection").and_then(Value::as_str);
-        if let Some(name) = name {
+        let decoded: T = decode(&self.value, invalid_arguments)?;
+        let name = if let Some(name) = decoded.connection() {
             validate_argument(culprit_workspace::store::validate_name(name))?;
-        }
+            Some(name.to_owned())
+        } else {
+            None
+        };
         let value = check(decoded)?;
-        let receipt = PendingReceipt { connection: name.map(str::to_owned), audit: self.audit };
+        let receipt = PendingReceipt { connection: name, audit: self.audit };
         Ok((value, receipt))
     }
 
-    pub(super) fn checked<T: serde::de::DeserializeOwned + JsonSchema + 'static, V>(
+    pub(super) fn checked<T: serde::de::DeserializeOwned + JsonSchema + 'static + ConnectionArgument, V>(
         self,
         check: impl FnOnce(T) -> ToolResult<V>,
     ) -> ToolResult<V> {
@@ -164,7 +218,9 @@ impl CallArguments {
         Ok(value)
     }
 
-    pub(super) fn decode<T: serde::de::DeserializeOwned + JsonSchema + 'static>(self) -> ToolResult<T> {
+    pub(super) fn decode<T: serde::de::DeserializeOwned + JsonSchema + 'static + ConnectionArgument>(
+        self,
+    ) -> ToolResult<T> {
         self.checked(Ok)
     }
 }

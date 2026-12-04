@@ -1,16 +1,15 @@
 //! Source-free HTTP handler for shared browser access to telemetry archives.
 //! Contains zero database drivers, zero collector schedulers and zero write-store features.
 #[cfg(test)]
-use culprit_core::engines::ids;
+use culprit_core::{WarehouseAzureProfile, engines::ids};
 
 mod request_policy;
 pub use request_policy::{PublicOrigin, RequestRefusal};
 
 use culprit_core::{
     Error, ErrorCode, Plan, PublishedResourceRequest, PublishedResourceSelector, Result, WarehouseArtifactQuery,
-    WarehouseAwsProfile, WarehouseAzureProfile, WarehouseConnectionInfo, WarehouseConnectionRef,
-    WarehouseConnectionSettings, WarehouseEndpoint, WarehouseFleetRequest, WarehouseIncidentView, WarehouseRecovery,
-    WarehouseWindowQuery,
+    WarehouseConnectionInfo, WarehouseConnectionRef, WarehouseConnectionSettings, WarehouseEndpoint,
+    WarehouseFleetRequest, WarehouseIncidentView, WarehouseRecovery, WarehouseWindowQuery,
     export::{ExportFile, ExportFormat, ExportOptions},
     limits::{OperationGuard, QUERY_TIMEOUT},
     t,
@@ -22,7 +21,10 @@ use culprit_plans::export::{export_diff_in, export_plan_in};
 use culprit_plans::{PlanReadError, PlanScope, PlanSource};
 use culprit_portable_roster::{AnyNativePlan, ExtendedEventsBatch, PLAN_REGISTRATIONS};
 use culprit_read::{cancellation::CollectionCancellation, warehouse_fleet::FleetReadFailure};
-use culprit_warehouse::{WarehouseFleetReader, WarehouseIncidentReader, evidence::EvidenceConfig};
+use culprit_warehouse::{
+    WarehouseFleetReader, WarehouseIncidentReader,
+    evidence::{EvidenceConfig, EvidenceRuntime},
+};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
@@ -98,97 +100,15 @@ impl ArchiveWebApp {
         }
     }
 
-    pub fn connection_info_from_config(name: &str, config: &EvidenceConfig) -> Result<WarehouseConnectionInfo> {
-        let warehouse = match config.warehouse.provider.as_str() {
-            "adx" => WarehouseEndpoint::Adx {
-                endpoint: config
-                    .warehouse
-                    .options
-                    .get("endpoint")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or("adx")
-                    .into(),
-                database: config
-                    .warehouse
-                    .options
-                    .get("database")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or("telemetry")
-                    .into(),
-                authentication: WarehouseAzureProfile { name: config.warehouse.credential.clone(), tenant: None },
-            },
-            "clickhouse" => WarehouseEndpoint::Clickhouse {
-                endpoint: config
-                    .warehouse
-                    .options
-                    .get("endpoint")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or("clickhouse")
-                    .into(),
-                database: config
-                    .warehouse
-                    .options
-                    .get("database")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or("telemetry")
-                    .into(),
-                username: config
-                    .warehouse
-                    .options
-                    .get("username")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or("reader")
-                    .into(),
-                credential_name: config.warehouse.credential.clone(),
-            },
-            _ => return Err(Error::invalid(t!("archive_web.cli.invalid_config"))),
-        };
-        let recovery = match config.recovery.provider.as_str() {
-            "azure-blob" => WarehouseRecovery::AzureBlob {
-                account: config
-                    .recovery
-                    .options
-                    .get("account")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or("recovery")
-                    .into(),
-                container: config
-                    .recovery
-                    .options
-                    .get("container")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or("telemetry")
-                    .into(),
-                prefix: config.recovery.options.get("prefix").and_then(serde_json::Value::as_str).unwrap_or("").into(),
-                authentication: WarehouseAzureProfile { name: config.recovery.credential.clone(), tenant: None },
-            },
-            "s3" => WarehouseRecovery::S3 {
-                bucket: config
-                    .recovery
-                    .options
-                    .get("bucket")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or("recovery")
-                    .into(),
-                region: config
-                    .recovery
-                    .options
-                    .get("region")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or("us-east-1")
-                    .into(),
-                prefix: config.recovery.options.get("prefix").and_then(serde_json::Value::as_str).unwrap_or("").into(),
-                expected_owner: config
-                    .recovery
-                    .options
-                    .get("expected_owner")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or("")
-                    .into(),
-                authentication: WarehouseAwsProfile { name: config.recovery.credential.clone(), profile: None },
-            },
-            _ => return Err(Error::invalid(t!("archive_web.cli.invalid_config"))),
-        };
+    pub fn connection_info_from_config(
+        name: &str,
+        config: &EvidenceConfig,
+        runtime: &EvidenceRuntime,
+    ) -> Result<WarehouseConnectionInfo> {
+        let (warehouse, recovery) = runtime.archive_settings(config)?;
+        let invalid = |_| Error::invalid(t!("archive_web.cli.invalid_config"));
+        let warehouse: WarehouseEndpoint = serde_json::from_value(warehouse).map_err(invalid)?;
+        let recovery: WarehouseRecovery = serde_json::from_value(recovery).map_err(invalid)?;
         let settings = WarehouseConnectionSettings {
             pipeline: config.pipeline.clone(),
             shard: config.shard.clone(),

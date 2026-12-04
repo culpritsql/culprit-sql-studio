@@ -10,7 +10,7 @@ use culprit_read::cancellation::CollectionCancellation;
 pub(crate) const ARTIFACTS_TOOL: &str = "artifacts";
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-struct ArtifactArgs {
+pub(super) struct ArtifactArgs {
     #[schemars(schema_with = "super::warehouse::resource_schema")]
     resource: culprit_core::PublishedResourceSelector,
     /// Return the opaque evidence references from the selected incident query, finding or change unchanged.
@@ -26,9 +26,9 @@ struct ArtifactArgs {
 pub(super) fn definition() -> Tool {
     culprit_core::i18n::scope("en", || {
         Tool::new(
-            ARTIFACTS_TOOL,
+            super::ToolId::Artifacts.name(),
             format!("{}{DATA_NOTE}", culprit_core::t!("mcp.artifact.description")),
-            schema_for_type::<ArtifactArgs>(),
+            super::ToolId::Artifacts.input_schema(),
         )
         .with_title(culprit_core::t!("mcp.artifact.title"))
         .with_annotations(ToolAnnotations::new().read_only(true).destructive(false).open_world(false))

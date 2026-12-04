@@ -3,9 +3,8 @@
 use culprit_auth::CommandRunner;
 use culprit_auth::{BearerTokenProvider, CredentialResolver, DatabaseTokenProvider, PasswordCredential};
 #[cfg(feature = "auth-azure")]
-use culprit_auth_azure::{AzureCredential, IdentityConfig};
-use culprit_core::{Error, ErrorCode, Result, t};
-use serde::{Deserialize, Serialize};
+use culprit_auth_azure::AzureCredential;
+use culprit_model::{Error, ErrorCode, Result, Secret, t};
 use std::{collections::BTreeMap, sync::Arc};
 
 const MAX_PROFILES: usize = 128;
@@ -13,22 +12,8 @@ const MAX_PROFILE_NAME_BYTES: usize = 128;
 const MAX_USERNAME_BYTES: usize = 256;
 const MAX_ENVIRONMENT_NAME_BYTES: usize = 256;
 
-#[derive(Clone, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
-pub enum CredentialProfile {
-    #[cfg(feature = "auth-azure")]
-    Azure {
-        identity: IdentityConfig,
-    },
-    #[cfg(feature = "auth-aws")]
-    Aws {
-        profile: Option<String>,
-    },
-    PasswordEnvironment {
-        username: String,
-        variable: String,
-    },
-}
+mod declaration;
+pub use declaration::CredentialProfile;
 
 enum ConfiguredProfile {
     #[cfg(feature = "auth-azure")]
@@ -168,7 +153,7 @@ impl CredentialResolver for ConfiguredCredentials {
                 let password = std::env::var(variable).map_err(|_| {
                     Error::new(ErrorCode::AuthFailed, t!("engine.connection.password_env_unset", variable = variable))
                 })?;
-                Ok(PasswordCredential { username: username.clone(), password: culprit_core::Secret::new(password) })
+                Ok(PasswordCredential { username: username.clone(), password: Secret::new(password) })
             }
             #[cfg(any(feature = "auth-azure", feature = "auth-aws"))]
             _ => Err(invalid()),

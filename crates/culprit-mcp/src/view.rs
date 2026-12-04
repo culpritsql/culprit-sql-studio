@@ -429,11 +429,13 @@ fn plan_with_insights(view: PlanView<'_>, found: &culprit_core::PlanInsights) ->
     value
 }
 
-pub fn progress_in(progress: &culprit_core::QueryProgress, plan: Option<PlanView<'_>>) -> Value {
-    progress_with(progress, plan.map(plan_tree_in))
-}
-
-fn progress_with(progress: &culprit_core::QueryProgress, tree: Option<String>) -> Value {
+pub fn progress_in(
+    progress: &culprit_core::QueryProgress,
+    plan: Option<PlanView<'_>>,
+    grammar: &GrammarProfile,
+    access: AgentAccess,
+) -> Value {
+    let tree = plan.map(plan_tree_in);
     let label =
         |id: u32| progress.plan.as_ref().and_then(|p| p.nodes().into_iter().find(|n| n.id == id).map(node_label));
     json!({
@@ -466,7 +468,7 @@ fn progress_with(progress: &culprit_core::QueryProgress, tree: Option<String>) -
         })).collect::<Vec<_>>(),
         "plan": tree,
         "note": progress.note,
-        "statement": progress.statement.as_deref().map(|s| clip(s, 2000)),
+        "statement": progress.statement.as_deref().map(|s| clip(&query_sql(s, grammar, access), 2000)),
     })
 }
 
@@ -935,6 +937,8 @@ mod tests {
             culprit_core::engine_ids::MSSQL,
             "2020-01-01T12:00:00Z".into(),
         );
+        let roster = culprit_portable_roster::builtin_roster();
+        let grammar = roster.require(&observed.engine).unwrap().grammar();
         observed.running = Some(true);
         observed.page_server_reads = Some("9007199254740993".into());
         observed.page_server_reads_report =
@@ -950,15 +954,32 @@ mod tests {
                 investigate: "Separate native observations".into(),
                 verify: "Unknown without request identity".into(),
             }));
-        let value = progress_in(&observed, None);
+        let value = progress_in(&observed, None, grammar, AgentAccess::Query);
         assert_eq!(value["page_server_reads"], "9007199254740993");
         assert_eq!(value["page_server_reads_report"]["metrics"][0]["text"], "9007199254740993");
         assert!(value["page_server_reads_report"]["metrics"][0].get("value").is_none());
         assert!(value["page_server_reads_report"].get("scope").is_none());
         observed.page_server_reads = None;
         observed.page_server_reads_report = None;
-        let value = progress_in(&observed, None);
+        let value = progress_in(&observed, None, grammar, AgentAccess::Query);
         assert!(value["page_server_reads"].is_null() && value["page_server_reads_report"].is_null());
+    }
+
+    #[test]
+    fn progress_masks_the_statement_for_stats_without_changing_the_observation() {
+        let roster = culprit_portable_roster::builtin_roster();
+        let engine = roster.require(&culprit_core::engine_ids::MSSQL).unwrap();
+        let mut progress = culprit_core::QueryProgress::unobserved("42", engine.id(), "2020-01-01T12:00:00Z".into());
+        progress.statement = Some("SELECT 'fixture-value'".into());
+        progress.elapsed_ms = Some(42.0);
+
+        let mut query = progress_in(&progress, None, engine.grammar(), AgentAccess::Query);
+        let stats = progress_in(&progress, None, engine.grammar(), AgentAccess::Stats);
+        assert_eq!(query["statement"], "SELECT 'fixture-value'");
+        assert_eq!(stats["statement"], "SELECT '?'");
+        assert_eq!(stats["elapsed_ms"], 42.0);
+        query["statement"] = stats["statement"].clone();
+        assert_eq!(stats, query);
     }
 
     #[test]
