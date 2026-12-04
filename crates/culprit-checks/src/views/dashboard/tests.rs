@@ -267,7 +267,7 @@ fn refused_plan_dashboard_tile_matches_missing_plan() {
     admitted.executions = admitted.executions.max(2.0);
     let mut excluded = admitted.clone();
     excluded.id = "excluded".into();
-    excluded.plan.as_mut().unwrap().engine = culprit_core::engine_ids::POSTGRES;
+    crate::plan_fixture::edit(excluded.plan.as_mut().unwrap(), |plan| plan.engine = culprit_core::engine_ids::POSTGRES);
     *queries = vec![admitted, excluded];
     s.sources.retain(|s| s.source != culprit_core::source_id::INDEXES);
     s.sources.push(culprit_core::SourceOutcome {

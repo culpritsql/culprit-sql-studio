@@ -269,7 +269,12 @@ fn access_concern(
     access: &AccessComparison,
 ) -> Draft {
     let input = what(node);
-    let mut concern = Draft::new("relational-input-access", InsightArea::Statistics, cx.share(node), vec![node.id]);
+    let mut concern = Draft::new(
+        PortablePlanRule::RelationalInputAccess.id(),
+        InsightArea::Statistics,
+        cx.share(node),
+        vec![node.id],
+    );
     concern.cap = Severity::Medium;
     concern.title = t!(
         "insight.relational_input_access.title",

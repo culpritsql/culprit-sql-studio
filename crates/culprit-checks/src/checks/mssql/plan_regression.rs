@@ -347,8 +347,7 @@ fn table_gone(snapshot: &Snapshot, q: &QueryStat, plans: Option<culprit_core::Ch
         .into_iter()
         .filter(|n| matches!(n.kind, NodeKind::Scan | NodeKind::Seek | NodeKind::Lookup))
         .find_map(|n| {
-            let object = n.object.as_deref().filter(|o| o.contains('.'))?;
-            let (schema, table) = crate::indexes::split_object(object)?;
+            let (schema, table) = crate::indexes::plan_target(snapshot, n)?;
             if table.starts_with(['#', '@']) {
                 return None;
             }

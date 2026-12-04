@@ -110,14 +110,15 @@ pub(super) fn heavy_remedy<'a>(
         }
         // A covering index or a sorted index only where the plan's own rule says the step is worth it: covering a
         // seek that finds a row or two copies the selected columns into the index for nothing.
-        if culprit_plans::insights::has_insight_in(input, "key-lookups", node)
-            && let Some(i) = crate::views::plan_advice::catalog_insights_in(snapshot, q, input, Some(engine))
-                .into_iter()
-                .find(|i| i.rule == "key-lookups" && i.nodes.contains(&node.id))
+        if culprit_plans::insights::has_insight_in(input, culprit_plans::insights::MssqlPlanRule::KeyLookups.id(), node)
+            && let Some(i) =
+                crate::views::plan_advice::catalog_insights_in(snapshot, q, input, Some(engine)).into_iter().find(|i| {
+                    i.rule == culprit_plans::insights::MssqlPlanRule::KeyLookups.id() && i.nodes.contains(&node.id)
+                })
         {
             return (Remedy::KeyLookups(i), Shows::CheaperRuns);
         }
-        if culprit_plans::insights::has_insight_in(input, "big-sort", node) {
+        if culprit_plans::insights::has_insight_in(input, culprit_core::plan::PortablePlanRule::BigSort.id(), node) {
             // "Most of the work" only from half of what the plan costs, and a share only where the plan can state one.
             let part = match input.step_share(node) {
                 Some(share) if share >= 0.5 => Part::Most,
@@ -666,8 +667,8 @@ fn finds_nothing(snapshot: &Snapshot, plan: Option<&Plan>) -> String {
     // The unique index its plan seeks: its name, its table, and the rows it holds where it is filtered.
     let unique = plan.and_then(|plan| {
         plan.nodes().into_iter().filter(|n| n.kind == NodeKind::Seek).find_map(|n| {
-            let (schema, table) = crate::indexes::split_object(n.object.as_deref()?)?;
-            let name = n.index.as_deref()?.trim_matches(['[', ']', '"', '`']);
+            let (schema, table) = crate::indexes::plan_target(snapshot, n)?;
+            let name = n.names.index.as_ref()?.as_str();
             let index = snapshot
                 .indexes_on(&schema, &table)
                 .find(|i| i.name.eq_ignore_ascii_case(name) && (i.is_unique || i.is_primary_key) && !i.is_disabled)?;
@@ -744,7 +745,12 @@ pub(super) struct ResidualRead<'a> {
     returns: Returns,
 }
 
-pub(super) fn residual_read(input: PlanInput<'_>, reads: f64, returns: Returns) -> Option<ResidualRead<'_>> {
+pub(super) fn residual_read<'a>(
+    snapshot: &Snapshot,
+    input: PlanInput<'a>,
+    reads: f64,
+    returns: Returns,
+) -> Option<ResidualRead<'a>> {
     let plan = input.wire();
     let read_unit = input.admitted_view().policy().read_unit();
     let nodes = plan.nodes();
@@ -775,7 +781,7 @@ pub(super) fn residual_read(input: PlanInput<'_>, reads: f64, returns: Returns) 
     {
         return None;
     }
-    let (schema, table) = crate::indexes::split_object(seek.object.as_deref()?)?;
+    let (schema, table) = crate::indexes::plan_target(snapshot, seek)?;
     Some(ResidualRead { seek, check, schema, table, sought: keys.equality, checked, read_unit, reads, returns })
 }
 

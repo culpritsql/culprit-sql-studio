@@ -20,7 +20,7 @@ fn completion() -> PlanScanCompletion {
 
 fn completed_input() -> Plan {
     let mut plan = access_plan(100.0, 1000.0, 100.0, 10_000.0);
-    plan.root.facts_mut().scan_completion = Some(completion());
+    crate::plan_fixture::edit(&mut plan, |plan| plan.root.facts_mut().scan_completion = Some(completion()));
     plan
 }
 
@@ -53,13 +53,15 @@ fn a_completed_qualified_tvp_scan_distinguishes_consumed_input_kept_rows_and_sta
 #[test]
 fn completed_input_volume_and_filter_selectivity_have_different_evidence_and_investigations() {
     let mut volume = access_plan(100.0, 10_000.0, 100.0, 10_000.0);
-    volume.root.facts_mut().scan_completion = Some(completion());
+    crate::plan_fixture::edit(&mut volume, |volume| volume.root.facts_mut().scan_completion = Some(completion()));
     let volume = estimate_concern(&volume);
     assert!(volume.detail.contains(&t!("insight.relational_input.completed_input_volume")));
     assert!(volume.fix.starts_with(&t!("insight.relational_input.investigate_completed_input")));
 
     let mut selectivity = access_plan(100.0, 10_000.0, 10_000.0, 10_000.0);
-    selectivity.root.facts_mut().scan_completion = Some(completion());
+    crate::plan_fixture::edit(&mut selectivity, |selectivity| {
+        selectivity.root.facts_mut().scan_completion = Some(completion())
+    });
     let observed = estimate_concern(&selectivity);
     assert!(observed.detail.contains(&completed_counts(&selectivity)));
     assert!(observed.detail.contains(&t!("insight.relational_input.selectivity")));
@@ -70,7 +72,7 @@ fn completed_input_volume_and_filter_selectivity_have_different_evidence_and_inv
 #[test]
 fn healthy_large_completed_input_and_parameter_representation_differences_do_not_prove_harmful_reuse() {
     let mut plan = access_plan(10_000.0, 10_000.0, 100_000.0, 100_000.0);
-    plan.root.facts_mut().scan_completion = Some(completion());
+    crate::plan_fixture::edit(&mut plan, |plan| plan.root.facts_mut().scan_completion = Some(completion()));
     plan.facts_mut().parameter_context = Some(culprit_core::plan_facts::PlanParameterContext {
         retrieved_from_cache: None,
         parameters: vec![culprit_core::plan_facts::PlanParameter {
@@ -86,7 +88,7 @@ fn healthy_large_completed_input_and_parameter_representation_differences_do_not
     });
     let observed = insights_in(crate::fixture_plan_input(&plan));
     assert!(!observed.iter().any(|insight| matches!(insight.rule.as_str(), "misestimate" | "relational-input-access")));
-    let parameter = observed.iter().find(|insight| insight.rule == "parameter-context").unwrap();
+    let parameter = observed.iter().find(|insight| insight.rule == PortablePlanRule::ParameterContext.id()).unwrap();
     assert_eq!(parameter.severity, Severity::Low);
     assert!(parameter.fix_sql.is_none());
 }
@@ -119,34 +121,54 @@ fn incomplete_repeated_threaded_unqualified_and_partial_access_never_claim_compl
     ] {
         let mut plan = completed_input();
         match case {
-            "missing" => plan.root.facts_mut().scan_completion = None,
-            "unfinished" => {
+            "missing" => crate::plan_fixture::edit(&mut plan, |plan| plan.root.facts_mut().scan_completion = None),
+            "unfinished" => crate::plan_fixture::edit(&mut plan, |plan| {
                 plan.root.facts_mut().scan_completion.as_mut().unwrap().threads[0].end_of_scans = Some("0".into())
-            }
-            "unknown-parallel" => plan.root.facts_mut().scan_completion.as_mut().unwrap().parallel = None,
-            "parallel" => plan.root.facts_mut().scan_completion.as_mut().unwrap().parallel = Some(true),
+            }),
+            "unknown-parallel" => crate::plan_fixture::edit(&mut plan, |plan| {
+                plan.root.facts_mut().scan_completion.as_mut().unwrap().parallel = None
+            }),
+            "parallel" => crate::plan_fixture::edit(&mut plan, |plan| {
+                plan.root.facts_mut().scan_completion.as_mut().unwrap().parallel = Some(true)
+            }),
             "reexecuted" => {
-                plan.root.act_executions = Some(2.0);
-                plan.root.facts_mut().scan_completion.as_mut().unwrap().threads[0].executions = Some("2".into());
+                crate::plan_fixture::edit(&mut plan, |plan| {
+                    plan.root.act_executions = Some(2.0);
+                    {
+                        plan.root.facts_mut().scan_completion.as_mut().unwrap().threads[0].executions = Some("2".into())
+                    };
+                });
             }
-            "rewound" => plan.root.facts_mut().scan_completion.as_mut().unwrap().threads[0].rewinds = Some("1".into()),
-            "rebound" => plan.root.facts_mut().scan_completion.as_mut().unwrap().threads[0].rebinds = Some("2".into()),
-            "worker" => plan.root.facts_mut().scan_completion.as_mut().unwrap().threads[0].thread = 1,
-            "unknown-input" => {
+            "rewound" => crate::plan_fixture::edit(&mut plan, |plan| {
+                plan.root.facts_mut().scan_completion.as_mut().unwrap().threads[0].rewinds = Some("1".into())
+            }),
+            "rebound" => crate::plan_fixture::edit(&mut plan, |plan| {
+                plan.root.facts_mut().scan_completion.as_mut().unwrap().threads[0].rebinds = Some("2".into())
+            }),
+            "worker" => crate::plan_fixture::edit(&mut plan, |plan| {
+                plan.root.facts_mut().scan_completion.as_mut().unwrap().threads[0].thread = 1
+            }),
+            "unknown-input" => crate::plan_fixture::edit(&mut plan, |plan| {
                 plan.root.facts_mut().relational_input =
                     Some(RelationalInput { kind: Kind::Unknown, provenance: Provenance::Unresolved })
-            }
-            "local-input" => {
+            }),
+            "local-input" => crate::plan_fixture::edit(&mut plan, |plan| {
                 plan.root.facts_mut().relational_input =
                     Some(RelationalInput { kind: Kind::LocalTableVariable, provenance: Provenance::NativeDeclaration })
-            }
-            "seek" => plan.root.kind = NodeKind::Seek,
-            "index" => plan.root.index = Some("input-index".into()),
-            "row-goal" => plan.root.facts_mut().estimated_rows_without_goal = Some(10_000.0),
-            "missing-access" => plan.root.facts_mut().access_rows.as_mut().unwrap().actual_total = None,
-            "missing-output" => plan.root.act_rows = None,
-            "fractional-access" => plan.root.facts_mut().access_rows.as_mut().unwrap().actual_total = Some(10_000.5),
-            "estimated" => plan.kind = PlanKind::Estimated,
+            }),
+            "seek" => crate::plan_fixture::edit(&mut plan, |plan| plan.root.kind = NodeKind::Seek),
+            "index" => crate::plan_fixture::edit(&mut plan, |plan| plan.root.index = Some("input-index".into())),
+            "row-goal" => crate::plan_fixture::edit(&mut plan, |plan| {
+                plan.root.facts_mut().estimated_rows_without_goal = Some(10_000.0)
+            }),
+            "missing-access" => crate::plan_fixture::edit(&mut plan, |plan| {
+                plan.root.facts_mut().access_rows.as_mut().unwrap().actual_total = None
+            }),
+            "missing-output" => crate::plan_fixture::edit(&mut plan, |plan| plan.root.act_rows = None),
+            "fractional-access" => crate::plan_fixture::edit(&mut plan, |plan| {
+                plan.root.facts_mut().access_rows.as_mut().unwrap().actual_total = Some(10_000.5)
+            }),
+            "estimated" => crate::plan_fixture::edit(&mut plan, |plan| plan.kind = PlanKind::Estimated),
             "top" | "filter" | "join" | "spool" | "duplicate-node" => {
                 let (op, kind) = match case {
                     "top" => ("Top", NodeKind::Other),
@@ -156,11 +178,15 @@ fn incomplete_repeated_threaded_unqualified_and_partial_access_never_claim_compl
                     _ => ("Table Spool", NodeKind::Spool),
                 };
                 let mut parent = measured(0, op, kind, 1.0, 1.0, 1.0);
+                parent.children.push(plan.root.clone());
                 if case == "duplicate-node" {
                     parent.id = plan.root.id;
+                    let mut invalid = plan.portable().clone();
+                    invalid.root = parent;
+                    assert!(Plan::new(invalid).is_err());
+                    continue;
                 }
-                parent.children.push(plan.root);
-                plan.root = parent;
+                crate::plan_fixture::edit(&mut plan, |plan| plan.root = parent);
             }
             _ => unreachable!(),
         }
@@ -194,12 +220,12 @@ fn spill_and_type_conversion_remain_independent_competing_mechanisms_even_with_c
         expression: expression.into(),
     });
     let observed = insights_in(crate::fixture_plan_input(&plan));
-    let estimate = observed.iter().find(|insight| insight.rule == "misestimate").unwrap();
+    let estimate = observed.iter().find(|insight| insight.rule == PortablePlanRule::Misestimate.id()).unwrap();
     assert!(estimate.detail.contains(&completed_counts(&plan)));
     assert!(estimate.detail.contains("does not establish why"));
     assert!(!estimate.detail.contains("as a result"));
-    assert!(observed.iter().any(|insight| insight.rule == "spill"));
-    assert!(observed.iter().any(|insight| insight.rule == "implicit-conversion"));
+    assert!(observed.iter().any(|insight| insight.rule == PortablePlanRule::Spill.id()));
+    assert!(observed.iter().any(|insight| insight.rule == MssqlPlanRule::ImplicitConversion.id()));
 }
 
 #[test]
@@ -213,12 +239,22 @@ fn every_aggregate_compute_or_sort_ancestor_requires_exact_source_issued_serial_
             let expected = completed_counts(&plan);
             assert!(estimate_concern(&plan).detail.contains(&expected));
             match missing {
-                "missing" => plan.root.facts_mut().serial_execution_count = None,
-                "repeated" => plan.root.facts_mut().serial_execution_count = Some("2".into()),
-                "noncanonical" => plan.root.facts_mut().serial_execution_count = Some("01".into()),
-                "too-large" => plan.root.facts_mut().serial_execution_count = Some("9007199254740993".into()),
-                "parallel" => plan.root.facts_mut().parallel_threads = Some(1),
-                _ => plan.root.act_rows = None,
+                "missing" => {
+                    crate::plan_fixture::edit(&mut plan, |plan| plan.root.facts_mut().serial_execution_count = None)
+                }
+                "repeated" => crate::plan_fixture::edit(&mut plan, |plan| {
+                    plan.root.facts_mut().serial_execution_count = Some("2".into())
+                }),
+                "noncanonical" => crate::plan_fixture::edit(&mut plan, |plan| {
+                    plan.root.facts_mut().serial_execution_count = Some("01".into())
+                }),
+                "too-large" => crate::plan_fixture::edit(&mut plan, |plan| {
+                    plan.root.facts_mut().serial_execution_count = Some("9007199254740993".into())
+                }),
+                "parallel" => {
+                    crate::plan_fixture::edit(&mut plan, |plan| plan.root.facts_mut().parallel_threads = Some(1))
+                }
+                _ => crate::plan_fixture::edit(&mut plan, |plan| plan.root.act_rows = None),
             }
             assert!(!estimate_concern(&plan).detail.contains(&expected), "{kind:?}: {missing}");
             assert!(estimate_concern(&plan).detail.contains(&t!(

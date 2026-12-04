@@ -742,9 +742,11 @@ fn a_share_resting_on_a_default_guess_is_left_out() {
     // A scan that rests on no guess gives the sort's share of the cost.
     let workload = postgres.snapshot.workload.as_mut().expect("workload");
     let q = workload.queries.iter_mut().find(|q| q.id == "9065391607317686058").expect("the statement");
-    let scan = &mut q.plan.as_mut().expect("its plan").root.children[0].children[0];
-    scan.facts_mut().selectivity_guess = None;
-    scan.props.remove(culprit_core::GUESSED_SELECTIVITY);
+    crate::plan_fixture::edit(q.plan.as_mut().expect("its plan"), |fixture| {
+        let scan = &mut fixture.root.children[0].children[0];
+        scan.facts_mut().selectivity_guess = None;
+        scan.props.remove(culprit_core::GUESSED_SELECTIVITY);
+    });
     let measured = plan_line(&{
         let report: &culprit_core::Report = &postgres;
         let roster =
@@ -827,8 +829,10 @@ fn a_findings_whole_table_read_is_said_whatever_the_tables_size() {
     }
     let q = snapshot.workload.as_mut().unwrap().queries.iter_mut().find(|q| q.id == "2885972271926804069").unwrap();
     let plan = q.plan.as_mut().expect("its plan");
-    let scan = node(&mut plan.root, 2).expect("step 2");
-    (scan.kind, scan.op, scan.table_rows) = (culprit_core::NodeKind::Scan, "Seq Scan".into(), Some(3_900.0));
+    crate::plan_fixture::edit(plan, |fixture| {
+        let scan = node(&mut fixture.root, 2).expect("step 2");
+        (scan.kind, scan.op, scan.table_rows) = (culprit_core::NodeKind::Scan, "Seq Scan".into(), Some(3_900.0));
+    });
     let postgres = {
         let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -1367,14 +1371,16 @@ fn a_plan_note_does_not_invent_a_row_misestimate_from_large_reads_or_hide_a_few_
     let mut report = report("mssql-demo.json");
     let q = &mut report.snapshot.workload.as_mut().unwrap().queries[0];
     let plan = q.plan.as_mut().unwrap();
-    plan.root.children.clear();
-    plan.root.object = None;
-    plan.root.props.clear();
-    plan.root.kind = culprit_core::NodeKind::Modify;
-    plan.root.est_rows = 1.0;
-    plan.total_cost = 0.001;
-    plan.root.subtree_cost = 0.001;
-    plan.root.self_cost = 0.001;
+    crate::plan_fixture::edit(plan, |plan| {
+        plan.root.children.clear();
+        plan.root.object = None;
+        plan.root.props.clear();
+        plan.root.kind = culprit_core::NodeKind::Modify;
+        plan.root.est_rows = 1.0;
+        plan.total_cost = 0.001;
+        plan.root.subtree_cost = 0.001;
+        plan.root.self_cost = 0.001;
+    });
     q.plans.clear();
     q.plan_id = None;
     q.executions = 1.0;

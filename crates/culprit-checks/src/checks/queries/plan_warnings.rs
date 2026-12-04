@@ -300,8 +300,9 @@ fn plan_warning_case<'s>(
         PlanWarning::MissingStatistics => {
             informational = true;
             // The plan viewer and finding use the same compilation-time evidence and diagnostic guidance.
-            let insight =
-                culprit_plans::insights::insights_in(input).into_iter().find(|i| i.rule == "missing-statistics");
+            let insight = culprit_plans::insights::insights_in(input)
+                .into_iter()
+                .find(|i| i.rule == culprit_plans::insights::MssqlPlanRule::MissingStatistics.id());
             // The catalog is current context; a saved compilation warning cannot establish staleness now.
             let stale = insight
                 .as_ref()
@@ -388,7 +389,9 @@ fn plan_warning_finding(snapshot: &Snapshot, case: PlanWarningCase<'_>) -> Findi
             f.facts.cause = Some(culprit_core::FindingCause::Spill);
             let native_insights = culprit_plans::insights::insights_in(case.input);
             let insight = node.and_then(|node| {
-                native_insights.iter().find(|insight| insight.rule == "spill" && insight.nodes.contains(&node))
+                native_insights.iter().find(|insight| {
+                    insight.rule == culprit_core::plan::PortablePlanRule::Spill.id() && insight.nodes.contains(&node)
+                })
             });
             let fix = if let Some(insight) = insight {
                 f.title = t!(

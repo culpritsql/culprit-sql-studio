@@ -605,7 +605,9 @@ mod tests {
         let mut snapshot = unstable_insert("INSERT INTO public.order_items VALUES ($1, $2)");
         let queries = &mut snapshot.workload.as_mut().unwrap().queries;
         queries.retain(|q| q.id == "3432126458605143571");
-        queries[0].plan.as_mut().unwrap().engine = culprit_core::engine_ids::MYSQL;
+        crate::plan_fixture::edit(queries[0].plan.as_mut().unwrap(), |plan| {
+            plan.engine = culprit_core::engine_ids::MYSQL
+        });
         let findings = crate::assert_refused_plan_is_absent(&mut snapshot, &UnstableQueryCheck, 0);
         assert_eq!(findings.len(), 1);
     }
@@ -629,7 +631,7 @@ mod tests {
         );
         q.plan = Some(
             serde_json::from_value(serde_json::json!({
-                "engine": "postgres", "kind": "generic", "total_cost": 0.01, "warnings": [], "index_hints": [],
+                "plan_version": 1, "engine": "postgres", "kind": "generic", "total_cost": 0.01, "warnings": [], "index_hints": [],
                 "props": {}, "facts": plan_facts,
                 "root": {
                     "id": 0, "op": "ModifyTable", "kind": "modify", "object": "public.order_items",

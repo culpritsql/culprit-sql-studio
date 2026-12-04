@@ -764,7 +764,7 @@ fn insert_values_plan() -> Plan {
         serde_json::to_value(culprit_core::PlanNodeFacts::default()).unwrap(),
     );
     serde_json::from_value(serde_json::json!({
-        "engine": "postgres", "kind": "generic", "total_cost": 0.01, "warnings": [], "index_hints": [], "props": {},
+        "plan_version": 1, "engine": "postgres", "kind": "generic", "total_cost": 0.01, "warnings": [], "index_hints": [], "props": {},
         "facts": plan_facts,
         "root": {
             "id": 0, "op": "ModifyTable", "kind": "modify", "object": "public.app_salts", "detail": "Insert",
@@ -867,7 +867,7 @@ fn slow_runs_that_are_a_part_of_a_heavy_insert_leave_its_heavy_query() {
 /// [`insert_values_plan`] writing `object`.
 fn insert_plan_into(object: &str) -> Plan {
     let mut plan = insert_values_plan();
-    plan.root.object = Some(object.into());
+    crate::plan_fixture::edit(&mut plan, |plan| plan.root.object = Some(object.into()));
     plan
 }
 
@@ -1022,7 +1022,7 @@ fn an_unstable_insert_on_sql_server_can_wait_on_its_commit() {
     );
     q.plan = Some(
         serde_json::from_value(serde_json::json!({
-            "engine": "mssql", "kind": "estimated", "total_cost": 0.01, "warnings": [], "index_hints": [], "props": {},
+            "plan_version": 1, "engine": "mssql", "kind": "estimated", "total_cost": 0.01, "warnings": [], "index_hints": [], "props": {},
             "facts": plan_facts,
             "root": {
                 "id": 0, "op": "Clustered Index Insert", "kind": "modify", "object": "[shop].[products]",
@@ -1173,7 +1173,9 @@ fn unstable_queries_say_what_their_slow_runs_waited_for_in_english() {
     let q = query(&mut commit, "6");
     q.text = "INSERT INTO [shop].[order_items] ([order_id], [product_id]) VALUES (@P1, @P2)".into();
     let mut plan = insert_values_plan();
-    (plan.engine, plan.root.object) = (culprit_core::engine_ids::MSSQL, Some("[shop].[order_items]".into()));
+    crate::plan_fixture::edit(&mut plan, |plan| {
+        (plan.engine, plan.root.object) = (culprit_core::engine_ids::MSSQL, Some("[shop].[order_items]".into()));
+    });
     q.plan = Some(plan);
     let mut rare_commit = commit.clone();
     rare_commit.workload.as_mut().unwrap().window_hours = 30_000.0;
@@ -1215,7 +1217,9 @@ fn unstable_queries_say_what_their_slow_runs_waited_for_in_english() {
     let q = query(&mut one_key, "6");
     q.text = "INSERT INTO [shop].[orders] ([customer_id], [status]) VALUES (@P1, @P2)".into();
     let mut plan = insert_values_plan();
-    (plan.engine, plan.root.object) = (culprit_core::engine_ids::MSSQL, Some("[shop].[orders]".into()));
+    crate::plan_fixture::edit(&mut plan, |plan| {
+        (plan.engine, plan.root.object) = (culprit_core::engine_ids::MSSQL, Some("[shop].[orders]".into()));
+    });
     q.plan = Some(plan);
     actual.extend([said(one_key, "6"), said(mssql(vec![wait("CPU", "CPU", 500.0)]), "10")]);
 
@@ -2252,7 +2256,7 @@ fn clear_conversion_facts(plan: &mut Plan) {
         }
     }
     plan.facts_mut().conversions.clear();
-    clear_node(&mut plan.root);
+    crate::plan_fixture::edit(&mut plan, |fixture| clear_node(&mut fixture.root));
 }
 
 /// Query 7 as a lookup on a unique index, run thousands of times at a millisecond and returning its row each time (not
@@ -2265,12 +2269,16 @@ fn point_lookup(looked_up: f64, cost: f64) -> Snapshot {
     q.logical_reads = Some(6.2 * 3_000.0);
     let plan = q.plan.as_mut().expect("plan");
     // The demo's query compares a converted column; this one is the plain seek it stands in for.
-    plan.warnings.clear();
-    plan.props.remove("PlanAffectingConvert");
+    crate::plan_fixture::edit(plan, |plan| {
+        plan.warnings.clear();
+        plan.props.remove("PlanAffectingConvert");
+    });
     clear_conversion_facts(plan);
-    plan.total_cost = cost;
-    plan.root.subtree_cost = cost;
-    plan.root.self_cost = 0.0;
+    crate::plan_fixture::edit(plan, |plan| {
+        plan.total_cost = cost;
+        plan.root.subtree_cost = cost;
+        plan.root.self_cost = 0.0;
+    });
     let (seek, lookup) = plan.root.children.split_at_mut(1);
     let (seek, lookup) = (&mut seek[0], &mut lookup[0]);
     (seek.op, seek.kind, seek.predicate) = ("Index Seek".into(), NodeKind::Seek, None);
@@ -2905,8 +2913,12 @@ fn lookups_for_nothing() -> Snapshot {
     q.text = "SELECT [id], [name] FROM [shop].[customers] WHERE [email] = @P1 AND [segment] = @P2".into();
     (q.logical_reads, q.rows) = (Some(750.0 * 3_000.0), Some(0.0));
     let plan = q.plan.as_mut().expect("plan");
-    plan.root.children[0].seek_predicate = Some("[email] = [@P1]".into());
-    plan.root.children[1].predicate = Some("[culprit_demo].[shop].[customers].[segment]=[@P2]".into());
+    crate::plan_fixture::edit(plan, |plan| {
+        plan.root.children[0].seek_predicate = Some("[email] = [@P1]".into());
+        {
+            plan.root.children[1].predicate = Some("[culprit_demo].[shop].[customers].[segment]=[@P2]".into())
+        };
+    });
     s
 }
 
@@ -3540,7 +3552,7 @@ fn without_join_predicate(text: &str) -> Finding {
     let mut s = snapshot("mssql-demo.json");
     let q = query(&mut s, "8");
     q.text = text.into();
-    q.plan.as_mut().unwrap().root.warnings.push(PlanWarning::NoJoinPredicate);
+    crate::plan_fixture::edit(q.plan.as_mut().unwrap(), |plan| plan.root.warnings.push(PlanWarning::NoJoinPredicate));
     {
         let snapshot = s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
@@ -3678,7 +3690,9 @@ fn ysql_unstable_writes_describe_key_share_locks_and_cumulative_spreads() {
     let id = q.id.clone();
     q.text = "INSERT INTO public.orders (id, customer_id) VALUES ($1, $2)".into();
     let mut p = insert_plan_into("public.orders");
-    p.engine = culprit_core::engine_ids::YUGABYTE;
+    crate::plan_fixture::edit(&mut p, |p| {
+        p.engine = culprit_core::engine_ids::YUGABYTE;
+    });
     q.plan = Some(p);
     q.plans.clear();
     q.trend = None;
@@ -3731,8 +3745,10 @@ fn forced_scan(kept: f64, include: &[&str], created_at_latest: Option<&str>) -> 
     index.include = include.iter().map(|c| c.to_string()).collect();
     index.created_at_latest = created_at_latest.map(str::to_string);
     s.indexes.push(index);
-    let scan = &mut query(&mut s, "9").plan.as_mut().unwrap().root.children[0];
-    scan.est_rows = 1_500_000.0 * kept;
+    crate::plan_fixture::edit(query(&mut s, "9").plan.as_mut().unwrap(), |fixture| {
+        let scan = &mut fixture.root.children[0];
+        scan.est_rows = 1_500_000.0 * kept;
+    });
     {
         let snapshot = s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();

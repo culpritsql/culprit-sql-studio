@@ -35,12 +35,16 @@ fn tvp_loop() -> Plan {
     join.facts_mut().inner_join = Some(true);
     join.children = vec![outer, inner];
     let mut plan = actual(ids::MSSQL, join, 500.0);
-    plan.statement = Some("SELECT r.id FROM @Rows r JOIN dbo.Items i ON r.id = i.id".into());
+    crate::plan_fixture::edit(&mut plan, |plan| {
+        plan.statement = Some("SELECT r.id FROM @Rows r JOIN dbo.Items i ON r.id = i.id".into())
+    });
     plan
 }
 
 fn loop_insight(plan: &Plan) -> Option<PlanInsight> {
-    insights_in(crate::fixture_plan_input(plan)).into_iter().find(|insight| insight.rule == "nested-loops")
+    insights_in(crate::fixture_plan_input(plan))
+        .into_iter()
+        .find(|insight| insight.rule == PortablePlanRule::NestedLoops.id())
 }
 
 fn assert_no_loop(plan: &Plan, case: &str) {
@@ -48,11 +52,11 @@ fn assert_no_loop(plan: &Plan, case: &str) {
 }
 
 fn wrap_outer(plan: &mut Plan, id: u32, kind: NodeKind) {
-    let input = plan.root.children.remove(0);
+    let input = crate::plan_fixture::edit(plan, |plan| plan.root.children.remove(0));
     let mut wrapper = measured(id, "native wrapper", kind, input.est_rows, input.act_rows.unwrap(), 1.0);
     wrapper.facts_mut().serial_execution_count = Some("1".into());
     wrapper.children.push(input);
-    plan.root.children.insert(0, wrapper);
+    crate::plan_fixture::edit(plan, |plan| plan.root.children.insert(0, wrapper));
 }
 
 #[test]
@@ -91,22 +95,24 @@ fn a_deferred_scalar_uses_measured_endpoints_without_filling_its_unknown_runtime
         for (at, kind) in kinds.into_iter().enumerate() {
             wrap_outer(&mut plan, 3 + at as u32, kind);
         }
-        let mut node = &mut plan.root.children[0];
-        while !node.children.is_empty() {
-            if node.kind == NodeKind::Compute {
-                omit_runtime(node);
+        crate::plan_fixture::edit(&mut plan, |fixture| {
+            let mut node = &mut fixture.root.children[0];
+            while !node.children.is_empty() {
+                if node.kind == NodeKind::Compute {
+                    omit_runtime(node);
+                }
+                node = &mut node.children[0];
             }
-            node = &mut node.children[0];
-        }
-        let observed = loop_insight(&plan).expect("observed TVP output and inner invocations agree");
-        assert_eq!(observed.nodes, original.nodes);
-        assert_eq!(observed.detail, original.detail);
-        assert_eq!(observed.fix, original.fix);
-        for scalar in plan.nodes().into_iter().filter(|node| node.kind == NodeKind::Compute) {
-            assert!(scalar.act_rows.is_none());
-            assert!(scalar.act_executions.is_none());
-            assert!(scalar.facts().serial_execution_count.is_none());
-        }
+            let observed = loop_insight(&plan).expect("observed TVP output and inner invocations agree");
+            assert_eq!(observed.nodes, original.nodes);
+            assert_eq!(observed.detail, original.detail);
+            assert_eq!(observed.fix, original.fix);
+            for scalar in plan.nodes().into_iter().filter(|node| node.kind == NodeKind::Compute) {
+                assert!(scalar.act_rows.is_none());
+                assert!(scalar.act_executions.is_none());
+                assert!(scalar.facts().serial_execution_count.is_none());
+            }
+        });
     }
 }
 
@@ -157,75 +163,77 @@ fn deferred_scalar_endpoints_and_every_supplied_population_must_remain_qualified
     ] {
         let mut plan = tvp_loop();
         wrap_outer(&mut plan, 3, NodeKind::Compute);
-        omit_runtime(&mut plan.root.children[0]);
-        let scalar = &mut plan.root.children[0];
-        match case {
-            "scalar-rows" => scalar.act_rows = Some(10_000.0),
-            "scalar-executions" => scalar.act_executions = Some(1.0),
-            "scalar-serial" => scalar.facts_mut().serial_execution_count = Some("1".into()),
-            "scalar-parallel" => scalar.facts_mut().parallel_threads = Some(1),
-            "scalar-runtime" => {
-                scalar.runtime = Some(culprit_core::actual::NodeRuntime { cpu_ms: Some(1.0), ..Default::default() })
+        crate::plan_fixture::edit(&mut plan, |fixture| omit_runtime(&mut fixture.root.children[0]));
+        crate::plan_fixture::edit(&mut plan, |fixture| {
+            let scalar = &mut fixture.root.children[0];
+            match case {
+                "scalar-rows" => scalar.act_rows = Some(10_000.0),
+                "scalar-executions" => scalar.act_executions = Some(1.0),
+                "scalar-serial" => scalar.facts_mut().serial_execution_count = Some("1".into()),
+                "scalar-parallel" => scalar.facts_mut().parallel_threads = Some(1),
+                "scalar-runtime" => {
+                    scalar.runtime = Some(culprit_core::actual::NodeRuntime { cpu_ms: Some(1.0), ..Default::default() })
+                }
+                "scalar-time" => scalar.act_time_ms = Some(1.0),
+                "scalar-access" => scalar.rows_read = Some(10_000.0),
+                "scalar-typed-access" => scalar.facts_mut().access_rows = PlanAccessRows::new(None, Some(10_000.0)),
+                "scalar-completion" => {
+                    scalar.facts_mut().scan_completion = scalar.children[0].facts().scan_completion.clone()
+                }
+                "scalar-planned-parallel" => scalar.facts_mut().parallel_operator = Some(true),
+                "scalar-unknown-parallel" => scalar.facts_mut().parallel_operator = None,
+                "scalar-object" => scalar.object = Some("dbo.Items".into()),
+                "scalar-index" => scalar.index = Some("IX_Items_id".into()),
+                "scalar-estimate" => scalar.facts_mut().estimated_rows_unavailable = true,
+                "scalar-goal" => scalar.facts_mut().estimated_rows_without_goal = Some(200.0),
+                "scalar-predicate" => scalar.predicate = Some("r.id=1".into()),
+                "scalar-seek" => scalar.seek_predicate = Some("r.id=1".into()),
+                "sort-without-runtime" => scalar.kind = NodeKind::Sort,
+                "filter" => scalar.kind = NodeKind::Other,
+                "aggregate" => scalar.kind = NodeKind::Aggregate,
+                "spool" => scalar.kind = NodeKind::Spool,
+                "join" => scalar.kind = NodeKind::Join,
+                "leaf-rows" => scalar.children[0].act_rows = None,
+                "leaf-executions" => scalar.children[0].act_executions = Some(2.0),
+                "leaf-serial" => scalar.children[0].facts_mut().serial_execution_count = None,
+                "leaf-parallel" => scalar.children[0].facts_mut().parallel_threads = Some(1),
+                "leaf-estimate" => scalar.children[0].facts_mut().estimated_rows_unavailable = true,
+                "leaf-goal" => scalar.children[0].facts_mut().estimated_rows_without_goal = Some(200.0),
+                "leaf-completion" => scalar.children[0].facts_mut().scan_completion = None,
+                "leaf-access" => scalar.children[0].facts_mut().access_rows = None,
+                "leaf-local" => {
+                    scalar.children[0].facts_mut().relational_input = Some(RelationalInput {
+                        kind: RelationalInputKind::LocalTableVariable,
+                        provenance: RelationalInputProvenance::NativeDeclaration,
+                    })
+                }
+                "leaf-unresolved" => {
+                    scalar.children[0].facts_mut().relational_input = Some(RelationalInput {
+                        kind: RelationalInputKind::Unknown,
+                        provenance: RelationalInputProvenance::Unresolved,
+                    })
+                }
+                "scalar-input" => scalar.children[0].facts_mut().relational_input = None,
+                "join-serial" => fixture.root.facts_mut().serial_execution_count = None,
+                "join-parallel" => fixture.root.facts_mut().parallel_threads = Some(1),
+                "inner-executions" => {
+                    fixture.root.children[1].act_executions = Some(9_999.0);
+                    fixture.root.children[1].facts_mut().serial_execution_count = Some("9999".into());
+                }
+                "inner-serial" => fixture.root.children[1].facts_mut().serial_execution_count = None,
+                "inner-parallel" => fixture.root.children[1].facts_mut().parallel_threads = Some(1),
+                "inner-access" => fixture.root.children[1].facts_mut().access_rows = None,
+                "efficient-inner" => {
+                    fixture.root.children[1].facts_mut().access_rows = PlanAccessRows::new(None, Some(10_000.0))
+                }
+                "healthy-input" => {
+                    scalar.est_rows = 10_000.0;
+                    scalar.children[0].est_rows = 10_000.0;
+                    scalar.children[0].facts_mut().access_rows = PlanAccessRows::new(Some(20_000.0), Some(20_000.0));
+                }
+                _ => unreachable!(),
             }
-            "scalar-time" => scalar.act_time_ms = Some(1.0),
-            "scalar-access" => scalar.rows_read = Some(10_000.0),
-            "scalar-typed-access" => scalar.facts_mut().access_rows = PlanAccessRows::new(None, Some(10_000.0)),
-            "scalar-completion" => {
-                scalar.facts_mut().scan_completion = scalar.children[0].facts().scan_completion.clone()
-            }
-            "scalar-planned-parallel" => scalar.facts_mut().parallel_operator = Some(true),
-            "scalar-unknown-parallel" => scalar.facts_mut().parallel_operator = None,
-            "scalar-object" => scalar.object = Some("dbo.Items".into()),
-            "scalar-index" => scalar.index = Some("IX_Items_id".into()),
-            "scalar-estimate" => scalar.facts_mut().estimated_rows_unavailable = true,
-            "scalar-goal" => scalar.facts_mut().estimated_rows_without_goal = Some(200.0),
-            "scalar-predicate" => scalar.predicate = Some("r.id=1".into()),
-            "scalar-seek" => scalar.seek_predicate = Some("r.id=1".into()),
-            "sort-without-runtime" => scalar.kind = NodeKind::Sort,
-            "filter" => scalar.kind = NodeKind::Other,
-            "aggregate" => scalar.kind = NodeKind::Aggregate,
-            "spool" => scalar.kind = NodeKind::Spool,
-            "join" => scalar.kind = NodeKind::Join,
-            "leaf-rows" => scalar.children[0].act_rows = None,
-            "leaf-executions" => scalar.children[0].act_executions = Some(2.0),
-            "leaf-serial" => scalar.children[0].facts_mut().serial_execution_count = None,
-            "leaf-parallel" => scalar.children[0].facts_mut().parallel_threads = Some(1),
-            "leaf-estimate" => scalar.children[0].facts_mut().estimated_rows_unavailable = true,
-            "leaf-goal" => scalar.children[0].facts_mut().estimated_rows_without_goal = Some(200.0),
-            "leaf-completion" => scalar.children[0].facts_mut().scan_completion = None,
-            "leaf-access" => scalar.children[0].facts_mut().access_rows = None,
-            "leaf-local" => {
-                scalar.children[0].facts_mut().relational_input = Some(RelationalInput {
-                    kind: RelationalInputKind::LocalTableVariable,
-                    provenance: RelationalInputProvenance::NativeDeclaration,
-                })
-            }
-            "leaf-unresolved" => {
-                scalar.children[0].facts_mut().relational_input = Some(RelationalInput {
-                    kind: RelationalInputKind::Unknown,
-                    provenance: RelationalInputProvenance::Unresolved,
-                })
-            }
-            "scalar-input" => scalar.children[0].facts_mut().relational_input = None,
-            "join-serial" => plan.root.facts_mut().serial_execution_count = None,
-            "join-parallel" => plan.root.facts_mut().parallel_threads = Some(1),
-            "inner-executions" => {
-                plan.root.children[1].act_executions = Some(9_999.0);
-                plan.root.children[1].facts_mut().serial_execution_count = Some("9999".into());
-            }
-            "inner-serial" => plan.root.children[1].facts_mut().serial_execution_count = None,
-            "inner-parallel" => plan.root.children[1].facts_mut().parallel_threads = Some(1),
-            "inner-access" => plan.root.children[1].facts_mut().access_rows = None,
-            "efficient-inner" => {
-                plan.root.children[1].facts_mut().access_rows = PlanAccessRows::new(None, Some(10_000.0))
-            }
-            "healthy-input" => {
-                scalar.est_rows = 10_000.0;
-                scalar.children[0].est_rows = 10_000.0;
-                scalar.children[0].facts_mut().access_rows = PlanAccessRows::new(Some(20_000.0), Some(20_000.0));
-            }
-            _ => unreachable!(),
-        }
+        });
         assert_no_loop(&plan, case);
     }
 }
@@ -253,30 +261,41 @@ fn observed_wrappers_require_one_native_serial_population_and_unchanged_rows() {
     ] {
         let mut plan = tvp_loop();
         wrap_outer(&mut plan, 3, NodeKind::Compute);
-        let wrapper = &mut plan.root.children[0];
-        match case {
-            "unknown-executions" => wrapper.facts_mut().serial_execution_count = None,
-            "repeated" => {
-                wrapper.facts_mut().serial_execution_count = Some("2".into());
-                wrapper.act_executions = Some(2.0);
+        if matches!(case, "duplicate-node" | "extra-child") {
+            let mut invalid = plan.portable().clone();
+            let wrapper = &mut invalid.root.children[0];
+            if case == "duplicate-node" {
+                wrapper.id = wrapper.children[0].id;
+            } else {
+                wrapper.children.push(wrapper.children[0].clone());
             }
-            "parallel" => wrapper.facts_mut().parallel_threads = Some(1),
-            "unknown-estimate" => wrapper.facts_mut().estimated_rows_unavailable = true,
-            "changed-estimate" => wrapper.est_rows = 200.0,
-            "changed-output" => wrapper.act_rows = Some(9999.0),
-            "unknown-output" => wrapper.act_rows = None,
-            "row-goal" => wrapper.facts_mut().estimated_rows_without_goal = Some(200.0),
-            "child-row-goal" => wrapper.children[0].facts_mut().estimated_rows_without_goal = Some(200.0),
-            "child-serial" => wrapper.children[0].facts_mut().serial_execution_count = None,
-            "child-estimate" => wrapper.children[0].facts_mut().estimated_rows_unavailable = true,
-            "duplicate-node" => wrapper.id = wrapper.children[0].id,
-            "extra-child" => wrapper.children.push(wrapper.children[0].clone()),
-            "filter" => wrapper.kind = NodeKind::Other,
-            "aggregate" => wrapper.kind = NodeKind::Aggregate,
-            "spool" => wrapper.kind = NodeKind::Spool,
-            "join" => wrapper.kind = NodeKind::Join,
-            _ => unreachable!(),
+            assert!(Plan::new(invalid).is_err());
+            continue;
         }
+        crate::plan_fixture::edit(&mut plan, |fixture| {
+            let wrapper = &mut fixture.root.children[0];
+            match case {
+                "unknown-executions" => wrapper.facts_mut().serial_execution_count = None,
+                "repeated" => {
+                    wrapper.facts_mut().serial_execution_count = Some("2".into());
+                    wrapper.act_executions = Some(2.0);
+                }
+                "parallel" => wrapper.facts_mut().parallel_threads = Some(1),
+                "unknown-estimate" => wrapper.facts_mut().estimated_rows_unavailable = true,
+                "changed-estimate" => wrapper.est_rows = 200.0,
+                "changed-output" => wrapper.act_rows = Some(9999.0),
+                "unknown-output" => wrapper.act_rows = None,
+                "row-goal" => wrapper.facts_mut().estimated_rows_without_goal = Some(200.0),
+                "child-row-goal" => wrapper.children[0].facts_mut().estimated_rows_without_goal = Some(200.0),
+                "child-serial" => wrapper.children[0].facts_mut().serial_execution_count = None,
+                "child-estimate" => wrapper.children[0].facts_mut().estimated_rows_unavailable = true,
+                "filter" => wrapper.kind = NodeKind::Other,
+                "aggregate" => wrapper.kind = NodeKind::Aggregate,
+                "spool" => wrapper.kind = NodeKind::Spool,
+                "join" => wrapper.kind = NodeKind::Join,
+                _ => unreachable!(),
+            }
+        });
         assert_no_loop(&plan, case);
     }
 }
@@ -287,28 +306,39 @@ fn wrapped_healthy_or_unqualified_inputs_and_efficient_inner_access_do_not_becom
         let mut plan = tvp_loop();
         match case {
             "healthy" => {
-                plan.root.children[0].est_rows = 10_000.0;
-                plan.root.children[0].facts_mut().access_rows = PlanAccessRows::new(Some(20_000.0), Some(20_000.0));
+                crate::plan_fixture::edit(&mut plan, |plan| {
+                    plan.root.children[0].est_rows = 10_000.0;
+                    {
+                        plan.root.children[0].facts_mut().access_rows =
+                            PlanAccessRows::new(Some(20_000.0), Some(20_000.0))
+                    };
+                });
             }
-            "scalar" => plan.root.children[0].facts_mut().relational_input = None,
-            "local" => {
+            "scalar" => {
+                crate::plan_fixture::edit(&mut plan, |plan| plan.root.children[0].facts_mut().relational_input = None)
+            }
+            "local" => crate::plan_fixture::edit(&mut plan, |plan| {
                 plan.root.children[0].facts_mut().relational_input = Some(RelationalInput {
                     kind: RelationalInputKind::LocalTableVariable,
                     provenance: RelationalInputProvenance::NativeDeclaration,
                 })
-            }
-            "unresolved" => {
+            }),
+            "unresolved" => crate::plan_fixture::edit(&mut plan, |plan| {
                 plan.root.children[0].facts_mut().relational_input = Some(RelationalInput {
                     kind: RelationalInputKind::Unknown,
                     provenance: RelationalInputProvenance::Unresolved,
                 })
+            }),
+            "efficient" => crate::plan_fixture::edit(&mut plan, |plan| {
+                plan.root.children[1].facts_mut().access_rows = PlanAccessRows::new(None, Some(10_000.0))
+            }),
+            "missing-inner-work" => {
+                crate::plan_fixture::edit(&mut plan, |plan| plan.root.children[1].facts_mut().access_rows = None)
             }
-            "efficient" => plan.root.children[1].facts_mut().access_rows = PlanAccessRows::new(None, Some(10_000.0)),
-            "missing-inner-work" => plan.root.children[1].facts_mut().access_rows = None,
-            "unfinished" => {
+            "unfinished" => crate::plan_fixture::edit(&mut plan, |plan| {
                 plan.root.children[0].facts_mut().scan_completion.as_mut().unwrap().threads[0].end_of_scans =
                     Some("0".into())
-            }
+            }),
             _ => unreachable!(),
         }
         wrap_outer(&mut plan, 3, NodeKind::Compute);
@@ -345,8 +375,12 @@ fn actual_tvp_output_and_material_repeated_inner_access_are_reported_without_a_r
 fn an_inner_relational_input_cannot_bypass_qualified_tvp_analysis_through_generic_loop_advice() {
     let mut ordinary = tvp_loop();
     let tvp = ordinary.root.children[0].facts_mut().relational_input.take();
-    ordinary.root.children[0].object = Some("dbo.Events".into());
-    ordinary.statement = Some("SELECT e.id FROM dbo.Events e JOIN dbo.Items i ON e.id = i.id".into());
+    crate::plan_fixture::edit(&mut ordinary, |ordinary| {
+        ordinary.root.children[0].object = Some("dbo.Events".into());
+        {
+            ordinary.statement = Some("SELECT e.id FROM dbo.Events e JOIN dbo.Items i ON e.id = i.id".into())
+        };
+    });
     let control = loop_insight(&ordinary).expect("the same measured ordinary-table loop reaches the generic rule");
     assert!(control.detail.contains(&t!("insight.nested_loops.detail.misjudged_hash")));
     assert_eq!(control.fix, t!("insight.nested_loops.fix.estimate", outer = "Events"));
@@ -357,18 +391,22 @@ fn an_inner_relational_input_cannot_bypass_qualified_tvp_analysis_through_generi
         None,
     ] {
         let mut input = ordinary.clone();
-        input.statement = Some("SELECT r.id FROM dbo.Events e JOIN @Rows r ON e.id = r.id".into());
-        let inner = &mut input.root.children[1];
-        inner.object = Some("@Rows".into());
-        inner.index = Some("IX_Rows_id".into());
-        inner.seek_predicate = Some("r.id = e.id".into());
-        inner.facts_mut().relational_input = classification;
+        crate::plan_fixture::edit(&mut input, |input| {
+            input.statement = Some("SELECT r.id FROM dbo.Events e JOIN @Rows r ON e.id = r.id".into())
+        });
+        crate::plan_fixture::edit(&mut input, |fixture| {
+            let inner = &mut fixture.root.children[1];
+            inner.object = Some("@Rows".into());
+            inner.index = Some("IX_Rows_id".into());
+            inner.seek_predicate = Some("r.id = e.id".into());
+            inner.facts_mut().relational_input = classification;
+        });
         assert_no_loop(&input, "an inner TVP or unresolved variable cannot inherit persistent-table advice");
 
         let inner = input.root.children.pop().unwrap();
         let mut wrapper = measured(3, "Compute Scalar", NodeKind::Compute, 1.0, 10_000.0, 10_000.0);
         wrapper.children.push(inner);
-        input.root.children.push(wrapper);
+        crate::plan_fixture::edit(&mut input, |input| input.root.children.push(wrapper));
         assert_no_loop(&input, "a relational input inside the inner subtree has the same evidence boundary");
     }
 }
@@ -376,11 +414,17 @@ fn an_inner_relational_input_cannot_bypass_qualified_tvp_analysis_through_generi
 #[test]
 fn efficient_seeks_and_healthy_large_tvp_estimates_are_not_loop_faults() {
     let mut efficient = tvp_loop();
-    efficient.root.children[1].facts_mut().access_rows = PlanAccessRows::new(None, Some(10_000.0));
+    crate::plan_fixture::edit(&mut efficient, |efficient| {
+        efficient.root.children[1].facts_mut().access_rows = PlanAccessRows::new(None, Some(10_000.0))
+    });
     assert_no_loop(&efficient, "one row accessed per invocation");
     let mut healthy = tvp_loop();
-    healthy.root.children[0].est_rows = 10_000.0;
-    healthy.root.children[0].facts_mut().access_rows = PlanAccessRows::new(Some(20_000.0), Some(20_000.0));
+    crate::plan_fixture::edit(&mut healthy, |healthy| {
+        healthy.root.children[0].est_rows = 10_000.0;
+        {
+            healthy.root.children[0].facts_mut().access_rows = PlanAccessRows::new(Some(20_000.0), Some(20_000.0))
+        };
+    });
     assert_no_loop(&healthy, "large, accurately estimated input");
     healthy.facts_mut().parameter_context = Some(culprit_core::plan_facts::PlanParameterContext {
         retrieved_from_cache: None,
@@ -396,7 +440,11 @@ fn efficient_seeks_and_healthy_large_tvp_estimates_are_not_loop_faults() {
         issues: vec![],
     });
     assert_no_loop(&healthy, "a parameter representation difference cannot establish harmful reuse");
-    assert!(insights_in(crate::fixture_plan_input(&healthy)).iter().any(|insight| insight.rule == "parameter-context"));
+    assert!(
+        insights_in(crate::fixture_plan_input(&healthy))
+            .iter()
+            .any(|insight| insight.rule == PortablePlanRule::ParameterContext.id())
+    );
 }
 
 #[test]
@@ -404,7 +452,7 @@ fn access_filtering_and_final_aggregation_keep_their_native_row_populations() {
     let mut plan = tvp_loop();
     let mut aggregate = measured(3, "Stream Aggregate", NodeKind::Aggregate, 1.0, 1.0, 1.0);
     aggregate.facts_mut().serial_execution_count = Some("1".into());
-    aggregate.children.push(plan.root);
+    aggregate.children.push(plan.root.clone());
     plan = actual(ids::MSSQL, aggregate, 500.0);
     let observed = loop_insight(&plan).expect("aggregate output does not erase inner work");
     assert!(observed.detail.contains(&t!("insight.nested_loops.tvp.result", actual = "1")));
@@ -415,7 +463,7 @@ fn access_filtering_and_final_aggregation_keep_their_native_row_populations() {
         actual = "20K"
     )));
     let mut selectivity = tvp_loop();
-    selectivity.root.children[0].est_rows = 10_000.0;
+    crate::plan_fixture::edit(&mut selectivity, |selectivity| selectivity.root.children[0].est_rows = 10_000.0);
     assert_no_loop(&selectivity, "access underestimation alone is not outer output underestimation");
 }
 
@@ -425,16 +473,20 @@ fn missing_estimated_or_actual_read_counters_never_fall_back_to_output_or_legacy
         let mut plan = tvp_loop();
         match case {
             "inner" => {
-                plan.root.children[1].facts_mut().access_rows = None;
-                plan.root.children[1].rows_read = Some(2_000_000.0);
+                crate::plan_fixture::edit(&mut plan, |plan| {
+                    plan.root.children[1].facts_mut().access_rows = None;
+                    plan.root.children[1].rows_read = Some(2_000_000.0);
+                });
             }
-            "outer" => plan.root.children[0].facts_mut().access_rows = PlanAccessRows::new(Some(100.0), None),
-            "outer-estimate" => {
+            "outer" => crate::plan_fixture::edit(&mut plan, |plan| {
+                plan.root.children[0].facts_mut().access_rows = PlanAccessRows::new(Some(100.0), None)
+            }),
+            "outer-estimate" => crate::plan_fixture::edit(&mut plan, |plan| {
                 plan.root.children[0].facts_mut().access_rows = PlanAccessRows::new(None, Some(20_000.0))
-            }
-            "inner-output" => plan.root.children[1].act_rows = None,
-            "outer-output" => plan.root.children[0].act_rows = None,
-            "estimated" => plan.kind = PlanKind::Estimated,
+            }),
+            "inner-output" => crate::plan_fixture::edit(&mut plan, |plan| plan.root.children[1].act_rows = None),
+            "outer-output" => crate::plan_fixture::edit(&mut plan, |plan| plan.root.children[0].act_rows = None),
+            "estimated" => crate::plan_fixture::edit(&mut plan, |plan| plan.kind = PlanKind::Estimated),
             _ => unreachable!(),
         }
         assert_no_loop(&plan, case);
@@ -460,37 +512,72 @@ fn absent_parallel_repeated_or_inexact_execution_scope_cannot_authorize_the_case
     ] {
         let mut plan = tvp_loop();
         match case {
-            "missing-join" => plan.root.facts_mut().serial_execution_count = None,
-            "missing-outer" => plan.root.children[0].facts_mut().serial_execution_count = None,
-            "missing-inner" => plan.root.children[1].facts_mut().serial_execution_count = None,
-            "worker" => plan.root.children[1].facts_mut().parallel_threads = Some(1),
-            "inexact" => {
-                plan.root.children[1].facts_mut().serial_execution_count = Some("9007199254740993".into());
-                plan.root.children[1].act_executions = Some(9_007_199_254_740_992.0);
+            "missing-join" => {
+                crate::plan_fixture::edit(&mut plan, |plan| plan.root.facts_mut().serial_execution_count = None)
             }
-            "noncanonical" => plan.root.children[1].facts_mut().serial_execution_count = Some("010000".into()),
-            "mismatch" => plan.root.children[1].act_executions = Some(20_000.0),
+            "missing-outer" => crate::plan_fixture::edit(&mut plan, |plan| {
+                plan.root.children[0].facts_mut().serial_execution_count = None
+            }),
+            "missing-inner" => crate::plan_fixture::edit(&mut plan, |plan| {
+                plan.root.children[1].facts_mut().serial_execution_count = None
+            }),
+            "worker" => crate::plan_fixture::edit(&mut plan, |plan| {
+                plan.root.children[1].facts_mut().parallel_threads = Some(1)
+            }),
+            "inexact" => {
+                crate::plan_fixture::edit(&mut plan, |plan| {
+                    {
+                        plan.root.children[1].facts_mut().serial_execution_count = Some("9007199254740993".into())
+                    };
+                    {
+                        plan.root.children[1].act_executions = Some(9_007_199_254_740_992.0)
+                    };
+                });
+            }
+            "noncanonical" => crate::plan_fixture::edit(&mut plan, |plan| {
+                plan.root.children[1].facts_mut().serial_execution_count = Some("010000".into())
+            }),
+            "mismatch" => {
+                crate::plan_fixture::edit(&mut plan, |plan| plan.root.children[1].act_executions = Some(20_000.0))
+            }
             "join-repeat" => {
-                plan.root.facts_mut().serial_execution_count = Some("2".into());
-                plan.root.act_executions = Some(2.0);
+                crate::plan_fixture::edit(&mut plan, |plan| {
+                    {
+                        plan.root.facts_mut().serial_execution_count = Some("2".into())
+                    };
+                    plan.root.act_executions = Some(2.0);
+                });
             }
             "outer-repeat" => {
-                plan.root.children[0].facts_mut().serial_execution_count = Some("2".into());
-                plan.root.children[0].act_executions = Some(2.0);
+                crate::plan_fixture::edit(&mut plan, |plan| {
+                    {
+                        plan.root.children[0].facts_mut().serial_execution_count = Some("2".into())
+                    };
+                    plan.root.children[0].act_executions = Some(2.0);
+                });
             }
-            "outer-eof" => {
+            "outer-eof" => crate::plan_fixture::edit(&mut plan, |plan| {
                 plan.root.children[0].facts_mut().scan_completion.as_mut().unwrap().threads[0].end_of_scans =
                     Some("0".into())
-            }
-            "outer-rewind" => {
+            }),
+            "outer-rewind" => crate::plan_fixture::edit(&mut plan, |plan| {
                 plan.root.children[0].facts_mut().scan_completion.as_mut().unwrap().threads[0].rewinds =
                     Some("1".into())
-            }
+            }),
             "wrong-inner-count" => {
-                plan.root.children[1].facts_mut().serial_execution_count = Some("20000".into());
-                plan.root.children[1].act_executions = Some(20_000.0);
+                crate::plan_fixture::edit(&mut plan, |plan| {
+                    {
+                        plan.root.children[1].facts_mut().serial_execution_count = Some("20000".into())
+                    };
+                    plan.root.children[1].act_executions = Some(20_000.0);
+                });
             }
-            "duplicate-id" => plan.root.children[1].id = 1,
+            "duplicate-id" => {
+                let mut invalid = plan.portable().clone();
+                invalid.root.children[1].id = 1;
+                assert!(culprit_core::Plan::new(invalid).is_err());
+                continue;
+            }
             _ => unreachable!(),
         }
         assert_no_loop(&plan, case);
@@ -502,25 +589,29 @@ fn row_goals_semi_joins_spools_and_intermediate_input_operators_withhold_the_str
     for case in ["row-goal", "semi", "unknown-join", "top", "spool", "filtered-outer", "aggregate-outer"] {
         let mut plan = tvp_loop();
         match case {
-            "row-goal" => plan.root.facts_mut().estimated_rows_without_goal = Some(1000.0),
-            "semi" => plan.root.facts_mut().inner_join = Some(false),
+            "row-goal" => crate::plan_fixture::edit(&mut plan, |plan| {
+                plan.root.facts_mut().estimated_rows_without_goal = Some(1000.0)
+            }),
+            "semi" => crate::plan_fixture::edit(&mut plan, |plan| plan.root.facts_mut().inner_join = Some(false)),
             "unknown-join" => {
-                plan.root.facts_mut().inner_join = None;
-                plan.root.detail = Some("Inner Join".into());
+                crate::plan_fixture::edit(&mut plan, |plan| {
+                    plan.root.facts_mut().inner_join = None;
+                    plan.root.detail = Some("Inner Join".into());
+                });
             }
             "top" => {
                 let mut top = measured(3, "Top", NodeKind::Other, 1.0, 1.0, 1.0);
                 top.facts_mut().serial_execution_count = Some("1".into());
-                top.children.push(plan.root);
+                top.children.push(plan.root.clone());
                 plan = actual(ids::MSSQL, top, 500.0);
             }
             "spool" => {
                 let mut spool = measured(3, "Table Spool", NodeKind::Spool, 1.0, 10_000.0, 10_000.0);
-                spool.children.push(plan.root.children.pop().unwrap());
-                plan.root.children.push(spool);
+                spool.children.push(crate::plan_fixture::edit(&mut plan, |plan| plan.root.children.pop().unwrap()));
+                crate::plan_fixture::edit(&mut plan, |plan| plan.root.children.push(spool));
             }
             "filtered-outer" | "aggregate-outer" => {
-                let outer = plan.root.children.remove(0);
+                let outer = crate::plan_fixture::edit(&mut plan, |plan| plan.root.children.remove(0));
                 let (op, kind) = if case == "filtered-outer" {
                     ("Filter", NodeKind::Other)
                 } else {
@@ -528,7 +619,7 @@ fn row_goals_semi_joins_spools_and_intermediate_input_operators_withhold_the_str
                 };
                 let mut wrapper = measured(3, op, kind, 100.0, 10_000.0, 1.0);
                 wrapper.children.push(outer);
-                plan.root.children.insert(0, wrapper);
+                crate::plan_fixture::edit(&mut plan, |plan| plan.root.children.insert(0, wrapper));
             }
             _ => unreachable!(),
         }
@@ -558,7 +649,7 @@ fn a_variable_name_or_wrong_kind_provenance_never_receives_tvp_or_persistent_sta
         }),
     ] {
         let mut plan = tvp_loop();
-        plan.root.children[0].facts_mut().relational_input = input;
+        crate::plan_fixture::edit(&mut plan, |plan| plan.root.children[0].facts_mut().relational_input = input);
         assert_no_loop(&plan, "source-qualified TVP metadata is required");
     }
 }

@@ -729,7 +729,10 @@ mod tests {
                 if self.replace_root {
                     snapshot.server.engine = culprit_core::engine_ids::POSTGRES;
                 }
-                snapshot.workload.as_mut().unwrap().queries[0].plan.as_mut().unwrap().engine = self.plan_owner.clone();
+                crate::plan_fixture::edit(
+                    snapshot.workload.as_mut().unwrap().queries[0].plan.as_mut().unwrap(),
+                    |plan| plan.engine = self.plan_owner.clone(),
+                );
                 Ok(())
             }
         }

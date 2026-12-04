@@ -2,11 +2,12 @@
 //! `filtered-scan` and `missing-index` already report. One finding per problem and table, however many queries share it.
 
 use crate::evidence::{QueryMeasure, Requirement as Evidence};
+use culprit_core::plan::{PlanRuleId, PortablePlanRule};
 use culprit_core::{
     Capability, Category, CheckInfo, Confidence, Finding, Fix, Metric, Plan, PlanKind, QueryRef, QueryStat, Severity,
     Snapshot, SubjectKind, Unit, format, t,
 };
-use culprit_plans::insights::PlanInsight;
+use culprit_plans::insights::{MssqlPlanRule, MysqlPlanRule, PlanInsight, SqlitePlanRule};
 
 use crate::support::*;
 
@@ -14,14 +15,20 @@ use crate::support::*;
 /// missing-index request isn't one of them: `missing-index` reads the server's list of requests, which a restart
 /// empties, so the plan's request is a finding of its own until refine finds a `missing-index` or `filtered-scan`
 /// finding for the same table and key ("a plan's index request is the finding for its table and key").
-const COVERED: &[&str] = &["implicit-conversion", "spill", "no-join-predicate", "missing-statistics", "scan-filter"];
+const COVERED: &[PlanRuleId] = &[
+    MssqlPlanRule::ImplicitConversion.id(),
+    PortablePlanRule::Spill.id(),
+    PortablePlanRule::NoJoinPredicate.id(),
+    MssqlPlanRule::MissingStatistics.id(),
+    PortablePlanRule::ScanFilter.id(),
+];
 
 /// Queries below this share of database time aren't worth a finding, however odd their plan.
 pub(crate) const MIN_SHARE: f64 = 0.01;
 
 /// The engine's own verdict, shown on a plan without costs to say how much it matters (SQLite builds an index for itself
 /// on every run): Low on the plan alone, weighed here by the statement's share of database time.
-const WEIGHED_BY_THE_STATEMENT: &[&str] = &["automatic-index"];
+const WEIGHED_BY_THE_STATEMENT: &[PlanRuleId] = &[SqlitePlanRule::AutomaticIndex.id()];
 
 pub fn plan_insights_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
@@ -118,8 +125,8 @@ fn cases_for_queries_in<'s>(
             continue;
         };
         for (i, plan_share) in crate::views::plan_advice::catalog_insights_with_shares(snapshot, q, view, engine) {
-            let weighed_here = WEIGHED_BY_THE_STATEMENT.contains(&i.rule.as_str());
-            if COVERED.contains(&i.rule.as_str()) || (i.severity == Severity::Low && !weighed_here) {
+            let weighed_here = WEIGHED_BY_THE_STATEMENT.contains(&i.rule);
+            if COVERED.contains(&i.rule) || (i.severity == Severity::Low && !weighed_here) {
                 continue;
             }
             // An insight about the whole plan names no step of it, nor the table of the root it points at: it is the
@@ -176,7 +183,7 @@ fn severity_of(snapshot: &Snapshot, q: &QueryStat, i: &PlanInsight) -> Severity 
     let cap = by_share.min(amount_severity_of(snapshot, &[q], share));
     // An engine verdict the plan can't weigh (SQLite's automatic index) takes the statement's weight, at most Medium:
     // the plan doesn't say how much of the run the throwaway index costs.
-    if WEIGHED_BY_THE_STATEMENT.contains(&i.rule.as_str()) { cap.min(Severity::Medium) } else { i.severity.min(cap) }
+    if WEIGHED_BY_THE_STATEMENT.contains(&i.rule) { cap.min(Severity::Medium) } else { i.severity.min(cap) }
 }
 
 fn plan_insight_finding(_: &Snapshot, case: PlanInsightCase<'_>) -> Finding {
@@ -188,12 +195,16 @@ fn plan_insight_finding(_: &Snapshot, case: PlanInsightCase<'_>) -> Finding {
     };
     let mut f = finding("plan-insights", &case.key, Category::Queries, subject);
     f.facts.workload_dependency = Some(culprit_core::WorkloadDependency::CurrentStatements);
-    f.facts.cause = match i.rule.as_str() {
-        "non-sargable" | "leading-wildcard" => Some(culprit_core::FindingCause::PredicateRewrite),
-        "big-sort" | "temp-table-sort" => Some(culprit_core::FindingCause::Sort),
-        "spill" => Some(culprit_core::FindingCause::Spill),
-        "missing-index-hint" => Some(culprit_core::FindingCause::IndexRequest),
-        "automatic-index" => Some(culprit_core::FindingCause::AutomaticIndex),
+    f.facts.cause = match &i.rule {
+        rule if [PortablePlanRule::NonSargable.id(), PortablePlanRule::LeadingWildcard.id()].contains(rule) => {
+            Some(culprit_core::FindingCause::PredicateRewrite)
+        }
+        rule if [PortablePlanRule::BigSort.id(), MysqlPlanRule::TempTableSort.id()].contains(rule) => {
+            Some(culprit_core::FindingCause::Sort)
+        }
+        rule if *rule == PortablePlanRule::Spill.id() => Some(culprit_core::FindingCause::Spill),
+        rule if *rule == MssqlPlanRule::MissingIndexHint.id() => Some(culprit_core::FindingCause::IndexRequest),
+        rule if *rule == SqlitePlanRule::AutomaticIndex.id() => Some(culprit_core::FindingCause::AutomaticIndex),
         _ => None,
     };
     f.severity = case.severity;
@@ -243,21 +254,22 @@ fn plan_insight_finding(_: &Snapshot, case: PlanInsightCase<'_>) -> Finding {
 
 /// Rules about the whole plan that weigh it by a time of their own (compiling it, JIT-compiling it) rather than a share
 /// of a step's cost.
-const TIMED_WHOLE_PLAN: &[&str] = &["slow-compile", "jit"];
+const TIMED_WHOLE_PLAN: &[PlanRuleId] =
+    &[PortablePlanRule::SlowCompile.id(), culprit_plans::insights::PostgresPlanRule::Jit.id()];
 
 /// An insight about the plan as a whole (it runs on one CPU, the optimizer stopped searching, its compile, a grant for
 /// the whole run): it points at the plan's root with a rule's own weight, or a time of its own, not at a step whose
 /// share of the cost is the problem.
 fn whole_plan(plan: &culprit_core::Plan, i: &PlanInsight) -> bool {
-    i.nodes.first() == Some(&plan.root.id) && (i.fixed_weight || TIMED_WHOLE_PLAN.contains(&i.rule.as_str()))
+    i.nodes.first() == Some(&plan.root.id) && (i.fixed_weight || TIMED_WHOLE_PLAN.contains(&i.rule))
 }
 
 fn rule_label(i: &PlanInsight) -> String {
     culprit_plans::insights::RULES
         .iter()
-        .find(|r| r.0 == i.rule)
+        .find(|r| r.0 == i.rule.as_str())
         .map(|r| r.2.to_string())
-        .unwrap_or_else(|| i.rule.clone())
+        .unwrap_or_else(|| i.rule.to_string())
 }
 
 #[cfg(test)]
@@ -317,50 +329,54 @@ mod tests {
         query.executions = 100_000.0;
         query.mean_time_ms = 400.0;
         query.total_time_ms = query.executions * query.mean_time_ms;
-        query.plan = Some(Plan {
-            facts: PlanFacts { elapsed_ms: Some(400.0), ..Default::default() },
-            view: None,
-            engine: culprit_core::engine_ids::MSSQL,
-            kind: PlanKind::Actual,
-            statement: Some(query.text.clone()),
-            total_cost: 100.0,
-            root: PlanNode {
-                facts: PlanNodeFacts {
-                    access_rows: PlanAccessRows::new(Some(100.0), Some(10_000.0)),
-                    relational_input: Some(RelationalInput {
-                        kind: RelationalInputKind::TableValuedParameter,
-                        provenance: RelationalInputProvenance::NativeParameterMetadata,
-                    }),
-                    ..Default::default()
+        query.plan = Some(
+            culprit_core::Plan::new(culprit_core::PortablePlan {
+                facts: PlanFacts { elapsed_ms: Some(400.0), ..Default::default() },
+                view: None,
+                engine: culprit_core::engine_ids::MSSQL,
+                kind: PlanKind::Actual,
+                statement: Some(query.text.clone()),
+                total_cost: 100.0,
+                root: PlanNode {
+                    names: Default::default(),
+                    facts: PlanNodeFacts {
+                        access_rows: PlanAccessRows::new(Some(100.0), Some(10_000.0)),
+                        relational_input: Some(RelationalInput {
+                            kind: RelationalInputKind::TableValuedParameter,
+                            provenance: RelationalInputProvenance::NativeParameterMetadata,
+                        }),
+                        ..Default::default()
+                    },
+                    id: 7,
+                    kind: NodeKind::Scan,
+                    op: "Table Scan".into(),
+                    detail: None,
+                    object: Some("@input".into()),
+                    index: None,
+                    seek_predicate: None,
+                    predicate: None,
+                    est_rows: 100.0,
+                    est_executions: 1.0,
+                    act_rows: Some(100.0),
+                    act_executions: Some(1.0),
+                    rows_read: Some(10_000.0),
+                    table_rows: None,
+                    subtree_cost: 100.0,
+                    self_cost: 100.0,
+                    act_time_ms: None,
+                    runtime: None,
+                    warnings: vec![],
+                    props: Properties::new(),
+                    children: vec![],
                 },
-                id: 7,
-                kind: NodeKind::Scan,
-                op: "Table Scan".into(),
-                detail: None,
-                object: Some("@input".into()),
-                index: None,
-                seek_predicate: None,
-                predicate: None,
-                est_rows: 100.0,
-                est_executions: 1.0,
-                act_rows: Some(100.0),
-                act_executions: Some(1.0),
-                rows_read: Some(10_000.0),
-                table_rows: None,
-                subtree_cost: 100.0,
-                self_cost: 100.0,
-                act_time_ms: None,
-                runtime: None,
                 warnings: vec![],
+                index_hints: vec![],
                 props: Properties::new(),
-                children: vec![],
-            },
-            warnings: vec![],
-            index_hints: vec![],
-            props: Properties::new(),
-            raw: None,
-            insights: None,
-        });
+                raw: None,
+                insights: None,
+            })
+            .unwrap(),
+        );
         let workload = snapshot.workload.as_mut().unwrap();
         workload.total_time_ms = query.total_time_ms;
         workload.queries = vec![query];

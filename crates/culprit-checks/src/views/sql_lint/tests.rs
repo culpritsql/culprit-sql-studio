@@ -2848,8 +2848,10 @@ fn refused_plan_lint_references_match_missing_plan() {
     q.last_seen = None;
     q.executions = q.executions.max(2.0);
     let mut plan = q.plan.take().unwrap();
-    plan.engine = culprit_core::engine_ids::MYSQL;
-    plan.root.children.clear();
+    crate::plan_fixture::edit(&mut plan, |plan| {
+        plan.engine = culprit_core::engine_ids::MYSQL;
+        plan.root.children.clear();
+    });
     *queries = vec![q];
     let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::POSTGRES]).unwrap();
     let access = culprit_core::EngineAccess::admitted(roster.require(&culprit_core::engine_ids::POSTGRES).unwrap());
@@ -2858,7 +2860,7 @@ fn refused_plan_lint_references_match_missing_plan() {
     let expected = super::lint_sql_in(&snapshot, sql, access, plans).unwrap();
     assert!(expected.iter().any(|f| f.id == "sql-lint:workload-break:shop.orders"));
     for object in ["shop.other", "shop.orders"] {
-        plan.root.object = Some(object.into());
+        crate::plan_fixture::edit(&mut plan, |plan| plan.root.object = Some(object.into()));
         snapshot.workload.as_mut().unwrap().queries[0].plan = Some(plan.clone());
         let actual = super::lint_sql_in(&snapshot, sql, access, plans).unwrap();
         assert_eq!(serde_json::to_value(actual).unwrap(), serde_json::to_value(&expected).unwrap(), "{object}");

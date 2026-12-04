@@ -127,19 +127,18 @@ pub(super) fn identifiers(text: &str) -> Vec<String> {
             let start = i;
             loop {
                 match chars.get(i) {
-                    Some('[') => {
-                        while i < chars.len() && chars[i] != ']' {
+                    Some('[' | '`' | '"') => {
+                        let end = if chars[i] == '[' { ']' } else { chars[i] };
+                        i += 1;
+                        while i < chars.len() {
+                            if chars[i] == end {
+                                i += 1;
+                                if chars.get(i) != Some(&end) {
+                                    break;
+                                }
+                            }
                             i += 1;
                         }
-                        i += 1;
-                    }
-                    Some('`') | Some('"') => {
-                        let q = chars[i];
-                        i += 1;
-                        while i < chars.len() && chars[i] != q {
-                            i += 1;
-                        }
-                        i += 1;
                     }
                     Some(ch) if ch.is_ascii_alphanumeric() || *ch == '_' || *ch == '$' || *ch == '#' => {
                         while i < chars.len()
@@ -157,7 +156,7 @@ pub(super) fn identifiers(text: &str) -> Vec<String> {
                 break;
             }
             let token: String = chars[start..i.min(chars.len())].iter().collect();
-            let leaf = column_leaf(&token);
+            let Some(leaf) = identifier_parts(&token).and_then(|mut parts| parts.pop()) else { continue };
             let previous = chars[..start].iter().rev().find(|c| !c.is_whitespace()).copied();
             let next = chars[i.min(chars.len())..].iter().find(|c| !c.is_whitespace()).copied();
             let is_type = previous == Some(':');
@@ -461,12 +460,12 @@ pub fn current_conversions(plan: &Plan, text: &str) -> Vec<(String, String)> {
         .filter_map(|(target, operand)| {
             let reference = column_reference(plan, operand)?;
             let changed = facts.changed_columns.iter().any(|c| {
-                reference.table.as_deref().is_some_and(|table| c.table.eq_ignore_ascii_case(table))
-                    && c.column.eq_ignore_ascii_case(&reference.column)
+                reference.table.as_deref().is_some_and(|table| c.table.as_str().eq_ignore_ascii_case(table))
+                    && c.column.as_str().eq_ignore_ascii_case(&reference.column)
                     && same_type(&c.data_type, target)
-                    && c.schema
-                        .as_deref()
-                        .is_none_or(|s| reference.schema.as_deref().is_some_and(|other| s.eq_ignore_ascii_case(other)))
+                    && c.schema.as_ref().is_none_or(|s| {
+                        reference.schema.as_deref().is_some_and(|other| s.as_str().eq_ignore_ascii_case(other))
+                    })
             });
             (!changed).then(|| (reference.label, target.to_string()))
         })
@@ -497,26 +496,16 @@ pub(super) fn column_reference(plan: &Plan, operand: &str) -> Option<ColumnRefer
         let aliases: Vec<_> = plan
             .nodes()
             .into_iter()
-            .filter(|n| n.facts().table_alias.as_ref().is_some_and(|a| a.eq_ignore_ascii_case(alias)))
+            .filter(|n| n.names.alias.as_ref().is_some_and(|a| a.as_str().eq_ignore_ascii_case(alias)))
             .collect();
-        if !aliases.is_empty() {
-            let objects: Option<Vec<_>> = aliases.iter().map(|n| identifier_parts(n.object.as_deref()?)).collect();
-            let unique =
-                objects.as_ref().and_then(|all| all.first().filter(|first| all.iter().all(|other| other == *first)));
-            match unique.map(Vec::as_slice) {
-                Some([s, t]) => {
-                    schema = Some(s.clone());
-                    table = Some(t.clone());
-                }
-                Some([t]) => {
-                    schema = None;
-                    table = Some(t.clone());
-                }
-                _ => {
-                    schema = None;
-                    table = None;
-                }
-            }
+        if let Some(first) = aliases.first() {
+            let name = first
+                .names
+                .relation
+                .as_ref()
+                .filter(|name| aliases.iter().all(|node| node.names.relation.as_ref() == Some(*name)));
+            schema = name.and_then(|name| name.schema.as_ref()).map(|part| part.as_str().to_owned());
+            table = name.map(|name| name.relation.as_str().to_owned());
         }
     }
     Some(ColumnReference { label, schema, table, column })
@@ -802,8 +791,11 @@ fn native_column_parts(dialect: &dyn culprit_core::dialect::Dialect, expression:
 fn unique_conversion_relation<'a>(nodes: &[&'a PlanNode], parts: &[String]) -> Option<&'a PlanNode> {
     let (_, relation) = parts.split_last()?;
     let mut matches = nodes.iter().copied().filter(|node| {
-        identifier_parts(node.object.as_deref().unwrap_or_default()).as_deref() == Some(relation)
-            || matches!(relation, [alias] if node.facts().table_alias.as_deref() == Some(alias.as_str()))
+        node.names.relation.as_ref().is_some_and(|name| {
+            name.catalog.iter().chain(&name.schema).chain(std::iter::once(&name.relation))
+                .map(culprit_core::plan::SqlIdent::as_str).eq(relation.iter().map(String::as_str))
+        })
+            || matches!(relation, [alias] if node.names.alias.as_ref().map(culprit_core::plan::SqlIdent::as_str) == Some(alias.as_str()))
     });
     let matched = matches.next()?;
     matches.next().is_none().then_some(matched)

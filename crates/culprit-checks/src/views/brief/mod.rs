@@ -263,7 +263,7 @@ mod tests {
             serde_json::from_str(include_str!("../../../../../fixtures/pg-demo.report.json")).unwrap();
         let mysql: Snapshot = serde_json::from_str(include_str!("../../../../../fixtures/mysql-demo.json")).unwrap();
         let mut plan = mysql.queries().iter().find_map(|query| query.plan.clone()).unwrap();
-        plan.root.op = "Fixture foreign plan step".into();
+        crate::plan_fixture::edit(&mut plan, |plan| plan.root.op = "Fixture foreign plan step".into());
         let query = &mut wire.snapshot.workload.as_mut().unwrap().queries[0];
         let mut finding = wire.findings[0].clone();
         finding.queries = vec![QueryRef { id: query.id.clone(), plan_node: Some(plan.root.id), note: None }];

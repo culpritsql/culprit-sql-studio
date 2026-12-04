@@ -38,8 +38,8 @@ pub(crate) fn lookup_read_comparison(
         || scan.kind != NodeKind::Scan
         || !owns_access_evidence(counterpart, scan)
         || !scan.children.is_empty()
-        || scan.object != lookup.lookup.object
-        || scan.facts().table_alias != lookup.lookup.facts().table_alias
+        || scan.names.relation != lookup.lookup.names.relation
+        || scan.names.alias != lookup.lookup.names.alias
         || scan.facts().parallel_operator != Some(false)
         || scan.facts().estimated_rows_without_goal.is_some()
         || serial_executions(scan) != Some(1.0)
@@ -159,13 +159,13 @@ fn non_repeating_ancestors(cx: &Cx<'_>, node: &PlanNode) -> bool {
 }
 
 fn same_native_relation(cx: &Cx<'_>, seek: &PlanNode, lookup: &PlanNode) -> bool {
-    let (Some(object), Some(alias)) = (seek.object.as_ref(), seek.facts().table_alias.as_ref()) else { return false };
-    lookup.object.as_ref() == Some(object)
-        && lookup.facts().table_alias.as_ref() == Some(alias)
+    let (Some(object), Some(alias)) = (seek.names.relation.as_ref(), seek.names.alias.as_ref()) else { return false };
+    lookup.names.relation.as_ref() == Some(object)
+        && lookup.names.alias.as_ref() == Some(alias)
         && !cx.nodes.iter().any(|node| {
             node.id != seek.id
                 && node.id != lookup.id
-                && node.object.is_some()
-                && node.facts().table_alias.as_ref() == Some(alias)
+                && node.names.relation.is_some()
+                && node.names.alias.as_ref() == Some(alias)
         })
 }

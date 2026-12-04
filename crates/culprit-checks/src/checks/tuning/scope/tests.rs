@@ -73,7 +73,7 @@ fn force_snapshot() -> Snapshot {
     index.columns = vec!["order_id".into()];
     snapshot.indexes.push(index);
     let query = snapshot.workload.as_mut().unwrap().queries.iter_mut().find(|query| query.id == "9").unwrap();
-    query.plan.as_mut().unwrap().root.children[0].est_rows = 1.8;
+    crate::plan_fixture::edit(query.plan.as_mut().unwrap(), |plan| plan.root.children[0].est_rows = 1.8);
     snapshot
 }
 

@@ -16,7 +16,7 @@ use culprit_core::format;
 use culprit_core::plan::{INDEX_KEEPS_AT_MOST, MISESTIMATE_FACTOR, NodeKind, Plan, PlanKind, PlanNode, PlanWarning};
 use culprit_core::sql::{clean_identifier, split_top_level_and as top_level_and};
 use culprit_core::{
-    PlanPolicy, catalog_key,
+    PlanPolicy, PortablePlanRule, catalog_key,
     engines::{CoverageInput, DateCastIndexUse, ParallelWorkerRows, ParallelWorkerUnit, PlanCoverageWording, PlanView},
     t,
 };
@@ -83,8 +83,11 @@ pub fn table_gone(plan: &Plan, insight: &PlanInsight) -> Option<String> {
     insight.nodes.iter().find_map(|id| nodes.iter().find(|n| n.id == *id)?.facts().table_missing.clone())
 }
 
+mod owner_rules;
+pub use owner_rules::{MssqlPlanRule, MysqlPlanRule, PostgresPlanRule, SqlitePlanRule};
+
 /// Native feedback and spill consumers reference the same independent mechanism insight.
-pub const MEMORY_GRANT_FEEDBACK_RULE: &str = "memory-grant-feedback";
+pub const MEMORY_GRANT_FEEDBACK_RULE: culprit_core::plan::PlanRuleId = MssqlPlanRule::MemoryGrantFeedback.id();
 
 /// Every rule, for docs and `culprit checks`-style listings: (id, engines, one line).
 pub static RULES: &[(&str, &[EngineId], RuleLine)] = &[
@@ -105,7 +108,7 @@ pub static RULES: &[(&str, &[EngineId], RuleLine)] = &[
     ("automatic-index", &[ids::SQLITE], RuleLine(catalog_key!("insight.automatic_index.rule"))),
     ("spill", ALL, RuleLine(catalog_key!("insight.spill.rule"))),
     ("memory-grant", &[ids::MSSQL], RuleLine(catalog_key!("insight.memory_grant.rule"))),
-    (MEMORY_GRANT_FEEDBACK_RULE, &[ids::MSSQL], RuleLine(catalog_key!("insight.memory_grant_feedback.rule"))),
+    ("memory-grant-feedback", &[ids::MSSQL], RuleLine(catalog_key!("insight.memory_grant_feedback.rule"))),
     ("misestimate", ALL, RuleLine(catalog_key!("insight.misestimate.rule"))),
     ("relational-input-access", ALL, RuleLine(catalog_key!("insight.relational_input_access.rule"))),
     ("parameter-context", ALL, RuleLine(catalog_key!("insight.parameter_context.rule"))),
@@ -210,8 +213,8 @@ impl<'a> PlanInput<'a> {
         self.policy().dialect()
     }
 
-    pub(super) fn qualified(self, table: &str) -> String {
-        qualified_with(self.dialect(), table)
+    pub(super) fn qualified(self, table: &culprit_core::plan::PlanRelationName) -> Option<String> {
+        qualified_relation(self.dialect(), table)
     }
 
     pub fn estimated_work_threshold(self) -> Option<f64> {
@@ -266,6 +269,41 @@ impl<'a> PlanInput<'a> {
 
 pub fn annotate_in(view: PlanView<'_>) -> PlanInsights {
     annotation_for(PlanInput::Resolved(view))
+}
+
+/// Regenerate findings from the admitted facts. Recorded output can only restrict the result.
+pub fn reopen_insights(view: PlanView<'_>) -> PlanInsights {
+    reopen_with_restrictions(view, view.wire().insights.as_ref())
+}
+
+pub(crate) fn reopen_with_restrictions(view: PlanView<'_>, recorded: Option<&PlanInsights>) -> PlanInsights {
+    let mut regenerated = annotate_in(view);
+    let Some(recorded) = recorded else { return regenerated };
+    let contextual = recorded.scan_context != Some(false);
+    if contextual {
+        regenerated.scan_context = Some(true);
+        let note = t!("core.redact.plan.scan_context");
+        regenerated.note = Some(regenerated.note.map_or_else(|| note.clone(), |existing| format!("{existing} {note}")));
+    }
+    for insight in &mut regenerated.items {
+        let mut restricted = contextual;
+        for saved in recorded.items.iter().filter(|saved| saved.rule == insight.rule && saved.nodes == insight.nodes) {
+            insight.severity = insight.severity.min(saved.severity);
+            if saved.fix_sql.is_none() {
+                insight.fix_sql = None;
+            }
+            restricted |= saved.scan_context != Some(false);
+        }
+        if restricted {
+            insight.scan_context = Some(true);
+            insight.fix_sql = None;
+            if insight.area == InsightArea::Index {
+                insight.fix = t!("core.redact.plan.index_context");
+            }
+            insight.verify = t!("core.redact.plan.verify_context");
+        }
+    }
+    regenerated
 }
 
 fn annotation_for(input: PlanInput<'_>) -> PlanInsights {
@@ -567,7 +605,7 @@ impl<'a> Cx<'a> {
 }
 
 struct Draft {
-    rule: &'static str,
+    rule: culprit_core::plan::PlanRuleId,
     area: InsightArea,
     floor: Severity,
     cap: Severity,
@@ -592,7 +630,7 @@ struct Draft {
 }
 
 impl Draft {
-    fn new(rule: &'static str, area: InsightArea, impact: f64, nodes: Vec<u32>) -> Draft {
+    fn new(rule: culprit_core::plan::PlanRuleId, area: InsightArea, impact: f64, nodes: Vec<u32>) -> Draft {
         Draft {
             rule,
             area,
@@ -632,7 +670,7 @@ impl Draft {
         }
         PlanInsight {
             scan_context: Some(false),
-            rule: self.rule.into(),
+            rule: self.rule,
             area: self.area,
             severity,
             impact: (self.impact * 1000.0).round() / 1000.0,
@@ -797,7 +835,7 @@ pub fn runs_cheaply_in(
 
 /// Transitional saved entry retained for callers still moving to checked inputs.
 #[doc(hidden)]
-pub fn has_insight_in(input: PlanInput<'_>, rule: &str, node: &PlanNode) -> bool {
+pub fn has_insight_in(input: PlanInput<'_>, rule: culprit_core::plan::PlanRuleId, node: &PlanNode) -> bool {
     insights_in(input).iter().any(|i| i.rule == rule && i.nodes.contains(&node.id))
 }
 
@@ -862,9 +900,9 @@ fn what(n: &PlanNode) -> String {
 
 fn actionable_object(n: &PlanNode) -> Option<String> {
     if n.facts().table_kind.as_deref() == Some("timescale-chunk")
-        && let Some(parent) = &n.facts().partition_parent
+        && let Some(parent) = &n.names.partition_parent
     {
-        return Some(parent.clone());
+        return Some(relation_label(parent));
     }
     n.object.clone()
 }
@@ -913,10 +951,35 @@ fn quote(engine: EngineId, name: &str) -> String {
     owner.plan_policy().dialect().quote(name)
 }
 
-/// A dotted table name as the plan writes it, each part cleaned of the plan's quoting and quoted for a script.
-fn qualified_with(dialect: &dyn culprit_core::dialect::Dialect, table: &str) -> String {
-    let parts: Vec<String> = table.split('.').map(clean_identifier).collect();
-    dialect.qualified(&parts.iter().map(String::as_str).collect::<Vec<_>>())
+/// The typed target of advice. A chunk must name its parent before advice can address it.
+pub fn actionable_relation(node: &PlanNode) -> Option<&culprit_core::plan::PlanRelationName> {
+    if node.facts().table_kind.as_deref() == Some("timescale-chunk") {
+        node.names.partition_parent.as_ref()
+    } else {
+        node.names.relation.as_ref()
+    }
+}
+
+pub(super) fn relation_label(name: &culprit_core::plan::PlanRelationName) -> String {
+    name.catalog
+        .iter()
+        .chain(&name.schema)
+        .chain(std::iter::once(&name.relation))
+        .map(culprit_core::plan::SqlIdent::as_str)
+        .collect::<Vec<_>>()
+        .join(".")
+}
+
+pub(super) fn qualified_relation(
+    dialect: &dyn culprit_core::dialect::Dialect,
+    name: &culprit_core::plan::PlanRelationName,
+) -> Option<String> {
+    let schema = name.schema.as_ref()?.as_str();
+    let relation = name.relation.as_str();
+    Some(match &name.catalog {
+        Some(catalog) => dialect.qualified(&[catalog.as_str(), schema, relation]),
+        None => dialect.qualified(&[schema, relation]),
+    })
 }
 
 fn table_leaf(table: &str) -> String {

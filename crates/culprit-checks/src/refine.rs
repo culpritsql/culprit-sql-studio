@@ -441,15 +441,17 @@ mod tests {
         let id = query.id.clone();
         query.temporary_work = None;
         let plan = query.plan.as_mut().unwrap();
-        plan.kind = culprit_core::PlanKind::Actual;
-        plan.insights = None;
-        plan.root.kind = culprit_core::NodeKind::Join;
-        plan.root.op = "Hash Join".into();
-        plan.root.children.clear();
-        plan.root.warnings = vec![culprit_core::PlanWarning::Spill];
-        plan.root.facts = Default::default();
-        plan.root.facts.hash_batches = Some(8);
-        plan.root.facts.disk_usage_kb = Some(65_536.0);
+        crate::plan_fixture::edit(plan, |plan| {
+            plan.kind = culprit_core::PlanKind::Actual;
+            plan.insights = None;
+            plan.root.kind = culprit_core::NodeKind::Join;
+            plan.root.op = "Hash Join".into();
+            plan.root.children.clear();
+            plan.root.warnings = vec![culprit_core::PlanWarning::Spill];
+            plan.root.facts = Default::default();
+            plan.root.facts.hash_batches = Some(8);
+            plan.root.facts.disk_usage_kb = Some(65_536.0);
+        });
         let native = {
             let snapshot: &culprit_core::Snapshot = &snapshot;
             let roster =

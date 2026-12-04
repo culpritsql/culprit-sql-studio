@@ -13,7 +13,7 @@ fn spilling_plan(kind: NodeKind, op: &str) -> Plan {
 fn spill_insight(plan: &Plan) -> PlanInsight {
     insights_in(crate::fixture_plan_input(plan))
         .into_iter()
-        .find(|insight| insight.rule == "spill")
+        .find(|insight| insight.rule == PortablePlanRule::Spill.id())
         .expect("native spill retained")
 }
 
@@ -21,7 +21,7 @@ fn spill_insight(plan: &Plan) -> PlanInsight {
 fn accurate_or_unknown_estimates_preserve_the_native_spill_without_a_cause() {
     for actual_rows in [Some(10_000.0), None] {
         let mut plan = spilling_plan(NodeKind::Sort, "Sort");
-        plan.root.act_rows = actual_rows;
+        crate::plan_fixture::edit(&mut plan, |plan| plan.root.act_rows = actual_rows);
         let insight = spill_insight(&plan);
         assert_eq!(insight.nodes, vec![1]);
         assert!(insight.title.contains("5.0 MB"));
@@ -39,7 +39,7 @@ fn a_recorded_underestimate_is_co_evidence_without_a_stale_statistics_verdict() 
     let mut plan = spilling_plan(NodeKind::Join, "Hash Match");
     let mut input = measured(2, "Table Scan", NodeKind::Scan, 100.0, 10_000.0, 1.0);
     input.object = Some("dbo.input_rows".into());
-    plan.root.children.push(input);
+    crate::plan_fixture::edit(&mut plan, |plan| plan.root.children.push(input));
     let insight = spill_insight(&plan);
     assert!(insight.detail.contains("returned far more rows than estimated"));
     assert!(insight.detail.contains("mismatch alone does not establish"));
@@ -66,7 +66,7 @@ fn native_relational_inputs_never_receive_automatic_statistics_or_compatibility_
         let mut rows = measured(2, "Table Scan", NodeKind::Scan, 100.0, 10_000.0, 1.0);
         rows.object = Some("@input".into());
         rows.facts_mut().relational_input = Some(input);
-        plan.root.children.push(rows);
+        crate::plan_fixture::edit(&mut plan, |plan| plan.root.children.push(rows));
         let insight = spill_insight(&plan);
         assert!(insight.detail.contains("returned far more rows than estimated"));
         assert!(insight.fix_sql.is_none());
@@ -95,9 +95,13 @@ fn only_a_native_sort_kind_can_suggest_testing_ordered_access() {
 fn version_or_display_properties_do_not_authorize_memory_feedback_or_a_grant_change() {
     for version in [None, Some("14.0"), Some("15.0"), Some("16.0")] {
         let mut plan = spilling_plan(NodeKind::Join, "Hash Match");
-        plan.statement = Some("SELECT * FROM dbo.items OPTION (RECOMPILE)".into());
+        crate::plan_fixture::edit(&mut plan, |plan| {
+            plan.statement = Some("SELECT * FROM dbo.items OPTION (RECOMPILE)".into())
+        });
         plan.facts_mut().server_version = version.map(str::to_string);
-        plan.props.insert("IsMemoryGrantFeedbackAdjusted".into(), "No: Feedback disabled".into());
+        crate::plan_fixture::edit(&mut plan, |plan| {
+            plan.props.insert("IsMemoryGrantFeedbackAdjusted".into(), "No: Feedback disabled".into())
+        });
         plan.facts_mut().memory_requested_kb = Some(8192.0);
         plan.facts_mut().memory_granted_kb = Some(4096.0);
         plan.facts_mut().memory_max_used_kb = Some(4096.0);
@@ -125,9 +129,11 @@ fn verification_compares_equivalent_work_and_does_not_demand_zero_spills() {
 fn postgres_hash_batches_keep_native_evidence_without_an_estimate_sized_grant_or_sort_cure() {
     for engine in [ids::POSTGRES, ids::YUGABYTE] {
         let mut plan = spilling_plan(NodeKind::Join, "Hash");
-        plan.engine = engine;
-        plan.root.runtime = None;
-        plan.root.facts_mut().hash_batches = Some(4);
+        crate::plan_fixture::edit(&mut plan, |plan| {
+            plan.engine = engine;
+            plan.root.runtime = None;
+            plan.root.facts_mut().hash_batches = Some(4);
+        });
         let insight = spill_insight(&plan);
         assert!(insight.title.contains("4 batches"));
         assert!(insight.fix.contains("work_mem") && insight.fix.contains("hash_mem_multiplier"));
@@ -143,10 +149,12 @@ fn postgres_hash_batches_keep_native_evidence_without_an_estimate_sized_grant_or
 #[test]
 fn native_mysql_merge_passes_are_recorded_without_sizing_session_memory_or_requiring_zero_passes() {
     let mut plan = spilling_plan(NodeKind::Sort, "Sort");
-    plan.engine = ids::MYSQL;
+    crate::plan_fixture::edit(&mut plan, |plan| plan.engine = ids::MYSQL);
     plan.facts_mut().flavor = Some("MariaDB".into());
-    plan.root.runtime = None;
-    plan.root.facts_mut().sort_merge_passes = Some(3);
+    crate::plan_fixture::edit(&mut plan, |plan| {
+        plan.root.runtime = None;
+        plan.root.facts_mut().sort_merge_passes = Some(3);
+    });
     let insight = spill_insight(&plan);
     assert!(insight.title.contains("3 merge passes"));
     assert!(insight.fix.contains("sort_buffer_size"));
@@ -159,8 +167,10 @@ fn native_mysql_merge_passes_are_recorded_without_sizing_session_memory_or_requi
 #[test]
 fn an_unquantified_mysql_spill_never_invents_one_merge_pass_or_a_sort_only_remedy() {
     let mut plan = spilling_plan(NodeKind::Other, "Materialize");
-    plan.engine = ids::MYSQL;
-    plan.root.runtime = None;
+    crate::plan_fixture::edit(&mut plan, |plan| {
+        plan.engine = ids::MYSQL;
+        plan.root.runtime = None;
+    });
     let insight = spill_insight(&plan);
     assert!(insight.title.contains("reported a spill"));
     assert!(!insight.title.contains("1 merge pass"));
@@ -210,8 +220,10 @@ fn missing_invalid_or_unrepresentable_statement_grants_preserve_the_exact_generi
         let mut plan = spilling_plan(NodeKind::Sort, "Sort");
         plan.facts_mut().memory_requested_kb = requested;
         plan.facts_mut().memory_granted_kb = granted;
-        plan.props.insert("RequestedMemory".into(), "8192".into());
-        plan.props.insert("GrantedMemory".into(), "4096".into());
+        crate::plan_fixture::edit(&mut plan, |plan| {
+            plan.props.insert("RequestedMemory".into(), "8192".into());
+            plan.props.insert("GrantedMemory".into(), "4096".into());
+        });
         assert_eq!(
             spill_insight(&plan),
             expected,
@@ -224,7 +236,7 @@ fn missing_invalid_or_unrepresentable_statement_grants_preserve_the_exact_generi
 fn estimated_or_generic_plans_cannot_lend_actual_statement_grants_even_with_measured_children() {
     for kind in [PlanKind::Estimated, PlanKind::Generic] {
         let mut plan = spilling_plan(NodeKind::Sort, "Sort");
-        plan.kind = kind;
+        crate::plan_fixture::edit(&mut plan, |plan| plan.kind = kind);
         assert!(plan.root.act_rows.is_some());
         let expected = spill_insight(&plan);
         plan.facts_mut().memory_requested_kb = Some(8192.0);
@@ -241,16 +253,16 @@ fn other_engines_do_not_borrow_sql_server_statement_grants_for_their_spills() {
         .filter(|engine| *engine != ids::MSSQL)
     {
         let mut plan = spilling_plan(NodeKind::Sort, "Sort");
-        plan.engine = engine.clone();
+        crate::plan_fixture::edit(&mut plan, |plan| plan.engine = engine.clone());
         let expected = insights_in(crate::fixture_plan_input(&plan))
             .into_iter()
-            .filter(|insight| insight.rule == "spill")
+            .filter(|insight| insight.rule == PortablePlanRule::Spill.id())
             .collect::<Vec<_>>();
         plan.facts_mut().memory_requested_kb = Some(8192.0);
         plan.facts_mut().memory_granted_kb = Some(4096.0);
         let actual = insights_in(crate::fixture_plan_input(&plan))
             .into_iter()
-            .filter(|insight| insight.rule == "spill")
+            .filter(|insight| insight.rule == PortablePlanRule::Spill.id())
             .collect::<Vec<_>>();
         assert_eq!(actual, expected, "{engine:?}");
     }
@@ -259,12 +271,18 @@ fn other_engines_do_not_borrow_sql_server_statement_grants_for_their_spills() {
 #[test]
 fn a_statement_grant_relation_without_native_spill_evidence_creates_no_spill() {
     let mut plan = spilling_plan(NodeKind::Sort, "Sort");
-    plan.root.warnings.clear();
-    plan.root.runtime = None;
+    crate::plan_fixture::edit(&mut plan, |plan| {
+        plan.root.warnings.clear();
+        plan.root.runtime = None;
+    });
     for granted in [4096.0, 8192.0, 12288.0] {
         plan.facts_mut().memory_requested_kb = Some(8192.0);
         plan.facts_mut().memory_granted_kb = Some(granted);
-        assert!(!insights_in(crate::fixture_plan_input(&plan)).iter().any(|insight| insight.rule == "spill"));
+        assert!(
+            !insights_in(crate::fixture_plan_input(&plan))
+                .iter()
+                .any(|insight| insight.rule == PortablePlanRule::Spill.id())
+        );
     }
 }
 
@@ -311,7 +329,7 @@ fn multiple_spilling_operators_keep_the_whole_statement_grant_separate_from_each
     plan.facts_mut().memory_granted_kb = Some(4096.0);
     let spills = insights_in(crate::fixture_plan_input(&plan))
         .into_iter()
-        .filter(|insight| insight.rule == "spill")
+        .filter(|insight| insight.rule == PortablePlanRule::Spill.id())
         .collect::<Vec<_>>();
     assert_eq!(spills.len(), 2);
     for insight in spills {
@@ -332,8 +350,10 @@ fn multiple_spilling_operators_keep_the_whole_statement_grant_separate_from_each
 #[test]
 fn native_exchange_spills_do_not_acquire_a_workspace_memory_explanation() {
     let mut plan = spilling_plan(NodeKind::Other, "Parallelism");
-    plan.root.warnings.clear();
-    plan.root.facts_mut().exchange_spill = Some(true);
+    crate::plan_fixture::edit(&mut plan, |plan| {
+        plan.root.warnings.clear();
+        plan.root.facts_mut().exchange_spill = Some(true);
+    });
     let expected = spill_insight(&plan);
     plan.facts_mut().memory_requested_kb = Some(8192.0);
     plan.facts_mut().memory_granted_kb = Some(4096.0);

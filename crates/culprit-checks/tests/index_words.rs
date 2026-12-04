@@ -134,14 +134,14 @@ fn foreign_key(
     }
 }
 
-fn scan_node(q: &mut QueryStat) -> Option<&mut PlanNode> {
+fn edit_scan<R>(q: &mut QueryStat, edit: impl FnOnce(&mut PlanNode) -> R) -> Option<R> {
     fn find(node: &mut PlanNode) -> Option<&mut PlanNode> {
         if node.kind == NodeKind::Scan && node.object.is_some() {
             return Some(node);
         }
         node.children.iter_mut().find_map(find)
     }
-    find(&mut q.plan.as_mut()?.root)
+    crate::plan_fixture::edit(q.plan.as_mut()?, |plan| find(&mut plan.root).map(edit))
 }
 
 #[test]
@@ -678,7 +678,7 @@ fn events_statement(s: &Snapshot, id: &str, text: &str, scans: bool, time_ms: f6
         (scan.kind, scan.op, scan.object, scan.index) =
             (NodeKind::Scan, "Seq Scan".into(), Some("public.events".into()), None);
         scan.predicate = None;
-        plan.root = scan;
+        crate::plan_fixture::edit(plan, |plan| plan.root = scan);
     } else {
         q.plan = None;
     }
@@ -929,7 +929,7 @@ fn a_table_read_in_full_by_rows_examined() {
                 (scan.kind, scan.op, scan.object, scan.index) =
                     (NodeKind::Scan, "Table scan".into(), Some("shop.customers".into()), None);
                 scan.predicate = None;
-                p.root = scan;
+                crate::plan_fixture::edit(&mut p, |p| p.root = scan);
             }
             _ => q.plan = None,
         }
@@ -1118,7 +1118,7 @@ fn a_scan_of_a_table_that_is_gone() {
         if gone {
             let q = query(&mut s, id);
             q.executions = 1.0;
-            scan_node(q).unwrap().table_rows = Some(1_000_000.0);
+            edit_scan(q, |node| node.table_rows = Some(1_000_000.0)).unwrap();
             s.tables.retain(|t| t.name != "order_items");
             s.indexes.retain(|i| i.table != "order_items");
         }
@@ -1462,9 +1462,11 @@ fn a_foreign_key_the_statements_read_by() {
     let mut q = s.queries().iter().find(|q| q.id == "9").unwrap().clone();
     q.id = "events-of-a-ticket".into();
     q.text = "SELECT [id], [kind] FROM [shop].[ticket_events] WHERE [ticket_id] = @P1".into();
-    let node = scan_node(&mut q).expect("a scan");
-    node.object = Some("[culprit_demo].[shop].[ticket_events]".into());
-    node.predicate = Some("[shop].[ticket_events].[ticket_id]=[@P1]".into());
+    edit_scan(&mut q, |node| {
+        node.object = Some("[culprit_demo].[shop].[ticket_events]".into());
+        node.predicate = Some("[shop].[ticket_events].[ticket_id]=[@P1]".into());
+    })
+    .unwrap();
     q.total_time_ms = 20_000.0;
     add(&mut s, q.clone());
     pin(
@@ -2862,7 +2864,7 @@ fn a_scan_past_a_dropped_index_of_unknown_date() {
         if gone {
             let q = query(&mut s, id);
             q.executions = 1.0;
-            scan_node(q).unwrap().table_rows = Some(1_000_000.0);
+            edit_scan(q, |node| node.table_rows = Some(1_000_000.0)).unwrap();
             s.tables.retain(|t| t.name != "order_items");
             s.indexes.retain(|i| i.table != "order_items");
         }

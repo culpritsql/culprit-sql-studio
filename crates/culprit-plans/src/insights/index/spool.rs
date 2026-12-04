@@ -26,7 +26,7 @@ pub(in crate::insights) fn eager_spool(cx: &Cx) -> Vec<Draft> {
         let include = output_columns(n);
         let rows = n.children.first().map_or(0.0, rows_out);
         let impact = cx.subtree(n);
-        let mut d = Draft::new("eager-spool", InsightArea::Index, impact, vec![n.id]);
+        let mut d = Draft::new(MssqlPlanRule::EagerSpool.id(), InsightArea::Index, impact, vec![n.id]);
         d.index_subject_node = first_object_node(n).map(|subject| subject.id);
         d.floor = Severity::Medium;
         let (named, leaf) = (known(table.is_some()), table.as_deref().map(table_leaf).unwrap_or_default());

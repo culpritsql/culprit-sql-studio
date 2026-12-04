@@ -155,7 +155,8 @@ pub(super) fn context(cx: &Cx) -> Vec<Draft> {
     }
     let examples: Vec<_> =
         differences.iter().take(MAX_PARAMETER_EXAMPLES).map(|parameter| parameter_label(parameter)).collect();
-    let mut concern = Draft::new("parameter-context", InsightArea::Query, 0.0, vec![cx.plan.root.id]);
+    let mut concern =
+        Draft::new(PortablePlanRule::ParameterContext.id(), InsightArea::Query, 0.0, vec![cx.plan.root.id]);
     concern.fixed_weight = true;
     concern.cap = Severity::Low;
     concern.title = t!("insight.parameter_context.title");

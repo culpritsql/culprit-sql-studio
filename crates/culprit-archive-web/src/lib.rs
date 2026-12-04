@@ -6,7 +6,6 @@ use culprit_core::engines::ids;
 mod request_policy;
 pub use request_policy::{PublicOrigin, RequestRefusal};
 
-use culprit_core::engines::PlanView;
 use culprit_core::{
     Error, ErrorCode, Plan, PublishedResourceRequest, PublishedResourceSelector, Result, WarehouseArtifactQuery,
     WarehouseAwsProfile, WarehouseAzureProfile, WarehouseConnectionInfo, WarehouseConnectionRef,
@@ -378,7 +377,7 @@ impl ArchiveWebApp {
                                     self.roster.require(&record.engine)?;
                                     for plan in record.artifacts.iter().filter_map(|artifact| artifact.plan.as_deref())
                                     {
-                                        plan_view(&self.roster, plan)?;
+                                        PlanRoster::new(&self.roster, &[]).open(plan)?;
                                     }
                                 }
                                 Ok(report)
@@ -415,7 +414,9 @@ impl ArchiveWebApp {
                         let roster = self.roster.clone();
                         let res = run_blocking(move || -> Result<PlanDiff> {
                             culprit_core::i18n::scope(&lang, || {
-                                let [a, b] = PlanRoster::new(&roster, &[]).open_pair(&req.a, &req.b)?;
+                                let plans = PlanRoster::new(&roster, BUILTIN_PLAN_FORMATS);
+                                let [a, b] = decode_plan_pair(&plans, &req.a, &req.b)?;
+                                let [a, b] = plans.open_pair(&a, &b)?;
                                 culprit_plans::compare_plans_in(
                                     a,
                                     &req.name_a,
@@ -440,7 +441,11 @@ impl ArchiveWebApp {
                         let roster = self.roster.clone();
                         let res = run_blocking(move || -> Result<ExportFile> {
                             culprit_core::i18n::scope(&lang, || {
-                                let plan = plan_view(&roster, &req.plan)?;
+                                let plans = PlanRoster::new(&roster, BUILTIN_PLAN_FORMATS);
+                                let wire = plans
+                                    .decode_portable(req.plan.get(), |_, _| {})
+                                    .map_err(PlanReadError::into_error)?;
+                                let plan = plans.open(&wire)?;
                                 export_plan_in(plan, &req.title, req.format, &req.options, &exported_at())
                             })
                         })
@@ -458,7 +463,9 @@ impl ArchiveWebApp {
                         let roster = self.roster.clone();
                         let res = run_blocking(move || -> Result<ExportFile> {
                             culprit_core::i18n::scope(&lang, || {
-                                let [a, b] = PlanRoster::new(&roster, &[]).open_pair(&req.a, &req.b)?;
+                                let plans = PlanRoster::new(&roster, BUILTIN_PLAN_FORMATS);
+                                let [a, b] = decode_plan_pair(&plans, &req.a, &req.b)?;
+                                let [a, b] = plans.open_pair(&a, &b)?;
                                 export_diff_in(
                                     (a, &req.name_a),
                                     (b, &req.name_b),
@@ -569,8 +576,8 @@ struct ParsePlanBody {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct DiffPlansBody {
-    a: Plan,
-    b: Plan,
+    a: Box<serde_json::value::RawValue>,
+    b: Box<serde_json::value::RawValue>,
     name_a: String,
     name_b: String,
 }
@@ -578,7 +585,7 @@ struct DiffPlansBody {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ExportPlanBody {
-    plan: Plan,
+    plan: Box<serde_json::value::RawValue>,
     title: String,
     format: ExportFormat,
     options: ExportOptions,
@@ -587,8 +594,8 @@ struct ExportPlanBody {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ExportDiffBody {
-    a: Plan,
-    b: Plan,
+    a: Box<serde_json::value::RawValue>,
+    b: Box<serde_json::value::RawValue>,
     name_a: String,
     name_b: String,
     format: ExportFormat,
@@ -655,8 +662,17 @@ fn respond_result<T: Serialize>(result: Result<T>) -> HttpResponse {
 
 static BLOCKING_TASKS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
 
-fn plan_view<'a>(roster: &culprit_core::Roster, plan: &'a culprit_core::Plan) -> Result<PlanView<'a>> {
-    Ok(PlanRoster::new(roster, &[]).open(plan)?)
+fn decode_plan_pair(
+    plans: &PlanRoster<'_>,
+    before: &serde_json::value::RawValue,
+    after: &serde_json::value::RawValue,
+) -> Result<[Plan; 2]> {
+    let before = culprit_plans::PortablePlan::from_wire(before.get()).map_err(PlanReadError::into_error)?;
+    let after = culprit_plans::PortablePlan::from_wire(after.get()).map_err(PlanReadError::into_error)?;
+    before.require_header()?;
+    after.require_header()?;
+    let decode = |plan| plans.decode_preflighted(plan, |_, _| {}).map_err(PlanReadError::into_error);
+    Ok([decode(before)?, decode(after)?])
 }
 
 fn exported_at() -> String {
@@ -868,8 +884,11 @@ mod tests {
             .stack_size(2 * 1024 * 1024)
             .spawn(move || {
                 let request: DiffPlansBody = parse_plan_json(body.as_bytes(), "en").unwrap();
-                assert_eq!(request.a.depth(), culprit_core::MAX_PLAN_DEPTH);
-                assert_eq!(request.b.depth(), culprit_core::MAX_PLAN_DEPTH);
+                let roster = culprit_portable_roster::builtin_roster();
+                let plans = PlanRoster::new(&roster, BUILTIN_PLAN_FORMATS);
+                let [a, b] = decode_plan_pair(&plans, &request.a, &request.b).unwrap();
+                assert_eq!(a.depth(), culprit_core::MAX_PLAN_DEPTH);
+                assert_eq!(b.depth(), culprit_core::MAX_PLAN_DEPTH);
             })
             .unwrap()
             .join()
@@ -912,17 +931,25 @@ mod tests {
             assert!(!wire.contains(marker), "{endpoint}: {wire}");
             let value: serde_json::Value = serde_json::from_str(&wire).unwrap();
             assert_eq!(value["code"], "invalid_input", "{endpoint}: {wire}");
-            let payload = body.lines().nth(2).unwrap();
-            let column = payload.find(marker).unwrap() + marker.len() + 1;
-            assert_eq!(
-                value,
-                serde_json::json!({
-                    "code":"invalid_input",
-                    "message":format!("Impossible de lire la requête de plan : données invalides à la ligne 3, colonne {column}"),
-                    "hint":null
-                }),
-                "{endpoint}"
-            );
+            if endpoint == "parse" {
+                let payload = body.lines().nth(2).unwrap();
+                let column = payload.find(marker).unwrap() + marker.len() + 1;
+                assert_eq!(
+                    value,
+                    serde_json::json!({
+                        "code":"invalid_input",
+                        "message":format!("Impossible de lire la requête de plan : données invalides à la ligne 3, colonne {column}"),
+                        "hint":null
+                    }),
+                    "{endpoint}"
+                );
+            } else {
+                let text = plan.to_string();
+                let error = culprit_core::i18n::scope("fr", || {
+                    culprit_plans::PortablePlan::from_wire(&text).err().unwrap().into_error()
+                });
+                assert_eq!(value, serde_json::to_value(error).unwrap(), "{endpoint}");
+            }
         }
     }
 
@@ -1409,8 +1436,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn archive_plan_rendering_admits_nested_owners_from_the_receiving_roster() {
-        use culprit_core::{EngineRefusal, signals::DocdbMetrics};
+    async fn archive_plan_rendering_refuses_foreign_companions() {
+        use culprit_core::EngineRefusal;
         use serde_json::json;
 
         let full = test_app(test_options());
@@ -1423,9 +1450,9 @@ mod tests {
             Arc::new(culprit_portable_roster::builtin_subset(&[ids::POSTGRES]).unwrap()),
         );
         let before = fixture_parse_plan(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#).unwrap();
-        let mut mixed = before.clone();
-        mixed.facts_mut().docdb = Some(DocdbMetrics { read_requests: Some(12.0), ..Default::default() });
-        let refusal: Error = EngineRefusal::UnknownEngine { tag: "yugabyte".into() }.into();
+        let mut mixed = serde_json::to_value(&before).unwrap();
+        mixed["native"] = json!({"engine": "yugabyte", "facts": {"docdb": {"read_requests": 12}}});
+        let refusal: Error = EngineRefusal::InvalidSource.into();
         let headers =
             BTreeMap::from([("host".into(), LOOPBACK.into()), ("content-type".into(), "application/json".into())]);
         let peer = LOOPBACK.parse().unwrap();
@@ -1439,14 +1466,14 @@ mod tests {
             ),
         ] {
             let body = serde_json::to_vec(&request).unwrap();
-            let admitted = full.dispatch(peer, "POST", route, &headers, &body, &cancellation).await;
-            assert_eq!(admitted.status, 200, "{route}: {}", String::from_utf8_lossy(&admitted.body));
-            let excluded = root_only.dispatch(peer, "POST", route, &headers, &body, &cancellation).await;
-            assert_eq!(excluded.status, 400, "{route}");
-            assert_eq!(
-                serde_json::from_slice::<serde_json::Value>(&excluded.body).unwrap(),
-                serde_json::to_value(&refusal).unwrap()
-            );
+            for app in [&full, &root_only] {
+                let refused = app.dispatch(peer, "POST", route, &headers, &body, &cancellation).await;
+                assert_eq!(refused.status, 400, "{route}");
+                assert_eq!(
+                    serde_json::from_slice::<serde_json::Value>(&refused.body).unwrap(),
+                    serde_json::to_value(&refusal).unwrap()
+                );
+            }
         }
     }
 
@@ -1457,7 +1484,7 @@ mod tests {
         let app = ArchiveWebApp::new(test_connection(), reader.clone(), reader, test_options(), roster);
         let pg = fixture_parse_plan(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#).unwrap();
         let mut sqlite = pg.clone();
-        sqlite.engine = ids::SQLITE;
+        crate::plan_fixture::edit(&mut sqlite, |sqlite| sqlite.engine = ids::SQLITE);
         let mut request = serde_json::json!({
             "a":sqlite,"b":pg,"nameA":"before","nameB":"after","format":"bad-format","options":{}
         });
@@ -1601,3 +1628,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dist);
     }
 }
+
+#[cfg(test)]
+mod plan_fixture;

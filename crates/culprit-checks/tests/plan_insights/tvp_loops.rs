@@ -9,6 +9,7 @@ use culprit_core::{
 
 fn operator(id: u32, kind: NodeKind, op: &str, estimate: f64, actual: f64, executions: u64) -> PlanNode {
     PlanNode {
+        names: Default::default(),
         facts: culprit_core::PlanNodeFacts {
             serial_execution_count: Some(executions.to_string()),
             ..Default::default()
@@ -61,7 +62,7 @@ fn snapshot() -> Snapshot {
     let mut join = operator(0, NodeKind::Join, "Nested Loops", 100.0, 10_000.0, 1);
     join.facts_mut().inner_join = Some(true);
     join.children = vec![outer, inner];
-    let plan = Plan {
+    let plan = culprit_core::Plan::new(culprit_core::PortablePlan {
         facts: Default::default(),
         view: None,
         engine: culprit_core::engine_ids::MSSQL,
@@ -74,7 +75,8 @@ fn snapshot() -> Snapshot {
         props: Properties::new(),
         raw: None,
         insights: None,
-    };
+    })
+    .unwrap();
     let mut snapshot = report("mssql-demo.report.json");
     let workload = snapshot.workload.as_mut().unwrap();
     workload.queries.truncate(1);
@@ -106,10 +108,10 @@ fn a_cardinality_preserving_native_wrapper_retains_the_actionable_tvp_finding_an
     let mut snapshot = snapshot();
     let original = plan_insights(&snapshot).into_iter().find(|finding| finding.id.contains("nested-loops:")).unwrap();
     let plan = snapshot.workload.as_mut().unwrap().queries[0].plan.as_mut().unwrap();
-    let input = plan.root.children.remove(0);
+    let input = crate::plan_fixture::edit(plan, |plan| plan.root.children.remove(0));
     let mut wrapper = operator(3, NodeKind::Compute, "Compute Scalar", input.est_rows, input.act_rows.unwrap(), 1);
     wrapper.children.push(input);
-    plan.root.children.insert(0, wrapper);
+    crate::plan_fixture::edit(plan, |plan| plan.root.children.insert(0, wrapper));
     let observed = plan_insights(&snapshot).into_iter().find(|finding| finding.id.contains("nested-loops:")).unwrap();
     assert_eq!(observed.id, original.id);
     assert_eq!(observed.summary, original.summary);
@@ -125,15 +127,17 @@ fn an_important_query_does_not_supply_missing_native_inner_access_or_serial_exec
     for missing in ["access", "serial"] {
         let mut snapshot = snapshot();
         let plan = snapshot.workload.as_mut().unwrap().queries[0].plan.as_mut().unwrap();
-        let inner = &mut plan.root.children[1];
-        match missing {
-            "access" => {
-                inner.facts_mut().access_rows = None;
-                inner.rows_read = Some(2_000_000.0);
+        crate::plan_fixture::edit(plan, |fixture| {
+            let inner = &mut fixture.root.children[1];
+            match missing {
+                "access" => {
+                    inner.facts_mut().access_rows = None;
+                    inner.rows_read = Some(2_000_000.0);
+                }
+                "serial" => inner.facts_mut().serial_execution_count = None,
+                _ => unreachable!(),
             }
-            "serial" => inner.facts_mut().serial_execution_count = None,
-            _ => unreachable!(),
-        }
+        });
         assert!(!plan_insights(&snapshot).iter().any(|finding| finding.id.contains("nested-loops:")), "{missing}");
     }
 }
@@ -142,10 +146,16 @@ fn an_important_query_does_not_supply_missing_native_inner_access_or_serial_exec
 fn a_count_aggregate_reports_consumed_tvp_rows_separately_from_filtered_rows_and_its_one_output_row() {
     let mut snapshot = snapshot();
     let plan = snapshot.workload.as_mut().unwrap().queries[0].plan.as_mut().unwrap();
-    let input = plan.root.children.remove(0);
-    plan.statement = Some("SELECT COUNT_BIG(*) FROM @Rows r WHERE (r.id > 9264)".into());
-    plan.root = operator(3, NodeKind::Aggregate, "Stream Aggregate", 1.0, 1.0, 1);
-    plan.root.children = vec![input];
+    let input = crate::plan_fixture::edit(plan, |plan| plan.root.children.remove(0));
+    crate::plan_fixture::edit(plan, |plan| {
+        {
+            plan.statement = Some("SELECT COUNT_BIG(*) FROM @Rows r WHERE (r.id > 9264)".into())
+        };
+        {
+            plan.root = operator(3, NodeKind::Aggregate, "Stream Aggregate", 1.0, 1.0, 1)
+        };
+        plan.root.children = vec![input];
+    });
     let counts = culprit_core::t!("insight.relational_input.completed_input_counts", estimated = "100", actual = "20K");
     let findings = plan_insights(&snapshot);
     let finding = findings.iter().find(|finding| finding.summary.contains(&counts)).expect("qualified consumed input");
@@ -153,7 +163,7 @@ fn a_count_aggregate_reports_consumed_tvp_rows_separately_from_filtered_rows_and
     assert_eq!(finding.queries[0].plan_node, Some(1));
     assert!(finding.fix.as_ref().unwrap().sql.is_none());
     let plan = snapshot.workload.as_mut().unwrap().queries[0].plan.as_mut().unwrap();
-    plan.root.facts_mut().serial_execution_count = None;
+    crate::plan_fixture::edit(plan, |plan| plan.root.facts_mut().serial_execution_count = None);
     let findings = plan_insights(&snapshot);
     assert!(findings.iter().all(|finding| !finding.summary.contains(&counts)));
     assert!(findings.iter().any(|finding| finding.summary.contains(&culprit_core::t!(

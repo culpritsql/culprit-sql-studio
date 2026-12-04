@@ -1449,11 +1449,15 @@ fn histograms_for_guessed_filter_columns() {
     let q = s.workload.as_mut().unwrap().queries.iter_mut().find(|q| q.plan.is_some()).unwrap();
     q.text = format!("SELECT * FROM `{}` WHERE `flavor` = ?", table.name);
     let plan = q.plan.as_mut().unwrap();
-    plan.root.object = Some(format!("`{}`.`{}`", table.schema, table.name));
-    plan.root.predicate = Some(format!("(`{}`.`{}`.`flavor` = 'x')", table.schema, table.name));
-    plan.root.props.insert("filtered".into(), "10.00".into());
+    crate::plan_fixture::edit(plan, |plan| {
+        plan.root.object = Some(format!("`{}`.`{}`", table.schema, table.name));
+        {
+            plan.root.predicate = Some(format!("(`{}`.`{}`.`flavor` = 'x')", table.schema, table.name))
+        };
+        plan.root.props.insert("filtered".into(), "10.00".into());
+    });
     // As the parser records it: the plan's facts, not its display properties, are what the checks read.
-    plan.root.facts_mut().estimated_filtered_percent = Some(10.0);
+    crate::plan_fixture::edit(plan, |plan| plan.root.facts_mut().estimated_filtered_percent = Some(10.0));
     s.histograms = Some(vec![]);
     let all = {
         let snapshot: &culprit_core::Snapshot = &s;
@@ -1514,9 +1518,11 @@ fn histograms_for_guessed_filter_columns() {
         .all(|f| !f.title.contains("flavor"))
     );
     let q = s.workload.as_mut().unwrap().queries.iter_mut().find(|q| q.plan.is_some()).unwrap();
-    let root = &mut q.plan.as_mut().unwrap().root;
-    root.props.insert("filtered".into(), "100".into());
-    root.facts_mut().estimated_filtered_percent = Some(100.0);
+    crate::plan_fixture::edit(q.plan.as_mut().unwrap(), |fixture| {
+        let root = &mut fixture.root;
+        root.props.insert("filtered".into(), "100".into());
+        root.facts_mut().estimated_filtered_percent = Some(100.0);
+    });
     let maria = {
         let snapshot: &culprit_core::Snapshot = &s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();

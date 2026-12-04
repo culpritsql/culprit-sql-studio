@@ -309,9 +309,11 @@ fn refused_plan_table_links_match_missing_plan() {
         wait_type: None,
     }];
     let plan = query.plan.as_mut().unwrap();
-    plan.engine = culprit_core::engine_ids::POSTGRES;
-    plan.root.object = Some("shop.unrelated".into());
-    plan.root.children.clear();
+    crate::plan_fixture::edit(plan, |plan| {
+        plan.engine = culprit_core::engine_ids::POSTGRES;
+        plan.root.object = Some("shop.unrelated".into());
+        plan.root.children.clear();
+    });
     let id = query.id.clone();
     *queries = vec![query];
     let findings = crate::assert_refused_plan_is_absent(&mut snapshot, &HotRowsCheck, 0);

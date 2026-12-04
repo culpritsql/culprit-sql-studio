@@ -367,10 +367,14 @@ mod tests {
         }];
         let q =
             s.workload.as_mut().unwrap().queries.iter_mut().find(|q| q.id == "6").expect("the demo's read of products");
-        q.plan.as_mut().unwrap().root.seek_predicate = Some("[id] > [@P1]".into());
-        q.plan.as_mut().expect("a plan").raw = Some(
+        crate::plan_fixture::edit(q.plan.as_mut().unwrap(), |plan| {
+            plan.root.seek_predicate = Some("[id] > [@P1]".into())
+        });
+        crate::plan_fixture::edit(q.plan.as_mut().expect("a plan"), |plan| {
+            plan.raw = Some(
             r#"<ShowPlanXML><StatisticsInfo LastUpdate="2026-10-01T00:00:00.00" ModificationCount="10" SamplingPercent="100" Statistics="[st_products]" Table="[products]" Schema="[shop]" Database="[culprit_demo]" /></ShowPlanXML>"#.into(),
-        );
+        )
+        });
         let f = stale_stats(&s).into_iter().find(|f| f.id == "stale-stats:shop.products").expect("finding");
         assert!(f.summary.contains("captured compilation"), "{}", f.summary);
         assert!(f.queries.iter().any(|r| r.id == "6"));
@@ -379,11 +383,13 @@ mod tests {
         // A unique equality lookup's cardinality doesn't depend on the statistic named in its stored XML.
         let q = s.workload.as_mut().unwrap().queries.iter_mut().find(|q| q.id == "6").unwrap();
         let plan = q.plan.as_mut().unwrap();
-        plan.root.kind = culprit_core::NodeKind::Seek;
-        plan.root.object = Some("shop.products".into());
-        plan.root.index = Some("[pk_products]".into());
-        plan.root.seek_predicate = Some("[shop].[products].[id]=[@P1]".into());
-        plan.root.children.clear();
+        crate::plan_fixture::edit(plan, |plan| {
+            plan.root.kind = culprit_core::NodeKind::Seek;
+            plan.root.object = Some("shop.products".into());
+            plan.root.index = Some("[pk_products]".into());
+            plan.root.seek_predicate = Some("[shop].[products].[id]=[@P1]".into());
+            plan.root.children.clear();
+        });
         let index = s.indexes.iter_mut().find(|i| i.schema == "shop" && i.table == "products").unwrap();
         index.name = "pk_products".into();
         index.columns = vec!["id".into()];

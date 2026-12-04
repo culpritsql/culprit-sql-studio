@@ -4,7 +4,7 @@ use super::*;
 use serde_json::{Value, json};
 
 const POSTGRES: &str = r#"[{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders","Schema":"public","Startup Cost":0.0,"Total Cost":12.5,"Plan Rows":100,"Plan Width":8}}]"#;
-const POSTGRES_REPLY: &str = r###"{"Ok":{"engine":"postgres","kind":"estimated","statement":null,"total_cost":12.5,"root":{"id":0,"op":"Seq Scan","kind":"scan","detail":null,"object":"public.orders","index":null,"seek_predicate":null,"predicate":null,"est_rows":100.0,"est_executions":1.0,"act_rows":null,"act_executions":null,"rows_read":null,"table_rows":null,"subtree_cost":12.5,"self_cost":12.5,"act_time_ms":null,"runtime":null,"warnings":[],"props":{"Plan Width":"8","Startup Cost":"0.0"},"facts":{"expression_cache":false,"conditions":[],"conversions":[],"user_functions":[],"columns_without_statistics":[],"possible_index_names":[],"estimated_row_bytes":8.0},"children":[]},"warnings":[],"index_hints":[],"props":{},"facts":{"trigger_timings":[],"conversions":[],"changed_columns":[]},"raw":"[{\"Plan\":{\"Node Type\":\"Seq Scan\",\"Relation Name\":\"orders\",\"Schema\":\"public\",\"Startup Cost\":0.0,\"Total Cost\":12.5,\"Plan Rows\":100,\"Plan Width\":8}}]","insights":{"items":[],"note":"Without EXPLAIN ANALYZE there are no actual rows, spills or timings to check. PostgreSQL plans never carry index suggestions; Culprit reads filters instead.","scan_context":false},"view":{"kind":"estimated","query":null,"focus_checks":["heavy-query","regression","plan-regression","parameter-sensitive","plan-warnings","memory-grant","missing-index","filtered-scan","scan-heavy","missing-histogram","tuning-advice"],"cost_basis":12.5,"weighed":true,"states_shares":false,"real_work":false,"hottest_cost":null,"hottest_time":null,"timed_total_ms":null,"cost_note":"The plan as a whole is cheap, so no share of its cost is put on one step.","time_note":null,"actual":null,"nodes":[{"id":0,"runs":1.0,"estimated_rows":100.0,"estimated_rows_for_runs":100.0,"rows_out":100.0,"rows_read":null,"misestimate":null,"guess":null,"uncosted":false,"layout_own_share":1.0,"layout_subtree_share":1.0,"cost_share":null,"subtree_cost_share":null,"own_ms":null,"time_share":null,"subtree_time_share":null,"no_share_reason":"The plan as a whole is cheap, so no share of its cost is put on one step.","finding_no_share_reason":"Its estimated cost (12) is too small for a share of it to say where the time goes, but `Seq Scan` reads all of public.orders on every run."}],"insights":[]}}}"###;
+const POSTGRES_REPLY: &str = r###"{"Ok":{"plan_version":1,"engine":"postgres","kind":"estimated","statement":null,"total_cost":12.5,"root":{"id":0,"names":{"relation":{"schema":"public","relation":"orders"}},"op":"Seq Scan","kind":"scan","detail":null,"object":"public.orders","index":null,"seek_predicate":null,"predicate":null,"est_rows":100.0,"est_executions":1.0,"act_rows":null,"act_executions":null,"rows_read":null,"table_rows":null,"subtree_cost":12.5,"self_cost":12.5,"act_time_ms":null,"runtime":null,"warnings":[],"props":{"Plan Width":"8","Startup Cost":"0.0"},"facts":{"expression_cache":false,"conditions":[],"conversions":[],"user_functions":[],"columns_without_statistics":[],"possible_index_names":[],"estimated_row_bytes":8.0},"children":[]},"warnings":[],"index_hints":[],"props":{},"facts":{"trigger_timings":[],"conversions":[],"changed_columns":[]},"raw":"[{\"Plan\":{\"Node Type\":\"Seq Scan\",\"Relation Name\":\"orders\",\"Schema\":\"public\",\"Startup Cost\":0.0,\"Total Cost\":12.5,\"Plan Rows\":100,\"Plan Width\":8}}]","insights":{"items":[],"note":"Without EXPLAIN ANALYZE there are no actual rows, spills or timings to check. PostgreSQL plans never carry index suggestions; Culprit reads filters instead.","scan_context":false},"view":{"kind":"estimated","query":null,"focus_checks":["heavy-query","regression","plan-regression","parameter-sensitive","plan-warnings","memory-grant","missing-index","filtered-scan","scan-heavy","missing-histogram","tuning-advice"],"cost_basis":12.5,"weighed":true,"states_shares":false,"real_work":false,"hottest_cost":null,"hottest_time":null,"timed_total_ms":null,"cost_note":"The plan as a whole is cheap, so no share of its cost is put on one step.","time_note":null,"actual":null,"nodes":[{"id":0,"runs":1.0,"estimated_rows":100.0,"estimated_rows_for_runs":100.0,"rows_out":100.0,"rows_read":null,"misestimate":null,"guess":null,"uncosted":false,"layout_own_share":1.0,"layout_subtree_share":1.0,"cost_share":null,"subtree_cost_share":null,"own_ms":null,"time_share":null,"subtree_time_share":null,"no_share_reason":"The plan as a whole is cheap, so no share of its cost is put on one step.","finding_no_share_reason":"Its estimated cost (12) is too small for a share of it to say where the time goes, but `Seq Scan` reads all of public.orders on every run."}],"insights":[]}}}"###;
 const DEADLOCK: &str = include_str!("../tests/data/postgres-deadlock.log");
 const SAMPLE_XEL: &[u8] = include_bytes!("../../culprit-plans/src/mssql/test_support/mssql-events.sample.xel");
 fn response(value: std::result::Result<String, String>) -> Value {
@@ -90,9 +90,9 @@ fn postgres_plan_uses_one_admitted_policy_at_codec_insights_and_presentation() {
 fn diff_abi_keeps_names_explicit_statistics_and_core_unknown_cost_semantics() {
     let a = plan();
     let mut b = a.clone();
-    b.total_cost = 0.0;
+    crate::plan_fixture::edit(&mut b, |b| b.total_cost = 0.0);
     b.facts_mut().estimated_cost_unavailable = true;
-    b.root.facts_mut().estimated_rows_unavailable = true;
+    crate::plan_fixture::edit(&mut b, |b| b.root.facts_mut().estimated_rows_unavailable = true);
     let context = CompareContext::default();
     let expected = compare_fixture(&a, "earlier", &b, "later");
     let actual = response(diff_plans(
@@ -109,13 +109,19 @@ fn diff_abi_keeps_names_explicit_statistics_and_core_unknown_cost_semantics() {
 }
 
 #[test]
-fn mixed_portable_facts_keep_the_comparison_and_export_output() {
-    use culprit_core::signals::DocdbMetrics;
+fn native_companions_keep_the_comparison_and_export_output() {
+    use culprit_core::{AnyNativePlan, YugabytePlanFacts, signals::DocdbMetrics};
     use culprit_plans::export::{ExportFormat, ExportOptions};
 
     let mut a = plan();
     let b = a.clone();
-    a.root.facts_mut().docdb = Some(DocdbMetrics { read_requests: Some(0.0), ..DocdbMetrics::default() });
+    crate::plan_fixture::edit(&mut a, |plan| plan.engine = ids::YUGABYTE);
+    let node = a.root.id;
+    a.set_native(Some(AnyNativePlan::Yugabyte(YugabytePlanFacts {
+        nodes: [(node, DocdbMetrics { read_requests: Some(0.0), ..Default::default() })].into(),
+        ..Default::default()
+    })))
+    .unwrap();
     let a_json = serde_json::to_string(&a).unwrap();
     let b_json = serde_json::to_string(&b).unwrap();
     let expected = compare_fixture(&a, "earlier", &b, "later");
@@ -175,8 +181,12 @@ fn deadlock_abi_is_the_same_core_observation_vector_with_native_clock_and_error_
 #[test]
 fn export_abi_keeps_existing_redaction_html_escaping_and_native_text_refusal() {
     let mut plan = plan();
-    plan.statement = Some("SELECT * FROM orders WHERE token='wasm-private-literal'".into());
-    plan.raw = None;
+    crate::plan_fixture::edit(&mut plan, |plan| {
+        {
+            plan.statement = Some("SELECT * FROM orders WHERE token='wasm-private-literal'".into())
+        };
+        plan.raw = None;
+    });
     let encoded = serde_json::to_string(&plan).unwrap();
     for format in ["markdown", "html"] {
         let output = response(export_plan(
@@ -311,9 +321,9 @@ fn parser_error_abi_reports_category_and_position_without_document_text() {
 fn browser_diff_and_export_refuse_foreign_type_schema_before_deserialization_can_drop_it() {
     let source = serde_json::to_value(plan()).unwrap();
     let mut foreign = source.clone();
-    foreign["facts"]["current_type_schema"] = serde_json::json!({
+    foreign["native"] = serde_json::json!({"engine": "mssql", "facts": {"current_type_schema": {
         "observed_at": "not-a-clock", "status": "restricted", "types": []
-    });
+    }}});
     let wire = foreign.to_string();
     let original = source.to_string();
     for result in [
@@ -344,7 +354,7 @@ fn browser_import_preserves_repeated_mariadb_table_members() {
     let roster = culprit_portable_roster::builtin_subset(&[ids::MYSQL]).unwrap();
     let scoped = PlanRoster::new(&roster, BUILTIN_PLAN_FORMATS);
     let plan = scoped.parse(input, None, |_, _| {}).unwrap();
-    for root in [serde_json::to_value(plan.root).unwrap(), response(parse_plan(input, "null"))["Ok"]["root"].clone()] {
+    for root in [serde_json::to_value(&plan.root).unwrap(), response(parse_plan(input, "null"))["Ok"]["root"].clone()] {
         let mut objects = Vec::new();
         tables(&root, &mut objects);
         assert_eq!(objects, ["orders", "items", "shipments"]);
@@ -355,10 +365,12 @@ fn browser_import_preserves_repeated_mariadb_table_members() {
 fn diff_abi_does_not_lend_unowned_statistics_to_either_plan() {
     culprit_core::i18n::scope("en", || {
         let mut actual = plan();
-        actual.kind = culprit_core::PlanKind::Actual;
-        actual.root.est_rows = 1.0;
-        actual.root.act_rows = Some(2_000.0);
-        actual.root.act_executions = Some(1.0);
+        crate::plan_fixture::edit(&mut actual, |actual| {
+            actual.kind = culprit_core::PlanKind::Actual;
+            actual.root.est_rows = 1.0;
+            actual.root.act_rows = Some(2_000.0);
+            actual.root.act_executions = Some(1.0);
+        });
         let fixture = serde_json::to_string(&actual).unwrap();
         let context = r#"{"statistics":[{"schema":"public","table":"orders","name":"orders_idx","last_updated":null,"rows":1000,"rows_sampled":null,"modifications":500,"auto_created":false}],"taken_at":null}"#;
         let result = response(diff_plans(&fixture, "before", &fixture, "after", context));
@@ -376,12 +388,15 @@ fn browser_import_keeps_the_56_operator_limit() {
     let base = plan();
     let mut deep = base.clone();
     for _ in 0..culprit_core::MAX_PLAN_DEPTH {
-        let child = std::mem::replace(&mut deep.root, base.root.clone());
-        deep.root.children.push(child);
+        crate::plan_fixture::edit(&mut deep, |plan| {
+            let child = std::mem::replace(&mut plan.root, base.root.clone());
+            plan.root.id = child.id + 1;
+            plan.root.children.push(child);
+        });
     }
     let saved = serde_json::to_string(&deep).unwrap();
     let mut at_limit = base.clone();
-    at_limit.root = deep.root.children[0].clone();
+    crate::plan_fixture::edit(&mut at_limit, |at_limit| at_limit.root = deep.root.children[0].clone());
     let at_limit = serde_json::to_string(&at_limit).unwrap();
     let native = (0..culprit_core::MAX_PLAN_DEPTH).fold(r#"{"Node Type":"Result"}"#.to_owned(), |node, _| {
         format!(r#"{{"Node Type":"Result","Plans":[{node}]}}"#)
@@ -442,24 +457,23 @@ fn browser_compare_and_export_accept_live_plan_depth() {
 }
 
 #[test]
-fn browser_rendering_admits_the_nested_owner_from_its_roster() {
+fn browser_rendering_refuses_a_companion_of_another_owner() {
     let full = culprit_portable_roster::builtin_roster();
     let root_only = culprit_portable_roster::builtin_subset(&[ids::POSTGRES]).unwrap();
-    let mut mixed = plan();
-    mixed.facts_mut().docdb =
-        Some(culprit_core::signals::DocdbMetrics { read_requests: Some(12.0), ..Default::default() });
-    let with_claim = serde_json::to_string(&mixed).unwrap();
     let ordinary = serde_json::to_string(&plan()).unwrap();
+    let mut invalid = serde_json::to_value(plan()).unwrap();
+    invalid["native"] = serde_json::json!({"engine": "yugabyte", "facts": {"docdb": {"read_requests": 12}}});
+    let invalid = invalid.to_string();
     let export = |wire, roster| export_with_roster(wire, "Plan", r#""markdown""#, "{}", "2026-11-22T12:30:00Z", roster);
     let compare = |wire, roster| diff_with_roster(wire, "Before", &ordinary, "After", "{}", roster);
-    assert!(export(&with_claim, &full).is_ok());
-    assert!(compare(&with_claim, &full).is_ok());
-    let expected: Error = culprit_core::EngineRefusal::UnknownEngine { tag: "yugabyte".into() }.into();
-    for error in [export(&with_claim, &root_only).unwrap_err(), compare(&with_claim, &root_only).unwrap_err()] {
-        assert_eq!(serde_json::to_value(error).unwrap(), serde_json::to_value(&expected).unwrap());
+    let expected: Error = culprit_core::EngineRefusal::InvalidSource.into();
+    for roster in [&full, &root_only] {
+        assert!(export(&ordinary, roster).is_ok());
+        assert!(compare(&ordinary, roster).is_ok());
+        for error in [export(&invalid, roster).unwrap_err(), compare(&invalid, roster).unwrap_err()] {
+            assert_eq!(serde_json::to_value(error).unwrap(), serde_json::to_value(&expected).unwrap());
+        }
     }
-    assert!(export(&ordinary, &root_only).is_ok());
-    assert!(compare(&ordinary, &root_only).is_ok());
 }
 
 #[test]
@@ -467,7 +481,8 @@ fn browser_validates_the_whole_request_before_opening_a_plan_owner() {
     let full = culprit_portable_roster::builtin_roster();
     let excluded = culprit_portable_roster::builtin_subset(&[ids::SQLITE]).unwrap();
     let mut foreign = serde_json::to_value(plan()).unwrap();
-    foreign["facts"]["current_type_schema"] = serde_json::json!({"observed_at": "bad-clock"});
+    foreign["native"] =
+        serde_json::json!({"engine": "mssql", "facts": {"current_type_schema": {"observed_at": "bad-clock"}}});
     let foreign = foreign.to_string();
     let good = serde_json::to_string(&plan()).unwrap();
     let clock = "2026-11-22T12:30:00Z";

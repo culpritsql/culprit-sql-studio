@@ -12,18 +12,20 @@ use super::*;
 
 struct SnapshotCatalog<'a> {
     owner: EngineId,
+    database: &'a str,
     columns: Vec<CatalogColumn<'a>>,
     tables: Vec<CatalogTable>,
-    partitions: HashMap<String, Option<String>>,
+    partitions: HashMap<(String, String), Option<culprit_core::plan::PlanRelationName>>,
     kinds: HashMap<String, Option<String>>,
     rows: Option<HashMap<String, Option<f64>>>,
     parallel: Option<Vec<(&'static str, String)>>,
 }
 
 impl<'a> SnapshotCatalog<'a> {
-    fn new(snapshot: &Snapshot, catalog_columns: &'a [ColumnInfo], numbers: PlanCatalogNumbers) -> Self {
+    fn new(snapshot: &'a Snapshot, catalog_columns: &'a [ColumnInfo], numbers: PlanCatalogNumbers) -> Self {
         Self {
             owner: snapshot.server.engine.clone(),
+            database: &snapshot.server.database,
             columns: columns(catalog_columns),
             tables: scanned_table_indexes(snapshot),
             partitions: partition_parents(&snapshot.tables),
@@ -40,6 +42,7 @@ impl<'a> SnapshotCatalog<'a> {
         apply_catalog_for(
             plan,
             CatalogContext {
+                database: self.database,
                 columns: &self.columns,
                 tables: &self.tables,
                 partition_parents: &self.partitions,
@@ -59,7 +62,13 @@ impl<'a> SnapshotCatalog<'a> {
         } else {
             // The row identifies the table catalog, but the standalone result owns only its plan's engine.
             // Retain the index column list without importing the catalog engine's native key semantics.
-            mark_table_indexes_for(&mut plan.root, &self.tables, false, false, |object| input.is_system_object(object));
+            plan.edit_portable(|plan| {
+                mark_table_indexes_for(&mut plan.root, &self.tables, false, false, Some(self.database), |object| {
+                    input.is_system_object(object)
+                });
+                Ok(())
+            })
+            .expect("marking catalog indexes preserves the paired plan");
         }
     }
 }
@@ -80,7 +89,11 @@ pub fn mark_plan_in(view: PlanView<'_>, snapshot: ResolvedSnapshot<'_>) -> culpr
         if view.id() == snapshot.engine().id() {
             let indexes = indexes(&wire.indexes);
             apply_possible_keys_for(&mut plan, &indexes, &view.id());
-            apply_index_methods(&mut plan.root, &indexes);
+            plan.edit_portable(|plan| {
+                apply_index_methods(&mut plan.root, &indexes);
+                Ok(())
+            })
+            .expect("marking index methods preserves the paired plan");
         }
     }
     Ok(plan)
@@ -129,7 +142,11 @@ fn mark_plan_for(
     if &snapshot.server.engine == owner {
         let indexes = indexes(&snapshot.indexes);
         apply_possible_keys_for(plan, &indexes, owner);
-        apply_index_methods(&mut plan.root, &indexes);
+        plan.edit_portable(|plan| {
+            apply_index_methods(&mut plan.root, &indexes);
+            Ok(())
+        })
+        .expect("marking index methods preserves the paired plan");
     }
 }
 
@@ -215,7 +232,11 @@ pub fn mark_snapshot_index_kinds(snapshot: &mut Snapshot) {
     for plan in
         workload.queries.iter_mut().filter_map(|q| q.plan.as_mut()).filter(|plan| plan.engine == snapshot.server.engine)
     {
-        apply_index_methods(&mut plan.root, &indexes);
+        plan.edit_portable(|plan| {
+            apply_index_methods(&mut plan.root, &indexes);
+            Ok(())
+        })
+        .expect("marking index methods preserves the paired plan");
     }
 }
 
@@ -266,13 +287,29 @@ fn logical_rows(tables: &[culprit_core::TableStat]) -> HashMap<String, Option<f6
     rows
 }
 
-fn partition_parents(tables: &[culprit_core::TableStat]) -> HashMap<String, Option<String>> {
+fn partition_parents(
+    tables: &[culprit_core::TableStat],
+) -> HashMap<(String, String), Option<culprit_core::plan::PlanRelationName>> {
+    use culprit_core::plan::{PlanRelationName, SqlIdent};
+    let name = |table: &culprit_core::TableStat| {
+        Some(PlanRelationName {
+            catalog: None,
+            schema: Some(SqlIdent::new(table.schema.as_str()).ok()?),
+            relation: SqlIdent::new(table.name.as_str()).ok()?,
+        })
+    };
     let mut parents = HashMap::new();
-    for t in tables {
-        // An unquoted display name can be ambiguous when an identifier itself contains a dot.
-        // Do not attribute such an operator to either of two different catalog objects.
-        parents.entry(t.qualified()).and_modify(|parent| *parent = None).or_insert_with(|| t.partition_of.clone());
-        for chunk in t
+    for table in tables {
+        let parent = table.partition_of.as_ref().and_then(|parent| {
+            let mut candidates = tables.iter().filter(|candidate| candidate.qualified() == *parent);
+            let candidate = candidates.next()?;
+            candidates.next().is_none().then(|| name(candidate)).flatten()
+        });
+        parents
+            .entry((table.schema.clone(), table.name.clone()))
+            .and_modify(|previous| *previous = None)
+            .or_insert(parent);
+        for chunk in table
             .storage
             .as_ref()
             .and_then(|s| s.hypertable.as_ref())
@@ -281,9 +318,9 @@ fn partition_parents(tables: &[culprit_core::TableStat]) -> HashMap<String, Opti
             .flatten()
         {
             parents
-                .entry(format!("{}.{}", chunk.schema, chunk.name))
-                .and_modify(|parent| *parent = None)
-                .or_insert_with(|| Some(t.qualified()));
+                .entry((chunk.schema.clone(), chunk.name.clone()))
+                .and_modify(|previous| *previous = None)
+                .or_insert_with(|| name(table));
         }
     }
     parents

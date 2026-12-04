@@ -10,8 +10,11 @@ fn unary_plan(depth: usize) -> Plan {
     let mut plan = crate::mysql::tree::parse("-> Sort", None, None).unwrap();
     let leaf = plan.root.clone();
     for _ in 1..depth {
-        let child = std::mem::replace(&mut plan.root, leaf.clone());
-        plan.root.children.push(child);
+        crate::plan_fixture::edit(&mut plan, |plan| {
+            let child = std::mem::replace(&mut plan.root, leaf.clone());
+            plan.root.id = child.id + 1;
+            plan.root.children.push(child);
+        });
     }
     plan
 }
@@ -105,8 +108,11 @@ fn scoped_ingress_checks_operator_depth_before_owner_or_codec() {
         let mut plan = crate::parse_fixture_plan(&make_native(1)).unwrap();
         let leaf = plan.root.clone();
         for _ in 1..depth {
-            let child = std::mem::replace(&mut plan.root, leaf.clone());
-            plan.root.children.push(child);
+            crate::plan_fixture::edit(&mut plan, |plan| {
+                let child = std::mem::replace(&mut plan.root, leaf.clone());
+                plan.root.id = child.id + 1;
+                plan.root.children.push(child);
+            });
         }
         serde_json::to_string(&plan).unwrap()
     };
@@ -246,4 +252,26 @@ fn native_xml_text_graph_and_v1_json_check_depth_before_membership() {
             assert!(error["hint"].is_null(), "{name}: {error:?}");
         }
     }
+}
+
+#[test]
+fn saved_pair_rejects_duplicate_ids_and_wrong_companions_before_codec_entry() {
+    use crate::admission::{BUILTIN_PLAN_FORMATS, PlanReadError, PlanRoster};
+    use culprit_core::EngineRefusal;
+
+    let roster = culprit_portable_roster::builtin_roster();
+    let reader = PlanRoster::new(&roster, BUILTIN_PLAN_FORMATS);
+    let valid = serde_json::to_value(unary_plan(2)).unwrap();
+    let mut duplicate = valid.clone();
+    duplicate["root"]["children"][0]["id"] = duplicate["root"]["id"].clone();
+    let mut foreign = valid.clone();
+    foreign["native"] = serde_json::json!({"engine": "mssql", "facts": {"current_type_schema": false}});
+
+    for wire in [duplicate, foreign] {
+        assert!(matches!(
+            reader.decode_portable(&wire.to_string(), |_, _| panic!("malformed pair entered the codec")),
+            Err(PlanReadError::Refused(EngineRefusal::InvalidSource)),
+        ));
+    }
+    assert!(reader.decode_portable(&valid.to_string(), |_, _| {}).is_ok());
 }

@@ -123,7 +123,7 @@ fn union_sides(
         let cols = predicate_columns(branch);
         let column = cols.equality.first().or(cols.range.first())?;
         let node = table_named(plan, qualifier)?;
-        let (schema, table) = crate::indexes::split_object(node.object.as_deref()?)?;
+        let (schema, table) = crate::indexes::plan_target(snapshot, node)?;
         let qualified = format!("{schema}.{table}");
         sides.push(match index_leading_with(snapshot, &schema, &table, column) {
             Some(index) => match index.filter.as_deref() {
@@ -198,7 +198,7 @@ pub(crate) fn late_filter_rewrite_in(
         };
         return Some(culprit_plans::insights::PlanInsight {
             scan_context: Some(true),
-            rule: "cross-table-or".into(),
+            rule: culprit_core::PortablePlanRule::CrossTableOr.id(),
             area: culprit_plans::insights::InsightArea::Query,
             severity: Severity::Low,
             impact: 0.0,
@@ -273,12 +273,12 @@ fn closes_at_end(text: &str) -> bool {
 /// The step of a plan that reads the table a condition calls `name`: by its alias (PostgreSQL's), or by its name.
 fn table_named<'a>(plan: &'a Plan, name: &str) -> Option<&'a PlanNode> {
     let mut matches = plan.nodes().into_iter().filter(|n| {
-        let Some(object) = n.object.as_deref() else { return false };
-        let leaf = object.rsplit('.').next().unwrap_or(object).trim_matches(['[', ']', '"', '`']);
-        n.facts().table_alias.as_ref().is_some_and(|a| a.eq_ignore_ascii_case(name)) || leaf.eq_ignore_ascii_case(name)
+        let Some(relation) = n.names.relation.as_ref() else { return false };
+        n.names.alias.as_ref().is_some_and(|alias| alias.as_str().eq_ignore_ascii_case(name))
+            || relation.relation.as_str().eq_ignore_ascii_case(name)
     });
     let first = matches.next()?;
-    matches.all(|n| n.object == first.object).then_some(first)
+    matches.all(|node| node.names.relation == first.names.relation).then_some(first)
 }
 
 /// The steps above the one with `id`, nearest first.

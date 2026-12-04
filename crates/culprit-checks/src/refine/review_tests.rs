@@ -272,7 +272,7 @@ fn partial_automatic_index_transfer_remeasures_the_remaining_queries() {
             change_key(child);
         }
     }
-    change_key(&mut other.plan.as_mut().unwrap().root);
+    crate::plan_fixture::edit(other.plan.as_mut().unwrap(), |fixture| change_key(&mut fixture.root));
     let w = s.workload.as_mut().unwrap();
     w.queries = vec![original, other];
     w.total_time_ms = 300_000.0;

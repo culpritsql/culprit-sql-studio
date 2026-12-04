@@ -722,15 +722,17 @@ fn plan_asks_for(q: &QueryStat, c: &Candidate, plans: Option<culprit_core::Check
     check_query_plan(q, plans).is_some_and(|input| {
         let p = input.wire();
         p.index_hints.iter().any(|h| {
-            let table_ok = h.table.to_ascii_lowercase().replace(['[', ']'], "").ends_with(&format!(
-                "{}.{}",
-                c.schema.to_ascii_lowercase(),
-                c.table.to_ascii_lowercase()
-            ));
-            // The same request: its equality columns and its range columns. Two requests on one table with no
-            // equality (a range on created_at, another on shipped_at) are different indexes and different queries.
+            let table_ok = h.target.as_ref().is_some_and(|relation| {
+                relation.relation.as_str().eq_ignore_ascii_case(&c.table)
+                    && relation.schema.as_ref().is_some_and(|schema| schema.as_str().eq_ignore_ascii_case(&c.schema))
+            });
+            // The same equality and range columns, not simply another request on this table.
+            let equal = |keys: &[culprit_core::SqlIdent], columns: &[String]| {
+                keys.iter().map(|key| key.as_str().to_ascii_lowercase()).collect::<std::collections::BTreeSet<_>>()
+                    == columns.iter().map(|name| name.to_ascii_lowercase()).collect()
+            };
             let same = |equality: &[String], inequality: &[String]| {
-                lower_set(&h.equality) == lower_set(equality) && lower_set(&h.inequality) == lower_set(inequality)
+                equal(&h.equality, equality) && equal(&h.inequality, inequality)
             };
             table_ok
                 && (same(&c.equality, &c.inequality) || c.requests.iter().any(|r| same(&r.equality, &r.inequality)))

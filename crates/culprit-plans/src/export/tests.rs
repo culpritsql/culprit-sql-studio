@@ -8,7 +8,7 @@ fn plan_policy_saved_flavor_label_matrix() {
     let mut plan = crate::parse_fixture_plan("QUERY PLAN\n`--SCAN orders").unwrap();
     for owner in culprit_portable_roster::builtin_roster().engines() {
         let engine = owner.id();
-        plan.engine = engine.clone();
+        crate::plan_fixture::edit(&mut plan, |plan| plan.engine = engine.clone());
         for (flavor, recognizes) in [
             (None, false),
             (Some("mariadb"), true),
@@ -82,26 +82,30 @@ fn scoped_plan_and_diff_exports_preserve_names_and_native_text() {
 }
 
 #[test]
-fn scoped_share_and_redacted_exports_mask_a_mixed_plan() {
-    use culprit_core::{engines::EngineRefusal, signals::DocdbMetrics};
+fn scoped_share_and_redacted_exports_preserve_the_native_companion() {
+    use culprit_core::{AnyNativePlan, YugabytePlanFacts, signals::DocdbMetrics};
 
     let mut before = crate::parse_fixture_plan(
         r#"[{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders","Total Cost":12.5,"Plan Rows":100,"Filter":"(status = 'open'::text)"}}]"#,
     )
     .unwrap();
-    before.root.facts_mut().docdb = Some(DocdbMetrics { read_requests: Some(0.0), ..DocdbMetrics::default() });
+    crate::plan_fixture::edit(&mut before, |plan| plan.engine = ids::YUGABYTE);
+    let node = before.root.id;
+    before
+        .set_native(Some(AnyNativePlan::Yugabyte(YugabytePlanFacts {
+            nodes: [(node, DocdbMetrics { read_requests: Some(0.0), ..Default::default() })].into(),
+            ..Default::default()
+        })))
+        .unwrap();
     let after = crate::parse_fixture_plan("QUERY PLAN\n`--SCAN orders").unwrap();
     let postgres = culprit_portable_roster::builtin_subset(&[ids::POSTGRES]).unwrap();
-    assert!(matches!(
-        PlanView::resolve(&before, &postgres).err(),
-        Some(EngineRefusal::UnknownEngine { tag }) if tag.as_ref() == "yugabyte"
-    ));
+    assert!(PlanView::resolve(&before, &postgres).is_err());
     let full = culprit_portable_roster::builtin_roster();
     let before_view = PlanView::resolve(&before, &full).unwrap();
     let after_view = PlanView::resolve(&after, &full).unwrap();
     let redacted = crate::redact_plan_in(before_view);
-    assert!(redacted.root.facts.docdb.is_some());
-    assert_eq!(redacted.engine, ids::POSTGRES);
+    assert!(redacted.yugabyte_facts().unwrap().nodes.contains_key(&node));
+    assert_eq!(redacted.engine, ids::YUGABYTE);
     assert!(!serde_json::to_string(&redacted).unwrap().contains("'open'"));
     let options = ExportOptions::default();
     for format in [ExportFormat::Markdown, ExportFormat::Html] {
@@ -128,8 +132,8 @@ fn scoped_share_and_redacted_exports_mask_a_mixed_plan() {
     let leaf = before.root.clone();
     for _ in 1..160 {
         let mut parent = leaf.clone();
-        parent.children = vec![before.root];
-        before.root = parent;
+        parent.children = vec![before.root.clone()];
+        crate::plan_fixture::edit(&mut before, |before| before.root = parent);
     }
     assert_eq!(before.depth(), 160);
     assert_eq!(PlanView::resolve(&before, &full).err(), Some(EngineRefusal::DepthLimit));
@@ -177,7 +181,7 @@ fn native_exports_keep_the_engine_format() {
         serde_json::to_value(culprit_core::PlanNodeFacts::default()).unwrap(),
     );
     let mut plan: Plan = serde_json::from_value(serde_json::json!({
-        "engine": "postgres", "kind": "estimated", "statement": null, "total_cost": 1.0, "warnings": [],
+        "plan_version": 1, "engine": "postgres", "kind": "estimated", "statement": null, "total_cost": 1.0, "warnings": [],
         "index_hints": [], "props": {}, "facts": plan_facts, "raw": "[{\"Plan\": {}}]",
         "root": {"id": 0, "op": "Seq Scan", "kind": "scan", "detail": null, "object": "orders", "index": null,
             "seek_predicate": null, "predicate": "(status = 'open'::text)", "est_rows": 1.0, "est_executions": 1.0,
@@ -186,11 +190,13 @@ fn native_exports_keep_the_engine_format() {
     }))
     .unwrap();
     assert_eq!(native_extension(&plan), "json");
-    plan.raw = Some("Seq Scan on orders  (cost=0.00..1.00 rows=1 width=4)".into());
+    crate::plan_fixture::edit(&mut plan, |plan| {
+        plan.raw = Some("Seq Scan on orders  (cost=0.00..1.00 rows=1 width=4)".into())
+    });
     assert_eq!(native_extension(&plan), "txt");
-    plan.raw = Some("<ShowPlanXML/>".into());
+    crate::plan_fixture::edit(&mut plan, |plan| plan.raw = Some("<ShowPlanXML/>".into()));
     assert_eq!(native_extension(&plan), "sqlplan");
-    plan.raw = None;
+    crate::plan_fixture::edit(&mut plan, |plan| plan.raw = None);
     assert!(plan_native_in(crate::fixture_plan(&plan), &ExportOptions::default()).is_none());
 }
 

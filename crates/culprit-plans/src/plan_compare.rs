@@ -585,21 +585,18 @@ type IndexUse = (String, (Vec<String>, Vec<String>));
 /// How each plan reads the tables both plans read.
 fn index_use(a: &Plan, b: &Plan) -> Vec<IndexUse> {
     let collect = |p: &Plan| {
-        let mut map: Vec<(String, Vec<String>)> = Vec::new();
+        let mut map: Vec<(culprit_core::PlanRelationName, Vec<String>)> = Vec::new();
         for n in p.nodes() {
-            if n.object.is_none() {
-                continue;
-            }
-            let t = table(n);
-            let entry = match map.iter_mut().position(|(k, _)| k.eq_ignore_ascii_case(&t)) {
+            let Some(name) = n.names.relation.as_ref() else { continue };
+            let entry = match map.iter_mut().position(|(k, _)| crate::plan_diff::same_object(k, name)) {
                 Some(i) => &mut map[i].1,
                 None => {
-                    map.push((t, Vec::new()));
+                    map.push((name.clone(), Vec::new()));
                     &mut map.last_mut().expect("just pushed").1
                 }
             };
-            if let Some(index) = n.index.as_deref() {
-                let name = unquote(index);
+            if let Some(index) = n.names.index.as_ref() {
+                let name = index.as_str().to_owned();
                 if !entry.iter().any(|e| e.eq_ignore_ascii_case(&name)) {
                     entry.push(name);
                 }
@@ -610,11 +607,11 @@ fn index_use(a: &Plan, b: &Plan) -> Vec<IndexUse> {
     let (ma, mb) = (collect(a), collect(b));
     ma.into_iter()
         .filter_map(|(t, mut ia)| {
-            let mut ib = mb.iter().find(|(k, _)| k.eq_ignore_ascii_case(&t))?.1.clone();
+            let mut ib = mb.iter().find(|(other, _)| crate::plan_diff::same_object(other, &t))?.1.clone();
             ia.sort_by_key(|x| x.to_lowercase());
             ib.sort_by_key(|x| x.to_lowercase());
             let same = ia.len() == ib.len() && ia.iter().zip(&ib).all(|(x, y)| x.eq_ignore_ascii_case(y));
-            Some((t, if same { (ia.clone(), ia) } else { (ia, ib) }))
+            Some((t.relation.as_str().to_owned(), if same { (ia.clone(), ia) } else { (ia, ib) }))
         })
         .collect()
 }
@@ -622,20 +619,16 @@ fn index_use(a: &Plan, b: &Plan) -> Vec<IndexUse> {
 /// "Statistics on orders are stale: 23% of the table changed since they were updated, 6 days before the scan." for
 /// the node's table, when Culprit knows.
 fn stale(ctx: CatalogStatistics<'_>, node: &PlanNode) -> Option<String> {
-    let object = node.object.as_deref()?;
-    let mut parts = object.rsplit('.');
-    let name = bare(parts.next()?);
-    let schema = parts.next().map(bare);
-    if let Some(database) = ctx.database
-        && let Some(qualifier) = parts.next()
-        && (parts.next().is_some() || unquote(qualifier) != database)
-    {
+    let target = node.names.relation.as_ref()?;
+    let name = target.relation.as_str();
+    let schema = target.schema.as_ref().map(culprit_core::SqlIdent::as_str);
+    if target.catalog.as_ref().is_some_and(|qualifier| Some(qualifier.as_str()) != ctx.database) {
         return None;
     }
     let worst = ctx
         .statistics
         .iter()
-        .filter(|s| bare(&s.table) == name && schema.as_deref().is_none_or(|sc| bare(&s.schema) == sc))
+        .filter(|s| s.table.eq_ignore_ascii_case(name) && schema.is_some_and(|sc| s.schema.eq_ignore_ascii_case(sc)))
         .filter_map(|s| Some((s.modifications? / s.rows?.max(1.0), s)))
         .max_by(|x, y| x.0.total_cmp(&y.0))?;
     if worst.0 < STALE_SHARE {
@@ -645,7 +638,7 @@ fn stale(ctx: CatalogStatistics<'_>, node: &PlanNode) -> Option<String> {
         (Some(updated), Some(now)) => format::age_between(updated, now),
         _ => None,
     };
-    let table = unquote(object.rsplit('.').next().unwrap_or(object));
+    let table = name;
     let share = format::percent(worst.0.min(9.99));
     Some(match age {
         Some(age) => t!("core.plan_compare.stale_age", table = table, share = share, age = age),
@@ -697,16 +690,10 @@ fn kind_word(kind: PlanKind) -> String {
 }
 
 fn table(node: &PlanNode) -> String {
-    let object = node.object.as_deref().unwrap_or("?");
-    unquote(object.rsplit('.').next().unwrap_or(object))
-}
-
-fn bare(name: &str) -> String {
-    unquote(name.rsplit('.').next().unwrap_or(name)).to_lowercase()
-}
-
-fn unquote(name: &str) -> String {
-    name.chars().filter(|c| !matches!(c, '[' | ']' | '"' | '`')).collect()
+    node.names
+        .relation
+        .as_ref()
+        .map_or_else(|| node.object.as_deref().unwrap_or("?").to_owned(), |target| target.relation.as_str().to_owned())
 }
 
 fn ratio(a: f64, b: f64) -> f64 {
@@ -763,6 +750,7 @@ mod tests {
         children: Vec<PlanNode>,
     ) -> PlanNode {
         PlanNode {
+            names: Default::default(),
             facts: Default::default(),
             id: 0,
             op: op.into(),
@@ -788,8 +776,15 @@ mod tests {
         }
     }
 
-    fn plan(root: PlanNode, facts: culprit_core::PlanFacts) -> Plan {
-        let mut plan = Plan {
+    fn plan(mut root: PlanNode, facts: culprit_core::PlanFacts) -> Plan {
+        fn number(n: &mut PlanNode, next: &mut u32) {
+            n.id = *next;
+            *next += 1;
+            n.children.iter_mut().for_each(|c| number(c, next));
+        }
+        number(&mut root, &mut 0);
+        crate::plan_fixture::set_names(&mut root);
+        let mut plan = culprit_core::Plan::new(culprit_core::PortablePlan {
             facts,
             view: None,
             engine: ids::MSSQL,
@@ -802,13 +797,8 @@ mod tests {
             props: Properties::new(),
             raw: None,
             insights: None,
-        };
-        fn number(n: &mut PlanNode, next: &mut u32) {
-            n.id = *next;
-            *next += 1;
-            n.children.iter_mut().for_each(|c| number(c, next));
-        }
-        number(&mut plan.root, &mut 0);
+        })
+        .unwrap();
         plan.compute_self_costs();
         plan
     }
@@ -903,9 +893,11 @@ mod tests {
     fn spill_comparison_reports_captured_warnings_without_proving_a_clean_execution_or_cause() {
         let mut actual =
             plan(node("Sort", NodeKind::Sort, None, None, 10_000.0, vec![]), culprit_core::PlanFacts::default());
-        actual.kind = PlanKind::Actual;
-        actual.root.act_rows = Some(10_000.0);
-        actual.root.warnings.push(PlanWarning::Spill);
+        crate::plan_fixture::edit(&mut actual, |actual| {
+            actual.kind = PlanKind::Actual;
+            actual.root.act_rows = Some(10_000.0);
+            actual.root.warnings.push(PlanWarning::Spill);
+        });
         let estimated =
             plan(node("Sort", NodeKind::Sort, None, None, 10_000.0, vec![]), culprit_core::PlanFacts::default());
         let diff = compare_fixture(&actual, "Actual", &estimated, "Estimated", &CompareContext::default());
@@ -959,14 +951,22 @@ mod tests {
             taken_at: taken_at.map(str::to_string),
         };
         let kind = |mut p: Plan, kind: PlanKind| {
-            p.kind = kind;
+            crate::plan_fixture::edit(&mut p, |p| p.kind = kind);
             p
         };
         let mut other_statement = plan(seek(), facts());
-        other_statement.statement = Some("SELECT * FROM orders WHERE region = @p1".into());
+        crate::plan_fixture::edit(&mut other_statement, |other_statement| {
+            other_statement.statement = Some("SELECT * FROM orders WHERE region = @p1".into())
+        });
         let mut converts = plan(seek(), facts());
-        converts.root.warnings = vec![PlanWarning::ImplicitConversion];
-        converts.root.predicate = Some("CONVERT_IMPLICIT(nvarchar(64),[dbo].[orders].[status],0)=[@p1]".into());
+        crate::plan_fixture::edit(&mut converts, |converts| {
+            {
+                converts.root.warnings = vec![PlanWarning::ImplicitConversion]
+            };
+            {
+                converts.root.predicate = Some("CONVERT_IMPLICIT(nvarchar(64),[dbo].[orders].[status],0)=[@p1]".into())
+            };
+        });
         let parallel = |dop: Option<u32>, blocker: Option<&str>| {
             let mut p = plan(seek(), culprit_core::PlanFacts { degree_of_parallelism: dop, ..facts() });
             p.facts_mut().parallelism_blocker = blocker.map(str::to_string);
@@ -1118,7 +1118,7 @@ Memory: Plan 2 reserves 39.1 MB of memory per run; plan A 1.0 MB. | Sorts and ha
         };
         let actual = |root: PlanNode| {
             let mut p = plan(root, culprit_core::PlanFacts::default());
-            p.kind = PlanKind::Actual;
+            crate::plan_fixture::edit(&mut p, |p| p.kind = PlanKind::Actual);
             p
         };
         // SQL Server: the orders seek expected 100 rows and got 10K, so the customers seek ran 10K times where 100 were

@@ -31,7 +31,9 @@ fn recorded_plan() -> Plan {
 }
 
 fn context_insight(plan: &Plan) -> Option<PlanInsight> {
-    insights_in(crate::fixture_plan_input(plan)).into_iter().find(|insight| insight.rule == "parameter-context")
+    insights_in(crate::fixture_plan_input(plan))
+        .into_iter()
+        .find(|insight| insight.rule == PortablePlanRule::ParameterContext.id())
 }
 
 #[test]
@@ -110,10 +112,10 @@ fn equal_missing_redacted_estimated_or_unexecuted_context_never_becomes_a_differ
                 parameter.runtime = State::Redacted;
                 parameter.comparison = Comparison::Unavailable;
             }
-            "estimated" => plan.kind = PlanKind::Estimated,
-            "generic" => plan.kind = PlanKind::Generic,
-            "no-runtime" => plan.root.act_rows = None,
-            "invalid-runtime" => plan.root.act_executions = Some(f64::NAN),
+            "estimated" => crate::plan_fixture::edit(&mut plan, |plan| plan.kind = PlanKind::Estimated),
+            "generic" => crate::plan_fixture::edit(&mut plan, |plan| plan.kind = PlanKind::Generic),
+            "no-runtime" => crate::plan_fixture::edit(&mut plan, |plan| plan.root.act_rows = None),
+            "invalid-runtime" => crate::plan_fixture::edit(&mut plan, |plan| plan.root.act_executions = Some(f64::NAN)),
             _ => unreachable!(),
         }
         assert!(context_insight(&plan).is_none(), "{state}");
@@ -172,11 +174,14 @@ fn duplicate_names_cannot_gain_comparison_authority_from_an_in_memory_or_saved_p
 #[test]
 fn constant_redaction_preserves_only_the_safe_precomputed_comparison_and_redacts_type_context() {
     let mut plan = recorded_plan();
-    plan.statement = Some("SELECT value FROM dbo.rows WHERE customer = N'private-value-canary'".into());
+    crate::plan_fixture::edit(&mut plan, |plan| {
+        plan.statement = Some("SELECT value FROM dbo.rows WHERE customer = N'private-value-canary'".into())
+    });
     plan.facts_mut().compiled_parameters = Some("@customer = N'private-value-canary'".into());
     plan.facts_mut().parameter_context.as_mut().unwrap().parameters[0].data_type =
         Some("[private-database-canary].[dbo].[CustomerType]".into());
-    plan.insights = Some(annotate_in(crate::fixture_plan(&plan)));
+    let insights = annotate_in(crate::fixture_plan(&plan));
+    crate::plan_fixture::edit(&mut plan, |plan| plan.insights = Some(insights));
     let redacted = crate::redact_plan_in(crate::fixture_plan(&plan));
     let context = redacted.facts().parameter_context.as_ref().unwrap();
     assert!(context.is_valid());
@@ -213,15 +218,19 @@ fn redaction_that_withholds_an_invalid_parameter_name_also_withholds_its_compari
 fn parameterized_seek() -> Plan {
     use culprit_core::plan_facts::{PlanAccessRows, PlanParameterUse, PlanParameterUseKind};
     let mut plan = recorded_plan();
-    plan.root.kind = NodeKind::Seek;
-    plan.root.op = "Index Seek".into();
-    plan.root.object = Some("dbo.orders".into());
-    plan.root.index = Some("ix_customer".into());
-    plan.root.seek_predicate = Some("orders.customer = @customer".into());
-    plan.root.est_rows = 100.0;
-    plan.root.act_rows = Some(10_000.0);
-    plan.root.facts_mut().serial_execution_count = Some("1".into());
-    plan.root.facts_mut().access_rows = PlanAccessRows::new(Some(100.0), Some(10_000.0));
+    crate::plan_fixture::edit(&mut plan, |plan| {
+        plan.root.kind = NodeKind::Seek;
+        plan.root.op = "Index Seek".into();
+        plan.root.object = Some("dbo.orders".into());
+        plan.root.index = Some("ix_customer".into());
+        plan.root.seek_predicate = Some("orders.customer = @customer".into());
+        plan.root.est_rows = 100.0;
+        plan.root.act_rows = Some(10_000.0);
+        plan.root.facts_mut().serial_execution_count = Some("1".into());
+        {
+            plan.root.facts_mut().access_rows = PlanAccessRows::new(Some(100.0), Some(10_000.0))
+        };
+    });
     let node_id = plan.root.id;
     plan.facts_mut().parameter_context.as_mut().unwrap().uses =
         vec![PlanParameterUse { parameter_index: 0, node_id, kind: PlanParameterUseKind::EqualitySeek }];
@@ -243,7 +252,7 @@ fn exact_parameterized_access_mismatch_is_observed_context_with_no_automatic_sta
     assert!(insight.fix_sql.is_none());
     let misestimate = insights_in(crate::fixture_plan_input(&plan))
         .into_iter()
-        .find(|insight| insight.rule == "misestimate")
+        .find(|insight| insight.rule == PortablePlanRule::Misestimate.id())
         .unwrap();
     assert!(misestimate.fix_sql.is_none());
     assert_eq!(misestimate.fix, t!("insight.parameter_context.access_fix"));
@@ -272,39 +281,54 @@ fn healthy_unbound_ambiguous_parallel_or_incomplete_access_never_acquires_parame
         let mut plan = parameterized_seek();
         match case {
             "healthy" => {
-                plan.root.est_rows = 10_000.0;
-                plan.root.facts_mut().access_rows.as_mut().unwrap().estimated_per_execution = Some(10_000.0);
+                crate::plan_fixture::edit(&mut plan, |plan| {
+                    plan.root.est_rows = 10_000.0;
+                    {
+                        plan.root.facts_mut().access_rows.as_mut().unwrap().estimated_per_execution = Some(10_000.0)
+                    };
+                });
             }
             "overestimate" => {
-                plan.root.est_rows = 1_000_000.0;
-                plan.root.facts_mut().access_rows.as_mut().unwrap().estimated_per_execution = Some(1_000_000.0);
+                crate::plan_fixture::edit(&mut plan, |plan| {
+                    plan.root.est_rows = 1_000_000.0;
+                    {
+                        plan.root.facts_mut().access_rows.as_mut().unwrap().estimated_per_execution = Some(1_000_000.0)
+                    };
+                });
             }
             "unused" => plan.facts_mut().parameter_context.as_mut().unwrap().uses.clear(),
             "same" => {
                 plan.facts_mut().parameter_context.as_mut().unwrap().parameters[0].comparison =
                     Comparison::SameRepresentation
             }
-            "parallel" => plan.root.facts_mut().parallel_threads = Some(2),
-            "serial-unknown" => plan.root.facts_mut().serial_execution_count = None,
-            "output-missing" => plan.root.act_rows = None,
-            "access-missing" => plan.root.facts_mut().access_rows.as_mut().unwrap().actual_total = None,
+            "parallel" => crate::plan_fixture::edit(&mut plan, |plan| plan.root.facts_mut().parallel_threads = Some(2)),
+            "serial-unknown" => {
+                crate::plan_fixture::edit(&mut plan, |plan| plan.root.facts_mut().serial_execution_count = None)
+            }
+            "output-missing" => crate::plan_fixture::edit(&mut plan, |plan| plan.root.act_rows = None),
+            "access-missing" => crate::plan_fixture::edit(&mut plan, |plan| {
+                plan.root.facts_mut().access_rows.as_mut().unwrap().actual_total = None
+            }),
             "wrong-node" => plan.facts_mut().parameter_context.as_mut().unwrap().uses[0].node_id = 99,
             "duplicate-node" => {
                 let mut copy = plan.root.clone();
                 copy.children.clear();
-                plan.root.children.push(copy);
+                let mut invalid = plan.portable().clone();
+                invalid.root.children.push(copy);
+                assert!(Plan::new(invalid).is_err());
+                continue;
             }
             "use-limit" => {
                 let context = plan.facts_mut().parameter_context.as_mut().unwrap();
                 context.uses.clear();
                 context.issues.push(PlanParameterIssue::UseLimit);
             }
-            "relational-input" => {
+            "relational-input" => crate::plan_fixture::edit(&mut plan, |plan| {
                 plan.root.facts_mut().relational_input = Some(culprit_core::plan_facts::RelationalInput {
                     kind: culprit_core::plan_facts::RelationalInputKind::Unknown,
                     provenance: culprit_core::plan_facts::RelationalInputProvenance::Unresolved,
                 })
-            }
+            }),
             _ => unreachable!(),
         }
         if let Some(insight) = context_insight(&plan) {

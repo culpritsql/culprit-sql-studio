@@ -71,7 +71,7 @@ fn render(cx: &Cx, case: TemporaryWork<'_>) -> Draft {
         Mechanism::Grouping | Mechanism::DuplicateRemoval => InsightArea::Index,
         _ => InsightArea::Query,
     };
-    let mut draft = Draft::new("temp-table-sort", area, impact.min(1.0), nodes);
+    let mut draft = Draft::new(MysqlPlanRule::TempTableSort.id(), area, impact.min(1.0), nodes);
     // A native strategy identifies intermediate work. Its presence does not prove harmful disk I/O or latency.
     draft.cap = Severity::Low;
     let count = format::count(case.rows);

@@ -1317,7 +1317,7 @@ fn jit_counters_do_not_prove_the_current_plan_or_a_bad_row_estimate_enabled_it()
             .plan
             .as_mut()
             .unwrap();
-        plan.total_cost = 250.0;
+        crate::plan_fixture::edit(plan, |plan| plan.total_cost = 250.0);
     });
     assert!(f.summary.contains("jit_above_cost is 100000 in Culprit's session"), "{}", f.summary);
     assert!(f.summary.contains("chosen at plan time"), "{}", f.summary);
@@ -1338,10 +1338,14 @@ fn mariadb_without_column_statistics_assumes_no_filtering() {
     let q = s.workload.as_mut().unwrap().queries.iter_mut().find(|q| q.plan.is_some()).unwrap();
     q.text = format!("SELECT * FROM `{}` WHERE `flavor` = ?", table.name);
     let plan = q.plan.as_mut().unwrap();
-    plan.root.object = Some(format!("`{}`.`{}`", table.schema, table.name));
-    plan.root.predicate = Some(format!("(`{}`.`{}`.`flavor` = 'x')", table.schema, table.name));
-    plan.root.props.insert("filtered".into(), "100".into());
-    plan.root.facts_mut().estimated_filtered_percent = Some(100.0);
+    crate::plan_fixture::edit(plan, |plan| {
+        plan.root.object = Some(format!("`{}`.`{}`", table.schema, table.name));
+        {
+            plan.root.predicate = Some(format!("(`{}`.`{}`.`flavor` = 'x')", table.schema, table.name))
+        };
+        plan.root.props.insert("filtered".into(), "100".into());
+        plan.root.facts_mut().estimated_filtered_percent = Some(100.0);
+    });
     s.histograms = Some(vec![]);
     let r = {
         let snapshot = s;
@@ -1652,14 +1656,19 @@ fn an_escalation_lists_the_writes_to_its_own_table() {
     let through = w.queries.iter_mut().find(|q| q.id == "9").unwrap();
     through.text = "UPDATE o SET [total] = @P1 FROM [shop].[orders] o JOIN [shop].[order_items] i ON i.[order_id] = o.[id] WHERE i.[id] = @P2".into();
     let plan = through.plan.as_mut().expect("the demo's plan reading order_items");
-    plan.root = culprit_core::PlanNode {
-        op: "Clustered Index Update".into(),
-        kind: culprit_core::NodeKind::Modify,
-        object: Some("[culprit_demo].[shop].[orders]".into()),
-        index: Some("pk_orders".into()),
-        children: vec![plan.root.clone()],
-        ..plan.root.clone()
-    };
+    let new_root = plan.nodes().into_iter().map(|node| node.id).max().unwrap() + 1;
+    crate::plan_fixture::edit(plan, |plan| {
+        plan.root = culprit_core::PlanNode {
+            id: new_root,
+            names: Default::default(),
+            op: "Clustered Index Update".into(),
+            kind: culprit_core::NodeKind::Modify,
+            object: Some("[culprit_demo].[shop].[orders]".into()),
+            index: Some("pk_orders".into()),
+            children: vec![plan.root.clone()],
+            ..plan.root.clone()
+        }
+    });
     let own = w.queries.iter_mut().find(|q| q.id == "5").unwrap();
     own.text = "UPDATE [shop].[order_items] SET [quantity] = @P1 WHERE [id] = @P2".into();
     own.plan = None;

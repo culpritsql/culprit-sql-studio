@@ -16,7 +16,7 @@ pub(super) fn workers_short(cx: &Cx) -> Vec<Draft> {
         })
         .take(1)
         .map(|(n, planned, launched)| {
-            let mut d = Draft::new("workers-short", InsightArea::Server, cx.subtree(n), vec![n.id]);
+            let mut d = Draft::new(PostgresPlanRule::WorkersShort.id(), InsightArea::Server, cx.subtree(n), vec![n.id]);
             d.subtree = true;
             d.cap = Severity::Medium;
             d.title = t!(
@@ -44,13 +44,15 @@ pub(super) fn heap_fetches(cx: &Cx) -> Vec<Draft> {
         .take(1)
         .map(|(n, fetches)| {
             let table = what(n);
-            let mut d = Draft::new("heap-fetches", InsightArea::Server, cx.share(n), vec![n.id]);
+            let mut d = Draft::new(PostgresPlanRule::HeapFetches.id(), InsightArea::Server, cx.share(n), vec![n.id]);
             d.cap = Severity::Medium;
             let leaf = table_leaf(&table);
             d.title = t!("insight.heap_fetches.title", table = &leaf, n = fetches, times = rows_text(fetches));
             d.detail = t!("insight.heap_fetches.detail");
             d.fix = t!("insight.heap_fetches.fix", table = &leaf);
-            d.fix_sql = Some(format!("VACUUM (ANALYZE) {};", cx.input.qualified(&table)));
+            d.fix_sql = actionable_relation(n)
+                .and_then(|name| cx.input.qualified(name))
+                .map(|target| format!("VACUUM (ANALYZE) {target};"));
             d.verify = t!("insight.heap_fetches.verify");
             d
         })
@@ -73,7 +75,8 @@ pub(super) fn jit(cx: &Cx) -> Vec<Draft> {
     // Execution Time includes the compiling. When compiling took at least as long as everything else, the compiled
     // code can't have won that back; below that it may have, and only a run without JIT can tell.
     let dominates = share.is_some_and(|s| s >= 0.5);
-    let mut d = Draft::new("jit", InsightArea::Server, share.unwrap_or(0.2), vec![cx.plan.root.id]);
+    let mut d =
+        Draft::new(PostgresPlanRule::Jit.id(), InsightArea::Server, share.unwrap_or(0.2), vec![cx.plan.root.id]);
     d.fixed_weight = share.is_none();
     d.cost_ms = Some(total);
     d.cap = if dominates { Severity::Medium } else { Severity::Low };

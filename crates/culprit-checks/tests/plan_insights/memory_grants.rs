@@ -11,30 +11,32 @@ fn estimated_desired_memory_stays_informational_even_for_an_expensive_high_share
     query.plan_history = None;
     query.plans.clear();
     let plan = query.plan.as_mut().unwrap();
-    plan.kind = PlanKind::Estimated;
+    crate::plan_fixture::edit(plan, |plan| plan.kind = PlanKind::Estimated);
     plan.facts = Default::default();
     plan.facts_mut().memory_desired_kb = Some(2_000_000.0);
-    plan.total_cost = 100.0;
-    plan.insights = None;
-    plan.root.kind = NodeKind::Sort;
-    plan.root.op = "Sort".into();
-    plan.root.est_rows = 2_000_000.0;
-    plan.root.act_rows = None;
-    plan.root.act_executions = None;
-    plan.root.act_time_ms = None;
-    plan.root.runtime = None;
-    plan.root.facts = Default::default();
-    plan.root.children.clear();
-    plan.root.warnings.clear();
-    plan.root.self_cost = 100.0;
-    plan.root.subtree_cost = 100.0;
+    crate::plan_fixture::edit(plan, |plan| {
+        plan.total_cost = 100.0;
+        plan.insights = None;
+        plan.root.kind = NodeKind::Sort;
+        plan.root.op = "Sort".into();
+        plan.root.est_rows = 2_000_000.0;
+        plan.root.act_rows = None;
+        plan.root.act_executions = None;
+        plan.root.act_time_ms = None;
+        plan.root.runtime = None;
+        plan.root.facts = Default::default();
+        plan.root.children.clear();
+        plan.root.warnings.clear();
+        plan.root.self_cost = 100.0;
+        plan.root.subtree_cost = 100.0;
+    });
     let roster = culprit_portable_roster::builtin_roster();
     let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
     let input = culprit_plans::insights::PlanInput::Resolved(view);
     assert!(input.does_real_work());
     let context = culprit_plans::insights::insights_in(input)
         .into_iter()
-        .find(|insight| insight.rule == "memory-grant")
+        .find(|insight| insight.rule == culprit_plans::insights::MssqlPlanRule::MemoryGrant.id())
         .expect("the plan viewer retains the estimated memory context");
     assert_eq!(context.severity, Severity::Low);
     assert_eq!(context.title, culprit_core::t!("insight.memory_grant.desired.title", size = "1.9 GB"));

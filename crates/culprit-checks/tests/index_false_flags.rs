@@ -359,9 +359,11 @@ fn the_advisor_adds_one_index_for_a_scan_and_the_request_that_serves_it() {
 fn the_advisor_adds_no_index_for_a_scan_a_rewrite_fixes() {
     let mut s = counted_for_ten_days(snapshot("postgres-demo.json"));
     let q = s.workload.as_mut().unwrap().queries.iter_mut().find(|q| q.id == "5308963031944094559").unwrap();
-    let scan = scan_node(q).expect("the scan");
-    scan.predicate = Some("(date_trunc('day'::text, orders.created_at) = $1)".into());
-    scan.table_rows = Some(1_999_995.0);
+    edit_scan(q, |scan| {
+        scan.predicate = Some("(date_trunc('day'::text, orders.created_at) = $1)".into());
+        scan.table_rows = Some(1_999_995.0);
+    })
+    .unwrap();
     let report = {
         let snapshot = s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
@@ -389,14 +391,14 @@ fn the_advisor_adds_no_index_for_a_scan_a_rewrite_fixes() {
     );
 }
 
-fn scan_node(q: &mut QueryStat) -> Option<&mut PlanNode> {
+fn edit_scan<R>(q: &mut QueryStat, edit: impl FnOnce(&mut PlanNode) -> R) -> Option<R> {
     fn find(node: &mut PlanNode) -> Option<&mut PlanNode> {
         if node.kind == NodeKind::Scan && node.object.is_some() {
             return Some(node);
         }
         node.children.iter_mut().find_map(find)
     }
-    find(&mut q.plan.as_mut()?.root)
+    crate::plan_fixture::edit(q.plan.as_mut()?, |plan| find(&mut plan.root).map(edit))
 }
 
 /// The PostgreSQL demo's events table, read in full 100 times a day for ten days.
@@ -414,10 +416,12 @@ fn full_reads_are_charged_to_the_statements_that_scan() {
     events_read_in_full(&mut s, 1000.0);
     let w = s.workload.as_mut().unwrap();
     let mut seek = w.queries.iter().find(|q| q.id == "2004611025554862962").unwrap().clone();
-    let node = scan_node(&mut seek).unwrap();
-    node.kind = NodeKind::Seek;
-    node.op = "Index Scan".into();
-    node.object = Some("public.events".into());
+    edit_scan(&mut seek, |node| {
+        node.kind = NodeKind::Seek;
+        node.op = "Index Scan".into();
+        node.object = Some("public.events".into());
+    })
+    .unwrap();
     seek.id = "seeks-events".into();
     seek.text = "SELECT kind FROM events WHERE id = $1".into();
     seek.total_time_ms = 400_000.0;
@@ -466,14 +470,16 @@ fn rows_returned_by_an_aggregate_say_nothing_about_the_filter() {
         q.text = text.into();
         q.rows = Some(rows_per_run * q.executions);
         q.logical_reads = Some(498_573.0 * q.executions);
-        let node = &mut q.plan.as_mut().unwrap().root;
-        let node = if node.object.is_some() { node } else { &mut node.children[0] };
-        node.kind = NodeKind::Scan;
-        node.op = "Table scan".into();
-        node.index = None;
-        node.predicate = Some("(shop.orders.created_at >= TIMESTAMP'2026-01-01 00:00:00')".into());
-        node.rows_read = Some(498_573.0);
-        node.est_rows = 448_716.0;
+        crate::plan_fixture::edit(q.plan.as_mut().unwrap(), |fixture| {
+            let node = &mut fixture.root;
+            let node = if node.object.is_some() { node } else { &mut node.children[0] };
+            node.kind = NodeKind::Scan;
+            node.op = "Table scan".into();
+            node.index = None;
+            node.predicate = Some("(shop.orders.created_at >= TIMESTAMP'2026-01-01 00:00:00')".into());
+            node.rows_read = Some(498_573.0);
+            node.est_rows = 448_716.0;
+        });
         {
             let snapshot = s;
             let roster =
@@ -497,8 +503,10 @@ fn rows_returned_by_an_aggregate_say_nothing_about_the_filter() {
 fn a_filter_with_or_gets_no_index_on_one_branch() {
     let mut s = counted_for_ten_days(snapshot("postgres-demo.json"));
     let q = s.workload.as_mut().unwrap().queries.iter_mut().find(|q| q.id == "5308963031944094559").unwrap();
-    scan_node(q).unwrap().predicate =
-        Some("((orders.customer_id = $1) OR ((orders.status)::text = 'open'::text))".into());
+    edit_scan(q, |node| {
+        node.predicate = Some("((orders.customer_id = $1) OR ((orders.status)::text = 'open'::text))".into())
+    })
+    .unwrap();
     let report = {
         let snapshot = s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
@@ -1096,7 +1104,7 @@ fn a_table_that_is_gone_gets_no_index() {
             q.last_seen = Some(end);
         }
         // The plan says how many rows the table had when it ran; the catalog no longer lists it.
-        scan_node(q).expect("the scan").table_rows = Some(1_999_995.0);
+        edit_scan(q, |node| node.table_rows = Some(1_999_995.0)).unwrap();
         s.tables.retain(|t| t.name != "orders");
         let report = {
             let snapshot = s;
@@ -1139,20 +1147,24 @@ fn sampled_limits_do_not_turn_returned_rows_into_filter_evidence() {
         q.logical_reads = Some(498_573.0 * q.executions);
         let plan = q.plan.as_mut().unwrap();
         if let Some(limit) = sample_limit {
-            plan.props.insert(culprit_plans::insights::LIMIT_ROWS.into(), limit.into());
+            crate::plan_fixture::edit(plan, |plan| {
+                plan.props.insert(culprit_plans::insights::LIMIT_ROWS.into(), limit.into())
+            });
             plan.facts_mut().sample_limit_rows = limit.parse().ok();
         }
-        let node = &mut plan.root;
-        let node = if node.object.is_some() { node } else { &mut node.children[0] };
-        node.kind = NodeKind::Scan;
-        node.op = "Table scan".into();
-        node.index = None;
-        node.predicate = Some("(shop.orders.promo_code = 'SPRING0')".into());
-        node.rows_read = Some(498_573.0);
-        // MySQL's fixed 10% for an equality it has no statistics for: a guess, not an estimate.
-        node.props.insert("filtered".into(), "10.00".into());
-        node.facts_mut().estimated_filtered_percent = Some(10.0);
-        node.est_rows = 49_857.0;
+        crate::plan_fixture::edit(plan, |fixture| {
+            let node = &mut fixture.root;
+            let node = if node.object.is_some() { node } else { &mut node.children[0] };
+            node.kind = NodeKind::Scan;
+            node.op = "Table scan".into();
+            node.index = None;
+            node.predicate = Some("(shop.orders.promo_code = 'SPRING0')".into());
+            node.rows_read = Some(498_573.0);
+            // MySQL's fixed 10% for an equality it has no statistics for: a guess, not an estimate.
+            node.props.insert("filtered".into(), "10.00".into());
+            node.facts_mut().estimated_filtered_percent = Some(10.0);
+            node.est_rows = 49_857.0;
+        });
         {
             let snapshot = s;
             let roster =
@@ -1192,11 +1204,13 @@ fn sampled_limits_do_not_turn_returned_rows_into_filter_evidence() {
     let mut actual = plant(&text("?"), 5.0, Some("50")).snapshot;
     let q = actual.workload.as_mut().unwrap().queries.iter_mut().find(|q| q.id == "c7b5ac9bb4bcecfe").unwrap();
     let plan = q.plan.as_mut().unwrap();
-    plan.kind = culprit_core::PlanKind::Actual;
-    let node = &mut plan.root;
-    let scan = if node.object.is_some() { node } else { &mut node.children[0] };
-    scan.act_rows = Some(5.0);
-    scan.act_executions = Some(1.0);
+    crate::plan_fixture::edit(plan, |plan| plan.kind = culprit_core::PlanKind::Actual);
+    crate::plan_fixture::edit(plan, |fixture| {
+        let node = &mut fixture.root;
+        let scan = if node.object.is_some() { node } else { &mut node.children[0] };
+        scan.act_rows = Some(5.0);
+        scan.act_executions = Some(1.0);
+    });
     let report = {
         let snapshot = actual;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
@@ -1224,7 +1238,7 @@ fn a_scan_of_a_table_that_is_gone_is_told_from_its_plan_in_the_past() {
         if gone {
             let q = w.queries.iter_mut().find(|q| q.id == id).unwrap();
             q.executions = 1.0;
-            scan_node(q).unwrap().table_rows = Some(1_000_000.0);
+            edit_scan(q, |node| node.table_rows = Some(1_000_000.0)).unwrap();
             s.tables.retain(|t| t.name != "order_items");
             s.indexes.retain(|i| i.table != "order_items");
         }
@@ -1265,8 +1279,9 @@ fn a_join_whose_plan_never_reads_the_child_by_the_key_is_not_the_foreign_keys() 
         let mut s = snapshot("postgres-demo.json");
         let w = s.workload.as_mut().unwrap();
         let mut q = w.queries.iter().find(|q| q.id == "-3722457391793582113").cloned().expect("a scan of order_items");
-        let scan = scan_node(&mut q).cloned().expect("its scan");
+        let scan = edit_scan(&mut q, |node| node.clone()).expect("its scan");
         let node = |op: &str, kind: NodeKind, object: Option<&str>, predicate: Option<&str>, children| PlanNode {
+            names: Default::default(),
             op: op.into(),
             kind,
             object: object.map(String::from),
@@ -1281,7 +1296,7 @@ fn a_join_whose_plan_never_reads_the_child_by_the_key_is_not_the_foreign_keys() 
         q.id = "planted-join".into();
         q.text = "SELECT count(*) FROM orders o JOIN order_items i ON i.order_id = o.id WHERE o.note LIKE $1".into();
         if with_plan {
-            q.plan.as_mut().unwrap().root = join;
+            crate::plan_fixture::edit(q.plan.as_mut().unwrap(), |plan| plan.root = join);
         } else {
             q.plan = None;
         }
@@ -1360,7 +1375,7 @@ fn a_plans_own_index_request_is_never_hidden() {
         n.predicate = None;
         n.children.iter_mut().for_each(unfilter);
     }
-    unfilter(&mut plan.root);
+    crate::plan_fixture::edit(&mut plan, |fixture| unfilter(&mut fixture.root));
     let report = {
         let snapshot = s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();

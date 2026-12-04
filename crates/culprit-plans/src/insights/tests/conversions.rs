@@ -28,7 +28,7 @@ fn converted_plan() -> Plan {
 fn concern(plan: &Plan) -> PlanInsight {
     insights_in(crate::fixture_plan_input(plan))
         .into_iter()
-        .find(|insight| insight.rule == "implicit-conversion")
+        .find(|insight| insight.rule == MssqlPlanRule::ImplicitConversion.id())
         .unwrap()
 }
 
@@ -36,9 +36,13 @@ fn concern(plan: &Plan) -> PlanInsight {
 fn node_only_native_conversion_warnings_keep_their_original_operator_and_verdict() {
     for issue in [culprit_core::PlanConversionIssue::SeekPlan, culprit_core::PlanConversionIssue::CardinalityEstimate] {
         let mut plan = converted_plan();
-        plan.root.children[0].predicate = None;
-        plan.root.children[1].seek_predicate = None;
-        plan.root.children[0].facts_mut().conversions = vec![warning(issue.clone(), CONVERSION)];
+        crate::plan_fixture::edit(&mut plan, |plan| {
+            plan.root.children[0].predicate = None;
+            plan.root.children[1].seek_predicate = None;
+            {
+                plan.root.children[0].facts_mut().conversions = vec![warning(issue.clone(), CONVERSION)]
+            };
+        });
         let evidence = conversion_evidence_in(crate::fixture_plan_input(&plan)).unwrap();
         assert_eq!(evidence.node().unwrap().id, 1);
         assert_eq!(evidence.expression(), CONVERSION);
@@ -54,8 +58,10 @@ fn node_only_native_conversion_warnings_keep_their_original_operator_and_verdict
 fn an_unrelated_costlier_converted_seek_cannot_downgrade_another_native_seek_warning() {
     let mut plan = converted_plan();
     plan.facts_mut().conversions = vec![warning(culprit_core::PlanConversionIssue::SeekPlan, CONVERSION)];
-    plan.root.children[1].facts_mut().conversions =
-        vec![warning(culprit_core::PlanConversionIssue::CardinalityEstimate, OTHER_CONVERSION)];
+    crate::plan_fixture::edit(&mut plan, |plan| {
+        plan.root.children[1].facts_mut().conversions =
+            vec![warning(culprit_core::PlanConversionIssue::CardinalityEstimate, OTHER_CONVERSION)]
+    });
     let evidence = conversion_evidence_in(crate::fixture_plan_input(&plan)).unwrap();
     assert!(evidence.blocks_seek());
     assert_eq!(evidence.node().unwrap().id, 1);
@@ -69,8 +75,10 @@ fn an_unrelated_costlier_converted_seek_cannot_downgrade_another_native_seek_war
 fn a_seek_that_owns_the_same_conversion_retains_seek_plan_without_an_estimate_or_harm_claim() {
     let mut plan = converted_plan();
     plan.facts_mut().conversions = vec![warning(culprit_core::PlanConversionIssue::SeekPlan, CONVERSION)];
-    plan.root.children[0].kind = NodeKind::Seek;
-    plan.root.children[0].op = "Index Seek".into();
+    crate::plan_fixture::edit(&mut plan, |plan| {
+        plan.root.children[0].kind = NodeKind::Seek;
+        plan.root.children[0].op = "Index Seek".into();
+    });
     let evidence = conversion_evidence_in(crate::fixture_plan_input(&plan)).unwrap();
     assert!(!evidence.blocks_seek());
     assert_eq!(evidence.node().unwrap().id, 1);
@@ -86,7 +94,7 @@ fn a_statement_conversion_with_ambiguous_native_owners_keeps_the_warning_without
     let mut duplicate = plan.root.children[0].clone();
     duplicate.id = 2;
     duplicate.kind = NodeKind::Seek;
-    plan.root.children[1] = duplicate;
+    crate::plan_fixture::edit(&mut plan, |plan| plan.root.children[1] = duplicate);
     let evidence = conversion_evidence_in(crate::fixture_plan_input(&plan)).unwrap();
     assert!(evidence.blocks_seek());
     assert!(evidence.node().is_none());
@@ -96,9 +104,13 @@ fn a_statement_conversion_with_ambiguous_native_owners_keeps_the_warning_without
 #[test]
 fn duplicate_native_node_ids_cannot_supply_an_operator_even_for_a_node_scoped_warning() {
     let mut plan = converted_plan();
-    plan.root.children[0].facts_mut().conversions =
-        vec![warning(culprit_core::PlanConversionIssue::SeekPlan, CONVERSION)];
-    plan.root.children[1].id = 1;
+    crate::plan_fixture::edit(&mut plan, |plan| {
+        {
+            plan.root.children[0].facts_mut().conversions =
+                vec![warning(culprit_core::PlanConversionIssue::SeekPlan, CONVERSION)]
+        };
+        plan.root.children[1].id = 1;
+    });
     let evidence = conversion_evidence_in(crate::fixture_plan_input(&plan)).unwrap();
     assert!(evidence.blocks_seek());
     assert!(evidence.node().is_none());
@@ -112,8 +124,10 @@ fn native_as_equivalence_binds_only_the_complete_canonical_reference() {
     {
         let mut plan = converted_plan();
         plan.facts_mut().conversions = vec![warning(culprit_core::PlanConversionIssue::SeekPlan, CONVERSION)];
-        plan.root.children[0].predicate =
-            Some(format!("CONVERT_IMPLICIT(nvarchar(64),[dbo].[Items].[name] AS {suffix},0)=[@p]"));
+        crate::plan_fixture::edit(&mut plan, |plan| {
+            plan.root.children[0].predicate =
+                Some(format!("CONVERT_IMPLICIT(nvarchar(64),[dbo].[Items].[name] AS {suffix},0)=[@p]"))
+        });
         let evidence = conversion_evidence_in(crate::fixture_plan_input(&plan)).unwrap();
         assert_eq!(evidence.node().map(|node| node.id), qualified.then_some(1), "{suffix}");
         assert!(evidence.blocks_seek());
@@ -125,12 +139,20 @@ fn scalar_only_conversions_cannot_supply_a_column_warning_or_operator() {
     let mut plan = converted_plan();
     let scalar = "CONVERT_IMPLICIT(nvarchar(64),[@p],0)";
     plan.facts_mut().conversions = vec![warning(culprit_core::PlanConversionIssue::SeekPlan, scalar)];
-    plan.root.children[0].facts_mut().conversions =
-        vec![warning(culprit_core::PlanConversionIssue::CardinalityEstimate, scalar)];
-    plan.root.children[0].predicate = Some(scalar.into());
-    plan.root.children[1].seek_predicate = None;
+    crate::plan_fixture::edit(&mut plan, |plan| {
+        {
+            plan.root.children[0].facts_mut().conversions =
+                vec![warning(culprit_core::PlanConversionIssue::CardinalityEstimate, scalar)]
+        };
+        plan.root.children[0].predicate = Some(scalar.into());
+        plan.root.children[1].seek_predicate = None;
+    });
     assert!(conversion_evidence_in(crate::fixture_plan_input(&plan)).is_none());
-    assert!(!insights_in(crate::fixture_plan_input(&plan)).iter().any(|insight| insight.rule == "implicit-conversion"));
+    assert!(
+        !insights_in(crate::fixture_plan_input(&plan))
+            .iter()
+            .any(|insight| insight.rule == MssqlPlanRule::ImplicitConversion.id())
+    );
 }
 
 #[test]
@@ -159,9 +181,13 @@ fn an_unrecognized_native_issue_does_not_become_a_cardinality_estimate_verdict()
 fn a_complete_but_foreign_native_as_reference_cannot_bind_an_unrelated_seek() {
     let mut plan = converted_plan();
     plan.facts_mut().conversions = vec![warning(culprit_core::PlanConversionIssue::SeekPlan, CONVERSION)];
-    plan.root.children[0].predicate = None;
-    plan.root.children[1].seek_predicate =
-        Some("CONVERT_IMPLICIT(nvarchar(64),[dbo].[Other].[name] AS [a].[name],0)=[@p]".into());
+    crate::plan_fixture::edit(&mut plan, |plan| {
+        plan.root.children[0].predicate = None;
+        {
+            plan.root.children[1].seek_predicate =
+                Some("CONVERT_IMPLICIT(nvarchar(64),[dbo].[Other].[name] AS [a].[name],0)=[@p]".into())
+        };
+    });
     let evidence = conversion_evidence_in(crate::fixture_plan_input(&plan)).unwrap();
     assert!(evidence.blocks_seek());
     assert!(evidence.node().is_none());
@@ -169,13 +195,11 @@ fn a_complete_but_foreign_native_as_reference_cannot_bind_an_unrelated_seek() {
 }
 
 #[test]
-fn a_legacy_condition_with_duplicate_ids_keeps_its_conversion_without_an_operator_link() {
-    let mut plan = converted_plan();
-    plan.root.children[1].id = 1;
-    let evidence = conversion_evidence_in(crate::fixture_plan_input(&plan)).unwrap();
-    assert_eq!(evidence.effect(), ConversionEffect::PerRow);
-    assert!(evidence.node().is_none());
-    assert!(concern(&plan).nodes.is_empty());
+fn ambiguous_operator_ids_are_rejected_before_binding_conversion_evidence() {
+    let plan = converted_plan();
+    let mut invalid = plan.portable().clone();
+    invalid.root.children[1].id = invalid.root.children[0].id;
+    assert!(Plan::new(invalid).is_err());
 }
 
 #[test]
@@ -183,8 +207,10 @@ fn a_scalar_native_warning_does_not_lend_its_issue_to_an_unrelated_per_row_conve
     let mut plan = converted_plan();
     let scalar = "CONVERT_IMPLICIT(nvarchar(64),[@p],0)";
     plan.facts_mut().conversions = vec![warning(culprit_core::PlanConversionIssue::SeekPlan, scalar)];
-    plan.warnings.push(PlanWarning::ImplicitConversion);
-    plan.root.children[0].predicate = Some(scalar.into());
+    crate::plan_fixture::edit(&mut plan, |plan| {
+        plan.warnings.push(PlanWarning::ImplicitConversion);
+        plan.root.children[0].predicate = Some(scalar.into());
+    });
     let evidence = conversion_evidence_in(crate::fixture_plan_input(&plan)).unwrap();
     assert_eq!(evidence.effect(), ConversionEffect::PerRow);
     assert_eq!(evidence.node().unwrap().id, 2);

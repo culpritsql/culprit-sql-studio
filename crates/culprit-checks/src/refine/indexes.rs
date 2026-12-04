@@ -85,8 +85,14 @@ fn decide_in(
                     .iter()
                     .map(|r| {
                         let plan = support::check_query_plan(w.query(&r.id)?, plans)?.wire();
-                        let hint = plan.index_hints.iter().find(|h| same_table(s, &h.table, &f.subject.name))?;
-                        hint.equality.iter().chain(&hint.inequality).next().map(|k| normal(k))
+                        let hint = plan.index_hints.iter().find(|h| {
+                            h.target.as_ref().and_then(|name| crate::indexes::relation_target(s, name)).is_some_and(
+                                |(schema, relation)| {
+                                    f.subject.name.eq_ignore_ascii_case(&format!("{schema}.{relation}"))
+                                },
+                            )
+                        })?;
+                        hint.equality.iter().chain(&hint.inequality).next().map(|k| normal(k.as_str()))
                     })
                     .collect();
                 leads

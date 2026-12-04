@@ -7,13 +7,15 @@ use culprit_core::{
 
 fn plan() -> Plan {
     let mut p = base_plan();
-    p.kind = culprit_core::PlanKind::Actual;
+    crate::plan_fixture::edit(&mut p, |p| p.kind = culprit_core::PlanKind::Actual);
     p.facts = PlanFacts::default();
-    p.props.clear();
-    p.root = scan();
-    p.root.act_rows = Some(10.0);
-    p.root.act_executions = Some(1.0);
-    p.root.act_time_ms = Some(20.0);
+    crate::plan_fixture::edit(&mut p, |p| {
+        p.props.clear();
+        p.root = scan();
+        p.root.act_rows = Some(10.0);
+        p.root.act_executions = Some(1.0);
+        p.root.act_time_ms = Some(20.0);
+    });
     p
 }
 
@@ -30,30 +32,46 @@ fn facts_json<T: Default + serde::Serialize>(fields: serde_json::Value) -> serde
 fn statement_facts_drive_actuals_and_memory_advice_without_display_properties() {
     let mut p = plan();
     // What the engine's display says is for reading: it drives no calculation.
-    p.props.insert("MemoryGrantedKB".into(), "1024000".into());
-    p.props.insert("MemoryMaxUsedKB".into(), "1".into());
-    p.props.insert("ElapsedMs".into(), "999".into());
-    assert!(!crate::insights::insights_in(crate::fixture_plan_input(&p)).iter().any(|i| i.rule == "memory-grant"));
+    crate::plan_fixture::edit(&mut p, |p| {
+        p.props.insert("MemoryGrantedKB".into(), "1024000".into());
+        p.props.insert("MemoryMaxUsedKB".into(), "1".into());
+        p.props.insert("ElapsedMs".into(), "999".into());
+    });
+    assert!(
+        !crate::insights::insights_in(crate::fixture_plan_input(&p))
+            .iter()
+            .any(|i| i.rule == crate::insights::MssqlPlanRule::MemoryGrant.id())
+    );
     *p.facts_mut() = PlanFacts { elapsed_ms: Some(0.0), memory_granted_kb: Some(1024000.0), ..Default::default() };
     let summary = culprit_core::actual::actual_summary_in(crate::fixture_plan(&p)).unwrap();
     assert_eq!((summary.elapsed_ms, summary.memory_used_kb), (Some(0.0), None));
     assert!(
-        !crate::insights::insights_in(crate::fixture_plan_input(&p)).iter().any(|i| i.rule == "memory-grant"),
+        !crate::insights::insights_in(crate::fixture_plan_input(&p))
+            .iter()
+            .any(|i| i.rule == crate::insights::MssqlPlanRule::MemoryGrant.id()),
         "unknown use is not zero use"
     );
     p.facts_mut().memory_max_used_kb = Some(0.0);
-    assert!(crate::insights::insights_in(crate::fixture_plan_input(&p)).iter().any(|i| i.rule == "memory-grant"));
-    p.props.clear();
+    assert!(
+        crate::insights::insights_in(crate::fixture_plan_input(&p))
+            .iter()
+            .any(|i| i.rule == crate::insights::MssqlPlanRule::MemoryGrant.id())
+    );
+    crate::plan_fixture::edit(&mut p, |p| p.props.clear());
     let reread: Plan = serde_json::from_value(serde_json::to_value(&p).unwrap()).unwrap();
     let summary = culprit_core::actual::actual_summary_in(crate::fixture_plan(&reread)).unwrap();
     assert_eq!((summary.elapsed_ms, summary.memory_used_kb), (Some(0.0), Some(0.0)));
-    assert!(crate::insights::insights_in(crate::fixture_plan_input(&reread)).iter().any(|i| i.rule == "memory-grant"));
+    assert!(
+        crate::insights::insights_in(crate::fixture_plan_input(&reread))
+            .iter()
+            .any(|i| i.rule == crate::insights::MssqlPlanRule::MemoryGrant.id())
+    );
 }
 
 #[test]
 fn invalid_imported_numbers_become_unknown_and_do_not_revive_legacy_properties() {
     let mut p = plan();
-    p.props.insert("MemoryMaxUsedKB".into(), "0".into());
+    crate::plan_fixture::edit(&mut p, |p| p.props.insert("MemoryMaxUsedKB".into(), "0".into()));
     let mut value = serde_json::to_value(&p).unwrap();
     value["facts"] = facts_json::<PlanFacts>(
         serde_json::json!({"memory_granted_kb": 1024000, "memory_max_used_kb": -1, "elapsed_ms": -1}),
@@ -69,24 +87,36 @@ fn invalid_imported_numbers_become_unknown_and_do_not_revive_legacy_properties()
     assert_eq!(p.root.facts().workers_launched, Some(0));
     assert_eq!(p.root.facts().hash_batches, None);
     // The portable decode can inspect both numeric controls. Only the plan's own fields proceed to advice.
-    p.root.facts_mut().workers_launched = None;
-    assert!(!crate::insights::insights_in(crate::fixture_plan_input(&p)).iter().any(|i| i.rule == "memory-grant"));
+    crate::plan_fixture::edit(&mut p, |p| p.root.facts_mut().workers_launched = None);
+    assert!(
+        !crate::insights::insights_in(crate::fixture_plan_input(&p))
+            .iter()
+            .any(|i| i.rule == crate::insights::MssqlPlanRule::MemoryGrant.id())
+    );
 }
 
 #[test]
 fn worker_advice_uses_typed_counts_and_explicit_unknowns_withdraw_stale_warnings() {
     let mut p = plan();
-    p.engine = ids::POSTGRES;
-    p.root.op = "Gather".into();
-    p.root.props.insert("Workers Planned".into(), "4".into());
-    p.root.props.insert("Workers Launched".into(), "4".into());
-    *p.root.facts_mut() = PlanNodeFacts { workers_planned: Some(4), workers_launched: Some(0), ..Default::default() };
+    crate::plan_fixture::edit(&mut p, |p| {
+        p.engine = ids::POSTGRES;
+        p.root.op = "Gather".into();
+        p.root.props.insert("Workers Planned".into(), "4".into());
+        p.root.props.insert("Workers Launched".into(), "4".into());
+        {
+            *p.root.facts_mut() =
+                PlanNodeFacts { workers_planned: Some(4), workers_launched: Some(0), ..Default::default() }
+        };
+    });
     let rules = |p: &Plan| {
-        crate::insights::insights_in(crate::fixture_plan_input(p)).into_iter().map(|i| i.rule).collect::<Vec<_>>()
+        crate::insights::insights_in(crate::fixture_plan_input(p))
+            .into_iter()
+            .map(|i| i.rule.to_string())
+            .collect::<Vec<_>>()
     };
     assert!(rules(&p).contains(&"workers-short".into()), "the typed count, not the display's");
     // An unknown launch count withdraws the warning, whatever the display says.
-    p.root.facts_mut().workers_launched = None;
+    crate::plan_fixture::edit(&mut p, |p| p.root.facts_mut().workers_launched = None);
     assert!(!rules(&p).contains(&"workers-short".into()));
 }
 
@@ -147,11 +177,15 @@ fn changed_columns_keep_schema_and_target_type_and_can_be_withdrawn() {
 #[test]
 fn conversion_context_resolves_native_aliases_and_refuses_aliases_shared_by_different_tables() {
     let mut p = plan();
-    p.root.object = Some("current.jobs".into());
-    p.root.facts = PlanNodeFacts { table_alias: Some("j".into()), ..Default::default() };
+    crate::plan_fixture::edit(&mut p, |p| {
+        p.root.object = Some("current.jobs".into());
+        {
+            p.root.facts = PlanNodeFacts { table_alias: Some("j".into()), ..Default::default() }
+        };
+    });
     let aliased = "CONVERT_IMPLICIT(nvarchar(64),[j].[name],0)=[@p1]";
     let physical = "CONVERT_IMPLICIT(nvarchar(64),[db].[current].[jobs].[name] as [j].[name],0)=[@p1]";
-    p.root.predicate = Some(physical.into());
+    crate::plan_fixture::edit(&mut p, |p| p.root.predicate = Some(physical.into()));
     p.facts = PlanFacts {
         conversions: vec![culprit_core::PlanConversion {
             issue: culprit_core::PlanConversionIssue::SeekPlan,
@@ -167,11 +201,11 @@ fn conversion_context_resolves_native_aliases_and_refuses_aliases_shared_by_diff
     let mut other = p.root.clone();
     other.object = Some("archive.jobs".into());
     other.children.clear();
-    p.root.children = vec![other];
+    crate::plan_fixture::edit(&mut p, |p| p.root.children = vec![other]);
     crate::insights::apply_changed_columns(&mut p, &[column]);
     assert_eq!(crate::insights::current_conversions(&p, aliased).len(), 1);
     assert!(crate::insights::current_conversions(&p, physical).is_empty());
-    p.root.children[0].object = None;
+    crate::plan_fixture::edit(&mut p, |p| p.root.children[0].object = None);
     crate::insights::apply_changed_columns(&mut p, &[]);
     assert_eq!(crate::insights::current_conversions(&p, physical)[0].0, "jobs.name");
     let quoted_as = "CONVERT_IMPLICIT(nvarchar(64),[db].[current].[jobs as old].[name],0)=[@p1]";
@@ -195,18 +229,24 @@ fn typed_fact_redaction_masks_values_and_preserves_measurements_and_original_evi
         generic_plan_reason: Some("Planned with `x = 123` and 'PLANTED_GENERIC'".into()),
         ..Default::default()
     };
-    p.root.facts = PlanNodeFacts {
-        conditions: vec!["value = N'PLANTED_CONDITION'".into()],
-        selectivity_guess: Some("For 'PLANTED_GUESS'".into()),
-        ..Default::default()
-    };
+    crate::plan_fixture::edit(&mut p, |p| {
+        p.root.facts = PlanNodeFacts {
+            conditions: vec!["value = N'PLANTED_CONDITION'".into()],
+            selectivity_guess: Some("For 'PLANTED_GUESS'".into()),
+            ..Default::default()
+        }
+    });
     let redacted = crate::redact_plan_in(crate::fixture_plan(&p));
     assert!(!serde_json::to_string(&redacted).unwrap().contains("PLANTED_"));
     assert_eq!(redacted.facts().elapsed_ms, Some(0.004));
     assert!(p.facts().compiled_parameters.as_ref().unwrap().contains("PLANTED_PARAMETER"));
     let mut postgres = plan();
-    postgres.engine = ids::POSTGRES;
-    postgres.root.facts_mut().join_filter = Some("value = 'PLANTED_JOIN'".into());
+    crate::plan_fixture::edit(&mut postgres, |postgres| {
+        postgres.engine = ids::POSTGRES;
+        {
+            postgres.root.facts_mut().join_filter = Some("value = 'PLANTED_JOIN'".into())
+        };
+    });
     let redacted = crate::redact_plan_in(crate::fixture_plan(&postgres));
     assert!(!redacted.root.facts().join_filter.as_deref().unwrap().contains("PLANTED_JOIN"));
 }
@@ -214,9 +254,15 @@ fn typed_fact_redaction_masks_values_and_preserves_measurements_and_original_evi
 #[test]
 fn redacting_plan_expressions_preserves_subplan_references_but_masks_lookalike_values() {
     let mut p = plan();
-    p.engine = ids::POSTGRES;
-    p.root.predicate = Some("value = 123 AND (SubPlan 12) AND label = 'SubPlan 456'".into());
-    p.root.facts = PlanNodeFacts { conditions: vec![p.root.predicate.clone().unwrap()], ..Default::default() };
+    crate::plan_fixture::edit(&mut p, |p| {
+        p.engine = ids::POSTGRES;
+        {
+            p.root.predicate = Some("value = 123 AND (SubPlan 12) AND label = 'SubPlan 456'".into())
+        };
+        {
+            p.root.facts = PlanNodeFacts { conditions: vec![p.root.predicate.clone().unwrap()], ..Default::default() }
+        };
+    });
     let redacted = crate::redact_plan_in(crate::fixture_plan(&p));
     let predicate = redacted.root.predicate.as_ref().unwrap();
     assert!(predicate.contains("(SubPlan 12)"));
@@ -227,9 +273,9 @@ fn redacting_plan_expressions_preserves_subplan_references_but_masks_lookalike_v
 #[test]
 fn row_width_uses_typed_evidence_without_reviving_stale_display_numbers() {
     let mut p = plan();
-    p.root.props.insert("AvgRowSize".into(), "8000".into());
+    crate::plan_fixture::edit(&mut p, |p| p.root.props.insert("AvgRowSize".into(), "8000".into()));
     assert_eq!(culprit_core::signals::plan_row_bytes(&p), None, "a display number is not evidence");
-    p.root.facts_mut().estimated_row_bytes = Some(64.0);
+    crate::plan_fixture::edit(&mut p, |p| p.root.facts_mut().estimated_row_bytes = Some(64.0));
     assert_eq!(culprit_core::signals::plan_row_bytes(&p), Some(64.0));
 }
 
@@ -238,7 +284,7 @@ fn refreshing_parallel_settings_withdraws_stale_context_and_keeps_valid_zero() {
     use crate::insights::{COST_THRESHOLD, DATABASE_MAXDOP, SERVER_MAXDOP, mark_parallel_settings};
     let mut p = plan();
     let owner = p.engine.clone();
-    p.props.insert(SERVER_MAXDOP.into(), "1".into());
+    crate::plan_fixture::edit(&mut p, |p| p.props.insert(SERVER_MAXDOP.into(), "1".into()));
     mark_parallel_settings(&mut p, &owner, &[(DATABASE_MAXDOP, "0".into()), (COST_THRESHOLD, "50".into())]);
     let foreign = if owner == ids::POSTGRES { ids::MSSQL } else { ids::POSTGRES };
     let before = serde_json::to_value(&p).unwrap();
@@ -258,7 +304,7 @@ fn refreshing_parallel_settings_withdraws_stale_context_and_keeps_valid_zero() {
 fn trigger_measurements_reject_invalid_time_and_invalid_call_counts() {
     use culprit_core::actual::TriggerTiming;
     let mut p = plan();
-    p.engine = ids::POSTGRES;
+    crate::plan_fixture::edit(&mut p, |p| p.engine = ids::POSTGRES);
     p.facts = PlanFacts {
         trigger_timings: vec![
             TriggerTiming { name: "audit".into(), relation: None, time_ms: 0.004, calls: Some(1.0) },
@@ -284,8 +330,8 @@ fn trigger_measurements_reject_invalid_time_and_invalid_call_counts() {
 }
 
 fn scan() -> PlanNode {
-    let mut n = base_plan().root;
-    n.kind = NodeKind::Scan;
+    let mut n = base_plan().root.clone();
+    crate::plan_fixture::edit(&mut n, |n| n.kind = NodeKind::Scan);
     n.op = "Table Scan".into();
     n.object = Some("shop.orders".into());
     n.act_rows = None;
@@ -297,7 +343,7 @@ fn scan() -> PlanNode {
     n.rows_read = Some(100.0);
     n.table_rows = Some(1000.0);
     n.children.clear();
-    n.props.clear();
+    crate::plan_fixture::edit(&mut n, |n| n.props.clear());
     n.facts = PlanNodeFacts::default();
     n
 }
@@ -369,12 +415,16 @@ fn execution_mode_facts_control_own_time_without_reading_display_labels() {
     root.facts = PlanNodeFacts { actual_execution_mode: Some(PlanExecutionMode::Batch), ..Default::default() };
     root.props.insert("ActualExecutionMode".into(), "Row".into());
     let mut p = base_plan();
-    p.kind = culprit_core::PlanKind::Actual;
-    p.root = root;
+    crate::plan_fixture::edit(&mut p, |p| {
+        p.kind = culprit_core::PlanKind::Actual;
+        p.root = root;
+    });
     assert_eq!(culprit_core::actual::self_times(&p).unwrap()[&1], 10.0);
-    p.root.facts_mut().actual_execution_mode = Some(PlanExecutionMode::Row);
-    p.root.facts_mut().estimated_execution_mode = Some(PlanExecutionMode::Batch);
-    p.root.props.insert("ActualExecutionMode".into(), "Batch".into());
+    crate::plan_fixture::edit(&mut p, |p| {
+        p.root.facts_mut().actual_execution_mode = Some(PlanExecutionMode::Row);
+        p.root.facts_mut().estimated_execution_mode = Some(PlanExecutionMode::Batch);
+        p.root.props.insert("ActualExecutionMode".into(), "Batch".into());
+    });
     assert_eq!(culprit_core::actual::self_times(&p).unwrap()[&1], 4.0);
 }
 
@@ -382,17 +432,23 @@ fn execution_mode_facts_control_own_time_without_reading_display_labels() {
 fn virtual_indexes_sample_limits_last_run_and_used_key_parts_follow_typed_facts() {
     let mut p = plan();
     // The display's values are for reading; the typed facts are what the plan is read by.
-    p.props.insert("LastRunAt".into(), "2026-01-01T00:00:00Z".into());
-    p.props.insert(crate::insights::LIMIT_ROWS.into(), "50".into());
-    p.props.insert("VirtualIndexes".into(), "hypo_orders_a, hypo_orders_b".into());
-    p.root.props.insert("used_key_parts".into(), "customer_id, created_at".into());
+    crate::plan_fixture::edit(&mut p, |p| {
+        p.props.insert("LastRunAt".into(), "2026-01-01T00:00:00Z".into());
+        p.props.insert(crate::insights::LIMIT_ROWS.into(), "50".into());
+        {
+            p.props.insert("VirtualIndexes".into(), "hypo_orders_a, hypo_orders_b".into())
+        };
+        {
+            p.root.props.insert("used_key_parts".into(), "customer_id, created_at".into())
+        };
+    });
     *p.facts_mut() = PlanFacts {
         last_run_at: Some("2026-02-01T12:00:00Z".into()),
         sample_limit_rows: Some(25.0),
         virtual_indexes: vec!["hypo_only".into()],
         ..Default::default()
     };
-    p.root.facts_mut().used_key_parts = vec!["status".into()];
+    crate::plan_fixture::edit(&mut p, |p| p.root.facts_mut().used_key_parts = vec!["status".into()]);
     assert_eq!(
         culprit_core::actual::actual_summary_in(crate::fixture_plan(&p)).unwrap().last_run_at.as_deref(),
         Some("2026-02-01T12:00:00Z")

@@ -4,23 +4,29 @@ use culprit_core::{NodeKind, PlanKind, actual::NodeRuntime, plan_facts::*};
 fn snapshot(kind: NodeKind, op: &str) -> Snapshot {
     let mut snapshot = crate::waits::snapshot_with(culprit_core::engine_ids::MSSQL);
     let mut plan = snapshot.queries().iter().find_map(|query| query.plan.clone()).unwrap();
-    plan.kind = PlanKind::Actual;
-    plan.warnings.clear();
+    crate::plan_fixture::edit(&mut plan, |plan| {
+        plan.kind = PlanKind::Actual;
+        plan.warnings.clear();
+    });
     plan.facts = Default::default();
     plan.facts.memory_requested_kb = Some(8192.0);
     plan.facts.memory_granted_kb = Some(512.0);
-    plan.root.id = 41;
-    plan.root.kind = kind;
-    plan.root.op = op.into();
-    plan.root.object = None;
-    plan.root.children.clear();
-    plan.root.warnings = vec![PlanWarning::Spill];
-    plan.root.facts = Default::default();
-    plan.root.est_rows = 10_000.0;
-    plan.root.act_rows = Some(10_000.0);
-    plan.root.est_executions = 1.0;
-    plan.root.act_executions = Some(1.0);
-    plan.root.runtime = Some(NodeRuntime { spill_pages: Some(640.0), ..Default::default() });
+    crate::plan_fixture::edit(&mut plan, |plan| {
+        plan.root.id = 41;
+        plan.root.kind = kind;
+        plan.root.op = op.into();
+        plan.root.object = None;
+        plan.root.children.clear();
+        plan.root.warnings = vec![PlanWarning::Spill];
+        plan.root.facts = Default::default();
+        plan.root.est_rows = 10_000.0;
+        plan.root.act_rows = Some(10_000.0);
+        plan.root.est_executions = 1.0;
+        plan.root.act_executions = Some(1.0);
+        {
+            plan.root.runtime = Some(NodeRuntime { spill_pages: Some(640.0), ..Default::default() })
+        };
+    });
     let mut query = crate::support::tests::sample();
     query.text = "SELECT id FROM dbo.orders".into();
     query.executions = 1000.0;
@@ -61,7 +67,7 @@ fn the_finding_reuses_qualified_native_spill_guidance_size_and_verification() {
         culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(view))
     }
     .into_iter()
-    .find(|insight| insight.rule == "spill")
+    .find(|insight| insight.rule == culprit_core::plan::PortablePlanRule::Spill.id())
     .unwrap();
     let finding = spill(&snapshot);
     assert!(finding.title.contains("5.0 MB"));
@@ -96,7 +102,7 @@ fn hash_spills_above_native_tvp_and_local_inputs_cannot_get_statistics_or_sort_c
         rows.runtime = None;
         rows.est_rows = 100.0;
         rows.facts.relational_input = Some(input);
-        plan.root.children.push(rows);
+        crate::plan_fixture::edit(plan, |plan| plan.root.children.push(rows));
         let finding = spill(&snapshot);
         assert!(finding.summary.contains("mismatch alone does not establish"));
         let fix = finding.fix.unwrap();
@@ -117,10 +123,12 @@ fn a_plan_only_warning_preserves_the_symptom_without_inventing_operator_cause_or
         let mut snapshot = snapshot(NodeKind::Other, "Unresolved operator");
         snapshot.server.engine = engine.clone();
         let plan = snapshot.workload.as_mut().unwrap().queries[0].plan.as_mut().unwrap();
-        plan.engine = engine.clone();
-        plan.root.warnings.clear();
-        plan.root.runtime = None;
-        plan.warnings = vec![PlanWarning::Spill];
+        crate::plan_fixture::edit(plan, |plan| {
+            plan.engine = engine.clone();
+            plan.root.warnings.clear();
+            plan.root.runtime = None;
+            plan.warnings = vec![PlanWarning::Spill];
+        });
         let finding = spill(&snapshot);
         assert!(finding.summary.contains("does not establish its size, elapsed cost or cause"));
         assert_eq!(finding.queries[0].plan_node, None);
@@ -139,7 +147,7 @@ fn the_selected_native_operator_cannot_borrow_another_spills_sort_advice() {
     sort.id = 42;
     sort.kind = NodeKind::Sort;
     sort.op = "Sort".into();
-    plan.root.children.push(sort);
+    crate::plan_fixture::edit(plan, |plan| plan.root.children.push(sort));
     let finding = spill(&snapshot);
     assert_eq!(finding.queries[0].plan_node, Some(41));
     assert!(finding.title.contains("Hash Match"));
@@ -189,10 +197,14 @@ fn healthy_unknown_estimated_and_runtime_free_feedback_cannot_become_a_spill_mec
         (PlanMemoryGrantFeedbackState::DisabledUnstable, true, PlanKind::Estimated),
     ] {
         let mut snapshot = snapshot(NodeKind::Sort, "Sort");
-        snapshot.workload.as_mut().unwrap().queries[0].plan.as_mut().unwrap().kind = kind;
+        crate::plan_fixture::edit(snapshot.workload.as_mut().unwrap().queries[0].plan.as_mut().unwrap(), |plan| {
+            plan.kind = kind
+        });
         let baseline = spill(&snapshot);
         let plan = snapshot.workload.as_mut().unwrap().queries[0].plan.as_mut().unwrap();
-        plan.props.insert("IsMemoryGrantFeedbackAdjusted".into(), "No: Feedback disabled".into());
+        crate::plan_fixture::edit(plan, |plan| {
+            plan.props.insert("IsMemoryGrantFeedbackAdjusted".into(), "No: Feedback disabled".into())
+        });
         plan.facts.memory_grant_feedback = Some(PlanMemoryGrantFeedback {
             state,
             previous_grant_kb: Some("8192".into()),

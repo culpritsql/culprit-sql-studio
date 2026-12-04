@@ -16,7 +16,7 @@ pub(super) fn spilled_bytes(n: &PlanNode) -> Option<f64> {
 pub(super) fn spill(cx: &Cx) -> Vec<Draft> {
     let mut out = Vec::new();
     for n in cx.nodes.iter().filter(|n| n.facts().exchange_spill == Some(true)) {
-        let mut d = Draft::new("spill", InsightArea::Parallelism, cx.share(n), vec![n.id]);
+        let mut d = Draft::new(PortablePlanRule::Spill.id(), InsightArea::Parallelism, cx.share(n), vec![n.id]);
         d.title = match spilled_bytes(n) {
             Some(b) => t!("insight.spill.exchange.title_size", op = &n.op, size = format::bytes(b)),
             None => t!("insight.spill.exchange.title", op = &n.op),
@@ -29,7 +29,7 @@ pub(super) fn spill(cx: &Cx) -> Vec<Draft> {
     // The shared misestimate threshold establishes an observed mismatch, not the spill's cause.
     let misestimated: HashMap<u32, f64> = cx.plan.root.misestimates().into_iter().collect();
     for n in cx.nodes.iter().filter(|n| n.warnings.contains(&PlanWarning::Spill)) {
-        let mut d = Draft::new("spill", InsightArea::Memory, cx.share(n), vec![n.id]);
+        let mut d = Draft::new(PortablePlanRule::Spill.id(), InsightArea::Memory, cx.share(n), vec![n.id]);
         // Native spill size describes temporary work; it does not measure elapsed cost.
         match spilled_bytes(n) {
             Some(bytes) if bytes < SPILL_MATERIAL_BYTES => d.cap = Severity::Low,
@@ -185,7 +185,8 @@ pub(super) fn parallelism_blocked(cx: &Cx) -> Vec<Draft> {
     } else {
         Maxdop::Unknown
     };
-    let mut d = Draft::new("parallelism-blocked", InsightArea::Parallelism, 0.1, vec![cx.plan.root.id]);
+    let mut d =
+        Draft::new(MssqlPlanRule::ParallelismBlocked.id(), InsightArea::Parallelism, 0.1, vec![cx.plan.root.id]);
     d.fixed_weight = true;
     d.subtree = true;
     d.cap = if cost >= COMMON_THRESHOLD { Severity::Medium } else { Severity::Low };
@@ -260,7 +261,8 @@ pub(super) fn parallel_skew(cx: &Cx) -> Vec<Draft> {
         }
         // Skew costs time only in proportion to the work involved, and a TOP makes uneven threads normal.
         let has_top = cx.nodes.iter().any(|x| x.op == "Top" || x.op == "Limit");
-        let mut d = Draft::new("parallel-skew", InsightArea::Parallelism, cx.share(n) * 0.3, vec![n.id]);
+        let mut d =
+            Draft::new(PortablePlanRule::ParallelSkew.id(), InsightArea::Parallelism, cx.share(n) * 0.3, vec![n.id]);
         d.cap = if has_top || total < 100_000.0 { Severity::Low } else { Severity::Medium };
         let (workers, share) = (format::digits(workers.to_string()), format::percent(max / total));
         if rows.unit == ParallelWorkerUnit::Processes {

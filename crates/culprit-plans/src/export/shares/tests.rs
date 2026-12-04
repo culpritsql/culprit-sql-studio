@@ -11,15 +11,33 @@ fn plan(engine: EngineId, cost: f64) -> Plan {
         None,
     )
     .unwrap();
-    plan.engine = engine;
-    plan.total_cost = cost;
-    plan.root.subtree_cost = cost;
-    plan.root.self_cost = cost;
-    plan.root.kind = NodeKind::Seek;
-    plan.root.op = "Index Seek".into();
-    plan.root.table_rows = None;
-    plan.root.est_rows = 1.0;
-    plan.root.est_executions = 1.0;
+    crate::plan_fixture::edit(&mut plan, |plan| {
+        plan.engine = engine;
+    });
+    crate::plan_fixture::edit(&mut plan, |plan| {
+        plan.total_cost = cost;
+    });
+    crate::plan_fixture::edit(&mut plan, |plan| {
+        plan.root.subtree_cost = cost;
+    });
+    crate::plan_fixture::edit(&mut plan, |plan| {
+        plan.root.self_cost = cost;
+    });
+    crate::plan_fixture::edit(&mut plan, |plan| {
+        plan.root.kind = NodeKind::Seek;
+    });
+    crate::plan_fixture::edit(&mut plan, |plan| {
+        plan.root.op = "Index Seek".into();
+    });
+    crate::plan_fixture::edit(&mut plan, |plan| {
+        plan.root.table_rows = None;
+    });
+    crate::plan_fixture::edit(&mut plan, |plan| {
+        plan.root.est_rows = 1.0;
+    });
+    crate::plan_fixture::edit(&mut plan, |plan| {
+        plan.root.est_executions = 1.0;
+    });
     plan
 }
 fn runs() -> PlanRunContext {
@@ -50,7 +68,7 @@ fn uncosted_native_steps_keep_singular_plural_and_detail_wording() {
         sort.detail = Some("using `filesort`".into());
         sort.self_cost = 0.0;
         sort.subtree_cost = 0.0;
-        plan.root.children.push(sort);
+        crate::plan_fixture::edit(&mut plan, |plan| plan.root.children.push(sort));
         assert_eq!(
             no_share_reason_for(crate::fixture_plan_input(&plan), &plan.root, None).unwrap(),
             "`Sort` (using filesort) has no cost of its own in the plan, so no share is given."
@@ -60,7 +78,7 @@ fn uncosted_native_steps_keep_singular_plural_and_detail_wording() {
         aggregate.kind = NodeKind::Aggregate;
         aggregate.op = "Aggregate".into();
         aggregate.detail = None;
-        plan.root.children.push(aggregate);
+        crate::plan_fixture::edit(&mut plan, |plan| plan.root.children.push(aggregate));
         assert_eq!(
             shares_note_for(crate::fixture_plan_input(&plan), None).unwrap(),
             "`Sort` (using filesort) and `Aggregate` have no cost of their own in the plan, so no share is given."
@@ -72,7 +90,9 @@ fn uncosted_native_steps_keep_singular_plural_and_detail_wording() {
 fn native_guess_rows_and_repeated_inner_runs_keep_distinct_explanations() {
     culprit_core::i18n::scope("en", || {
         let mut plan = plan(ids::MSSQL, 1.0);
-        plan.root.facts_mut().selectivity_guess = Some("captured default estimate".into());
+        crate::plan_fixture::edit(&mut plan, |plan| {
+            plan.root.facts_mut().selectivity_guess = Some("captured default estimate".into())
+        });
         assert_eq!(
             no_share_reason_for(crate::fixture_plan_input(&plan), &plan.root, None).unwrap(),
             "The rows it works on rest on the planner's default guess for a parameter, not on the table's statistics, so no share is given."
@@ -86,10 +106,12 @@ fn native_guess_rows_and_repeated_inner_runs_keep_distinct_explanations() {
         let mut inner = plan.root.clone();
         inner.id = 2;
         inner.facts_mut().selectivity_guess = None;
-        plan.root.facts_mut().selectivity_guess = None;
-        plan.root.op = "Nested Loops".into();
-        plan.root.kind = NodeKind::Join;
-        plan.root.children = vec![outer, inner];
+        crate::plan_fixture::edit(&mut plan, |plan| {
+            plan.root.facts_mut().selectivity_guess = None;
+            plan.root.op = "Nested Loops".into();
+            plan.root.kind = NodeKind::Join;
+            plan.root.children = vec![outer, inner];
+        });
         assert_eq!(
             no_share_reason_for(crate::fixture_plan_input(&plan), &plan.root.children[1], None).unwrap(),
             "It runs once for each row of a step whose rows rest on the planner's default guess for a parameter, so how often it runs is that guess, and no share is given."
@@ -105,13 +127,15 @@ fn native_guess_rows_and_repeated_inner_runs_keep_distinct_explanations() {
 fn whole_read_grammar_uses_native_count_without_turning_rounded_decimals_or_compact_counts_into_one_row() {
     culprit_core::i18n::scope("en", || {
         let mut plan = plan(ids::POSTGRES, 1.0);
-        plan.root.op = "Seq Scan".into();
-        plan.root.kind = NodeKind::Scan;
-        plan.root.object = Some("public.items".into());
+        crate::plan_fixture::edit(&mut plan, |plan| {
+            plan.root.op = "Seq Scan".into();
+            plan.root.kind = NodeKind::Scan;
+            plan.root.object = Some("public.items".into());
+        });
         for (native, wording) in
             [(1.0, "1 row"), (2.0, "2 rows"), (0.96, "1.0 rows"), (1.04, "1.0 rows"), (1000.0, "1.0K rows")]
         {
-            plan.root.table_rows = Some(native);
+            crate::plan_fixture::edit(&mut plan, |plan| plan.root.table_rows = Some(native));
             assert_eq!(
                 whole_read_reason(&plan, &plan.root),
                 format!(
@@ -119,17 +143,17 @@ fn whole_read_grammar_uses_native_count_without_turning_rounded_decimals_or_comp
                 )
             );
         }
-        plan.root.table_rows = None;
+        crate::plan_fixture::edit(&mut plan, |plan| plan.root.table_rows = None);
         assert_eq!(
             whole_read_reason(&plan, &plan.root),
             "Its estimated cost (1.00) is too small for a share of it to say where the time goes, but `Seq Scan` reads all of public.items on every run."
         );
-        plan.root.object = None;
+        crate::plan_fixture::edit(&mut plan, |plan| plan.root.object = None);
         assert_eq!(
             whole_read_reason(&plan, &plan.root),
             "Its estimated cost (1.00) is too small for a share of it to say where the time goes, but `Seq Scan` reads all of its table on every run."
         );
-        plan.root.table_rows = Some(1.0);
+        crate::plan_fixture::edit(&mut plan, |plan| plan.root.table_rows = Some(1.0));
         assert_eq!(
             whole_read_reason(&plan, &plan.root),
             "Its estimated cost (1.00) is too small for a share of it to say where the time goes, but `Seq Scan` reads all 1 row of its table on every run."
@@ -148,7 +172,7 @@ fn row_misestimates_keep_returned_and_changed_rows_distinct_including_fractional
             "Its costs rest on an estimate of 1 row a run, and its runs return far more (50K rows a run), so no share of them is put on one step."
         );
         query.writes_rows = true;
-        plan.root.est_rows = 1.04;
+        crate::plan_fixture::edit(&mut plan, |plan| plan.root.est_rows = 1.04);
         assert_eq!(
             cheap_plan_reason(crate::fixture_plan_input(&plan), Some(&query)),
             "Its costs rest on an estimate of 1.0 rows a run, and its runs change far more (50K rows a run), so no share of them is put on one step."
@@ -194,7 +218,7 @@ fn unknown_calibration_no_own_cost_and_missing_counts_never_create_a_cost_share(
         step.self_cost = 0.0;
         step.id = 1;
         step.op = "Compute Scalar".into();
-        measured.root.children.push(step);
+        crate::plan_fixture::edit(&mut measured, |measured| measured.root.children.push(step));
         assert_eq!(
             no_share_reason_for(crate::fixture_plan_input(&measured), &measured.root.children[0], None).unwrap(),
             "`Compute Scalar` has no cost of its own in the plan, so no share is given."
@@ -205,9 +229,11 @@ fn unknown_calibration_no_own_cost_and_missing_counts_never_create_a_cost_share(
             "The plan as a whole is cheap, so no share of its cost is put on one step."
         );
         let mut unweighed = cheap;
-        unweighed.total_cost = 0.0;
-        unweighed.root.self_cost = 0.0;
-        unweighed.root.subtree_cost = 0.0;
+        crate::plan_fixture::edit(&mut unweighed, |unweighed| {
+            unweighed.total_cost = 0.0;
+            unweighed.root.self_cost = 0.0;
+            unweighed.root.subtree_cost = 0.0;
+        });
         assert!(shares_note_for(crate::fixture_plan_input(&unweighed), None).is_none());
     });
 }

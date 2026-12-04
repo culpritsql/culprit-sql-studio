@@ -11,13 +11,13 @@ use culprit_core::plan::NodeKind;
 use culprit_core::plan::{Plan, PlanNode};
 use culprit_core::sql::identifier_parts;
 
+use super::conditions;
 #[cfg(test)]
 use super::is_engine_system_object;
 use super::predicates::{column_reference, convert_calls, is_column_operand, same_type};
 #[cfg(any(test, feature = "telemetry"))]
 use super::relational_input_kind;
 use super::statistics_note;
-use super::{conditions, table_leaf};
 
 const STATISTICS_MAINTENANCE: &str = "Statistics maintenance";
 
@@ -77,10 +77,18 @@ pub fn mark_query_in(plan: &mut Plan, statement: &str, policy: culprit_core::Pla
 
 fn mark_query_for(plan: &mut Plan, statement: &str, owner: &EngineId) {
     plan.facts_mut().statistics_maintenance = None;
-    plan.props.remove(STATISTICS_MAINTENANCE);
+    plan.edit_portable(|plan| {
+        plan.props.remove(STATISTICS_MAINTENANCE);
+        Ok(())
+    })
+    .expect("updating display properties preserves the paired plan");
     if maintains_statistics(owner, statement) {
         plan.facts_mut().statistics_maintenance = Some("UPDATE STATISTICS".into());
-        plan.props.insert(STATISTICS_MAINTENANCE.into(), "UPDATE STATISTICS".into());
+        plan.edit_portable(|plan| {
+            plan.props.insert(STATISTICS_MAINTENANCE.into(), "UPDATE STATISTICS".into());
+            Ok(())
+        })
+        .expect("updating display properties preserves the paired plan");
     }
 }
 
@@ -90,24 +98,28 @@ pub(crate) fn mark_parallel_settings(plan: &mut Plan, settings_owner: &EngineId,
     if &plan.engine != settings_owner {
         return;
     }
-    use culprit_core::plan_facts::{count, nonnegative};
-    let facts = plan.facts_mut();
-    facts.cost_threshold_for_parallelism = None;
-    facts.server_maxdop = None;
-    facts.database_maxdop = None;
-    for key in [COST_THRESHOLD, SERVER_MAXDOP, DATABASE_MAXDOP] {
-        plan.props.remove(key);
-    }
-    for (key, value) in settings {
-        let number = value.trim().parse::<f64>().ok().and_then(nonnegative);
-        match *key {
-            COST_THRESHOLD => plan.facts_mut().cost_threshold_for_parallelism = number,
-            SERVER_MAXDOP => plan.facts_mut().server_maxdop = number.and_then(count),
-            DATABASE_MAXDOP => plan.facts_mut().database_maxdop = number.and_then(count),
-            _ => {}
+    plan.edit_portable(|plan| {
+        use culprit_core::plan_facts::{count, nonnegative};
+        let facts = &mut plan.facts;
+        facts.cost_threshold_for_parallelism = None;
+        facts.server_maxdop = None;
+        facts.database_maxdop = None;
+        for key in [COST_THRESHOLD, SERVER_MAXDOP, DATABASE_MAXDOP] {
+            plan.props.remove(key);
         }
-        plan.props.insert((*key).to_string(), value.clone());
-    }
+        for (key, value) in settings {
+            let number = value.trim().parse::<f64>().ok().and_then(nonnegative);
+            match *key {
+                COST_THRESHOLD => plan.facts.cost_threshold_for_parallelism = number,
+                SERVER_MAXDOP => plan.facts.server_maxdop = number.and_then(count),
+                DATABASE_MAXDOP => plan.facts.database_maxdop = number.and_then(count),
+                _ => {}
+            }
+            plan.props.insert((*key).to_string(), value.clone());
+        }
+        Ok(())
+    })
+    .expect("marking settings preserves the paired plan");
 }
 
 /// Match a name to one catalog candidate. Callers must reject multiple matches: an unqualified name does not
@@ -158,9 +170,10 @@ pub struct CatalogIndex<'a> {
 /// An empty index catalog supplies no table coverage. A listed table can have zero enabled indexes.
 #[cfg(feature = "telemetry")]
 struct CatalogContext<'a> {
+    pub database: &'a str,
     pub columns: &'a [CatalogColumn<'a>],
     pub tables: &'a [CatalogTable],
-    pub partition_parents: &'a HashMap<String, Option<String>>,
+    pub partition_parents: &'a HashMap<(String, String), Option<culprit_core::plan::PlanRelationName>>,
     pub table_kinds: &'a HashMap<String, Option<String>>,
     pub logical_rows: Option<&'a HashMap<String, Option<f64>>>,
     pub parallel_settings: Option<(&'a EngineId, &'a [(&'static str, String)])>,
@@ -175,12 +188,23 @@ fn apply_catalog_for(
     is_system_object: impl Fn(&str) -> bool + Copy,
 ) {
     apply_changed_columns_for(plan, context.columns, owner);
-    mark_partitions(&mut plan.root, context.partition_parents);
-    mark_table_kinds(&mut plan.root, context.table_kinds);
-    if let Some(rows) = context.logical_rows {
-        mark_logical_rows(&mut plan.root, rows);
-    }
-    mark_table_indexes_for(&mut plan.root, context.tables, context.stopped, true, is_system_object);
+    plan.edit_portable(|plan| {
+        mark_partitions(&mut plan.root, context.partition_parents, context.database);
+        mark_table_kinds(&mut plan.root, context.table_kinds);
+        if let Some(rows) = context.logical_rows {
+            mark_logical_rows(&mut plan.root, rows);
+        }
+        mark_table_indexes_for(
+            &mut plan.root,
+            context.tables,
+            context.stopped,
+            true,
+            Some(context.database),
+            is_system_object,
+        );
+        Ok(())
+    })
+    .expect("catalog enrichment preserves the paired plan");
     if let Some((settings_owner, settings)) = context.parallel_settings {
         mark_parallel_settings(plan, settings_owner, settings);
     }
@@ -210,10 +234,17 @@ fn apply_changed_columns_for(plan: &mut Plan, columns: &[CatalogColumn<'_>], own
             });
             let (Some(now), None) = (candidates.next(), candidates.next()) else { continue };
             if same_type(now.data_type, target) {
+                let (Ok(schema), Ok(table), Ok(column)) = (
+                    culprit_core::plan::SqlIdent::new(now.schema),
+                    culprit_core::plan::SqlIdent::new(now.table),
+                    culprit_core::plan::SqlIdent::new(now.name),
+                ) else {
+                    continue;
+                };
                 let fact = culprit_core::PlanChangedColumn {
-                    schema: Some(now.schema.to_string()),
-                    table: now.table.to_string(),
-                    column: now.name.to_string(),
+                    schema: Some(schema),
+                    table,
+                    column,
                     data_type: now.data_type.to_string(),
                 };
                 if !changed.contains(&fact) {
@@ -222,14 +253,22 @@ fn apply_changed_columns_for(plan: &mut Plan, columns: &[CatalogColumn<'_>], own
             }
         }
     }
-    plan.props.remove(CHANGED_SINCE_CAPTURE);
-    if !changed.is_empty() {
-        plan.props.insert(
-            CHANGED_SINCE_CAPTURE.into(),
-            changed.iter().map(|c| format!("{}.{} {}", c.table, c.column, c.data_type)).collect::<Vec<_>>().join("\n"),
-        );
-    }
-    plan.facts_mut().changed_columns = changed;
+    plan.edit_portable(|plan| {
+        plan.props.remove(CHANGED_SINCE_CAPTURE);
+        if !changed.is_empty() {
+            plan.props.insert(
+                CHANGED_SINCE_CAPTURE.into(),
+                changed
+                    .iter()
+                    .map(|c| format!("{}.{} {}", c.table.as_str(), c.column.as_str(), c.data_type))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            );
+        }
+        plan.facts.changed_columns = changed;
+        Ok(())
+    })
+    .expect("recording catalog columns preserves the paired plan");
 }
 
 #[cfg(feature = "telemetry")]
@@ -256,15 +295,24 @@ fn mark_table_kinds(node: &mut PlanNode, kinds: &HashMap<String, Option<String>>
 }
 
 #[cfg(feature = "telemetry")]
-fn mark_partitions(node: &mut PlanNode, parents: &HashMap<String, Option<String>>) {
-    node.facts_mut().partition_parent = None;
+fn mark_partitions(
+    node: &mut PlanNode,
+    parents: &HashMap<(String, String), Option<culprit_core::plan::PlanRelationName>>,
+    database: &str,
+) {
+    node.names.partition_parent = node.names.relation.as_ref().and_then(|name| {
+        let schema = name.schema.as_ref()?.as_str();
+        if name.catalog.as_ref().is_some_and(|catalog| catalog.as_str() != database) {
+            return None;
+        }
+        parents.get(&(schema.to_owned(), name.relation.as_str().to_owned()))?.clone()
+    });
     node.props.remove("Partition Of");
-    if let Some(parent) = node.object.as_deref().and_then(|name| parents.get(name)).and_then(Option::as_ref) {
-        node.facts_mut().partition_parent = Some(parent.clone());
-        node.props.insert("Partition Of".into(), parent.clone());
+    if let Some(parent) = &node.names.partition_parent {
+        node.props.insert("Partition Of".into(), super::relation_label(parent));
     }
     for child in &mut node.children {
-        mark_partitions(child, parents);
+        mark_partitions(child, parents, database);
     }
 }
 
@@ -283,7 +331,7 @@ pub struct CatalogTable {
 /// [`TABLE_GONE`]; not one the plan names without a schema (SQLite names a table by its alias) or a derived table.
 #[cfg(test)]
 pub fn mark_table_indexes(engine: EngineId, n: &mut PlanNode, tables: &[CatalogTable], stopped: bool) {
-    mark_table_indexes_for(n, tables, stopped, true, |object| is_engine_system_object(&engine, object));
+    mark_table_indexes_for(n, tables, stopped, true, None, |object| is_engine_system_object(&engine, object));
 }
 
 #[cfg(any(test, feature = "telemetry"))]
@@ -292,19 +340,20 @@ fn mark_table_indexes_for(
     tables: &[CatalogTable],
     stopped: bool,
     keep_native_keys: bool,
+    database: Option<&str>,
     is_system_object: impl Fn(&str) -> bool + Copy,
 ) {
     n.facts_mut().table_indexes = None;
     n.facts_mut().table_missing = None;
     n.props.remove(TABLE_INDEXES);
     n.props.remove(TABLE_GONE);
-    let object = if n.facts().table_kind.as_deref() == Some("timescale-chunk") {
-        n.facts().partition_parent.clone()
-    } else {
-        n.object.clone()
-    };
-    if let Some(object) = object.filter(|_| relational_input_kind(n).is_none() && !tables.is_empty()) {
-        let mut candidates = tables.iter().filter(|t| catalog_table_matches(&object, &t.schema, &t.name));
+    if let Some(name) = super::actionable_relation(n).filter(|name| {
+        name.catalog.as_ref().is_none_or(|part| Some(part.as_str()) == database)
+            && relational_input_kind(n).is_none()
+            && !tables.is_empty()
+    }) {
+        let object = super::relation_label(name);
+        let mut candidates = tables.iter().filter(|table| typed_catalog_match(name, &table.schema, &table.name));
         let first = candidates.next();
         if let (Some(table), None) = (first, candidates.next()) {
             if n.kind == NodeKind::Scan {
@@ -324,7 +373,8 @@ fn mark_table_indexes_for(
             }
         } else if first.is_none()
             && stopped
-            && identifier_parts(&object).is_some_and(|p| p.len() == 2)
+            && name.schema.is_some()
+            && name.catalog.is_none()
             && !object.starts_with('<')
             && !is_system_object(&object)
         {
@@ -333,7 +383,7 @@ fn mark_table_indexes_for(
         }
     }
     for child in &mut n.children {
-        mark_table_indexes_for(child, tables, stopped, keep_native_keys, is_system_object);
+        mark_table_indexes_for(child, tables, stopped, keep_native_keys, database, is_system_object);
     }
 }
 
@@ -352,16 +402,14 @@ fn apply_possible_keys_for(plan: &mut Plan, indexes: &[CatalogIndex<'_>], owner:
     fn walk(n: &mut PlanNode, indexes: &[CatalogIndex<'_>]) {
         n.facts_mut().possible_index_columns = None;
         n.props.remove(POSSIBLE_KEY_COLUMNS);
-        if let Some(object) = n.object.clone() {
+        if let Some(object) = n.names.relation.as_ref() {
             let described: Option<Vec<culprit_core::PlanIndexColumns>> = n
                 .facts()
                 .possible_index_names
                 .iter()
                 .map(|key| {
                     let mut found = indexes.iter().filter(|i| {
-                        i.enabled
-                            && i.name.eq_ignore_ascii_case(key)
-                            && catalog_table_matches(&object, i.schema, i.table)
+                        i.enabled && i.name.eq_ignore_ascii_case(key) && typed_catalog_match(object, i.schema, i.table)
                     });
                     let (Some(index), None) = (found.next(), found.next()) else { return None };
                     Some(culprit_core::PlanIndexColumns {
@@ -387,22 +435,28 @@ fn apply_possible_keys_for(plan: &mut Plan, indexes: &[CatalogIndex<'_>], owner:
             walk(child, indexes);
         }
     }
-    walk(&mut plan.root, indexes);
+    plan.edit_portable(|plan| {
+        crate::plan_fixture::edit(&mut plan, |fixture| walk(&mut fixture.root, indexes));
+        Ok(())
+    })
+    .expect("marking index keys preserves the paired plan");
 }
 
 pub fn apply_index_methods(node: &mut PlanNode, indexes: &[CatalogIndex<'_>]) {
     mark_index_kinds(node, indexes, None);
 }
 
-fn mark_index_kinds(n: &mut PlanNode, indexes: &[CatalogIndex<'_>], bitmap_table: Option<&str>) {
+fn mark_index_kinds(
+    n: &mut PlanNode,
+    indexes: &[CatalogIndex<'_>],
+    bitmap_table: Option<&culprit_core::plan::PlanRelationName>,
+) {
     n.facts_mut().index_method = None;
     n.props.remove(culprit_core::plan::INDEX_KIND);
-    let object = n.object.as_deref().or(bitmap_table);
-    if let Some(index_name) = n.index.as_deref() {
-        let index_name = table_leaf(index_name);
+    let object = n.names.relation.as_ref().or(bitmap_table);
+    if let Some(index_name) = n.names.index.as_ref().map(culprit_core::plan::SqlIdent::as_str) {
         let mut found = indexes.iter().filter(|i| {
-            i.name.eq_ignore_ascii_case(&index_name)
-                && object.is_none_or(|o| catalog_table_matches(o, i.schema, i.table))
+            i.name.eq_ignore_ascii_case(index_name) && object.is_none_or(|o| typed_catalog_match(o, i.schema, i.table))
         });
         if let (Some(index), None) = (found.next(), found.next())
             && !index.kind.is_empty()
@@ -411,10 +465,17 @@ fn mark_index_kinds(n: &mut PlanNode, indexes: &[CatalogIndex<'_>], bitmap_table
             n.props.insert(culprit_core::plan::INDEX_KIND.into(), index.kind.to_ascii_lowercase());
         }
     }
-    let object = n.object.clone().or_else(|| bitmap_table.map(str::to_string));
-    let inherited =
-        matches!(n.op.as_str(), "Bitmap Heap Scan" | "BitmapAnd" | "BitmapOr").then_some(object.as_deref()).flatten();
+    let object = n.names.relation.as_ref().or(bitmap_table);
+    let inherited = (n.facts().bitmap_operation.is_some()
+        || (n.kind == NodeKind::Lookup && n.names.relation.is_some()))
+    .then_some(object)
+    .flatten();
     for child in &mut n.children {
         mark_index_kinds(child, indexes, inherited);
     }
+}
+
+fn typed_catalog_match(name: &culprit_core::plan::PlanRelationName, schema: &str, table: &str) -> bool {
+    name.relation.as_str().eq_ignore_ascii_case(table)
+        && name.schema.as_ref().is_none_or(|part| part.as_str().eq_ignore_ascii_case(schema))
 }

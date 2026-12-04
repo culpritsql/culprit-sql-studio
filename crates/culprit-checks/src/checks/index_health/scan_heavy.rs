@@ -420,10 +420,12 @@ mod tests {
         query.id = "orders-read".into();
         query.text = "SELECT * FROM public.orders JOIN pg_class ON true WHERE customer_id = $1".into();
         let plan = query.plan.as_mut().unwrap();
-        plan.engine = culprit_core::engine_ids::YUGABYTE;
-        plan.root.kind = NodeKind::Scan;
-        plan.root.object = Some("public.orders".into());
-        plan.root.children.clear();
+        crate::plan_fixture::edit(plan, |plan| {
+            plan.engine = culprit_core::engine_ids::YUGABYTE;
+            plan.root.kind = NodeKind::Scan;
+            plan.root.object = Some("public.orders".into());
+            plan.root.children.clear();
+        });
         // Using the excluded engine's policy would classify this query as monitoring.
         assert!({
             let query: &culprit_core::QueryStat = &query;

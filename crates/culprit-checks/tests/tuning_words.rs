@@ -1133,8 +1133,12 @@ fn a_low_azure_score_gives_way_to_a_heavy_statement() {
         }
         let q = w.queries.iter_mut().find(|q| q.id == "777").unwrap();
         (q.logical_reads, q.rows) = (Some(1_500_000.0), Some(rows));
-        if let Some(seek) = q.plan.as_mut().and_then(|p| node_mut(&mut p.root, 2)) {
-            seek.est_rows = estimate;
+        if let Some(plan) = q.plan.as_mut() {
+            crate::plan_fixture::edit(plan, |plan| {
+                if let Some(seek) = node_mut(&mut plan.root, 2) {
+                    seek.est_rows = estimate;
+                }
+            });
         }
         advice(&s)
     };

@@ -19,7 +19,7 @@ pub(super) fn deep_pagination(cx: &Cx) -> Vec<Draft> {
         .copied()
         .find(|n| n.op.to_ascii_lowercase().starts_with("limit") || n.op == "Top")
         .unwrap_or(&cx.plan.root);
-    let mut d = Draft::new("deep-pagination", InsightArea::Query, cx.subtree(n), vec![n.id]);
+    let mut d = Draft::new(PortablePlanRule::DeepPagination.id(), InsightArea::Query, cx.subtree(n), vec![n.id]);
     d.subtree = true;
     d.cap = Severity::Medium;
     d.title = t!("insight.deep_pagination.title", n = offset, count = format::count(offset));
@@ -33,27 +33,36 @@ pub(super) fn partition_filtering(cx: &Cx) -> Vec<Draft> {
     if cx.engine() != ids::POSTGRES || cx.plan.kind != PlanKind::Actual {
         return vec![];
     }
-    let mut groups: std::collections::BTreeMap<String, Vec<&PlanNode>> = Default::default();
+    let mut groups: std::collections::BTreeMap<_, Vec<&PlanNode>> = Default::default();
     for n in &cx.nodes {
         if n.act_executions.is_some_and(|v| v > 0.0)
             && n.predicate.is_some()
             && n.act_rows.is_some()
-            && let Some(parent) = n.facts().partition_parent.as_ref()
+            && let Some(parent) = n.names.partition_parent.as_ref()
         {
-            groups.entry(parent.clone()).or_default().push(n);
+            groups.entry((parent.catalog.clone(), parent.schema.clone(), parent.relation.clone())).or_default().push(n);
         }
     }
     groups
         .into_iter()
-        .filter_map(|(parent, nodes)| {
-            let unique: std::collections::HashSet<_> = nodes.iter().filter_map(|n| n.object.as_deref()).collect();
+        .filter_map(|((catalog, schema, relation), nodes)| {
+            let parent = relation_label(&culprit_core::plan::PlanRelationName { catalog, schema, relation });
+            let unique: std::collections::HashSet<_> = nodes
+                .iter()
+                .filter_map(|n| n.names.relation.as_ref())
+                .map(|name| (&name.catalog, &name.schema, &name.relation))
+                .collect();
             let read: f64 = nodes.iter().map(|n| rows_read(n)).sum();
             let kept: f64 = nodes.iter().map(|n| rows_out(n)).sum();
             if unique.len() < 16 || read < 100_000.0 || kept / read.max(1.0) > INDEX_KEEPS_AT_MOST {
                 return None;
             }
-            let mut d =
-                Draft::new("partition-filtering", InsightArea::Query, 0.1, nodes.iter().map(|n| n.id).collect());
+            let mut d = Draft::new(
+                PostgresPlanRule::PartitionFiltering.id(),
+                InsightArea::Query,
+                0.1,
+                nodes.iter().map(|n| n.id).collect(),
+            );
             d.fixed_weight = true;
             d.cap = Severity::Low;
             d.title = t!(

@@ -58,8 +58,12 @@ impl<'a> ObservedTvpLoop<'a> {
         let input = what(self.outer);
         let inner = what(self.inner);
         let impact = (cx.subtree(self.inner) + cx.share(self.join)).min(1.0);
-        let mut draft =
-            Draft::new("nested-loops", InsightArea::Query, impact, vec![self.join.id, self.outer.id, self.inner.id]);
+        let mut draft = Draft::new(
+            culprit_core::plan::PortablePlanRule::NestedLoops.id(),
+            InsightArea::Query,
+            impact,
+            vec![self.join.id, self.outer.id, self.inner.id],
+        );
         draft.cap = Severity::Medium;
         draft.title = t!("insight.nested_loops.tvp.title", inner = &inner);
         let mut detail = vec![

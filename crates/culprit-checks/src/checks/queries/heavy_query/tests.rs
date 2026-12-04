@@ -4,6 +4,7 @@ use culprit_core::{PlanKind, Properties};
 
 fn node(id: u32, op: &str, kind: NodeKind, children: Vec<PlanNode>) -> PlanNode {
     PlanNode {
+        names: Default::default(),
         facts: Default::default(),
         id,
         op: op.into(),
@@ -49,7 +50,7 @@ fn apps_plan() -> Plan {
     (join.est_rows, join.self_cost, join.subtree_cost) = (11.0, 75.72, 281.6);
     let mut root = node(0, "Sort", NodeKind::Sort, vec![join]);
     (root.est_rows, root.self_cost, root.subtree_cost) = (11.0, 0.21, 286.19);
-    Plan {
+    culprit_core::Plan::new(culprit_core::PortablePlan {
         facts: Default::default(),
         view: None,
         engine: culprit_core::engine_ids::POSTGRES,
@@ -62,7 +63,8 @@ fn apps_plan() -> Plan {
         props: Properties::new(),
         raw: None,
         insights: None,
-    }
+    })
+    .unwrap()
 }
 
 const APPS_QUERY: &str = "SELECT a.id, a.name FROM apps a LEFT JOIN app_shares s ON s.app_id = a.id WHERE (a.owner_id = $1 OR s.email = $2) AND a.deleted_at IS NULL GROUP BY a.id, a.name ORDER BY a.name";
@@ -157,7 +159,7 @@ fn rewrite_observation_is_shared_without_premature_index_sql() {
     }
     .items
     .into_iter()
-    .find(|i| i.rule == "cross-table-or")
+    .find(|i| i.rule == culprit_core::plan::PortablePlanRule::CrossTableOr.id())
     .unwrap();
     assert_eq!(insight.area, culprit_plans::insights::InsightArea::Query);
     assert_eq!(insight.severity, Severity::Low);
@@ -198,21 +200,31 @@ fn rewrite_observation_is_shared_without_premature_index_sql() {
     assert!(advisor.notes.iter().any(|note| note.contains("Query rewrites to evaluate") && note.contains(&q.id)));
     // Larger tables keep the structural concern, without claiming that a rewrite has measured benefit.
     let mut large = p.clone();
-    large.root.children[0].children[1].children[0].table_rows = Some(6_285_000.0);
-    large.root.children[0].children[1].children[0].rows_read = Some(6_285_000.0);
-    large.root.children[0].children[1].children[0].est_rows = 5_880_000.0;
+    crate::plan_fixture::edit(&mut large, |large| {
+        {
+            large.root.children[0].children[1].children[0].table_rows = Some(6_285_000.0)
+        };
+        {
+            large.root.children[0].children[1].children[0].rows_read = Some(6_285_000.0)
+        };
+        {
+            large.root.children[0].children[1].children[0].est_rows = 5_880_000.0
+        };
+    });
     assert!(rewrite_for_fixture(&s, &q, &large).is_some());
     let mut without_rows = q.clone();
     without_rows.rows = None;
     let observation = rewrite_for_fixture(&s, &without_rows, &large).unwrap();
     assert!(!observation.fix.contains("statement returns"), "no invented row count");
     // Engine-owned objects are never candidates for a rewrite or index change.
-    for n in &mut large.root.children[0].children {
-        n.object = Some("pg_catalog.pg_class".into());
-        for c in &mut n.children {
-            c.object = Some("pg_catalog.pg_class".into());
+    crate::plan_fixture::edit(&mut large, |large| {
+        for n in &mut large.root.children[0].children {
+            n.object = Some("pg_catalog.pg_class".into());
+            for c in &mut n.children {
+                c.object = Some("pg_catalog.pg_class".into());
+            }
         }
-    }
+    });
     assert!(rewrite_for_fixture(&s, &q, &large).is_none());
 }
 
@@ -224,9 +236,11 @@ fn fetched_plan_requires_application_evidence_for_rewrite_advice() {
         "SELECT a.id FROM apps a JOIN pg_class s ON s.oid = a.id WHERE a.owner_id = $1 OR s.relname = $2".into();
     query.plan = None;
     let mut plan = apps_plan();
-    let join = &mut plan.root.children[0];
-    join.children[0].object = Some("pg_catalog.pg_class".into());
-    join.predicate = Some("(a.owner_id = $1 OR s.relname = $2)".into());
+    crate::plan_fixture::edit(&mut plan, |fixture| {
+        let join = &mut fixture.root.children[0];
+        join.children[0].object = Some("pg_catalog.pg_class".into());
+        join.predicate = Some("(a.owner_id = $1 OR s.relname = $2)".into());
+    });
 
     let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::POSTGRES]).unwrap();
     let owner = roster.require(&culprit_core::engine_ids::POSTGRES).unwrap();
@@ -237,11 +251,17 @@ fn fetched_plan_requires_application_evidence_for_rewrite_advice() {
         culprit_plans::insights::PlanInput::Resolved(view),
         Some(culprit_core::EngineAccess::admitted(owner)),
     );
-    assert!(!scoped.items.iter().any(|item| item.rule == "cross-table-or"));
+    assert!(!scoped.items.iter().any(|item| item.rule == culprit_core::plan::PortablePlanRule::CrossTableOr.id()));
 
     query.text = APPS_QUERY.into();
-    plan.root.children[0].children[0].object = Some("public.app_shares".into());
-    plan.root.children[0].predicate = Some("(((a.owner_id)::text = $1) OR ((s.email)::text = $2))".into());
+    crate::plan_fixture::edit(&mut plan, |plan| {
+        {
+            plan.root.children[0].children[0].object = Some("public.app_shares".into())
+        };
+        {
+            plan.root.children[0].predicate = Some("(((a.owner_id)::text = $1) OR ((s.email)::text = $2))".into())
+        };
+    });
     let view = culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap();
     let scoped = crate::query_plan_insights_in(
         &snapshot,
@@ -249,7 +269,7 @@ fn fetched_plan_requires_application_evidence_for_rewrite_advice() {
         culprit_plans::insights::PlanInput::Resolved(view),
         Some(culprit_core::EngineAccess::admitted(owner)),
     );
-    assert!(scoped.items.iter().any(|item| item.rule == "cross-table-or"));
+    assert!(scoped.items.iter().any(|item| item.rule == culprit_core::plan::PortablePlanRule::CrossTableOr.id()));
 }
 
 fn with_rewrite_query(mut snapshot: Snapshot, rows: Option<f64>) -> Snapshot {
@@ -283,7 +303,13 @@ fn replay_saved_input(
 fn rewrite_from_replay(report: &culprit_core::Report) -> &culprit_plans::insights::PlanInsight {
     let plan = report.snapshot.queries()[0].plan.as_ref().unwrap();
     assert_eq!(plan.engine, culprit_core::engine_ids::POSTGRES);
-    plan.insights.as_ref().unwrap().items.iter().find(|item| item.rule == "cross-table-or").unwrap()
+    plan.insights
+        .as_ref()
+        .unwrap()
+        .items
+        .iter()
+        .find(|item| item.rule == culprit_core::plan::PortablePlanRule::CrossTableOr.id())
+        .unwrap()
 }
 
 #[test]
@@ -341,7 +367,7 @@ fn a_read_that_locks_its_rows_is_a_locking_statement() {
     let mut q = postgres_demo().workload.unwrap().queries[0].clone();
     q.text = "SELECT id FROM orders WHERE id = $1".into();
     let mut plan = apps_plan();
-    plan.root.op = "LockRows".into();
+    crate::plan_fixture::edit(&mut plan, |plan| plan.root.op = "LockRows".into());
     q.plan = Some(plan);
     assert_eq!(kind_of(&q), StatementKind::Locking);
 }
@@ -382,7 +408,9 @@ fn a_whole_table_read_under_the_cost_bar_gets_the_scan_steps_advice() {
     let mut snapshot = postgres_demo();
     snapshot.indexes.push(index(&snapshot, "apps", "idx_apps_owner", &["owner_id"]));
     let mut plan = apps_plan();
-    (plan.total_cost, plan.root.subtree_cost) = (177.44, 177.44);
+    crate::plan_fixture::edit(&mut plan, |plan| {
+        (plan.total_cost, plan.root.subtree_cost) = (177.44, 177.44);
+    });
     let q = &mut snapshot.workload.as_mut().expect("workload").queries[0];
     q.text = APPS_QUERY.into();
     (q.mean_time_ms, q.executions) = (1.44, q.total_time_ms / 1.44);
@@ -411,7 +439,9 @@ fn a_plan_that_reads_a_whole_table_is_not_called_cheap() {
     // step reads a table in full, which costs more as the table grows.
     let snapshot = postgres_demo();
     let mut plan = apps_plan();
-    (plan.total_cost, plan.root.subtree_cost) = (100.0, 100.0);
+    crate::plan_fixture::edit(&mut plan, |plan| {
+        (plan.total_cost, plan.root.subtree_cost) = (100.0, 100.0);
+    });
     let mut q = snapshot.workload.as_ref().expect("workload").queries[0].clone();
     (q.mean_time_ms, q.logical_reads, q.rows) = (1.0, Some(20.0 * q.executions), Some(2.0 * q.executions));
     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
@@ -428,7 +458,7 @@ fn a_plan_that_reads_a_whole_table_is_not_called_cheap() {
         }
         n.children.iter_mut().for_each(seek);
     }
-    seek(&mut plan.root);
+    crate::plan_fixture::edit(&mut plan, |fixture| seek(&mut fixture.root));
     assert!(runs_cheaply(&plan));
 }
 
@@ -586,14 +616,16 @@ fn a_cheap_plan_run_often_is_decided_by_how_often_it_runs() {
     // A point lookup through indexes, a millisecond a run: no step of it is the lead, and the fix cuts runs.
     let s = postgres_demo();
     let mut plan = apps_plan();
-    (plan.total_cost, plan.root.subtree_cost) = (100.0, 100.0);
+    crate::plan_fixture::edit(&mut plan, |plan| {
+        (plan.total_cost, plan.root.subtree_cost) = (100.0, 100.0);
+    });
     fn seek(n: &mut PlanNode) {
         if n.kind == NodeKind::Scan {
             n.kind = NodeKind::Seek;
         }
         n.children.iter_mut().for_each(seek);
     }
-    seek(&mut plan.root);
+    crate::plan_fixture::edit(&mut plan, |fixture| seek(&mut fixture.root));
     let mut q = s.queries()[0].clone();
     q.text = "SELECT a.id, a.name FROM apps a WHERE a.owner_id = $1".into();
     (q.mean_time_ms, q.logical_reads, q.rows) = (1.0, Some(20.0 * q.executions), Some(2.0 * q.executions));
@@ -615,7 +647,9 @@ fn a_late_filter_rewrite_overrides_the_remedy_and_the_step() {
     (q.executions, q.rows, q.total_time_ms, q.mean_time_ms) = (1000.0, Some(2000.0), 1.0, 0.001);
     q.plan = Some(apps_plan());
     let case = decide(&s, &q);
-    assert!(matches!(&case.remedy, Remedy::Rewrite(i) if i.rule == "cross-table-or"));
+    assert!(
+        matches!(&case.remedy, Remedy::Rewrite(i) if i.rule == culprit_core::plan::PortablePlanRule::CrossTableOr.id())
+    );
     assert!(matches!(&case.verify, Verify::Quoted(line) if line.contains("rewritten query")));
     assert_eq!(case.plan_node, Some(7), "the scan of apps the OR across tables narrows");
     // Index work this small is not worth acting on: the rewrite is information.
@@ -687,9 +721,15 @@ fn point_lookup(looked_up: f64, cost: f64) -> Snapshot {
     (q.executions, q.mean_time_ms, q.total_time_ms, q.rows) = (3_000.0, 1.0, 3_000.0, Some(3_000.0));
     q.logical_reads = Some(6.2 * 3_000.0);
     let plan = q.plan.as_mut().expect("plan");
-    plan.warnings.clear();
-    plan.props.remove("PlanAffectingConvert");
-    (plan.total_cost, plan.root.subtree_cost, plan.root.self_cost) = (cost, cost, 0.0);
+    crate::plan_fixture::edit(plan, |plan| {
+        plan.warnings.clear();
+    });
+    crate::plan_fixture::edit(plan, |plan| {
+        plan.props.remove("PlanAffectingConvert");
+    });
+    crate::plan_fixture::edit(plan, |plan| {
+        (plan.total_cost, plan.root.subtree_cost, plan.root.self_cost) = (cost, cost, 0.0);
+    });
     let (seek, lookup) = plan.root.children.split_at_mut(1);
     let (seek, lookup) = (&mut seek[0], &mut lookup[0]);
     (seek.op, seek.kind, seek.predicate) = ("Index Seek".into(), NodeKind::Seek, None);
@@ -731,7 +771,7 @@ fn insert_plan_into(object: &str) -> Plan {
         serde_json::to_value(culprit_core::PlanNodeFacts::default()).unwrap(),
     );
     serde_json::from_value(serde_json::json!({
-        "engine": "postgres", "kind": "generic", "total_cost": 0.01, "warnings": [], "index_hints": [], "props": {},
+        "plan_version": 1, "engine": "postgres", "kind": "generic", "total_cost": 0.01, "warnings": [], "index_hints": [], "props": {},
         "facts": plan_facts,
         "root": {
             "id": 0, "op": "ModifyTable", "kind": "modify", "object": object, "detail": "Insert",
@@ -768,7 +808,7 @@ fn sort_plan(engine: culprit_core::EngineId, [sort, scan, group]: [f64; 3]) -> P
     let grouped = step(1, "Aggregate", "aggregate", None, group, scan, serde_json::json!([scanned]));
     let root = step(0, "Sort", "sort", None, sort, scan + group, serde_json::json!([grouped]));
     serde_json::from_value(serde_json::json!({
-        "engine": engine, "kind": "estimated", "total_cost": sort + scan + group, "warnings": [], "index_hints": [],
+        "plan_version": 1, "engine": engine, "kind": "estimated", "total_cost": sort + scan + group, "warnings": [], "index_hints": [],
         "props": {}, "facts": serde_json::to_value(culprit_core::PlanFacts::default()).unwrap(), "root": root
     }))
     .expect("plan")
@@ -1343,8 +1383,12 @@ fn lookups_for_nothing() -> Snapshot {
         q.text = "SELECT [id], [name] FROM [shop].[customers] WHERE [email] = @P1 AND [segment] = @P2".into();
         (q.logical_reads, q.rows) = (Some(750.0 * 3_000.0), Some(0.0));
         let plan = q.plan.as_mut().expect("plan");
-        plan.root.children[0].seek_predicate = Some("[email] = [@P1]".into());
-        plan.root.children[1].predicate = Some("[culprit_demo].[shop].[customers].[segment]=[@P2]".into());
+        crate::plan_fixture::edit(plan, |plan| {
+            plan.root.children[0].seek_predicate = Some("[email] = [@P1]".into());
+        });
+        crate::plan_fixture::edit(plan, |plan| {
+            plan.root.children[1].predicate = Some("[culprit_demo].[shop].[customers].[segment]=[@P2]".into());
+        });
     })
 }
 
@@ -1435,7 +1479,7 @@ fn idle_scenarios(add: &mut impl FnMut(&'static str, Snapshot, &str)) {
     add(
         "unknown-cause/locking-plan",
         pg_update_with("SELECT id FROM orders WHERE id = $1", |q| {
-            q.plan.as_mut().expect("plan").root.op = "LockRows".into();
+            crate::plan_fixture::edit(q.plan.as_mut().expect("plan"), |plan| plan.root.op = "LockRows".into());
         }),
         UPDATE_ID,
     );
@@ -1511,16 +1555,22 @@ fn lead_scenarios(add: &mut impl FnMut(&'static str, Snapshot, &str)) {
     add("lead/uncosted-temporary", mysql_demo(), "04cd7be9c366fadc");
     let grouping = |s: &mut Snapshot| {
         let plan = query_mut(s, "04cd7be9c366fadc").plan.as_mut().expect("plan");
-        plan.root.children[0].children[0].detail = None;
-        plan.root.self_cost = 1.0;
+        crate::plan_fixture::edit(plan, |plan| {
+            plan.root.children[0].children[0].detail = None;
+        });
+        crate::plan_fixture::edit(plan, |plan| {
+            plan.root.self_cost = 1.0;
+        });
     };
     let mut s = mysql_demo();
     grouping(&mut s);
     add("lead/uncosted-grouping-costliest", s, "04cd7be9c366fadc");
     let mut s = mysql_demo();
     let plan = query_mut(&mut s, "19bd4ff468839ea3").plan.as_mut().expect("plan");
-    (plan.root.children[0].kind, plan.root.children[0].op, plan.root.children[0].detail) =
-        (NodeKind::Spool, "Materialize".into(), None);
+    crate::plan_fixture::edit(plan, |plan| {
+        (plan.root.children[0].kind, plan.root.children[0].op, plan.root.children[0].detail) =
+            (NodeKind::Spool, "Materialize".into(), None);
+    });
     add("lead/uncosted-spool", s, "19bd4ff468839ea3");
     let mut s = postgres_demo();
     let plan = query_mut(&mut s, "5308963031944094559").plan.as_mut().expect("plan");
@@ -1538,21 +1588,25 @@ fn lead_scenarios(add: &mut impl FnMut(&'static str, Snapshot, &str)) {
         }
         n.children.iter_mut().for_each(|c| guess(c, id));
     }
-    guess(&mut plan.root, hot);
+    crate::plan_fixture::edit(plan, |plan| guess(&mut plan.root, hot));
     add("lead/step-costed-highest", s, "5308963031944094559");
     add("lead/lookups-looks-up", lookups_for_nothing(), "7");
     let mut s = lookups_for_nothing();
     s.server.engine = culprit_core::engine_ids::MYSQL;
-    query_mut(&mut s, "7").plan.as_mut().expect("plan").engine = culprit_core::engine_ids::MYSQL;
+    crate::plan_fixture::edit(query_mut(&mut s, "7").plan.as_mut().expect("plan"), |plan| {
+        plan.engine = culprit_core::engine_ids::MYSQL
+    });
     add("lead/lookups-rows-examined", s, "7");
     let mut s = lookups_for_nothing();
-    query_mut(&mut s, "7").plan.as_mut().expect("plan").root.children[0].est_rows = 3.0;
+    crate::plan_fixture::edit(query_mut(&mut s, "7").plan.as_mut().expect("plan"), |plan| {
+        plan.root.children[0].est_rows = 3.0
+    });
     add("lead/lookups-estimates-rows", s, "7");
     let mut s = lookups_for_nothing();
     let q = query_mut(&mut s, "7");
     q.rows = Some(900.0);
     let plan = q.plan.as_mut().expect("plan");
-    plan.root.children[0].predicate = plan.root.children[1].predicate.take();
+    crate::plan_fixture::edit(plan, |plan| plan.root.children[0].predicate = plan.root.children[1].predicate.take());
     add("lead/lookups-checks-less-than-a-row", s, "7");
     add(
         "lead/cheap-write",
@@ -1576,7 +1630,9 @@ fn lead_scenarios(add: &mut impl FnMut(&'static str, Snapshot, &str)) {
     let mut s = postgres_demo();
     s.indexes.push(index(&s, "apps", "idx_apps_owner", &["owner_id"]));
     let mut plan = apps_plan();
-    (plan.total_cost, plan.root.subtree_cost) = (177.44, 177.44);
+    crate::plan_fixture::edit(&mut plan, |plan| {
+        (plan.total_cost, plan.root.subtree_cost) = (177.44, 177.44);
+    });
     let q = &mut s.workload.as_mut().expect("workload").queries[0];
     q.text = APPS_QUERY.into();
     (q.mean_time_ms, q.executions) = (1.44, q.total_time_ms / 1.44);
@@ -1895,7 +1951,9 @@ fn other_scenarios() -> Vec<(&'static str, String)> {
     let narrowed = |predicate: Option<&str>| {
         let s = postgres_demo();
         let mut plan = apps_plan();
-        plan.root.children[0].predicate = predicate.map(str::to_string);
+        crate::plan_fixture::edit(&mut plan, |plan| {
+            plan.root.children[0].predicate = predicate.map(str::to_string);
+        });
         let mut q = s.workload.as_ref().expect("workload").queries[0].clone();
         q.text = "SELECT a.id, a.name FROM apps a LEFT JOIN app_shares s ON s.app_id = a.id WHERE a.deleted_at IS NULL ORDER BY a.name".into();
         q.rows = Some(2.0 * q.executions);
@@ -1942,9 +2000,15 @@ fn other_scenarios() -> Vec<(&'static str, String)> {
     q.text = APPS_QUERY.into();
     (q.executions, q.rows, q.total_time_ms, q.mean_time_ms) = (1000.0, None, 1.0, 0.001);
     let mut large = apps_plan();
-    large.root.children[0].children[1].children[0].table_rows = Some(6_285_000.0);
-    large.root.children[0].children[1].children[0].rows_read = Some(6_285_000.0);
-    large.root.children[0].children[1].children[0].est_rows = 5_880_000.0;
+    crate::plan_fixture::edit(&mut large, |large| {
+        large.root.children[0].children[1].children[0].table_rows = Some(6_285_000.0);
+    });
+    crate::plan_fixture::edit(&mut large, |large| {
+        large.root.children[0].children[1].children[0].rows_read = Some(6_285_000.0);
+    });
+    crate::plan_fixture::edit(&mut large, |large| {
+        large.root.children[0].children[1].children[0].est_rows = 5_880_000.0;
+    });
     let rewrite = rewrite_for_fixture(&s, &q, &large).expect("a rewrite");
     out.push((
         "rewrite/unmeasured",
@@ -3617,8 +3681,10 @@ fn refused_plan_whole_scan_matches_missing_plan() {
     let mut snapshot = postgres_demo();
     snapshot.indexes.push(index(&snapshot, "apps", "idx_apps_owner", &["owner_id"]));
     let mut plan = apps_plan();
-    (plan.total_cost, plan.root.subtree_cost) = (177.44, 177.44);
-    plan.engine = culprit_core::engine_ids::MYSQL;
+    crate::plan_fixture::edit(&mut plan, |plan| {
+        (plan.total_cost, plan.root.subtree_cost) = (177.44, 177.44);
+    });
+    crate::plan_fixture::edit(&mut plan, |plan| plan.engine = culprit_core::engine_ids::MYSQL);
     let q = &mut snapshot.workload.as_mut().unwrap().queries[0];
     q.text = APPS_QUERY.into();
     (q.mean_time_ms, q.executions) = (1.44, q.total_time_ms / 1.44);

@@ -8,7 +8,6 @@ use std::collections::{BTreeMap, HashMap};
 use crate::insights::{PlanInput, PlanInsights, PlanRunContext};
 
 mod current_type_schema;
-pub(crate) use current_type_schema::require_owner as require_showplan_fact_owner;
 mod page_server_io;
 pub use current_type_schema::explain_in as plan_type_schema_in;
 
@@ -93,7 +92,11 @@ pub fn with_insights_in(view: AdmittedPlanView<'_>, workload: &crate::insights::
         Some(culprit_core::plan_view::PlanMeasurementRef { query_id: row.id.clone(), plan_id: row.plan_id.clone() });
     Some(plan_view_in(
         PlanInput::Resolved(view),
-        PlanViewContext { measurement, runs: Some(workload.context()), insights: view.wire().insights.as_ref() },
+        PlanViewContext {
+            measurement,
+            runs: Some(workload.context()),
+            insights: Some(&crate::insights::reopen_insights(view)),
+        },
     ))
 }
 
@@ -101,7 +104,7 @@ pub fn with_insights_in(view: AdmittedPlanView<'_>, workload: &crate::insights::
 pub fn plan_view_resolved(view: AdmittedPlanView<'_>) -> PlanView {
     plan_view_in(
         PlanInput::Resolved(view),
-        PlanViewContext { measurement: None, runs: None, insights: view.wire().insights.as_ref() },
+        PlanViewContext { measurement: None, runs: None, insights: Some(&crate::insights::reopen_insights(view)) },
     )
 }
 
@@ -147,7 +150,10 @@ fn plan_view_in(input: PlanInput<'_>, context: PlanViewContext<'_>) -> PlanView 
             let cost_share = (states_shares && n.self_cost > 0.0 && guess.is_none()).then(|| plan.cost_share(n));
             PlanOperatorView {
                 id: n.id,
-                page_server_io: page_server_io::explain(n),
+                page_server_io: plan
+                    .mssql_facts()
+                    .and_then(|facts| facts.page_server_io.get(&n.id))
+                    .map(page_server_io::explain),
                 runs: (n.act_executions.is_some() || !n.facts().estimated_rows_unavailable).then(|| n.runs()),
                 estimated_rows: (!n.facts().estimated_rows_unavailable).then(|| n.est_rows_total()),
                 estimated_rows_for_runs: (!n.facts().estimated_rows_unavailable).then(|| n.est_rows_for_runs()),
@@ -215,7 +221,12 @@ pub fn present_progress_plan_in(view: AdmittedPlanView<'_>) -> PlanView {
 
 fn estimated_progress_plan(plan: &Plan) -> Plan {
     let mut estimated = plan.clone();
-    estimated.kind = PlanKind::Estimated;
-    estimated.view = None;
+    estimated
+        .edit_portable(|plan| {
+            plan.kind = PlanKind::Estimated;
+            plan.view = None;
+            Ok(())
+        })
+        .expect("changing only presentation preserves the paired plan");
     estimated
 }

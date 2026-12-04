@@ -173,12 +173,14 @@ fn plan_body_for(out: &mut String, plan: &Plan, notes: &[ExportNote], policy: cu
     if !plan.index_hints.is_empty() {
         let _ = writeln!(out, "**{}**\n", t!("engine.export.index_hints_heading"));
         for h in &plan.index_hints {
-            let keys: Vec<String> = h.equality.iter().chain(h.inequality.iter()).cloned().collect();
-            let (table, keys, percent) = (code(&h.table), keys.join(", "), format::percent(h.impact_pct / 100.0));
+            let Some(name) = &h.target else { continue };
+            let keys: Vec<_> = h.equality.iter().chain(h.inequality.iter()).map(|key| key.as_str()).collect();
+            let table = code(&crate::insights::relation_label(name));
+            let (keys, percent) = (keys.join(", "), format::percent(h.impact_pct / 100.0));
             let hint = if h.include.is_empty() {
                 t!("engine.export.index_hint", table = table, keys = keys, percent = percent)
             } else {
-                let columns = h.include.join(", ");
+                let columns = h.include.iter().map(|column| column.as_str()).collect::<Vec<_>>().join(", ");
                 t!("engine.export.index_hint_include", table = table, keys = keys, columns = columns, percent = percent)
             };
             let _ = writeln!(out, "- {hint}");

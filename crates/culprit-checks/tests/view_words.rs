@@ -455,7 +455,7 @@ fn tables_read_in_full_and_engine_built_indexes_say_what_they_said() {
             }
             n.children.iter_mut().for_each(retarget);
         }
-        retarget(&mut q.plan.as_mut().unwrap().root);
+        crate::plan_fixture::edit(q.plan.as_mut().unwrap(), |fixture| retarget(&mut fixture.root));
         w.queries.push(q);
     }
     out.push(advice_words(

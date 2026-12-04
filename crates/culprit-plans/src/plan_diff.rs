@@ -273,7 +273,7 @@ fn compare(
     for (i, j) in m.a.iter().enumerate().filter_map(|(i, j)| j.map(|j| (i, j))) {
         let (na, nb) = (fa.nodes[i], fb.nodes[j]);
         let (sa, sb) = (fa.share(na), fb.share(nb));
-        let reshaped = na.op != nb.op || !same_name(na.index.as_deref(), nb.index.as_deref());
+        let reshaped = na.op != nb.op || !same_name(na.names.index.as_ref(), nb.names.index.as_ref());
         if reshaped {
             same_shape = false;
             changes.push(reshape_change(na, nb, sa, sb, comparable_costs));
@@ -388,7 +388,8 @@ pub fn plan_cost_basis(plan: &Plan) -> f64 {
 fn regions(fa: &Flat, fb: &Flat, m: &Matching) -> Vec<PlanRegion> {
     let identical = |i: usize| {
         m.a[i].is_some_and(|j| {
-            same_step(fa.nodes[i], fb.nodes[j]) && same_name(fa.nodes[i].index.as_deref(), fb.nodes[j].index.as_deref())
+            same_step(fa.nodes[i], fb.nodes[j])
+                && same_name(fa.nodes[i].names.index.as_ref(), fb.nodes[j].names.index.as_ref())
         })
     };
     let mut group: Vec<Option<usize>> = vec![None; fa.nodes.len()];
@@ -500,14 +501,14 @@ impl Matching {
 fn match_anchors(fa: &Flat, fb: &Flat, m: &mut Matching) {
     let mut candidates = Vec::new();
     for (i, na) in fa.nodes.iter().enumerate() {
-        let Some(oa) = na.object.as_deref() else { continue };
+        let Some(oa) = na.names.relation.as_ref() else { continue };
         for (j, nb) in fb.nodes.iter().enumerate() {
-            let Some(ob) = nb.object.as_deref() else { continue };
+            let Some(ob) = nb.names.relation.as_ref() else { continue };
             if !same_object(oa, ob) {
                 continue;
             }
             let mut score = 0.0;
-            if same_name(na.index.as_deref(), nb.index.as_deref()) {
+            if same_name(na.names.index.as_ref(), nb.names.index.as_ref()) {
                 score += 4.0;
             }
             if na.op == nb.op {
@@ -593,7 +594,7 @@ type PairRule = fn(&PlanNode, &PlanNode) -> bool;
 
 fn same_step(x: &PlanNode, y: &PlanNode) -> bool {
     x.op == y.op
-        && match (x.object.as_deref(), y.object.as_deref()) {
+        && match (x.names.relation.as_ref(), y.names.relation.as_ref()) {
             (Some(a), Some(b)) => same_object(a, b),
             (None, None) => true,
             _ => false,
@@ -957,7 +958,13 @@ fn verb(node: &PlanNode, plan: &[&PlanNode]) -> String {
         NodeKind::Scan => t!("core.plan_diff.verb.scans", table = table),
         NodeKind::Lookup => {
             let feeder = plan.iter().find(|n| {
-                n.kind == NodeKind::Seek && n.index.is_some() && same_name(n.object.as_deref(), node.object.as_deref())
+                n.kind == NodeKind::Seek
+                    && n.names.index.is_some()
+                    && n.names
+                        .relation
+                        .as_ref()
+                        .zip(node.names.relation.as_ref())
+                        .is_some_and(|(seek, lookup)| seek == lookup)
             });
             match feeder.and_then(|n| n.index.as_deref()) {
                 Some(index) => t!("core.plan_diff.verb.seeks_and_looks_up", index = index, table = table),
@@ -995,8 +1002,10 @@ fn label(node: &PlanNode) -> String {
 }
 
 fn table(node: &PlanNode) -> String {
-    let object = node.object.as_deref().unwrap_or("?");
-    unquote(object.rsplit('.').next().unwrap_or(object))
+    node.names
+        .relation
+        .as_ref()
+        .map_or_else(|| node.object.as_deref().unwrap_or("?").to_owned(), |target| target.relation.as_str().to_owned())
 }
 
 fn all_warnings(plan: &Plan) -> Vec<PlanWarning> {
@@ -1009,23 +1018,15 @@ fn all_warnings(plan: &Plan) -> Vec<PlanWarning> {
     out
 }
 
-fn same_object(a: &str, b: &str) -> bool {
-    let (a, b) = (normalize(a), normalize(b));
-    if a == b {
-        return true;
-    }
-    // One side may name the schema and the other not (an imported plan, another tool's output), and database names are
-    // ignored so plans from two environments (shop_prod.dbo.orders, shop_test.dbo.orders) line up.
-    let (sa, sb) = (a.split('.').collect::<Vec<_>>(), b.split('.').collect::<Vec<_>>());
-    if sa.len() == 1 || sb.len() == 1 {
-        return sa.last() == sb.last();
-    }
-    sa[sa.len() - 2..] == sb[sb.len() - 2..]
+pub(crate) fn same_object(a: &culprit_core::PlanRelationName, b: &culprit_core::PlanRelationName) -> bool {
+    // Comparison can pair the same table in two environments. Catalog lookup separately checks the actual database.
+    a.relation.as_str().eq_ignore_ascii_case(b.relation.as_str())
+        && a.schema.as_ref().zip(b.schema.as_ref()).is_none_or(|(a, b)| a.as_str().eq_ignore_ascii_case(b.as_str()))
 }
 
-fn same_name(a: Option<&str>, b: Option<&str>) -> bool {
+fn same_name(a: Option<&culprit_core::SqlIdent>, b: Option<&culprit_core::SqlIdent>) -> bool {
     match (a, b) {
-        (Some(a), Some(b)) => normalize(a) == normalize(b),
+        (Some(a), Some(b)) => a.as_str().eq_ignore_ascii_case(b.as_str()),
         (None, None) => true,
         _ => false,
     }
@@ -1033,10 +1034,6 @@ fn same_name(a: Option<&str>, b: Option<&str>) -> bool {
 
 fn normalize(name: &str) -> String {
     name.chars().filter(|c| !matches!(c, '[' | ']' | '"' | '`')).collect::<String>().to_lowercase()
-}
-
-fn unquote(name: &str) -> String {
-    name.chars().filter(|c| !matches!(c, '[' | ']' | '"' | '`')).collect()
 }
 
 fn ratio(a: f64, b: f64) -> f64 {
@@ -1088,6 +1085,7 @@ mod tests {
         children: Vec<PlanNode>,
     ) -> PlanNode {
         PlanNode {
+            names: Default::default(),
             facts: Default::default(),
             id: 0,
             op: op.into(),
@@ -1113,8 +1111,15 @@ mod tests {
         }
     }
 
-    fn plan(engine: EngineId, root: PlanNode) -> Plan {
-        let mut plan = Plan {
+    fn plan(engine: EngineId, mut root: PlanNode) -> Plan {
+        fn number(n: &mut PlanNode, next: &mut u32) {
+            n.id = *next;
+            *next += 1;
+            n.children.iter_mut().for_each(|c| number(c, next));
+        }
+        number(&mut root, &mut 0);
+        crate::plan_fixture::set_names(&mut root);
+        let mut plan = culprit_core::Plan::new(culprit_core::PortablePlan {
             facts: Default::default(),
             view: None,
             engine,
@@ -1127,13 +1132,8 @@ mod tests {
             props: Properties::new(),
             raw: None,
             insights: None,
-        };
-        fn number(n: &mut PlanNode, next: &mut u32) {
-            n.id = *next;
-            *next += 1;
-            n.children.iter_mut().for_each(|c| number(c, next));
-        }
-        number(&mut plan.root, &mut 0);
+        })
+        .unwrap();
         plan.compute_self_costs();
         plan
     }
@@ -1175,8 +1175,8 @@ mod tests {
             n.act_executions = Some(1.0);
             n.children.iter_mut().for_each(|c| visit(c, ms / 2.0));
         }
-        visit(&mut p.root, ms);
-        p.kind = PlanKind::Actual;
+        crate::plan_fixture::edit(&mut p, |fixture| visit(&mut fixture.root, ms));
+        crate::plan_fixture::edit(&mut p, |p| p.kind = PlanKind::Actual);
         p
     }
 
@@ -1250,17 +1250,25 @@ mod tests {
             ),
         );
         let mut warned = seek_plan();
-        warned.root.children[0].warnings = vec![PlanWarning::ImplicitConversion, PlanWarning::Spill];
-        warned.warnings = vec![PlanWarning::NoJoinPredicate];
+        crate::plan_fixture::edit(&mut warned, |warned| {
+            {
+                warned.root.children[0].warnings = vec![PlanWarning::ImplicitConversion, PlanWarning::Spill]
+            };
+            warned.warnings = vec![PlanWarning::NoJoinPredicate];
+        });
         let mut one_warning = seek_plan();
-        one_warning.warnings = vec![PlanWarning::MissingStatistics];
+        crate::plan_fixture::edit(&mut one_warning, |one_warning| {
+            one_warning.warnings = vec![PlanWarning::MissingStatistics]
+        });
         let mut rows = seek_plan();
-        rows.root.children[0].est_rows = 5_000.0;
+        crate::plan_fixture::edit(&mut rows, |rows| rows.root.children[0].est_rows = 5_000.0);
         let mut acted = timed(seek_plan(), 40.0);
-        acted.root.children[0].act_rows = Some(4_000.0);
+        crate::plan_fixture::edit(&mut acted, |acted| acted.root.children[0].act_rows = Some(4_000.0));
         let mut cheap = seek_plan();
-        cheap.root.children[1].self_cost = 0.0;
-        cheap.root.children[0].op = "Index Seek (minor)".into();
+        crate::plan_fixture::edit(&mut cheap, |cheap| {
+            cheap.root.children[1].self_cost = 0.0;
+            cheap.root.children[0].op = "Index Seek (minor)".into();
+        });
         let pg = plan(ids::POSTGRES, node("Seq Scan", NodeKind::Scan, Some("public.orders"), None, 50.0, vec![]));
         let sort = |engine: EngineId, op: &str, scan: &str| {
             plan(
@@ -1539,16 +1547,22 @@ uses Bitmap Heap Scan on orders"#
             ids::YUGABYTE,
             node("Index Scan", NodeKind::Seek, Some("public.orders"), Some("orders_pkey"), 0.0, vec![]),
         );
-        cached.root.est_rows = 0.0;
-        cached.root.facts_mut().estimated_rows_unavailable = true;
+        crate::plan_fixture::edit(&mut cached, |cached| {
+            cached.root.est_rows = 0.0;
+            cached.root.facts_mut().estimated_rows_unavailable = true;
+        });
         cached.facts_mut().estimated_cost_unavailable = true;
         let mut current = cached.clone();
-        current.root.est_rows = 5_000.0;
-        current.root.facts_mut().estimated_rows_unavailable = false;
+        crate::plan_fixture::edit(&mut current, |current| {
+            current.root.est_rows = 5_000.0;
+            current.root.facts_mut().estimated_rows_unavailable = false;
+        });
         current.facts_mut().estimated_cost_unavailable = false;
-        current.root.self_cost = 100.0;
-        current.root.subtree_cost = 100.0;
-        current.total_cost = 100.0;
+        crate::plan_fixture::edit(&mut current, |current| {
+            current.root.self_cost = 100.0;
+            current.root.subtree_cost = 100.0;
+            current.total_cost = 100.0;
+        });
         let diff = fixture_diff(&cached, &current);
         assert!(diff.same_shape && diff.comparable && diff.cost_ratio.is_none());
         assert!(diff.cost_a.is_none() && diff.cost_b == Some(100.0));
@@ -1569,8 +1583,10 @@ uses Bitmap Heap Scan on orders"#
                 vec![node("Seq Scan", NodeKind::Scan, Some("orders"), None, 1000.0, vec![])],
             ),
         );
-        limited.root.subtree_cost = 5.0;
-        limited.total_cost = 5.0;
+        crate::plan_fixture::edit(&mut limited, |limited| {
+            limited.root.subtree_cost = 5.0;
+            limited.total_cost = 5.0;
+        });
         limited.compute_self_costs();
         assert_eq!(plan_cost_basis(&limited), 1000.0);
     }
@@ -1661,7 +1677,6 @@ mod reply_admission_tests {
 
     #[test]
     fn comparison_needs_both_owners_before_projecting_the_diff() {
-        use culprit_core::telemetry::{MssqlCurrentTypeSchema, MssqlCurrentTypeSchemaStatus};
         use culprit_core::{EngineRefusal, Roster};
 
         let fixtures: serde_json::Value =
@@ -1671,7 +1686,7 @@ mod reply_admission_tests {
             let item = fixtures.as_array().unwrap().iter().find(|item| item["plan"]["engine"] == id).unwrap();
             serde_json::from_value::<Plan>(item["plan"].clone()).unwrap()
         };
-        let mut postgres = plan("postgres");
+        let postgres = plan("postgres");
         let mssql = plan("mssql");
         let compare = |a: &Plan, roster_for_comparison: &Roster| {
             crate::compare_plans_in(
@@ -1695,36 +1710,8 @@ mod reply_admission_tests {
             let refusal: culprit_core::Error = EngineRefusal::UnknownEngine { tag: missing.into() }.into();
             assert_eq!(serde_json::to_value(error).unwrap(), serde_json::to_value(refusal).unwrap());
         }
-        let mut with_docdb = postgres.clone();
-        with_docdb.facts_mut().docdb =
-            Some(culprit_core::signals::DocdbMetrics { read_requests: Some(12.0), ..Default::default() });
-        let both_roots = culprit_portable_roster::builtin_subset(&[ids::MSSQL, ids::POSTGRES]).unwrap();
-        let a = PlanView::resolve(&with_docdb, &roster).unwrap();
-        let b = PlanView::resolve(&mssql, &roster).unwrap();
-        let refusal: culprit_core::Error = EngineRefusal::UnknownEngine { tag: "yugabyte".into() }.into();
-        for error in [
-            compare(&with_docdb, &both_roots).unwrap_err(),
-            crate::plan_diff_for_views(a, "before", b, "after", crate::CompareCatalogs::default(), &both_roots)
-                .unwrap_err(),
-            crate::export::export_diff_in(
-                (a, "before"),
-                (b, "after"),
-                crate::CompareCatalogs::default(),
-                crate::export::ExportFormat::Html,
-                &crate::export::ExportOptions::default(),
-                "2026-10-11T12:00:00Z",
-                &both_roots,
-            )
-            .unwrap_err(),
-        ] {
-            assert_eq!(serde_json::to_value(error).unwrap(), serde_json::to_value(&refusal).unwrap());
-        }
-        postgres.facts_mut().current_type_schema = Some(Box::new(MssqlCurrentTypeSchema::unavailable(
-            "2026-11-19T12:00:00Z".into(),
-            MssqlCurrentTypeSchemaStatus::Restricted,
-        )));
-        let refusal: culprit_core::Error = EngineRefusal::InvalidSource.into();
-        let error = compare(&postgres, &roster).unwrap_err();
-        assert_eq!(serde_json::to_value(error).unwrap(), serde_json::to_value(refusal).unwrap());
+        let mut invalid = serde_json::to_value(&postgres).unwrap();
+        invalid["native"] = serde_json::json!({"engine": "yugabyte", "facts": {"docdb": {"read_requests": 12}}});
+        assert!(Plan::decode_wire(invalid.to_string().as_bytes(), &roster, None).is_err());
     }
 }

@@ -11,8 +11,7 @@ pub fn annotate_admitted_plans(
     engine: EngineAccess,
     plans: CheckPlans<'_>,
 ) -> culprit_core::Result<()> {
-    annotate(snapshot, Some((engine, plans)));
-    Ok(())
+    annotate(snapshot, Some((engine, plans)))
 }
 
 pub(crate) fn plan_input<'a>(plan: &'a Plan, plans: Option<CheckPlans<'_>>) -> culprit_core::Result<PlanInput<'a>> {
@@ -22,7 +21,7 @@ pub(crate) fn plan_input<'a>(plan: &'a Plan, plans: Option<CheckPlans<'_>>) -> c
     Err(culprit_core::EngineRefusal::InvalidSource.into())
 }
 
-fn annotate(snapshot: &mut Snapshot, admitted: Option<(EngineAccess, CheckPlans<'_>)>) {
+fn annotate(snapshot: &mut Snapshot, admitted: Option<(EngineAccess, CheckPlans<'_>)>) -> culprit_core::Result<()> {
     let plans = admitted.map(|(_, plans)| plans);
     let engine = admitted.map(|(engine, _)| engine);
     let readings: Vec<_> = snapshot
@@ -41,8 +40,7 @@ fn annotate(snapshot: &mut Snapshot, admitted: Option<(EngineAccess, CheckPlans<
     if let Some(w) = &mut snapshot.workload {
         for (q, reading) in w.queries.iter_mut().zip(readings) {
             if let (Some(p), Some((insights, view))) = (&mut q.plan, reading) {
-                p.insights = Some(insights);
-                p.view = Some(view);
+                store_presentation(p, insights, view)?;
             }
             if let Some(history) = &mut q.plan_history
                 && let Some(plan) = &mut history.captured_plan
@@ -50,11 +48,11 @@ fn annotate(snapshot: &mut Snapshot, admitted: Option<(EngineAccess, CheckPlans<
             {
                 let insights = retained_insights(input, history.note.text());
                 let view = culprit_plans::view::with_prepared_insights(input, None, Some(&insights));
-                plan.insights = Some(insights);
-                plan.view = Some(view);
+                store_presentation(plan, insights, view)?;
             }
         }
     }
+    Ok(())
 }
 
 pub fn present_retained_plan_in(
@@ -65,9 +63,19 @@ pub fn present_retained_plan_in(
     let input = PlanInput::Resolved(culprit_core::engines::PlanView::open(plan, policy)?);
     let insights = retained_insights(input, note);
     let view = culprit_plans::view::with_prepared_insights(input, None, Some(&insights));
-    plan.insights = Some(insights);
-    plan.view = Some(view);
-    Ok(())
+    store_presentation(plan, insights, view)
+}
+
+fn store_presentation(
+    plan: &mut Plan,
+    insights: PlanInsights,
+    view: culprit_core::plan_view::PlanView,
+) -> culprit_core::Result<()> {
+    plan.edit_portable(|plan| {
+        plan.insights = Some(insights);
+        plan.view = Some(view);
+        Ok(())
+    })
 }
 
 fn native_statistics_note(input: PlanInput<'_>, statement: &str) -> Option<String> {
@@ -114,7 +122,7 @@ pub fn query_plan_insights_in(
             i.fix_sql = None;
             i.fix = format!("{} {}", context.as_deref().unwrap_or_default(), i.fix);
         }
-        if i.rule == "missing-statistics" {
+        if i.rule == culprit_plans::insights::MssqlPlanRule::MissingStatistics.id() {
             i.severity = Severity::Low;
             i.fix_sql = None;
         }
@@ -187,29 +195,33 @@ fn qualify_catalog_insight(
         i.fix = t!("view.plan_advice.index.definitions_unavailable");
         return;
     }
-    if i.rule == "key-lookups" {
+    if i.rule == culprit_plans::insights::MssqlPlanRule::KeyLookups.id() {
         lookup_advice(snapshot, query, plan, i, engine);
         return;
     }
-    let request = match i.rule.as_str() {
-        "missing-index-hint" => {
-            let hint = i.index_hint.as_ref();
-            hint.and_then(|h| {
-                split_object(&h.table).map(|(s, t)| (s, t, h.equality.clone(), h.inequality.clone(), h.include.clone()))
+    let request = match &i.rule {
+        rule if *rule == culprit_plans::insights::MssqlPlanRule::MissingIndexHint.id() => {
+            i.index_hint.as_ref().and_then(|hint| {
+                let (schema, table) = crate::indexes::relation_target(snapshot, hint.target.as_ref()?)?;
+                let columns =
+                    |items: &[culprit_core::SqlIdent]| items.iter().map(|column| column.as_str().to_owned()).collect();
+                Some((schema, table, columns(&hint.equality), columns(&hint.inequality), columns(&hint.include)))
             })
         }
-        "scan-filter" => i.nodes.first().and_then(|id| plan.nodes().into_iter().find(|n| n.id == *id)).and_then(|n| {
-            let (s, t) = split_object(n.object.as_deref()?)?;
-            let combined = match (n.seek_predicate.as_deref(), n.predicate.as_deref()) {
-                (Some(seek), Some(pred)) if n.kind == culprit_core::NodeKind::Seek => {
-                    format!("{seek} AND {pred}")
-                }
-                (_, Some(pred)) => pred.to_string(),
-                _ => return None,
-            };
-            let cols = predicate_columns(&combined);
-            Some((s, t, cols.equality, cols.range.into_iter().take(1).collect(), Vec::new()))
-        }),
+        rule if *rule == culprit_core::PortablePlanRule::ScanFilter.id() => {
+            i.nodes.first().and_then(|id| plan.nodes().into_iter().find(|n| n.id == *id)).and_then(|n| {
+                let (s, t) = plan_target(snapshot, n)?;
+                let combined = match (n.seek_predicate.as_deref(), n.predicate.as_deref()) {
+                    (Some(seek), Some(pred)) if n.kind == culprit_core::NodeKind::Seek => {
+                        format!("{seek} AND {pred}")
+                    }
+                    (_, Some(pred)) => pred.to_string(),
+                    _ => return None,
+                };
+                let cols = predicate_columns(&combined);
+                Some((s, t, cols.equality, cols.range.into_iter().take(1).collect(), Vec::new()))
+            })
+        }
         _ => return,
     };
     let Some((schema, table, equality, inequality, mut include)) = request else {
@@ -255,7 +267,7 @@ fn qualify_catalog_insight(
     if fixed.fix.sql.is_none() && fixed.widens.is_some() {
         i.severity = Severity::Low;
         let object = format!("{schema}.{table}");
-        i.title = if i.rule == "scan-filter" {
+        i.title = if i.rule == culprit_core::plan::PortablePlanRule::ScanFilter.id() {
             t!("view.plan_advice.index.matched_scan", table = object)
         } else {
             t!("view.plan_advice.index.matched_request", table = object)
@@ -281,25 +293,14 @@ fn lookup_advice(
 ) {
     let nodes = plan.nodes();
     let Some(lookup) = i.nodes.first().and_then(|id| nodes.iter().find(|n| n.id == *id)) else { return };
-    let Some((schema, table)) = lookup.object.as_deref().and_then(split_object) else { return };
+    let Some((schema, table)) = plan_target(snapshot, lookup) else { return };
     let mut include: Vec<String> = lookup
         .facts()
         .output_columns
         .as_deref()
         .unwrap_or_default()
         .iter()
-        .map(|s| {
-            let column = s.trim_matches(['[', ']', '"']);
-            if snapshot.columns.iter().any(|c| {
-                c.schema.eq_ignore_ascii_case(&schema)
-                    && c.table.eq_ignore_ascii_case(&table)
-                    && c.name.eq_ignore_ascii_case(column)
-            }) {
-                column.to_string()
-            } else {
-                s.rsplit('.').next().unwrap_or(s).trim_matches(['[', ']', '"']).to_string()
-            }
-        })
+        .cloned()
         .filter(|s| !s.is_empty() && !s.starts_with("Expr"))
         .collect();
     let note = match engine {
@@ -330,12 +331,12 @@ fn lookup_advice(
             .iter()
             .skip(1)
             .filter_map(|id| nodes.iter().find(|n| n.id == *id))
-            .filter_map(|n| n.index.as_deref())
+            .filter_map(|n| n.names.index.as_ref().map(culprit_core::SqlIdent::as_str))
             .find_map(|name| {
                 snapshot.indexes.iter().find(|ix| {
                     ix.schema.eq_ignore_ascii_case(&schema)
                         && ix.table.eq_ignore_ascii_case(&table)
-                        && ix.name.eq_ignore_ascii_case(name.trim_matches(['[', ']', '"']))
+                        && ix.name.eq_ignore_ascii_case(name)
                         && fits_index_filter(ix, &[query])
                 })
             });
@@ -371,35 +372,39 @@ mod tests {
         q.total_time_ms = mean * q.executions;
         q.text = "SELECT id FROM shop.orders WHERE status = 1".into();
         let p = q.plan.as_mut().unwrap();
-        p.engine = engine.clone();
-        p.statement = Some(q.text.clone());
-        p.index_hints.clear();
-        p.warnings.clear();
-        p.props.clear();
-        p.insights = None;
+        crate::plan_fixture::edit(p, |p| {
+            p.engine = engine.clone();
+            p.statement = Some(q.text.clone());
+            p.index_hints.clear();
+            p.warnings.clear();
+            p.props.clear();
+            p.insights = None;
+        });
         // The synthetic statement borrows the fixture's shape, not its native observations.
         *p.facts_mut() = Default::default();
-        p.total_cost = 100_000.0;
-        let n = &mut p.root;
-        n.op = "Table Scan".into();
-        n.kind = NodeKind::Scan;
-        n.object = Some("shop.orders".into());
-        n.index = None;
-        n.predicate = Some("status = 1".into());
-        n.seek_predicate = None;
-        n.est_rows = 100.0;
-        n.est_executions = 1.0;
-        n.table_rows = Some(1_000_000.0);
-        n.rows_read = Some(1_000_000.0);
-        n.act_rows = None;
-        n.act_executions = None;
-        n.act_time_ms = None;
-        n.self_cost = p.total_cost;
-        n.subtree_cost = p.total_cost;
-        n.children.clear();
-        n.props.clear();
-        n.warnings.clear();
-        *n.facts_mut() = Default::default();
+        crate::plan_fixture::edit(p, |p| p.total_cost = 100_000.0);
+        crate::plan_fixture::edit(p, |fixture| {
+            let n = &mut fixture.root;
+            n.op = "Table Scan".into();
+            n.kind = NodeKind::Scan;
+            n.object = Some("shop.orders".into());
+            n.index = None;
+            n.predicate = Some("status = 1".into());
+            n.seek_predicate = None;
+            n.est_rows = 100.0;
+            n.est_executions = 1.0;
+            n.table_rows = Some(1_000_000.0);
+            n.rows_read = Some(1_000_000.0);
+            n.act_rows = None;
+            n.act_executions = None;
+            n.act_time_ms = None;
+            n.self_cost = fixture.total_cost;
+            n.subtree_cost = fixture.total_cost;
+            n.children.clear();
+            n.props.clear();
+            n.warnings.clear();
+            *n.facts_mut() = Default::default();
+        });
         w.windowed = true;
         w.window_hours = hours;
         w.hourly_time_ms = None;
@@ -445,7 +450,7 @@ mod tests {
                 };
                 assert!(!reading.items.is_empty(), "a structural warning must remain visible");
                 assert!(reading.items.iter().all(|i| i.severity == Severity::Low && i.fix_sql.is_none()));
-                assert!(reading.note.unwrap().contains("table size or call volume grows"));
+                assert!(reading.note.as_deref().unwrap().contains("table size or call volume grows"));
                 assert!(reading.items.iter().any(|i| i.detail.contains("status")), "retain the mechanism");
             }
         }
@@ -481,10 +486,12 @@ mod tests {
     #[test]
     fn a_small_table_scan_keeps_growth_guidance_before_it_becomes_expensive() {
         let mut s = workload(culprit_core::engine_ids::MSSQL, 24.0, 0.1);
-        let n = &mut s.workload.as_mut().unwrap().queries[0].plan.as_mut().unwrap().root;
-        n.table_rows = Some(200.0);
-        n.rows_read = Some(200.0);
-        n.est_rows = 1.0;
+        crate::plan_fixture::edit(s.workload.as_mut().unwrap().queries[0].plan.as_mut().unwrap(), |fixture| {
+            let n = &mut fixture.root;
+            n.table_rows = Some(200.0);
+            n.rows_read = Some(200.0);
+            n.est_rows = 1.0;
+        });
         let q = &s.queries()[0];
         let reading = {
             let snapshot: &culprit_core::Snapshot = &s;
@@ -500,14 +507,22 @@ mod tests {
                 Some(culprit_core::EngineAccess::admitted(owner)),
             )
         };
-        assert!(reading.note.unwrap().contains("low current cost does not establish that the access path will scale"));
+        assert!(
+            reading
+                .note
+                .as_deref()
+                .unwrap()
+                .contains("low current cost does not establish that the access path will scale")
+        );
         assert!(reading.items.iter().all(|i| i.fix_sql.is_none()));
         let q = &mut s.workload.as_mut().unwrap().queries[0];
         q.mean_time_ms = 500.0;
         q.total_time_ms = q.mean_time_ms * q.executions;
-        let n = &mut q.plan.as_mut().unwrap().root;
-        n.table_rows = Some(1_000_000.0);
-        n.rows_read = Some(1_000_000.0);
+        crate::plan_fixture::edit(q.plan.as_mut().unwrap(), |fixture| {
+            let n = &mut fixture.root;
+            n.table_rows = Some(1_000_000.0);
+            n.rows_read = Some(1_000_000.0);
+        });
         let q = &s.queries()[0];
         assert!(
             {
@@ -550,12 +565,14 @@ mod tests {
         col.data_type = "nvarchar(max)".into();
         s.columns.push(col);
         let p = s.workload.as_mut().unwrap().queries[0].plan.as_mut().unwrap();
-        p.index_hints.push(PlanIndexHint {
-            table: "shop.orders".into(),
-            equality: vec!["status".into()],
-            inequality: vec![],
-            include: vec!["payload".into()],
-            impact_pct: 99.0,
+        crate::plan_fixture::edit(p, |plan| {
+            plan.index_hints.push(PlanIndexHint {
+                target: crate::plan_fixture::relation("shop.orders"),
+                equality: vec![culprit_core::SqlIdent::new("status").unwrap()],
+                inequality: vec![],
+                include: vec![culprit_core::SqlIdent::new("payload").unwrap()],
+                impact_pct: 99.0,
+            })
         });
         let q = &s.queries()[0];
         let reading = {
@@ -572,7 +589,11 @@ mod tests {
                 Some(culprit_core::EngineAccess::admitted(owner)),
             )
         };
-        let i = reading.items.iter().find(|i| i.rule == "missing-index-hint").unwrap();
+        let i = reading
+            .items
+            .iter()
+            .find(|i| i.rule == culprit_plans::insights::MssqlPlanRule::MissingIndexHint.id())
+            .unwrap();
         assert!(i.fix_sql.is_none());
         assert_eq!(i.severity, Severity::Low);
         assert!(i.fix.contains("ix_orders_status") && i.fix.contains("payload"), "{}", i.fix);
@@ -592,7 +613,11 @@ mod tests {
                 Some(culprit_core::EngineAccess::admitted(owner)),
             )
         };
-        let i = reading.items.iter().find(|i| i.rule == "missing-index-hint").unwrap();
+        let i = reading
+            .items
+            .iter()
+            .find(|i| i.rule == culprit_plans::insights::MssqlPlanRule::MissingIndexHint.id())
+            .unwrap();
         assert!(i.fix_sql.as_deref().unwrap().contains("CREATE"), "unproven filtered coverage cannot suppress advice");
         assert!(!i.fix_sql.as_deref().unwrap().contains("payload"));
     }
@@ -602,12 +627,14 @@ mod tests {
         let mut s = workload(culprit_core::engine_ids::MSSQL, 24.0, 500.0);
         let p = s.workload.as_mut().unwrap().queries[0].plan.as_mut().unwrap();
         for (key, impact_pct) in [("customer_id", 55.0), ("status", 95.0)] {
-            p.index_hints.push(PlanIndexHint {
-                table: "shop.orders".into(),
-                equality: vec![key.into()],
-                inequality: vec![],
-                include: vec![],
-                impact_pct,
+            crate::plan_fixture::edit(p, |plan| {
+                plan.index_hints.push(PlanIndexHint {
+                    target: crate::plan_fixture::relation("shop.orders"),
+                    equality: vec![culprit_core::SqlIdent::new(key).unwrap()],
+                    inequality: vec![],
+                    include: vec![],
+                    impact_pct,
+                })
             });
         }
         let q = &s.queries()[0];
@@ -625,7 +652,11 @@ mod tests {
                 Some(culprit_core::EngineAccess::admitted(owner)),
             )
         };
-        let hints: Vec<_> = found.items.iter().filter(|i| i.rule == "missing-index-hint").collect();
+        let hints: Vec<_> = found
+            .items
+            .iter()
+            .filter(|i| i.rule == culprit_plans::insights::MssqlPlanRule::MissingIndexHint.id())
+            .collect();
         // Core keeps the strongest request per operator. Its identity must survive that choice, rather than
         // retrieving the first request that happens to name the same table.
         assert_eq!(hints.len(), 1);
@@ -641,7 +672,7 @@ mod tests {
         let s = workload(culprit_core::engine_ids::MSSQL, 24.0, 0.1);
         let q = &s.queries()[0];
         let mut p = q.plan.clone().unwrap();
-        p.insights = Some({
+        let insights = {
             let snapshot: &culprit_core::Snapshot = &s;
             let plan: &culprit_core::Plan = &p;
             assert_eq!(snapshot.server.engine, plan.engine);
@@ -654,17 +685,18 @@ mod tests {
                 culprit_plans::insights::PlanInput::Resolved(view),
                 Some(culprit_core::EngineAccess::admitted(owner)),
             )
-        });
+        };
+        crate::plan_fixture::edit(&mut p, |plan| plan.insights = Some(insights));
         let redacted = {
             let plan: &culprit_core::Plan = &p;
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
             let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
             culprit_plans::redact_plan_in(view)
         };
-        let reading = redacted.insights.unwrap();
+        let reading = redacted.insights.as_ref().unwrap();
         assert!(!reading.items.is_empty());
         assert!(reading.items.iter().all(|i| i.severity == Severity::Low && i.fix_sql.is_none()));
-        assert!(reading.note.unwrap().contains("scaling risks"));
+        assert!(reading.note.as_deref().unwrap().contains("scaling risks"));
     }
 
     #[test]
@@ -760,10 +792,12 @@ mod tests {
         let mut seek = plan.root.clone();
         seek.id = 401;
         seek.index = Some(index.name);
-        plan.root.children.push(seek);
-        plan.root.id = 400;
-        plan.root.kind = NodeKind::Lookup;
-        plan.root.op = "Key Lookup".into();
+        crate::plan_fixture::edit(&mut plan, |plan| {
+            plan.root.children.push(seek);
+            plan.root.id = 400;
+            plan.root.kind = NodeKind::Lookup;
+            plan.root.op = "Key Lookup".into();
+        });
         insight.nodes = vec![400, 401];
         for (output, display, expected) in [
             (vec!["customer_id".into()], "stale_not_a_column", Some("[customer_id]")),
@@ -771,8 +805,10 @@ mod tests {
             (vec!["[name.with.dot]".into()], "stale_not_a_column", Some("[name.with.dot]")),
             (Vec::new(), "customer_id", None),
         ] {
-            plan.root.facts_mut().output_columns = Some(output);
-            plan.root.props.insert("OutputList".into(), display.into());
+            crate::plan_fixture::edit(&mut plan, |plan| {
+                plan.root.facts_mut().output_columns = Some(output);
+                plan.root.props.insert("OutputList".into(), display.into());
+            });
             let mut finding = insight.clone();
             lookup_advice(&s, q, &plan, &mut finding, Some(crate::test_engine_access(&s)));
             match expected {
@@ -824,17 +860,20 @@ mod tests {
 
     fn hint(s: &mut Snapshot, table: &str, equality: &[&str], include: &[&str]) {
         let p = s.workload.as_mut().unwrap().queries[0].plan.as_mut().unwrap();
-        p.index_hints.push(PlanIndexHint {
-            table: table.into(),
-            equality: equality.iter().map(|c| c.to_string()).collect(),
-            inequality: vec![],
-            include: include.iter().map(|c| c.to_string()).collect(),
-            impact_pct: 90.0,
+        crate::plan_fixture::edit(p, |plan| {
+            plan.index_hints.push(PlanIndexHint {
+                target: crate::plan_fixture::relation(table),
+                equality: equality.iter().map(|c| culprit_core::SqlIdent::new(*c).unwrap()).collect(),
+                inequality: vec![],
+                include: include.iter().map(|c| culprit_core::SqlIdent::new(*c).unwrap()).collect(),
+                impact_pct: 90.0,
+            })
         });
     }
 
-    fn root(s: &mut Snapshot) -> &mut culprit_core::PlanNode {
-        &mut s.workload.as_mut().unwrap().queries[0].plan.as_mut().unwrap().root
+    fn edit_root(s: &mut Snapshot, edit: impl FnOnce(&mut culprit_core::PlanNode)) {
+        let plan = s.workload.as_mut().unwrap().queries[0].plan.as_mut().unwrap();
+        crate::plan_fixture::edit(plan, |plan| edit(&mut plan.root));
     }
 
     /// `shop.orders` with an index on `status` and a `payload` column too large to copy into one.
@@ -863,8 +902,9 @@ mod tests {
         s.workload.as_mut().unwrap().queries[0].executions = 1.0;
         out.push(said(&read(&s)));
         let mut s = workload(culprit_core::engine_ids::MSSQL, 24.0, 0.1);
-        let n = root(&mut s);
-        (n.table_rows, n.rows_read, n.est_rows) = (Some(200.0), Some(200.0), 1.0);
+        edit_root(&mut s, |n| {
+            (n.table_rows, n.rows_read, n.est_rows) = (Some(200.0), Some(200.0), 1.0);
+        });
         out.push(said(&read(&s)));
         same(
             &out.join("\n--\n"),
@@ -899,11 +939,12 @@ note: Estimated plan: misestimates, spills, unused memory grants and uneven thre
         out.push(said(&read(&s)));
         // MySQL's filter above the scan: the scan itself carries no predicate to take keys from.
         let mut s = workload(culprit_core::engine_ids::MYSQL, 24.0, 500.0);
-        let n = root(&mut s);
-        let mut scan = n.clone();
-        (scan.id, scan.predicate) = (2, None);
-        (n.op, n.kind, n.object, n.table_rows, n.rows_read) = ("Filter".into(), NodeKind::Other, None, None, None);
-        n.children.push(scan);
+        edit_root(&mut s, |n| {
+            let mut scan = n.clone();
+            (scan.id, scan.predicate) = (2, None);
+            (n.op, n.kind, n.object, n.table_rows, n.rows_read) = ("Filter".into(), NodeKind::Other, None, None, None);
+            n.children.push(scan);
+        });
         out.push(said(&read(&s)));
         let mut s = workload(culprit_core::engine_ids::MSSQL, 24.0, 500.0);
         hint(&mut s, "shop.orders", &[], &[]);
@@ -996,10 +1037,12 @@ note: Estimated plan: misestimates, spills, unused memory grants and uneven thre
         let mut seek = plan.root.clone();
         seek.id = 401;
         seek.index = Some("ix_orders_status".into());
-        plan.root.children.push(seek);
-        plan.root.id = 400;
-        plan.root.kind = NodeKind::Lookup;
-        plan.root.op = "Key Lookup".into();
+        crate::plan_fixture::edit(&mut plan, |plan| {
+            plan.root.children.push(seek);
+            plan.root.id = 400;
+            plan.root.kind = NodeKind::Lookup;
+            plan.root.op = "Key Lookup".into();
+        });
         insight.nodes = vec![400, 401];
         let mut out = Vec::new();
         for output in [
@@ -1008,7 +1051,9 @@ note: Estimated plan: misestimates, spills, unused memory grants and uneven thre
             vec!["c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8"],
             vec!["payload", "customer_id"],
         ] {
-            plan.root.facts_mut().output_columns = Some(output.iter().map(|c| c.to_string()).collect());
+            crate::plan_fixture::edit(&mut plan, |plan| {
+                plan.root.facts_mut().output_columns = Some(output.iter().map(|c| c.to_string()).collect())
+            });
             let mut finding = insight.clone();
             lookup_advice(&s, q, &plan, &mut finding, Some(crate::test_engine_access(&s)));
             out.push(format!("fix: {}\nverify: {}", finding.fix, finding.verify));
@@ -1034,12 +1079,14 @@ verify: Compare a newly compiled plan, lookup counts, reads and time under equiv
     fn untimed_steps_are_said_to_have_no_measured_share() {
         let s = workload(culprit_core::engine_ids::MSSQL, 24.0, 500.0);
         let mut plan = s.queries()[0].plan.clone().unwrap();
-        plan.kind = culprit_core::PlanKind::Actual;
-        plan.root.act_time_ms = Some(10.0);
+        crate::plan_fixture::edit(&mut plan, |plan| {
+            plan.kind = culprit_core::PlanKind::Actual;
+            plan.root.act_time_ms = Some(10.0);
+        });
         for (id, time) in [(2, Some(5.0)), (3, None)] {
             let mut child = plan.root.clone();
             (child.id, child.act_time_ms) = (id, time);
-            plan.root.children.push(child);
+            crate::plan_fixture::edit(&mut plan, |plan| plan.root.children.push(child));
         }
         same(
             {

@@ -141,6 +141,10 @@ impl<'a> PlanRoster<'a> {
         Ok(())
     }
 
+    pub(crate) fn roster(&self) -> &Roster {
+        self.roster
+    }
+
     pub(crate) fn resolve_tag(&self, tag: &str) -> ResolveResult<PlanPolicy> {
         self.roster.resolve_tag(tag).map(|engine| engine.plan_policy())
     }
@@ -162,9 +166,7 @@ impl<'a> PlanRoster<'a> {
     }
 
     fn open_checked<'p>(&self, wire: &'p Plan) -> ResolveResult<PlanView<'p>> {
-        let view = PlanView::resolve(wire, self.roster)?;
-        crate::view::require_showplan_fact_owner(view.id(), wire.facts().current_type_schema.is_some())?;
-        Ok(view)
+        PlanView::resolve(wire, self.roster)
     }
 }
 
@@ -375,28 +377,25 @@ mod tests {
     fn portable_plan_refuses_foreign_type_schema_before_its_decoder() {
         use culprit_core::telemetry::{MssqlCurrentTypeSchema, MssqlCurrentTypeSchemaStatus};
 
-        let mut plan = crate::parse_fixture_plan(POSTGRES_PLAN).unwrap();
-        plan.facts_mut().current_type_schema = Some(Box::new(MssqlCurrentTypeSchema::unavailable(
+        let plan = crate::parse_fixture_plan(POSTGRES_PLAN).unwrap();
+        let mut wire = serde_json::to_value(&plan).unwrap();
+        let schema = MssqlCurrentTypeSchema::unavailable(
             "2026-11-19T12:00:00Z".into(),
             MssqlCurrentTypeSchemaStatus::Restricted,
-        )));
+        );
+        wire["native"] = serde_json::json!({"engine": "mssql", "facts": {"current_type_schema": schema}});
         for engine in [ids::SQLITE, ids::POSTGRES] {
-            plan.engine = engine.clone();
-            let valid = serde_json::to_string(&plan).unwrap();
-            let mut invalid = serde_json::to_value(&plan).unwrap();
-            invalid["facts"]["current_type_schema"]["observed_at"] = "invalid-clock".into();
-            let invalid = invalid.to_string();
-            for (roster, expected_typed_refusal) in [
-                (culprit_portable_roster::builtin_roster(), EngineRefusal::InvalidSource),
-                (
-                    culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine)).unwrap(),
-                    EngineRefusal::UnknownEngine { tag: "mssql".into() },
-                ),
+            wire["engine"] = engine.as_str().into();
+            let valid = wire.to_string();
+            let mut invalid = wire.clone();
+            invalid["native"]["facts"]["current_type_schema"]["observed_at"] = "invalid-clock".into();
+            for roster in [
+                culprit_portable_roster::builtin_roster(),
+                culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine)).unwrap(),
             ] {
                 let parser = PlanRoster::new(&roster, BUILTIN_PLAN_FORMATS);
                 let owner = roster.require(&engine).unwrap();
-                assert_eq!(parser.open(&plan).err(), Some(expected_typed_refusal));
-                for text in [&valid, &invalid] {
+                for text in [&valid, &invalid.to_string()] {
                     let error =
                         parser.parse_retained(text, owner, |step, _| panic!("unexpected {step:?}")).unwrap_err();
                     assert!(matches!(error, PlanReadError::Refused(EngineRefusal::InvalidSource)), "{error:?}");
@@ -405,8 +404,8 @@ mod tests {
         }
         let full = culprit_portable_roster::builtin_roster();
         let parser = PlanRoster::new(&full, BUILTIN_PLAN_FORMATS);
-        plan.engine = ids::MSSQL;
-        let text = serde_json::to_string(&plan).unwrap();
+        wire["engine"] = "mssql".into();
+        let text = wire.to_string();
         let accepted = parser.parse(&text, None, |_, _| {}).unwrap();
         assert!(crate::view::plan_type_schema_in(parser.open(&accepted).unwrap()).is_some());
     }
@@ -414,7 +413,8 @@ mod tests {
     fn portable_decoder_refuses_foreign_page_server_io_without_validating_the_counter() {
         let plan = crate::parse_fixture_plan(POSTGRES_PLAN).unwrap();
         let mut wire = serde_json::to_value(plan).unwrap();
-        wire["root"]["runtime"] = serde_json::to_value(culprit_core::NodeRuntime::default()).unwrap();
+        wire["root"]["id"] = 74.into();
+        let node = wire["root"]["id"].as_u64().unwrap().to_string();
         let facts = serde_json::json!({
             "threads_observed": 1, "reads": "2", "read_aheads": "0", "lob_reads": "0", "lob_read_aheads": "0", "issues": []
         });
@@ -424,7 +424,8 @@ mod tests {
         ] {
             let parser = PlanRoster::new(&parser_roster, BUILTIN_PLAN_FORMATS);
             for payload in [facts.clone(), serde_json::json!({"threads_observed": 0, "reads":"private-counter"})] {
-                wire["root"]["runtime"]["page_server_io"] = payload;
+                wire["native"] =
+                    serde_json::json!({"engine": "mssql", "facts": {"page_server_io": {(&node): payload}}});
                 let text = wire.to_string();
                 let owner = parser_roster.require(&ids::POSTGRES).unwrap();
                 for error in [
@@ -439,12 +440,18 @@ mod tests {
         let roster = culprit_portable_roster::builtin_subset(&[ids::MSSQL]).unwrap();
         let parser = PlanRoster::new(&roster, BUILTIN_PLAN_FORMATS);
         wire["engine"] = "mssql".into();
-        wire["root"]["runtime"]["page_server_io"] = facts;
+        wire["native"] = serde_json::json!({"engine": "mssql", "facts": {"page_server_io": {(&node): facts}}});
         let mut observed = Vec::new();
         let plan =
             parser.decode_portable(&wire.to_string(), |step, policy| observed.push((step, policy.id()))).unwrap();
         assert_eq!(observed, [(PlanReadStep::Codec, ids::MSSQL)]);
-        assert!(plan.root.runtime.unwrap().page_server_io.is_some());
+        assert_eq!(plan.root.id, 74);
+        assert!(plan.mssql_facts().unwrap().page_server_io.contains_key(&74));
+
+        let imported = parser.parse(&wire.to_string(), None, |_, _| {}).unwrap();
+        assert_eq!(imported.root.id, 0);
+        let facts = imported.mssql_facts().unwrap();
+        assert_eq!(facts.page_server_io.keys().copied().collect::<Vec<_>>(), [0]);
     }
 
     #[test]

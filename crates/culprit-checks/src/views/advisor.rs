@@ -1100,7 +1100,7 @@ mod tests {
         let mut q = queries.iter().find(|q| q.plan.is_some()).unwrap().clone();
         q.last_seen = None;
         q.executions = q.executions.max(2.0);
-        q.plan.as_mut().unwrap().engine = culprit_core::engine_ids::SQLITE;
+        crate::plan_fixture::edit(q.plan.as_mut().unwrap(), |plan| plan.engine = culprit_core::engine_ids::SQLITE);
         *queries = vec![q];
 
         let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
@@ -1337,8 +1337,10 @@ mod tests {
             culprit_plans::admission::PlanRoster::new(&roster, culprit_plans::admission::BUILTIN_PLAN_FORMATS)
                 .parse("QUERY PLAN\n`--SCAN orders", None, |_, _| {})
                 .unwrap();
-        plan.root.facts.automatic_index =
-            Some(culprit_core::PlanAutomaticIndex { table: "orders".into(), columns: vec!["customer_id".into()] });
+        crate::plan_fixture::edit(&mut plan, |plan| {
+            plan.root.facts.automatic_index =
+                Some(culprit_core::PlanAutomaticIndex { table: "orders".into(), columns: vec!["customer_id".into()] })
+        });
         assert!(plans.plan_view(&plan).unwrap().is_some());
         ambiguous.workload.as_mut().unwrap().queries[0].plan = Some(plan.clone());
         assert!(
@@ -1346,7 +1348,9 @@ mod tests {
             "ambiguous unqualified table names across schemas must not guess the first schema"
         );
         // Qualifying the object selects the exact schema.
-        plan.root.facts.automatic_index.as_mut().unwrap().table = "archive.orders".into();
+        crate::plan_fixture::edit(&mut plan, |plan| {
+            plan.root.facts.automatic_index.as_mut().unwrap().table = "archive.orders".into()
+        });
         ambiguous.workload.as_mut().unwrap().queries[0].plan = Some(plan);
         let resolved = engine_built(&ambiguous, owner.spec(), Some(plans));
         assert_eq!(resolved.len(), 1);

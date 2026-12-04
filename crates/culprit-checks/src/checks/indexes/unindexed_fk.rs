@@ -238,13 +238,15 @@ fn plan_reads_whole_for(
     let searches_past_key = |n: &culprit_core::PlanNode| {
         omits_filter_predicates
             && n.kind == NodeKind::Seek
-            && n.index.as_deref().is_some_and(not_unique)
+            && n.names.index.as_ref().is_some_and(|name| not_unique(name.as_str()))
             && !n.seek_predicate.as_deref().is_some_and(|s| names(s, false))
             && names(&q.text, true)
     };
     plan.nodes().iter().any(|n| {
-        n.object.as_deref().is_some_and(|o| leaf(o) == table)
-            && ((n.kind == NodeKind::Scan && by_key(n)) || searches_past_key(n))
+        n.names.relation.as_ref().is_some_and(|relation| {
+            relation.relation.as_str().eq_ignore_ascii_case(&table)
+                && relation.catalog.as_ref().is_none_or(|catalog| catalog.as_str() == snapshot.server.database)
+        }) && ((n.kind == NodeKind::Scan && by_key(n)) || searches_past_key(n))
     }) || culprit_plans::insights::engine_built_indexes(plan).iter().any(|b| {
         leaf(&b.table) == table
             && b.keys.len() >= columns.len()

@@ -7,7 +7,7 @@ use culprit_core::engines::ids;
 
 use admission::{PlanReadError, PlanReadStep, PlanRoster};
 use culprit_core::PlanKind;
-use culprit_core::{EngineId, Error, Plan, PlanNode, PlanPolicy, Result, engines::PlanView, message, t};
+use culprit_core::{EngineId, Error, Plan, PlanPolicy, Result, engines::PlanView, message, t};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 
@@ -116,52 +116,16 @@ pub fn compare_plans_in(
 }
 
 pub fn redact_plan_in(view: PlanView<'_>) -> Plan {
-    let policy = view.policy();
-    redact_plan_for(
-        view.wire(),
-        culprit_core::redact::redact_plan_in(view),
-        |redacted| {
-            let view = PlanView::open(redacted, policy).expect("redaction preserves plan identity");
-            redacted.insights = Some(crate::insights::annotate_in(view));
-        },
-        |sql| culprit_core::redact::redact_sql_for_grammar(sql, policy.grammar()),
-    )
-}
-
-fn redact_plan_for(
-    plan: &Plan,
-    mut redacted: Plan,
-    annotate: impl FnOnce(&mut Plan),
-    redact_fix: impl Fn(&str) -> String,
-) -> Plan {
-    if plan.insights.is_some() {
-        annotate(&mut redacted);
-        if let (Some(source), Some(target)) = (&plan.insights, &mut redacted.insights) {
-            target.scan_context = source.scan_context;
-            let mut contextual = source.scan_context.unwrap_or(true);
-            for i in &mut target.items {
-                if let Some(before) =
-                    source.items.iter().find(|b| b.rule == i.rule && b.nodes == i.nodes && b.index_hint == i.index_hint)
-                {
-                    i.scan_context = before.scan_context;
-                    i.severity = i.severity.min(before.severity);
-                    i.fix_sql = before.fix_sql.as_deref().map(&redact_fix);
-                    if before.scan_context.unwrap_or(true) {
-                        contextual = true;
-                        if i.area == culprit_core::InsightArea::Index {
-                            i.fix = t!("core.redact.plan.index_context");
-                        }
-                        i.verify = t!("core.redact.plan.verify_context");
-                    }
-                }
-            }
-            if contextual {
-                target.scan_context = Some(true);
-                let context = t!("core.redact.plan.scan_context");
-                target.note =
-                    Some(target.note.as_deref().map_or_else(|| context.clone(), |n| format!("{n} {context}")));
-            }
-        }
+    let mut redacted = culprit_core::redact::redact_plan_in(view);
+    if view.wire().insights.is_some() {
+        let redacted_view = PlanView::open(&redacted, view.policy()).expect("redaction preserves plan identity");
+        let insights = crate::insights::reopen_with_restrictions(redacted_view, view.wire().insights.as_ref());
+        redacted
+            .edit_portable(|plan| {
+                plan.insights = Some(insights);
+                Ok(())
+            })
+            .expect("replacing derived advice preserves the paired plan");
         redacted.render_recorded_messages();
     }
     redacted
@@ -338,7 +302,7 @@ fn read_plan_with(
         policy
     };
     let mut plan = if let Some((mut plan, _)) = portable {
-        renumber_saved_plan(&mut plan);
+        renumber_saved_plan(&mut plan)?;
         plan
     } else {
         match format {
@@ -380,15 +344,27 @@ fn read_plan_with(
         return Err(unreadable(culprit_core::plan::too_deep()).into());
     }
     if format != PlanFormat::Culprit {
-        plan.raw = Some(block.into());
+        plan.edit_portable(|plan| {
+            plan.raw = Some(block.into());
+            Ok(())
+        })?;
     }
     let view = roster.open(&plan)?;
     let policy = view.policy();
     observe(PlanReadStep::Insights, policy);
-    plan.insights = Some(crate::insights::annotate_in(view));
+    let insights = crate::insights::reopen_insights(view);
+    plan.edit_portable(|plan| {
+        plan.insights = Some(insights);
+        Ok(())
+    })?;
     let view = roster.open(&plan)?;
     observe(PlanReadStep::Presentation, policy);
-    plan.view = Some(crate::view::plan_view_resolved(view));
+    let presentation =
+        crate::view::with_prepared_insights(crate::insights::PlanInput::Resolved(view), None, plan.insights.as_ref());
+    plan.edit_portable(|plan| {
+        plan.view = Some(presentation);
+        Ok(())
+    })?;
     // A number past what a double holds (1e309) reads as infinity, which a saved plan writes as nothing: the scan or
     // file it's saved in would never read back.
     if !can_reopen(&plan) {
@@ -414,25 +390,9 @@ fn codec_owner(format: PlanFormat) -> Option<EngineId> {
     })
 }
 
-/// Check the saved model with its own deserializers. Detach each operator's children so
-/// the same PlanNode deserializer can validate them one at a time on the worker stack.
+/// Validate the complete pair, including native entries that refer to child operators.
 fn can_reopen(plan: &Plan) -> bool {
-    fn take_children(node: &mut Value) -> Vec<Value> {
-        node.get_mut("children").and_then(Value::as_array_mut).map(std::mem::take).unwrap_or_default()
-    }
-
-    let Ok(mut saved) = serde_json::to_value(plan) else { return false };
-    let mut pending = take_children(&mut saved["root"]);
-    if serde_json::from_value::<Plan>(saved).is_err() {
-        return false;
-    }
-    while let Some(mut node) = pending.pop() {
-        pending.extend(take_children(&mut node));
-        if serde_json::from_value::<PlanNode>(node).is_err() {
-            return false;
-        }
-    }
-    true
+    serde_json::to_value(plan).ok().is_some_and(|wire| serde_json::from_value::<Plan>(wire).is_ok())
 }
 
 struct DetectedPlan {
@@ -700,8 +660,11 @@ fn mysql_json(text: &str, positioned: bool, policy: PlanPolicy) -> Result<Plan> 
     let mut tree = String::new();
     mysql_v2::tree(&value, 0, &mut tree);
     let mut plan = mysql::tree::parse(&tree, statement.as_deref(), None)?;
-    plan.kind = if contains_key(&value, "actual_rows") { PlanKind::Actual } else { PlanKind::Estimated };
-    mysql_v2::fill_objects(&value, &mut plan.root);
+    plan.edit_portable(|plan| {
+        plan.kind = if contains_key(&value, "actual_rows") { PlanKind::Actual } else { PlanKind::Estimated };
+        mysql_v2::fill_objects(&value, &mut plan.root);
+        Ok(())
+    })?;
     Ok(plan)
 }
 
@@ -712,7 +675,10 @@ fn is_sqlite_text(text: &str) -> bool {
 fn mysql_tree(text: &str) -> Result<Plan> {
     let mut plan = mysql::tree::parse(text, None, None)?;
     if !text.contains("(actual ") && !text.contains("(never executed)") {
-        plan.kind = PlanKind::Estimated;
+        plan.edit_portable(|plan| {
+            plan.kind = PlanKind::Estimated;
+            Ok(())
+        })?;
     }
     Ok(plan)
 }
@@ -769,6 +735,7 @@ fn decode_preflighted_portable(
     mut observe: impl FnMut(PlanReadStep, PlanPolicy),
     unreadable: impl Fn(Error) -> Error,
 ) -> std::result::Result<(Plan, PlanPolicy), PlanReadError> {
+    envelope.require_header()?;
     let tag = envelope.tag();
     if expected.is_some_and(|id| tag != id.as_str()) {
         return Err(source_engine_mismatch().into());
@@ -776,7 +743,8 @@ fn decode_preflighted_portable(
     let policy = roster.resolve_tag(tag)?;
     roster.require_parser(policy, PlanFormat::Culprit)?;
     admission::require_portable_fact_owners(&envelope, policy.id())?;
-    let plan = envelope.decode(|| observe(PlanReadStep::Codec, policy)).map_err(&unreadable)?;
+    let plan =
+        envelope.decode(roster.roster(), expected, || observe(PlanReadStep::Codec, policy)).map_err(&unreadable)?;
     require_codec_owner(&plan, policy)?;
     roster.open(&plan)?;
     Ok((plan, policy))
@@ -796,34 +764,32 @@ fn decode_saved_json<T: serde::de::DeserializeOwned>(
     serde_json::from_str(text).map_err(|error| input.error(json_parse_message(&error, input.coordinates(text))))
 }
 
-fn renumber_saved_plan(plan: &mut Plan) {
-    let original_ids = unique_node_ids(plan);
-    renumber(&mut plan.root, &mut 0, original_ids.as_ref());
-}
-
-fn unique_node_ids(plan: &Plan) -> Option<BTreeMap<u32, u32>> {
-    let mut ids = BTreeMap::new();
-    for (next, node) in plan.nodes().into_iter().enumerate() {
-        if ids.insert(node.id, u32::try_from(next).ok()?).is_some() {
-            return None;
+fn renumber_saved_plan(plan: &mut Plan) -> Result<()> {
+    let ids =
+        plan.nodes().into_iter().enumerate().map(|(next, node)| (node.id, next as u32)).collect::<BTreeMap<_, _>>();
+    let mut root = plan.root.clone();
+    fn renumber(node: &mut culprit_core::PlanNode, ids: &BTreeMap<u32, u32>) {
+        node.id = ids[&node.id];
+        for child in &mut node.children {
+            renumber(child, ids);
         }
     }
-    Some(ids)
-}
-
-fn renumber(node: &mut PlanNode, next: &mut u32, original_ids: Option<&BTreeMap<u32, u32>>) {
-    // Resolve the supplied role against original unique direct children before any child IDs change. Missing,
-    // dangling or ambiguous references remain unknown; renumbering cannot create or choose native ownership.
-    let build = node.facts().hash_build_input.and_then(|original| {
-        if node.children.iter().filter(|child| child.id == original).count() != 1 {
-            return None;
+    renumber(&mut root, &ids);
+    let mut restrictions = plan.insights.clone();
+    if let Some(recorded) = &mut restrictions {
+        for item in &mut recorded.items {
+            item.nodes.retain_mut(|id| {
+                let Some(new_id) = ids.get(id) else { return false };
+                *id = *new_id;
+                true
+            });
         }
-        original_ids?.get(&original).copied()
-    });
-    node.facts_mut().hash_build_input = build;
-    node.id = *next;
-    *next += 1;
-    node.children.iter_mut().for_each(|child| renumber(child, next, original_ids));
+    }
+    plan.replace_tree(root, &ids)?;
+    plan.edit_portable(|plan| {
+        plan.insights = restrictions;
+        Ok(())
+    })
 }
 
 fn contains_key(value: &Value, key: &str) -> bool {
@@ -835,7 +801,10 @@ fn contains_key(value: &Value, key: &str) -> bool {
 }
 
 mod mysql_v2 {
-    use culprit_core::PlanNode;
+    use culprit_core::{
+        PlanNode,
+        plan::{PlanRelationName, SqlIdent},
+    };
     use serde_json::Value;
 
     /// Render a version 2 node as an EXPLAIN tree line, then its inputs four spaces deeper.
@@ -871,6 +840,11 @@ mod mysql_v2 {
     /// together and stops wherever their shapes differ.
     pub fn fill_objects(json: &Value, node: &mut PlanNode) {
         if let Some(table) = json.get("table_name").and_then(Value::as_str) {
+            let schema = json.get("schema_name").and_then(Value::as_str);
+            node.names.relation = SqlIdent::new(table).ok().and_then(|relation| {
+                let schema = schema.map(SqlIdent::new).transpose().ok()?;
+                Some(PlanRelationName { catalog: None, schema, relation })
+            });
             node.object = Some(match json.get("schema_name").and_then(Value::as_str) {
                 Some(schema) => format!("{schema}.{table}"),
                 None => table.to_string(),
@@ -878,6 +852,7 @@ mod mysql_v2 {
         }
         if let Some(index) = json.get("index_name").and_then(Value::as_str) {
             node.index = Some(index.to_string());
+            node.names.index = SqlIdent::new(index).ok();
         }
         let inputs: &[Value] = json.get("inputs").and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[]);
         if inputs.len() == node.children.len() {
@@ -887,3 +862,6 @@ mod mysql_v2 {
         }
     }
 }
+
+#[cfg(test)]
+mod plan_fixture;

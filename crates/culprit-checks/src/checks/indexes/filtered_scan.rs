@@ -104,14 +104,14 @@ fn scan_groups_for<'s>(
             let filter_parent =
                 plan.nodes().into_iter().find(|p| p.op == "Filter" && p.children.iter().any(|c| c.id == node.id));
             let predicate = node.predicate.as_ref().or_else(|| filter_parent.and_then(|p| p.predicate.as_ref()));
-            let (Some(object), Some(predicate)) = (&node.object, predicate) else { continue };
+            let Some(predicate) = predicate else { continue };
             // A partition a run would prune isn't read; a columnstore is read by segments, never sought.
             if node.facts().partition_pruning.is_some()
                 || node.facts().storage.as_ref().is_some_and(|s| s.eq_ignore_ascii_case("ColumnStore"))
             {
                 continue;
             }
-            let Some((schema, table)) = split_object(object) else { continue };
+            let Some((schema, table)) = plan_target(snapshot, node) else { continue };
             if !permits_table_index_advice_in(snapshot, id.clone(), &schema, &table) {
                 continue;
             }
@@ -271,19 +271,26 @@ pub fn mark_measured_kept(snapshot: &mut Snapshot, engine: culprit_core::EngineA
         node.children.iter_mut().for_each(clear);
     }
     for plan in snapshot.workload.iter_mut().flat_map(|w| &mut w.queries).filter_map(|q| q.plan.as_mut()) {
-        clear(&mut plan.root);
+        plan.edit_portable(|plan| {
+            clear(&mut plan.root);
+            Ok(())
+        })
+        .expect("clearing measured selectivity preserves the paired plan");
     }
     let mut marks: Vec<(String, u32, f64)> = Vec::new();
     for q in snapshot.queries() {
         let Some(plan) = &q.plan else { continue };
-        let scans: Vec<&culprit_core::PlanNode> =
-            plan.nodes().into_iter().filter(|n| n.kind == culprit_core::NodeKind::Scan && n.object.is_some()).collect();
+        let scans: Vec<&culprit_core::PlanNode> = plan
+            .nodes()
+            .into_iter()
+            .filter(|n| n.kind == culprit_core::NodeKind::Scan && n.names.relation.is_some())
+            .collect();
         // One table read whole: rows returned measure that scan's filter only then.
         let [scan] = scans.as_slice() else { continue };
         if scan.act_rows.is_some() || scan.predicate.is_none() {
             continue;
         }
-        let Some((schema, table)) = scan.object.as_deref().and_then(split_object) else { continue };
+        let Some((schema, table)) = plan_target(snapshot, scan) else { continue };
         let Some(rows) = scan_rows(snapshot, scan, &schema, &table) else { continue };
         if measured_keeps_few(engine.profile(), q, rows).is_none() {
             continue;
@@ -303,7 +310,11 @@ pub fn mark_measured_kept(snapshot: &mut Snapshot, engine: culprit_core::EngineA
             }
             n.children.iter_mut().for_each(|c| mark(c, id, kept));
         }
-        mark(&mut plan.root, node, kept);
+        plan.edit_portable(|plan| {
+            mark(&mut plan.root, node, kept);
+            Ok(())
+        })
+        .expect("recording measured selectivity preserves the paired plan");
     }
 }
 
@@ -388,14 +399,15 @@ fn dropped_index(snapshot: &Snapshot, schema: &str, table: &str, first_key: &str
     })
 }
 
-pub(crate) fn split_object(object: &str) -> Option<(String, String)> {
-    let clean = object.replace(['[', ']', '"'], "");
-    let parts: Vec<&str> = clean.split('.').collect();
-    match parts.as_slice() {
-        [.., schema, table] => Some((schema.to_string(), table.to_string())),
-        [table] => Some(("dbo".to_string(), table.to_string())),
-        _ => None,
+pub(crate) fn plan_target(snapshot: &Snapshot, node: &culprit_core::PlanNode) -> Option<(String, String)> {
+    relation_target(snapshot, culprit_plans::insights::actionable_relation(node)?)
+}
+
+pub(crate) fn relation_target(snapshot: &Snapshot, name: &culprit_core::PlanRelationName) -> Option<(String, String)> {
+    if name.catalog.as_ref().is_some_and(|catalog| catalog.as_str() != snapshot.server.database) {
+        return None;
     }
+    Some((name.schema.as_ref()?.as_str().to_owned(), name.relation.as_str().to_owned()))
 }
 
 /// A disabled index that would lead with the scan's columns ([`leading_index`]'s rule): the fix is to bring it back,
@@ -526,11 +538,17 @@ fn decide<'s>(
     // columns when the filtered-scan finding absorbs the plan's request.
     let mut include = Vec::new();
     for hint in queries.iter().filter_map(|q| check_query_plan(q, Some(plans))).flat_map(|p| &p.wire().index_hints) {
-        let keys: Vec<_> = hint.equality.iter().chain(&hint.inequality).cloned().collect();
-        if names_table(&hint.table, &g.schema, &g.table) && lower_set(&keys) == lower_set(&g.keys) {
+        let Some((schema, table)) = hint.target.as_ref().and_then(|name| relation_target(snapshot, name)) else {
+            continue;
+        };
+        let keys: Vec<_> = hint.equality.iter().chain(&hint.inequality).map(|key| key.as_str().to_owned()).collect();
+        if schema.eq_ignore_ascii_case(&g.schema)
+            && table.eq_ignore_ascii_case(&g.table)
+            && lower_set(&keys) == lower_set(&g.keys)
+        {
             for column in &hint.include {
-                if !g.keys.iter().chain(&include).any(|k| k.eq_ignore_ascii_case(column)) {
-                    include.push(column.clone());
+                if !g.keys.iter().chain(&include).any(|k| k.eq_ignore_ascii_case(column.as_str())) {
+                    include.push(column.as_str().to_owned());
                 }
             }
         }

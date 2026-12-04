@@ -252,21 +252,25 @@ fn refused_plan_neither_supplies_histogram_evidence_nor_takes_a_slot() {
     let mut query = queries.iter().find(|q| q.plan.is_some()).unwrap().clone();
     query.text = format!("SELECT * FROM {table} WHERE shipped = ?");
     let plan = query.plan.as_mut().unwrap();
-    plan.root.object = Some(table);
-    plan.root.kind = culprit_core::NodeKind::Seek;
-    plan.root.children.clear();
-    plan.root.predicate = Some("shipped = 1".into());
-    plan.root.facts_mut().estimated_filtered_percent = Some(10.0);
-    plan.root.facts_mut().used_key_parts.clear();
+    crate::plan_fixture::edit(plan, |plan| {
+        plan.root.object = Some(table);
+        plan.root.kind = culprit_core::NodeKind::Seek;
+        plan.root.children.clear();
+        plan.root.predicate = Some("shipped = 1".into());
+        plan.root.facts_mut().estimated_filtered_percent = Some(10.0);
+        plan.root.facts_mut().used_key_parts.clear();
+    });
     let mut excluded = query.clone();
     excluded.id = "excluded".into();
     excluded.total_time_ms = 100_000.0;
     let foreign = excluded.plan.as_mut().unwrap();
-    foreign.engine = culprit_core::engine_ids::POSTGRES;
-    foreign.root.predicate = Some("refunded = 1".into());
+    crate::plan_fixture::edit(foreign, |foreign| {
+        foreign.engine = culprit_core::engine_ids::POSTGRES;
+        foreign.root.predicate = Some("refunded = 1".into());
+    });
 
     let mut filler = query.clone();
-    filler.plan.as_mut().unwrap().root.predicate = None;
+    crate::plan_fixture::edit(filler.plan.as_mut().unwrap(), |plan| plan.root.predicate = None);
     filler.total_time_ms = 50_000.0;
     query.id = "last-admitted".into();
     query.total_time_ms = 10_000.0;

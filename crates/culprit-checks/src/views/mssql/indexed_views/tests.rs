@@ -327,23 +327,25 @@ fn missing_index_candidates_share_current_parent_admission_with_the_advisor() {
 fn filtered_scan_and_advisor_groups_refuse_current_views_unknown_subjects_and_same_leaf_schema_borrowing() {
     let mut snapshot = current();
     let mut plan = snapshot.queries().iter().find_map(|query| query.plan.clone()).expect("plan fixture");
-    plan.root.children.clear();
-    plan.root.facts = Default::default();
-    plan.root.props.clear();
-    plan.root.kind = culprit_core::NodeKind::Scan;
-    plan.root.op = "Clustered Index Scan".into();
-    plan.root.object = Some("reporting.Revenue".into());
-    plan.root.predicate = Some("customer_id = 42".into());
-    plan.root.rows_read = Some(100_000.0);
-    plan.root.table_rows = Some(100_000.0);
-    plan.root.act_rows = Some(10.0);
-    plan.root.est_rows = 10.0;
-    plan.root.act_executions = Some(1.0);
-    plan.root.est_executions = 1.0;
-    plan.kind = culprit_core::PlanKind::Actual;
-    plan.index_hints.clear();
-    plan.raw = None;
-    plan.insights = None;
+    crate::plan_fixture::edit(&mut plan, |plan| {
+        plan.root.children.clear();
+        plan.root.facts = Default::default();
+        plan.root.props.clear();
+        plan.root.kind = culprit_core::NodeKind::Scan;
+        plan.root.op = "Clustered Index Scan".into();
+        plan.root.object = Some("reporting.Revenue".into());
+        plan.root.predicate = Some("customer_id = 42".into());
+        plan.root.rows_read = Some(100_000.0);
+        plan.root.table_rows = Some(100_000.0);
+        plan.root.act_rows = Some(10.0);
+        plan.root.est_rows = 10.0;
+        plan.root.act_executions = Some(1.0);
+        plan.root.est_executions = 1.0;
+        plan.kind = culprit_core::PlanKind::Actual;
+        plan.index_hints.clear();
+        plan.raw = None;
+        plan.insights = None;
+    });
     let mut query = snapshot.queries().first().unwrap().clone();
     query.text = "SELECT id FROM reporting.Revenue WHERE customer_id = 42".into();
     query.plan = Some(plan);
@@ -357,12 +359,18 @@ fn filtered_scan_and_advisor_groups_refuse_current_views_unknown_subjects_and_sa
     table.name = "Revenue".into();
     snapshot.tables = vec![table];
     assert!(crate::indexes::scan_groups(&snapshot).is_empty());
-    snapshot.workload.as_mut().unwrap().queries[0].plan.as_mut().unwrap().root.object = Some("dbo.Revenue".into());
+    crate::plan_fixture::edit(snapshot.workload.as_mut().unwrap().queries[0].plan.as_mut().unwrap(), |plan| {
+        plan.root.object = Some("dbo.Revenue".into())
+    });
     assert_eq!(crate::indexes::scan_groups(&snapshot).len(), 1, "known table control is independently meaningful");
     {
         let original = snapshot.workload.as_mut().unwrap().queries[0].plan.as_mut().unwrap();
-        original.root.object = Some("Revenue".into());
-        original.root.facts_mut().mssql_index_parent_kind = Some(MssqlIndexParentKind::IndexedView);
+        crate::plan_fixture::edit(original, |original| {
+            original.root.object = Some("Revenue".into());
+            {
+                original.root.facts_mut().relation_kind = Some(culprit_core::plan::PlanRelationKind::IndexedView)
+            };
+        });
     }
     assert!(
         crate::indexes::scan_groups(&snapshot).is_empty(),

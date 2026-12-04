@@ -50,7 +50,12 @@ pub(super) fn memory_grant(cx: &Cx) -> Vec<Draft> {
         && !has_actuals(cx.plan)
         && desired >= LARGE_GRANT_KIB
     {
-        let mut d = Draft::new("memory-grant", InsightArea::Memory, 0.1, vec![memory_node(cx).unwrap_or(root)]);
+        let mut d = Draft::new(
+            MssqlPlanRule::MemoryGrant.id(),
+            InsightArea::Memory,
+            0.1,
+            vec![memory_node(cx).unwrap_or(root)],
+        );
         d.fixed_weight = true;
         // A large compiled desire is plan context; actual reservation and pressure remain unproved.
         d.cap = Severity::Low;
@@ -62,7 +67,7 @@ pub(super) fn memory_grant(cx: &Cx) -> Vec<Draft> {
         out.push(d);
     }
     if let Some(wait) = facts.memory_grant_wait_ms.filter(|w| w.is_finite() && *w >= MIN_GRANT_WAIT_MS) {
-        let mut d = Draft::new("memory-grant", InsightArea::Memory, 0.2, vec![root]);
+        let mut d = Draft::new(MssqlPlanRule::MemoryGrant.id(), InsightArea::Memory, 0.2, vec![root]);
         d.fixed_weight = true;
         d.cost_ms = Some(wait);
         d.floor = Severity::Medium;
@@ -76,8 +81,12 @@ pub(super) fn memory_grant(cx: &Cx) -> Vec<Draft> {
 }
 
 fn oversized_grant(cx: &Cx, granted: f64, used: f64) -> Draft {
-    let mut draft =
-        Draft::new("memory-grant", InsightArea::Memory, 0.15, vec![memory_node(cx).unwrap_or(cx.plan.root.id)]);
+    let mut draft = Draft::new(
+        MssqlPlanRule::MemoryGrant.id(),
+        InsightArea::Memory,
+        0.15,
+        vec![memory_node(cx).unwrap_or(cx.plan.root.id)],
+    );
     draft.fixed_weight = true;
     draft.subtree = true;
     draft.floor = if granted >= LARGE_GRANT_KIB { Severity::High } else { Severity::Medium };
@@ -138,11 +147,12 @@ pub(super) fn lossy_bitmap(cx: &Cx) -> Vec<Draft> {
             }
             let mut below = Vec::new();
             walk(n, &mut below);
-            let index_scans: Vec<&&PlanNode> = below.iter().filter(|x| x.op == "Bitmap Index Scan").collect();
+            let index_scans: Vec<&&PlanNode> =
+                below.iter().filter(|x| x.kind == NodeKind::Seek && x.names.index.is_some()).collect();
             let marked = !index_scans.is_empty() && index_scans.iter().all(|x| x.facts().index_method.is_some());
-            let combined = below.iter().any(|x| matches!(x.op.as_str(), "BitmapOr" | "BitmapAnd"));
+            let combined = below.iter().any(|x| x.facts().bitmap_operation.is_some());
             let maybe_brin = if marked { index_scans.iter().any(|x| x.reads_brin()) } else { combined };
-            let mut d = Draft::new("lossy-bitmap", InsightArea::Memory, cx.share(n), vec![n.id]);
+            let mut d = Draft::new(PostgresPlanRule::LossyBitmap.id(), InsightArea::Memory, cx.share(n), vec![n.id]);
             d.cap = if maybe_brin { Severity::Low } else { Severity::Medium };
             let (table, pages) = (table_leaf(&what(n)), format::count(lossy));
             d.title = if maybe_brin {

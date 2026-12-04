@@ -59,7 +59,7 @@ fn output_misestimates(cx: &Cx) -> Vec<Draft> {
                 ) || p.op.contains("Hash");
             }
             let impact = (cx.subtree(n) + above).min(1.0);
-            let mut d = Draft::new("misestimate", InsightArea::Statistics, impact, vec![n.id]);
+            let mut d = Draft::new(PortablePlanRule::Misestimate.id(), InsightArea::Statistics, impact, vec![n.id]);
             d.floor = if factor.abs() >= 100.0 { Severity::Medium } else { Severity::Low };
             if !consumers {
                 // Nothing in this plan was sized from it; the statistics still decide other plans on the table.
@@ -177,7 +177,7 @@ pub(super) fn missing_statistics(cx: &Cx) -> Vec<Draft> {
         .take(1)
         .map(|(n, evidence)| {
             let columns = evidence.columns();
-            let mut d = Draft::new("missing-statistics", InsightArea::Statistics, cx.subtree(n), vec![n.id]);
+            let mut d = Draft::new(MssqlPlanRule::MissingStatistics.id(), InsightArea::Statistics, cx.subtree(n), vec![n.id]);
             d.cap = Severity::Low;
             d.title = t!(
                 "insight.missing_statistics.title",
@@ -349,7 +349,7 @@ pub(super) fn index_ignored(cx: &Cx) -> Vec<Draft> {
             continue;
         }
         let kept = filter_keeps(cx, n).unwrap_or(1.0);
-        let mut d = Draft::new("index-ignored", InsightArea::Statistics, cx.share(n), vec![n.id]);
+        let mut d = Draft::new(MysqlPlanRule::IndexIgnored.id(), InsightArea::Statistics, cx.share(n), vec![n.id]);
         d.cap = Severity::Medium;
         d.title = t!("insight.index_ignored.title", keys = keys.join(", "), table = table_leaf(&what(n)));
         let (kept, rows, indexes) = (format::percent(kept), format::count(rows_read(n)), keys.len());

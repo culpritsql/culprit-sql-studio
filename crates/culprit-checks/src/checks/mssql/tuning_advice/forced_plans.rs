@@ -38,7 +38,7 @@ pub(super) fn seekable_scan<'a>(
         if node.kind != NodeKind::Scan {
             return None;
         }
-        let (schema, table) = split_object(node.object.as_deref()?)?;
+        let (schema, table) = plan_target(snapshot, node)?;
         let rows = crate::indexes::scan_rows(snapshot, node, &schema, &table)?;
         if rows < SCAN_ROWS {
             return None;

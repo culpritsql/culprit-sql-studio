@@ -541,7 +541,7 @@ fn picked_elsewhere<'a>(
 ) -> Option<PickedElsewhere<'a>> {
     let plan = crate::support::check_query_plan(h.query, Some(plans))?.wire();
     let seek = first_seek(plan, &ix.schema, &ix.table)?;
-    let used = seek.index.as_deref()?.trim_matches(['[', ']', '"']).to_string();
+    let used = seek.names.index.as_ref()?.as_str().to_owned();
     let estimate = seek.est_rows_total();
     if estimate * culprit_core::MISESTIMATE_FACTOR > h.pages {
         return None;
@@ -584,13 +584,12 @@ fn first_seek<'a>(plan: &'a culprit_core::Plan, schema: &str, table: &str) -> Op
     plan.nodes()
         .into_iter()
         .find(|n| {
-            n.object
-                .as_deref()
-                .and_then(split_object)
-                .is_some_and(|(s, t)| s.eq_ignore_ascii_case(schema) && t.eq_ignore_ascii_case(table))
-                && matches!(n.kind, NodeKind::Seek | NodeKind::Scan)
+            n.names.relation.as_ref().is_some_and(|name| {
+                name.relation.as_str().eq_ignore_ascii_case(table)
+                    && name.schema.as_ref().is_some_and(|part| part.as_str().eq_ignore_ascii_case(schema))
+            }) && matches!(n.kind, NodeKind::Seek | NodeKind::Scan)
         })
-        .filter(|n| n.kind == NodeKind::Seek && n.index.is_some())
+        .filter(|n| n.kind == NodeKind::Seek && n.names.index.is_some())
 }
 
 /// The indexes a statement's captured plan seeks or scans on a table, in plan order (not the lookups back to it): how
@@ -598,12 +597,12 @@ fn first_seek<'a>(plan: &'a culprit_core::Plan, schema: &str, table: &str) -> Op
 fn indexes_read_through(plan: Option<&culprit_core::Plan>, schema: &str, table: &str) -> Vec<String> {
     let mut used: Vec<String> = Vec::new();
     for n in plan.into_iter().flat_map(|plan| plan.nodes()) {
-        let on_table = n
-            .object
-            .as_deref()
-            .and_then(split_object)
-            .is_some_and(|(s, t)| s.eq_ignore_ascii_case(schema) && t.eq_ignore_ascii_case(table));
-        if let (true, NodeKind::Seek | NodeKind::Scan, Some(index)) = (on_table, n.kind, n.index.as_deref())
+        let on_table = n.names.relation.as_ref().is_some_and(|name| {
+            name.relation.as_str().eq_ignore_ascii_case(table)
+                && name.schema.as_ref().is_some_and(|part| part.as_str().eq_ignore_ascii_case(schema))
+        });
+        if let (true, NodeKind::Seek | NodeKind::Scan, Some(index)) =
+            (on_table, n.kind, n.names.index.as_ref().map(culprit_core::SqlIdent::as_str))
             && !used.iter().any(|u| u.eq_ignore_ascii_case(index))
         {
             used.push(index.to_string());

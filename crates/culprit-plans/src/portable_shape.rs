@@ -14,6 +14,7 @@ use crate::{PortableInput, admission::PlanReadError};
 #[derive(Deserialize)]
 #[allow(dead_code, reason = "Serde validates the wire shape before admission")]
 struct Shape {
+    plan_version: u32,
     engine: String,
     kind: PlanKind,
     statement: Option<String>,
@@ -26,6 +27,20 @@ struct Shape {
     raw: Option<String>,
     insights: Option<culprit_core::PlanInsights>,
     view: Option<serde::de::IgnoredAny>,
+    #[serde(default, deserialize_with = "present_native")]
+    native: Option<NativeHeader>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NativeHeader {
+    engine: String,
+    #[serde(rename = "facts")]
+    _facts: serde::de::IgnoredAny,
+}
+
+fn present_native<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<NativeHeader>, D::Error> {
+    NativeHeader::deserialize(input).map(Some)
 }
 
 #[derive(Deserialize)]
@@ -37,6 +52,8 @@ struct Operator {
     detail: Option<String>,
     object: Option<String>,
     index: Option<String>,
+    #[serde(default)]
+    names: culprit_core::plan::PlanNodeNames,
     seek_predicate: Option<String>,
     predicate: Option<String>,
     est_rows: f64,
@@ -58,7 +75,6 @@ struct Operator {
 /// A structurally checked request operand that has not opened its owner or native facts.
 pub struct PortablePlan<'a> {
     text: &'a str,
-    input: PortableInput,
     shape: Shape,
 }
 
@@ -73,21 +89,47 @@ impl<'a> PortablePlan<'a> {
         }
         let shape: Shape = crate::decode_saved_json(text, input, || {})?;
         input.require_operator_depth(&shape.root, |node| &node.children)?;
-        Ok(Self { text, input, shape })
+        Ok(Self { text, shape })
+    }
+
+    /// Check the version, companion tag and operator IDs before opening either member of a request.
+    pub fn require_header(&self) -> culprit_core::ResolveResult<()> {
+        let matching_native = self.shape.native.as_ref().is_none_or(|native| {
+            native.engine == self.shape.engine && matches!(native.engine.as_str(), "mssql" | "yugabyte" | "clickhouse")
+        });
+        let mut ids = std::collections::BTreeSet::new();
+        let mut operators = vec![&self.shape.root];
+        while let Some(node) = operators.pop() {
+            if !ids.insert(node.id) {
+                return Err(culprit_core::EngineRefusal::InvalidSource);
+            }
+            operators.extend(&node.children);
+        }
+        if !matching_native || self.shape.plan_version != culprit_core::plan::PLAN_WIRE_VERSION {
+            return Err(culprit_core::EngineRefusal::InvalidSource);
+        }
+        Ok(())
     }
 
     pub(crate) fn tag(&self) -> &str {
         &self.shape.engine
     }
 
-    pub(crate) fn decode(self, enter_decoder: impl FnOnce()) -> culprit_core::Result<Plan> {
-        crate::decode_saved_json(self.text, self.input, enter_decoder)
+    pub(crate) fn decode(
+        self,
+        roster: &culprit_core::Roster,
+        expected: Option<&culprit_core::EngineId>,
+        enter_decoder: impl FnOnce(),
+    ) -> culprit_core::Result<Plan> {
+        Plan::preflight_wire(self.text.as_bytes(), roster, expected)?;
+        enter_decoder();
+        Plan::decode_wire(self.text.as_bytes(), roster, expected)
     }
 
     pub(crate) fn carries(&self, claim: RawFact) -> bool {
         match claim.scope {
             FactScope::Plan => claim.matches(&self.shape.facts),
-            FactScope::Operator | FactScope::Runtime => self.shape.root.carries(claim),
+            FactScope::Operator => self.shape.root.carries(claim),
         }
     }
 }
@@ -97,7 +139,6 @@ impl Operator {
         let own = match claim.scope {
             FactScope::Plan => unreachable!("plan-level claims do not visit operators"),
             FactScope::Operator => claim.matches(&self.facts),
-            FactScope::Runtime => self.runtime.as_ref().is_some_and(|runtime| claim.matches(runtime)),
         };
         own || self.children.iter().any(|child| child.carries(claim))
     }
@@ -129,7 +170,6 @@ impl RawFact {
 pub(crate) enum FactScope {
     Plan,
     Operator,
-    Runtime,
 }
 
 #[cfg(test)]
@@ -174,7 +214,6 @@ pub(crate) mod raw_claim_tests {
             let at = match scope {
                 FactScope::Plan => "/facts",
                 FactScope::Operator => "/root/facts",
-                FactScope::Runtime => "/root/runtime",
             };
             let expected = base.pointer(at).and_then(|fields| fields.get(field));
             let put = |value| {

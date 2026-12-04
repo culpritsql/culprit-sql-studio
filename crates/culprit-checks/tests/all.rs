@@ -25,6 +25,8 @@ mod one_off;
 mod partitions;
 mod pins;
 mod plan_cache;
+#[path = "../src/plan_fixture.rs"]
+mod plan_fixture;
 mod plan_insights;
 mod plan_warnings;
 mod plugin;

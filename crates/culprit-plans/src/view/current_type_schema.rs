@@ -1,25 +1,13 @@
 //! Current catalog metadata contextualizes a retained input; it cannot establish its compilation schema or cause.
-use culprit_core::engines::ids;
-
-use culprit_core::{
-    EngineId, Plan, format, plan_view::PlanCurrentTypeSchemaView, t, telemetry::MssqlCurrentTypeSchemaStatus,
-};
-
-pub(crate) fn require_owner(id: EngineId, present: bool) -> culprit_core::ResolveResult<()> {
-    if present && id != ids::MSSQL {
-        return Err(culprit_core::EngineRefusal::InvalidSource);
-    }
-    Ok(())
-}
+use culprit_core::{Plan, format, plan_view::PlanCurrentTypeSchemaView, t, telemetry::MssqlCurrentTypeSchemaStatus};
 
 /// Render the recorded type-schema context attached to an admitted plan.
 pub fn explain_in(view: culprit_core::engines::PlanView<'_>) -> Option<PlanCurrentTypeSchemaView> {
-    require_owner(view.id(), view.wire().facts().current_type_schema.is_some()).ok()?;
     explain_fact(view.wire())
 }
 
 fn explain_fact(plan: &Plan) -> Option<PlanCurrentTypeSchemaView> {
-    let schema = plan.facts().current_type_schema.as_deref().filter(|schema| schema.is_valid())?;
+    let schema = plan.mssql_facts()?.current_type_schema.as_deref().filter(|schema| schema.is_valid())?;
     let summary = match schema.status {
         MssqlCurrentTypeSchemaStatus::Available => t!(
             "view.plan_type_schema.available",

@@ -256,7 +256,7 @@ fn decide_in<'a>(
     // A residual filter may explain the reads, but only an actual plan can establish its row counts.
     let lookups = reads_for_nothing
         .filter(|_| hot.is_none() && idle.is_none())
-        .and_then(|(reads, returns)| residual_read(input?, reads, returns));
+        .and_then(|(reads, returns)| residual_read(snapshot, input?, reads, returns));
     // Costed under the bar every step's share needs, yet not cheap because a step reads a whole table.
     let whole_scan = input
         .map(|plan| plan.wire())

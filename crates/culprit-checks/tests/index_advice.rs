@@ -130,7 +130,7 @@ fn the_advisor_lists_a_table_read_in_full_only_with_its_finding() {
             }
             n.children.iter_mut().for_each(retarget);
         }
-        retarget(&mut q.plan.as_mut().unwrap().root);
+        crate::plan_fixture::edit(q.plan.as_mut().unwrap(), |fixture| retarget(&mut fixture.root));
         w.queries.push(q);
         {
             let snapshot = s;
@@ -567,9 +567,11 @@ fn a_scan_of_a_small_filtered_index_is_not_a_read_of_the_whole_table() {
     s.indexes.push(pending);
     // The forced plan's scan is of that filtered index, and reads its one row.
     let query = s.workload.as_mut().unwrap().queries.iter_mut().find(|q| q.id == "9").unwrap();
-    let node = node_mut(&mut query.plan.as_mut().unwrap().root, 1).unwrap();
-    node.index = Some("[ix_order_items_pending]".into());
-    node.rows_read = Some(1.0);
+    crate::plan_fixture::edit(query.plan.as_mut().unwrap(), |fixture| {
+        let node = node_mut(&mut fixture.root, 1).unwrap();
+        node.index = Some("[ix_order_items_pending]".into());
+        node.rows_read = Some(1.0);
+    });
     let forced_scan = |s: &Snapshot| {
         {
             let snapshot = s.clone();
@@ -1115,10 +1117,14 @@ fn a_monitoring_statement_gets_no_plan_insight_findings() {
     // Query 10 looks up 20K tickets one at a time: nearly all of its plan's work.
     let q = s.workload.as_mut().unwrap().queries.iter_mut().find(|q| q.id == "10").unwrap();
     let plan = q.plan.as_mut().unwrap();
-    (plan.total_cost, plan.root.subtree_cost) = (61.0, 61.0);
-    let lookup = node_mut(&mut plan.root, 4).unwrap();
-    lookup.est_executions = 20_000.0;
-    (lookup.self_cost, lookup.subtree_cost) = (60.0, 60.0);
+    crate::plan_fixture::edit(plan, |plan| {
+        (plan.total_cost, plan.root.subtree_cost) = (61.0, 61.0);
+    });
+    crate::plan_fixture::edit(plan, |fixture| {
+        let lookup = node_mut(&mut fixture.root, 4).unwrap();
+        lookup.est_executions = 20_000.0;
+        (lookup.self_cost, lookup.subtree_cost) = (60.0, 60.0);
+    });
     let on_10 = |s: &Snapshot| run("plan-insights", s).into_iter().any(|f| f.queries.iter().any(|r| r.id == "10"));
     assert!(on_10(&s), "the application's statement");
     let q = s.workload.as_mut().unwrap().queries.iter_mut().find(|q| q.id == "10").unwrap();
@@ -1736,8 +1742,12 @@ fn a_heavy_statement_names_the_index_its_plan_reads_through() {
         if !plan {
             q.plan = None;
         }
-        if let Some(seek) = q.plan.as_mut().and_then(|p| node_mut(&mut p.root, 2)) {
-            seek.est_rows = estimate;
+        if let Some(plan) = q.plan.as_mut() {
+            crate::plan_fixture::edit(plan, |plan| {
+                if let Some(seek) = node_mut(&mut plan.root, 2) {
+                    seek.est_rows = estimate;
+                }
+            });
         }
         q.text =
             "SELECT [id], [subject] FROM [shop].[support_tickets] WHERE [customer_id] = @P1 AND [status] = @P2".into();

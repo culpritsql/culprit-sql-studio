@@ -15,8 +15,12 @@ pub(super) fn implicit_conversion(cx: &Cx) -> Vec<Draft> {
     let target = Some(evidence.target().to_string());
     let advice = MismatchAdvice::from_evidence(&evidence);
     let impact = node.map_or(0.05, |n| cx.share(n));
-    let mut d =
-        Draft::new("implicit-conversion", InsightArea::Query, impact, node.map(|n| vec![n.id]).unwrap_or_default());
+    let mut d = Draft::new(
+        MssqlPlanRule::ImplicitConversion.id(),
+        InsightArea::Query,
+        impact,
+        node.map(|n| vec![n.id]).unwrap_or_default(),
+    );
     // The column and the type it is converted to, where the plan names them.
     let (named, col) = (known(column.is_some()), column.clone().unwrap_or_default());
     let (typed, to) = (known(target.is_some()), target.clone().unwrap_or_default());
@@ -86,7 +90,7 @@ pub(super) fn non_sargable(cx: &Cx) -> Vec<Draft> {
         let Some(Blocker::Function(func, col)) = blocker(cx, n, &filter) else { continue };
         let table = what(n);
         let impact = cx.share(n).max(cx.subtree(n) * 0.5);
-        let mut d = Draft::new("non-sargable", InsightArea::Query, impact, vec![n.id]);
+        let mut d = Draft::new(PortablePlanRule::NonSargable.id(), InsightArea::Query, impact, vec![n.id]);
         let cast = func.starts_with("::") || func == "CAST" || func == "CONVERT";
         let leaf = table_leaf(&table);
         d.title = if cast {
@@ -162,7 +166,7 @@ pub(super) fn leading_wildcard(cx: &Cx) -> Vec<Draft> {
         let table = what(n);
         let leaf = table_leaf(&table);
         let impact = cx.share(n).max(cx.subtree(n) * 0.5);
-        let mut d = Draft::new("leading-wildcard", InsightArea::Query, impact, vec![n.id]);
+        let mut d = Draft::new(PortablePlanRule::LeadingWildcard.id(), InsightArea::Query, impact, vec![n.id]);
         d.title = t!("insight.leading_wildcard.title", named = named, column = &col, table = &leaf);
         let read = rows_read(n);
         d.detail = t!(
@@ -187,14 +191,17 @@ pub(super) fn leading_wildcard(cx: &Cx) -> Vec<Draft> {
         let kind = facts.table_kind.as_deref();
         // An index needs the column the pattern is on: none to create where the filter doesn't name it.
         let trigram = cx.engine() == ids::POSTGRES && kind != Some("timescale-unresolved");
-        d.fix_sql = column.filter(|_| trigram).map(|column| {
+        d.fix_sql = column.filter(|_| trigram).and_then(|column| {
+            let column = culprit_core::plan::SqlIdent::new(column).ok()?;
+            let target = cx.input.qualified(actionable_relation(n)?)?;
+            let column = column.as_str();
             let concurrently = if matches!(kind, Some("hypertable" | "timescale-chunk")) { "" } else { " CONCURRENTLY" };
-            format!(
+            Some(format!(
                 "CREATE EXTENSION IF NOT EXISTS pg_trgm;\nCREATE INDEX{concurrently} {}\n    ON {} USING gin ({} gin_trgm_ops);",
                 cx.input.dialect().quote(&format!("ix_{}_{}_trgm", leaf.to_ascii_lowercase(), column.to_ascii_lowercase())),
-                cx.input.qualified(&table),
-                cx.input.dialect().quote(&column)
-            )
+                target,
+                cx.input.dialect().quote(column)
+            ))
         });
         d.verify = t!("insight.leading_wildcard.verify", table = &leaf);
         out.push(d);
@@ -210,7 +217,14 @@ pub(super) fn cross_joins(cx: &Cx) -> Vec<u32> {
         ids.extend(cx.nodes.iter().filter(|n| n.kind == NodeKind::Join).take(1).map(|n| n.id));
     }
     if cx.input.nested_loop_inference() {
-        for n in cx.nodes.iter().filter(|n| n.op == "Nested Loop" && n.children.len() == 2) {
+        for n in cx.nodes.iter().filter(|n| {
+            n.op == "Nested Loop"
+                && !matches!(
+                    n.facts().join_kind,
+                    Some(culprit_core::plan::PlanJoinKind::Semi | culprit_core::plan::PlanJoinKind::Anti)
+                )
+                && n.children.len() == 2
+        }) {
             let inner = &n.children[1];
             // Anywhere under the inner side: a LATERAL subquery's condition sits below its Limit and Sort
             // (Limit → Sort → Index Scan with the Index Cond).
@@ -228,10 +242,7 @@ pub(super) fn cross_joins(cx: &Cx) -> Vec<u32> {
         ids.extend(
             cx.nodes
                 .iter()
-                .filter(|n| {
-                    (n.facts().join_buffer.is_some() && n.predicate.is_none() && n.seek_predicate.is_none())
-                        || n.op.to_ascii_lowercase().contains("(no condition)")
-                })
+                .filter(|n| n.facts().join_buffer.is_some() && n.predicate.is_none() && n.seek_predicate.is_none())
                 .map(|n| n.id),
         );
     }
@@ -255,7 +266,7 @@ pub(super) fn not_in_work<'a>(cx: &Cx<'a>, n: &'a PlanNode) -> Option<Vec<&'a Pl
                 .filter(|c| c.op == "Row Count Spool")
                 .collect();
             // NOT EXISTS gets the same spool under an anti semi join (a correlated condition the inner side can't use).
-            (n.detail.as_deref().is_some_and(|d| d.contains("Anti Semi Join")) && !spools.is_empty() && says_not_in)
+            (n.facts().join_kind == Some(culprit_core::plan::PlanJoinKind::Anti) && !spools.is_empty() && says_not_in)
                 .then_some(spools)
         }
         "postgres" | "yugabyte" => {
@@ -293,7 +304,7 @@ pub(super) fn not_in(cx: &Cx) -> Vec<Draft> {
         let impact = (cx.share(n) + work.iter().map(|w| cx.subtree(w)).sum::<f64>()).min(1.0);
         let mut nodes = vec![n.id];
         nodes.extend(work.iter().map(|w| w.id));
-        let mut d = Draft::new("not-in", InsightArea::Query, impact, nodes);
+        let mut d = Draft::new(PortablePlanRule::NotIn.id(), InsightArea::Query, impact, nodes);
         d.title = match cx.engine().as_str() {
             "mssql" => t!("insight.not_in.title.mssql"),
             "postgres" | "yugabyte" => t!("insight.not_in.title.postgres"),
@@ -335,7 +346,7 @@ pub(super) fn scalar_udf(cx: &Cx) -> Vec<Draft> {
         // The plan's costs leave the function's body out, so its own share says little: the measured time does, and
         // without it the number of calls is the evidence.
         let impact = measured.map_or_else(|| cx.share(n), |(_, share)| share);
-        let mut d = Draft::new("scalar-udf", InsightArea::Query, impact, vec![n.id]);
+        let mut d = Draft::new(MssqlPlanRule::ScalarUdf.id(), InsightArea::Query, impact, vec![n.id]);
         if measured.is_none() && calls >= MANY_ROWS {
             d.floor = Severity::Medium;
         }
@@ -365,7 +376,7 @@ pub(super) fn scalar_udf(cx: &Cx) -> Vec<Draft> {
         out.push(d);
     }
     if out.is_empty() && blocks_parallel {
-        let mut d = Draft::new("scalar-udf", InsightArea::Query, 0.1, vec![cx.plan.root.id]);
+        let mut d = Draft::new(MssqlPlanRule::ScalarUdf.id(), InsightArea::Query, 0.1, vec![cx.plan.root.id]);
         d.fixed_weight = true;
         d.subtree = true;
         d.floor = Severity::Medium;
@@ -469,7 +480,7 @@ pub(super) fn nested_loops(cx: &Cx) -> Vec<Draft> {
             continue;
         }
         let impact = (cx.subtree(inner) + cx.share(n)).min(1.0);
-        let mut d = Draft::new("nested-loops", InsightArea::Query, impact, vec![n.id, inner.id]);
+        let mut d = Draft::new(PortablePlanRule::NestedLoops.id(), InsightArea::Query, impact, vec![n.id, inner.id]);
         d.cap = Severity::Medium;
         let mysql = cx.engine() == ids::MYSQL;
         let inner_op = &inner.op;
@@ -604,7 +615,7 @@ pub(super) fn no_join_predicate(cx: &Cx) -> Vec<Draft> {
         .map(|n| {
             let sides: Vec<String> = n.children.iter().filter_map(first_object).map(|o| table_leaf(&o)).collect();
             let impact = cx.subtree(n);
-            let mut d = Draft::new("no-join-predicate", InsightArea::Query, impact, vec![n.id]);
+            let mut d = Draft::new(PortablePlanRule::NoJoinPredicate.id(), InsightArea::Query, impact, vec![n.id]);
             d.title = if sides.len() >= 2 {
                 t!("insight.no_join_predicate.title_sides", first = &sides[0], second = &sides[1])
             } else {
@@ -640,7 +651,7 @@ pub(super) fn optimizer_limits(cx: &Cx) -> Vec<Draft> {
     if cx.engine() == ids::MSSQL
         && let Some(limit) = facts.optimization_early_abort.as_deref().and_then(OptimizationLimit::from_native)
     {
-        let mut d = Draft::new("optimizer-timeout", InsightArea::Query, 0.1, vec![cx.plan.root.id]);
+        let mut d = Draft::new(MssqlPlanRule::OptimizerTimeout.id(), InsightArea::Query, 0.1, vec![cx.plan.root.id]);
         // TimeOut is an optimizer task threshold, not elapsed time or a client execution timeout. Neither native
         // limit proves the selected plan is poor or identifies an incident-time compiler-memory owner.
         // https://learn.microsoft.com/troubleshoot/sql/database-engine/performance/troubleshoot-optimizer-timeout-performance
@@ -668,7 +679,7 @@ pub(super) fn optimizer_limits(cx: &Cx) -> Vec<Draft> {
         out.push(d);
     }
     if cx.plan.facts().cardinality_estimator == Some(70) {
-        let mut d = Draft::new("legacy-ce", InsightArea::Server, 0.02, vec![cx.plan.root.id]);
+        let mut d = Draft::new(MssqlPlanRule::LegacyCe.id(), InsightArea::Server, 0.02, vec![cx.plan.root.id]);
         d.fixed_weight = true;
         d.subtree = true;
         d.cap = Severity::Low;
@@ -711,7 +722,7 @@ pub(super) fn slow_compile(cx: &Cx) -> Vec<Draft> {
     }
     let running = running.or_else(|| elapsed_ms(cx.plan));
     let impact = running.map_or(0.1, |r| planning / (planning + r).max(1.0));
-    let mut d = Draft::new("slow-compile", InsightArea::Query, impact, vec![cx.plan.root.id]);
+    let mut d = Draft::new(PortablePlanRule::SlowCompile.id(), InsightArea::Query, impact, vec![cx.plan.root.id]);
     // A cached plan records the one compile that produced it: without a run to weigh it against, nothing says it
     // recompiles, and it is Low.
     d.fixed_weight = running.is_none();
@@ -750,7 +761,7 @@ pub(super) fn remote_query(cx: &Cx) -> Vec<Draft> {
         .filter(|n| n.op.starts_with("Remote"))
         .take(1)
         .map(|n| {
-            let mut d = Draft::new("remote-query", InsightArea::Query, cx.subtree(n), vec![n.id]);
+            let mut d = Draft::new(MssqlPlanRule::RemoteQuery.id(), InsightArea::Query, cx.subtree(n), vec![n.id]);
             d.cap = Severity::Medium;
             // Remote Insert, Update and Delete send rows the other way: each one is a round trip to the other server.
             let writes = ["Remote Insert", "Remote Update", "Remote Delete"].contains(&n.op.as_str());
@@ -854,7 +865,7 @@ pub(super) fn correlated_subquery(cx: &Cx) -> Vec<Draft> {
         if runs < MANY_RUNS {
             continue;
         }
-        let mut d = Draft::new("correlated-subquery", InsightArea::Query, impact, vec![n.id]);
+        let mut d = Draft::new(PortablePlanRule::CorrelatedSubquery.id(), InsightArea::Query, impact, vec![n.id]);
         let (named, outer_name) = (known(outer.is_some()), outer.as_deref().map(table_leaf).unwrap_or_default());
         let count = format::count(runs);
         d.title = if at_most {

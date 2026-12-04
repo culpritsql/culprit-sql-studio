@@ -50,6 +50,8 @@ fn diff_with_roster(
     // This legacy transport field carries no source association. Validate its shape without borrowing
     // its statistics for either plan.
     let _: CompareContext = decode(context_json)?;
+    a.require_header()?;
+    b.require_header()?;
     let a = decode_browser_plan(a, &plans)?;
     let b = decode_browser_plan(b, &plans)?;
     let [view_a, view_b] = plans.open_pair(&a, &b)?;
@@ -141,3 +143,6 @@ fn encode<T: Serialize>(result: Result<T>) -> std::result::Result<String, String
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod plan_fixture;

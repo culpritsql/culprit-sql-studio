@@ -347,11 +347,13 @@ mod window_tests {
         let target_idx = s.indexes.iter().find(|i| !i.is_primary_key).unwrap().clone();
         let q = &mut s.workload.as_mut().unwrap().queries[0];
         let mut plan = q.plan.clone().unwrap();
-        plan.root.op = "Index Scan".into();
+        crate::plan_fixture::edit(&mut plan, |plan| plan.root.op = "Index Scan".into());
         // PostgreSQL EXPLAIN often emits unqualified `Relation Name`: `"orders"` with `"Index Name"`.
-        plan.root.object = Some(target_idx.table.clone());
-        plan.root.index = Some(target_idx.name.clone());
-        plan.root.children.clear();
+        crate::plan_fixture::edit(&mut plan, |plan| {
+            plan.root.object = Some(target_idx.table.clone());
+            plan.root.index = Some(target_idx.name.clone());
+            plan.root.children.clear();
+        });
         q.plan = Some(plan);
         let q_id = q.id.clone();
 

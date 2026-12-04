@@ -266,18 +266,22 @@ fn foreign_key_column_type_mismatch_is_flagged_without_false_positives_on_aliase
         q.mean_time_ms = 250.0;
         q.executions = 500.0;
         if let Some(plan) = q.plan.as_mut() {
-            plan.root.kind = NodeKind::Seek;
-            plan.root.op = "Index Scan".into();
-            plan.root.object = Some(format!("{target_schema}.{target_table}"));
-            plan.root.index = Some("ix_tenant".into());
-            plan.root.seek_predicate = Some("(tenant_id = $1)".into());
-            plan.root.predicate = Some("(status = 'open')".into());
-            plan.root.rows_read = Some(50_000.0);
-            plan.root.est_rows = 50.0;
-            plan.root.act_rows = Some(50.0);
-            plan.root.est_executions = 1.0;
-            plan.root.act_executions = Some(1.0);
-            plan.root.children.clear();
+            crate::plan_fixture::edit(&mut plan, |plan| {
+                plan.root.kind = NodeKind::Seek;
+                plan.root.op = "Index Scan".into();
+                {
+                    plan.root.object = Some(format!("{target_schema}.{target_table}"))
+                };
+                plan.root.index = Some("ix_tenant".into());
+                plan.root.seek_predicate = Some("(tenant_id = $1)".into());
+                plan.root.predicate = Some("(status = 'open')".into());
+                plan.root.rows_read = Some(50_000.0);
+                plan.root.est_rows = 50.0;
+                plan.root.act_rows = Some(50.0);
+                plan.root.est_executions = 1.0;
+                plan.root.act_executions = Some(1.0);
+                plan.root.children.clear();
+            });
         }
     }
     let scan_findings = filtered_scan(&seek_snap);

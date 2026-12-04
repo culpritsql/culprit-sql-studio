@@ -10,64 +10,63 @@ pub(super) use spool::{EAGER_SPOOL_OWNER, eager_spool, is_eager_index_spool};
 
 fn index_sql_in(
     input: PlanInput<'_>,
-    table: &str,
+    table: Option<&culprit_core::plan::PlanRelationName>,
     keys: &[String],
     include: &[String],
     kind: Option<&str>,
 ) -> Option<String> {
-    index_sql_for_policy(input.policy(), table, keys, include, kind)
+    let keys = keys
+        .iter()
+        .map(|value| culprit_core::plan::SqlIdent::new(value.as_str()))
+        .collect::<culprit_core::Result<Vec<_>>>()
+        .ok()?;
+    let include = include
+        .iter()
+        .map(|value| culprit_core::plan::SqlIdent::new(value.as_str()))
+        .collect::<culprit_core::Result<Vec<_>>>()
+        .ok()?;
+    index_sql_for_policy(input.policy(), table?, &keys, &include, kind)
 }
 
 pub(super) fn index_sql_for_policy(
     policy: PlanPolicy,
-    table: &str,
-    keys: &[String],
-    include: &[String],
+    table: &culprit_core::plan::PlanRelationName,
+    keys: &[culprit_core::plan::SqlIdent],
+    include: &[culprit_core::plan::SqlIdent],
     kind: Option<&str>,
-) -> Option<String> {
-    index_sql_for(
-        policy.dialect(),
-        policy.table_dialect(kind),
-        policy.preserves_generated_index_name_case(),
-        table,
-        keys,
-        include,
-    )
-}
-
-fn index_sql_for(
-    dialect: &dyn culprit_core::dialect::Dialect,
-    table_dialect: &dyn culprit_core::dialect::Dialect,
-    preserve_name_case: bool,
-    table: &str,
-    keys: &[String],
-    include: &[String],
 ) -> Option<String> {
     if keys.is_empty() {
         return None;
     }
-    // Named as the findings name the same index (`support::index_name` in culprit-checks), so a plan's insight and the
-    // finding about it never spell one index two ways: `IX_`, the table and the keys, lower case where the engine folds
-    // names.
-    let name: String = std::iter::once(format!("IX_{}", table_leaf(table)))
-        .chain(keys.iter().map(|k| k.replace(' ', "")))
+    let schema = table.schema.as_ref()?.as_str();
+    let dialect = policy.dialect();
+    let target = qualified_relation(dialect, table)?;
+    // The catalog DDL path interprets trailing ASC/DESC as a sort direction. These are decoded
+    // names, so quote complete components before invoking the dialect's statement-key path.
+    let quoted = keys.iter().map(|key| dialect.quote(key.as_str())).collect::<Vec<_>>();
+    let tokens = quoted.iter().map(String::as_str).collect::<Vec<_>>();
+    let include = include.iter().map(|key| key.as_str().to_owned()).collect::<Vec<_>>();
+    let name: String = std::iter::once(format!("IX_{}", table.relation.as_str()))
+        .chain(keys.iter().map(|key| key.as_str().replace(' ', "")))
         .collect::<Vec<_>>()
         .join("_")
         .chars()
         .filter(|c| c.is_alphanumeric() || *c == '_')
         .take(60)
         .collect();
-    let name = if preserve_name_case { name } else { name.to_ascii_lowercase() };
-    let target = qualified_with(dialect, table);
-    table_dialect.create_index(&culprit_core::dialect::NewIndex {
-        target: &target,
-        unique: false,
-        name: &name,
-        keys,
-        include,
-        filter: None,
-        online: culprit_core::dialect::Online::Unknown,
-    })
+    let name = if policy.preserves_generated_index_name_case() { name } else { name.to_ascii_lowercase() };
+    policy.table_dialect(kind).create_index_with_keys(
+        &culprit_core::dialect::NewIndex {
+            target: &target,
+            unique: false,
+            name: &name,
+            keys: &[],
+            include: &include,
+            filter: None,
+            online: culprit_core::dialect::Online::Unknown,
+        },
+        culprit_core::dialect::IndexKeys::Statement { keys: &tokens, table_schema: schema },
+    )
 }
 
 /// Output columns of an operator (`OutputList` on SQL Server), as plain names.
@@ -103,7 +102,7 @@ pub(super) fn key_lookups(cx: &Cx) -> Vec<Draft> {
         // The share only where the plan states one (`stated_share`).
         let together =
             cx.states_share(&nodes).then(|| t!("insight.key_lookups.together", share = format::percent(impact)));
-        let mut d = Draft::new("key-lookups", InsightArea::Index, impact, nodes);
+        let mut d = Draft::new(MssqlPlanRule::KeyLookups.id(), InsightArea::Index, impact, nodes);
         // An estimated plan says how many lookups the optimizer expects, not how many a run made.
         let measured = n.act_executions.is_some() || n.act_rows.is_some();
         let (many, count) = (plural_n(runs), rows_text(runs));
@@ -165,7 +164,7 @@ pub(super) fn missing_index_hint(cx: &Cx) -> Vec<Draft> {
         .filter_map(|n| {
             let seek = cx.parent(n)?.children.first().filter(|s| s.id != n.id)?;
             let keys = filter_columns(&conditions(seek)).into_iter().map(|k| k.to_ascii_lowercase()).collect();
-            Some((table_leaf(&what(n)).to_ascii_lowercase(), keys))
+            Some((actionable_relation(n)?.relation.as_str().to_ascii_lowercase(), keys))
         })
         .collect();
     let mut hints: Vec<_> = cx
@@ -174,8 +173,10 @@ pub(super) fn missing_index_hint(cx: &Cx) -> Vec<Draft> {
         .iter()
         .filter(|h| {
             let keys: Vec<String> =
-                h.equality.iter().chain(&h.inequality).map(|c| clean_identifier(c).to_ascii_lowercase()).collect();
-            !lookups.iter().any(|(t, k)| *t == table_leaf(&h.table).to_ascii_lowercase() && *k == keys)
+                h.equality.iter().chain(&h.inequality).map(|c| c.as_str().to_ascii_lowercase()).collect();
+            !h.target.as_ref().is_some_and(|target| {
+                lookups.iter().any(|(t, k)| t.eq_ignore_ascii_case(target.relation.as_str()) && *k == keys)
+            })
         })
         .collect();
     hints.sort_by(|a, b| b.impact_pct.total_cmp(&a.impact_pct));
@@ -183,19 +184,23 @@ pub(super) fn missing_index_hint(cx: &Cx) -> Vec<Draft> {
         .into_iter()
         .take(3)
         .map(|h| {
+            let target = h.target.as_ref();
+            let table = target.map(relation_label).unwrap_or_default();
             let node = cx
                 .nodes
                 .iter()
                 .filter(|n| {
-                    n.object.as_deref().is_some_and(|o| super::index_parent::same_original_subject(o, &h.table))
+                    actionable_relation(n)
+                        .zip(target)
+                        .is_some_and(|(node, target)| super::index_parent::same_original_subject(node, target))
                 })
                 .max_by(|a, b| a.self_cost.total_cmp(&b.self_cost))
                 .copied();
-            let keys: Vec<String> = h.equality.iter().chain(&h.inequality).map(|c| clean_identifier(c)).collect();
-            let include: Vec<String> = h.include.iter().map(|c| clean_identifier(c)).collect();
+            let keys: Vec<String> = h.equality.iter().chain(&h.inequality).map(|c| c.as_str().to_owned()).collect();
+            let include: Vec<String> = h.include.iter().map(|c| c.as_str().to_owned()).collect();
             let impact = node.map_or(0.0, |n| cx.share(n)).max(h.impact_pct / 100.0 * 0.5);
             let mut d = Draft::new(
-                "missing-index-hint",
+                MssqlPlanRule::MissingIndexHint.id(),
                 InsightArea::Index,
                 impact,
                 node.map(|n| vec![n.id]).unwrap_or_default(),
@@ -203,21 +208,21 @@ pub(super) fn missing_index_hint(cx: &Cx) -> Vec<Draft> {
             d.index_hint = Some(h.clone());
             d.title = t!(
                 "insight.missing_index_hint.title",
-                table = &h.table,
+                table = &table,
                 keys = format::list(&keys),
                 share = format::percent(h.impact_pct / 100.0)
             );
-            let leaf = table_leaf(&h.table);
+            let leaf = target.map(|name| name.relation.as_str()).unwrap_or_default();
             d.detail = match node {
                 Some(n) => t!(
                     "insight.missing_index_hint.detail_read",
-                    table = &h.table,
+                    table = &table,
                     n = rows_read(n),
                     rows = format::count(rows_read(n)),
                     op = &n.op,
                     leaf = &leaf
                 ),
-                None => t!("insight.missing_index_hint.detail", table = &h.table, leaf = &leaf),
+                None => t!("insight.missing_index_hint.detail", table = &table, leaf = &leaf),
             };
             d.fix = if include.is_empty() {
                 t!("insight.missing_index_hint.fix", keys = format::list(&keys))
@@ -228,7 +233,8 @@ pub(super) fn missing_index_hint(cx: &Cx) -> Vec<Draft> {
                     include = format::list(&include)
                 )
             };
-            d.fix_sql = index_sql_for_policy(policy, &h.table, &keys, &include, None);
+            let keys = h.equality.iter().chain(&h.inequality).cloned().collect::<Vec<_>>();
+            d.fix_sql = target.and_then(|table| index_sql_for_policy(policy, table, &keys, &h.include, None));
             d.verify = t!("insight.missing_index_hint.verify", table = &leaf);
             d
         })
@@ -241,7 +247,13 @@ pub(super) fn scan_filter_text(cx: &Cx, n: &PlanNode) -> Option<String> {
 }
 
 pub(super) fn scan_filter(cx: &Cx) -> Vec<Draft> {
-    let hinted: Vec<String> = cx.plan.index_hints.iter().map(|h| table_leaf(&h.table).to_ascii_lowercase()).collect();
+    let hinted: Vec<String> = cx
+        .plan
+        .index_hints
+        .iter()
+        .filter_map(|h| h.target.as_ref())
+        .map(|name| name.relation.as_str().to_ascii_lowercase())
+        .collect();
     let mut out = Vec::new();
     for n in cx.nodes.iter().filter(|n| index_could_pay(cx, n) || seek_filter_could_pay(cx, n)) {
         let Some(table) = actionable_object(n) else { continue };
@@ -281,7 +293,7 @@ pub(super) fn scan_filter(cx: &Cx) -> Vec<Draft> {
         let read = rows_read(n);
         let kept = read * filter_keeps(cx, n).unwrap_or(1.0);
         let impact = cx.share(n).max(cx.subtree(n) * 0.5);
-        let mut d = Draft::new("scan-filter", InsightArea::Index, impact, vec![n.id]);
+        let mut d = Draft::new(PortablePlanRule::ScanFilter.id(), InsightArea::Index, impact, vec![n.id]);
         d.title = t!(
             "insight.scan_filter.title",
             n = plural_n(read),
@@ -349,7 +361,9 @@ pub(super) fn scan_filter(cx: &Cx) -> Vec<Draft> {
         match has {
             Some(Some((index, keys))) => {
                 d.fix = t!("insight.scan_filter.fix.has_index", index = &index, key = &keys[0], table = &leaf);
-                d.fix_sql = cx.input.dialect().refresh_statistics(&cx.input.qualified(&table));
+                d.fix_sql = actionable_relation(n)
+                    .and_then(|name| cx.input.qualified(name))
+                    .and_then(|target| cx.input.dialect().refresh_statistics(&target));
             }
             Some(None) => {
                 let starts_with = if n.kind == NodeKind::Seek { format::list(&cols) } else { format::list_or(&cols) };
@@ -360,12 +374,12 @@ pub(super) fn scan_filter(cx: &Cx) -> Vec<Draft> {
                     columns = format::list(&cols)
                 );
                 d.fix = std::iter::once(fix).chain(order).collect::<Vec<_>>().join(" ");
-                d.fix_sql = index_sql_in(cx.input, &table, &cols, &[], n.facts().table_kind.as_deref());
+                d.fix_sql = index_sql_in(cx.input, actionable_relation(n), &cols, &[], n.facts().table_kind.as_deref());
             }
             None => {
                 let fix = t!("insight.scan_filter.fix.index", columns = format::list(&cols));
                 d.fix = std::iter::once(fix).chain(order).collect::<Vec<_>>().join(" ");
-                d.fix_sql = index_sql_in(cx.input, &table, &cols, &[], n.facts().table_kind.as_deref());
+                d.fix_sql = index_sql_in(cx.input, actionable_relation(n), &cols, &[], n.facts().table_kind.as_deref());
             }
         }
         if let Some(input) = relational_input_kind(n) {
@@ -387,9 +401,7 @@ pub(super) fn big_sort(cx: &Cx) -> Vec<Draft> {
     let measured = culprit_core::actual::self_times(cx.plan);
     let total_ms: f64 = measured.as_ref().map_or(0.0, |t| t.values().sum());
     for n in cx.nodes.iter().filter(|n| n.kind == NodeKind::Sort) {
-        if n.warnings.contains(&PlanWarning::Spill)
-            || n.detail.as_deref().is_some_and(|d| d.contains("temporary table"))
-        {
+        if n.warnings.contains(&PlanWarning::Spill) || n.facts().temporary_table.is_some() {
             continue; // spill and temp-table-sort say more
         }
         // Rows expected from a scan planned on a default guess (a parameter compared by range in a generic plan), or a
@@ -406,7 +418,7 @@ pub(super) fn big_sort(cx: &Cx) -> Vec<Draft> {
         if share < 0.2 || rows < 50_000.0 {
             continue;
         }
-        let mut d = Draft::new("big-sort", InsightArea::Index, share, vec![n.id]);
+        let mut d = Draft::new(PortablePlanRule::BigSort.id(), InsightArea::Index, share, vec![n.id]);
         d.title = if cx.states_share(&[n.id]) {
             t!("insight.big_sort.title_share", n = rows, count = format::count(rows), share = format::percent(share))
         } else {
@@ -431,7 +443,7 @@ pub(super) fn big_sort(cx: &Cx) -> Vec<Draft> {
 pub(super) fn automatic_index(cx: &Cx) -> Vec<Draft> {
     let mut out = Vec::new();
     for EngineBuiltIndex { node, table, keys } in engine_built_indexes(cx.plan) {
-        let mut d = Draft::new("automatic-index", InsightArea::Index, 1.0, vec![node]);
+        let mut d = Draft::new(SqlitePlanRule::AutomaticIndex.id(), InsightArea::Index, 1.0, vec![node]);
         d.fixed_weight = true;
         let leaf = table_leaf(&table);
         d.title = t!("insight.automatic_index.title", table = &leaf);
@@ -443,7 +455,7 @@ pub(super) fn automatic_index(cx: &Cx) -> Vec<Draft> {
             t!("insight.automatic_index.detail_keys", table = &leaf, serves = serves, keys = format::list(&keys))
         };
         d.fix = t!("insight.automatic_index.fix");
-        d.fix_sql = index_sql_in(cx.input, &table, &keys, &[], None);
+        d.fix_sql = index_sql_in(cx.input, cx.node(node).and_then(actionable_relation), &keys, &[], None);
         d.verify = t!("insight.automatic_index.verify");
         out.push(d);
     }
@@ -456,7 +468,7 @@ pub(super) fn many_to_many(cx: &Cx) -> Vec<Draft> {
         .filter(|n| n.op == "Merge Join" && (n.facts().many_to_many == Some(true)))
         .take(1)
         .map(|n| {
-            let mut d = Draft::new("many-to-many", InsightArea::Index, cx.share(n), vec![n.id]);
+            let mut d = Draft::new(MssqlPlanRule::ManyToMany.id(), InsightArea::Index, cx.share(n), vec![n.id]);
             d.cap = Severity::Medium;
             d.title = t!("insight.many_to_many.title");
             d.detail = t!("insight.many_to_many.detail");
@@ -468,7 +480,7 @@ pub(super) fn many_to_many(cx: &Cx) -> Vec<Draft> {
 }
 
 pub(super) fn join_buffer(cx: &Cx) -> Vec<Draft> {
-    let Some(policy) = cx.input.admitted_view().admitted_policy(ids::MYSQL) else { return Vec::new() };
+    let Some(_policy) = cx.input.admitted_view().admitted_policy(ids::MYSQL) else { return Vec::new() };
     let mut out = Vec::new();
     for n in cx
         .nodes
@@ -484,7 +496,7 @@ pub(super) fn join_buffer(cx: &Cx) -> Vec<Draft> {
         }
         let cond = n.predicate.clone().unwrap_or_default();
         let own = table_leaf(&table).to_ascii_lowercase();
-        let alias = n.facts().table_alias.as_ref().map(|a| a.to_ascii_lowercase());
+        let alias = n.names.alias.as_ref().map(|a| a.as_str().to_ascii_lowercase());
         // Columns of this table in the join condition: `t`.`col` where t is this table's name or alias.
         let cols: Vec<String> = cond
             .split(" and ")
@@ -504,7 +516,7 @@ pub(super) fn join_buffer(cx: &Cx) -> Vec<Draft> {
             })
             .collect();
         let impact = cx.share(n).max(cx.subtree(n) * 0.5);
-        let mut d = Draft::new("join-buffer", InsightArea::Index, impact, vec![n.id]);
+        let mut d = Draft::new(MysqlPlanRule::JoinBuffer.id(), InsightArea::Index, impact, vec![n.id]);
         let leaf = table_leaf(&table);
         let (named, columns) = (known(!cols.is_empty()), format::list(&cols));
         let read = rows_read(n);
@@ -527,10 +539,9 @@ pub(super) fn join_buffer(cx: &Cx) -> Vec<Draft> {
                     columns = &columns,
                     table = &leaf
                 );
-                d.fix_sql = n
-                    .object
-                    .as_ref()
-                    .and_then(|t| policy.dialect().refresh_statistics(&qualified_with(policy.dialect(), t)));
+                d.fix_sql = actionable_relation(n)
+                    .and_then(|name| cx.input.qualified(name))
+                    .and_then(|target| cx.input.dialect().refresh_statistics(&target));
             }
             None => {
                 // An index pays for a join when the rows to match are few next to the table: one lookup each against
@@ -545,7 +556,7 @@ pub(super) fn join_buffer(cx: &Cx) -> Vec<Draft> {
                 d.title = t!("insight.join_buffer.title", table = &leaf, how = &how);
                 d.detail = t!("insight.join_buffer.detail", table = &leaf, n = read, rows = format::count(read));
                 d.fix = t!("insight.join_buffer.fix", table = &leaf, named = named, columns = &columns);
-                d.fix_sql = index_sql_for_policy(policy, &table, &cols, &[], None);
+                d.fix_sql = index_sql_in(cx.input, actionable_relation(n), &cols, &[], None);
             }
         }
         d.verify = t!("insight.join_buffer.verify", table = &leaf);

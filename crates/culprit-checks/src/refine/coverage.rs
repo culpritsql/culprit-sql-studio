@@ -306,18 +306,20 @@ mod tests {
     fn spilling_sort_snapshot() -> Snapshot {
         let mut snapshot = snapshot();
         let plan = snapshot.workload.as_mut().unwrap().queries[0].plan.as_mut().unwrap();
-        plan.kind = PlanKind::Actual;
+        crate::plan_fixture::edit(plan, |plan| plan.kind = PlanKind::Actual);
         let mut hash = plan.root.clone();
         hash.id = 3;
         hash.kind = NodeKind::Join;
         hash.op = "Hash Join".into();
         hash.children.clear();
         hash.warnings = vec![PlanWarning::Spill];
-        plan.root.id = 8;
-        plan.root.kind = NodeKind::Sort;
-        plan.root.op = "Sort".into();
-        plan.root.warnings = vec![PlanWarning::Spill];
-        plan.root.children = vec![hash];
+        crate::plan_fixture::edit(plan, |plan| {
+            plan.root.id = 8;
+            plan.root.kind = NodeKind::Sort;
+            plan.root.op = "Sort".into();
+            plan.root.warnings = vec![PlanWarning::Spill];
+            plan.root.children = vec![hash];
+        });
         snapshot
     }
 
@@ -471,7 +473,9 @@ mod tests {
     #[test]
     fn a_hash_spill_or_an_unknown_operator_cannot_cover_an_independent_sort_in_the_same_statement() {
         let mut s = spilling_sort_snapshot();
-        s.workload.as_mut().unwrap().queries[0].plan.as_mut().unwrap().root.warnings.clear();
+        crate::plan_fixture::edit(s.workload.as_mut().unwrap().queries[0].plan.as_mut().unwrap(), |plan| {
+            plan.root.warnings.clear()
+        });
         assert!(decide(Policy::SpillSort, &s, &sort_and_spill(&s, Some(8), Some(3))).is_empty());
         let s = spilling_sort_snapshot();
         for (sort, spill) in [(None, Some(8)), (Some(8), None), (None, None), (Some(99), Some(99)), (Some(8), Some(3))]
@@ -493,11 +497,16 @@ mod tests {
             } else {
                 let plan = query.plan.as_mut().unwrap();
                 match shape {
-                    "estimated" => plan.kind = PlanKind::Estimated,
-                    "generic" => plan.kind = PlanKind::Generic,
-                    "wrong-kind" => plan.root.kind = NodeKind::Join,
-                    "no-verdict" => plan.root.warnings.clear(),
-                    "duplicate-node" => plan.root.children[0].id = 8,
+                    "estimated" => crate::plan_fixture::edit(plan, |plan| plan.kind = PlanKind::Estimated),
+                    "generic" => crate::plan_fixture::edit(plan, |plan| plan.kind = PlanKind::Generic),
+                    "wrong-kind" => crate::plan_fixture::edit(plan, |plan| plan.root.kind = NodeKind::Join),
+                    "no-verdict" => crate::plan_fixture::edit(plan, |plan| plan.root.warnings.clear()),
+                    "duplicate-node" => {
+                        let mut invalid = plan.portable().clone();
+                        invalid.root.children[0].id = 8;
+                        assert!(culprit_core::Plan::new(invalid).is_err());
+                        continue;
+                    }
                     _ => unreachable!(),
                 }
             }

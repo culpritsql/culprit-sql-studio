@@ -54,7 +54,7 @@ fn hottest(found: Option<(&culprit_core::PlanNode, StepShare)>) -> Option<(u32, 
 
 fn unrelated_insight(node_id: u32) -> PlanInsight {
     PlanInsight {
-        rule: "external-sample".into(),
+        rule: culprit_core::PlanRuleId::from_static("external-sample"),
         area: InsightArea::Query,
         severity: culprit_core::Severity::Low,
         impact: 0.6,
@@ -147,22 +147,17 @@ fn scoped_type_schema_twin_renderers_keep_the_recorded_refusal_wording() {
     use culprit_core::telemetry::{MssqlCurrentTypeSchema, MssqlCurrentTypeSchemaStatus};
     let snapshot: Snapshot = serde_json::from_str(MSSQL).unwrap();
     let mut plan = snapshot.queries().iter().find_map(|query| query.plan.clone()).unwrap();
-    plan.facts_mut().current_type_schema = Some(Box::new(MssqlCurrentTypeSchema::unavailable(
+    plan.set_current_type_schema(Some(Box::new(MssqlCurrentTypeSchema::unavailable(
         "2026-11-19T12:00:00Z".into(),
         MssqlCurrentTypeSchemaStatus::Restricted,
-    )));
+    ))))
+    .unwrap();
     let roster = builtin_roster();
     let words = view::plan_type_schema_in(PlanView::resolve(&plan, &roster).unwrap()).unwrap();
     assert_eq!(words.summary, culprit_core::t!("view.plan_type_schema.restricted"));
 
     let mut foreign = scan_plan(ids::POSTGRES, "public.orders", 1.0);
-    foreign.facts_mut().current_type_schema = plan.facts().current_type_schema.clone();
-    let foreign: Plan = serde_json::from_slice(&serde_json::to_vec(&foreign).unwrap()).unwrap();
-    let postgres = culprit_portable_roster::builtin_subset(&[ids::POSTGRES]).unwrap();
-    assert_eq!(
-        PlanView::resolve(&foreign, &postgres).err(),
-        Some(culprit_core::EngineRefusal::UnknownEngine { tag: "mssql".into() })
-    );
+    assert!(foreign.set_native(plan.native().cloned()).is_err());
     let admitted = PlanView::resolve(&foreign, &roster).unwrap();
     assert!(view::plan_type_schema_in(admitted).is_none());
     assert!(view::plan_view_resolved(admitted).current_type_schema.is_none());
@@ -202,10 +197,12 @@ fn mixed_owner_catalog_uses_the_snapshot_and_the_plans_own_native_policy() {
     let snapshot: Snapshot = serde_json::from_str(POSTGRES).unwrap();
     let mssql: Snapshot = serde_json::from_str(MSSQL).unwrap();
     let mut plan = mssql.queries().iter().find_map(|q| q.plan.clone()).unwrap();
-    plan.root.kind = NodeKind::Scan;
-    plan.root.object = Some("public.orders".into());
-    plan.root.index = Some("orders_pkey".into());
-    plan.statement = Some("UPDATE STATISTICS public.orders".into());
+    crate::plan_fixture::edit(&mut plan, |plan| {
+        plan.root.kind = NodeKind::Scan;
+        plan.root.object = Some("public.orders".into());
+        plan.root.index = Some("orders_pkey".into());
+        plan.statement = Some("UPDATE STATISTICS public.orders".into());
+    });
     let roster = builtin_roster();
     let admitted = ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
     let view = PlanView::resolve(&plan, &roster).unwrap();
@@ -230,17 +227,19 @@ fn scan_plan(engine: EngineId, object: &str, cost: f64) -> Plan {
         None,
     )
     .unwrap();
-    plan.engine = engine;
-    plan.total_cost = cost;
-    plan.root.subtree_cost = cost;
-    plan.root.self_cost = cost;
-    plan.root.object = Some(object.into());
+    crate::plan_fixture::edit(&mut plan, |plan| {
+        plan.engine = engine;
+        plan.total_cost = cost;
+        plan.root.subtree_cost = cost;
+        plan.root.self_cost = cost;
+        plan.root.object = Some(object.into());
+    });
     plan
 }
 
 fn workload_row(snapshot: &Snapshot, mut plan: Plan, statement: &str, last_seen: &str) -> QueryStat {
     let mut query = snapshot.queries()[0].clone();
-    plan.statement = Some(statement.into());
+    crate::plan_fixture::edit(&mut plan, |plan| plan.statement = Some(statement.into()));
     query.plan = Some(plan);
     query.text = statement.into();
     query.last_seen = Some(last_seen.into());
@@ -283,7 +282,9 @@ fn catalog_marking_uses_the_snapshot_roster_for_detached_and_workload_plans() {
         "2026-10-11T11:00:00Z",
     );
     let mut mysql = scan_plan(ids::MYSQL, "public.orders", 1.0);
-    mysql.root.facts_mut().possible_index_names = vec!["orders_status_idx".into()];
+    crate::plan_fixture::edit(&mut mysql, |mysql| {
+        mysql.root.facts_mut().possible_index_names = vec!["orders_status_idx".into()]
+    });
     let keys = workload_row(&snapshot, mysql, "SELECT * FROM public.orders", "2026-10-11T11:00:00Z");
     let mut planless = keys.clone();
     planless.id = "planless-orders".into();
@@ -308,18 +309,6 @@ fn catalog_marking_uses_the_snapshot_roster_for_detached_and_workload_plans() {
         assert_eq!(error.message_source(), refusal.message_source());
         assert_eq!(error.hint_source(), refusal.hint_source());
     }
-
-    let mut foreign_fact = scan_plan(ids::POSTGRES, "public.orders", 1.0);
-    foreign_fact.facts_mut().current_type_schema =
-        Some(Box::new(culprit_core::telemetry::MssqlCurrentTypeSchema::unavailable(
-            "2026-11-19T12:00:00Z".into(),
-            culprit_core::telemetry::MssqlCurrentTypeSchemaStatus::Restricted,
-        )));
-    let elsewhere = builtin_roster();
-    let foreign_fact = PlanView::resolve(&foreign_fact, &elsewhere).unwrap();
-    let actual = insights::mark_plan_in(foreign_fact, excluded).unwrap_err();
-    let expected: culprit_core::Error = culprit_core::EngineRefusal::UnknownEngine { tag: "mssql".into() }.into();
-    assert_eq!(serde_json::to_value(actual).unwrap(), serde_json::to_value(expected).unwrap());
 
     let roster = builtin_roster();
     let admitted = ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
@@ -349,8 +338,11 @@ fn malformed_workload_plans_refuse_the_batch_instead_of_looking_absent() {
     let ordinary = scan_plan(ids::POSTGRES, "public.orders", 1.0);
     let mut live = ordinary.clone();
     for _ in 0..culprit_core::MAX_PLAN_DEPTH {
-        let child = std::mem::replace(&mut live.root, ordinary.root.clone());
-        live.root.children.push(child);
+        crate::plan_fixture::edit(&mut live, |plan| {
+            let child = std::mem::replace(&mut plan.root, ordinary.root.clone());
+            plan.root.id = child.id + 1;
+            plan.root.children.push(child);
+        });
     }
     let good = workload_row(&snapshot, live, "SELECT * FROM public.orders", "2026-10-11T11:00:00Z");
     let mut absent = good.clone();
@@ -363,20 +355,6 @@ fn malformed_workload_plans_refuse_the_batch_instead_of_looking_absent() {
         assert!(marked[0].is_none());
         assert_eq!(marked[1].as_ref().unwrap().depth(), culprit_core::MAX_PLAN_DEPTH + 1);
     }
-
-    let mut foreign = ordinary;
-    foreign.facts_mut().current_type_schema =
-        Some(Box::new(culprit_core::telemetry::MssqlCurrentTypeSchema::unavailable(
-            "2026-11-19T12:00:00Z".into(),
-            culprit_core::telemetry::MssqlCurrentTypeSchemaStatus::Restricted,
-        )));
-    let mut malformed = good;
-    malformed.plan = Some(foreign);
-    snapshot.workload.as_mut().unwrap().queries.push(malformed);
-    let checked = ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
-    for mark in batch {
-        assert_eq!(mark(checked).err(), Some(culprit_core::EngineRefusal::InvalidSource));
-    }
 }
 
 #[test]
@@ -387,7 +365,9 @@ fn workload_marks_use_the_rows_own_statement_clock_and_plan_system_objects() {
         workload_row(&snapshot, ordinary.clone(), "SELECT * FROM public.removed_orders", "2026-10-11T11:00:00Z");
     let mut stopped =
         workload_row(&snapshot, ordinary, "UPDATE STATISTICS public.removed_orders", "2026-10-09T11:00:00Z");
-    stopped.plan.as_mut().unwrap().statement = Some("SELECT * FROM public.removed_orders".into());
+    crate::plan_fixture::edit(stopped.plan.as_mut().unwrap(), |plan| {
+        plan.statement = Some("SELECT * FROM public.removed_orders".into())
+    });
     let system = workload_row(
         &snapshot,
         scan_plan(ids::MSSQL, "master.orders", 1.0),
@@ -428,7 +408,7 @@ fn workload_logical_rows_require_both_catalog_and_plan_owners() {
         let mut rows = Vec::new();
         for plan_owner in [ids::POSTGRES, ids::YUGABYTE] {
             let mut plan = scan_plan(plan_owner, "public.orders", 1.0);
-            plan.root.table_rows = Some(42.0);
+            crate::plan_fixture::edit(&mut plan, |plan| plan.root.table_rows = Some(42.0));
             rows.push(workload_row(&snapshot, plan, "SELECT * FROM public.orders", "2026-10-11T11:00:00Z"));
         }
         snapshot.workload.as_mut().unwrap().queries = rows;
@@ -458,8 +438,10 @@ fn hottest_estimated_step_uses_the_plans_work_threshold() {
 fn timed_plan_shows_measured_work_and_owner_triggers_while_progress_shows_estimated_share() {
     let roster = builtin_roster();
     let mut plan = scan_plan(ids::POSTGRES, "public.orders", 300.0);
-    plan.kind = PlanKind::Actual;
-    plan.root.act_time_ms = Some(20.0);
+    crate::plan_fixture::edit(&mut plan, |plan| {
+        plan.kind = PlanKind::Actual;
+        plan.root.act_time_ms = Some(20.0);
+    });
     plan.facts_mut().trigger_timings = vec![culprit_core::actual::TriggerTiming {
         name: "audit_orders".into(),
         relation: Some("public.orders".into()),
@@ -480,7 +462,7 @@ fn timed_plan_shows_measured_work_and_owner_triggers_while_progress_shows_estima
     assert!(progress.actual.is_none());
     assert!(progress.nodes[0].own_ms.is_none());
     let mut unsupported = plan.clone();
-    unsupported.engine = ids::MYSQL;
+    crate::plan_fixture::edit(&mut unsupported, |unsupported| unsupported.engine = ids::MYSQL);
     assert_eq!(PlanView::resolve(&unsupported, &roster).err(), Some(culprit_core::EngineRefusal::InvalidSource));
     unsupported.facts_mut().trigger_timings.clear();
     let admitted = PlanView::resolve(&unsupported, &roster).unwrap();
@@ -501,7 +483,7 @@ fn admitted_mysql_uncosted_sort_withholds_shares_with_the_saved_wording() {
         sort.detail = Some("using filesort".into());
         sort.self_cost = 0.0;
         sort.subtree_cost = 0.0;
-        plan.root.children.push(sort);
+        crate::plan_fixture::edit(&mut plan, |plan| plan.root.children.push(sort));
         let admitted = PlanView::resolve(&plan, &roster).unwrap();
         let expected = "`Sort` (using filesort) has no cost of its own in the plan, so no share is given.";
         assert_eq!(export::shares_note_in(admitted, None).as_deref(), Some(expected));
@@ -549,18 +531,24 @@ fn scoped_plan_measurements_and_insights_reject_unrelated_operands() {
 fn scoped_insights_rederive_evidence_from_the_admitted_plan() {
     let roster = builtin_roster();
     let mut plan = scan_plan(ids::MSSQL, "dbo.orders", 2_000.0);
-    plan.root.kind = NodeKind::Spool;
-    plan.root.op = "Index Spool".into();
-    plan.root.detail = Some("Eager Spool".into());
-    plan.root.facts_mut().index_spool = Some(culprit_core::plan_facts::PlanIndexSpool::Eager);
+    crate::plan_fixture::edit(&mut plan, |plan| {
+        plan.root.kind = NodeKind::Spool;
+        plan.root.op = "Index Spool".into();
+        plan.root.detail = Some("Eager Spool".into());
+        {
+            plan.root.facts_mut().index_spool = Some(culprit_core::plan_facts::PlanIndexSpool::Eager)
+        };
+    });
     let mut scan = scan_plan(ids::MSSQL, "dbo.orders", 100.0).root;
     scan.id = plan.root.id + 1;
     scan.est_rows = 10_000.0;
-    plan.root.children.push(scan);
+    crate::plan_fixture::edit(&mut plan, |plan| plan.root.children.push(scan));
 
     let supplied = unrelated_insight(plan.root.id);
     // Model the wire boundary: the caller can fill the cached annotations but owns no analysis proof.
-    plan.insights = Some(insights::PlanInsights { scan_context: None, items: vec![supplied], note: None });
+    crate::plan_fixture::edit(&mut plan, |plan| {
+        plan.insights = Some(insights::PlanInsights { scan_context: None, items: vec![supplied], note: None })
+    });
     let wire = serde_json::to_string(&plan).unwrap();
     let plan: Plan = serde_json::from_str(&wire).unwrap();
     let view = PlanView::resolve(&plan, &roster).unwrap();
@@ -569,7 +557,12 @@ fn scoped_insights_rederive_evidence_from_the_admitted_plan() {
     assert!(admitted.stated_share(supplied).is_none());
     assert!(!admitted.insights().items.iter().any(|item| item.rule == supplied.rule));
 
-    let actual = admitted.insights().items.iter().find(|item| item.rule == "eager-spool").unwrap();
+    let actual = admitted
+        .insights()
+        .items
+        .iter()
+        .find(|item| item.rule == crate::insights::MssqlPlanRule::EagerSpool.id())
+        .unwrap();
     assert_eq!(actual.nodes, [plan.root.id]);
     assert!(admitted.stated_share(actual).is_some());
     assert!(admitted.stated_share(&actual.clone()).is_none());
@@ -600,7 +593,7 @@ fn attached_catalog_stamps_numeric_facts_only_from_their_owner() {
     let mut postgres: Snapshot = serde_json::from_str(POSTGRES).unwrap();
     let yugabyte: Snapshot = serde_json::from_str(include_str!("../../../fixtures/yugabyte-demo.json")).unwrap();
     let mut plan = scan_plan(ids::YUGABYTE, "public.orders", 1.0);
-    plan.root.table_rows = Some(42.0);
+    crate::plan_fixture::edit(&mut plan, |plan| plan.root.table_rows = Some(42.0));
     for (snapshot, expected) in [(&postgres, 42.0), (&yugabyte, 20_000.0)] {
         let mut attached = snapshot.clone();
         attached.workload.as_mut().unwrap().queries[0].plan = Some(plan.clone());
@@ -651,7 +644,7 @@ fn catalog_marks_require_the_recorded_plan_and_its_own_catalog() {
     let postgres: Snapshot = serde_json::from_str(POSTGRES).unwrap();
     let mut yugabyte: Snapshot = serde_json::from_str(include_str!("../../../fixtures/yugabyte-demo.json")).unwrap();
     let mut recorded = scan_plan(ids::YUGABYTE, "public.orders", 1.0);
-    recorded.root.table_rows = Some(42.0);
+    crate::plan_fixture::edit(&mut recorded, |recorded| recorded.root.table_rows = Some(42.0));
     let attached = yugabyte.workload.as_mut().unwrap().queries.first_mut().unwrap();
     attached.plan = Some(recorded.clone());
     let recorded = yugabyte.queries()[0].plan.as_ref().unwrap();
@@ -698,7 +691,9 @@ fn matching_names_do_not_qualify_foreign_column_types_or_possible_keys() {
     let mut mssql: Snapshot = serde_json::from_str(MSSQL).unwrap();
     let mut mysql: Snapshot = serde_json::from_str(include_str!("../../../fixtures/mysql-demo.json")).unwrap();
     let mut conversion = scan_plan(ids::MSSQL, "shop.orders", 1.0);
-    conversion.root.predicate = Some("CONVERT_IMPLICIT(nvarchar(64),[shop].[orders].[status],0)=[@p1]".into());
+    crate::plan_fixture::edit(&mut conversion, |conversion| {
+        conversion.root.predicate = Some("CONVERT_IMPLICIT(nvarchar(64),[shop].[orders].[status],0)=[@p1]".into())
+    });
     let column = mssql.columns.iter_mut().find(|c| c.table == "orders" && c.name == "status").unwrap();
     column.data_type = "nvarchar(64)".into();
     let foreign_column = mysql.columns.iter_mut().find(|c| c.table == "orders" && c.name == "status").unwrap();
@@ -713,7 +708,9 @@ fn matching_names_do_not_qualify_foreign_column_types_or_possible_keys() {
 
     let index = mysql.indexes.iter().find(|i| i.table == "orders" && !i.key_names().is_empty()).unwrap().clone();
     let mut key_plan = scan_plan(ids::MYSQL, &format!("{}.{}", index.schema, index.table), 1.0);
-    key_plan.root.facts_mut().possible_index_names = vec![index.name.clone()];
+    crate::plan_fixture::edit(&mut key_plan, |key_plan| {
+        key_plan.root.facts_mut().possible_index_names = vec![index.name.clone()]
+    });
     let foreign = mssql.indexes.iter_mut().find(|i| i.schema == index.schema && i.table == index.table).unwrap();
     foreign.name.clone_from(&index.name);
     for (snapshot, should_mark) in [(&mysql, true), (&mssql, false)] {
@@ -731,9 +728,11 @@ fn scoped_catalog_renders_each_admitted_maxdop_source_separately() {
         let roster = builtin_roster();
         let mut snapshot: Snapshot = serde_json::from_str(MSSQL).unwrap();
         let mut plan = scan_plan(ids::MSSQL, "shop.orders", 542.0);
-        plan.root.kind = NodeKind::Join;
-        plan.root.op = "Hash Match".into();
-        plan.root.est_rows = 500_000.0;
+        crate::plan_fixture::edit(&mut plan, |plan| {
+            plan.root.kind = NodeKind::Join;
+            plan.root.op = "Hash Match".into();
+            plan.root.est_rows = 500_000.0;
+        });
         plan.facts_mut().parallelism_blocker = Some("MaxDOPSetToOne".into());
         snapshot.workload.as_mut().unwrap().queries[0].plan = Some(plan);
         let template = snapshot.settings[0].clone();
@@ -761,7 +760,12 @@ fn scoped_catalog_renders_each_admitted_maxdop_source_separately() {
             let plan = insights::mark_plan_in(view, snapshot).unwrap();
             let view = PlanView::resolve(&plan, &roster).unwrap();
             let output = insights::insight_set_in(view);
-            let advice = output.insights().items.iter().find(|item| item.rule == "parallelism-blocked").unwrap();
+            let advice = output
+                .insights()
+                .items
+                .iter()
+                .find(|item| item.rule == crate::insights::MssqlPlanRule::ParallelismBlocked.id())
+                .unwrap();
             assert_eq!(advice.title, expected);
         }
     });

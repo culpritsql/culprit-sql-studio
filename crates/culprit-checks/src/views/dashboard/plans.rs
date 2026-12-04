@@ -51,7 +51,7 @@ pub(super) fn plans(
         severity: Severity,
         top: &'a QueryStat,
     }
-    let mut groups: HashMap<String, Group> = HashMap::new();
+    let mut groups: HashMap<culprit_core::PlanRuleId, Group> = HashMap::new();
     let mut flagged = 0;
     let mut observations = 0;
     for &(q, input) in &with_plans {
@@ -100,7 +100,7 @@ pub(super) fn plans(
             } else {
                 TileStatus::Info
             };
-            let what = short_rule(rule, culprit_core::i18n::LabelPosition::Inline);
+            let what = short_rule(rule.as_str(), culprit_core::i18n::LabelPosition::Inline);
             let share = format::percent(g.share.min(1.0));
             let (flagged_count, captured_count) = (flagged.to_string(), captured.to_string());
             let takeaway = if flagged == 1 {
@@ -155,8 +155,8 @@ pub(super) fn plans(
         .map(|(rule, g)| {
             let mut item = TileItem::new(
                 ItemKind::Rule,
-                rule.clone(),
-                short_rule(rule, culprit_core::i18n::LabelPosition::Initial),
+                rule.as_str().to_owned(),
+                short_rule(rule.as_str(), culprit_core::i18n::LabelPosition::Initial),
             );
             item.value = Some(t!("view.dashboard.plans.count", n = g.plans, count = g.plans.to_string()));
             item.share = Some(g.share.min(1.0));
