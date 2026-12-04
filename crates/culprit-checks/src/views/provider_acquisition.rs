@@ -1,9 +1,10 @@
 //! Pure current-provider acquisition interpretation. It never attaches a historical source or native identity.
 use culprit_core::{
     ProviderAcquisitionReport, ProviderAcquisitionSummary, ProviderReadCoverage, ProviderReadDisposition,
-    ProviderReadKind, ProviderReaderExplanation, ProviderSetupAccounting, RecordedProviderAcquisition, format, t,
+    ProviderReadKind, ProviderReaderExplanation, ProviderSetupAccounting, RecordedProviderAcquisition,
     telemetry::SourceAdmissionRoute,
 };
+use culprit_model::{format, t};
 
 pub fn explain_snapshot(snapshot: &culprit_core::SnapshotDraft) -> Option<Box<ProviderAcquisitionReport>> {
     snapshot.provider_acquisition().map(|recorded| {

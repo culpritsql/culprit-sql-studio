@@ -1,6 +1,7 @@
 //! Compare complete supplied selections. A newly observed context is not a cache creation or a harmful variant.
 use super::*;
-use culprit_core::{CacheEntryPopulationComparison, CacheEntryRetainedChange, locate_error};
+use culprit_core::{CacheEntryPopulationComparison, CacheEntryRetainedChange};
+use culprit_model::locate_error;
 
 pub struct CacheEntryMemoryEvidence<'a> {
     pub context: &'a NativeReadContext,

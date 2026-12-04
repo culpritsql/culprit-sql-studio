@@ -1,8 +1,7 @@
 //! Shared wording of typed native queue evidence; no lock or SQL classification occurs in a consumer.
 use culprit_core::blocking::{MetadataQueueIssue, MetadataQueueResource, MetadataQueueStatus};
-use culprit_core::{
-    MetadataQueueExplanation, MetadataQueueReport, Result, format, t, telemetry::ActivityFrameEvidence,
-};
+use culprit_core::{MetadataQueueExplanation, MetadataQueueReport, telemetry::ActivityFrameEvidence};
+use culprit_model::{Result, format, t};
 pub(super) fn explain(frame: &ActivityFrameEvidence<'_>) -> Result<MetadataQueueReport> {
     let evidence = culprit_core::blocking::metadata_queue(frame)?;
     let summary = if !evidence.candidates.is_empty() {

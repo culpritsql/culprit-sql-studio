@@ -1,0 +1,143 @@
+use culprit_model::{Error, ErrorCode, StateSourceCoverage};
+use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
+
+use super::{READS, Read, Use};
+
+pub const HISTORY_MINUTES: u32 = 15;
+pub const MAX_ROWS_PER_SOURCE: u32 = 128;
+// Initial, post-read and final same-session verification all consume a query.
+pub const IDENTITY_READS: u32 = 3;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RecipeKind {
+    Operational,
+    RecordedExecution,
+    Activity,
+    CurrentRequestWork,
+    NodeHealth,
+}
+
+const RECIPES: &[RecipeKind] = &[
+    RecipeKind::Operational,
+    RecipeKind::RecordedExecution,
+    RecipeKind::Activity,
+    RecipeKind::CurrentRequestWork,
+    RecipeKind::NodeHealth,
+];
+
+pub struct Recipe {
+    pub kind: RecipeKind,
+    pub id: &'static str,
+    pub version: u32,
+    pub budget: CollectionBudget,
+}
+
+impl Recipe {
+    pub fn reads(&self) -> impl ExactSizeIterator<Item = &'static Read> {
+        let mut reads: Vec<_> = READS
+            .iter()
+            .filter(|read| match self.kind {
+                RecipeKind::Operational => health_order(read).is_some() || read.usage == Use::QueryFamilies,
+                RecipeKind::RecordedExecution => read.usage == Use::Recorded,
+                RecipeKind::Activity | RecipeKind::CurrentRequestWork => read.usage == Use::Activity,
+                RecipeKind::NodeHealth => matches!(read.usage, Use::NodeHealth | Use::OperationalAndNode(_)),
+            })
+            .collect();
+        if self.kind == RecipeKind::Operational {
+            reads.sort_by_key(|read| health_order(read).unwrap_or(u8::MAX));
+        }
+        reads.into_iter()
+    }
+}
+
+fn health_order(read: &Read) -> Option<u8> {
+    match read.usage {
+        Use::Operational(rank) | Use::OperationalAndNode(rank) => Some(rank),
+        _ => None,
+    }
+}
+
+/// Keep the old scan and baseline-health query order, even under a tight budget. The baseline
+/// reserves a separate final query for families, which use the workload decoder.
+pub fn scan_health_reads() -> impl ExactSizeIterator<Item = &'static Read> {
+    let mut reads: Vec<_> = READS.iter().filter_map(|read| health_order(read).map(|rank| (rank, read))).collect();
+    reads.sort_by_key(|(rank, _)| *rank);
+    reads.into_iter().map(|(_, read)| read)
+}
+
+pub fn recipes() -> impl ExactSizeIterator<Item = Recipe> {
+    RECIPES.iter().map(|&kind| {
+        let mut budget = CollectionBudget::default();
+        let (id, version) = match kind {
+            RecipeKind::Operational => {
+                let health_reads = READS.iter().filter(|read| health_order(read).is_some()).count();
+                budget.max_snapshot_rows = MAX_ROWS_PER_SOURCE * health_reads as u32;
+                ("clickhouse.operational", 4)
+            }
+            RecipeKind::RecordedExecution => {
+                budget.max_queries = IDENTITY_READS + 4;
+                budget.max_snapshot_rows = 1 + 2 * MAX_ROWS_PER_SOURCE + super::MAX_RETENTION_PARTS;
+                ("clickhouse.recorded-execution", 5)
+            }
+            RecipeKind::Activity => {
+                budget.max_queries = IDENTITY_READS + 1;
+                budget.max_snapshot_rows = MAX_ROWS_PER_SOURCE;
+                ("clickhouse.activity", 1)
+            }
+            RecipeKind::CurrentRequestWork => {
+                budget.max_queries = IDENTITY_READS + 1;
+                budget.max_snapshot_rows = 1;
+                ("clickhouse.current-request-work", 1)
+            }
+            RecipeKind::NodeHealth => {
+                budget.max_queries = IDENTITY_READS + 2;
+                budget.max_snapshot_rows = HISTORY_MINUTES + 4;
+                ("clickhouse.node-health", 2)
+            }
+        };
+        Recipe { kind, id, version, budget }
+    })
+}
+
+/// The host includes these templates in the recipe fingerprint with the native session implementation,
+/// effective parameters and locked driver versions. Transport and the lockfile are outside this crate.
+pub fn query_templates() -> impl Iterator<Item = &'static str> {
+    std::iter::once(super::IDENTITY_SQL).chain(READS.iter().flat_map(|read| read.statements.iter().copied()))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Availability {
+    Observed {
+        records: u32,
+        complete: bool,
+    },
+    Skipped(CollectionStop),
+    /// The transport has already confirmed that no native operation is still running.
+    Refused(ErrorCode),
+}
+
+impl Availability {
+    pub fn settled_failure(shutdown: SourceShutdown, error: &Error) -> Option<Self> {
+        (shutdown == SourceShutdown::Quiescent
+            && error.detail.is_none()
+            && matches!(error.code, ErrorCode::PermissionDenied | ErrorCode::QueryFailed | ErrorCode::Unsupported))
+        .then_some(Self::Refused(error.code))
+    }
+
+    pub fn coverage(self, read: &Read) -> StateSourceCoverage {
+        let source = read.source.name.into();
+        match self {
+            Self::Observed { records, complete } => StateSourceCoverage::observed(source, records, complete),
+            Self::Skipped(stop) => StateSourceCoverage::unavailable(source, stop.error().code, Some(stop)),
+            Self::Refused(code) => StateSourceCoverage::unavailable(source, code, None),
+        }
+    }
+
+    pub fn is_complete(self) -> bool {
+        matches!(self, Self::Observed { complete: true, .. })
+    }
+}
+
+/// ClickHouse's ordinary reads provide no assessment of any of the seven separately requested scan opt-ins.
+/// In particular, a node-health collector recipe is not a scan's shared-resource assessment.
+pub const SNAPSHOT_OPT_IN_SATISFYING_SOURCES: &[&str] = &[];

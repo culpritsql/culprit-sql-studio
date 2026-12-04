@@ -5,9 +5,10 @@
 pub(crate) use crate::indexes::scan_groups_in;
 pub(crate) use crate::support::*;
 pub(crate) use culprit_core::{
-    Capability, Category, Check, CheckInfo, Confidence, Finding, Fix, Metric, NodeKind, Plan, PlanNode, PlanVariant,
-    PlanWarning, QueryRef, QueryStat, Severity, SnapshotDraft as Snapshot, SubjectKind, Unit, format, t,
+    Check, Finding, NodeKind, Plan, PlanNode, PlanVariant, PlanWarning, QueryStat, SnapshotDraft as Snapshot,
 };
+pub(crate) use culprit_model::finding::{Category, CheckInfo, Confidence, QueryRef, SubjectKind};
+pub(crate) use culprit_model::{Capability, Fix, Metric, Severity, Unit, format, t};
 
 mod chatty_query;
 mod heavy_query;

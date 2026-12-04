@@ -1,8 +1,9 @@
 //! One catalog explanation serves scan tables and original retained table rows. It never diagnoses search health.
 use culprit_core::{
-    EngineId, Metric, Result, SnapshotDraft as Snapshot, SourceOutcome, SourceState, TableFullTextEntry,
-    TableFullTextReport, TableStat, format, locate_error, source_id, t, telemetry::*,
+    SnapshotDraft as Snapshot, SourceOutcome, SourceState, TableFullTextEntry, TableFullTextReport, TableStat,
+    source_id, telemetry::*,
 };
+use culprit_model::{EngineId, Metric, Result, format, locate_error, t};
 
 pub fn explain_snapshot(snapshot: &Snapshot) -> Result<Option<TableFullTextReport>> {
     let source = snapshot.sources.iter().find(|source| source.source == source_id::TABLES);

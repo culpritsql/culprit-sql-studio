@@ -14,7 +14,7 @@ use crate::plan_presentation::PlanInput;
 use crate::support::{check_monitoring_query, check_queries_touching};
 use culprit_check_kit::Tense;
 use culprit_check_kit::{Applicability, CheckDecl, Decision, ScoreBasis, Words};
-use culprit_core::t;
+use culprit_model::t;
 
 pub fn scan_heavy_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     let culprit_core::CheckEngines::Admitted(roster) = engines;

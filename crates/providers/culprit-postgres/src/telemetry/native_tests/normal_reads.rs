@@ -1,7 +1,7 @@
 //! Genuine normal reads use the existing nonce admission and fixture lifecycle.
 use super::owned_fixture;
 use crate::{
-    connect::{COLLECTOR, Connector},
+    connect::COLLECTOR,
     native_test_support::case,
     read::{ApplicationReadScope, NativeRead, QueryRead, ReadSession},
 };
@@ -30,7 +30,7 @@ async fn owned_normal_native_parameters_sqlstate_and_trust_cleanup_keep_one_orig
     let specification = specification(&cancel).await;
     let connection = {
         let owner = roster.require(&engine_ids::POSTGRES).unwrap();
-        Connector::new_in(culprit_core::ResolvedConnection::open(&specification, owner).unwrap())
+        crate::wire::connector(culprit_core::ResolvedConnection::open(&specification, owner).unwrap())
     }
     .unwrap();
     let scope = ApplicationReadScope::until(tokio::time::Instant::now() + Duration::from_secs(15));
@@ -96,7 +96,7 @@ async fn owned_normal_dropped_query_retains_its_owner_without_a_replacement_logi
     let specification = specification(&cancel).await;
     let connection = {
         let owner = roster.require(&engine_ids::POSTGRES).unwrap();
-        Connector::new_in(culprit_core::ResolvedConnection::open(&specification, owner).unwrap())
+        crate::wire::connector(culprit_core::ResolvedConnection::open(&specification, owner).unwrap())
     }
     .unwrap();
     let scope = ApplicationReadScope::until(tokio::time::Instant::now() + Duration::from_secs(10));
@@ -146,7 +146,7 @@ async fn owned_parameterized_native_rows_obey_each_original_row_and_value_byte_b
         let mut reader = ReadSession::new(
             {
                 let owner = roster.require(&engine_ids::POSTGRES).unwrap();
-                Connector::new_in(culprit_core::ResolvedConnection::open(&specification, owner).unwrap())
+                crate::wire::connector(culprit_core::ResolvedConnection::open(&specification, owner).unwrap())
             }
             .unwrap(),
             CollectionBudget { page_bytes: 1024, ..Default::default() },

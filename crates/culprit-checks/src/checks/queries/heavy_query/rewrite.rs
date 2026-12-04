@@ -1,5 +1,5 @@
 use super::*;
-use culprit_core::t;
+use culprit_model::t;
 
 /// An enabled index on `schema.table` whose first key is `column`: one that holds every row first, since a filtered
 /// index serves only the statements whose conditions match its filter.

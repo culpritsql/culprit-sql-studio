@@ -10,29 +10,8 @@ use culprit_core::{
     telemetry::{NativePlanIdentity, NativeQueryIdentity, canonical_time},
 };
 
-pub(crate) const MICROSECONDS_PER_MILLISECOND: f64 = 1000.0;
-pub(crate) fn milliseconds(microseconds: f64) -> f64 {
-    microseconds / MICROSECONDS_PER_MILLISECOND
-}
+pub(crate) use culprit_mssql_knowledge::query_store::sql::{milliseconds, relation};
 
-/// This relation carries native units; aggregation is a source operation, not another counter interpretation.
-pub(crate) fn relation(with_tempdb: bool) -> String {
-    let tempdb = if with_tempdb { "r.avg_tempdb_space_used * r.count_executions" } else { "CAST(NULL AS float)" };
-    format!(
-        r#"WITH culprit_runtime AS (
- SELECT /* culprit */ r.*,
-  r.avg_duration*r.count_executions AS culprit_duration_us,
-  r.avg_cpu_time*r.count_executions AS culprit_cpu_us,
-  r.avg_logical_io_reads*r.count_executions AS culprit_logical_reads,
-  r.avg_physical_io_reads*r.count_executions AS culprit_physical_reads,
-  r.avg_rowcount*r.count_executions AS culprit_rows,
-  {tempdb} AS culprit_tempdb_pages,
-  r.count_executions*(SQUARE(r.stdev_duration)+SQUARE(r.avg_duration)) AS culprit_sum_sq_us
- FROM sys.query_store_runtime_stats r
-)
-"#
-    )
-}
 #[derive(Clone, Debug)]
 pub(crate) struct Moments {
     pub executions: u64,

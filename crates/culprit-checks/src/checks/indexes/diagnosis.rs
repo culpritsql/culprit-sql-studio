@@ -4,11 +4,10 @@ use culprit_check_kit::{
     self as kit, CheckDecl, Decision, Evidence, ImpactEvidence, MetricEvidence, MetricValue, Scan, ScoreBasis, Tense,
     Verdict, Words, evidence::RateBasis,
 };
-use culprit_core::{
-    Actionability, Category, CheckEngines, CheckPlans, Confidence, EngineAccess, Finding, Metric, Severity,
-    SnapshotDraft as Snapshot, Subject, Unit,
-};
+use culprit_core::{CheckEngines, CheckPlans, EngineAccess, Finding, SnapshotDraft as Snapshot};
+use culprit_model::finding::{Actionability, Category, Confidence, Subject};
 use culprit_model::{EngineRefusal, FindingFacts, MetricKey, i18n::Message};
+use culprit_model::{Metric, Severity, Unit};
 
 /// The admitted companions belong to the same scan as the portable facts. They supply native index shape,
 /// complete read-member scope and attached plan admission to decision code only.

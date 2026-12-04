@@ -3,7 +3,8 @@
 use std::sync::LazyLock;
 
 use culprit_check_kit::{CheckDecl, Decision, Diagnosis, Scan, Verdict, Wording, Words, evidence::Requirement};
-use culprit_core::{Cadence, Profile, Workload};
+use culprit_core::{Cadence, Workload};
+use culprit_model::Profile;
 
 use crate::checks::config::*;
 

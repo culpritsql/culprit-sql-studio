@@ -1,9 +1,9 @@
 use culprit_core::{
-    Error, Result, SourceOutcome, SourceState, locate_error,
+    SourceOutcome, SourceState,
     page_wait_report::{PageTaskHolderBound, PageTaskHolderExplanation, PageTaskHolderReport},
-    t,
     telemetry::*,
 };
+use culprit_model::{Error, Result, locate_error, t};
 
 pub fn explain_task_holders(
     focus: &PageTaskHolderFocus,

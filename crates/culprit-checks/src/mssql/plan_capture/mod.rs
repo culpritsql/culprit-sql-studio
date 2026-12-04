@@ -4,8 +4,9 @@ mod cached_definitions;
 mod capture_input;
 mod statement;
 
-use culprit_core::{Plan, Result, t};
+use culprit_core::Plan;
 use culprit_model::plan::ParsedPlan;
+use culprit_model::{Result, t};
 use culprit_mssql_portable::plan::{self, MssqlPlanFacts, XmlFailure};
 use culprit_portable_roster::{AnyNativePlan, PLAN_REGISTRATIONS};
 

@@ -3,9 +3,9 @@ use crate::views::native_failures::{NativeFailureDescriptor, explanation_entry, 
 use culprit_core::{
     DeadlockPattern,
     facts::{EngineFact, PostgresFact},
-    t,
     telemetry::{PostgresFailureKind, PostgresLogFailureObservation},
 };
+use culprit_model::t;
 
 pub(crate) fn descriptor(fact: &EngineFact) -> Option<NativeFailureDescriptor<'_>> {
     let EngineFact::Postgres(PostgresFact::LogFailures(evidence)) = fact else {

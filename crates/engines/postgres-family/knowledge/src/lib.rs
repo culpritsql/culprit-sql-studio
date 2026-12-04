@@ -1,0 +1,119 @@
+//! Reads and session contracts shared by the PostgreSQL wire family.
+
+pub mod activity;
+pub mod catalog;
+pub mod session;
+pub mod settings;
+pub mod statements;
+
+use culprit_model::{DatabaseIdentity, Source};
+use culprit_protocol::EngineTypes;
+
+/// One shared shape can be captured by either provider. The description binds the actual owner.
+pub struct FamilyCapture;
+
+impl EngineTypes for FamilyCapture {
+    type Row = FamilyRow;
+    type Scope = DatabaseIdentity;
+    type Target = ();
+    type Dataset = FamilyRead;
+}
+
+macro_rules! reads {
+    ($($kind:ident($row:ty) => ($name:literal, $description:expr, $capabilities:expr)),+ $(,)?) => {
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS, culprit_model::EngineOwners)]
+        #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+        #[serde(rename_all = "kebab-case")]
+        pub enum FamilyRead { $($kind),+ }
+
+        #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize, ts_rs::TS, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+        #[serde(tag = "kind", content = "value", rename_all = "kebab-case")]
+        pub enum FamilyRow { $($kind($row)),+ }
+
+        impl FamilyRead {
+            pub const ALL: &[Self] = &[$(Self::$kind),+];
+
+            pub fn source(self) -> Source {
+                match self {
+                    $(Self::$kind => Source { name: $name, reads: $description, delivers: $capabilities }),+
+                }
+            }
+
+            pub fn accepts(self, row: &FamilyRow) -> bool {
+                matches!((self, row), $((Self::$kind, FamilyRow::$kind(_)))|+)
+            }
+
+            /// Check dataset/source coherence before any native row interpretation.
+            pub fn validate_capture(self, capture: &culprit_protocol::CapturedRead<FamilyCapture>) -> culprit_model::Result<()> {
+                capture.validate()?;
+                let source = self.source().name;
+                if capture.description.target.database() == Some(&capture.description.scope)
+                    && capture.description.source.as_str() == source
+                    && capture.rows.iter().all(|sample| {
+                        sample.source.as_str() == source && self.accepts(&sample.row)
+                    })
+                {
+                    Ok(())
+                } else {
+                    Err(culprit_protocol::CollectionStop::InvalidPage.error())
+                }
+            }
+        }
+    };
+}
+
+reads! {
+    StatementCounters(statements::StatementCounters) => ("workload", culprit_model::catalog_key!("provider.postgres.source.statements"), &[culprit_model::Capability::PgStatStatements]),
+    StatementDefinitions(statements::StatementDefinition) => ("workload", culprit_model::catalog_key!("provider.postgres.source.statements"), &[culprit_model::Capability::PgStatStatements]),
+    Tables(catalog::TableRow) => ("tables", culprit_model::catalog_key!("provider.postgres.source.tables"), &[culprit_model::Capability::TableStats, culprit_model::Capability::Statistics]),
+    Indexes(catalog::IndexRow) => ("indexes", culprit_model::catalog_key!("provider.postgres.source.indexes"), &[]),
+    Columns(catalog::CatalogRow) => ("columns", culprit_model::catalog_key!("provider.postgres.source.columns"), &[]),
+    ForeignKeys(catalog::CatalogRow) => ("foreign_keys", culprit_model::catalog_key!("provider.postgres.source.foreign_keys"), &[]),
+    Statistics(catalog::CatalogRow) => ("statistics", culprit_model::catalog_key!("provider.postgres.source.tables"), &[]),
+    Constraints(catalog::CatalogRow) => ("constraints", culprit_model::catalog_key!("provider.postgres.source.constraints"), &[]),
+    Sequences(catalog::SequenceRow) => ("sequence_capacity", culprit_model::catalog_key!("provider.postgres.source.sequence_capacity"), &[]),
+    Partitions(catalog::CatalogRow) => ("partitions", culprit_model::catalog_key!("provider.postgres.source.tables"), &[]),
+    Triggers(catalog::CatalogRow) => ("triggers", culprit_model::catalog_key!("provider.postgres.source.tables"), &[]),
+    Objects(catalog::CatalogRow) => ("objects", culprit_model::catalog_key!("provider.postgres.source.tables"), &[]),
+    CurrentRequestWork(activity::ActivityRow) => ("current-request-work", culprit_model::catalog_key!("provider.postgres.source.open_transactions"), &[]),
+    Settings(settings::SettingRow) => ("settings", culprit_model::catalog_key!("provider.postgres.source.settings"), &[]),
+}
+
+/// The counters and definitions are separate reads of the same workload source.
+pub fn sources() -> Vec<Source> {
+    let mut names = std::collections::BTreeSet::new();
+    FamilyRead::ALL.iter().copied().map(FamilyRead::source).filter(|source| names.insert(source.name)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn source_inventory_follows_declarations() {
+        let names: Vec<_> = sources().iter().map(|source| source.name).collect();
+        assert_eq!(
+            names,
+            [
+                "workload",
+                "tables",
+                "indexes",
+                "columns",
+                "foreign_keys",
+                "statistics",
+                "constraints",
+                "sequence_capacity",
+                "partitions",
+                "triggers",
+                "objects",
+                "current-request-work",
+                "settings"
+            ]
+        );
+        for read in FamilyRead::ALL {
+            assert!(culprit_model::SourceId::parse(read.source().name).is_ok());
+            assert!(names.contains(&read.source().name));
+        }
+    }
+}

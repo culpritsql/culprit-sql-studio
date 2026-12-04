@@ -1,10 +1,10 @@
 //! Exact native wait inputs remain independent of category summaries, current pressure and query attribution.
 use culprit_core::{
-    Comparison, ComparisonReason, EngineId, Error, MeasurementScope, Metric, ResetMarker, Result,
-    SnapshotDraft as Snapshot, SourceOutcome, SourceState, WaitCounterEntry, WaitCounterIssue, WaitCounterReport,
-    format, locate_error, t,
+    Comparison, ComparisonReason, ResetMarker, SnapshotDraft as Snapshot, SourceOutcome, SourceState, WaitCounterEntry,
+    WaitCounterIssue, WaitCounterReport,
     telemetry::{ObservationReadContext, StateSourceCoverage, WaitCounterObservation, WaitCounterSnapshot},
 };
+use culprit_model::{EngineId, Error, MeasurementScope, Metric, Result, format, locate_error, t};
 
 pub const MAX_WAIT_COUNTER_ENTRIES: usize = 256;
 

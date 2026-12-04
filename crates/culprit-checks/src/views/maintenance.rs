@@ -1,12 +1,11 @@
 //! One native Activity frame establishes participation and session blocking direction, not lock acquisition by SQL.
 use culprit_core::{
     EngineAccess, MaintenanceClassification, MaintenanceDirection, MaintenanceKind, MaintenanceParticipation,
-    MaintenanceReference, MaintenanceRelationIssue, MaintenanceReport, Metric, ResolvedEngine, Result, SourceState,
-    format, key,
+    MaintenanceReference, MaintenanceRelationIssue, MaintenanceReport, SourceState,
     maintenance::{MAX_MAINTENANCE_ENTRIES, MAX_MAINTENANCE_REFERENCES_PER_ENTRY, classify_maintenance_for_grammar},
-    t,
     telemetry::*,
 };
+use culprit_model::{Metric, ResolvedEngine, Result, format, key, t};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub fn explain_in(

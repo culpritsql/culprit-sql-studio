@@ -3,7 +3,7 @@ use crate::{
         NativeRead, Parameter, ReadError, integer, invalid_data, optional_boolean, optional_integer,
         optional_signed_integer, optional_text, text,
     },
-    sql_time::{native_time, utc_local_iso, utc_offset_precise_iso},
+    sql_time::native_time,
     value::Rec,
 };
 use culprit_core::{Result, Source, telemetry::*};
@@ -143,43 +143,8 @@ pub(crate) async fn read_kind<R: NativeRead>(
         .collect::<Result<Vec<_>>>()?;
     Ok(Some(facts))
 }
-pub(super) fn recommendations_sql() -> String {
-    format!(
-        r#"SELECT TOP (@P1) name,type,reason,score,valid_since AS native_valid_since,last_refresh,
- execute_action_start_time AS native_applied,is_executable_action,is_revertable_action,
- {valid} AS valid_since,{applied} AS applied_at,
- JSON_VALUE(state,'$.currentValue') AS state,JSON_VALUE(state,'$.reason') AS state_reason,
- JSON_VALUE(details,'$.planForceDetails.queryId') AS query_id,
- JSON_VALUE(details,'$.planForceDetails.regressedPlanId') AS regressed_plan_id,
- JSON_VALUE(details,'$.planForceDetails.recommendedPlanId') AS recommended_plan_id,
- JSON_VALUE(details,'$.planForceDetails.regressedPlanExecutionCount') AS regressed_executions,
- JSON_VALUE(details,'$.planForceDetails.recommendedPlanExecutionCount') AS recommended_executions,
- JSON_VALUE(details,'$.planForceDetails.regressedPlanAbortedCount') AS regressed_aborted,
- JSON_VALUE(details,'$.planForceDetails.recommendedPlanAbortedCount') AS recommended_aborted,
- JSON_VALUE(details,'$.planForceDetails.regressedPlanCpuTimeAverage') AS regressed_cpu,
- JSON_VALUE(details,'$.planForceDetails.recommendedPlanCpuTimeAverage') AS recommended_cpu,
- JSON_VALUE(details,'$.planForceDetails.regressedPlanCpuTimeStddev') AS regressed_cpu_stdev,
- JSON_VALUE(details,'$.planForceDetails.recommendedPlanCpuTimeStddev') AS recommended_cpu_stdev,
- JSON_VALUE(details,'$.implementationDetails.script') AS script,
- COALESCE(JSON_VALUE(details,'$.createIndexDetails.schema'),JSON_VALUE(details,'$.dropIndexDetails.schema')) AS index_schema,
- COALESCE(JSON_VALUE(details,'$.createIndexDetails.table'),JSON_VALUE(details,'$.dropIndexDetails.table')) AS index_table,
- COALESCE(JSON_VALUE(details,'$.createIndexDetails.indexName'),JSON_VALUE(details,'$.dropIndexDetails.indexName')) AS index_name,
- COALESCE(JSON_VALUE(details,'$.createIndexDetails.indexColumns'),JSON_VALUE(details,'$.dropIndexDetails.indexColumns')) AS index_columns,
- COALESCE(JSON_VALUE(details,'$.createIndexDetails.includedColumns'),JSON_VALUE(details,'$.dropIndexDetails.includedColumns')) AS included_columns,
- (SELECT {last} FROM sys.query_store_plan p WHERE p.query_id=TRY_CAST(JSON_VALUE(details,'$.planForceDetails.queryId') AS bigint)) AS last_execution
- FROM sys.dm_db_tuning_recommendations ORDER BY name OPTION(MAXDOP 1)"#,
-        valid = utc_local_iso("valid_since"),
-        applied = utc_local_iso("execute_action_start_time"),
-        last = utc_offset_precise_iso("MAX(p.last_execution_time)")
-    )
-}
-pub(super) fn forced_plans_sql(with_forcing: bool) -> String {
-    format!(
-        "SELECT TOP (@P1) query_id,plan_id,force_failure_count,last_force_failure_reason_desc,{last} AS last_execution,{forcing} AS forcing FROM sys.query_store_plan WHERE is_forced_plan=1 ORDER BY plan_id OPTION(MAXDOP 1)",
-        last = utc_offset_precise_iso("last_execution_time"),
-        forcing = if with_forcing { "plan_forcing_type_desc" } else { "CAST(NULL AS nvarchar(60))" }
-    )
-}
+pub(super) use culprit_mssql_knowledge::query_store::sql::{forced_plans_sql, recommendations_sql};
+
 fn hints_sql(layout: &Layout) -> String {
     format!(
         "SELECT TOP (@P1) query_hint_id,query_id,{replica} AS replica_group_id,DATALENGTH(query_hint_text) AS source_bytes,CASE WHEN DATALENGTH(query_hint_text)<=@P2 THEN query_hint_text END AS query_hint_text,query_hint_failure_count,last_query_hint_failure_reason_desc,{source} FROM sys.query_store_query_hints ORDER BY query_hint_id{order} OPTION(MAXDOP 1)",

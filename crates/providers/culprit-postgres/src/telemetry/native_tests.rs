@@ -159,7 +159,7 @@ async fn native_instance_discovery_and_capture_share_identity_across_database_ro
             .iter()
             .any(|source| source.source == "pg_stat_bgwriter" && source.records > 0 && source.complete_scope)
     );
-    let admin = factory.0.connector.connect_unconfigured().await.unwrap().client;
+    let admin = factory.0.connector.connect_unconfigured().await.unwrap().into_fixture_client();
     admin.batch_execute("REVOKE EXECUTE ON FUNCTION pg_catalog.pg_control_system() FROM PUBLIC").await.unwrap();
     let denied = limited.telemetry_resources(&discovery).await;
     admin.batch_execute("GRANT EXECUTE ON FUNCTION pg_catalog.pg_control_system() TO PUBLIC").await.unwrap();
@@ -174,7 +174,7 @@ async fn native_instance_discovery_and_capture_share_identity_across_database_ro
 #[ignore = "requires the owned loopback PostgreSQL provider fixture"]
 async fn native_streamed_statements_definitions_and_health_pass_through_common_capture() {
     let provider = crate::PostgresProvider::new(&spec()).unwrap();
-    let admin = provider.connector.connect_unconfigured().await.unwrap().client;
+    let admin = provider.connector.connect_unconfigured().await.unwrap().into_fixture_client();
     admin.batch_execute(&crate::rows::tagged("CREATE SCHEMA culprit_native;
        CREATE TABLE culprit_native.parent (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY);
        CREATE TABLE culprit_native.child (id bigserial PRIMARY KEY, parent_id bigint REFERENCES culprit_native.parent(id), note text DEFAULT 'private-literal', value integer);
@@ -213,7 +213,7 @@ async fn native_streamed_statements_definitions_and_health_pass_through_common_c
             .iter()
             .any(|table| table.schema == "culprit_native" && table.name == "child")
     );
-    let horizon = provider.connector.connect_unconfigured().await.unwrap().client;
+    let horizon = provider.connector.connect_unconfigured().await.unwrap().into_fixture_client();
     horizon
         .batch_execute("BEGIN ISOLATION LEVEL REPEATABLE READ;SELECT count(*) FROM culprit_native.parent")
         .await
@@ -436,12 +436,12 @@ async fn native_streamed_statements_definitions_and_health_pass_through_common_c
 async fn native_activity_persists_waiting_and_idle_metadata_before_optional_live_blocker_work() {
     use crate::read::QueryRead;
     let provider = crate::PostgresProvider::new(&spec()).unwrap();
-    let admin = provider.connector.connect_unconfigured().await.unwrap().client;
+    let admin = provider.connector.connect_unconfigured().await.unwrap().into_fixture_client();
     admin.batch_execute(&crate::rows::tagged("CREATE TABLE public.culprit_activity_fixture(id integer PRIMARY KEY,value integer); INSERT INTO public.culprit_activity_fixture VALUES(1,0)")).await.unwrap();
-    let holder = provider.connector.connect_unconfigured().await.unwrap().client;
+    let holder = provider.connector.connect_unconfigured().await.unwrap().into_fixture_client();
     holder.batch_execute("SET application_name='culprit-owner-fixture'; BEGIN; UPDATE public.culprit_activity_fixture SET value=1 WHERE id=1").await.unwrap();
     let owner_pid = holder.query_one("SELECT pg_backend_pid()", &[]).await.unwrap().get::<_, i32>(0).to_string();
-    let waiter = provider.connector.connect_unconfigured().await.unwrap().client;
+    let waiter = provider.connector.connect_unconfigured().await.unwrap().into_fixture_client();
     waiter.batch_execute("SET application_name='culprit-blocked-fixture';SET lock_timeout='10s'").await.unwrap();
     let waiter_pid = waiter.query_one("SELECT pg_backend_pid()", &[]).await.unwrap().get::<_, i32>(0).to_string();
     let waiting = tokio::spawn(async move {
@@ -538,7 +538,7 @@ async fn native_activity_persists_waiting_and_idle_metadata_before_optional_live
 #[ignore = "requires the owned loopback PostgreSQL provider fixture"]
 async fn native_temporary_work_matches_scan_and_capture_without_executing_application_plans() {
     let provider = crate::PostgresProvider::new(&spec()).unwrap();
-    let admin = provider.connector.connect_unconfigured().await.unwrap().client;
+    let admin = provider.connector.connect_unconfigured().await.unwrap().into_fixture_client();
     // Deliberately generate bounded temporary work only in this disposable fixture. Collection changes no settings
     // and never executes the recorded statement or an EXPLAIN plan to obtain these native counters.
     admin

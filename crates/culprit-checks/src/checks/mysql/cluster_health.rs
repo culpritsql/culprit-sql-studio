@@ -5,7 +5,8 @@ use std::sync::LazyLock;
 use crate::checks::signals::*;
 use crate::evidence::Requirement as Evidence;
 use culprit_core::operations::ClusterHealth;
-use culprit_core::{Actionability, t};
+use culprit_model::finding::Actionability;
+use culprit_model::t;
 
 fn has_cluster_health(s: &Snapshot) -> bool {
     culprit_core::facts::mysql::cluster_health(s).is_some()

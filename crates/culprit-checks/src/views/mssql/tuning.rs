@@ -1,13 +1,13 @@
 //! Native tuning points explain their own configuration and counters, independently of query workloads.
 use culprit_core::{
-    AutomaticTuningOption, Error, Result, SourceOutcome, SourceState, TuningExplanation, TuningReport,
+    AutomaticTuningOption, SourceOutcome, SourceState, TuningExplanation, TuningReport,
     facts::{EngineFact, MssqlFact},
     i18n::{Message, MessageValue},
-    locate_error, message,
     telemetry::{
         CollectionBudget, NativeForcedPlan, NativeQueryHint, NativeTuningRecommendation, TuningFact, TuningObservation,
     },
 };
+use culprit_model::{Error, Result, locate_error, message};
 use std::collections::BTreeSet;
 
 pub fn explain(observations: &[&TuningObservation], sources: &[SourceOutcome]) -> Result<TuningReport> {

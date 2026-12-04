@@ -1,9 +1,7 @@
 //! Native statement points describe exact recorded work and outcomes, without an inferred interval or cause.
 use super::temporary_work;
-use culprit_core::{
-    Error, Metric, Result, SourceState, StatementWorkEntry, StatementWorkReport, format, key, locate_error, t,
-    telemetry::StatementCounterSnapshot,
-};
+use culprit_core::{SourceState, StatementWorkEntry, StatementWorkReport, telemetry::StatementCounterSnapshot};
+use culprit_model::{Error, Metric, Result, format, key, locate_error, t};
 
 pub fn explain_in(
     snapshot: &StatementCounterSnapshot,

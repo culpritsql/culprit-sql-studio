@@ -16,10 +16,9 @@ mod target;
 #[cfg(test)]
 mod tests;
 
-use culprit_core::{
-    CheckPlans, EngineAccess, Finding, FindingCause, Metric, Profile, SnapshotDraft as Snapshot, StatementEvidence,
-    TableStat, Unit, format, t,
-};
+use culprit_core::{CheckPlans, EngineAccess, Finding, SnapshotDraft as Snapshot, TableStat};
+use culprit_model::finding::{FindingCause, StatementEvidence};
+use culprit_model::{Metric, Profile, Unit, format, t};
 
 use alter_table::{check_alter_table, collect_validated_constraint_tables};
 use index_ddl::{

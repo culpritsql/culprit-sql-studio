@@ -1,7 +1,6 @@
 //! One original-source backup interpretation. Retained records establish neither recovery readiness nor query cause.
-use culprit_core::{
-    BackupHistoryEntry, BackupHistoryReport, ErrorCode, Result, SourceState, format, locate_error, t, telemetry::*,
-};
+use culprit_core::{BackupHistoryEntry, BackupHistoryReport, SourceState, telemetry::*};
+use culprit_model::{ErrorCode, Result, format, locate_error, t};
 use std::collections::BTreeSet;
 
 pub struct BackupHistoryEvidence<'a> {

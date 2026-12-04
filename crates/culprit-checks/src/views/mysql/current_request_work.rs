@@ -1,11 +1,11 @@
 //! Interpret the counters and parent-linked stage of a Performance Schema statement event.
 use crate::views::current_request_work::{Details, build_entry, counter_metrics};
 use culprit_core::{
-    CurrentRequestWorkEntry, Metric, Observation, ObservationBody, Result,
+    CurrentRequestWorkEntry, Observation, ObservationBody,
     facts::{EngineFact, MysqlFact},
-    format, key, t,
     telemetry::*,
 };
+use culprit_model::{Metric, Result, format, key, t};
 
 const PICOSECONDS_PER_MILLISECOND: f64 = 1_000_000_000.0;
 

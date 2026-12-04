@@ -2,10 +2,9 @@
 //! parameter values selected a plan or that another execution population could use the faster plan.
 use crate::evidence::{QueryMeasure, Requirement as Evidence};
 use crate::support::*;
-use culprit_core::{
-    Actionability, Category, CheckInfo, Confidence, Finding, FindingRuntimeVariation, Fix, Metric, PlanVariant,
-    QueryStat, RuntimeDistribution, RuntimeQuantile, SnapshotDraft as Snapshot, SubjectKind, Unit, format, t,
-};
+use culprit_core::{Finding, PlanVariant, QueryStat, RuntimeDistribution, RuntimeQuantile, SnapshotDraft as Snapshot};
+use culprit_model::finding::{Actionability, Category, CheckInfo, Confidence, FindingRuntimeVariation, SubjectKind};
+use culprit_model::{Fix, Metric, Unit, format, t};
 use std::{collections::BTreeSet, sync::LazyLock};
 
 use culprit_check_kit::{

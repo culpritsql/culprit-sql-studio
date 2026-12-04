@@ -1,8 +1,9 @@
 use super::*;
 use culprit_core::{
-    DatabaseIdentity, SourceState,
+    SourceState,
     facts::{EngineFact, PostgresFact},
 };
+use culprit_model::DatabaseIdentity;
 
 mod waits;
 

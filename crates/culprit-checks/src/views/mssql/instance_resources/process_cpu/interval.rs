@@ -1,6 +1,7 @@
 //! Compare complete authenticated originals only; matching reset/capacity endpoints do not prove continuity.
 use super::*;
-use culprit_core::{ProcessCpuIntervalReport, format, locate_error};
+use culprit_core::ProcessCpuIntervalReport;
+use culprit_model::{format, locate_error};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy)]

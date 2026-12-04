@@ -7,8 +7,8 @@ use culprit_check_kit::{CheckDecl, Decision, Verdict, Words, evidence::Requireme
 
 use crate::checks::signals::*;
 use crate::evidence::Requirement as Evidence;
-use culprit_core::Actionability;
 use culprit_core::signals::ContentionBaseline;
+use culprit_model::finding::Actionability;
 
 const ID: &str = "hot-rows";
 static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {

@@ -1,8 +1,8 @@
 use culprit_core::{
     CommitPipelineFact, CommitPipelineOriginal,
     facts::{EngineFact, PostgresFact},
-    t,
 };
+use culprit_model::t;
 
 pub(crate) fn commit_fact(
     origin: CommitPipelineOriginal,

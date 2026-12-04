@@ -1,9 +1,9 @@
 //! Task counters establish allocation/deallocation activity, not current footprint, spill time or an allocator.
 use culprit_core::{
-    Error, Result, SourceOutcome, SourceState, TaskAllocationActivity, TaskSpaceExplanation, TaskSpaceReport, format,
-    locate_error, t,
+    SourceOutcome, SourceState, TaskAllocationActivity, TaskSpaceExplanation, TaskSpaceReport,
     telemetry::{MAX_TASK_SPACE_OBSERVATIONS, TaskRequestContext, TaskSpaceObservation},
 };
+use culprit_model::{Error, Result, format, locate_error, t};
 use std::collections::BTreeSet;
 mod request_context;
 

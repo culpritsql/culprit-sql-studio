@@ -1,5 +1,5 @@
 //! Native cumulative waits. Export keeps nonzero native types; app projections choose relevant categories.
-use crate::read::{NativeRead, ReadResult, integer, invalid_data, text};
+use crate::read::{NativeRead, ReadResult, invalid_data};
 use culprit_core::{
     MeasurementScope, ResetMarker, WaitStat, source_id,
     telemetry::{WaitClass, WaitCounterObservation, WaitMechanism},
@@ -13,19 +13,13 @@ pub(crate) fn mechanism(wait_type: &str) -> Option<WaitMechanism> {
 pub(crate) type WaitTotals = HashMap<String, (f64, f64, f64)>;
 pub(crate) const MAX_WAIT_TYPES: usize = 4096;
 
-#[derive(Clone, Copy)]
-pub(crate) enum Scope {
-    Database,
-    Server,
-    ElasticPool,
-}
-impl Scope {
-    fn measurement(self) -> MeasurementScope {
-        match self {
-            Self::Database => MeasurementScope::Database,
-            Self::Server => MeasurementScope::Server,
-            Self::ElasticPool => MeasurementScope::Pool,
-        }
+pub(crate) use culprit_mssql_knowledge::activity::WaitScope as Scope;
+
+fn measurement(scope: Scope) -> MeasurementScope {
+    match scope {
+        Scope::Database => MeasurementScope::Database,
+        Scope::Server => MeasurementScope::Server,
+        Scope::ElasticPool => MeasurementScope::Pool,
     }
 }
 pub(crate) async fn read<R: NativeRead>(
@@ -37,14 +31,7 @@ pub(crate) async fn read<R: NativeRead>(
     if pool && limit == 0 {
         return Err(crate::read::ReadError::Stopped(culprit_core::telemetry::CollectionStop::RowLimit));
     }
-    let view = if matches!(scope, Scope::Database) { "sys.dm_db_wait_stats" } else { "sys.dm_os_wait_stats" };
-    let top = if pool { "/* culprit */ TOP (@P1) " } else { "" };
-    let order = if pool { "ORDER BY wait_type " } else { "" };
-    let sql = format!(
-        "SELECT {top}wait_type, waiting_tasks_count, wait_time_ms, signal_wait_time_ms, max_wait_time_ms FROM {view}
-WHERE waiting_tasks_count > 0 OR wait_time_ms > 0 OR signal_wait_time_ms > 0 OR max_wait_time_ms > 0
-{order}OPTION (MAXDOP 1)"
-    );
+    let sql = culprit_mssql_knowledge::activity::waits_sql(scope);
     let (parameters, row_limit) = if pool {
         let lookahead = limit.min(MAX_WAIT_TYPES) + 1;
         (vec![crate::read::Parameter::Integer(lookahead as i64)], lookahead)
@@ -58,17 +45,18 @@ WHERE waiting_tasks_count > 0 OR wait_time_ms > 0 OR signal_wait_time_ms > 0 OR 
     let mut seen = BTreeSet::new();
     rows.iter()
         .map(|row| {
+            let native = culprit_mssql_knowledge::activity::WaitSample::decode(row)?;
             let observation = WaitCounterObservation {
-                mechanism: mechanism(&text(row, "wait_type")?),
+                mechanism: mechanism(&native.name),
                 source: source_id::WAITS.into(),
-                wait_type: text(row, "wait_type")?,
-                scope: scope.measurement(),
+                wait_type: native.name,
+                scope: measurement(scope),
                 // SQLPERF can reset waits independently of server/database startup; the view exposes no reset generation.
                 reset: ResetMarker::Unknown,
-                waiting_tasks_count: integer(row, "waiting_tasks_count")?.to_string(),
-                wait_time_ms: integer(row, "wait_time_ms")?.to_string(),
-                signal_wait_time_ms: integer(row, "signal_wait_time_ms")?.to_string(),
-                max_wait_time_ms: integer(row, "max_wait_time_ms")?.to_string(),
+                waiting_tasks_count: native.waiting_tasks_count.get().to_string(),
+                wait_time_ms: native.wait_time_ms.get().to_string(),
+                signal_wait_time_ms: native.signal_wait_time_ms.get().to_string(),
+                max_wait_time_ms: native.max_wait_time_ms.get().to_string(),
             };
             if !observation.is_valid_for(culprit_core::engine_ids::MSSQL) || !seen.insert(observation.wait_type.clone())
             {

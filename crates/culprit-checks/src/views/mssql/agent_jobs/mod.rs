@@ -1,13 +1,13 @@
 use crate::views::jobs::executions::{JobsReadDescriptor, reference};
 use crate::views::jobs::{invalid, outcome};
 use culprit_core::{
-    Error, JobAcquisitionReference, JobEntry, JobEntryKind, JobExecution, JobExecutionDiagnostics,
-    JobExecutionIdentity, JobExecutionLabel, JobExecutionLabelOrigin, JobExecutionPlacement, JobExecutionProjection,
-    JobExecutionStatus, JobExecutionTime, JobsReport, MAX_JOB_EXECUTION_ENTRIES, Metric, Result,
+    JobAcquisitionReference, JobEntry, JobEntryKind, JobExecution, JobExecutionDiagnostics, JobExecutionIdentity,
+    JobExecutionLabel, JobExecutionLabelOrigin, JobExecutionPlacement, JobExecutionProjection, JobExecutionStatus,
+    JobExecutionTime, JobsReport, MAX_JOB_EXECUTION_ENTRIES,
     facts::{EngineFact, MssqlFact},
-    format, locate_error, t,
     telemetry::*,
 };
+use culprit_model::{Error, Metric, Result, format, locate_error, t};
 use std::collections::BTreeMap;
 
 pub(crate) mod agent;

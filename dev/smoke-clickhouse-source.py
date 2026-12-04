@@ -15,7 +15,7 @@ from urllib.parse import urlencode
 
 from test_workspace import launcher
 
-SQL = Path(__file__).resolve().parents[1] / "crates/providers/culprit-clickhouse/src/sql"
+SQL = Path(__file__).resolve().parents[1] / "crates/engines/clickhouse/knowledge/src/reads/sql"
 
 
 class Server:

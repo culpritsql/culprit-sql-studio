@@ -5,7 +5,8 @@ use std::sync::LazyLock;
 use crate::checks::signals::*;
 use crate::evidence::Requirement as Evidence;
 use culprit_core::operations::CounterReading;
-use culprit_core::{Actionability, t};
+use culprit_model::finding::Actionability;
+use culprit_model::t;
 
 fn has_wal_size(s: &Snapshot) -> bool {
     culprit_core::facts::sqlite::file_health(s).is_some_and(|w| w.wal_bytes.is_some())

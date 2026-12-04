@@ -1,5 +1,5 @@
 use super::*;
-use culprit_core::locate_error;
+use culprit_model::locate_error;
 
 /// Native and captured reads use the same classification. The native owner supplies its read identity;
 /// captured adapters authenticate each immutable receipt before entering `explain`.

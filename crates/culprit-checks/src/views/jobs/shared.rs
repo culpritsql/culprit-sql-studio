@@ -4,9 +4,10 @@ use std::collections::BTreeMap;
 
 use culprit_check_kit::{SectionDecl, jobs};
 use culprit_core::{
-    EngineAccess, JobExecution, JobExecutionPlacement, JobExecutionStatus, JobExecutionTime, JobsReport, Result,
+    EngineAccess, JobExecution, JobExecutionPlacement, JobExecutionStatus, JobExecutionTime, JobsReport,
     SnapshotDraft as Snapshot,
 };
+use culprit_model::Result;
 use culprit_model::{
     JobEntryRow, JobState, JobsSection, LocalizedText, SectionEntry, SectionProvenance, SourceId, UtcInstant,
 };

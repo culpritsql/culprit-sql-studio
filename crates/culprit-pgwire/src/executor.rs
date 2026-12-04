@@ -1,9 +1,9 @@
-//! Shared PostgreSQL-wire SQL execution, planning, and HypoPG virtual-index session management.
-//! Contains zero engine-specific heap table enrichment or YSQL pool error policies.
+//! Wire execution and same-session planning with the selected provider policy.
 use std::time::Instant;
 
+use crate::WireClient;
 use culprit_core::{ConnectionSpec, Environment, Error, ExplainMode, Plan, PlanKind, Result, ResultSet, t};
-use tokio_postgres::{Client, types::Type};
+use tokio_postgres::types::Type;
 
 use crate::{
     connect::{Connector, EXECUTION, INTERACTIVE, SessionLimits, SettledClient, map_error, sql_state},
@@ -81,15 +81,10 @@ impl SqlExecutor {
         session.finish(outcome).await
     }
 
-    /// Explain or measure `sql` using the caller's `analyze_option` (`"BUFFERS"` or `"DIST"`),
-    /// returning `(Plan, Option<SettledClient>)` so a heap-backed caller can enrich estimated plans on the same settled session.
-    pub async fn explain_with_option(
-        &self,
-        sql: &str,
-        mode: ExplainMode,
-        analyze_option: &'static str,
-    ) -> Result<(Plan, Option<SettledClient>)> {
+    /// Plan or measure one statement. The owner can enrich an estimated plan on the same settled session.
+    pub async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<(Plan, Option<SettledClient>)> {
         let statement = culprit_core::sql::single_statement_for_grammar(sql, self.connector.owner().grammar())?;
+        let analyze_option = self.connector.policy().plan.analyze_option;
         match mode {
             ExplainMode::Estimated => {
                 let session = self.connector.connect_settled(INTERACTIVE).await?;
@@ -98,10 +93,10 @@ impl SqlExecutor {
                     let parameters = parameter_count(client, statement).await?;
                     let elevated = trust::elevated(client).await?;
                     if parameters == 0 {
-                        trust::begin(&mut &*client, elevated).await?;
+                        trust::begin(&mut &*client, elevated, self.connector.policy().plan.withheld).await?;
                         let explained = explain_text(
                             client,
-                            self.connector.owner(),
+                            &self.connector,
                             &format!("EXPLAIN (FORMAT JSON, VERBOSE) {statement}"),
                             PlanKind::Estimated,
                             statement,
@@ -110,10 +105,15 @@ impl SqlExecutor {
                         trust::end(&mut &*client).await;
                         explained
                     } else {
-                        let json =
-                            generic::plan_json(&mut &*client, statement, server_version(client).await?, elevated)
-                                .await?;
-                        parse_explain(&json, PlanKind::Generic, statement, self.connector.owner())
+                        let json = generic::plan_json(
+                            &mut &*client,
+                            statement,
+                            server_version(client).await?,
+                            elevated,
+                            &self.connector.policy().plan,
+                        )
+                        .await?;
+                        decode(&self.connector, &json, PlanKind::Generic, statement)
                     }
                 }
                 .await;
@@ -134,7 +134,7 @@ impl SqlExecutor {
                         }
                         explain_text(
                             client,
-                            self.connector.owner(),
+                            &self.connector,
                             &format!("EXPLAIN (ANALYZE, {analyze_option}, VERBOSE, FORMAT JSON) {statement}"),
                             PlanKind::Actual,
                             statement,
@@ -155,47 +155,34 @@ impl SqlExecutor {
         }
     }
 
-    fn hypopg_statements(&self, namespace: &str) -> (String, String) {
-        let schema = self.connector.dialect().quote(namespace);
-        (format!("SELECT {schema}.hypopg_reset()"), format!("SELECT * FROM {schema}.hypopg_create_index($1)"))
-    }
-
-    /// Run a HypoPG virtual-index explain on `client` (already opened and preflight-checked by the provider).
-    pub async fn hypothetical_on_client(&self, client: &Client, sql: &str, indexes: &[String]) -> Result<Plan> {
+    /// Execute a provider-declared virtual-index experiment on its checked session.
+    pub async fn virtual_indexes(
+        &self,
+        client: &WireClient,
+        sql: &str,
+        indexes: &[String],
+        experiment: &VirtualIndexes,
+    ) -> Result<Plan> {
+        if !std::ptr::eq(client.policy, self.connector.policy()) {
+            return Err(culprit_core::EngineRefusal::InvalidSource.into());
+        }
         let grammar = self.connector.owner().grammar();
         let statement = culprit_core::sql::single_statement_for_grammar(sql, grammar)?;
-        let hypopg_schema = query_one(
-            client,
-            "SELECT n.nspname AS schema FROM pg_catalog.pg_extension e JOIN pg_catalog.pg_namespace n ON n.oid = e.extnamespace WHERE e.extname = 'hypopg'",
-        )
-        .await?
-        .map(|r| r.string("schema"));
-        let Some(ext_schema) = hypopg_schema else {
-            return Err(Error::new(culprit_core::ErrorCode::Unsupported, t!("provider.postgres.error.no_hypopg"))
-                .with_hint(t!("provider.postgres.error.no_hypopg_hint")));
-        };
-        let (reset_sql, create_sql) = self.hypopg_statements(&ext_schema);
+        let namespace = query_one(client, experiment.namespace_sql).await?.and_then(|row| row.text("schema"));
+        let (reset_sql, create_sql) = (experiment.statements)(namespace.as_deref())?;
         let mut cleanup_needed = false;
         let result = async {
             let elevated = trust::elevated(client).await?;
-            trust::begin(&mut &*client, elevated).await?;
+            trust::begin(&mut &*client, elevated, self.connector.policy().plan.withheld).await?;
             cleanup_needed = true;
             let registered = async {
                 client.batch_execute(&tagged(&reset_sql)).await.map_err(map_error)?;
                 let mut virtual_names = Vec::new();
                 for raw_idx in indexes {
                     let idx_stmt = culprit_core::sql::single_statement_for_grammar(raw_idx, grammar)?;
-                    if !culprit_core::sql::creates_index_for_grammar(idx_stmt, grammar) {
-                        return Err(Error::invalid(t!("provider.postgres.error.not_create_index")));
-                    }
-                    let cleaned = strip_concurrently_keyword(idx_stmt);
-                    let rows = client.query(&tagged(&create_sql), &[&cleaned]).await.map_err(map_error)?;
-                    if rows.is_empty() {
-                        return Err(Error::invalid(t!(
-                            "provider.postgres.error.no_virtual_index",
-                            statement = idx_stmt
-                        )));
-                    }
+                    let cleaned = (experiment.candidate)(idx_stmt, grammar)?;
+                    let rows = client.query(&create_sql, &[&cleaned]).await.map_err(map_error)?;
+                    (experiment.created)(idx_stmt, rows.len())?;
                     for row in rows {
                         if let Ok(name) = row.try_get::<_, String>("indexname").or_else(|_| row.try_get::<_, String>(1))
                         {
@@ -210,10 +197,10 @@ impl SqlExecutor {
             let virtual_names = registered?;
             let parameters = parameter_count(client, statement).await?;
             let mut plan = if parameters == 0 {
-                trust::begin(&mut &*client, elevated).await?;
+                trust::begin(&mut &*client, elevated, self.connector.policy().plan.withheld).await?;
                 let explained = explain_text(
                     client,
-                    self.connector.owner(),
+                    &self.connector,
                     &format!("EXPLAIN (FORMAT JSON, VERBOSE) {statement}"),
                     PlanKind::Estimated,
                     statement,
@@ -222,9 +209,15 @@ impl SqlExecutor {
                 trust::end(&mut &*client).await;
                 explained?
             } else {
-                let json =
-                    generic::plan_json(&mut &*client, statement, server_version(client).await?, elevated).await?;
-                parse_explain(&json, PlanKind::Generic, statement, self.connector.owner())?
+                let json = generic::plan_json(
+                    &mut &*client,
+                    statement,
+                    server_version(client).await?,
+                    elevated,
+                    &self.connector.policy().plan,
+                )
+                .await?;
+                decode(&self.connector, &json, PlanKind::Generic, statement)?
             };
             if !virtual_names.is_empty() {
                 plan.edit_portable(|plan| {
@@ -243,7 +236,7 @@ impl SqlExecutor {
     }
 }
 
-pub async fn parameter_count(client: &Client, statement: &str) -> Result<usize> {
+pub async fn parameter_count(client: &WireClient, statement: &str) -> Result<usize> {
     match client.prepare(&tagged(statement)).await {
         Ok(prepared) => Ok(prepared.params().len()),
         Err(e) if sql_state(&e) == Some("42P18") => Ok(1),
@@ -262,52 +255,39 @@ pub fn single_statement_error(error: tokio_postgres::Error) -> Error {
     map_error(error)
 }
 
-pub async fn server_version(client: &Client) -> Result<u32> {
+pub async fn server_version(client: &WireClient) -> Result<u32> {
     let row = query_one(client, "SELECT current_setting('server_version_num') AS v").await?;
     Ok(row.and_then(|r| r.number("v")).unwrap_or(0.0) as u32)
 }
 
+pub struct VirtualIndexes {
+    pub namespace_sql: &'static str,
+    pub statements: fn(Option<&str>) -> Result<(String, String)>,
+    pub candidate: fn(&str, &culprit_core::dialect::GrammarProfile) -> Result<String>,
+    pub created: fn(&str, usize) -> Result<()>,
+}
+
 async fn explain_text(
-    client: &Client,
-    owner: culprit_core::ResolvedEngine,
+    client: &WireClient,
+    connector: &Connector,
     sql: &str,
     kind: PlanKind,
     statement: &str,
 ) -> Result<Plan> {
-    let rows = query(client, sql).await?;
-    let json = rows
-        .first()
-        .and_then(|r| r.text("QUERY PLAN"))
-        .ok_or_else(|| Error::internal(t!("provider.postgres.error.no_plan")))?;
-    parse_explain(&json, kind, statement, owner)
+    let json = generic::first_plan(query(client, sql).await?)?;
+    decode(connector, &json, kind, statement)
 }
 
-fn parse_explain(json: &str, kind: PlanKind, statement: &str, owner: culprit_core::ResolvedEngine) -> Result<Plan> {
-    use culprit_portable_roster::{AnyNativePlan, PLAN_REGISTRATIONS};
-    let value = serde_json::from_str(json)
-        .map_err(|error| Error::invalid(culprit_plans::json_parse_message(&error, Some(json.as_bytes()))))?;
-    let id = owner.id();
-    let plan = if id == culprit_postgres_portable::ID {
-        Plan::new(culprit_postgres_portable::plan::from_value(&value, kind, Some(statement), Some(json))?.plan)?
-    } else if id == culprit_yugabyte_portable::ID {
-        let parsed = culprit_yugabyte_portable::plan::from_value(&value, kind, Some(statement), Some(json))?;
-        Plan::from_parts(parsed.plan, parsed.native.map(|facts| AnyNativePlan::Yugabyte(Box::new(facts))))?
-    } else {
+fn decode(connector: &Connector, json: &str, kind: PlanKind, statement: &str) -> Result<Plan> {
+    let owner = connector.owner();
+    let plan = (connector.policy().plan.decode)(json, kind, statement, owner)?;
+    if plan.engine != owner.id() {
         return Err(culprit_core::EngineRefusal::InvalidSource.into());
-    };
-    struct BoundOwner(culprit_core::EngineId);
-    impl culprit_model::plan::PlanAdmission for BoundOwner {
-        fn admit(&self, id: &culprit_core::EngineId) -> culprit_core::ResolveResult<()> {
-            if id == &self.0 { Ok(()) } else { Err(culprit_core::EngineRefusal::InvalidSource) }
-        }
     }
-    culprit_plans::finish_in(
-        plan,
-        culprit_plans::PlanScope { registrations: PLAN_REGISTRATIONS, admission: Some(&BoundOwner(id)) },
-    )
+    Ok(plan)
 }
 
-pub async fn run_in_transaction(client: &Client, statement: &str, limit: usize, cursor: bool) -> Result<ResultSet> {
+pub async fn run_in_transaction(client: &WireClient, statement: &str, limit: usize, cursor: bool) -> Result<ResultSet> {
     let prepared = client.prepare(&tagged(statement)).await.map_err(single_statement_error)?;
     if !prepared.params().is_empty() {
         return Err(Error::invalid(t!("provider.postgres.error.parameters"))
@@ -329,66 +309,6 @@ pub async fn run_in_transaction(client: &Client, statement: &str, limit: usize, 
         statement.to_string()
     };
     results::collect(client, &tagged(&query), columns, &types, limit).await
-}
-
-pub fn strip_concurrently_keyword(stmt: &str) -> String {
-    let mut cleaned = String::with_capacity(stmt.len());
-    let mut chars = stmt.chars().peekable();
-    let mut in_single = false;
-    let mut in_double = false;
-    while let Some(c) = chars.next() {
-        if !in_single && !in_double {
-            if c == '-' && chars.peek() == Some(&'-') {
-                for ch in chars.by_ref() {
-                    if ch == '\n' {
-                        cleaned.push('\n');
-                        break;
-                    }
-                }
-                continue;
-            }
-            if c == '/' && chars.peek() == Some(&'*') {
-                chars.next();
-                while let Some(ch) = chars.next() {
-                    if ch == '*' && chars.peek() == Some(&'/') {
-                        chars.next();
-                        break;
-                    }
-                }
-                cleaned.push(' ');
-                continue;
-            }
-        }
-        if c == '\'' && !in_double {
-            in_single = !in_single;
-        } else if c == '"' && !in_single {
-            in_double = !in_double;
-        }
-        cleaned.push(c);
-    }
-    let words: Vec<&str> = cleaned.split_whitespace().collect();
-    if let Some(on_pos) = words.iter().position(|w| w.eq_ignore_ascii_case("ON")) {
-        let mut head = Vec::with_capacity(on_pos);
-        let mut i = 0;
-        while i < on_pos {
-            if words[i].eq_ignore_ascii_case("CONCURRENTLY") {
-                i += 1;
-                continue;
-            }
-            if words[i].eq_ignore_ascii_case("IF")
-                && words.get(i + 1).is_some_and(|w| w.eq_ignore_ascii_case("NOT"))
-                && words.get(i + 2).is_some_and(|w| w.eq_ignore_ascii_case("EXISTS"))
-            {
-                i += 3;
-                continue;
-            }
-            head.push(words[i]);
-            i += 1;
-        }
-        let on_byte = words[on_pos].as_ptr() as usize - cleaned.as_ptr() as usize;
-        return format!("{} {}", head.join(" "), &cleaned[on_byte..]);
-    }
-    words.into_iter().filter(|w| !w.eq_ignore_ascii_case("CONCURRENTLY")).collect::<Vec<_>>().join(" ")
 }
 
 #[cfg(test)]
@@ -415,47 +335,5 @@ mod tests {
         let grammar = owner.grammar();
         assert_eq!(culprit_core::sql::single_statement_for_grammar("  select 1 ;  ", grammar).unwrap(), "select 1");
         assert!(culprit_core::sql::single_statement_for_grammar(" ; ", grammar).is_err());
-        assert_eq!(
-            strip_concurrently_keyword("CREATE INDEX CONCURRENTLY idx_orders_user ON public.orders (user_id)"),
-            "CREATE INDEX idx_orders_user ON public.orders (user_id)"
-        );
-        assert_eq!(
-            strip_concurrently_keyword(
-                "CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS idx_orders_open ON public.orders (user_id) WHERE status = 'in  progress'"
-            ),
-            "CREATE UNIQUE INDEX idx_orders_open ON public.orders (user_id) WHERE status = 'in  progress'"
-        );
-    }
-
-    #[test]
-    fn extension_sql_uses_the_connectors_wire_dialect() {
-        let roster =
-            culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES, engine_ids::YUGABYTE, engine_ids::MYSQL])
-                .unwrap();
-        let make_spec =
-            |engine| ConnectionSpec { engine: Some(engine), host: "offline.invalid".into(), ..Default::default() };
-        let connector = |spec: &ConnectionSpec| {
-            let owner = roster.require(spec.engine.as_ref().unwrap()).unwrap();
-            Connector::new_in(culprit_core::ResolvedConnection::open(spec, owner).unwrap())
-        };
-        let postgres = make_spec(engine_ids::POSTGRES);
-        let executor = SqlExecutor::with_connector(&postgres, connector(&postgres).unwrap());
-        assert_eq!(executor.hypopg_statements("public").0, "SELECT public.hypopg_reset()");
-        assert_eq!(
-            executor.hypopg_statements("system_user").1,
-            r#"SELECT * FROM "system_user".hypopg_create_index($1)"#
-        );
-
-        let ysql = make_spec(engine_ids::YUGABYTE);
-        let executor = SqlExecutor::with_connector(&ysql, connector(&ysql).unwrap());
-        assert_eq!(executor.hypopg_statements("system_user").0, "SELECT system_user.hypopg_reset()");
-        assert_eq!(
-            executor.hypopg_statements("nonconcurrently").1,
-            r#"SELECT * FROM "nonconcurrently".hypopg_create_index($1)"#
-        );
-
-        let error = connector(&make_spec(engine_ids::MYSQL)).err().unwrap();
-        assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
-        assert_eq!(error.message, culprit_core::t!("collection.invalid_source"));
     }
 }

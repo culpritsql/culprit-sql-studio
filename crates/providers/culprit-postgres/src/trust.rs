@@ -1,3 +1,20 @@
 //! PostgreSQL planner trust re-exports plus `pg_stat_statements` recorded-statement ownership.
 pub use culprit_pgwire::trust::*;
 pub(crate) mod recorded;
+
+pub(crate) fn withheld(owners: &[String]) -> culprit_core::Error {
+    use culprit_core::{Error, ErrorCode, message};
+    Error::new(ErrorCode::PermissionDenied, message!("provider.postgres.plans.withheld", owners = owners.join(", ")))
+        .with_hint(message!("provider.postgres.plans.monitoring_login"))
+}
+
+pub(crate) fn not_its_own() -> culprit_core::Error {
+    use culprit_core::{Error, ErrorCode, message};
+    Error::new(ErrorCode::PermissionDenied, message!("provider.postgres.plans.not_its_own"))
+        .with_hint(message!("provider.postgres.plans.monitoring_login"))
+}
+
+#[cfg(test)]
+pub(crate) async fn begin(reader: &mut impl culprit_pgwire::QueryRead, elevated: bool) -> culprit_core::Result<()> {
+    culprit_pgwire::trust::begin(reader, elevated, withheld).await
+}

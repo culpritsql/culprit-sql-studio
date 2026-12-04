@@ -6,7 +6,8 @@ use culprit_check_kit::evidence::Requirement;
 use culprit_check_kit::{
     Applicability, CheckDecl, Decision, Evidence, MetricEvidence, MetricValue, Scan, ScoreBasis, Verdict, Words,
 };
-use culprit_core::{CheckEngines, CheckPlans, EngineAccess, Finding, SnapshotDraft as Snapshot, t};
+use culprit_core::{CheckEngines, CheckPlans, EngineAccess, Finding, SnapshotDraft as Snapshot};
+use culprit_model::t;
 use culprit_model::{
     Capability, CheckId, EngineId, EngineRefusal, Metric, MetricKey, Result, Unit,
     finding::{Category, Confidence, FindingFacts, Subject, SubjectKind},

@@ -2,8 +2,9 @@
 use super::*;
 use culprit_core::{
     NumaNodeEntry, NumaNodeField, NumaNodeFieldAvailability as Availability, NumaNodePopulationReport, NumaNodeReport,
-    ResetMarker, locate_error,
+    ResetMarker,
 };
+use culprit_model::locate_error;
 use std::collections::BTreeSet;
 const DISPLAY_NODES: usize = 256;
 pub(super) fn explain_source(

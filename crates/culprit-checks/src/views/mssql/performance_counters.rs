@@ -1,9 +1,10 @@
 //! Native scalar inputs describe one shared population; they establish neither a recent rate nor a query cause.
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{
-    Error, Metric, PerformanceCounterPopulation, PerformanceCounterReport, Result, SnapshotDraft as Snapshot,
-    SourceOutcome, SourceState, format, locate_error, t, telemetry::*,
+    PerformanceCounterPopulation, PerformanceCounterReport, SnapshotDraft as Snapshot, SourceOutcome, SourceState,
+    telemetry::*,
 };
+use culprit_model::{Error, Metric, Result, format, locate_error, t};
 use std::collections::BTreeSet;
 mod entries;
 mod recorded;

@@ -7,7 +7,8 @@ use std::sync::LazyLock;
 use crate::checks::queries::*;
 use crate::evidence::{Observation, Requirement as Evidence};
 use culprit_core::operations::LoggedFailure;
-use culprit_core::{Actionability, t};
+use culprit_model::finding::Actionability;
+use culprit_model::t;
 
 pub fn logged_errors_info() -> CheckInfo {
     CheckInfo {

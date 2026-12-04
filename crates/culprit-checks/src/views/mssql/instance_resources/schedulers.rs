@@ -1,8 +1,9 @@
 //! Per-scheduler context is independent of the aggregate resource point and identifies no database cause.
 use culprit_core::{
-    ResetMarker, Result, SchedulerEntry, SchedulerField, SchedulerFieldAvailability, SchedulerReport,
-    SchedulerUnqualifiedValue, SnapshotDraft as Snapshot, SourceState, format, locate_error, t, telemetry::*,
+    ResetMarker, SchedulerEntry, SchedulerField, SchedulerFieldAvailability, SchedulerReport,
+    SchedulerUnqualifiedValue, SnapshotDraft as Snapshot, SourceState, telemetry::*,
 };
+use culprit_model::{Result, format, locate_error, t};
 use std::collections::BTreeSet;
 
 pub const MAX_PRESENTED_SCHEDULERS: usize = 256;

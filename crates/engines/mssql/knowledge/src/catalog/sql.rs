@@ -1,0 +1,406 @@
+//! Shared SQL for scan and retained catalog readers.
+
+pub fn foreign_keys() -> String {
+    format!(
+        r#"
+SELECT TOP (@P1) DB_ID() AS database_id,fk.object_id,fk.name,ks.name AS constraint_schema,
+ CONVERT(varchar(40),fk.create_date,126) AS created_without_offset,
+ CONVERT(varchar(40),fk.modify_date,126) AS modified_without_offset,
+ t.object_id AS parent_id,s.name AS parent_schema,t.name AS parent_table,
+ CONVERT(varchar(40),t.create_date,126) AS parent_created_without_offset,
+ rt.object_id AS referenced_id,rs.name AS referenced_schema,rt.name AS referenced_table,
+ CONVERT(varchar(40),rt.create_date,126) AS referenced_created_without_offset,
+ fk.delete_referential_action AS delete_action,fk.update_referential_action AS update_action,
+ fk.is_disabled,fk.is_not_trusted,fk.is_not_for_replication,fk.is_system_named,
+ (SELECT fkc.constraint_column_id AS ordinal,c.column_id AS parent_column_id,c.name AS parent_column,
+         rc.column_id AS referenced_column_id,rc.name AS referenced_column
+  FROM sys.foreign_key_columns fkc
+  JOIN sys.columns c ON c.object_id=fkc.parent_object_id AND c.column_id=fkc.parent_column_id
+  JOIN sys.columns rc ON rc.object_id=fkc.referenced_object_id AND rc.column_id=fkc.referenced_column_id
+  WHERE fkc.constraint_object_id=fk.object_id ORDER BY fkc.constraint_column_id FOR JSON PATH) AS column_pairs
+{FOREIGN_KEY_RELATION}
+JOIN sys.schemas ks ON ks.schema_id=fk.schema_id
+JOIN sys.tables rt ON rt.object_id=fk.referenced_object_id
+JOIN sys.schemas rs ON rs.schema_id=rt.schema_id
+WHERE fk.is_ms_shipped=0 AND t.is_ms_shipped=0
+ORDER BY fk.object_id OPTION(MAXDOP 1)
+"#
+    )
+}
+pub const CATALOG_CHANGED: &str = "culprit_statistics_catalog_changed";
+const TABLE_METADATA: &str =
+    "SELECT t.object_id,t.create_date,t.name AS table_name,s.name AS schema_name,t.is_memory_optimized
+ FROM sys.tables t JOIN sys.schemas s ON s.schema_id=t.schema_id WHERE t.is_ms_shipped=0";
+
+pub fn statistics(display_updated: &str) -> String {
+    format!(
+        r#"
+SELECT * INTO #culprit_stat_tables FROM ({TABLE_METADATA}) visible OPTION(MAXDOP 1);
+CREATE UNIQUE CLUSTERED INDEX object_id ON #culprit_stat_tables(object_id);
+
+SELECT TOP (@P1) DB_ID() AS database_id,t.object_id,
+ CONVERT(varchar(40),t.create_date,126) AS created_without_offset,
+ t.schema_name,t.table_name,st.stats_id,st.name AS stats_name,
+ st.auto_created,st.user_created,st.no_recompute,t.is_memory_optimized,
+ CASE WHEN sp.stats_id IS NULL THEN 0 ELSE 1 END AS properties_available,
+ CONVERT(varchar(40),sp.last_updated,126) AS last_updated_without_offset,
+ {display_updated} AS display_updated_at,
+ sp.rows,sp.rows_sampled,sp.steps,sp.unfiltered_rows,sp.modification_counter
+FROM #culprit_stat_tables t JOIN sys.stats st ON st.object_id=t.object_id
+OUTER APPLY sys.dm_db_stats_properties(st.object_id,st.stats_id) sp
+ORDER BY t.object_id,st.stats_id OPTION(MAXDOP 1);
+
+IF EXISTS(SELECT 1 FROM #culprit_stat_tables staged FULL JOIN ({TABLE_METADATA}) live ON live.object_id=staged.object_id
+ WHERE live.object_id IS NULL OR staged.object_id IS NULL OR live.create_date<>staged.create_date
+ OR CONVERT(varbinary(256),live.table_name)<>CONVERT(varbinary(256),staged.table_name)
+ OR CONVERT(varbinary(256),live.schema_name)<>CONVERT(varbinary(256),staged.schema_name)
+ OR live.is_memory_optimized<>staged.is_memory_optimized)
+ THROW 51000,N'{CATALOG_CHANGED}',1;
+DROP TABLE #culprit_stat_tables;
+"#
+    )
+}
+
+pub fn triggers(selection: TriggerSelection) -> String {
+    let predicate = match selection {
+        TriggerSelection::ActiveTables => "AND tr.is_disabled=0 AND parent.type='U'",
+        TriggerSelection::AllDml => "",
+    };
+    format!(
+        r#"SELECT TOP (@P1) DB_ID() AS database_id,tr.object_id,tr.parent_id,
+ CONVERT(varchar(40),tr.create_date,126) AS created_without_offset,
+ CONVERT(varchar(40),tr.modify_date,126) AS modified_without_offset,
+ CONVERT(varchar(40),parent.create_date,126) AS parent_created_without_offset,
+ ts.name AS schema_name,tr.name,ps.name AS parent_schema,parent.name AS parent_name,
+ RTRIM(parent.type) AS parent_type,RTRIM(tr.type) AS native_type,
+ tr.is_disabled,tr.is_instead_of_trigger,tr.is_not_for_replication,
+ CAST(OBJECTPROPERTY(tr.object_id,'ExecIsInsertTrigger') AS int) AS insert_event,
+ CAST(OBJECTPROPERTY(tr.object_id,'ExecIsDeleteTrigger') AS int) AS delete_event,
+ CAST(OBJECTPROPERTY(tr.object_id,'ExecIsUpdateTrigger') AS int) AS update_event
+FROM sys.triggers tr JOIN sys.objects o ON o.object_id=tr.object_id
+JOIN sys.schemas ts ON ts.schema_id=o.schema_id
+JOIN sys.objects parent ON parent.object_id=tr.parent_id
+JOIN sys.schemas ps ON ps.schema_id=parent.schema_id
+WHERE tr.is_ms_shipped=0 AND tr.parent_class=1 AND parent.type IN('U','V') {predicate}
+ORDER BY tr.object_id OPTION(MAXDOP 1)"#
+    )
+}
+
+pub fn objects(changed_since: bool) -> String {
+    let (estimates, predicate) = if changed_since {
+        (
+            format!(",{} AS created,{} AS modified", utc_local_iso("o.create_date"), utc_local_iso("o.modify_date")),
+            "AND DATEADD(minute,DATEDIFF(minute,GETDATE(),GETUTCDATE()),o.modify_date)>CAST(@P2 AS datetime2(0))",
+        )
+    } else {
+        (String::new(), "")
+    };
+    format!(
+        r#"SELECT TOP (@P1) DB_ID() AS database_id,o.object_id,
+ s.name AS schema_name,o.name,RTRIM(o.type) AS native_type,
+ CONVERT(varchar(40),o.create_date,126) AS created_without_offset,
+ CONVERT(varchar(40),o.modify_date,126) AS modified_without_offset,
+ o.parent_object_id,OBJECT_SCHEMA_NAME(o.parent_object_id) AS parent_schema,OBJECT_NAME(o.parent_object_id) AS parent_name
+ {estimates}
+FROM sys.objects o JOIN sys.schemas s ON s.schema_id=o.schema_id
+WHERE o.is_ms_shipped=0 AND o.type IN('U','V','P','FN','IF','TF','TR') {predicate}
+ORDER BY o.modify_date DESC,o.object_id OPTION(MAXDOP 1)"#
+    )
+}
+
+pub fn columns(limit: usize) -> String {
+    let default = expression_projection("dc.definition", "default", limit);
+    let computed = expression_projection("cc.definition", "computed", limit);
+    format!(
+        r#"
+SELECT TOP (@P1) DB_ID() AS database_id,t.object_id,
+ CONVERT(varchar(40),t.create_date,126) AS created_without_offset,
+ CONVERT(varchar(40),t.modify_date,126) AS modified_without_offset,
+ s.name AS schema_name,t.name AS table_name,c.name AS column_name,c.column_id,
+ c.user_type_id,c.system_type_id,ts.name AS type_schema,ty.name AS type_name,
+ c.max_length,c.precision,c.scale,c.is_nullable,c.is_identity,c.is_computed,c.collation_name,
+ c.default_object_id,{default},{computed}
+FROM sys.columns c JOIN sys.tables t ON t.object_id=c.object_id
+JOIN sys.schemas s ON s.schema_id=t.schema_id
+JOIN sys.types ty ON ty.user_type_id=c.user_type_id
+JOIN sys.schemas ts ON ts.schema_id=ty.schema_id
+LEFT JOIN sys.default_constraints dc ON dc.object_id=c.default_object_id
+LEFT JOIN sys.computed_columns cc ON cc.object_id=c.object_id AND cc.column_id=c.column_id
+WHERE t.is_ms_shipped=0 ORDER BY t.object_id,c.column_id OPTION(MAXDOP 1)
+"#
+    )
+}
+
+pub fn partitions(selection: PartitionSelection, maximum_bytes: usize) -> String {
+    let predicate = match selection {
+        PartitionSelection::BaseStorage => "AND i.index_id IN(0,1)",
+        PartitionSelection::AllIndexes => "",
+    };
+    let display = expression_projection("display.value", "boundary", maximum_bytes);
+    format!(
+        r#"SELECT TOP (@P1) DB_ID() AS database_id,t.object_id,s.name AS schema_name,t.name AS table_name,
+ CONVERT(varchar(40),t.create_date,126) AS created_without_offset,
+ i.index_id,i.name AS index_name,i.is_disabled AS index_disabled,i.is_hypothetical AS index_hypothetical,
+ ps.data_space_id AS scheme_id,ps.name AS scheme_name,pf.function_id,pf.name AS function_name,
+ CONVERT(varchar(40),pf.create_date,126) AS function_created_without_offset,
+ CONVERT(varchar(40),pf.modify_date,126) AS function_modified_without_offset,
+ pf.fanout,pf.boundary_value_on_right,pp.parameter_id,ts.name AS parameter_type_schema,ty.name AS parameter_type,
+ pp.system_type_id,pp.user_type_id,pp.max_length,pp.precision,pp.scale,pp.collation_name,
+ prv.boundary_id,CASE WHEN prv.boundary_id IS NULL THEN NULL WHEN prv.value IS NULL THEN CAST(1 AS bit) ELSE CAST(0 AS bit) END AS value_is_null,
+ CONVERT(nvarchar(128),SQL_VARIANT_PROPERTY(prv.value,'BaseType')) AS native_value_type,
+ CONVERT(varchar(64),HASHBYTES('SHA2_256',CASE WHEN DATALENGTH(native.value)<={MAX_NATIVE_HASH_BYTES} THEN native.value END),2) AS native_value_sha256,
+ {display}
+FROM sys.tables t JOIN sys.schemas s ON s.schema_id=t.schema_id
+JOIN sys.indexes i ON i.object_id=t.object_id
+JOIN sys.partition_schemes ps ON ps.data_space_id=i.data_space_id
+JOIN sys.partition_functions pf ON pf.function_id=ps.function_id
+JOIN sys.partition_parameters pp ON pp.function_id=pf.function_id
+JOIN sys.types ty ON ty.user_type_id=pp.user_type_id JOIN sys.schemas ts ON ts.schema_id=ty.schema_id
+LEFT JOIN sys.partition_range_values prv ON prv.function_id=pf.function_id AND prv.parameter_id=pp.parameter_id
+CROSS APPLY(SELECT CONVERT(varbinary(max),prv.value) AS value) native
+CROSS APPLY(SELECT CASE WHEN prv.boundary_id IS NULL THEN NULL WHEN prv.value IS NULL THEN CAST(N'NULL' AS nvarchar(max))
+ WHEN CONVERT(nvarchar(128),SQL_VARIANT_PROPERTY(prv.value,'BaseType')) IN(N'binary',N'varbinary') THEN CONVERT(nvarchar(max),native.value,1)
+ ELSE CAST(N'N''' AS nvarchar(max))+REPLACE(CONVERT(nvarchar(max),prv.value,126),N'''',N'''''')+N'''' END AS value) display
+WHERE t.is_ms_shipped=0 {predicate}
+ORDER BY t.object_id,i.index_id,pp.parameter_id,prv.boundary_id OPTION(MAXDOP 1)"#
+    )
+}
+
+pub fn check_constraints(limit: usize) -> String {
+    let definition = expression_projection("cc.definition", "definition", limit);
+    format!(
+        r#"
+SELECT TOP (@P1) DB_ID() AS database_id,cc.object_id,ks.name AS constraint_schema,cc.name,
+ CONVERT(varchar(40),cc.create_date,126) AS created_without_offset,
+ CONVERT(varchar(40),cc.modify_date,126) AS modified_without_offset,
+ t.object_id AS parent_id,s.name AS parent_schema,t.name AS parent_table,
+ CONVERT(varchar(40),t.create_date,126) AS parent_created_without_offset,
+ cc.parent_column_id,cc.is_disabled,cc.is_not_trusted,cc.is_not_for_replication,
+ cc.is_system_named,cc.uses_database_collation,{definition}
+{CHECK_CONSTRAINT_RELATION} JOIN sys.schemas ks ON ks.schema_id=cc.schema_id
+WHERE cc.is_ms_shipped=0 AND t.is_ms_shipped=0 ORDER BY cc.object_id OPTION(MAXDOP 1)
+"#
+    )
+}
+
+pub const CHECK_CONSTRAINT_RELATION: &str = "FROM sys.check_constraints cc JOIN sys.tables t ON t.object_id=cc.parent_object_id JOIN sys.schemas s ON s.schema_id=t.schema_id";
+pub fn check_constraint_relation_issues() -> String {
+    format!(
+        "SELECT s.name AS schema_name,t.name AS table_name,cc.name,1 AS kind,CAST(cc.is_disabled AS int) AS disabled {CHECK_CONSTRAINT_RELATION} WHERE (cc.is_not_trusted=1 OR cc.is_disabled=1) AND cc.is_not_for_replication=0 AND cc.is_ms_shipped=0 AND t.is_ms_shipped=0"
+    )
+}
+
+pub const FOREIGN_KEY_RELATION: &str = "FROM sys.foreign_keys fk JOIN sys.tables t ON t.object_id=fk.parent_object_id JOIN sys.schemas s ON s.schema_id=t.schema_id";
+pub fn foreign_key_relation_issues() -> String {
+    format!(
+        "SELECT s.name AS schema_name,t.name AS table_name,fk.name,0 AS kind,CAST(fk.is_disabled AS int) AS disabled {FOREIGN_KEY_RELATION} WHERE (fk.is_not_trusted=1 OR fk.is_disabled=1) AND fk.is_not_for_replication=0 AND fk.is_ms_shipped=0"
+    )
+}
+
+#[derive(Clone, Copy)]
+pub enum TriggerSelection {
+    ActiveTables,
+    AllDml,
+}
+
+#[derive(Clone, Copy)]
+pub enum PartitionSelection {
+    BaseStorage,
+    AllIndexes,
+}
+
+const MAX_NATIVE_HASH_BYTES: usize = 8_000; // Native HASHBYTES input ceiling on older SQL Server layouts.
+
+pub fn expression_projection(expression: &str, prefix: &str, limit: usize) -> String {
+    format!(
+        "DATALENGTH({expression}) AS {prefix}_bytes, CASE WHEN DATALENGTH({expression})<={limit} THEN {expression} END AS {prefix}_value"
+    )
+}
+
+// Partition row counts and allocation pages are native statistics, never reads of application contents.
+pub const PAGE_BYTES: u64 = 8192;
+pub fn partition_storage(with_statistics: bool) -> &'static str {
+    if with_statistics { PARTITION_STATISTICS } else { CATALOG_PARTITIONS }
+}
+
+const PARTITION_STATISTICS: &str = r#"
+SELECT object_id,index_id,partition_id,CONVERT(decimal(38,0),row_count) AS row_count,
+ CONVERT(decimal(38,0),reserved_page_count) AS reserved_pages,
+ CONVERT(decimal(38,0),in_row_reserved_page_count) AS in_row_pages,
+ CONVERT(decimal(38,0),lob_reserved_page_count) AS lob_pages,
+ CONVERT(decimal(38,0),row_overflow_reserved_page_count) AS overflow_pages
+FROM sys.dm_db_partition_stats"#;
+// Allocation type 1/3 belongs to a rowstore HoBT; type 2 belongs to the partition.
+// Columnstore delta-store HoBTs need different accounting, so the catalog-only projection leaves their sizes unknown.
+// https://learn.microsoft.com/en-us/sql/relational-databases/system-catalog-views/sys-allocation-units-transact-sql
+const CATALOG_PARTITIONS: &str = r#"
+SELECT p.object_id,p.index_id,p.partition_id,CONVERT(decimal(38,0),p.rows) AS row_count,
+ SUM(CONVERT(decimal(38,0),COALESCE(au.total_pages,0))) AS reserved_pages,
+ SUM(CASE WHEN au.type=1 THEN CONVERT(decimal(38,0),au.total_pages) ELSE 0 END) AS in_row_pages,
+ SUM(CASE WHEN au.type=2 THEN CONVERT(decimal(38,0),au.total_pages) ELSE 0 END) AS lob_pages,
+ SUM(CASE WHEN au.type=3 THEN CONVERT(decimal(38,0),au.total_pages) ELSE 0 END) AS overflow_pages
+FROM sys.partitions p
+LEFT JOIN sys.allocation_units au
+ ON (au.type IN (1,3) AND au.container_id=p.hobt_id)
+ OR (au.type=2 AND au.container_id=p.partition_id)
+GROUP BY p.object_id,p.index_id,p.partition_id,p.rows"#;
+
+pub fn tables(with_partition_statistics: bool, full_text_columns: &str, full_text_join: &str) -> (String, String) {
+    let relation = partition_storage(with_partition_statistics);
+    let page_bytes = PAGE_BYTES;
+    let measurable = if with_partition_statistics {
+        "t.is_memory_optimized=0"
+    } else {
+        "t.is_memory_optimized=0 AND NOT EXISTS(SELECT 1 FROM sys.indexes ci WHERE ci.object_id=t.object_id AND ci.type IN (5,6))"
+    };
+    (
+        format!(
+            r#"
+WITH partitions AS ({relation}), totals AS (
+ SELECT object_id,
+  SUM(CASE WHEN index_id IN (0,1) THEN row_count ELSE 0 END) AS row_count,
+  SUM(reserved_pages)*{page_bytes} AS reserved_bytes,
+  SUM(CASE WHEN index_id IN (0,1) THEN reserved_pages ELSE 0 END)*{page_bytes} AS data_bytes,
+  SUM(CASE WHEN index_id>1 THEN reserved_pages ELSE 0 END)*{page_bytes} AS index_bytes,
+  SUM(CASE WHEN index_id IN (0,1) THEN in_row_pages ELSE 0 END)*{page_bytes} AS in_row_bytes,
+  SUM(CASE WHEN index_id IN (0,1) THEN lob_pages ELSE 0 END)*{page_bytes} AS lob_bytes,
+  SUM(CASE WHEN index_id IN (0,1) THEN overflow_pages ELSE 0 END)*{page_bytes} AS overflow_bytes
+ FROM partitions GROUP BY object_id
+)
+SELECT TOP (@P1) DB_ID() AS database_id,t.object_id,s.name AS schema_name,t.name AS table_name,
+ CONVERT(varchar(40),t.create_date,126) AS created_without_offset,
+ CONVERT(varchar(40),t.modify_date,126) AS modified_without_offset,
+ t.is_memory_optimized,t.durability,t.durability_desc,t.is_tracked_by_cdc,
+ CASE WHEN t.is_memory_optimized=0 THEN CONVERT(varchar(40),p.row_count) END AS row_count,
+ CASE WHEN {measurable} THEN CONVERT(varchar(40),p.reserved_bytes) END AS reserved_bytes,
+ CASE WHEN {measurable} THEN CONVERT(varchar(40),p.data_bytes) END AS data_bytes,
+ CASE WHEN {measurable} THEN CONVERT(varchar(40),p.index_bytes) END AS index_bytes,
+ CASE WHEN {measurable} THEN CONVERT(varchar(40),p.in_row_bytes) END AS in_row_bytes,
+ CASE WHEN {measurable} THEN CONVERT(varchar(40),p.lob_bytes) END AS lob_bytes,
+ CASE WHEN {measurable} THEN CONVERT(varchar(40),p.overflow_bytes) END AS overflow_bytes,
+ CASE WHEN {measurable} THEN 1 ELSE 0 END AS sizes_available,
+"#
+        ),
+        format!(
+            r#",
+ {full_text_columns},
+ CAST(OBJECTPROPERTY(t.object_id,'TableHasPrimaryKey') AS int) AS has_primary_key,
+ CASE WHEN HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','VIEW DEFINITION')=1
+  THEN CASE WHEN EXISTS(SELECT 1 FROM sys.indexes i WHERE i.object_id=t.object_id AND i.index_id=0) THEN 1 ELSE 0 END END AS is_heap
+FROM sys.tables t JOIN sys.schemas s ON s.schema_id=t.schema_id
+LEFT JOIN totals p ON p.object_id=t.object_id
+{full_text_join}
+WHERE t.is_ms_shipped=0
+ORDER BY t.object_id OPTION(MAXDOP 1)
+"#
+        ),
+    )
+}
+
+pub fn indexes(
+    with_dmvs: bool,
+    expression_limit: usize,
+    maximum_columns: usize,
+    last_read_display: impl FnOnce(&str) -> String,
+) -> (String, String, String) {
+    let relation = partition_storage(with_dmvs);
+    let page_bytes = PAGE_BYTES;
+    let measurable = if with_dmvs {
+        "(o.type='V' OR native_table.is_memory_optimized=0)"
+    } else {
+        "(o.type='V' OR native_table.is_memory_optimized=0) AND i.type NOT IN (5,6)"
+    };
+    let filter = expression_projection("i.filter_definition", "filter", expression_limit);
+    let usage_fields = if with_dmvs {
+        let display = last_read_display(
+            "(SELECT MAX(v) FROM (VALUES (us.last_user_seek),(us.last_user_scan),(us.last_user_lookup)) AS x(v))",
+        );
+        format!(
+            "CASE WHEN us.object_id IS NULL THEN 0 ELSE 1 END AS usage_row_present,us.user_seeks,us.user_scans,us.user_lookups,us.user_updates,CONVERT(varchar(40),us.last_user_seek,126) AS last_user_seek,CONVERT(varchar(40),us.last_user_scan,126) AS last_user_scan,CONVERT(varchar(40),us.last_user_lookup,126) AS last_user_lookup,CONVERT(varchar(40),us.last_user_update,126) AS last_user_update,{display} AS display_last_read"
+        )
+    } else {
+        "CAST(NULL AS int) AS usage_row_present,CAST(NULL AS bigint) AS user_seeks,CAST(NULL AS bigint) AS user_scans,CAST(NULL AS bigint) AS user_lookups,CAST(NULL AS bigint) AS user_updates,CAST(NULL AS varchar(40)) AS last_user_seek,CAST(NULL AS varchar(40)) AS last_user_scan,CAST(NULL AS varchar(40)) AS last_user_lookup,CAST(NULL AS varchar(40)) AS last_user_update,CAST(NULL AS varchar(40)) AS display_last_read".into()
+    };
+    let usage_join = if with_dmvs {
+        "LEFT JOIN sys.dm_db_index_usage_stats us ON us.database_id=DB_ID() AND us.object_id=i.object_id AND us.index_id=i.index_id"
+    } else {
+        ""
+    };
+    (
+        format!(
+            r#"
+WITH native_partitions AS ({relation})
+SELECT TOP (@P1) DB_ID() AS database_id,o.object_id,
+ CONVERT(varchar(40),o.create_date,126) AS created_without_offset,
+ CONVERT(varchar(40),o.modify_date,126) AS modified_without_offset,
+ s.name AS schema_name,o.name AS parent_name,i.name AS index_name,i.index_id,i.type,i.type_desc,
+ RTRIM(o.type) AS parent_native_type,native_table.is_memory_optimized AS parent_memory_optimized,i.is_unique,i.is_primary_key,i.is_disabled,i.has_filter,{filter},"#
+        ),
+        format!(
+            " ISNULL((SELECT TOP({}) ic.index_column_id,c.column_id,c.name,ic.key_ordinal,
+         ic.is_descending_key AS descending,ic.is_included_column AS included,",
+            maximum_columns + 1
+        ),
+        format!(
+            r#"
+  FROM sys.index_columns ic JOIN sys.columns c ON c.object_id=ic.object_id AND c.column_id=ic.column_id
+  WHERE ic.object_id=i.object_id AND ic.index_id=i.index_id ORDER BY ic.index_column_id FOR JSON PATH,INCLUDE_NULL_VALUES),N'[]') AS index_columns,
+ CASE WHEN {measurable} THEN CONVERT(varchar(40),(SELECT SUM(p.reserved_pages)*{page_bytes} FROM native_partitions p WHERE p.object_id=i.object_id AND p.index_id=i.index_id)) END AS reserved_bytes,
+ {usage_fields}
+FROM sys.indexes i JOIN sys.objects o ON o.object_id=i.object_id
+LEFT JOIN sys.tables native_table ON native_table.object_id=o.object_id AND o.type='U'
+JOIN sys.schemas s ON s.schema_id=o.schema_id {usage_join}
+WHERE o.is_ms_shipped=0 AND o.type IN('U','V') AND i.type>0 AND i.is_hypothetical=0
+ORDER BY i.object_id,i.index_id OPTION(MAXDOP 1)
+"#
+        ),
+    )
+}
+
+pub const MISSING_INDEX_QUERIES_SQL: &str = r#"
+SELECT DISTINCT q.group_handle, CONVERT(varchar(20), q.query_hash, 1) AS query_hash
+FROM sys.dm_db_missing_index_group_stats_query q
+JOIN sys.dm_db_missing_index_groups mig ON mig.index_group_handle=q.group_handle
+JOIN sys.dm_db_missing_index_details mid ON mid.index_handle=mig.index_handle
+WHERE mid.database_id=DB_ID()
+OPTION(MAXDOP 1)
+"#;
+
+/// The DMV returns delimited identifiers. The shared lexer owns bracket escaping and quote boundaries.
+fn bracket_list(value: Option<String>) -> Result<Vec<String>> {
+    let Some(value) = value else {
+        return Ok(Vec::new());
+    };
+    let mut remaining = value.trim();
+    let mut names = Vec::new();
+    loop {
+        if !remaining.starts_with('[') {
+            return Err(invalid_data());
+        }
+        let end = culprit_core::sql::quoted_end(remaining.as_bytes(), 0, b']', false).map_err(|_| invalid_data())?;
+        let name = culprit_core::sql::unquote_identifier(&remaining[..end]);
+        if name.is_empty() {
+            return Err(invalid_data());
+        }
+        names.push(name);
+        remaining = remaining[end..].trim_start();
+        if remaining.is_empty() {
+            return Ok(names);
+        }
+        remaining = remaining.strip_prefix(',').ok_or_else(invalid_data)?.trim_start();
+    }
+}
+
+pub const SEQUENCES_SQL: &str = "SELECT CONCAT('sequence:',q.object_id) AS native_id,s.name + '.' + q.name AS name, CAST(NULL AS nvarchar(512)) AS table_name,
+ CONVERT(nvarchar(40), q.current_value) AS current_value, CONVERT(nvarchar(40), q.increment) AS step,
+ CONVERT(nvarchar(40), q.minimum_value) AS min_value, CONVERT(nvarchar(40), q.maximum_value) AS max_value,
+ CAST(q.is_cycling AS int) AS cycles, 1 AS allocated
+ FROM sys.sequences q JOIN sys.schemas s ON s.schema_id = q.schema_id
+ WHERE q.current_value IS NOT NULL
+ UNION ALL
+ SELECT CONCAT('identity:',c.object_id,':',c.column_id),s.name + '.' + t.name + '.' + c.name, s.name + '.' + t.name,
+ CONVERT(nvarchar(40), c.last_value), CONVERT(nvarchar(40), c.increment_value),
+ CASE TYPE_NAME(c.system_type_id) WHEN 'tinyint' THEN '0' WHEN 'smallint' THEN '-32768' WHEN 'int' THEN '-2147483648' WHEN 'bigint' THEN '-9223372036854775808' WHEN 'numeric' THEN '-' + REPLICATE('9', c.precision) WHEN 'decimal' THEN '-' + REPLICATE('9', c.precision) END,
+ CASE TYPE_NAME(c.system_type_id) WHEN 'tinyint' THEN '255' WHEN 'smallint' THEN '32767' WHEN 'int' THEN '2147483647' WHEN 'bigint' THEN '9223372036854775807' WHEN 'numeric' THEN REPLICATE('9', c.precision) WHEN 'decimal' THEN REPLICATE('9', c.precision) END,
+ 0, 1 FROM sys.identity_columns c JOIN sys.tables t ON t.object_id = c.object_id
+ JOIN sys.schemas s ON s.schema_id = t.schema_id WHERE t.is_ms_shipped = 0 AND c.last_value IS NOT NULL";

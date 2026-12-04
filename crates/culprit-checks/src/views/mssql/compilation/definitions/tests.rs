@@ -1,6 +1,7 @@
 use super::*;
 use crate::views::compilation::tests::{native, observation};
-use culprit_core::{DatabaseIdentity, DatabaseLocation, SourceOutcome, SourceState};
+use culprit_core::{SourceOutcome, SourceState};
+use culprit_model::{DatabaseIdentity, DatabaseLocation};
 
 struct Fixture {
     context: NativeReadContext,

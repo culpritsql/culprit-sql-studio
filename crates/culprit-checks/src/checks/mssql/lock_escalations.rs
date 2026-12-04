@@ -8,8 +8,8 @@ use culprit_check_kit::{CheckDecl, Decision, Verdict, Words, evidence::Requireme
 use crate::checks::signals::*;
 use crate::evidence::Requirement as Evidence;
 use crate::support::{check_monitoring_query, check_queries_touching};
-use culprit_core::Actionability;
 use culprit_core::signals::EscalationBaseline;
+use culprit_model::finding::Actionability;
 
 /// SQL Server considers escalating once one statement holds about this many locks on one index.
 pub(super) const ESCALATION_THRESHOLD: f64 = 5_000.0;

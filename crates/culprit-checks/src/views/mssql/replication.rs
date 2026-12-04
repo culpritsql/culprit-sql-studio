@@ -2,11 +2,11 @@
 use crate::views::replication::support::{entry, native, number};
 mod fields;
 use culprit_core::{
-    MeasurementScope, ReplicationCondition, ReplicationEntry, ReplicationFieldGroup,
+    ReplicationCondition, ReplicationEntry, ReplicationFieldGroup,
     facts::{EngineFact, MssqlFact},
-    t,
     telemetry::*,
 };
+use culprit_model::{MeasurementScope, t};
 use fields::{clock_fields, database_fields, group_fields, movement_fields, position_fields, replica_fields};
 
 pub(crate) fn source_limitations(sources: &[StateSourceCoverage], limitations: &mut Vec<String>) {

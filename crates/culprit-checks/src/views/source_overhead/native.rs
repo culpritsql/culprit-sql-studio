@@ -1,5 +1,6 @@
 //! Recorded native profile semantics, independent of the engine selected for a view.
-use culprit_core::{SourceNativeIntervalExplanation, format, t, telemetry::*};
+use culprit_core::{SourceNativeIntervalExplanation, telemetry::*};
+use culprit_model::{format, t};
 
 pub(super) fn explain(observation: &NativeSessionReadSummary) -> SourceNativeIntervalExplanation {
     let NativeSessionReadSummary { reference, settlement, issue, binding, state, interval } = observation;

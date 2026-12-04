@@ -62,20 +62,21 @@ impl Kind {
             Self::Settings=>culprit_pgwire::settings::query(SETTINGS,limit),
             Self::Catalog(kind)=>catalog::query(kind,meta.probe.compatibility,false,limit),
             Self::Tables=>format!("SELECT c.oid::text AS native_id,
-                jsonb_build_object('schema_name',n.nspname,'name',c.relname,'kind',c.relkind::text,
-                    'has_pk',EXISTS(SELECT 1 FROM pg_catalog.pg_index i WHERE i.indrelid=c.oid AND i.indisprimary),
-                    'partition_of',(SELECT pn.nspname || '.' || p.relname FROM pg_catalog.pg_inherits inh
+                n.nspname AS schema_name,c.relname AS name,c.relkind::text AS kind,
+                EXISTS(SELECT 1 FROM pg_catalog.pg_index i WHERE i.indrelid=c.oid AND i.indisprimary) AS has_pk,
+                (SELECT pn.nspname || '.' || p.relname FROM pg_catalog.pg_inherits inh
                         JOIN pg_catalog.pg_class p ON p.oid=inh.inhparent
-                        JOIN pg_catalog.pg_namespace pn ON pn.oid=p.relnamespace WHERE inh.inhrelid=c.oid LIMIT 1),
-                    'persistence',c.relpersistence::text,'owner_oid',c.relowner::text) AS native_values,
+                        JOIN pg_catalog.pg_namespace pn ON pn.oid=p.relnamespace WHERE inh.inhrelid=c.oid LIMIT 1) AS partition_of,
+                c.relpersistence::text AS persistence,c.relowner::text AS owner_oid,
                 c.reltuples::text AS row_estimate FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
                 WHERE c.relkind IN ('r','p','m') AND {USER_SCHEMA} LIMIT {limit}"),
             Self::Indexes=>format!("SELECT i.oid::text AS native_id,
-                jsonb_build_object('schema_name',n.nspname,'name',i.relname,'table_name',t.relname,'relation_oid',x.indrelid::text,
-                    'access_method',am.amname,'primary',x.indisprimary,'unique',x.indisunique,'ready',x.indisready,'valid',x.indisvalid,
-                    'key_numbers',x.indkey::text,'key_count',x.indnkeyatts::text,'attribute_count',x.indnatts::text,
-                    'options',x.indoption::text,'native_opclasses',x.indclass::text,'native_collations',x.indcollation::text,
-                    'key_opclasses',(SELECT string_agg(concat_ws(' ',
+                n.nspname AS schema_name,i.relname AS name,t.relname AS table_name,x.indrelid::text AS relation_oid,
+                am.amname AS access_method,x.indisprimary AS \"primary\",x.indisunique AS \"unique\",
+                x.indisready AS ready,x.indisvalid AS valid,
+                x.indkey::text AS key_numbers,x.indnkeyatts::text AS key_count,x.indnatts::text AS attribute_count,
+                x.indoption::text AS options,x.indclass::text AS native_opclasses,x.indcollation::text AS native_collations,
+                (SELECT string_agg(concat_ws(' ',
                         CASE WHEN NOT opc.opcdefault THEN opc.opcname END,
                         CASE WHEN x.indcollation[k - 1] <> 0
                               AND x.indcollation[k - 1] IS DISTINCT FROM coalesce(
@@ -84,11 +85,11 @@ impl Kind {
                              THEN 'COLLATE ' || quote_ident(coll.collname) END), chr(31) ORDER BY k)
                      FROM generate_series(1, x.indnkeyatts) AS k
                      JOIN pg_catalog.pg_opclass opc ON opc.oid = x.indclass[k - 1]
-                     LEFT JOIN pg_catalog.pg_collation coll ON coll.oid = x.indcollation[k - 1]),
-                    'partition_of',(SELECT pn.nspname || '.' || p.relname FROM pg_catalog.pg_inherits inh
+                     LEFT JOIN pg_catalog.pg_collation coll ON coll.oid = x.indcollation[k - 1]) AS key_opclasses,
+                (SELECT pn.nspname || '.' || p.relname FROM pg_catalog.pg_inherits inh
                         JOIN pg_catalog.pg_class p ON p.oid=inh.inhparent
-                        JOIN pg_catalog.pg_namespace pn ON pn.oid=p.relnamespace WHERE inh.inhrelid=i.oid LIMIT 1),
-                    'expression_md5',md5(x.indexprs::text),'predicate_md5',md5(x.indpred::text)) AS native_values
+                        JOIN pg_catalog.pg_namespace pn ON pn.oid=p.relnamespace WHERE inh.inhrelid=i.oid LIMIT 1) AS partition_of,
+                md5(x.indexprs::text) AS expression_md5,md5(x.indpred::text) AS predicate_md5
                 FROM pg_catalog.pg_index x JOIN pg_catalog.pg_class i ON i.oid=x.indexrelid
                 JOIN pg_catalog.pg_class t ON t.oid=x.indrelid JOIN pg_catalog.pg_namespace n ON n.oid=t.relnamespace
                 JOIN pg_catalog.pg_am am ON am.oid=i.relam WHERE {USER_SCHEMA} LIMIT {limit}"),
@@ -115,18 +116,7 @@ impl Kind {
                 identity: NativeIdentity::new(text(row, "native_id")?)
                     .qualified("database_oid", meta.probe.oid.to_string()),
                 object_type: if matches!(self, Self::Tables) { "docdb-table" } else { "docdb-index" }.into(),
-                properties: serde_json::from_str::<BTreeMap<String, serde_json::Value>>(&text(row, "native_values")?)
-                    .map_err(|_| invalid())?
-                    .into_iter()
-                    .filter(|(_, value)| !value.is_null())
-                    .map(|(key, value)| {
-                        let value = match value {
-                            serde_json::Value::String(value) => value,
-                            other => other.to_string(),
-                        };
-                        (key, value)
-                    })
-                    .collect(),
+                properties: relation_properties(self, row)?,
                 definition: None,
                 predicate: None,
             },
@@ -136,12 +126,8 @@ impl Kind {
         if matches!(self, Self::Tables | Self::Indexes | Self::Catalog(catalog::Kind::Statistics)) {
             let mut counters = vec![];
             if matches!(self, Self::Tables)
-                && let Some(estimate) = row.text("row_estimate")
+                && let Some(estimate) = crate::row::Columns(row).finite("row_estimate")?
             {
-                let estimate = estimate.parse::<f64>().map_err(|_| invalid())?;
-                if !estimate.is_finite() {
-                    return Err(invalid());
-                }
                 if estimate >= 0.0 {
                     counters.push(NativeCounterSample {
                         value: MeasurementValue::Real(estimate),
@@ -182,3 +168,68 @@ impl Kind {
     }
 }
 use culprit_pgwire::catalog::USER_SCHEMA;
+
+fn relation_properties(kind: Kind, row: &Row) -> Result<BTreeMap<String, String>> {
+    let c = crate::row::Columns(row);
+    let mut properties = BTreeMap::new();
+    let (required, optional, flags, numbers): (&[&str], &[&str], &[&str], &[&str]) = match kind {
+        Kind::Tables => {
+            (&["schema_name", "name", "kind", "persistence"], &["partition_of"], &["has_pk"], &["owner_oid"])
+        }
+        Kind::Indexes => (
+            &["schema_name", "name", "table_name", "access_method"],
+            &["key_opclasses", "partition_of", "expression_md5", "predicate_md5"],
+            &["primary", "unique", "ready", "valid"],
+            &["relation_oid", "key_count", "attribute_count"],
+        ),
+        _ => return Err(invalid()),
+    };
+    for name in required {
+        properties.insert((*name).to_owned(), c.text(name)?.to_owned());
+    }
+    for name in optional {
+        if let Some(value) = c.value(name)? {
+            properties.insert((*name).to_owned(), value.to_owned());
+        }
+    }
+    for name in flags {
+        properties.insert((*name).to_owned(), c.flag(name)?.to_string());
+    }
+    for name in numbers {
+        properties.insert((*name).to_owned(), c.required::<u32>(name)?.to_string());
+    }
+    if matches!(kind, Kind::Indexes) {
+        for name in ["key_numbers", "options", "native_opclasses", "native_collations"] {
+            // Fixed-type native vectors, including their original textual spelling.
+            let value = c.value(name)?.ok_or_else(invalid)?;
+            if !value.split_ascii_whitespace().all(|element| element.parse::<i64>().is_ok()) {
+                return Err(invalid());
+            }
+            properties.insert(name.to_owned(), value.to_owned());
+        }
+    }
+    Ok(properties)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn native_table_properties_preserve_false_and_omit_only_explicit_null() {
+        let row = Row::from_fields([
+            ("schema_name".into(), Some("shop".into())),
+            ("name".into(), Some("orders".into())),
+            ("kind".into(), Some("r".into())),
+            ("persistence".into(), Some("p".into())),
+            ("partition_of".into(), None),
+            ("has_pk".into(), Some("f".into())),
+            ("owner_oid".into(), Some("42".into())),
+        ]);
+        let properties = relation_properties(Kind::Tables, &row).unwrap();
+        assert_eq!(properties["has_pk"], "false");
+        assert_eq!(properties["owner_oid"], "42");
+        assert!(!properties.contains_key("partition_of"));
+        assert!(relation_properties(Kind::Tables, &Row::from_fields([])).is_err());
+    }
+}

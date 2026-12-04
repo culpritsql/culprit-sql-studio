@@ -9,12 +9,16 @@ impl culprit_model::plan::PlanAdmission for NativeOwner {
     }
 }
 
-fn scope() -> culprit_plans::PlanScope<'static, AnyNativePlan, ExtendedEventsBatch> {
-    culprit_plans::PlanScope { registrations: PLAN_REGISTRATIONS, admission: Some(&NativeOwner) }
+fn scope() -> Result<culprit_plans::PlanScope<'static, AnyNativePlan, ExtendedEventsBatch>> {
+    let registration = PLAN_REGISTRATIONS
+        .iter()
+        .find(|registration| registration.id == &culprit_postgres_portable::ID)
+        .ok_or_else(|| culprit_core::Error::from(culprit_core::EngineRefusal::InvalidSource))?;
+    Ok(culprit_plans::PlanScope { registrations: std::slice::from_ref(registration), admission: Some(&NativeOwner) })
 }
 
 fn finish(plan: Plan) -> Result<Plan> {
-    culprit_plans::finish_in(plan, scope())
+    culprit_plans::finish_in(plan, scope()?)
 }
 
 use culprit_core::{Error, PlanKind, t};

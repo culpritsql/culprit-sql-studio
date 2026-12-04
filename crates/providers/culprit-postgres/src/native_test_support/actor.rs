@@ -57,8 +57,10 @@ impl Actor {
         cancellation: &CollectionCancellation,
     ) -> Result<Self> {
         case::require_active(cancellation)?;
-        let client =
-            timeout(CONTROL_TIMEOUT, connector.connect_unconfigured()).await.map_err(|_| unconfirmed())??.client;
+        let client = timeout(CONTROL_TIMEOUT, connector.connect_unconfigured())
+            .await
+            .map_err(|_| unconfirmed())??
+            .into_fixture_client();
         case::admitted(cancellation,async {
             timeout(CONTROL_TIMEOUT,client.query(&tagged("SELECT pg_catalog.set_config('statement_timeout',$1,false),pg_catalog.set_config('lock_timeout','0',false),pg_catalog.set_config('application_name',$2,false)"),&[&ACTOR_STATEMENT_TIMEOUT,&application]))
                 .await.map_err(|_|unconfirmed())?.map(|_|()).map_err(map_error)

@@ -1,39 +1,24 @@
-use crate::{
-    client::Client,
-    identity::{Identity, instant},
-    queries,
-};
+use crate::{client::Client, identity};
+use culprit_clickhouse_knowledge::reads::{DeclaredRead, LiveProcessRow, LiveProcesses, instant};
 use culprit_core::{LiveState, Result, Session, SessionStatementContext, t};
-use serde::Deserialize;
-#[derive(Deserialize)]
-struct Process {
-    node: String,
-    query_id: String,
-    user: String,
-    current_database: String,
-    elapsed: f64,
-    cpu_ms: Option<f64>,
-    read_rows: u64,
-    read_bytes: u64,
-    written_bytes: u64,
-    memory_usage: u64,
-    sql_text: String,
-}
+
 pub(crate) async fn read(client: &Client) -> Result<LiveState> {
     let client = client.session()?;
-    let owner = Identity::read(&client).await?;
-    let rows: Vec<Process> =
-        client.rows(queries::LIVE, vec![("row_limit", "201".into()), ("text_bytes", "4096".into())]).await?;
-    if rows.iter().any(|r| r.node != owner.node || r.current_database != owner.database) {
+    let owner = identity::read(&client).await?;
+    let read = LiveProcesses::READ;
+    let rows: Vec<LiveProcessRow> = client
+        .rows(read.statements[0], vec![("row_limit", (read.row_limit + 1).to_string()), ("text_bytes", "4096".into())])
+        .await?;
+    if rows.iter().any(|row| !row.matches_owner(&owner)) {
         return Err(crate::client::invalid_response());
     }
     let mut notes = vec![t!("provider.clickhouse.live")];
-    if rows.len() > 200 {
+    if rows.len() > read.row_limit as usize {
         notes.push(t!("provider.clickhouse.truncated"));
     }
     let sessions = rows
         .into_iter()
-        .take(200)
+        .take(read.row_limit as usize)
         .map(|r| Session {
             id: r.query_id,
             user: Some(r.user),

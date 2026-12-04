@@ -2,7 +2,8 @@
 //! visible when cheap or historical; urgency and executable changes require current supporting evidence.
 
 use crate::plan_presentation::PlanInput;
-use culprit_core::{CheckPlans, EngineAccess, Plan, QueryStat, Severity, SnapshotDraft as Snapshot, t};
+use culprit_core::{CheckPlans, EngineAccess, Plan, QueryStat, SnapshotDraft as Snapshot};
+use culprit_model::{Severity, t};
 use culprit_plans::insights::{PlanInsight, PlanInsights};
 
 use crate::{indexes::*, support::*};
@@ -359,7 +360,8 @@ fn lookup_advice(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_core::{EngineId, NodeKind, PlanIndexHint};
+    use culprit_core::{NodeKind, PlanIndexHint};
+    use culprit_model::EngineId;
 
     fn workload(engine: EngineId, hours: f64, mean: f64) -> Snapshot {
         let mut s: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();

@@ -14,25 +14,12 @@ pub(in crate::activity) fn query(
     availability: super::super::page_server_reads::Availability,
 ) -> Result<(String, String)> {
     let cohort = cohort(focus)?;
-    let columns = "1 AS output_context_collected,@output_population_visible AS output_request_population_visible,output_roster.current_requests AS output_owner_current_requests,output_roster.request_id AS output_owner_request_id,CONVERT(varchar(40),CAST(output_roster.request_generation AS datetime2),126) AS output_owner_request_generation,output_roster.wait_type AS output_owner_wait_type,output_roster.wait_ms AS output_owner_wait_ms,output_roster.sql_handle AS output_owner_sql_handle,output_roster.statement_start AS output_owner_statement_start,output_roster.statement_end AS output_owner_statement_end,output_roster.request_database_id AS output_owner_request_database_id";
-    // The cohort is applied before aggregation; no selected-database predicate can hide a MARS sibling.
-    let relation = r#" LEFT JOIN (
- SELECT os.session_id,os.login_time,COUNT_BIG(*) AS current_requests,
-  CASE WHEN COUNT_BIG(*)=1 THEN MAX(orr.request_id) END AS request_id,
-  CASE WHEN COUNT_BIG(*)=1 THEN MAX(orr.start_time) END AS request_generation,
-  CASE WHEN COUNT_BIG(*)=1 THEN MAX(orr.wait_type) END AS wait_type,
-  CASE WHEN COUNT_BIG(*)=1 THEN MAX(CASE WHEN orr.wait_type IS NOT NULL THEN orr.wait_time END) END AS wait_ms,
-  CASE WHEN COUNT_BIG(*)=1 THEN MAX(CONVERT(varchar(128),orr.sql_handle,2)) END AS sql_handle,
-  CASE WHEN COUNT_BIG(*)=1 THEN MAX(orr.statement_start_offset) END AS statement_start,
-  CASE WHEN COUNT_BIG(*)=1 THEN MAX(orr.statement_end_offset) END AS statement_end,
-  CASE WHEN COUNT_BIG(*)=1 THEN MAX(orr.database_id) END AS request_database_id
- FROM @output_cohort.nodes('/cohort/session') oc(x)
- JOIN sys.dm_exec_sessions os ON os.session_id=oc.x.value('@id[1]','int')
-  AND os.login_time=CAST(CONVERT(datetime2,oc.x.value('@login[1]','varchar(40)'),126) AS datetime)
- JOIN sys.dm_exec_requests orr ON orr.session_id=os.session_id AND @output_population_visible=1
- GROUP BY os.session_id,os.login_time) output_roster
- ON output_roster.session_id=b.session_id AND output_roster.login_time=b.login_time"#;
-    let rows = super::super::sql::metadata_rows(availability, &format!(",{columns}"), relation);
+    use culprit_mssql_knowledge::activity::{BLOCKING_OUTPUT_COLUMNS, BLOCKING_OUTPUT_RELATION};
+    let rows = super::super::sql::metadata_rows(
+        availability,
+        &format!(",{BLOCKING_OUTPUT_COLUMNS}"),
+        BLOCKING_OUTPUT_RELATION,
+    );
     let sql = format!(
         "{}DECLARE /* culprit */ @output_cohort xml=CONVERT(xml,@P3), @output_population_visible bit=CASE WHEN HAS_PERMS_BY_NAME(NULL,NULL,'VIEW SERVER PERFORMANCE STATE')=1 THEN 1 ELSE 0 END;\n{}",
         super::super::sql::FRAME_CLOCK,

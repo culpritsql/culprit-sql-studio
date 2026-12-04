@@ -130,9 +130,9 @@ async fn terminal_native_fences_never_continue_into_a_later_source_or_context() 
 #[test]
 fn native_scheduler_and_replica_statuses_preserve_null_and_unknown_instead_of_a_failure_result() {
     for (native, expected) in [
-        ("REPLICA_SIDE_DISABLED", MysqlEventStatus::ReplicaSideDisabled),
-        ("SLAVESIDE_DISABLED", MysqlEventStatus::SlavesideDisabled),
-        ("NEW_NATIVE_STATE", MysqlEventStatus::Unknown),
+        ("REPLICA_SIDE_DISABLED", Status::ReplicaSideDisabled),
+        ("SLAVESIDE_DISABLED", Status::SlavesideDisabled),
+        ("NEW_NATIVE_STATE", Status::Unknown),
     ] {
         let row = event("one").with_fields(&[("status", Value::from(native))]);
         assert_eq!(decode(&row, "shop").unwrap().status, Some(expected));

@@ -9,7 +9,8 @@ use crate::{
     evidence::Requirement as Evidence,
     views::statement_grants::{self, GrantCase, GrantUse},
 };
-use culprit_core::{Actionability, StatementGrantReference, VerificationBasis, WorkloadDependency, source_id};
+use culprit_core::{StatementGrantReference, source_id};
+use culprit_model::finding::{Actionability, VerificationBasis, WorkloadDependency};
 use std::collections::BTreeSet;
 
 const ID: &str = "memory-grant";

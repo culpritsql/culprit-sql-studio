@@ -7,8 +7,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use culprit_core::i18n::Arg;
 use culprit_core::{
     ColumnInfo, Drift, DriftItem, DriftKind, DriftPresence, DriftSide, IndexStat, Report, SnapshotDraft as Snapshot,
-    format, server_label, t,
+    server_label,
 };
+use culprit_model::{format, t};
 
 use super::index_definition::{IndexDefinitionMatch, RedactedFilterComparison, compare_index_definition};
 use crate::support::supports_online_index_in;

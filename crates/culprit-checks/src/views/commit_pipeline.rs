@@ -1,5 +1,6 @@
 //! One pure point interpretation over supplied originals. Source authentication and acquisition remain upstream.
-use culprit_core::{locate_error, telemetry::*, *};
+use culprit_core::{telemetry::*, *};
+use culprit_model::locate_error;
 use std::collections::BTreeSet;
 mod facts;
 mod increases;

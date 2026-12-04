@@ -1,5 +1,6 @@
 use super::*;
-use culprit_core::{MeasurementScope, SnapshotDraft as Snapshot};
+use culprit_core::SnapshotDraft as Snapshot;
+use culprit_model::MeasurementScope;
 fn evidence() -> (CollectionDescription, Vec<SettingObservation>) {
     let source = CollectionDescription {
         target: CollectionTarget::Shared(SharedResourceIdentity {

@@ -1,8 +1,8 @@
 //! The source's allocation populations and visible files remain separate, exact and bounded in every consumer.
 use culprit_core::{
-    Result, SnapshotDraft as Snapshot, SourceOutcome, SourceState, StorageEntry, StorageField, StorageReport, format,
-    locate_error, t, telemetry::*,
+    SnapshotDraft as Snapshot, SourceOutcome, SourceState, StorageEntry, StorageField, StorageReport, telemetry::*,
 };
+use culprit_model::{Result, format, locate_error, t};
 pub const MAX_STORAGE_ENTRIES: usize = 256;
 mod allocations;
 mod tempdb_log;

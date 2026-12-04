@@ -61,7 +61,17 @@ impl NativeRead for Read {
 }
 #[async_trait::async_trait]
 impl SnapshotIo for Read {
-    async fn begin_stream(&mut self, sql: &str, limit: usize) -> Result<()> {
+    async fn begin_stream(
+        &mut self,
+        sql: &str,
+        limit: usize,
+        parameter: Option<culprit_pgwire::ArrayParameter>,
+    ) -> Result<()> {
+        let Some(culprit_pgwire::ArrayParameter::Text(names)) = parameter else {
+            panic!("settings must bind their allowlist");
+        };
+        assert_eq!(names.len() as u32, native::settings::capture_rows());
+        assert!(sql.contains("name=ANY($1::text[])"));
         let rows = self.query(sql, limit).await?;
         if rows.is_empty() {
             self.batches.push_back(Ok(ReadBatch { rows: vec![], complete: !self.late_failure }));
@@ -97,7 +107,7 @@ fn settings() -> Vec<Row> {
             ("name", Some("autovacuum")),
             ("setting", Some("on")),
             ("unit", None),
-            ("boot_val", Some("on")),
+            ("boot_value", Some("on")),
             ("source", Some("configuration file")),
             ("context", Some("sighup")),
             ("pending_restart", Some("f")),
@@ -106,7 +116,7 @@ fn settings() -> Vec<Row> {
             ("name", Some("work_mem")),
             ("setting", None),
             ("unit", Some("kB")),
-            ("boot_val", None),
+            ("boot_value", None),
             ("source", Some("session")),
             ("context", Some("user")),
             ("pending_restart", Some("f")),
@@ -167,6 +177,7 @@ fn reader_for(
             metadata: None,
             instance: None,
             memory_access: native::memory::Access::Unsupported,
+            rows_read: 0,
             acquisition: None,
             generation: None,
             profile: Some(profile),

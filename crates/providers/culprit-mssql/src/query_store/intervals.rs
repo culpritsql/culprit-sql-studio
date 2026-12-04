@@ -2,9 +2,7 @@
 use crate::read::{NativeRead, Parameter, ReadError, invalid_data, optional_text, text};
 use culprit_core::{Result, telemetry::*};
 
-const COLUMNS: &str = "runtime_stats_interval_id AS id, CONVERT(varchar(40),start_time,127) AS starts, CONVERT(varchar(40),end_time,127) AS ends";
-const CLOCK: &str = "SELECT CONVERT(varchar(40),SYSUTCDATETIME(),127)+'Z' AS observed_at, (SELECT CONVERT(varchar(40),MIN(start_time),127) FROM sys.query_store_runtime_stats_interval) AS metadata_from OPTION(MAXDOP 1)";
-
+use culprit_mssql_knowledge::query_store::intervals::{CLOCK, select};
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Position {
@@ -25,24 +23,13 @@ impl Position {
         times.is_some_and(|(end, before)| (end, self.id) > (before, previous.id))
     }
 }
-fn select(predicate: &str) -> String {
-    format!(
-        "SELECT TOP (@P1) {COLUMNS} FROM sys.query_store_runtime_stats_interval WHERE {predicate} ORDER BY end_time,runtime_stats_interval_id OPTION(MAXDOP 1)"
-    )
-}
 fn decode(row: &crate::value::Rec) -> Result<TelemetryInterval> {
-    let id = crate::read::integer(row, "id")?;
-    let interval = TelemetryInterval {
-        native_id: id.to_string(),
-        from: canonical_time(&text(row, "starts")?)?,
-        until: canonical_time(&text(row, "ends")?)?,
-    };
-    let from = chrono::DateTime::parse_from_rfc3339(&interval.from).map_err(|_| invalid_data())?;
-    let until = chrono::DateTime::parse_from_rfc3339(&interval.until).map_err(|_| invalid_data())?;
-    if id <= 0 || from >= until {
-        return Err(invalid_data());
-    }
-    Ok(interval)
+    let interval = culprit_mssql_knowledge::query_store::intervals::decode(row)?;
+    Ok(TelemetryInterval {
+        native_id: interval.id.to_string(),
+        from: canonical_time(interval.from.as_str())?,
+        until: canonical_time(interval.until.as_str())?,
+    })
 }
 pub(crate) async fn exact<R: NativeRead>(reader: &mut R, request: &CollectionRequest) -> Result<TelemetryInterval> {
     let (from, until) = request.bounds()?;

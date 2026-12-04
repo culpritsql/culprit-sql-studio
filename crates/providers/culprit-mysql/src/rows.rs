@@ -171,7 +171,7 @@ pub fn value_text(value: &Value) -> String {
 }
 
 pub fn tagged(sql: &str) -> String {
-    format!("{TAG} {sql}")
+    if sql.starts_with(TAG) { sql.to_owned() } else { format!("{TAG} {sql}") }
 }
 
 pub async fn query(conn: &mut impl crate::read::QueryRead, sql: &str) -> Result<Vec<Rec>> {

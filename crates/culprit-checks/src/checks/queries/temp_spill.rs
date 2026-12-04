@@ -8,7 +8,8 @@ use culprit_check_kit::{
     CheckDecl, Decision, Diagnosis, MetricEvidence, MetricValue, Scan, Tense, Verdict, Wording, Words,
     evidence::RateBasis,
 };
-use culprit_core::{Actionability, t};
+use culprit_model::finding::Actionability;
+use culprit_model::t;
 use culprit_model::workload::{StatementTemporaryWork, Workload};
 use culprit_model::{CheckId, MetricKey, Result};
 use std::sync::LazyLock;

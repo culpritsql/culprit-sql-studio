@@ -1,5 +1,6 @@
 //! Shared source qualification does not interpret the native meaning of memory measurements.
-use culprit_core::{SourceOutcome, SourceState, t};
+use culprit_core::{SourceOutcome, SourceState};
+use culprit_model::t;
 
 pub(super) fn source_limitation(source: Option<&SourceOutcome>) -> Option<String> {
     match source.map(|source| source.state) {

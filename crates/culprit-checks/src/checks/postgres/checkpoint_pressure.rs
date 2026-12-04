@@ -6,7 +6,7 @@ use std::sync::LazyLock;
 
 use crate::checks::pressure::*;
 use crate::evidence::Requirement as Evidence;
-use culprit_core::t;
+use culprit_model::t;
 
 pub fn checkpoint_pressure_info() -> CheckInfo {
     CheckInfo {

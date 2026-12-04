@@ -27,8 +27,16 @@ async fn disposable_http_source() {
     let restricted_spec = ConnectionSpec { user: Some("catalog_reader".into()), ..spec.copy_with_credentials() };
     let restricted = ClickHouseProvider::new(&restricted_spec, Default::default()).unwrap();
     let catalog_only = restricted.snapshot("restricted", &SnapshotOptions::default()).await.unwrap();
-    assert!(catalog_only.tables.iter().any(|t| t.name == "events"), "{:?}", catalog_only.notes);
-    assert!(catalog_only.workload.is_none(), "{:?}", catalog_only.workload.as_ref().map(|w| w.query_count));
+    assert!(
+        catalog_only.base().fields().tables.iter().any(|t| t.name == "events"),
+        "{:?}",
+        catalog_only.base().fields().notes
+    );
+    assert!(
+        catalog_only.base().fields().workload.is_none(),
+        "{:?}",
+        catalog_only.base().fields().workload.as_ref().map(|w| w.query_count)
+    );
     assert_eq!(catalog_only.source_outcome("workload").unwrap().state, culprit_core::SourceState::Unavailable);
     assert_eq!(restricted.source_shutdown(), SourceShutdown::Quiescent);
     let provider = ClickHouseProvider::new(&spec, Default::default()).unwrap();
@@ -37,22 +45,24 @@ async fn disposable_http_source() {
     verify_sampled_plans(&provider, &restricted, &snapshot).await;
     assert!(
         snapshot
+            .base()
+            .fields()
             .workload
             .as_ref()
             .is_some_and(|w| w.queries.iter().any(|q| q.executions == 2.0 && q.text.contains("SELECT sum(n)"))),
         "{:?}",
-        snapshot.notes
+        snapshot.base().fields().notes
     );
     assert!(
         culprit_core::facts::clickhouse::observations(&snapshot)
             .any(|f| matches!(f,ClickHouseObservation::Failure(row) if row.exception_name=="TOO_MANY_PARTS")),
         "{:?}",
-        snapshot.notes
+        snapshot.base().fields().notes
     );
     assert!(
-        snapshot.workload.as_ref().and_then(|w| w.timeline.as_ref()).is_some_and(|t| !t.is_empty()),
+        snapshot.base().fields().workload.as_ref().and_then(|w| w.timeline.as_ref()).is_some_and(|t| !t.is_empty()),
         "missing timeline: {:?}",
-        snapshot.notes
+        snapshot.base().fields().notes
     );
     if let Some(path) = env::var_os("CULPRIT_TEST_CLICKHOUSE_SNAPSHOT") {
         let shared = culprit_core::redact::redact_snapshot_in(
@@ -76,7 +86,7 @@ async fn disposable_http_source() {
             "{incident:?}"
         );
     }
-    let workload = snapshot.workload.as_ref().unwrap();
+    let workload = snapshot.base().fields().workload.as_ref().unwrap();
     let period = culprit_core::changes::Period {
         start: workload.window_start.clone().unwrap(),
         end: workload.window_end.clone().unwrap(),
@@ -182,7 +192,7 @@ async fn disposable_http_source() {
     assert!(matches!(source.finish().await.unwrap(), SourceCompletion::Verified | SourceCompletion::Snapshot { .. }));
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     let pressure_focus = ClickHouseInvestigation {
-        target: snapshot.identity.clone().unwrap(),
+        target: snapshot.base().fields().identity.clone().unwrap(),
         request: spill_request.expect("scheduled baseline must retain the spill execution"),
         earlier_request: None,
         table: None,
@@ -209,12 +219,12 @@ async fn disposable_http_source() {
     assert!(provider.telemetry_source_for_safety(&request, &admission).is_err());
     assert!(retired.describe().await.is_err());
     assert_eq!(retired.close().await, SourceShutdown::Quiescent);
-    let successful = snapshot.queries().iter().find(|q| q.text.contains("SELECT sum(n)")).unwrap();
-    let resources = successful.costs.as_ref().unwrap().clickhouse.as_ref().unwrap();
+    let (position, _) = snapshot.queries().iter().enumerate().find(|(_, q)| q.text.contains("SELECT sum(n)")).unwrap();
+    let resources = snapshot.native().workload.queries[&position].costs.as_ref().unwrap().clickhouse.as_ref().unwrap();
     assert_eq!(resources.latency_samples, 2);
     let sample = &resources.examples[0];
     let selection = culprit_core::facts::clickhouse::investigation_selection(Box::new(ClickHouseInvestigation {
-        target: snapshot.identity.clone().unwrap(),
+        target: snapshot.base().fields().identity.clone().unwrap(),
         request: sample.focus.clone(),
         earlier_request: None,
         table: None,
@@ -238,7 +248,7 @@ async fn disposable_http_source() {
         })
         .unwrap();
     let focus = ClickHouseInvestigation {
-        target: snapshot.identity.clone().unwrap(),
+        target: snapshot.base().fields().identity.clone().unwrap(),
         request: failure.request(),
         earlier_request: None,
         table: Some("events".into()),
@@ -299,25 +309,38 @@ async fn verify_sampled_plans(provider: &ClickHouseProvider, restricted: &ClickH
         Ok("1") => true,
         _ => panic!("the fixture must identify whether the server supports logged plans"),
     };
-    let target = snapshot.identity.as_ref().unwrap();
-    let queries = &snapshot.workload.as_ref().unwrap().queries;
-    let query = queries.iter().find(|q| q.executions == 2.0 && q.text.contains("SELECT sum(n)")).unwrap();
-    let plan = provider.sampled_execution_plan(target, query).await.unwrap();
+    let target = snapshot.base().fields().identity.as_ref().unwrap();
+    let queries = snapshot.queries();
+    let (position, query) =
+        queries.iter().enumerate().find(|(_, q)| q.executions == 2.0 && q.text.contains("SELECT sum(n)")).unwrap();
+    let resources = snapshot.native().workload.queries[&position].costs.as_ref().unwrap().clickhouse.as_ref().unwrap();
+    let plan = provider.sampled_execution_plan_with_resources(target, &query.id, resources).await.unwrap();
     assert_eq!(plan.is_some(), expected);
     if let Some(plan) = plan {
         assert_eq!(plan.kind, culprit_core::PlanKind::Actual);
         assert!(plan.nodes().iter().any(|node| node.act_rows.is_some_and(|n| n > 0.)));
-        let period = plan.facts.recorded_execution.as_ref().unwrap();
-        let examples = &query.costs.as_ref().unwrap().clickhouse.as_ref().unwrap().examples;
+        let period = plan.facts().recorded_execution.as_ref().unwrap();
+        let examples = &resources.examples;
         assert!(examples.iter().any(|e| {
             let at = |micros| crate::identity::instant(chrono::DateTime::from_timestamp_micros(micros).unwrap());
             period.start == at(e.focus.started_us) && period.end == at(e.focus.ended_us)
         }));
     }
-    let unlogged =
-        queries.iter().find(|q| q.text.contains("countIf") && q.text.contains("fixture-private-value")).unwrap();
-    assert!(provider.sampled_execution_plan(target, unlogged).await.unwrap().is_none());
-    assert!(restricted.sampled_execution_plan(target, query).await.unwrap().is_none());
+    let (position, unlogged) = queries
+        .iter()
+        .enumerate()
+        .find(|(_, q)| q.text.contains("countIf") && q.text.contains("fixture-private-value"))
+        .unwrap();
+    let unlogged_resources =
+        snapshot.native().workload.queries[&position].costs.as_ref().unwrap().clickhouse.as_ref().unwrap();
+    assert!(
+        provider
+            .sampled_execution_plan_with_resources(target, &unlogged.id, unlogged_resources)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(restricted.sampled_execution_plan_with_resources(target, &query.id, resources).await.unwrap().is_none());
     assert_eq!(restricted.source_shutdown(), SourceShutdown::Quiescent);
 }
 

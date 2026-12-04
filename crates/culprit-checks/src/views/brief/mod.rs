@@ -1,9 +1,11 @@
 use std::fmt::Write;
 
 use culprit_core::{
-    Category, CheckEngines, CheckPlans, Finding, Metric, NodeKind, Plan, PlanNode, Profile, QueryRef, QueryStat,
-    Report, ResolvedReport, ResolvedSnapshot, SnapshotDraft as Snapshot, SubjectKind, Unit, Workload, format, t,
+    CheckEngines, CheckPlans, Finding, NodeKind, Plan, PlanNode, QueryStat, Report, ResolvedReport, ResolvedSnapshot,
+    SnapshotDraft as Snapshot, Workload,
 };
+use culprit_model::finding::{Category, QueryRef, SubjectKind};
+use culprit_model::{Metric, Profile, Unit, format, t};
 
 use crate::queries::IdleKind;
 use crate::support::{check_query_plan, first_verb, main_statement, names_table, write_targets_with};
@@ -279,7 +281,7 @@ mod tests {
 
     #[test]
     fn a_brief_renders_a_foreign_plan_only_under_a_roster_admitting_its_owner() {
-        use culprit_core::EngineRefusal;
+        use culprit_model::EngineRefusal;
 
         let mut wire: Report =
             serde_json::from_str(include_str!("../../../../../fixtures/pg-demo.report.json")).unwrap();

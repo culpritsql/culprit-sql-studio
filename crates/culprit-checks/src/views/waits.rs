@@ -7,15 +7,14 @@ use crate::checks::pressure::kit;
 use culprit_check_kit::Scan;
 use culprit_core::engines::WaitPolicyPeriod;
 use culprit_core::waits::{category_info_in, category_key};
-use culprit_core::{
-    ActivityReport, QueryStat, SnapshotDraft as Snapshot, WaitCategory, WaitQuery, WaitScope, WaitsReport, format, t,
-};
+use culprit_core::{ActivityReport, QueryStat, SnapshotDraft as Snapshot, WaitCategory, WaitQuery, WaitsReport};
 use culprit_model::{
     Engine, ServerInfo,
     resources::Pressure,
     waits::{WaitClass, WaitStat},
     workload::Workload,
 };
+use culprit_model::{WaitScope, format, t};
 
 use crate::support::setting_change_in;
 
@@ -411,7 +410,7 @@ pub(crate) use tests::snapshot_with;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_core::EngineId;
+    use culprit_model::EngineId;
 
     /// Fixture snapshots for tests, one per engine.
     pub(crate) fn snapshot_with(engine: EngineId) -> Snapshot {

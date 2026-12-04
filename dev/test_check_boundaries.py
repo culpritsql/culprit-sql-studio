@@ -1483,6 +1483,17 @@ class ArchitectureCeilingTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "no concrete store manifests"):
             BOUNDARIES.cli_store_sites(self.root)
 
+    def test_dataset_emission_recognizes_declared_recipe_ids(self):
+        for macro in ("streamed", "state"):
+            with self.subTest(macro=macro):
+                declaration = f"{macro}!(read_sources::catalog::CHECK_CONSTRAINTS_RECIPE.id, SnapshotDataset::CheckConstraints)"
+                self.assertEqual(BOUNDARIES.DATASET_EMISSION.findall(declaration), ["CheckConstraints"])
+        for input_text in (
+            "streamed!(unknown_id, SnapshotDataset::CheckConstraints)",
+            "other!(read_sources::catalog::CHECK_CONSTRAINTS_RECIPE.id, SnapshotDataset::CheckConstraints)",
+        ):
+            self.assertEqual(BOUNDARIES.DATASET_EMISSION.findall(input_text), [])
+
     def test_check_owner_recognizes_typed_declaration_ids(self):
         forms = (
             ('const ID: &str = "owned-check";',

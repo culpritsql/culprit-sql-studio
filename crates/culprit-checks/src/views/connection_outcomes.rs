@@ -1,9 +1,10 @@
 //! Source-owned vocabulary interprets one retained native population without inventing failed query owners.
 use culprit_core::{
     ConnectionOutcomeAvailability, ConnectionOutcomeEntry, ConnectionOutcomeMetric, ConnectionOutcomeMetricKind,
-    ConnectionOutcomeReference, ConnectionOutcomeReport, ConnectionOutcomeSnapshot, MeasurementScope, ResetMarker,
-    Result, SourceOutcome, SourceState, format, locate_error, t,
+    ConnectionOutcomeReference, ConnectionOutcomeReport, ConnectionOutcomeSnapshot, ResetMarker, SourceOutcome,
+    SourceState,
 };
+use culprit_model::{MeasurementScope, Result, format, locate_error, t};
 
 pub const MAX_CONNECTION_OUTCOME_REPORT_ENTRIES: usize = 256;
 

@@ -1,7 +1,7 @@
 //! Unique source-capture brackets precede exact native population matching; no older agreeable fallback.
 use super::*;
 use CommitPipelineIntervalIssue as Issue;
-use culprit_core::locate_error;
+use culprit_model::locate_error;
 
 pub(super) fn append(frames: &[Frame<'_>], report: &mut CommitPipelineReport) -> Result<()> {
     let at = instant(&report.observed_at).ok_or_else(|| locate_error!(invalid()))?;

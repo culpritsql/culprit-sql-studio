@@ -1,10 +1,8 @@
 //! Observed wait targets explain affected requests, never transient latch holders or an exclusive cause.
 use culprit_core::{
-    Error, PageWaitActivityEvidence, PageWaitBlockingIssue, PageWaitBlockingParticipation, PageWaitExplanation,
-    PageWaitReport, Result, SourceOutcome, SourceState, WaitResourceKind, format, key, locate_error,
-    page_wait_blocking_participation,
+    PageWaitActivityEvidence, PageWaitBlockingIssue, PageWaitBlockingParticipation, PageWaitExplanation,
+    PageWaitReport, SourceOutcome, SourceState, WaitResourceKind, page_wait_blocking_participation,
     page_wait_report::{PageWaitRecordedIncident, PageWaitRecordedRequest},
-    t,
     telemetry::{
         ActivityEvidence, ActivityFrameEvidence, ActivityFrameRow, DefinitionPayload, MAX_PAGE_WAIT_OBSERVATIONS,
         MssqlIndexCounter, NativeActivityIdentity, PageIndexOperationRelation, PageIndexOperations,
@@ -12,6 +10,7 @@ use culprit_core::{
         PageWaitTargetKind, SourceObservation,
     },
 };
+use culprit_model::{Error, Result, format, key, locate_error, t};
 use std::collections::BTreeSet;
 mod leaf_position;
 use leaf_position::LeafPosition;

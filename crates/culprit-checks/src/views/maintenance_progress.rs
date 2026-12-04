@@ -1,7 +1,6 @@
 //! A native maintenance point retains its actor and phase, without becoming completion or lock-owner history.
-use culprit_core::{
-    Error, MaintenanceProgressEntry, MaintenanceProgressReport, Metric, Result, format, locate_error, t, telemetry::*,
-};
+use culprit_core::{MaintenanceProgressEntry, MaintenanceProgressReport, telemetry::*};
+use culprit_model::{Error, Metric, Result, format, locate_error, t};
 
 pub fn explain(snapshot: &MaintenanceProgressSnapshot, read_complete: bool) -> Result<MaintenanceProgressReport> {
     if !snapshot.is_valid_read(read_complete) {

@@ -1,8 +1,8 @@
 //! Pure original change-feed context. Errors are retained cache rows, never unique events or exclusive causes.
 use culprit_core::{
-    ChangeCaptureEntry, ChangeCaptureEntryKind, ChangeCaptureField, ChangeFeedReport, ErrorCode, Result, SourceState,
-    format, locate_error, t, telemetry::*,
+    ChangeCaptureEntry, ChangeCaptureEntryKind, ChangeCaptureField, ChangeFeedReport, SourceState, telemetry::*,
 };
+use culprit_model::{ErrorCode, Result, format, locate_error, t};
 use std::collections::BTreeSet;
 pub struct ChangeFeedEvidence<'a> {
     pub source: &'a CollectionDescription,

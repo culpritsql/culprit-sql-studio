@@ -1099,11 +1099,13 @@ version = "0.6.5"
 dependencies = [
  "chrono",
  "culprit-check-kit",
+ "culprit-clickhouse-knowledge",
  "culprit-core",
  "culprit-evidence",
  "culprit-model",
  "culprit-mssql",
  "culprit-mssql-portable",
+ "culprit-mysql-knowledge",
  "culprit-plans",
  "culprit-portable-roster",
  "serde_json",
@@ -1143,6 +1145,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "culprit-clickhouse-knowledge"
+version = "0.6.5"
+dependencies = [
+ "chrono",
+ "culprit-clickhouse-portable",
+ "culprit-model",
+ "culprit-protocol",
+ "serde",
+ "serde_json",
+ "ts-rs",
+]
+
+[[package]]
 name = "culprit-clickhouse-portable"
 version = "0.6.5"
 dependencies = [
@@ -1158,11 +1173,13 @@ version = "0.6.5"
 dependencies = [
  "async-trait",
  "chrono",
+ "culprit-clickhouse-knowledge",
  "culprit-clickhouse-portable",
  "culprit-core",
  "culprit-model",
  "culprit-plans",
  "culprit-portable-roster",
+ "culprit-protocol",
  "culprit-read",
  "ring",
  "serde",
@@ -1215,15 +1232,18 @@ version = "0.6.5"
 dependencies = [
  "async-trait",
  "chrono",
+ "culprit-clickhouse-knowledge",
  "culprit-clickhouse-portable",
  "culprit-model",
  "culprit-mssql",
  "culprit-mssql-portable",
+ "culprit-mysql-knowledge",
  "culprit-mysql-portable",
  "culprit-portable-roster",
  "culprit-postgres-portable",
  "culprit-protocol",
  "culprit-read",
+ "culprit-sqlite-knowledge",
  "culprit-sqlite-portable",
  "culprit-yugabyte-portable",
  "futures-util",
@@ -1303,10 +1323,12 @@ dependencies = [
 name = "culprit-mssql"
 version = "0.6.5"
 dependencies = [
+ "culprit-check-kit",
  "culprit-model",
  "culprit-mssql-portable",
  "culprit-protocol",
  "serde",
+ "serde_json",
  "ts-rs",
 ]
 
@@ -1352,6 +1374,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "culprit-mysql-knowledge"
+version = "0.6.5"
+dependencies = [
+ "culprit-model",
+ "culprit-mysql-portable",
+ "culprit-protocol",
+ "serde",
+ "ts-rs",
+]
+
+[[package]]
 name = "culprit-mysql-portable"
 version = "0.6.5"
 dependencies = [
@@ -1370,9 +1403,11 @@ dependencies = [
  "culprit-core",
  "culprit-evidence",
  "culprit-model",
+ "culprit-mysql-knowledge",
  "culprit-mysql-portable",
  "culprit-plans",
  "culprit-portable-roster",
+ "culprit-protocol",
  "culprit-read",
  "futures-util",
  "mysql_async",
@@ -1484,11 +1519,8 @@ dependencies = [
  "async-trait",
  "culprit-core",
  "culprit-model",
- "culprit-plans",
- "culprit-portable-roster",
- "culprit-postgres-portable",
+ "culprit-postgres-family-knowledge",
  "culprit-read",
- "culprit-yugabyte-portable",
  "futures-util",
  "rustls",
  "rustls-pki-types",
@@ -1525,11 +1557,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "culprit-postgres-family-knowledge"
+version = "0.6.5"
+dependencies = [
+ "culprit-model",
+ "culprit-postgres-family-portable",
+ "culprit-protocol",
+ "serde",
+ "ts-rs",
+]
+
+[[package]]
 name = "culprit-postgres-family-portable"
 version = "0.6.5"
 dependencies = [
  "culprit-model",
  "serde_json",
+]
+
+[[package]]
+name = "culprit-postgres-knowledge"
+version = "0.6.5"
+dependencies = [
+ "culprit-model",
+ "culprit-postgres-portable",
+ "culprit-protocol",
+ "serde",
+ "ts-rs",
 ]
 
 [[package]]
@@ -1555,6 +1609,9 @@ dependencies = [
  "culprit-pgwire",
  "culprit-plans",
  "culprit-portable-roster",
+ "culprit-postgres-family-knowledge",
+ "culprit-postgres-family-portable",
+ "culprit-postgres-knowledge",
  "culprit-postgres-portable",
  "culprit-read",
  "futures-util",
@@ -1598,6 +1655,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "culprit-sqlite-knowledge"
+version = "0.6.5"
+dependencies = [
+ "culprit-model",
+ "culprit-protocol",
+ "culprit-sqlite-portable",
+ "serde",
+ "ts-rs",
+]
+
+[[package]]
 name = "culprit-sqlite-portable"
 version = "0.6.5"
 dependencies = [
@@ -1614,7 +1682,9 @@ dependencies = [
  "culprit-model",
  "culprit-plans",
  "culprit-portable-roster",
+ "culprit-protocol",
  "culprit-read",
+ "culprit-sqlite-knowledge",
  "culprit-sqlite-portable",
  "rusqlite",
  "same-file",
@@ -1780,6 +1850,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "culprit-yugabyte-knowledge"
+version = "0.6.5"
+dependencies = [
+ "culprit-model",
+ "culprit-protocol",
+ "culprit-yugabyte-portable",
+ "serde",
+ "ts-rs",
+]
+
+[[package]]
 name = "culprit-yugabyte-portable"
 version = "0.6.5"
 dependencies = [
@@ -1801,7 +1882,9 @@ dependencies = [
  "culprit-pgwire",
  "culprit-plans",
  "culprit-portable-roster",
+ "culprit-postgres-family-knowledge",
  "culprit-read",
+ "culprit-yugabyte-knowledge",
  "culprit-yugabyte-portable",
  "futures-util",
  "serde",

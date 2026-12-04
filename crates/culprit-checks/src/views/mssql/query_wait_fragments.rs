@@ -1,10 +1,10 @@
 //! One canonical fragment view for authenticated local, warehouse and saved-original query-history reads.
 use culprit_core::{
-    Metric, Result, SourceState, format, key, locate_error,
+    SourceState,
     query_wait_report::{QueryWaitFragmentEntry, QueryWaitFragmentReport},
-    t,
     telemetry::*,
 };
+use culprit_model::{Metric, Result, format, key, locate_error, t};
 
 pub const MAX_QUERY_WAIT_DETAIL_ENTRIES: usize = 256;
 

@@ -6,7 +6,8 @@ use culprit_check_kit::{
     CheckDecl, Decision, Diagnosis, MetricEvidence, MetricValue, Scan, ScoreBasis, Verdict, Wording, Words,
     evidence::Requirement,
 };
-use culprit_core::{Profile, Workload};
+use culprit_core::Workload;
+use culprit_model::Profile;
 use culprit_model::finding::FindingCause;
 
 use crate::checks::config::*;

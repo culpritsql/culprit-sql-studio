@@ -1,5 +1,5 @@
 use super::*;
-use culprit_core::MeasurementScope;
+use culprit_model::MeasurementScope;
 use std::{
     collections::BTreeMap,
     time::{Duration, SystemTime},

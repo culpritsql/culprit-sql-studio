@@ -6,28 +6,7 @@ use crate::{
 use culprit_core::{ColumnInfo, Result, telemetry::*};
 
 const APPLICATION_COLUMNS: usize = 10_000;
-pub(crate) fn select_sql(limit: usize) -> String {
-    let default = crate::catalog_expression::select("dc.definition", "default", limit);
-    let computed = crate::catalog_expression::select("cc.definition", "computed", limit);
-    format!(
-        r#"
-SELECT TOP (@P1) DB_ID() AS database_id,t.object_id,
- CONVERT(varchar(40),t.create_date,126) AS created_without_offset,
- CONVERT(varchar(40),t.modify_date,126) AS modified_without_offset,
- s.name AS schema_name,t.name AS table_name,c.name AS column_name,c.column_id,
- c.user_type_id,c.system_type_id,ts.name AS type_schema,ty.name AS type_name,
- c.max_length,c.precision,c.scale,c.is_nullable,c.is_identity,c.is_computed,c.collation_name,
- c.default_object_id,{default},{computed}
-FROM sys.columns c JOIN sys.tables t ON t.object_id=c.object_id
-JOIN sys.schemas s ON s.schema_id=t.schema_id
-JOIN sys.types ty ON ty.user_type_id=c.user_type_id
-JOIN sys.schemas ts ON ts.schema_id=ty.schema_id
-LEFT JOIN sys.default_constraints dc ON dc.object_id=c.default_object_id
-LEFT JOIN sys.computed_columns cc ON cc.object_id=c.object_id AND cc.column_id=c.column_id
-WHERE t.is_ms_shipped=0 ORDER BY t.object_id,c.column_id OPTION(MAXDOP 1)
-"#
-    )
-}
+pub(crate) use culprit_mssql_knowledge::catalog::sql::columns as select_sql;
 
 pub(crate) struct NativeColumn {
     pub definition: MssqlColumnDefinition,
@@ -47,11 +26,7 @@ pub(crate) fn decode_in(
     let narrow = |field| integer(row, field)?.try_into().map_err(|_| invalid_data());
     let default_present = integer(row, "default_object_id")? > 0;
     let definition = MssqlColumnDefinition {
-        table: MssqlObjectIdentity {
-            database_id: narrow("database_id")?,
-            object_id: narrow("object_id")?,
-            created_without_offset: text(row, "created_without_offset")?,
-        },
+        table: culprit_mssql_knowledge::catalog::object_identity(row, "object_id", "created_without_offset")?,
         schema: text(row, "schema_name")?,
         table_name: text(row, "table_name")?,
         name: text(row, "column_name")?,

@@ -1,5 +1,6 @@
 use super::*;
-use culprit_core::{MeasurementScope, ResetMarker, SourceOutcome, telemetry::*};
+use culprit_core::{ResetMarker, SourceOutcome, telemetry::*};
+use culprit_model::MeasurementScope;
 
 fn context() -> NativeReadContext {
     NativeReadContext {

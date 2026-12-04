@@ -2,7 +2,9 @@
 //! headline sentence.
 
 use culprit_core::i18n::{Message, MessageValue};
-use culprit_core::{Category, CategoryCount, Finding, Severity, SeverityCount, SnapshotDraft as Snapshot, Summary};
+use culprit_core::{Finding, SnapshotDraft as Snapshot};
+use culprit_model::Severity;
+use culprit_model::finding::{Category, CategoryCount, SeverityCount, Summary};
 
 use crate::support;
 

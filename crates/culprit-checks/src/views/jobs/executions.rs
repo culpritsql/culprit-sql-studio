@@ -3,9 +3,10 @@ use super::*;
 use culprit_core::{
     ChangeEvent, EventKind, EventSource, JobAcquisitionReference, JobExecution, JobExecutionAssessment,
     JobExecutionIdentity, JobExecutionKind, JobExecutionPlacement, JobExecutionProjection, JobExecutionReference,
-    JobExecutionSourceCoverage, JobExecutionStatus, JobExecutionTime, MAX_JOB_EXECUTION_ENTRIES, locate_error,
+    JobExecutionSourceCoverage, JobExecutionStatus, JobExecutionTime, MAX_JOB_EXECUTION_ENTRIES,
     telemetry::parse_utc_instant,
 };
+use culprit_model::locate_error;
 
 pub(crate) type JobExecutionBuilder<'a> = Box<dyn FnOnce(&JobAcquisitionReference) -> Result<Vec<JobExecution>> + 'a>;
 

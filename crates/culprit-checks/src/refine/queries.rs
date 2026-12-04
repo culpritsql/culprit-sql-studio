@@ -1,6 +1,7 @@
 //! Query relationships come from recorded statement and plan identities, independently of their description.
 use super::*;
-use culprit_core::{FindingPlanChange, RefinementDecision};
+use culprit_core::RefinementDecision;
+use culprit_model::finding::FindingPlanChange;
 
 #[derive(Clone, Copy)]
 pub(super) enum Policy {
@@ -218,7 +219,8 @@ impl Rule {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_core::{Category, Metric, Unit};
+    use culprit_model::finding::Category;
+    use culprit_model::{Metric, Unit};
 
     #[test]
     fn merged_metrics_keep_distinct_keys_even_when_their_labels_match() {
@@ -259,7 +261,8 @@ mod tests {
 #[cfg(test)]
 mod scope_tests {
     use super::*;
-    use culprit_core::{QueryRef, QueryStoreScope, RuntimePopulationCatalog, TuningAdvice};
+    use culprit_core::{QueryStoreScope, RuntimePopulationCatalog, TuningAdvice};
+    use culprit_model::finding::QueryRef;
 
     #[test]
     fn a_native_recommendation_does_not_absorb_another_population_timeline_or_heavy_query() {

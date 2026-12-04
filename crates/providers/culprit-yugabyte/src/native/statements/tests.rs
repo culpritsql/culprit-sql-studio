@@ -108,7 +108,8 @@ fn exact_native_points_and_scan_projection_share_block_work_without_a_runtime_or
 #[test]
 fn detected_columns_use_the_existing_text_free_node_read_and_never_project_unsupported_timers() {
     let layout = layout(&["temp_blks_read", "temp_blks_written"]);
-    let sql = layout.query(&metadata(), false, 6, 1024);
+    let grammar = crate::fixture_owner().grammar();
+    let sql = layout.query(&metadata(), false, 6, 1024, grammar).unwrap();
     assert!(sql.contains("public.pg_stat_statements(false) s WHERE s.dbid=16384 LIMIT 6"));
     assert!(sql.contains("s.temp_blks_read::text AS temp_blks_read"));
     assert!(sql.contains("NULL::text AS temp_blk_read_time"));
@@ -119,7 +120,9 @@ fn detected_columns_use_the_existing_text_free_node_read_and_never_project_unsup
     assert!(!reads_query_text, "counter reads must not project or inspect the native query-text column: {sql}");
     assert!(!sql.contains("s.temp_blk_read_time") && !sql.contains("gv$"));
     assert!(sql.contains("current_setting('block_size',true)"));
-    let definitions = layout.query(&metadata(), true, 6, 1024);
+    let definitions = layout.query(&metadata(), true, 6, 1024, grammar).unwrap();
+    assert!(definitions.contains(r#""public".pg_stat_statements(true) s"#));
+    assert!(definitions.contains("s.dbid=16384"));
     assert!(!definitions.contains("temp_blks") && !definitions.contains("block_size"));
 }
 

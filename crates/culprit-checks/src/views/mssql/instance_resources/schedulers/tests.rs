@@ -1,5 +1,6 @@
 use super::*;
-use culprit_core::{MeasurementScope, Pressure, SourceOutcome};
+use culprit_core::{Pressure, SourceOutcome};
+use culprit_model::MeasurementScope;
 use std::collections::BTreeMap;
 
 fn sample(id: u32) -> NativeCounterSet {

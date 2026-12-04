@@ -10,19 +10,9 @@ use culprit_core::telemetry::MysqlDataset;
 use culprit_core::{Result, telemetry::*};
 use std::sync::Arc;
 
-// Seven existing setup statements, three four-query contexts, and two PREPARE/EXECUTE data pairs.
-const MAX_QUERIES: u32 = 23;
 pub(crate) fn budget() -> CollectionBudget {
-    CollectionBudget {
-        max_queries: MAX_QUERIES,
-        max_snapshot_rows: (MYSQL_GROUP_MAX_MEMBERS * 2) as u32,
-        page_rows: 64,
-        page_bytes: 256 * 1024,
-        total_bytes: 1024 * 1024,
-        statement_timeout_ms: 1_000,
-        total_timeout_ms: 5_000,
-        ..Default::default()
-    }
+    use culprit_mysql_knowledge::reads::{DeclaredRead, GroupReplication};
+    (GroupReplication::READ.budget)()
 }
 pub(crate) fn bounded_budget(request: &CollectionBudget) -> CollectionBudget {
     request.intersection(&budget())

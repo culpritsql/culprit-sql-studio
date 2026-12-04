@@ -1,5 +1,6 @@
 //! One immutable source/coverage/position policy for the two native log-capture families.
-use culprit_core::{Result, SourceState, locate_error, telemetry::*};
+use culprit_core::{SourceState, telemetry::*};
+use culprit_model::{Result, locate_error};
 use std::collections::{BTreeMap, BTreeSet};
 pub(super) struct QualifiedCapture<'a> {
     pub context: NativeReadContext,
@@ -57,7 +58,7 @@ fn invalid() -> culprit_core::Error {
 
 #[cfg(test)]
 pub(super) fn test_context() -> NativeReadContext {
-    use culprit_core::DatabaseIdentity;
+    use culprit_model::DatabaseIdentity;
     NativeReadContext {
         target: DatabaseIdentity::server(culprit_core::engine_ids::MSSQL, "db", "original.invalid", 1433, None).into(),
         partition: SourcePartition::InstanceLocal {

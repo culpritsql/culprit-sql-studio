@@ -53,6 +53,13 @@ pub enum Flavor {
 }
 
 impl Flavor {
+    pub(crate) const fn declaration(self) -> culprit_mysql_knowledge::reads::Flavor {
+        match self {
+            Self::Mysql => culprit_mysql_knowledge::reads::Flavor::Mysql,
+            Self::Mariadb => culprit_mysql_knowledge::reads::Flavor::Mariadb,
+        }
+    }
+
     pub(crate) fn settings_format(self) -> culprit_core::telemetry::NativeSettingsFormat {
         match self {
             Self::Mysql => culprit_core::telemetry::NativeSettingsFormat::MysqlGlobalVariables,

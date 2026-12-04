@@ -1,10 +1,10 @@
 use culprit_core::{
-    CleanupBoundary, CleanupExplanation, CleanupHolder, CleanupMechanism, CleanupReference, Metric, Result,
-    SourceOutcome, SourceState,
+    CleanupBoundary, CleanupExplanation, CleanupHolder, CleanupMechanism, CleanupReference, SourceOutcome, SourceState,
     facts::{EngineFact, PostgresFact},
-    format, key, source_id, t,
+    source_id,
     telemetry::*,
 };
+use culprit_model::{Metric, Result, format, key, t};
 
 pub(crate) fn retention_observation(
     source: impl Into<culprit_core::SourceId>,

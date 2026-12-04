@@ -1,5 +1,6 @@
 //! One rendering of the closed native pool limitations; prose never selects scope or availability.
-use culprit_core::{Result, t, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::{Result, t};
 pub(super) fn limitations(source: &CollectionDescription) -> Result<Vec<String>> {
     let Some(authority) = mssql_pool_current_authority(source)? else {
         return Ok(Vec::new());

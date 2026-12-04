@@ -1,7 +1,6 @@
 //! A real twenty-second wait sits wholly between two ordinary observations. One intervening Activity
 //! observation and its bounded native follow-up can establish the owner while the relationship still exists.
 use super::owned_fixture::{Captured, capture_reserved};
-use crate::connect::Connector;
 use crate::native_test_support::{actor::Actor, owner, specification};
 use culprit_collector::{
     diagnostics::{DiagnosticPolicies, analyze_pending},
@@ -155,7 +154,7 @@ async fn a_twenty_second_wait_between_ordinary_polls_retains_the_sampled_owner_a
     let spec = specification("culprit_smoke", CollectionBudget::default()).await;
     let connector = {
         let owner = roster.require(&culprit_core::engine_ids::POSTGRES).unwrap();
-        Connector::new_in(culprit_core::ResolvedConnection::open(&spec, owner).unwrap())
+        crate::wire::connector(culprit_core::ResolvedConnection::open(&spec, owner).unwrap())
     }
     .unwrap();
     let marker = format!("culprit_owned_{}", owner());

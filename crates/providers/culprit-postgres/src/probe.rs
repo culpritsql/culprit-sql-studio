@@ -53,7 +53,7 @@ impl Probe {
     }
 
     pub fn generic_plans(&self) -> bool {
-        self.version_num >= crate::generic::MIN_VERSION
+        self.version_num >= crate::wire::MIN_GENERIC_VERSION
     }
 
     pub(crate) fn statements_usable(&self) -> bool {

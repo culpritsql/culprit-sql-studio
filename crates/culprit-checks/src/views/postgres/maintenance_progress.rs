@@ -2,11 +2,11 @@
 
 use crate::views::maintenance_progress::{build_entry, phase_metrics};
 use culprit_core::{
-    MaintenanceProgressEntry, Metric, Observation, ObservationBody, Result,
+    MaintenanceProgressEntry, Observation, ObservationBody,
     facts::{EngineFact, PostgresFact},
-    key, t,
     telemetry::*,
 };
+use culprit_model::{Metric, Result, key, t};
 
 fn pg_row(row: &Observation) -> Option<&PostgresMaintenanceProgressObservation> {
     match &row.body {

@@ -69,6 +69,9 @@ fn statement(changes: &[(&str, Option<&str>)]) -> Row {
         ("min_ms", Some("5")),
         ("max_ms", Some("5")),
         ("moment", Some("50")),
+        ("total_retries", None),
+        ("conflict_retries", None),
+        ("read_restart_retries", None),
         ("all_ms", Some("10")),
         ("all_calls", Some("2")),
         ("all_queries", Some("1")),
@@ -358,7 +361,7 @@ async fn scan_and_native_points_follow_the_same_instruments_without_extra_reads(
                 ),
                 probe,
             };
-            let sql = layout.query(&meta, false, 6, 1024);
+            let sql = layout.query(&meta, false, 6, 1024, crate::fixture_owner().grammar()).unwrap();
             for metric in METRICS {
                 assert_eq!(sql.contains(&format!("s.{}::text", metric.column)), metric.enabled(instruments));
             }
@@ -384,11 +387,19 @@ fn missing_or_invalid_measurements_do_not_turn_into_zero_or_hide_independent_ret
 }
 
 #[test]
-fn retry_counts_remain_exact_above_the_floating_point_integer_boundary() {
-    let source =
-        row(&[("total_retries", Some("9007199254740993")), ("read_restart_retries", Some("18446744073709551616"))]);
-    let costs = Instruments::default().measurements(&source);
-    assert_eq!(costs.retries, Some(culprit_model::Counter::new(9_007_199_254_740_993)));
-    assert_eq!(costs.conflict_retries, None);
-    assert_eq!(costs.read_restarts, None);
+fn retry_counts_stay_exact_and_malformed_wire_numbers_refuse_the_row() {
+    let exact = statement(&[("total_retries", Some("9007199254740993")), ("read_restart_retries", Some("0"))]);
+    let counts = retries(&Columns(&exact)).unwrap();
+    assert_eq!(counts.total.unwrap().get(), 9_007_199_254_740_993);
+    assert_eq!(counts.conflicts, None);
+    assert_eq!(counts.read_restarts.unwrap().get(), 0);
+
+    let query = decode_statement(&exact, Instruments::default()).unwrap().unwrap();
+    let metrics = query.costs.unwrap().docdb.unwrap();
+    assert_eq!(metrics.retries.map(culprit_model::Counter::get), Some(9_007_199_254_740_993));
+    assert_eq!(metrics.read_restarts.map(culprit_model::Counter::get), Some(0));
+
+    let malformed = statement(&[("total_retries", Some("1.5"))]);
+    assert!(decode_statement(&malformed, Instruments::default()).is_err());
+    assert!(retries(&Columns(&row(&[("total_retries", None)]))).is_err(), "missing alias is not SQL NULL");
 }

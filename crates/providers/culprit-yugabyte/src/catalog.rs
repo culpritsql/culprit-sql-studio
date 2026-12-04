@@ -1,29 +1,27 @@
 use crate::read::{QueryRead, Row, query, query_bounded};
+use crate::row::Columns;
 use crate::{probe::Probe, sources};
 use culprit_core::{
     ColumnInfo, ConstraintIssue, Coverage, ForeignKey, IndexStat, Result, Setting, SnapshotDraft as Snapshot,
     TableStat,
     signals::{DocdbIndex, DocdbTable, TableStorage},
 };
-use serde_json::json;
+use culprit_postgres_family_knowledge::catalog::{IndexRow, TableRow};
 use std::collections::BTreeMap;
 
 use culprit_pgwire::catalog::{self as native_catalog, USER_SCHEMA as USER_RELATIONS};
 
+fn incomplete_catalog() -> culprit_core::Error {
+    culprit_core::Error::invalid(culprit_core::t!("provider.yugabyte.error.incomplete_catalog"))
+}
+
 const CATALOG_ROW_LIMIT: usize = culprit_core::limits::MAX_RESULT_ROWS;
 
-fn decode<T: serde::de::DeserializeOwned>(value: serde_json::Value) -> Result<T> {
-    serde_json::from_value(value)
-        .map_err(|_| culprit_core::Error::invalid(culprit_core::t!("provider.yugabyte.error.incomplete_catalog")))
-}
-fn array(row: &Row, key: &str) -> Vec<String> {
-    row.text(key).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
-}
 pub(crate) async fn tables(client: &mut impl QueryRead) -> Result<Vec<TableStat>> {
     let rows = query(
         client,
         &format!(
-            "SELECT n.nspname AS schema, c.relname AS name,
+            "SELECT c.oid::text AS relation_oid, n.nspname AS schema, c.relname AS name,
         CASE WHEN c.reltuples >= 0 THEN c.reltuples::float8 END AS rows,
         EXISTS(SELECT 1 FROM pg_index i WHERE i.indrelid=c.oid AND i.indisprimary) AS pk,
         (SELECT pn.nspname || '.' || p.relname FROM pg_inherits inh JOIN pg_class p ON p.oid=inh.inhparent
@@ -33,11 +31,55 @@ pub(crate) async fn tables(client: &mut impl QueryRead) -> Result<Vec<TableStat>
         ),
     )
     .await?;
-    rows.iter().map(|r|decode(json!({"schema":r.string("schema"),"name":r.string("name"),"rows":r.number("rows"),
-        "has_primary_key":r.flag("pk"),"kind":if r.string("kind")=="p" {"partitioned"} else {"docdb"},"partition_of":r.text("parent")}))).collect()
+    rows.iter().map(|row| table_row(row).map_err(|_| incomplete_catalog())).collect()
 }
+
+fn table_row(row: &Row) -> Result<TableStat> {
+    let c = Columns(row);
+    let native = TableRow {
+        relation_oid: c.required("relation_oid")?,
+        schema_name: c.text("schema")?.to_owned(),
+        table_name: c.text("name")?.to_owned(),
+        relation_kind: c.text("kind")?.to_owned(),
+        planner_rows: c.finite("rows")?,
+    };
+    Ok(TableStat {
+        schema: native.schema_name,
+        name: native.table_name,
+        kind: Some(if native.relation_kind == "p" { "partitioned" } else { "docdb" }.into()),
+        rows: native.planner_rows,
+        has_primary_key: c.flag("pk")?,
+        partition_of: c.value("parent")?.map(str::to_owned),
+        total_bytes: None,
+        data_bytes: None,
+        index_bytes: None,
+        is_heap: None,
+        seq_scans: None,
+        seq_rows_read: None,
+        index_scans: None,
+        inserts: None,
+        updates: None,
+        deletes: None,
+        dead_rows: None,
+        modifications_since_analyze: None,
+        last_vacuum: None,
+        last_analyze: None,
+        forwarded_records: None,
+        xid_age: None,
+        forwarded_fetches: None,
+        storage: None,
+        mssql: None,
+        in_row_bytes: None,
+        lob_bytes: None,
+        overflow_bytes: None,
+        counters_since: None,
+        definition: None,
+    })
+}
+
 pub(crate) async fn indexes(client: &mut impl QueryRead, _probe: &Probe) -> Result<Vec<IndexStat>> {
     let rows = query(client,&format!("SELECT n.nspname AS schema,t.relname AS table,i.relname AS name,am.amname AS kind,
+        i.oid::text AS index_oid,t.oid::text AS relation_oid,x.indkey::text AS key_ordinals,
         x.indisprimary AS pk,x.indisunique AS unique,x.indisready AS ready,x.indisvalid AS usable,
         pg_get_indexdef(i.oid) AS definition,pg_get_expr(x.indpred,x.indrelid) AS filter,
         (SELECT pn.nspname || '.' || p.relname FROM pg_inherits inh JOIN pg_class p ON p.oid=inh.inhparent
@@ -55,10 +97,63 @@ pub(crate) async fn indexes(client: &mut impl QueryRead, _probe: &Probe) -> Resu
           JOIN pg_attribute a ON a.attrelid=t.oid AND a.attnum=x.indkey[k-1] ORDER BY k))::text AS included
         FROM pg_index x JOIN pg_class i ON i.oid=x.indexrelid JOIN pg_class t ON t.oid=x.indrelid
         JOIN pg_namespace n ON n.oid=t.relnamespace JOIN pg_am am ON am.oid=i.relam WHERE i.relkind='i' AND {USER_RELATIONS} ORDER BY 1,2,3")).await?;
-    rows.iter().map(|r|decode(json!({"schema":r.string("schema"),"table":r.string("table"),"name":r.string("name"),"kind":r.string("kind"),
-        "columns":array(r,"keys"),"opclasses":array(r,"opclasses"),"include":array(r,"included"),"filter":r.text("filter"),"is_primary_key":r.flag("pk"),
-        "is_unique":r.flag("unique"),"is_clustered":r.flag("pk"),"is_disabled":!r.flag("usable"),"maintained":r.flag("ready"),"definition":r.text("definition"),"partition_of":r.text("partition_of")}))).collect()
+    rows.iter().map(|row| index_row(row).map_err(|_| incomplete_catalog())).collect()
 }
+
+fn index_row(row: &Row) -> Result<IndexStat> {
+    let c = Columns(row);
+    let native = IndexRow {
+        index_oid: c.required("index_oid")?,
+        relation_oid: c.required("relation_oid")?,
+        schema_name: c.text("schema")?.to_owned(),
+        table_name: c.text("table")?.to_owned(),
+        index_name: c.text("name")?.to_owned(),
+        access_method: c.text("kind")?.to_owned(),
+        key_ordinals: c
+            .value("key_ordinals")?
+            .ok_or_else(crate::row::invalid)?
+            .split_ascii_whitespace()
+            .map(|ordinal| ordinal.parse().map_err(|_| crate::row::invalid()))
+            .collect::<Result<_>>()?,
+        is_primary: c.flag("pk")?,
+        is_unique: c.flag("unique")?,
+        ready: c.flag("ready")?,
+        valid: c.flag("usable")?,
+    };
+    Ok(IndexStat {
+        schema: native.schema_name,
+        table: native.table_name,
+        name: native.index_name,
+        kind: native.access_method,
+        columns: c.array("keys")?,
+        opclasses: Some(c.array("opclasses")?),
+        include: c.array("included")?,
+        filter: c.value("filter")?.map(str::to_owned),
+        definition: c.value("definition")?.map(str::to_owned),
+        partition_of: c.value("partition_of")?.map(str::to_owned),
+        is_primary_key: native.is_primary,
+        is_clustered: native.is_primary,
+        is_unique: native.is_unique,
+        is_disabled: !native.valid,
+        maintained: Some(native.ready),
+        state: None,
+        has_statistics: None,
+        size_bytes: None,
+        reads: None,
+        writes: None,
+        seeks: None,
+        scans: None,
+        lookups: None,
+        last_read: None,
+        contention: None,
+        created_at_latest: None,
+        counters_since: None,
+        filter_facts: None,
+        docdb: None,
+        mssql: None,
+    })
+}
+
 pub(crate) async fn details(client: &mut impl QueryRead, snapshot: &mut Snapshot, coverage: &mut Coverage) {
     let props = query(
         client,
@@ -216,6 +311,7 @@ pub(crate) async fn constraints(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     struct ConstraintReader(Vec<Row>);
 

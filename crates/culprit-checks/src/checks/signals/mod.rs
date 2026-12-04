@@ -7,10 +7,11 @@ pub(crate) use std::collections::BTreeMap;
 
 pub(crate) use crate::support::*;
 pub(crate) use culprit_core::{
-    Category, Check, CheckInfo, Confidence, ConstraintIssue, ConstraintKind, EngineAccess, FileIo, FileKind, Finding,
-    Fix, IndexStat, Metric, QueryRef, QueryStat, Replica, ReplicaCondition, ReplicaRole, Severity,
-    SnapshotDraft as Snapshot, SubjectKind, TableStat, Unit, format, key, signals::plan_row_bytes, t,
+    Check, ConstraintIssue, ConstraintKind, EngineAccess, FileIo, FileKind, Finding, IndexStat, QueryStat, Replica,
+    ReplicaCondition, ReplicaRole, SnapshotDraft as Snapshot, TableStat, signals::plan_row_bytes,
 };
+pub(crate) use culprit_model::finding::{Category, CheckInfo, Confidence, QueryRef, SubjectKind};
+pub(crate) use culprit_model::{Fix, Metric, Severity, Unit, format, key, t};
 
 pub(crate) mod big_result;
 pub(crate) mod connection_churn;

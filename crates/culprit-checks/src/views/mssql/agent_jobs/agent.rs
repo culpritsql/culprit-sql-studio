@@ -1,6 +1,6 @@
 //! A retained failure is historical; Agent service/session and reported job activity never identify a SQL owner.
 use super::*;
-use culprit_core::locate_error;
+use culprit_model::locate_error;
 
 pub(crate) fn explain(
     read: &MssqlAgentJobsSnapshot,

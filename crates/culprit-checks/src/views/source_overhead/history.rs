@@ -1,8 +1,9 @@
 //! Historical acquisition summaries are reworded without joining any current database/workload identity.
 use culprit_core::{
     HistoricalSourceOverhead, MAX_RECORDED_SOURCE_ACQUISITIONS, RecordedSourceAcquisition, SnapshotDraft as Snapshot,
-    format, message, source_acquisition_positions,
+    source_acquisition_positions,
 };
+use culprit_model::{format, message};
 
 pub(super) fn explain(snapshot: &Snapshot) -> Vec<HistoricalSourceOverhead> {
     let originals = snapshot.source_acquisitions_vec();

@@ -1,5 +1,6 @@
 use super::*;
-use culprit_core::{CleanupMechanism, Metric, telemetry::MssqlCleanupTransaction};
+use culprit_core::{CleanupMechanism, telemetry::MssqlCleanupTransaction};
+use culprit_model::Metric;
 
 pub(super) fn explain(row: &culprit_core::Observation, horizon: &MssqlCleanupHorizon) -> CleanupExplanation {
     let mut mechanisms = Vec::new();

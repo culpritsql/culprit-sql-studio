@@ -11,7 +11,8 @@ use culprit_check_kit::{
     Applicability, CheckDecl, Decision, Diagnosis, Evidence, ImpactEvidence, Scan, ScoreBasis, Verdict, Wording, Words,
     evidence::Requirement,
 };
-use culprit_core::{engines::QueryFamilyGrouping, t};
+use culprit_core::engines::QueryFamilyGrouping;
+use culprit_model::t;
 use culprit_model::{
     CheckId, FindingFacts, Result,
     finding::{

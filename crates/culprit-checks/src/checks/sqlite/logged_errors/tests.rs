@@ -1,5 +1,6 @@
 use super::*;
-use culprit_core::{Capability, SourceOutcome, SourceState, source_id};
+use culprit_core::{SourceOutcome, SourceState, source_id};
+use culprit_model::Capability;
 
 fn snapshot(code: &str, last_at: Option<&str>) -> Snapshot {
     let mut snapshot: Snapshot =

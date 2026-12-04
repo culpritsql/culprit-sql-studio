@@ -1,5 +1,5 @@
 use super::*;
-use culprit_core::locate_error;
+use culprit_model::locate_error;
 
 /// The storage owner authenticates these original rows. Pure validation also checks their canonical receipt binding.
 pub struct CompletedSpillRecord<'a> {

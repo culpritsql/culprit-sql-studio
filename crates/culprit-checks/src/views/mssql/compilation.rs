@@ -1,10 +1,10 @@
 //! Retained per-query compilation measurements are historical facts, not a current allocation or recompile cause.
 use super::source_coverage;
 use culprit_core::{
-    CompilationExplanation, CompilationReport, Error, Metric, Result, SourceOutcome, SourceState, format, key,
-    locate_error, t,
+    CompilationExplanation, CompilationReport, SourceOutcome, SourceState,
     telemetry::{MAX_QUERY_COMPILATION_OBSERVATIONS, MssqlQueryCompilation},
 };
+use culprit_model::{Error, Metric, Result, format, key, locate_error, t};
 use std::collections::BTreeSet;
 
 pub(crate) mod policy;

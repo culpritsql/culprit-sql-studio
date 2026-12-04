@@ -1,8 +1,8 @@
 //! One pure interpretation of original CDC snapshots. No event deduplication, cross-capture delta or health zero.
 use culprit_core::{
-    CdcReport, ChangeCaptureEntry, ChangeCaptureEntryKind, ChangeCaptureField, ErrorCode, Result, SourceState, format,
-    locate_error, t, telemetry::*,
+    CdcReport, ChangeCaptureEntry, ChangeCaptureEntryKind, ChangeCaptureField, SourceState, telemetry::*,
 };
+use culprit_model::{ErrorCode, Result, format, locate_error, t};
 use std::collections::BTreeSet;
 
 pub struct CdcEvidence<'a> {

@@ -1,7 +1,7 @@
 //! Uses the existing nonce guard and application ReadSession, not a collector request or new native owner.
 use super::*;
 use crate::{
-    connect::{COLLECTOR, Connector},
+    connect::COLLECTOR,
     read::{ApplicationReadScope, NativeRead, ReadSession},
 };
 
@@ -14,7 +14,7 @@ async fn ordinary_settings_keep_their_actual_read_role_and_pay_seven_dispatches_
         crate::native_test_support::specification(base.database.as_deref().unwrap(), CollectionBudget::default()).await;
     let connector = {
         let owner = roster.require(&culprit_core::engine_ids::POSTGRES).unwrap();
-        Connector::new_in(culprit_core::ResolvedConnection::open(&specification, owner).unwrap())
+        crate::wire::connector(culprit_core::ResolvedConnection::open(&specification, owner).unwrap())
     }
     .unwrap();
     let mut reader = ReadSession::application(connector.clone(), COLLECTOR, ApplicationReadScope::new());

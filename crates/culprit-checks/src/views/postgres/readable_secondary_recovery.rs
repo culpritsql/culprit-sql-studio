@@ -1,9 +1,9 @@
 use culprit_core::{
-    ObservationBody, Result,
+    ObservationBody,
     facts::{EngineFact, PostgresFact},
-    format, locate_error, t,
     telemetry::*,
 };
+use culprit_model::{Result, format, locate_error, t};
 
 pub(crate) fn try_apply(
     answer: &ReadableSecondaryRecoveryAnswer,

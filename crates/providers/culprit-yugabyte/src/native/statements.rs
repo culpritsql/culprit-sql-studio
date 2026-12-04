@@ -47,7 +47,35 @@ impl Layout {
         }
         Ok(Self { columns, function, total })
     }
-    pub(crate) fn query(&self, meta: &Metadata, definitions: bool, limit: usize, sql_bytes: usize) -> String {
+    pub(crate) fn query(
+        &self,
+        meta: &Metadata,
+        definitions: bool,
+        limit: usize,
+        sql_bytes: usize,
+        grammar: &culprit_core::dialect::GrammarProfile,
+    ) -> Result<String> {
+        if definitions {
+            use culprit_postgres_family_knowledge::statements::{Selection, StatementLayout};
+            let schema = meta.probe.statement_schema.as_deref().ok_or_else(invalid)?;
+            let layout = StatementLayout {
+                execution_time_columns: self.total == "total_exec_time",
+                top_level: self.columns.contains("toplevel"),
+            };
+            let sql = layout.query(
+                grammar,
+                schema,
+                meta.probe.oid,
+                meta.probe.statement_role,
+                Selection::Definitions { max_sql_bytes: u32::try_from(sql_bytes).unwrap_or(u32::MAX) },
+                u32::try_from(limit).unwrap_or(u32::MAX),
+            );
+            let toplevel = if layout.top_level { ",top_level::text AS toplevel" } else { "" };
+            return Ok(format!(
+                "SELECT user_oid AS userid,database_oid AS dbid,query_id AS queryid,text AS sql,
+                 text_bytes AS source_text_bytes{toplevel} FROM ({sql}) native_definition"
+            ));
+        }
         let mut fields = vec![
             "s.userid::text AS userid".into(),
             "s.dbid::text AS dbid".into(),
@@ -57,23 +85,15 @@ impl Layout {
         if self.columns.contains("toplevel") {
             fields.push("s.toplevel::text AS toplevel".into());
         }
-        if definitions {
-            fields.push(format!(
-                "CASE WHEN pg_catalog.octet_length(s.query)<={sql_bytes} THEN s.query ELSE NULL END AS sql"
-            ));
-            fields.push("pg_catalog.octet_length(s.query)::text AS source_text_bytes".into());
-        } else {
-            fields.extend(metrics(self, meta).iter().map(|metric| format!("s.{0}::text AS {0}", metric.column)));
-            fields.push(temporary_projection(&self.columns, TemporaryProjection::Point));
-        }
-        // Global FDW views can still materialize query bodies internally. Fast polling uses the native false/text
-        // switch on one node. Node identity and scope are exported; this never claims a cluster-wide total.
-        format!(
-            "SELECT {} FROM {}({definitions}) s WHERE s.dbid={} LIMIT {limit}",
+        fields.extend(metrics(self, meta).iter().map(|metric| format!("s.{0}::text AS {0}", metric.column)));
+        fields.push(temporary_projection(&self.columns, TemporaryProjection::Point));
+        // This capture retains cumulative native counters from one node and never fetches query text.
+        Ok(format!(
+            "SELECT {} FROM {}(false) s WHERE s.dbid={} LIMIT {limit}",
             fields.join(","),
             self.function,
             meta.probe.oid
-        )
+        ))
     }
 }
 struct Metric {
@@ -109,18 +129,24 @@ fn metrics(layout: &Layout, meta: &Metadata) -> Vec<Metric> {
     metrics
 }
 fn identity(row: &Row, meta: &Metadata) -> Result<NativeQueryIdentity> {
-    let query_id = text(row, "queryid")?;
-    query_id.parse::<i64>().map_err(|_| invalid())?;
-    if integer(row, "dbid")? != u64::from(meta.probe.oid) {
+    qualified_identity(&culprit_pgwire::statements::identity(row)?, meta)
+}
+
+fn qualified_identity(
+    native: &culprit_postgres_family_knowledge::statements::StatementIdentity,
+    meta: &Metadata,
+) -> Result<NativeQueryIdentity> {
+    if native.database_oid != meta.probe.oid {
         return Err(invalid());
     }
+    let query_id = native.query_id.to_string();
     let mut qualifiers = BTreeMap::from([
-        ("database_oid".into(), meta.probe.oid.to_string()),
+        ("database_oid".into(), native.database_oid.to_string()),
         ("node".into(), meta.node.clone()),
-        ("userid".into(), integer(row, "userid")?.to_string()),
+        ("userid".into(), native.user_oid.to_string()),
     ]);
-    if let Some(value) = row.text("toplevel") {
-        qualifiers.insert("toplevel".into(), value);
+    if let Some(top_level) = native.top_level {
+        qualifiers.insert("toplevel".into(), top_level.to_string());
     }
     let identity = NativeQueryIdentity { query_id, qualifiers };
     if culprit_core::native_spec(crate::native_owner()).statement_counter_member(&identity).is_none() {
@@ -162,12 +188,14 @@ pub(crate) fn definition(
     sql_bytes: usize,
     grammar: &culprit_core::dialect::GrammarProfile,
 ) -> Result<QueryDefinition> {
-    let identity = identity(row, meta)?;
-    let sql = row.text("sql");
+    let statement = culprit_pgwire::statements::identity(row)?;
+    let identity = qualified_identity(&statement, meta)?;
+    let native = culprit_pgwire::statements::definition(row, statement, "sql")?;
+    let sql = native.text;
     let (origin, monitoring_template_id) = sql
         .as_deref()
         .map_or((StatementOrigin::Unknown, None), |text| StatementOrigin::from_sql_for_grammar(text, grammar));
-    let source_text_bytes = row.text("source_text_bytes");
+    let source_text_bytes = native.text_bytes.map(String::from);
     let payload = match sql {
         Some(sql) if sql.len() <= sql_bytes => DefinitionPayload::sql_with_grammar(&sql, grammar),
         Some(_) => return Err(invalid()),

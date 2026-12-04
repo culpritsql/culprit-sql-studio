@@ -2,8 +2,9 @@
 
 use culprit_core::{
     IncidentHistoryEntry, IncidentHistoryEvidence, IncidentHistoryProvenance, IncidentHistoryReport,
-    MAX_INCIDENT_HISTORY_REVISIONS, Result, SourceState, format, locate_error, t, telemetry::*,
+    MAX_INCIDENT_HISTORY_REVISIONS, SourceState, telemetry::*,
 };
+use culprit_model::{Result, format, locate_error, t};
 use std::collections::BTreeMap;
 mod mssql;
 mod mysql;

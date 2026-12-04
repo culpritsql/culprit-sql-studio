@@ -1,6 +1,6 @@
 //! One source-qualified request counter is not an execution average or current statement attribution.
 use super::*;
-use culprit_core::locate_error;
+use culprit_model::locate_error;
 
 pub fn explain_request(pages: &str) -> Result<PageServerReadExplanation> {
     if PageServerReadStatistics::native_count(pages).is_none() {

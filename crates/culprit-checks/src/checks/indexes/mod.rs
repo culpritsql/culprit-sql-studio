@@ -1,8 +1,9 @@
 pub(crate) use crate::support::*;
 pub(crate) use culprit_core::{
-    Capability, Category, Check, CheckInfo, Confidence, EngineId, Finding, Fix, IndexStat, MissingIndex, NodeKind,
-    QueryStat, Severity, SnapshotDraft as Snapshot, SubjectKind, Unit, format, t,
+    Check, Finding, IndexStat, MissingIndex, NodeKind, QueryStat, SnapshotDraft as Snapshot,
 };
+pub(crate) use culprit_model::finding::{Category, CheckInfo, Confidence, SubjectKind};
+pub(crate) use culprit_model::{Capability, EngineId, Fix, Severity, Unit, format, t};
 
 pub(crate) mod diagnosis;
 pub(crate) mod wording;

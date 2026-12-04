@@ -1,6 +1,6 @@
 //! Original cache-entry evidence is independent of the scan's aggregate workload population.
 use super::*;
-use culprit_core::t;
+use culprit_model::t;
 
 pub(crate) fn explain(snapshot: &mut Snapshot) -> Option<Box<culprit_core::CompletedSpillReport>> {
     culprit_core::facts::mssql::cached_runtime(snapshot)?;

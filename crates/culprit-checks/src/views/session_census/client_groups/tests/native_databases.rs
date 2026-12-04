@@ -1,5 +1,6 @@
 use super::*;
-use culprit_core::{EngineId, SessionClientDatabase};
+use culprit_core::SessionClientDatabase;
+use culprit_model::EngineId;
 
 fn source(mut read: ActivityCensusRead, engine: EngineId, population: ActivityPopulation) -> ActivityCensusRead {
     let CollectionTarget::Database(target) = &mut read.source.target else { panic!() };

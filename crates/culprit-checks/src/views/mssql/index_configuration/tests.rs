@@ -1,5 +1,5 @@
 use super::*;
-use culprit_core::DatabaseIdentity;
+use culprit_model::DatabaseIdentity;
 use serde_json::json;
 fn configuration() -> MssqlIndexConfiguration {
     serde_json::from_value(json!({

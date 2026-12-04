@@ -1,5 +1,6 @@
 use super::snapshot_with;
-use culprit_core::{Capability, Platform, Pressure, WaitScope, WaitStat};
+use culprit_core::{Pressure, WaitStat};
+use culprit_model::{Capability, Platform, WaitScope};
 
 #[test]
 fn wait_periods_keep_recorded_clocks_and_each_engines_missing_data_policy() {

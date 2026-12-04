@@ -1,7 +1,6 @@
 //! Explicit native retention fixtures shared by unit and integration tests.
-use culprit_core::{
-    CleanupHolder, MeasurementScope, OpenTransaction, SnapshotDraft as Snapshot, SourceState, telemetry::*,
-};
+use culprit_core::{CleanupHolder, OpenTransaction, SnapshotDraft as Snapshot, SourceState, telemetry::*};
+use culprit_model::MeasurementScope;
 
 pub(crate) fn observation(snapshot: &Snapshot, display: &OpenTransaction) -> RetentionObservation {
     let source = match display.holder {

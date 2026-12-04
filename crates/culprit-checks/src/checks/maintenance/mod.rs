@@ -2,10 +2,9 @@
 //! What they share (autovacuum's thresholds for a table) is here; each check is a file of its own.
 
 pub(crate) use crate::support::*;
-pub(crate) use culprit_core::{
-    Capability, Category, Check, CheckInfo, Confidence, Finding, Fix, Metric, Severity, SnapshotDraft as Snapshot,
-    SubjectKind, Unit, format, t,
-};
+pub(crate) use culprit_core::{Check, Finding, SnapshotDraft as Snapshot};
+pub(crate) use culprit_model::finding::{Category, CheckInfo, Confidence, SubjectKind};
+pub(crate) use culprit_model::{Capability, Fix, Metric, Severity, Unit, format, t};
 
 pub(crate) mod kit;
 pub(crate) mod stale_stats;

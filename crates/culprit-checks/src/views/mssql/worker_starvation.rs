@@ -1,5 +1,6 @@
 //! Explain one authenticated native point. Assignment is a narrower role than harmful SQL or exclusive cause.
-use culprit_core::{Result, format, locate_error, t, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::{Result, format, locate_error, t};
 
 pub fn explain(answer: &WorkerStarvationAnswer, point: &MssqlWorkerStarvationPoint) -> Result<WorkerStarvationReport> {
     if !answer.is_valid()

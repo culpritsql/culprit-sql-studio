@@ -1,8 +1,6 @@
 //! Compose two existing explanations without treating a later native graph as historical lock ownership.
-use culprit_core::{
-    MaintenanceBlockingReport, Result, locate_error, maintenance_blocking_report::maintenance_blocking_focus, t,
-    telemetry::*,
-};
+use culprit_core::{MaintenanceBlockingReport, maintenance_blocking_report::maintenance_blocking_focus, telemetry::*};
+use culprit_model::{Result, locate_error, t};
 
 /// Storage authentication stays with the reader. The optional receipt must identify the exact retained point.
 pub struct MaintenanceProgressEvidence<'a> {

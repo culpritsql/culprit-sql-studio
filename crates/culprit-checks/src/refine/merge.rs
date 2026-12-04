@@ -1,6 +1,7 @@
 //! The semantic state of an absorption is computed before either finding's prose is composed.
 use super::*;
-use culprit_core::{Actionability, Impact, QueryRef, RefinementDecision, RefinementOutcome};
+use culprit_core::{RefinementDecision, RefinementOutcome};
+use culprit_model::finding::{Actionability, Impact, QueryRef};
 
 pub(super) fn trace(rule: &str, findings: &[Finding], from: usize, into: usize) -> RefinementDecision {
     RefinementDecision {

@@ -1,6 +1,6 @@
 use super::*;
-use culprit_core::locate_error;
 use culprit_core::telemetry::MssqlDataset;
+use culprit_model::locate_error;
 
 pub(super) fn capture(input: &CompletedSpillEvidence<'_>, dataset: SnapshotDataset) -> Result<NativeReadContext> {
     let SourceObservation::Snapshot { snapshot, header: None, scope: None } = &input.source.observation else {

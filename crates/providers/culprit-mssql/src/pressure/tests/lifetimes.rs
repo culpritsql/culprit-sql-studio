@@ -22,7 +22,7 @@ pub(super) fn probe(started_at: Option<&str>) -> Probe {
         user: "fixture".into(),
         started_at: started_at.map(str::to_string),
         query_store: crate::probe::QueryStoreProbe::Failed(crate::read::invalid_data()),
-        rds: false,
+        deployment: culprit_mssql_knowledge::platform::Deployment::Boxed,
     }
 }
 

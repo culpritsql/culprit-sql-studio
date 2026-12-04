@@ -9,7 +9,8 @@ use culprit_check_kit::{
 use crate::checks::config::kit;
 use crate::checks::maintenance::*;
 use crate::evidence::Requirement as Evidence;
-use culprit_core::{EngineAccess, OpenTransaction, TableStat, t};
+use culprit_core::{EngineAccess, OpenTransaction, TableStat};
+use culprit_model::t;
 
 pub fn xid_age_info() -> CheckInfo {
     CheckInfo {

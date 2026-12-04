@@ -1,8 +1,9 @@
 //! One interpretation for authenticated history, saved reports and every display surface.
 use culprit_core::{
-    ManagedInstanceResourceField, ManagedInstanceResourceInterval, ManagedInstanceResourceReport, Result, SourceState,
-    format, locate_error, t, telemetry::*,
+    ManagedInstanceResourceField, ManagedInstanceResourceInterval, ManagedInstanceResourceReport, SourceState,
+    telemetry::*,
 };
+use culprit_model::{Result, format, locate_error, t};
 pub struct ManagedInstanceResourceEvidence<'a> {
     pub source: &'a CollectionDescription,
     pub observations: &'a [ResourceMeasurement],

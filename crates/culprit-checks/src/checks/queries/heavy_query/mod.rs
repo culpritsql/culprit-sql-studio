@@ -8,7 +8,8 @@ mod tests;
 
 use super::*;
 use crate::evidence::{QueryMeasure, Requirement as Evidence};
-use culprit_core::{engines::ReadUnit, key, t};
+use culprit_core::engines::ReadUnit;
+use culprit_model::{key, t};
 use fix::*;
 pub(super) use idle::idle_time;
 use idle::{DominantWait, Idle, NOTHING_READS, WaitOn, dominant_wait};

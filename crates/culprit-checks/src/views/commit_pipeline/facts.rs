@@ -1,6 +1,6 @@
 //! Keep original scope/clock/coverage per fact. Independent points never establish the current wait's cause.
 use super::*;
-use culprit_core::locate_error;
+use culprit_model::locate_error;
 pub(super) fn append(
     originals: &[Original<'_>],
     report: &mut CommitPipelineReport,

@@ -28,6 +28,8 @@ pub use culprit_model::{SessionAction, session_number};
 pub use culprit_model::{SnapshotBase, SnapshotBaseFields};
 pub use server::{ServerInfo, version_at_least};
 #[cfg(feature = "telemetry")]
+pub(crate) use snapshot_pair::join_workload;
+#[cfg(feature = "telemetry")]
 pub use snapshot_pair::{IndexNative, Snapshot, SnapshotNative, TableNative};
 
 #[cfg(feature = "telemetry")]

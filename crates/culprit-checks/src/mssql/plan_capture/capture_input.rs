@@ -3,13 +3,14 @@
 use culprit_core::engines::ids;
 
 use culprit_core::{
-    Plan, Result,
+    Plan,
     plan_facts::PlanParameterContext,
     telemetry::{
         CachedStatementContext, MssqlModuleParameters, MssqlRelationalInputBinding, MssqlRelationalInputProof,
         NativeReadContext,
     },
 };
+use culprit_model::Result;
 
 use super::{invalid_data, lift, statement::batch_slice};
 use culprit_mssql_portable::plan::{

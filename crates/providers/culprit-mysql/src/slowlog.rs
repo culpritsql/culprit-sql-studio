@@ -19,7 +19,7 @@ const MAX_ROWS: usize = culprit_core::limits::MAX_RESULT_ROWS;
 const MAX_BUCKETS: f64 = 120.0;
 const BUCKET_MINUTES: [u32; 10] = [15, 30, 60, 120, 180, 240, 360, 480, 720, 1440];
 
-pub const SOURCE: &str = "slow query log";
+pub use culprit_mysql_knowledge::workload::SLOW_LOG as SOURCE;
 const LOCK_TIME_FIELD: &str = "mysql.slow_log.lock_time";
 
 /// One logged run.
@@ -34,13 +34,6 @@ pub struct Run {
 }
 
 /// TIME(6) columns as milliseconds, whatever protocol the server answers with.
-fn ms_of(column: &str) -> String {
-    format!(
-        "(HOUR({column}) * 3600 + MINUTE({column}) * 60 + SECOND({column}) + MICROSECOND({column}) / 1000000) * 1000"
-    )
-}
-
-/// Runs logged for `database` between `since` and `until` (UTC, `YYYY-MM-DD HH:MM:SS`), newest first.
 pub async fn read(
     conn: &mut impl crate::read::QueryRead,
     database: &str,
@@ -57,36 +50,44 @@ pub async fn read_runs(
     since: &str,
     until: Option<&str>,
 ) -> Result<(Vec<Run>, bool)> {
-    let sql = format!(
-        "SELECT DATE_FORMAT(start_time, '%Y-%m-%dT%H:%i:%sZ') AS at, UNIX_TIMESTAMP(start_time) AS epoch,
-                {query} AS ms, {lock} AS lock_ms, rows_sent, rows_examined, CONVERT(sql_text USING utf8mb4) AS sql_text
-           FROM mysql.slow_log
-          WHERE db = ? AND start_time >= ? {until}
-          ORDER BY start_time DESC LIMIT {MAX_ROWS}",
-        query = ms_of("query_time"),
-        lock = ms_of("lock_time"),
-        until = if until.is_some() { "AND start_time < ?" } else { "" },
-    );
+    let sql = culprit_mysql_knowledge::workload::slow_log_query(until.is_some(), MAX_ROWS as u32);
     let mut params = vec![Value::from(database), Value::from(since)];
     if let Some(until) = until {
         params.push(Value::from(until));
     }
     let rows = query_with(conn, &sql, params).await?;
     let truncated = rows.len() >= MAX_ROWS;
-    let runs = rows.iter().map(decode_run).collect::<Result<Vec<_>>>()?.into_iter().flatten().collect();
+    let runs =
+        rows.iter().map(|row| decode_run(row, database)).collect::<Result<Vec<_>>>()?.into_iter().flatten().collect();
     Ok((runs, truncated))
 }
 
-fn decode_run(row: &crate::rows::Rec) -> Result<Option<Run>> {
+fn decode_run(row: &crate::rows::Rec, database: &str) -> Result<Option<Run>> {
+    use culprit_model::{Counter, UtcInstant};
+    use culprit_mysql_knowledge::workload::SlowLogRow;
+
     let Some(sql) = row.text("sql_text").filter(|sql| !ignored(sql)) else { return Ok(None) };
+    // This bounded reader binds the database before fetching native log entries.
+    let native = SlowLogRow {
+        database: database.into(),
+        observed_at: UtcInstant::try_from(row.string("at"))?,
+        elapsed_ms: milliseconds(row, "ms")?.ok_or_else(crate::native::invalid)?,
+        lock_ms: milliseconds(row, "lock_ms")?,
+        rows_sent: row.unsigned("rows_sent")?.map(Counter::new),
+        rows_examined: row.unsigned("rows_examined")?.map(Counter::new),
+        statement: Some(sql),
+    };
+    if !native.valid_for(database) {
+        return Err(crate::native::invalid());
+    }
     Ok(Some(Run {
         at: row.number("epoch").ok_or_else(crate::native::invalid)?,
-        at_text: row.string("at"),
-        ms: milliseconds(row, "ms")?.ok_or_else(crate::native::invalid)?,
-        lock_ms: milliseconds(row, "lock_ms")?,
-        rows_sent: row.number("rows_sent").unwrap_or(0.0),
-        rows_examined: row.number("rows_examined").unwrap_or(0.0),
-        sql,
+        at_text: native.observed_at.into(),
+        ms: native.elapsed_ms,
+        lock_ms: native.lock_ms,
+        rows_sent: native.rows_sent.map_or(0.0, |count| count.get() as f64),
+        rows_examined: native.rows_examined.map_or(0.0, |count| count.get() as f64),
+        sql: native.statement.ok_or_else(crate::native::invalid)?,
     }))
 }
 
@@ -213,7 +214,9 @@ fn captured_distribution(sorted: &[f64]) -> culprit_core::RuntimeDistribution {
     let mut observed = RuntimeDistribution {
         source: "mysql.slow_log".into(),
         origin: RuntimeDistributionOrigin::CapturedRuns,
-        population: DistributionPopulation::CapturedSamples { sample_count: sorted.len().to_string() },
+        population: DistributionPopulation::CapturedSamples {
+            sample_count: culprit_model::Counter::new(sorted.len() as u64),
+        },
         p50: percentile(sorted, 0.5).map(RuntimeQuantile::sample),
         p95: percentile(sorted, 0.95).map(RuntimeQuantile::sample),
         p99: percentile(sorted, 0.99).map(RuntimeQuantile::sample),
@@ -222,7 +225,7 @@ fn captured_distribution(sorted: &[f64]) -> culprit_core::RuntimeDistribution {
             .map(|[lower, upper, count]| RuntimeHistogramBucket {
                 lower: RuntimeDuration::Milliseconds { value: lower },
                 upper: RuntimeDuration::Milliseconds { value: upper },
-                samples: (count as u64).to_string(),
+                samples: culprit_model::Counter::new(count as u64),
             })
             .collect(),
         issue: None,
@@ -505,6 +508,8 @@ mod tests {
             ("epoch", Value::UInt(1_794_556_800)),
             ("ms", Value::from("12.345")),
             ("lock_ms", lock_time),
+            ("rows_examined", Value::NULL),
+            ("rows_sent", Value::NULL),
             ("sql_text", Value::from("SELECT value FROM t WHERE id=1")),
         ])
     }
@@ -512,7 +517,7 @@ mod tests {
     #[test]
     fn logged_lock_time_preserves_native_unknown_zero_and_fractional_subtotals() {
         use culprit_core::telemetry::WaitClass;
-        let decode = |value| decode_run(&native_run(value)).unwrap().unwrap();
+        let decode = |value| decode_run(&native_run(value), "shop").unwrap().unwrap();
         let mut runs = vec![decode(Value::NULL)];
         let collected = workload(
             &runs,
@@ -570,7 +575,7 @@ mod tests {
     fn malformed_native_log_timers_cannot_become_zero() {
         for malformed in [Value::Int(-1), Value::Double(f64::INFINITY), Value::Double(f64::NAN), Value::from("broken")]
         {
-            assert!(decode_run(&native_run(malformed)).is_err());
+            assert!(decode_run(&native_run(malformed), "shop").is_err());
         }
         assert!(milliseconds(&crate::rows::Rec::from_values(vec![]), "lock_ms").is_err());
         let row = crate::rows::Rec::from_values(vec![("ms", Value::NULL)]);

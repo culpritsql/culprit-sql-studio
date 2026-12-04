@@ -26,55 +26,15 @@ pub(crate) fn select_sql(layout: &Layout) -> String {
 }
 
 fn table_query(layout: &Layout, full_text_columns: &str, full_text_join: &str) -> temporal::QueryParts {
-    let relation = crate::partition_storage::relation(layout.with_partition_statistics);
-    let page_bytes = crate::partition_storage::PAGE_BYTES;
-    let measurable = if layout.with_partition_statistics {
-        "t.is_memory_optimized=0"
-    } else {
-        "t.is_memory_optimized=0 AND NOT EXISTS(SELECT 1 FROM sys.indexes ci WHERE ci.object_id=t.object_id AND ci.type IN (5,6))"
-    };
+    let (before_temporal, after_temporal) = culprit_mssql_knowledge::catalog::sql::tables(
+        layout.with_partition_statistics,
+        full_text_columns,
+        full_text_join,
+    );
     temporal::QueryParts {
-        before_temporal: format!(
-            r#"
-WITH partitions AS ({relation}), totals AS (
- SELECT object_id,
-  SUM(CASE WHEN index_id IN (0,1) THEN row_count ELSE 0 END) AS row_count,
-  SUM(reserved_pages)*{page_bytes} AS reserved_bytes,
-  SUM(CASE WHEN index_id IN (0,1) THEN reserved_pages ELSE 0 END)*{page_bytes} AS data_bytes,
-  SUM(CASE WHEN index_id>1 THEN reserved_pages ELSE 0 END)*{page_bytes} AS index_bytes,
-  SUM(CASE WHEN index_id IN (0,1) THEN in_row_pages ELSE 0 END)*{page_bytes} AS in_row_bytes,
-  SUM(CASE WHEN index_id IN (0,1) THEN lob_pages ELSE 0 END)*{page_bytes} AS lob_bytes,
-  SUM(CASE WHEN index_id IN (0,1) THEN overflow_pages ELSE 0 END)*{page_bytes} AS overflow_bytes
- FROM partitions GROUP BY object_id
-)
-SELECT TOP (@P1) DB_ID() AS database_id,t.object_id,s.name AS schema_name,t.name AS table_name,
- CONVERT(varchar(40),t.create_date,126) AS created_without_offset,
- CONVERT(varchar(40),t.modify_date,126) AS modified_without_offset,
- t.is_memory_optimized,t.durability,t.durability_desc,t.is_tracked_by_cdc,
- CASE WHEN t.is_memory_optimized=0 THEN CONVERT(varchar(40),p.row_count) END AS row_count,
- CASE WHEN {measurable} THEN CONVERT(varchar(40),p.reserved_bytes) END AS reserved_bytes,
- CASE WHEN {measurable} THEN CONVERT(varchar(40),p.data_bytes) END AS data_bytes,
- CASE WHEN {measurable} THEN CONVERT(varchar(40),p.index_bytes) END AS index_bytes,
- CASE WHEN {measurable} THEN CONVERT(varchar(40),p.in_row_bytes) END AS in_row_bytes,
- CASE WHEN {measurable} THEN CONVERT(varchar(40),p.lob_bytes) END AS lob_bytes,
- CASE WHEN {measurable} THEN CONVERT(varchar(40),p.overflow_bytes) END AS overflow_bytes,
- CASE WHEN {measurable} THEN 1 ELSE 0 END AS sizes_available,
-"#
-        ),
+        before_temporal,
         companion_expression: crate::indexes::configuration::columns_expression(false, "t"),
-        after_temporal: format!(
-            r#",
- {full_text_columns},
- CAST(OBJECTPROPERTY(t.object_id,'TableHasPrimaryKey') AS int) AS has_primary_key,
- CASE WHEN HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','VIEW DEFINITION')=1
-  THEN CASE WHEN EXISTS(SELECT 1 FROM sys.indexes i WHERE i.object_id=t.object_id AND i.index_id=0) THEN 1 ELSE 0 END END AS is_heap
-FROM sys.tables t JOIN sys.schemas s ON s.schema_id=t.schema_id
-LEFT JOIN totals p ON p.object_id=t.object_id
-{full_text_join}
-WHERE t.is_ms_shipped=0
-ORDER BY t.object_id OPTION(MAXDOP 1)
-"#
-        ),
+        after_temporal,
     }
 }
 
@@ -88,11 +48,7 @@ pub(crate) fn decode(row: &Rec, layout: &Layout) -> Result<MssqlTableSnapshot> {
     } else {
         MssqlTableSizeSource::CatalogAllocations
     };
-    let identity = MssqlObjectIdentity {
-        database_id: integer(row, "database_id")?.try_into().map_err(|_| invalid_data())?,
-        object_id: integer(row, "object_id")?.try_into().map_err(|_| invalid_data())?,
-        created_without_offset: text(row, "created_without_offset")?,
-    };
+    let identity = culprit_mssql_knowledge::catalog::object_identity(row, "object_id", "created_without_offset")?;
     let full_text = full_text::decode(row, identity.object_id)?;
     let mut value = MssqlTableSnapshot {
         identity,

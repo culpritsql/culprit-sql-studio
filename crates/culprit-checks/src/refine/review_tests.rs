@@ -1,9 +1,8 @@
 //! Regressions at evidence boundaries: missing entries, ambiguous schemas, display changes and partial groups.
 use super::*;
-use culprit_core::{
-    Category, FindingLargeRows, FindingLogWrite, FindingPlanChange, Fix, Metric, QueryCosts, QueryRef,
-    RefinementOutcome,
-};
+use culprit_core::{QueryCosts, RefinementOutcome};
+use culprit_model::finding::{Category, FindingLargeRows, FindingLogWrite, FindingPlanChange, QueryRef};
+use culprit_model::{Fix, Metric};
 
 fn snapshot() -> Snapshot {
     let mut s: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();

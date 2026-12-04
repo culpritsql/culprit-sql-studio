@@ -1,8 +1,7 @@
 //! PostgreSQL positions, acknowledgement intervals and slot states retain their separate native meanings.
 use crate::views::replication::support::{counter, entry, measurement, native, property};
-use culprit_core::{
-    MeasurementScope, ReplicationCondition, ReplicationEntry, ReplicationField, ReplicationFieldGroup, t, telemetry::*,
-};
+use culprit_core::{ReplicationCondition, ReplicationEntry, ReplicationField, ReplicationFieldGroup, telemetry::*};
+use culprit_model::{MeasurementScope, t};
 
 pub(crate) fn try_conditions(row: &ReplicationObservation) -> Option<Vec<ReplicationCondition>> {
     let ReplicationFact::Native(sample) = &row.fact else { return None };

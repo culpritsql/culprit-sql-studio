@@ -1,0 +1,17 @@
+[package]
+name = "culprit-sqlite-knowledge"
+description = "Declared SQLite reads and native evidence interpretation for Culprit"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+doctest = false
+
+[dependencies]
+culprit-model = { path = "../../../culprit-model", default-features = false, features = ["native-profile"] }
+culprit-protocol = { path = "../../../culprit-protocol", default-features = false }
+culprit-sqlite-portable = { path = "../portable", default-features = false, features = ["native-profile"] }
+serde.workspace = true
+ts-rs.workspace = true

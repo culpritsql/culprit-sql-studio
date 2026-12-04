@@ -1,10 +1,8 @@
 //! Native process totals and explicit original-pair CPU comparisons retain independent populations and clocks.
 pub(super) mod interval;
 mod profile;
-use culprit_core::{
-    InstanceResourceField, ProcessCpuReport, Result, SnapshotDraft as Snapshot, SourceState, locate_error, t,
-    telemetry::*,
-};
+use culprit_core::{InstanceResourceField, ProcessCpuReport, SnapshotDraft as Snapshot, SourceState, telemetry::*};
+use culprit_model::{Result, locate_error, t};
 pub(super) use interval::explain as compare_originals;
 pub(super) use profile::explain as explain_profile;
 

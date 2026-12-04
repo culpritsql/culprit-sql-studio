@@ -1,6 +1,6 @@
 //! An increase belongs to one selected native transaction lifetime, never to its current or previous SQL.
 use super::*;
-use culprit_core::locate_error;
+use culprit_model::locate_error;
 struct Point<'a> {
     original: &'a Original<'a>,
     context: NativeReadContext,

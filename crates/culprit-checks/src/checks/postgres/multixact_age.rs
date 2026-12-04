@@ -8,7 +8,8 @@ use std::sync::LazyLock;
 use crate::checks::maintenance::*;
 use crate::evidence::Requirement as Evidence;
 use culprit_core::operations::FreezeAge;
-use culprit_core::{Actionability, t};
+use culprit_model::finding::Actionability;
+use culprit_model::t;
 
 fn has_multixacts(s: &Snapshot) -> bool {
     culprit_core::facts::postgres::multixacts(s).next().is_some()

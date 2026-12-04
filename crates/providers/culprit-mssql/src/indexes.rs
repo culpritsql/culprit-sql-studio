@@ -16,58 +16,13 @@ pub(crate) struct Layout {
     pub expression_limit: usize,
 }
 pub(crate) fn select_sql(layout: &Layout) -> String {
-    let relation = crate::partition_storage::relation(layout.with_dmvs);
-    let page_bytes = crate::partition_storage::PAGE_BYTES;
-    let measurable = if layout.with_dmvs {
-        "(o.type='V' OR native_table.is_memory_optimized=0)"
-    } else {
-        "(o.type='V' OR native_table.is_memory_optimized=0) AND i.type NOT IN (5,6)"
-    };
-    let filter = crate::catalog_expression::select("i.filter_definition", "filter", layout.expression_limit);
-    let usage_fields = if layout.with_dmvs {
-        let display = crate::sql_time::utc_local_iso(
-            "(SELECT MAX(v) FROM (VALUES (us.last_user_seek),(us.last_user_scan),(us.last_user_lookup)) AS x(v))",
-        );
-        format!(
-            "CASE WHEN us.object_id IS NULL THEN 0 ELSE 1 END AS usage_row_present,us.user_seeks,us.user_scans,us.user_lookups,us.user_updates,CONVERT(varchar(40),us.last_user_seek,126) AS last_user_seek,CONVERT(varchar(40),us.last_user_scan,126) AS last_user_scan,CONVERT(varchar(40),us.last_user_lookup,126) AS last_user_lookup,CONVERT(varchar(40),us.last_user_update,126) AS last_user_update,{display} AS display_last_read"
-        )
-    } else {
-        "CAST(NULL AS int) AS usage_row_present,CAST(NULL AS bigint) AS user_seeks,CAST(NULL AS bigint) AS user_scans,CAST(NULL AS bigint) AS user_lookups,CAST(NULL AS bigint) AS user_updates,CAST(NULL AS varchar(40)) AS last_user_seek,CAST(NULL AS varchar(40)) AS last_user_scan,CAST(NULL AS varchar(40)) AS last_user_lookup,CAST(NULL AS varchar(40)) AS last_user_update,CAST(NULL AS varchar(40)) AS display_last_read".into()
-    };
-    let usage_join = if layout.with_dmvs {
-        "LEFT JOIN sys.dm_db_index_usage_stats us ON us.database_id=DB_ID() AND us.object_id=i.object_id AND us.index_id=i.index_id"
-    } else {
-        ""
-    };
-    columnstore::query(columnstore::QueryParts {
-        before_configuration: format!(
-            r#"
-WITH native_partitions AS ({relation})
-SELECT TOP (@P1) DB_ID() AS database_id,o.object_id,
- CONVERT(varchar(40),o.create_date,126) AS created_without_offset,
- CONVERT(varchar(40),o.modify_date,126) AS modified_without_offset,
- s.name AS schema_name,o.name AS parent_name,i.name AS index_name,i.index_id,i.type,i.type_desc,
- RTRIM(o.type) AS parent_native_type,native_table.is_memory_optimized AS parent_memory_optimized,i.is_unique,i.is_primary_key,i.is_disabled,i.has_filter,{filter},"#
-        ),
-        before_ordinals: format!(
-            " ISNULL((SELECT TOP({}) ic.index_column_id,c.column_id,c.name,ic.key_ordinal,
-         ic.is_descending_key AS descending,ic.is_included_column AS included,",
-            MAX_MSSQL_INDEX_COLUMNS + 1
-        ),
-        after_ordinals: format!(
-            r#"
-  FROM sys.index_columns ic JOIN sys.columns c ON c.object_id=ic.object_id AND c.column_id=ic.column_id
-  WHERE ic.object_id=i.object_id AND ic.index_id=i.index_id ORDER BY ic.index_column_id FOR JSON PATH,INCLUDE_NULL_VALUES),N'[]') AS index_columns,
- CASE WHEN {measurable} THEN CONVERT(varchar(40),(SELECT SUM(p.reserved_pages)*{page_bytes} FROM native_partitions p WHERE p.object_id=i.object_id AND p.index_id=i.index_id)) END AS reserved_bytes,
- {usage_fields}
-FROM sys.indexes i JOIN sys.objects o ON o.object_id=i.object_id
-LEFT JOIN sys.tables native_table ON native_table.object_id=o.object_id AND o.type='U'
-JOIN sys.schemas s ON s.schema_id=o.schema_id {usage_join}
-WHERE o.is_ms_shipped=0 AND o.type IN('U','V') AND i.type>0 AND i.is_hypothetical=0
-ORDER BY i.object_id,i.index_id OPTION(MAXDOP 1)
-"#
-        ),
-    })
+    let (before_configuration, before_ordinals, after_ordinals) = culprit_mssql_knowledge::catalog::sql::indexes(
+        layout.with_dmvs,
+        layout.expression_limit,
+        MAX_MSSQL_INDEX_COLUMNS,
+        crate::sql_time::utc_local_iso,
+    );
+    columnstore::query(columnstore::QueryParts { before_configuration, before_ordinals, after_ordinals })
 }
 pub(crate) struct NativeIndex {
     pub snapshot: MssqlIndexSnapshot,
@@ -115,11 +70,7 @@ pub(crate) fn decode_in(
     let columns = columnstore::columns(&text(row, "index_columns")?)?;
     let mut snapshot = MssqlIndexSnapshot {
         parent_kind,
-        parent_object: MssqlObjectIdentity {
-            database_id: narrow("database_id")?,
-            object_id: narrow("object_id")?,
-            created_without_offset: text(row, "created_without_offset")?,
-        },
+        parent_object: culprit_mssql_knowledge::catalog::object_identity(row, "object_id", "created_without_offset")?,
         parent_schema: text(row, "schema_name")?,
         parent_name: text(row, "parent_name")?,
         index_id: narrow("index_id")?,

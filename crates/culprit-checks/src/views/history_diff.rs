@@ -2,9 +2,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use culprit_core::changes::epoch;
 use culprit_core::{
-    Capability, ChangeEvent, EventAction, EventKind, EventSource, IndexStat, SnapshotDraft as Snapshot, message,
-    server_label, sql,
+    ChangeEvent, EventAction, EventKind, EventSource, IndexStat, SnapshotDraft as Snapshot, server_label, sql,
 };
+use culprit_model::{Capability, message};
 
 use culprit_core::i18n::Message;
 

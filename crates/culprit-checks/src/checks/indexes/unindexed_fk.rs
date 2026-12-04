@@ -10,7 +10,8 @@ use crate::evidence::Requirement as Evidence;
 use crate::plan_presentation::PlanInput;
 use culprit_check_kit::Wording;
 use culprit_check_kit::{Applicability, CheckDecl, Decision, ScoreBasis, Words};
-use culprit_core::{ForeignKey, t};
+use culprit_core::ForeignKey;
+use culprit_model::t;
 
 pub fn unindexed_fk_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     let culprit_core::CheckEngines::Admitted(roster) = engines;

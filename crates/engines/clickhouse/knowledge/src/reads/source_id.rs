@@ -1,0 +1,30 @@
+//! Stable source names, also used in existing retained coverage.
+
+pub const TABLES: &str = "tables";
+pub const COLUMNS: &str = "columns";
+pub const CLICKHOUSE_TIMELINE: &str = "system.query_log.timeline";
+pub const CLICKHOUSE_QUERY_FAMILIES: &str = "system.query_log.families";
+pub const CLICKHOUSE_LIVE: &str = "system.processes";
+pub const CLICKHOUSE_VIEW_EVENTS: &str = "system.query_views_log";
+pub const CLICKHOUSE_WORKER_EXECUTIONS: &str = "system.query_log.workers";
+pub const CLICKHOUSE_DISTRIBUTED_REGRESSIONS: &str = "system.query_log.distributed-regressions";
+pub const CLICKHOUSE_FAILURES: &str = "system.query_log.exceptions";
+pub const CLICKHOUSE_PARTS: &str = "system.parts";
+pub const CLICKHOUSE_MERGES: &str = "system.merges";
+pub const CLICKHOUSE_MUTATIONS: &str = "system.mutations";
+pub const CLICKHOUSE_REPLICAS: &str = "system.replicas";
+pub const CLICKHOUSE_REPLICATION_QUEUE: &str = "system.replication_queue";
+pub const CLICKHOUSE_DISTRIBUTION_QUEUE: &str = "system.distribution_queue";
+pub const CLICKHOUSE_EXECUTION: &str = "system.query_log.execution";
+pub const CLICKHOUSE_QUERY_METRICS: &str = "system.query_metric_log";
+pub const CLICKHOUSE_PART_HISTORY: &str = "system.part_log";
+pub const CLICKHOUSE_ASYNC_INSERTS: &str = "system.asynchronous_insert_log";
+pub const CLICKHOUSE_NODE_MINUTES: &str = "system.asynchronous_metric_log";
+pub const CLICKHOUSE_ACTIVITY_MINUTES: &str = "system.metric_log";
+pub const CLICKHOUSE_DISK_SPACE: &str = "system.disks";
+pub const CLICKHOUSE_PART_MINUTES: &str = "system.part_log.minutes";
+pub const WORKLOAD: &str = "workload";
+pub const CLICKHOUSE_PART_RETENTION: &str = "system.parts.removal";
+pub const CLICKHOUSE_PLAN_COMPARISON: &str = "system.query_log.plan-comparison";
+pub const CLICKHOUSE_WORKER_POOL_WINDOW: &str = "system.metric_log.global-worker-queue";
+pub const CLICKHOUSE_EXECUTION_PRESSURE: &str = "system.query_log.execution-pressure";

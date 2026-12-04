@@ -6,10 +6,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use culprit_core::{
-    Finding, FindingCause, FindingRole, QueryStat, Severity, SnapshotDraft as Snapshot, SubjectKind,
-    WorkloadDependency, format, key, t,
-};
+use culprit_core::{Finding, QueryStat, SnapshotDraft as Snapshot};
+use culprit_model::finding::{FindingCause, FindingRole, SubjectKind, WorkloadDependency};
+use culprit_model::{Severity, format, key, t};
 
 use crate::pipeline::Refine;
 use crate::{signals, support};
@@ -352,7 +351,7 @@ fn leaf(table: &str) -> &str {
 mod tests {
     use super::*;
     use crate::support::{finding, subject};
-    use culprit_core::{Category, QueryRef};
+    use culprit_model::finding::{Category, QueryRef};
 
     #[test]
     fn a_missing_execution_sample_interrupts_an_observed_pause() {
@@ -568,7 +567,8 @@ mod tests {
 mod tables_tests {
     use super::*;
     use crate::support::{finding, subject};
-    use culprit_core::{Category, Fix, QueryRef};
+    use culprit_model::Fix;
+    use culprit_model::finding::{Category, QueryRef};
 
     fn fixture(name: &str) -> Snapshot {
         let text =

@@ -3,12 +3,10 @@
 
 use std::ops::Range;
 
+use culprit_core::dialect::{GrammarProfile, HashLineComment};
 use culprit_core::engines::OnlineIndexDdlKind;
 use culprit_core::sql::{LexError, block_comment_end, statement_spans};
-use culprit_core::{
-    Profile,
-    dialect::{GrammarProfile, HashLineComment},
-};
+use culprit_model::Profile;
 
 use super::lex::StatementSpan;
 

@@ -120,7 +120,7 @@ async fn reader() -> culprit_pgwire::ObservedSession {
     let roster = culprit_portable_roster::builtin_subset(&[engine_ids::YUGABYTE]).unwrap();
     {
         let owner = roster.require(&engine_ids::YUGABYTE).unwrap();
-        Connector::new_in(
+        crate::wire::connector(
             culprit_core::ResolvedConnection::open(&spec(Endpoint::First, "culprit_cluster_monitor"), owner).unwrap(),
         )
     }
@@ -131,7 +131,7 @@ async fn reader() -> culprit_pgwire::ObservedSession {
 }
 
 async fn workload(session: &culprit_pgwire::ObservedSession) -> culprit_core::Workload {
-    let p = probe::read(&session.client).await.unwrap();
+    let p = probe::read(session.fixture_client()).await.unwrap();
     assert!(p.cluster && p.global);
     let mut coverage = Coverage::default();
     crate::workload::read(&mut BorrowedRead::new(session), &p, 100, &mut coverage, crate::fixture_owner().spec())
@@ -148,14 +148,14 @@ async fn live_cluster_aggregation_resets_resources_and_pooled_session_guards() {
     for endpoint in [Endpoint::First, Endpoint::Second, Endpoint::Third] {
         let session = {
             let owner = roster.require(&engine_ids::YUGABYTE).unwrap();
-            Connector::new_in(culprit_core::ResolvedConnection::open(&spec(endpoint, "yugabyte"), owner).unwrap())
+            crate::wire::connector(culprit_core::ResolvedConnection::open(&spec(endpoint, "yugabyte"), owner).unwrap())
         }
         .unwrap()
         .connect_observed(COLLECTOR)
         .await
         .unwrap();
         session
-            .client
+            .fixture_client()
             .batch_execute(&tagged("SET default_transaction_read_only=off; SELECT pg_stat_statements_reset()"))
             .await
             .unwrap();
@@ -167,9 +167,9 @@ async fn live_cluster_aggregation_resets_resources_and_pooled_session_guards() {
     let mut ids = BTreeSet::new();
     for (i, node) in nodes.iter().enumerate() {
         for _ in 0..=i {
-            node.client.simple_query(WORK).await.unwrap();
+            node.fixture_client().simple_query(WORK).await.unwrap();
         }
-        let row = query_one(&node.client, "SELECT queryid::text AS id,calls::text AS calls FROM pg_stat_statements WHERE query LIKE '%native-cluster-workload%' AND query NOT LIKE '%/* culprit */%'").await.unwrap().unwrap();
+        let row = query_one(node.fixture_client(), "SELECT queryid::text AS id,calls::text AS calls FROM pg_stat_statements WHERE query LIKE '%native-cluster-workload%' AND query NOT LIKE '%/* culprit */%'").await.unwrap().unwrap();
         assert_eq!(row.string("calls").parse::<usize>().unwrap(), i + 1);
         ids.insert(row.string("id"));
     }
@@ -183,8 +183,8 @@ async fn live_cluster_aggregation_resets_resources_and_pooled_session_guards() {
     assert!(epochs.epochs_known());
     assert!(before.window_start.is_none(), "independent reset dates are not one common history window");
     assert_eq!(workload(&monitor).await.counter_set, before.counter_set);
-    nodes[1].client.batch_execute(&tagged("SELECT pg_stat_statements_reset()")).await.unwrap();
-    nodes[1].client.simple_query(WORK).await.unwrap();
+    nodes[1].fixture_client().batch_execute(&tagged("SELECT pg_stat_statements_reset()")).await.unwrap();
+    nodes[1].fixture_client().simple_query(WORK).await.unwrap();
     let after = workload(&monitor).await;
     let later = after.counter_set.as_ref().unwrap();
     assert!(later.epochs_known());
@@ -210,7 +210,7 @@ async fn live_cluster_aggregation_resets_resources_and_pooled_session_guards() {
     // A pooled physical backend must never be signaled or planned as a logical client.
     let pool = {
         let owner = roster.require(&engine_ids::YUGABYTE).unwrap();
-        Connector::new_in(
+        crate::wire::connector(
             culprit_core::ResolvedConnection::open(&spec(Endpoint::Pool, "culprit_cluster_app"), owner).unwrap(),
         )
     }
@@ -337,7 +337,7 @@ async fn live_cluster_single_session_progress_does_not_contact_an_unrelated_fail
     let monitor = reader().await;
     let active = {
         let owner = roster.require(&engine_ids::YUGABYTE).unwrap();
-        Connector::new_in(
+        crate::wire::connector(
             culprit_core::ResolvedConnection::open(&spec(Endpoint::First, "culprit_cluster_app"), owner).unwrap(),
         )
     }
@@ -384,7 +384,9 @@ async fn live_cluster_skipped_node_withdraws_complete_counters_and_marks_native_
     assert_eq!(global::nodes(&monitor).await.unwrap().len(), 3);
     let connected = {
         let owner = roster.require(&engine_ids::YUGABYTE).unwrap();
-        Connector::new_in(culprit_core::ResolvedConnection::open(&spec(Endpoint::First, "yugabyte"), owner).unwrap())
+        crate::wire::connector(
+            culprit_core::ResolvedConnection::open(&spec(Endpoint::First, "yugabyte"), owner).unwrap(),
+        )
     }
     .unwrap()
     .connect_unsettled_for_test(INTERACTIVE)
@@ -402,7 +404,7 @@ async fn live_cluster_skipped_node_withdraws_complete_counters_and_marks_native_
     let observed = crate::read::substep_deadline(std::time::Duration::from_secs(45), async {
         let began = std::time::Instant::now();
         let before = monitor.notices();
-        let p = probe::read(&monitor.client).await?;
+        let p = probe::read(monitor.fixture_client()).await?;
         let mut coverage = Coverage::default();
         let mut workload = crate::workload::read(
             &mut BorrowedRead::new(&monitor),
@@ -421,7 +423,7 @@ async fn live_cluster_skipped_node_withdraws_complete_counters_and_marks_native_
         assert!(
             coverage.outcomes().iter().any(|o| o.source == sources::WORKLOAD.name && o.state == SourceState::Partial)
         );
-        snapshot.indexes = crate::catalog::indexes(&mut &monitor.client, &p).await?;
+        snapshot.indexes = crate::catalog::indexes(&mut monitor.fixture_client(), &p).await?;
         crate::index_usage::read(&mut BorrowedRead::new(&monitor), &p, &mut snapshot, &mut coverage).await;
         assert!(snapshot.indexes.iter().all(|i| i.reads.is_none()));
         assert!(

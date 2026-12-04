@@ -1,8 +1,9 @@
 //! A writer list is an observed original roster with selected native access proof, never a latch-owner list.
 use culprit_core::{
-    MaintenanceClassification, MaintenanceClassificationIssue, PageWaitWriterExplanation, PageWaitWriterReport, Result,
-    SourceOutcome, SourceState, format, locate_error, maintenance::classify_maintenance_for_grammar, t, telemetry::*,
+    MaintenanceClassification, MaintenanceClassificationIssue, PageWaitWriterExplanation, PageWaitWriterReport,
+    SourceOutcome, SourceState, maintenance::classify_maintenance_for_grammar, telemetry::*,
 };
+use culprit_model::{Result, format, locate_error, t};
 use std::collections::BTreeSet;
 mod insert_hotspot;
 use insert_hotspot::EndOfLeafInsert;

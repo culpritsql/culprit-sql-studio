@@ -7,7 +7,7 @@ use culprit_check_kit::{
     Wording, Words,
     evidence::{RateBasis, Requirement, query_stopped},
 };
-use culprit_core::t;
+use culprit_model::t;
 use culprit_model::waits::WaitClass;
 use culprit_model::{CheckId, Result, UtcInstant, finding::Actionability, workload::Workload};
 use std::sync::LazyLock;

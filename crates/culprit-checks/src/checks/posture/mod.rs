@@ -12,7 +12,8 @@ use culprit_check_kit::{
     Applicability, CheckDecl, Decision, Diagnosis, Evidence, MetricEvidence, Scan, Verdict, Wording, Words,
     evidence::Requirement,
 };
-use culprit_core::{Check, CheckInfo, CheckPlans, EngineAccess, SnapshotDraft as Snapshot};
+use culprit_core::{Check, CheckPlans, EngineAccess, SnapshotDraft as Snapshot};
+use culprit_model::finding::CheckInfo;
 use culprit_model::{
     CheckId, Engine, Fix, Result, Severity, Unit,
     finding::{Actionability, Category, Confidence, Subject, SubjectKind},

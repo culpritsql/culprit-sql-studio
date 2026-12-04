@@ -162,3 +162,13 @@ fn current_configured_on_and_replica_disabled_or_unknown_state_never_claim_an_ex
         assert!(report.limitations.contains(&t!("view.mysql_events.limit.setting")));
     }
 }
+
+#[test]
+fn mysql_job_projection_requires_the_source_owner() {
+    let source = read();
+    let access = crate::test_access(&culprit_core::engine_ids::POSTGRES);
+    let error = access.require_owner(source.context.target.engine()).unwrap_err();
+    let executions = report(source.clone()).executions;
+    let projected = explain(&source, true, MAX_JOB_EXECUTION_ENTRIES, executions, access);
+    assert_eq!(projected.unwrap_err().message, error.message);
+}

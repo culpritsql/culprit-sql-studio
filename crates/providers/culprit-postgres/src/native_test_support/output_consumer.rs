@@ -67,9 +67,12 @@ impl OutputConsumerFixture {
         let database = std::env::var("CULPRIT_PREVIEW_PG_DATABASE").unwrap();
         let specification = Box::pin(specification(&database, CollectionBudget::default())).await;
         let connector =
-            Connector::new_in(culprit_core::ResolvedConnection::open(&specification, engine).unwrap()).unwrap();
-        let admin =
-            tokio::time::timeout(CONTROL_TIMEOUT, connector.connect_unconfigured()).await.unwrap().unwrap().client;
+            crate::wire::connector(culprit_core::ResolvedConnection::open(&specification, engine).unwrap()).unwrap();
+        let admin = tokio::time::timeout(CONTROL_TIMEOUT, connector.connect_unconfigured())
+            .await
+            .unwrap()
+            .unwrap()
+            .into_fixture_client();
         Self {
             specification,
             cancellation: CollectionCancellation::default(),

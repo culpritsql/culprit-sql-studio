@@ -7,9 +7,9 @@ use culprit_check_kit::{CheckDecl, Decision, Verdict, Words, evidence::Requireme
 
 use crate::checks::pressure::*;
 use crate::{evidence::Requirement as Evidence, views::compilation};
-use culprit_core::{
-    MeasurementScope, QueryRef, QueryStat, SignalScope, SourceState, signal_id, telemetry::ObservationBounds,
-};
+use culprit_core::{QueryStat, SourceState, signal_id, telemetry::ObservationBounds};
+use culprit_model::finding::QueryRef;
+use culprit_model::{MeasurementScope, SignalScope};
 use std::time::Duration;
 
 const RECENT_COMPILE_LOOKBACK: Duration = Duration::from_secs(5 * 60);

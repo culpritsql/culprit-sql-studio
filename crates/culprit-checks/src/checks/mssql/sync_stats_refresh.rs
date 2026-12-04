@@ -8,7 +8,8 @@ use culprit_check_kit::{CheckDecl, Decision, Verdict, Words, evidence::Requireme
 
 use crate::checks::pressure::*;
 use crate::evidence::{Observation, Requirement as Evidence};
-use culprit_core::{QueryRef, source_id};
+use culprit_core::source_id;
+use culprit_model::finding::QueryRef;
 
 const SYNC_STATS_WAIT: &str = "WAIT_ON_SYNC_STATISTICS_REFRESH";
 const MIN_TOTAL_WAIT_MS: f64 = 5_000.0;

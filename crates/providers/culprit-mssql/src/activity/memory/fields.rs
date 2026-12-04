@@ -63,13 +63,7 @@ pub(super) struct Layout {
     resource: resource::Layout,
     workload_group: workload_group::Layout,
 }
-/// Probe only the named system columns. COL_LENGTH also returns NULL for invisible metadata.
-pub(super) fn inventory_columns(object: &str, prefix: &str, names: impl Iterator<Item = &'static str>) -> String {
-    let values = names.map(|name| format!("(N'{name}')")).collect::<Vec<_>>().join(",");
-    format!(
-        "SELECT /* culprit */ N'{prefix}'+c.name AS name FROM (VALUES {values}) c(name) WHERE COL_LENGTH(N'{object}',c.name) IS NOT NULL"
-    )
-}
+pub(super) use culprit_mssql_knowledge::activity::inventory_columns;
 
 pub(super) fn inventory_sql(shared_scope: bool, workload_group_scope: bool) -> String {
     let mut probes = vec![inventory_columns(OBJECT, "", names())];

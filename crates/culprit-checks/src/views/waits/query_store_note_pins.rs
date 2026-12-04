@@ -1,5 +1,6 @@
 use super::snapshot_with;
-use culprit_core::{LocalizedText, SourceOutcome, SourceState, WaitStat, source_id};
+use culprit_core::{SourceOutcome, SourceState, WaitStat, source_id};
+use culprit_model::LocalizedText;
 
 #[test]
 fn query_store_notes_use_the_first_saved_source_refusal_before_version_or_settings() {

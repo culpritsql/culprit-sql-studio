@@ -5,7 +5,8 @@
 
 use crate::checks::config::{kit, *};
 use culprit_check_kit::{CheckDecl, Decision, Diagnosis, Scan, Verdict, Wording, Words, evidence::Requirement};
-use culprit_core::{Actionability, ForeignKey, IndexStat, Setting, TableStat};
+use culprit_core::{ForeignKey, IndexStat, Setting, TableStat};
+use culprit_model::finding::Actionability;
 use std::sync::LazyLock;
 
 /// Free pages worth a finding: this many bytes, and this share of the file.

@@ -1,8 +1,9 @@
 use super::*;
 use crate::waits::snapshot_with;
 use culprit_core::{
-    ColumnHistogram, IndexContention, Pressure, QueryCosts, Signal, SignalScope, SignalUnit, TableStorage, WaitStat,
+    ColumnHistogram, IndexContention, Pressure, QueryCosts, Signal, SignalUnit, TableStorage, WaitStat,
 };
+use culprit_model::SignalScope;
 
 #[test]
 fn builtin_check_catalog_keeps_the_full_roster_applicability() {
@@ -2223,8 +2224,9 @@ fn dead_rows_and_heavy_query_surface_scale_factor_and_triggers() {
 
 #[test]
 fn checksum_failures_raise_high_database_attention_while_shared_connection_failures_stay_info() {
+    use culprit_core::FileScope;
     use culprit_core::operations::{OperationalCounter, OperationalCounterKind};
-    use culprit_core::{Actionability, FileScope};
+    use culprit_model::finding::Actionability;
 
     let mut s = snapshot_with(culprit_core::engine_ids::POSTGRES);
     s.set_counters(vec![

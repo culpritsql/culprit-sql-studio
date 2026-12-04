@@ -5,8 +5,10 @@ use culprit_check_kit::{
     Applicability, CheckDecl, Decision, Diagnosis, Evidence as CheckEvidence, Scan, Verdict, Wording, Words,
     evidence::Requirement,
 };
+use culprit_core::FileScope;
 use culprit_core::operations::{OperationalCounter, OperationalCounterKind as Kind};
-use culprit_core::{Actionability, FileScope, t};
+use culprit_model::finding::Actionability;
+use culprit_model::t;
 use culprit_model::{CheckId, Result, finding::DashboardSignalSlot};
 use std::sync::LazyLock;
 

@@ -1,8 +1,6 @@
 //! Tempdb's native metadata-memory gauges distinguish reservation from usage without a pressure or query verdict.
-use culprit_core::{
-    ErrorCode, Result, SourceState, TempdbMetadataMemoryEntry, TempdbMetadataMemoryReport, locate_error, t,
-    telemetry::*,
-};
+use culprit_core::{SourceState, TempdbMetadataMemoryEntry, TempdbMetadataMemoryReport, telemetry::*};
+use culprit_model::{ErrorCode, Result, locate_error, t};
 use std::collections::BTreeSet;
 
 pub struct TempdbMetadataMemoryEvidence<'a> {

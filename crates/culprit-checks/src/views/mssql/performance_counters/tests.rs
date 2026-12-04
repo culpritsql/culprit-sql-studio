@@ -1,6 +1,7 @@
 use super::*;
 use culprit_core::telemetry::MssqlDataset;
-use culprit_core::{MeasurementScope, PerformanceCounterAvailability, ResetMarker};
+use culprit_core::{PerformanceCounterAvailability, ResetMarker};
+use culprit_model::MeasurementScope;
 use std::collections::BTreeMap;
 
 #[test]

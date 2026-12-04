@@ -10,7 +10,8 @@ use super::*;
 
 #[test]
 fn deadlock_groups_keep_their_identity_and_order_when_labels_change_language() {
-    use culprit_core::{Deadlock, DeadlockPattern, DeadlockReport, i18n};
+    use culprit_core::{Deadlock, DeadlockPattern, DeadlockReport};
+    use culprit_model::i18n;
     let mut report = {
         let snapshot = crate::waits::snapshot_with(culprit_core::engine_ids::MSSQL);
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
@@ -85,7 +86,8 @@ fn deadlock_groups_keep_their_identity_and_order_when_labels_change_language() {
 
 #[test]
 fn capability_actions_are_facts_and_their_sentences_stay_intact() {
-    use culprit_core::{Capability, MissingCapability};
+    use culprit_core::MissingCapability;
+    use culprit_model::Capability;
     let mut snapshot = crate::waits::snapshot_with(culprit_core::engine_ids::MSSQL);
     snapshot.workload = None;
     snapshot.server.missing = vec![MissingCapability::sql(
@@ -164,7 +166,7 @@ fn a_bucket_holding_a_lower_bound_is_left_out_of_the_comparison() {
 
 #[test]
 fn the_first_of_equally_severe_findings_leads() {
-    use culprit_core::{Category, SubjectKind};
+    use culprit_model::finding::{Category, SubjectKind};
     let mut report = {
         let snapshot = crate::waits::snapshot_with(culprit_core::engine_ids::MSSQL);
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();

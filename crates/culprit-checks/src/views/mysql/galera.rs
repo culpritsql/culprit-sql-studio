@@ -1,8 +1,9 @@
 //! One pure interpretation of original native Galera configuration and status; no database health grading.
 use culprit_core::{
-    GaleraOrigin, GaleraReport, MeasurementScope, ReplicationEntry, ReplicationField, ReplicationFieldGroup,
-    ReplicationReference, Result, SourceOutcome, SourceState, format, locate_error, t, telemetry::*,
+    GaleraOrigin, GaleraReport, ReplicationEntry, ReplicationField, ReplicationFieldGroup, ReplicationReference,
+    SourceOutcome, SourceState, telemetry::*,
 };
+use culprit_model::{MeasurementScope, Result, format, locate_error, t};
 
 pub struct GaleraEvidence<'a> {
     pub source: &'a CollectionDescription,

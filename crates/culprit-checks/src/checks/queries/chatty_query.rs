@@ -3,7 +3,8 @@
 use super::recorded_waits::{LockTotal, RecordedLocks, WaitSource};
 use super::*;
 use crate::evidence::{QueryMeasure, Requirement as Evidence};
-use culprit_core::{ScanSpan, key, t};
+use culprit_core::ScanSpan;
+use culprit_model::{key, t};
 
 pub fn chatty_query_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {

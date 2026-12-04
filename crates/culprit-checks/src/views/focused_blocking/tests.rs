@@ -1,6 +1,7 @@
 use super::*;
 use crate::views::maintenance::tests as native;
-use culprit_core::{MaintenanceDirection, MeasurementScope};
+use culprit_core::MaintenanceDirection;
+use culprit_model::MeasurementScope;
 
 pub(crate) fn evidence(qualified_original: bool) -> (CollectionDescription, Vec<ActivityObservation>) {
     let mut owner = native::current("43", "VACUUM orders");

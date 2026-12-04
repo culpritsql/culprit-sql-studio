@@ -1,11 +1,11 @@
 //! Native request counters keep their own lifetime; cache-generation samples do not attest an earlier executor.
 use crate::views::current_request_work::{Details, build_entry, counter_metrics};
 use culprit_core::{
-    CurrentRequestWorkEntry, Metric, ObservationBody, Result,
+    CurrentRequestWorkEntry, ObservationBody,
     facts::{EngineFact, MssqlFact},
-    format, key, t,
     telemetry::*,
 };
+use culprit_model::{Metric, Result, format, key, t};
 
 pub(crate) fn profile_limitations(profile: CurrentRequestWorkProfile, out: &mut Vec<String>) {
     if profile == CurrentRequestWorkProfile::MssqlRequest {

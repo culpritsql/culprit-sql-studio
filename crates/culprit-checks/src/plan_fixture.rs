@@ -1,4 +1,5 @@
-use culprit_core::{Plan, PortablePlan};
+use culprit_core::Plan;
+use culprit_model::plan::PortablePlan;
 
 /// Build a new checked pair when a synthetic fixture changes its owner or tree.
 pub(crate) fn edit<R>(plan: &mut Plan, edit: impl FnOnce(&mut PortablePlan) -> R) -> R {

@@ -1,8 +1,8 @@
 //! A pure explanation of native per-component reports, independent of waits, throughput and statement causes.
 use culprit_core::{
-    HyperscaleLogComponentEntry, HyperscaleLogComponentReport, Metric, Result, SnapshotDraft as Snapshot, SourceState,
-    format, locate_error, t, telemetry::*,
+    HyperscaleLogComponentEntry, HyperscaleLogComponentReport, SnapshotDraft as Snapshot, SourceState, telemetry::*,
 };
+use culprit_model::{Metric, Result, format, locate_error, t};
 pub const MAX_HYPERSCALE_LOG_COMPONENT_ENTRIES: usize = 256;
 
 pub fn explain_snapshot(snapshot: &Snapshot) -> Result<Option<HyperscaleLogComponentReport>> {

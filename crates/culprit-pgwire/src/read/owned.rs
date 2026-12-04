@@ -9,7 +9,7 @@ use tokio_postgres::SimpleQueryMessage;
 const CANCELLATION_ACK_TIMEOUT: Duration = Duration::from_secs(5);
 pub(super) enum ReadDispatch {
     Simple,
-    TextArray(Vec<String>),
+    Array(ArrayParameter),
 }
 pub(super) struct ReadRequest {
     pub sql: String,
@@ -85,7 +85,7 @@ impl ReadTask {
         }
         let retention = output.retention_control();
         let (limits, mut limit_reached) = mpsc::channel(1);
-        let query = drain(&self.client, &self.request, progress, limits, output);
+        let query = drain(&self.client, self.connector.policy(), &self.request, progress, limits, output);
         tokio::pin!(query);
         let reason = tokio::select! {
             biased;
@@ -138,13 +138,14 @@ enum Message {
 }
 async fn drain(
     client: &Client,
+    policy: &crate::WirePolicy,
     request: &ReadRequest,
     progress: &QueryProgress,
     limits: mpsc::Sender<CollectionStop>,
     output: ReadOutput,
 ) -> NativeResult<ReadRows> {
     progress.started.store(true, Ordering::Release);
-    let sql = monitoring(&request.sql);
+    let sql = policy.sql(&monitoring(&request.sql));
     match &request.dispatch {
         ReadDispatch::Simple => {
             let stream = client.simple_query_raw(&sql).await.map_err(NativeReadFailure::from)?;
@@ -157,8 +158,8 @@ async fn drain(
             });
             drain_messages(stream, request, progress, limits, output).await
         }
-        ReadDispatch::TextArray(values) => {
-            let parameters = [values as &(dyn tokio_postgres::types::ToSql + Sync)];
+        ReadDispatch::Array(values) => {
+            let parameters = [values.value()];
             let stream = client.query_raw(sql.as_str(), parameters).await.map_err(NativeReadFailure::from)?;
             let stream = stream.map(|row| row.map(|row| Message::Row(ReadRow::Native(row))));
             drain_messages(stream, request, progress, limits, output).await

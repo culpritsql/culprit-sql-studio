@@ -143,16 +143,7 @@ pub(crate) fn unavailable(error: &culprit_core::Error) -> bool {
 
 // Native server_uid is a MAC/port-derived server identifier, not a process generation or a global host UUID.
 // https://mariadb.com/docs/server/server-management/variables-and-modes/server-system-variables#server_uid
-pub(crate) fn has_mariadb_uid(version: &str) -> bool {
-    let version = version.strip_prefix("5.5.5-").unwrap_or(version);
-    const BACKPORTS: [[u32; 3]; 7] =
-        [[10, 5, 26], [10, 6, 19], [10, 11, 9], [11, 1, 6], [11, 2, 5], [11, 4, 3], [11, 5, 2]];
-    culprit_core::version_at_least(version, [11, 6, 1])
-        || BACKPORTS.iter().any(|minimum| {
-            culprit_core::version_at_least(version, *minimum)
-                && !culprit_core::version_at_least(version, [minimum[0], minimum[1] + 1, 0])
-        })
-}
+pub(crate) use culprit_mysql_knowledge::reads::has_mariadb_uid;
 
 #[cfg(test)]
 mod tests {

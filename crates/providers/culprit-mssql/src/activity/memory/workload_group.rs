@@ -4,8 +4,11 @@ use super::*;
 
 const OBJECT: &str = "sys.dm_resource_governor_workload_groups";
 const STORED_OBJECT: &str = "sys.resource_governor_workload_groups";
-const MIN_NATIVE_MAJOR: u32 = 17;
-const NATIVE_EDITIONS: &[i64] = &[2, 3, 4];
+pub(super) use culprit_mssql_knowledge::activity::supports_workload_group as supports_platform;
+use culprit_mssql_knowledge::activity::{
+    WORKLOAD_GROUP_EDITIONS as NATIVE_EDITIONS, WORKLOAD_GROUP_MIN_MAJOR as MIN_NATIVE_MAJOR,
+};
+
 const KEYS: &[&str] = &["group_id", "pool_id"];
 
 struct Field {
@@ -60,10 +63,6 @@ fn limit_alias(name: &str) -> String {
 
 pub(super) fn qualified_scope(owner: &crate::local_source::Context, shared_scope: bool) -> bool {
     shared_scope && supports_platform(owner.activity.edition, owner.activity.major)
-}
-
-pub(super) fn supports_platform(edition: i64, major: u32) -> bool {
-    major >= MIN_NATIVE_MAJOR && NATIVE_EDITIONS.contains(&edition)
 }
 
 pub(super) fn inventory_sql() -> String {

@@ -2,9 +2,9 @@
 use crate::views::native_failures::{NativeFailureDescriptor, explanation_entry};
 use culprit_core::{
     facts::{EngineFact, MssqlFact},
-    format, t,
     telemetry::{MssqlExtendedEventKind, MssqlExtendedEventObservation},
 };
+use culprit_model::{format, t};
 
 pub(crate) fn descriptor(fact: &EngineFact) -> Option<NativeFailureDescriptor<'_>> {
     let EngineFact::Mssql(MssqlFact::ExtendedEvents(evidence)) = fact else {

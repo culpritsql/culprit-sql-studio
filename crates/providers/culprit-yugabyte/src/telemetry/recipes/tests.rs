@@ -8,7 +8,7 @@ fn connector() -> Connector {
     let roster = culprit_portable_roster::builtin_subset(&[engine_ids::YUGABYTE]).unwrap();
     {
         let owner = roster.require(&engine_ids::YUGABYTE).unwrap();
-        Connector::new_in(
+        crate::wire::connector(
             culprit_core::ResolvedConnection::open(
                 &ConnectionSpec {
                     engine: Some(engine_ids::YUGABYTE),

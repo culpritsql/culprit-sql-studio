@@ -1,5 +1,6 @@
 //! One informational interpretation of the original six-field pool Settings source.
-use culprit_core::{PoolSettingField, PoolSettingsReport, Result, SourceState, format, locate_error, t, telemetry::*};
+use culprit_core::{PoolSettingField, PoolSettingsReport, SourceState, telemetry::*};
+use culprit_model::{Result, format, locate_error, t};
 
 pub struct PoolSettingsEvidence<'a> {
     pub source: &'a CollectionDescription,

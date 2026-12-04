@@ -1,6 +1,6 @@
 use super::*;
 use chrono::{NaiveDate, NaiveTime};
-use culprit_core::locate_error;
+use culprit_model::locate_error;
 
 pub(crate) struct QualifiedAgentWindow {
     pub agent_session_id: String,

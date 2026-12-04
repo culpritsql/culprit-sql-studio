@@ -5,13 +5,13 @@ pub use comparison::{CacheEntryMemoryEvidence, compare};
 
 use super::source_coverage;
 use culprit_core::{
-    CacheEntryContextDifference, CacheEntryMemoryExplanation, CacheEntryMemoryReport, Error, Metric, Result,
-    SourceOutcome, SourceState, format, key, locate_error, t,
+    CacheEntryContextDifference, CacheEntryMemoryExplanation, CacheEntryMemoryReport, SourceOutcome, SourceState,
     telemetry::{
         CacheEntryStatement, CollectionTarget, MAX_CACHE_ENTRY_STATEMENTS, MssqlCacheEntryMemory, NativeReadContext,
         ObservationBounds, SourcePartition, canonical_time,
     },
 };
+use culprit_model::{Error, Metric, Result, format, key, locate_error, t};
 use std::collections::BTreeSet;
 
 pub fn explain(

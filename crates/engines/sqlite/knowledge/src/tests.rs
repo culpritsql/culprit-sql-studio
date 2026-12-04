@@ -1,0 +1,178 @@
+use culprit_model::{
+    Counter, DatabaseIdentity, EngineId, ErrorCode, Severity, SourceContinuity, StateSourceCoverage, UtcInstant,
+};
+use culprit_protocol::{
+    CapturedRead, CollectionBudget, CollectionDescriptionFields, CollectionSubject, DatasetFields, ObservationFrame,
+    Sample, SelectionFields, SourcePartition,
+};
+
+use crate::{
+    ID, catalog, checks,
+    file::{self, FileHealth, FilePragma, JournalMode, PragmaValue},
+    reads::{self, Availability, DeclaredRead, FileDataset, FileFeatures, FileScope},
+};
+
+const AT: &str = "2026-03-01T10:00:00Z";
+
+#[test]
+fn scan_and_retained_inventories_preserve_provider_names_and_refusals() {
+    assert_eq!(
+        reads::SOURCES.iter().map(|source| source.name).collect::<Vec<_>>(),
+        ["catalog", "statistics", "sizes", "settings", "query log", "wal_file"]
+    );
+    assert_eq!(reads::RECIPES.len(), 10);
+    assert_eq!(reads::READS.len(), 14);
+    for (dataset, _) in reads::RECIPES {
+        assert!(reads::READS.iter().any(|read| read.dataset == *dataset));
+    }
+    let subject = CollectionSubject::Database;
+    let snapshot = |dataset| SelectionFields::Snapshot { dataset, target: None };
+    assert_eq!(reads::capture_dataset(&subject, &snapshot(DatasetFields::Indexes)).unwrap(), FileDataset::Indexes);
+    for unsupported in [
+        snapshot(DatasetFields::StatementCounters),
+        snapshot(DatasetFields::Replication),
+        snapshot(DatasetFields::Jobs),
+        snapshot(DatasetFields::Native(FileDataset::QueryLog)),
+        SelectionFields::ResourceHistory {
+            from: UtcInstant::parse(AT).unwrap(),
+            until: UtcInstant::parse("2026-03-01T10:00:01Z").unwrap(),
+        },
+    ] {
+        assert_eq!(reads::capture_dataset(&subject, &unsupported).unwrap_err().code, ErrorCode::Unsupported);
+    }
+    let file = FileFeatures::default();
+    assert_eq!(reads::Tables::READ.availability(file), Availability::Available);
+    for read in [reads::Statistics::READ, reads::Sequences::READ, reads::QueryLog::READ, reads::Wal::READ] {
+        assert_eq!(read.availability(file), Availability::NotApplicable);
+    }
+    assert!(reads::Integrity::READ.explicit_only);
+}
+
+#[test]
+fn file_pragmas_are_allowlisted_and_counter_zero_is_not_absence() {
+    assert_eq!(FilePragma::FreelistCount.parse("0").unwrap(), PragmaValue::Count(Counter::new(0)));
+    assert_eq!(FilePragma::JournalMode.parse("wal").unwrap(), PragmaValue::JournalMode(JournalMode::Wal));
+    for (pragma, value) in [
+        (FilePragma::AutoVacuum, "3"),
+        (FilePragma::PageSize, "1000"),
+        (FilePragma::PageCount, "-1"),
+        (FilePragma::Encoding, "arbitrary"),
+        (FilePragma::JournalMode, "invalid"),
+    ] {
+        assert!(pragma.parse(value).is_err());
+    }
+    assert_eq!(FilePragma::ALL.map(FilePragma::sql).as_slice(), reads::Settings::READ.statements().as_slice());
+    let mut health = FileHealth {
+        journal_mode: JournalMode::Wal,
+        page_size: Counter::new(4096),
+        pages: Counter::new(3),
+        free_pages: Counter::new(0),
+        wal_bytes: Some(Counter::new(0)),
+    };
+    assert!(health.is_valid());
+    health.journal_mode = JournalMode::Delete;
+    assert!(!health.is_valid(), "only a WAL observation can establish a WAL length");
+    health.wal_bytes = None;
+    assert_eq!(health.bytes().unwrap().get(), 12_288);
+    assert_eq!(file::full_file_budget_ms(true, Some(Counter::new(128 << 20)), JournalMode::Delete).unwrap(), 500);
+    assert!(file::full_file_budget_ms(true, Some(Counter::new((128 << 20) + 1)), JournalMode::Delete).is_err());
+    assert_eq!(file::full_file_budget_ms(true, Some(Counter::new(1 << 30)), JournalMode::Wal).unwrap(), 3_000);
+    assert!(file::full_file_budget_ms(false, None, JournalMode::Wal).is_err());
+}
+
+#[test]
+fn sqlite_stat1_preserves_large_values_and_rejects_bad_native_rows() {
+    let decoded = catalog::Stat1Row::decode(
+        "orders".into(),
+        Some("by_customer".into()),
+        "18446744073709551615 12 1 unordered noskipscan sz=30",
+    )
+    .unwrap();
+    assert_eq!(decoded.estimates.iter().map(|counter| counter.get()).collect::<Vec<_>>(), [u64::MAX, 12, 1]);
+    for invalid in ["", "12 -1", "12 18446744073709551616", "12 unrecognized", "12 unordered 4", "12 sz=no"] {
+        assert!(catalog::Stat1Row::decode("orders".into(), None, invalid).is_err(), "{invalid}");
+    }
+}
+
+#[test]
+fn captured_catalog_is_bound_to_the_file_and_its_declared_source() {
+    let database = DatabaseIdentity::file(ID, "orders", "/fixture/orders.db".into());
+    let at = UtcInstant::parse(AT).unwrap();
+    let read: CapturedRead<reads::Tables> = CapturedRead {
+        description: CollectionDescriptionFields {
+            target: database.clone().into(),
+            partition: SourcePartition::Target,
+            source: reads::Tables::READ.source_id().unwrap(),
+            observation: ObservationFrame::Snapshot {
+                observed_from: at.clone(),
+                observed_until: at.clone(),
+                records: 1,
+                sources: vec![StateSourceCoverage::collected(reads::SCHEMA_SOURCE.into(), 1)],
+            },
+            continuity: SourceContinuity::Unverified,
+            scope: FileScope { database },
+        },
+        rows: vec![Sample {
+            source: reads::Tables::READ.source_id().unwrap(),
+            observed_at: at,
+            key: "orders".into(),
+            row: catalog::SchemaRow {
+                kind: catalog::ObjectKind::Table,
+                name: "orders".into(),
+                table: "orders".into(),
+                root_page: Some(Counter::new(5)),
+                without_rowid: Some(false),
+                virtual_table: false,
+                definition: Some("CREATE TABLE orders (id INTEGER)".into()),
+            },
+        }],
+        read_complete: true,
+    };
+    let budget = CollectionBudget::default();
+    assert!(reads::Tables::validate(&read, &budget).is_ok());
+    let mut wrong = read.clone();
+    wrong.description.scope.database.engine = EngineId::from_static("another-owner");
+    assert!(reads::Tables::validate(&wrong, &budget).is_err());
+    let mut wrong = read.clone();
+    wrong.rows[0].row.kind = catalog::ObjectKind::View;
+    assert!(reads::Tables::validate(&wrong, &budget).is_err());
+    let shared = read.rows[0].row.clone().into_shared(|_| "masked".into());
+    assert_eq!(shared.name, "masked");
+    assert!(shared.definition.is_none());
+}
+
+#[test]
+fn file_checks_grade_large_supported_measurements_and_dated_failures() {
+    let at = UtcInstant::parse(AT).unwrap();
+    assert!(checks::decide_wal(Some(0.0), &at, None).is_none());
+    assert!(checks::decide_wal(None, &at, None).is_none());
+    let earlier = checks::WalPoint { at: UtcInstant::parse("2026-02-28T10:00:00Z").unwrap(), count: 0.0 };
+    let wal = checks::decide_wal(Some((16 << 20) as f64), &at, Some(&earlier)).unwrap();
+    assert_eq!(checks::word_wal("orders", wal).unwrap().severity, Severity::Low);
+    let input = checks::ConfigInput {
+        has_statistics: false,
+        tables: &[],
+        indexes: &[],
+        pages: Some(16_384.0),
+        free_pages: Some(4_096.0),
+        page_size: Some(4_096.0),
+        auto_vacuum: Some(2),
+        foreign_keys: 1,
+        foreign_keys_enabled: None,
+    };
+    let cases = checks::decide_config(&input);
+    assert_eq!(cases.len(), 1);
+    let finding = checks::word_config("orders", cases.into_iter().next().unwrap()).unwrap();
+    assert_eq!(finding.fix.unwrap().sql.as_deref(), Some("PRAGMA incremental_vacuum;"));
+    let failure = checks::LogFailure {
+        query_id: "q".into(),
+        code: "SQLITE_CORRUPT".into(),
+        statement: "SELECT ...".into(),
+        count: 1.0,
+        last_at: Some(at.clone()),
+    };
+    let case = checks::decide_logged_error(&failure, &at, 60, false).unwrap();
+    assert_eq!(case.verdict().0, Severity::Medium);
+    let unknown = checks::LogFailure { last_at: None, ..failure };
+    assert_eq!(checks::decide_logged_error(&unknown, &at, 60, false).unwrap().verdict().0, Severity::Low);
+}

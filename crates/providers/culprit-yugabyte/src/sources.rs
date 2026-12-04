@@ -89,6 +89,17 @@ mod archive_sources_tests {
     use std::collections::BTreeSet;
 
     #[test]
+    fn declared_docdb_sources_match_the_provider_inventory() {
+        let inventory = [PLAN_HISTORY, ACTIVITY_HISTORY, TERMINATIONS, NODE_RESOURCES, EPOCHS, INDEX_USAGE];
+        for source in culprit_yugabyte_knowledge::sources() {
+            let entry = inventory.iter().find(|entry| entry.name == source.name).expect(source.name);
+            assert_eq!(entry.reads, source.reads);
+            assert_eq!(entry.delivers, source.delivers);
+        }
+        assert_eq!(culprit_yugabyte_knowledge::sources().count(), inventory.len());
+    }
+
+    #[test]
     fn archive_sources_match_provider_coverage() {
         let roster = culprit_portable_roster::builtin_roster();
         let owner = roster.require(&culprit_core::engine_ids::YUGABYTE).unwrap();

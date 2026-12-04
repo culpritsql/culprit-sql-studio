@@ -199,7 +199,7 @@ async fn live_native_shared_allocations_exclude_backend_memory_and_keep_permissi
     assert!(!samples.is_empty());
     assert!(samples.iter().any(|sample| sample.properties.get("name").is_some_and(|name| name == "Buffer Blocks")));
     assert!(samples.iter().all(|sample| sample.scope == MeasurementScope::Server));
-    let admin = provider.connector.connect_unconfigured().await.unwrap().client;
+    let admin = provider.connector.connect_unconfigured().await.unwrap().into_fixture_client();
     let count_query = "SELECT coalesce(sum(calls),0)::bigint FROM public.pg_stat_statements WHERE query LIKE '%FROM pg_catalog.pg_shmem_allocations m%' AND query NOT LIKE '%pg_stat_statements%'";
     let before = admin.query_one(count_query, &[]).await.unwrap().get::<_, i64>(0);
     let default =

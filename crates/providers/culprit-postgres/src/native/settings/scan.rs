@@ -61,8 +61,12 @@ pub(crate) async fn scan<R: QueryRead>(reader: &mut R, host: &str, port: u16) ->
         Some(owner) => owner.read_context()?,
         None => local_context::unknown(&before_metadata, &before_metadata.at)?,
     };
-    let observations =
-        crate::read::query(&mut held, &query(SETTINGS, 1_000)).await?.iter().map(decode).collect::<Result<Vec<_>>>()?;
+    let observations = held
+        .query_array_rows(&query(SETTINGS, 1_000), parameter(SETTINGS.iter().copied()), 1_000)
+        .await?
+        .iter()
+        .map(decode)
+        .collect::<Result<Vec<_>>>()?;
     let after_metadata = match metadata::activity(&mut held, host, port).await {
         Ok(metadata) => metadata,
         Err(error) => {

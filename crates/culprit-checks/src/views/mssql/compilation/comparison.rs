@@ -1,7 +1,8 @@
 //! Compare authenticated native compiler counters, independently of runtimes, pools and retained memory peaks.
 use super::*;
 use culprit_core::telemetry::{CompilationBaseline, compilation_namespace};
-use culprit_core::{CompilationChange, CompilationComparisonIssue as Issue, CompilationComparisonReport, locate_error};
+use culprit_core::{CompilationChange, CompilationComparisonIssue as Issue, CompilationComparisonReport};
+use culprit_model::locate_error;
 use std::collections::BTreeMap;
 mod elapsed_work;
 

@@ -4,9 +4,9 @@ use culprit_core::{
     MaintenanceClassification, MaintenanceKind,
     dialect::GrammarProfile,
     maintenance::classify_maintenance_for_grammar,
-    t,
     telemetry::{ActivityKey, ExecutionGrantState},
 };
+use culprit_model::t;
 
 pub(super) struct RebuildReservations(Vec<ActivityKey>);
 

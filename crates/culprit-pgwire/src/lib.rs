@@ -1,5 +1,5 @@
 //! Shared PostgreSQL wire transport, planner trust, and bounded SQL execution for PostgreSQL-wire providers.
-//! Contains zero PostgreSQL heap collectors, probes, or YugabyteDB DocDB/QPM policies.
+//! Native policy and plan interpretation are supplied by the session owner.
 
 pub mod activity;
 pub mod catalog;
@@ -7,22 +7,28 @@ pub mod connect;
 pub mod executor;
 pub mod generic;
 pub mod helpers;
+pub mod policy;
 pub mod read;
 pub mod results;
 pub mod rows;
 pub mod settings;
+pub mod statements;
 pub mod trust;
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod wire_fixture;
 
 pub use connect::{
-    COLLECTOR, Connector, EXECUTION, INTERACTIVE, ObservedSession, SessionLimits, SettledClient, map_error, sql_state,
+    COLLECTOR, Connector, EXECUTION, INTERACTIVE, ObservedSession, SessionLimits, SettledClient, WireClient, map_error,
+    sql_state,
 };
 pub use executor::SqlExecutor;
+pub use policy::{GenericPlan, PlanPolicy, WirePolicy};
 pub use read::{
-    ApplicationReadScope, NativeRead, NativeReadFailure, NativeResult, QueryRead, ReadSession, query as read_query,
-    query_bounded as read_query_bounded, query_one as read_query_one,
+    ApplicationReadScope, ArrayParameter, NativeRead, NativeReadFailure, NativeResult, QueryRead, ReadSession,
+    query as read_query, query_bounded as read_query_bounded, query_one as read_query_one,
 };
 pub use rows::{LIST_SEPARATOR, Row, TAG, iso, query, query_bounded, query_one, tagged};
-pub use trust::{elevated as elevated_login, elevated_read, not_its_own as foreign_statement};
+pub use trust::{elevated as elevated_login, elevated_read};
 
 /// Distributed native observations must carry warning counts alongside bounded wire reads.
 #[async_trait::async_trait]
@@ -41,7 +47,17 @@ impl<'a> BorrowedRead<'a> {
 #[async_trait::async_trait]
 impl QueryRead for BorrowedRead<'_> {
     async fn query(&mut self, sql: &str, limit: usize) -> culprit_core::Result<Vec<Row>> {
-        rows::checked_query(&self.0.client, sql, limit).await
+        rows::checked_query_decorated(&self.0.client, &self.0.policy.sql(sql), limit).await
+    }
+    async fn query_array_rows(
+        &mut self,
+        sql: &str,
+        values: ArrayParameter,
+        limit: usize,
+    ) -> culprit_core::Result<Vec<Row>> {
+        let sql = self.0.policy.sql(sql);
+        let rows = self.0.client.query_raw(sql.as_str(), [values.value()]).await.map_err(connect::map_error)?;
+        read::response::text_projection(rows, limit).await
     }
 }
 

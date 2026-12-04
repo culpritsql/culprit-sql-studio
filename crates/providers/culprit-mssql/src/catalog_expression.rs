@@ -18,11 +18,8 @@ pub(crate) fn require_available(expression: &CatalogExpression) -> Result<()> {
     }
 }
 
-pub(crate) fn select(expression: &str, prefix: &str, limit: usize) -> String {
-    format!(
-        "DATALENGTH({expression}) AS {prefix}_bytes, CASE WHEN DATALENGTH({expression})<={limit} THEN {expression} END AS {prefix}_value"
-    )
-}
+pub(crate) use culprit_mssql_knowledge::catalog::sql::expression_projection as select;
+
 pub(crate) fn decode(
     row: &Rec,
     present: bool,

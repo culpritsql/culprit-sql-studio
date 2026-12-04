@@ -5,12 +5,13 @@ use crate::support::request_memory::{
 use crate::views::memory_participants;
 use culprit_core::{
     MemoryGrantAdmission, MemoryParticipantExplanation, MemoryParticipantMechanism, MemoryParticipantReference,
-    MemoryParticipantsReport, Result, SourceOutcome, format, t,
+    MemoryParticipantsReport, SourceOutcome,
     telemetry::{
         ExecutionGrantObservation, ExecutionGrantState, GrantStatementRelationship, NativeIdentity, NativeReadContext,
         RequestGrantAssociation,
     },
 };
+use culprit_model::{Result, format, t};
 use std::collections::BTreeMap;
 mod maintenance;
 mod reservation_demand;

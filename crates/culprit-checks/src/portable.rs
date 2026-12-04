@@ -18,7 +18,7 @@ fn analyze_builtins(scan: &Scan<'_>, roster: &Roster, extra: &[&dyn Check]) -> R
         &checks::signals::untrusted_constraint::UntrustedConstraintDiagnosis,
         &checks::pressure::network_wait::NetworkWaitDiagnosis,
         &checks::postgres::checkpoint_pressure::CheckpointPressureDiagnosis,
-        &checks::mssql::actual::LastActualPlansCheck,
+        &checks::mssql::actual::PortableLastActualPlans,
     ];
     let ordered =
         checks::ordered_portable(roster, checks::queries::PORTABLE_CHECKS.iter().chain(portable).chain(extra).copied());

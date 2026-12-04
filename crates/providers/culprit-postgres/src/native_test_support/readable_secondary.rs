@@ -1,7 +1,6 @@
 //! Native acceptance only: the existing supervisor owns both ephemeral containers and their physical stream.
 use super::{actor::Actor, case};
 use crate::{
-    connect::Connector,
     native,
     read::{NativeRead, QueryRead, ReadSession},
     rows::quote_ident,
@@ -98,7 +97,7 @@ impl ReadableSecondaryFixture {
         let token = CollectionCancellation::default();
         let marker = format!("culprit_replication_{nonce}");
         let mut primary = Box::pin(Actor::open(
-            &Connector::new_in(culprit_core::ResolvedConnection::open(&primary_spec, engine).unwrap()).unwrap(),
+            &crate::wire::connector(culprit_core::ResolvedConnection::open(&primary_spec, engine).unwrap()).unwrap(),
             DATABASE,
             &marker,
             "fixture-recovery-control",
@@ -107,7 +106,7 @@ impl ReadableSecondaryFixture {
         .await
         .unwrap();
         let mut standby = Box::pin(Actor::open(
-            &Connector::new_in(culprit_core::ResolvedConnection::open(&standby_spec, engine).unwrap()).unwrap(),
+            &crate::wire::connector(culprit_core::ResolvedConnection::open(&standby_spec, engine).unwrap()).unwrap(),
             DATABASE,
             &marker,
             "fixture-recovery-control",
@@ -151,7 +150,8 @@ impl ReadableSecondaryFixture {
         let engine = roster.require(&engine_ids::POSTGRES).unwrap();
         case::require_active(&self.cancellation).unwrap();
         let connector =
-            Connector::new_in(culprit_core::ResolvedConnection::open(&self.specification, engine).unwrap()).unwrap();
+            crate::wire::connector(culprit_core::ResolvedConnection::open(&self.specification, engine).unwrap())
+                .unwrap();
         let timeout = Box::pin(crate::read::native_acceptance::timeout_confirmed(&connector)).await;
         case::require_active(&self.cancellation).unwrap();
         let cancellation = Box::pin(crate::read::native_acceptance::dropped_caller_confirmed(&connector)).await;
@@ -176,7 +176,8 @@ impl ReadableSecondaryFixture {
         self.standby.execute("SELECT pg_catalog.pg_stat_reset()").await.unwrap();
         self.initial_conflicts = self.conflicts().await;
         let connector =
-            Connector::new_in(culprit_core::ResolvedConnection::open(&self.specification, engine).unwrap()).unwrap();
+            crate::wire::connector(culprit_core::ResolvedConnection::open(&self.specification, engine).unwrap())
+                .unwrap();
         let marker = format!("culprit_replication_{}", super::owner());
         self.unrelated = Some(
             Box::pin(Actor::open(&connector, DATABASE, &marker, "fixture-unrelated-locks", &self.cancellation))
@@ -294,7 +295,8 @@ impl ReadableSecondaryFixture {
         let engine = roster.require(&engine_ids::POSTGRES).unwrap();
         case::require_active(&self.cancellation).unwrap();
         let connector =
-            Connector::new_in(culprit_core::ResolvedConnection::open(&self.specification, engine).unwrap()).unwrap();
+            crate::wire::connector(culprit_core::ResolvedConnection::open(&self.specification, engine).unwrap())
+                .unwrap();
         let mut io = ReadSession::new(
             connector,
             CollectionBudget {

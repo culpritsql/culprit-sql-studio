@@ -1,11 +1,9 @@
 use super::*;
-use culprit_core::{
-    ErrorDetail,
-    telemetry::{
-        CaptureIdentity, CollectionStop, DefinitionPayload, MAX_READ_TEMPLATES, PayloadUnavailable, REDACTION_VERSION,
-        ReadQueryMetrics, ReadWorkMetrics, digest,
-    },
+use culprit_core::telemetry::{
+    CaptureIdentity, CollectionStop, DefinitionPayload, MAX_READ_TEMPLATES, PayloadUnavailable, REDACTION_VERSION,
+    ReadQueryMetrics, ReadWorkMetrics, digest,
 };
+use culprit_model::ErrorDetail;
 
 fn metric(seed: &str, elapsed: f64) -> ReadQueryMetrics {
     ReadQueryMetrics {
@@ -239,7 +237,8 @@ fn valid_custom_source_credentials_and_paths_are_never_public_preview_authority(
 }
 
 fn native_evidence() -> SourceOverheadEvidence {
-    use culprit_core::{DatabaseIdentity, telemetry::*};
+    use culprit_core::telemetry::*;
+    use culprit_model::DatabaseIdentity;
     let mut input = evidence();
     input.engine = None;
     let context = NativeReadContext {

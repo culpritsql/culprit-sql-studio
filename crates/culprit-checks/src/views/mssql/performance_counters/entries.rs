@@ -1,5 +1,6 @@
 use super::*;
-use culprit_core::{PerformanceCounterAvailability, PerformanceCounterEntry, i18n, locate_error};
+use culprit_core::{PerformanceCounterAvailability, PerformanceCounterEntry};
+use culprit_model::{i18n, locate_error};
 
 pub(super) fn append(
     profile: &PerformanceCounterProfile,

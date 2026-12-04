@@ -1,9 +1,10 @@
 //! Tracked session allocations and independently observed statement context never establish an allocating query.
 use crate::views::{memory_participants, source_coverage};
 use culprit_core::{
-    Error, MemoryParticipantExplanation, MemoryParticipantsReport, Result, SourceOutcome, format, key, locate_error, t,
+    MemoryParticipantExplanation, MemoryParticipantsReport, SourceOutcome,
     telemetry::{MAX_SESSION_MEMORY_OBSERVATIONS, SessionMemoryObservation},
 };
+use culprit_model::{Error, Result, format, key, locate_error, t};
 use std::collections::BTreeSet;
 
 pub fn explain(

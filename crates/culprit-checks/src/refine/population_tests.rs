@@ -1,8 +1,9 @@
 use super::*;
 use culprit_core::{
     CheckEvidence, RuntimePopulation, RuntimePopulationCatalog, RuntimePopulationMembership, SourceOutcome,
-    SourceState, WorkloadKind, i18n::Message, telemetry::NativeIdentity,
+    SourceState, i18n::Message, telemetry::NativeIdentity,
 };
+use culprit_model::WorkloadKind;
 
 fn snapshot() -> Snapshot {
     let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();

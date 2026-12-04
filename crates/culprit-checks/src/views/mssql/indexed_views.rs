@@ -1,9 +1,10 @@
 //! One informational interpretation of current and independently authenticated original indexed-view catalogs.
 use super::table_catalog::MssqlCatalogEvidence;
 use culprit_core::{
-    IndexedViewIndexEntry, IndexedViewsReport, Result, SnapshotDraft as Snapshot, SourceOutcome, SourceState,
-    locate_error, source_id, t, telemetry::*,
+    IndexedViewIndexEntry, IndexedViewsReport, SnapshotDraft as Snapshot, SourceOutcome, SourceState, source_id,
+    telemetry::*,
 };
+use culprit_model::{Result, locate_error, t};
 const MAX_ENTRIES: usize = 64;
 const MAX_COLUMNS: usize = 32;
 

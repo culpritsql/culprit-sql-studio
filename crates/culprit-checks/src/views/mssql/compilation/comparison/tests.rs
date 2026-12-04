@@ -1,6 +1,7 @@
 use super::*;
 use crate::views::compilation::tests::{native, observation};
-use culprit_core::{DatabaseIdentity, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::DatabaseIdentity;
 
 mod elapsed_work;
 

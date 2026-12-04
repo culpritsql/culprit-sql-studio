@@ -23,6 +23,7 @@ use super::{SnapshotDraft, scan_request::RecordedScanRequest};
 
 mod catalog_rows;
 mod workload_rows;
+pub(crate) use workload_rows::join as join_workload;
 
 /// Native facts as received from one snapshot owner. Indexed companions address original row positions.
 #[derive(Clone, Debug, crate::EngineOwners)]

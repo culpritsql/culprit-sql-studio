@@ -1,10 +1,9 @@
 //! Index-set shape: indexes that overlap a better-used one, tables carrying many indexes under heavy writes, and tables
 //! read in full over and over. Every engine where the statistics exist.
 
-use culprit_core::{
-    Capability, Category, CheckInfo, Confidence, Finding, Fix, IndexStat, QueryStat, Severity,
-    SnapshotDraft as Snapshot, SubjectKind, Unit, format,
-};
+use culprit_core::{Finding, IndexStat, QueryStat, SnapshotDraft as Snapshot};
+use culprit_model::finding::{Category, CheckInfo, Confidence, SubjectKind};
+use culprit_model::{Capability, Fix, Severity, Unit, format};
 
 use crate::indexes::{backs_foreign_key, measured_writes, same_keys, scan_groups_in, too_new};
 use culprit_core::Check;

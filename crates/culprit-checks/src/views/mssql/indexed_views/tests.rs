@@ -1,5 +1,5 @@
 use super::*;
-use culprit_core::DatabaseIdentity;
+use culprit_model::DatabaseIdentity;
 fn view() -> MssqlIndexSnapshot {
     MssqlIndexSnapshot {
         parent_kind: MssqlIndexParentKind::IndexedView,

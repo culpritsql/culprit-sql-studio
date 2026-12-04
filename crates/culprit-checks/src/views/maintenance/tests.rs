@@ -1,5 +1,6 @@
 use super::*;
-use culprit_core::{MeasurementScope, SourceState};
+use culprit_core::SourceState;
+use culprit_model::MeasurementScope;
 
 pub(in crate::views) fn current(session: &str, sql: &str) -> ActivityObservation {
     ActivityObservation {

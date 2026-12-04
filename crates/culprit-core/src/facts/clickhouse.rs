@@ -60,7 +60,7 @@ impl ClickhouseFact {
 
     pub(crate) fn matches_sample_key(&self, key: &str) -> bool {
         match self {
-            Self::Observation(point) => point.identity().key().is_ok_and(|expected| expected == key),
+            Self::Observation(point) => identity_key(&point.identity()).is_ok_and(|expected| expected == key),
             Self::CurrentRequestWork(point) => point.key().is_ok_and(|expected| expected == key),
             Self::ClickHouseInvestigationScope { .. } => false,
         }
@@ -500,6 +500,30 @@ pub(super) fn native_failures_from_observations(
     Err(CollectionStop::InvalidPage.error())
 }
 
+/// Bind a declared native sample to the existing store discriminator and original row key.
+pub fn capture_observation(source: &str, point: ClickHouseObservation) -> crate::Result<Observation> {
+    if !point.is_valid() || point.source_name() != source {
+        return Err(CollectionStop::InvalidPage.error());
+    }
+    Ok(Observation::engine_sample(
+        source,
+        identity_key(&point.identity())?,
+        ObservationBody::Engine(EngineFact::Clickhouse(ClickhouseFact::Observation(Box::new(point)))),
+    ))
+}
+
+pub fn check_operational_capture(
+    source: &CollectionDescription,
+    records: &[TelemetryRecord],
+    roster: &crate::Roster,
+) -> crate::Result<()> {
+    crate::telemetry::check_capture(source, records, roster)
+}
+
+pub fn declared_partition(partition: &SourcePartition) -> culprit_protocol::SourcePartition {
+    crate::telemetry::protocol_partition(partition)
+}
+
 pub fn observations(snapshot: &Snapshot) -> impl Iterator<Item = &ClickHouseObservation> {
     snapshot.observations.iter().filter_map(|obs| match &obs.body {
         ObservationBody::Engine(EngineFact::Clickhouse(ClickhouseFact::Observation(point))) => Some(point.as_ref()),
@@ -514,16 +538,49 @@ pub fn observations_mut(snapshot: &mut Snapshot) -> impl Iterator<Item = &mut Cl
     })
 }
 
+pub fn scan_observation(point: ClickHouseObservation) -> Observation {
+    Observation::server(
+        "clickhouse",
+        ObservationBody::Engine(EngineFact::Clickhouse(ClickhouseFact::Observation(Box::new(point)))),
+    )
+}
+
 pub fn set_observations(snapshot: &mut Snapshot, points: Vec<ClickHouseObservation>) {
     snapshot.observations.retain(|obs| {
         !matches!(&obs.body, ObservationBody::Engine(EngineFact::Clickhouse(ClickhouseFact::Observation(_))))
     });
-    for point in points {
-        snapshot.observations.push(Observation::server(
-            "clickhouse",
-            ObservationBody::Engine(EngineFact::Clickhouse(ClickhouseFact::Observation(Box::new(point)))),
-        ));
+    snapshot.observations.extend(points.into_iter().map(scan_observation));
+}
+
+/// Bind each native distribution to the exact original query position at snapshot assembly.
+pub fn split_workload(
+    captured: Option<culprit_clickhouse_knowledge::evidence::CapturedWorkload>,
+) -> crate::Result<(Option<culprit_model::workload::Workload>, crate::WorkloadNative)> {
+    use crate::{QueryCostsNative, QueryNative, WorkloadNative};
+
+    let Some(captured) = captured else { return Ok((None, WorkloadNative::default())) };
+    let culprit_clickhouse_knowledge::evidence::CapturedWorkload { workload, mut resources } = captured;
+    let mut native = WorkloadNative::default();
+    let mut families = std::collections::BTreeSet::new();
+    for (position, query) in workload.queries.iter().enumerate() {
+        if !families.insert(query.id.as_str()) {
+            return Err(CollectionStop::InvalidPage.error());
+        }
+        if let Some(distribution) = resources.remove(&query.id) {
+            native.queries.insert(
+                position,
+                QueryNative {
+                    costs: Some(QueryCostsNative { clickhouse: Some(Box::new(distribution)), ..Default::default() }),
+                    ..Default::default()
+                },
+            );
+        }
     }
+    if !resources.is_empty() {
+        return Err(CollectionStop::InvalidPage.error());
+    }
+    native.validate(&workload)?;
+    Ok((Some(workload), native))
 }
 
 pub fn investigation_selection(focus: impl Into<Box<ClickHouseInvestigation>>) -> CollectionSelection {

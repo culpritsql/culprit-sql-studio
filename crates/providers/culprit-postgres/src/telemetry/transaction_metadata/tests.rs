@@ -433,7 +433,7 @@ async fn continuation_uses_the_same_native_reader_query_envelope_and_completed_o
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     let connector = {
         let owner = roster.require(&engine_ids::POSTGRES).unwrap();
-        Connector::new_in(
+        crate::wire::connector(
             culprit_core::ResolvedConnection::open(
                 &culprit_core::ConnectionSpec {
                     engine: Some(engine_ids::POSTGRES),

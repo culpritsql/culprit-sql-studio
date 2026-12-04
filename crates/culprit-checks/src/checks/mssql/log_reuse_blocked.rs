@@ -8,8 +8,10 @@ use super::kit;
 use crate::checks::signals::*;
 use crate::evidence::{Observation, Requirement as Evidence};
 use culprit_check_kit::{CheckDecl, Decision, Verdict, Words, evidence::Requirement};
+use culprit_core::FileScope;
 use culprit_core::operations::SpaceUsage;
-use culprit_core::{Actionability, FileScope, key, t};
+use culprit_model::finding::Actionability;
+use culprit_model::{key, t};
 
 const LOG_REUSE_WARNING_PERCENT: u32 = 75;
 const LOG_REUSE_HIGH_PERCENT: u32 = 85;

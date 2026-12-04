@@ -1,0 +1,451 @@
+use std::collections::BTreeSet;
+
+use culprit_model::{
+    DatabaseIdentity, EngineId, Error, ErrorCode, Roster, SourceContinuity, SourceOutcome, SourceState,
+    StateSourceCoverage, UtcInstant,
+    plan::{DefinitionPayload, PayloadUnavailable},
+};
+use culprit_protocol::{
+    CapturedRead, CollectionDescriptionFields, CollectionTarget, ObservationFrame, Sample, SourcePartition,
+};
+
+use super::*;
+use crate::{
+    evidence::*,
+    health::{self, DashboardStatus},
+};
+
+const FROM: &str = "2026-01-02T03:04:00.000000Z";
+const UNTIL: &str = "2026-01-02T03:04:02.000000Z";
+
+fn fixture() -> Identity {
+    Identity {
+        node: "node".into(),
+        database: "demo".into(),
+        database_uuid: "database-incarnation".into(),
+        server_uuid: "server-incarnation".into(),
+        uptime_s: 500,
+        version: "24.8.1".into(),
+        observed_at: "2026-01-02 03:04:00.000000".into(),
+        timezone: "UTC".into(),
+    }
+}
+
+fn roster() -> Roster {
+    Roster::new([&culprit_clickhouse_portable::PROFILE], &[]).unwrap()
+}
+
+fn saved(
+    target: CollectionTarget,
+    partition: SourcePartition,
+    scope: ReadScope,
+    source: &str,
+    rows: Vec<ClickHouseObservation>,
+    outcomes: Vec<StateSourceCoverage>,
+) -> CapturedRead<Operational> {
+    let rows = rows
+        .into_iter()
+        .map(|row| Sample {
+            source: SourceId::parse(row.source_name()).unwrap(),
+            key: identity_key(&row.identity()).unwrap(),
+            observed_at: UtcInstant::parse(FROM).unwrap(),
+            row,
+        })
+        .collect();
+    CapturedRead::<Operational> {
+        description: CollectionDescriptionFields {
+            target,
+            partition,
+            source: SourceId::parse(source).unwrap(),
+            observation: ObservationFrame::Snapshot {
+                observed_from: UtcInstant::parse(FROM).unwrap(),
+                observed_until: UtcInstant::parse(UNTIL).unwrap(),
+                records: outcomes.iter().map(|outcome| outcome.records).sum(),
+                sources: outcomes,
+            },
+            continuity: SourceContinuity::Unverified,
+            scope,
+        },
+        rows,
+        read_complete: true,
+    }
+}
+
+fn database_capture(point: ClickHouseObservation) -> CapturedRead<Operational> {
+    let outcome = StateSourceCoverage::collected(point.source_name().into(), 1);
+    saved(
+        fixture().target("db.example.test", 8443).into(),
+        SourcePartition::Target,
+        ReadScope::Database,
+        CLICKHOUSE_OPERATIONAL_SOURCE,
+        vec![point],
+        vec![outcome],
+    )
+}
+
+fn node_minute(minute: i64, cpu: Option<f64>) -> ClickHouseNodeMinute {
+    ClickHouseNodeMinute {
+        node: "node".into(),
+        database: "demo".into(),
+        minute,
+        quota_cpu_fraction: cpu,
+        host_cpu_fraction: None,
+        resident_bytes: None,
+        cgroup_headroom_bytes: None,
+        host_available_bytes: None,
+        replica_queue: None,
+        queued_merges: None,
+        cgroup_memory_limit_bytes: None,
+    }
+}
+
+fn replica(queue_size: u64) -> ClickHouseReplica {
+    ClickHouseReplica {
+        node: "node".into(),
+        database: "demo".into(),
+        table: "events".into(),
+        replica_name: "replica".into(),
+        is_readonly: 0,
+        is_session_expired: 0,
+        queue_size,
+        oldest_seconds: 0,
+        absolute_delay: 0,
+    }
+}
+
+#[test]
+fn inventory_and_recipes_are_derived_from_the_same_reads() {
+    let all: Vec<_> = sources().map(|source| source.name).collect();
+    assert_eq!(all.len(), 28);
+    assert_eq!(all.iter().collect::<BTreeSet<_>>().len(), all.len());
+    assert_eq!(&all[..4], ["tables", "columns", "workload", "system.query_log.timeline"]);
+    assert_eq!(all.last(), Some(&"system.query_log.families"));
+    assert_eq!(OBSERVATION_SOURCES.len(), 24);
+    assert!(OBSERVATION_SOURCES.iter().all(|(_, source)| all.contains(source)));
+    assert!(READS.iter().all(|read| read.source_id().is_ok() && read.budget().validate().is_ok()));
+    assert!(query_templates().all(|sql| sql.starts_with("/* culprit */")));
+    let recipes: Vec<_> = recipes().collect();
+    assert_eq!(
+        recipes.iter().map(|recipe| (recipe.id, recipe.version, recipe.budget.max_snapshot_rows)).collect::<Vec<_>>(),
+        [
+            ("clickhouse.operational", 4, 2048),
+            ("clickhouse.recorded-execution", 5, 273),
+            ("clickhouse.activity", 1, 128),
+            ("clickhouse.current-request-work", 1, 1),
+            ("clickhouse.node-health", 2, 19),
+        ]
+    );
+    let ordered: Vec<_> = recipes[0].reads().map(|read| read.source.name).collect();
+    assert_eq!(ordered.len(), 17);
+    assert_eq!(ordered[..16], scan_health_reads().map(|read| read.source.name).collect::<Vec<_>>());
+    assert_eq!(
+        &ordered[..5],
+        [
+            "system.asynchronous_metric_log",
+            "system.metric_log",
+            "system.disks",
+            "system.part_log.minutes",
+            "system.query_log.exceptions",
+        ]
+    );
+    assert_eq!(ordered.last(), Some(&source_id::CLICKHOUSE_QUERY_FAMILIES));
+}
+
+#[test]
+fn scan_opt_ins_do_not_switch_to_background_reads() {
+    // All seven requests are accounted for by the generic 0.15 backstop, not by ordinary ClickHouse reads.
+    assert!(SNAPSHOT_OPT_IN_SATISFYING_SOURCES.is_empty());
+    let recipes: Vec<_> = recipes().collect();
+    let node: Vec<_> = recipes[4].reads().map(|read| read.source.name).collect();
+    assert_eq!(node, ["system.asynchronous_metric_log", "system.metric_log.global-worker-queue"]);
+    assert_eq!(Tables::READ.target, Target::Database);
+    assert_eq!(RecordedExecution::READ.target, Target::RecordedRequest);
+}
+
+#[test]
+fn coverage_distinguishes_permission_denied_partial_and_completed_zero() {
+    let denied = Error::new(ErrorCode::PermissionDenied, culprit_model::message!("provider.clickhouse.response"));
+    let failure = Availability::settled_failure(culprit_protocol::SourceShutdown::Quiescent, &denied).unwrap();
+    let source = &Replicas::READ;
+    assert_eq!(failure.coverage(source).state, SourceState::Unavailable);
+    assert_eq!(failure.coverage(source).error_code, Some(ErrorCode::PermissionDenied));
+    assert!(Availability::settled_failure(culprit_protocol::SourceShutdown::Unconfirmed, &denied).is_none());
+    let empty = Availability::Observed { records: 0, complete: true }.coverage(source);
+    let partial = Availability::Observed { records: 0, complete: false }.coverage(source);
+    assert_eq!(empty.state, SourceState::Empty);
+    assert_eq!(partial.state, SourceState::Partial);
+    let outcome = |coverage: StateSourceCoverage| SourceOutcome {
+        source: SourceId::parse(&coverage.source).unwrap(),
+        state: coverage.state,
+        reason: None,
+    };
+    for (coverage, expected) in [
+        (empty, DashboardStatus::Info),
+        (partial, DashboardStatus::Unavailable),
+        (failure.coverage(source), DashboardStatus::Unavailable),
+    ] {
+        assert_eq!(health::dashboard_replication(&[], Some(&outcome(coverage)), "ClickHouse").status, expected);
+    }
+    let collected = outcome(Availability::Observed { records: 1, complete: true }.coverage(source));
+    let zero = ClickHouseObservation::Replica(replica(0));
+    let tile = health::dashboard_replication(&[zero], Some(&collected), "ClickHouse");
+    assert_eq!(tile.status, DashboardStatus::Info);
+    assert_eq!(
+        tile.headline,
+        culprit_model::t!("provider.clickhouse.replication.observed", replicas = "1", queued = "0")
+    );
+}
+
+#[test]
+fn valid_read_proves_owner_scope_and_closed_clock_before_meaning() {
+    let roster = roster();
+    let clock = fixture().clock().unwrap().timestamp();
+    let check = |read: &CapturedRead<Operational>| {
+        check_operational(read, &read.description.target, &read.description.partition, &roster).is_ok()
+    };
+    let mut read = database_capture(node_minute(clock - 60, Some(0.0)).into());
+    assert!(check(&read));
+    assert!(
+        check_operational(
+            &read,
+            &fixture().target("other.example.test", 8443).into(),
+            &SourcePartition::Target,
+            &roster
+        )
+        .is_err()
+    );
+    read.rows[0].row = node_minute(clock, Some(0.0)).into();
+    assert!(!check(&read));
+    let mut point = node_minute(clock - 60, None);
+    point.node = "other-node".into();
+    read.rows[0].row = point.into();
+    assert!(!check(&read));
+    read.rows[0].row = node_minute(clock - 60, None).into();
+    if let CollectionTarget::Database(target) = &mut read.description.target {
+        target.engine = EngineId::from_static("other");
+    }
+    assert!(!check(&read));
+}
+
+#[test]
+fn shared_node_requires_native_member_and_epoch() {
+    let roster = roster();
+    let owner = fixture();
+    let node = owner.node_identity();
+    let point = node_minute(owner.clock().unwrap().timestamp() - 60, Some(0.0));
+    let mut read = saved(
+        CollectionTarget::Shared(node.clone()),
+        SourcePartition::InstanceLocal { member: Some(node), epoch: Some("42".into()) },
+        ReadScope::Node,
+        CLICKHOUSE_NODE_SOURCE,
+        vec![point.into()],
+        vec![StateSourceCoverage::collected(source_id::CLICKHOUSE_NODE_MINUTES.into(), 1)],
+    );
+    assert!(check_operational(&read, &read.description.target, &read.description.partition, &roster).is_ok());
+    if let SourcePartition::InstanceLocal { epoch, .. } = &mut read.description.partition {
+        *epoch = None;
+    }
+    assert!(check_operational(&read, &read.description.target, &read.description.partition, &roster).is_err());
+}
+
+#[test]
+fn scan_checks_every_row_before_dropping_the_truncation_sentinel() {
+    let owner = fixture();
+    let baseline = replica(0);
+    let other = ClickHouseReplica { database: "other".into(), ..baseline.clone() };
+    assert!(finish_health(&Replicas::READ, vec![baseline.clone(), other], &owner, 1).is_err());
+    let (observations, complete) = finish_health(&Replicas::READ, vec![baseline.clone(), baseline], &owner, 1).unwrap();
+    assert_eq!(observations.len(), 1);
+    assert!(!complete);
+    let budget = CollectionBudget { page_bytes: 1024, ..Default::default() };
+    let too_large = vec![b' '; 1025];
+    assert_eq!(
+        decode_row::<Replicas>(&too_large, &budget).unwrap_err().detail,
+        CollectionStop::ByteLimit.error().detail
+    );
+}
+
+#[test]
+fn retained_families_require_one_population_and_unique_families() {
+    let family = |name| ClickHouseQueryFamily {
+        resources: None,
+        node: "node".into(),
+        database: "demo".into(),
+        family: String::from(name),
+        from: "2026-01-02T02:04:00.000000Z".into(),
+        until: FROM.into(),
+        first_seen: "2026-01-02T02:04:00.000000Z".into(),
+        last_seen: "2026-01-02T02:04:00.000000Z".into(),
+        population: ClickHousePopulation { executions: 2, elapsed_ms: 0, families: 2 },
+        sample: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
+        executions: 1,
+        failures: 0,
+        elapsed_ms: 0,
+        max_ms: 0,
+        rows_read: 0,
+        bytes_read: 0,
+        rows_returned: 0,
+    };
+    let first = family("1");
+    let other = family("2");
+    let check = |rows| {
+        let read = saved(
+            fixture().target("db.example.test", 8443).into(),
+            SourcePartition::Target,
+            ReadScope::Database,
+            CLICKHOUSE_OPERATIONAL_SOURCE,
+            rows,
+            vec![StateSourceCoverage::collected(source_id::CLICKHOUSE_QUERY_FAMILIES.into(), 2)],
+        );
+        check_operational(&read, &read.description.target, &read.description.partition, &roster()).is_ok()
+    };
+    assert!(check(vec![first.clone().into(), other.clone().into()]));
+    assert!(!check(vec![first.clone().into(), first.clone().into()]));
+    let different = ClickHouseQueryFamily {
+        population: ClickHousePopulation { executions: 3, ..other.population.clone() },
+        ..other
+    };
+    assert!(!check(vec![first.into(), different.into()]));
+}
+
+#[test]
+fn a_positive_fault_is_reported_despite_partial_coverage() {
+    let mut failed = replica(0);
+    failed.is_readonly = 1;
+    let points = [ClickHouseObservation::Replica(failed)];
+    let cases = health::cases(&points);
+    assert_eq!(cases.len(), 1);
+    assert_eq!(cases[0].incident(), ClickHouseIncident::ReplicaReadOnly);
+    let words = health::word(&cases[0], &points, None, |_| 45.0);
+    assert_eq!(words.severity, culprit_model::Severity::High);
+    assert_eq!(words.subject, health::Subject::Table);
+    assert_eq!(words.subject_name, "demo.events");
+    assert_eq!(words.score, 45.0);
+    assert_eq!(health::dashboard_health(Some((words.severity, &words.title)), |_| None).status, DashboardStatus::Bad);
+    assert_eq!(health::dashboard_replication(&points, None, "ClickHouse").status, DashboardStatus::Watch);
+    assert_eq!(health::dashboard_health(None, |_| Some(SourceState::Empty)).status, DashboardStatus::Info);
+}
+
+#[test]
+fn activity_witness_cannot_bind_a_reused_request_or_restarted_node() {
+    let before = fixture();
+    let after = Identity { observed_at: "2026-01-02 03:04:01.000000".into(), uptime_s: 501, ..before.clone() };
+    let clocks = ActivityClocks::read(&before, &after).unwrap();
+    let process = ProcessRow {
+        node: before.node.clone(),
+        database: before.database.clone(),
+        user: "reader".into(),
+        query_id: "query".into(),
+        elapsed_us: 45_000_000,
+        read_rows: 0,
+        read_bytes: 0,
+        written_rows: 0,
+        written_bytes: 0,
+        memory_bytes: None,
+        cpu_us: Some(0),
+    };
+    let point = process.activity(clocks.processes, UNTIL).unwrap();
+    assert!(point.is_valid());
+    let old_key = culprit_model::plan::digest(
+        &serde_json::to_vec(&(&point.actor, &point.statement_identity, &point.database, "session-database")).unwrap(),
+    );
+    assert_eq!(point.key().unwrap(), old_key);
+    assert_eq!(point.work.cpu_us.unwrap().get(), 0);
+    assert!(point.work.memory_bytes.is_none());
+    let repeated = ProcessRow { elapsed_us: 2_000_000, ..process };
+    let (binding, work) = repeated.focused(&point.actor, clocks.processes, UNTIL).unwrap();
+    assert_eq!(binding, CurrentRequestBinding::ParticipantChanged);
+    assert!(work.is_none());
+    let restarted = Identity { uptime_s: 1, ..after };
+    assert!(ActivityClocks::read(&before, &restarted).is_err());
+}
+
+#[test]
+fn the_recorded_request_must_match_its_typed_focus_before_it_is_interpreted() {
+    let roster = roster();
+    let target = fixture().target("db.example.test", 8443);
+    let focus = ClickHouseInvestigation {
+        target: target.clone(),
+        request: ClickHouseRequestIdentity {
+            node: "node".into(),
+            database: "demo".into(),
+            query_id: "query-1".into(),
+            started_us: 1_767_322_900_000_000,
+            ended_us: 1_767_322_900_010_000,
+        },
+        table: None,
+        earlier_request: None,
+    };
+    let point = ClickHouseExecution {
+        focus: focus.request.clone(),
+        tables: vec![],
+        endpoint: None,
+        family: "42".into(),
+        outcome: "QueryFinish".into(),
+        exception_code: 0,
+        query_duration_ms: 10,
+        read_rows: 0,
+        read_bytes: 0,
+        written_rows: 0,
+        written_bytes: 0,
+        memory_usage: 0,
+        profile: Default::default(),
+    };
+    let mut read = saved(
+        target.into(),
+        SourcePartition::Target,
+        ReadScope::RecordedRequest { focus: Box::new(focus) },
+        CLICKHOUSE_OPERATIONAL_SOURCE,
+        vec![point.clone().into()],
+        vec![StateSourceCoverage::collected(source_id::CLICKHOUSE_EXECUTION.into(), 1)],
+    );
+    let check = |read: &CapturedRead<Operational>| {
+        check_operational(read, &read.description.target, &read.description.partition, &roster).is_ok()
+    };
+    assert!(check(&read));
+    let mut other = point;
+    other.focus.query_id = "query-2".into();
+    read.rows[0].row = other.into();
+    read.rows[0].key = identity_key(&read.rows[0].row.identity()).unwrap();
+    assert!(!check(&read));
+}
+
+#[test]
+fn a_measured_zero_minute_is_present_without_proving_pressure() {
+    let last = fixture().clock().unwrap().timestamp();
+    let minutes =
+        |value| (1..=5).map(|minutes_back| node_minute(last - minutes_back * 60, value).into()).collect::<Vec<_>>();
+    assert!(ClickHouseNodePressure::latest(&minutes(Some(0.0)), last, 500).is_empty());
+    assert!(ClickHouseNodePressure::latest(&minutes(None), last, 500).is_empty());
+    let pressure = ClickHouseNodePressure::latest(&minutes(Some(0.95)), last, 500);
+    assert_eq!(pressure.len(), 1);
+    assert_eq!(pressure[0].incident(), Some(ClickHouseIncident::SustainedCpu));
+    // The node verdict may be shown on a shared-node panel, but never grades this database.
+    assert!(health::cases(&pressure).is_empty());
+    assert!(ClickHouseNodePressure::latest(&minutes(Some(0.95))[1..], last, 500).is_empty());
+    assert!(ClickHouseNodePressure::latest(&minutes(Some(0.95)), last, 60).is_empty());
+}
+
+#[test]
+fn worker_pool_requires_budget_and_a_full_window_in_the_current_lifetime() {
+    let owner = Identity { observed_at: "invalid clock".into(), ..fixture() };
+    let budget = CollectionBudget { max_queries: IDENTITY_READS + 1, max_snapshot_rows: 1, ..Default::default() };
+    assert!(matches!(
+        worker_pool_admission(&owner, &budget, 1).unwrap(),
+        WorkerPoolAdmission::Skipped(CollectionStop::QueryLimit)
+    ));
+    let budget = CollectionBudget { max_queries: IDENTITY_READS + 2, ..budget };
+    assert!(matches!(
+        worker_pool_admission(&owner, &budget, 1).unwrap(),
+        WorkerPoolAdmission::Skipped(CollectionStop::RowLimit)
+    ));
+    let restarted = Identity { uptime_s: 300, ..fixture() };
+    assert!(matches!(
+        worker_pool_admission(&restarted, &budget, 0).unwrap(),
+        WorkerPoolAdmission::Skipped(CollectionStop::SourceNotReady)
+    ));
+    assert!(matches!(
+        worker_pool_admission(&fixture(), &budget, 0).unwrap(),
+        WorkerPoolAdmission::Ready { until_minute, .. } if until_minute == fixture().clock().unwrap().timestamp()
+    ));
+}

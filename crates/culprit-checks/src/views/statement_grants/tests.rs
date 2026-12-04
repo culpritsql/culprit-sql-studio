@@ -1,9 +1,10 @@
 use super::*;
 use crate::statement_grant_fixture;
 use culprit_core::{
-    ErrorCode, source_id,
+    source_id,
     telemetry::{PayloadUnavailable, SourcePartition, StateSourceCoverage},
 };
+use culprit_model::ErrorCode;
 
 fn read() -> StatementGrantSnapshot {
     statement_grant_fixture::read(&crate::waits::snapshot_with(culprit_core::engine_ids::MSSQL))

@@ -1,9 +1,10 @@
 //! One pure interpretation of persisted catalog values. Each native partition retains its own state and owner.
 use super::table_catalog::MssqlCatalogEvidence;
 use culprit_core::{
-    IndexConfigurationEntry, IndexConfigurationField, IndexConfigurationReport, PartitionConfigurationEntry, Result,
-    SnapshotDraft as Snapshot, SourceOutcome, SourceState, format, key, locate_error, source_id, t, telemetry::*,
+    IndexConfigurationEntry, IndexConfigurationField, IndexConfigurationReport, PartitionConfigurationEntry,
+    SnapshotDraft as Snapshot, SourceOutcome, SourceState, source_id, telemetry::*,
 };
+use culprit_model::{Result, format, key, locate_error, t};
 const MAX_ENTRIES: usize = 64;
 const MAX_PARTITIONS: usize = 16;
 

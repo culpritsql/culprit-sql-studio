@@ -10,30 +10,7 @@ macro_rules! readable {
 }
 pub(crate) use readable;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Availability {
-    Unsupported,
-    Readable,
-    Unavailable,
-}
-
-impl Availability {
-    pub(crate) fn decode(row: &Rec, column: &str) -> Result<Self> {
-        match integer(row, column)? {
-            0 => Ok(Self::Unsupported),
-            1 => Ok(Self::Readable),
-            2 => Ok(Self::Unavailable),
-            _ => Err(crate::read::invalid_data()),
-        }
-    }
-    pub(crate) fn native_property(self) -> &'static str {
-        match self {
-            Self::Unsupported => "unsupported_native_version",
-            Self::Readable => "native_view_readable",
-            Self::Unavailable => "visibility_unverified",
-        }
-    }
-}
+pub(crate) use culprit_mssql_knowledge::query_store::variants::Availability;
 
 pub(crate) const COLUMNS: &str = concat!(
     ",v.query_variant_query_id AS family_variant_id,",

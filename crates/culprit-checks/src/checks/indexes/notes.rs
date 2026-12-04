@@ -2,7 +2,8 @@
 //! the app states the checks' evidence instead of judging the counters itself (`Summary::index_notes`,
 //! `Summary::foreign_key_indexes`).
 
-use culprit_core::{ForeignKeyIndex, IndexNote, IndexState, t};
+use culprit_core::{ForeignKeyIndex, IndexNote};
+use culprit_model::{IndexState, t};
 
 use super::*;
 

@@ -1,6 +1,6 @@
 //! Select native-source captures before counter identities, including genuine zero-row or incomplete endpoints.
 use super::*;
-use culprit_core::locate_error;
+use culprit_model::locate_error;
 pub(super) fn collect<'a>(
     originals: &'a [Original<'a>],
     report: &mut CommitPipelineReport,

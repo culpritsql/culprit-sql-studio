@@ -5,6 +5,7 @@ use culprit_core::{
 };
 use tokio_postgres::{Client, SimpleQueryMessage, SimpleQueryRow};
 
+use crate::connect::WireClient;
 use crate::read::{NativeReadFailure, NativeResult};
 
 /// Appended to every statement Culprit sends, so its own queries can be told apart in pg_stat_statements
@@ -75,11 +76,38 @@ impl Row {
     }
 }
 
-pub async fn query(client: &Client, sql: &str) -> Result<Vec<Row>> {
+impl culprit_postgres_family_knowledge::session::NativeRow for Row {
+    fn value(&self, column: &str) -> Option<Option<&str>> {
+        Row::value(self, column)
+    }
+}
+
+/// Low-level simple-query carrier. The production implementation owns wire decoration.
+#[async_trait::async_trait]
+pub trait SimpleQuery: Sync {
+    async fn send(&self, sql: &str) -> std::result::Result<tokio_postgres::SimpleQueryStream, tokio_postgres::Error>;
+}
+
+#[async_trait::async_trait]
+impl SimpleQuery for WireClient {
+    async fn send(&self, sql: &str) -> std::result::Result<tokio_postgres::SimpleQueryStream, tokio_postgres::Error> {
+        self.raw.simple_query_raw(&self.policy.sql(sql)).await
+    }
+}
+
+#[cfg(any(test, feature = "native-test-support"))]
+#[async_trait::async_trait]
+impl SimpleQuery for Client {
+    async fn send(&self, sql: &str) -> std::result::Result<tokio_postgres::SimpleQueryStream, tokio_postgres::Error> {
+        self.simple_query_raw(&tagged(sql)).await
+    }
+}
+
+pub async fn query(client: &impl SimpleQuery, sql: &str) -> Result<Vec<Row>> {
     checked_query(client, sql, culprit_core::limits::MAX_RESULT_ROWS).await
 }
 
-pub async fn checked_query(client: &Client, sql: &str, limit: usize) -> Result<Vec<Row>> {
+pub async fn checked_query(client: &impl SimpleQuery, sql: &str, limit: usize) -> Result<Vec<Row>> {
     let (rows, stopped) = bounded_rows(client, sql, limit).await.map_err(|failure| failure.error)?;
     if let Some(stopped) = stopped {
         return Err(stopped.error());
@@ -87,7 +115,7 @@ pub async fn checked_query(client: &Client, sql: &str, limit: usize) -> Result<V
     Ok(rows)
 }
 
-pub async fn checked_query_with_state(client: &Client, sql: &str, limit: usize) -> NativeResult<Vec<Row>> {
+pub async fn checked_query_with_state(client: &impl SimpleQuery, sql: &str, limit: usize) -> NativeResult<Vec<Row>> {
     let (rows, stopped) = bounded_rows(client, sql, limit).await?;
     if let Some(stopped) = stopped {
         return Err(stopped.error().into());
@@ -97,14 +125,34 @@ pub async fn checked_query_with_state(client: &Client, sql: &str, limit: usize) 
 
 /// Retain a bounded prefix of collector rows, draining completion and late errors after retention stops. The caller
 /// must record partial coverage when truncated; dropping rows never establishes absence or a complete catalog.
-pub async fn query_bounded(client: &Client, sql: &str, limit: usize) -> Result<(Vec<Row>, bool)> {
+pub async fn query_bounded(client: &impl SimpleQuery, sql: &str, limit: usize) -> Result<(Vec<Row>, bool)> {
     let (rows, stopped) = bounded_rows(client, sql, limit).await.map_err(|failure| failure.error)?;
     Ok((rows, stopped.is_some()))
 }
 
-async fn bounded_rows(client: &Client, sql: &str, limit: usize) -> NativeResult<(Vec<Row>, Option<CollectionStop>)> {
+async fn bounded_rows(
+    client: &impl SimpleQuery,
+    sql: &str,
+    limit: usize,
+) -> NativeResult<(Vec<Row>, Option<CollectionStop>)> {
+    let stream = client.send(sql).await.map_err(NativeReadFailure::from)?;
+    retain(stream, limit).await
+}
+
+pub(crate) async fn checked_query_decorated(client: &Client, sql: &str, limit: usize) -> Result<Vec<Row>> {
+    let stream = client.simple_query_raw(sql).await.map_err(crate::connect::map_error)?;
+    let (rows, stopped) = retain(stream, limit).await.map_err(|failure| failure.error)?;
+    match stopped {
+        Some(stop) => Err(stop.error()),
+        None => Ok(rows),
+    }
+}
+
+async fn retain(
+    stream: tokio_postgres::SimpleQueryStream,
+    limit: usize,
+) -> NativeResult<(Vec<Row>, Option<CollectionStop>)> {
     use futures_util::TryStreamExt;
-    let stream = client.simple_query_raw(&tagged(sql)).await.map_err(NativeReadFailure::from)?;
     tokio::pin!(stream);
     let mut budget = culprit_read::ReadBudget::new(limit.min(MAX_RESULT_ROWS), MAX_RESULT_BYTES);
     let mut rows = Vec::new();
@@ -125,20 +173,26 @@ async fn bounded_rows(client: &Client, sql: &str, limit: usize) -> NativeResult<
     Ok((rows, stopped))
 }
 
-pub async fn query_one(client: &Client, sql: &str) -> Result<Option<Row>> {
+pub async fn query_one(client: &impl SimpleQuery, sql: &str) -> Result<Option<Row>> {
     Ok(query(client, sql).await?.into_iter().next())
 }
 
 pub fn tagged(sql: &str) -> String {
-    // YSQL's QPM has its own supported opt-out; comments are inert on PostgreSQL. Keep TAG last so scans exclude Culprit's own statements.
-    format!("{sql}\n/* __YB_STAT_PLANS_SKIP */ {TAG}")
+    decorate(sql, None)
 }
 
-pub fn monitoring(sql: &str) -> String {
-    tagged(&format!(
-        "{sql}\n/* culprit:monitor */ /* culprit:template:{} */",
-        culprit_core::telemetry::digest(sql.as_bytes())
-    ))
+pub(crate) fn decorate(sql: &str, suffix: Option<&str>) -> String {
+    let body = sql.strip_suffix(TAG).map_or(sql, str::trim_end);
+    match suffix {
+        Some(suffix) if !body.ends_with(suffix) => format!("{body}\n{suffix} {TAG}"),
+        Some(_) => format!("{body} {TAG}"),
+        None if sql.ends_with(TAG) => sql.to_owned(),
+        None => format!("{body}\n{TAG}"),
+    }
+}
+
+pub(crate) fn monitoring(sql: &str) -> String {
+    format!("{sql}\n/* culprit:monitor */ /* culprit:template:{} */", culprit_core::telemetry::digest(sql.as_bytes()))
 }
 
 /// UTC ISO-8601 text for a timestamptz expression, matching the format other providers emit.

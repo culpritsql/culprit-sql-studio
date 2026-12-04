@@ -24,10 +24,7 @@ pub fn parsed_tls_verification(spec: &ConnectionSpec) -> culprit_core::Result<(b
     culprit_pgwire::connect::parsed_tls_verification(spec, &culprit_postgres_portable::PROFILE)
 }
 
-use crate::{
-    connect::Connector,
-    read::{NativeRead, QueryRead, ReadSession},
-};
+use crate::read::{NativeRead, QueryRead, ReadSession};
 use culprit_core::engine_ids;
 use culprit_core::{ConnectionSpec, telemetry::*};
 pub use maintenance::{
@@ -66,7 +63,7 @@ pub async fn specification(database: &str, budget: CollectionBudget) -> Connecti
     assert!(specification.port.is_some_and(|port| port >= 1024 && port != 5432));
     let owner = owner();
     let mut reader = ReadSession::new(
-        Connector::new_in(culprit_core::ResolvedConnection::open(&specification, engine).unwrap()).unwrap(),
+        crate::wire::connector(culprit_core::ResolvedConnection::open(&specification, engine).unwrap()).unwrap(),
         budget,
     );
     let result = reader

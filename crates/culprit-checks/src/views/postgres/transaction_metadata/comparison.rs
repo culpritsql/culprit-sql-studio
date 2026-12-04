@@ -1,9 +1,9 @@
 //! Retained points supply cluster-shared counters only. Actor and xmin context stays in the exact answer.
 use super::*;
 use culprit_core::{
-    CounterTransition, MAX_DERIVED_CAPTURES, MeasurementContext, MeasurementPeriod, MeasurementScope,
-    MeasurementSource, ResetMarker, locate_error,
+    CounterTransition, MAX_DERIVED_CAPTURES, MeasurementContext, MeasurementPeriod, MeasurementSource, ResetMarker,
 };
+use culprit_model::{MeasurementScope, locate_error};
 use std::collections::BTreeSet;
 
 /// Pure borrowed input; the caller authenticates capture/receipt/EOF through its existing read owner.

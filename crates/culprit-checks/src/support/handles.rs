@@ -2,7 +2,8 @@ use crate::plan_presentation::PlanInput;
 use culprit_core::dialect::GrammarProfile;
 use culprit_core::i18n::LabelPosition;
 use culprit_core::sql::{opaque_identifier_spans, tables_in_for_grammar};
-use culprit_core::{CheckPlans, Plan, QueryStat, SnapshotDraft as Snapshot, t};
+use culprit_core::{CheckPlans, Plan, QueryStat, SnapshotDraft as Snapshot};
+use culprit_model::t;
 
 /// Like the saved table relation lookup, with excluded plans following its text branch.
 pub(crate) fn check_queries_touching<'a, 'g, 'p>(

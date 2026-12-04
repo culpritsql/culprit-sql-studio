@@ -1,5 +1,5 @@
 use super::*;
-use culprit_core::locate_error;
+use culprit_model::locate_error;
 
 const STATEMENT_PREVIEW_CHARACTERS: usize = 512;
 type DefinitionIndex<'a> = BTreeMap<(u32, String), (&'a MssqlCachedPayload, &'a CompletedSpillReference)>;

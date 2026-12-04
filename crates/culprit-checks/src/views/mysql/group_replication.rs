@@ -1,9 +1,9 @@
 //! One interpreter for an authenticated observer's group view; no database/query cause or reset is inferred.
 use culprit_core::{
-    GroupReplicationOrigin, GroupReplicationReport, MeasurementScope, ReplicationEntry, ReplicationField,
-    ReplicationFieldGroup, ReplicationReference, Result, SourceOutcome, SourceState, format, locate_error, t,
-    telemetry::*,
+    GroupReplicationOrigin, GroupReplicationReport, ReplicationEntry, ReplicationField, ReplicationFieldGroup,
+    ReplicationReference, SourceOutcome, SourceState, telemetry::*,
 };
+use culprit_model::{MeasurementScope, Result, format, locate_error, t};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const MAX_GROUP_REPLICATION_ENTRIES: usize = 32;

@@ -249,7 +249,7 @@ mod tests {
         let roster = culprit_portable_roster::builtin_roster();
         let connector = {
             let owner = roster.require(&engine_ids::POSTGRES).unwrap();
-            Connector::new_in(
+            crate::wire::connector(
                 culprit_core::ResolvedConnection::open(
                     &ConnectionSpec {
                         engine: Some(engine_ids::POSTGRES),

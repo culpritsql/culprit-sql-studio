@@ -1,6 +1,7 @@
 use super::*;
 use crate::waits::snapshot_with;
-use culprit_core::{CleanupHolder, CleanupMechanism, MeasurementScope, TransactionActivity, source_id, telemetry::*};
+use culprit_core::{CleanupHolder, CleanupMechanism, TransactionActivity, source_id, telemetry::*};
+use culprit_model::MeasurementScope;
 use serde_json::json;
 
 fn snapshot() -> Snapshot {

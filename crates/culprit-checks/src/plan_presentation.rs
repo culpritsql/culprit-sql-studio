@@ -1,7 +1,8 @@
 //! Capture and presentation adapters for the built-in plan roster.
 
 use culprit_core::engines::PlanView;
-use culprit_core::{Plan, PlanNode, PlanPolicy, Result, Roster};
+use culprit_core::{Plan, PlanNode};
+use culprit_model::{PlanPolicy, Result, Roster};
 use culprit_plans::view::PlanViewContext;
 use culprit_portable_roster::{AnyNativePlan, ExtendedEventsBatch, PLAN_REGISTRATIONS};
 

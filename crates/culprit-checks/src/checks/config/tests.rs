@@ -1,7 +1,8 @@
 use super::*;
 use crate::postgres_settings_fixture::record_settings_acquisition;
 use crate::waits::snapshot_with;
-use culprit_core::{Pressure, Setting, Signal, SignalScope, SignalUnit, TableStorage, WaitStat};
+use culprit_core::{Pressure, Setting, Signal, SignalUnit, TableStorage, WaitStat};
+use culprit_model::SignalScope;
 use culprit_model::waits::WaitClass;
 
 fn set(s: &mut Snapshot, name: &str, value: &str) {

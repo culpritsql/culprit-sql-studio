@@ -1,4 +1,5 @@
 use super::*;
+use crate::sources;
 use culprit_core::operations::IndexUsageScope;
 use culprit_pgwire::{QueryRead, Row};
 use std::collections::VecDeque;
@@ -178,5 +179,23 @@ async fn a_local_projection_does_not_inherit_global_scope_from_an_old_snapshot_o
             .outcomes()
             .iter()
             .any(|source| source.source == sources::INDEX_USAGE.name && source.state == SourceState::Unavailable)
+    );
+}
+
+#[tokio::test]
+async fn a_duplicate_database_epoch_cannot_qualify_index_totals() {
+    let mut snapshot = snapshot();
+    let mut reader = reader(&snapshot);
+    let duplicate = reader.replies[1][0].clone();
+    reader.replies[1].push(duplicate);
+    let mut coverage = Coverage::default();
+    read(&mut reader, &probe(true), &mut snapshot, &mut coverage).await;
+    assert_eq!(reader.calls, 5);
+    assert_eq!(snapshot.index_usage_scope(), None);
+    assert!(
+        coverage
+            .outcomes()
+            .iter()
+            .any(|source| { source.source == sources::INDEX_USAGE.name && source.state == SourceState::Partial })
     );
 }

@@ -2,22 +2,9 @@
 //! SHOW reads native metadata/counters only. No FLUSH, configuration change or cluster-address collection.
 //! https://mariadb.com/docs/galera-cluster/reference/galera-cluster-status-variables
 use super::{instance, invalid, one, text};
-use crate::{
-    connect::Flavor,
-    read::QueryRead,
-    rows::Rec,
-    vars::{self, VariableSet},
-};
+use crate::{connect::Flavor, read::QueryRead, rows::Rec};
 use culprit_core::{Error, ErrorCode, Result, operations::ClusterHealth, telemetry::*};
-use std::collections::BTreeMap;
-
-const SCAN_FIELDS: [&str; 5] = [
-    "wsrep_ready",
-    "wsrep_connected",
-    "wsrep_cluster_status",
-    "wsrep_local_state_comment",
-    "wsrep_flow_control_paused",
-];
+use culprit_mysql_knowledge::galera::{GaleraRead, Status as DeclaredStatus, flag};
 
 #[derive(Clone, Debug)]
 pub(crate) struct Context {
@@ -30,7 +17,14 @@ impl Context {
     }
 }
 pub(crate) fn supported(flavor: Flavor, version: &str) -> bool {
-    flavor == Flavor::Mariadb && super::local_context::has_mariadb_uid(version)
+    use culprit_mysql_knowledge::reads::{Availability, AvailabilityRule, ServerFeatures};
+    AvailabilityRule::Galera.available(ServerFeatures {
+        flavor: flavor.declaration(),
+        version,
+        performance_schema: false,
+        slow_log_table: false,
+        quantile_columns: false,
+    }) == Availability::Available
 }
 pub(crate) fn unsupported() -> Error {
     Error::new(ErrorCode::Unsupported, culprit_core::message!("provider.mysql.galera.unsupported"))
@@ -59,109 +53,72 @@ pub(crate) async fn context(reader: &mut impl QueryRead) -> Result<Context> {
     Ok(Context { instance, metadata })
 }
 
-pub(crate) struct Status {
-    values: BTreeMap<String, Option<String>>,
-}
+pub(crate) struct Status(DeclaredStatus);
+
 impl Status {
-    fn decode(rows: Vec<Rec>, expected: &[&str]) -> Result<Self> {
-        if rows.len() > expected.len() {
-            return Err(CollectionStop::RowLimit.error());
-        }
-        let mut values = BTreeMap::new();
-        for row in rows {
-            let name = text(&row, "variable_name")?.to_ascii_lowercase();
-            if !expected.contains(&name.as_str()) || values.insert(name, row.native_text("value")?).is_some() {
-                return Err(invalid());
-            }
-        }
-        Ok(Self { values })
+    fn decode(rows: Vec<Rec>, read: GaleraRead) -> Result<Self> {
+        DeclaredStatus::decode(
+            read,
+            rows.into_iter().map(|row| Ok((text(&row, "variable_name")?, row.native_text("value")?))),
+        )
+        .map(Self)
     }
-    fn text(&self, name: &str) -> Option<&str> {
-        self.values.get(name).and_then(|value| value.as_deref())
-    }
-    fn flag(&self, name: &str) -> Result<Option<bool>> {
-        flag(self.text(name))
-    }
-    fn count(&self, name: &str) -> Result<Option<String>> {
-        self.text(name).map(|value| value.parse::<u64>().map(|n| n.to_string()).map_err(|_| invalid())).transpose()
-    }
-    fn state(&self) -> Result<Option<String>> {
-        self.text("wsrep_local_state")
-            .map(|value| value.parse::<i64>().map(|n| n.to_string()).map_err(|_| invalid()))
-            .transpose()
-    }
-    fn uuid(&self, name: &str) -> Option<String> {
-        self.text(name).map(str::to_owned)
-    }
-    fn fraction(&self) -> Result<Option<String>> {
-        self.text("wsrep_flow_control_paused")
-            .map(|value| {
-                value
-                    .parse::<f64>()
-                    .ok()
-                    .filter(|n| n.is_finite() && (0.0..=1.0).contains(n))
-                    .filter(|_| value.len() <= 64 && value.trim() == value)
-                    .map(|_| value.to_owned())
-                    .ok_or_else(invalid)
-            })
-            .transpose()
-    }
+
     pub(crate) fn point(&self, from: &str, until: &str) -> Result<MariadbGaleraPoint> {
+        let row = self.0.row()?;
+        let details = row.selected.ok_or_else(invalid)?;
         let point = MariadbGaleraPoint {
             observed_from: from.into(),
             observed_until: until.into(),
-            available_variables: self.values.keys().cloned().collect(),
-            ready: self.flag("wsrep_ready")?,
-            connected: self.flag("wsrep_connected")?,
-            component_status: self.text("wsrep_cluster_status").map(str::to_owned),
-            local_state: self.state()?,
-            local_state_comment: self.text("wsrep_local_state_comment").map(str::to_owned),
-            cluster_size: self.count("wsrep_cluster_size")?,
-            cluster_state_uuid: self.uuid("wsrep_cluster_state_uuid"),
-            local_state_uuid: self.uuid("wsrep_local_state_uuid"),
-            node_uuid: self.uuid("wsrep_gcomm_uuid"),
-            receive_queue: self.count("wsrep_local_recv_queue")?,
-            send_queue: self.count("wsrep_local_send_queue")?,
-            certification_failures: self.count("wsrep_local_cert_failures")?,
-            applier_aborts: self.count("wsrep_local_bf_aborts")?,
-            replays: self.count("wsrep_local_replays")?,
-            local_commits: self.count("wsrep_local_commits")?,
-            paused_fraction: self.fraction()?,
-            paused_nanoseconds: self.count("wsrep_flow_control_paused_ns")?,
+            available_variables: details.available_variables,
+            ready: row.ready,
+            connected: row.connected,
+            component_status: details.component_status,
+            local_state: details.local_state_code,
+            local_state_comment: row.local_state,
+            cluster_size: details.cluster_size,
+            cluster_state_uuid: details.cluster_state_uuid,
+            local_state_uuid: details.local_state_uuid,
+            node_uuid: details.node_uuid,
+            receive_queue: details.receive_queue,
+            send_queue: details.send_queue,
+            certification_failures: details.certification_failures,
+            applier_aborts: details.applier_aborts,
+            replays: details.replays,
+            local_commits: details.local_commits,
+            paused_fraction: details.paused_fraction,
+            paused_nanoseconds: details.paused_nanoseconds,
         };
         point.is_valid().then_some(point).ok_or_else(invalid)
     }
+
     pub(crate) fn is_empty(&self) -> bool {
-        self.values.is_empty()
+        self.0.is_empty()
     }
+
     pub(crate) fn complete(&self) -> bool {
-        self.values.len() == MARIADB_GALERA_FIELDS.len()
+        self.0.complete()
     }
 }
-fn flag(value: Option<&str>) -> Result<Option<bool>> {
-    value
-        .map(|value| match value.to_ascii_uppercase().as_str() {
-            "ON" | "1" | "TRUE" => Ok(true),
-            "OFF" | "0" | "FALSE" => Ok(false),
-            _ => Err(invalid()),
-        })
-        .transpose()
+
+async fn status(reader: &mut impl QueryRead, read: GaleraRead) -> Result<Status> {
+    Status::decode(reader.read(&read.query(), vec![], read.fields().len() + 1).await?, read)
 }
-async fn status(reader: &mut impl QueryRead, names: &[&str]) -> Result<Status> {
-    Status::decode(vars::records(reader, VariableSet::Status, names).await?, names)
-}
+
 pub(crate) async fn capture_status(reader: &mut impl QueryRead) -> Result<Status> {
-    status(reader, &MARIADB_GALERA_FIELDS).await
+    status(reader, GaleraRead::Selected).await
 }
+
 pub(crate) async fn scan(reader: &mut impl QueryRead) -> Result<ClusterHealth> {
-    let status = status(reader, &SCAN_FIELDS).await?;
+    let row = status(reader, GaleraRead::Scan).await?.0.row()?;
     Ok(ClusterHealth {
-        ready: status.flag("wsrep_ready")?,
-        connected: status.flag("wsrep_connected")?,
-        primary_component: status.text("wsrep_cluster_status").map(|value| value.eq_ignore_ascii_case("Primary")),
-        local_state: status.text("wsrep_local_state_comment").map(str::to_owned),
-        flow_control_paused: status.fraction()?.map(|value| value.parse().map_err(|_| invalid())).transpose()?,
+        ready: row.ready,
+        connected: row.connected,
+        primary_component: row.primary_component,
+        local_state: row.local_state,
+        flow_control_paused: row.flow_control_paused,
     })
 }
+
 #[cfg(test)]
 pub(crate) mod tests;

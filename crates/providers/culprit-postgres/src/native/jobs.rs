@@ -176,7 +176,7 @@ async fn read_runs<R: QueryRead>(
     if limit == 0 {
         return Ok(exhausted(TIMESCALE_JOB_RUNS_SOURCE));
     }
-    let mut rows = reader.query(&sql::runs(view, &catalog.window, limit + 1), limit as usize + 1).await?;
+    let mut rows = reader.query(&sql::runs(view, &catalog.window, limit + 1)?, limit as usize + 1).await?;
     let truncated = rows.len() > limit as usize;
     rows.truncate(limit as usize);
     let count = rows.len() as u32;

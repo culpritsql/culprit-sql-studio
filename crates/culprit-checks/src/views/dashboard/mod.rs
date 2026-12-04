@@ -7,10 +7,11 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use culprit_core::{
-    Capability, Dashboard, DashboardSignalSlot, Finding, ItemKind, LiveState, Profile, QueryStat, Report, ServerInfo,
-    Severity, Signal, SignalStatus, SignalUnit, SnapshotDraft as Snapshot, Tile, TileItem, TileKey, TileMetric,
-    TileStatus, WaitScope, Workload, format, t,
+    Dashboard, Finding, ItemKind, LiveState, QueryStat, Report, Signal, SignalStatus, SignalUnit,
+    SnapshotDraft as Snapshot, Tile, TileItem, TileKey, TileMetric, TileStatus, Workload,
 };
+use culprit_model::finding::DashboardSignalSlot;
+use culprit_model::{Capability, Profile, ServerInfo, Severity, WaitScope, format, t};
 
 use crate::support::{app_queries_with_profile, query_handle, statement_handle, top_findings_share, window_phrase};
 

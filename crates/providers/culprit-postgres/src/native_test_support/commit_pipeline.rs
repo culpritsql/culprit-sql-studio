@@ -1,6 +1,6 @@
 //! Disposable PostgreSQL 18 comparable commit-batching workload helper; keeps `tokio_postgres` inside `culprit-postgres-provider`.
 use super::{owner, specification};
-use crate::{connect::Connector, rows::quote_ident};
+use crate::rows::quote_ident;
 use culprit_core::{ConnectionSpec, telemetry::*};
 use std::time::Duration;
 use tokio_postgres::Client;
@@ -21,9 +21,12 @@ impl CommitPipelineFixture {
         let database = std::env::var("CULPRIT_PREVIEW_PG_DATABASE").unwrap();
         let specification = Box::pin(specification(&database, CollectionBudget::default())).await;
         let connector =
-            Connector::new_in(culprit_core::ResolvedConnection::open(&specification, engine).unwrap()).unwrap();
-        let admin =
-            tokio::time::timeout(CONTROL_TIMEOUT, connector.connect_unconfigured()).await.unwrap().unwrap().client;
+            crate::wire::connector(culprit_core::ResolvedConnection::open(&specification, engine).unwrap()).unwrap();
+        let admin = tokio::time::timeout(CONTROL_TIMEOUT, connector.connect_unconfigured())
+            .await
+            .unwrap()
+            .unwrap()
+            .into_fixture_client();
         let schema = format!("culprit_commit_{}", owner());
         admin.execute("/* culprit */ ALTER SYSTEM SET wal_sync_method = 'fdatasync'", &[]).await.unwrap();
         admin

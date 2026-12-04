@@ -7,7 +7,7 @@ use crate::checks::indexes::diagnosis::{
 use crate::checks::indexes::wording::CounterPeriod;
 use crate::evidence::Requirement as Evidence;
 use culprit_check_kit::{Applicability, CheckDecl, Decision, ScoreBasis, Words};
-use culprit_core::t;
+use culprit_model::t;
 
 pub fn overlapping_index_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     let culprit_core::CheckEngines::Admitted(roster) = engines;

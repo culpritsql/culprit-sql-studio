@@ -93,6 +93,8 @@ async fn one_fixed_status_read_keeps_exact_gauges_totals_native_null_and_missing
     assert!(!status.complete());
     assert_eq!(reader.queries.len(), 1);
     let (sql, parameters, bound) = &reader.queries[0];
+    assert_eq!(GaleraRead::Selected.fields(), &MARIADB_GALERA_FIELDS);
+    assert_eq!(sql, &culprit_mysql_knowledge::operations::galera_status_query());
     assert!(sql.starts_with("SHOW GLOBAL STATUS WHERE Variable_name IN ("));
     assert!(parameters.is_empty());
     assert_eq!(*bound, 18);
@@ -118,21 +120,21 @@ fn duplicate_unexpected_malformed_fraction_negative_and_overflow_status_do_not_p
         ("wsrep_local_state", "not-a-native-code"),
     ] {
         let rows = vec![Rec::from_values(vec![("variable_name", Value::from(name)), ("value", Value::from(value))])];
-        let status = Status::decode(rows, &MARIADB_GALERA_FIELDS).unwrap();
+        let status = Status::decode(rows, GaleraRead::Selected).unwrap();
         assert!(status.point("2026-11-13T10:00:00Z", "2026-11-13T10:00:01Z").is_err(), "{name}:{value}");
     }
     for name in ["wsrep_ready", "foreign"] {
         let rows = (0..2)
             .map(|_| Rec::from_values(vec![("variable_name", Value::from(name)), ("value", Value::from("ON"))]))
             .collect();
-        assert!(Status::decode(rows, &MARIADB_GALERA_FIELDS).is_err());
+        assert!(Status::decode(rows, GaleraRead::Selected).is_err());
     }
 }
 #[tokio::test]
 async fn ordinary_scan_reuses_the_decoder_without_widening_its_five_variable_read() {
     let rows = status_rows()
         .into_iter()
-        .filter(|row| SCAN_FIELDS.contains(&row.text("variable_name").unwrap().as_str()))
+        .filter(|row| GaleraRead::Scan.fields().contains(&row.text("variable_name").unwrap().as_str()))
         .collect();
     let mut reader = Read::with(vec![Ok(rows)]);
     let scan = super::scan(&mut reader).await.unwrap();

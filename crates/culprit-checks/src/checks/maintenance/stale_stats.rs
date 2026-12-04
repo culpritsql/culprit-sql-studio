@@ -9,11 +9,12 @@ use culprit_check_kit::{
     Applicability, CheckDecl, Decision, Diagnosis, Evidence, ImpactEvidence, Scan, ScoreBasis, Verdict, Wording, Words,
     evidence::Requirement,
 };
-use culprit_core::{QueryStat, key, t};
+use culprit_core::QueryStat;
 use culprit_model::{
     CheckId, FindingFacts, Result,
     finding::{Actionability, FindingRole, Subject},
 };
+use culprit_model::{key, t};
 
 static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut decl = CheckDecl::new(CheckId::parse("stale-stats").expect("a valid check id"), Category::Maintenance);

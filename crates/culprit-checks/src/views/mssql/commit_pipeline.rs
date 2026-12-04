@@ -1,9 +1,9 @@
 use culprit_core::{
     CommitPipelineFact, CommitPipelineOriginal, FileKind,
     facts::{EngineFact, MssqlFact},
-    t,
     telemetry::{FileIoCounters, MssqlCleanupTransaction},
 };
+use culprit_model::t;
 
 pub(crate) fn commit_fact(
     origin: CommitPipelineOriginal,

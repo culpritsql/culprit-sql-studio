@@ -4,7 +4,13 @@ members = [
     "crates/culprit-*",
     "crates/culprit-model/engine-owners-derive",
     "crates/providers/culprit-*",
-    "crates/engines/*/knowledge",
+    "crates/engines/clickhouse/knowledge",
+    "crates/engines/mssql/knowledge",
+    "crates/engines/mysql/knowledge",
+    "crates/engines/postgres/knowledge",
+    "crates/engines/postgres-family/knowledge",
+    "crates/engines/sqlite/knowledge",
+    "crates/engines/yugabyte/knowledge",
     "crates/engines/*/portable",
     "crates/telemetry/culprit-*",
     "crates/recovery/culprit-*",
@@ -16,7 +22,13 @@ default-members = [
     "crates/engines/*/portable",
     "crates/culprit-*",
     "crates/providers/culprit-*",
-    "crates/engines/*/knowledge",
+    "crates/engines/clickhouse/knowledge",
+    "crates/engines/mssql/knowledge",
+    "crates/engines/mysql/knowledge",
+    "crates/engines/postgres/knowledge",
+    "crates/engines/postgres-family/knowledge",
+    "crates/engines/sqlite/knowledge",
+    "crates/engines/yugabyte/knowledge",
     "crates/telemetry/culprit-*",
     "crates/recovery/culprit-*",
     "crates/authentication/culprit-*",
@@ -53,7 +65,13 @@ culprit-evidence = { path = "crates/culprit-evidence" }
 culprit-synthesis = { path = "crates/culprit-synthesis" }
 culprit-warehouse = { path = "crates/culprit-warehouse", default-features = false }
 culprit-checks = { path = "crates/culprit-checks" }
+culprit-clickhouse-knowledge = { path = "crates/engines/clickhouse/knowledge" }
 culprit-mssql = { path = "crates/engines/mssql/knowledge" }
+culprit-mysql-knowledge = { path = "crates/engines/mysql/knowledge" }
+culprit-postgres-knowledge = { path = "crates/engines/postgres/knowledge" }
+culprit-postgres-family-knowledge = { path = "crates/engines/postgres-family/knowledge" }
+culprit-sqlite-knowledge = { path = "crates/engines/sqlite/knowledge" }
+culprit-yugabyte-knowledge = { path = "crates/engines/yugabyte/knowledge" }
 culprit-mssql-provider = { path = "crates/providers/culprit-mssql" }
 culprit-pgwire = { path = "crates/culprit-pgwire" }
 culprit-postgres-provider = { path = "crates/providers/culprit-postgres" }

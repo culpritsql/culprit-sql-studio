@@ -1,0 +1,64 @@
+//! Query Store reads use one native options and interval declaration.
+
+pub mod compilation;
+pub mod intervals;
+mod mode;
+pub mod options;
+pub mod periods;
+pub mod sql;
+pub mod timeline;
+pub mod variants;
+pub use mode::QueryStoreReadMode;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WaitCapture {
+    Enabled,
+    Disabled,
+}
+
+impl WaitCapture {
+    pub fn decode(row: &crate::row::NativeRow) -> culprit_model::Result<Self> {
+        use crate::row::{invalid_data, text};
+        match text(row, "wait_stats_capture_mode_desc")?.as_str() {
+            "ON" => Ok(Self::Enabled),
+            "OFF" => Ok(Self::Disabled),
+            _ => Err(invalid_data()),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WindowVerification {
+    Unchanged,
+    RuntimePopulationChanged,
+    WaitCaptureChanged,
+}
+
+pub const fn verify_window_state(retained: bool, wait_capture_changed: bool) -> WindowVerification {
+    if !retained {
+        WindowVerification::RuntimePopulationChanged
+    } else if wait_capture_changed {
+        WindowVerification::WaitCaptureChanged
+    } else {
+        WindowVerification::Unchanged
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::row::{NativeRow, Val};
+
+    #[test]
+    fn disabling_wait_capture_does_not_invalidate_the_runtime_population() {
+        let read = |state: &str| {
+            WaitCapture::decode(&NativeRow::of(&[("wait_stats_capture_mode_desc", Val::Text(state.into()))]))
+        };
+        let before = read("ON").unwrap();
+        let after = read("OFF").unwrap();
+        assert_eq!(verify_window_state(true, before != after), WindowVerification::WaitCaptureChanged);
+        assert_eq!(verify_window_state(false, before != after), WindowVerification::RuntimePopulationChanged);
+        assert_eq!(verify_window_state(true, before == after), WindowVerification::Unchanged);
+        assert!(read("on").is_err());
+    }
+}

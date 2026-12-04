@@ -7,7 +7,7 @@ use crate::checks::indexes::diagnosis::{IndexCase, IndexDecision, IndexMetric, i
 use crate::evidence::Requirement as Evidence;
 use culprit_check_kit::{Applicability, CheckDecl, Decision, Words};
 use culprit_check_kit::{Tense, Wording};
-use culprit_core::t;
+use culprit_model::t;
 
 pub fn filtered_scan_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     let culprit_core::CheckEngines::Admitted(roster) = engines;

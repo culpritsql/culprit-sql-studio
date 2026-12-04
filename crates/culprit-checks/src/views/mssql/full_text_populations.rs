@@ -1,8 +1,9 @@
 //! One interpretation of the exact original runtime roster. Empty/partial rows never establish index health.
 use culprit_core::{
-    FullTextPopulationEntry, FullTextPopulationOrigin, FullTextPopulationReport, Metric, Result, SourceOutcome,
-    SourceState, format, locate_error, t, telemetry::*,
+    FullTextPopulationEntry, FullTextPopulationOrigin, FullTextPopulationReport, SourceOutcome, SourceState,
+    telemetry::*,
 };
+use culprit_model::{Metric, Result, format, locate_error, t};
 use std::collections::BTreeSet;
 
 pub struct FullTextPopulationEvidence<'a> {

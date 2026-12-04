@@ -1,5 +1,6 @@
 use super::grade_on_evidence;
-use culprit_core::{MeasurementScope, Pressure, Signal, SignalScope, SignalStatus, SignalUnit};
+use culprit_core::{Pressure, Signal, SignalStatus, SignalUnit};
+use culprit_model::{MeasurementScope, SignalScope};
 
 #[test]
 fn scoped_pressure_labels_keep_sampled_native_labels_and_qualified_source_labels() {

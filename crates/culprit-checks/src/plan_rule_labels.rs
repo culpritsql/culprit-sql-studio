@@ -1,5 +1,6 @@
 //! Display labels for typed plan rule results used in findings.
-use culprit_core::{PlanRuleId, catalog_key, i18n};
+use culprit_model::plan::PlanRuleId;
+use culprit_model::{catalog_key, i18n};
 
 const LABELS: &[(PlanRuleId, i18n::CatalogKey<'static>)] = &[
     (PlanRuleId::from_static("deep-pagination"), catalog_key!("insight.deep_pagination.rule")),

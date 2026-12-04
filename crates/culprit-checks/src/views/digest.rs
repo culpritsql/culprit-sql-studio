@@ -5,8 +5,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use culprit_core::{
     CheckPlans, CleanupKind, DeadlockPattern, Digest, DigestChanges, DigestCounts, DigestDay, DigestDeadlockPattern,
     DigestDeadlocks, DigestFinding, DigestIndexAdvice, DigestIndexCreate, DigestIndexDrop, DigestTopQuery,
-    EngineAccess, Environment, Finding, Profile, Report, Severity, SubjectKind, Workload, format, t,
+    EngineAccess, Finding, Report, Workload,
 };
+use culprit_model::finding::SubjectKind;
+use culprit_model::{Environment, Profile, Severity, format, t};
 
 pub fn digest_in(
     report: &Report,

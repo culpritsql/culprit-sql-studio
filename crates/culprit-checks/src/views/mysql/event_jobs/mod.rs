@@ -1,13 +1,13 @@
 use crate::views::jobs::executions::{JobsReadDescriptor, reference};
 use crate::views::jobs::{invalid, outcome};
 use culprit_core::{
-    Error, JobAcquisitionReference, JobEntry, JobEntryKind, JobExecution, JobExecutionDiagnostics,
-    JobExecutionIdentity, JobExecutionLabel, JobExecutionLabelOrigin, JobExecutionPlacement, JobExecutionProjection,
-    JobExecutionStatus, JobExecutionTime, JobsReport, MAX_JOB_EXECUTION_ENTRIES, Metric, Result, SourceState,
+    JobAcquisitionReference, JobEntry, JobEntryKind, JobExecution, JobExecutionDiagnostics, JobExecutionIdentity,
+    JobExecutionLabel, JobExecutionLabelOrigin, JobExecutionPlacement, JobExecutionProjection, JobExecutionStatus,
+    JobExecutionTime, JobsReport, MAX_JOB_EXECUTION_ENTRIES, SourceState,
     facts::{EngineFact, MysqlFact},
-    locate_error, t,
     telemetry::*,
 };
+use culprit_model::{Error, Result, locate_error, t};
 
 pub(crate) mod executions;
 pub(crate) mod mysql_events;
@@ -43,9 +43,10 @@ pub(crate) fn try_explain(
     fact: &EngineFact,
     max_entries: usize,
     executions: &JobExecutionProjection,
+    access: culprit_core::EngineAccess,
 ) -> Option<Result<JobsReport>> {
     let EngineFact::Mysql(MysqlFact::ScheduledEvents { snapshot, read_complete }) = fact else {
         return None;
     };
-    Some(mysql_events::explain(snapshot, *read_complete, max_entries, executions.clone()))
+    Some(mysql_events::explain(snapshot, *read_complete, max_entries, executions.clone(), access))
 }

@@ -1,8 +1,9 @@
 use super::*;
 use culprit_core::{
-    Category, CheckEngines, CheckInfo, CheckPlans, EngineAccess, StatementGrantReference,
+    CheckEngines, CheckPlans, EngineAccess, StatementGrantReference,
     telemetry::{CachedStatementIdentity, CaptureIdentity},
 };
+use culprit_model::finding::{Category, CheckInfo};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 struct FixedFinding(Finding);

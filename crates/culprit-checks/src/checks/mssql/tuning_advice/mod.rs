@@ -4,7 +4,8 @@ use crate::checks::tuning::scope::{PlanCommand, plan_command};
 use crate::checks::tuning::*;
 use crate::evidence::Requirement as Evidence;
 use culprit_check_kit::{CheckDecl, Decision, ScoreBasis, Verdict, Words, evidence::Requirement};
-use culprit_core::{AutomaticTuningOption, EngineAccess, QueryHint, t};
+use culprit_core::{AutomaticTuningOption, EngineAccess, QueryHint};
+use culprit_model::t;
 use std::sync::LazyLock;
 
 use super::kit;

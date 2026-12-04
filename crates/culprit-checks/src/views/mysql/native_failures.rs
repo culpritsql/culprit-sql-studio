@@ -2,9 +2,9 @@
 use crate::views::native_failures::{NativeFailureDescriptor, explanation_entry, unclassified_texts};
 use culprit_core::{
     facts::{EngineFact, MysqlFact},
-    t,
     telemetry::MysqlErrorLogObservation,
 };
+use culprit_model::t;
 
 pub(crate) fn descriptor(fact: &EngineFact) -> Option<NativeFailureDescriptor<'_>> {
     let EngineFact::Mysql(MysqlFact::ErrorLog(evidence)) = fact else {

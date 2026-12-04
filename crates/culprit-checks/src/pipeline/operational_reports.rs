@@ -12,7 +12,8 @@ use super::{
     mysql::{explained_session_memory, galera, group_replication},
     replication, statement_work, wait_counters,
 };
-use culprit_core::{EngineId, EngineOwners, OperationalReports, SnapshotDraft as Snapshot};
+use culprit_core::{OperationalReports, SnapshotDraft as Snapshot};
+use culprit_model::{EngineId, EngineOwners};
 
 fn compose<R: EngineOwners<EngineId> + Default>(engine: &EngineId, explain: impl FnOnce() -> R) -> R {
     if R::FIXED_OWNER.is_none_or(|owner| &owner == engine) { explain() } else { R::default() }
@@ -99,7 +100,8 @@ pub(super) fn explain(snapshot: &mut Snapshot, access: culprit_core::EngineAcces
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_core::{EngineId, SourceOutcome, SourceState, source_id, telemetry};
+    use culprit_core::{SourceOutcome, SourceState, source_id, telemetry};
+    use culprit_model::EngineId;
 
     fn snapshot_with_placeholders(engine: EngineId) -> Snapshot {
         let mut snapshot = crate::waits::snapshot_with(engine);

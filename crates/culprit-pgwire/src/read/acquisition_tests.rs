@@ -19,6 +19,7 @@ fn connector() -> Connector {
                 owner,
             )
             .unwrap(),
+            crate::policy::fixture(owner.id()),
         )
     }
     .unwrap()

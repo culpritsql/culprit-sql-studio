@@ -1,6 +1,6 @@
 //! Replay the preserved native admission facts without borrowing a workload population or the scan's host clock.
 use super::*;
-use culprit_core::t;
+use culprit_model::t;
 
 pub(crate) fn explain(snapshot: &mut Snapshot) -> Option<culprit_core::CompilerAdmissionReport> {
     let captured = culprit_core::facts::mssql::compiler_admission(snapshot)?;

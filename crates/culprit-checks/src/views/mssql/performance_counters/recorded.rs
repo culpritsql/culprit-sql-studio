@@ -1,7 +1,7 @@
 //! The original selected population is independent of a later scan's namespace, member and clocks.
 use super::*;
-use culprit_core::locate_error;
 use culprit_core::telemetry::MssqlDataset;
+use culprit_model::locate_error;
 
 pub fn explain_database_captured(
     read: &CapturedOperationalRead,

@@ -1,7 +1,8 @@
 //! Only disjoint native file rows from one complete original census contribute; overlapping groups do not.
 use super::*;
 use crate::views::storage::{field, number};
-use culprit_core::{FileKind, SourceState, StorageField, StorageFileSummary, t};
+use culprit_core::{FileKind, SourceState, StorageField, StorageFileSummary};
+use culprit_model::t;
 
 struct Census<'a> {
     files: Vec<&'a MssqlDatabaseFile>,

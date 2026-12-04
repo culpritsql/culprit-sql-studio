@@ -1,6 +1,5 @@
-use culprit_core::{
-    MeasurementScope, ReplicationEntry, ReplicationField, ReplicationReference, format, t, telemetry::*,
-};
+use culprit_core::{ReplicationEntry, ReplicationField, ReplicationReference, telemetry::*};
+use culprit_model::{MeasurementScope, format, t};
 use std::fmt::Display;
 
 pub(crate) fn entry(

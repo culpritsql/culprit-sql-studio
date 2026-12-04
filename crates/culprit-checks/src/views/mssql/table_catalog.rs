@@ -1,5 +1,6 @@
 //! One admission owner for original table and index catalog interpretations; it never reads a connection.
-use culprit_core::{Result, SourceOutcome, locate_error, source_id, telemetry::*};
+use culprit_core::{SourceOutcome, source_id, telemetry::*};
+use culprit_model::{Result, locate_error};
 pub struct MssqlCatalogEvidence<'a> {
     pub description: &'a CollectionDescription,
     pub observations: &'a [&'a culprit_core::Observation],

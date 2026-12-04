@@ -1,7 +1,6 @@
 //! An owned, nonce-qualified server only. Fixture writers are separate from the read-only observer.
 use super::*;
 use crate::{
-    connect::Connector,
     read::{NativeRead, ReadSession},
     rows::quote_ident,
 };
@@ -72,13 +71,13 @@ impl Fixture {
         };
         let admin = {
             let owner = roster.require(&engine_ids::POSTGRES).unwrap();
-            Connector::new_in(culprit_core::ResolvedConnection::open(&specification, owner).unwrap())
+            crate::wire::connector(culprit_core::ResolvedConnection::open(&specification, owner).unwrap())
         }
         .unwrap()
         .connect_unconfigured()
         .await
         .unwrap()
-        .client;
+        .into_fixture_client();
         let guard = admin
             .query_one(
                 "SELECT current_setting('culprit.fixture_nonce',true),current_setting('server_version_num')::integer",
@@ -122,16 +121,16 @@ impl Fixture {
         self.admin.batch_execute(&format!("CREATE ROLE {} NOLOGIN", quote_ident(&self.role))).await.unwrap();
         let selected = {
             let owner = roster.require(&engine_ids::POSTGRES).unwrap();
-            Connector::new_in(culprit_core::ResolvedConnection::open(&self.route(&self.selected), owner).unwrap())
+            crate::wire::connector(culprit_core::ResolvedConnection::open(&self.route(&self.selected), owner).unwrap())
         }
         .unwrap();
         let peer = {
             let owner = roster.require(&engine_ids::POSTGRES).unwrap();
-            Connector::new_in(culprit_core::ResolvedConnection::open(&self.route(&self.peer), owner).unwrap())
+            crate::wire::connector(culprit_core::ResolvedConnection::open(&self.route(&self.peer), owner).unwrap())
         }
         .unwrap();
-        self.actor = Some(selected.connect_unconfigured().await.unwrap().client);
-        self.holder = Some(peer.connect_unconfigured().await.unwrap().client);
+        self.actor = Some(selected.connect_unconfigured().await.unwrap().into_fixture_client());
+        self.holder = Some(peer.connect_unconfigured().await.unwrap().into_fixture_client());
         self.actor
             .as_ref()
             .unwrap()
@@ -149,7 +148,7 @@ impl Fixture {
             .await
             .unwrap();
         for _ in 0..6 {
-            let client = peer.connect_unconfigured().await.unwrap().client;
+            let client = peer.connect_unconfigured().await.unwrap().into_fixture_client();
             client.batch_execute("SET application_name='fixture-unrelated-peer'").await.unwrap();
             self.unrelated.push(client);
         }

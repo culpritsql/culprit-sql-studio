@@ -3,7 +3,8 @@
 mod tests;
 
 use crate::views::replication::support::{counter, entry, measurement, native, property};
-use culprit_core::{MeasurementScope, ReplicationCondition, ReplicationEntry, ReplicationFieldGroup, t, telemetry::*};
+use culprit_core::{ReplicationCondition, ReplicationEntry, ReplicationFieldGroup, telemetry::*};
+use culprit_model::{MeasurementScope, t};
 
 const SOURCE: &str = "replication-channels";
 

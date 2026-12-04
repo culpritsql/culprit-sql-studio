@@ -1,5 +1,6 @@
 //! Pure interpretation of the closed original answer. Neither shared counters nor overflow proves a culprit.
-use culprit_core::{Error, Result, SourceState, locate_error, telemetry::*};
+use culprit_core::{SourceState, telemetry::*};
+use culprit_model::{Error, Result, locate_error};
 mod comparison;
 mod words;
 pub use comparison::SlruOriginal;

@@ -1,5 +1,6 @@
 use super::*;
-use culprit_core::{DatabaseIdentity, MeasurementScope, SourceState, telemetry::*};
+use culprit_core::{SourceState, telemetry::*};
+use culprit_model::{DatabaseIdentity, MeasurementScope};
 
 fn gateway(pool: &str, waiting: u64) -> culprit_core::Observation {
     let object = "sys.dm_exec_query_optimizer_memory_gateways";

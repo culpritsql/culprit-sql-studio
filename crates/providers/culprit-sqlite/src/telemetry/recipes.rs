@@ -1,5 +1,6 @@
 //! One native file catalog owns declaration and selection. Availability still depends on the actual file.
 use super::*;
+use culprit_sqlite_knowledge::reads::{FileDataset, RECIPES};
 
 pub(super) struct Registration {
     id: &'static str,
@@ -7,7 +8,21 @@ pub(super) struct Registration {
     purpose: RecipePurpose,
 }
 impl Registration {
-    const fn new(id: &'static str, dataset: SnapshotDataset, purpose: RecipePurpose) -> Self {
+    fn from_read(dataset: FileDataset, id: &'static str) -> Self {
+        use FileDataset::*;
+        let (dataset, purpose) = match dataset {
+            Settings => (SnapshotDataset::Settings, RecipePurpose::Baseline),
+            Operational => (SnapshotDataset::Operational, RecipePurpose::Baseline),
+            Tables => (SnapshotDataset::Tables, RecipePurpose::Investigation),
+            Indexes => (SnapshotDataset::Indexes, RecipePurpose::Investigation),
+            Columns => (SnapshotDataset::Columns, RecipePurpose::Investigation),
+            ForeignKeys => (SnapshotDataset::ForeignKeys, RecipePurpose::Investigation),
+            Objects => (SnapshotDataset::Objects, RecipePurpose::Investigation),
+            Triggers => (SnapshotDataset::Triggers, RecipePurpose::Investigation),
+            Statistics => (SnapshotDataset::Statistics, RecipePurpose::Investigation),
+            Sequences => (SnapshotDataset::Sequences, RecipePurpose::Investigation),
+            Sizes | QueryLog | Integrity | WalFile => unreachable!("file read is not a retained recipe"),
+        };
         Self { id, dataset, purpose }
     }
     fn selector(&self) -> RecipeSelector {
@@ -31,28 +46,19 @@ impl Registration {
     }
 }
 
-const REGISTRATIONS: &[Registration] = &[
-    Registration::new("sqlite.settings", SnapshotDataset::Settings, RecipePurpose::Baseline),
-    Registration::new("sqlite.operational", SnapshotDataset::Operational, RecipePurpose::Baseline),
-    Registration::new("sqlite.tables", SnapshotDataset::Tables, RecipePurpose::Investigation),
-    Registration::new("sqlite.indexes", SnapshotDataset::Indexes, RecipePurpose::Investigation),
-    Registration::new("sqlite.columns", SnapshotDataset::Columns, RecipePurpose::Investigation),
-    Registration::new("sqlite.foreign-keys", SnapshotDataset::ForeignKeys, RecipePurpose::Investigation),
-    Registration::new("sqlite.objects", SnapshotDataset::Objects, RecipePurpose::Investigation),
-    Registration::new("sqlite.triggers", SnapshotDataset::Triggers, RecipePurpose::Investigation),
-    Registration::new("sqlite.statistics", SnapshotDataset::Statistics, RecipePurpose::Investigation),
-    Registration::new("sqlite.sequences", SnapshotDataset::Sequences, RecipePurpose::Investigation),
-];
-
-pub(crate) fn declarations() -> Vec<RecipeDescriptor> {
-    REGISTRATIONS.iter().map(Registration::descriptor).collect()
+fn registrations() -> impl Iterator<Item = Registration> {
+    RECIPES.iter().map(|&(dataset, id)| Registration::from_read(dataset, id))
 }
 
-pub(super) fn select(request: &CollectionRequest) -> Option<&'static Registration> {
+pub(crate) fn declarations() -> Vec<RecipeDescriptor> {
+    registrations().map(|recipe| recipe.descriptor()).collect()
+}
+
+pub(super) fn select(request: &CollectionRequest) -> Option<Registration> {
     if !matches!(request.subject, CollectionSubject::Database) {
         return None;
     }
-    REGISTRATIONS.iter().find(|recipe| recipe.selector().matches(request))
+    registrations().find(|recipe| recipe.selector().matches(request))
 }
 
 #[cfg(test)]

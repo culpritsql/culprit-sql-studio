@@ -1,5 +1,6 @@
 use super::*;
-use culprit_core::{EngineAccess, JobEntryRow, JobsReport, JobsSection, Result, telemetry};
+use culprit_core::{EngineAccess, JobEntryRow, JobsReport, JobsSection, telemetry};
+use culprit_model::Result;
 use culprit_model::SourceId;
 
 pub(super) fn explain(

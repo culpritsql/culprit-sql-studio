@@ -1,5 +1,6 @@
 use super::*;
-use culprit_core::{DatabaseIdentity, DatabaseLocation, SourceOutcome, SourceState};
+use culprit_core::{SourceOutcome, SourceState};
+use culprit_model::{DatabaseIdentity, DatabaseLocation};
 
 struct Fixture {
     runtime_source: CollectionDescription,

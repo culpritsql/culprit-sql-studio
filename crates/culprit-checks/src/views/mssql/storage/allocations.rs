@@ -1,4 +1,5 @@
-use culprit_core::{Result, SnapshotDraft as Snapshot, locate_error, operations::SpaceUsage, telemetry::*};
+use culprit_core::{SnapshotDraft as Snapshot, operations::SpaceUsage, telemetry::*};
+use culprit_model::{Result, locate_error};
 use std::collections::BTreeMap;
 
 /// The active chart is a projection; an attached origin must still identify its original exact allocation.

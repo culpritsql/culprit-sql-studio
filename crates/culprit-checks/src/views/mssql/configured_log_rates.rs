@@ -1,8 +1,9 @@
 //! Configured rates retain separate native limits; no utilization, current limiter or query cause is inferred.
 use culprit_core::{
-    Comparison, ComparisonReason, ConfiguredLogRateEntry, ConfiguredLogRateReport, ConfiguredLogRateScope, Metric,
-    Result, SourceState, format, locate_error, t, telemetry::ConfiguredLogRateRead,
+    Comparison, ComparisonReason, ConfiguredLogRateEntry, ConfiguredLogRateReport, ConfiguredLogRateScope, SourceState,
+    telemetry::ConfiguredLogRateRead,
 };
+use culprit_model::{Metric, Result, format, locate_error, t};
 
 pub fn explain_snapshot(snapshot: &culprit_core::SnapshotDraft) -> Result<Option<ConfiguredLogRateReport>> {
     let Some(read) = snapshot.pressure.as_ref().and_then(|pressure| pressure.configured_log_rates.as_deref()) else {

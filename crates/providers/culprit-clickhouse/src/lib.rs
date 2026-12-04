@@ -8,7 +8,7 @@ mod execution;
 mod health;
 mod identity;
 mod live;
-mod queries;
+mod native_plan;
 mod recorded_plans;
 mod safety;
 pub use safety::{telemetry_profile_selectors, verify_builtin_safety};
@@ -54,6 +54,16 @@ impl ClickHouseProvider {
         let client = client::Client::new(spec, context)?;
         Ok(Self { host: spec.host.clone(), port: client.port(), client, environment: spec.environment })
     }
+    /// The shared plan route supplies these examples from the admitted snapshot companion.
+    pub async fn sampled_execution_plan_with_resources(
+        &self,
+        target: &culprit_core::DatabaseIdentity,
+        query_id: &str,
+        resources: &ClickHouseQueryResources,
+    ) -> Result<Option<Plan>> {
+        recorded_plans::sample_examples(self, target, query_id, &resources.examples).await
+    }
+
     fn require_settled(&self) -> Result<()> {
         match self.client.shutdown() {
             SourceShutdown::Quiescent => Ok(()),
@@ -87,7 +97,7 @@ impl culprit_core::TelemetryProvider for ClickHouseProvider {
             ));
         }
         let client = self.client.with_budget(&request.budget, None)?;
-        let owner = identity::Identity::read(&client).await?;
+        let owner = identity::read(&client).await?;
         let resources = vec![CollectionResource {
             identity: owner.node_identity(),
             observed_at: identity::instant(owner.clock()?),
@@ -113,7 +123,7 @@ impl Provider for ClickHouseProvider {
         self.client.shutdown()
     }
     async fn probe(&self) -> Result<ServerInfo> {
-        Ok(identity::Identity::read(&self.client).await?.server())
+        Ok(identity::server(&identity::read(&self.client).await?))
     }
     async fn snapshot(&self, connection: &str, options: &SnapshotOptions) -> Result<Snapshot> {
         collect::snapshot(self, connection, options).await
@@ -140,7 +150,10 @@ impl Provider for ClickHouseProvider {
         target: &culprit_core::DatabaseIdentity,
         query: &culprit_core::QueryStat,
     ) -> Result<Option<Plan>> {
-        recorded_plans::sample(self, target, query).await
+        let Some(resources) = query.costs.as_ref().and_then(|costs| costs.clickhouse.as_ref()) else {
+            return Ok(None);
+        };
+        self.sampled_execution_plan_with_resources(target, &query.id, resources).await
     }
     async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {
         execution::explain(&self.client, sql, mode).await

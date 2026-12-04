@@ -1,8 +1,9 @@
 //! Native scheduler points and retained run outcomes share one explanation, without historical ownership joins.
 use culprit_core::{
-    Error, JobEntry, JobEntryKind, JobExecutionProjection, JobsReport, MAX_JOB_EXECUTION_ENTRIES, Metric, Result,
-    SourceOutcome, SourceState, facts::EngineFact, locate_error, t, telemetry::*,
+    JobEntry, JobEntryKind, JobExecutionProjection, JobsReport, MAX_JOB_EXECUTION_ENTRIES, SourceOutcome, SourceState,
+    facts::EngineFact, telemetry::*,
 };
+use culprit_model::{Error, Metric, Result, locate_error, t};
 use std::collections::BTreeMap;
 pub(crate) mod executions;
 mod shared;
@@ -70,7 +71,7 @@ fn validate(fact: &EngineFact) -> Result<()> {
 
 fn explain_validated(fact: &EngineFact, max_entries: usize, engine: culprit_core::EngineAccess) -> Result<JobsReport> {
     let executions = executions::project(fact, max_entries)?;
-    let mut report = crate::views::mysql::event_jobs::try_explain(fact, max_entries, &executions)
+    let mut report = crate::views::mysql::event_jobs::try_explain(fact, max_entries, &executions, engine)
         .or_else(|| crate::views::postgres::timescale_jobs::try_explain(fact, max_entries, &executions, engine))
         .or_else(|| crate::views::mssql::agent_jobs::try_explain(fact, max_entries, &executions))
         .ok_or_else(|| locate_error!(invalid()))??;

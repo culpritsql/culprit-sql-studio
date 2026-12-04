@@ -1,5 +1,6 @@
 use super::*;
-use culprit_core::{ConnectionOutcomeObservation, DatabaseIdentity, telemetry::*};
+use culprit_core::{ConnectionOutcomeObservation, telemetry::*};
+use culprit_model::DatabaseIdentity;
 use std::collections::BTreeMap;
 
 pub(crate) fn snapshot(version: u32) -> ConnectionOutcomeSnapshot {

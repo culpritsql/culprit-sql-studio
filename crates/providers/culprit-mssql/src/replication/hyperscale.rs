@@ -100,25 +100,7 @@ pub(crate) async fn read_with_authority(
 fn unavailable(error: Error) -> (Part, Option<String>) {
     (Part::Unavailable { selection: Selection::Hyperscale, error }, None)
 }
-fn sql(limit: usize, database_id: u32) -> String {
-    // Explicit DB_ID only. NULL would widen a pooled invocation. TOP bounds retained rows, not internal work.
-    // https://learn.microsoft.com/sql/relational-databases/system-functions/sys-dm-hs-database-replicas
-    let replica = crate::replica::ID_EXPRESSION;
-    format!(
-        r#"DECLARE /* culprit */ @selected_database_id int=DB_ID(),@at datetime2(7)=SYSUTCDATETIME(),
- @replica uniqueidentifier={replica},
- @updateability nvarchar(60)=CONVERT(nvarchar(60),DATABASEPROPERTYEX(DB_NAME(),N'Updateability'));
- IF @selected_database_id IS NULL OR @selected_database_id<>{database_id} THROW 50000,N'culprit',1;
- SELECT /* culprit */ @selected_database_id AS selected_database_id,CONVERT(varchar(36),@replica) AS observer_replica_id,
- @updateability AS updateability,CONVERT(varchar(40),@at,127)+'Z' AS observed_at,
- CASE WHEN r.replica_id IS NULL THEN 0 ELSE 1 END AS topology_present,
- CONVERT(varchar(36),r.replica_id) AS replica_id,r.replica_server_name,r.replica_database_name,r.is_local,
- r.replica_role,r.replica_role_desc AS native_role,r.local_database_id,CONVERT(varchar(36),r.parent_replica_id) AS parent_replica_id
- FROM (VALUES(1)) anchor(v) OUTER APPLY(SELECT TOP({limit}) replica_id,replica_server_name,replica_database_name,is_local,
- replica_role,replica_role_desc,local_database_id,parent_replica_id
- FROM sys.dm_hs_database_replicas(@selected_database_id)) r OPTION(MAXDOP 1)"#
-    )
-}
+use culprit_mssql_knowledge::replication::hyperscale_sql as sql;
 
 #[cfg(test)]
 pub(crate) mod tests;

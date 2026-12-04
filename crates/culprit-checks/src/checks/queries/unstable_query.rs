@@ -2,7 +2,8 @@
 
 use super::*;
 use crate::evidence::{QueryMeasure, Requirement as Evidence};
-use culprit_core::{ScanSpan, t};
+use culprit_core::ScanSpan;
+use culprit_model::t;
 
 mod recorded;
 use recorded::Recorded;

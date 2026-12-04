@@ -12,6 +12,8 @@ locales = ["culprit-model/locales"]
 telemetry = [
     "dep:culprit-read",
     "dep:culprit-mssql",
+    "dep:culprit-mysql-knowledge",
+    "dep:culprit-sqlite-knowledge",
     "culprit-model/native-profile",
     "culprit-mssql-portable/native-profile",
     "culprit-postgres-portable/native-profile",
@@ -29,6 +31,9 @@ culprit-model = { path = "../culprit-model", default-features = false }
 culprit-protocol = { path = "../culprit-protocol", default-features = false }
 culprit-read = { path = "../culprit-read", default-features = false, optional = true }
 culprit-mssql = { path = "../engines/mssql/knowledge", optional = true }
+culprit-clickhouse-knowledge.workspace = true
+culprit-mysql-knowledge = { workspace = true, optional = true }
+culprit-sqlite-knowledge = { workspace = true, optional = true }
 culprit-portable-roster = { path = "../culprit-portable-roster", default-features = false }
 culprit-mssql-portable = { path = "../engines/mssql/portable", default-features = false }
 culprit-postgres-portable = { path = "../engines/postgres/portable", default-features = false }

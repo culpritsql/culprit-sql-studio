@@ -7,9 +7,9 @@ pub use culprit_plans::insights::{
 };
 use std::collections::HashMap;
 
-use culprit_core::EngineId;
 use culprit_core::plan::NodeKind;
 use culprit_core::plan::{Plan, PlanNode};
+use culprit_model::EngineId;
 
 use culprit_plans::insights::predicates::{column_reference, convert_calls, is_column_operand, same_type};
 use culprit_plans::insights::{conditions, relational_input_kind};

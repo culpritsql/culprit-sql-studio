@@ -1,6 +1,7 @@
 //! Three native populations preserve independent availability, counts and sample clocks.
 use super::*;
-use culprit_core::{InstanceResourceGroup, ProcessCpuPopulationReport, format, locate_error};
+use culprit_core::{InstanceResourceGroup, ProcessCpuPopulationReport};
+use culprit_model::{format, locate_error};
 
 pub(crate) fn explain(
     source: &CollectionDescription,

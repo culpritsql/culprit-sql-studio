@@ -16,27 +16,8 @@ use culprit_core::{
 /// Objects listed per scan, newest change first.
 const MAX_OBJECTS: usize = 300;
 
-pub(crate) fn select_sql(changed_since: bool) -> String {
-    let (estimates, predicate) = if changed_since {
-        (
-            format!(",{} AS created,{} AS modified", utc_local_iso("o.create_date"), utc_local_iso("o.modify_date")),
-            "AND DATEADD(minute,DATEDIFF(minute,GETDATE(),GETUTCDATE()),o.modify_date)>CAST(@P2 AS datetime2(0))",
-        )
-    } else {
-        (String::new(), "")
-    };
-    format!(
-        r#"SELECT TOP (@P1) DB_ID() AS database_id,o.object_id,
- s.name AS schema_name,o.name,RTRIM(o.type) AS native_type,
- CONVERT(varchar(40),o.create_date,126) AS created_without_offset,
- CONVERT(varchar(40),o.modify_date,126) AS modified_without_offset,
- o.parent_object_id,OBJECT_SCHEMA_NAME(o.parent_object_id) AS parent_schema,OBJECT_NAME(o.parent_object_id) AS parent_name
- {estimates}
-FROM sys.objects o JOIN sys.schemas s ON s.schema_id=o.schema_id
-WHERE o.is_ms_shipped=0 AND o.type IN('U','V','P','FN','IF','TF','TR') {predicate}
-ORDER BY o.modify_date DESC,o.object_id OPTION(MAXDOP 1)"#
-    )
-}
+pub(crate) use culprit_mssql_knowledge::catalog::sql::objects as select_sql;
+
 pub(crate) fn decode(row: &Rec) -> Result<MssqlCatalogObject> {
     let parent = integer(row, "parent_object_id")?;
     let value = MssqlCatalogObject {

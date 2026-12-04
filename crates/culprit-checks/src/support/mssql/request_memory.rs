@@ -1,13 +1,14 @@
 //! One native read qualifies execution-reservation participants and their observed memory mechanisms.
 use crate::support::source_coverage;
 use culprit_core::{
-    Error, MemoryParticipantMechanism, Result, SourceOutcome, t,
+    MemoryParticipantMechanism, SourceOutcome,
     telemetry::{
         ActivityEvidence, ActivityKey, ExecutionGrantObservation, ExecutionGrantState, GrantStatementRelationship,
         MAX_REQUEST_MEMORY_OBSERVATIONS, NativeIdentity, NativeReadContext, ObservationBounds, SharedResourceKind,
         SourcePartition, WaitMechanism, canonical_time,
     },
 };
+use culprit_model::{Error, Result, t};
 use std::collections::BTreeSet;
 
 pub(crate) struct Participant<'a> {

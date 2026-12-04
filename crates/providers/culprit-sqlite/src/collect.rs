@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use culprit_core::i18n::{Message, MessageValue};
+use culprit_core::i18n::Message;
 use culprit_core::{
     Capability, ColumnInfo, Coverage, Environment, ForeignKey, IndexStat, MissingCapability, Result, ResultSet,
     SNAPSHOT_FORMAT, ServerInfo, Setting, SnapshotDraft as Snapshot, TableStat, format, t,
@@ -18,49 +18,25 @@ use rusqlite::Connection;
 use rusqlite::types::ValueRef;
 
 use crate::{map_error, read::STATEMENT_PREFIX};
+use culprit_sqlite_knowledge::{
+    catalog::{SCHEMA_CONTAINS, Stat1Row, TRIGGERS},
+    file::{CLOCK_SQL, DBSTAT, DBSTAT_PROBE, FilePragma, JournalMode, PragmaValue, full_file_budget_ms},
+};
 
-/// The settings that live in the file (or describe it), recorded for the checks and the settings view.
-const FILE_PRAGMAS: &[&str] = crate::native::FILE_PRAGMAS;
-
-/// The largest file read whole for sizes and row counts. `dbstat` visits every page inside one read transaction: in
-/// WAL mode the application's writers carry on beside it, but with a rollback journal it holds the lock a writer needs
-/// to commit, so writes wait for it (and fail with SQLITE_BUSY past their busy_timeout).
-const WHOLE_READ_MAX_BYTES_WAL: f64 = 4.0 * 1024.0 * 1024.0 * 1024.0;
-const WHOLE_READ_MAX_BYTES_ROLLBACK: f64 = 128.0 * 1024.0 * 1024.0;
-/// However large the file, the read stops after this long and sizes stay unknown.
-const WHOLE_READ_BUDGET_WAL: Duration = Duration::from_secs(3);
-const WHOLE_READ_BUDGET_ROLLBACK: Duration = Duration::from_millis(500);
-
-/// Whether the file may be read whole (`dbstat`) for sizes and row counts, and for how long at most; why not otherwise.
+/// Keep the provider's progress handler in charge of the deadline the owner selects.
 pub fn whole_file_read(conn: &Connection) -> std::result::Result<Duration, Message> {
-    if conn.prepare("/* culprit */ SELECT 1 FROM dbstat LIMIT 0").is_err() {
-        return Err(no_dbstat());
+    let budget =
+        |dbstat, bytes, mode| full_file_budget_ms(dbstat, bytes, mode).map(|ms| Duration::from_millis(ms.into()));
+    if conn.prepare(DBSTAT_PROBE).is_err() {
+        return budget(false, None, JournalMode::Delete);
     }
-    let bytes = database_size(conn).ok_or_else(|| culprit_core::message!("provider.sqlite.sizes.file_size_unknown"))?;
-    let wal = pragma(conn, "journal_mode").is_some_and(|m| m.eq_ignore_ascii_case("wal"));
-    let (limit, budget) = if wal {
-        (WHOLE_READ_MAX_BYTES_WAL, WHOLE_READ_BUDGET_WAL)
-    } else {
-        (WHOLE_READ_MAX_BYTES_ROLLBACK, WHOLE_READ_BUDGET_ROLLBACK)
+    let Some(bytes) = database_bytes(conn) else {
+        return budget(true, None, JournalMode::Delete);
     };
-    if bytes > limit {
-        return Err(too_large(bytes, wal));
-    }
-    Ok(budget)
-}
-
-/// Why sizes can't be measured: the library has no dbstat table.
-pub(crate) fn no_dbstat() -> Message {
-    culprit_core::message!("provider.sqlite.sizes.no_dbstat")
-}
-
-/// Why the file isn't read whole: it is `bytes` large, in WAL mode or with a rollback journal.
-pub(crate) fn too_large(bytes: f64, wal: bool) -> Message {
-    if wal {
-        culprit_core::message!("provider.sqlite.sizes.too_large", size = MessageValue::Bytes(bytes))
-    } else {
-        culprit_core::message!("provider.sqlite.sizes.too_large_rollback", size = MessageValue::Bytes(bytes))
-    }
+    let mode = pragma(conn, FilePragma::JournalMode)
+        .and_then(|mode| JournalMode::parse(&mode).ok())
+        .unwrap_or(JournalMode::Delete);
+    budget(true, Some(bytes), mode)
 }
 
 /// A typed interruption has its own message. Other failures use the classified message.
@@ -161,31 +137,30 @@ pub(crate) fn record_capabilities(coverage: &mut Coverage, stat1: bool, rows: st
 }
 
 fn has_stat1(conn: &Connection) -> rusqlite::Result<bool> {
-    conn.query_row(
-        "/* culprit */ SELECT EXISTS(SELECT 1 FROM main.sqlite_schema WHERE type = 'table' AND name = 'sqlite_stat1')",
-        [],
-        |r| r.get(0),
-    )
+    let mut statement = conn.prepare(SCHEMA_CONTAINS)?;
+    statement.exists(["sqlite_stat1"])
 }
 
-fn pragma(conn: &Connection, name: &str) -> Option<String> {
-    conn.query_row(&format!("/* culprit */ PRAGMA main.{name}"), [], |r| {
-        Ok(match r.get_ref(0)? {
-            ValueRef::Integer(i) => i.to_string(),
-            ValueRef::Real(f) => f.to_string(),
-            ValueRef::Text(t) => String::from_utf8_lossy(t).into_owned(),
+fn pragma(conn: &Connection, pragma: FilePragma) -> Option<String> {
+    conn.query_row(&pragma.sql(), [], |row| {
+        Ok(match row.get_ref(0)? {
+            ValueRef::Integer(value) => value.to_string(),
+            ValueRef::Real(value) => value.to_string(),
+            ValueRef::Text(value) => String::from_utf8_lossy(value).into_owned(),
             _ => String::new(),
         })
     })
     .ok()
 }
 
-fn number(conn: &Connection, name: &str) -> Option<f64> {
-    pragma(conn, name).and_then(|v| v.parse::<f64>().ok())
+fn count(conn: &Connection, key: FilePragma) -> Option<culprit_model::Counter> {
+    let PragmaValue::Count(count) = key.parse(&pragma(conn, key)?).ok()? else { return None };
+    Some(count)
 }
 
-fn database_size(conn: &Connection) -> Option<f64> {
-    Some(number(conn, "page_count")? * number(conn, "page_size")?)
+fn database_bytes(conn: &Connection) -> Option<culprit_model::Counter> {
+    let bytes = count(conn, FilePragma::PageCount)?.get().checked_mul(count(conn, FilePragma::PageSize)?.get())?;
+    Some(culprit_model::Counter::new(bytes))
 }
 
 pub(crate) fn probe(conn: &Connection, path: &Path) -> ServerInfo {
@@ -210,7 +185,7 @@ fn server_info(conn: &Connection, path: &Path, have: Vec<Capability>, missing: V
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| path.display().to_string()),
-        database_size_bytes: database_size(conn),
+        database_size_bytes: database_bytes(conn).map(|bytes| bytes.get() as f64),
         started_at: None,
         read_only_session: true,
         capabilities: have,
@@ -251,9 +226,7 @@ pub(crate) fn snapshot_with_handle(
         .transpose()?;
     let progress = operation.clone();
     conn.progress_handler(100, Some(move || progress.stopped())).map_err(|error| map_error(&error))?;
-    let taken_at = conn
-        .query_row("/* culprit */ SELECT strftime('%Y-%m-%dT%H:%M:%fZ', 'now')", [], |r| r.get::<_, String>(0))
-        .map_err(|e| map_error(&e))?;
+    let taken_at = conn.query_row(CLOCK_SQL, [], |r| r.get::<_, String>(0)).map_err(|e| map_error(&e))?;
     // What the file's sources could read (`crate::sources`): a source that can't be read is a note.
     let mut coverage = Coverage::default();
 
@@ -352,11 +325,11 @@ pub(crate) fn snapshot_with_handle(
         coverage.source_failed(&crate::sources::CATALOG, &map_error(&error));
     }
 
-    let settings: Vec<Setting> = FILE_PRAGMAS
-        .iter()
-        .filter_map(|name| {
-            pragma(conn, name).map(|value| Setting {
-                name: (*name).into(),
+    let settings: Vec<Setting> = FilePragma::ALL
+        .into_iter()
+        .filter_map(|key| {
+            pragma(conn, key).map(|value| Setting {
+                name: key.name().into(),
                 value,
                 default_value: None,
                 scope: "file".into(),
@@ -364,14 +337,14 @@ pub(crate) fn snapshot_with_handle(
         })
         .collect();
 
-    if settings.len() == FILE_PRAGMAS.len() {
+    if settings.len() == FilePragma::ALL.len() {
         coverage.completed(&crate::sources::SETTINGS, settings.len());
     } else {
         coverage.partial(&crate::sources::SETTINGS, pragmas_partial());
     }
     let server = server_info(conn, path, Vec::new(), Vec::new());
     let mut sqlite_health = None;
-    if pragma(conn, "journal_mode").is_some_and(|m| m.eq_ignore_ascii_case("wal")) {
+    if pragma(conn, FilePragma::JournalMode).is_some_and(|m| m.eq_ignore_ascii_case("wal")) {
         let size = crate::native::wal_bytes(path).map(|bytes| bytes as f64);
         let wal_bytes = coverage.read(&crate::sources::WAL_FILE, size);
         sqlite_health = Some(culprit_core::operations::SqliteFileHealth { wal_bytes, before: None });
@@ -484,9 +457,7 @@ fn read_schema(conn: &Connection) -> rusqlite::Result<Schema> {
 }
 
 fn attach_triggers(conn: &Connection, tables: &mut [TableStat]) -> rusqlite::Result<()> {
-    let mut stmt = conn.prepare(
-        "/* culprit */ SELECT name, tbl_name, sql FROM main.sqlite_schema WHERE type = 'trigger' ORDER BY tbl_name, name",
-    )?;
+    let mut stmt = conn.prepare(TRIGGERS)?;
     let rows = stmt
         .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<String>>(2)?)))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -554,14 +525,18 @@ fn read_statistics(conn: &Connection) -> rusqlite::Result<Option<PlannerStatisti
         stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, String>(2)?)))?;
     for row in rows {
         let (table, index, stat) = row?;
+        let row = Stat1Row::decode(table, index, &stat).map_err(|error| {
+            rusqlite::Error::FromSqlConversionFailure(2, rusqlite::types::Type::Text, Box::new(error))
+        })?;
         statistics.decoded_rows += 1;
-        if let Some(index) = index {
+        if let Some(index) = row.index {
             statistics.indexes.insert(index);
         }
-        // The first number of sqlite_stat1.stat is the table's estimated row count.
-        if let Some(n) = stat.split_whitespace().next().and_then(|n| n.parse::<f64>().ok()) {
-            let entry = statistics.rows.entry(table).or_insert(n);
-            *entry = entry.max(n);
+        // The first sqlite_stat1 count estimates the number of rows in the table.
+        if let Some(count) = row.estimates.first() {
+            let count = count.get() as f64;
+            let entry = statistics.rows.entry(row.table).or_insert(count);
+            *entry = entry.max(count);
         }
     }
     Ok(Some(statistics))
@@ -585,12 +560,7 @@ fn object_sizes(
     let handle = operation.clone();
     conn.progress_handler(100, Some(move || handle.stopped() || started.elapsed() >= budget))?;
     let read = (|| {
-        let mut stmt = conn.prepare(
-            "/* culprit */ SELECT name, sum(pgsize),
-                    sum(CASE WHEN pagetype = 'leaf' THEN ncell ELSE 0 END),
-                    sum(CASE WHEN pagetype <> 'overflow' THEN ncell ELSE 0 END)
-               FROM dbstat GROUP BY name",
-        )?;
+        let mut stmt = conn.prepare(DBSTAT)?;
         let rows = stmt.query_map([], |r| {
             Ok((r.get::<_, String>(0)?, r.get::<_, f64>(1)?, r.get::<_, f64>(2)?, r.get::<_, f64>(3)?))
         })?;

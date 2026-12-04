@@ -17,7 +17,7 @@ pub(crate) async fn interrupt(
         total_timeout_ms: culprit_core::limits::OBSERVE_TIMEOUT.as_millis() as u32,
         ..Default::default()
     };
-    let mut reader = culprit_pgwire::ReadSession::for_engine(connector.clone(), budget.clone(), engine_ids::YUGABYTE);
+    let mut reader = culprit_pgwire::ReadSession::new(connector.clone(), budget.clone());
     let result = interrupt_from(&mut reader, &connector.host, connector.port, target, action, &budget).await;
     reader.finish(result).await
 }

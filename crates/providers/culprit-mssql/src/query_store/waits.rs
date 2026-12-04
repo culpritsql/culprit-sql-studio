@@ -70,15 +70,14 @@ pub(crate) fn semantics(capture: WaitCaptureState) -> QueryWaitSemantics {
 }
 
 pub(crate) fn capture_state(row: &Rec) -> Result<WaitCaptureState> {
-    match text(row, "wait_stats_capture_mode_desc")?.as_str() {
-        "ON" => Ok(WaitCaptureState::Enabled),
-        "OFF" => Ok(WaitCaptureState::Disabled),
-        _ => Err(invalid_data()),
+    match culprit_mssql_knowledge::query_store::WaitCapture::decode(row)? {
+        culprit_mssql_knowledge::query_store::WaitCapture::Enabled => Ok(WaitCaptureState::Enabled),
+        culprit_mssql_knowledge::query_store::WaitCapture::Disabled => Ok(WaitCaptureState::Disabled),
     }
 }
 
-pub(crate) const RELATION: &str =
-    "WITH culprit_waits AS (SELECT /* culprit */ w.* FROM sys.query_store_wait_stats w)\n";
+pub(crate) use culprit_mssql_knowledge::query_store::sql::WAIT_RELATION as RELATION;
+
 #[derive(Clone, Debug)]
 pub(crate) struct Summary {
     pub population: super::replicas::Population,

@@ -1,0 +1,292 @@
+//! Heap, freeze, WAL and job evidence. Each query keeps its original counter population.
+
+use culprit_model::{Counter, UtcInstant};
+
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize, ts_rs::TS, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_postgres_portable::ID)]
+pub struct HeapStorage {
+    pub relation_oid: u32,
+    pub schema_name: String,
+    pub table_name: String,
+    pub hot_updates: Option<Counter>,
+    pub new_page_updates: Option<Counter>,
+    pub dead_rows: Option<Counter>,
+    pub planner_rows: Option<f64>,
+    pub fillfactor: Option<f64>,
+    pub counter_hours: Option<f64>,
+    pub options: Vec<String>,
+    pub partition_bound: Option<String>,
+    pub triggers: Vec<String>,
+    pub last_autovacuum: Option<UtcInstant>,
+    pub bloat_bytes: Option<f64>,
+}
+
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize, ts_rs::TS, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_postgres_portable::ID)]
+pub struct FreezeAge {
+    pub subject: String,
+    pub xid_age: Option<Counter>,
+    pub multixact_age: Option<Counter>,
+    pub freeze_max_age: Option<Counter>,
+}
+
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize, ts_rs::TS, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_postgres_portable::ID)]
+pub struct WalCounters {
+    pub stats_reset: Option<UtcInstant>,
+    pub wal_bytes: Option<Counter>,
+    pub wal_buffers_full: Option<Counter>,
+    pub write_ms: Option<f64>,
+    pub sync_ms: Option<f64>,
+}
+
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize, ts_rs::TS, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_postgres_portable::ID)]
+pub struct Checkpoints {
+    pub timed: Option<Counter>,
+    pub requested: Option<Counter>,
+}
+
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize, ts_rs::TS, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_postgres_portable::ID)]
+pub struct ArchiveCounters {
+    pub archived_count: Option<Counter>,
+    pub failed_count: Option<Counter>,
+    pub last_archived_time: Option<UtcInstant>,
+    pub last_failed_time: Option<UtcInstant>,
+    pub stats_reset: Option<UtcInstant>,
+}
+
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize, ts_rs::TS, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_postgres_portable::ID)]
+pub struct AutovacuumWorker {
+    pub pid: u32,
+    pub database_oid: u32,
+    pub backend_start: UtcInstant,
+    pub query_start: Option<UtcInstant>,
+    pub wait_event_type: Option<String>,
+    pub wait_event: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize, ts_rs::TS, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_postgres_portable::ID)]
+pub struct CronJob {
+    pub jobid: i64,
+    pub schedule: String,
+    pub active: bool,
+}
+
+/// The scan keeps heap options, partition bounds, triggers and the database reset clock.
+pub fn heap_storage_sql(version_num: u32) -> String {
+    let new_page = if version_num >= 160_000 { "s.n_tup_newpage_upd" } else { "NULL::float8" };
+    let partition_bound = if version_num >= 100_000 {
+        "CASE WHEN c.relispartition THEN pg_get_expr(c.relpartbound, c.oid) END"
+    } else {
+        "NULL::text"
+    };
+    // The counters run from the database's last statistics reset. PostgreSQL 15+ leaves stats_reset empty until the
+    // first one, and the counters outlive a clean restart: their age is then unknown, never the server's uptime.
+    format!(
+        "SELECT s.relid::text AS relation_oid, s.schemaname AS schema_name, s.relname AS table_name, s.n_tup_hot_upd AS hot, {new_page} AS new_page,
+                (SELECT substring(o FROM 'fillfactor=([0-9]+)')::float8 FROM unnest(c.reloptions) AS o
+                  WHERE o LIKE 'fillfactor=%') AS fillfactor,
+                CASE WHEN c.reltuples >= 0 THEN c.reltuples::float8 END AS planner_rows,
+                (SELECT extract(epoch FROM now() - d.stats_reset) / 3600 FROM pg_stat_database d
+                  WHERE d.datname = current_database()) AS counter_hours,
+                array_to_string(c.reloptions, ',') AS options,
+                {partition_bound} AS partition_bound,
+                (SELECT string_agg(
+                            tg.tgname || ':' ||
+                            CASE WHEN (tg.tgtype & 4) <> 0 THEN 'I' ELSE '' END ||
+                            CASE WHEN (tg.tgtype & 8) <> 0 THEN 'D' ELSE '' END ||
+                            CASE WHEN (tg.tgtype & 16) <> 0 THEN 'U' ELSE '' END,
+                            chr(31) ORDER BY tg.tgname)
+                   FROM pg_trigger tg
+                  WHERE tg.tgrelid = c.oid AND NOT tg.tgisinternal AND tg.tgenabled <> 'D' AND (tg.tgtype & 28) <> 0) AS triggers
+           FROM pg_stat_user_tables s JOIN pg_class c ON c.oid = s.relid"
+    )
+}
+
+/// Keep relation overrides and exclude session-local temporary relations.
+pub const FREEZE_SQL: &str = "SELECT current_database() AS subject, mxid_age(datminmxid)::text AS age,
+ current_setting('autovacuum_multixact_freeze_max_age') AS freeze_max
+ FROM pg_database WHERE datname = current_database()
+ UNION ALL SELECT n.nspname || '.' || c.relname, mxid_age(c.relminmxid)::text,
+ COALESCE((SELECT split_part(o, '=', 2) FROM unnest(c.reloptions) o WHERE o LIKE 'autovacuum_multixact_freeze_max_age=%'), current_setting('autovacuum_multixact_freeze_max_age'))
+ FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+ WHERE c.relkind IN ('r', 'm') AND n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE 'pg_temp_%'";
+
+pub fn wal_sql(version: u32) -> Option<&'static str> {
+    match version {
+        180_000.. => Some("SELECT wal_buffers_full FROM pg_catalog.pg_stat_wal"),
+        140_000.. => Some("SELECT stats_reset,wal_bytes::text,wal_buffers_full::text,
+            CASE WHEN current_setting('track_wal_io_timing')='on' THEN wal_write_time END AS write_ms,
+            CASE WHEN current_setting('track_wal_io_timing')='on' THEN wal_sync_time END AS sync_ms FROM pg_catalog.pg_stat_wal"),
+        _ => None,
+    }
+}
+
+pub(crate) fn iso_seconds(expression: &str) -> String {
+    format!("to_char(({expression}) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')")
+}
+
+/// Before PostgreSQL 18 the WAL flush counts and time are still in pg_stat_wal.
+pub fn wal_flush_sql(version: u32) -> Option<String> {
+    (140_000..180_000).contains(&version).then(|| {
+        format!(
+            "SELECT wal_sync, wal_sync_time, wal_bytes, {} AS stats_reset FROM pg_stat_wal",
+            iso_seconds("stats_reset")
+        )
+    })
+}
+
+/// From PostgreSQL 18, WAL flush timing and exact I/O bytes come from pg_stat_io.
+pub fn file_io_sql(version_num: u32) -> String {
+    let bytes = if version_num >= 180_000 {
+        ("sum(read_bytes)", "sum(write_bytes + extend_bytes)")
+    } else {
+        ("sum(reads * op_bytes)", "sum((writes + extends) * op_bytes)")
+    };
+
+    format!(
+        "SELECT object, {reset} AS stats_reset, sum(reads) AS reads, sum(read_time) AS read_ms, {} AS read_bytes,
+                    sum(writes + extends) AS writes, sum(write_time + extend_time) AS write_ms, {} AS write_bytes,
+                    sum(fsyncs) AS fsyncs, sum(fsync_time) AS fsync_ms
+               FROM pg_stat_io GROUP BY object",
+        bytes.0,
+        bytes.1,
+        reset = iso_seconds("min(stats_reset)")
+    )
+}
+
+pub fn checkpoints_sql(version: u32) -> &'static str {
+    if version >= 170_000 {
+        "SELECT num_timed::text AS timed,num_requested::text AS requested FROM pg_catalog.pg_stat_checkpointer"
+    } else {
+        "SELECT checkpoints_timed::text AS timed,checkpoints_req::text AS requested FROM pg_catalog.pg_stat_bgwriter"
+    }
+}
+
+pub const ARCHIVER_SQL: &str = "SELECT archived_count::text,failed_count::text,last_archived_time,last_failed_time,stats_reset FROM pg_catalog.pg_stat_archiver";
+
+pub fn autovacuum_sql(database_oid: u32, limit: u32) -> String {
+    let limit = crate::bounded_rows(limit);
+    format!("SELECT pid::text,datid::text AS database_oid,backend_start,query_start,wait_event_type,wait_event
+        FROM pg_catalog.pg_stat_activity WHERE backend_type='autovacuum worker' AND datid={database_oid} ORDER BY pid LIMIT {limit}")
+}
+
+/// Discovery and access to the extension-owned catalog precede construction of this query.
+pub fn cron_jobs_sql(extension_schema: &str, limit: u32) -> String {
+    let schema = culprit_postgres_portable::PROFILE.grammar().quote_strict(extension_schema);
+    let limit = crate::bounded_rows(limit);
+    format!(
+        "SELECT jobid::text,schedule,active FROM {schema}.job WHERE database=current_database() ORDER BY jobid LIMIT {limit}"
+    )
+}
+
+/// Requires a complete column population per estimated heap.
+pub fn bloat_sql(limit: u32) -> String {
+    format!("{BLOAT_SQL} LIMIT {}", crate::bounded_rows(limit))
+}
+
+const BLOAT_SQL: &str = "
+SELECT n.nspname AS schema_name, c.relname AS table_name, c.relpages::float8 AS relpages,
+       c.reltuples::float8 AS reltuples, current_setting('block_size')::float8 AS bs,
+       coalesce((SELECT substring(o FROM 'fillfactor=([0-9]+)')::float8 FROM unnest(c.reloptions) AS o
+                  WHERE o LIKE 'fillfactor=%'), 100) AS fillfactor,
+       ty.typlen::float8 AS typlen, ty.typalign::text AS typalign,
+       s.avg_width::float8 AS avg_width, s.null_frac::float8 AS null_frac
+  FROM pg_class c
+  JOIN pg_namespace n ON n.oid = c.relnamespace
+  JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+  JOIN pg_type ty ON ty.oid = a.atttypid
+  LEFT JOIN pg_stats s ON s.schemaname = n.nspname AND s.tablename = c.relname AND s.attname = a.attname AND NOT s.inherited
+ WHERE c.relkind IN ('r', 'm') AND c.relpages >= 1280 AND c.reltuples > 0
+   AND n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE 'pg\\_toast%'
+ ORDER BY n.nspname, c.relname, a.attnum";
+
+/// One column as the bloat estimate lays it out.
+#[derive(Debug, Clone, Copy)]
+pub struct ColumnLayout {
+    /// pg_type.typlen: bytes for a fixed-width type, -1 for a varlena, -2 for a C string.
+    pub typlen: f64,
+    /// pg_type.typalign in bytes (c 1, s 2, i 4, d 8).
+    pub align: f64,
+    pub avg_width: f64,
+    pub null_frac: f64,
+}
+
+/// Heap bytes beyond what the live rows need at the table's fillfactor: the widely used statistics estimate, with each
+/// row laid out as PostgreSQL lays it out. Every column starts at its type's alignment, so a boolean followed by a
+/// timestamptz takes 16 bytes, not 9 (adding only the widths read badly ordered tables as a third empty). Short
+/// varlena values (under 127 bytes) have a one-byte header and aren't aligned. A column that is null in a share of
+/// rows takes that share of its room. `None` without statistics for every column.
+pub fn bloat_bytes(
+    relpages: f64,
+    reltuples: f64,
+    block: f64,
+    fillfactor: f64,
+    columns: &[Option<ColumnLayout>],
+) -> Option<f64> {
+    if columns.is_empty()
+        || ![relpages, reltuples, block, fillfactor].into_iter().all(f64::is_finite)
+        || relpages < 0.0
+        || reltuples < 0.0
+        || block <= 24.0
+        || !(1.0..=100.0).contains(&fillfactor)
+    {
+        return None;
+    }
+    let columns: Vec<ColumnLayout> = columns.iter().copied().collect::<Option<_>>()?;
+    if columns.iter().any(|column| {
+        !matches!(column.align, 1.0 | 2.0 | 4.0 | 8.0)
+            || !column.typlen.is_finite()
+            || !column.avg_width.is_finite()
+            || column.avg_width < 0.0
+            || !(0.0..=1.0).contains(&column.null_frac)
+    }) {
+        return None;
+    }
+    let align = |offset: f64, to: f64| (offset / to).ceil() * to;
+    let nulls = columns.iter().any(|c| c.null_frac > 0.0);
+    let header = 23.0 + if nulls { (columns.len() as f64 / 8.0).ceil() } else { 0.0 };
+    let mut offset = align(header, 8.0);
+    for c in &columns {
+        let present = 1.0 - c.null_frac.clamp(0.0, 1.0);
+        let aligned = if c.typlen > 0.0 || c.avg_width >= 127.0 { align(offset, c.align) } else { offset };
+        offset += present * (aligned - offset + c.avg_width);
+    }
+    let row = align(offset, 8.0);
+    let per_page = ((block - 24.0) * fillfactor / 100.0 / (4.0 + row)).floor().max(1.0);
+    Some(((relpages - (reltuples / per_page).ceil()) * block).max(0.0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn heap_and_freeze_queries_keep_native_options_and_counter_populations() {
+        let older = heap_storage_sql(150_000);
+        assert!(older.contains("NULL::float8 AS new_page"));
+        let current = heap_storage_sql(160_000);
+        for field in ["s.n_tup_newpage_upd", "counter_hours", "c.reloptions", "partition_bound", "AS triggers"] {
+            assert!(current.contains(field), "{field}");
+        }
+        assert!(FREEZE_SQL.contains("autovacuum_multixact_freeze_max_age=%"));
+        assert!(FREEZE_SQL.contains("n.nspname NOT LIKE 'pg_temp_%'"));
+    }
+
+    #[test]
+    fn postgresql_18_gets_wal_flushes_and_bytes_from_io_without_old_wal_columns() {
+        let legacy = file_io_sql(170_000);
+        assert!(legacy.contains("op_bytes"));
+        assert!(wal_flush_sql(170_000).unwrap().contains("wal_sync_time"));
+        let current = file_io_sql(180_000);
+        assert!(current.contains("sum(write_bytes + extend_bytes)"));
+        assert!(current.contains("sum(fsync_time)"));
+        assert!(!current.contains("op_bytes"));
+        assert!(wal_flush_sql(180_000).is_none());
+        assert_eq!(wal_sql(180_000), Some("SELECT wal_buffers_full FROM pg_catalog.pg_stat_wal"));
+    }
+}

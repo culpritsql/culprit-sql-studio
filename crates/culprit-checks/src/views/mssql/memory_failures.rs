@@ -3,9 +3,8 @@
 
 use culprit_core::operations::MemoryFailureSnapshot;
 use culprit_core::telemetry::MssqlOutOfMemoryObservation;
-use culprit_core::{
-    Error, RetainedFailureExplanation, RetainedFailureReport, SourceOutcome, SourceState, format, key, locate_error, t,
-};
+use culprit_core::{RetainedFailureExplanation, RetainedFailureReport, SourceOutcome, SourceState};
+use culprit_model::{Error, format, key, locate_error, t};
 
 /// Scan and authenticated resource readback use the same native facts and source qualification. Capture bounds
 /// describe the read; this view never compares the native offset-free event time with those UTC bounds.

@@ -5,10 +5,11 @@
 pub(crate) use crate::support::*;
 pub(crate) use culprit_core::waits::category_key;
 pub(crate) use culprit_core::{
-    Category, Check, CheckInfo, CleanupHolder, Confidence, EngineAccess, Finding, Fix, Metric, Pressure, QueryStat,
-    Severity, SignalStatus, SignalUnit, SnapshotDraft as Snapshot, SubjectKind, TransactionActivity, Unit, format, key,
-    t,
+    Check, CleanupHolder, EngineAccess, Finding, Pressure, QueryStat, SignalStatus, SignalUnit,
+    SnapshotDraft as Snapshot, TransactionActivity,
 };
+pub(crate) use culprit_model::finding::{Category, CheckInfo, Confidence, SubjectKind};
+pub(crate) use culprit_model::{Fix, Metric, Severity, Unit, format, key, t};
 
 pub(crate) mod health;
 pub(crate) mod held_cleanup;

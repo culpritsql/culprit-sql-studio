@@ -1,6 +1,7 @@
 use super::super::recorded_waits::WaitSource;
 use super::*;
-use culprit_core::{WaitStat, engines::ReadUnit, t, telemetry::WaitClass};
+use culprit_core::{WaitStat, engines::ReadUnit, telemetry::WaitClass};
+use culprit_model::t;
 
 /// A recorded wait class or direct evidence of a deliberate pause.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

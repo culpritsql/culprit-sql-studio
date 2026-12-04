@@ -309,6 +309,22 @@ fn authority(host: &str) -> Option<String> {
     }
     None
 }
+#[async_trait::async_trait]
+impl culprit_protocol::SettledSession for Client {
+    async fn settle_session(&mut self) -> culprit_protocol::SourceShutdown {
+        self.protocol_shutdown()
+    }
+}
+
+impl Client {
+    pub(crate) fn protocol_shutdown(&self) -> culprit_protocol::SourceShutdown {
+        match self.shutdown() {
+            SourceShutdown::Quiescent => culprit_protocol::SourceShutdown::Quiescent,
+            SourceShutdown::Unconfirmed => culprit_protocol::SourceShutdown::Unconfirmed,
+        }
+    }
+}
+
 pub(crate) fn invalid_response() -> Error {
     Error::new(ErrorCode::QueryFailed, message!("provider.clickhouse.response"))
 }

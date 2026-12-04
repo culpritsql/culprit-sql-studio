@@ -1,9 +1,7 @@
 //! Source-free runtime details never reconstruct last values, pooled deviation, allocation owners or causes.
 use crate::views::native_statistics;
-use culprit_core::{
-    Metric, Result, SnapshotDraft as Snapshot, SourceState, format, key, locate_error, query_runtime_report::*, t,
-    telemetry::*,
-};
+use culprit_core::{SnapshotDraft as Snapshot, SourceState, query_runtime_report::*, telemetry::*};
+use culprit_model::{Metric, Result, format, key, locate_error, t};
 pub const MAX_QUERY_RUNTIME_DETAIL_ENTRIES: usize = 256;
 pub fn explain_recorded(original: &RecordedQueryHistoryRead) -> Result<QueryRuntimeFragmentReport> {
     match original {

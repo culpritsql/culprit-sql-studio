@@ -1,7 +1,8 @@
 use std::sync::LazyLock;
 
 use culprit_check_kit::{CheckDecl, Decision, Diagnosis, Scan, Verdict, Wording, Words};
-use culprit_core::{Actionability, Workload};
+use culprit_core::Workload;
+use culprit_model::finding::Actionability;
 
 use crate::checks::config::kit;
 use crate::checks::queries::*;

@@ -3,7 +3,8 @@ use super::*;
 use crate::views::query_store_definitions::{
     QueryStoreDefinitionBinding, QueryStoreDefinitions, QueryStoreStatementScope, StatementEvidence,
 };
-use culprit_core::{locate_error, query_store_statement_report::*, telemetry::*};
+use culprit_core::{query_store_statement_report::*, telemetry::*};
+use culprit_model::locate_error;
 
 pub(super) struct Definitions<'a> {
     index: QueryStoreDefinitions<'a>,

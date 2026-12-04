@@ -1,0 +1,301 @@
+//! Lifetime proofs and exact request counters for ClickHouse process-list reads.
+use super::*;
+use crate::reads::{Identity, ProcessRow};
+use culprit_model::{ActivityKey, Counter, NativeActivityIdentity, parse_utc_instant, plan::PayloadUnavailable};
+
+pub fn clickhouse_running_actor(user: &str, query_id: &str, witness: &str) -> Result<ActivityKey> {
+    let generation = identity_key(&NativeIdentity::new(query_id).qualified("witness_us", witness))?;
+    Ok(ActivityKey {
+        session: NativeActivityIdentity { id: user.into(), generation },
+        request: Some(NativeActivityIdentity { id: query_id.into(), generation: witness.into() }),
+        transaction: None,
+    })
+}
+
+pub fn clickhouse_running_statement(actor: &ActivityKey) -> Option<NativeIdentity> {
+    let request = actor.request.as_ref()?;
+    if !actor.is_valid()
+        || actor.transaction.is_some()
+        || !request.generation.parse::<u64>().is_ok_and(|at| at > 0 && at.to_string() == request.generation)
+        || clickhouse_running_actor(&actor.session.id, &request.id, &request.generation).ok().as_ref() != Some(actor)
+    {
+        return None;
+    }
+    Some(
+        NativeIdentity::new("clickhouse-running-query")
+            .qualified("user", &actor.session.id)
+            .qualified("query_id", &request.id)
+            .qualified("witness_us", &request.generation),
+    )
+}
+
+/// Whole-second native server uptime samples bracketing the process-list read.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_clickhouse_portable::ID)]
+pub struct ClickHouseProcessInterval {
+    pub before_seconds: u32,
+    pub after_seconds: u32,
+}
+
+impl ClickHouseProcessInterval {
+    const SECOND: i64 = 1_000_000;
+    const REQUEST_GRID: i64 = 15 * Self::SECOND;
+
+    fn start_bounds(&self, elapsed_us: i64) -> Option<(i64, i64)> {
+        let upper = (i64::from(self.after_seconds) + 1) * Self::SECOND;
+        (self.before_seconds <= self.after_seconds && elapsed_us > 0 && elapsed_us <= upper)
+            .then(|| (self.observed_from() - elapsed_us - 1, upper - elapsed_us + 1))
+    }
+    fn observed_from(&self) -> i64 {
+        i64::from(self.before_seconds) * Self::SECOND
+    }
+
+    pub fn original_witness(&self, elapsed_us: i64) -> Option<String> {
+        let (_, latest) = self.start_bounds(elapsed_us)?;
+        let instant = (latest.div_euclid(Self::REQUEST_GRID) + 1) * Self::REQUEST_GRID;
+        (instant > 0 && instant <= self.observed_from()).then(|| instant.to_string())
+    }
+
+    pub fn binding(&self, elapsed_us: i64, original: &str) -> Result<CurrentRequestBinding> {
+        let at: i64 = original
+            .parse()
+            .ok()
+            .filter(|at| *at > 0)
+            .ok_or_else(|| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))?;
+        let (earliest, latest) =
+            self.start_bounds(elapsed_us).ok_or_else(|| CollectionStop::SourceUnavailable.error())?;
+        if latest < at && at <= self.observed_from() {
+            Ok(CurrentRequestBinding::Matched)
+        } else if earliest > at {
+            Ok(CurrentRequestBinding::ParticipantChanged)
+        } else {
+            Err(CollectionStop::SourceUnavailable.error())
+        }
+    }
+}
+
+const SECOND: i64 = 1_000_000;
+const SERVER_GRID: i64 = 30 * SECOND;
+
+#[derive(Clone, Copy)]
+struct Bounds {
+    earliest: i64,
+    latest: i64,
+}
+
+impl Bounds {
+    // Choose a boundary strictly after every possible start. Later reads verify that same instant.
+    fn first_witness(self, grid: i64, observed: i64) -> Option<i64> {
+        let witness = self.latest.div_euclid(grid).checked_add(1)?.checked_mul(grid)?;
+        self.contains_witness(witness, observed).then_some(witness)
+    }
+    fn contains_witness(self, witness: i64, observed: i64) -> bool {
+        witness > 0 && self.latest < witness && witness <= observed
+    }
+}
+
+pub struct ActivityClocks {
+    wall_from: i64,
+    pub processes: ClickHouseProcessInterval,
+    boot: Bounds,
+}
+
+impl ActivityClocks {
+    pub fn read(before: &Identity, after: &Identity) -> Result<Self> {
+        let wall_from = before.clock()?.timestamp_micros();
+        let wall_until = after.clock()?.timestamp_micros();
+        // uptime() truncates native server uptime to whole seconds.
+        let uptime_from = i64::from(before.uptime_s) * SECOND;
+        let uptime_until = (i64::from(after.uptime_s) + 1) * SECOND;
+        let boot = Bounds {
+            earliest: (wall_from - uptime_from - SECOND).max(wall_until - uptime_until),
+            latest: (wall_from - uptime_from).min(wall_until - uptime_until + SECOND),
+        };
+        if before.server_uuid != after.server_uuid
+            || before.uptime_s > after.uptime_s
+            || wall_until < wall_from
+            || boot.earliest > boot.latest
+        {
+            return Err(CollectionStop::SourceChanged.error());
+        }
+        Ok(Self {
+            wall_from,
+            processes: ClickHouseProcessInterval { before_seconds: before.uptime_s, after_seconds: after.uptime_s },
+            boot,
+        })
+    }
+    pub fn server_witness(&self, original: Option<&str>) -> Option<String> {
+        let witness = if let Some(original) = original {
+            let at = original.parse().ok()?;
+            self.boot.contains_witness(at, self.wall_from).then_some(at)?
+        } else {
+            self.boot.first_witness(SERVER_GRID, self.wall_from)?
+        };
+        Some(witness.to_string())
+    }
+}
+
+/// Qualify one node lifetime from the same-session samples. An uncertain lifetime has no epoch.
+pub fn observed_partition(before: &Identity, after: &Identity) -> Result<culprit_protocol::SourcePartition> {
+    Ok(culprit_protocol::SourcePartition::InstanceLocal {
+        member: Some(before.node_identity()),
+        epoch: ActivityClocks::read(before, after)?.server_witness(None),
+    })
+}
+
+/// Check the original witness, rather than issuing another witness for a different lifetime.
+pub fn verifies_partition(identity: &Identity, original: &culprit_protocol::SourcePartition) -> Result<bool> {
+    let clocks = ActivityClocks::read(identity, identity)?;
+    let checked = culprit_protocol::SourcePartition::InstanceLocal {
+        member: Some(identity.node_identity()),
+        epoch: original.native_epoch().and_then(|epoch| clocks.server_witness(Some(epoch))),
+    };
+    Ok(&checked == original)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CurrentRequestBinding {
+    Matched,
+    ParticipantMissing,
+    ParticipantChanged,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_clickhouse_portable::ID)]
+#[serde(deny_unknown_fields)]
+pub struct RequestCounters {
+    pub elapsed_us: Counter,
+    pub read_rows: Counter,
+    pub read_bytes: Counter,
+    pub written_rows: Counter,
+    pub written_bytes: Counter,
+    pub memory_bytes: Option<Counter>,
+    pub cpu_us: Option<Counter>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_clickhouse_portable::ID)]
+#[serde(rename_all = "kebab-case")]
+pub enum RequestWorkScope {
+    SessionDatabase,
+}
+
+/// A typed native projection for both activity and current request work. The native process-list
+/// statement projection is intentionally unavailable.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_clickhouse_portable::ID)]
+#[serde(deny_unknown_fields)]
+pub struct CurrentRequestWork {
+    pub observed_at: String,
+    pub actor: ActivityKey,
+    pub database: String,
+    pub scope: RequestWorkScope,
+    pub statement_identity: NativeIdentity,
+    pub statement: DefinitionPayload,
+    pub work: RequestCounters,
+    pub interval: ClickHouseProcessInterval,
+}
+
+impl CurrentRequestWork {
+    pub fn is_valid(&self) -> bool {
+        self.observed_at.len() <= 64
+            && parse_utc_instant(&self.observed_at).is_ok()
+            && !self.database.is_empty()
+            && self.database.len() <= 1024
+            && !self.database.chars().any(char::is_control)
+            && self.statement.is_valid()
+            && match &self.statement {
+                DefinitionPayload::Available { text, .. } => text.len() <= 16 * 1024,
+                DefinitionPayload::Unavailable { .. } => true,
+            }
+            && clickhouse_running_statement(&self.actor).as_ref() == Some(&self.statement_identity)
+            && self.actor.request.as_ref().is_some_and(|request| {
+                i64::try_from(self.work.elapsed_us.get()).is_ok_and(|elapsed| {
+                    matches!(self.interval.binding(elapsed, &request.generation), Ok(CurrentRequestBinding::Matched))
+                })
+            })
+    }
+
+    pub fn key(&self) -> Result<String> {
+        if !self.is_valid() {
+            return Err(CollectionStop::InvalidPage.error());
+        }
+        serde_json::to_vec(&(&self.actor, &self.statement_identity, &self.database, self.scope))
+            .map(|bytes| digest(&bytes))
+            .map_err(|_| CollectionStop::InvalidPage.error())
+    }
+
+    pub fn redact_for_sharing(&mut self, opaque: fn(&str) -> String) -> Result<()> {
+        let request = self.actor.request.as_ref().ok_or_else(|| CollectionStop::InvalidPage.error())?;
+        let actor =
+            clickhouse_running_actor(&opaque(&self.actor.session.id), &opaque(&request.id), &request.generation)?;
+        let statement_identity =
+            clickhouse_running_statement(&actor).ok_or_else(|| CollectionStop::InvalidPage.error())?;
+        self.actor = actor;
+        self.statement_identity = statement_identity;
+        if let DefinitionPayload::Available { text, .. } = &self.statement {
+            self.statement = DefinitionPayload::sql_with_grammar(text, culprit_clickhouse_portable::PROFILE.grammar);
+        }
+        Ok(())
+    }
+}
+
+impl ProcessRow {
+    pub fn matches_owner(&self, owner: &Identity) -> bool {
+        self.node == owner.node && self.database == owner.database
+    }
+
+    fn work(
+        &self,
+        actor: ActivityKey,
+        interval: ClickHouseProcessInterval,
+        observed_at: &str,
+    ) -> Option<CurrentRequestWork> {
+        Some(CurrentRequestWork {
+            observed_at: observed_at.into(),
+            statement_identity: clickhouse_running_statement(&actor)?,
+            actor,
+            database: self.database.clone(),
+            scope: RequestWorkScope::SessionDatabase,
+            statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
+            work: RequestCounters {
+                elapsed_us: Counter::new(u64::try_from(self.elapsed_us).ok()?),
+                read_rows: Counter::new(self.read_rows),
+                read_bytes: Counter::new(self.read_bytes),
+                written_rows: Counter::new(self.written_rows),
+                written_bytes: Counter::new(self.written_bytes),
+                memory_bytes: self.memory_bytes.map(Counter::new),
+                cpu_us: self.cpu_us.map(Counter::new),
+            },
+            interval,
+        })
+    }
+
+    pub fn activity(&self, interval: ClickHouseProcessInterval, observed_at: &str) -> Option<CurrentRequestWork> {
+        let witness = interval.original_witness(self.elapsed_us)?;
+        let actor = clickhouse_running_actor(&self.user, &self.query_id, &witness).ok()?;
+        self.work(actor, interval, observed_at)
+    }
+
+    pub fn focused(
+        &self,
+        original: &ActivityKey,
+        interval: ClickHouseProcessInterval,
+        observed_at: &str,
+    ) -> Result<(CurrentRequestBinding, Option<CurrentRequestWork>)> {
+        let request = original.request.as_ref().ok_or_else(|| CollectionStop::InvalidPage.error())?;
+        if self.user != original.session.id || self.query_id != request.id {
+            return Err(CollectionStop::SourceChanged.error());
+        }
+        let binding = interval.binding(self.elapsed_us, &request.generation)?;
+        let work = if binding == CurrentRequestBinding::Matched {
+            Some(
+                self.work(original.clone(), interval, observed_at)
+                    .ok_or_else(|| CollectionStop::InvalidPage.error())?,
+            )
+        } else {
+            None
+        };
+        Ok((binding, work))
+    }
+}

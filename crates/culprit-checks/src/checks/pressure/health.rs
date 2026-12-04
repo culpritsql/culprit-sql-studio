@@ -2,7 +2,8 @@
 //! establish pressure in this database. This preparation also corrects grades and wording in saved scans.
 
 use super::*;
-use culprit_core::{ResourceSample, Signal, SignalScope};
+use culprit_core::{ResourceSample, Signal};
+use culprit_model::SignalScope;
 
 fn epoch(at: &str) -> Option<i64> {
     parse_epoch_seconds(at).map(|t| t.floor() as i64)

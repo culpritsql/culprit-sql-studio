@@ -1,9 +1,9 @@
 use culprit_core::{
-    ObservationBody, Result,
+    ObservationBody,
     facts::{EngineFact, MssqlFact},
-    locate_error, t,
     telemetry::*,
 };
+use culprit_model::{Result, locate_error, t};
 
 pub(crate) fn try_apply(
     answer: &ReadableSecondaryRecoveryAnswer,

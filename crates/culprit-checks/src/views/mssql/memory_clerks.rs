@@ -1,13 +1,13 @@
 //! Grouped native allocations provide context, not grants, memory pressure, a leak or a query owner.
 use culprit_core::{
-    Error, MeasurementScope, MemoryClerkEntry, MemoryClerkField, MemoryClerkReport, Result, SnapshotDraft as Snapshot,
-    SourceOutcome, SourceState, format, locate_error, t,
+    MemoryClerkEntry, MemoryClerkField, MemoryClerkReport, SnapshotDraft as Snapshot, SourceOutcome, SourceState,
     telemetry::{
         CapturedOperationalRead, CollectionBudget, CounterNature, CounterUnit, MEMORY_CLERK_NATIVE_OBJECT,
         MeasurementValue, NativeCounterSet, NativeReadContext, ObservationReadContext, StateSourceCoverage, digest,
         memory_clerk_candidate, memory_clerk_source_is_valid,
     },
 };
+use culprit_model::{Error, MeasurementScope, Result, format, locate_error, t};
 use std::collections::BTreeSet;
 
 pub const MAX_MEMORY_CLERK_ENTRIES: usize = 256;

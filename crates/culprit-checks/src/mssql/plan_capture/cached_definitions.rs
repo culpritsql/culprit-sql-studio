@@ -3,7 +3,8 @@ use culprit_core::engines::ids;
 
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::telemetry::MssqlQuestion;
-use culprit_core::{BuiltinPlanExt, Plan, Result, telemetry::*};
+use culprit_core::{BuiltinPlanExt, Plan, telemetry::*};
+use culprit_model::Result;
 
 pub fn parse_cached_definition(definition: &MssqlCachedDefinition, source: &CollectionDescription) -> Result<Plan> {
     if !definition.native_plan_proofs_match(source) {

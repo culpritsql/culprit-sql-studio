@@ -1,5 +1,6 @@
 use super::*;
-use culprit_core::{DatabaseIdentity, ErrorCode, MeasurementScope, ResetMarker, SourceState, telemetry::*};
+use culprit_core::{ResetMarker, SourceState, telemetry::*};
+use culprit_model::{DatabaseIdentity, ErrorCode, MeasurementScope};
 
 fn snapshot() -> Box<Snapshot> {
     let mut snapshot: Box<Snapshot> =

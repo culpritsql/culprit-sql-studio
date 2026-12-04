@@ -1,9 +1,9 @@
 //! One bounded interpretation of the shared replay policy; families own admission and every message.
 use culprit_core::{
-    Result,
     i18n::Message,
     telemetry::{MAX_RECORDED_OPERATIONAL_READS, RecordedOperationalRead},
 };
+use culprit_model::Result;
 pub(super) fn explain<R>(
     originals: &[RecordedOperationalRead],
     interpret: fn(&RecordedOperationalRead) -> Result<R>,

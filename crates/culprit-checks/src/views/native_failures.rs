@@ -1,8 +1,6 @@
 //! Source-owned error identifiers explain retained diagnostics without assigning a current query or resource owner.
-use culprit_core::{
-    Error, Result, RetainedFailureExplanation, RetainedFailureReport, SourceOutcome, SourceState, facts::EngineFact,
-    format, locate_error, t,
-};
+use culprit_core::{RetainedFailureExplanation, RetainedFailureReport, SourceOutcome, SourceState, facts::EngineFact};
+use culprit_model::{Error, Result, format, locate_error, t};
 
 pub(crate) struct NativeFailureDescriptor<'a> {
     pub source: &'a str,

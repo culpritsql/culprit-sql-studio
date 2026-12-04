@@ -120,10 +120,17 @@ Sessions: SQLite has no server, so no sessions to list. | -"
     );
     assert_eq!(reason("wal_file").as_deref(), Some("The database is not using WAL journal mode."));
 
-    assert_eq!(no_dbstat().render(), "this SQLite library has no dbstat table to measure them");
-    assert_eq!(too_large(5e9, true).render(), "the file is 4.7 GB: Culprit doesn't read that much of it to count");
+    use culprit_sqlite_knowledge::file::{JournalMode, full_file_budget_ms};
+    let missing_dbstat = full_file_budget_ms(false, None, JournalMode::Wal).unwrap_err();
+    let above_limit =
+        |bytes, mode| full_file_budget_ms(true, Some(culprit_model::Counter::new(bytes)), mode).unwrap_err().render();
+    assert_eq!(missing_dbstat.render(), "this SQLite library has no dbstat table to measure them");
     assert_eq!(
-        too_large(2e8, false).render(),
+        above_limit(5_000_000_000, JournalMode::Wal),
+        "the file is 4.7 GB: Culprit doesn't read that much of it to count"
+    );
+    assert_eq!(
+        above_limit(200_000_000, JournalMode::Delete),
         "the file is 191 MB with a rollback journal, where reading it whole would make the application's writes wait"
     );
     assert_eq!(
@@ -135,7 +142,7 @@ Sessions: SQLite has no server, so no sessions to list. | -"
         "reading every page stopped (the sqlite statement was cancelled or reached its execution deadline)"
     );
     assert_eq!(
-        sizes_unknown(&no_dbstat()).render(),
+        sizes_unknown(&missing_dbstat).render(),
         "Table and index sizes are unknown: this SQLite library has no dbstat table to measure them."
     );
     assert_eq!(

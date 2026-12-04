@@ -1,8 +1,6 @@
 //! One pure interpretation of the selected native table's current allocations, without pressure attribution.
-use culprit_core::{
-    Metric, Result, SourceOutcome, SourceState, TableMemoryOrigin, TableMemoryReport, format, locate_error, t,
-    telemetry::*,
-};
+use culprit_core::{SourceOutcome, SourceState, TableMemoryOrigin, TableMemoryReport, telemetry::*};
+use culprit_model::{Metric, Result, format, locate_error, t};
 
 pub struct TableMemoryEvidence<'a> {
     pub source: &'a CollectionDescription,

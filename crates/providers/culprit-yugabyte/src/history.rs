@@ -1,7 +1,8 @@
 //! QPM's independent, evictable plan cache. These are not pg_stat_statements lifetime totals or measured operators.
+use crate::probe::Probe;
 use crate::read::{NoticeRead, query_bounded};
-use crate::{probe::Probe, sources};
 use culprit_core::{Coverage, Error, Plan, PlanHistory, PlanHistoryKind, PlanKind, PlanVariant, Result, Workload};
+use culprit_yugabyte_knowledge::DocdbRead;
 use std::collections::BTreeMap;
 
 fn relation(probe: &Probe) -> String {
@@ -66,35 +67,29 @@ pub(crate) async fn collect(
     if ids.is_empty() {
         return;
     }
-    let ids = ids.iter().map(ToString::to_string).collect::<Vec<_>>().join(",");
-    // Project no execution parameters, hints or plan bodies. Global-view filters apply before aggregation.
-    let sql = format!(
-        "SELECT queryid::text AS query,planid::text AS id,sum(calls::float8) AS calls,
-        sum(calls::float8*avg_exec_time) AS ms,
-        sum(calls::float8*avg_exec_time)/NULLIF(sum(calls::float8),0) AS mean_ms,
-        max(max_exec_time)::float8 AS max_ms,{} AS first,{} AS last
-        FROM {} WHERE dbid={} AND queryid IN ({ids}) AND calls>0 AND {}
-        GROUP BY queryid,planid ORDER BY ms DESC,queryid,planid LIMIT 1001",
-        crate::probe::timestamp("min(first_used)"),
-        crate::probe::timestamp("max(last_used)"),
-        relation(probe),
-        probe.oid,
-        crate::probe::ALL_STATS
-    );
+    const LIMIT: usize = 1_000;
     let before = session.notices();
-    let result = match authorize(probe) {
+    let result: Result<(Vec<crate::read::Row>, bool)> = match authorize(probe) {
         Ok(()) => {
             async {
-                let rows = query_bounded(session, &sql, 1000).await?;
+                let sql = culprit_yugabyte_knowledge::docdb::plan_history_sql(
+                    probe.global,
+                    culprit_yugabyte_knowledge::docdb::Visibility::AllStatistics,
+                    probe.oid,
+                    LIMIT as u32,
+                )?;
+                let rows =
+                    session.query_array_rows(&sql, culprit_pgwire::ArrayParameter::Signed(ids), LIMIT + 1).await?;
                 crate::probe::require_all_stats_from(session).await?;
-                Ok(rows)
+                let truncated = rows.len() > LIMIT;
+                Ok((rows.into_iter().take(LIMIT).collect(), truncated))
             }
             .await
         }
         Err(error) => Err(error),
     };
     let truncated = result.as_ref().is_ok_and(|(_, truncated)| *truncated);
-    let Some(rows) = coverage.read_rows(&sources::PLAN_HISTORY, result.map(|(rows, _)| rows)) else {
+    let Some(rows) = coverage.read_rows(&DocdbRead::PlanHistory.source(), result.map(|(rows, _)| rows)) else {
         for q in &mut workload.queries {
             if let Some(history) = &mut q.plan_history {
                 let message = culprit_core::message!("provider.yugabyte.plan_history.unreadable");
@@ -106,31 +101,25 @@ pub(crate) async fn collect(
     let mut partial = truncated || session.notices() != before;
     let mut plans: BTreeMap<String, Vec<PlanVariant>> = BTreeMap::new();
     for row in rows {
-        let (Some(query), Some(id), Some(calls), Some(ms), Some(mean)) = (
-            row.text("query"),
-            row.text("id"),
-            row.number("calls").filter(|n| *n > 0.0),
-            row.number("ms").filter(|n| *n >= 0.0),
-            row.number("mean_ms").filter(|n| *n >= 0.0),
-        ) else {
+        let Ok(point) = history_row(&row) else {
             partial = true;
             continue;
         };
-        if query.parse::<i64>().is_err() || id.parse::<i64>().is_err() {
+        let (Some(ms), Some(mean)) = (point.total_ms, point.mean_ms) else {
             partial = true;
             continue;
-        }
-        plans.entry(query).or_default().push(PlanVariant {
+        };
+        plans.entry(point.query.to_string()).or_default().push(PlanVariant {
             native_identity: None,
-            id,
-            executions: calls,
+            id: point.id.to_string(),
+            executions: point.calls.get() as f64,
             total_time_ms: ms,
             mean_time_ms: mean,
-            first_seen: row.text("first"),
-            last_seen: row.text("last"),
+            first_seen: point.first.map(Into::into),
+            last_seen: point.last.map(Into::into),
             is_forced: None,
             min_time_ms: None,
-            max_time_ms: row.number("max_ms").filter(|n| *n >= 0.0),
+            max_time_ms: point.max_ms,
             stddev_time_ms: None,
             compiled: None,
             cpu_time_ms: None,
@@ -142,8 +131,10 @@ pub(crate) async fn collect(
         q.plans = plans.remove(&q.id).unwrap_or_default();
     }
     if partial {
-        coverage
-            .partial(&sources::PLAN_HISTORY, culprit_core::message!("provider.yugabyte.coverage.plan_history_partial"));
+        coverage.partial(
+            &DocdbRead::PlanHistory.source(),
+            culprit_core::message!("provider.yugabyte.coverage.plan_history_partial"),
+        );
         let partial = culprit_core::message!("provider.yugabyte.plan_history.partial");
         for q in &mut workload.queries {
             if let Some(history) = &mut q.plan_history {
@@ -151,6 +142,15 @@ pub(crate) async fn collect(
             }
         }
     }
+}
+
+fn history_row(row: &crate::read::Row) -> Result<culprit_yugabyte_knowledge::docdb::PlanHistoryRow> {
+    let culprit_yugabyte_knowledge::YugabyteRow::PlanHistory(row) =
+        DocdbRead::PlanHistory.decode(|name| row.value(name))?
+    else {
+        return Err(crate::row::invalid());
+    };
+    Ok(row)
 }
 
 pub(crate) async fn capture(
@@ -162,7 +162,7 @@ pub(crate) async fn capture(
     coverage: &mut Coverage,
 ) {
     if let Err(error) = authorize(probe) {
-        coverage.read::<()>(&sources::PLAN_HISTORY, Err(error));
+        coverage.read::<()>(&DocdbRead::PlanHistory.source(), Err(error));
         return;
     }
     let wanted: Vec<_> = workload
@@ -196,29 +196,35 @@ pub(crate) async fn capture(
     .await;
     let Ok((rows, truncated)) = result else {
         coverage.partial(
-            &sources::PLAN_HISTORY,
+            &DocdbRead::PlanHistory.source(),
             culprit_core::message!("provider.yugabyte.coverage.plan_bodies_unfetched"),
         );
         return;
     };
     if truncated {
-        coverage
-            .partial(&sources::PLAN_HISTORY, culprit_core::message!("provider.yugabyte.coverage.plan_bodies_budget"));
+        coverage.partial(
+            &DocdbRead::PlanHistory.source(),
+            culprit_core::message!("provider.yugabyte.coverage.plan_bodies_budget"),
+        );
     }
     if rows.len() < wanted.len() {
-        coverage
-            .partial(&sources::PLAN_HISTORY, culprit_core::message!("provider.yugabyte.coverage.plan_entries_missing"));
+        coverage.partial(
+            &DocdbRead::PlanHistory.source(),
+            culprit_core::message!("provider.yugabyte.coverage.plan_entries_missing"),
+        );
     }
     let mut bodies = BTreeMap::new();
     for row in rows {
         let Some(raw) = row.text("plan") else {
-            coverage
-                .partial(&sources::PLAN_HISTORY, culprit_core::message!("provider.yugabyte.coverage.plan_body_hidden"));
+            coverage.partial(
+                &DocdbRead::PlanHistory.source(),
+                culprit_core::message!("provider.yugabyte.coverage.plan_body_hidden"),
+            );
             continue;
         };
         if !budget.retain(raw.len()) {
             coverage.partial(
-                &sources::PLAN_HISTORY,
+                &DocdbRead::PlanHistory.source(),
                 culprit_core::message!("provider.yugabyte.coverage.plan_bodies_shared_budget"),
             );
             break;
@@ -228,7 +234,7 @@ pub(crate) async fn capture(
                 bodies.insert((row.string("query"), row.string("id")), plan);
             }
             Err(_) => coverage.partial(
-                &sources::PLAN_HISTORY,
+                &DocdbRead::PlanHistory.source(),
                 culprit_core::message!("provider.yugabyte.coverage.plan_body_truncated"),
             ),
         }
@@ -345,5 +351,29 @@ mod tests {
                 )
             )
         );
+    }
+    #[test]
+    fn plan_history_keeps_exact_executions_and_requires_projected_aliases() {
+        let fields = [
+            ("query", Some("-42")),
+            ("id", Some("-7")),
+            ("calls", Some("9007199254740993")),
+            ("mean_ms", Some("0")),
+            ("total_ms", Some("0")),
+            ("max_ms", None),
+            ("first", None),
+            ("last", None),
+        ];
+        let decode = |values: &[(&str, Option<&str>)]| {
+            let row = crate::read::Row::from_fields(
+                values.iter().map(|(key, value)| ((*key).into(), value.map(str::to_owned))),
+            );
+            history_row(&row)
+        };
+        let history = decode(&fields).unwrap();
+        assert_eq!(history.calls.get(), 9_007_199_254_740_993);
+        assert_eq!(history.total_ms, Some(0.0));
+        assert_eq!(history.max_ms, None);
+        assert!(decode(&fields[1..]).is_err());
     }
 }

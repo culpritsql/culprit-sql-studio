@@ -1,0 +1,230 @@
+//! Column-aware Timescale job and continuous aggregate read declarations.
+
+use std::collections::BTreeMap;
+
+use culprit_model::{EngineOwners, Result, Source, UtcInstant, catalog_key};
+use culprit_protocol::CollectionStop;
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+use crate::maintenance::iso_seconds as iso;
+
+type Columns = BTreeMap<String, u32>;
+
+pub const JOBS: Source =
+    Source { name: "timescale-jobs", reads: catalog_key!("provider.postgres.source.jobs"), delivers: &[] };
+pub const JOB_RUNS: Source =
+    Source { name: "timescale-job-runs", reads: catalog_key!("provider.postgres.source.job_runs"), delivers: &[] };
+pub const CONTINUOUS_AGGREGATES: Source = Source {
+    name: "timescale-continuous-aggregates",
+    reads: catalog_key!("provider.postgres.source.continuous_aggregates"),
+    delivers: &[],
+};
+
+pub const MATERIALIZATION_CATALOG: &str = include_str!("materialization_catalog.sql");
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum RunView {
+    History,
+    Errors,
+}
+
+impl RunView {
+    fn native_name(self) -> &'static str {
+        match self {
+            Self::History => "job_history",
+            Self::Errors => "job_errors",
+        }
+    }
+}
+fn field(view: &Columns, alias: &str, column: &str) -> String {
+    if view.contains_key(column) { format!("{alias}.{column}::text") } else { "NULL::text".into() }
+}
+fn timestamp(view: &Columns, alias: &str, column: &str) -> String {
+    if !view.contains_key(column) {
+        return "NULL::text".into();
+    }
+    let expression = format!("{alias}.{column}");
+    format!(
+        "CASE WHEN {expression}='infinity'::timestamptz THEN 'infinity' WHEN {expression}='-infinity'::timestamptz THEN '-infinity' ELSE {} END",
+        iso(&expression)
+    )
+}
+pub fn states(jobs: &Columns, statistics: Option<&Columns>, limit: u32) -> String {
+    let mut columns = vec![format!("{} AS observed_at", iso("stamp.at"))];
+    for column in [
+        "job_id",
+        "proc_schema",
+        "proc_name",
+        "owner",
+        "scheduled",
+        "schedule_interval",
+        "max_runtime",
+        "max_retries",
+        "retry_period",
+        "fixed_schedule",
+        "check_schema",
+        "check_name",
+        "hypertable_schema",
+        "hypertable_name",
+    ] {
+        columns.push(format!("{} AS {column}", field(jobs, "j", column)));
+    }
+    for column in ["initial_start", "next_start"] {
+        columns.push(format!("{} AS {column}", timestamp(jobs, "j", column)));
+    }
+    columns.push(if statistics.is_some() {
+        "(s.job_id IS NOT NULL)::text AS stats_present".into()
+    } else {
+        "false::text AS stats_present".into()
+    });
+    for column in
+        ["job_status", "last_run_status", "last_run_duration", "total_runs", "total_successes", "total_failures"]
+    {
+        let value = statistics.map_or_else(|| "NULL::text".into(), |view| field(view, "s", column));
+        columns.push(format!("{value} AS stats_{column}"));
+    }
+    for column in ["last_run_started_at", "last_successful_finish", "next_start"] {
+        let value = statistics.map_or_else(|| "NULL::text".into(), |view| timestamp(view, "s", column));
+        columns.push(format!("{value} AS stats_{column}"));
+    }
+    let join =
+        if statistics.is_some() { "LEFT JOIN timescaledb_information.job_stats s ON s.job_id=j.job_id" } else { "" };
+    format!(
+        "WITH stamp AS (SELECT pg_catalog.clock_timestamp() AS at) SELECT {} FROM timescaledb_information.jobs j {join} CROSS JOIN stamp ORDER BY j.job_id LIMIT {limit}",
+        columns.join(",")
+    )
+}
+pub fn runs(view: RunView, columns_in_view: &Columns, from: &UtcInstant, until: &UtcInstant, limit: u32) -> String {
+    let mut columns = vec![format!("{} AS observed_at", iso("stamp.at"))];
+    columns.push(if view == RunView::History {
+        "r.id::text AS native_run_id".into()
+    } else {
+        "NULL::text AS native_run_id".into()
+    });
+    columns.push(if view == RunView::History {
+        "r.succeeded::text AS succeeded".into()
+    } else {
+        "NULL::text AS succeeded".into()
+    });
+    for (native, output) in [
+        ("job_id", "job_id"),
+        ("pid", "process_id"),
+        ("sqlerrcode", "sql_state"),
+        ("proc_schema", "proc_schema"),
+        ("proc_name", "proc_name"),
+    ] {
+        columns.push(format!("{} AS {output}", field(columns_in_view, "r", native)));
+    }
+    columns.push(format!("{} AS started_at", iso("r.start_time")));
+    columns.push(format!("{} AS finished_at", iso("r.finish_time")));
+    let order = if view == RunView::History { "r.start_time DESC,r.id DESC" } else { "r.start_time DESC,r.job_id" };
+    format!(
+        "WITH stamp AS (SELECT pg_catalog.clock_timestamp() AS at) SELECT {} FROM timescaledb_information.{} r CROSS JOIN stamp WHERE r.start_time>='{}'::timestamptz AND r.start_time<='{}'::timestamptz ORDER BY {order} LIMIT {limit}",
+        columns.join(","),
+        view.native_name(),
+        from.as_str(),
+        until.as_str()
+    )
+}
+
+pub fn continuous_aggregate_sql(granular_refresh: bool, limit: u32) -> String {
+    let granular = if granular_refresh { "c.granular_refresh_enabled::text" } else { "NULL::text" };
+    format!(
+        "WITH stamp AS (SELECT pg_catalog.clock_timestamp() AS at) SELECT {} AS observed_at,\
+         c.hypertable_schema::text,c.hypertable_name::text,c.view_schema::text,c.view_name::text,\
+         c.view_owner::text,c.materialized_only::text,c.compression_enabled::text,\
+         c.materialization_hypertable_schema::text,c.materialization_hypertable_name::text,\
+         {granular} AS granular_refresh_enabled FROM timescaledb_information.continuous_aggregates c CROSS JOIN stamp \
+         ORDER BY c.view_schema,c.view_name LIMIT {limit}",
+        iso("stamp.at"),
+    )
+}
+
+pub fn continuous_aggregate_materialization_sql(granular_refresh: bool, limit: u32) -> String {
+    let config_sql = continuous_aggregate_sql(granular_refresh, limit);
+    let join = include_str!("materialization.sql");
+    format!(
+        "SELECT cfg.*,frontier.mat_hypertable_id::text,frontier.watermark::text,frontier.lowest_modified_value::text,frontier.greatest_modified_value::text \
+         FROM ({config_sql}) cfg {join} ORDER BY cfg.view_schema,cfg.view_name"
+    )
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_postgres_portable::ID)]
+pub struct Relation {
+    pub schema: String,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_postgres_portable::ID)]
+pub struct MaterializationRow {
+    pub native_id: Option<String>,
+    pub watermark: i64,
+    pub modified_range: Option<(i64, i64)>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_postgres_portable::ID)]
+pub struct ContinuousAggregateRow {
+    pub observed_at: String,
+    pub view: Relation,
+    pub source_hypertable: Relation,
+    pub materialization_hypertable: Relation,
+    pub owner: String,
+    pub materialized_only: bool,
+    pub compression_enabled: bool,
+    pub granular_refresh_enabled: Option<bool>,
+    pub materialization: Option<MaterializationRow>,
+}
+
+impl ContinuousAggregateRow {
+    pub fn decode<'a>(column: impl Fn(&str) -> Option<Option<&'a str>>) -> Result<Self> {
+        let invalid = || CollectionStop::InvalidPage.error();
+        let text =
+            |name| column(name).flatten().filter(|value| !value.is_empty()).map(str::to_owned).ok_or_else(invalid);
+        let flag = |name| match column(name) {
+            Some(Some("t" | "true" | "on" | "1")) => Ok(true),
+            Some(Some("f" | "false" | "off" | "0")) => Ok(false),
+            _ => Err(invalid()),
+        };
+        let relation = |schema, name| -> Result<_> { Ok(Relation { schema: text(schema)?, name: text(name)? }) };
+        let integer = |value: &str| value.parse::<i64>().map_err(|_| invalid());
+        let materialization = match column("watermark").flatten() {
+            None => None,
+            Some(watermark) => {
+                let watermark = integer(watermark)?;
+                let modified_range =
+                    match (column("lowest_modified_value").flatten(), column("greatest_modified_value").flatten()) {
+                        (Some(from), Some(through)) => Some((integer(from)?, integer(through)?)),
+                        (None, None) => None,
+                        _ => return Err(invalid()),
+                    };
+                Some(MaterializationRow {
+                    native_id: column("mat_hypertable_id").flatten().map(str::to_owned),
+                    watermark,
+                    modified_range,
+                })
+            }
+        };
+        Ok(Self {
+            observed_at: text("observed_at")?,
+            view: relation("view_schema", "view_name")?,
+            source_hypertable: relation("hypertable_schema", "hypertable_name")?,
+            materialization_hypertable: relation(
+                "materialization_hypertable_schema",
+                "materialization_hypertable_name",
+            )?,
+            owner: text("view_owner")?,
+            materialized_only: flag("materialized_only")?,
+            compression_enabled: flag("compression_enabled")?,
+            granular_refresh_enabled: match column("granular_refresh_enabled") {
+                Some(None) => None,
+                Some(Some(_)) => Some(flag("granular_refresh_enabled")?),
+                None => return Err(invalid()),
+            },
+            materialization,
+        })
+    }
+}

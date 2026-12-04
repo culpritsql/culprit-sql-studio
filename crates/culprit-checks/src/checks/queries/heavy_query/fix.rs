@@ -1,7 +1,8 @@
 use super::*;
 use crate::plan_presentation::PlanInput;
 use culprit_core::engines::ReadUnit;
-use culprit_core::{t, wire_name};
+use culprit_core::wire_name;
+use culprit_model::t;
 use culprit_plans::insights::PlanInsight;
 
 /// The advice a heavy statement's evidence permits: chosen with the rest of its finding ([`decide`]), worded by

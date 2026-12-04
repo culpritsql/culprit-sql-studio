@@ -2,7 +2,7 @@
 use super::*;
 use crate::telemetry::MysqlDataset;
 
-pub const MYSQL_GROUP_REPLICATION_SOURCE: &str = "mysql-group-replication";
+pub use culprit_mysql_knowledge::reads::GROUP_REPLICATION_SOURCE as MYSQL_GROUP_REPLICATION_SOURCE;
 pub const MYSQL_GROUP_MEMBERS_SOURCE: &str = "group-replication-members";
 pub const MYSQL_GROUP_STATISTICS_SOURCE: &str = "group-replication-statistics";
 pub const MYSQL_GROUP_MAX_MEMBERS: usize = 128;

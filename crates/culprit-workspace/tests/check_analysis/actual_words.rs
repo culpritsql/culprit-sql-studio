@@ -55,3 +55,41 @@ cost: SQL Server's default; designed to run all the time.
 verify: Open Live while a long query runs: its row expands into per-operator progress."#,
     );
 }
+
+mod last_actual_plans {
+    use culprit_core::SnapshotDraft as Snapshot;
+
+    fn snapshot(name: &str) -> Snapshot {
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("../../fixtures/{name}"));
+        serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn explains_what_last_query_plan_stats_unlocks() {
+        let s = snapshot("mssql-demo.json");
+        let found = crate::check_analysis::run("last-actual-plans", &s);
+        assert_eq!(found.len(), 1, "the demo has LAST_QUERY_PLAN_STATS off and lightweight profiling on");
+        assert_eq!(found[0].id, "last-actual-plans:last-query-plan-stats");
+        assert!(found[0].fix.as_ref().unwrap().sql.as_deref().unwrap().contains("LAST_QUERY_PLAN_STATS = ON"));
+        assert!(found[0].summary.contains("Trace flag 2451"), "a server you manage can set it: {}", found[0].summary);
+        assert!(found[0].summary.contains("eligible cached"), "{}", found[0].summary);
+        assert!(
+            found[0].summary.contains("Simple transactional queries may retain only the root operator"),
+            "{}",
+            found[0].summary
+        );
+        assert!(found[0].verify[0].contains("when available"), "{:?}", found[0].verify);
+        assert!(found[0].verify[0].contains("uncached or evicted"), "{:?}", found[0].verify);
+        assert!(crate::check_analysis::run("last-actual-plans", &snapshot("postgres-demo.json")).is_empty());
+    }
+
+    // Azure SQL Database has no trace flags: the finding doesn't point at one.
+    #[test]
+    fn a_trace_flag_is_mentioned_only_where_one_can_be_set() {
+        let mut s = snapshot("mssql-demo.json");
+        s.server.platform = Some(culprit_core::Platform::AzureSqlDatabase);
+        let found = crate::check_analysis::run("last-actual-plans", &s);
+        assert!(!found[0].summary.contains("Trace flag"), "{}", found[0].summary);
+        assert!(found[0].fix.as_ref().unwrap().sql.as_deref().unwrap().contains("LAST_QUERY_PLAN_STATS = ON"));
+    }
+}

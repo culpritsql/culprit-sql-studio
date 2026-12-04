@@ -3,10 +3,9 @@
 
 use crate::evidence::{QueryMeasure, Requirement as Evidence};
 use culprit_core::plan::{PlanRuleId, PortablePlanRule};
-use culprit_core::{
-    Capability, Category, CheckInfo, Confidence, Finding, Fix, Metric, Plan, PlanKind, QueryRef, QueryStat, Severity,
-    SnapshotDraft as Snapshot, SubjectKind, Unit, format, t,
-};
+use culprit_core::{Finding, Plan, PlanKind, QueryStat, SnapshotDraft as Snapshot};
+use culprit_model::finding::{Category, CheckInfo, Confidence, QueryRef, SubjectKind};
+use culprit_model::{Capability, Fix, Metric, Severity, Unit, format, t};
 use culprit_mssql_portable::plan::MssqlPlanRule;
 use culprit_plans::insights::PlanInsight;
 

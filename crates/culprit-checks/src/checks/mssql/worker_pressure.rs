@@ -1,5 +1,7 @@
 use crate::checks::pressure::*;
-use culprit_core::{Confidence, Severity, SnapshotDraft as Snapshot};
+use culprit_core::SnapshotDraft as Snapshot;
+use culprit_model::Severity;
+use culprit_model::finding::Confidence;
 
 pub(crate) fn threadpool_pressure(snapshot: &Snapshot, access: EngineAccess) -> Vec<WorkerPressure> {
     if access.id() != culprit_core::engine_ids::MSSQL {

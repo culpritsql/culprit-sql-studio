@@ -1,6 +1,7 @@
 //! Compare original positive reservations with one consistent native resource population, never inferred usage.
 use crate::support::request_memory::Participant;
-use culprit_core::{SourceOutcome, SourceState, format, t, telemetry::ExecutionGrantState};
+use culprit_core::{SourceOutcome, SourceState, telemetry::ExecutionGrantState};
+use culprit_model::{format, t};
 use std::collections::BTreeSet;
 
 pub(super) enum ReservationDemand {

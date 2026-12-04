@@ -1,5 +1,6 @@
 use super::*;
-use culprit_core::{MeasurementScope, SourceState, telemetry::*};
+use culprit_core::{SourceState, telemetry::*};
+use culprit_model::MeasurementScope;
 use serde_json::json;
 mod admission;
 mod output_wait;

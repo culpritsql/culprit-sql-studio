@@ -1,5 +1,6 @@
 //! Pure interpretation of authenticated native recovery context. Long-running reads and aggregate deltas are not causes.
-use culprit_core::{Result, locate_error, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::{Result, locate_error};
 
 pub fn explain(
     answer: &ReadableSecondaryRecoveryAnswer,

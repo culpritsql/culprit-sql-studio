@@ -1,0 +1,77 @@
+//! SQL Server catalog identity, reusable across the scan and bounded catalog capture.
+pub mod sql;
+
+use culprit_model::Result;
+use culprit_mssql_portable::plan::MssqlObjectIdentity;
+use culprit_protocol::{CollectionStop, EngineTypes};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+use crate::row::{NativeRow, integer, invalid_data, text};
+
+pub const EDITIONS: &[i64] = &[2, 3, 4, 5, 8];
+
+/// The native database ordinal is valid only inside the separately qualified connection.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, culprit_model::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = culprit_model, fixed = culprit_mssql_portable::ID)]
+pub struct CatalogScope {
+    database_id: u32,
+}
+
+impl CatalogScope {
+    pub fn from_database_id(database_id: u32) -> Self {
+        Self { database_id }
+    }
+
+    pub fn require_database(&self, observed: u32) -> Result<()> {
+        if self.database_id != observed {
+            return Err(CollectionStop::SourceChanged.error());
+        }
+        Ok(())
+    }
+}
+
+/// Native identity part shared by each object-bearing catalog read.
+pub struct CatalogIdentityRead;
+
+impl EngineTypes for CatalogIdentityRead {
+    type Row = MssqlObjectIdentity;
+    type Scope = CatalogScope;
+    type Target = ();
+    type Dataset = ();
+}
+
+pub fn object_identity(row: &NativeRow, object: &str, clock: &str) -> Result<MssqlObjectIdentity> {
+    let narrow = |column| u32::try_from(integer(row, column)?).map_err(|_| invalid_data());
+    Ok(MssqlObjectIdentity {
+        database_id: narrow("database_id")?,
+        object_id: narrow(object)?,
+        created_without_offset: text(row, clock)?,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::row::Val;
+
+    #[test]
+    fn native_catalog_identity_retains_an_offset_free_clock_and_rejects_foreign_database() {
+        let clock = "2026-01-01T10:00:00.001";
+        let row = NativeRow::of(&[
+            ("database_id", Val::Int(7)),
+            ("parent_id", Val::Int(29)),
+            ("creation", Val::Text(clock.into())),
+        ]);
+        let identity = object_identity(&row, "parent_id", "creation").unwrap();
+        assert_eq!(
+            (identity.database_id, identity.object_id, identity.created_without_offset.as_str()),
+            (7, 29, clock)
+        );
+        assert!(object_identity(&row, "object_id", "creation").is_err());
+        assert!(CatalogScope::from_database_id(7).require_database(identity.database_id).is_ok());
+        let error = CatalogScope::from_database_id(8).require_database(identity.database_id).unwrap_err();
+        assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
+    }
+}

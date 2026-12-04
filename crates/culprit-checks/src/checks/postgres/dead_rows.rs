@@ -10,7 +10,8 @@ use culprit_model::finding::{Actionability, CatalogObjectRef, FindingCause};
 use crate::checks::config::kit;
 use crate::checks::maintenance::*;
 use crate::evidence::Requirement as Evidence;
-use culprit_core::{EngineAccess, OpenTransaction, TableStat, t};
+use culprit_core::{EngineAccess, OpenTransaction, TableStat};
+use culprit_model::t;
 
 pub fn dead_rows_info() -> CheckInfo {
     CheckInfo {

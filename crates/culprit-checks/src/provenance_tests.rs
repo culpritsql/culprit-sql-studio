@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
-use culprit_core::{AnalysisOrigin, AnalysisStage, Check, CheckInfo, Finding, Report, SnapshotDraft as Snapshot};
+use culprit_core::{AnalysisOrigin, AnalysisStage, Check, Finding, Report, SnapshotDraft as Snapshot};
+use culprit_model::finding::CheckInfo;
 
 use crate::pipeline::{Pipeline, Prepare, Refine};
 

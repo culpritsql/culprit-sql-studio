@@ -3,10 +3,9 @@
 
 use crate::evidence::Requirement as Evidence;
 pub(crate) use crate::support::*;
-pub(crate) use culprit_core::{
-    Capability, Category, Check, CheckInfo, Confidence, EngineAccess, Finding, Fix, Metric, ServerInfo, Severity,
-    SnapshotDraft as Snapshot, SubjectKind, Unit, format, t,
-};
+pub(crate) use culprit_core::{Check, EngineAccess, Finding, SnapshotDraft as Snapshot};
+pub(crate) use culprit_model::finding::{Category, CheckInfo, Confidence, SubjectKind};
+pub(crate) use culprit_model::{Capability, Fix, Metric, ServerInfo, Severity, Unit, format, t};
 
 pub(crate) mod kit;
 pub(crate) mod query_store;

@@ -8,7 +8,7 @@ use culprit_check_kit::{
     Applicability, CheckDecl, Decision, Diagnosis, Evidence as CheckEvidence, MetricEvidence, MetricValue, Scan,
     Verdict, Wording, Words, evidence::Requirement,
 };
-use culprit_core::t;
+use culprit_model::t;
 use culprit_model::{CheckId, Engine, FindingFacts, MetricKey, Result};
 
 const ID: &str = "repeated-request";

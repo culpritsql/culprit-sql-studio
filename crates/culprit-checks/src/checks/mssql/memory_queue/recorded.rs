@@ -1,7 +1,8 @@
 //! A recorded native queue point is independent of the scan's unclocked aggregate signals.
 use super::*;
 use crate::support::request_memory::{Participant, qualified_participants_in};
-use culprit_core::{Actionability, MemoryParticipantMechanism, SourceState, WorkloadDependency, telemetry::*};
+use culprit_core::{MemoryParticipantMechanism, SourceState, telemetry::*};
+use culprit_model::finding::{Actionability, WorkloadDependency};
 
 const MAX_AFFECTED_REQUESTS: usize = 3;
 const MAX_DISPLAYED_CONTEXTS: usize = 5;

@@ -275,7 +275,8 @@ impl Rule {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_core::{Category, OpenTransaction};
+    use culprit_core::OpenTransaction;
+    use culprit_model::finding::Category;
     fn slot() -> (Snapshot, Vec<Finding>) {
         let mut s: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
         crate::retention_fixture::install(
@@ -385,7 +386,7 @@ mod tests {
     // The metrics a rule carries or reads are found by what they are, in whatever language they were said.
     #[test]
     fn carried_metrics_are_found_by_key_in_another_language() {
-        use culprit_core::{Metric, Unit};
+        use culprit_model::{Metric, Unit};
         culprit_core::i18n::scope("fr", || {
             let (s, mut findings) = slot();
             findings[0].metrics = vec![

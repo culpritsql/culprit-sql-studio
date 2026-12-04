@@ -1,8 +1,7 @@
 use super::*;
 mod pvs_investigation;
-use culprit_core::{
-    CleanupHolder, CleanupMechanism, MeasurementScope, TransactionActivity, telemetry::PayloadUnavailable,
-};
+use culprit_core::{CleanupHolder, CleanupMechanism, TransactionActivity, telemetry::PayloadUnavailable};
+use culprit_model::MeasurementScope;
 
 fn source(name: &str, state: SourceState) -> SourceOutcome {
     SourceOutcome { source: name.into(), state, reason: None }

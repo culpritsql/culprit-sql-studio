@@ -4,10 +4,9 @@ use crate::evidence::Requirement as Evidence;
 use std::collections::BTreeMap;
 
 use culprit_core::format::friendly_date;
-use culprit_core::{
-    Category, CheckInfo, Confidence, Deadlock, DeadlockPattern, Finding, Fix, Severity, SnapshotDraft as Snapshot,
-    SubjectKind, Unit, format, t,
-};
+use culprit_core::{Deadlock, DeadlockPattern, Finding, SnapshotDraft as Snapshot};
+use culprit_model::finding::{Category, CheckInfo, Confidence, SubjectKind};
+use culprit_model::{Fix, Severity, Unit, format, t};
 
 use culprit_check_kit::{
     Applicability, CheckDecl, Decision, Diagnosis, ImpactEvidence, Scan, ScoreBasis, Tense, Verdict, Wording, Words,
@@ -494,9 +493,8 @@ fn serde_key(pattern: DeadlockPattern) -> &'static str {
 mod tests {
     use super::*;
 
-    use culprit_core::{
-        DeadlockProcess, DeadlockReport, DeadlockResource, LockHolder, MeasurementScope, TileKey, TileStatus,
-    };
+    use culprit_core::{DeadlockProcess, DeadlockReport, DeadlockResource, LockHolder, TileKey, TileStatus};
+    use culprit_model::MeasurementScope;
 
     fn deadlock(at: &str) -> Deadlock {
         let process = |id: &str, victim| DeadlockProcess {

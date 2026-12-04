@@ -13,8 +13,10 @@ doctest = false
 native-test-support = []
 
 [dependencies]
+culprit-clickhouse-knowledge = { path = "../../engines/clickhouse/knowledge" }
 culprit-model = { path = "../../culprit-model", default-features = false }
 culprit-portable-roster = { path = "../../culprit-portable-roster", default-features = false, features = ["plan-codecs"] }
+culprit-protocol = { path = "../../culprit-protocol" }
 culprit-clickhouse-portable = { path = "../../engines/clickhouse/portable", default-features = false, features = ["native-profile", "plan-codecs"] }
 async-trait.workspace = true
 chrono.workspace = true
@@ -26,5 +28,3 @@ serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
 ureq.workspace = true
-
-[dev-dependencies]

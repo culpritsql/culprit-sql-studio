@@ -1,6 +1,6 @@
 use super::*;
-use culprit_core::MeasurementScope;
 use culprit_core::telemetry::MemoryFailureJsonDocument;
+use culprit_model::MeasurementScope;
 
 fn observation(position: u32, cause: u8) -> MssqlOutOfMemoryObservation {
     MssqlOutOfMemoryObservation {

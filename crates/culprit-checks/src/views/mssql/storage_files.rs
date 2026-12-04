@@ -1,5 +1,6 @@
 use crate::views::storage::{boolean, field, number};
-use culprit_core::{FileScope, StorageEntry, format, t, telemetry::StorageFileSizeBasis};
+use culprit_core::{FileScope, StorageEntry, telemetry::StorageFileSizeBasis};
+use culprit_model::{format, t};
 
 pub(crate) fn database_file_entry(row: &culprit_core::Observation) -> Option<StorageEntry> {
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(

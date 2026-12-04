@@ -1,5 +1,6 @@
 //! Source acquisition observations describe this capture route, never application connectivity or native cause.
-use culprit_core::{SourceConnectionExplanation, format, t, telemetry::*};
+use culprit_core::{SourceConnectionExplanation, telemetry::*};
+use culprit_model::{format, t};
 pub(super) fn explain(work: &ReadConnectionWork, scope: super::WorkScope) -> SourceConnectionExplanation {
     let mut limitations = vec![
         match scope {

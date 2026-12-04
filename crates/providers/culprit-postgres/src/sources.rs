@@ -128,22 +128,7 @@ pub const REPLICATION: Source = Source {
     delivers: &[],
 };
 
-pub const JOBS: Source = Source {
-    name: culprit_core::telemetry::TIMESCALE_JOBS_SOURCE,
-    reads: culprit_core::key!("provider.postgres.source.jobs"),
-    delivers: &[],
-};
-pub const JOB_RUNS: Source = Source {
-    name: culprit_core::telemetry::TIMESCALE_JOB_RUNS_SOURCE,
-    reads: culprit_core::key!("provider.postgres.source.job_runs"),
-    delivers: &[],
-};
-
-pub const CONTINUOUS_AGGREGATES: Source = Source {
-    name: culprit_core::telemetry::TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE,
-    reads: culprit_core::key!("provider.postgres.source.continuous_aggregates"),
-    delivers: &[],
-};
+pub use culprit_postgres_knowledge::timescale::jobs::{CONTINUOUS_AGGREGATES, JOB_RUNS, JOBS};
 
 pub const HYPERTABLES: Source = Source {
     name: source_id::TIMESCALE_HYPERTABLES,

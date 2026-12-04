@@ -1,7 +1,6 @@
 //! Native event counters describe the selected request's work, without deriving spill cost or resource limits.
-use culprit_core::{
-    CurrentRequestWorkEntry, CurrentRequestWorkReport, Error, Metric, Result, format, locate_error, t, telemetry::*,
-};
+use culprit_core::{CurrentRequestWorkEntry, CurrentRequestWorkReport, telemetry::*};
+use culprit_model::{Error, Metric, Result, format, locate_error, t};
 
 pub fn explain(snapshot: &CurrentRequestWorkSnapshot, read_complete: bool) -> Result<CurrentRequestWorkReport> {
     if !snapshot.is_valid_read(read_complete) {

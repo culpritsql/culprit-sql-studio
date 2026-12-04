@@ -1,16 +1,18 @@
 //! Database catalog, usage counters, configuration and replication role. No plan capture or scan orchestration.
 use crate::{
     connect::Flavor,
+    native::catalog::{self, Kind},
     probe::Probe,
     rows::{Rec, query, query_one, query_with},
     vars,
 };
 use culprit_core::{ColumnInfo, ForeignKey, IndexStat, Result, Setting, TableStat, t};
+use culprit_mysql_knowledge::catalog::CatalogRow;
 use mysql_async::Value;
 use std::collections::{BTreeMap, HashMap};
 
 pub(crate) async fn tables(conn: &mut impl crate::read::QueryRead, db: &str) -> Result<Vec<TableStat>> {
-    let rows = query_with(conn, &crate::native::catalog::tables_query(), vec![Value::from(db)]).await?;
+    let rows = query_with(conn, &catalog::tables_query(), vec![Value::from(db)]).await?;
     let io: HashMap<String, Rec> = query_with(
         conn,
         "SELECT OBJECT_NAME AS name, COUNT_INSERT AS inserts, COUNT_UPDATE AS updates, COUNT_DELETE AS deletes
@@ -45,26 +47,29 @@ pub(crate) async fn tables(conn: &mut impl crate::read::QueryRead, db: &str) -> 
     .into_iter()
     .filter_map(|r| Some((r.string("name").to_ascii_lowercase(), r.text("analyzed")?)))
     .collect();
-    Ok(rows
-        .iter()
+    rows.iter()
         .map(|r| {
-            let name = r.string("name");
+            let CatalogRow::Table { name, row_estimate, data_bytes, index_bytes, has_pk, .. } =
+                Kind::Tables.decode_declared(r)?
+            else {
+                return Err(crate::native::invalid());
+            };
             let key = name.to_ascii_lowercase();
             let io = io.get(&key);
-            let data = r.number("data_bytes");
-            let index = r.number("index_bytes");
-            TableStat {
+            let data = data_bytes.map(|value| value.get() as f64);
+            let index = index_bytes.map(|value| value.get() as f64);
+            Ok(TableStat {
                 schema: db.to_string(),
                 kind: None,
                 definition: None,
-                rows: r.number("row_estimate"),
+                rows: row_estimate.map(|value| value.get() as f64),
                 total_bytes: match (data, index) {
                     (None, None) => None,
                     (d, i) => Some(d.unwrap_or(0.0) + i.unwrap_or(0.0)),
                 },
                 data_bytes: data,
                 index_bytes: index,
-                has_primary_key: r.flag("has_pk"),
+                has_primary_key: has_pk.unwrap_or_default(),
                 is_heap: None,
                 seq_scans: None,
                 seq_rows_read: scans.get(&key).copied(),
@@ -87,27 +92,33 @@ pub(crate) async fn tables(conn: &mut impl crate::read::QueryRead, db: &str) -> 
                 overflow_bytes: None,
                 partition_of: None,
                 counters_since: None,
-            }
+            })
         })
-        .collect())
+        .collect()
 }
 
 pub(crate) async fn columns(conn: &mut impl crate::read::QueryRead, db: &str) -> Result<Vec<ColumnInfo>> {
-    let rows = query_with(conn, &crate::native::catalog::columns_query(true), vec![Value::from(db)]).await?;
-    let mut columns: Vec<ColumnInfo> = rows
-        .iter()
-        .map(|r| ColumnInfo {
+    let rows = query_with(conn, &catalog::columns_query(true), vec![Value::from(db)]).await?;
+    let mut columns = Vec::with_capacity(rows.len());
+    let mut collations = Vec::with_capacity(rows.len());
+    for r in &rows {
+        let CatalogRow::Column { table, name, data_type, nullable, extra, ordinal, collation } =
+            Kind::Columns.decode_declared(r)?
+        else {
+            return Err(crate::native::invalid());
+        };
+        columns.push(ColumnInfo {
             schema: db.to_string(),
-            table: r.string("table_name"),
-            name: r.string("name"),
-            data_type: r.string("data_type"),
-            nullable: r.string("nullable").eq_ignore_ascii_case("YES"),
+            table,
+            name,
+            data_type,
+            nullable,
             default: r.text("default_value"),
-            generated: r.string("extra").to_ascii_lowercase().contains("auto_increment"),
-            ordinal: r.number("ordinal").unwrap_or(0.0) as u32,
-        })
-        .collect();
-    let collations: Vec<Option<String>> = rows.iter().map(|r| r.text("collation_name")).collect();
+            generated: extra.is_some_and(|extra| extra.to_ascii_lowercase().contains("auto_increment")),
+            ordinal,
+        });
+        collations.push(collation);
+    }
     let collation_refs: Vec<Option<&str>> = collations.iter().map(|c| c.as_deref()).collect();
     culprit_core::catalog_projection::apply_mysql_mixed_collations(&mut columns, &collation_refs);
     Ok(columns)
@@ -119,7 +130,7 @@ pub(crate) async fn indexes(
     db: &str,
     probe: &Probe,
 ) -> Result<(Vec<IndexStat>, Option<String>)> {
-    let sql = crate::native::catalog::indexes_query(probe.flavor, &probe.version, true);
+    let sql = catalog::indexes_query(probe.flavor, &probe.version, true);
     let rows = query_with(conn, &sql, vec![Value::from(db)]).await?;
     let engines: HashMap<String, String> = query_with(
         conn,
@@ -301,24 +312,29 @@ async fn userstat_usage(
 }
 
 pub(crate) async fn foreign_keys(conn: &mut impl crate::read::QueryRead, db: &str) -> Result<Vec<ForeignKey>> {
-    let rows = query_with(conn, &crate::native::catalog::foreign_keys_query(), vec![Value::from(db)]).await?;
+    let rows = query_with(conn, &catalog::foreign_keys_query(), vec![Value::from(db)]).await?;
     let mut out: Vec<ForeignKey> = Vec::new();
     for r in &rows {
-        let (name, table) = (r.string("name"), r.string("table_name"));
+        let CatalogRow::ForeignKey {
+            name, table, column, parent_schema, parent_table, parent_column, delete_rule, ..
+        } = Kind::ForeignKeys.decode_declared(r)?
+        else {
+            return Err(crate::native::invalid());
+        };
         match out.iter_mut().find(|f| f.name == name && f.table == table) {
             Some(fk) => {
-                fk.columns.push(r.string("column_name"));
-                fk.ref_columns.push(r.string("ref_column"));
+                fk.columns.push(column);
+                fk.ref_columns.push(parent_column);
             }
             None => out.push(ForeignKey {
                 name,
-                schema: db.to_string(),
+                schema: db.to_owned(),
                 table,
-                columns: vec![r.string("column_name")],
-                ref_schema: r.string("ref_schema"),
-                ref_table: r.string("ref_table"),
-                ref_columns: vec![r.string("ref_column")],
-                delete_rule: culprit_core::catalog_projection::mysql_delete_rule(r.text("delete_rule").as_deref()),
+                columns: vec![column],
+                ref_schema: parent_schema,
+                ref_table: parent_table,
+                ref_columns: vec![parent_column],
+                delete_rule: culprit_core::catalog_projection::mysql_delete_rule(delete_rule.as_deref()),
             }),
         }
     }

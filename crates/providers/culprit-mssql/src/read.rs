@@ -25,8 +25,11 @@ use tokio::time::Instant;
 
 use crate::{
     conn::{MsClient, Pool, map_error},
-    value::{Rec, Val},
+    value::Rec,
 };
+
+#[cfg(test)]
+use crate::value::Val;
 
 #[derive(Clone)]
 pub(crate) enum Parameter {
@@ -758,90 +761,11 @@ async fn read(
     Ok(output.finish().await)
 }
 
-pub(crate) fn invalid_data() -> Error {
-    Error::new(culprit_core::ErrorCode::QueryFailed, culprit_core::t!("collection.invalid_source"))
-        .with_detail(culprit_core::ErrorDetail::CollectionStopped(CollectionStop::InvalidPage))
-}
-pub(crate) fn integer(row: &Rec, name: &str) -> culprit_core::Result<i64> {
-    signed_integer(row, name).and_then(|value| if value >= 0 { Ok(value) } else { Err(invalid_data()) })
-}
-pub(crate) fn signed_integer(row: &Rec, name: &str) -> culprit_core::Result<i64> {
-    match row.columns().find(|(column, _)| *column == name).map(|(_, value)| value) {
-        Some(Val::Int(value)) => Ok(*value),
-        _ => Err(invalid_data()),
-    }
-}
-pub(crate) fn optional_signed_integer(row: &Rec, name: &str) -> Result<Option<i64>> {
-    match row.columns().find(|(column, _)| *column == name).map(|(_, value)| value) {
-        Some(Val::Null) => Ok(None),
-        Some(Val::Int(value)) => Ok(Some(*value)),
-        _ => Err(invalid_data()),
-    }
-}
-pub(crate) fn optional_integer(row: &Rec, name: &str) -> Result<Option<i64>> {
-    match optional_signed_integer(row, name)? {
-        Some(value) if value < 0 => Err(invalid_data()),
-        value => Ok(value),
-    }
-}
-pub(crate) fn optional_counter(row: &Rec, name: &str) -> Result<Option<String>> {
-    Ok(optional_integer(row, name)?.map(|value| value.to_string()))
-}
-pub(crate) fn optional_boolean(row: &Rec, name: &str) -> Result<Option<bool>> {
-    match row.columns().find(|(column, _)| *column == name).map(|(_, value)| value) {
-        Some(Val::Null) => Ok(None),
-        Some(Val::Bool(value)) => Ok(Some(*value)),
-        Some(Val::Int(0)) => Ok(Some(false)),
-        Some(Val::Int(1)) => Ok(Some(true)),
-        _ => Err(invalid_data()),
-    }
-}
-pub(crate) fn boolean(row: &Rec, name: &str) -> Result<bool> {
-    optional_boolean(row, name)?.ok_or_else(invalid_data)
-}
-pub(crate) fn text(row: &Rec, name: &str) -> culprit_core::Result<String> {
-    row.str(name).filter(|value| !value.is_empty()).ok_or_else(invalid_data)
-}
-pub(crate) fn optional_text(row: &Rec, name: &str) -> Result<Option<String>> {
-    match row.columns().find(|(key, _)| *key == name).map(|(_, value)| value) {
-        Some(Val::Null) => Ok(None),
-        Some(Val::Text(value)) => Ok(Some(value.clone())),
-        _ => Err(invalid_data()),
-    }
-}
-pub(crate) fn require_primary(writable: Option<bool>) -> Result<()> {
-    if writable == Some(true) {
-        Ok(())
-    } else {
-        Err(Error::new(culprit_core::ErrorCode::Unsupported, culprit_core::t!("collection.azure_sql_primary_only")))
-    }
-}
-
-pub(crate) fn database_writable(row: &Rec) -> Result<Option<bool>> {
-    database_writable_field(row, "updateability")
-}
-
-pub(crate) fn database_writable_field(row: &Rec, name: &str) -> Result<Option<bool>> {
-    match row.str(name).as_deref() {
-        Some("READ_WRITE") => Ok(Some(true)),
-        Some("READ_ONLY") => Ok(Some(false)),
-        None => Ok(None),
-        _ => Err(invalid_data()),
-    }
-}
-
-pub(crate) fn required_nonnegative_number(row: &Rec, name: &str) -> Result<f64> {
-    optional_nonnegative_number(row, name)?.ok_or_else(invalid_data)
-}
-pub(crate) fn optional_nonnegative_number(row: &Rec, name: &str) -> Result<Option<f64>> {
-    use crate::value::Val;
-    match row.columns().find(|(key, _)| *key == name).map(|(_, value)| value) {
-        Some(Val::Null) => Ok(None),
-        Some(Val::Int(value)) if *value >= 0 => Ok(Some(*value as f64)),
-        Some(Val::Float(value)) if value.is_finite() && *value >= 0.0 => Ok(Some(*value)),
-        _ => Err(invalid_data()),
-    }
-}
+pub(crate) use culprit_mssql_knowledge::row::{
+    boolean, database_writable, database_writable_field, integer, invalid_data, optional_boolean, optional_counter,
+    optional_integer, optional_nonnegative_number, optional_signed_integer, optional_text, require_primary,
+    required_nonnegative_number, signed_integer, text,
+};
 
 #[cfg(test)]
 mod tests {

@@ -46,7 +46,9 @@ pub use views::{
 
 use std::sync::Arc;
 
-use culprit_core::{Capability, Check, CheckInfo, LockedCheck, Report, ServerInfo, SnapshotDraft as Snapshot};
+use culprit_core::{Check, Report, SnapshotDraft as Snapshot};
+use culprit_model::finding::{CheckInfo, LockedCheck};
+use culprit_model::{Capability, ServerInfo};
 
 pub use advisor::index_advice_in;
 pub use brief::{
@@ -184,7 +186,8 @@ fn assert_refused_plan_is_absent(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_core::{CheckEngines, EngineAccess, EngineRefusal, ResolvedReport, ResolvedSnapshot};
+    use culprit_core::{CheckEngines, EngineAccess, ResolvedReport, ResolvedSnapshot};
+    use culprit_model::EngineRefusal;
 
     #[test]
     fn pipeline_and_views_execute_across_all_engines() {

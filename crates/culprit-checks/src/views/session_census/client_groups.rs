@@ -1,9 +1,9 @@
 //! One original census owns both session deduplication and observed client-label totals.
 use super::{field, number};
 use culprit_core::{
-    SessionCensusClientGroup, SessionCensusClientGroups, SessionClientDatabase, SessionClientGroupKey, format, t,
-    telemetry::*,
+    SessionCensusClientGroup, SessionCensusClientGroups, SessionClientDatabase, SessionClientGroupKey, telemetry::*,
 };
+use culprit_model::{format, t};
 use std::collections::{BTreeMap, BTreeSet};
 
 const MAX_PRESENTED_CLIENT_GROUPS: usize = 64;

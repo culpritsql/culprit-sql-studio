@@ -1,8 +1,9 @@
 use super::super::tests::{explain_native as explain, native, observation};
 use culprit_core::{
-    SourceOutcome, SourceState, t,
+    SourceOutcome, SourceState,
     telemetry::{MssqlCompilationStage, MssqlCompilationTimings},
 };
+use culprit_model::t;
 
 #[test]
 fn phase_metrics_preserve_exact_last_native_values_and_do_not_change_advice() {

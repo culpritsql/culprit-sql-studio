@@ -1,9 +1,10 @@
 //! One interpretation of retained native shared-instance resource facts; no native access or pressure grading.
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{
-    InstanceResourceField, InstanceResourceGroup, InstanceResourceReport, Result, SnapshotDraft as Snapshot,
-    SourceState, locate_error, t, telemetry::*,
+    InstanceResourceField, InstanceResourceGroup, InstanceResourceReport, SnapshotDraft as Snapshot, SourceState,
+    telemetry::*,
 };
+use culprit_model::{Result, locate_error, t};
 mod numa_nodes;
 mod process_cpu;
 mod schedulers;

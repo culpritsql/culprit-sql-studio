@@ -2,23 +2,6 @@
 use super::*;
 use crate::native::instance;
 
-pub(super) fn query(flavor: Flavor, version: &str, limit: usize) -> String {
-    let enabled = match flavor {
-        Flavor::Mysql => "STATUS='enabled'",
-        Flavor::Mariadb => "ENABLED=1",
-    };
-    let member = instance::member_expression(flavor, version);
-    format!(
-        "SELECT NAME AS name, COUNT AS value, TYPE AS native_type, CAST({enabled} AS CHAR) AS enabled,
-            COUNT_RESET AS count_reset, DATE_FORMAT(TIME_ENABLED,'%Y-%m-%dT%H:%i:%sZ') AS enabled_at,
-            DATE_FORMAT(TIME_RESET,'%Y-%m-%dT%H:%i:%sZ') AS reset_at,
-            DATE_FORMAT(UTC_TIMESTAMP(6),'%Y-%m-%dT%H:%i:%s.%fZ') AS observed_at, {member} AS member,
-            CASE WHEN NAME='{INNODB_HISTORY_LENGTH}' THEN @@GLOBAL.innodb_max_purge_lag END AS purge_limit
-         FROM information_schema.INNODB_METRICS WHERE NAME IN
-            ('lock_deadlocks','lock_timeouts','trx_rseg_history_len','log_waits','buffer_pool_wait_free') LIMIT {limit}"
-    )
-}
-
 pub(super) fn observation(row: &Rec, flavor: Flavor) -> Result<culprit_core::Observation> {
     let name = text(row, "name")?;
     let enabled = text(row, "enabled")?;

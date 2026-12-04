@@ -1,5 +1,6 @@
 use super::*;
-use culprit_core::{CleanupMechanism, Metric};
+use culprit_core::CleanupMechanism;
+use culprit_model::Metric;
 
 struct RecordedSkip<'a> {
     pages: &'a str,

@@ -2,16 +2,23 @@
 use super::*;
 use crate::{connect::Flavor, vars::VariableSet};
 use culprit_core::telemetry::SettingObservation;
+use culprit_mysql_knowledge::operations::{SettingRow, setting_names};
 
 pub(crate) fn names(flavor: Flavor) -> Result<Vec<&'static str>> {
-    flavor.settings_format().global_variable_names().ok_or_else(invalid)
+    Ok(setting_names(flavor.declaration()).collect())
 }
 pub(crate) fn query(flavor: Flavor) -> Result<String> {
     Ok(VariableSet::Configuration.query(&names(flavor)?))
 }
 pub(crate) fn decode(row: &Rec, flavor: Flavor) -> Result<SettingObservation> {
-    let name = text(row, "variable_name")?.to_ascii_lowercase();
-    flavor.settings_format().global_variable(&name, row.native_text("value")?).ok_or_else(invalid)
+    let row = SettingRow { name: text(row, "variable_name")?.to_ascii_lowercase(), value: row.native_text("value")? };
+    if !row.valid_for(flavor.declaration()) {
+        return Err(invalid());
+    }
+    let mut observation = flavor.settings_format().global_variable(&row.name, row.value.clone()).ok_or_else(invalid)?;
+    // The existing Core projection owns units and saved format. The declaration owns compiled reference defaults.
+    observation.default_value = row.compiled_default(flavor.declaration()).map(str::to_owned);
+    Ok(observation)
 }
 
 #[cfg(test)]

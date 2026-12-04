@@ -1,8 +1,9 @@
 //! One interpretation of the existing capture recorder; no database access or server-cost inference.
 use culprit_core::{
-    Result, SourceOverheadEvidence, SourceOverheadReport, format, locate_error, t,
+    SourceOverheadEvidence, SourceOverheadReport,
     telemetry::{CollectionStatus, DeliveryProblem, ObservationBounds},
 };
+use culprit_model::{Result, format, locate_error, t};
 
 mod connections;
 mod history;

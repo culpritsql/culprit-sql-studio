@@ -1,87 +1,36 @@
 use tiberius::time::{Date, DateTime, DateTime2, DateTimeOffset, SmallDateTime, Time};
 use tiberius::{ColumnData, Row};
 
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) enum Val {
-    Null,
-    Int(i64),
-    Float(f64),
-    Text(String),
-    Bool(bool),
-    Bytes(Vec<u8>),
-}
+use culprit_mssql_knowledge::row::NativeRow;
+pub(crate) use culprit_mssql_knowledge::row::{Val, hex};
 
-/// One result row, addressable by case-insensitive column name.
+/// Converts TDS values to the engine's driver-independent record.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct Rec {
-    cols: Vec<(String, Val)>,
-}
+pub(crate) struct Rec(NativeRow);
 
 impl Rec {
-    pub(crate) fn from_row(row: &Row) -> Rec {
-        let cols = row.cells().map(|(column, data)| (column.name().to_ascii_lowercase(), to_val(data))).collect();
-        Rec { cols }
+    pub(crate) fn from_row(row: &Row) -> Self {
+        Self(NativeRow::new(row.cells().map(|(column, data)| (column.name(), to_val(data)))))
     }
 
-    /// A row as a test writes it: column names and values.
     #[cfg(test)]
-    pub(crate) fn of(cols: &[(&str, Val)]) -> Rec {
-        Rec { cols: cols.iter().map(|(name, value)| (name.to_ascii_lowercase(), value.clone())).collect() }
-    }
-
-    pub(crate) fn retain_columns(&mut self, mut keep: impl FnMut(&str) -> bool) {
-        self.cols.retain(|(name, _)| keep(name));
-    }
-
-    fn get(&self, name: &str) -> Option<&Val> {
-        let name = name.to_ascii_lowercase();
-        self.cols.iter().find(|(n, _)| *n == name).map(|(_, v)| v)
-    }
-
-    pub(crate) fn f64(&self, name: &str) -> Option<f64> {
-        match self.get(name)? {
-            Val::Int(v) => Some(*v as f64),
-            Val::Float(v) => Some(*v),
-            Val::Bool(v) => Some(if *v { 1.0 } else { 0.0 }),
-            Val::Text(v) => v.trim().parse().ok(),
-            Val::Null | Val::Bytes(_) => None,
-        }
-    }
-
-    pub(crate) fn f64_or_zero(&self, name: &str) -> f64 {
-        self.f64(name).unwrap_or(0.0)
-    }
-
-    pub(crate) fn str(&self, name: &str) -> Option<String> {
-        match self.get(name)? {
-            Val::Text(v) => Some(v.clone()),
-            Val::Int(v) => Some(v.to_string()),
-            Val::Float(v) => Some(v.to_string()),
-            Val::Bool(v) => Some(if *v { "1".into() } else { "0".into() }),
-            Val::Bytes(v) => Some(hex(v)),
-            Val::Null => None,
-        }
-    }
-
-    pub(crate) fn string(&self, name: &str) -> String {
-        self.str(name).unwrap_or_default()
-    }
-
-    pub(crate) fn column_mut(&mut self, index: usize) -> Option<&mut (String, Val)> {
-        self.cols.get_mut(index)
-    }
-    pub(crate) fn columns(&self) -> impl Iterator<Item = (&str, &Val)> {
-        self.cols.iter().map(|(n, v)| (n.as_str(), v))
+    pub(crate) fn of(columns: &[(&str, Val)]) -> Self {
+        Self(NativeRow::of(columns))
     }
 }
 
-pub(crate) fn hex(bytes: &[u8]) -> String {
-    let mut out = String::with_capacity(2 + bytes.len() * 2);
-    out.push_str("0x");
-    for b in bytes {
-        out.push_str(&format!("{b:02X}"));
+impl std::ops::Deref for Rec {
+    type Target = NativeRow;
+
+    fn deref(&self) -> &NativeRow {
+        &self.0
     }
-    out
+}
+
+impl std::ops::DerefMut for Rec {
+    fn deref_mut(&mut self) -> &mut NativeRow {
+        &mut self.0
+    }
 }
 
 fn to_val(data: &ColumnData<'_>) -> Val {

@@ -5,7 +5,7 @@ use std::sync::LazyLock;
 use culprit_check_kit::{
     CheckDecl, Decision, Diagnosis, Scan, ScoreBasis, Verdict, Wording, Words, evidence::Requirement,
 };
-use culprit_core::Profile;
+use culprit_model::Profile;
 use culprit_model::finding::FindingCause;
 
 use crate::checks::config::*;

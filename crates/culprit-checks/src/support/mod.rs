@@ -10,10 +10,12 @@ use culprit_core::i18n::{Message, MessageValue};
 pub use handles::*;
 pub use predicates::*;
 
-use culprit_core::{
-    Category, Confidence, DashboardSignalSlot, ElapsedTimeExplanation, Finding, FindingFacts, FindingRole, Impact,
-    QueryRef, QueryStat, Severity, SnapshotDraft as Snapshot, Subject, SubjectKind, format, key, t,
+use culprit_core::{Finding, FindingFacts, QueryStat, SnapshotDraft as Snapshot};
+use culprit_model::finding::{
+    Category, Confidence, DashboardSignalSlot, ElapsedTimeExplanation, FindingRole, Impact, QueryRef, Subject,
+    SubjectKind,
 };
+use culprit_model::{Severity, format, key, t};
 
 pub fn finding(check: &str, key: &str, category: Category, subject: Subject) -> Finding {
     let refine_role = match check {

@@ -1,4 +1,5 @@
 use crate::read::{NoticeRead, Row, query, query_bounded};
+use crate::row::Columns;
 use crate::statement_metrics::{Instruments, METRICS};
 use crate::{
     probe::{Probe, node_id},
@@ -8,63 +9,54 @@ use culprit_core::{
     CounterScope, CounterSet, Coverage, ErrorDetail, QueryStat, Result, Spread, Workload, WorkloadKind,
     signals::QueryCosts, t,
 };
-use serde_json::json;
+use culprit_yugabyte_knowledge::{
+    DocdbRead, YugabyteRow,
+    docdb::{StatementEpochSource, statement_epochs_sql},
+    retries::RetryCounts,
+};
 use std::collections::BTreeMap;
 #[cfg(test)]
 mod tests;
 
-async fn epochs(
-    session: &mut impl NoticeRead,
-    probe: &Probe,
-    coverage: &mut Coverage,
-    profile: &culprit_core::Profile,
-) -> Result<(CounterSet, bool)> {
+async fn epochs(session: &mut impl NoticeRead, probe: &Probe, coverage: &mut Coverage) -> Result<(CounterSet, bool)> {
     let mut result = CounterSet {
         scope: if probe.cluster { CounterScope::Cluster } else { CounterScope::Node },
         members: BTreeMap::new(),
         complete: false,
     };
     let relation = if probe.cluster {
-        let found = match crate::global::configured(session, "pg_stat_statements_info", profile).await {
+        let found = match crate::global::configured_name(session, "pg_stat_statements_info").await {
             Err(error) if terminal(&error) => return Err(error),
             result => result.ok().flatten(),
         };
         match found {
-            Some(relation) => relation,
+            Some(relation) => Some(relation),
             None => {
                 coverage.partial(
-                    &sources::EPOCHS,
+                    &DocdbRead::CounterEpochs.source(),
                     culprit_core::message!("provider.yugabyte.coverage.epochs_not_configured"),
                 );
                 return Ok((result, false));
             }
         }
     } else {
-        profile
-            .dialect()
-            .qualified(&[probe.statement_schema.as_deref().unwrap_or("pg_catalog"), "pg_stat_statements_info"])
+        None
     };
     let before = session.notices();
-    let reset_available = probe.cluster || probe.statement_info;
-    let sql = format!(
-        "SELECT {} AS reset{}{}",
-        if reset_available { crate::probe::timestamp("stats_reset") } else { "NULL::text".into() },
-        if probe.cluster {
-            ",server_uuid::text AS node".into()
-        } else {
-            format!(
-                ",pg_catalog.replace(yb_get_local_tserver_uuid()::text,'-','') AS node,{} AS started",
-                crate::probe::timestamp("pg_catalog.pg_postmaster_start_time()")
-            )
-        },
-        if reset_available { format!(" FROM {relation}") } else { String::new() }
-    );
+    let source = if let Some((schema, relation)) = relation.as_ref() {
+        StatementEpochSource::Global { schema, relation }
+    } else {
+        StatementEpochSource::Local {
+            info_schema: probe.statement_info.then(|| probe.statement_schema.as_deref().unwrap_or("pg_catalog")),
+        }
+    };
+    let sql = statement_epochs_sql(source);
     let mut local_owner = false;
     let response = match query(session, &sql).await {
         Err(error) if terminal(&error) => return Err(error),
         response => response,
     };
-    if let Some(rows) = coverage.read_rows(&sources::EPOCHS, response) {
+    if let Some(rows) = coverage.read_rows(&DocdbRead::CounterEpochs.source(), response) {
         result.complete = session.notices() == before;
         local_owner = !probe.cluster
             && rows.len() == 1
@@ -77,11 +69,15 @@ async fn epochs(
                 .zip(probe.started.as_deref().and_then(|at| culprit_core::telemetry::canonical_time(at).ok()))
                 .is_some_and(|(current, original)| current == original);
         for row in rows {
-            if let Some(node) = if probe.cluster { node_id(&row.string("node")) } else { probe.node.clone() } {
-                let reset = row.text("reset").and_then(|at| culprit_core::UtcInstant::parse(&at).ok());
-                result.members.insert(node, reset);
-            } else {
-                result.complete = false;
+            match DocdbRead::CounterEpochs.decode(|name| row.value(name)) {
+                Ok(YugabyteRow::CounterEpochs(epoch))
+                    if probe.cluster || probe.node.as_deref() == Some(epoch.node.as_str()) =>
+                {
+                    if result.members.insert(epoch.node.into(), epoch.reset.map(Into::into)).is_some() {
+                        result.complete = false;
+                    }
+                }
+                _ => result.complete = false,
             }
         }
         if probe.cluster {
@@ -102,7 +98,10 @@ async fn epochs(
         }
     }
     if !result.epochs_known() {
-        coverage.partial(&sources::EPOCHS, culprit_core::message!("provider.yugabyte.coverage.epochs_incomplete"));
+        coverage.partial(
+            &DocdbRead::CounterEpochs.source(),
+            culprit_core::message!("provider.yugabyte.coverage.epochs_incomplete"),
+        );
     }
     Ok((result, local_owner))
 }
@@ -115,12 +114,11 @@ async fn observed_epochs(
     session: &mut impl NoticeRead,
     probe: &Probe,
     coverage: &mut Coverage,
-    profile: &culprit_core::Profile,
 ) -> Option<(CounterSet, bool)> {
-    match epochs(session, probe, coverage, profile).await {
+    match epochs(session, probe, coverage).await {
         Ok(point) => Some(point),
         Err(error) => {
-            let _ = coverage.read::<()>(&sources::EPOCHS, Err(error));
+            let _ = coverage.read::<()>(&DocdbRead::CounterEpochs.source(), Err(error));
             None
         }
     }
@@ -218,7 +216,7 @@ pub(crate) async fn read(
     if probe.cluster {
         coverage.read(&sources::WORKLOAD, crate::global::nodes_from(session).await)?;
     }
-    let (mut counter_set, before_owner) = observed_epochs(session, probe, coverage, profile).await?;
+    let (mut counter_set, before_owner) = observed_epochs(session, probe, coverage).await?;
     let relation = if probe.cluster {
         "pg_catalog.\"gv$pg_stat_statements\"".into()
     } else {
@@ -253,7 +251,7 @@ pub(crate) async fn read(
         return None;
     }
     let partial = session.notices() != before;
-    let (after, after_owner) = observed_epochs(session, probe, coverage, profile).await?;
+    let (after, after_owner) = observed_epochs(session, probe, coverage).await?;
     let point_owner = before_owner && after_owner && counter_set == after && !partial;
     if counter_set != after || partial {
         counter_set.complete = false;
@@ -275,24 +273,18 @@ pub(crate) async fn read(
     let instruments = metric_settings(session, probe, coverage, profile).await;
     let mut queries = Vec::new();
     for r in &rows {
-        let Some(id) = r.text("id") else {
+        if r.text("id").is_none() {
             coverage
                 .partial(&sources::WORKLOAD, culprit_core::message!("provider.yugabyte.coverage.identities_hidden"));
             continue;
-        };
-        let (Some(calls), Some(ms)) = (r.number("calls").filter(|n| *n > 0.0), r.number("ms")) else { continue };
-        let mean = ms / calls;
-        let costs = QueryCosts { docdb: Some(instruments.measurements(r)), ..Default::default() };
-        let value = json!({"id":id,"text":r.string("text"),"executions":calls,"total_time_ms":ms,"mean_time_ms":mean,"max_time_ms":r.number("max_ms"),
-            "stddev_time_ms":r.number("moment").map(|m|(m/calls-mean*mean).max(0.0).sqrt()),"rows":r.number("rows"),"plans":[],"waits":[],
-            "costs":costs,"spread":Spread{min_ms:r.number("min_ms"),..Default::default()}});
-        match serde_json::from_value::<QueryStat>(value) {
-            Ok(mut q) => {
+        }
+        match decode_statement(r, instruments) {
+            Ok(Some(mut query)) => {
                 if point_owner && let Some(identity) = single_identity(r, probe) {
                     match crate::native::statements::temporary_work(r) {
                         Ok(work) => {
-                            q.native_identity = Some(identity);
-                            q.temporary_work = work;
+                            query.native_identity = Some(identity);
+                            query.temporary_work = work;
                         }
                         Err(_) => coverage.partial(
                             &sources::WORKLOAD,
@@ -300,12 +292,11 @@ pub(crate) async fn read(
                         ),
                     }
                 }
-                queries.push(q);
+                queries.push(query);
             }
-            Err(_) => {
-                coverage
-                    .partial(&sources::WORKLOAD, culprit_core::message!("provider.yugabyte.coverage.row_unreadable"));
-            }
+            Ok(None) => {}
+            Err(_) => coverage
+                .partial(&sources::WORKLOAD, culprit_core::message!("provider.yugabyte.coverage.row_unreadable")),
         }
     }
     let start = if counter_set.epochs_known() {
@@ -366,6 +357,66 @@ pub(crate) async fn read(
         ))),
         counter_set: Some(counter_set),
     })
+}
+
+fn retries(row: &Columns<'_>) -> Result<RetryCounts> {
+    RetryCounts::from_native(
+        row.value("total_retries")?,
+        row.value("conflict_retries")?,
+        row.value("read_restart_retries")?,
+    )
+}
+
+fn decode_statement(row: &Row, instruments: Instruments) -> Result<Option<QueryStat>> {
+    let columns = Columns(row);
+    let calls = columns.finite("calls")?;
+    let elapsed = columns.finite("ms")?;
+    let (Some(calls), Some(ms)) = (calls.filter(|n| *n > 0.0), elapsed) else { return Ok(None) };
+    let mean = ms / calls;
+    let counts = retries(&columns)?;
+    // The scan's display fields are floats. Never publish a rounded retry count as an exact measurement.
+    let display = |count: culprit_model::Counter| {
+        let value = count.get() as f64;
+        (value as u128 == u128::from(count.get())).then_some(value)
+    };
+    let mut measurements = instruments.measurements(row);
+    measurements.retries = counts.total.and_then(display);
+    measurements.conflict_retries = counts.conflicts.and_then(display);
+    measurements.read_restarts = counts.read_restarts.and_then(display);
+    Ok(Some(QueryStat {
+        id: columns.text("id")?.to_owned(),
+        text: columns.value("text")?.unwrap_or_default().to_owned(),
+        executions: calls,
+        total_time_ms: ms,
+        mean_time_ms: mean,
+        max_time_ms: columns.finite("max_ms")?,
+        stddev_time_ms: columns.finite("moment")?.map(|m| (m / calls - mean * mean).max(0.0).sqrt()),
+        rows: columns.finite("rows")?,
+        spread: Some(Spread { min_ms: columns.finite("min_ms")?, ..Default::default() }),
+        costs: Some(QueryCosts { docdb: Some(measurements), ..Default::default() }),
+        native_identity: None,
+        native_plan_identity: None,
+        requests: None,
+        resolved_write_target: None,
+        query_hash: None,
+        parameters: None,
+        object_name: None,
+        cpu_time_ms: None,
+        logical_reads: None,
+        physical_reads: None,
+        temporary_work: None,
+        first_seen: None,
+        last_seen: None,
+        plans: vec![],
+        variant_family: None,
+        plan: None,
+        waits: vec![],
+        waits_coverage: None,
+        trend: None,
+        rows_affected: None,
+        plan_id: None,
+        plan_history: None,
+    }))
 }
 
 fn single_identity(row: &Row, probe: &Probe) -> Option<culprit_core::telemetry::NativeQueryIdentity> {

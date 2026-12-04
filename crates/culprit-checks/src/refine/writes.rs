@@ -1,6 +1,7 @@
 //! Table and write relationships are selected from catalog identity and numeric detector facts.
 use super::*;
-use culprit_core::{FindingBloat, FindingLogWrite, RefinementDecision};
+use culprit_core::RefinementDecision;
+use culprit_model::finding::{FindingBloat, FindingLogWrite};
 
 #[derive(Clone, Copy)]
 pub(super) enum Policy {

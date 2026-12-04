@@ -35,7 +35,7 @@ pub(crate) fn source(connector: Connector, request: &CollectionRequest) -> Resul
     let reader = Reader {
         host: connector.host.clone(),
         port: connector.port,
-        io: ReadSession::for_engine(connector, request.budget.clone(), engine_ids::YUGABYTE),
+        io: ReadSession::new(connector, request.budget.clone()),
         verified: None,
     };
     Ok(Box::new(FrozenSource::new(reader, &request)?))

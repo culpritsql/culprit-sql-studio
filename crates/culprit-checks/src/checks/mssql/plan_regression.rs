@@ -7,7 +7,7 @@ use culprit_check_kit::{CheckDecl, Decision, Verdict, Words, evidence::Requireme
 
 use crate::checks::queries::*;
 use crate::evidence::{QueryMeasure, Requirement as Evidence};
-use culprit_core::t;
+use culprit_model::t;
 
 const ID: &str = "plan-regression";
 static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {

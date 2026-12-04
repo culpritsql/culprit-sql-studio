@@ -1,8 +1,6 @@
 //! The exact selected catalog population remains independent of index health, pressure and physical-stats claims.
-use culprit_core::{
-    ColumnstoreRowgroupEntry, ColumnstoreRowgroupReport, Metric, Result, SourceOutcome, SourceState, format,
-    locate_error, t, telemetry::*,
-};
+use culprit_core::{ColumnstoreRowgroupEntry, ColumnstoreRowgroupReport, SourceOutcome, SourceState, telemetry::*};
+use culprit_model::{Metric, Result, format, locate_error, t};
 use std::collections::BTreeSet;
 
 pub struct ColumnstoreRowgroupEvidence<'a> {

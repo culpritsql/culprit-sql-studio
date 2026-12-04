@@ -18,7 +18,9 @@
 
 use std::sync::Arc;
 
-use culprit_core::{Check, CollectorNote, Finding, LockedCheck, Report, SnapshotDraft as Snapshot, t};
+use culprit_core::{Check, CollectorNote, Finding, Report, SnapshotDraft as Snapshot};
+use culprit_model::finding::LockedCheck;
+use culprit_model::t;
 
 mod configured_log_rates;
 mod connection_outcomes;
@@ -185,7 +187,7 @@ fn preparation() -> Vec<Arc<dyn Prepare>> {
 /// database, or that names another, is left unassessed; a length nobody can stand behind (bounds the wrong way round, or
 /// a window whose bounds and length disagree) is unknown, not a rate's denominator.
 fn measurement_context(snapshot: &mut Snapshot) {
-    use culprit_core::MeasurementScope;
+    use culprit_model::MeasurementScope;
     let Some(context) = snapshot.identified_measurement() else { return };
     let reason = if context.scope != MeasurementScope::Database {
         Some(t!("pipeline.note.workload_not_isolated"))
@@ -539,7 +541,8 @@ mod owner_output_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_core::{Capability, WaitStat};
+    use culprit_core::WaitStat;
+    use culprit_model::Capability;
 
     fn compilation_snapshot() -> Snapshot {
         use culprit_core::{CompilationMemory, ResetMarker, SourceOutcome, SourceState, telemetry::*};
@@ -701,7 +704,7 @@ mod tests {
 
     #[test]
     fn admitted_prepare_checks_the_root_and_new_evidence_before_the_next_step() {
-        use culprit_core::{EngineId, ErrorCode};
+        use culprit_model::{EngineId, ErrorCode};
         use std::sync::atomic::{AtomicBool, Ordering};
 
         struct SetPlanOwner {

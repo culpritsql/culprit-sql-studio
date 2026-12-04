@@ -3,7 +3,8 @@
 
 use super::*;
 use crate::waits::snapshot_with;
-use culprit_core::{OpenTransaction, ResourceSample, Setting, Signal, SignalScope, WaitStat};
+use culprit_core::{OpenTransaction, ResourceSample, Setting, Signal, WaitStat};
+use culprit_model::SignalScope;
 
 /// Every word a finding shows, a part a line, with what it concludes beside: what these tests pin.
 pub(crate) fn words(f: &Finding) -> String {

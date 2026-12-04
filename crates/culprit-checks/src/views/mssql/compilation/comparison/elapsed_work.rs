@@ -1,9 +1,9 @@
 //! Approximate elapsed work from matched cumulative means, after the comparison owner admits identity and clocks.
 use culprit_core::{
     counter_rates::AdmittedCounterRate,
-    format,
     telemetry::{CompilationCounterPoint, MssqlQueryCompilation, NativeReadContext, ObservationBounds, canonical_time},
 };
+use culprit_model::format;
 use std::time::Duration;
 
 const MAX_EXACT_INTEGER: u64 = 1 << 53;

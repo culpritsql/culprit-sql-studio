@@ -415,7 +415,7 @@ async fn a_scan_without_workload_selectors_keeps_a_source_gap_without_opening_ca
         user: "fixture".into(),
         started_at: None,
         query_store: crate::probe::QueryStoreProbe::Failed(crate::read::invalid_data()),
-        rds: false,
+        deployment: culprit_mssql_knowledge::platform::Deployment::Boxed,
     };
     let mut coverage = culprit_core::Coverage::default();
     assert!(collect_application(&provider, &probe, &mut coverage, &[]).await.is_none());

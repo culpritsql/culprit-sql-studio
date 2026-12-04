@@ -1,10 +1,10 @@
 //! Native optimizer admission delays affected requests. Shared gateway activity does not identify their pool or owners.
 use super::source_coverage;
 use culprit_core::{
-    CompilerAdmissionReport, CompilerGatewayExplanation, CompilerWaiterExplanation, Result, SourceOutcome, format,
-    locate_error, t,
+    CompilerAdmissionReport, CompilerGatewayExplanation, CompilerWaiterExplanation, SourceOutcome,
     telemetry::{CompilerAdmissionSnapshot, CompilerGatewayFacts},
 };
+use culprit_model::{Result, format, locate_error, t};
 
 pub fn explain(
     snapshot: &CompilerAdmissionSnapshot,

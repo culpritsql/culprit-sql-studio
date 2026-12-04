@@ -1,5 +1,6 @@
 //! Native resource work has no inferred elapsed share, allocating operator or required memory limit.
-use culprit_core::{Metric, TemporaryWorkExplanation, Unit, catalog_key, format, t};
+use culprit_core::TemporaryWorkExplanation;
+use culprit_model::{Metric, Unit, catalog_key, format, t};
 
 use culprit_model::workload::StatementTemporaryWork;
 

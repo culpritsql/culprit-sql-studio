@@ -1,8 +1,8 @@
 //! One original native census remains informational: sessions, requests and connections are distinct populations.
 use culprit_core::{
-    Result, SessionCensusEntry, SessionCensusField, SessionCensusReport, SourceOutcome, SourceState, format, t,
-    telemetry::*,
+    SessionCensusEntry, SessionCensusField, SessionCensusReport, SourceOutcome, SourceState, telemetry::*,
 };
+use culprit_model::{Result, format, t};
 use std::collections::BTreeSet;
 mod client_groups;
 

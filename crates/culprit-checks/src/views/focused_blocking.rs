@@ -1,10 +1,8 @@
 //! Presentation of the existing native Activity/graph evidence, without another blocking classifier.
 mod metadata_queue;
 mod output_retention;
-use culprit_core::{
-    BlockingReport, EngineAccess, EngineId, ResolvedEngine, Result, Roster, SourceState, format, locate_error, t,
-    telemetry::*,
-};
+use culprit_core::{BlockingReport, EngineAccess, SourceState, telemetry::*};
+use culprit_model::{EngineId, ResolvedEngine, Result, Roster, format, locate_error, t};
 
 pub fn explain_in(
     source: &CollectionDescription,

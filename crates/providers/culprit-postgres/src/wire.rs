@@ -85,3 +85,99 @@ mod tests {
         assert_eq!(real, "1", "only the original primary key may exist");
     }
 }
+
+use culprit_core::{Error, ErrorCode, Plan, PlanKind, ResolvedConnection, ResolvedEngine, Result, t};
+use culprit_pgwire::{GenericPlan, PlanPolicy, WirePolicy, executor::VirtualIndexes};
+use culprit_postgres_portable::ID;
+
+pub(crate) static POLICY: WirePolicy = WirePolicy {
+    owner: ID,
+    statement_suffix: None,
+    entra_host_refusal,
+    plan: PlanPolicy {
+        analyze_option: "BUFFERS",
+        generic: generic_plan,
+        decode: decode_plan,
+        withheld: crate::trust::withheld,
+    },
+};
+
+pub(crate) fn connector(connection: ResolvedConnection<'_>) -> Result<culprit_pgwire::Connector> {
+    culprit_pgwire::Connector::new_in(connection, &POLICY)
+}
+
+pub(crate) const MIN_GENERIC_VERSION: u32 = 120_000;
+
+fn generic_plan(version: u32) -> Result<GenericPlan> {
+    if version < MIN_GENERIC_VERSION {
+        return Err(Error::new(ErrorCode::Unsupported, t!("provider.postgres.error.generic_old_version"))
+            .with_hint(t!("provider.postgres.error.generic_old_version_hint")));
+    }
+    Ok(if version >= 160_000 { GenericPlan::Native } else { GenericPlan::PreparedFallback })
+}
+
+fn entra_host_refusal() -> Error {
+    Error::new(ErrorCode::PermissionDenied, t!("provider.postgres.connect.entra_host"))
+}
+
+pub(crate) fn decode_plan(json: &str, kind: PlanKind, statement: &str, owner: ResolvedEngine) -> Result<Plan> {
+    if owner.id() != ID {
+        return Err(culprit_core::EngineRefusal::InvalidSource.into());
+    }
+    crate::native_plan::parse(json, kind, Some(statement))
+}
+
+pub(crate) static VIRTUAL_INDEXES: VirtualIndexes = VirtualIndexes {
+    namespace_sql: culprit_postgres_knowledge::hypopg::NAMESPACE_SQL,
+    statements: |namespace| {
+        let experiment = culprit_postgres_knowledge::hypopg::Experiment::from_namespace(namespace)?;
+        Ok((experiment.reset_sql, experiment.create_sql))
+    },
+    candidate: |statement, grammar| {
+        if !culprit_core::sql::creates_index_for_grammar(statement, grammar) {
+            return Err(Error::invalid(t!("provider.postgres.error.not_create_index")));
+        }
+        Ok(culprit_postgres_knowledge::hypopg::strip_concurrently_keyword(statement))
+    },
+    created: |statement, rows| {
+        if rows == 0 {
+            return Err(Error::invalid(t!("provider.postgres.error.no_virtual_index", statement = statement)));
+        }
+        Ok(())
+    },
+};
+
+#[cfg(test)]
+#[test]
+fn live_explain_uses_its_owner_registration() {
+    let owner = crate::fixture_owner();
+    let input = r#"[{"Plan":{"Node Type":"Seq Scan", "Relation Name":"orders", "Total Cost":1}}]"#;
+    let plan = decode_plan(input, PlanKind::Estimated, "SELECT * FROM orders", owner).unwrap();
+    assert_eq!(plan.engine, ID);
+    assert_eq!(plan.statement.as_deref(), Some("SELECT * FROM orders"));
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn wire_applies_owner_decoration_once_to_setup_reads_preparation_and_cleanup() {
+    use culprit_pgwire::{
+        connect::session_setup,
+        wire_fixture::{Send, capture_sql},
+    };
+    let setup = session_setup(culprit_pgwire::INTERACTIVE);
+    for (operation, sql) in [
+        (Send::Batch, setup.as_str()),
+        (Send::Monitoring, "SELECT 1"),
+        (Send::Prepare, "SELECT $1::integer"),
+        (Send::Batch, "ROLLBACK"),
+    ] {
+        let captured = capture_sql(&POLICY, operation, sql).await;
+        if matches!(operation, Send::Monitoring) {
+            let digest = culprit_core::telemetry::digest(sql.as_bytes());
+            assert!(captured.contains(&format!("/* culprit:monitor */ /* culprit:template:{digest} */")));
+        }
+        assert!(captured.ends_with("/* culprit */"));
+        assert_eq!(captured.matches("__YB_STAT_PLANS_SKIP").count(), 0);
+        assert!(captured.starts_with(sql.strip_suffix(culprit_pgwire::TAG).unwrap_or(sql).trim_end()));
+    }
+}

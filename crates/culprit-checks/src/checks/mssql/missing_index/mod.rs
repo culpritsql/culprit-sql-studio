@@ -6,7 +6,8 @@ use culprit_check_kit::{CheckDecl, Decision, ScoreBasis, Verdict, Words, evidenc
 #[cfg(test)]
 pub(crate) use culprit_core::index_filter::same_literal;
 pub(crate) use culprit_core::index_filter::{compared_to, filter_equalities, is_literal};
-use culprit_core::{EngineAccess, Workload, t};
+use culprit_core::{EngineAccess, Workload};
+use culprit_model::t;
 use std::sync::LazyLock;
 
 use super::kit;

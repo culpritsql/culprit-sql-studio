@@ -1,5 +1,6 @@
 //! One original Query Store definition index; source receipts and logical namespace are independent of time windows.
-use culprit_core::{Error, Result, locate_error, query_store_statement_report::*, telemetry::*};
+use culprit_core::{query_store_statement_report::*, telemetry::*};
+use culprit_model::{Error, Result, locate_error};
 use std::collections::{BTreeMap, BTreeSet};
 
 // The existing bounded referenced-definition population; overflow never selects a shortened roster.

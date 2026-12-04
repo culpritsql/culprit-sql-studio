@@ -1,9 +1,7 @@
 //! A finding is covered only by an identified cause. Select relationships without mutating findings or reading prose.
 use super::*;
-use culprit_core::{
-    ElapsedTimeExplanation, FindingRole, NodeKind, PlanKind, PlanWarning, QueryRef, RefinementDecision,
-    RefinementOutcome,
-};
+use culprit_core::{NodeKind, PlanKind, PlanWarning, RefinementDecision, RefinementOutcome};
+use culprit_model::finding::{ElapsedTimeExplanation, FindingRole, QueryRef};
 
 #[derive(Clone, Copy)]
 pub(super) enum Policy {
@@ -297,7 +295,8 @@ pub(super) fn explained_heavy_query(s: &Snapshot, findings: &mut Vec<Finding>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_core::{Category, Fix, QueryRef};
+    use culprit_model::Fix;
+    use culprit_model::finding::{Category, QueryRef};
 
     fn snapshot() -> Snapshot {
         let mut s: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
@@ -427,7 +426,7 @@ mod tests {
 
     #[test]
     fn observed_runtime_variation_does_not_explain_a_heavy_querys_measured_time_away() {
-        use culprit_core::{Actionability, FindingRuntimeVariation};
+        use culprit_model::finding::{Actionability, FindingRuntimeVariation};
         let s = snapshot();
         let id = &s.queries()[0].id;
         for shape in [

@@ -1,11 +1,11 @@
 //! Native COPY counts remain command-local evidence, without a phase, elapsed-work estimate or completion claim.
 use crate::views::current_request_work::{Details, build_entry, counter_metrics};
 use culprit_core::{
-    CurrentRequestWorkEntry, Metric, ObservationBody, Result,
+    CurrentRequestWorkEntry, ObservationBody,
     facts::{EngineFact, PostgresFact},
-    format, key, t,
     telemetry::*,
 };
+use culprit_model::{Metric, Result, format, key, t};
 
 pub(crate) fn profile_limitations(profile: CurrentRequestWorkProfile, out: &mut Vec<String>) {
     if profile == CurrentRequestWorkProfile::PostgresCopy {

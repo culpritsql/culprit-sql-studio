@@ -4,6 +4,7 @@
 //! on (wal_compression, constraint_exclusion, max_slot_wal_keep_size). PostgreSQL keeps no per-statement error count.
 //! Each read is independent and cheap; a failure becomes a note, never a failed scan.
 
+use culprit_postgres_knowledge::maintenance::{ColumnLayout, bloat_bytes, bloat_sql};
 use std::collections::HashMap;
 
 use crate::read::QueryRead;
@@ -31,7 +32,9 @@ pub async fn collect(client: &mut impl QueryRead, probe: &Probe, snapshot: &mut 
         );
         culprit_core::signals::fill_row_bytes(&mut workload.queries);
     }
-    if let Some(by_table) = coverage.read(&sources::TABLE_STORAGE, storage(client, probe.version_num).await) {
+    if let Some(by_table) = coverage
+        .read(&culprit_postgres_knowledge::PostgresRead::HeapStorage.source(), storage(client, probe.version_num).await)
+    {
         for t in &mut snapshot.tables {
             if let Some(s) = by_table.get(&(t.schema.clone(), t.name.clone())) {
                 t.storage = Some(s.clone());
@@ -50,22 +53,20 @@ pub async fn collect(client: &mut impl QueryRead, probe: &Probe, snapshot: &mut 
     if let Some(files) = coverage.read(&sources::FILE_LATENCY, files(client, probe.version_num).await) {
         pressure.files = files;
     }
+    let replication = culprit_postgres_knowledge::PostgresRead::Replication.source();
     if probe.version_num >= 100_000
         && let Some(acquired) =
-            coverage.read(&sources::REPLICATION, crate::native::replication::acquire(client, probe.platform).await)
+            coverage.read(&replication, crate::native::replication::acquire(client, probe.platform).await)
     {
         if acquired.profile_unavailable {
             coverage.not_applicable(
-                &sources::REPLICATION,
+                &replication,
                 culprit_core::message!("provider.postgres.coverage.replication_profile_unavailable"),
             );
         } else if !acquired.complete_visibility {
-            coverage.partial(
-                &sources::REPLICATION,
-                culprit_core::message!("provider.postgres.coverage.replication_hidden"),
-            );
+            coverage.partial(&replication, culprit_core::message!("provider.postgres.coverage.replication_hidden"));
         } else {
-            coverage.completed(&sources::REPLICATION, acquired.snapshot.observations.len());
+            coverage.completed(&replication, acquired.snapshot.observations.len());
         }
         pressure.replicas = acquired.replicas;
         pressure.replication = Some(Box::new(acquired.snapshot));
@@ -207,68 +208,39 @@ async fn storage(
     client: &mut impl QueryRead,
     version_num: u32,
 ) -> culprit_core::Result<HashMap<(String, String), TableStorage>> {
-    let new_page = if version_num >= 160_000 { "s.n_tup_newpage_upd" } else { "NULL::float8" };
-    let partition_bound = if version_num >= 100_000 {
-        "CASE WHEN c.relispartition THEN pg_get_expr(c.relpartbound, c.oid) END"
-    } else {
-        "NULL::text"
-    };
-    // The counters run from the database's last statistics reset. PostgreSQL 15+ leaves stats_reset empty until the
-    // first one, and the counters outlive a clean restart: their age is then unknown, never the server's uptime.
-    let sql = format!(
-        "SELECT s.schemaname AS schema_name, s.relname AS table_name, s.n_tup_hot_upd AS hot, {new_page} AS new_page,
-                (SELECT substring(o FROM 'fillfactor=([0-9]+)')::float8 FROM unnest(c.reloptions) AS o
-                  WHERE o LIKE 'fillfactor=%') AS fillfactor,
-                CASE WHEN c.reltuples >= 0 THEN c.reltuples::float8 END AS planner_rows,
-                (SELECT extract(epoch FROM now() - d.stats_reset) / 3600 FROM pg_stat_database d
-                  WHERE d.datname = current_database()) AS counter_hours,
-                array_to_string(c.reloptions, ',') AS options,
-                {partition_bound} AS partition_bound,
-                (SELECT string_agg(
-                            tg.tgname || ':' ||
-                            CASE WHEN (tg.tgtype & 4) <> 0 THEN 'I' ELSE '' END ||
-                            CASE WHEN (tg.tgtype & 8) <> 0 THEN 'D' ELSE '' END ||
-                            CASE WHEN (tg.tgtype & 16) <> 0 THEN 'U' ELSE '' END,
-                            chr(31) ORDER BY tg.tgname)
-                   FROM pg_trigger tg
-                  WHERE tg.tgrelid = c.oid AND NOT tg.tgisinternal AND tg.tgenabled <> 'D' AND (tg.tgtype & 28) <> 0) AS triggers
-           FROM pg_stat_user_tables s JOIN pg_class c ON c.oid = s.relid"
-    );
+    let sql = culprit_postgres_knowledge::maintenance::heap_storage_sql(version_num);
     let mut out: HashMap<(String, String), TableStorage> = query(client, &sql)
         .await?
         .iter()
         .map(|r| {
-            // Storage parameters hold no commas; their values are numbers and booleans.
-            let mut options: Vec<String> = r
-                .text("options")
-                .map(|o| o.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect())
-                .unwrap_or_default();
-            if let Some(bound) = r.text("partition_bound").filter(|b| !b.is_empty()) {
+            let native = heap_storage(r)?;
+            let mut options = native.options;
+            if let Some(bound) = native.partition_bound {
                 options.push(format!("partition_bound={bound}"));
             }
-            for trg in r.list("triggers") {
-                if !trg.is_empty() {
-                    options.push(format!("trigger={trg}"));
-                }
-            }
-            (
-                (r.string("schema_name"), r.string("table_name")),
+            options.extend(native.triggers.into_iter().map(|trigger| format!("trigger={trigger}")));
+            Ok((
+                (native.schema_name, native.table_name),
                 TableStorage {
                     docdb: None,
                     hypertable: None,
-                    hot_updates: r.number("hot"),
-                    new_page_updates: r.number("new_page"),
-                    fillfactor: Some(r.number("fillfactor").unwrap_or(100.0)),
+                    hot_updates: native.hot_updates.map(|count| count.get() as f64),
+                    new_page_updates: native.new_page_updates.map(|count| count.get() as f64),
+                    fillfactor: Some(native.fillfactor.unwrap_or(100.0)),
                     bloat_bytes: None,
-                    counter_hours: r.number("counter_hours").filter(|h| *h > 0.0),
-                    planner_rows: r.number("planner_rows"),
+                    counter_hours: native.counter_hours,
+                    planner_rows: native.planner_rows,
                     options,
                 },
-            )
+            ))
         })
-        .collect();
+        .collect::<culprit_core::Result<_>>()?;
     // The estimate is a bonus: without it the update footprint still stands.
-    if let Ok(rows) = query(client, BLOAT_SQL).await {
+    let limit = culprit_core::limits::MAX_RESULT_ROWS;
+    let sql = bloat_sql(u32::try_from(limit + 1).unwrap_or(u32::MAX));
+    if let Ok(rows) = query(client, &sql).await
+        && rows.len() < limit
+    {
         for (key, bloat) in bloat_estimates(&rows) {
             if let Some(entry) = out.get_mut(&key) {
                 entry.bloat_bytes = Some(bloat);
@@ -278,66 +250,45 @@ async fn storage(
     Ok(out)
 }
 
-/// Each column of the tables over 10 MB, in order, with what the table's bloat estimate needs: the table's pages, rows
-/// and fillfactor, and the column's type length, alignment, average width and null fraction from pg_stats.
-const BLOAT_SQL: &str = "
-SELECT n.nspname AS schema_name, c.relname AS table_name, c.relpages::float8 AS relpages,
-       c.reltuples::float8 AS reltuples, current_setting('block_size')::float8 AS bs,
-       coalesce((SELECT substring(o FROM 'fillfactor=([0-9]+)')::float8 FROM unnest(c.reloptions) AS o
-                  WHERE o LIKE 'fillfactor=%'), 100) AS fillfactor,
-       ty.typlen::float8 AS typlen, ty.typalign::text AS typalign,
-       s.avg_width::float8 AS avg_width, s.null_frac::float8 AS null_frac
-  FROM pg_class c
-  JOIN pg_namespace n ON n.oid = c.relnamespace
-  JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
-  JOIN pg_type ty ON ty.oid = a.atttypid
-  LEFT JOIN pg_stats s ON s.schemaname = n.nspname AND s.tablename = c.relname AND s.attname = a.attname AND NOT s.inherited
- WHERE c.relkind IN ('r', 'm') AND c.relpages >= 1280 AND c.reltuples > 0
-   AND n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE 'pg\\_toast%'
- ORDER BY n.nspname, c.relname, a.attnum";
-
-/// One column as the bloat estimate lays it out.
-#[derive(Debug, Clone, Copy)]
-struct ColumnLayout {
-    /// pg_type.typlen: bytes for a fixed-width type, -1 for a varlena, -2 for a C string.
-    typlen: f64,
-    /// pg_type.typalign in bytes (c 1, s 2, i 4, d 8).
-    align: f64,
-    avg_width: f64,
-    null_frac: f64,
+fn heap_storage(row: &Row) -> culprit_core::Result<culprit_postgres_knowledge::maintenance::HeapStorage> {
+    use culprit_model::Counter;
+    use culprit_pgwire::helpers::{integer, invalid, text};
+    let optional = |alias| row.value(alias).ok_or_else(invalid);
+    let count = |alias| optional(alias)?.map(Counter::parse).transpose();
+    let real = |alias| {
+        optional(alias)?
+            .map(|value| value.parse::<f64>().ok().filter(|value| value.is_finite()).ok_or_else(invalid))
+            .transpose()
+    };
+    Ok(culprit_postgres_knowledge::maintenance::HeapStorage {
+        relation_oid: u32::try_from(integer(row, "relation_oid")?).map_err(|_| invalid())?,
+        schema_name: text(row, "schema_name")?,
+        table_name: text(row, "table_name")?,
+        hot_updates: count("hot")?,
+        new_page_updates: count("new_page")?,
+        // The scan's storage enrichment does not establish these maintenance observations.
+        dead_rows: None,
+        planner_rows: real("planner_rows")?,
+        fillfactor: real("fillfactor")?,
+        counter_hours: row.number("counter_hours").filter(|hours| *hours > 0.0),
+        // Storage parameters hold no commas; their values are numbers and booleans.
+        options: row
+            .text("options")
+            .map(|options| {
+                options.split(',').map(str::trim).filter(|option| !option.is_empty()).map(str::to_owned).collect()
+            })
+            .unwrap_or_default(),
+        partition_bound: row.text("partition_bound").filter(|value| !value.is_empty()),
+        triggers: row.list("triggers").into_iter().filter(|value| !value.is_empty()).collect(),
+        last_autovacuum: None,
+        bloat_bytes: None,
+    })
 }
 
-/// Heap bytes beyond what the live rows need at the table's fillfactor: the widely used statistics estimate, with each
-/// row laid out as PostgreSQL lays it out. Every column starts at its type's alignment, so a boolean followed by a
-/// timestamptz takes 16 bytes, not 9 (adding only the widths read badly ordered tables as a third empty). Short
-/// varlena values (under 127 bytes) have a one-byte header and aren't aligned. A column that is null in a share of
-/// rows takes that share of its room. `None` without statistics for every column.
-fn bloat_bytes(
-    relpages: f64,
-    reltuples: f64,
-    block: f64,
-    fillfactor: f64,
-    columns: &[Option<ColumnLayout>],
-) -> Option<f64> {
-    let columns: Vec<ColumnLayout> = columns.iter().copied().collect::<Option<_>>()?;
-    let align = |offset: f64, to: f64| (offset / to).ceil() * to;
-    let nulls = columns.iter().any(|c| c.null_frac > 0.0);
-    let header = 23.0 + if nulls { (columns.len() as f64 / 8.0).ceil() } else { 0.0 };
-    let mut offset = align(header, 8.0);
-    for c in &columns {
-        let present = 1.0 - c.null_frac.clamp(0.0, 1.0);
-        let aligned = if c.typlen > 0.0 || c.avg_width >= 127.0 { align(offset, c.align) } else { offset };
-        offset += present * (aligned - offset + c.avg_width);
-    }
-    let row = align(offset, 8.0);
-    let per_page = ((block - 24.0) * fillfactor / 100.0 / (4.0 + row)).floor().max(1.0);
-    Some(((relpages - (reltuples / per_page).ceil()) * block).max(0.0))
-}
-
-/// One table's rows from [`BLOAT_SQL`]: (schema, table), its pages, rows, block size and fillfactor, its columns.
+/// One table's pages, rows, block size, fillfactor and column layouts, keyed by relation name.
 type BloatTable = ((String, String), [f64; 4], Vec<Option<ColumnLayout>>);
 
-/// The bloat estimate of every table [`BLOAT_SQL`] returned, by (schema, table).
+/// The bloat estimate of every table in the declared bloat read, by (schema, table).
 fn bloat_estimates(rows: &[Row]) -> HashMap<(String, String), f64> {
     let mut tables: Vec<BloatTable> = Vec::new();
     for r in rows {
@@ -400,7 +351,8 @@ async fn constraints(
 /// Settings the signals' advice depends on, as pg_settings has them (absent on versions without them): whether WAL
 /// full-page images are already compressed, where the planner reads CHECK constraints, and what caps a slot's WAL.
 async fn advice_settings(client: &mut impl QueryRead) -> culprit_core::Result<Vec<Setting>> {
-    let rows = query(client, &crate::native::settings::query(crate::native::settings::ADVICE, 1000)).await?;
+    use crate::native::settings::{ADVICE, parameter, query};
+    let rows = client.query_array_rows(&query(ADVICE, 1_000), parameter(ADVICE.iter().copied()), 1_000).await?;
     rows.iter()
         .map(crate::native::settings::decode)
         .map(|result| result.and_then(|setting| setting.to_postgres_setting().ok_or_else(crate::native::invalid)))
@@ -417,19 +369,7 @@ async fn files(client: &mut impl QueryRead, version_num: u32) -> culprit_core::R
         .is_some_and(|r| r.flag("io"));
     let mut out = Vec::new();
     if version_num >= 160_000 {
-        let bytes = if version_num >= 180_000 {
-            ("sum(read_bytes)", "sum(write_bytes + extend_bytes)")
-        } else {
-            ("sum(reads * op_bytes)", "sum((writes + extends) * op_bytes)")
-        };
-        let sql =
-            format!(
-            "SELECT object, {reset} AS stats_reset, sum(reads) AS reads, sum(read_time) AS read_ms, {} AS read_bytes,
-                    sum(writes + extends) AS writes, sum(write_time + extend_time) AS write_ms, {} AS write_bytes,
-                    sum(fsyncs) AS fsyncs, sum(fsync_time) AS fsync_ms
-               FROM pg_stat_io GROUP BY object",
-            bytes.0, bytes.1, reset = iso("min(stats_reset)")
-        );
+        let sql = culprit_postgres_knowledge::maintenance::file_io_sql(version_num);
         for r in query(client, &sql).await? {
             let object = r.string("object");
             let (name, kind) = match object.as_str() {
@@ -501,16 +441,8 @@ async fn files(client: &mut impl QueryRead, version_num: u32) -> culprit_core::R
             });
         }
     }
-    // WAL flushes before 18 live in pg_stat_wal (14+), timed with track_wal_io_timing.
-    if (140_000..180_000).contains(&version_num)
-        && let Some(r) = query_one(
-            client,
-            &format!(
-                "SELECT wal_sync, wal_sync_time, wal_bytes, {} AS stats_reset FROM pg_stat_wal",
-                iso("stats_reset")
-            ),
-        )
-        .await?
+    if let Some(sql) = culprit_postgres_knowledge::maintenance::wal_flush_sql(version_num)
+        && let Some(r) = query_one(client, &sql).await?
         && let Some(syncs) = r.number("wal_sync").filter(|n| *n > 0.0)
     {
         out.push(FileIo {

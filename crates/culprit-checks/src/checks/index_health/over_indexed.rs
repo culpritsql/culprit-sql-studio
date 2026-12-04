@@ -8,7 +8,7 @@ use crate::checks::indexes::wording::{CounterPeriod, counter_rate_basis};
 use crate::evidence::Requirement as Evidence;
 use culprit_check_kit::{Applicability, CheckDecl, Decision, ScoreBasis, Words};
 use culprit_core::engines::IndexWriteAccounting;
-use culprit_core::t;
+use culprit_model::t;
 
 pub fn over_indexed_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     let culprit_core::CheckEngines::Admitted(roster) = engines;

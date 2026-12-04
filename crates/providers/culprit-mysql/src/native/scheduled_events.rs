@@ -6,9 +6,13 @@ use crate::{
     rows::Rec,
 };
 use culprit_core::{Error, ErrorCode, Result, telemetry::*};
+use culprit_model::UtcInstant;
+use culprit_mysql_knowledge::{
+    jobs::{self, EventRow, EventType, Status},
+    reads::{Availability, AvailabilityRule, ServerFeatures},
+};
 use mysql_async::Value;
-use std::collections::{BTreeMap, BTreeSet};
-mod sql;
+use std::collections::BTreeSet;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Configuration {
@@ -33,7 +37,7 @@ impl Context {
             return Err(unsupported());
         }
         let grantee = metadata::grantee(&connection.login)?;
-        let query = sql::configuration(connection.flavor);
+        let query = jobs::configuration_query(connection.flavor.declaration());
         let row = one(
             reader,
             &query,
@@ -82,11 +86,15 @@ impl Context {
     }
 }
 fn supported(flavor: Flavor, version: &str) -> bool {
-    match flavor {
-        Flavor::Mysql => culprit_core::version_at_least(version, [5, 7, 0]),
-        Flavor::Mariadb => super::local_context::has_mariadb_uid(version),
-    }
+    AvailabilityRule::Jobs.available(ServerFeatures {
+        flavor: flavor.declaration(),
+        version,
+        performance_schema: false,
+        slow_log_table: false,
+        quantile_columns: false,
+    }) == Availability::Available
 }
+
 fn unsupported() -> Error {
     Error::new(ErrorCode::Unsupported, culprit_core::t!("collection.unsupported"))
 }
@@ -118,7 +126,7 @@ pub(crate) async fn capture<R: QueryRead>(
     let coverage = match layout(reader).await {
         Ok(true) => match reader
             .read(
-                &sql::events(before.connection.flavor),
+                &jobs::events_query(before.connection.flavor.declaration()),
                 vec![Value::from(before.connection.database_name.clone()), Value::from((limit + 1) as u64)],
                 limit + 1,
             )
@@ -157,7 +165,7 @@ pub(crate) async fn capture<R: QueryRead>(
                         continue;
                     }
                     let event = decode(&row, &before.connection.database_name)?;
-                    if !seen.insert(event.key()?) {
+                    if !seen.insert((event.schema.clone(), event.name.clone())) {
                         return Err(invalid());
                     }
                     events.push(event);
@@ -168,7 +176,10 @@ pub(crate) async fn capture<R: QueryRead>(
                     events.len().min(limit) as u32,
                     !truncated
                         && metadata.database_event_visibility
-                        && events.iter().all(MysqlScheduledEvent::understood),
+                        && events.iter().all(|event| {
+                            event.status.is_some_and(|status| status != Status::Unknown)
+                                && event.event_type.is_some_and(|kind| kind != EventType::Unknown)
+                        }),
                 );
                 if truncated {
                     coverage.stopped = Some(CollectionStop::RowLimit)
@@ -194,27 +205,12 @@ pub(crate) async fn capture<R: QueryRead>(
     let context = before.completed(&after)?;
     let bounds = ObservationBounds::new(&context.observed_from, &context.observed_until).ok_or_else(invalid)?;
     if data_clocks.iter().any(|at| !bounds.contains(at))
-        || events.iter().any(|event| !bounds.contains(&event.observed_at))
+        || events.iter().any(|event| !bounds.contains(event.observed_at.as_str()))
     {
         return Err(CollectionStop::SourceChanged.error());
     }
     events.truncate(limit);
-    let observations = events
-        .into_iter()
-        .map(|event| {
-            Ok(culprit_core::Observation::sample(
-                MYSQL_SCHEDULED_EVENTS_SOURCE,
-                event.key()?,
-                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
-                    culprit_core::facts::MysqlFact::MysqlScheduledEvent(Box::new(event)),
-                )),
-            ))
-        })
-        .collect::<Result<Vec<_>>>()?;
-    let snapshot = MysqlEventsSnapshot { context, metadata, sources: vec![coverage], observations };
-    if !snapshot.is_valid_read(true) {
-        return Err(invalid());
-    }
+    let snapshot = MysqlEventsSnapshot::from_event_rows(context, metadata, coverage, events, budget)?;
     if serde_json::to_vec(&snapshot).map_err(|_| invalid())?.len() > budget.total_bytes as usize {
         return Err(CollectionStop::ByteLimit.error());
     }
@@ -232,32 +228,23 @@ fn unavailable(error: Error) -> Result<StateSourceCoverage> {
     Ok(StateSourceCoverage::unavailable(MYSQL_SCHEDULED_EVENTS_SOURCE.into(), error.code, None))
 }
 async fn layout<R: QueryRead>(reader: &mut R) -> Result<bool> {
-    let rows = reader.read(&sql::layout(), vec![], sql::COLUMNS.len() + 1).await?;
-    let mut actual = BTreeMap::new();
-    for row in rows {
-        let name = text(&row, "column_name")?.to_ascii_uppercase();
-        let kind = text(&row, "data_type")?.to_ascii_lowercase();
-        if actual.insert(name, kind).is_some() {
-            return Err(invalid());
-        }
-    }
-    Ok(actual.len() == sql::COLUMNS.len()
-        && sql::COLUMNS.iter().all(|(name, date)| {
-            actual.get(*name).is_some_and(|kind| {
-                if *date {
-                    matches!(kind.as_str(), "datetime" | "timestamp")
-                } else {
-                    matches!(kind.as_str(), "varchar" | "char" | "enum")
-                }
+    let rows = reader.read(&jobs::layout_query(), vec![], jobs::COLUMNS.len() + 1).await?;
+    let columns =
+        rows.iter().map(|row| Ok((text(row, "column_name")?, text(row, "data_type")?))).collect::<Result<Vec<_>>>()?;
+    Ok(jobs::supported_layout(columns.iter().map(|(name, kind)| (name.as_str(), kind.as_str())))
+        && columns.iter().all(|(name, kind)| {
+            jobs::COLUMNS.iter().any(|(column, clock)| {
+                column.eq_ignore_ascii_case(name)
+                    && (*clock || matches!(kind.to_ascii_lowercase().as_str(), "varchar" | "char" | "enum"))
             })
         }))
 }
 fn scheduler(row: &Rec, field: &str) -> Result<Option<MysqlEventSchedulerSetting>> {
-    Ok(row.native_text(field)?.map(|value| match value.as_str() {
-        "ON" => MysqlEventSchedulerSetting::On,
-        "OFF" => MysqlEventSchedulerSetting::Off,
-        "DISABLED" => MysqlEventSchedulerSetting::Disabled,
-        _ => MysqlEventSchedulerSetting::Unknown,
+    Ok(row.native_text(field)?.map(|value| match jobs::SchedulerSetting::from_native(&value) {
+        jobs::SchedulerSetting::On => MysqlEventSchedulerSetting::On,
+        jobs::SchedulerSetting::Off => MysqlEventSchedulerSetting::Off,
+        jobs::SchedulerSetting::Disabled => MysqlEventSchedulerSetting::Disabled,
+        jobs::SchedulerSetting::Unknown => MysqlEventSchedulerSetting::Unknown,
     }))
 }
 fn validate_data_owner(row: &Rec, before: &Context) -> Result<String> {
@@ -272,27 +259,17 @@ fn validate_data_owner(row: &Rec, before: &Context) -> Result<String> {
     }
     canonical_time(&text(row, "observed_at")?)
 }
-fn decode(row: &Rec, database: &str) -> Result<MysqlScheduledEvent> {
+fn decode(row: &Rec, database: &str) -> Result<EventRow> {
     let schema = text(row, "event_schema")?;
     if schema != database {
         return Err(CollectionStop::SourceChanged.error());
     }
-    let event = MysqlScheduledEvent {
-        observed_at: canonical_time(&text(row, "observed_at")?)?,
+    let event = EventRow {
+        observed_at: UtcInstant::try_from(canonical_time(&text(row, "observed_at")?)?)?,
         schema,
         name: text(row, "event_name")?,
-        status: row.native_text("status")?.map(|value| match value.as_str() {
-            "ENABLED" => MysqlEventStatus::Enabled,
-            "DISABLED" => MysqlEventStatus::Disabled,
-            "REPLICA_SIDE_DISABLED" => MysqlEventStatus::ReplicaSideDisabled,
-            "SLAVESIDE_DISABLED" => MysqlEventStatus::SlavesideDisabled,
-            _ => MysqlEventStatus::Unknown,
-        }),
-        event_type: row.native_text("event_type")?.map(|value| match value.as_str() {
-            "ONE TIME" => MysqlEventType::OneTime,
-            "RECURRING" => MysqlEventType::Recurring,
-            _ => MysqlEventType::Unknown,
-        }),
+        status: row.native_text("status")?.map(|value| Status::from_native(&value)),
+        event_type: row.native_text("event_type")?.map(|value| EventType::from_native(&value)),
         time_zone: row.native_text("time_zone")?,
         interval_value: row.native_text("interval_value")?,
         interval_field: row.native_text("interval_field")?,
@@ -303,7 +280,7 @@ fn decode(row: &Rec, database: &str) -> Result<MysqlScheduledEvent> {
         created_without_offset: row.native_text("created")?,
         altered_without_offset: row.native_text("last_altered")?,
     };
-    event.is_valid().then_some(event).ok_or_else(invalid)
+    event.valid_for(database).then_some(event).ok_or_else(invalid)
 }
 #[cfg(test)]
 pub(crate) mod test_support;

@@ -1,5 +1,6 @@
 use super::*;
-use culprit_core::{DatabaseIdentity, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::DatabaseIdentity;
 
 fn read() -> ConfiguredLogRateRead {
     let mut target = DatabaseIdentity::server(culprit_core::engine_ids::MSSQL, "app", "fixture.invalid", 1433, None);

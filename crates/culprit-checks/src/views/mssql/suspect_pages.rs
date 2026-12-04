@@ -1,7 +1,6 @@
 //! Select a settled scan read or its recorded coverage.
-use culprit_core::{
-    GenericSection, Result, SnapshotDraft as Snapshot, SourceState, locate_error, reports::suspect_pages, telemetry::*,
-};
+use culprit_core::{GenericSection, SnapshotDraft as Snapshot, SourceState, reports::suspect_pages, telemetry::*};
+use culprit_model::{Result, locate_error};
 
 pub fn explain_snapshot(snapshot: &Snapshot) -> Result<Option<GenericSection>> {
     let coverage = snapshot.sources.iter().find(|source| source.source == suspect_pages::SECTION_ID);

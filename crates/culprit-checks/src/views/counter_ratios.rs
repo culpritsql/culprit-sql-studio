@@ -1,8 +1,9 @@
 //! Native fraction inputs are aggregate context, never a pressure grade, interval rate or query culprit.
 use culprit_core::{
-    CounterRatioEntry, CounterRatioReport, Metric, Result, SourceOutcome, SourceState, format, locate_error, t,
+    CounterRatioEntry, CounterRatioReport, SourceOutcome, SourceState,
     telemetry::{CounterRatioIssue, CounterRatioKind, NativeCounterRatio, NativeCounterSet},
 };
+use culprit_model::{Metric, Result, format, locate_error, t};
 
 pub const MAX_COUNTER_RATIO_ENTRIES: usize = 16;
 

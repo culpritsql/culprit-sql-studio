@@ -10,8 +10,7 @@ pub(crate) struct ReplayPauseAccess {
 impl ReplayPauseAccess {
     // Resolve optional functions by OID: unsupported versions return NULL without binding a missing callable.
     // https://www.postgresql.org/docs/18/functions-info.html#FUNCTIONS-INFO-CATALOG-TABLE
-    pub(crate) const PROJECTION: &str = "coalesce(pg_catalog.has_function_privilege(current_user,pg_catalog.to_regprocedure('pg_catalog.pg_is_wal_replay_paused()'),'EXECUTE'),false) AS replay_pause_requested_access,\
-         coalesce(pg_catalog.has_function_privilege(current_user,pg_catalog.to_regprocedure('pg_catalog.pg_get_wal_replay_pause_state()'),'EXECUTE'),false) AS replay_pause_state_access";
+    pub(crate) const PROJECTION: &str = culprit_postgres_knowledge::replication::ReplayPauseAccess::PROJECTION;
 
     pub(crate) fn from_row(row: &Row) -> Result<Self> {
         Ok(Self {

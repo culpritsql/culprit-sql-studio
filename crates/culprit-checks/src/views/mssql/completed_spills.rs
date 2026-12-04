@@ -2,9 +2,9 @@
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{
     CompletedSpillEntry, CompletedSpillReference, CompletedSpillReport, CompletedSpillState,
-    CompletedSpillStatementBinding, Metric, Result, SourceOutcome, SourceState, format, key, locate_error, t,
-    telemetry::*,
+    CompletedSpillStatementBinding, SourceOutcome, SourceState, telemetry::*,
 };
+use culprit_model::{Metric, Result, format, key, locate_error, t};
 use std::collections::{BTreeMap, BTreeSet};
 
 mod binding;

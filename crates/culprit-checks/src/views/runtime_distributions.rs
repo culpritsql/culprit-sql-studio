@@ -1,8 +1,8 @@
 //! Recorded quantiles describe their own populations, never a parameter cause, complete workload or safe delta.
 use culprit_core::{
-    Error, MeasurementScope, Metric, Result, RuntimeDistributionExplanation, RuntimeDistributionReport,
-    RuntimeQuantile, SourceOutcome, SourceState, format, key, locate_error, t,
+    RuntimeDistributionExplanation, RuntimeDistributionReport, RuntimeQuantile, SourceOutcome, SourceState,
 };
+use culprit_model::{Error, MeasurementScope, Metric, Result, format, key, locate_error, t};
 use std::collections::{BTreeMap, BTreeSet};
 
 const MAX_OBSERVATIONS: usize = 256;

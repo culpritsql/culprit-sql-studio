@@ -1,6 +1,6 @@
 use super::*;
-use culprit_core::DatabaseIdentity;
 use culprit_core::telemetry::MssqlDataset;
+use culprit_model::DatabaseIdentity;
 fn original() -> (CollectionDescription, Vec<culprit_core::Observation>) {
     let native = NativeIdentity::new("logical-guid")
         .qualified("kind", "azure-sql-logical-database")

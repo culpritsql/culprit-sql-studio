@@ -1,8 +1,8 @@
 //! Native replication states are interpreted once, without inventing application ownership or catch-up time.
 use culprit_core::{
-    Error, ReplicationCondition, ReplicationEntry, ReplicationReport, Result, SourceOutcome, SourceState, format,
-    locate_error, t, telemetry::*,
+    ReplicationCondition, ReplicationEntry, ReplicationReport, SourceOutcome, SourceState, telemetry::*,
 };
+use culprit_model::{Error, Result, format, locate_error, t};
 
 pub(crate) mod support;
 

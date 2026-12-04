@@ -1,5 +1,5 @@
 use super::*;
-use culprit_core::t;
+use culprit_model::t;
 fn read(active: &str, total: &str) -> SuspectPageHistoryRead {
     SuspectPageHistoryRead {
         target: culprit_core::DatabaseIdentity::server(

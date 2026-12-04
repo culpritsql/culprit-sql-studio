@@ -5,8 +5,9 @@ use std::collections::BTreeMap;
 use culprit_core::waits::{category_info_in, category_key};
 use culprit_core::{
     ActivityCategory, ActivityQuery, ActivityReport, ItemKind, Report, SnapshotDraft as Snapshot, Tile, TileItem,
-    TileKey, TileMetric, TileStatus, t,
+    TileKey, TileMetric, TileStatus,
 };
+use culprit_model::t;
 
 pub(crate) mod commit_pipeline;
 pub(crate) mod maintenance_progress;

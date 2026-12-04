@@ -2,7 +2,7 @@
 //! trimming shared by the `missing-index` check and the index advisor.
 
 use super::*;
-use culprit_core::t;
+use culprit_model::t;
 
 pub(crate) struct Candidate {
     pub(crate) schema: String,

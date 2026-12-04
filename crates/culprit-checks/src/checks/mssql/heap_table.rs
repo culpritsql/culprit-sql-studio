@@ -7,7 +7,8 @@ use culprit_check_kit::{CheckDecl, Decision, Verdict, Words, evidence::Requireme
 
 use crate::checks::maintenance::*;
 use crate::evidence::Requirement as Evidence;
-use culprit_core::{EngineAccess, t};
+use culprit_core::EngineAccess;
+use culprit_model::t;
 
 const ID: &str = "heap-table";
 static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {

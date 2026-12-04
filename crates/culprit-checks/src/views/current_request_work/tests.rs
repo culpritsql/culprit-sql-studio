@@ -1,9 +1,10 @@
 use super::*;
 mod mssql;
 use culprit_core::{
-    DatabaseIdentity, ErrorCode, SourceState, Unit,
+    SourceState,
     facts::{EngineFact, MysqlFact},
 };
+use culprit_model::{DatabaseIdentity, ErrorCode, Unit};
 
 fn mysql_obs(row: &culprit_core::Observation) -> &MysqlCurrentRequestWorkObservation {
     let culprit_core::ObservationBody::Engine(EngineFact::Mysql(MysqlFact::CurrentRequestWork(obs))) = &row.body else {

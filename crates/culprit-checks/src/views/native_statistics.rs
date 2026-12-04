@@ -1,8 +1,6 @@
 //! Native statistic formatting preserves integer digits and the declared unit; it performs no size inference.
-use culprit_core::{
-    format, t,
-    telemetry::{MeasurementValue, RuntimeMetricUnit},
-};
+use culprit_core::telemetry::{MeasurementValue, RuntimeMetricUnit};
+use culprit_model::{format, t};
 pub(super) fn value(value: &MeasurementValue, unit: RuntimeMetricUnit, quantity_key: &str) -> String {
     match value {
         MeasurementValue::Integer(value) => quantity(format::digits(value.clone()), unit, quantity_key),

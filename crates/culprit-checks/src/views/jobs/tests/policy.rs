@@ -1,5 +1,6 @@
 use super::*;
-use culprit_core::{ComparisonReason, DatabaseIdentity, SourceState};
+use culprit_core::{ComparisonReason, SourceState};
+use culprit_model::DatabaseIdentity;
 
 fn snapshot() -> Box<culprit_core::SnapshotDraft> {
     let mut snapshot: Box<culprit_core::SnapshotDraft> =

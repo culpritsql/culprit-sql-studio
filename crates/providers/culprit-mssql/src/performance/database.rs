@@ -7,6 +7,7 @@ use crate::{
     value::Rec,
 };
 use culprit_core::telemetry::*;
+use culprit_mssql_knowledge::resources::COUNTER_COLUMNS;
 use std::collections::BTreeMap;
 
 fn query(limit: usize) -> Result<String> {

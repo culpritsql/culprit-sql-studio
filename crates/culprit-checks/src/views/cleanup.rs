@@ -1,8 +1,7 @@
 //! Cleanup mechanisms retain their native populations and references without assigning SQL ownership.
 use super::source_coverage;
-use culprit_core::{
-    CleanupReference, CleanupReport, Error, Result, SourceOutcome, SourceState, format, locate_error, t, telemetry::*,
-};
+use culprit_core::{CleanupReference, CleanupReport, SourceOutcome, SourceState, telemetry::*};
+use culprit_model::{Error, Result, format, locate_error, t};
 use std::{
     borrow::Cow,
     collections::{BTreeMap, BTreeSet},

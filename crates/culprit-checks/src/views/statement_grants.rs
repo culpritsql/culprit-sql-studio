@@ -1,11 +1,10 @@
 //! Original cache-entry grant counters describe retained use, not the cause or owner of current memory pressure.
 use culprit_core::{
-    Error, Metric, Result, SourceOutcome, SourceState, StatementGrantExplanation, StatementGrantRead,
-    StatementGrantReport, Unit, format,
+    SourceOutcome, SourceState, StatementGrantExplanation, StatementGrantRead, StatementGrantReport,
     i18n::{Message, MessageValue},
-    key, locate_error, message, t,
     telemetry::{CollectionBudget, DefinitionPayload, SourceObservation, StatementGrantSnapshot},
 };
+use culprit_model::{Error, Metric, Result, Unit, format, key, locate_error, message, t};
 use std::collections::BTreeSet;
 
 mod classify;

@@ -3,7 +3,7 @@
 use super::*;
 use crate::evidence::{QueryMeasure, Requirement as Evidence};
 use crate::plan_presentation::PlanInput;
-use culprit_core::t;
+use culprit_model::t;
 use culprit_plans::insights::{
     ConversionEffect, ConversionEvidence, MismatchAdvice, PlanInsight, StaleIndexStatistics, conversion_evidence_in,
 };

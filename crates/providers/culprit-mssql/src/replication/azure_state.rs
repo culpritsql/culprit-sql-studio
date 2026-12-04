@@ -68,36 +68,7 @@ pub(crate) async fn read(
     Ok((Part::Observed { selection: Selection::AzureLocalState, facts, complete: false, limited: false }, Some(at)))
 }
 fn sql(database_id: u32) -> String {
-    let replica = crate::replica::ID_EXPRESSION;
-    let columns = authority::local_projection();
-    // No pool enumeration, quorum fields, row reads or catalog joins. TOP2 is an ambiguity witness, not a server-work bound.
-    format!(
-        r#"DECLARE /* culprit */ @database_id int=DB_ID(),@observer uniqueidentifier={replica},
- @at datetime2(7)=SYSUTCDATETIME(),@updateability nvarchar(60)=CONVERT(nvarchar(60),DATABASEPROPERTYEX(DB_NAME(),N'Updateability'));
- IF @database_id IS NULL OR @database_id<>{database_id} THROW 50000,N'culprit',1;
- SELECT /* culprit */ @database_id AS selected_database_id,CONVERT(varchar(36),@observer) AS observer_replica_id,
- @updateability AS updateability,CONVERT(varchar(40),@at,127)+'Z' AS observed_at,
- CASE WHEN d.replica_id IS NULL THEN 0 ELSE 1 END AS state_present,
- d.database_id,d.group_id,d.group_database_id,d.replica_id,d.is_local,d.is_primary_replica AS is_primary,
- d.synchronization_state AS state,d.synchronization_state_desc AS native_state,
- CAST(NULL AS tinyint) AS mode,CAST(NULL AS nvarchar(60)) AS native_mode,
- d.is_commit_participant,d.synchronization_health,d.synchronization_health_desc AS native_synchronization_health,
- d.database_state,d.database_state_desc AS native_database_state,d.is_suspended,d.suspend_reason,d.suspend_reason_desc AS native_suspend_reason,
- d.log_send_queue_size AS log_send_queue_kb,d.log_send_rate AS log_send_rate_kb_per_second,
- d.redo_queue_size AS redo_queue_kb,d.redo_rate AS redo_rate_kb_per_second,d.secondary_lag_seconds,
- d.filestream_send_rate AS filestream_send_rate_kb_per_second,d.low_water_mark_for_ghosts,
- CONVERT(varchar(25),d.recovery_lsn) AS recovery_lsn,CONVERT(varchar(25),d.truncation_lsn) AS truncation_lsn,
- CONVERT(varchar(25),d.last_sent_lsn) AS last_sent_lsn,CONVERT(varchar(25),d.last_received_lsn) AS last_received_lsn,
- CONVERT(varchar(25),d.last_hardened_lsn) AS last_hardened_lsn,CONVERT(varchar(25),d.last_redone_lsn) AS last_redone_lsn,
- CONVERT(varchar(25),d.end_of_log_lsn) AS end_of_log_lsn,CONVERT(varchar(25),d.last_commit_lsn) AS last_commit_lsn,
- CONVERT(varchar(40),d.last_sent_time,126) AS last_sent_without_offset,
- CONVERT(varchar(40),d.last_received_time,126) AS last_received_without_offset,
- CONVERT(varchar(40),d.last_hardened_time,126) AS last_hardened_without_offset,
- CONVERT(varchar(40),d.last_redone_time,126) AS last_redone_without_offset,
- CONVERT(varchar(40),d.last_commit_time,126) AS last_commit_without_offset
- FROM (VALUES(1)) a(v) OUTER APPLY(SELECT TOP({LOOKAHEAD_ROWS}) {columns} FROM sys.dm_database_replica_states
- WHERE database_id=@database_id AND is_local=1 AND replica_id=@observer) d OPTION(MAXDOP 1)"#
-    )
+    culprit_mssql_knowledge::replication::azure_state_sql(database_id, &authority::local_projection(), LOOKAHEAD_ROWS)
 }
 #[cfg(test)]
 pub(crate) mod tests;

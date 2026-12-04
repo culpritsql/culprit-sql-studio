@@ -1,10 +1,10 @@
 //! The existing reservation interpreter owns the native mechanism; this question adds original scope and gaps.
 use culprit_core::{
-    MemoryParticipantMechanism, Result, SourceOutcome,
+    MemoryParticipantMechanism, SourceOutcome,
     facts::{EngineFact, MssqlFact},
-    format, locate_error,
     telemetry::*,
 };
+use culprit_model::{Result, format, locate_error};
 
 pub fn explain(
     answer: &OutputGrantRetentionAnswer,

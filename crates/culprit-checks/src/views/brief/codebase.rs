@@ -3,7 +3,8 @@
 //! non-work waits (`Waited`).
 
 use super::*;
-use culprit_core::{AdviceDisposition, ApplicationAdvice, FindingRole, FixActionKind, StatementQuote};
+use culprit_core::{AdviceDisposition, ApplicationAdvice};
+use culprit_model::finding::{FindingRole, FixActionKind, StatementQuote};
 
 /// What a coding agent does about the finding in the project: where the change lives (the application's statements, its
 /// schema, the server's settings, the database's upkeep, the connection pool) and whether there is one to make. Only for
@@ -885,7 +886,8 @@ fn named_tables(tables: &[String]) -> String {
 #[cfg(test)]
 mod fallback_tests {
     use super::*;
-    use culprit_core::{Fix, ResolvedReport};
+    use culprit_core::ResolvedReport;
+    use culprit_model::Fix;
 
     #[test]
     fn the_brief_only_mentions_a_fallback_when_the_advice_includes_sql() {

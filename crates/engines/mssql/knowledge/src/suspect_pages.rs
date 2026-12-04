@@ -152,7 +152,7 @@ fn admit_description(description: &CollectionDescription<SuspectPages>) -> Resul
                 observed_until: observed_until.to_string(),
                 database_writable: Some(true),
             };
-            let encoded = serde_json::to_vec(native_database).map_err(|_| CollectionStop::InvalidPage.error())?;
+            let encoded = serde_json::to_vec(native_database).map_err(|_| crate::row::invalid_data())?;
             let authority = LocalDatabaseAuthority {
                 identity: native_database.clone(),
                 recovery_epoch: culprit_model::Digest::parse(&culprit_model::plan::digest(&encoded))?,

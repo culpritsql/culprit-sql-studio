@@ -3,7 +3,7 @@
 
 use culprit_core::format::digits;
 use culprit_core::{DeadlockReport, LockWait, MeasurementScope, Result, t};
-use tokio_postgres::Client;
+use culprit_pgwire::WireClient;
 
 use crate::rows::{iso, query};
 
@@ -24,7 +24,7 @@ SELECT w.pid::text AS session, w.mode, w.locktype,
                         AND n.nspname NOT IN ('pg_catalog', 'information_schema') LIMIT 1) mod ON true
  WHERE NOT w.granted AND w.pid <> pg_backend_pid()";
 
-pub(crate) async fn lock_waits(client: &Client) -> Result<Vec<LockWait>> {
+pub(crate) async fn lock_waits(client: &WireClient) -> Result<Vec<LockWait>> {
     let mut out: Vec<LockWait> = Vec::new();
     for r in query(client, LOCK_WAITS_SQL).await? {
         let session = r.string("session");

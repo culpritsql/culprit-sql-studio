@@ -209,6 +209,20 @@ async fn only_reached_cross_database_blockers_join_the_same_native_frame_and_gua
 }
 
 #[tokio::test]
+async fn reached_database_less_blocker_is_observed_without_borrowing_the_waiters_database() {
+    let owner = with_value(with_value(metadata(20, "43", false), "database_oid", None), "database", None);
+    let mut frame = activity_frame(vec![metadata(10, "42", true)]);
+    let mut reader = Reader::new(vec![Ok(vec![edges(10, &[20])]), Ok(vec![context(owner, &[10])]), Ok(vec![lock(10)])]);
+    blockers(&mut reader, &mut frame, options()).await.unwrap();
+    let owner = &frame.records[1];
+    assert_eq!(owner.row.value("database_oid"), Some(None));
+    let observation = owner.facts.as_ref().unwrap();
+    assert_eq!(observation.scope, ActivityScopeBasis::OtherDatabase);
+    assert_eq!(observation.database, None);
+    assert!(owners(&frame, 0).iter().any(|owner| owner.session().is_some_and(|session| session.id == "20")));
+}
+
+#[tokio::test]
 async fn missing_recycled_or_replaced_owner_context_never_inherits_the_original_statement() {
     let roster = culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap();
     for observed in [

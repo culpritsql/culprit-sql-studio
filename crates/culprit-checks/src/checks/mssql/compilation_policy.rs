@@ -5,7 +5,8 @@ use super::kit;
 use crate::checks::pressure::*;
 use crate::{evidence::Requirement as Evidence, views::compilation};
 use culprit_check_kit::{CheckDecl, Decision, Verdict, Words, evidence::Requirement};
-use culprit_core::{Actionability, VerificationBasis, WorkloadDependency, source_id};
+use culprit_core::source_id;
+use culprit_model::finding::{Actionability, VerificationBasis, WorkloadDependency};
 
 const MAX_POLICY_FINDINGS: usize = 5;
 

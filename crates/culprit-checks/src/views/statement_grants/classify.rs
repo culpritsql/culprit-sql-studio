@@ -1,7 +1,5 @@
-use culprit_core::{
-    Result, locate_error,
-    telemetry::{StatementGrantSnapshot, StatementGrantStatistics},
-};
+use culprit_core::telemetry::{StatementGrantSnapshot, StatementGrantStatistics};
+use culprit_model::{Result, locate_error};
 
 const MIN_RECORDED_EXECUTIONS: u64 = 5;
 const MIN_AVERAGE_GRANT_KIBIBYTES: u128 = 50 * 1024;

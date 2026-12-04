@@ -4,10 +4,11 @@
 pub(crate) use crate::indexes::leading_index;
 pub(crate) use crate::support::*;
 pub(crate) use culprit_core::{
-    Capability, Category, Check, CheckInfo, Confidence, Finding, Fix, ForcedPlan, IndexStat, Metric, NodeKind,
-    QueryRef, QueryStat, RecommendedIndex, Severity, SnapshotDraft as Snapshot, SubjectKind, TuningRecommendation,
-    Unit, format,
+    Check, Finding, ForcedPlan, IndexStat, NodeKind, QueryStat, RecommendedIndex, SnapshotDraft as Snapshot,
+    TuningRecommendation,
 };
+pub(crate) use culprit_model::finding::{Category, CheckInfo, Confidence, QueryRef, SubjectKind};
+pub(crate) use culprit_model::{Capability, Fix, Metric, Severity, Unit, format};
 
 pub use crate::views::tuning::explain;
 pub(crate) mod query_family;

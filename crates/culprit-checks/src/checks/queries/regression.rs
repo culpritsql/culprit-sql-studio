@@ -1,10 +1,9 @@
 //! Checks over the workload timeline: queries that got slower at a point in time.
 
 use crate::evidence::{QueryMeasure, Requirement as Evidence};
-use culprit_core::{
-    Category, CheckInfo, Confidence, Finding, Fix, PlanVariant, QueryStat, QueryTrend, Severity,
-    SnapshotDraft as Snapshot, SubjectKind, Timeline, TimelineSource, Unit, format, key, t,
-};
+use culprit_core::{Finding, PlanVariant, QueryStat, QueryTrend, SnapshotDraft as Snapshot, Timeline, TimelineSource};
+use culprit_model::finding::{Category, CheckInfo, Confidence, SubjectKind};
+use culprit_model::{Fix, Severity, Unit, format, key, t};
 
 use crate::queries::time_noun;
 use crate::support::*;

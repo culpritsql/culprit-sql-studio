@@ -4,8 +4,10 @@ use super::kit;
 use crate::checks::signals::*;
 use crate::evidence::{Observation, Requirement as Evidence};
 use culprit_check_kit::{CheckDecl, Decision, Verdict, Words, evidence::Requirement};
+use culprit_core::FileScope;
 use culprit_core::operations::SpaceUsage;
-use culprit_core::{Actionability, FileScope, t};
+use culprit_model::finding::Actionability;
+use culprit_model::t;
 
 const CAPACITY_WARNING_PERCENT: u32 = 90;
 const CAPACITY_ATTENTION_PERCENT: u32 = 95;

@@ -1,6 +1,8 @@
 use super::*;
 use crate::waits::snapshot_with;
-use culprit_core::{Actionability, OpenTransaction, ResourceSample, Signal, SignalScope, SignalUnit, WaitStat};
+use culprit_core::{OpenTransaction, ResourceSample, Signal, SignalUnit, WaitStat};
+use culprit_model::SignalScope;
+use culprit_model::finding::Actionability;
 
 fn with_signals(engine: culprit_core::EngineId, signals: Vec<Signal>) -> Snapshot {
     let mut s = snapshot_with(engine);

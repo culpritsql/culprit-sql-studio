@@ -1,6 +1,6 @@
 //! Planner privilege isolation for PostgreSQL-wire engines (`EXPLAIN` evaluates reachable functions/operators).
-use culprit_core::{Error, ErrorCode, Result};
-use tokio_postgres::Client;
+use crate::WireClient;
+use culprit_core::{Error, Result};
 
 use crate::connect::map_error;
 use crate::rows::tagged;
@@ -34,7 +34,7 @@ pub fn elevated_sql() -> String {
 
 /// Run `sql` (one row) on [`CATALOG_PATH`], in a read-only transaction of its own.
 pub async fn on_catalog(
-    client: &Client,
+    client: &WireClient,
     sql: &str,
     params: &[&(dyn tokio_postgres::types::ToSql + Sync)],
 ) -> Result<Option<tokio_postgres::Row>> {
@@ -48,7 +48,7 @@ pub async fn on_catalog(
 }
 
 /// The login's [`elevated_sql`], read on its own.
-pub async fn elevated(client: &Client) -> Result<bool> {
+pub async fn elevated(client: &WireClient) -> Result<bool> {
     let row = on_catalog(client, &format!("SELECT {} AS elevated", elevated_sql()), &[]).await?;
     Ok(row.is_none_or(|r| r.try_get::<_, Option<bool>>("elevated").ok().flatten().unwrap_or(true)))
 }
@@ -84,26 +84,13 @@ pub async fn foreign_code(client: &mut impl crate::read::QueryRead) -> Result<Ve
     Ok(rows.iter().filter_map(|r| r.text("owner")).collect())
 }
 
-pub fn withheld(owners: &[String]) -> Error {
-    Error::new(
-        ErrorCode::PermissionDenied,
-        culprit_core::message!("provider.postgres.plans.withheld", owners = owners.join(", ")),
-    )
-    .with_hint(culprit_core::message!("provider.postgres.plans.monitoring_login"))
-}
-
-pub fn not_its_own() -> Error {
-    Error::new(ErrorCode::PermissionDenied, culprit_core::message!("provider.postgres.plans.not_its_own"))
-        .with_hint(culprit_core::message!("provider.postgres.plans.monitoring_login"))
-}
-
 pub fn own_statement_sql(relation: &str, id: &str) -> String {
     format!(
         "SELECT query FROM {relation} WHERE queryid={id} AND dbid=(SELECT oid FROM pg_catalog.pg_database WHERE datname=pg_catalog.current_database()) AND pg_catalog.pg_get_userbyid(userid)=session_user AND current_user=session_user LIMIT 1"
     )
 }
 
-pub async fn session_is_own(client: &Client, pid: i32) -> Result<bool> {
+pub async fn session_is_own(client: &WireClient, pid: i32) -> Result<bool> {
     let row = on_catalog(
         client,
         "SELECT pg_catalog.pg_get_userbyid(usesysid) = session_user AS own FROM pg_catalog.pg_stat_activity WHERE pid = $1",
@@ -113,7 +100,11 @@ pub async fn session_is_own(client: &Client, pid: i32) -> Result<bool> {
     Ok(row.is_some_and(|r| r.try_get::<_, Option<bool>>("own").ok().flatten().unwrap_or(false)))
 }
 
-pub async fn begin(client: &mut impl crate::read::QueryRead, elevated: bool) -> Result<()> {
+pub async fn begin(
+    client: &mut impl crate::read::QueryRead,
+    elevated: bool,
+    withheld: fn(&[String]) -> Error,
+) -> Result<()> {
     client.batch_execute(&format!("{}; {}", tagged("BEGIN READ ONLY"), tagged(CATALOG_PATH))).await?;
     if elevated {
         let refused = match foreign_code(client).await {
@@ -156,7 +147,7 @@ mod tests {
             }
         }
         let mut reader = Reader::default();
-        begin(&mut reader, false).await.unwrap();
+        begin(&mut reader, false, |_| panic!("no refusal expected")).await.unwrap();
         end(&mut reader).await;
         assert_eq!(
             reader.calls,
@@ -167,26 +158,5 @@ mod tests {
                 "SELECT pg_catalog.pg_advisory_unlock_all()".to_owned(),
             ]
         );
-    }
-
-    #[test]
-    fn refusals_in_english() {
-        let hint =
-            Some("Connect with a login that has only pg_monitor, and SELECT on the tables: it plans every statement.");
-        let error = withheld(&["app_owner".into(), "etl".into()]);
-        assert_eq!(error.code, ErrorCode::PermissionDenied);
-        assert_eq!(
-            error.message,
-            "Not planned: functions or operators in this database belong to other roles (app_owner, etl), and the \
-             planner runs the ones a statement reaches with this login's privileges, which go beyond reading statistics."
-        );
-        assert_eq!(error.hint.as_deref(), hint);
-        let error = not_its_own();
-        assert_eq!(
-            error.message,
-            "Not planned: another role ran this statement, and planning it runs the functions it reaches with this \
-             login's privileges, which go beyond reading statistics."
-        );
-        assert_eq!(error.hint.as_deref(), hint);
     }
 }

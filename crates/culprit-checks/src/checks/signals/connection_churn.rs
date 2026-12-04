@@ -288,7 +288,8 @@ fn connection_churn_finding(snapshot: &Snapshot, case: ConnectionChurn) -> Findi
 #[cfg(test)]
 mod native_period_tests {
     use super::*;
-    use culprit_core::{Pressure, Signal, SignalScope, SignalUnit};
+    use culprit_core::{Pressure, Signal, SignalUnit};
+    use culprit_model::SignalScope;
 
     fn snapshot() -> Snapshot {
         let read = crate::connection_outcomes::tests::snapshot(180000);

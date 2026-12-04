@@ -3,8 +3,8 @@
 use culprit_core::{
     ColumnInfo, IndexStat, QueryStat, ResolvedSnapshot, SnapshotDraft as Snapshot,
     engines::{ParallelCatalogSettings, PlanCatalogNumbers, PlanView},
-    format,
 };
+use culprit_model::format;
 
 use culprit_plans::insights::PlanInput;
 

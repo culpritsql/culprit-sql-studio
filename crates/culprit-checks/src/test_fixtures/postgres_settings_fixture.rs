@@ -3,7 +3,8 @@ use culprit_core::SnapshotDraft as Snapshot;
 
 /// These are explicit controlled native facts for the existing pure rule tests, never provider admission.
 pub(crate) fn record_settings_acquisition(snapshot: &mut Snapshot, writable: bool) {
-    use culprit_core::{DatabaseIdentity, MeasurementScope, telemetry::*};
+    use culprit_core::telemetry::*;
+    use culprit_model::{DatabaseIdentity, MeasurementScope};
     assert_eq!(snapshot.server.engine, culprit_core::engine_ids::POSTGRES);
     let database = DatabaseIdentity::server(
         culprit_core::engine_ids::POSTGRES,

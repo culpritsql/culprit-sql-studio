@@ -2,11 +2,11 @@
 
 use crate::views::maintenance_progress::{build_entry, phase_metrics};
 use culprit_core::{
-    MaintenanceProgressEntry, Observation, ObservationBody, Result,
+    MaintenanceProgressEntry, Observation, ObservationBody,
     facts::{EngineFact, YugabyteFact},
-    key, t,
     telemetry::*,
 };
+use culprit_model::{Result, key, t};
 
 pub(crate) fn snapshot_limitations(observations: &[Observation], limitations: &mut Vec<String>) {
     if observations.iter().any(|row| {

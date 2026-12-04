@@ -1,5 +1,6 @@
 use super::*;
-use culprit_core::{DatabaseIdentity, ResetMarker, telemetry::*};
+use culprit_core::{ResetMarker, telemetry::*};
+use culprit_model::DatabaseIdentity;
 use std::collections::BTreeMap;
 
 fn sample(node: i16) -> NativeCounterSet {

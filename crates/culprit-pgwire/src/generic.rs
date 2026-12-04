@@ -1,16 +1,10 @@
-//! Generic plans: the plan PostgreSQL uses for a statement with `$n` placeholders, without running it.
-//!
-//! PostgreSQL 16 has `EXPLAIN (GENERIC_PLAN)`. 12 to 15 give the same plan when the statement is prepared under
-//! `plan_cache_mode = force_generic_plan` and its EXECUTE is explained with NULLs: EXPLAIN without ANALYZE never runs
-//! it, and a forced generic plan doesn't look at the values.
+//! Execute the generic-planning strategy selected by the admitted owner.
 
+use crate::PlanPolicy;
 use crate::read::QueryRead;
-use culprit_core::{Error, ErrorCode, Result, t};
+use culprit_core::{Error, Result, t};
 
 use crate::read::{query, query_one};
-
-/// The oldest server with `plan_cache_mode`.
-pub const MIN_VERSION: u32 = 120_000;
 
 const NAME: &str = "culprit_generic_plan";
 
@@ -22,16 +16,17 @@ pub async fn plan_json(
     statement: &str,
     version_num: u32,
     elevated: bool,
+    policy: &PlanPolicy,
 ) -> Result<String> {
-    if version_num < MIN_VERSION {
-        return Err(Error::new(ErrorCode::Unsupported, t!("provider.postgres.error.generic_old_version"))
-            .with_hint(t!("provider.postgres.error.generic_old_version_hint")));
-    }
-    crate::trust::begin(client, elevated).await?;
-    let planned = if version_num >= 160_000 {
-        query(client, &format!("EXPLAIN (FORMAT JSON, VERBOSE, GENERIC_PLAN) {statement}")).await.and_then(first_plan)
-    } else {
-        via_prepared(client, statement).await
+    let strategy = (policy.generic)(version_num)?;
+    crate::trust::begin(client, elevated, policy.withheld).await?;
+    let planned = match strategy {
+        crate::GenericPlan::Native => {
+            query(client, &format!("EXPLAIN (FORMAT JSON, VERBOSE, GENERIC_PLAN) {statement}"))
+                .await
+                .and_then(first_plan)
+        }
+        crate::GenericPlan::PreparedFallback => via_prepared(client, statement).await,
     };
     crate::trust::end(client).await;
     planned
@@ -69,7 +64,7 @@ async fn via_prepared(client: &mut impl QueryRead, statement: &str) -> Result<St
     explained
 }
 
-fn first_plan(rows: Vec<crate::rows::Row>) -> Result<String> {
+pub(crate) fn first_plan(rows: Vec<crate::rows::Row>) -> Result<String> {
     rows.first()
         .and_then(|r| r.text("QUERY PLAN"))
         .ok_or_else(|| Error::internal(t!("provider.postgres.error.no_plan")))

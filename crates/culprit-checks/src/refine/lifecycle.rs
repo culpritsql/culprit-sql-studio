@@ -1,8 +1,7 @@
 //! Decide finding lifecycle and fix eligibility from evidence before changing state or composing prose.
 use super::*;
-use culprit_core::{
-    Actionability, FixWithholdingBasis, HistoryBasis, NothingToCheck, RefinementDecision, RefinementOutcome,
-};
+use culprit_core::{FixWithholdingBasis, HistoryBasis, RefinementDecision, RefinementOutcome};
+use culprit_model::finding::{Actionability, NothingToCheck};
 
 #[derive(Clone, Copy)]
 pub(super) enum Policy {
@@ -442,7 +441,8 @@ pub(super) fn stopped_running(s: &Snapshot, findings: &mut Vec<Finding>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_core::{Category, Fix, QueryRef, WorkloadKind};
+    use culprit_model::finding::{Category, QueryRef};
+    use culprit_model::{Fix, WorkloadKind};
 
     fn scenario() -> (Snapshot, Finding) {
         let mut s: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();

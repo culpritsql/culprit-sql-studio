@@ -1,5 +1,6 @@
 //! Display native phase facts independently; no totals, rates or stage-to-pressure inference.
-use culprit_core::{Metric, format, key, t, telemetry::MssqlQueryCompilation};
+use culprit_core::telemetry::MssqlQueryCompilation;
+use culprit_model::{Metric, format, key, t};
 
 pub(super) fn metrics(row: &MssqlQueryCompilation) -> Vec<Metric> {
     let native = &row.timings;

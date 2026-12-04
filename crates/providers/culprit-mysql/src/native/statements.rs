@@ -1,8 +1,11 @@
 //! Digest layout is discovered once; counters never fetch statement bodies or application samples.
 use super::*;
 use culprit_core::{Error, ErrorCode, ResetMarker, StatementTemporaryWork, telemetry::*};
+use culprit_mysql_knowledge::workload;
 use mysql_async::Value;
 use std::collections::{BTreeMap, BTreeSet};
+#[cfg(test)]
+pub(crate) use workload::{outcome_projection, temporary_projection};
 #[cfg(test)]
 mod outcome_tests;
 
@@ -15,11 +18,11 @@ struct TemporaryColumn {
     key: RuntimeMetricKey,
 }
 const CREATED_TABLES: TemporaryColumn =
-    TemporaryColumn { column: "SUM_CREATED_TMP_TABLES", key: RuntimeMetricKey::TemporaryTables };
+    TemporaryColumn { column: workload::CREATED_TABLES, key: RuntimeMetricKey::TemporaryTables };
 const DISK_TABLES: TemporaryColumn =
-    TemporaryColumn { column: "SUM_CREATED_TMP_DISK_TABLES", key: RuntimeMetricKey::TemporaryDiskTables };
+    TemporaryColumn { column: workload::DISK_TABLES, key: RuntimeMetricKey::TemporaryDiskTables };
 const SORT_MERGE_PASSES: TemporaryColumn =
-    TemporaryColumn { column: "SUM_SORT_MERGE_PASSES", key: RuntimeMetricKey::SortMergePasses };
+    TemporaryColumn { column: workload::SORT_MERGE_PASSES, key: RuntimeMetricKey::SortMergePasses };
 const TEMPORARY_COLUMNS: [TemporaryColumn; 3] = [CREATED_TABLES, DISK_TABLES, SORT_MERGE_PASSES];
 
 impl TemporaryColumn {
@@ -43,15 +46,6 @@ pub(crate) fn temporary_work(row: &Rec, columns: &BTreeSet<String>) -> Result<Op
     Ok((created_tables.is_some() || disk_tables.is_some() || sort_merge_passes.is_some()).then(|| {
         StatementTemporaryWork::TableCreation { source: SOURCE.into(), created_tables, disk_tables, sort_merge_passes }
     }))
-}
-
-/// Reuses the native column set already discovered for this digest read; missing fields remain SQL NULL.
-pub(crate) fn temporary_projection(columns: &BTreeSet<String>) -> String {
-    TEMPORARY_COLUMNS
-        .iter()
-        .map(|spec| if columns.contains(spec.column) { spec.column.into() } else { format!("NULL AS {}", spec.column) })
-        .collect::<Vec<_>>()
-        .join(",")
 }
 
 /// Keep the native subtotal, not a complete lock-wait breakdown or a particular lock resource.
@@ -132,6 +126,13 @@ impl Layout {
     }
     pub(crate) fn query(&self, definitions: bool, row_limit: usize, sql_limit: usize) -> Result<String> {
         self.require()?;
+        if !definitions {
+            return workload::statement_counters_query(
+                &self.columns,
+                self.cpu_enabled,
+                u32::try_from(row_limit).map_err(|_| invalid())?,
+            );
+        }
         let mut columns = vec![
             "DIGEST AS digest".to_owned(),
             "SCHEMA_NAME AS schema_name".into(),
@@ -141,25 +142,10 @@ impl Layout {
             // UNIX_TIMESTAMP reads the native TIMESTAMP independent of the session's display zone.
             columns.push("CAST(UNIX_TIMESTAMP(FIRST_SEEN) * 1000000 AS UNSIGNED) AS first_seen_us".into());
         }
-        if definitions {
-            columns.push(format!(
-                "CASE WHEN OCTET_LENGTH(DIGEST_TEXT)<={sql_limit} THEN DIGEST_TEXT ELSE NULL END AS sql_text"
-            ));
-            columns.push("OCTET_LENGTH(DIGEST_TEXT) AS source_text_bytes".into());
-        } else {
-            columns.extend(
-                metrics()
-                    .into_iter()
-                    .filter(|spec| self.has(spec.column) && (spec.column != "SUM_CPU_TIME" || self.cpu_enabled))
-                    .map(|spec| spec.column.to_owned()),
-            );
-            columns.extend(
-                outcome_metrics().into_iter().filter(|spec| self.has(spec.column)).map(|spec| spec.column.into()),
-            );
-            columns.extend(
-                TEMPORARY_COLUMNS.iter().filter(|spec| self.has(spec.column)).map(|spec| spec.column.to_owned()),
-            );
-        }
+        columns.push(format!(
+            "CASE WHEN OCTET_LENGTH(DIGEST_TEXT)<={sql_limit} THEN DIGEST_TEXT ELSE NULL END AS sql_text"
+        ));
+        columns.push("OCTET_LENGTH(DIGEST_TEXT) AS source_text_bytes".into());
         Ok(format!(
             "SELECT {} FROM {SOURCE} WHERE SCHEMA_NAME=? AND DIGEST IS NOT NULL LIMIT {row_limit}",
             columns.join(",")
@@ -169,12 +155,7 @@ impl Layout {
 
 pub(crate) async fn columns<R: QueryRead>(reader: &mut R) -> Result<BTreeSet<String>> {
     reader
-        .read(
-            "SELECT COLUMN_NAME AS name FROM information_schema.COLUMNS
-                  WHERE TABLE_SCHEMA='performance_schema' AND TABLE_NAME='events_statements_summary_by_digest'",
-            vec![],
-            128,
-        )
+        .read(culprit_mysql_knowledge::workload::DIGEST_COLUMNS_QUERY, vec![], 128)
         .await?
         .iter()
         .map(|row| text(row, "name").map(|name| name.to_ascii_uppercase()))
@@ -193,22 +174,6 @@ fn outcome_metrics() -> [Metric; 2] {
         Metric { column: "SUM_ERRORS", key: Key::Errors, unit: RuntimeMetricUnit::Count },
         Metric { column: "SUM_WARNINGS", key: Key::Warnings, unit: RuntimeMetricUnit::Count },
     ]
-}
-
-pub(crate) fn outcome_projection(columns: &BTreeSet<String>) -> String {
-    outcome_metrics()
-        .iter()
-        .map(
-            |metric| {
-                if columns.contains(metric.column) {
-                    metric.column.into()
-                } else {
-                    format!("NULL AS {}", metric.column)
-                }
-            },
-        )
-        .collect::<Vec<String>>()
-        .join(",")
 }
 
 fn outcome_counters(row: &Rec, columns: &BTreeSet<String>) -> Result<Vec<StatementCounter>> {
@@ -268,28 +233,97 @@ fn identity(row: &Rec, database: &str) -> Result<NativeQueryIdentity> {
     Ok(NativeQueryIdentity { query_id: digest, qualifiers })
 }
 pub(crate) fn counters(row: &Rec, layout: &Layout, database: &str) -> Result<StatementCounterSample> {
-    let mut totals = metrics()
+    use culprit_model::{Counter, UtcInstant};
+    use culprit_mysql_knowledge::workload::DigestRow;
+
+    let identity = identity(row, database)?;
+    let required = |field| integer(row, field).map(Counter::new);
+    let known = |field| match layout.has(field) {
+        true => required(field).map(Some),
+        false => Ok(None),
+    };
+    let optional = |field| match layout.has(field) {
+        true => row.unsigned(field).map(|value| value.map(Counter::new)),
+        false => Ok(None),
+    };
+    let measured = DigestRow {
+        schema: database.into(),
+        digest: identity.query_id.clone(),
+        observed_at: UtcInstant::parse(&text(row, "observed_at")?)?,
+        first_seen: None,
+        first_seen_us: identity.qualifiers.get("first_seen_us").map(|value| Counter::parse(value)).transpose()?,
+        last_seen: None,
+        calls: required("COUNT_STAR")?,
+        total_ps: required("SUM_TIMER_WAIT")?,
+        rows_sent: known("SUM_ROWS_SENT")?,
+        rows_examined: known("SUM_ROWS_EXAMINED")?,
+        lock_time_ps: known(LOCK_TIME_COLUMN)?,
+        cpu_time_ps: if layout.cpu_enabled { known("SUM_CPU_TIME")? } else { None },
+        min_ps: None,
+        max_ps: None,
+        errors: optional("SUM_ERRORS")?,
+        warnings: optional("SUM_WARNINGS")?,
+        rows_affected: known("SUM_ROWS_AFFECTED")?,
+        temp_tables: optional(workload::CREATED_TABLES)?,
+        disk_temp_tables: optional(workload::DISK_TABLES)?,
+        sort_merge_passes: optional(workload::SORT_MERGE_PASSES)?,
+        full_joins: known("SUM_SELECT_FULL_JOIN")?,
+        table_scans: known("SUM_SELECT_SCAN")?,
+        sorted_rows: known("SUM_SORT_ROWS")?,
+        no_index_used: known("SUM_NO_INDEX_USED")?,
+        no_good_index_used: known("SUM_NO_GOOD_INDEX_USED")?,
+        sample_sql: None,
+        digest_text: None,
+    };
+    if !measured.valid_for(database) {
+        return Err(invalid());
+    }
+    let mut totals: Vec<_> = metrics()
         .into_iter()
-        .filter(|spec| layout.has(spec.column) && (spec.column != "SUM_CPU_TIME" || layout.cpu_enabled))
-        .map(|spec| {
-            Ok(StatementCounter {
+        .zip([
+            Some(measured.calls),
+            Some(measured.total_ps),
+            measured.cpu_time_ps,
+            measured.rows_sent,
+            measured.lock_time_ps,
+            measured.rows_examined,
+            measured.rows_affected,
+            measured.full_joins,
+            measured.table_scans,
+            measured.sorted_rows,
+            measured.no_index_used,
+            measured.no_good_index_used,
+        ])
+        .chain(outcome_metrics().into_iter().zip([measured.errors, measured.warnings]))
+        .filter_map(|(spec, value)| {
+            Some(StatementCounter {
                 key: spec.key,
                 unit: spec.unit,
-                total: MeasurementValue::Integer(integer(row, spec.column)?.to_string()),
+                total: MeasurementValue::Integer(value?.get().to_string()),
             })
         })
-        .collect::<Result<Vec<_>>>()?;
-    totals.extend(outcome_counters(row, &layout.columns)?);
-    for spec in TEMPORARY_COLUMNS {
-        if let Some(total) = spec.read(row, &layout.columns)? {
+        .collect();
+    for (spec, value) in
+        TEMPORARY_COLUMNS.into_iter().zip([measured.temp_tables, measured.disk_temp_tables, measured.sort_merge_passes])
+    {
+        if let Some(value) = value {
             totals.push(StatementCounter {
                 key: spec.key,
                 unit: RuntimeMetricUnit::Count,
-                total: MeasurementValue::Integer(total),
+                total: MeasurementValue::Integer(value.get().to_string()),
             });
         }
     }
-    counter_sample(row, database, totals)
+    let sample = StatementCounterSample {
+        member: None,
+        scope: culprit_core::MeasurementScope::Database,
+        identity,
+        observed_at: measured.observed_at.into(),
+        reset: ResetMarker::Unknown,
+        totals,
+        distributions: vec![],
+    };
+    if sample.is_valid() { Ok(sample) } else { Err(invalid()) }
 }
 
 fn counter_sample(row: &Rec, database: &str, totals: Vec<StatementCounter>) -> Result<StatementCounterSample> {

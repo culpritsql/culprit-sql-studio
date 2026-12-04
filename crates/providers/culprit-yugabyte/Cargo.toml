@@ -11,6 +11,8 @@ doctest = false
 
 [dependencies]
 culprit-model = { path = "../../culprit-model", default-features = false }
+culprit-yugabyte-knowledge = { path = "../../engines/yugabyte/knowledge" }
+culprit-postgres-family-knowledge = { path = "../../engines/postgres-family/knowledge" }
 culprit-portable-roster = { path = "../../culprit-portable-roster", default-features = false, features = ["plan-codecs"] }
 culprit-yugabyte-portable = { path = "../../engines/yugabyte/portable", default-features = false, features = ["native-profile", "plan-codecs"] }
 culprit-pgwire.workspace = true
@@ -24,4 +26,5 @@ tokio.workspace = true
 tokio-postgres.workspace = true
 
 [dev-dependencies]
+culprit-pgwire = { workspace = true, features = ["native-test-support"] }
 futures-util.workspace = true

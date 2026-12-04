@@ -32,39 +32,7 @@ OPTION(MAXDOP 1)
     )
 }
 
-const MISSING_INDEX_QUERIES_SQL: &str = r#"
-SELECT DISTINCT q.group_handle, CONVERT(varchar(20), q.query_hash, 1) AS query_hash
-FROM sys.dm_db_missing_index_group_stats_query q
-JOIN sys.dm_db_missing_index_groups mig ON mig.index_group_handle=q.group_handle
-JOIN sys.dm_db_missing_index_details mid ON mid.index_handle=mig.index_handle
-WHERE mid.database_id=DB_ID()
-OPTION(MAXDOP 1)
-"#;
-
-/// The DMV returns delimited identifiers. The shared lexer owns bracket escaping and quote boundaries.
-fn bracket_list(value: Option<String>) -> Result<Vec<String>> {
-    let Some(value) = value else {
-        return Ok(Vec::new());
-    };
-    let mut remaining = value.trim();
-    let mut names = Vec::new();
-    loop {
-        if !remaining.starts_with('[') {
-            return Err(invalid_data());
-        }
-        let end = culprit_core::sql::quoted_end(remaining.as_bytes(), 0, b']', false).map_err(|_| invalid_data())?;
-        let name = culprit_core::sql::unquote_identifier(&remaining[..end]);
-        if name.is_empty() {
-            return Err(invalid_data());
-        }
-        names.push(name);
-        remaining = remaining[end..].trim_start();
-        if remaining.is_empty() {
-            return Ok(names);
-        }
-        remaining = remaining.strip_prefix(',').ok_or_else(invalid_data)?.trim_start();
-    }
-}
+use culprit_mssql_knowledge::catalog::sql::MISSING_INDEX_QUERIES_SQL;
 
 const APPLICATION_RECOMMENDATIONS: usize = 10_000;
 pub(crate) struct NativeRecommendation {

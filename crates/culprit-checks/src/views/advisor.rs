@@ -5,10 +5,11 @@
 use std::collections::HashSet;
 
 use culprit_core::{
-    AdviceQuery, CandidateSource, Capability, CleanupKind, EngineAccess, IndexAdvice, IndexCandidate, IndexCleanup,
-    MergedRequest, Profile, QueryStat, Report, SnapshotDraft as Snapshot, SubjectKind, TableAdvice, TableAdviceKind,
-    format, t,
+    AdviceQuery, CandidateSource, CleanupKind, EngineAccess, IndexAdvice, IndexCandidate, IndexCleanup, MergedRequest,
+    QueryStat, Report, SnapshotDraft as Snapshot, TableAdvice, TableAdviceKind,
 };
+use culprit_model::finding::SubjectKind;
+use culprit_model::{Capability, Profile, format, t};
 
 use crate::indexes::{asking_queries, backs_foreign_key, is_unused_in, same_keys, writes_per_day};
 use crate::support::*;
