@@ -6,9 +6,12 @@ use crate::{
     },
 };
 use chrono::{DateTime, Duration, Utc};
-use culprit_core::{Result, t};
+use culprit_core::{Result, Roster, t};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeSet, btree_map::Entry};
+use std::{
+    collections::{BTreeSet, btree_map::Entry},
+    sync::Arc,
+};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -190,6 +193,7 @@ pub struct AlertBatchInput {
 /// Pure, deterministic alert evaluator (`(AlertBatchInput, &mut DeduplicationState) -> Vec<SanitizedAlertEvent>`).
 pub struct AlertEvaluator {
     policy: AlertEvaluationPolicy,
+    roster: Arc<Roster>,
 }
 
 /// An immutable borrow keeps the input's validated history keys intact until evaluation.
@@ -217,8 +221,12 @@ impl AlertBatchInput {
 
 impl AlertEvaluator {
     pub fn new(policy: AlertEvaluationPolicy) -> Result<Self> {
+        Self::new_in(policy, Arc::new(culprit_core::builtin_roster()))
+    }
+
+    pub fn new_in(policy: AlertEvaluationPolicy, roster: Arc<Roster>) -> Result<Self> {
         policy.validate()?;
-        Ok(Self { policy })
+        Ok(Self { policy, roster })
     }
 
     pub fn evaluate(
@@ -354,7 +362,7 @@ impl AlertEvaluator {
                                 observed_at: incident.observed_until.clone(),
                                 deep_link: self.policy.deep_link(&incident.connection_alias),
                             }
-                            .sanitized(),
+                            .sanitized_in(&self.roster),
                         );
                     }
                 },
@@ -389,7 +397,7 @@ impl AlertEvaluator {
                                 },
                                 deep_link: self.policy.deep_link(&incident.connection_alias),
                             }
-                            .sanitized(),
+                            .sanitized_in(&self.roster),
                         );
                     }
                 }
@@ -458,7 +466,7 @@ impl AlertEvaluator {
                         observed_at: finding.observed_until.clone(),
                         deep_link: self.policy.deep_link(&finding.connection_alias),
                     }
-                    .sanitized(),
+                    .sanitized_in(&self.roster),
                 );
             }
         }
@@ -471,7 +479,7 @@ impl AlertEvaluator {
                     return true;
                 }
                 if tracked.alerted {
-                    emitted.push(finding_resolution(&self.policy, resource, id, tracked, evaluated_at));
+                    emitted.push(finding_resolution(&self.policy, resource, id, tracked, evaluated_at, &self.roster));
                 }
                 false
             });
@@ -518,7 +526,7 @@ impl AlertEvaluator {
                     observed_at: regression.observed_until.clone(),
                     deep_link: self.policy.deep_link(&regression.connection_alias),
                 }
-                .sanitized(),
+                .sanitized_in(&self.roster),
             );
         }
         Ok(())
@@ -540,13 +548,13 @@ impl AlertEvaluator {
                         tracked.degraded = true;
                         tracked.last_state = item.state.clone();
                         tracked.updated_at = item.observed_at.clone();
-                        emitted.push(availability_event(&self.policy, item, dedup_key, true));
+                        emitted.push(availability_event(&self.policy, item, dedup_key, true, &self.roster));
                     } else if healthy && tracked.degraded {
                         tracked.degraded = false;
                         tracked.delivered = false;
                         tracked.last_state = item.state.clone();
                         tracked.updated_at = item.observed_at.clone();
-                        emitted.push(availability_event(&self.policy, item, dedup_key, false));
+                        emitted.push(availability_event(&self.policy, item, dedup_key, false, &self.roster));
                     } else {
                         tracked.last_state = item.state.clone();
                         tracked.updated_at = item.observed_at.clone();
@@ -566,7 +574,7 @@ impl AlertEvaluator {
                         },
                     );
                     if !healthy {
-                        emitted.push(availability_event(&self.policy, item, dedup_key, true));
+                        emitted.push(availability_event(&self.policy, item, dedup_key, true, &self.roster));
                     }
                 }
             }
@@ -592,6 +600,7 @@ fn finding_resolution(
     finding_id: &str,
     tracked: &TrackedFinding,
     evaluated_at: &str,
+    roster: &Roster,
 ) -> SanitizedAlertEvent {
     RedactedAlertEvent {
         dedup_key: finding_dedup_key(resource_id, finding_id),
@@ -612,7 +621,7 @@ fn finding_resolution(
         observed_at: evaluated_at.to_string(),
         deep_link: policy.deep_link(&tracked.resource_alias),
     }
-    .sanitized()
+    .sanitized_in(roster)
 }
 
 fn availability_event(
@@ -620,6 +629,7 @@ fn availability_event(
     item: &AvailabilityAlertInput,
     dedup_key: String,
     degraded: bool,
+    roster: &Roster,
 ) -> SanitizedAlertEvent {
     let (transition, severity, headline, summary) = if degraded {
         let issues = if item.context_issues.is_empty() {
@@ -660,7 +670,7 @@ fn availability_event(
         observed_at: item.observed_at.clone(),
         deep_link: policy.deep_link(&item.connection_alias),
     }
-    .sanitized()
+    .sanitized_in(roster)
 }
 
 pub(crate) fn parse_utc(value: &str) -> Result<DateTime<Utc>> {

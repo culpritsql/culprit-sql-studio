@@ -161,6 +161,22 @@ fn sample_incident(revision: &str, lifecycle: &str, first_obs: &str, obs_until: 
 }
 
 #[test]
+fn incident_sql_is_withheld_without_an_admitted_owner() {
+    let at = "2026-11-25T12:00:00Z";
+    let batch = AlertBatchInput {
+        evaluated_at: at.into(),
+        incidents: vec![sample_incident("1", "active", at, at)],
+        ..Default::default()
+    };
+    let roster = std::sync::Arc::new(culprit_core::Roster::new([culprit_core::Engine::Postgres]).unwrap());
+    let evaluator = AlertEvaluator::new_in(AlertEvaluationPolicy::default(), roster).unwrap();
+    let events = evaluator.evaluate(&batch, &mut DeduplicationState::default()).unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].transition, AlertTransition::Triggered);
+    assert!(events[0].culprit_query.is_none());
+}
+
+#[test]
 fn incident_deduplication_ignores_revision_updates_suppresses_backfill_and_emits_matching_resolution() {
     let evaluator = AlertEvaluator::new(AlertEvaluationPolicy {
         novelty_horizon_seconds: 900,
@@ -561,7 +577,8 @@ fn an_unversioned_or_invalid_journal_is_replaced_as_a_whole() {
         let mut raw = serde_json::to_value(&item.event).unwrap();
         raw["category"] = json!(category);
         raw["transition"] = json!(transition);
-        item.event = serde_json::from_value::<RedactedAlertEvent>(raw).unwrap().sanitized();
+        item.event =
+            serde_json::from_value::<RedactedAlertEvent>(raw).unwrap().sanitized_in(&culprit_core::builtin_roster());
         item.opening_ended = true;
         assert!(store.save(&bad).is_err());
         assert_eq!(store.load().unwrap().state, state);

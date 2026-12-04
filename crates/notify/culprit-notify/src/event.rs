@@ -1,5 +1,5 @@
 use crate::{AlertCategory, AlertSeverity, AlertTransition, sanitize_text, validate_deep_link};
-use culprit_core::redact;
+use culprit_core::{Roster, redact::redact_sql_for_grammar};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
@@ -46,10 +46,17 @@ impl RedactedAlertEvent {
     }
 
     /// Enforce redaction and bounded control-character-free text on every outbound field.
-    /// Never guesses a SQL dialect when `engine` is absent: SQL without a known `Engine` is withheld.
-    pub fn sanitized(mut self) -> SanitizedAlertEvent {
+    /// Use the built-in policy for standalone alert producers.
+    pub fn sanitized(self) -> SanitizedAlertEvent {
+        self.sanitized_in(&culprit_core::builtin_roster())
+    }
+
+    /// Enforce redaction and text bounds. Withhold SQL when its owner cannot be admitted.
+    pub fn sanitized_in(mut self, roster: &Roster) -> SanitizedAlertEvent {
         self.dedup_key = sanitize_correlation_key(self.dedup_key);
-        self.culprit_query = self.culprit_query.zip(self.engine).map(|(sql, engine)| redact::redact_sql(&sql, engine));
+        self.culprit_query = self.culprit_query.zip(self.engine).and_then(|(sql, owner)| {
+            roster.resolve(&owner).ok().map(|engine| redact_sql_for_grammar(&sql, engine.grammar()))
+        });
         self.proximity_marks.truncate(MAX_MARKS);
         self.deep_link = self.deep_link.as_deref().and_then(validate_deep_link);
         for (text, limit) in self.bounded_fields() {
