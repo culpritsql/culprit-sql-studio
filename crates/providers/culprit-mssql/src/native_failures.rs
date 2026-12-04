@@ -10,6 +10,7 @@ use crate::{
     },
     sources,
 };
+use culprit_core::coverage::CoverageExt as _;
 use culprit_core::read_adapter::{FrozenObservation, FrozenSource, ObservationReader};
 use culprit_core::{
     Coverage, Error, ErrorCode, NativeLogLimits, Result, SnapshotDraft as Snapshot, t,

@@ -35,7 +35,7 @@ fn snapshot(source: &CollectionDescription, records: &[TelemetryRecord]) -> Snap
     snapshot.set_native_failures_fact(Some(fact));
     snapshot.sources.retain(|source| source.source != native.sources[0].source);
     snapshot.sources.push(SourceOutcome {
-        source: native.sources[0].source.clone(),
+        source: culprit_core::coverage::SourceId::parse(&native.sources[0].source).expect("a valid source identifier"),
         state: native.sources[0].state,
         reason: None,
     });

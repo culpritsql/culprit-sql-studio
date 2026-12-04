@@ -96,7 +96,7 @@ fn retained_native_exports_preserve_missing_costs_and_row_estimates() {
 
 /// The demo's report with its first query finding saying which values a plan was compiled for, as the
 /// parameter-sensitivity check does.
-fn report_quoting_values() -> (Report, String) {
+fn report_quoting_values() -> (Report, culprit_core::FindingId) {
     let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
     let owner = roster.require(&engine_ids::MSSQL).unwrap();
     let text = std::fs::read_to_string(format!("{}/../../fixtures/mssql-demo.json", env!("CARGO_MANIFEST_DIR")))
@@ -171,8 +171,8 @@ fn shared_fixes_keep_generated_sql_constants_and_mask_unrechecked_plugin_values(
     );
 
     let mut plugin = finding.clone();
-    plugin.id = "external-check:orders".into();
-    plugin.check = "external-check".into();
+    plugin.check = culprit_core::CheckId::parse("external-check").expect("fixture check ID");
+    plugin.id = culprit_core::FindingId::new(&plugin.check, "orders").expect("fixture finding ID");
     plugin.fix.as_mut().unwrap().sql = Some("SELECT 'private-plugin-value', 424242".into());
     for output in [
         serde_json::to_string(&shareable(&report, &shared, &plugin)).unwrap(),
@@ -321,7 +321,7 @@ fn a_total_wait_reads_to_the_second_as_its_title_says_it() {
     let report =
         culprit_checks::analyze_admitted(serde_json::from_str(&text).expect("snapshot"), &[], &roster, owner).unwrap();
     let mut finding = report.findings[0].clone();
-    finding.id = "row-lock-waits:test".into();
+    finding.id = culprit_core::FindingId::parse("row-lock-waits:test").expect("fixture finding ID");
     finding.metrics = vec![
         culprit_core::Metric::said(
             culprit_core::key!("check.row_lock_waits.metric.time"),
@@ -458,8 +458,8 @@ fn scoped_report_exports_mask_literals_in_a_referenced_foreign_plan_grammar() {
         let mut report: Report =
             serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.report.json")).unwrap();
         let mut finding = report.findings[0].clone();
-        finding.id = "external-check:orders".into();
-        finding.check = "external-check".into();
+        finding.check = culprit_core::CheckId::parse("external-check").expect("fixture check ID");
+        finding.id = culprit_core::FindingId::new(&finding.check, "orders").expect("fixture finding ID");
         let sql = "SELECT $body$foreign-finding-marker$body$, 'snapshot-finding-marker'";
         finding.summary = format!("Observed `{sql}`");
         finding.fix =
@@ -496,8 +496,8 @@ fn scoped_finding_exports_use_catalog_corroboration_for_plugin_display_names() {
         let mut report: Report =
             serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.report.json")).unwrap();
         let mut finding = report.findings[0].clone();
-        finding.id = "external-check:orders".into();
-        finding.check = "external-check".into();
+        finding.check = culprit_core::CheckId::parse("external-check").expect("fixture check ID");
+        finding.id = culprit_core::FindingId::new(&finding.check, "orders").expect("fixture finding ID");
         finding.queries.clear();
         let literal = "orders 'display-marker'";
         let table = report.snapshot.tables.first().unwrap().clone();
@@ -544,8 +544,8 @@ fn scoped_report_summaries_use_the_masked_impact_beyond_the_detail_limits() {
         let mut report: Report =
             serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.report.json")).unwrap();
         let mut finding = report.findings[0].clone();
-        finding.id = "external-check:orders".into();
-        finding.check = "external-check".into();
+        finding.check = culprit_core::CheckId::parse("external-check").expect("fixture check ID");
+        finding.id = culprit_core::FindingId::new(&finding.check, "orders").expect("fixture finding ID");
         finding.title = "An externally supplied finding".into();
         finding.impact.label = "Rows for 'impact-sample'".into();
         finding.metrics = vec![culprit_core::Metric::new("Rows from 'metric-sample'", 42.0, culprit_core::Unit::Rows)];

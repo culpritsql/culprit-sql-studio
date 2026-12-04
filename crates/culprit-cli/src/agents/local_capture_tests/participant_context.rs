@@ -317,7 +317,11 @@ async fn reservation_demand_mcp_replays_canonical_original_waiter_advice_without
         let native = &source.observation.snapshot().unwrap().sources[0];
         let expected = culprit_checks::request_memory::explain_in(
             culprit_checks::request_memory::RequestMemoryEvidence { context: &context, observations: &observations },
-            Some(&culprit_core::SourceOutcome { source: native.source.clone(), state: native.state, reason: None }),
+            Some(&culprit_core::SourceOutcome {
+                source: culprit_core::coverage::SourceId::parse(&native.source).expect("a valid source identifier"),
+                state: native.state,
+                reason: None,
+            }),
             culprit_core::EngineAccess::admitted(
                 culprit_portable_roster::builtin_roster().require(&source.target.engine()).unwrap(),
             ),

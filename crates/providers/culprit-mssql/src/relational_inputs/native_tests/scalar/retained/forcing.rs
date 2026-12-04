@@ -142,7 +142,11 @@ fn tuning_report(capture: &Captured) -> culprit_core::TuningReport {
         .unwrap()
         .sources
         .iter()
-        .map(|source| SourceOutcome { source: source.source.clone(), state: source.state, reason: None })
+        .map(|source| SourceOutcome {
+            source: culprit_core::coverage::SourceId::parse(&source.source).expect("a valid source identifier"),
+            state: source.state,
+            reason: None,
+        })
         .collect::<Vec<_>>();
     let report = culprit_checks::tuning::explain(&rows, &coverage).unwrap();
     assert!(report.limitations.contains(&culprit_core::message!("view.tuning.limit.execution")));

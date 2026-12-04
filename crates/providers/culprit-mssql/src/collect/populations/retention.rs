@@ -1,5 +1,6 @@
 //! Native response limits and retained report limits are independent: shared payloads can recur in many reports.
 use super::*;
+use culprit_core::coverage::CoverageExt as _;
 use culprit_core::serialization::{JsonSizeError, json_size};
 use serde::Serialize;
 

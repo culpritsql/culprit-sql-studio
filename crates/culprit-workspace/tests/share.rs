@@ -438,11 +438,11 @@ fn verification_reads_fixed_still_present_and_new_for_every_engine() {
         let at = chrono::DateTime::parse_from_rfc3339(&after.snapshot.taken_at).unwrap() + chrono::Duration::hours(1);
         after.snapshot.taken_at = at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
         let gone = after.findings.remove(0);
-        let assessed = after.assessments.iter_mut().find(|a| a.check == gone.check).unwrap();
+        let assessed = after.assessments.iter_mut().find(|a| a.check == gone.check.as_str()).unwrap();
         assessed.status = culprit_core::CheckStatus::Assessed;
         assessed.reason = None;
         let mut added = after.findings[0].clone();
-        added.id = "missing-index:shop.brand_new(col)".into();
+        added.id = culprit_core::FindingId::parse("missing-index:shop.brand_new(col)").expect("fixture finding ID");
         added.title = "A new finding".into();
         after.findings.push(added);
         let v = compare_reports(&before, &after, &[]);
@@ -455,7 +455,7 @@ fn verification_reads_fixed_still_present_and_new_for_every_engine() {
         if let Some(q) = before.findings.iter().find(|f| !f.queries.is_empty())
             && after.findings.iter().any(|f| f.id == q.id)
         {
-            let one = compare_reports(&before, &after, std::slice::from_ref(&q.id));
+            let one = compare_reports(&before, &after, &[q.id.to_string()]);
             assert!(
                 one.findings[0].note.as_deref().is_some_and(|n| n.contains("before the change")),
                 "{file}: {:?}",

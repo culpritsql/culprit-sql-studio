@@ -56,14 +56,14 @@ pub(crate) fn set_names(root: &mut culprit_core::PlanNode) {
 /// Set the requested values on a real admitted snapshot before projecting its catalog onto the plan.
 pub(super) fn mark_parallel_settings(plan: &mut Plan, owner: &culprit_core::EngineId, settings: &[(&str, String)]) {
     use culprit_checks::plan_catalog::{COST_THRESHOLD, DATABASE_MAXDOP, SERVER_MAXDOP};
-    use culprit_core::{Snapshot, engine_ids};
+    use culprit_core::{SnapshotDraft, engine_ids};
     let json = if owner == &engine_ids::MSSQL {
         include_str!("../../../../fixtures/mssql-demo.json")
     } else {
         assert_eq!(owner, &engine_ids::POSTGRES);
         include_str!("../../../../fixtures/postgres-demo.json")
     };
-    let mut snapshot: Snapshot = serde_json::from_str(json).unwrap();
+    let mut snapshot: SnapshotDraft = serde_json::from_str(json).unwrap();
     let names = crate::fixture_admission::fixture_engine(engine_ids::MSSQL)
         .plan_policy()
         .catalog_numbers()

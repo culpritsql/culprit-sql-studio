@@ -68,7 +68,11 @@ async fn authenticated_task_investigation_reuses_pure_explanations_and_keeps_ori
         let coverage = &source.observation.snapshot().unwrap().sources[0];
         let expected = culprit_checks::task_space::explain(
             &observations(&rows),
-            Some(&SourceOutcome { source: coverage.source.clone(), state: coverage.state, reason: None }),
+            Some(&SourceOutcome {
+                source: culprit_core::coverage::SourceId::parse(&coverage.source).expect("a valid source identifier"),
+                state: coverage.state,
+                reason: None,
+            }),
             culprit_core::EngineAccess::admitted(
                 culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
             ),
@@ -79,7 +83,11 @@ async fn authenticated_task_investigation_reuses_pure_explanations_and_keeps_ori
         scan.server.database = database.database.clone();
         scan.identity = Some(database.clone());
         scan.sources.retain(|source| source.source != coverage.source);
-        scan.sources.push(SourceOutcome { source: coverage.source.clone(), state: coverage.state, reason: None });
+        scan.sources.push(SourceOutcome {
+            source: culprit_core::coverage::SourceId::parse(&coverage.source).expect("a valid source identifier"),
+            state: coverage.state,
+            reason: None,
+        });
         let bounds = source.observation.snapshot().unwrap();
         culprit_core::facts::mssql::set_task_space(
             &mut scan,

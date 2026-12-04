@@ -665,7 +665,7 @@ fn with_details_in(
         item.detail = report
             .findings
             .iter()
-            .find(|f| f.id == item.id)
+            .find(|f| f.id == item.id.as_str())
             .map(|finding| export::finding_detail_shared_in(report, finding, &snapshot))
             .transpose()?;
     }

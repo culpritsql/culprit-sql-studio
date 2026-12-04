@@ -27,7 +27,11 @@ fn snapshot(point: usize) -> Snapshot {
         })
         .collect();
     let source_name = source.observation.snapshot().unwrap().sources[0].source.clone();
-    snapshot.sources.push(SourceOutcome { source: source_name.clone(), state: SourceState::Collected, reason: None });
+    snapshot.sources.push(SourceOutcome {
+        source: culprit_core::coverage::SourceId::parse(&source_name).expect("a valid source identifier"),
+        state: SourceState::Collected,
+        reason: None,
+    });
     culprit_core::facts::mssql::set_query_compilation(
         &mut snapshot,
         Some(CompilationSnapshot {

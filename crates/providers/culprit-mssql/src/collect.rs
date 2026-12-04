@@ -1,5 +1,6 @@
 //! Snapshot orchestration: collect independent sources concurrently and account for their coverage once.
 
+use culprit_core::coverage::CoverageExt as _;
 use culprit_core::engine_ids;
 use std::future::Future;
 use std::time::Instant;

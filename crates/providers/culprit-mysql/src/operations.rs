@@ -1,4 +1,5 @@
 use crate::{connect::Flavor, probe::Probe, rows::query_with, sources, vars};
+use culprit_core::coverage::CoverageExt as _;
 use culprit_core::operations::{OperationalCounter, OperationalCounterKind};
 use culprit_core::{Coverage, FileScope, SnapshotDraft as Snapshot};
 use mysql_async::Value;

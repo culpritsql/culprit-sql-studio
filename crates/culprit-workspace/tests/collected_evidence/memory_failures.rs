@@ -45,7 +45,7 @@ fn scan(source: &CollectionDescription, records: &[TelemetryRecord]) -> Snapshot
     );
     scan.sources.retain(|coverage| coverage.source != native.sources[0].source);
     scan.sources.push(SourceOutcome {
-        source: native.sources[0].source.clone(),
+        source: culprit_core::coverage::SourceId::parse(&native.sources[0].source).expect("a valid source identifier"),
         state: native.sources[0].state,
         reason: None,
     });

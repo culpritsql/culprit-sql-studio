@@ -162,8 +162,8 @@ impl Check for Marker {
         let owner = engine.resolved().expect("the plug-in receives the admitted engine");
         let report = culprit_checks::analyze_admitted(snapshot.clone(), &[], &self.0, owner).unwrap();
         let mut f = report.findings.into_iter().next().expect("the demo has findings");
-        f.id = "acme.marker:demo".into();
-        f.check = "acme.marker".into();
+        f.check = culprit_core::CheckId::parse("acme.marker").expect("declared check ID");
+        f.id = culprit_core::FindingId::new(&f.check, "demo").expect("fixture finding ID");
         vec![f]
     }
 }

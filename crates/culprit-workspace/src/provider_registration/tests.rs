@@ -119,7 +119,7 @@ async fn a_registration_cannot_open_another_owner_in_its_slot() {
         async fn probe(&self) -> Result<culprit_core::ServerInfo> {
             panic!("foreign provider was opened")
         }
-        async fn snapshot(&self, _: &str, _: &culprit_core::SnapshotOptions) -> Result<culprit_core::Snapshot> {
+        async fn snapshot(&self, _: &str, _: &culprit_core::SnapshotOptions) -> Result<culprit_core::SnapshotDraft> {
             panic!("foreign provider was opened")
         }
         async fn explain(&self, _: &str, _: culprit_core::ExplainMode) -> Result<culprit_core::Plan> {

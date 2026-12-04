@@ -122,7 +122,7 @@ fn analyze(
     let partial = !complete_input || decoded.stopped.is_some() || !decoded.issues.is_empty();
     let reason = partial.then(|| message!("native_logs.partial"));
     let source = SourceOutcome {
-        source: source_name.into(),
+        source: culprit_core::coverage::SourceId::parse(source_name)?,
         state: if partial {
             SourceState::Partial
         } else if decoded.observations.is_empty() {
