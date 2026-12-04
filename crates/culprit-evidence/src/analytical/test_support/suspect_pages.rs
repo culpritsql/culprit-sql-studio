@@ -1,6 +1,15 @@
 //! Manufactured retained-history states shared by SDK, local originals and both physical codecs.
 use super::*;
-use culprit_core::telemetry::MssqlDataset;
+use crate::{
+    analytical::evidence::{EvidenceCapture, EvidenceFamily},
+    delivery::recovery::CommittedRange,
+    original_projection::{OriginalProjection, VerifiedOriginal, admit_records_in, validate_native_records},
+};
+use culprit_core::{LocalizedText, SourceState, format, t, telemetry::MssqlDataset};
+use serde_json::{Value, json};
+
+const ACQUISITION_TIME: &str = "2020-01-01T12:00:00.500000000Z";
+const NATIVE_LOCAL_TIME: &str = "2019-12-30T15:00:00.123";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SuspectPageHistoryCase {
     Empty,
@@ -21,9 +30,122 @@ impl SuspectPageHistoryCase {
         Self::Denied,
         Self::Unsupported,
     ];
+
+    fn counts(self) -> Option<(&'static str, &'static str)> {
+        match self {
+            Self::Empty => Some(("0", "0")),
+            Self::RepairedOnly => Some(("0", "3")),
+            Self::Active | Self::NativeTimeUnknown | Self::Partial => Some(("2", "4")),
+            Self::Denied | Self::Unsupported => None,
+        }
+    }
+
+    fn native_time(self) -> Option<&'static str> {
+        match self {
+            Self::Active | Self::Partial => Some(NATIVE_LOCAL_TIME),
+            _ => None,
+        }
+    }
+
+    /// Compare the declared read's section to the pre-cut renderer's wording and order.
+    /// In this singleton fixture, incomplete readback means the point itself could not be verified.
+    pub fn assert_section(self, section: &Value, read_complete: bool) {
+        let counts = self.counts().filter(|_| read_complete);
+        let source_state = match self {
+            Self::Denied | Self::Unsupported => SourceState::Unavailable,
+            _ if !read_complete || self == Self::Partial => SourceState::Partial,
+            _ => SourceState::Collected,
+        };
+        let reason = match self {
+            Self::Denied => Some(t!("view.suspect_pages.permission")),
+            Self::Unsupported => Some(t!("view.suspect_pages.unsupported")),
+            _ => None,
+        };
+        let summary = counts.map_or_else(
+            || t!("view.suspect_pages.unavailable"),
+            |(active, retained)| {
+                t!(
+                    "view.suspect_pages.recorded",
+                    active = format::digits(active.to_owned()),
+                    retained = format::digits(retained.to_owned()),
+                )
+            },
+        );
+        let mut limitations = vec![
+            t!("view.suspect_pages.limit.scope"),
+            t!("view.suspect_pages.limit.incarnation"),
+            t!("view.suspect_pages.limit.editable"),
+            t!("view.suspect_pages.limit.capacity"),
+            t!("view.suspect_pages.limit.zero"),
+            t!("view.suspect_pages.limit.time"),
+        ];
+        if !read_complete || self == Self::Partial {
+            limitations.push(t!("view.suspect_pages.limit.read"));
+        }
+        let text = |value: &Value| serde_json::from_value::<LocalizedText>(value.clone()).unwrap().to_string();
+        assert_eq!(text(&section["title"]), t!("view.suspect_pages.title"), "{self:?}");
+        assert_eq!(text(&section["summary"]), summary, "{self:?}");
+        assert_eq!(section["source_state"], json!(source_state), "{self:?}");
+        assert_eq!(section["read_complete"], json!(read_complete), "{self:?}");
+        assert_eq!(section["active_rows"], json!(counts.map(|(active, _)| active)), "{self:?}");
+        assert_eq!(section["retained_rows"], json!(counts.map(|(_, retained)| retained)), "{self:?}");
+        assert_eq!(section["observed_at"], json!(counts.map(|_| ACQUISITION_TIME)), "{self:?}");
+        assert_eq!(
+            section["last_reported_time_without_offset"],
+            json!(counts.and_then(|_| self.native_time())),
+            "{self:?}"
+        );
+        assert_eq!(section.get("unavailable_reason").filter(|value| !value.is_null()).map(text), reason, "{self:?}");
+        assert_eq!(
+            section["limitations"].as_array().unwrap().iter().map(text).collect::<Vec<_>>(),
+            limitations,
+            "{self:?}"
+        );
+    }
+
+    /// The handoff to meaning is the authenticated projection, never the fixture's planted native rows.
+    pub fn verify_readback<'a>(self, capture: &'a EvidenceCapture, range: &CommittedRange) -> VerifiedOriginal<'a> {
+        let (source, rows) = suspect_page_history_evidence(self);
+        assert_suspect_page_history_capture(capture, &source, &rows);
+        let manifest = range.manifest();
+        let [batch] = manifest.batches.as_slice() else { panic!("one original batch") };
+        assert_eq!(batch.stream, TelemetryStream::OperationalSamples);
+        assert_eq!(capture.families(), [EvidenceFamily::OperationalSamples]);
+        assert_eq!(capture.range_id(), manifest.range_id);
+        assert_eq!(capture.recovery_manifest_sha256(), range.manifest_digest());
+        assert_eq!(capture.capture_manifest_sha256(), manifest.capture_manifest_sha256);
+        assert_eq!(capture.capture(), &manifest.capture);
+        assert_eq!(capture.collected_from(), manifest.collected_from);
+        assert_eq!(capture.collected_until(), manifest.collected_until);
+        assert_eq!(capture.reference_coverage(), &manifest.reference_coverage);
+        assert_eq!(capture.captured_rows(batch.stream), Some(batch.rows.len() as u32));
+        assert_eq!(capture.metrics().recovery_objects, 0);
+        assert_eq!(capture.metrics().recovery_bytes, 0);
+
+        let original = capture.verified_original().unwrap();
+        assert_eq!(original.original().source_scope_id, source.captured_range().unwrap().scope_id);
+        assert_eq!(original.records().len(), batch.rows.len());
+        let owner = source.target.engine();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&owner)).unwrap();
+        let rows = || original.records().iter().map(|record| record.row());
+        validate_native_records(original.source(), rows()).unwrap();
+        admit_records_in(original.source(), rows(), &roster).unwrap();
+        for (verified, receipt) in capture.records().iter().zip(&batch.rows) {
+            assert_eq!(verified.batch_id(), batch.batch_id);
+            assert_eq!(verified.row_ordinal(), receipt.key.row_ordinal);
+            assert_eq!(verified.native_payload_sha256(), receipt.payload_digest);
+            assert_eq!(RowReceipt::from_export(verified.row(), verified.row_ordinal()).unwrap(), *receipt);
+        }
+        for (index, row) in original.records().iter().enumerate() {
+            let reference = original.reference(index).unwrap();
+            assert_eq!(reference.row_ordinal, index as u32);
+            assert_eq!(reference.payload_sha256, row.native_payload_sha256());
+        }
+        original
+    }
 }
 pub fn suspect_page_history_evidence(case: SuspectPageHistoryCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
-    let (mut source, _) = database_performance_counter_evidence(DatabasePerformanceCounterCase::Exact);
+    let (mut source, _) = database_performance_counter_evidence(DatabasePerformanceCounterCase::Denied);
     let SourceObservation::Snapshot {
         mut snapshot,
         scope:
@@ -37,26 +159,15 @@ pub fn suspect_page_history_evidence(case: SuspectPageHistoryCase) -> (Collectio
         unreachable!()
     };
     let unavailable = matches!(case, SuspectPageHistoryCase::Denied | SuspectPageHistoryCase::Unsupported);
-    let rows = if unavailable {
-        vec![]
-    } else {
-        let (active, total) = match case {
-            SuspectPageHistoryCase::Empty => ("0", "0"),
-            SuspectPageHistoryCase::RepairedOnly => ("0", "3"),
-            _ => ("2", "4"),
-        };
+    let rows = if let Some((active, total)) = case.counts() {
         let point = MssqlSuspectPageHistory {
             database: "shop".into(),
             native_database_id: native_database.id.clone(),
-            observed_at: "2020-01-01T12:00:00.500000000Z".into(),
+            observed_at: ACQUISITION_TIME.into(),
             database_writable: Some(true),
             count: active.into(),
             retained_rows: total.into(),
-            last_reported_time_without_offset: if active == "0" || case == SuspectPageHistoryCase::NativeTimeUnknown {
-                None
-            } else {
-                Some("2019-12-30T15:00:00.123".into())
-            },
+            last_reported_time_without_offset: case.native_time().map(str::to_owned),
             reset: culprit_core::ResetMarker::Unknown,
         };
         vec![TelemetryRecord::Operational(culprit_core::Observation::sample(
@@ -66,6 +177,8 @@ pub fn suspect_page_history_evidence(case: SuspectPageHistoryCase) -> (Collectio
                 culprit_core::facts::MssqlFact::SuspectPageHistory(Box::new(point)),
             )),
         ))]
+    } else {
+        Vec::new()
     };
     snapshot.dataset = SnapshotDataset::Mssql(MssqlDataset::SuspectPages);
     snapshot.records = rows.len() as u32;
@@ -100,7 +213,13 @@ pub fn assert_suspect_page_history_capture(
     rows: &[TelemetryRecord],
 ) {
     assert_operational_capture(capture, source, rows);
-    assert!(suspect_page_context(capture.source()).is_ok());
+    let context = suspect_page_context(capture.source()).unwrap();
+    assert_eq!(context.target, source.target);
+    assert_eq!(context.partition, source.partition);
+    let native = source.observation.snapshot().unwrap();
+    assert_eq!(context.observed_from, native.observed_from);
+    assert_eq!(context.observed_until, native.observed_until);
+    assert_eq!(context.database_writable, Some(true));
     for row in capture.records() {
         let TelemetryRecord::Operational(row) = &row.row().record else { panic!() };
         let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
@@ -110,5 +229,8 @@ pub fn assert_suspect_page_history_capture(
             panic!()
         };
         assert!(point.fits_source(source));
+        assert_eq!(row.source, culprit_core::source_id::SUSPECT_PAGES);
+        assert_eq!(row.key, point.key().unwrap());
+        assert_eq!(point.reset, culprit_core::ResetMarker::Unknown);
     }
 }

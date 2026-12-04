@@ -1,18 +1,36 @@
+use std::sync::atomic::Ordering;
+
 use super::*;
+use culprit_evidence::original_projection::{OriginalProjection, VerifiedOriginal};
+use test_support::SuspectPageHistoryCase;
 const FAMILY: &[EvidenceFamily] = &[EvidenceFamily::OperationalSamples];
 pub async fn original_retained_history_counts_and_unavailable_states_survive_the_physical_codec<
     H: StoreEvidenceHarness,
 >() {
-    for case in test_support::SuspectPageHistoryCase::ALL {
+    for_each_verified_suspect_page_history::<H>(|_, original| {
+        let read = original.operational_read().unwrap();
+        assert!(read.read_complete);
+        assert_eq!(read.captured_references().unwrap().len(), original.records().len());
+    })
+    .await;
+}
+
+/// A composition-root test can attach the declared read's meaning after this physical custody proof.
+pub async fn for_each_verified_suspect_page_history<H: StoreEvidenceHarness>(
+    mut verify: impl FnMut(SuspectPageHistoryCase, &VerifiedOriginal<'_>),
+) {
+    for case in SuspectPageHistoryCase::ALL {
         let (source, rows) = test_support::suspect_page_history_evidence(case);
-        let fixture = Fixture::new::<H>(source.clone(), rows.clone()).await;
-        fixture.replies(fixture.rows.iter().map(|row| vec![row.clone()]).collect());
+        let fixture = Fixture::new::<H>(source, rows).await;
+        let object_reads = fixture.recovery.object_reads.load(Ordering::SeqCst);
+        fixture.reply_families(FAMILY, 1);
         let capture = fixture
             .reader()
-            .read_capture(&fixture.range, FAMILY, EvidenceReadBudget { page_rows: 1, ..Default::default() }, None)
+            .read_capture(&fixture.range, FAMILY, EvidenceReadBudget { page_rows: 1, ..budget() }, None)
             .await
             .unwrap();
-        test_support::assert_suspect_page_history_capture(&capture, &source, &rows);
+        verify(case, &case.verify_readback(&capture, &fixture.range));
+        assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), object_reads);
         assert!(matches!(*fixture.recovery.fault.lock().unwrap(), Fault::Stall));
     }
 }
@@ -22,8 +40,9 @@ pub async fn changed_retained_count_or_current_native_id_cannot_reuse_an_origina
         ("/native_database_id", json!("8")),
         ("/observed_at", json!("2020-01-01T12:00:00.600000000Z")),
     ] {
-        let (source, rows) = test_support::suspect_page_history_evidence(test_support::SuspectPageHistoryCase::Active);
+        let (source, rows) = test_support::suspect_page_history_evidence(SuspectPageHistoryCase::Active);
         let fixture = Fixture::new::<H>(source, rows).await;
+        let object_reads = fixture.recovery.object_reads.load(Ordering::SeqCst);
         let schema = fixture.catalog.get(TelemetryStream::OperationalSamples).unwrap();
         let column = schema.columns().iter().position(|column| column.name == "Details").unwrap();
         let mut rows = fixture.rows.clone();
@@ -33,9 +52,10 @@ pub async fn changed_retained_count_or_current_native_id_cannot_reuse_an_origina
         fixture.replies(vec![rows]);
         let error = fixture
             .reader()
-            .read_capture(&fixture.range, FAMILY, EvidenceReadBudget::default(), None)
+            .read_capture(&fixture.range, FAMILY, EvidenceReadBudget { page_rows: 1, ..budget() }, None)
             .await
             .unwrap_err();
         assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)), "{pointer}");
+        assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), object_reads, "{pointer}");
     }
 }
