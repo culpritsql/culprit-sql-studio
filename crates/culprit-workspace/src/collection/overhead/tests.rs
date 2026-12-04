@@ -20,6 +20,10 @@ struct FailingSource {
 
 #[async_trait::async_trait]
 impl SourceFactory for FailingSource {
+    fn capture_admission(&self) -> std::sync::Arc<dyn culprit_collector::capture::CaptureAdmission> {
+        crate::capture_fixture_roster()
+    }
+
     async fn open(&self, _: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
         self.calls.fetch_add(1, Ordering::SeqCst);
         Ok(Box::new(Self {
@@ -85,7 +89,7 @@ async fn failed_describe_and_unsettled_attempts_are_visible_without_credentials_
     for unconfirmed in [false, true] {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("outbox");
-        let mut outbox = Outbox::create(&path, OutboxLimits::default()).unwrap();
+        let mut outbox = Outbox::create(crate::capture_fixture_roster(), &path, OutboxLimits::default()).unwrap();
         let request = CollectionRequest {
             subject: CollectionSubject::Database,
             selection: CollectionSelection::plain_snapshot(SnapshotDataset::Operational),
@@ -168,7 +172,7 @@ async fn failed_describe_and_unsettled_attempts_are_visible_without_credentials_
 async fn an_allocation_without_original_clock_is_not_a_report_and_unknown_query_total_is_not_zero() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("outbox");
-    let mut outbox = Outbox::create(&path, OutboxLimits::default()).unwrap();
+    let mut outbox = Outbox::create(crate::capture_fixture_roster(), &path, OutboxLimits::default()).unwrap();
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::plain_activity(),
@@ -186,6 +190,10 @@ struct PendingOpen {
 }
 #[async_trait::async_trait]
 impl SourceFactory for PendingOpen {
+    fn capture_admission(&self) -> std::sync::Arc<dyn culprit_collector::capture::CaptureAdmission> {
+        crate::capture_fixture_roster()
+    }
+
     async fn open(&self, _: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
         self.entered.notify_one();
         std::future::pending().await
@@ -196,7 +204,7 @@ impl SourceFactory for PendingOpen {
 async fn unfinished_client_acquisition_has_an_unknown_total_and_final_cancelled_zero_stays_zero() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("outbox");
-    let mut outbox = Outbox::create(&path, OutboxLimits::default()).unwrap();
+    let mut outbox = Outbox::create(crate::capture_fixture_roster(), &path, OutboxLimits::default()).unwrap();
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::plain_activity(),

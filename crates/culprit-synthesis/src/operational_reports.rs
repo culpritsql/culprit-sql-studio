@@ -2,13 +2,24 @@
 
 mod mssql;
 mod mysql;
+use crate::collected_evidence::native_operations::NativeMeaning;
 use culprit_checks::compilation::CompilationEvidence;
 use culprit_core::{locate_error, telemetry::*, *};
+use culprit_model::{Engine, Result, error_detail::DeliveryProblem};
 
 pub fn explain(
     kind: LocalCaptureAnalysisKind,
     read: &CapturedOperationalRead,
     owner: ResolvedEngine,
+) -> Result<LocalSnapshotReport> {
+    explain_with_meaning(kind, read, owner, &NativeMeaning::default())
+}
+
+pub fn explain_with_meaning(
+    kind: LocalCaptureAnalysisKind,
+    read: &CapturedOperationalRead,
+    owner: Engine,
+    meaning: &NativeMeaning,
 ) -> Result<LocalSnapshotReport> {
     if !read.is_valid() {
         return Err(locate_error!(invalid()));
@@ -21,6 +32,16 @@ pub fn explain(
     let context = read.context()?;
     let access = EngineAccess::admitted(owner);
     access.require_owner(source.target.engine())?;
+    if let Some(projection) = meaning.for_original(source)? {
+        let expected = owner.id();
+        OwnerVisitor::walk(read, &mut |id| *id == expected).map_err(|_| locate_error!(invalid()))?;
+        let report =
+            projection.local_report(kind, read, owner)?.ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())?;
+        if report.kind() != kind {
+            return Err(locate_error!(invalid()));
+        }
+        return Ok(report);
+    }
     match kind {
         LocalCaptureAnalysisKind::ConnectionOutcomes => {
             let native = ConnectionOutcomeSnapshot::from_source(source, read.observations.clone())?;

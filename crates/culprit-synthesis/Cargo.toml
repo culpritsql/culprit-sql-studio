@@ -14,6 +14,9 @@ doctest = false
 test-support = ["culprit-evidence/test-support", "culprit-portable-roster/native-profile"]
 
 [dependencies]
+culprit-model = { path = "../culprit-model", default-features = false, features = ["native-profile"] }
+culprit-protocol = { path = "../culprit-protocol", default-features = false }
+culprit-check-kit = { path = "../culprit-check-kit", default-features = false }
 culprit-portable-roster = { path = "../culprit-portable-roster", default-features = false, features = ["plan-codecs"] }
 culprit-core.workspace = true
 culprit-plans.workspace = true

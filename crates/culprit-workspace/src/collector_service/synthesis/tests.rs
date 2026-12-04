@@ -72,11 +72,11 @@ async fn normal_host_installs_pure_analysis_without_source_routes_or_credentials
     let workspace = runtime.workspace(&workspace_path);
     let automatic = configured(&runtime, &workspace).unwrap();
     let path = directory.path().join("outbox");
-    let mut outbox = Outbox::create(&path, OutboxLimits::default()).unwrap();
+    let mut outbox = Outbox::create(crate::capture_fixture_roster(), &path, OutboxLimits::default()).unwrap();
     outbox.recover().await.unwrap();
     install(&mut outbox, &automatic, &CollectionCancellation::default()).await.unwrap();
     drop(outbox);
-    let mut reopened = Outbox::open(&path).unwrap();
+    let mut reopened = Outbox::open(crate::capture_fixture_roster(), &path).unwrap();
     reopened.recover().await.unwrap();
     install(&mut reopened, &automatic, &CollectionCancellation::default()).await.unwrap();
     let guard = OperationGuard::new(ANALYSIS_BUDGET.timeout).unwrap();

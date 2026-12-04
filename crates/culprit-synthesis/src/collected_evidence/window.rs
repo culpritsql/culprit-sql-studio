@@ -23,7 +23,7 @@ pub fn analyze_window(
 pub fn analyze_window_with(
     captures: &[&EvidenceCapture],
     window: &PublishedResourceWindow,
-    pipeline: &culprit_checks::Pipeline,
+    pipeline: &dyn crate::report_parts::ReportPartsBuilder,
     check: &dyn Fn() -> Result<()>,
 ) -> Result<CollectedQueryWindowAnalysis> {
     analyze_window_impl(captures, window, pipeline, &culprit_portable_roster::builtin_roster(), check)
@@ -32,7 +32,7 @@ pub fn analyze_window_with(
 pub fn analyze_window_with_in(
     captures: &[&EvidenceCapture],
     window: &PublishedResourceWindow,
-    pipeline: &culprit_checks::Pipeline,
+    pipeline: &dyn crate::report_parts::ReportPartsBuilder,
     roster: &Roster,
     check: &dyn Fn() -> Result<()>,
 ) -> Result<CollectedQueryWindowAnalysis> {
@@ -42,7 +42,7 @@ pub fn analyze_window_with_in(
 fn analyze_window_impl(
     captures: &[&EvidenceCapture],
     window: &PublishedResourceWindow,
-    pipeline: &culprit_checks::Pipeline,
+    pipeline: &dyn crate::report_parts::ReportPartsBuilder,
     roster: &Roster,
     check: &dyn Fn() -> Result<()>,
 ) -> Result<CollectedQueryWindowAnalysis> {
@@ -78,7 +78,7 @@ fn analyze_window_impl(
 fn analyze_originals(
     originals: &[&dyn OriginalProjection],
     window: &PublishedResourceWindow,
-    pipeline: &culprit_checks::Pipeline,
+    pipeline: &dyn crate::report_parts::ReportPartsBuilder,
     roster: &Roster,
     check: &dyn Fn() -> Result<()>,
 ) -> Result<CollectedQueryWindowAnalysis> {
@@ -172,7 +172,7 @@ struct Part<'a> {
 }
 fn section(
     parts: Vec<Part<'_>>,
-    pipeline: &culprit_checks::Pipeline,
+    pipeline: &dyn crate::report_parts::ReportPartsBuilder,
     roster: &Roster,
     check: &dyn Fn() -> Result<()>,
 ) -> Result<CollectedWindowSection> {

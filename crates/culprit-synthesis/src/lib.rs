@@ -1,5 +1,5 @@
 //! Pure retained-evidence, catalog, and incident synthesis without database drivers, collectors, or credentials.
-use culprit_core::{Error, telemetry::DeliveryProblem};
+use culprit_model::{Error, error_detail::DeliveryProblem};
 
 pub mod archived_advice;
 pub mod checks_synthesis;
@@ -8,6 +8,7 @@ pub mod collected_evidence;
 pub mod collected_resources;
 pub mod incident_history;
 pub mod operational_reports;
+pub mod report_parts;
 mod retained_access;
 
 pub use checks_synthesis::{BUILTIN_RULES_VERSION, ChecksSynthesizer};

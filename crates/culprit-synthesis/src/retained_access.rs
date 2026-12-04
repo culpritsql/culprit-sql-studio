@@ -1,5 +1,10 @@
 //! Bind retained interpretation to the authenticated original and the operation's roster.
-use culprit_core::{EngineId, Plan, PlanPolicy, ResolvedEngine, Result, Roster, Snapshot, telemetry::DeliveryProblem};
+use crate::report_parts::{ReportInput, ReportPartsBuilder};
+use culprit_check_kit::Contributions;
+use culprit_core::{Plan, Report, ResolvedReport, ResolvedSnapshot, Snapshot};
+use culprit_model::{
+    EngineId, EngineRefusal, PlanPolicy, ResolvedEngine, Result, Roster, error_detail::DeliveryProblem,
+};
 use culprit_plans::{PlanReadError, PlanReadStep, PlanSource};
 
 #[derive(Clone, Copy)]
@@ -9,7 +14,7 @@ pub(crate) enum RetainedAccess<'a> {
 
 impl<'a> RetainedAccess<'a> {
     pub(crate) fn resolve(roster: Option<&'a Roster>, id: EngineId) -> Result<Self> {
-        let roster = roster.ok_or(culprit_core::EngineRefusal::InvalidSource)?;
+        let roster = roster.ok_or(EngineRefusal::InvalidSource)?;
         Ok(Self::Admitted { roster, owner: roster.require(&id)? })
     }
 
@@ -31,11 +36,7 @@ impl<'a> RetainedAccess<'a> {
     }
 
     pub(crate) fn admitted_owner(self) -> Result<ResolvedEngine> {
-        self.owner().ok_or_else(|| culprit_core::EngineRefusal::InvalidSource.into())
-    }
-
-    pub(crate) fn archive_placeholder_sources(self) -> Result<&'static [&'static str]> {
-        Ok(culprit_core::native_spec(self.admitted_owner()?).archive_placeholder_sources())
+        self.owner().ok_or_else(|| EngineRefusal::InvalidSource.into())
     }
 
     pub(crate) fn roster(self) -> Option<&'a Roster> {
@@ -87,15 +88,58 @@ impl<'a> RetainedAccess<'a> {
         }
     }
 
-    pub(crate) fn run(self, pipeline: &culprit_checks::Pipeline, snapshot: Snapshot) -> Result<culprit_core::Report> {
+    pub(crate) fn run(self, builder: &dyn ReportPartsBuilder, snapshot: Snapshot) -> Result<Report> {
+        self.run_with_contributions(builder, snapshot, &Contributions::default())
+    }
+
+    pub(crate) fn run_with_contributions(
+        self,
+        builder: &dyn ReportPartsBuilder,
+        snapshot: Snapshot,
+        contributions: &Contributions,
+    ) -> Result<Report> {
         let Self::Admitted { roster, owner } = self;
-        pipeline.run_admitted(snapshot, roster, owner)
+        let owner = ResolvedSnapshot::open(&snapshot, roster, owner)?.engine();
+        culprit_model::OwnerVisitor::walk(contributions, &mut |id| *id == owner.id())
+            .map_err(|_| EngineRefusal::InvalidSource)?;
+        let database = snapshot.database_identity();
+        let id = snapshot.id.clone();
+        let taken_at = snapshot.taken_at.clone();
+        let report = builder.build(ReportInput { snapshot, roster, owner, contributions })?;
+        if report.snapshot.id != id
+            || report.snapshot.taken_at != taken_at
+            || report.snapshot.database_identity() != database
+        {
+            return Err(DeliveryProblem::Integrity.error());
+        }
+        ResolvedReport::resolve(&report, roster)?;
+        Ok(report)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_host_report_builder_cannot_substitute_a_different_observation() {
+        struct ReplaceId(culprit_checks::Pipeline);
+        impl ReportPartsBuilder for ReplaceId {
+            fn required_capabilities(&self, roster: &Roster) -> std::collections::BTreeSet<culprit_model::Capability> {
+                self.0.required_capabilities(roster)
+            }
+            fn build(&self, input: ReportInput<'_>) -> Result<Report> {
+                let mut report = self.0.build(input)?;
+                report.snapshot.id = "different-observation".into();
+                Ok(report)
+            }
+        }
+        let roster = culprit_portable_roster::builtin_roster();
+        let snapshot: Snapshot = serde_json::from_str(include_str!("../../../fixtures/sqlite-demo.json")).unwrap();
+        let access = RetainedAccess::resolve(Some(&roster), snapshot.server.engine.clone()).unwrap();
+        let error = access.run(&ReplaceId(culprit_checks::Pipeline::builtin()), snapshot).unwrap_err();
+        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+    }
 
     #[test]
     fn retained_reads_use_the_admitted_owner_format() {

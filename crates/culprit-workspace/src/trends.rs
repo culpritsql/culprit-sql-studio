@@ -16,6 +16,62 @@ use culprit_core::{
 };
 use serde::{Deserialize, Serialize};
 
+pub(crate) enum WorkloadPreparation<'a> {
+    Scan { previous: Option<&'a Snapshot> },
+    Replay,
+}
+
+impl WorkloadPreparation<'_> {
+    /// Prepare a minute-based timeline from caller-selected history. Leave native timelines and saved
+    /// evidence without comparable counters unchanged.
+    pub(crate) fn apply(self, snapshot: &mut Snapshot, history: impl FnOnce(&str) -> Vec<Counters>) {
+        if !snapshot.workload.as_ref().is_some_and(Workload::is_cumulative) {
+            return;
+        }
+        let evictions = evictions(snapshot);
+        match self {
+            Self::Scan { previous } => {
+                infer_window(snapshot, previous);
+                let history = history(&snapshot.taken_at);
+                if snapshot.workload.as_ref().is_some_and(|workload| workload.timeline.is_none()) {
+                    from_scans(snapshot, evictions, &history);
+                }
+                last_seen_from_scans(snapshot, &history);
+            }
+            Self::Replay => rebuild_timeline(snapshot, evictions, history),
+        }
+    }
+}
+
+fn rebuild_timeline(snapshot: &mut Snapshot, evictions: Option<f64>, history: impl FnOnce(&str) -> Vec<Counters>) {
+    let Some(workload) = snapshot
+        .workload
+        .as_mut()
+        .filter(|workload| workload.timeline.as_ref().is_none_or(|timeline| timeline.source == TimelineSource::Scans))
+    else {
+        return;
+    };
+    if workload.timeline.is_none() {
+        workload.history_inputs.retain(|reference| reference.purpose != culprit_core::BaselinePurpose::WorkloadTrend);
+        for query in &mut workload.queries {
+            query.trend = None;
+        }
+    }
+    let history = history(&snapshot.taken_at);
+    if history.is_empty() {
+        return;
+    }
+    let saved = workload.timeline.take();
+    let trends = workload.queries.iter_mut().map(|query| query.trend.take()).collect::<Vec<_>>();
+    from_scans(snapshot, evictions, &history);
+    if let Some(workload) = snapshot.workload.as_mut().filter(|workload| workload.timeline.is_none()) {
+        workload.timeline = saved;
+        for (query, trend) in workload.queries.iter_mut().zip(trends) {
+            query.trend = trend;
+        }
+    }
+}
+
 /// Scans older than this don't shape the trend.
 pub use culprit_checks::history_diff::HISTORY_DAYS;
 /// The heaviest queries get a trend line; the rest would only grow the report.
@@ -960,6 +1016,19 @@ mod tests {
         let mut alone = scan(unknown.clone(), "2026-10-11T00:00:00Z");
         infer_window(&mut alone, None);
         assert!(alone.workload.unwrap().window_unknown());
+    }
+
+    #[test]
+    fn replay_without_history_keeps_a_captured_scan_timeline_and_its_references() {
+        let w = workload("2026-10-10T00:00:00Z", vec![query("q", 300.0, 3.0)]);
+        let mut current = scan(w, "2026-10-11T00:00:00Z");
+        let before = scan(workload("2026-10-10T00:00:00Z", vec![query("q", 100.0, 1.0)]), "2026-10-10T01:00:00Z");
+        let history = vec![Counters::from_snapshot(&before).expect("fixture counters")];
+        WorkloadPreparation::Scan { previous: Some(&before) }.apply(&mut current, |_| history);
+        let prepared = serde_json::to_value(&current.workload).unwrap();
+        assert!(prepared["timeline"].is_object());
+        WorkloadPreparation::Replay.apply(&mut current, |_| vec![]);
+        assert_eq!(serde_json::to_value(&current.workload).unwrap(), prepared);
     }
 
     /// A PostgreSQL 13 workload whose totals started over since the scan before.

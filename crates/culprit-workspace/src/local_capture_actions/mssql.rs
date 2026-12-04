@@ -37,107 +37,6 @@ pub(super) fn capture_scan_evidence(captured: LocalCapturedAnalysis) -> Result<c
 }
 
 impl Workspace {
-    /// Reuse one exact authenticated Indexes original after the ordinary scan owner settles.
-    pub async fn scan_with_captured_indexed_views(
-        &self,
-        name: &str,
-        options: &SnapshotOptions,
-        query_log: Option<&Path>,
-        captured: crate::LocalSnapshotAnalysis,
-        observation: culprit_core::ProviderOperationObservation,
-    ) -> Result<culprit_core::ProviderCall<Box<Report>>> {
-        if captured.original().connection() != name
-            || captured.report().kind() != crate::LocalCaptureAnalysisKind::Mssql(MssqlCaptureAnalysis::IndexedViews)
-        {
-            return Err(DeliveryProblem::InvalidContract.error());
-        }
-        let evidence = crate::scan::CapturedScanEvidence::indexed_views(captured.into_read())?;
-        Box::pin(self.scan_observation(name, options, query_log, Some(evidence), observation))
-            .await
-            .map(crate::provider_reads::requested_call)
-    }
-    pub async fn scan_with_captured_numa_nodes(
-        &self,
-        name: &str,
-        options: &SnapshotOptions,
-        query_log: Option<&Path>,
-        captured: crate::LocalSnapshotAnalysis,
-        observation: culprit_core::ProviderOperationObservation,
-    ) -> Result<culprit_core::ProviderCall<Box<Report>>> {
-        if captured.original().connection() != name
-            || captured.report().kind()
-                != crate::LocalCaptureAnalysisKind::Mssql(MssqlCaptureAnalysis::InstanceResources)
-        {
-            return Err(DeliveryProblem::InvalidContract.error());
-        }
-        let evidence = crate::scan::CapturedScanEvidence::numa_nodes(captured.into_read())?;
-        Box::pin(self.scan_observation(name, options, query_log, Some(evidence), observation))
-            .await
-            .map(crate::provider_reads::requested_call)
-    }
-    /// Retain one authenticated catalog original after the ordinary scan settles, independently of current objects.
-    pub async fn scan_with_captured_index_configuration(
-        &self,
-        name: &str,
-        options: &SnapshotOptions,
-        query_log: Option<&Path>,
-        captured: crate::LocalSnapshotAnalysis,
-        observation: culprit_core::ProviderOperationObservation,
-    ) -> Result<culprit_core::ProviderCall<Box<Report>>> {
-        if captured.original().connection() != name
-            || captured.report().kind()
-                != crate::LocalCaptureAnalysisKind::Mssql(MssqlCaptureAnalysis::IndexConfiguration)
-        {
-            return Err(DeliveryProblem::InvalidContract.error());
-        }
-        let evidence = crate::scan::CapturedScanEvidence::index_configuration(captured.into_read())?;
-        Box::pin(self.scan_observation(name, options, query_log, Some(evidence), observation))
-            .await
-            .map(crate::provider_reads::requested_call)
-    }
-    /// Explicit original history stays separate from the later scan's database/member and workload.
-    pub async fn scan_with_captured_change_history(
-        &self,
-        name: &str,
-        options: &SnapshotOptions,
-        query_log: Option<&Path>,
-        captured: crate::LocalSnapshotAnalysis,
-        observation: culprit_core::ProviderOperationObservation,
-    ) -> Result<culprit_core::ProviderCall<Box<Report>>> {
-        if captured.original().connection() != name {
-            return Err(DeliveryProblem::InvalidContract.error());
-        }
-        let family = match captured.report().kind() {
-            crate::LocalCaptureAnalysisKind::Mssql(MssqlCaptureAnalysis::Cdc) => {
-                culprit_core::telemetry::MssqlChangeCaptureFamily::Cdc
-            }
-            crate::LocalCaptureAnalysisKind::Mssql(MssqlCaptureAnalysis::ChangeFeed) => {
-                culprit_core::telemetry::MssqlChangeCaptureFamily::ChangeFeed
-            }
-            _ => return Err(DeliveryProblem::InvalidContract.error()),
-        };
-        let evidence = crate::scan::CapturedScanEvidence::change_capture(family, captured.into_read())?;
-        Box::pin(self.scan_observation(name, options, query_log, Some(evidence), observation))
-            .await
-            .map(crate::provider_reads::requested_call)
-    }
-    /// An authenticated shared-pool original remains independent of the later scanned database.
-    pub async fn scan_with_captured_pool_settings(
-        &self,
-        name: &str,
-        options: &SnapshotOptions,
-        query_log: Option<&Path>,
-        captured: crate::LocalPoolSettings,
-        observation: culprit_core::ProviderOperationObservation,
-    ) -> Result<culprit_core::ProviderCall<Box<Report>>> {
-        if captured.connection() != name {
-            return Err(DeliveryProblem::InvalidContract.error());
-        }
-        let evidence = crate::scan::CapturedScanEvidence::pool_settings(captured.into_read())?;
-        Box::pin(self.scan_observation(name, options, query_log, Some(evidence), observation))
-            .await
-            .map(crate::provider_reads::requested_call)
-    }
     /// Retain one authenticated selected-database original after the normal scan owner settles. Its native
     /// database, member, role and clocks remain historical; the current scan establishes none of them.
     pub async fn scan_with_captured_database_performance_counters(
@@ -251,22 +150,6 @@ impl Workspace {
             return Err(DeliveryProblem::InvalidContract.error());
         }
         let evidence = crate::scan::CapturedScanEvidence::memory_clerks(captured.into_read())?;
-        Box::pin(self.scan_observation(name, options, query_log, Some(evidence), observation))
-            .await
-            .map(crate::provider_reads::requested_call)
-    }
-    pub async fn scan_with_captured_managed_instance_resources(
-        &self,
-        name: &str,
-        options: &SnapshotOptions,
-        query_log: Option<&Path>,
-        captured: crate::LocalManagedInstanceResources,
-        observation: culprit_core::ProviderOperationObservation,
-    ) -> Result<culprit_core::ProviderCall<Box<Report>>> {
-        if captured.connection() != name {
-            return Err(DeliveryProblem::InvalidContract.error());
-        }
-        let evidence = crate::scan::CapturedScanEvidence::managed_instance_resources(captured.into_read())?;
         Box::pin(self.scan_observation(name, options, query_log, Some(evidence), observation))
             .await
             .map(crate::provider_reads::requested_call)

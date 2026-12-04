@@ -227,7 +227,8 @@ async fn standard_configuration_enrolls_a_trusted_baseline_and_uses_the_actual_f
     let root = tempfile::tempdir().unwrap();
     let fixture = QualificationFixture::baseline(QualificationFixtureCase::Approve);
     let (config, _, workspace, native) = setup(root.path(), &fixture, true);
-    let mut outbox = Outbox::create(&root.path().join("outbox"), Default::default()).unwrap();
+    let mut outbox =
+        Outbox::create(crate::capture_fixture_roster(), &root.path().join("outbox"), Default::default()).unwrap();
     qualify(&workspace, &mut outbox, &fixture, "fixture").await;
     let plan = Enrollment::resolve(&workspace, &config).unwrap();
     assert_eq!(plan.summary.assigned_targets, 1);
@@ -279,7 +280,8 @@ async fn unqualified_and_missing_native_profile_intake_are_explicit_gaps_without
             plan.summary.gaps[0].reason,
             if intake { MonitoringGapReason::Unqualified } else { MonitoringGapReason::AdmissionUnsupported }
         );
-        let mut outbox = Outbox::create(&root.path().join("outbox"), Default::default()).unwrap();
+        let mut outbox =
+            Outbox::create(crate::capture_fixture_roster(), &root.path().join("outbox"), Default::default()).unwrap();
         qualify(&workspace, &mut outbox, &fixture, "fixture").await;
         let plan = Enrollment::resolve(&workspace, &config).unwrap();
         if intake {
@@ -298,7 +300,8 @@ async fn a_measured_catalog_copy_without_the_original_issued_binding_cannot_enro
     let root = tempfile::tempdir().unwrap();
     let fixture = QualificationFixture::baseline(QualificationFixtureCase::Approve);
     let (mut config, runtime, workspace, native) = setup(root.path(), &fixture, true);
-    let mut outbox = Outbox::create(&root.path().join("outbox"), Default::default()).unwrap();
+    let mut outbox =
+        Outbox::create(crate::capture_fixture_roster(), &root.path().join("outbox"), Default::default()).unwrap();
     qualify(&workspace, &mut outbox, &fixture, "fixture").await;
     let mut copied = fixture.clone();
     copied.recipe = workspace.telemetry_recipes("fixture").unwrap().remove(0);
@@ -326,7 +329,8 @@ async fn standard_enrollment_preserves_explicit_schedules_and_computes_a_feasibl
     let root = tempfile::tempdir().unwrap();
     let fixture = QualificationFixture::baseline(QualificationFixtureCase::Approve);
     let (mut config, _, workspace, _) = setup(root.path(), &fixture, true);
-    let mut outbox = Outbox::create(&root.path().join("outbox"), Default::default()).unwrap();
+    let mut outbox =
+        Outbox::create(crate::capture_fixture_roster(), &root.path().join("outbox"), Default::default()).unwrap();
     qualify(&workspace, &mut outbox, &fixture, "fixture").await;
     let explicit = FleetSchedule {
         id: "explicit-settings".into(),
@@ -362,7 +366,8 @@ async fn the_same_proved_native_member_cannot_spend_independent_configured_admis
             ..Default::default()
         })
         .unwrap();
-    let mut outbox = Outbox::create(&root.path().join("outbox"), Default::default()).unwrap();
+    let mut outbox =
+        Outbox::create(crate::capture_fixture_roster(), &root.path().join("outbox"), Default::default()).unwrap();
     qualify(&workspace, &mut outbox, &fixture, "fixture").await;
     qualify(&workspace, &mut outbox, &fixture, "peer").await;
     let mut peer = config.inventory.targets[0].clone();
@@ -382,7 +387,8 @@ async fn revoked_or_retired_original_approval_cannot_dispatch_an_enrolled_profil
     let root = tempfile::tempdir().unwrap();
     let fixture = QualificationFixture::baseline(QualificationFixtureCase::Approve);
     let (config, _, workspace, native) = setup(root.path(), &fixture, true);
-    let mut outbox = Outbox::create(&root.path().join("outbox"), Default::default()).unwrap();
+    let mut outbox =
+        Outbox::create(crate::capture_fixture_roster(), &root.path().join("outbox"), Default::default()).unwrap();
     qualify(&workspace, &mut outbox, &fixture, "fixture").await;
     let plan = Enrollment::resolve(&workspace, &config).unwrap();
     workspace.revoke_recipe_qualification("fixture", &fixture.recipe.id, &outbox.delivery()).await.unwrap();
@@ -408,7 +414,8 @@ async fn native_unknown_role_and_changed_process_refuse_before_source_queries_an
         let root = tempfile::tempdir().unwrap();
         let fixture = QualificationFixture::baseline(QualificationFixtureCase::Approve);
         let (config, _, workspace, native) = setup(root.path(), &fixture, true);
-        let mut outbox = Outbox::create(&root.path().join("outbox"), Default::default()).unwrap();
+        let mut outbox =
+            Outbox::create(crate::capture_fixture_roster(), &root.path().join("outbox"), Default::default()).unwrap();
         qualify(&workspace, &mut outbox, &fixture, "fixture").await;
         let plan = Enrollment::resolve(&workspace, &config).unwrap();
         if role {
@@ -439,7 +446,8 @@ async fn unconfirmed_profile_shutdown_fences_future_work_and_cancelled_start_ope
     let root = tempfile::tempdir().unwrap();
     let fixture = QualificationFixture::baseline(QualificationFixtureCase::Approve);
     let (config, _, workspace, native) = setup(root.path(), &fixture, true);
-    let mut outbox = Outbox::create(&root.path().join("outbox"), Default::default()).unwrap();
+    let mut outbox =
+        Outbox::create(crate::capture_fixture_roster(), &root.path().join("outbox"), Default::default()).unwrap();
     qualify(&workspace, &mut outbox, &fixture, "fixture").await;
     let plan = Enrollment::resolve(&workspace, &config).unwrap();
     let cancellation = CollectionCancellation::default();
@@ -497,7 +505,8 @@ async fn revocation_between_source_calls_withholds_new_work_but_keeps_the_origin
     let root = tempfile::tempdir().unwrap();
     let fixture = QualificationFixture::baseline(QualificationFixtureCase::Approve);
     let (config, _, workspace, native) = setup(root.path(), &fixture, true);
-    let mut outbox = Outbox::create(&root.path().join("outbox"), Default::default()).unwrap();
+    let mut outbox =
+        Outbox::create(crate::capture_fixture_roster(), &root.path().join("outbox"), Default::default()).unwrap();
     qualify(&workspace, &mut outbox, &fixture, "fixture").await;
     let plan = Enrollment::resolve(&workspace, &config).unwrap();
     let profile = plan.profiles.values().next().unwrap();
@@ -524,7 +533,8 @@ async fn caller_created_liveness_cannot_resurrect_an_approval_after_its_original
     let root = tempfile::tempdir().unwrap();
     let fixture = QualificationFixture::baseline(QualificationFixtureCase::Approve);
     let (config, _, workspace, native) = setup(root.path(), &fixture, true);
-    let mut outbox = Outbox::create(&root.path().join("outbox"), Default::default()).unwrap();
+    let mut outbox =
+        Outbox::create(crate::capture_fixture_roster(), &root.path().join("outbox"), Default::default()).unwrap();
     qualify(&workspace, &mut outbox, &fixture, "fixture").await;
     let plan = Enrollment::resolve(&workspace, &config).unwrap();
     let original = plan.profiles.values().next().unwrap();
@@ -578,7 +588,7 @@ async fn a_genuine_activity_collection_can_be_issued_restored_and_enrolled_witho
     let fixture = QualificationFixture::baseline_activity(QualificationFixtureCase::Approve);
     let (config, runtime, workspace, native) = setup(root.path(), &fixture, true);
     let path = root.path().join("outbox");
-    let mut outbox = Outbox::create(&path, Default::default()).unwrap();
+    let mut outbox = Outbox::create(crate::capture_fixture_roster(), &path, Default::default()).unwrap();
     qualify(&workspace, &mut outbox, &fixture, "fixture").await;
     let bindings =
         outbox.delivery().issued_qualifications(Default::default(), &CollectionCancellation::default()).await.unwrap();

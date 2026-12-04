@@ -24,6 +24,10 @@ struct Reader {
 }
 #[async_trait::async_trait]
 impl SourceFactory for Baseline {
+    fn capture_admission(&self) -> std::sync::Arc<dyn culprit_collector::capture::CaptureAdmission> {
+        crate::capture_fixture_roster()
+    }
+
     async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
         Ok(Box::new(FrozenSource::new(Reader { baseline: self.clone(), queries: 0 }, request)?))
     }
@@ -63,7 +67,7 @@ async fn retained_parent_for_route(
     member: Option<SharedResourceIdentity>,
     binding: Option<culprit_collector::outbox::CaptureRoute<'_>>,
 ) -> (Outbox, ActivityWaitFocus, Arc<AtomicU32>) {
-    let mut outbox = Outbox::create(path, OutboxLimits::default()).unwrap();
+    let mut outbox = Outbox::create(crate::capture_fixture_roster(), path, OutboxLimits::default()).unwrap();
     outbox.recover().await.unwrap();
     let (mut source, _) = activity_evidence_cases().remove(0);
     let SourceObservation::Activity { snapshot, header: None, scope: None } = &mut source.observation else { panic!() };

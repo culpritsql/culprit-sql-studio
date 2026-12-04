@@ -357,7 +357,8 @@ impl ProviderRegistration {
     }
 
     pub(crate) fn open(&self, spec: &ConnectionSpec) -> Result<Box<dyn Provider>> {
-        (self.factory)(spec, culprit_core::ProviderReadContext::unobserved())
+        let owner = crate::registry::engine(spec)?;
+        self.open_for_owner(spec, culprit_core::ProviderReadContext::unobserved(), owner)
     }
 
     pub(crate) fn open_unobserved_in(
@@ -366,8 +367,22 @@ impl ProviderRegistration {
     ) -> Result<Box<dyn Provider>> {
         let context =
             culprit_core::ProviderReadContext::unobserved().with_admitted_template_grammar(connection.engine());
-        (self.factory)(connection.wire(), context)
+        self.open_for_owner(connection.wire(), context, &connection.engine().id())
     }
+
+    fn open_for_owner(
+        &self,
+        spec: &ConnectionSpec,
+        context: culprit_core::ProviderReadContext,
+        owner: &culprit_core::EngineId,
+    ) -> Result<Box<dyn Provider>> {
+        let provider = (self.factory)(spec, context)?;
+        if provider.engine().id() != *owner {
+            return Err(culprit_core::EngineRefusal::InvalidSource.into());
+        }
+        Ok(provider)
+    }
+
     pub(crate) fn open_observed(
         &self,
         spec: &ConnectionSpec,
@@ -399,8 +414,9 @@ impl ProviderRegistration {
                     culprit_core::t!("engine.registry.deferred_native_required"),
                 ));
             }
-            observation.bind_engine(crate::registry::engine(spec)?.clone());
-            (self.factory)(spec, context)
+            let owner = crate::registry::engine(spec)?;
+            observation.bind_engine(owner.clone());
+            self.open_for_owner(spec, context, owner)
         })();
         span.finish(&result);
         result

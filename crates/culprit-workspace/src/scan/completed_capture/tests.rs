@@ -37,7 +37,8 @@ fn input<'a>(
 #[test]
 fn all_conflicts_are_refused_before_the_selected_original_count_limit() {
     let home = tempfile::tempdir().unwrap();
-    let outbox = Outbox::create(&home.path().join("outbox"), Default::default()).unwrap();
+    let outbox =
+        Outbox::create(crate::capture_fixture_roster(), &home.path().join("outbox"), Default::default()).unwrap();
     let delivery = outbox.delivery();
     let first = attempt("first", "a");
     let conflict = attempt("first", "b");
@@ -52,7 +53,8 @@ fn all_conflicts_are_refused_before_the_selected_original_count_limit() {
 #[test]
 fn exact_repeated_claims_remain_valid_but_unknown_attestation_and_cancellation_do_not() {
     let home = tempfile::tempdir().unwrap();
-    let outbox = Outbox::create(&home.path().join("outbox"), Default::default()).unwrap();
+    let outbox =
+        Outbox::create(crate::capture_fixture_roster(), &home.path().join("outbox"), Default::default()).unwrap();
     let delivery = outbox.delivery();
     let first = attempt("first", "a");
     let mut absent = first.clone();
@@ -87,7 +89,8 @@ fn exact_shared_row_byte_boundary_is_paid_once_and_cannot_be_renewed_for_another
 #[test]
 fn each_original_only_tightens_the_one_action_allowance_and_deadline() {
     let home = tempfile::tempdir().unwrap();
-    let outbox = Outbox::create(&home.path().join("outbox"), Default::default()).unwrap();
+    let outbox =
+        Outbox::create(crate::capture_fixture_roster(), &home.path().join("outbox"), Default::default()).unwrap();
     let delivery = outbox.delivery();
     let first = attempt("first", "a");
     let cancellation = CollectionCancellation::default();

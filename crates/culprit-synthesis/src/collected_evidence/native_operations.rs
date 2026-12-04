@@ -1,9 +1,25 @@
 //! Native projections of a sealed operational capture for snapshot analysis, finding references and archive windows.
-use culprit_core::{DerivedQuery, Finding, Result, Snapshot, WindowTelemetry, telemetry::*};
+use culprit_check_kit::Contributions;
+use culprit_core::{
+    DerivedQuery, Finding, LocalCaptureAnalysisKind, LocalSnapshotReport, Snapshot, WindowTelemetry, telemetry::*,
+};
 use culprit_evidence::{analytical::evidence::EvidenceCapture, original_projection::OriginalProjection};
+use culprit_model::{Engine, EngineId, Result, SourceId};
+use culprit_protocol::TelemetryStream;
 mod clickhouse;
 
-pub trait OperationalProjection {
+pub trait OperationalProjection: Send + Sync {
+    fn contributions(&self, _read: &CapturedOperationalRead) -> Result<Contributions> {
+        Ok(Contributions::default())
+    }
+    fn local_report(
+        &self,
+        _kind: LocalCaptureAnalysisKind,
+        _read: &CapturedOperationalRead,
+        _owner: Engine,
+    ) -> Result<Option<LocalSnapshotReport>> {
+        Ok(None)
+    }
     fn populate(&self, read: &CapturedOperationalRead, snapshot: &mut Snapshot) -> Result<()>;
     fn includes(&self, row: &TelemetryRecord, finding: &Finding) -> bool;
     fn representative(&self, original: &dyn OriginalProjection, finding: &Finding) -> Result<Option<DerivedQuery>>;
@@ -13,6 +29,51 @@ pub trait OperationalProjection {
         original: DiagnosticCaptureRef,
         window: &mut WindowTelemetry,
     ) -> Result<()>;
+}
+
+/// The existing original-capture identity selects one meaning. No field is added to the capture.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MeaningKey {
+    pub owner: EngineId,
+    pub stream: TelemetryStream,
+    pub dataset: String,
+    pub source: SourceId,
+}
+
+impl MeaningKey {
+    fn for_description(source: &CollectionDescription) -> Result<Option<Self>> {
+        let Some(snapshot) = source.observation.snapshot() else { return Ok(None) };
+        Ok(Some(Self {
+            owner: source.target.engine(),
+            stream: snapshot.dataset.stream(),
+            dataset: snapshot.dataset.qualified_name()?,
+            source: SourceId::parse(&source.source)?,
+        }))
+    }
+}
+
+/// The host builds the registry from its installed owner declarations before issuing any analysis.
+#[derive(Default)]
+pub struct NativeMeaning {
+    entries: Vec<(MeaningKey, std::sync::Arc<dyn OperationalProjection>)>,
+}
+
+impl NativeMeaning {
+    pub fn register(&mut self, key: MeaningKey, meaning: std::sync::Arc<dyn OperationalProjection>) -> Result<()> {
+        if self.entries.iter().any(|(registered, _)| *registered == key) {
+            return Err(DeliveryProblem::Conflict.error());
+        }
+        self.entries.push((key, meaning));
+        Ok(())
+    }
+
+    pub(crate) fn for_original(&self, source: &CollectionDescription) -> Result<Option<&dyn OperationalProjection>> {
+        if self.entries.is_empty() {
+            return Ok(None);
+        }
+        let Some(key) = MeaningKey::for_description(source)? else { return Ok(None) };
+        Ok(self.entries.iter().find(|(registered, _)| *registered == key).map(|(_, meaning)| meaning.as_ref()))
+    }
 }
 
 pub fn for_source(source: &CollectionDescription) -> Option<&'static dyn OperationalProjection> {

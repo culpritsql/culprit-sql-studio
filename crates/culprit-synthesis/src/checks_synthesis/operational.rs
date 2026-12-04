@@ -11,20 +11,23 @@ pub(super) fn supports(original: &dyn OriginalProjection) -> bool {
 pub(super) fn findings(
     primary: &dyn OriginalProjection,
     description: &DerivedDiagnosisDescription,
-    pipeline: &culprit_checks::Pipeline,
+    pipeline: &dyn crate::report_parts::ReportPartsBuilder,
     catalogs: &CatalogContext,
     engine: RetainedAccess<'_>,
     budget: &mut OutputBudget,
+    meaning: Option<&dyn crate::collected_evidence::native_operations::OperationalProjection>,
 ) -> Result<queries::FindingProjection> {
     let analysis = match engine {
         RetainedAccess::Admitted { roster, owner } => {
-            crate::collected_evidence::analyze_operational_original_in(primary, catalogs, pipeline, roster, owner)?
+            crate::collected_evidence::analyze_operational_original_registered(
+                primary, catalogs, pipeline, roster, owner, meaning,
+            )?
         }
     };
     let mut evaluations = evaluation::Evaluations::new();
     evaluations.add_operational(&analysis, 0, catalogs.inputs(), engine.admitted_owner()?)?;
     let database = primary.source().target.database().map(IncidentDatabaseSelector::from_route).transpose()?;
-    let native = crate::collected_evidence::native_operations::for_source(primary.source());
+    let native = meaning.or_else(|| crate::collected_evidence::native_operations::for_source(primary.source()));
     let mut findings = finding_rows::FindingRows::new();
     for finding in &analysis.report.findings {
         let inputs = references(primary, finding, native)?;

@@ -1080,6 +1080,32 @@ async fn scan_does_not_open_a_replacement_while_queued() {
 }
 
 #[tokio::test]
+async fn a_queued_saved_read_cannot_open_an_alias_replacement() {
+    let home = tempfile::tempdir().unwrap();
+    let state = Arc::new(State::default());
+    let ws = configured(home.path(), &state);
+    let permit = ws.source_gate.acquire().await.unwrap();
+    let entered = Arc::new(tokio::sync::Notify::new());
+    BEFORE_SOURCE_GATE.set(Some(entered.clone()));
+    let connections = ws.connection_service();
+    let mut reading = Box::pin(tokio::time::timeout(
+        std::time::Duration::from_secs(60),
+        connections.observed_provider_in("pilot", ws.roster()),
+    ));
+    tokio::select! {
+        _ = entered.notified() => {}
+        _ = &mut reading => panic!("read did not reach the held source gate"),
+    }
+    ws.remove_connection("pilot").unwrap().report_retirement.unwrap();
+    add_pilot(&ws);
+    drop(permit);
+    let error = reading.await.expect("read did not settle").err().expect("replacement was opened");
+    assert_same_refusal(error, &crate::store::connection_not_found("pilot"), "queued saved read");
+    assert_eq!(state.factories.load(Ordering::SeqCst), 0);
+    assert!(!ws.collection_admission_status().await.unwrap().source_quiescence_required);
+}
+
+#[tokio::test]
 async fn a_scoped_scan_held_at_the_source_gate_cannot_start_after_revocation() {
     let home = tempfile::tempdir().unwrap();
     let state = Arc::new(State::default());

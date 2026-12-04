@@ -106,3 +106,50 @@ fn invalid_catalogs_and_missing_routes_fail_without_native_factory_calls() {
     assert_eq!(workspace.telemetry_recipes("missing").unwrap_err().code, ErrorCode::NotFound);
     assert_eq!(calls.load(Ordering::SeqCst), 0);
 }
+
+#[tokio::test]
+async fn a_registration_cannot_open_another_owner_in_its_slot() {
+    struct WrongOwner(culprit_core::Engine);
+
+    #[async_trait::async_trait]
+    impl Provider for WrongOwner {
+        fn engine(&self) -> culprit_core::Engine {
+            self.0
+        }
+        async fn probe(&self) -> Result<culprit_core::ServerInfo> {
+            panic!("foreign provider was opened")
+        }
+        async fn snapshot(&self, _: &str, _: &culprit_core::SnapshotOptions) -> Result<culprit_core::Snapshot> {
+            panic!("foreign provider was opened")
+        }
+        async fn explain(&self, _: &str, _: culprit_core::ExplainMode) -> Result<culprit_core::Plan> {
+            panic!("foreign provider was opened")
+        }
+        async fn live(&self) -> Result<culprit_core::LiveState> {
+            panic!("foreign provider was opened")
+        }
+        async fn run(&self, _: &str, _: usize) -> Result<culprit_core::ResultSet> {
+            panic!("foreign provider was opened")
+        }
+    }
+
+    let tmp = tempfile::tempdir().unwrap();
+    let roster = Arc::new(culprit_portable_roster::builtin_roster());
+    let other = roster.require(&engine_ids::MYSQL).unwrap();
+    let registration = ProviderRegistration::new(
+        Arc::new(move |_, _| Ok(Box::new(WrongOwner(other)))),
+        crate::ProviderConstructionPolicy::DeferredNativeWork,
+        vec![],
+    )
+    .unwrap();
+    let workspace = Workspace::open_in(tmp.path(), roster).with_provider(engine_ids::POSTGRES, registration);
+    saved(&workspace, engine_ids::POSTGRES);
+    let error = workspace
+        .connection_service()
+        .observed_provider_in("metadata", workspace.roster())
+        .await
+        .err()
+        .expect("owner mismatch");
+    assert_eq!(error.message, culprit_core::t!("collection.invalid_source"));
+    assert!(!workspace.collection_admission_status().await.unwrap().source_quiescence_required);
+}

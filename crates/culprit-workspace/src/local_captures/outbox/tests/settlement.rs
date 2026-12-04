@@ -239,7 +239,7 @@ async fn assert_settlement(analysis: LocalCaptureAnalysisKind, exit: Exit) {
 
     // This is the same exclusive directory acquisition the queued production reader performs next. The old
     // closure-local permit woke it while the preceding worker/async Outbox still held this exact owner.lock.
-    let reopened = Outbox::open(&fixture.directory);
+    let reopened = Outbox::open(crate::capture_fixture_roster(), &fixture.directory);
     let unlocked = reopened.is_ok();
     drop(reopened);
     release_waiter.send(()).expect("the permit waker did not survive the ownership check");

@@ -65,7 +65,8 @@ async fn live_issuance_changes_only_the_original_saved_connection_and_restart_re
     let ws = workspace(root.path(), &fixture, true);
     saved(&ws, "measured");
     saved(&ws, "same-engine");
-    let mut outbox = Outbox::create(&root.path().join("outbox"), Default::default()).unwrap();
+    let mut outbox =
+        Outbox::create(crate::capture_fixture_roster(), &root.path().join("outbox"), Default::default()).unwrap();
     let before = ws.connection_service().saved_route("measured").unwrap();
     install(&ws, &mut outbox, &fixture).await;
     assert!(fixture.closed());
@@ -97,7 +98,7 @@ async fn live_issuance_changes_only_the_original_saved_connection_and_restart_re
     drop(outbox);
     let ws = workspace(root.path(), &fixture, true);
     assert!(!measured(&ws, "measured"), "a fresh workspace never trusts serialized receipts as an installed cache");
-    let mut outbox = Outbox::open(&root.path().join("outbox")).unwrap();
+    let mut outbox = Outbox::open(crate::capture_fixture_roster(), &root.path().join("outbox")).unwrap();
     outbox.recover().await.unwrap();
     ws.restore_qualifications(&outbox.delivery(), Default::default(), &CollectionCancellation::default())
         .await
@@ -114,7 +115,8 @@ async fn revoke_between_verified_restore_and_cache_publish_fences_the_old_route_
     let fixture = QualificationFixture::new(QualificationFixtureCase::Approve);
     let ws = workspace(root.path(), &fixture, true);
     saved(&ws, "measured");
-    let mut outbox = Outbox::create(&root.path().join("outbox"), Default::default()).unwrap();
+    let mut outbox =
+        Outbox::create(crate::capture_fixture_roster(), &root.path().join("outbox"), Default::default()).unwrap();
     install(&ws, &mut outbox, &fixture).await;
     let ready = ws
         .read_qualification_bindings(&outbox.delivery(), Default::default(), &CollectionCancellation::default())
@@ -138,7 +140,8 @@ async fn changed_saved_route_or_selected_component_cannot_borrow_another_native_
     let fixture = QualificationFixture::new(QualificationFixtureCase::Approve);
     let ws = workspace(root.path(), &fixture, true);
     saved(&ws, "measured");
-    let mut outbox = Outbox::create(&root.path().join("outbox"), Default::default()).unwrap();
+    let mut outbox =
+        Outbox::create(crate::capture_fixture_roster(), &root.path().join("outbox"), Default::default()).unwrap();
     install(&ws, &mut outbox, &fixture).await;
     let original = ws.store.get("measured").unwrap();
     let mut stored = original.clone();
@@ -173,7 +176,8 @@ async fn removed_or_renamed_connections_still_allow_inspection_and_revoke_withou
     let fixture = QualificationFixture::new(QualificationFixtureCase::Approve);
     let ws = workspace(root.path(), &fixture, true);
     saved(&ws, "measured");
-    let mut outbox = Outbox::create(&root.path().join("outbox"), Default::default()).unwrap();
+    let mut outbox =
+        Outbox::create(crate::capture_fixture_roster(), &root.path().join("outbox"), Default::default()).unwrap();
     install(&ws, &mut outbox, &fixture).await;
     ws.rename_connection("measured", "renamed").unwrap();
     assert!(!measured(&ws, "renamed"));
@@ -199,7 +203,8 @@ async fn trusted_issuer_without_an_independent_native_acceptance_policy_cannot_i
     let fixture = QualificationFixture::new(QualificationFixtureCase::Approve);
     let ws = workspace(root.path(), &fixture, false);
     saved(&ws, "measured");
-    let mut outbox = Outbox::create(&root.path().join("outbox"), Default::default()).unwrap();
+    let mut outbox =
+        Outbox::create(crate::capture_fixture_roster(), &root.path().join("outbox"), Default::default()).unwrap();
     assert!(
         ws.qualify_recipe(
             "measured",
@@ -227,7 +232,8 @@ async fn unconfirmed_qualification_preserves_durable_source_debt_and_cannot_disp
     let fixture = QualificationFixture::new(QualificationFixtureCase::Unconfirmed);
     let ws = workspace(root.path(), &fixture, true);
     saved(&ws, "measured");
-    let mut outbox = Outbox::create(&root.path().join("outbox"), Default::default()).unwrap();
+    let mut outbox =
+        Outbox::create(crate::capture_fixture_roster(), &root.path().join("outbox"), Default::default()).unwrap();
     let summary = ws
         .qualify_recipe(
             "measured",
@@ -263,7 +269,8 @@ async fn corrupted_original_or_cancelled_restore_withholds_the_complete_cache_wi
     let fixture = QualificationFixture::new(QualificationFixtureCase::Approve);
     let ws = workspace(root.path(), &fixture, true);
     saved(&ws, "measured");
-    let mut outbox = Outbox::create(&root.path().join("outbox"), Default::default()).unwrap();
+    let mut outbox =
+        Outbox::create(crate::capture_fixture_roster(), &root.path().join("outbox"), Default::default()).unwrap();
     install(&ws, &mut outbox, &fixture).await;
     let cancellation = CollectionCancellation::default();
     cancellation.cancel();
@@ -340,7 +347,8 @@ async fn measured_profile_refuses_tls_hardening_after_profile_validation() {
             .with_provider(engine_ids::MSSQL, registration),
     );
     with_explicit_optional_tls(&ws);
-    let mut outbox = Outbox::create(&root.path().join("outbox"), Default::default()).unwrap();
+    let mut outbox =
+        Outbox::create(crate::capture_fixture_roster(), &root.path().join("outbox"), Default::default()).unwrap();
     install(&ws, &mut outbox, &fixture).await;
     let connections = ws.connection_service();
     let RecipeAdmission::Measured(receipt) = &ws.telemetry_recipes("measured").unwrap()[0].admission else {
@@ -370,7 +378,8 @@ async fn qualification_restore_skips_a_receipt_when_tls_hardens_after_the_route_
     let fixture = QualificationFixture::new(QualificationFixtureCase::Approve);
     let ws = std::rc::Rc::new(workspace(root.path(), &fixture, true));
     with_explicit_optional_tls(&ws);
-    let mut outbox = Outbox::create(&root.path().join("outbox"), Default::default()).unwrap();
+    let mut outbox =
+        Outbox::create(crate::capture_fixture_roster(), &root.path().join("outbox"), Default::default()).unwrap();
     install(&ws, &mut outbox, &fixture).await;
     ws.qualification_bindings.replace(vec![]).unwrap();
     harden_tls_on_next_snapshot(&ws);

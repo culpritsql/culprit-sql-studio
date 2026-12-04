@@ -106,11 +106,11 @@ impl<'a> ReportSelection<'a> {
     }
 }
 
-pub(crate) struct Reports<'a> {
-    pub paths: &'a Paths,
-    pub store: &'a crate::store::Store,
-    pub roster: &'a Arc<culprit_core::Roster>,
-    pub checks: &'a [Arc<dyn Check>],
+pub struct Reports<'a> {
+    pub(crate) paths: &'a Paths,
+    pub(crate) store: &'a crate::store::Store,
+    pub(crate) roster: &'a Arc<culprit_core::Roster>,
+    pub(crate) checks: &'a [Arc<dyn Check>],
 }
 
 impl Reports<'_> {
@@ -171,7 +171,7 @@ impl Reports<'_> {
     /// reads is what a scan taken now would say about the same data.
     /// The newest saved report, or the newest one scanned with a window of `window_minutes` when given, read the way a
     /// scan taken now would read the same data ([`crate::Workspace::analyze_file`]).
-    pub(crate) fn latest_report(&self, name: &str, window_minutes: Option<u32>) -> Result<Option<Report>> {
+    pub fn latest_report(&self, name: &str, window_minutes: Option<u32>) -> Result<Option<Report>> {
         self.latest_population_report(name, window_minutes, None)
     }
 
@@ -462,7 +462,7 @@ impl Reports<'_> {
 
     /// The index advisor's plan for a connection, from its latest saved report re-checked with the current checks (so
     /// advice from an older report still links to today's findings).
-    pub(crate) fn index_advice(&self, name: &str) -> Result<culprit_core::IndexAdvice> {
+    pub fn index_advice(&self, name: &str) -> Result<culprit_core::IndexAdvice> {
         let report = self.latest_report(name, None)?.ok_or_else(|| no_saved_report(name))?;
         let (engine, plans) = self.view_scope(&report)?;
         culprit_checks::index_advice_in(&report, engine, plans)
@@ -486,7 +486,7 @@ impl Reports<'_> {
         culprit_checks::index_advice_in(&report, engine, plans)
     }
 
-    pub(crate) fn report_at(&self, name: &str, report_id: &str) -> Result<Report> {
+    pub fn report_at(&self, name: &str, report_id: &str) -> Result<Report> {
         self.report_at_in(&self.try_reports_dir(name)?, name, report_id)
     }
 

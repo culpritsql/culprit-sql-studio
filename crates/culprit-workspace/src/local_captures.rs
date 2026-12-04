@@ -269,9 +269,6 @@ impl LocalQueryWaitFragments {
     pub fn bytes_read(&self) -> u64 {
         self.bytes_read
     }
-    pub(crate) fn into_read(self) -> Box<culprit_core::telemetry::CapturedQueryHistoryRead> {
-        self.read
-    }
 }
 
 #[derive(Debug)]
@@ -293,9 +290,6 @@ impl LocalRuntimeFragments {
     }
     pub fn bytes_read(&self) -> u64 {
         self.bytes_read
-    }
-    pub(crate) fn into_read(self) -> Box<culprit_core::telemetry::CapturedQueryHistoryRead> {
-        self.read
     }
 }
 

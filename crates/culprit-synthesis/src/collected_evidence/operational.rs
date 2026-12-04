@@ -26,7 +26,7 @@ pub fn supports_operational(original: &dyn OriginalProjection) -> bool {
 pub fn analyze_operational_original(
     original: &dyn OriginalProjection,
     catalogs: &catalogs::CatalogContext,
-    pipeline: &culprit_checks::Pipeline,
+    pipeline: &dyn crate::report_parts::ReportPartsBuilder,
 ) -> Result<RetainedOperationalAnalysis> {
     let roster = culprit_portable_roster::builtin_roster();
     let owner = roster.require(&original.source().target.engine())?;
@@ -36,22 +36,27 @@ pub fn analyze_operational_original(
 pub fn analyze_operational_original_in(
     original: &dyn OriginalProjection,
     catalogs: &catalogs::CatalogContext,
-    pipeline: &culprit_checks::Pipeline,
+    pipeline: &dyn crate::report_parts::ReportPartsBuilder,
     roster: &Roster,
     owner: culprit_core::ResolvedEngine,
 ) -> Result<RetainedOperationalAnalysis> {
-    analyze_operational_original_impl(original, catalogs, pipeline, Some((roster, owner)))
+    analyze_operational_original_registered(original, catalogs, pipeline, roster, owner, None)
 }
 
-fn analyze_operational_original_impl(
+pub(crate) fn analyze_operational_original_registered(
     original: &dyn OriginalProjection,
     catalogs: &catalogs::CatalogContext,
-    pipeline: &culprit_checks::Pipeline,
-    scoped: Option<(&Roster, culprit_core::ResolvedEngine)>,
+    pipeline: &dyn crate::report_parts::ReportPartsBuilder,
+    roster: &Roster,
+    owner: culprit_core::ResolvedEngine,
+    meaning: Option<&dyn super::native_operations::OperationalProjection>,
 ) -> Result<RetainedOperationalAnalysis> {
     let source = original.source();
     let database = source.target.database().ok_or_else(|| locate_error!(invalid()))?.clone();
-    if !supports_operational(original) || !source.partition_is_consistent() || !original.original().is_valid() {
+    if (meaning.is_none() && !supports_operational(original))
+        || !source.partition_is_consistent()
+        || !original.original().is_valid()
+    {
         return Err(locate_error!(invalid()));
     }
     let taken_at = if let Some(header) = source.observation.snapshot() {
@@ -64,13 +69,15 @@ fn analyze_operational_original_impl(
     } else {
         return Err(locate_error!(invalid()));
     };
-    if scoped.is_some() {
-        catalogs.require_primary(original)?;
+    catalogs.require_primary(original)?;
+    let records = || original.records().iter().map(|record| record.row());
+    if meaning.is_some() {
+        culprit_evidence::original_projection::validate_native_records(source, records())?;
     }
-    let engine = match scoped {
-        Some((roster, owner)) => RetainedAccess::bind(roster, owner, source.target.engine())?,
-        None => return Err(culprit_core::EngineRefusal::InvalidSource.into()),
-    };
+    let engine = RetainedAccess::bind(roster, owner, source.target.engine())?;
+    if meaning.is_some() {
+        culprit_evidence::original_projection::admit_records_in(source, records(), roster)?;
+    }
     let mut limitations = vec![
         limit(None, CollectedAnalysisLimit::MissingCurrentServerMetadata),
         limit(None, CollectedAnalysisLimit::MissingSchema),
@@ -91,7 +98,18 @@ fn analyze_operational_original_impl(
         limitations.retain(|limitation| limitation.reason != CollectedAnalysisLimit::MissingSettings);
     }
 
-    if let Some(header) = source.observation.snapshot() {
+    let mut contributions = culprit_check_kit::Contributions::default();
+    if let Some(projection) = meaning {
+        let read = original.operational_read()?;
+        let identity = snapshot.database_identity();
+        let id = snapshot.id.clone();
+        let taken_at = snapshot.taken_at.clone();
+        populate_projection(projection, &read, &mut snapshot)?;
+        if snapshot.database_identity() != identity || snapshot.id != id || snapshot.taken_at != taken_at {
+            return Err(locate_error!(invalid()));
+        }
+        contributions = projection.contributions(&read)?;
+    } else if let Some(header) = source.observation.snapshot() {
         match header.dataset {
             SnapshotDataset::Operational => populate_operational(original, &mut snapshot)?,
             SnapshotDataset::Cleanup => populate_cleanup(original, &mut snapshot)?,
@@ -106,26 +124,50 @@ fn analyze_operational_original_impl(
         return Err(locate_error!(invalid()));
     }
 
-    let report =
-        finish_retained_report(engine.run(pipeline, snapshot)?, AnalysisOrigin::RetainedInput, &mut limitations);
+    let report = finish_retained_report(
+        engine.run_with_contributions(pipeline, snapshot, &contributions)?,
+        AnalysisOrigin::RetainedInput,
+        &mut limitations,
+    );
     Ok(RetainedOperationalAnalysis { report, limitations })
+}
+
+fn populate_projection(
+    projection: &dyn super::native_operations::OperationalProjection,
+    read: &CapturedOperationalRead,
+    snapshot: &mut Snapshot,
+) -> Result<()> {
+    let header = read.description.observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
+    let mut observed = BTreeMap::new();
+    for row in &read.observations {
+        *observed.entry(row.source.as_str()).or_insert(0) += 1;
+    }
+    for coverage in &header.sources {
+        let count = observed.remove(coverage.source.as_str()).unwrap_or_default();
+        let outcome = crate::collected_resources::read_outcome(coverage, count, read.read_complete)?;
+        if let Some(existing) = snapshot
+            .sources
+            .iter_mut()
+            .find(|source| culprit_core::coverage::same_source(&source.source, &coverage.source))
+        {
+            existing.state = outcome.state;
+            if outcome.reason.is_some() || matches!(outcome.state, SourceState::Collected | SourceState::Empty) {
+                existing.reason = outcome.reason;
+            }
+        } else {
+            snapshot.sources.push(outcome);
+        }
+    }
+    if !observed.is_empty() {
+        return Err(locate_error!(invalid()));
+    }
+    projection.populate(read, snapshot)
 }
 
 fn populate_operational(original: &dyn OriginalProjection, snapshot: &mut Snapshot) -> Result<()> {
     let read = original.operational_read()?;
     if let Some(projection) = super::native_operations::for_source(&read.description) {
-        let header = read.description.observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
-        for coverage in &header.sources {
-            if snapshot.source_outcome(&coverage.source).is_none() {
-                snapshot.sources.push(culprit_core::SourceOutcome {
-                    source: coverage.source.clone(),
-                    state: coverage.state,
-                    reason: None,
-                });
-            }
-            set_source_state(snapshot, &coverage.source, coverage.state, read.read_complete);
-        }
-        return projection.populate(&read, snapshot);
+        return populate_projection(projection, &read, snapshot);
     }
     if read
         .description

@@ -228,3 +228,15 @@ fn native_state(
     }
     Ok(native)
 }
+
+#[cfg(test)]
+#[test]
+fn an_unread_point_is_partial_while_observed_empty_and_denied_stay_distinct() {
+    let empty = StateSourceCoverage::observed("fixture".into(), 0, true);
+    let point = StateSourceCoverage::observed("fixture".into(), 1, true);
+    let denied = StateSourceCoverage::unavailable("fixture".into(), culprit_core::ErrorCode::PermissionDenied, None);
+    assert_eq!(read_outcome(&empty, 0, true).unwrap().state, SourceState::Empty);
+    assert_eq!(read_outcome(&point, 0, false).unwrap().state, SourceState::Partial);
+    assert_eq!(read_outcome(&denied, 0, false).unwrap().state, SourceState::Unavailable);
+    assert!(read_outcome(&empty, 1, true).is_err());
+}

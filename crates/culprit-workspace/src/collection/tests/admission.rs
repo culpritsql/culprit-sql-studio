@@ -438,7 +438,9 @@ async fn bound_collection_rechecks_its_route_before_consuming_credentials() {
         let workspace = configured(directory.path(), &state);
         let admission = admitted(&workspace);
         let cancellation = CollectionCancellation::default();
-        let mut outbox = Outbox::create(&directory.path().join("outbox"), Default::default()).unwrap();
+        let mut outbox =
+            Outbox::create(crate::capture_fixture_roster(), &directory.path().join("outbox"), Default::default())
+                .unwrap();
         let collection =
             workspace.collect_into_outbox_admitted("pilot", baseline_request(), &mut outbox, &cancellation, &admission);
         let mut collection = Box::pin(tokio::time::timeout(Duration::from_secs(60), collection));
@@ -470,7 +472,9 @@ async fn capture_controller_cancels_late_authentication_without_telemetry_or_nat
     let state = Arc::new(Boundaries::default());
     state.hold_authentication.store(true, Ordering::SeqCst);
     let workspace = configured(directory.path(), &state);
-    let mut outbox = Outbox::create(&directory.path().join("outbox"), OutboxLimits::default()).unwrap();
+    let mut outbox =
+        Outbox::create(crate::capture_fixture_roster(), &directory.path().join("outbox"), OutboxLimits::default())
+            .unwrap();
     outbox.recover().await.unwrap();
     let admission = admitted(&workspace);
     let request = baseline_request();
@@ -524,7 +528,9 @@ async fn an_unchanged_admitted_route_can_reach_the_source_and_settle_its_confirm
     let directory = tempfile::tempdir().unwrap();
     let state = Arc::new(Boundaries::default());
     let workspace = configured(directory.path(), &state);
-    let mut outbox = Outbox::create(&directory.path().join("outbox"), OutboxLimits::default()).unwrap();
+    let mut outbox =
+        Outbox::create(crate::capture_fixture_roster(), &directory.path().join("outbox"), OutboxLimits::default())
+            .unwrap();
     outbox.recover().await.unwrap();
     let outcome = workspace
         .collect_into_outbox_admitted(
@@ -560,7 +566,7 @@ async fn rejected_authentication_retains_allocated_manifest_before_native_descri
     state.authentication_failure.store(true, Ordering::SeqCst);
     let workspace = configured(directory.path(), &state);
     let path = directory.path().join("outbox");
-    let mut outbox = Outbox::create(&path, OutboxLimits::default()).unwrap();
+    let mut outbox = Outbox::create(crate::capture_fixture_roster(), &path, OutboxLimits::default()).unwrap();
     let outcome = workspace
         .collect_into_outbox_admitted(
             "pilot",
@@ -595,7 +601,7 @@ async fn invalid_manifest_receipt_cannot_erase_allocated_identity_or_unconfirmed
     let path = directory.path().join("outbox");
     *state.obstruct_manifest_on_close.lock().unwrap() = Some(path.join("captures"));
     let workspace = configured(directory.path(), &state);
-    let mut outbox = Outbox::create(&path, OutboxLimits::default()).unwrap();
+    let mut outbox = Outbox::create(crate::capture_fixture_roster(), &path, OutboxLimits::default()).unwrap();
     let outcome = workspace
         .collect_into_outbox_admitted(
             "pilot",

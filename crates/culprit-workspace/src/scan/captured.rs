@@ -20,8 +20,6 @@ pub(crate) enum CapturedScanEvidence {
         family: culprit_core::telemetry::MssqlChangeCaptureFamily,
         read: Box<CapturedOperationalRead>,
     },
-    RuntimeFragments(Box<culprit_core::telemetry::CapturedQueryHistoryRead>),
-    QueryWaitFragments(Box<culprit_core::telemetry::CapturedQueryHistoryRead>),
     ManagedInstanceResources(Box<culprit_core::telemetry::CapturedManagedInstanceResourceRead>),
     #[cfg(feature = "collector")]
     CachedRuntime(Box<CachedRuntimeRead>),
@@ -82,16 +80,6 @@ impl CapturedScanEvidence {
             }
         }
         Ok(Self::ChangeCapture { family, read })
-    }
-
-    pub(crate) fn runtime_fragments(read: Box<culprit_core::telemetry::CapturedQueryHistoryRead>) -> Result<Self> {
-        culprit_checks::query_runtime_fragments::explain(&read)?;
-        Ok(Self::RuntimeFragments(read))
-    }
-
-    pub(crate) fn query_wait_fragments(read: Box<culprit_core::telemetry::CapturedQueryHistoryRead>) -> Result<Self> {
-        culprit_checks::query_wait_fragments::explain(&read)?;
-        Ok(Self::QueryWaitFragments(read))
     }
 
     pub(crate) fn managed_instance_resources(
@@ -187,18 +175,6 @@ impl CapturedScanEvidence {
                 culprit_core::facts::mssql::append_change_capture(snapshot, family, read)?;
             }
 
-            Self::RuntimeFragments(read) => {
-                culprit_checks::query_runtime_fragments::explain(&read)?;
-                let mut slot = culprit_core::facts::mssql::runtime_fragments(snapshot).cloned().map(Box::new);
-                retain_history_original(&mut slot, read)?;
-                culprit_core::facts::mssql::set_runtime_fragments(snapshot, slot);
-            }
-            Self::QueryWaitFragments(read) => {
-                culprit_checks::query_wait_fragments::explain(&read)?;
-                let mut slot = culprit_core::facts::mssql::query_wait_fragments(snapshot).cloned().map(Box::new);
-                retain_history_original(&mut slot, read)?;
-                culprit_core::facts::mssql::set_query_wait_fragments(snapshot, slot);
-            }
             Self::ManagedInstanceResources(read) => {
                 culprit_checks::managed_instance_resources::explain_captured(&read)?;
                 if culprit_core::facts::mssql::managed_instance_resources(snapshot).is_some_and(|original|!matches!(original,culprit_core::telemetry::RecordedManagedInstanceResourceRead::Captured {read:previous} if previous.as_ref()==read.as_ref())) {return Err(DeliveryProblem::Conflict.error())}

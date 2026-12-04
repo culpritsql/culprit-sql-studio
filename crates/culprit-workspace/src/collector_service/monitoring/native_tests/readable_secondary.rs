@@ -21,7 +21,9 @@ async fn prove_endpoint(fixture: &mut ReadableSecondaryFixture) {
         configured_spec(&fixture.specification, "CULPRIT_PG_REPLICATION_PASSWORD", &directory);
     let inventory = plan.inventory.as_ref().unwrap();
     let journal = FleetJournal::open(&directory.join("fleet"), inventory, &config.shard).await.unwrap();
-    let mut outbox = Box::new(Outbox::create(&directory.join("outbox"), OutboxLimits::default()).unwrap());
+    let mut outbox = Box::new(
+        Outbox::create(crate::capture_fixture_roster(), &directory.join("outbox"), OutboxLimits::default()).unwrap(),
+    );
     let backend = plan.backend(&workspace);
     let mut events = Vec::new();
     {
@@ -90,7 +92,8 @@ async fn prove(fixture: &mut ReadableSecondaryFixture) {
     let inventory = plan.inventory.as_ref().unwrap();
     let journal = FleetJournal::open(&directory.join("fleet"), inventory, &config.shard).await.unwrap();
     let outbox_path = directory.join("outbox");
-    let mut outbox = Box::new(Outbox::create(&outbox_path, OutboxLimits::default()).unwrap());
+    let mut outbox =
+        Box::new(Outbox::create(crate::capture_fixture_roster(), &outbox_path, OutboxLimits::default()).unwrap());
     let synthesis =
         Box::new(synthesis::NativeSynthesis::install(&mut outbox, &workspace, &fixture.cancellation).await.unwrap());
     let backend = plan.backend(&workspace);
@@ -257,7 +260,7 @@ async fn prove(fixture: &mut ReadableSecondaryFixture) {
         incident,
     });
     drop(outbox);
-    let mut reopened = Outbox::open(&outbox_path).unwrap();
+    let mut reopened = Outbox::open(crate::capture_fixture_roster(), &outbox_path).unwrap();
     for event in &events {
         reopened.verify(&event.capture.as_ref().unwrap().observation_id).await.unwrap();
     }

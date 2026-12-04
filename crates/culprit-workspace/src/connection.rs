@@ -63,22 +63,22 @@ impl ProbePreparation {
     }
 }
 
-pub(crate) struct Connections<'a> {
-    pub paths: &'a Paths,
-    pub roster: &'a Roster,
-    pub store: &'a Store,
-    pub secrets: &'a dyn SecretStore,
-    pub authentication: &'a crate::credentials::AuthenticationRegistry,
-    pub cloud: &'a culprit_cloud::CloudServices,
-    pub connection_tokens:
+pub struct Connections<'a> {
+    pub(crate) paths: &'a Paths,
+    pub(crate) roster: &'a Roster,
+    pub(crate) store: &'a Store,
+    pub(crate) secrets: &'a dyn SecretStore,
+    pub(crate) authentication: &'a crate::credentials::AuthenticationRegistry,
+    pub(crate) cloud: &'a culprit_cloud::CloudServices,
+    pub(crate) connection_tokens:
         &'a std::collections::BTreeMap<String, std::sync::Arc<dyn culprit_auth::DatabaseTokenProvider>>,
-    pub database_tokens: Option<&'a dyn culprit_auth::DatabaseTokenProvider>,
-    pub providers: &'a [(EngineId, ProviderRegistration)],
-    pub provider_pool: &'a std::sync::Mutex<std::collections::BTreeMap<String, CachedProvider>>,
-    pub ssh: &'a crate::ssh::Manager,
-    pub source_gate: &'a culprit_read::admission::SourceGate,
+    pub(crate) database_tokens: Option<&'a dyn culprit_auth::DatabaseTokenProvider>,
+    pub(crate) providers: &'a [(EngineId, ProviderRegistration)],
+    pub(crate) provider_pool: &'a std::sync::Mutex<std::collections::BTreeMap<String, CachedProvider>>,
+    pub(crate) ssh: &'a crate::ssh::Manager,
+    pub(crate) source_gate: &'a culprit_read::admission::SourceGate,
     #[cfg(feature = "collector")]
-    pub qualification_bindings: &'a std::sync::Arc<crate::qualification_bindings::QualificationBindings>,
+    pub(crate) qualification_bindings: &'a std::sync::Arc<crate::qualification_bindings::QualificationBindings>,
 }
 
 impl Connections<'_> {
@@ -294,11 +294,11 @@ impl Connections<'_> {
         self.connection_registration(name)?.verify_cost(receipt, source, record)
     }
 
-    pub(crate) fn connections(&self) -> Result<Vec<ConnectionInfo>> {
+    pub fn connections(&self) -> Result<Vec<ConnectionInfo>> {
         self.store.list()?.into_iter().map(|(name, stored)| self.info(&name, &stored)).collect()
     }
 
-    pub(crate) fn connection(&self, name: &str) -> Result<ConnectionInfo> {
+    pub fn connection(&self, name: &str) -> Result<ConnectionInfo> {
         let stored = self.store.get(name)?;
         self.info(name, &stored)
     }

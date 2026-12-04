@@ -3,9 +3,10 @@ use culprit_core::local_capture_analysis::MssqlCaptureAnalysis as Analysis;
 use culprit_core::telemetry::MssqlDataset;
 pub(super) fn attachment(kind: Analysis, dataset: Option<SnapshotDataset>) -> Result<Attachment> {
     if kind == Analysis::ManagedInstanceResources {
-        return Ok(Attachment::ResourceSamples(|capture| {
+        return Ok(Attachment::ResourceSamples(|capture, owner| {
             let bytes = capture.bytes_read();
             let read = capture.into_managed_instance_read()?;
+            culprit_core::EngineAccess::admitted(owner).require_owner(read.description.target.engine())?;
             Ok(CompletedOriginal {
                 rows: read.observations.len(),
                 bytes,

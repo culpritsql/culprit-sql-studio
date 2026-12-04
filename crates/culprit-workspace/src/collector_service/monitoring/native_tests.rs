@@ -129,7 +129,7 @@ async fn prove(fixture: &mut MaintenanceFixture, recover_at_default_cadence: boo
     let inventory = plan.inventory.as_ref().unwrap();
     let journal = FleetJournal::open(&directory.join("fleet"), inventory, &config.shard).await.unwrap();
     let outbox_path = directory.join("outbox");
-    let mut outbox = Outbox::create(&outbox_path, OutboxLimits::default()).unwrap();
+    let mut outbox = Outbox::create(crate::capture_fixture_roster(), &outbox_path, OutboxLimits::default()).unwrap();
     // Normal default composition is installed before the fleet can commit native/diagnostic originals.
     let synthesis =
         Box::new(synthesis::NativeSynthesis::install(&mut outbox, &workspace, &fixture.cancellation).await.unwrap());
@@ -301,7 +301,7 @@ async fn prove(fixture: &mut MaintenanceFixture, recover_at_default_cadence: boo
     .unwrap();
     // Close/reopen authenticates the same sealed originals after native actor retirement, without another login.
     drop(outbox);
-    let mut reopened = Outbox::open(&outbox_path).unwrap();
+    let mut reopened = Outbox::open(crate::capture_fixture_roster(), &outbox_path).unwrap();
     for event in &events {
         reopened.verify(&event.capture.as_ref().unwrap().observation_id).await.unwrap();
     }

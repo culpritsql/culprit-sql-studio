@@ -82,9 +82,10 @@ impl<'a> Connections<'a> {
     }
 
     pub(crate) async fn observed_provider_in(&self, name: &str, roster: &Roster) -> Result<ObservedProvider<'a>> {
-        let operation = self.source_operation(name, None).await?;
-        operation.opened_provider(self.provider_in(name, roster).await).await
+        let route = self.saved_route(name)?;
+        self.observed_provider_at_route_in(&route, roster).await
     }
+
     #[cfg(feature = "collector")]
     pub(crate) async fn observed_provider_admitted(
         &self,
@@ -93,28 +94,32 @@ impl<'a> Connections<'a> {
         roster: &Roster,
     ) -> Result<ObservedProvider<'a>> {
         admission.window.check_start()?;
-        let operation = self.source_operation(name, Some(admission.window.start_before())).await?;
+        let route = self.saved_route(name)?.for_collection();
+        let association = SourceAdmissionRoute::SavedConnection { name: route.name.clone() };
+        let operation = self
+            .begin_source_operation(
+                association,
+                Some(&route),
+                Some(admission.window.start_before()),
+                ProviderOperationObservation::unobserved(),
+            )
+            .await?;
         let result = match admission.window.check_start() {
-            Ok(()) => self.provider_admitted_in(name, admission, roster).await,
+            Ok(()) => self.provider_admitted_on(&route, admission, roster).await,
             Err(error) => Err(error),
         };
         match result {
-            Ok(provider) => Ok(ObservedProvider { provider: ProviderRef::Shared(provider), operation }),
+            Ok(provider) => {
+                let observed = ObservedProvider { provider: ProviderRef::Shared(provider), operation };
+                if let Err(error) = self.require_current_route(&route) {
+                    return observed.finish(Err(error)).await;
+                }
+                Ok(observed)
+            }
             Err(error) => operation.finish(Err(error), SourceShutdown::Quiescent).await,
         }
     }
-    async fn source_operation(
-        &self,
-        name: &str,
-        admitted_start_before: Option<tokio::time::Instant>,
-    ) -> Result<SourceOperation<'a>> {
-        self.source_operation_at(
-            SourceAdmissionRoute::SavedConnection { name: name.into() },
-            admitted_start_before,
-            ProviderOperationObservation::unobserved(),
-        )
-        .await
-    }
+
     pub(crate) async fn source_operation_at(
         &self,
         route: SourceAdmissionRoute,

@@ -24,6 +24,10 @@ struct Frame {
 }
 #[async_trait::async_trait]
 impl SourceFactory for Frame {
+    fn capture_admission(&self) -> std::sync::Arc<dyn culprit_collector::capture::CaptureAdmission> {
+        crate::capture_fixture_roster()
+    }
+
     async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
         Ok(Box::new(FrozenSource::new(self.clone(), request)?))
     }
@@ -58,7 +62,9 @@ struct Fixture {
 impl Fixture {
     async fn source_read() -> Self {
         let root = tempfile::tempdir().unwrap();
-        let mut outbox = Outbox::create(&root.path().join("outbox"), OutboxLimits::default()).unwrap();
+        let mut outbox =
+            Outbox::create(crate::capture_fixture_roster(), &root.path().join("outbox"), OutboxLimits::default())
+                .unwrap();
         outbox.recover().await.unwrap();
         let source_calls = Arc::new(AtomicU32::new(0));
         let fixture = compiler_admission_investigation_fixture();
@@ -180,7 +186,9 @@ impl Fixture {
     }
     async fn ordinary(state: SourceState, dataset: SnapshotDataset) -> Self {
         let root = tempfile::tempdir().unwrap();
-        let mut outbox = Outbox::create(&root.path().join("outbox"), OutboxLimits::default()).unwrap();
+        let mut outbox =
+            Outbox::create(crate::capture_fixture_roster(), &root.path().join("outbox"), OutboxLimits::default())
+                .unwrap();
         outbox.recover().await.unwrap();
         let (mut source, mut rows) = if dataset == SnapshotDataset::Mssql(MssqlDataset::QueryCompilation) {
             query_compilation_evidence()

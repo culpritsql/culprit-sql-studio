@@ -27,10 +27,10 @@ thread_local! {
     pub(crate) static CENSUS_PRESENTATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-pub(crate) struct Execution<'a> {
-    pub connections: Connections<'a>,
-    pub reports: Reports<'a>,
-    pub previews: &'a tokio::sync::Semaphore,
+pub struct Execution<'a> {
+    pub(crate) connections: Connections<'a>,
+    pub(crate) reports: Reports<'a>,
+    pub(crate) previews: &'a tokio::sync::Semaphore,
 }
 
 pub(crate) struct QueryPlanSelection {
@@ -1065,7 +1065,7 @@ impl Execution<'_> {
     /// Run a statement that must only read (agents, previews, the editor's reads). Refused unless Culprit's classifier
     /// proves it reads; Postgres and MySQL run it in a read-only transaction, and SQL Server, which has none, inside a
     /// transaction that is always rolled back.
-    pub(crate) async fn run_read(&self, name: &str, sql: &str, limit: usize) -> Result<ResultSet> {
+    pub async fn run_read(&self, name: &str, sql: &str, limit: usize) -> Result<ResultSet> {
         self.read(name, sql, limit, false).await
     }
 

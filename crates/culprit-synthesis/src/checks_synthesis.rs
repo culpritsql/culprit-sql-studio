@@ -2,6 +2,8 @@
 //! Native acquisition, durable scheduling, authentication and publication stay with their existing owners.
 use crate::retained_access::RetainedAccess;
 use culprit_core::{locate_error, telemetry::*, *};
+use culprit_model::{Result, Roster, error_detail::DeliveryProblem};
+
 use culprit_evidence::analytical::evidence::EvidenceCapture;
 use culprit_evidence::original_projection::OriginalProjection;
 use std::sync::Arc;
@@ -27,6 +29,8 @@ pub const BUILTIN_RULES_VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), "/ret
 
 pub struct ChecksSynthesizer {
     pipeline: Arc<culprit_checks::Pipeline>,
+    report_builder: Option<Arc<dyn crate::report_parts::ReportPartsBuilder>>,
+    native_meaning: crate::collected_evidence::native_operations::NativeMeaning,
     rules_version: String,
 }
 impl ChecksSynthesizer {
@@ -36,8 +40,18 @@ impl ChecksSynthesizer {
         if rules_version.is_empty() || rules_version.len() > 1024 || rules_version.chars().any(char::is_control) {
             return Err(locate_error!(invalid()));
         }
-        Ok(Self { pipeline, rules_version })
+        Ok(Self { pipeline, report_builder: None, native_meaning: Default::default(), rules_version })
     }
+    pub fn with_report_builder(mut self, builder: Arc<dyn crate::report_parts::ReportPartsBuilder>) -> Self {
+        self.report_builder = Some(builder);
+        self
+    }
+
+    pub fn with_native_meaning(mut self, meaning: crate::collected_evidence::native_operations::NativeMeaning) -> Self {
+        self.native_meaning = meaning;
+        self
+    }
+
     /// Analyze explicitly selected authenticated warehouse originals through the same retained-input pipeline.
     /// `primary` selects the output family; context keeps its own identity and clocks. This method performs no
     /// warehouse, recovery or source reads: callers retain their existing cumulative read budget and cancellation.
@@ -121,8 +135,9 @@ impl ChecksSynthesizer {
         }
         owners.admit(roster)?;
         let engine = RetainedAccess::resolve(Some(roster), primary.source().target.engine())?;
+        let builder = self.report_builder.as_deref().unwrap_or(self.pipeline.as_ref());
         let standalone_catalog = if catalog_findings::supports(primary) {
-            Some(catalog_findings::analyze(primary, originals, &self.pipeline, engine)?)
+            Some(catalog_findings::analyze(primary, originals, builder, engine)?)
         } else {
             None
         };
@@ -166,7 +181,7 @@ impl ChecksSynthesizer {
             description.output_coverage.incidents = DerivedOutputCoverage::Evaluated;
         }
         if settings::supports(primary) {
-            let projected = settings::findings(primary, &description, &self.pipeline, engine, &mut budget)?;
+            let projected = settings::findings(primary, &description, builder, engine, &mut budget)?;
             output.findings = projected.findings;
             description.finding_evaluations = projected.evaluations;
             description.output_coverage.findings = DerivedOutputCoverage::Evaluated;
@@ -178,23 +193,17 @@ impl ChecksSynthesizer {
             description.finding_evaluations = projected.evaluations;
             description.output_coverage.findings = DerivedOutputCoverage::Evaluated;
         }
-        if operational::supports(primary) {
+        let meaning = self.native_meaning.for_original(primary.source())?;
+        if operational::supports(primary) || meaning.is_some() {
             let projected =
-                operational::findings(primary, &description, &self.pipeline, &catalogs, engine, &mut budget)?;
+                operational::findings(primary, &description, builder, &catalogs, engine, &mut budget, meaning)?;
             output.findings = projected.findings;
             description.finding_evaluations = projected.evaluations;
             description.output_coverage.findings = DerivedOutputCoverage::Evaluated;
         }
         if statement_counters::supports(primary) {
-            let projected = statement_counters::project(
-                primary,
-                originals,
-                &description,
-                &self.pipeline,
-                &catalogs,
-                engine,
-                &mut budget,
-            )?;
+            let projected =
+                statement_counters::project(primary, originals, &description, builder, &catalogs, engine, &mut budget)?;
             output.findings = projected.findings;
             description.finding_evaluations = projected.evaluations;
             if projected.evaluated {
@@ -202,12 +211,12 @@ impl ChecksSynthesizer {
             }
         }
         if primary.source().query_history().is_some() {
-            let projected = queries::findings(primary, &description, &self.pipeline, &catalogs, engine, &mut budget)?;
+            let projected = queries::findings(primary, &description, builder, &catalogs, engine, &mut budget)?;
             output.findings = projected.findings;
             description.finding_evaluations = projected.evaluations;
             description.output_coverage.findings = DerivedOutputCoverage::Evaluated;
         }
-        output.changes = changes.project_in(&description, &self.pipeline, engine, &mut budget)?;
+        output.changes = changes.project_in(&description, builder, engine, &mut budget)?;
         if let Some(comparison) = replication {
             output.changes.extend(comparison.project(&description, engine, &mut budget)?);
         }

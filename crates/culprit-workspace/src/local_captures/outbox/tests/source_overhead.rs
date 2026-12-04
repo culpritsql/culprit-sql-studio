@@ -70,7 +70,7 @@ async fn read_only_directory_inspection_preserves_active_owner_foreign_route_ref
     assert!(analyze(&reader, "foreign", id).await.is_err());
     assert_eq!(analyze(&reader, "local-evidence", id).await.unwrap().bytes_read(), bytes);
     assert_eq!(
-        Outbox::open(&fixture.directory).err().unwrap().detail,
+        Outbox::open(crate::capture_fixture_roster(), &fixture.directory).err().unwrap().detail,
         Some(ErrorDetail::Outbox(OutboxProblem::Locked))
     );
     let tight = OutboxCaptureReader::directory(
@@ -86,7 +86,7 @@ async fn read_only_directory_inspection_preserves_active_owner_foreign_route_ref
 async fn allocation_without_manifest_is_typed_unavailable_not_a_borrowed_clock_or_zero_work() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("outbox");
-    let mut outbox = Outbox::create(&path, Default::default()).unwrap();
+    let mut outbox = Outbox::create(crate::capture_fixture_roster(), &path, Default::default()).unwrap();
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::plain_activity(),

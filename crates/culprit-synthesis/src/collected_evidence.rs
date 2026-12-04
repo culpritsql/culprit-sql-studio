@@ -1,15 +1,14 @@
 //! A verified historical query capture can feed the existing pure checks without a database provider or credentials.
 use culprit_core::{
-    AnalysisOrigin, CheckEngines, CollectorNote, Environment, MissingCapability, Result, Roster, SNAPSHOT_FORMAT,
-    ServerInfo, Snapshot, SourceOutcome, SourceState, Workload,
+    AnalysisOrigin, CollectorNote, Environment, SNAPSHOT_FORMAT, Snapshot, SourceOutcome, SourceState, Workload,
     collected_analysis::*,
     locate_error,
     serialization::{JsonSizeError, json_size},
     source_id,
-    telemetry::DeliveryProblem,
 };
 use culprit_evidence::analytical::evidence::EvidenceCapture;
 use culprit_evidence::original_projection::OriginalProjection;
+use culprit_model::{MissingCapability, Result, Roster, ServerInfo, error_detail::DeliveryProblem};
 
 pub mod catalog_findings;
 pub mod catalogs;
@@ -59,7 +58,7 @@ pub fn analyze(
 pub fn analyze_in(
     capture: &EvidenceCapture,
     population: Option<&culprit_core::telemetry::NativeIdentity>,
-    pipeline: &culprit_checks::Pipeline,
+    pipeline: &dyn crate::report_parts::ReportPartsBuilder,
     roster: &Roster,
 ) -> Result<CollectedQueryAnalysis> {
     analyze_with_limit_in(capture, population, MAX_RETAINED_ANALYSIS_BYTES, pipeline, roster)
@@ -79,7 +78,7 @@ pub fn analyze_with_limit_in(
     capture: &EvidenceCapture,
     population: Option<&culprit_core::telemetry::NativeIdentity>,
     limit: usize,
-    pipeline: &culprit_checks::Pipeline,
+    pipeline: &dyn crate::report_parts::ReportPartsBuilder,
     roster: &Roster,
 ) -> Result<CollectedQueryAnalysis> {
     validation::warehouse_capture(capture)?;
@@ -110,7 +109,7 @@ pub fn analyze_with_limit_in(
 pub fn analyze_original_with_catalogs(
     capture: &dyn OriginalProjection,
     analysis_key: &str,
-    pipeline: &culprit_checks::Pipeline,
+    pipeline: &dyn crate::report_parts::ReportPartsBuilder,
     catalogs: &catalogs::CatalogContext,
 ) -> Result<Vec<CollectedQueryAnalysisResult>> {
     analyze_original_with_catalogs_impl(
@@ -126,7 +125,7 @@ pub fn analyze_original_with_catalogs(
 pub fn analyze_original_with_catalogs_in(
     capture: &dyn OriginalProjection,
     analysis_key: &str,
-    pipeline: &culprit_checks::Pipeline,
+    pipeline: &dyn crate::report_parts::ReportPartsBuilder,
     catalogs: &catalogs::CatalogContext,
     roster: &Roster,
 ) -> Result<Vec<CollectedQueryAnalysisResult>> {
@@ -137,7 +136,7 @@ pub fn analyze_original_with_catalogs_in(
 pub fn analyze_original_for_findings(
     capture: &dyn OriginalProjection,
     analysis_key: &str,
-    pipeline: &culprit_checks::Pipeline,
+    pipeline: &dyn crate::report_parts::ReportPartsBuilder,
     catalogs: &catalogs::CatalogContext,
     roster: &Roster,
     inspect: &mut dyn FnMut(&culprit_core::Report) -> Result<()>,
@@ -148,7 +147,7 @@ pub fn analyze_original_for_findings(
 fn analyze_original_with_catalogs_impl(
     capture: &dyn OriginalProjection,
     analysis_key: &str,
-    pipeline: &culprit_checks::Pipeline,
+    pipeline: &dyn crate::report_parts::ReportPartsBuilder,
     catalogs: &catalogs::CatalogContext,
     roster: &Roster,
     inspect: &mut dyn FnMut(&culprit_core::Report) -> Result<()>,
@@ -168,7 +167,7 @@ pub fn settings_snapshot(
     original: &dyn OriginalProjection,
     settings: Vec<culprit_core::Setting>,
     taken_at: &str,
-    pipeline: &culprit_checks::Pipeline,
+    pipeline: &dyn crate::report_parts::ReportPartsBuilder,
 ) -> Result<Snapshot> {
     settings_snapshot_with(original, settings, taken_at, pipeline, &culprit_portable_roster::builtin_roster())
 }
@@ -177,7 +176,7 @@ pub(crate) fn settings_snapshot_with(
     original: &dyn OriginalProjection,
     settings: Vec<culprit_core::Setting>,
     taken_at: &str,
-    pipeline: &culprit_checks::Pipeline,
+    pipeline: &dyn crate::report_parts::ReportPartsBuilder,
     roster: &Roster,
 ) -> Result<Snapshot> {
     let database = original.source().target.database().ok_or_else(|| locate_error!(invalid()))?.clone();
@@ -372,8 +371,9 @@ fn snapshot(
     let have_plans =
         workload.as_ref().is_some_and(|workload| workload.queries.iter().any(|query| query.plan.is_some()));
     let reason = culprit_core::message!("engine.collected_analysis.not_captured");
-    let mut sources = engine
-        .archive_placeholder_sources()?
+    let mut sources = policy
+        .pipeline
+        .archive_placeholder_sources(engine.admitted_owner()?)
         .iter()
         .map(|source| SourceOutcome {
             source: (*source).into(),
@@ -406,12 +406,7 @@ fn snapshot(
         record(source_id::RETAINED_PLANS, true);
     }
     let roster = engine.roster().ok_or(culprit_core::EngineRefusal::InvalidSource)?;
-    let capabilities = policy
-        .pipeline
-        .checks()
-        .iter()
-        .flat_map(|check| check.info_in(CheckEngines::Admitted(roster)).requires)
-        .collect::<std::collections::BTreeSet<_>>();
+    let capabilities = policy.pipeline.required_capabilities(roster);
     let server = ServerInfo {
         engine: database.engine.clone(),
         database: database.database.clone(),
@@ -541,7 +536,7 @@ pub fn original_query<'a>(
 
 struct AnalysisPolicy<'a> {
     analysis_key: &'a str,
-    pipeline: &'a culprit_checks::Pipeline,
+    pipeline: &'a dyn crate::report_parts::ReportPartsBuilder,
     origin: culprit_core::AnalysisOrigin,
     catalogs: &'a catalogs::CatalogContext,
 }

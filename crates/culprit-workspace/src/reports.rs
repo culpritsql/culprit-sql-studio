@@ -489,41 +489,15 @@ pub fn rebuild_timeline(dir: &Path, snapshot: &mut culprit_core::Snapshot) {
 }
 
 fn rebuild_timeline_scoped(dir: &Path, snapshot: &mut culprit_core::Snapshot, roster: Option<&Roster>) {
-    let evictions = trends::evictions(snapshot);
-    let taken_at = snapshot.taken_at.clone();
-    let Some(workload) = snapshot.workload.as_mut().filter(|w| {
-        w.is_cumulative() && w.timeline.as_ref().is_none_or(|t| t.source == culprit_core::TimelineSource::Scans)
-    }) else {
-        return;
-    };
-    if workload.timeline.is_none() {
-        // No captured timeline backs these derived references or query buckets.
-        workload.history_inputs.retain(|r| r.purpose != culprit_core::BaselinePurpose::WorkloadTrend);
-        for q in &mut workload.queries {
-            q.trend = None;
-        }
-    }
-    let Some(now) = trends::epoch(&taken_at) else { return };
-    let oldest = now - trends::HISTORY_DAYS * 86_400.0;
-    let history: Vec<Counters> = report_ids(dir)
-        .into_iter()
-        .filter(|id| id_epoch(id).is_some_and(|t| t >= oldest - 1.0 && t < now))
-        .filter_map(|id| read_counters_scoped(dir, &id, roster))
-        .collect();
-    if history.is_empty() {
-        return;
-    }
-    let saved = workload.timeline.take();
-    let trends: Vec<Option<culprit_core::QueryTrend>> = workload.queries.iter_mut().map(|q| q.trend.take()).collect();
-    // from_scans replaces WorkloadTrend references only after finding comparable points. If it cannot rebuild,
-    // the captured timeline, buckets and their retained references still describe the original observation.
-    trends::from_scans(snapshot, evictions, &history);
-    if let Some(workload) = snapshot.workload.as_mut().filter(|w| w.timeline.is_none()) {
-        workload.timeline = saved;
-        for (q, trend) in workload.queries.iter_mut().zip(trends) {
-            q.trend = trend;
-        }
-    }
+    trends::WorkloadPreparation::Replay.apply(snapshot, |taken_at| {
+        let Some(now) = trends::epoch(taken_at) else { return vec![] };
+        let oldest = now - trends::HISTORY_DAYS * 86_400.0;
+        report_ids(dir)
+            .into_iter()
+            .filter(|id| id_epoch(id).is_some_and(|at| at >= oldest - 1.0 && at < now))
+            .filter_map(|id| read_counters_scoped(dir, &id, roster))
+            .collect()
+    });
 }
 
 /// [`trends::evictions_baseline`] over the scans saved in `dir` (the last [`trends::HISTORY_DAYS`] days, a day or more

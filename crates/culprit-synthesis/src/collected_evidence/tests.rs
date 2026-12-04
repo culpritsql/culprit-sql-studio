@@ -1515,3 +1515,114 @@ async fn incident_contributors_must_share_the_scope_and_the_rows_typed_owner() {
         }
     }
 }
+
+#[tokio::test]
+async fn registered_operational_meaning_is_exact_and_runs_after_owner_and_catalog_admission() {
+    use crate::collected_evidence::native_operations::{MeaningKey, NativeMeaning, OperationalProjection};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct Projection(Arc<AtomicUsize>);
+    impl OperationalProjection for Projection {
+        fn populate(&self, _: &CapturedOperationalRead, _: &mut Snapshot) -> Result<()> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }
+        fn includes(&self, _: &TelemetryRecord, _: &culprit_core::Finding) -> bool {
+            false
+        }
+        fn representative(
+            &self,
+            _: &dyn OriginalProjection,
+            _: &culprit_core::Finding,
+        ) -> Result<Option<culprit_core::DerivedQuery>> {
+            Ok(None)
+        }
+        fn append_window(
+            &self,
+            _: &EvidenceCapture,
+            _: DiagnosticCaptureRef,
+            _: &mut culprit_core::WindowTelemetry,
+        ) -> Result<()> {
+            Ok(())
+        }
+    }
+
+    let full = culprit_portable_roster::builtin_roster();
+    let engine = culprit_core::engine_ids::POSTGRES;
+    let owner = full.require(&engine).unwrap();
+    let target = CollectionTarget::Database(culprit_core::DatabaseIdentity::server(
+        engine.clone(),
+        "orders",
+        "fixture.invalid",
+        5432,
+        None,
+    ));
+    let source = snapshot_source(target, "native-operation", SnapshotDataset::Operational, 0);
+    let at = "2020-01-01T12:00:00Z";
+    let capture = capture_selected(source, vec![], 500, at, &[EvidenceFamily::OperationalSamples]).await;
+    let original = capture.verified_original().unwrap();
+    let key = MeaningKey {
+        owner: engine,
+        stream: culprit_protocol::TelemetryStream::OperationalSamples,
+        dataset: SnapshotDataset::Operational.qualified_name().unwrap(),
+        source: culprit_model::SourceId::parse("native-operation").unwrap(),
+    };
+    let calls = Arc::new(AtomicUsize::new(0));
+    let projection = Arc::new(Projection(calls.clone()));
+    let mut registry = NativeMeaning::default();
+    registry.register(key.clone(), projection.clone()).unwrap();
+    assert_eq!(
+        registry.register(key, projection).unwrap_err().detail,
+        Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Conflict)),
+    );
+    let mut unrelated = original.source().clone();
+    unrelated.source = "different-source".into();
+    assert!(registry.for_original(&unrelated).unwrap().is_none());
+
+    let projection = registry.for_original(original.source()).unwrap();
+    assert!(projection.is_some());
+    let pipeline = culprit_checks::Pipeline::builtin();
+    let excluded = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap();
+    assert!(
+        operational::analyze_operational_original_registered(
+            &original,
+            &catalogs::CatalogContext::default(),
+            &pipeline,
+            &excluded,
+            owner,
+            projection,
+        )
+        .is_err()
+    );
+    let different =
+        snapshot_source(original.source().target.clone(), "different-source", SnapshotDataset::Operational, 0);
+    let unrelated = capture_selected(different, vec![], 501, at, &[EvidenceFamily::OperationalSamples]).await;
+    let unrelated = unrelated.verified_original().unwrap();
+    let access = RetainedAccess::resolve(Some(&full), owner.id()).unwrap();
+    let other_catalog = catalogs::CatalogContext::from_originals_with(&unrelated, &[&unrelated], access).unwrap();
+    assert!(
+        operational::analyze_operational_original_registered(
+            &original,
+            &other_catalog,
+            &pipeline,
+            &full,
+            owner,
+            projection,
+        )
+        .is_err()
+    );
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+
+    let report = operational::analyze_operational_original_registered(
+        &original,
+        &catalogs::CatalogContext::default(),
+        &pipeline,
+        &full,
+        owner,
+        projection,
+    )
+    .unwrap();
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(report.report.snapshot.server.engine, owner.id());
+    assert!(report.report.snapshot.workload.is_none());
+}

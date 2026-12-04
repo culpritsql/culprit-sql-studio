@@ -28,7 +28,8 @@ async fn prove(fixture: &mut MaintenanceFixture) {
     let inventory = plan.inventory.as_ref().unwrap();
     assert!(inventory.targets[0].schedules.iter().all(|schedule| schedule.every_seconds == 300));
     let journal = FleetJournal::open(&directory.join("fleet"), inventory, &config.shard).await.unwrap();
-    let mut outbox = Outbox::create(&directory.join("outbox"), OutboxLimits::default()).unwrap();
+    let mut outbox =
+        Outbox::create(crate::capture_fixture_roster(), &directory.join("outbox"), OutboxLimits::default()).unwrap();
     let synthesis =
         Box::new(synthesis::NativeSynthesis::install(&mut outbox, &workspace, &fixture.cancellation).await.unwrap());
     let backend = plan.backend(&workspace);

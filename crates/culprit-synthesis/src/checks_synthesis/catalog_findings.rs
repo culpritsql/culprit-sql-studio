@@ -12,7 +12,7 @@ pub(super) fn supports(original: &dyn OriginalProjection) -> bool {
 pub(super) fn analyze(
     primary: &dyn OriginalProjection,
     originals: &[&dyn OriginalProjection],
-    pipeline: &culprit_checks::Pipeline,
+    pipeline: &dyn crate::report_parts::ReportPartsBuilder,
     engine: RetainedAccess<'_>,
 ) -> Result<crate::collected_evidence::RetainedCatalogAnalysis> {
     match engine {

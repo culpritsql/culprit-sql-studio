@@ -1,10 +1,14 @@
 //! Authenticated resource observations need neither a live provider nor invented query ownership.
 use crate::remap_integrity;
 use culprit_core::{
-    Result, SourceOutcome, SourceState, collected_resource_analysis::CollectedRetainedFailureAnalysis, locate_error,
+    SourceOutcome, SourceState, collected_resource_analysis::CollectedRetainedFailureAnalysis, locate_error,
     operations::MemoryFailureSnapshot, telemetry::*,
 };
-use culprit_evidence::analytical::evidence::{EvidenceCapture, EvidenceFamily};
+use culprit_evidence::{
+    analytical::evidence::{EvidenceCapture, EvidenceFamily},
+    original_projection::OriginalProjection,
+};
+use culprit_model::{Result, Roster, error_detail::DeliveryProblem};
 mod incident_history;
 mod mssql;
 mod mysql;
@@ -231,6 +235,20 @@ pub fn admit_captures_in<'a>(
         owners.include(capture.source(), capture.records().iter().map(|row| row.row()))?;
     }
     owners.admit(roster)
+}
+
+/// Project the selected operational original with the same registered meaning used by retained analysis.
+pub fn explain_operational_in(
+    capture: &EvidenceCapture,
+    kind: culprit_core::LocalCaptureAnalysisKind,
+    roster: &Roster,
+    meaning: &crate::collected_evidence::native_operations::NativeMeaning,
+) -> Result<(culprit_core::collected_analysis::CollectedEvidenceContext, culprit_core::LocalSnapshotReport)> {
+    let (context, original) = crate::collected_context::verified_in(capture, roster)?;
+    let owner = roster.require(&original.source().target.engine())?;
+    let read = original.operational_read()?;
+    let report = crate::operational_reports::explain_with_meaning(kind, &read, owner, meaning)?;
+    Ok((context, report))
 }
 
 mod query_store_definitions;

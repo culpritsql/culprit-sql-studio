@@ -32,150 +32,122 @@ pub(super) fn configure(
 ) -> Result<Box<dyn SinkFactory>> {
     match target {
         #[cfg(feature = "store-adx")]
-        TargetConfig::Adx { query, credential, delivery } => Ok(Box::new(adx::Destination::new(
-            query,
-            credentials.bearer(credential)?,
-            delivery,
-            credentials.bearer(&delivery.credential)?,
-            validation,
-        )?)),
-        #[cfg(feature = "store-clickhouse")]
-        TargetConfig::ClickHouse { query, credential, write } => {
-            Ok(Box::new(clickhouse::Destination::new(query, credential, *write, credentials, validation)?))
+        TargetConfig::Adx { query, credential, delivery } => {
+            use super::config::AdxDeliveryTransport;
+            use culprit_store_adx::write::Staging;
+
+            let query_credential = credentials.bearer(credential)?;
+            let delivery_credential = credentials.bearer(&delivery.credential)?;
+            let staging = match &delivery.transport {
+                AdxDeliveryTransport::Queued { endpoint } => {
+                    Staging::Queued { endpoint: endpoint.as_deref(), credential: delivery_credential }
+                }
+                AdxDeliveryTransport::EventGrid { ready } => Staging::EventGrid {
+                    ready: Arc::new(culprit_blob_azure::AzureBlobTransport::new(ready.clone(), delivery_credential)?),
+                    access_scope: ready.access_scope()?,
+                },
+            };
+            Ok(Box::new(culprit_store_adx::WRITE.configure(query, query_credential, staging, validation)?))
         }
+        #[cfg(feature = "store-clickhouse")]
+        TargetConfig::ClickHouse { query, credential, write } => Ok(Box::new(
+            culprit_store_clickhouse::WRITE.configure(query, credential, *write, credentials, validation)?,
+        )),
     }
 }
 
 #[cfg(feature = "store-adx")]
-mod adx {
-    use super::super::config::{AdxDeliveryConfig, AdxDeliveryTransport};
-    use super::*;
-    use culprit_blob_azure::AzureBlobTransport;
-    use culprit_store_adx::{
-        catalog::SchemaCatalog,
-        client::{AdxClient, AdxConfig, QueryTransport},
-        ingestion::IngestionTransport,
-        queued::QueuedDispatcher,
-        ready::ReadyDispatcher,
-    };
-    // ADX batches for up to five minutes by default. Allow that window before emitting another physical attempt.
-    const VISIBILITY_TIMEOUT_MS: u32 = 6 * 60_000;
-    pub(super) struct Destination {
-        query: Arc<AdxClient>,
-        ingestion: Arc<dyn IngestionTransport>,
-        validation: Arc<dyn ObjectTransport>,
-        catalog: SchemaCatalog,
-        staging_scope: Option<String>,
+impl SinkFactory for culprit_store_adx::write::WriteDestination {
+    fn destination(&self) -> &str {
+        Self::destination(self)
     }
-    impl Destination {
-        pub(super) fn new(
-            query: &AdxConfig,
-            credential: Arc<dyn culprit_auth::BearerTokenProvider>,
-            delivery: &AdxDeliveryConfig,
-            delivery_credential: Arc<dyn culprit_auth::BearerTokenProvider>,
-            validation: Arc<dyn ObjectTransport>,
-        ) -> Result<Self> {
-            let (ingestion, staging_scope): (Arc<dyn IngestionTransport>, _) = match &delivery.transport {
-                AdxDeliveryTransport::Queued { endpoint } => {
-                    (Arc::new(QueuedDispatcher::new(query, endpoint.as_deref(), delivery_credential)?), None)
-                }
-                AdxDeliveryTransport::EventGrid { ready } => {
-                    let transport = Arc::new(AzureBlobTransport::new(ready.clone(), delivery_credential)?);
-                    (Arc::new(ReadyDispatcher::new(transport)), Some(ready.access_scope()?))
-                }
-            };
-            Ok(Self {
-                query: Arc::new(AdxClient::new(query.clone(), credential)?),
-                ingestion,
-                validation,
-                staging_scope,
-                catalog: SchemaCatalog::new()?,
-            })
-        }
+    fn schema_digest(&self) -> &str {
+        Self::schema_digest(self)
     }
-    impl SinkFactory for Destination {
-        fn delivery_policy(&self) -> DeliveryPolicy {
-            DeliveryPolicy { visibility_timeout_ms: Some(VISIBILITY_TIMEOUT_MS), ..DeliveryPolicy::default() }
-        }
-        fn staging_scope(&self) -> Option<&str> {
-            self.staging_scope.as_deref()
-        }
-        fn destination(&self) -> &str {
-            self.query.destination()
-        }
-        fn schema_digest(&self) -> &str {
-            self.catalog.digest()
-        }
-        fn open(
-            self: Box<Self>,
-            contract: Contract,
-            recovery: Arc<dyn RecoveryStore>,
-            scratch: &Path,
-        ) -> Result<AnalyticalSink> {
-            culprit_store_adx::sink::new(contract, recovery, self.validation, self.ingestion, self.query, scratch)
-        }
+    fn delivery_policy(&self) -> DeliveryPolicy {
+        Self::delivery_policy(self)
+    }
+    fn staging_scope(&self) -> Option<&str> {
+        Self::staging_scope(self)
+    }
+    fn open(
+        self: Box<Self>,
+        contract: Contract,
+        recovery: Arc<dyn RecoveryStore>,
+        scratch: &Path,
+    ) -> Result<AnalyticalSink> {
+        (*self).open(contract, recovery, scratch)
     }
 }
 
 #[cfg(feature = "store-clickhouse")]
-mod clickhouse {
-    use super::*;
-    use culprit_store_clickhouse::{
-        catalog::SchemaCatalog,
-        client::{ClickHouseConfig, Credentials},
-        ingestion::{ClickHouseIngestor, WritePolicy},
-    };
-    pub(super) struct Destination {
-        id: String,
-        query: ClickHouseConfig,
-        profile: String,
-        credentials: Arc<dyn CredentialResolver>,
-        validation: Arc<dyn ObjectTransport>,
-        catalog: SchemaCatalog,
-        write: WritePolicy,
+impl SinkFactory for culprit_store_clickhouse::write::WriteDestination {
+    fn destination(&self) -> &str {
+        Self::destination(self)
     }
-    impl Destination {
-        pub(super) fn new(
-            query: &ClickHouseConfig,
-            profile: &str,
-            write: WritePolicy,
-            credentials: Arc<dyn CredentialResolver>,
-            validation: Arc<dyn ObjectTransport>,
-        ) -> Result<Self> {
-            credentials.validate_password(profile)?;
-            write.validate()?;
-            Ok(Self {
-                id: query.destination_id()?,
-                query: query.clone(),
-                profile: profile.into(),
-                credentials,
-                validation,
-                catalog: SchemaCatalog::new()?,
-                write,
-            })
-        }
+    fn schema_digest(&self) -> &str {
+        Self::schema_digest(self)
     }
-    impl SinkFactory for Destination {
-        fn destination(&self) -> &str {
-            &self.id
+    fn open(
+        self: Box<Self>,
+        contract: Contract,
+        recovery: Arc<dyn RecoveryStore>,
+        scratch: &Path,
+    ) -> Result<AnalyticalSink> {
+        (*self).open(contract, recovery, scratch)
+    }
+}
+
+/// Deployment assets come from the writer registration, without opening a store or resolving credentials.
+pub fn deployment_assets(kind: &culprit_model::StoreKind, replicated: bool) -> Result<(serde_json::Value, String)> {
+    match kind.as_str() {
+        #[cfg(feature = "store-adx")]
+        "adx" if replicated => {
+            Err(culprit_core::Error::invalid(culprit_core::t!("delivery.cli.replicated_requires_clickhouse")))
         }
-        fn schema_digest(&self) -> &str {
-            self.catalog.digest()
+        #[cfg(feature = "store-adx")]
+        "adx" => {
+            let assets = culprit_store_adx::WRITE.deployment()?;
+            Ok((serialize_assets(&assets)?, assets.script()))
         }
-        fn open(
-            self: Box<Self>,
-            contract: Contract,
-            recovery: Arc<dyn RecoveryStore>,
-            scratch: &Path,
-        ) -> Result<AnalyticalSink> {
-            let credential = self.credentials.password(&self.profile)?;
-            let ingestion = Arc::new(ClickHouseIngestor::new(
-                self.query,
-                Credentials::new(credential.username, credential.password)?,
-                self.write,
-            )?);
-            let query = ingestion.query_transport();
-            culprit_store_clickhouse::sink::new(contract, recovery, self.validation, ingestion, query, scratch)
+        #[cfg(feature = "store-clickhouse")]
+        "clickhouse" => {
+            use culprit_store_clickhouse::deployment::TableLayout;
+            let layout = if replicated { TableLayout::Replicated } else { TableLayout::SingleNode };
+            let assets = culprit_store_clickhouse::WRITE.deployment(layout)?;
+            Ok((serialize_assets(&assets)?, assets.script()))
         }
+        _ => Err(culprit_core::telemetry::DeliveryProblem::UnsupportedSchema.error()),
+    }
+}
+
+#[cfg(any(feature = "store-adx", feature = "store-clickhouse"))]
+fn serialize_assets(assets: &impl serde::Serialize) -> Result<serde_json::Value> {
+    serde_json::to_value(assets)
+        .map_err(|_| culprit_core::Error::internal(culprit_core::t!("collection.manifest_failed")))
+}
+
+#[cfg(all(test, feature = "store-adx", feature = "store-clickhouse"))]
+#[test]
+fn deployment_assets_use_writer_layouts_without_credentials() {
+    use culprit_model::StoreKind;
+
+    let adx = StoreKind::parse("adx").unwrap();
+    let clickhouse = StoreKind::parse("clickhouse").unwrap();
+    let unsupported = StoreKind::parse("fixture").unwrap();
+    assert!(deployment_assets(&adx, true).is_err());
+    assert!(deployment_assets(&unsupported, false).is_err());
+    let (result, script) = deployment_assets(&adx, false).unwrap();
+    let expected = culprit_store_adx::WRITE.deployment().unwrap();
+    assert_eq!(result, serde_json::to_value(&expected).unwrap());
+    assert_eq!(script, expected.script());
+    for (replicated, layout) in [
+        (false, culprit_store_clickhouse::deployment::TableLayout::SingleNode),
+        (true, culprit_store_clickhouse::deployment::TableLayout::Replicated),
+    ] {
+        let (result, script) = deployment_assets(&clickhouse, replicated).unwrap();
+        let expected = culprit_store_clickhouse::WRITE.deployment(layout).unwrap();
+        assert_eq!(result, serde_json::to_value(&expected).unwrap());
+        assert_eq!(script, expected.script());
     }
 }

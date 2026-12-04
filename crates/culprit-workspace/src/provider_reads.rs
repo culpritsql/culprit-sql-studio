@@ -1,8 +1,31 @@
 //! Pure current-operation projection. Source/Outbox history stays a separate input and display.
 use culprit_core::{
     ObservedProbeAttempt, OriginalProbeResult, ProbeOutcome, ProviderAcquisitionReport, ProviderAcquisitionSummary,
-    ProviderAttempt, ProviderReadDisposition, Roster, ServerInfo,
+    ProviderAttempt, ProviderReadDisposition, ServerInfo,
 };
+use culprit_model::Roster;
+
+pub(crate) fn scan_options(
+    options: &culprit_core::SnapshotOptions,
+) -> std::borrow::Cow<'_, culprit_core::SnapshotOptions> {
+    if options.window_in_minutes() > culprit_core::MAX_WINDOW_MINUTES {
+        std::borrow::Cow::Owned(options.clone().with_window_minutes(culprit_core::MAX_WINDOW_MINUTES))
+    } else {
+        std::borrow::Cow::Borrowed(options)
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn shared_scan_boundary_clamps_only_oversized_windows() {
+    let options = culprit_core::SnapshotOptions { window_minutes: u32::MAX, top_queries: 13, ..Default::default() };
+    let bounded = scan_options(&options);
+    assert_eq!(bounded.window_in_minutes(), culprit_core::MAX_WINDOW_MINUTES);
+    assert_eq!(bounded.top_queries, 13);
+    let at_limit = options.with_window_minutes(culprit_core::MAX_WINDOW_MINUTES);
+    assert!(matches!(scan_options(&at_limit), std::borrow::Cow::Borrowed(_)));
+    assert!(matches!(scan_options(&Default::default()), std::borrow::Cow::Borrowed(_)));
+}
 
 /// Keep the native receipt and finalization while withholding a server that does not own this route.
 pub(crate) fn bind_probe_owner(
@@ -101,6 +124,31 @@ pub fn project_scan_attempt(
         Some(Err(error)) => culprit_core::ObservedScanAttempt::Failed { error, acquisition },
         None => unreachable!("a missing output requires failed finalization"),
     })
+}
+
+impl crate::Workspace {
+    /// Start, settle and project one scan under the existing acquisition contract.
+    pub async fn observed_scan(
+        &self,
+        name: &str,
+        options: &culprit_core::SnapshotOptions,
+        query_log: Option<&std::path::Path>,
+    ) -> culprit_core::Result<culprit_core::ObservedScanAttempt> {
+        let observation = self.begin_provider_read(culprit_core::ProviderReadKind::Scan)?;
+        let call = self.scan_with_log(name, options, query_log, observation.operation()?).await;
+        project_scan_attempt(observation.finish_call(call))
+    }
+
+    /// The connection summary and observed probe use the same captured route.
+    pub async fn observed_connection_probe(
+        &self,
+        name: &str,
+    ) -> culprit_core::Result<(crate::ConnectionInfo, ObservedProbeAttempt)> {
+        let observation = self.begin_provider_read(culprit_core::ProviderReadKind::Probe)?;
+        let (connection, call) = self.probe_connection_in(name, observation.operation()?).await?;
+        let attempt = project_probe_attempt_in(observation.finish_call(Ok(call)), self.roster())?;
+        Ok((connection, attempt))
+    }
 }
 
 #[cfg(all(test, feature = "collector"))]

@@ -2,6 +2,7 @@
 use culprit_evidence::delivery::recovery::RecoveryRead as _;
 pub mod config;
 mod destination;
+pub use destination::deployment_assets;
 mod file_feeds;
 mod monitoring;
 mod recovery;
@@ -182,9 +183,14 @@ async fn run_configured(
     private_state(&config.state)?;
     let outbox_path = config.state.join("outbox");
     let mut outbox = if outbox_path.try_exists().map_err(|_| storage())? {
-        Outbox::open(&outbox_path)?
+        Outbox::open(adapters.workspace.shared_roster(), &outbox_path)?
     } else {
-        Outbox::create_remote(&outbox_path, config.limits.clone(), adapters.recovery.id())?
+        Outbox::create_remote(
+            adapters.workspace.shared_roster(),
+            &outbox_path,
+            config.limits.clone(),
+            adapters.recovery.id(),
+        )?
     };
     let recovered = culprit_collector::service::recover_outbox(&mut outbox, reporter).await?;
     if outbox.status(1, None).await?.limits != config.limits {

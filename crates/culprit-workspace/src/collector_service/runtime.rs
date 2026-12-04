@@ -13,9 +13,9 @@ impl CollectorRuntime {
     pub fn new(roster: Arc<culprit_core::Roster>) -> Self {
         let providers: Vec<Arc<dyn RecoveryProvider>> = vec![
             #[cfg(feature = "recovery-azure")]
-            Arc::new(culprit_blob_azure::AzureRecoveryProvider),
+            Arc::new(culprit_blob_azure::WRITE),
             #[cfg(feature = "recovery-s3")]
-            Arc::new(culprit_blob_s3::S3RecoveryProvider),
+            Arc::new(culprit_blob_s3::WRITE),
         ];
         Self {
             roster,

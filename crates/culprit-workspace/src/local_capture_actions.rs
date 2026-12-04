@@ -22,44 +22,6 @@ impl Workspace {
             .map(crate::provider_reads::requested_call)
     }
 
-    /// Attach the exact selected native runtime original after normal scan shutdown. It cannot replace the
-    /// independently retained wait original or establish a relationship to current query IDs, members or values.
-    pub async fn scan_with_captured_runtime_fragments(
-        &self,
-        name: &str,
-        options: &SnapshotOptions,
-        query_log: Option<&Path>,
-        captured: crate::LocalRuntimeFragments,
-        observation: culprit_core::ProviderOperationObservation,
-    ) -> Result<culprit_core::ProviderCall<Box<Report>>> {
-        if captured.connection() != name {
-            return Err(DeliveryProblem::InvalidContract.error());
-        }
-        let evidence = crate::scan::CapturedScanEvidence::runtime_fragments(captured.into_read())?;
-        Box::pin(self.scan_observation(name, options, query_log, Some(evidence), observation))
-            .await
-            .map(crate::provider_reads::requested_call)
-    }
-
-    /// Reinterpret one selected original history capture after ordinary scan shutdown. No current query/table,
-    /// routing member or database name supplies a relationship to that independent historical population.
-    pub async fn scan_with_captured_query_wait_fragments(
-        &self,
-        name: &str,
-        options: &SnapshotOptions,
-        query_log: Option<&Path>,
-        captured: crate::LocalQueryWaitFragments,
-        observation: culprit_core::ProviderOperationObservation,
-    ) -> Result<culprit_core::ProviderCall<Box<Report>>> {
-        if captured.connection() != name {
-            return Err(DeliveryProblem::InvalidContract.error());
-        }
-        let evidence = crate::scan::CapturedScanEvidence::query_wait_fragments(captured.into_read())?;
-        Box::pin(self.scan_observation(name, options, query_log, Some(evidence), observation))
-            .await
-            .map(crate::provider_reads::requested_call)
-    }
-
     /// A saved connection authorizes lookup, while the injected reader authenticates the capture's journal owner.
     /// The request's operation includes queueing and local verification; this facade creates no replacement owner.
     pub async fn analyze_local_capture(
@@ -67,11 +29,18 @@ impl Workspace {
         reader: &dyn LocalCaptureReader,
         request: LocalCaptureRequest<'_>,
     ) -> Result<LocalCapturedAnalysis> {
-        self.store.get(request.connection)?;
-        let connection = request.connection.to_owned();
+        let connections = self.connection_service();
+        let selected = connections.saved_route(request.connection)?;
+        if request
+            .route
+            .as_ref()
+            .is_some_and(|route| route.id != selected.stored.id || route.generation != selected.stored.generation)
+        {
+            return Err(crate::local_captures::denied_capture_scope(request.connection));
+        }
         let requested = request.analysis;
         let result = reader.analyze(request).await?;
-        self.store.get(&connection)?;
+        connections.require_current_route(&selected)?;
         if result.kind() != requested {
             return Err(DeliveryProblem::InvalidContract.error());
         }

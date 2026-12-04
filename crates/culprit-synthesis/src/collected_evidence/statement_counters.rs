@@ -30,7 +30,7 @@ pub struct StatementFindingEvidence {
 pub fn analyze_statement_counters(
     primary: &dyn OriginalProjection,
     originals: &[&dyn OriginalProjection],
-    pipeline: &culprit_checks::Pipeline,
+    pipeline: &dyn crate::report_parts::ReportPartsBuilder,
     catalogs: &catalogs::CatalogContext,
 ) -> Result<StatementCounterOutcome> {
     analyze_statement_counters_impl(
@@ -45,7 +45,7 @@ pub fn analyze_statement_counters(
 pub fn analyze_statement_counters_in(
     primary: &dyn OriginalProjection,
     originals: &[&dyn OriginalProjection],
-    pipeline: &culprit_checks::Pipeline,
+    pipeline: &dyn crate::report_parts::ReportPartsBuilder,
     catalogs: &catalogs::CatalogContext,
     roster: &Roster,
 ) -> Result<StatementCounterOutcome> {
@@ -55,7 +55,7 @@ pub fn analyze_statement_counters_in(
 fn analyze_statement_counters_impl(
     primary: &dyn OriginalProjection,
     originals: &[&dyn OriginalProjection],
-    pipeline: &culprit_checks::Pipeline,
+    pipeline: &dyn crate::report_parts::ReportPartsBuilder,
     catalogs: &catalogs::CatalogContext,
     roster: Option<&Roster>,
 ) -> Result<StatementCounterOutcome> {
@@ -523,7 +523,7 @@ fn evaluate_population<'a>(
     defs: &dyn OriginalProjection,
     defs_map: &DefinitionMap<'a>,
     windows: StatementWindows,
-    pipeline: &culprit_checks::Pipeline,
+    pipeline: &dyn crate::report_parts::ReportPartsBuilder,
     catalogs: &catalogs::CatalogContext,
     engine: RetainedAccess<'_>,
 ) -> Result<EvaluatedStatementCounters> {

@@ -45,7 +45,7 @@ enum Attachment {
         dataset: SnapshotDataset,
         decode: fn(CompletedSnapshot, culprit_core::ResolvedEngine) -> Result<CapturedScanEvidence>,
     },
-    ResourceSamples(fn(CompletedResourceSamples) -> Result<CompletedOriginal>),
+    ResourceSamples(fn(CompletedResourceSamples, culprit_core::ResolvedEngine) -> Result<CompletedOriginal>),
 }
 fn unsupported() -> culprit_core::Error {
     culprit_core::telemetry::DeliveryProblem::UnsupportedSchema.error()
@@ -67,7 +67,7 @@ impl CompletedCaptureScanInput<'_> {
         connection: &str,
         budget: CompletedCaptureBudget,
         deadline: Instant,
-        roster: &culprit_core::Roster,
+        owner: culprit_core::ResolvedEngine,
     ) -> Result<CompletedOriginal> {
         let original = match self.analysis.plan()? {
             Attachment::ResourceSamples(decode) => {
@@ -81,7 +81,7 @@ impl CompletedCaptureScanInput<'_> {
                         deadline,
                     )
                     .await?;
-                decode(capture)?
+                decode(capture, owner)?
             }
             Attachment::Snapshot { dataset, decode } => {
                 let capture = self
@@ -95,7 +95,7 @@ impl CompletedCaptureScanInput<'_> {
                         deadline,
                     )
                     .await?;
-                let owner = roster.require(&capture.source().target.engine())?;
+                culprit_core::EngineAccess::admitted(owner).require_owner(capture.source().target.engine())?;
                 CompletedOriginal {
                     rows: capture.records().len(),
                     bytes: capture.bytes_read(),
@@ -253,6 +253,9 @@ impl Workspace {
         let started = Instant::now();
         validate_selection(&inputs)?;
         let mut allowance = OriginalReadAllowance::new(budget, started)?;
+        let connections = self.connection_service();
+        let route = Box::new(connections.saved_route(name)?);
+        let owner = self.roster().require(&route.stored.engine)?;
         let mut originals = Vec::with_capacity(inputs.len());
         // Keep cancellation references until every original has authenticated and the final admission check passes.
         let cancellations = inputs.iter().map(|input| input.cancellation).collect::<Vec<_>>();
@@ -261,7 +264,9 @@ impl Workspace {
                 return Err(CollectionStop::Cancelled.error());
             }
             let (budget, cutoff) = allowance.for_input(&input)?;
-            let original = input.read(name, budget, cutoff, self.roster()).await?;
+            connections.require_current_route(&route)?;
+            let original = input.read(&route.name, budget, cutoff, owner).await?;
+            connections.require_current_route(&route)?;
             allowance.charge(&original)?;
             originals.push(original.evidence);
         }
@@ -269,8 +274,8 @@ impl Workspace {
         if cancellations.iter().any(|cancellation| cancellation.is_cancelled()) {
             return Err(CollectionStop::Cancelled.error());
         }
-        Box::pin(self.scan_observation(
-            name,
+        Box::pin(self.scan_observation_on(
+            &route,
             options,
             None,
             Some(super::CapturedScanEvidence::Multiple(originals)),

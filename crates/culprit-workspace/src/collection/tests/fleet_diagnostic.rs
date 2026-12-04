@@ -114,7 +114,8 @@ async fn workspace_fleet_reports_the_rule_from_an_incomplete_native_capture() {
         }],
     };
     let health = CollectorHealth::new(&inventory, "one").unwrap();
-    let mut outbox = Outbox::create(&root.path().join("outbox"), OutboxLimits::default()).unwrap();
+    let mut outbox =
+        Outbox::create(crate::capture_fixture_roster(), &root.path().join("outbox"), OutboxLimits::default()).unwrap();
     outbox.recover().await.unwrap();
     let journal = FleetJournal::open(&root.path().join("fleet"), &inventory, "one").await.unwrap();
     let mut runner = FleetRunner::new(&workspace, &inventory, "one", &journal, &mut outbox).unwrap();

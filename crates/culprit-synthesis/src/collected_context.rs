@@ -2,6 +2,23 @@
 use culprit_core::collected_analysis::{CollectedAnalysisRecord, CollectedEvidenceContext, CollectedEvidenceMetrics};
 use culprit_evidence::analytical::evidence::EvidenceCapture;
 use culprit_evidence::analytical::evidence::EvidenceReadMetrics;
+use culprit_evidence::original_projection::{
+    OriginalProjection, VerifiedOriginal, admit_records_in, validate_native_records,
+};
+use culprit_model::{Result, Roster};
+
+/// Use the same verified original for context and native interpretation. A read gap stays in the context
+/// even if the native projection has no rows to report.
+pub(crate) fn verified_in<'a>(
+    capture: &'a EvidenceCapture,
+    roster: &Roster,
+) -> Result<(CollectedEvidenceContext, VerifiedOriginal<'a>)> {
+    let original = capture.verified_original()?;
+    let records = || original.records().iter().map(|record| record.row());
+    validate_native_records(original.source(), records())?;
+    admit_records_in(original.source(), records(), roster)?;
+    Ok((from_capture(capture), original))
+}
 
 pub fn from_capture(capture: &EvidenceCapture) -> CollectedEvidenceContext {
     CollectedEvidenceContext {

@@ -66,7 +66,8 @@ impl Fixture {
             .map(|result| result.manifest)
     }
     async fn outbox(&self) -> Outbox {
-        let mut outbox = Outbox::create(&self.path("outbox"), OutboxLimits::default()).unwrap();
+        let mut outbox =
+            Outbox::create(crate::capture_fixture_roster(), &self.path("outbox"), OutboxLimits::default()).unwrap();
         outbox.recover().await.unwrap();
         outbox
     }
@@ -105,7 +106,7 @@ async fn rotation_and_restart_resume_exactly_at_complete_records_and_never_expor
     assert!(data.contains("53200") && data.contains("not-collected"));
     assert!(!data.contains("payroll_secret") && !data.contains("private-canary"));
     drop(outbox);
-    let mut outbox = Outbox::open(&fixture.path("outbox")).unwrap();
+    let mut outbox = Outbox::open(crate::capture_fixture_roster(), &fixture.path("outbox")).unwrap();
     outbox.recover().await.unwrap();
     assert_eq!(outbox.file_feed_position(&fixture.feed.id).await.unwrap(), Some(original.clone()));
     assert_eq!(
@@ -261,7 +262,7 @@ async fn explicit_fleet_capture_needs_only_a_saved_route_and_reopens_the_origina
     let capture = events.pop().unwrap().capture.unwrap();
     fs::remove_file(fixture.path("current.json")).unwrap();
     drop(outbox);
-    let outbox = Outbox::open(&fixture.path("outbox")).unwrap();
+    let outbox = Outbox::open(crate::capture_fixture_roster(), &fixture.path("outbox")).unwrap();
     let checkpoints = outbox.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 10).await.unwrap();
     assert_eq!(checkpoints.checkpoints.len(), 1);
     assert_eq!(checkpoints.checkpoints[0].input.capture, capture);

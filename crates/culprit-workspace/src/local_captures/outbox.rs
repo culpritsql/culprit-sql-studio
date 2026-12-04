@@ -144,12 +144,13 @@ impl OutboxCaptureReader {
             LocalOutbox::Directory(directory) => {
                 let directory = directory.clone();
                 let worker_operation = operation.clone();
+                let roster = self.roster.clone();
                 let language = culprit_core::i18n::current();
                 // The permit stays with started blocking work, including if its RPC caller is dropped.
                 let (outbox, permit) = tokio::task::spawn_blocking(move || {
                     culprit_core::i18n::scope(&language.code, || {
                         check(&worker_operation)?;
-                        let outbox = Outbox::open(&directory)?;
+                        let outbox = Outbox::open(roster, &directory)?;
                         check(&worker_operation)?;
                         Ok::<_, culprit_core::Error>((outbox, permit))
                     })

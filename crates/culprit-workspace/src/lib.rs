@@ -115,8 +115,10 @@ pub use provider_registration::{ProviderConstructionPolicy, ProviderRegistration
 pub use request_operation::{EffectReceipt, RequestOperation, RequestSettlement};
 #[cfg(feature = "collector")]
 mod qualification_bindings;
+pub use connection::Connections;
+pub use execution::Execution;
 pub use reply_admission::{admit_progress_reply, admit_window_reply};
-pub use reporting::{LocalSavedReport, ReportSelection, resolve_report, resolve_snapshot};
+pub use reporting::{LocalSavedReport, ReportSelection, Reports, resolve_report, resolve_snapshot};
 pub use reports::ReportSummary;
 pub use scan::PopulationReports;
 #[cfg(feature = "collector")]
@@ -229,7 +231,7 @@ impl Workspace {
         }
     }
 
-    fn connection_service(&self) -> connection::Connections<'_> {
+    pub fn connection_service(&self) -> Connections<'_> {
         connection::Connections {
             paths: &self.paths,
             roster: &self.roster,
@@ -248,11 +250,11 @@ impl Workspace {
         }
     }
 
-    fn report_service(&self) -> reporting::Reports<'_> {
+    pub fn report_service(&self) -> Reports<'_> {
         reporting::Reports { paths: &self.paths, store: &self.store, roster: &self.roster, checks: &self.extra_checks }
     }
 
-    fn execution_service(&self) -> execution::Execution<'_> {
+    pub fn execution_service(&self) -> Execution<'_> {
         execution::Execution {
             connections: self.connection_service(),
             reports: self.report_service(),
@@ -730,6 +732,8 @@ impl Workspace {
         observation: culprit_core::ProviderOperationObservation,
     ) -> Result<(Result<culprit_core::ProviderCall<PopulationReports>>, connection::SavedRoute)> {
         observation.require_kind(culprit_core::ProviderReadKind::Scan)?;
+        let options = provider_reads::scan_options(options);
+        let options = options.as_ref();
         let connections = self.connection_service();
         connections.require_current_route(route)?;
         let name = route.name.as_str();
@@ -1267,6 +1271,11 @@ pub fn apply_sql_fixes_in(snapshot: &culprit_core::ResolvedSnapshot<'_>, sql: &s
 #[cfg(test)]
 #[path = "../tests/support/admission.rs"]
 mod fixture_admission;
+
+#[cfg(all(test, feature = "evidence"))]
+pub(crate) fn capture_fixture_roster() -> std::sync::Arc<culprit_core::Roster> {
+    std::sync::Arc::new(culprit_portable_roster::builtin_roster())
+}
 
 #[cfg(test)]
 mod tests;

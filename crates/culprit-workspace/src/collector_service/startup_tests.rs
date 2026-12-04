@@ -39,6 +39,10 @@ impl ObservationReader for NativeFrame {
 }
 #[async_trait::async_trait]
 impl SourceFactory for NativeFrame {
+    fn capture_admission(&self) -> std::sync::Arc<dyn culprit_collector::capture::CaptureAdmission> {
+        crate::capture_fixture_roster()
+    }
+
     async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
         Ok(Box::new(FrozenSource::new(Self { source: self.source.clone(), rows: self.rows.clone() }, request)?))
     }
@@ -105,7 +109,9 @@ async fn cold_start_restores_full_checkpoint_then_only_owed_native_inputs_withou
     let store = FileRecoveryStore::create(&root.path().join("recovery"), contract.clone()).unwrap();
     let owner = store.acquire().await.unwrap();
     let original_path = root.path().join("lost-outbox");
-    let mut original = Outbox::create_remote(&original_path, OutboxLimits::default(), store.id()).unwrap();
+    let mut original =
+        Outbox::create_remote(crate::capture_fixture_roster(), &original_path, OutboxLimits::default(), store.id())
+            .unwrap();
     original.recover().await.unwrap();
     original.begin_remote_epoch(owner.fence(), 0).await.unwrap();
     let (source, rows) = culprit_evidence::analytical::test_support::activity_evidence_cases().remove(0);
@@ -161,8 +167,13 @@ async fn cold_start_restores_full_checkpoint_then_only_owed_native_inputs_withou
     drop(owner);
     std::fs::remove_dir_all(original_path).unwrap();
     let owner = store.acquire().await.unwrap();
-    let mut restored =
-        Outbox::create_remote(&root.path().join("replacement"), OutboxLimits::default(), store.id()).unwrap();
+    let mut restored = Outbox::create_remote(
+        crate::capture_fixture_roster(),
+        &root.path().join("replacement"),
+        OutboxLimits::default(),
+        store.id(),
+    )
+    .unwrap();
     restored.recover().await.unwrap();
     let high = restore_diagnostic_state(&mut restored, &store, &CollectionCancellation::default()).await.unwrap();
     assert_eq!(high, second.capture.revision.as_ref().unwrap().sequence.parse::<u64>().unwrap());
@@ -292,7 +303,8 @@ fn inputs(sequence: u64, next: Option<&str>) -> RecoveryPage {
     RecoveryPage { ranges: vec![], high_sequence: sequence, next_cursor: next.map(str::to_owned) }
 }
 async fn empty_outbox(path: &Path, store: &ScriptedStore) -> Outbox {
-    let mut outbox = Outbox::create_remote(path, OutboxLimits::default(), store.id()).unwrap();
+    let mut outbox =
+        Outbox::create_remote(crate::capture_fixture_roster(), path, OutboxLimits::default(), store.id()).unwrap();
     outbox.recover().await.unwrap();
     outbox
 }
