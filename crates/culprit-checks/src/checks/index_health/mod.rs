@@ -6,7 +6,7 @@ use culprit_core::{
     SubjectKind, Unit, format,
 };
 
-use crate::indexes::{backs_foreign_key, measured_writes, redundant_indexes, same_keys, scan_groups_in, too_new};
+use crate::indexes::{backs_foreign_key, measured_writes, same_keys, scan_groups_in, too_new};
 use culprit_core::Check;
 
 use crate::support::*;
@@ -24,10 +24,6 @@ pub(crate) const CHECKS: &[&dyn Check] = &[&OverlappingIndexCheck, &OverIndexedC
 
 /// Reversible first step: SQL Server disables, MySQL makes invisible, MariaDB ignores (10.6+), Postgres can only drop
 /// (keep the definition). An index that is already disabled, hidden or invalid is ready to drop.
-pub(crate) fn hide_index_sql(snapshot: &Snapshot, i: &IndexStat) -> String {
-    hide_index_sql_for(snapshot, i, crate::compatibility_access(snapshot.server.engine).profile())
-}
-
 pub(crate) fn hide_index_sql_in(snapshot: &Snapshot, i: &IndexStat, access: culprit_core::EngineAccess) -> String {
     hide_index_sql_for(snapshot, i, access.profile())
 }

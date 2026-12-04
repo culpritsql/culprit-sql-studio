@@ -848,7 +848,7 @@ mod tests {
             .map(|level| format!("{}-> Sort", "    ".repeat(level)))
             .collect::<Vec<_>>()
             .join("\n");
-        serde_json::to_string(&culprit_plans::parse_plan(&native).unwrap()).unwrap()
+        serde_json::to_string(&fixture_parse_plan(&native).unwrap()).unwrap()
     }
 
     #[test]
@@ -947,14 +947,25 @@ mod tests {
         }
     }
 
+    fn fixture_parse_plan(text: &str) -> std::result::Result<Plan, culprit_plans::admission::PlanReadError> {
+        let roster = culprit_core::builtin_roster();
+        culprit_plans::admission::PlanRoster::new(&roster, culprit_plans::admission::BUILTIN_PLAN_FORMATS).parse(
+            text,
+            None,
+            |_, _| {},
+        )
+    }
+
     #[tokio::test]
     async fn full_roster_plan_front_doors_keep_the_legacy_wire_values() {
         let app = test_app(test_options());
-        let plan = culprit_plans::parse_plan(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#).unwrap();
-        let other = culprit_plans::parse_plan("QUERY PLAN\n`--SCAN orders").unwrap();
-        let diff = culprit_plans::compare_plans(&plan, "a", &other, "b", &Default::default());
-        let export = culprit_plans::export::export_plan(
-            &plan,
+        let plan = fixture_parse_plan(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#).unwrap();
+        let other = fixture_parse_plan("QUERY PLAN\n`--SCAN orders").unwrap();
+        let roster = culprit_core::builtin_roster();
+        let [a, b] = culprit_plans::admission::PlanRoster::new(&roster, &[]).open_pair(&plan, &other).unwrap();
+        let diff = culprit_plans::compare_plans_in(a, "a", b, "b", Default::default(), &roster).unwrap();
+        let export = culprit_plans::export::export_plan_in(
+            a,
             "orders",
             ExportFormat::Native,
             &ExportOptions::default(),
@@ -999,8 +1010,8 @@ mod tests {
         let roster = Arc::new(Roster::new([Engine::Sqlite]).unwrap());
         let reader = Arc::new(StubReader::default());
         let app = ArchiveWebApp::new(test_connection(), reader.clone(), reader, test_options(), roster);
-        let plan = culprit_plans::parse_plan(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#).unwrap();
-        let admitted = culprit_plans::parse_plan("QUERY PLAN\n`--SCAN orders").unwrap();
+        let plan = fixture_parse_plan(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#).unwrap();
+        let admitted = fixture_parse_plan("QUERY PLAN\n`--SCAN orders").unwrap();
         let headers = BTreeMap::from([
             ("host".into(), "127.0.0.1:8080".into()),
             ("content-type".into(), "application/json".into()),
@@ -1407,8 +1418,7 @@ mod tests {
             test_options(),
             Arc::new(Roster::new([Engine::Postgres]).unwrap()),
         );
-        let before =
-            culprit_plans::parse_plan(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#).unwrap();
+        let before = fixture_parse_plan(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#).unwrap();
         let mut mixed = before.clone();
         mixed.facts_mut().docdb = Some(DocdbMetrics { read_requests: Some(12.0), ..Default::default() });
         let refusal: Error = EngineRefusal::UnknownEngine { tag: "yugabyte".into() }.into();
@@ -1442,7 +1452,7 @@ mod tests {
         let reader = Arc::new(StubReader::default());
         let roster = Arc::new(Roster::new([Engine::Sqlite]).unwrap());
         let app = ArchiveWebApp::new(test_connection(), reader.clone(), reader, test_options(), roster);
-        let pg = culprit_plans::parse_plan(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#).unwrap();
+        let pg = fixture_parse_plan(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#).unwrap();
         let mut sqlite = pg.clone();
         sqlite.engine = Engine::Sqlite;
         let mut request = serde_json::json!({

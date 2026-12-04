@@ -169,6 +169,13 @@ async fn load(
 }
 
 #[cfg(test)]
+fn fixture_plan(text: &str) -> Result<Plan> {
+    use culprit_plans::admission::{BUILTIN_PLAN_FORMATS, PlanReadError, PlanRoster};
+    let roster = culprit_core::builtin_roster();
+    PlanRoster::new(&roster, BUILTIN_PLAN_FORMATS).parse(text, None, |_, _| {}).map_err(PlanReadError::into_error)
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use culprit_core::{ErrorCode, Roster};
@@ -206,12 +213,12 @@ mod tests {
 
         async fn explain(&self, _: &str, _: culprit_core::ExplainMode) -> Result<Plan> {
             self.0.explained.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            plans::parse_plan(r#"{"Plan":{"Node Type":"Index Scan","Relation Name":"orders","Total Cost":17}}"#)
+            fixture_plan(r#"{"Plan":{"Node Type":"Index Scan","Relation Name":"orders","Total Cost":17}}"#)
         }
 
         async fn stored_plan(&self, query: &str, plan: &str) -> Result<Option<Plan>> {
             if (query, plan) == ("provider-query", "retained-plan") {
-                let mut retained = plans::parse_plan(
+                let mut retained = fixture_plan(
                     r#"{"Plan":{"Node Type":"Index Only Scan","Relation Name":"orders","Schema":"public","Total Cost":17,"Heap Fetches":5000,"Actual Rows":10000,"Actual Loops":1}}"#,
                 )?;
                 retained.facts_mut().recorded_execution = Some(culprit_core::changes::Period {
@@ -222,7 +229,7 @@ mod tests {
             }
             assert_eq!((query, plan), ("provider-query", "provider-plan"));
             self.0.stored.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            plans::parse_plan(r#"{"Plan":{"Node Type":"Sort","Total Cost":23}}"#).map(Some)
+            fixture_plan(r#"{"Plan":{"Node Type":"Sort","Total Cost":23}}"#).map(Some)
         }
     }
 
@@ -260,7 +267,7 @@ mod tests {
         report.evidence = None;
         let row = &mut report.snapshot.workload.as_mut().unwrap().queries[0];
         row.plan = Some(
-            plans::parse_plan(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders","Total Cost":41}}"#).unwrap(),
+            fixture_plan(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders","Total Cost":41}}"#).unwrap(),
         );
         row.plan_id = None;
         row.plans.clear();
@@ -370,7 +377,7 @@ mod tests {
         let installed = PlanRoster::new(full.roster(), BUILTIN_PLAN_FORMATS);
         let unreadable = load(&full, &installed, name, false).await.err().unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
-        let raw_error = plans::parse_plan(UNREADABLE).unwrap_err();
+        let raw_error = fixture_plan(UNREADABLE).unwrap_err();
         assert_eq!(unreadable.code, raw_error.code);
         assert_eq!(unreadable.message, raw_error.message);
         assert_eq!(unreadable.hint, raw_error.hint);

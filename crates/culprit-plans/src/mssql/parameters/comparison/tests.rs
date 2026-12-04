@@ -61,7 +61,15 @@ fn changed(plan: &Plan, before: &str, after: &str) -> Plan {
     crate::mssql::parse(&plan.raw.as_ref().unwrap().replacen(before, after, 1)).unwrap()
 }
 fn diff(a: &Plan, name_a: &str, b: &Plan, name_b: &str) -> crate::PlanDiff {
-    crate::plan_compare::compare_native_pair(compare(a, b), name_a, name_b, &Default::default())
+    crate::plan_compare::compare_native_pair_in(
+        compare(a, b),
+        crate::fixture_plan(a),
+        crate::fixture_plan(b),
+        name_a,
+        name_b,
+        Default::default(),
+    )
+    .unwrap()
 }
 fn observed(diff: &crate::PlanDiff) -> Option<&crate::Scenario> {
     diff.scenarios.iter().find(|scenario| {

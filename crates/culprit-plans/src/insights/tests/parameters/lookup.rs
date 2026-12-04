@@ -199,9 +199,15 @@ fn healthy_equal_unknown_or_unbound_parameter_context_keeps_the_ordinary_lookup_
             "use-missing" => plan.facts_mut().parameter_context.as_mut().unwrap().uses.clear(),
             "use-wrong-node" => plan.facts_mut().parameter_context.as_mut().unwrap().uses[0].node_id = 99,
             "use-ambiguous" => {
-                plan.facts_mut().parameter_context.as_mut().unwrap().issues.push(PlanParameterIssue::AmbiguousUse)
+                let context = plan.facts_mut().parameter_context.as_mut().unwrap();
+                context.issues.push(PlanParameterIssue::AmbiguousUse);
+                context.uses.clear();
             }
-            "unsupported-type" => plan.facts_mut().parameter_context.as_mut().unwrap().parameters[0].data_type = None,
+            "unsupported-type" => {
+                let parameter = &mut plan.facts_mut().parameter_context.as_mut().unwrap().parameters[0];
+                parameter.data_type = None;
+                parameter.integer_values_equal = None;
+            }
             "estimated" => plan.kind = PlanKind::Estimated,
             _ => unreachable!(),
         }
@@ -329,7 +335,7 @@ fn another_relation_alias_scope_or_duplicate_node_cannot_supply_the_lookup_relat
 fn original_parameter_lookup_evidence_survives_redaction_and_a_saved_plan_roundtrip() {
     let mut plan = lookup_plan();
     plan.facts_mut().compiled_parameters = Some("@customer=9264".into());
-    annotate(&mut plan);
+    plan.insights = Some(annotate_in(crate::fixture_plan(&plan)));
     let original = lookup_insight(&plan);
     let redacted = crate::redact_plan_in(crate::fixture_plan(&plan));
     let restored: Plan = serde_json::from_value(serde_json::to_value(&redacted).unwrap()).unwrap();
@@ -343,7 +349,7 @@ fn original_parameter_lookup_evidence_survives_redaction_and_a_saved_plan_roundt
 
 #[test]
 fn retained_parameter_mechanism_distinguishes_cached_lookup_underestimated_seek_selective_scan_and_healthy_controls() {
-    use crate::insights::{RetainedParameterMechanism, retained_parameter_mechanism};
+    use crate::insights::{RetainedParameterMechanism, retained_parameter_mechanism_in};
 
     let lookup = lookup_plan();
     assert_eq!(

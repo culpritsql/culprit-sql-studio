@@ -23,10 +23,10 @@ async fn observe(
     let profile = session.owner().spec();
     let mut coverage = Coverage::default();
     if options.collect_shared_resources {
-        coverage.shared_resource_details_unavailable(culprit_core::Engine::Yugabyte);
+        coverage.shared_resource_details_unavailable_in(&culprit_core::Engine::Yugabyte.to_string());
     }
     if options.collect_request_memory {
-        coverage.request_memory_unavailable(culprit_core::Engine::Yugabyte);
+        coverage.request_memory_unavailable_in(&culprit_core::Engine::Yugabyte.to_string());
     }
     let tables = coverage.read_rows(&sources::TABLES, catalog::tables(session).await).unwrap_or_default();
     let indexes = coverage.read_rows(&sources::INDEXES, catalog::indexes(session, &probe).await).unwrap_or_default();

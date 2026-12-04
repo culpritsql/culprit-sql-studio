@@ -124,17 +124,13 @@ fn timeline(
     named: bool,
     admitted: Option<(culprit_core::EngineAccess, culprit_core::CheckPlans<'_>)>,
 ) -> Option<String> {
-    let (access, _) = admitted.unzip();
+    let (access, plans) = admitted?;
     let query = single(source)?;
     match source.facts.refine_role {
-        Some(FindingRole::Regression) => access.map_or_else(
-            || crate::queries::regression_timeline(s, query),
-            |access| crate::queries::regression_timeline_in(s, query, access),
-        ),
-        Some(FindingRole::PlanRegression) => admitted.map_or_else(
-            || crate::queries::plan_regression_timeline(s, query, named),
-            |(access, plans)| crate::queries::plan_regression_timeline_in(s, query, named, access, plans),
-        ),
+        Some(FindingRole::Regression) => crate::queries::regression_timeline_in(s, query, access),
+        Some(FindingRole::PlanRegression) => {
+            crate::queries::plan_regression_timeline_in(s, query, named, access, plans)
+        }
         _ => None,
     }
 }
@@ -142,13 +138,6 @@ impl Refine for Rule {
     fn name(&self) -> &str {
         self.0.label()
     }
-    fn refine(&self, s: &Snapshot, findings: &mut Vec<Finding>) {
-        let _ = self.refine_traced(s, findings);
-    }
-    fn refine_traced(&self, s: &Snapshot, findings: &mut Vec<Finding>) -> Vec<RefinementDecision> {
-        self.apply(s, findings, None)
-    }
-
     fn refine_traced_in(
         &self,
         s: &Snapshot,
@@ -312,12 +301,13 @@ mod scope_tests {
         for (scope, should_join) in [(QueryStoreScope::Unknown, false), (QueryStoreScope::Local, true)] {
             snapshot.tuning.as_mut().unwrap().plan_scope = scope;
             let mut findings = stories.clone();
-            let trace = Rule(Policy::PlanStory).refine_traced(&snapshot, &mut findings);
+            let trace = Rule(Policy::PlanStory).refine_fixture_traced(&snapshot, &mut findings);
             assert_eq!(!trace.is_empty(), should_join);
             // An independent measured regression can legitimately explain the heavy query. Keep it out of this
             // second assertion, which exercises whether the native recommendation itself may explain that cost.
             let mut findings = causes.clone();
-            super::super::coverage::Rule(super::super::coverage::Policy::Heavy).refine(&snapshot, &mut findings);
+            super::super::coverage::Rule(super::super::coverage::Policy::Heavy)
+                .refine_fixture(&snapshot, &mut findings);
             assert_eq!(findings.iter().any(|finding| finding.check == "heavy-query"), !should_join);
         }
     }

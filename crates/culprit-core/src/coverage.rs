@@ -589,10 +589,6 @@ pub struct Coverage {
 
 impl Coverage {
     /// A requested profile with no native implementation is unavailable, never healthy absence or a failed scan.
-    pub fn shared_resource_details_unavailable(&mut self, engine: crate::Engine) {
-        self.shared_resource_details_unavailable_in(engine.label());
-    }
-
     pub fn shared_resource_details_unavailable_in(&mut self, engine_label: &str) {
         self.source_failed(
             &Source::SHARED_RESOURCE_DETAILS,
@@ -603,10 +599,6 @@ impl Coverage {
         );
     }
     /// Native per-request memory is a capability; an unsupported explicit request never becomes a measured zero.
-    pub fn request_memory_unavailable(&mut self, engine: crate::Engine) {
-        self.request_memory_unavailable_in(engine.label());
-    }
-
     pub fn request_memory_unavailable_in(&mut self, engine_label: &str) {
         self.source_failed(
             &Source::CURRENT_REQUEST_MEMORY,
@@ -941,7 +933,7 @@ mod tests {
         let roster = crate::builtin_roster();
         for engine in roster.engines().map(crate::ResolvedEngine::id) {
             let mut coverage = Coverage::with(vec![Capability::TableStats], vec![]);
-            coverage.shared_resource_details_unavailable(engine);
+            coverage.shared_resource_details_unavailable_in(&engine.to_string());
             let outcomes = coverage.outcomes();
             assert_eq!(outcomes.len(), 1);
             assert_eq!(outcomes[0].source, source_id::SHARED_RESOURCE_DETAILS);
@@ -963,7 +955,7 @@ mod tests {
     #[test]
     fn unavailable_request_memory_does_not_withdraw_other_capabilities_or_claim_empty_measurements() {
         let mut coverage = Coverage::with(vec![Capability::TableStats], vec![]);
-        coverage.request_memory_unavailable(crate::Engine::Postgres);
+        coverage.request_memory_unavailable_in(&crate::Engine::Postgres.to_string());
         let outcomes = coverage.outcomes();
         assert_eq!(outcomes.len(), 1);
         assert_eq!(outcomes[0].source, source_id::CURRENT_REQUEST_MEMORY);

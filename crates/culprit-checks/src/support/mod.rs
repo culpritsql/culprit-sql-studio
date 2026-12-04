@@ -11,8 +11,8 @@ pub use handles::*;
 pub use predicates::*;
 
 use culprit_core::{
-    Category, Confidence, DashboardSignalSlot, ElapsedTimeExplanation, Engine, Finding, FindingFacts, FindingRole,
-    Impact, QueryRef, QueryStat, Severity, Snapshot, Subject, SubjectKind, format, key, t,
+    Category, Confidence, DashboardSignalSlot, ElapsedTimeExplanation, Finding, FindingFacts, FindingRole, Impact,
+    QueryRef, QueryStat, Severity, Snapshot, Subject, SubjectKind, format, key, t,
 };
 
 pub fn finding(check: &str, key: &str, category: Category, subject: Subject) -> Finding {

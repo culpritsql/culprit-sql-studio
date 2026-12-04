@@ -23,7 +23,12 @@ fn display() -> DerivedDisplayContext {
 }
 
 fn policy() -> ChecksSynthesizer {
-    ChecksSynthesizer::new(Arc::new(culprit_checks::Pipeline::builtin()), "controlled-operational-rules-1").unwrap()
+    ChecksSynthesizer::new_in(
+        Arc::new(culprit_checks::Pipeline::builtin()),
+        "controlled-operational-rules-1",
+        std::sync::Arc::new(culprit_core::builtin_roster()),
+    )
+    .unwrap()
 }
 
 async fn seal_operational(source: CollectionDescription, records: Vec<TelemetryRecord>) -> EvidenceCapture {
@@ -448,7 +453,7 @@ fn sample_deadlock_record() -> TelemetryRecord {
         ],
         pattern: culprit_core::DeadlockPattern::KeyLookup,
     };
-    event.redact(Engine::Mssql);
+    event.redact_for_grammar(crate::fixture_admission::fixture_engine(Engine::Mssql).grammar());
     TelemetryRecord::Deadlock(event)
 }
 

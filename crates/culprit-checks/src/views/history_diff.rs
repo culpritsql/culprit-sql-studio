@@ -25,15 +25,6 @@ const MAX_STATISTICS: usize = 200;
 /// Setting changes in one scan beyond this are folded into one event.
 const MAX_SETTINGS: usize = 12;
 
-pub fn diff_with(
-    previous: Option<&Snapshot>,
-    current: &Snapshot,
-    recorded: Vec<ChangeEvent>,
-    grammar: impl FnOnce() -> &'static culprit_core::dialect::GrammarProfile,
-) -> Vec<ChangeEvent> {
-    diff_using(previous, current, recorded, current.server.engine.spec(), grammar)
-}
-
 pub fn diff_in(
     previous: Option<&Snapshot>,
     current: &Snapshot,

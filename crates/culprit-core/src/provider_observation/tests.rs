@@ -6,7 +6,8 @@ fn observation() -> ProviderReadObservation {
     ProviderReadObservation::begin(INVOCATION.into(), ProviderReadKind::Probe).unwrap()
 }
 fn metrics(completed: u32) -> ReadWorkMetrics {
-    let recorder = ReadMetricsRecorder::new(Engine::Mssql);
+    let recorder =
+        ReadMetricsRecorder::with_grammar(crate::builtin_roster().require(&Engine::Mssql).unwrap().grammar());
     for _ in 0..completed {
         let id = recorder.begin("SELECT N'private-sql-canary-9264'");
         recorder.finish(id.as_deref(), Duration::from_millis(1), &ReadProgress::default(), &ReadTaskOutcome::default());

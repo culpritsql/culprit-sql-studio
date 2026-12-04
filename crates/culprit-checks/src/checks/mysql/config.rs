@@ -147,9 +147,9 @@ pub(crate) fn render(snapshot: &Snapshot, case: Case<'_>, access: EngineAccess) 
                     sql: change.sql,
                     // What the table costs the lock time every check reads: the reason Culprit asks for it said
                     // beside it.
-                    cost: snapshot
-                        .server
-                        .product_descriptor()
+                    cost: access
+                        .profile()
+                        .product(&snapshot.server.product)
                         .is_some_and(|product| product.slow_log_table_lock_time_counts_run)
                         .then(|| {
                             [

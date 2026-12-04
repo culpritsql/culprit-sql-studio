@@ -13,7 +13,16 @@ fn index_sql_in(
     include: &[String],
     kind: Option<&str>,
 ) -> Option<String> {
-    let policy = input.policy();
+    index_sql_for_policy(input.policy(), table, keys, include, kind)
+}
+
+pub(super) fn index_sql_for_policy(
+    policy: PlanPolicy,
+    table: &str,
+    keys: &[String],
+    include: &[String],
+    kind: Option<&str>,
+) -> Option<String> {
     index_sql_for(
         policy.dialect(),
         policy.table_dialect(kind),
@@ -145,6 +154,7 @@ pub(super) fn key_lookups(cx: &Cx) -> Vec<Draft> {
 }
 
 pub(super) fn missing_index_hint(cx: &Cx) -> Vec<Draft> {
+    let Some(policy) = cx.input.admitted_view().admitted_policy(Engine::Mssql) else { return Vec::new() };
     // A key lookup on the same table with the same keys already proposes this index, with the columns it needs.
     let lookups: Vec<(String, Vec<String>)> = cx
         .nodes
@@ -216,7 +226,7 @@ pub(super) fn missing_index_hint(cx: &Cx) -> Vec<Draft> {
                     include = format::list(&include)
                 )
             };
-            d.fix_sql = index_sql(Engine::Mssql, &h.table, &keys, &include, None);
+            d.fix_sql = index_sql_for_policy(policy, &h.table, &keys, &include, None);
             d.verify = t!("insight.missing_index_hint.verify", table = &leaf);
             d
         })
@@ -456,6 +466,7 @@ pub(super) fn many_to_many(cx: &Cx) -> Vec<Draft> {
 }
 
 pub(super) fn join_buffer(cx: &Cx) -> Vec<Draft> {
+    let Some(policy) = cx.input.admitted_view().admitted_policy(Engine::Mysql) else { return Vec::new() };
     let mut out = Vec::new();
     for n in cx
         .nodes
@@ -514,8 +525,10 @@ pub(super) fn join_buffer(cx: &Cx) -> Vec<Draft> {
                     columns = &columns,
                     table = &leaf
                 );
-                d.fix_sql =
-                    n.object.as_ref().and_then(|t| cx.input.dialect().refresh_statistics(&cx.input.qualified(t)));
+                d.fix_sql = n
+                    .object
+                    .as_ref()
+                    .and_then(|t| policy.dialect().refresh_statistics(&qualified_with(policy.dialect(), t)));
             }
             None => {
                 // An index pays for a join when the rows to match are few next to the table: one lookup each against
@@ -530,7 +543,7 @@ pub(super) fn join_buffer(cx: &Cx) -> Vec<Draft> {
                 d.title = t!("insight.join_buffer.title", table = &leaf, how = &how);
                 d.detail = t!("insight.join_buffer.detail", table = &leaf, n = read, rows = format::count(read));
                 d.fix = t!("insight.join_buffer.fix", table = &leaf, named = named, columns = &columns);
-                d.fix_sql = index_sql(Engine::Mysql, &table, &cols, &[], None);
+                d.fix_sql = index_sql_for_policy(policy, &table, &cols, &[], None);
             }
         }
         d.verify = t!("insight.join_buffer.verify", table = &leaf);

@@ -495,7 +495,7 @@ fn sample_plan(
     digest_text: &str,
     policy: culprit_core::PlanPolicy,
 ) -> Result<Plan> {
-    let plan = culprit_plans::mysql::parse(json, PlanKind::Estimated, Some(sample), Some(database))?;
+    let plan = culprit_plans::mysql::parse_in(json, PlanKind::Estimated, Some(sample), Some(database), policy)?;
     let mut clean = culprit_plans::redact_plan_in(culprit_core::engines::PlanView::open(&plan, policy)?);
     clean.raw = plan.raw.as_deref().map(|raw| culprit_core::redact::redact_native_in(raw, policy).into());
     clean.statement = Some(digest_text.to_string());

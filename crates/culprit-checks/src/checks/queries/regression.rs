@@ -234,7 +234,7 @@ fn regression_finding(
     if regression.restarted {
         f.caveats.push(t!(
             "check.regression.caveat.restarted",
-            server = snapshot.server.name(),
+            server = access.profile().server_policy(&snapshot.server).name(),
             when = snapshot.server.started_at.as_deref().map(when_phrase).unwrap_or_default()
         ));
     }
@@ -346,10 +346,6 @@ fn step_sentence(snapshot: &Snapshot, regression: &Regression<'_>, told_elsewher
 }
 
 /// The step in `query`'s runs as a finding that takes its regression in says it, where this scan shows one.
-pub(crate) fn regression_timeline(snapshot: &Snapshot, query: &str) -> Option<String> {
-    regression_timeline_with(snapshot, query, app_queries(snapshot))
-}
-
 pub(crate) fn regression_timeline_in(
     snapshot: &Snapshot,
     query: &str,

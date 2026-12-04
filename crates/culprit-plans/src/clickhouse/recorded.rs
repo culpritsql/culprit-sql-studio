@@ -115,7 +115,7 @@ mod tests {
     #[test]
     fn archived_operator_shape_compares_topology_without_recording_runtime_values_or_expressions() {
         let shape = |native: &Value| {
-            let plan = crate::parse_plan(&native.to_string()).unwrap();
+            let plan = crate::parse_fixture_plan(&native.to_string()).unwrap();
             crate::clickhouse::recorded_operator_shape(&plan).unwrap()
         };
         let mut native = recorded();
@@ -134,7 +134,7 @@ mod tests {
     #[test]
     fn imports_the_recorded_shape_and_each_steps_own_measurements() {
         let source = recorded().to_string();
-        let plan = crate::parse_plan(&source).unwrap();
+        let plan = crate::parse_fixture_plan(&source).unwrap();
         assert_eq!(plan.engine, Engine::Clickhouse);
         assert_eq!(plan.kind, PlanKind::Actual);
         assert_eq!(
@@ -152,7 +152,7 @@ mod tests {
         for node in data["Nodes"].as_array_mut().unwrap() {
             node.as_object_mut().unwrap().remove("Statistics");
         }
-        let plan = crate::parse_native_plan(&data.to_string(), Engine::Clickhouse).unwrap();
+        let plan = crate::parse_retained_fixture(&data.to_string(), Engine::Clickhouse).unwrap();
         assert_eq!(plan.kind, PlanKind::Compiled);
         assert_eq!(plan.root.children.len(), 1);
         assert_eq!(plan.root.act_rows, None);
@@ -163,11 +163,11 @@ mod tests {
         for children in [json!([]), json!(["10"]), json!(["17", "17"]), json!(["missing"])] {
             let mut data = recorded();
             data["Nodes"][1]["Children"] = children;
-            assert!(crate::parse_plan(&data.to_string()).is_err());
+            assert!(crate::parse_fixture_plan(&data.to_string()).is_err());
         }
         let mut data = recorded();
         data["Nodes"][0]["NodeId"] = json!("10");
-        assert!(crate::parse_plan(&data.to_string()).is_err());
+        assert!(crate::parse_fixture_plan(&data.to_string()).is_err());
         data["Version"] = json!(2);
         assert!(crate::detect(&data.to_string()).is_none());
     }

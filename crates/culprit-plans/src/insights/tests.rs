@@ -63,7 +63,7 @@ fn separately_recorded_trigger_work_does_not_turn_unknown_memory_into_zero() {
         time_ms: 120.5,
         calls: Some(10.0),
     }];
-    let s = culprit_core::actual_summary_in(crate::fixture_plan(&p)).unwrap();
+    let s = culprit_core::actual::actual_summary_in(crate::fixture_plan(&p)).unwrap();
     assert_eq!(s.memory_used_kb, None);
     assert_eq!(s.triggers.len(), 1);
     assert_eq!((s.triggers[0].time_ms, s.triggers[0].calls), (120.5, Some(10.0)));
@@ -1817,9 +1817,23 @@ fn a_sort_fed_by_a_guess_states_no_size() {
 #[test]
 fn a_suggested_index_is_named_as_the_findings_name_it() {
     let keys = vec!["order_id".to_string()];
-    let mssql = index_sql(Engine::Mssql, "[db].[shop].[order_items]", &keys, &[], None).unwrap();
+    let mssql = index::index_sql_for_policy(
+        culprit_core::builtin_roster().require(&Engine::Mssql).unwrap().plan_policy(),
+        "[db].[shop].[order_items]",
+        &keys,
+        &[],
+        None,
+    )
+    .unwrap();
     assert!(mssql.starts_with("CREATE NONCLUSTERED INDEX [IX_order_items_order_id]"), "{mssql}");
-    let postgres = index_sql(Engine::Postgres, "public.order_items", &keys, &[], None).unwrap();
+    let postgres = index::index_sql_for_policy(
+        culprit_core::builtin_roster().require(&Engine::Postgres).unwrap().plan_policy(),
+        "public.order_items",
+        &keys,
+        &[],
+        None,
+    )
+    .unwrap();
     assert!(postgres.contains(" ix_order_items_order_id"), "{postgres}");
 }
 
@@ -2037,14 +2051,17 @@ fn loop_over_a_guess(scale: f64) -> Plan {
 #[test]
 fn a_loop_over_a_guess_repeats_the_guess() {
     let p = loop_over_a_guess(100.0);
-    assert!(does_real_work(&p), "costed as real work, so only the guess withholds the shares");
+    assert!(
+        crate::fixture_plan_input(&p).does_real_work(),
+        "costed as real work, so only the guess withholds the shares"
+    );
     let guess = |id: u32| p.guess(p.nodes().into_iter().find(|n| n.id == id).unwrap());
     assert_eq!(guess(5), Some(culprit_core::plan::Guess::Rows));
     assert_eq!(guess(4), Some(culprit_core::plan::Guess::Rows));
     assert_eq!(guess(3), Some(culprit_core::plan::Guess::Rows), "above the guess");
     assert_eq!(guess(6), Some(culprit_core::plan::Guess::Runs), "the inner side of a loop over the guess");
     assert_eq!(guess(7), Some(culprit_core::plan::Guess::Runs), "repeated per row of a side above the guess");
-    assert!(p.nodes().iter().all(|n| p.step_share(n).is_none()));
+    assert!(p.nodes().iter().all(|n| crate::fixture_plan_input(&p).step_share(n).is_none()));
     // Without the guess, the same plan states its steps' shares.
     let mut clean = loop_over_a_guess(100.0);
     fn unmark(n: &mut PlanNode) {
@@ -2053,7 +2070,7 @@ fn a_loop_over_a_guess_repeats_the_guess() {
     }
     unmark(&mut clean.root);
     let users = clean.nodes().into_iter().find(|n| n.id == 6).unwrap();
-    assert!(clean.step_share(users).is_some_and(|s| s > 0.5));
+    assert!(crate::fixture_plan_input(&clean).step_share(users).is_some_and(|s| s > 0.5));
 }
 
 // A share of a cheap plan's cost isn't where its statement's time goes: no step of it states one, nor does an insight
@@ -2064,9 +2081,9 @@ fn a_cheap_plan_states_no_share() {
     seek.object = Some("app.escalations".into());
     seek.self_cost = 0.0033;
     let p = plan(Engine::Mssql, seek);
-    assert!(!does_real_work(&p));
-    assert!(!p.states_shares());
-    assert_eq!(p.step_share(&p.root), None);
+    assert!(!crate::fixture_plan_input(&p).does_real_work());
+    assert!(!crate::fixture_plan_input(&p).states_shares());
+    assert_eq!(crate::fixture_plan_input(&p).step_share(&p.root), None);
     let insight = PlanInsight {
         scan_context: Some(false),
         rule: "missing-statistics".into(),
@@ -2095,8 +2112,8 @@ fn a_cheap_plan_states_no_share() {
     scan.self_cost = 6.0;
     aggregate.children = vec![scan];
     let p = plan(Engine::Mssql, aggregate);
-    assert!(p.uncosted_steps().is_empty());
-    assert!(p.step_share(&p.root.children[0]).is_some());
+    assert!(crate::fixture_plan_input(&p).uncosted_steps().is_empty());
+    assert!(crate::fixture_plan_input(&p).step_share(&p.root.children[0]).is_some());
 }
 
 // MY-11: what a statement's runs measured of a scan's filter is what the plan's rules judge it by, where the analysis

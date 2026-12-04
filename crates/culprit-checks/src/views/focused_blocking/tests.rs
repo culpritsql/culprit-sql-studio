@@ -269,7 +269,7 @@ fn a_wrong_owner_refuses_before_relationship_projection() {
         true,
         |id| {
             EngineAccess::admitted(wrong).require_owner(id)?;
-            Ok(Some(wrong))
+            Ok(wrong)
         },
         |_| panic!("relationship projection ran before owner admission"),
     );

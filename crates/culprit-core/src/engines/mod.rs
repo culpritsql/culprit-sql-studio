@@ -43,12 +43,10 @@ pub(crate) mod native_policy {
         &super::mssql::portable::PROFILE
     }
 
-    #[cfg(feature = "telemetry")]
     pub(crate) fn postgres() -> &'static super::Profile {
         &super::postgres::portable::PROFILE
     }
 
-    #[cfg(feature = "telemetry")]
     pub(crate) fn mysql() -> &'static super::Profile {
         &super::mysql::portable::PROFILE
     }
@@ -124,7 +122,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::dialect::{CompilationDirective, Dialect, GrammarProfile, ReadSafetyProfile};
+use crate::dialect::{Dialect, GrammarProfile};
 use crate::error::{Error, ErrorCode};
 use crate::i18n::{self, Arg};
 #[cfg(feature = "telemetry")]

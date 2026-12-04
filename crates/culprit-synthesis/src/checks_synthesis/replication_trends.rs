@@ -72,10 +72,7 @@ impl<'a> ReplicationComparison<'a> {
                 change: event,
                 inputs: refs,
             };
-            match engine.owner() {
-                Some(owner) => change.redact_for_grammar(owner.grammar()),
-                None => change.redact(self.after.source().target.engine()),
-            }
+            change.redact_for_grammar(engine.admitted_owner()?.grammar());
             budget.admit(&change)?;
             output.push(change);
         }

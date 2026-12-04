@@ -1,6 +1,6 @@
 //! Parse already supplied InnoDB status; native reads, privileges and server timezone conversion remain caller-owned.
-use culprit_core::deadlock::classify;
-use culprit_core::{Deadlock, DeadlockProcess, DeadlockResource, Engine, LockHolder, t};
+use culprit_core::deadlock::classify_mysql;
+use culprit_core::{Deadlock, DeadlockProcess, DeadlockResource, LockHolder, t};
 
 /// The time on the LATEST DETECTED DEADLOCK section, as InnoDB printed it (`2026-10-11 13:48:08`, the server's local
 /// time).
@@ -237,7 +237,7 @@ pub fn parse_at(text: &str, at: Option<String>) -> Vec<Deadlock> {
         })
         .collect();
     let mut d = Deadlock::new("InnoDB status", at, processes, resources);
-    classify(Engine::Mysql, &mut d);
+    classify_mysql(&mut d);
     vec![d]
 }
 

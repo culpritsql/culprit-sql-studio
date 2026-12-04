@@ -489,11 +489,6 @@ pub(crate) fn not_scanned(name: &str) -> Error {
     Error::not_found(t!("engine.share.not_scanned", name = name)).with_hint(t!("engine.scan_first", name = name))
 }
 
-/// A plan as Markdown, HTML, or its own text (.sqlplan, EXPLAIN JSON or text) when it kept it.
-pub fn export_plan(plan: &Plan, title: &str, format: ExportFormat, options: &ExportOptions) -> Result<ExportFile> {
-    culprit_plans::export::export_plan(plan, title, format, options, &export::exported_at())
-}
-
 fn comparison_row<'a>(
     snapshot: &'a culprit_core::Snapshot,
     source: &PlanComparisonSource,
@@ -544,26 +539,6 @@ fn same_comparison_body(a: &Plan, b: &Plan) -> bool {
     original(a).zip(original(b)).is_some_and(|(a, b)| a == b)
 }
 
-/// Two plans compared, as Markdown or HTML.
-pub fn export_diff(
-    a: &Plan,
-    b: &Plan,
-    diff: &PlanDiff,
-    name_a: &str,
-    name_b: &str,
-    format: ExportFormat,
-    options: &ExportOptions,
-) -> Result<ExportFile> {
-    let comparison = culprit_plans::export::DiffExport {
-        before: a,
-        after: b,
-        difference: diff,
-        before_name: name_a,
-        after_name: name_b,
-    };
-    culprit_plans::export::export_diff(&comparison, format, options, &export::exported_at())
-}
-
 #[cfg(test)]
 mod context_tests {
     use super::*;
@@ -572,9 +547,11 @@ mod context_tests {
     fn scoped_comparison_uses_each_plans_owner() {
         let dir = tempfile::tempdir().unwrap();
         let workspace = Workspace::open_in(dir.path(), std::sync::Arc::new(culprit_core::builtin_roster()));
-        let before =
-            culprit_plans::parse_plan(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#).unwrap();
-        let after = culprit_plans::parse_plan("QUERY PLAN\n`--SCAN orders").unwrap();
+        let before = crate::fixture_admission::parse_plan_fixture(
+            r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#,
+        )
+        .unwrap();
+        let after = crate::fixture_admission::parse_plan_fixture("QUERY PLAN\n`--SCAN orders").unwrap();
         assert_ne!(before.engine, after.engine);
         let before_view = workspace.plan_view(&before).unwrap();
         let after_view = workspace.plan_view(&after).unwrap();
@@ -588,7 +565,7 @@ mod context_tests {
     }
 
     fn comparison_plan() -> Plan {
-        culprit_plans::parse_plan(
+        crate::fixture_admission::parse_plan_fixture(
             r#"[{"Plan":{"Node Type":"Seq Scan","Schema":"public","Relation Name":"orders","Total Cost":12.5,"Plan Rows":1,"Actual Rows":2000,"Actual Loops":1,"Actual Total Time":25}}]"#,
         )
         .unwrap()
@@ -945,7 +922,7 @@ mod context_tests {
                 auto_created: false,
             }];
             let a = comparison_plan();
-            let b = culprit_plans::parse_plan(
+            let b = crate::fixture_admission::parse_plan_fixture(
                 r#"{"Plan":{"Node Type":"Seq Scan","Schema":"public","Relation Name":"orders","Total Cost":13,"Plan Rows":2000,"Actual Rows":2000,"Actual Loops":1,"Actual Total Time":26}}"#,
             ).unwrap();
             let rows = &mut report.snapshot.workload.as_mut().unwrap().queries;
@@ -1022,7 +999,7 @@ mod context_tests {
                 include_str!("../tests/insights/mssql-grant.sqlplan"),
                 include_str!("../tests/insights/mssql-parallel.sqlplan"),
             ]
-            .map(|xml| culprit_plans::parse_plan(xml).unwrap());
+            .map(|xml| crate::fixture_admission::parse_plan_fixture(xml).unwrap());
             let [before, after] = native.clone().map(|mut plan| {
                 plan.raw = None;
                 plan

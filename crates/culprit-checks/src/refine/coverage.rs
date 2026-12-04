@@ -39,13 +39,6 @@ impl Refine for Rule {
     fn name(&self) -> &str {
         self.0.label()
     }
-    fn refine(&self, s: &Snapshot, findings: &mut Vec<Finding>) {
-        let _ = self.refine_traced(s, findings);
-    }
-    fn refine_traced(&self, s: &Snapshot, findings: &mut Vec<Finding>) -> Vec<RefinementDecision> {
-        self.apply(s, findings, crate::compatibility_access(s.server.engine).grammar(), None)
-    }
-
     fn refine_traced_in(
         &self,
         s: &Snapshot,
@@ -285,7 +278,7 @@ fn heavy_causes(s: &Snapshot, findings: &[Finding]) -> BTreeMap<String, Vec<(usi
 
 #[cfg(test)]
 pub(super) fn explained_heavy_query(s: &Snapshot, findings: &mut Vec<Finding>) {
-    Rule(Policy::Heavy).refine(s, findings);
+    Rule(Policy::Heavy).refine_fixture(s, findings);
 }
 
 #[cfg(test)]
@@ -366,7 +359,7 @@ mod tests {
         let s = snapshot();
         let id = &s.queries()[0].id;
         let mut findings = vec![finding("heavy-query", id, id), finding("regression", id, id)];
-        let trace = Rule(Policy::Heavy).refine_traced(&s, &mut findings);
+        let trace = Rule(Policy::Heavy).refine_fixture_traced(&s, &mut findings);
         assert_eq!(findings.len(), 1);
         assert!(matches!(&trace[0].outcome,RefinementOutcome::Covered {by} if by==&vec![findings[0].id.clone()]));
         assert_eq!(trace[0].finding, Some(format!("heavy-query:{id}")));
@@ -433,7 +426,7 @@ mod tests {
             observation.actionability = Actionability::Information;
             observation.severity = Severity::Low;
             let mut findings = vec![heavy.clone(), observation];
-            let trace = Rule(Policy::Heavy).refine_traced(&s, &mut findings);
+            let trace = Rule(Policy::Heavy).refine_fixture_traced(&s, &mut findings);
             assert!(trace.is_empty(), "a typed observed shape does not establish a cause");
             assert_eq!(findings.len(), 2);
             assert_eq!(findings[0].severity, heavy.severity);
@@ -449,7 +442,7 @@ mod tests {
     fn only_the_same_native_spilling_sort_in_the_selected_actual_plan_covers_its_sort_finding() {
         let s = spilling_sort_snapshot();
         let mut findings = sort_and_spill(&s, Some(8), Some(8));
-        let trace = Rule(Policy::SpillSort).refine_traced(&s, &mut findings);
+        let trace = Rule(Policy::SpillSort).refine_fixture_traced(&s, &mut findings);
         assert_eq!(findings.len(), 1);
         assert_eq!(findings[0].facts.cause, Some(FindingCause::Spill));
         assert_eq!(trace.len(), 1);
@@ -531,17 +524,17 @@ mod tests {
         for reverse in [false, true] {
             let mut findings = index_pair(&s);
             if reverse {
-                lifecycle::Rule(lifecycle::Policy::IndexWork).refine(&s, &mut findings);
+                lifecycle::Rule(lifecycle::Policy::IndexWork).refine_fixture(&s, &mut findings);
             }
-            Rule(Policy::ForeignKey).refine(&s, &mut findings);
+            Rule(Policy::ForeignKey).refine_fixture(&s, &mut findings);
             if !reverse {
-                lifecycle::Rule(lifecycle::Policy::IndexWork).refine(&s, &mut findings);
+                lifecycle::Rule(lifecycle::Policy::IndexWork).refine_fixture(&s, &mut findings);
             }
             assert!(findings.iter().any(|f| f.check == "unindexed-fk"));
         }
         let material = snapshot();
         let mut findings = index_pair(&material);
-        let trace = Rule(Policy::ForeignKey).refine_traced(&material, &mut findings);
+        let trace = Rule(Policy::ForeignKey).refine_fixture_traced(&material, &mut findings);
         assert_eq!(findings.len(), 1);
         assert!(matches!(&trace[0].outcome,RefinementOutcome::Covered {by} if by==&vec![findings[0].id.clone()]));
     }
@@ -552,7 +545,7 @@ mod tests {
         for sql in [None, Some("CREATE INDEX ix_orders_state ON shop.orders (state) WHERE state = 1".into())] {
             let mut findings = index_pair(&s);
             findings[0].fix.as_mut().unwrap().sql = sql;
-            Rule(Policy::ForeignKey).refine(&s, &mut findings);
+            Rule(Policy::ForeignKey).refine_fixture(&s, &mut findings);
             assert_eq!(findings.len(), 2);
         }
     }

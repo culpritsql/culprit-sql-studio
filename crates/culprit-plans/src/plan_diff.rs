@@ -1066,7 +1066,7 @@ pub(crate) fn fixture_diff(a: &Plan, b: &Plan) -> PlanDiff {
         b.wire(),
         &PlanName { inline: &t!("core.plan_diff.name.plan_b"), initial: &t!("core.plan_diff.name.plan_b_initial") },
         crate::plan_compare::ScenarioCatalogs::default(),
-        Some([a.policy(), b.policy()]),
+        [a.policy(), b.policy()],
     )
 }
 
@@ -1312,8 +1312,16 @@ mod tests {
         let (fa, fb) = (Flat::new(&a), Flat::new(&b));
         out.push(format!(
             "## minor steps\n{}",
-            headlines(&minor, &a, &b, &fa, &fb, [&PlanName::supplied("plan A"), &PlanName::supplied("Plan B")], None)
-                .join("\n")
+            headlines(
+                &minor,
+                &a,
+                &b,
+                &fa,
+                &fb,
+                [&PlanName::supplied("plan A"), &PlanName::supplied("Plan B")],
+                [crate::fixture_plan(&a).policy(), crate::fixture_plan(&b).policy()]
+            )
+            .join("\n")
         ));
         // How each kind of step reads its table.
         for (op, kind, index) in [
@@ -1626,9 +1634,11 @@ mod reply_admission_tests {
         trait AmbiguousIfDeserializable<Choice> {
             fn check() {}
         }
+        impl<T: ?Sized> AmbiguousIfDeserializable<()> for T {}
+        impl<T: serde::de::DeserializeOwned> AmbiguousIfDeserializable<u8> for T {}
         let _ = <HypotheticalIndexVerification as AmbiguousIfDeserializable<_>>::check;
 
-        let plan = crate::parse_plan("QUERY PLAN\n`--SCAN orders").unwrap();
+        let plan = crate::parse_fixture_plan("QUERY PLAN\n`--SCAN orders").unwrap();
         let reply = verify_hypothetical_index_in(plan.clone(), plan, &culprit_core::builtin_roster()).unwrap();
         let wire = serde_json::to_value(&reply).unwrap();
         assert_eq!(wire["baseline"], serde_json::to_value(reply.baseline()).unwrap());

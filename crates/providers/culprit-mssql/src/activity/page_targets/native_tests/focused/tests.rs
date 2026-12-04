@@ -66,7 +66,9 @@ fn retained_original_expectation_redacts_only_original_sql_and_refuses_any_later
 
 #[test]
 fn unavailable_template_previews_never_become_a_zero_enrichment_or_native_cost_claim() {
-    let recorder = culprit_core::telemetry::ReadMetricsRecorder::new(culprit_core::Engine::Mssql);
+    let recorder = culprit_core::telemetry::ReadMetricsRecorder::with_grammar(
+        culprit_core::builtin_roster().require(&culprit_core::Engine::Mssql).unwrap().grammar(),
+    );
     let id = recorder.begin("SELECT 1");
     recorder.finish(id.as_deref(), Duration::ZERO, &Default::default(), &Default::default());
     let mut metrics = recorder.snapshot().unwrap();

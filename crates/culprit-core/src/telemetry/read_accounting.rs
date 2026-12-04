@@ -1,10 +1,7 @@
 //! Bounded, engine-aware accounting shared by owned native readers. No driver or scheduling dependencies.
-use crate::{
-    Engine,
-    telemetry::{
-        CollectionStop, DefinitionPayload, MAX_READ_TEMPLATE_PREVIEW_BYTES, MAX_READ_TEMPLATE_TEXT_BYTES,
-        MAX_READ_TEMPLATES, PayloadUnavailable, ReadQueryMetrics, ReadStopCount, ReadWorkMetrics, digest,
-    },
+use crate::telemetry::{
+    CollectionStop, DefinitionPayload, MAX_READ_TEMPLATE_PREVIEW_BYTES, MAX_READ_TEMPLATE_TEXT_BYTES,
+    MAX_READ_TEMPLATES, PayloadUnavailable, ReadQueryMetrics, ReadStopCount, ReadWorkMetrics, digest,
 };
 use std::{
     collections::BTreeMap,
@@ -46,10 +43,6 @@ pub struct ReadMetricsRecorder {
     state: Arc<Mutex<State>>,
 }
 impl ReadMetricsRecorder {
-    pub fn new(engine: Engine) -> Self {
-        Self::with_grammar(engine.grammar())
-    }
-
     pub fn with_grammar(grammar: &'static crate::dialect::GrammarProfile) -> Self {
         Self { grammar, state: Arc::new(Mutex::new(State::default())) }
     }
@@ -174,9 +167,11 @@ impl ReadTaskOutcome {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Engine;
     #[test]
     fn accounting_keeps_a_fixed_template_budget_and_never_persists_private_literals() {
-        let metrics = ReadMetricsRecorder::new(Engine::Mssql);
+        let metrics =
+            ReadMetricsRecorder::with_grammar(crate::builtin_roster().require(&Engine::Mssql).unwrap().grammar());
         let progress = ReadProgress::default();
         for number in 0..100 {
             let id = metrics.begin(&format!("SELECT N'private-metric-canary-{number}'"));

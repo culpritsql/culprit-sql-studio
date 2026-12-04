@@ -80,14 +80,14 @@ impl From<DriverSelectionError> for DriverAdmissionError {
 
 impl DriverSelectionError {
     pub(crate) fn for_engine(self, engine: Engine) -> Error {
-        self.for_label(|| engine.label())
+        self.for_label(|| engine.to_string())
     }
 
     pub(crate) fn for_admitted_engine(self, engine: culprit_core::ResolvedEngine) -> Error {
-        self.for_label(|| engine.label())
+        self.for_label(|| engine.to_string())
     }
 
-    fn for_label(self, label: impl FnOnce() -> &'static str) -> Error {
+    fn for_label(self, label: impl FnOnce() -> String) -> Error {
         match self {
             Self::Registration(error) => error,
             Self::NotInstalled(_) => {

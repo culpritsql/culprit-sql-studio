@@ -18,7 +18,7 @@ impl Evaluations {
         analysis: &CollectedQueryAnalysisResult,
         input: u16,
         catalog_inputs: &[u16],
-        engine: Engine,
+        engine: ResolvedEngine,
     ) -> Result<()> {
         self.append(
             DerivedFindingAssessment {
@@ -37,7 +37,7 @@ impl Evaluations {
         &mut self,
         analysis: &crate::collected_evidence::RetainedSettingsAnalysis,
         input: u16,
-        engine: Engine,
+        engine: ResolvedEngine,
     ) -> Result<()> {
         self.append(
             DerivedFindingAssessment {
@@ -58,7 +58,7 @@ impl Evaluations {
         assessments: &[CheckAssessment],
         locked: &[LockedCheck],
         catalog_inputs: &[u16],
-        engine: Engine,
+        engine: ResolvedEngine,
     ) -> Result<()> {
         self.append(
             DerivedFindingAssessment {
@@ -78,7 +78,7 @@ impl Evaluations {
         analysis: &crate::collected_evidence::RetainedOperationalAnalysis,
         input: u16,
         catalog_inputs: &[u16],
-        engine: Engine,
+        engine: ResolvedEngine,
     ) -> Result<()> {
         self.append(
             DerivedFindingAssessment {
@@ -98,7 +98,7 @@ impl Evaluations {
         analysis: &crate::collected_evidence::RetainedCatalogAnalysis,
         input: u16,
         catalog_inputs: &[u16],
-        engine: Engine,
+        engine: ResolvedEngine,
     ) -> Result<()> {
         self.append(
             DerivedFindingAssessment {
@@ -118,7 +118,7 @@ impl Evaluations {
         mut assessment: DerivedFindingAssessment,
         assessments: &[CheckAssessment],
         locked: &[LockedCheck],
-        engine: Engine,
+        engine: ResolvedEngine,
     ) -> Result<()> {
         self.output.assessment_count = self.output.assessment_count.checked_add(1).ok_or_else(capacity)?;
         if assessments.len() > MAX_DERIVED_CHECK_STATES || locked.len() > MAX_DERIVED_CHECK_STATES {
@@ -188,7 +188,7 @@ fn limitation_reasons(
 fn check_states(
     assessments: &[CheckAssessment],
     locked: &[LockedCheck],
-    engine: Engine,
+    engine: ResolvedEngine,
 ) -> Result<Vec<DerivedCheckEvaluation>> {
     let mut states = Vec::new();
     let mut positions = BTreeMap::new();
@@ -199,7 +199,10 @@ fn check_states(
         states.push(DerivedCheckEvaluation {
             check: assessment.check.clone(),
             status: assessment.status,
-            reason: assessment.reason.as_ref().map(|reason| culprit_core::redact::redact_prose(reason, engine)),
+            reason: assessment
+                .reason
+                .as_ref()
+                .map(|reason| culprit_core::redact::redact_prose_for_grammar(reason, engine.grammar())),
             missing: vec![],
             assessed_queries: assessment.assessed_queries.len().try_into().map_err(|_| capacity())?,
         });

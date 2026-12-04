@@ -335,7 +335,8 @@ async fn idle_primary_connection_uses_original_receipts_without_becoming_request
             );
             let mut exported = original.as_ref().clone();
             let key = exported.key.clone();
-            exported.redact(culprit_core::Engine::Mssql);
+            exported
+                .redact_for_grammar(crate::fixture_admission::fixture_engine(culprit_core::Engine::Mssql).grammar());
             assert!(exported.is_valid());
             assert_eq!(exported.key, key);
             assert!(

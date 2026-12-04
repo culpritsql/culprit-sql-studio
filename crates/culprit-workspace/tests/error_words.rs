@@ -3,6 +3,7 @@
 //! import leaves. Their words come from the language catalog (locales/en.json); the pin in `tests/words/` holds the
 //! English to what they said when it was in code. None of these needs a database: each is refused before connecting.
 
+use crate::fixture_admission::parse_plan_fixture as parse_plan;
 use std::path::{Path, PathBuf};
 
 use culprit_core::{AuthKind, Environment, Error, ExplainMode, SessionAction};
@@ -71,9 +72,9 @@ fn plans_that_dont_read_say_what_they_said() {
         ("pg text without nodes", "Planning Time: 0.1 ms\nExecution Time: 0.2 ms"),
         ("culprit json from elsewhere", "{\"root\": {}, \"engine\": \"postgres\", \"total_cost\": 1}"),
     ] {
-        out.push(said(dir, what, plans::parse_plan(input)));
+        out.push(said(dir, what, parse_plan(input)));
     }
-    out.push(said(dir, "too large", plans::parse_plan(&"x".repeat(80 * 1024 * 1024))));
+    out.push(said(dir, "too large", parse_plan(&"x".repeat(80 * 1024 * 1024))));
     out.push(said(dir, "not text", plans::decode(&[0xC3, 0x28, 0xA0, 0xA1])));
     out.push(said(dir, "bad utf-16", plans::decode(&[0xFF, 0xFE, 0x00, 0xD8, 0x41, 0x00])));
     pin("errors-plans", &out.join("\n"));
@@ -160,7 +161,7 @@ async fn refusals_say_what_they_said() {
 
 /// A plan read from a scan: Culprit's model, without the engine's own text.
 fn plan() -> culprit_core::Plan {
-    let mut plan = plans::parse_plan(
+    let mut plan = parse_plan(
         &std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/plans/pg-analyze.txt")).unwrap(),
     )
     .unwrap();
@@ -199,8 +200,8 @@ fn files_that_dont_read_say_what_they_said() {
         said(dir, "not a report", ws.analyze_file(&other)),
         said(dir, "not json", ws.analyze_file(&not_json)),
         said(dir, "import unknown tool", ws.import_file(&not_json, None)),
-        said(dir, "import bad json", import::read_file(ImportSource::Ads, &not_json)),
-        said(dir, "import bad xml", import::read_file(ImportSource::Datagrip, &not_json)),
+        said(dir, "import bad json", import::read_file(ImportSource::Ads, &not_json, ws.roster())),
+        said(dir, "import bad xml", import::read_file(ImportSource::Datagrip, &not_json, ws.roster())),
     ];
     // An application log with no statements in it.
     ws.add_connection(connection("dev", "postgres://reader@db.invalid/shop", Environment::Development)).unwrap();
@@ -216,7 +217,7 @@ fn files_that_dont_read_say_what_they_said() {
              "providerName": "MSSQL"}
         ]}"#,
     );
-    let found = import::read_file(ImportSource::Ads, &ads).unwrap();
+    let found = import::read_file(ImportSource::Ads, &ads, ws.roster()).unwrap();
     for c in &found {
         out.push(format!("import note {}: {}", c.alias, c.note.as_deref().unwrap_or("-")));
     }

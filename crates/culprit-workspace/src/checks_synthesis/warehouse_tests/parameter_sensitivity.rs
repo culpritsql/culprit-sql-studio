@@ -547,8 +547,12 @@ async fn healthy_psp_variants_covering_access_and_equal_integers_never_manufactu
         .await;
         let capture = warehouse.read(QUERY_FAMILIES).await;
         assert!(capture.is_read_complete());
-        let synthesizer =
-            ChecksSynthesizer::new(Arc::new(culprit_checks::Pipeline::builtin()), "psp-healthy-gold-1").unwrap();
+        let synthesizer = ChecksSynthesizer::new_in(
+            Arc::new(culprit_checks::Pipeline::builtin()),
+            "psp-healthy-gold-1",
+            std::sync::Arc::new(culprit_core::builtin_roster()),
+        )
+        .unwrap();
         let diagnosis = synthesizer.synthesize_captures(&capture, &[], RECORDED_AT, &display()).unwrap();
         diagnosis.validate().unwrap();
         assert_eq!(diagnosis.description.output_coverage.findings, DerivedOutputCoverage::Evaluated);
@@ -744,8 +748,12 @@ async fn competing_forcing_and_same_input_ab_comparisons_keep_conditional_non_ex
     )
     .await;
     let capture = warehouse.read(QUERY_FAMILIES).await;
-    let synthesizer =
-        ChecksSynthesizer::new(Arc::new(culprit_checks::Pipeline::builtin()), "forced-variation-gold-1").unwrap();
+    let synthesizer = ChecksSynthesizer::new_in(
+        Arc::new(culprit_checks::Pipeline::builtin()),
+        "forced-variation-gold-1",
+        std::sync::Arc::new(culprit_core::builtin_roster()),
+    )
+    .unwrap();
     let diagnosis = synthesizer.synthesize_captures(&capture, &[], RECORDED_AT, &display()).unwrap();
     diagnosis.validate().unwrap();
     let finding = diagnosis.findings.iter().find(|f| f.finding.check == "parameter-sensitive").expect("plan variation");
@@ -767,8 +775,15 @@ async fn competing_forcing_and_same_input_ab_comparisons_keep_conditional_non_ex
     let fresh_scan = culprit_plans::mssql::parse_statement(fresh_scan_xml, None).unwrap();
     let pair = culprit_plans::mssql::runtime_input_pair(&reused, &fresh_scan);
     assert_eq!(pair.relation(), NativeRuntimeInputRelation::Same);
-    let cmp =
-        culprit_plans::plan_compare::compare_native_pair(pair, "Cached lookup", "Fresh scan", &Default::default());
+    let cmp = culprit_plans::plan_compare::compare_native_pair_in(
+        pair,
+        crate::fixture_admission::admit_plan(&reused),
+        crate::fixture_admission::admit_plan(&fresh_scan),
+        "Cached lookup",
+        "Fresh scan",
+        Default::default(),
+    )
+    .unwrap();
     let scenario = cmp.scenarios.iter().find(|s| s.kind == ScenarioKind::Parameters).expect("parameter A/B scenario");
     assert!(scenario.detail.as_deref().unwrap().contains(&t!("core.plan_compare.scalar_reuse.limit")));
     assert!(!scenario.detail.as_deref().unwrap().contains(&t!("core.plan_compare.scalar_reuse.equal_compile_input")));

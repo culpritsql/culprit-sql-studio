@@ -27,10 +27,10 @@ impl WaitSource {
         }
     }
 
-    pub fn label(self, snapshot: &Snapshot) -> String {
+    pub fn label(self, server_name: &str) -> String {
         match self {
             Self::QueryStore => culprit_core::t!("provider.mssql.source.query_store"),
-            Self::Engine => snapshot.server.name().into(),
+            Self::Engine => server_name.into(),
         }
     }
 }

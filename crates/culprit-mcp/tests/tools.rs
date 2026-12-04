@@ -186,8 +186,11 @@ async fn missing_saved_finding_and_query_win_over_an_unused_excluded_collection(
     let mut report = full.ws.latest_report("replay-demo", None).unwrap().unwrap();
     let evidence = report.evidence.as_mut().unwrap();
     let mut collected = evidence.input.clone();
-    collected.workload.as_mut().unwrap().queries[0].plan =
-        Some(culprit_plans::parse_plan(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#).unwrap());
+    collected.workload.as_mut().unwrap().queries[0].plan = Some(
+        culprit_plans::admission::PlanRoster::new(full.ws.roster(), culprit_plans::admission::BUILTIN_PLAN_FORMATS)
+            .parse(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#, None, |_, _| {})
+            .unwrap(),
+    );
     evidence.collected = Some(collected);
     reports::save_for_connection(&full.ws, "replay-demo", &report).unwrap();
 

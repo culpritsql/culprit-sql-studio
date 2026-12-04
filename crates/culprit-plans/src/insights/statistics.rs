@@ -222,7 +222,8 @@ fn missing_statistics_evidence<'a>(input: PlanInput<'_>, n: &'a PlanNode) -> Opt
         return None;
     }
     let facts = n.facts();
-    if let PlanInput::Resolved(view) = input {
+    {
+        let view = input.admitted_view();
         let evidence = culprit_core::PlanNodeFacts {
             columns_without_statistics: facts.columns_without_statistics.clone(),
             relational_input: facts.relational_input,

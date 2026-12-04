@@ -145,7 +145,9 @@ fn local_zero_or_rare_usage_cannot_fall_through_to_overlapping_index_disable_adv
         }));
         for scope in [None, Some(IndexUsageScope::ConnectedMember), Some(IndexUsageScope::ObservedMembers)] {
             snapshot.set_index_usage_scope(scope);
-            assert!(crate::index_health::overlapping_pairs(&snapshot).is_empty());
+            assert!(
+                crate::index_health::overlapping_pairs_in(&snapshot, crate::test_engine_access(&snapshot)).is_empty()
+            );
             let report = {
                 let snapshot = snapshot.clone();
                 let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();

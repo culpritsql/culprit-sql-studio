@@ -169,10 +169,6 @@ impl Reports<'_> {
 
     /// A saved scan with its checks run again, so a fix to a check reaches the scans saved before it: what a person
     /// reads is what a scan taken now would say about the same data.
-    fn reread(&self, input: analysis::Input) -> Report {
-        analysis::reread(input, self.checks)
-    }
-
     /// The newest saved report, or the newest one scanned with a window of `window_minutes` when given, read the way a
     /// scan taken now would read the same data ([`crate::Workspace::analyze_file`]).
     pub(crate) fn latest_report(&self, name: &str, window_minutes: Option<u32>) -> Result<Option<Report>> {
@@ -462,10 +458,6 @@ impl Reports<'_> {
     }
 
     /// The index advisor's plan for a report already in hand (a saved file, a fixture).
-    pub(crate) fn index_advice_for(&self, report: Report) -> culprit_core::IndexAdvice {
-        culprit_checks::index_advice(&self.reread(report.into()))
-    }
-
     pub(crate) fn index_advice_for_in(&self, report: Report) -> Result<culprit_core::IndexAdvice> {
         resolve_report(&report, self.roster)?;
         let input: analysis::Input = report.into();
@@ -665,11 +657,6 @@ fn read_digest(path: &std::path::Path) -> Result<Option<culprit_core::Digest>> {
     })
 }
 
-pub(crate) fn drift_reports(a: &Report, b: &Report) -> Result<Drift> {
-    require_same_drift_engine(a, b, || (a.snapshot.server.engine.label(), b.snapshot.server.engine.label()))?;
-    Ok(culprit_checks::drift(a, b))
-}
-
 pub(crate) fn drift_reports_in(a: &ResolvedReport<'_>, b: &ResolvedReport<'_>) -> Result<Drift> {
     let a_engine = a.snapshot().engine();
     let b_engine = b.snapshot().engine();
@@ -694,16 +681,6 @@ fn require_same_drift_engine(
         )));
     }
     Ok(())
-}
-
-/// The dashboard for a report already in hand (a saved file, a fixture), without a live read.
-pub(crate) fn dashboard_report(report: &Report) -> culprit_core::Dashboard {
-    culprit_checks::dashboard(report)
-}
-
-/// Where a snapshot's database time went, by wait category with the queries behind each (saved files, fixtures).
-pub(crate) fn explain_waits(snapshot: &culprit_core::Snapshot) -> Option<culprit_core::WaitsReport> {
-    culprit_checks::waits::explain(snapshot)
 }
 
 #[cfg(test)]

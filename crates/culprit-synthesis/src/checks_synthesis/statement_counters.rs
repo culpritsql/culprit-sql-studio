@@ -29,7 +29,7 @@ pub(super) fn project(
     access: RetainedAccess<'_>,
     budget: &mut OutputBudget,
 ) -> Result<StatementCounterProjection> {
-    let engine = access.id();
+    let engine = access.admitted_owner()?;
     let mut evaluations = evaluation::Evaluations::new();
     let outcome = match access {
         RetainedAccess::Admitted { roster, .. } => {

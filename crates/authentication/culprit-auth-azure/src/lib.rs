@@ -146,8 +146,12 @@ impl AzureCredential {
         Ok(caches.entry(audience.clone()).or_default().clone())
     }
     /// Host validation applies before acquisition, including when a token already exists in memory.
-    pub async fn database_token(&self, engine: Engine, host: &str) -> Result<culprit_core::Secret> {
-        let owner = culprit_core::Roster::new([engine]).expect("standalone Azure identity roster").require(&engine)?;
+    pub async fn database_token(
+        &self,
+        owner: culprit_core::ResolvedEngine,
+        host: &str,
+    ) -> Result<culprit_core::Secret> {
+        let engine = owner.id();
         if !culprit_core::connection::entra_host_allowed_for_suffixes(host, owner.spec().entra_allowed_host_suffixes())
         {
             return Err(Error::new(
@@ -228,7 +232,7 @@ impl culprit_auth::DatabaseTokenProvider for AzureCredential {
         request: culprit_auth::DatabaseTokenRequest<'_>,
     ) -> Result<culprit_auth::DatabaseCredential> {
         let token = AzureCredential::database_token(self, request.engine, request.host).await?;
-        Ok(database_credential(request.engine, token))
+        Ok(database_credential(request.engine.id(), token))
     }
 }
 

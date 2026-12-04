@@ -48,15 +48,6 @@ pub struct ConnectionReview {
 
 impl ConnectionReview {
     /// Describe the prepared row, including whether the mode came from the source.
-    pub fn from_preview(
-        engine: Engine,
-        spec: &ConnectionSpec,
-        imported_mode: bool,
-        source_tls_not_imported: bool,
-    ) -> Self {
-        Self::from_profile(engine, spec, engine.spec(), imported_mode, source_tls_not_imported)
-    }
-
     pub fn from_preview_in(
         connection: ResolvedConnection<'_>,
         imported_mode: bool,

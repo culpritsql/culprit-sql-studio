@@ -1,11 +1,8 @@
 //! Statement shape and object inspection: table/alias references, CTE write targets, pagination, and DDL/hint checks.
 
+use crate::dialect::{CompilationDirective, GrammarProfile};
 use crate::sql::lexer::{Token, lex_for_grammar, readings_for_grammar};
 use crate::sql::safety::without_parameter_list;
-use crate::{
-    Engine,
-    dialect::{CompilationDirective, GrammarProfile},
-};
 
 /// Words that end a table reference or can't be one.
 const NOT_NAMES: &[&str] = &[

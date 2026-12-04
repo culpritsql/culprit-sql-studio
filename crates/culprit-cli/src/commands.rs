@@ -93,7 +93,8 @@ pub(super) fn show(
 
 pub(super) fn top(ws: &Workspace, args: TopArgs, out: &Out) -> Result<u8> {
     let report = load(ws, &args.connection, args.report.as_ref())?;
-    out.top(&report, args.by, args.limit);
+    let admitted = culprit_workspace::resolve_report(&report, ws.roster())?;
+    out.top_in(&admitted, args.by, args.limit)?;
     Ok(0)
 }
 

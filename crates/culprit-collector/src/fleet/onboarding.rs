@@ -143,8 +143,9 @@ fn engine_slug(engine: Engine) -> &'static str {
     }
 }
 
-pub fn plan_inventory(candidates: &[OnboardingCandidate], options: &OnboardingOptions) -> Result<OnboardingPlan> {
-    plan_inventory_with(candidates, options, None)
+#[cfg(test)]
+fn plan_inventory(candidates: &[OnboardingCandidate], options: &OnboardingOptions) -> Result<OnboardingPlan> {
+    plan_inventory_in(candidates, options, &culprit_core::builtin_roster())
 }
 
 pub fn plan_inventory_in(
@@ -152,7 +153,7 @@ pub fn plan_inventory_in(
     options: &OnboardingOptions,
     roster: &Roster,
 ) -> Result<OnboardingPlan> {
-    plan_inventory_with(candidates, options, Some(roster))
+    plan_inventory_with(candidates, options, roster)
 }
 
 pub fn validate_onboarding_options(options: &OnboardingOptions) -> Result<()> {
@@ -170,18 +171,14 @@ pub fn validate_onboarding_options(options: &OnboardingOptions) -> Result<()> {
 fn plan_inventory_with(
     candidates: &[OnboardingCandidate],
     options: &OnboardingOptions,
-    roster: Option<&Roster>,
+    roster: &Roster,
 ) -> Result<OnboardingPlan> {
     validate_onboarding_options(options)?;
     let prefix = &options.shard_prefix;
     let mut skipped_production = 0u32;
     let mut sorted: Vec<&OnboardingCandidate> = Vec::new();
     for candidate in candidates {
-        let has_server = || match roster {
-            Some(roster) => roster.require(&candidate.engine).map(|engine| engine.spec().abilities().sessions),
-            None => Ok(candidate.engine.has_server()),
-        };
-        if candidate.host.trim().is_empty() || !has_server()? {
+        if candidate.host.trim().is_empty() || !roster.require(&candidate.engine)?.spec().abilities().sessions {
             continue;
         }
         if candidate.environment.is_production() && !options.include_production {

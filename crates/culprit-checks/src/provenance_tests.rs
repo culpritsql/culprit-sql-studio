@@ -16,8 +16,14 @@ impl Prepare for CatalogRemoved {
     fn version(&self) -> Option<&str> {
         Some("2")
     }
-    fn prepare_in(&self, snapshot: &mut Snapshot, _engine: culprit_core::EngineAccess) {
+    fn prepare_in_roster(
+        &self,
+        snapshot: &mut Snapshot,
+        _engine: culprit_core::EngineAccess,
+        _: &culprit_core::Roster,
+    ) -> culprit_core::Result<()> {
         snapshot.tables.clear();
+        Ok(())
     }
 }
 
@@ -26,7 +32,21 @@ impl Refine for NoChange {
     fn name(&self) -> &str {
         "test no change"
     }
-    fn refine(&self, _snapshot: &Snapshot, _findings: &mut Vec<Finding>) {}
+    fn refine_traced_in(
+        &self,
+        _: &Snapshot,
+        _: &mut Vec<Finding>,
+        _: culprit_core::EngineAccess,
+        _: culprit_core::CheckEngines<'_>,
+    ) -> Vec<culprit_core::RefinementDecision> {
+        vec![culprit_core::RefinementDecision {
+            rule: self.name().into(),
+            finding: None,
+            outcome: culprit_core::RefinementOutcome::RuleApplied,
+            queries: vec![],
+            tables: vec![],
+        }]
+    }
 }
 
 struct Extra {
@@ -221,7 +241,12 @@ fn plans_inserted_by_preparation_are_admitted_before_check_callbacks() {
             "insert nested plan"
         }
 
-        fn prepare_in(&self, snapshot: &mut Snapshot, _: EngineAccess) {
+        fn prepare_in_roster(
+            &self,
+            snapshot: &mut Snapshot,
+            _: EngineAccess,
+            _: &culprit_core::Roster,
+        ) -> culprit_core::Result<()> {
             let query = &mut snapshot.workload.as_mut().unwrap().queries[0];
             if self.retained {
                 query.plan_history = Some(culprit_core::PlanHistory {
@@ -234,6 +259,7 @@ fn plans_inserted_by_preparation_are_admitted_before_check_callbacks() {
             } else {
                 query.plan = Some(self.plan.clone());
             }
+            Ok(())
         }
     }
 

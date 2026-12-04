@@ -1,9 +1,9 @@
 //! Supplied PostgreSQL log/DETAIL text only. SQLSTATE, acquisition, timezone and native scope stay caller-owned.
-use culprit_core::deadlock::classify;
+use culprit_core::deadlock::classify_postgres;
 use culprit_core::telemetry::{
     MAX_POSTGRES_DEADLOCK_EDGES, postgres_deadlock_cycle_is_valid, postgres_log_lock_mode_is_valid,
 };
-use culprit_core::{Deadlock, DeadlockProcess, DeadlockResource, Engine, LockHolder};
+use culprit_core::{Deadlock, DeadlockProcess, DeadlockResource, LockHolder};
 
 /// Deadlocks in pasted Postgres server log text (`ERROR: deadlock detected` with its DETAIL and CONTEXT lines).
 pub fn parse_deadlock_log(text: &str) -> Vec<Deadlock> {
@@ -34,7 +34,7 @@ pub fn parse_deadlock_log(text: &str) -> Vec<Deadlock> {
         let reporter = bracketed_pid(line);
         let context = block.iter().find_map(|line| line.split_once("CONTEXT:").map(|(_, context)| context));
         qualify_deadlock(&mut deadlock, reporter.as_deref(), context);
-        classify(Engine::Postgres, &mut deadlock);
+        classify_postgres(&mut deadlock);
         out.push(deadlock);
     }
     out
@@ -57,7 +57,7 @@ pub fn parse_deadlock_details(detail: &str, context: DeadlockLogContext<'_>) -> 
     {
         victim.statement = Some(statement.to_owned());
     }
-    classify(Engine::Postgres, &mut deadlock);
+    classify_postgres(&mut deadlock);
     Some(deadlock)
 }
 

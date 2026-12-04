@@ -268,10 +268,6 @@ impl PostgresTransactionMetadata {
                     && self.retention.holders.iter().all(|holder| bounds.contains(&holder.observed_at))
             })
     }
-    pub fn redact(&mut self, engine: crate::Engine) {
-        self.redact_for_grammar(engine.grammar());
-    }
-
     pub(crate) fn redact_for_grammar(&mut self, grammar: &crate::dialect::GrammarProfile) {
         for row in &mut self.caches {
             row.actor.redact_for_grammar(grammar);

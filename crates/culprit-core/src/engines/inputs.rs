@@ -387,14 +387,26 @@ impl PlanPolicy {
 pub struct PlanView<'a> {
     wire: &'a Plan,
     policy: PlanPolicy,
+    native_owners: [Option<ResolvedEngine>; 6],
 }
 
 impl<'a> PlanView<'a> {
     pub fn resolve(wire: &'a Plan, roster: &Roster) -> ResolveResult<Self> {
         let claims = Self::collect_plan_claims(wire)?;
         let engine = roster.resolve(&wire.engine)?;
-        admit_children(claims, engine.id(), roster)?;
-        Ok(Self { wire, policy: engine.plan_policy() })
+        let mut native_owners = [None; 6];
+        let mut count = 0;
+        admit_claims(claims, |id| {
+            if *id != engine.id() {
+                let owner = roster.resolve(id)?;
+                if !native_owners[..count].contains(&Some(owner)) {
+                    native_owners[count] = Some(owner);
+                    count += 1;
+                }
+            }
+            Ok(())
+        })?;
+        Ok(Self { wire, policy: engine.plan_policy(), native_owners })
     }
 
     /// Reopen structurally valid evidence under its root policy. Use resolve to admit nested owners.
@@ -403,7 +415,16 @@ impl<'a> PlanView<'a> {
         if wire.engine != policy.id() {
             return Err(Error::invalid(t!("engine.plans.source_engine_mismatch")));
         }
-        Ok(Self { wire, policy })
+        Ok(Self { wire, policy, native_owners: [None; 6] })
+    }
+
+    /// Only native owners attested by this view can supply a second plan policy.
+    pub fn admitted_policy(&self, id: EngineId) -> Option<PlanPolicy> {
+        if self.policy.id() == id {
+            Some(self.policy)
+        } else {
+            self.native_owners.iter().flatten().find(|owner| owner.id() == id).map(|owner| owner.plan_policy())
+        }
     }
 
     fn collect_plan_claims(wire: &Plan) -> ResolveResult<culprit_model::engine_owners::OwnerClaims<EngineId>> {

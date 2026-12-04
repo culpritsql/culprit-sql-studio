@@ -10,8 +10,12 @@ use culprit_core::limits::OperationGuard;
 fn automatic() -> AutomaticSynthesis {
     AutomaticSynthesis::new(
         Arc::new(
-            ChecksSynthesizer::new(Arc::new(culprit_checks::Pipeline::builtin()), "automatic-resource-context-1")
-                .unwrap(),
+            ChecksSynthesizer::new_in(
+                Arc::new(culprit_checks::Pipeline::builtin()),
+                "automatic-resource-context-1",
+                std::sync::Arc::new(culprit_core::builtin_roster()),
+            )
+            .unwrap(),
         ),
         CompletedCaptureBudget::default(),
     )

@@ -6,10 +6,6 @@ use culprit_plans::insights::{PlanInput, PlanInsight, PlanInsights};
 
 use crate::{indexes::*, support::*};
 
-pub fn annotate_plans(snapshot: &mut Snapshot) {
-    annotate(snapshot, None);
-}
-
 pub fn annotate_admitted_plans(
     snapshot: &mut Snapshot,
     engine: EngineAccess,
@@ -23,8 +19,7 @@ pub(crate) fn plan_input<'a>(plan: &'a Plan, plans: Option<CheckPlans<'_>>) -> c
     if let Some(view) = plans.map(|plans| plans.plan_view(plan)).transpose()?.flatten() {
         return Ok(PlanInput::Resolved(view));
     }
-    let roster = culprit_core::builtin_roster();
-    Ok(PlanInput::Resolved(culprit_core::engines::PlanView::resolve(plan, &roster)?))
+    Err(culprit_core::EngineRefusal::InvalidSource.into())
 }
 
 fn annotate(snapshot: &mut Snapshot, admitted: Option<(EngineAccess, CheckPlans<'_>)>) {
@@ -36,10 +31,7 @@ fn annotate(snapshot: &mut Snapshot, admitted: Option<(EngineAccess, CheckPlans<
         .map(|q| {
             check_query_plan(q, plans).map(|plan| {
                 let insights = query_plan_insights_in(snapshot, q, plan, engine);
-                let reads = engine.map(|engine| engine.profile().statement_metrics().reads).or_else(|| {
-                    let PlanInput::Resolved(view) = plan else { return None };
-                    Some(view.policy().read_unit())
-                });
+                let reads = engine.map(|engine| engine.profile().statement_metrics().reads);
                 let view =
                     culprit_plans::view::with_prepared_insights(plan, reads.map(|reads| (q, reads)), Some(&insights));
                 (insights, view)
@@ -79,7 +71,7 @@ pub fn present_retained_plan_in(
 }
 
 fn native_statistics_note(input: PlanInput<'_>, statement: &str) -> Option<String> {
-    let owner = input.admitted_view().ok()?.id();
+    let owner = input.admitted_view().id();
     culprit_plans::insights::statistics_maintenance_note(owner, statement)
 }
 

@@ -30,6 +30,31 @@ use lifecycle::stopped_running;
 #[cfg(test)]
 use presentation::caveats_repeat_nothing;
 
+#[cfg(test)]
+trait RefineFixture: Refine {
+    fn refine_fixture(&self, snapshot: &Snapshot, findings: &mut Vec<Finding>) {
+        self.refine_fixture_traced(snapshot, findings);
+    }
+
+    fn refine_fixture_traced(
+        &self,
+        snapshot: &Snapshot,
+        findings: &mut Vec<Finding>,
+    ) -> Vec<culprit_core::RefinementDecision> {
+        let roster = culprit_core::builtin_roster();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        self.refine_traced_in(
+            snapshot,
+            findings,
+            culprit_core::EngineAccess::admitted(owner),
+            culprit_core::CheckEngines::Admitted(&roster),
+        )
+    }
+}
+
+#[cfg(test)]
+impl<T: Refine + ?Sized> RefineFixture for T {}
+
 /// The built-in rules, in the order they run.
 pub(crate) fn rules() -> Vec<Arc<dyn Refine>> {
     vec![
@@ -476,7 +501,7 @@ mod tests {
         regression.summary = "Query Store saw this query run with plan 8 at 9.5 ms on average until Oct 11, 10:44 UTC, and with plan 47 at 32 ms since Oct 11, 10:46 UTC (93 runs). The plan choice changed, typically after a statistics update.".into();
         regression.metrics.push(culprit_core::Metric::new("Fast plan", 9.5, culprit_core::Unit::Ms));
         let mut findings = vec![regression.clone(), scan.clone()];
-        queries::Rule(queries::Policy::ScanRegression).refine(&s, &mut findings);
+        queries::Rule(queries::Policy::ScanRegression).refine_fixture(&s, &mut findings);
         assert_eq!(findings.len(), 1, "{:?}", findings.iter().map(|f| &f.id).collect::<Vec<_>>());
         assert_eq!(
             findings[0].summary,
@@ -486,7 +511,7 @@ mod tests {
         // A scan the plan doesn't show (SQL Server's index request alone) is another story: the regression stays.
         scan.queries[0].plan_node = None;
         let mut findings = vec![regression, scan];
-        queries::Rule(queries::Policy::ScanRegression).refine(&s, &mut findings);
+        queries::Rule(queries::Policy::ScanRegression).refine_fixture(&s, &mut findings);
         assert_eq!(findings.len(), 2);
     }
 

@@ -6,7 +6,6 @@
 //! Lexical scanning is shared with [`crate::sql::scanner`] so quoting, comments, dollar-quoted strings, and dialect
 //! escapes agree across statement safety, redaction, and fingerprinting.
 
-use crate::model::Engine;
 use crate::sql::scanner::{RawSpan, ScanOptions, scan_spans};
 
 /// A statement's fingerprint (canonical tokens, for grouping and matching) and its display text (the statement as
@@ -162,7 +161,7 @@ pub fn id(key: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::Engine;
 
     #[test]
     fn a_signed_number_is_one_value_and_subtraction_stays_subtraction() {

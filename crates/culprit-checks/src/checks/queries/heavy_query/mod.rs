@@ -186,7 +186,7 @@ enum Lead<'a> {
     Idle(Idle),
     /// The step of its plan that does the work, with the share of the plan's estimated cost on it where the plan can
     /// state one: beside a step it puts no cost on, a scan would read as "100%".
-    Step { plan: &'a Plan, node: &'a PlanNode, share: Option<f64> },
+    Step { plan: culprit_plans::insights::PlanInput<'a>, node: &'a PlanNode, share: Option<f64> },
     /// A seek's residual filter may explain the reads, but only an actual plan can establish its row counts.
     Lookups(ResidualRead<'a>),
     /// A write whose plan costs next to nothing whatever its runs cost: the time is the write itself.
@@ -215,7 +215,9 @@ enum Verify {
 /// What a heavy statement's finding concludes, from the evidence alone: nothing here is worded.
 #[cfg(test)]
 fn decide<'a>(snapshot: &'a Snapshot, q: &'a QueryStat) -> HeavyCase<'a> {
-    decide_in(snapshot, q, None, None)
+    let roster = culprit_core::builtin_roster();
+    let access = crate::test_engine_access(snapshot);
+    decide_in(snapshot, q, Some(access), Some(culprit_core::CheckEngines::Admitted(&roster).plans()))
 }
 
 fn decide_in<'a>(
@@ -332,7 +334,7 @@ fn decide_in<'a>(
     }
     let lead = match (idle, hot, lookups) {
         (Some(idle), _, _) => Lead::Idle(idle),
-        (None, Some((plan, node)), _) => Lead::Step { plan: plan.wire(), node, share: plan.step_share(node) },
+        (None, Some((plan, node)), _) => Lead::Step { plan, node, share: plan.step_share(node) },
         (None, None, Some(lookups)) => Lead::Lookups(lookups),
         _ if cheap_plan && kind == StatementKind::Write => Lead::CheapWrite,
         _ if cheap_plan => Lead::CheapPlan {
@@ -528,12 +530,12 @@ fn render(snapshot: &Snapshot, q: &QueryStat, case: &HeavyCase) -> Finding {
         Lead::Step { plan, node, share } => {
             // Rows-examined measurements describe what the step reads when it is the plan's only table.
             let examined = q.reads_per_execution().filter(|_| rows_examined);
-            let step = describe_node(plan, node, examined);
+            let step = describe_node(plan.wire(), node, examined);
             summary.push(match share {
                 Some(s) => t!("check.heavy_query.summary.step_share", share = format::percent(*s), step = step),
                 None => {
                     f.facts.uncosted_plan_explained = (!plan.uncosted_steps().is_empty()).then_some(true);
-                    uncosted_step(snapshot, plan, &step)
+                    uncosted_step(case.profile.server_policy(&snapshot.server).name(), *plan, &step)
                 }
             });
         }
@@ -774,9 +776,9 @@ pub(super) const MANY_READS_PER_ROW: f64 = 1000.0;
 /// filesort and temporary tables), or whose rows rest on a guess, in plain words: " Its only step with a cost is a table
 /// scan of shop.orders that examines 500K rows a run (MySQL puts no cost on the sort)." No share is said:
 /// [`Plan::step_share`] gives none.
-fn uncosted_step(snapshot: &Snapshot, plan: &Plan, step: &str) -> String {
+fn uncosted_step(engine_name: &str, input: culprit_plans::insights::PlanInput<'_>, step: &str) -> String {
     let mut steps: Vec<Uncosted> = Vec::new();
-    for n in plan.uncosted_steps() {
+    for n in input.uncosted_steps() {
         let temporary = [Some(n.op.as_str()), n.detail.as_deref()]
             .into_iter()
             .flatten()
@@ -803,8 +805,8 @@ fn uncosted_step(snapshot: &Snapshot, plan: &Plan, step: &str) -> String {
             Uncosted::Spool => t!("check.heavy_query.uncosted.spool"),
         })
         .collect();
-    let (engine, uncosted) = (snapshot.server.name(), format::list(&uncosted));
-    let costed = plan.nodes().into_iter().filter(|n| n.self_cost > 0.0).count();
+    let (engine, uncosted) = (engine_name, format::list(&uncosted));
+    let costed = input.wire().nodes().into_iter().filter(|n| n.self_cost > 0.0).count();
     if costed <= 1 {
         t!("check.heavy_query.summary.only_costed_step", step = step, engine = engine, uncosted = uncosted)
     } else {
@@ -869,6 +871,7 @@ pub(crate) fn statement_kind(text: &str) -> StatementKind {
 
 /// [`statement_kind`] for a statement, with what its plan says: a PostgreSQL plan that locks the rows it returns
 /// (LockRows) is a locking read whatever the text shows of it.
+#[cfg(test)]
 pub(crate) fn kind_of(q: &QueryStat) -> StatementKind {
     kind_of_with_plan(q, q.plan.as_ref())
 }

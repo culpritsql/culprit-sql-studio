@@ -22,7 +22,9 @@ fn set(s: &mut Snapshot, name: &str, value: &str) {
 #[test]
 fn findings_use_mariadb_words_and_syntax() {
     let mut s = snapshot();
-    assert_eq!(s.server.name(), "MariaDB");
+    let roster = culprit_core::builtin_roster();
+    let admitted = culprit_core::ResolvedSnapshot::resolve(&s, &roster).unwrap();
+    assert_eq!(admitted.server().name(), "MariaDB");
     // The demo's counters are an hour old; an index is only called unused after a week of them.
     s.server.started_at = Some("2026-10-01T12:00:00Z".into());
     if let Some(p) = s.pressure.as_mut() {

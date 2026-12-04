@@ -33,7 +33,7 @@ fn landing_two_pin_current_view_uses_qualified_measurements_original_view_does_n
     assert_eq!(original.cost_note.as_deref(), Some(without_metrics));
     query.plan_id = Some("unmatched".into());
     assert_eq!(
-        culprit_plans::insights::cheap_plan_runs(&case.plan, Some(query)),
+        crate::plan_view::inputs::cheap_plan_runs(&case.plan, Some(query)),
         culprit_plans::insights::CheapPlanRuns::Unmeasured,
     );
     assert_eq!(
@@ -383,10 +383,10 @@ fn standalone_plan_ignores_the_removed_retained_field() {
     assert!(reader.provenance.is_valid());
     let mut document = serde_json::to_value(reader.plan).unwrap();
     assert!(document.get("format").is_none());
-    let current = culprit_plans::parse_plan(&document.to_string()).unwrap();
+    let current = crate::fixture_admission::parse_plan_fixture(&document.to_string()).unwrap();
 
     document["facts"]["retained"] = serde_json::to_value(reader.provenance).unwrap();
-    let legacy = culprit_plans::parse_plan(&document.to_string()).unwrap();
+    let legacy = crate::fixture_admission::parse_plan_fixture(&document.to_string()).unwrap();
     assert_eq!(serde_json::to_vec(&legacy).unwrap(), serde_json::to_vec(&current).unwrap());
 }
 
@@ -455,7 +455,10 @@ async fn an_engine_without_retained_plans_keeps_its_capability_refusal_without_r
         workspace.last_actual_plan_at("replayed", &query_id, None, Some(&report.snapshot.id)).await.unwrap_err();
     assert_eq!(error.code, culprit_core::ErrorCode::Unsupported);
     assert!(error.detail.is_none(), "the normal unsupported capability still permits the UI's measured-run path");
-    assert_eq!(error.message, Engine::Postgres.refused(culprit_core::Ability::LastActualPlan).message);
+    assert_eq!(
+        error.message,
+        culprit_core::EngineAccess::admitted(owner).refused(culprit_core::Ability::LastActualPlan).message
+    );
 }
 
 #[tokio::test]
@@ -556,7 +559,7 @@ fn imported_plan_json_cannot_supply_a_stale_or_forged_projection() {
     case.plan.view.as_mut().unwrap().cost_note = Some("A stale explanation".into());
     case.plan.view.as_mut().unwrap().nodes[0].cost_share = Some(999.0);
     let text = serde_json::to_string(&case.plan).unwrap();
-    let parsed = culprit_plans::parse_plan(&text).unwrap();
+    let parsed = crate::fixture_admission::parse_plan_fixture(&text).unwrap();
     let view = parsed.view.unwrap();
     assert_ne!(view.cost_note.as_deref(), Some("A stale explanation"));
     assert_ne!(view.nodes[0].cost_share, Some(999.0));
@@ -565,7 +568,7 @@ fn imported_plan_json_cannot_supply_a_stale_or_forged_projection() {
     for cached in [serde_json::json!({"old_schema": true}), serde_json::json!("obsolete"), serde_json::Value::Null] {
         let mut value = serde_json::to_value(&case.plan).unwrap();
         value["view"] = cached;
-        let parsed = culprit_plans::parse_plan(&value.to_string()).unwrap();
+        let parsed = crate::fixture_admission::parse_plan_fixture(&value.to_string()).unwrap();
         assert!(parsed.view.is_some(), "the current projection must be recomputed");
         assert_eq!(parsed.root.id, case.plan.root.id);
     }

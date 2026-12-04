@@ -11,7 +11,7 @@ fn preview_file(ws: &Workspace, source: ImportSource, name: &str, text: &str) ->
     let input = tempfile::tempdir().unwrap();
     let file = input.path().join(name);
     std::fs::write(&file, text).unwrap();
-    let candidates = read_prepared_file(source, &file).unwrap();
+    let candidates = read_prepared_file_in(source, &file, crate::fixture_admission::fixture_roster()).unwrap();
     ws.pending_imports.publish(candidates).unwrap()
 }
 

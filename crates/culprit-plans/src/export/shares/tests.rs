@@ -50,7 +50,7 @@ fn uncosted_native_steps_keep_singular_plural_and_detail_wording() {
         sort.subtree_cost = 0.0;
         plan.root.children.push(sort);
         assert_eq!(
-            no_share_reason_with(&plan, &plan.root, None).unwrap(),
+            no_share_reason_for(crate::fixture_plan_input(&plan), &plan.root, None).unwrap(),
             "`Sort` (using filesort) has no cost of its own in the plan, so no share is given."
         );
         let mut aggregate = plan.root.children[0].clone();
@@ -60,7 +60,7 @@ fn uncosted_native_steps_keep_singular_plural_and_detail_wording() {
         aggregate.detail = None;
         plan.root.children.push(aggregate);
         assert_eq!(
-            shares_note_with(&plan, None).unwrap(),
+            shares_note_for(crate::fixture_plan_input(&plan), None).unwrap(),
             "`Sort` (using filesort) and `Aggregate` have no cost of their own in the plan, so no share is given."
         );
     });
@@ -72,11 +72,11 @@ fn native_guess_rows_and_repeated_inner_runs_keep_distinct_explanations() {
         let mut plan = plan(Engine::Mssql, 1.0);
         plan.root.facts_mut().selectivity_guess = Some("captured default estimate".into());
         assert_eq!(
-            no_share_reason_with(&plan, &plan.root, None).unwrap(),
+            no_share_reason_for(crate::fixture_plan_input(&plan), &plan.root, None).unwrap(),
             "The rows it works on rest on the planner's default guess for a parameter, not on the table's statistics, so no share is given."
         );
         assert_eq!(
-            shares_note_with(&plan, None).unwrap(),
+            shares_note_for(crate::fixture_plan_input(&plan), None).unwrap(),
             "No share is given for a step whose rows rest on the planner's default guess for a parameter, nor for the steps above it."
         );
         let mut outer = plan.root.clone();
@@ -89,11 +89,11 @@ fn native_guess_rows_and_repeated_inner_runs_keep_distinct_explanations() {
         plan.root.kind = NodeKind::Join;
         plan.root.children = vec![outer, inner];
         assert_eq!(
-            no_share_reason_with(&plan, &plan.root.children[1], None).unwrap(),
+            no_share_reason_for(crate::fixture_plan_input(&plan), &plan.root.children[1], None).unwrap(),
             "It runs once for each row of a step whose rows rest on the planner's default guess for a parameter, so how often it runs is that guess, and no share is given."
         );
         assert_eq!(
-            shares_note_with(&plan, None).unwrap(),
+            shares_note_for(crate::fixture_plan_input(&plan), None).unwrap(),
             "No share is given for a step whose rows rest on the planner's default guess for a parameter, nor for the steps above it or run once for each of its rows."
         );
     });
@@ -184,7 +184,7 @@ fn unknown_calibration_no_own_cost_and_missing_counts_never_create_a_cost_share(
     culprit_core::i18n::scope("en", || {
         let unknown = plan(Engine::Yugabyte, 1.0);
         assert_eq!(
-            shares_note_with(&unknown, None).unwrap(),
+            shares_note_for(crate::fixture_plan_input(&unknown), None).unwrap(),
             "The optimizer's cost scale has no calibrated work threshold here, so this estimate establishes neither a cheap run nor a share of statement time. Compare measured operator work and elapsed time."
         );
         let mut measured = plan(Engine::Mssql, 1.0);
@@ -194,19 +194,19 @@ fn unknown_calibration_no_own_cost_and_missing_counts_never_create_a_cost_share(
         step.op = "Compute Scalar".into();
         measured.root.children.push(step);
         assert_eq!(
-            no_share_reason_with(&measured, &measured.root.children[0], None).unwrap(),
+            no_share_reason_for(crate::fixture_plan_input(&measured), &measured.root.children[0], None).unwrap(),
             "`Compute Scalar` has no cost of its own in the plan, so no share is given."
         );
         let cheap = plan(Engine::Mssql, 0.01);
         assert_eq!(
-            shares_note_with(&cheap, None).unwrap(),
+            shares_note_for(crate::fixture_plan_input(&cheap), None).unwrap(),
             "The plan as a whole is cheap, so no share of its cost is put on one step."
         );
         let mut unweighed = cheap;
         unweighed.total_cost = 0.0;
         unweighed.root.self_cost = 0.0;
         unweighed.root.subtree_cost = 0.0;
-        assert!(shares_note_with(&unweighed, None).is_none());
+        assert!(shares_note_for(crate::fixture_plan_input(&unweighed), None).is_none());
     });
 }
 

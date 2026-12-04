@@ -188,7 +188,11 @@ fn unstable_query_finding(snapshot: &Snapshot, case: UnstableQuery<'_>) -> Findi
     let why = if let Some(w) = &case.waited {
         w.summary(profile)
     } else if profile.abilities().sessions {
-        case.recorded.sentence(snapshot, case.excess)
+        case.recorded.sentence(
+            case.access.profile().server_policy(&snapshot.server).name(),
+            case.access.profile(),
+            case.excess,
+        )
     } else {
         // SQLite: no server to record waits; a run that waits is waiting for the file's write lock.
         t!("check.unstable_query.summary.sqlite")

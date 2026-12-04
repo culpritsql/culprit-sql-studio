@@ -22,14 +22,14 @@ pub(crate) fn requested(outcome: &ReadOutcome) -> ReadTaskOutcome {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_core::{Engine, Error, ErrorCode, telemetry::ReadWorkMetrics};
+    use culprit_core::{Error, ErrorCode, telemetry::ReadWorkMetrics};
     use std::time::Duration;
 
     fn recorded(outcome: ReadOutcome, unconfirmed: bool) -> ReadWorkMetrics {
         let mut accounting = requested(&outcome);
         accounting.failed = !matches!(outcome, ReadOutcome::Completed(_));
         accounting.unconfirmed = unconfirmed;
-        let recorder = Metrics::new(Engine::Mssql);
+        let recorder = Metrics::with_grammar(crate::conn::standalone_owner().grammar());
         let id = recorder.begin("SELECT N'private-native-stop-canary'");
         recorder.finish(id.as_deref(), Duration::ZERO, &Progress::default(), &accounting);
         recorder.snapshot().unwrap()

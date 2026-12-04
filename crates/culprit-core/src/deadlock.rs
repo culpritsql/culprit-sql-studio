@@ -8,7 +8,6 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::MeasurementScope;
-use crate::model::Engine;
 use crate::{format, key, t};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Default)]
@@ -266,6 +265,21 @@ fn table_level(kind: &str) -> bool {
 fn row_level(kind: &str) -> bool {
     let k = kind.to_ascii_lowercase();
     k == "keylock" || k == "ridlock" || k == "pagelock" || k == "record" || k == "transaction" || k == "tuple"
+}
+
+/// Classify a deadlock decoded from the native Showplan format.
+pub fn classify_mssql(deadlock: &mut Deadlock) {
+    classify_in(crate::engines::native_policy::mssql(), deadlock);
+}
+
+/// Classify a deadlock decoded from the native InnoDB format.
+pub fn classify_mysql(deadlock: &mut Deadlock) {
+    classify_in(crate::engines::native_policy::mysql(), deadlock);
+}
+
+/// Classify a deadlock decoded from the native PostgreSQL log format.
+pub fn classify_postgres(deadlock: &mut Deadlock) {
+    classify_in(crate::engines::native_policy::postgres(), deadlock);
 }
 
 pub fn classify_in(profile: &crate::Profile, deadlock: &mut Deadlock) {
@@ -539,6 +553,7 @@ pub(crate) fn redact_processes_for_grammar(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Engine;
 
     #[test]
     fn deadlock_report_scope_is_required_nullable_and_preserves_unresolved_history() {

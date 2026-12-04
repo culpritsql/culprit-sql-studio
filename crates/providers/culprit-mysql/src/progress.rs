@@ -307,8 +307,8 @@ async fn capture_from<R: QueryRead>(
         {
             plan = live::plan(
                 reader,
-                before.connection.flavor,
-                &before.connection.version,
+                (before.connection.flavor, &before.connection.version),
+                connector.owner.plan_policy(),
                 session,
                 current,
                 with_plan,

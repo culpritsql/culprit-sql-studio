@@ -1,6 +1,5 @@
 //! Showplan type metadata is a qualified identifier with an optional native size, never arbitrary SQL text.
 use crate::{
-    Engine,
     plan_facts::parameter_type_is_valid,
     sql::{identifier_parts, quoted_end},
 };

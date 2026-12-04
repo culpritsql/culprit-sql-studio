@@ -29,8 +29,15 @@ impl Refine for InsertGrant {
         "insert native grant"
     }
 
-    fn refine(&self, _: &Snapshot, findings: &mut Vec<Finding>) {
+    fn refine_traced_in(
+        &self,
+        _: &Snapshot,
+        findings: &mut Vec<Finding>,
+        _: culprit_core::EngineAccess,
+        _: culprit_core::CheckEngines<'_>,
+    ) -> Vec<culprit_core::RefinementDecision> {
         findings[0].facts.statement_grant = Some(self.0.clone());
+        Vec::new()
     }
 }
 
@@ -40,8 +47,15 @@ impl Refine for Observe {
         "observe callback output"
     }
 
-    fn refine(&self, _: &Snapshot, _: &mut Vec<Finding>) {
+    fn refine_traced_in(
+        &self,
+        _: &Snapshot,
+        _: &mut Vec<Finding>,
+        _: culprit_core::EngineAccess,
+        _: culprit_core::CheckEngines<'_>,
+    ) -> Vec<culprit_core::RefinementDecision> {
         self.0.store(true, Ordering::Relaxed);
+        Vec::new()
     }
 }
 

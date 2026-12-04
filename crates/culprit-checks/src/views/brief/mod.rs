@@ -12,7 +12,6 @@ mod codebase;
 mod plan_share;
 
 pub use codebase::gone_after_rescan;
-use culprit_plans::export::finding_no_share_reason;
 pub use plan_share::{finding_step_in, finding_step_share_in};
 
 use codebase::codebase;
@@ -198,13 +197,9 @@ fn plan_line(
                 node.predicate.as_deref().map(|p| format!(" filtering `{}`", format::predicate(p))).unwrap_or_default()
         )
     );
-    let reason = match snapshot {
-        Some(snapshot) => input.admitted_view().ok().and_then(|view| {
-            let runs = culprit_plans::insights::WorkloadPlan::open(view, snapshot, q);
-            culprit_plans::export::finding_no_share_reason_in(view, node, runs.as_ref())
-        }),
-        None => finding_no_share_reason(plan, node, Some(q)),
-    };
+    let view = input.admitted_view();
+    let runs = snapshot.and_then(|snapshot| culprit_plans::insights::WorkloadPlan::open(view, snapshot, q));
+    let reason = culprit_plans::export::finding_no_share_reason_in(view, node, runs.as_ref());
     if let Some(why) = reason.filter(|_| finding.facts.uncosted_plan_explained != Some(true)) {
         let why = if input.uncosted_steps().is_empty() { why } else { t!("view.brief.plan.uncosted") };
         let _ = write!(out, " {why}");

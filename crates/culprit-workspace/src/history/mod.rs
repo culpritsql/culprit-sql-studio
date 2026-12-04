@@ -16,11 +16,11 @@ use culprit_core::{ChangeEvent, EventKind, Snapshot};
 
 use crate::{private_fs, reports};
 
-pub use self::provenance::{date_new_indexes, growth_baseline, set_aside_replica_usage};
 pub(crate) use self::provenance::{date_new_indexes_admitted, set_aside_replica_usage_in};
+pub use self::provenance::{growth_baseline, set_aside_replica_usage};
 #[cfg(test)]
 pub(super) use culprit_checks::history_diff::setting_text;
-pub use culprit_checks::history_diff::{SAME_TIME, USAGE, diff, same_database};
+pub use culprit_checks::history_diff::{SAME_TIME, USAGE, same_database};
 
 pub const EVENTS_SUFFIX: &str = ".events.json";
 /// Full reports read per call for backfill and native job receipt verification.
@@ -97,8 +97,8 @@ pub(crate) fn keep_scan(dir: &Path, current: &Snapshot, previous: Option<&Snapsh
 }
 
 /// Everything Culprit's scans noticed in `[start, end]` (epoch seconds), oldest first.
-pub fn events(dir: &Path, start: f64, end: f64) -> Vec<ChangeEvent> {
-    events_traced(dir, start, end, None, None).0
+pub fn events(dir: &Path, start: f64, end: f64, roster: &culprit_core::Roster) -> Vec<ChangeEvent> {
+    events_traced(dir, start, end, None, Some(roster)).0
 }
 
 pub(super) fn events_traced(
@@ -151,21 +151,16 @@ pub(super) fn events_traced(
             let prior = ids.get(i.checked_sub(1)?)?;
             reports::load_snapshot_for_history(&dir.join(format!("{prior}.json")), roster).ok()
         });
-        let events = match roster {
-            Some(roster) => {
-                let Ok(engine) = roster.require(&scan.server.engine) else {
-                    previous = None;
-                    continue;
-                };
-                culprit_checks::history_diff::diff_in(
-                    before.as_ref(),
-                    &scan,
-                    recorded,
-                    culprit_core::EngineAccess::admitted(engine),
-                )
-            }
-            None => diff(before.as_ref(), &scan, recorded),
+        let Some(engine) = roster.and_then(|roster| roster.resolve(&scan.server.engine).ok()) else {
+            previous = None;
+            continue;
         };
+        let events = culprit_checks::history_diff::diff_in(
+            before.as_ref(),
+            &scan,
+            recorded,
+            culprit_core::EngineAccess::admitted(engine),
+        );
         let references = event_inputs(&scan, before.as_ref());
         if current.is_none_or(|s| references.iter().all(|r| reference_matches(r, s, end))) {
             inputs.extend(references);

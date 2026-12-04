@@ -1,5 +1,5 @@
 use culprit_core::{DatabaseProduct, PlanSample};
-use culprit_plans::parse_plan;
+use culprit_plans::admission::{BUILTIN_PLAN_FORMATS, PlanRoster};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -13,6 +13,8 @@ struct Capture {
 pub fn samples() -> Vec<PlanSample> {
     let catalog: Vec<Capture> = serde_json::from_str(include_str!("../../tests/plans/samples.json")).unwrap();
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/plans/");
+    let roster = culprit_core::builtin_roster();
+    let plans = PlanRoster::new(&roster, BUILTIN_PLAN_FORMATS);
     catalog
         .into_iter()
         .map(|capture| PlanSample {
@@ -20,7 +22,9 @@ pub fn samples() -> Vec<PlanSample> {
             names: capture.names,
             plans: capture.files.map(|file| {
                 let text = std::fs::read_to_string(format!("{root}{file}")).unwrap();
-                let mut plan = parse_plan(&text).unwrap_or_else(|error| panic!("{file}: {}", error.message));
+                let mut plan = plans
+                    .parse(&text, None, |_, _| {})
+                    .unwrap_or_else(|error| panic!("{file}: {}", error.into_error().message));
                 plan.raw = None;
                 plan
             }),

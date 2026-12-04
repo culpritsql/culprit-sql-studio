@@ -60,7 +60,7 @@ fn relation(label: &TimescaleRelationLabel) -> String {
     let id = culprit_core::Engine::Postgres;
     let roster = culprit_core::Roster::new([id]).expect("the Timescale owner is a built-in engine");
     let owner = roster.require(&id).expect("the Timescale owner is registered");
-    crate::support::qualified_in(owner.dialect(), &label.schema, &label.name)
+    crate::support::qualified_in(owner.spec().dialect(), &label.schema, &label.name)
 }
 fn boolean(value: bool) -> String {
     t!("view.jobs.continuous_aggregates.boolean", value = value.to_string())

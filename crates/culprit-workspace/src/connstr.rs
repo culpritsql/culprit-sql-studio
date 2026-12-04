@@ -34,31 +34,22 @@ impl ConnectionDraft {
         }
         self.spec
     }
-
-    fn complete_raw(self) -> ConnectionSpec {
-        let profile = self.spec.engine.map(Engine::spec);
-        self.complete(profile)
-    }
 }
 
-pub fn parse(input: &str) -> Result<ConnectionSpec> {
-    parse_with_roster(input, None)
-}
-
-pub(crate) fn parse_with_roster(input: &str, roster: Option<&Roster>) -> Result<ConnectionSpec> {
-    let draft = read(input).spec?;
-    match roster {
-        Some(roster) => {
-            let profile = draft.spec.engine.and_then(|id| roster.resolve(&id).ok()).map(ResolvedEngine::spec);
-            Ok(draft.complete(profile))
-        }
-        None => Ok(draft.complete_raw()),
-    }
+pub fn parse_with_roster(input: &str, roster: &Roster) -> Result<ConnectionSpec> {
+    parse_as_in(input, None, roster).map(|(spec, _)| spec)
 }
 
 /// Recognize password syntax even when the complete connection string cannot be parsed.
 pub fn has_password(input: &str, engine: Option<Engine>) -> bool {
-    has_password_syntax(input) || parse_as(input, engine).is_ok_and(|spec| spec.password.is_some())
+    has_password_syntax(input)
+        || select_engine(input, engine).is_ok_and(|draft| {
+            draft.spec.password.is_some()
+                || draft
+                    .options
+                    .iter()
+                    .any(|(key, _)| key.eq_ignore_ascii_case("password") || key.eq_ignore_ascii_case("pwd"))
+        })
 }
 
 fn has_password_syntax(input: &str) -> bool {
@@ -166,8 +157,11 @@ fn read_properties(input: &str) -> ParsedInput {
 }
 
 /// A path as a SQLite file whatever its name (`db/production`), when the person said the engine is SQLite.
-pub fn parse_sqlite(input: &str) -> Result<ConnectionSpec> {
-    parse_sqlite_draft(input).map(ConnectionDraft::complete_raw)
+#[cfg(test)]
+fn parse_sqlite(input: &str) -> Result<ConnectionSpec> {
+    let draft = parse_sqlite_draft(input)?;
+    let owner = crate::fixture_admission::fixture_roster().require(&Engine::Sqlite)?;
+    Ok(draft.complete(Some(owner.spec())))
 }
 
 fn parse_sqlite_draft(input: &str) -> Result<ConnectionDraft> {

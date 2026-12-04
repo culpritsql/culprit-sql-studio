@@ -2,7 +2,6 @@
 #[cfg(feature = "telemetry")]
 use super::{CollectionDescription, CollectionStop};
 use super::{digest, valid_digest};
-use crate::Engine;
 #[cfg(feature = "telemetry")]
 use crate::Result;
 use serde::{Deserialize, Serialize};
@@ -110,10 +109,6 @@ pub enum DefinitionPayload {
 }
 
 impl DefinitionPayload {
-    pub fn partition_bound(raw: &str, engine: Engine) -> Self {
-        Self::partition_bound_for_grammar(raw, engine.grammar())
-    }
-
     pub fn partition_bound_for_grammar(raw: &str, grammar: &crate::dialect::GrammarProfile) -> Self {
         Self::available(crate::redact::redact_partition_bound_for_grammar(raw, grammar))
     }

@@ -190,10 +190,10 @@ impl Provider for SqliteProvider {
             .await?;
         let mut coverage = culprit_core::Coverage::default();
         if options.collect_shared_resources {
-            coverage.shared_resource_details_unavailable(Engine::Sqlite);
+            coverage.shared_resource_details_unavailable_in(&Engine::Sqlite.to_string());
         }
         if options.collect_request_memory {
-            coverage.request_memory_unavailable(Engine::Sqlite);
+            coverage.request_memory_unavailable_in(&Engine::Sqlite.to_string());
         }
         coverage.append_to(&mut snapshot);
         Ok(snapshot)

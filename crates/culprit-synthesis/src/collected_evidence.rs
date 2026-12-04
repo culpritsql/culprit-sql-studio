@@ -135,7 +135,8 @@ pub fn analyze_original_with_catalogs_in(
     analyze_original_with_catalogs_impl(capture, analysis_key, pipeline, catalogs, Some(roster), &mut |_| Ok(()))
 }
 
-pub(crate) fn analyze_original_for_findings(
+/// Inspect each admitted report before its snapshot is projected away.
+pub fn analyze_original_for_findings(
     capture: &dyn OriginalProjection,
     analysis_key: &str,
     pipeline: &culprit_checks::Pipeline,
@@ -407,21 +408,12 @@ fn snapshot(
     if have_plans {
         record(source_id::RETAINED_PLANS, true);
     }
-    // At full scope, retain the saved catalog's wording for extension requirements. The pipeline
-    // still determines applicability from the admitted check metadata.
-    let restricted =
-        engine.roster().filter(|roster| roster.engines().len() < culprit_core::builtin_roster().engines().len());
+    let roster = engine.roster().ok_or(culprit_core::EngineRefusal::InvalidSource)?;
     let capabilities = policy
         .pipeline
         .checks()
         .iter()
-        .flat_map(|check| {
-            let info = match restricted {
-                Some(roster) => check.info_in(CheckEngines::Admitted(roster)),
-                None => check.info(),
-            };
-            info.requires
-        })
+        .flat_map(|check| check.info_in(CheckEngines::Admitted(roster)).requires)
         .collect::<std::collections::BTreeSet<_>>();
     let server = ServerInfo {
         engine: database.engine,

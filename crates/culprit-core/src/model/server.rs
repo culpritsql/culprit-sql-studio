@@ -2,7 +2,6 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use super::{Capability, Engine, MissingCapability};
-use crate::engines::ProductDescriptor;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
@@ -77,20 +76,6 @@ impl ServerInfo {
     /// Whether it runs on a managed service at all: no superuser, no configuration file, no operating system.
     pub fn is_managed(&self) -> bool {
         self.platform.is_some()
-    }
-
-    /// The identified product, independently of the provider's execution family.
-    pub fn product_descriptor(&self) -> Option<&'static ProductDescriptor> {
-        let roster = crate::Roster::new([self.engine]).expect("one server owner");
-        let owner = roster.require(&self.engine).expect("the server owner was installed");
-        owner.spec().product(&self.product)
-    }
-
-    /// The server's product name in sentences, from its provider's declared identities.
-    pub fn name(&self) -> &'static str {
-        let roster = crate::Roster::new([self.engine]).expect("one server owner");
-        let owner = roster.require(&self.engine).expect("the server owner was installed");
-        owner.spec().server_policy(self).name()
     }
 }
 

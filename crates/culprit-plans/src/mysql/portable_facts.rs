@@ -18,7 +18,8 @@ mod tests {
 
     #[test]
     fn raw_mysql_percentage_claim_matches_the_typed_owner_before_normalization() {
-        let baseline = crate::parse_plan(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#).unwrap();
+        let baseline =
+            crate::parse_fixture_plan(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#).unwrap();
         let mut wire = serde_json::to_value(baseline).unwrap();
         let full = culprit_core::builtin_roster();
         let foreign = Roster::new([Engine::Postgres]).unwrap();

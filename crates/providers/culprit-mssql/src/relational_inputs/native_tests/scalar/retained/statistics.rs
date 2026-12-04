@@ -112,8 +112,21 @@ async fn changed_statistics(fixture: &OwnedSourceFixture, database: &str) {
     let scan_reads = counterpart.logical_reads("Clustered Index Scan");
     assert!(lookup_reads >= 1000.0 && scan_reads < lookup_reads);
     let counterpart_name = "After statistics and explicit recompile";
-    let comparison =
-        culprit_plans::plan_compare::compare_native_pair(pair, "Original", counterpart_name, &Default::default());
+    let comparison = {
+        let roster = culprit_core::builtin_roster();
+        let [a, b] = culprit_plans::admission::PlanRoster::new(&roster, &[])
+            .open_pair(&original.plan, &counterpart.plan)
+            .unwrap();
+        culprit_plans::plan_compare::compare_native_pair_in(
+            pair,
+            a,
+            b,
+            "Original",
+            counterpart_name,
+            Default::default(),
+        )
+        .unwrap()
+    };
     let limit = culprit_core::t!("core.plan_compare.scalar_reuse.limit");
     let scenario = comparison
         .scenarios

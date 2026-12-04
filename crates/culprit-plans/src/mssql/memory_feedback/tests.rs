@@ -73,11 +73,7 @@ fn all_native_feedback_states_have_distinct_typed_meaning_without_a_version_gues
         assert_eq!(parsed.previous_grant_kb.as_deref(), Some("2048"));
         assert!(parsed.issues.is_empty());
         assert_eq!(
-            PlanMemoryGrantFeedback::disabled_in(&plan(
-                &format!("IsMemoryGrantFeedbackAdjusted=\"{native}\""),
-                RUNTIME
-            ))
-            .is_some(),
+            feedback_disabled(&plan(&format!("IsMemoryGrantFeedbackAdjusted=\"{native}\""), RUNTIME)).is_some(),
             expected == State::DisabledUnstable
         );
     }
@@ -146,7 +142,7 @@ fn estimated_unexecuted_or_invalid_native_runtime_never_authorizes_a_feedback_me
         let feedback = plan.facts().memory_grant_feedback.as_ref().unwrap();
         assert_eq!(feedback.state, State::DisabledUnstable);
         assert!(!feedback.runtime_observed, "{runtime}");
-        assert!(PlanMemoryGrantFeedback::disabled_in(&plan).is_none());
+        assert!(feedback_disabled(&plan).is_none());
     }
     assert_eq!(plan(DISABLED, "").kind, PlanKind::Estimated);
 }
@@ -160,21 +156,21 @@ fn another_statement_or_nested_query_plan_cannot_lend_runtime_or_feedback_state(
     ));
     let selected = native(&xml, HASH).unwrap();
     assert!(!selected.facts().memory_grant_feedback.as_ref().unwrap().runtime_observed);
-    assert!(PlanMemoryGrantFeedback::disabled_in(&selected).is_none());
+    assert!(feedback_disabled(&selected).is_none());
     let healthy = native(&xml, OTHER_HASH).unwrap();
     assert_eq!(healthy.facts().memory_grant_feedback.as_ref().unwrap().state, State::Stable);
     assert!(healthy.facts().memory_grant_feedback.as_ref().unwrap().runtime_observed);
     let nested = format!("<InternalInfo><QueryPlan>{RUNTIME}</QueryPlan></InternalInfo>");
     let selected = plan(DISABLED, &nested);
     assert!(!selected.facts().memory_grant_feedback.as_ref().unwrap().runtime_observed);
-    assert!(PlanMemoryGrantFeedback::disabled_in(&selected).is_none());
+    assert!(feedback_disabled(&selected).is_none());
 }
 
 #[test]
 fn exact_native_statement_selection_refuses_hash_mismatch_and_ambiguous_duplicates() {
     let selected = statement(HASH, &format!("<MemoryGrantInfo {DISABLED}/>"), RUNTIME);
     let xml = document(&selected);
-    assert!(PlanMemoryGrantFeedback::disabled_in(&native(&xml, HASH).unwrap()).is_some());
+    assert!(feedback_disabled(&native(&xml, HASH).unwrap()).is_some());
     assert!(native(&xml, OTHER_HASH).is_err());
     assert!(native(&document(&format!("{selected}{selected}")), HASH).is_err());
     // The public native DOM seam also refuses to pick one of several independent statement candidates.
@@ -198,7 +194,7 @@ fn duplicate_grant_elements_withhold_a_representative_but_preserve_the_plan_and_
     assert_eq!(feedback.previous_grant_kb, None);
     assert_eq!(plan.root.act_rows, Some(100.0));
     assert_eq!(plan.kind, PlanKind::Actual);
-    assert!(PlanMemoryGrantFeedback::disabled_in(&plan).is_none());
+    assert!(feedback_disabled(&plan).is_none());
 }
 
 #[test]
@@ -210,9 +206,12 @@ fn redacted_retained_xml_keeps_the_native_verdict_without_parameter_values_or_cu
         ),
         RUNTIME,
     ));
-    let redacted = culprit_core::redact::redact_native(&xml, Engine::Mssql);
+    let redacted = culprit_core::redact::redact_native_in(
+        &xml,
+        culprit_core::builtin_roster().require(&Engine::Mssql).unwrap().plan_policy(),
+    );
     let parsed = native(&redacted, HASH).unwrap();
-    assert!(PlanMemoryGrantFeedback::disabled_in(&parsed).is_some());
+    assert!(feedback_disabled(&parsed).is_some());
     assert_eq!(
         parsed.facts().memory_grant_feedback.as_ref().unwrap().previous_grant_kb.as_deref(),
         Some("9007199254740993")
@@ -220,4 +219,8 @@ fn redacted_retained_xml_keeps_the_native_verdict_without_parameter_values_or_cu
     assert!(!redacted.contains("private-value-canary"));
     assert!(serde_json::to_value(parsed.facts()).unwrap().get("retained").is_none());
     assert!(parsed.facts().execution_protection.is_none());
+}
+
+fn feedback_disabled(plan: &culprit_core::Plan) -> Option<&PlanMemoryGrantFeedback> {
+    PlanMemoryGrantFeedback::disabled_for_view(crate::fixture_plan(plan))
 }

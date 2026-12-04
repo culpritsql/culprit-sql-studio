@@ -236,8 +236,6 @@ fn query_sql<'a>(text: &'a str, grammar: &GrammarProfile, access: AgentAccess) -
     }
 }
 
-}
-
 pub(super) fn no_query_history() -> Error {
     Error::not_found(culprit_core::t!("mcp.error.no_query_history"))
 }
@@ -1054,10 +1052,12 @@ mod tests {
                 "Actual Total Time": 100, "Actual Rows": 40000, "Actual Loops": 1, "Plans": children
             }
         }]);
-        let plan = culprit_plans::parse_plan(&native.to_string()).unwrap();
+        use culprit_plans::admission::{BUILTIN_PLAN_FORMATS, PlanRoster};
+        let roster = culprit_core::builtin_roster();
+        let plan = PlanRoster::new(&roster, BUILTIN_PLAN_FORMATS).parse(&native.to_string(), None, |_, _| {}).unwrap();
         let expected =
             json!({"hottest": "Seq Scan part_0", "hottest_cost_pct": 60.0, "kind": "actual", "warnings": []});
-        let view = PlanView::resolve(&plan, &culprit_core::builtin_roster()).unwrap();
+        let view = PlanView::resolve(&plan, &roster).unwrap();
         for _ in 0..256 {
             assert_eq!(plan_summary_in(view), expected);
         }

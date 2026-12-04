@@ -202,7 +202,7 @@ async fn excluded_sql_server_plan_is_refused_by_both_readers() {
 #[tokio::test]
 async fn malformed_excluded_plan_is_refused_before_it_can_become_a_limitation() {
     assert_eq!(culprit_plans::detect(MALFORMED_SHOWPLAN), Some(culprit_plans::PlanFormat::ShowplanXml));
-    assert!(culprit_plans::parse_native_plan(MALFORMED_SHOWPLAN, Engine::Mssql).is_err());
+    assert!(fixture_native_plan(MALFORMED_SHOWPLAN, Engine::Mssql).is_err());
     assert_sqlite_refuses(MALFORMED_SHOWPLAN, true).await;
 }
 
@@ -548,7 +548,7 @@ async fn canonical_demo_artifact_and_window_serialize_identically_to_saved_inter
     let WarehouseArtifactText::Complete { payload: DefinitionPayload::Available { text, .. } } = &field.payload else {
         panic!("expected complete plan")
     };
-    let mut old_plan = culprit_plans::parse_native_plan(text, Engine::Postgres).unwrap();
+    let mut old_plan = fixture_native_plan(text, Engine::Postgres).unwrap();
     old_plan.raw = None;
     old_plan.facts_mut().constants_redacted = true;
     field.plan = Some(Box::new(old_plan));
@@ -566,4 +566,12 @@ async fn canonical_demo_artifact_and_window_serialize_identically_to_saved_inter
     assert!(!old_analysis.sections.is_empty());
     legacy.workload = WindowWorkload::Evaluated { analysis: Box::new(old_analysis) };
     assert_eq!(serde_json::to_vec(&report).unwrap(), serde_json::to_vec(&legacy).unwrap());
+}
+
+fn fixture_native_plan(text: &str, engine: culprit_core::Engine) -> culprit_core::Result<culprit_core::Plan> {
+    use culprit_plans::admission::{BUILTIN_PLAN_FORMATS, PlanReadError, PlanRoster};
+    let roster = culprit_core::builtin_roster();
+    PlanRoster::new(&roster, BUILTIN_PLAN_FORMATS)
+        .parse_retained(text, roster.require(&engine)?, |_, _| {})
+        .map_err(PlanReadError::into_error)
 }

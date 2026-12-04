@@ -253,7 +253,9 @@ async fn hypothetical_verification_does_not_explain_a_replacement_route() {
     let home = tempfile::tempdir().unwrap();
     let state = Arc::new(State::default());
     let workspace = configured(home.path(), &state);
-    let plan = culprit_plans::parse_plan(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#).unwrap();
+    let plan =
+        crate::fixture_admission::parse_plan_fixture(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#)
+            .unwrap();
     *state.plan.lock().unwrap() = Some(plan);
     let store = crate::store::Store::new(workspace.paths());
     let mut replacement = store.get("pilot").unwrap();
@@ -325,7 +327,8 @@ async fn historical_plan_keeps_catalog_marks_without_borrowing_workload_timing()
     query.plans.clear();
     query.plan_history = None;
     let query_id = query.id.clone();
-    let mut native = culprit_plans::parse_plan(include_str!("../../tests/insights/mssql-grant.sqlplan")).unwrap();
+    let mut native =
+        crate::fixture_admission::parse_plan_fixture(include_str!("../../tests/insights/mssql-grant.sqlplan")).unwrap();
     native.facts.recorded_execution = None;
     native.facts.constants_redacted = false;
     *state.plan.lock().unwrap() = Some(native);
@@ -357,7 +360,9 @@ async fn fetched_plan_is_admitted_before_contextual_presentation() {
     let state = Arc::new(State::default());
     let narrow = workspace_with_roster(home.path(), &state, culprit_core::Roster::new([Engine::Postgres]).unwrap());
     add_pilot(&narrow);
-    let plan = culprit_plans::parse_plan(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#).unwrap();
+    let plan =
+        crate::fixture_admission::parse_plan_fixture(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#)
+            .unwrap();
     let full = workspace(home.path(), &state);
     let mut foreign_root = plan.clone();
     foreign_root.engine = Engine::Mysql;
@@ -407,7 +412,9 @@ async fn progress_refuses_a_foreign_reply_and_omits_an_excluded_optional_plan() 
     let mut reply = progress(Engine::Postgres);
     reply.running = Some(true);
     reply.elapsed_ms = Some(12.0);
-    let plan = culprit_plans::parse_plan(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#).unwrap();
+    let plan =
+        crate::fixture_admission::parse_plan_fixture(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#)
+            .unwrap();
     let mut foreign = plan.clone();
     foreign.engine = Engine::Mysql;
     reply.plan = Some(foreign);
@@ -445,7 +452,9 @@ async fn progress_validates_the_original_shape_and_the_requested_session() {
         database: "demo".into(),
     }));
     assert!(reply.session_context.as_ref().unwrap().is_valid());
-    let mut plan = culprit_plans::parse_plan(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#).unwrap();
+    let mut plan =
+        crate::fixture_admission::parse_plan_fixture(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#)
+            .unwrap();
     plan.engine = Engine::Mysql;
     reply.plan = Some(plan);
     *state.progress.lock().unwrap() = Some(reply.clone());
@@ -543,7 +552,7 @@ async fn admitted_discovery_times_out_on_an_occupied_permit_without_authenticati
         }
         async fn credential(
             &self,
-            _: &culprit_core::ConnectionSpec,
+            _: culprit_core::ResolvedConnection<'_>,
             _: &dyn culprit_auth::SecretStore,
         ) -> Result<culprit_auth::DatabaseCredential> {
             self.0.fetch_add(1, Ordering::SeqCst);
@@ -1282,8 +1291,10 @@ async fn stale_plan_grant_does_not_open_the_replacement_provider() {
     let state = Arc::new(State::default());
     let ws = configured(home.path(), &state);
     let read = ws.agent_read("pilot").unwrap();
-    *state.plan.lock().unwrap() =
-        Some(culprit_plans::parse_plan(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#).unwrap());
+    *state.plan.lock().unwrap() = Some(
+        crate::fixture_admission::parse_plan_fixture(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#)
+            .unwrap(),
+    );
     ws.replace_connection_in(NewConnection {
         name: "pilot".into(),
         input: "postgres://reader@replacement.example.test/demo".into(),

@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use super::{Engine, wire_name};
+use super::wire_name;
 
 /// What an engine can answer (see [`Engine::abilities`]).
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
@@ -105,11 +105,6 @@ pub enum Capability {
 }
 
 impl Capability {
-    /// The label in `engine`'s own words: estimated plans are SHOWPLAN on SQL Server and EXPLAIN elsewhere.
-    pub fn label_for(self, engine: Engine) -> String {
-        self.label_for_profile(engine.spec())
-    }
-
     /// The capability label selected by the admitted engine.
     pub fn label_for_in(self, engine: crate::ResolvedEngine) -> String {
         self.label_for_profile(engine.spec())

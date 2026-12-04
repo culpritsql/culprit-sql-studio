@@ -75,3 +75,17 @@ pub(crate) fn fixture_diff_file(
         fixture_roster(),
     )
 }
+
+pub(crate) fn parse_plan_fixture(text: &str) -> culprit_core::Result<Plan> {
+    use culprit_plans::admission::{BUILTIN_PLAN_FORMATS, PlanReadError, PlanRoster};
+    PlanRoster::new(fixture_roster(), BUILTIN_PLAN_FORMATS)
+        .parse(text, None, |_, _| {})
+        .map_err(PlanReadError::into_error)
+}
+
+pub(crate) fn parse_native_plan_fixture(text: &str, engine: Engine) -> culprit_core::Result<Plan> {
+    use culprit_plans::admission::{BUILTIN_PLAN_FORMATS, PlanReadError, PlanRoster};
+    PlanRoster::new(fixture_roster(), BUILTIN_PLAN_FORMATS)
+        .parse_retained(text, fixture_engine(engine), |_, _| {})
+        .map_err(PlanReadError::into_error)
+}

@@ -62,11 +62,9 @@ pub(crate) fn validate_spec_in(
 ) -> Result<()> {
     if let Some(ssh) = spec.ssh.take() {
         let engine = spec.engine.ok_or_else(|| Error::invalid(t!("engine.ssh.no_engine")))?;
-        let profile = match admitted {
-            Some(admitted) => admitted.spec(),
-            None => engine.spec(),
-        };
-        let ssh = normalize_in(ssh, profile)?;
+        let admitted =
+            admitted.filter(|owner| owner.id() == engine).ok_or(culprit_core::EngineRefusal::InvalidSource)?;
+        let ssh = normalize_in(ssh, admitted.spec())?;
         spec.host = Target::new(&spec.host, spec.port.unwrap_or(1))?.host;
         spec.ssh = Some(ssh);
     }

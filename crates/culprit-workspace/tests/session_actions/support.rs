@@ -42,7 +42,8 @@ pub(crate) fn target(engine: Engine, session: &str) -> SessionActionTarget {
 pub(crate) fn live(engine: Engine, id: &str) -> LiveState {
     let target = target(engine, id);
     let session = &target.activity.session;
-    let displayed = engine.spec().live_session_id(&session.id, &session.generation);
+    let displayed =
+        crate::fixture_admission::fixture_engine(engine).spec().live_session_id(&session.id, &session.generation);
     let row: Session = serde_json::from_value(serde_json::json!({
         "id": displayed,
         "state": "active",

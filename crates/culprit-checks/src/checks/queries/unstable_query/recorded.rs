@@ -64,11 +64,10 @@ impl OtherWait {
         Some(Self { native_name, ms, meaning })
     }
 
-    fn name(&self, snapshot: &Snapshot) -> String {
-        self.native_name.clone().unwrap_or_else(|| {
-            let access = crate::compatibility_access(snapshot.server.engine);
-            culprit_core::waits::category_info_in(self.meaning.class().key(), access.profile()).0
-        })
+    fn name(&self, profile: &culprit_core::Profile) -> String {
+        self.native_name
+            .clone()
+            .unwrap_or_else(|| culprit_core::waits::category_info_in(self.meaning.class().key(), profile).0)
     }
 }
 
@@ -92,7 +91,7 @@ impl Recorded {
         }
     }
 
-    pub fn sentence(&self, snapshot: &Snapshot, excess: f64) -> String {
+    pub fn sentence(&self, server_name: &str, profile: &culprit_core::Profile, excess: f64) -> String {
         let values = t!("check.unstable_query.recorded.compare_values");
         let extra = format::duration(excess);
         match self {
@@ -100,7 +99,7 @@ impl Recorded {
             Self::ObservedLocks { source, lock_ms } => [
                 t!(
                     "check.unstable_query.recorded.locks_observed",
-                    source = source.label(snapshot),
+                    source = source.label(server_name),
                     lock = format::duration(*lock_ms),
                     extra = extra
                 ),
@@ -108,7 +107,7 @@ impl Recorded {
             ]
             .join(" "),
             Self::Measured { source, lock_ms, other } => {
-                let source = source.label(snapshot);
+                let source = source.label(server_name);
                 if *lock_ms >= excess * 0.5 {
                     return [
                         t!(
@@ -126,7 +125,7 @@ impl Recorded {
                     (true, Some(wait)) => t!(
                         "check.unstable_query.recorded.no_locks_other",
                         source = source,
-                        wait = wait.name(snapshot),
+                        wait = wait.name(profile),
                         ms = format::duration(wait.ms),
                         meaning = wait.meaning.sentence()
                     ),
@@ -141,7 +140,7 @@ impl Recorded {
                         source = source,
                         lock = format::duration(*lock_ms),
                         extra = extra,
-                        wait = wait.name(snapshot),
+                        wait = wait.name(profile),
                         ms = format::duration(wait.ms),
                         meaning = wait.meaning.sentence()
                     ),

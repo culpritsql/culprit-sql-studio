@@ -569,10 +569,6 @@ impl PageWaitObservation {
             && self.index_operations.as_ref().is_none_or(|point| point.fits_observation(self, &bounds))
     }
 
-    pub fn redact(&mut self, engine: crate::Engine) {
-        self.redact_for_grammar(engine.grammar());
-    }
-
     pub(crate) fn redact_for_grammar(&mut self, grammar: &crate::dialect::GrammarProfile) {
         self.request.redact_for_grammar(grammar);
     }

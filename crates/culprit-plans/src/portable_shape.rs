@@ -158,7 +158,7 @@ pub(crate) mod raw_claim_tests {
         owners: &[Engine],
     ) {
         assert_eq!(declarations.len(), cases.len());
-        let base = crate::parse_plan("QUERY PLAN\n`--SCAN orders").unwrap();
+        let base = crate::parse_fixture_plan("QUERY PLAN\n`--SCAN orders").unwrap();
         let base = serde_json::to_value(base).unwrap();
         let foreign = Roster::new([Engine::Sqlite]).unwrap();
         let full = culprit_core::builtin_roster();

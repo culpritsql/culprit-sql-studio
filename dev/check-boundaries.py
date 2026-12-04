@@ -2860,6 +2860,12 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
             continue
         if native_selector and path == native_selector[0]:
             body = blank_ranges(body, (native_selector[1:],))
+        if rel_core == Path("engines/roster.rs"):
+            # The selector check above already verified this exact declaration's shape and membership.
+            order = re.search(r"\bconst\s+BUILTIN_ORDER\s*:\s*\[\s*EngineId\s*;\s*\d+\s*\]"
+                              r"\s*=\s*\[[^]]*\]\s*;", body)
+            if order:
+                body = blank_ranges(body, (order.span(),))
         if rel == "crates/culprit-core/src/facts/mod.rs":
             for lineno, line in enumerate(body.splitlines(), 1):
                 if fact_variant_re.search(line):

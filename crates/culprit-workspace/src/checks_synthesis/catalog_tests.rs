@@ -18,8 +18,16 @@ use fixture::*;
 async fn conflicting_same_id_findings_cannot_choose_or_pool_independent_population_verdicts() {
     let query = query().await;
     let primary = query.verified_original().unwrap();
-    let pipeline = culprit_checks::Pipeline::builtin().with_check(Arc::new(PopulationDependentFinding));
-    let policy = ChecksSynthesizer::new(Arc::new(pipeline), "conflicting-population-policy-1").unwrap();
+    let pipeline = culprit_checks::Pipeline::builtin().with_check_in(
+        Arc::new(PopulationDependentFinding),
+        culprit_core::CheckEngines::Admitted(crate::fixture_admission::fixture_roster()),
+    );
+    let policy = ChecksSynthesizer::new_in(
+        Arc::new(pipeline),
+        "conflicting-population-policy-1",
+        std::sync::Arc::new(culprit_core::builtin_roster()),
+    )
+    .unwrap();
     let result = policy.analyze_originals(&[&primary], "2020-01-01T12:02:00Z", &display(), vec![]);
     assert!(matches!(
         result.unwrap_err().detail,
@@ -29,17 +37,16 @@ async fn conflicting_same_id_findings_cannot_choose_or_pool_independent_populati
 
 struct PopulationDependentFinding;
 impl Check for PopulationDependentFinding {
-    fn info_in(&self, _engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
-        <dyn culprit_core::Check>::info(&super::test_support::CaptureFinding { many: false })
+    fn info_in(&self, engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
+        Check::info_in(&super::test_support::CaptureFinding { many: false }, engines)
     }
     fn run_in(
         &self,
         snapshot: &Snapshot,
-        _engine: culprit_core::EngineAccess,
-        _plans: culprit_core::CheckPlans<'_>,
+        engine: culprit_core::EngineAccess,
+        plans: culprit_core::CheckPlans<'_>,
     ) -> Vec<Finding> {
-        let mut findings =
-            <dyn culprit_core::Check>::run(&super::test_support::CaptureFinding { many: false }, snapshot);
+        let mut findings = Check::run_in(&super::test_support::CaptureFinding { many: false }, snapshot, engine, plans);
         findings[0].summary = format!(
             "Independent native population: {:?}",
             snapshot.workload.as_ref().map(|workload| &workload.population)
@@ -62,7 +69,12 @@ async fn retained_catalogs_feed_the_installed_pipeline_once_without_current_sche
     originals.extend(catalogs.iter().map(|catalog| catalog as &dyn OriginalProjection));
     let entered = Arc::new(AtomicBool::new(false));
     let pipeline = culprit_checks::Pipeline::builtin().with_prepare(Arc::new(CatalogWitness(entered.clone())));
-    let policy = ChecksSynthesizer::new(Arc::new(pipeline), "retained-catalog-policy-1").unwrap();
+    let policy = ChecksSynthesizer::new_in(
+        Arc::new(pipeline),
+        "retained-catalog-policy-1",
+        std::sync::Arc::new(culprit_core::builtin_roster()),
+    )
+    .unwrap();
     let raw = originals.iter().map(|original| serde_json::to_vec(original.source()).unwrap()).collect::<Vec<_>>();
     let output = policy.analyze_originals(&originals, "2020-01-01T12:02:00Z", &display(), vec![]).unwrap();
     assert!(entered.load(Ordering::SeqCst));
@@ -97,7 +109,12 @@ impl culprit_checks::pipeline::Prepare for CatalogWitness {
     fn name(&self) -> &str {
         "retained catalog contract witness"
     }
-    fn prepare_in(&self, snapshot: &mut Snapshot, _engine: culprit_core::EngineAccess) {
+    fn prepare_in_roster(
+        &self,
+        snapshot: &mut Snapshot,
+        _: culprit_core::EngineAccess,
+        _: &culprit_core::Roster,
+    ) -> culprit_core::Result<()> {
         self.0.store(true, Ordering::SeqCst);
         assert_eq!(snapshot.tables.len(), 1);
         assert_eq!(snapshot.indexes.len(), 1);
@@ -108,6 +125,7 @@ impl culprit_checks::pipeline::Prepare for CatalogWitness {
         assert!(!snapshot.server.has(Capability::TableStats));
         assert!(snapshot.indexes[0].last_read.is_none());
         assert!(snapshot.statistics[0].last_updated.is_none());
+        Ok(())
     }
 }
 #[tokio::test]

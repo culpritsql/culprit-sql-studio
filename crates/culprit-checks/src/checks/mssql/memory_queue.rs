@@ -150,7 +150,7 @@ fn memory_queue_finding(snapshot: &Snapshot, case: MemoryQueue<'_>) -> Finding {
     let case_access = case.access;
     match case.basis {
         QueueBasis::Aggregate(case) => aggregate_finding(snapshot, case, case_access),
-        QueueBasis::Recorded(case) => recorded::render(case),
+        QueueBasis::Recorded(case) => recorded::render(case, case_access.grammar()),
     }
 }
 fn aggregate_finding(snapshot: &Snapshot, m: AggregateQueue, access: EngineAccess) -> Finding {

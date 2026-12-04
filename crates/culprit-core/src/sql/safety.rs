@@ -4,7 +4,7 @@ use std::ops::Range;
 
 use crate::sql::lexer::{Token, lex_with_spans, readings_for_grammar};
 use crate::{
-    Engine, Error, ErrorCode, ErrorDetail, Result,
+    Error, ErrorCode, ErrorDetail, Result,
     dialect::{GrammarProfile, ReadSafetyProfile},
     sql::{StatementCheck, StatementProblem},
     t,

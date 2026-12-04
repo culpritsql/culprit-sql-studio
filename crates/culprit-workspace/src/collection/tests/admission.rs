@@ -67,9 +67,13 @@ impl DatabaseAuthentication for Credentials {
     fn auth_kind(&self) -> AuthKind {
         AuthKind::Entra
     }
-    async fn credential(&self, spec: &ConnectionSpec, _: &dyn culprit_auth::SecretStore) -> Result<DatabaseCredential> {
+    async fn credential(
+        &self,
+        spec: culprit_core::ResolvedConnection<'_>,
+        _: &dyn culprit_auth::SecretStore,
+    ) -> Result<DatabaseCredential> {
         self.0.authentication.fetch_add(1, Ordering::SeqCst);
-        self.0.requests.lock().unwrap().push(SavedRoute::from(spec));
+        self.0.requests.lock().unwrap().push(SavedRoute::from(spec.wire()));
         self.0.active_authentication.store(true, Ordering::SeqCst);
         let _owner = AuthenticationOwner(self.0.clone());
         self.0.entered.notify_one();

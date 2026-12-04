@@ -389,7 +389,7 @@ fn native_eager_index_spool_preserves_its_advice_bytes() {
         for items in [
             plan.insights.unwrap().items,
             saved.insights.unwrap().items,
-            insights_in(crate::fixture_plan_input(&crate::parse_plan(SHOWPLAN).unwrap())),
+            insights_in(crate::fixture_plan_input(&crate::parse_fixture_plan(SHOWPLAN).unwrap())),
         ] {
             let actual = items.iter().find(|item| item.rule == "eager-spool").unwrap();
             assert_eq!(serde_json::to_vec(&actual).unwrap(), expected);

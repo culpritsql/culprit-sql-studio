@@ -31,6 +31,7 @@ check!(
 /// column) is one case, however many statements' plans show it.
 pub struct PlanWarningCase<'s> {
     input: PlanInput<'s>,
+    server_name: &'static str,
     /// The representative statement, selected with its strongest supported native verdict.
     query: &'s QueryStat,
     impact: QueryImpact,
@@ -139,6 +140,7 @@ fn plan_warning_cases<'s>(
 ) -> Vec<PlanWarningCase<'s>> {
     let mut out = Vec::new();
     let read_unit = engine.profile().statement_metrics().reads;
+    let server_name = engine.profile().server_policy(&snapshot.server).name();
     for q in app_queries_in(snapshot, engine) {
         let Some(input) = check_query_plan(q, Some(plans)) else { continue };
         let plan = input.wire();
@@ -163,9 +165,15 @@ fn plan_warning_cases<'s>(
             {
                 continue;
             }
-            if let Some(case) =
-                plan_warning_case(snapshot, q, &impact, warning, nodes.first().copied(), conversion, (input, read_unit))
-            {
+            if let Some(case) = plan_warning_case(
+                snapshot,
+                q,
+                &impact,
+                warning,
+                nodes.first().copied(),
+                conversion,
+                (input, read_unit, server_name),
+            ) {
                 out.push(case);
             }
         }
@@ -238,9 +246,9 @@ fn plan_warning_case<'s>(
     warning: PlanWarning,
     mut node: Option<&'s PlanNode>,
     conversion: Option<ConversionEvidence<'s>>,
-    measured_plan: (PlanInput<'s>, culprit_core::engines::ReadUnit),
+    measured_plan: (PlanInput<'s>, culprit_core::engines::ReadUnit, &'static str),
 ) -> Option<PlanWarningCase<'s>> {
-    let (input, read_unit) = measured_plan;
+    let (input, read_unit, server_name) = measured_plan;
     let mut informational = false;
     let (warned, severity, confidence) = match warning {
         PlanWarning::ImplicitConversion => {
@@ -295,7 +303,9 @@ fn plan_warning_case<'s>(
             let insight =
                 culprit_plans::insights::insights_in(input).into_iter().find(|i| i.rule == "missing-statistics");
             // The catalog is current context; a saved compilation warning cannot establish staleness now.
-            let stale = insight.as_ref().and_then(|_| culprit_plans::insights::stale_index_statistics(input.wire()));
+            let stale = insight
+                .as_ref()
+                .and_then(|_| culprit_plans::insights::stale_index_statistics_in(input.admitted_view()));
             let now = stale.as_ref().and_then(|stale| statistics_now(snapshot, stale));
             (
                 Warned::MissingStatistics(Box::new(StatisticsWarning { insight, stale, now })),
@@ -307,6 +317,7 @@ fn plan_warning_case<'s>(
     };
     Some(PlanWarningCase {
         input,
+        server_name,
         query: q,
         impact: query_impact(snapshot, &[q])?,
         warned,
@@ -423,7 +434,7 @@ fn plan_warning_finding(snapshot: &Snapshot, case: PlanWarningCase<'_>) -> Findi
                 ),
                 JoinCondition::Present => (
                     t!("check.plan_warnings.title.join_dropped", query = capitalize(&query), tense = tense),
-                    t!("check.plan_warnings.summary.join_dropped", engine = snapshot.server.name()),
+                    t!("check.plan_warnings.summary.join_dropped", engine = case.server_name),
                     t!("check.plan_warnings.fix.join_dropped"),
                 ),
                 JoinCondition::CrossJoin => (

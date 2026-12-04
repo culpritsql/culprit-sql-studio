@@ -21,7 +21,7 @@ fn feedback_insight(plan: &Plan) -> Option<PlanInsight> {
 #[test]
 fn a_native_unstable_feedback_verdict_is_independent_low_scope_evidence_with_exact_prior_kilobytes() {
     let plan = disabled_plan();
-    assert!(PlanMemoryGrantFeedback::disabled_in(&plan).is_some());
+    assert!(feedback_disabled(&plan).is_some());
     let insight = feedback_insight(&plan).unwrap();
     assert_eq!(insight.severity, Severity::Low);
     assert_eq!(insight.impact, 0.0);
@@ -50,7 +50,7 @@ fn healthy_missing_unknown_and_ambiguous_feedback_states_do_not_become_new_fault
         let mut plan = disabled_plan();
         plan.facts_mut().memory_grant_feedback.as_mut().unwrap().state = state;
         assert!(feedback_insight(&plan).is_none(), "{state:?}");
-        assert!(PlanMemoryGrantFeedback::disabled_in(&plan).is_none());
+        assert!(feedback_disabled(&plan).is_none());
     }
     let mut plan = disabled_plan();
     plan.facts_mut().memory_grant_feedback = None;
@@ -146,11 +146,15 @@ fn shared_plan_privacy_keeps_only_the_safe_native_verdict_and_exact_measurement(
     let shared = crate::redact_plan_in(crate::fixture_plan(&plan));
     assert!(shared.raw.is_none());
     assert_eq!(shared.facts().memory_grant_feedback, plan.facts().memory_grant_feedback);
-    assert!(PlanMemoryGrantFeedback::disabled_in(&shared).is_some());
+    assert!(feedback_disabled(&shared).is_some());
     let encoded = serde_json::to_string(&feedback_insight(&shared).unwrap()).unwrap();
     assert!(!encoded.contains("private-native"));
     assert_eq!(
         serde_json::to_value(crate::redact_plan_in(crate::fixture_plan(&shared))).unwrap(),
         serde_json::to_value(shared).unwrap()
     );
+}
+
+fn feedback_disabled(plan: &culprit_core::Plan) -> Option<&PlanMemoryGrantFeedback> {
+    PlanMemoryGrantFeedback::disabled_for_view(crate::fixture_plan(plan))
 }

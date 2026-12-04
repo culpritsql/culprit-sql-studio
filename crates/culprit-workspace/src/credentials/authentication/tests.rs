@@ -34,8 +34,19 @@ impl SecretStore for UntouchedSecrets {
 async fn an_unregistered_method_refuses_before_secret_or_adapter_work() {
     let registry = AuthenticationRegistry::default();
     for auth in [AuthKind::Entra, AuthKind::AwsIam] {
-        let spec = ConnectionSpec { auth, ..Default::default() };
-        let error = registry.credential(&spec, &UntouchedSecrets).await.err().unwrap();
+        let spec = ConnectionSpec { engine: Some(Engine::Postgres), auth, ..Default::default() };
+        let error = registry
+            .credential(
+                culprit_core::ResolvedConnection::open(
+                    &spec,
+                    crate::fixture_admission::fixture_engine(spec.engine.unwrap()),
+                )
+                .unwrap(),
+                &UntouchedSecrets,
+            )
+            .await
+            .err()
+            .unwrap();
         assert_eq!(error.code, ErrorCode::Unsupported);
     }
 }

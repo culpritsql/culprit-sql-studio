@@ -9,7 +9,25 @@ fn response(value: std::result::Result<String, String>) -> Value {
     serde_json::from_str(&value.unwrap()).unwrap()
 }
 fn plan() -> Plan {
-    culprit_plans::parse_plan(POSTGRES).unwrap()
+    PlanRoster::new(&culprit_core::builtin_roster(), BUILTIN_PLAN_FORMATS).parse(POSTGRES, None, |_, _| {}).unwrap()
+}
+
+fn compare_fixture(a: &Plan, name_a: &str, b: &Plan, name_b: &str) -> culprit_plans::PlanDiff {
+    let roster = culprit_core::builtin_roster();
+    let [a, b] = PlanRoster::new(&roster, &[]).open_pair(a, b).unwrap();
+    culprit_plans::compare_plans_in(a, name_a, b, name_b, Default::default(), &roster).unwrap()
+}
+
+fn export_fixture(
+    plan: &Plan,
+    title: &str,
+    format: culprit_plans::export::ExportFormat,
+    options: &culprit_plans::export::ExportOptions,
+    clock: &str,
+) -> culprit_plans::export::ExportFile {
+    let roster = culprit_core::builtin_roster();
+    let view = PlanRoster::new(&roster, &[]).open(plan).unwrap();
+    culprit_plans::export::export_plan_in(view, title, format, options, clock).unwrap()
 }
 
 #[test]
@@ -72,7 +90,7 @@ fn diff_abi_keeps_names_explicit_statistics_and_core_unknown_cost_semantics() {
     b.facts_mut().estimated_cost_unavailable = true;
     b.root.facts_mut().estimated_rows_unavailable = true;
     let context = CompareContext::default();
-    let expected = culprit_plans::compare_plans(&a, "earlier", &b, "later", &context);
+    let expected = compare_fixture(&a, "earlier", &b, "later");
     let actual = response(diff_plans(
         &serde_json::to_string(&a).unwrap(),
         "earlier",
@@ -94,16 +112,13 @@ fn mixed_portable_facts_keep_the_comparison_and_export_output() {
     let mut a = plan();
     let b = a.clone();
     a.root.facts_mut().docdb = Some(DocdbMetrics { read_requests: Some(0.0), ..DocdbMetrics::default() });
-    let context = CompareContext::default();
     let a_json = serde_json::to_string(&a).unwrap();
     let b_json = serde_json::to_string(&b).unwrap();
-    let expected = culprit_plans::compare_plans(&a, "earlier", &b, "later", &context);
+    let expected = compare_fixture(&a, "earlier", &b, "later");
     let actual = response(diff_plans(&a_json, "earlier", &b_json, "later", "{}"));
     assert_eq!(actual["Ok"], serde_json::to_value(expected).unwrap());
     let clock = "2026-11-22 13:00 UTC";
-    let expected =
-        culprit_plans::export::export_plan(&a, "mixed", ExportFormat::Markdown, &ExportOptions::default(), clock)
-            .unwrap();
+    let expected = export_fixture(&a, "mixed", ExportFormat::Markdown, &ExportOptions::default(), clock);
     let actual = response(export_plan(&a_json, "mixed", "\"markdown\"", r#"{"redact":true}"#, clock));
     assert_eq!(actual["Ok"], serde_json::to_value(expected).unwrap());
 }
@@ -124,12 +139,10 @@ fn portable_compare_and_export_keep_deep_wire_plans_while_import_stays_bounded()
         assert_eq!(deep.depth(), depth);
         let encoded = serde_json::to_string(&deep).unwrap();
         let compared = response(diff_plans(&encoded, "earlier", &other_json, "later", "{}"));
-        let expected = culprit_plans::compare_plans(&deep, "earlier", &other, "later", &CompareContext::default());
+        let expected = compare_fixture(&deep, "earlier", &other, "later");
         assert_eq!(compared["Ok"], serde_json::to_value(expected).unwrap(), "{depth} operators");
         let exported = response(export_plan(&encoded, "deep", "\"markdown\"", r#"{"redact":true}"#, clock));
-        let expected =
-            culprit_plans::export::export_plan(&deep, "deep", ExportFormat::Markdown, &ExportOptions::default(), clock)
-                .unwrap();
+        let expected = export_fixture(&deep, "deep", ExportFormat::Markdown, &ExportOptions::default(), clock);
         assert_eq!(exported["Ok"], serde_json::to_value(expected).unwrap(), "{depth} operators");
 
         let imported = response(parse_plan(&wire, "null"));
@@ -374,7 +387,8 @@ fn browser_import_keeps_the_56_operator_limit() {
         let plans = PlanRoster::new(roster, BUILTIN_PLAN_FORMATS);
         for hint in ["null", r#""postgres""#] {
             for text in [&native, &saved] {
-                let expected = culprit_plans::parse_plan(text).unwrap_err();
+                let expected =
+                    PlanRoster::new(&full, BUILTIN_PLAN_FORMATS).parse(text, None, |_, _| {}).unwrap_err().into_error();
                 let error = parse_with_roster(text, hint, &plans, |step, _| panic!("entered {step:?}"))
                     .unwrap_err()
                     .into_error();
@@ -390,6 +404,7 @@ fn browser_import_keeps_the_56_operator_limit() {
 fn browser_compare_and_export_accept_live_plan_depth() {
     let excluding = culprit_core::Roster::new([Engine::Sqlite]).unwrap();
     let kind = culprit_core::PlanKind::Estimated;
+    let mysql_policy = culprit_core::builtin_roster().require(&Engine::Mysql).unwrap().plan_policy();
     let format = r#""markdown""#;
     let clock = "2026-11-22T12:30:00Z";
     for depth in culprit_core::MAX_PLAN_DEPTH..=culprit_core::MAX_PLAN_DEPTH + 1 {
@@ -403,7 +418,8 @@ fn browser_compare_and_export_accept_live_plan_depth() {
         // These are the direct native decoders used by providers, outside standalone import.
         for plan in [
             culprit_plans::postgres::parse(&format!(r#"{{"Plan":{pg}}}"#), kind, None).unwrap(),
-            culprit_plans::mysql::parse(&format!(r#"{{"query_block":{mysql}}}"#), kind, None, None).unwrap(),
+            culprit_plans::mysql::parse_in(&format!(r#"{{"query_block":{mysql}}}"#), kind, None, None, mysql_policy)
+                .unwrap(),
         ] {
             assert_eq!(plan.depth(), depth);
             let wire = serde_json::to_string(&plan).unwrap();

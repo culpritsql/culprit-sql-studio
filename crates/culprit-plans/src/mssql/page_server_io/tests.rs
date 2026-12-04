@@ -52,7 +52,7 @@ fn original_native_attributes_remain_exact_independent_pages_on_the_selected_ope
     let runtime = actual.root.runtime.as_ref().unwrap();
     assert_eq!(runtime.logical_reads, None);
     assert_eq!(runtime.physical_reads, None, "remote pages do not become generic disk I/O");
-    let summary = culprit_core::actual_summary_in(crate::fixture_plan(&actual)).unwrap();
+    let summary = culprit_core::actual::actual_summary_in(crate::fixture_plan(&actual)).unwrap();
     assert_eq!(summary.logical_reads, None);
     assert_eq!(summary.physical_reads, None);
 }

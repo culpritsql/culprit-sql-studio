@@ -67,11 +67,12 @@ pub(super) fn present_in(
     if progress.session != session {
         return Err(invalid());
     }
-    if progress.plan.as_ref().is_some_and(|plan| plan.depth() > culprit_core::plan::MAX_PLAN_DEPTH) {
+    // The reply and plan each consume one level of the owner walk.
+    if progress.plan.as_ref().is_some_and(|plan| plan.depth() > usize::from(culprit_core::MAX_OWNER_DEPTH - 2)) {
         return Err(culprit_core::plan::too_deep());
     }
     validate_session_point(&progress)?;
-    // Provider-supplied projections are discarded. Walk the actual reply, including a plan we may omit.
+    // Discard provider-supplied projections and walk the whole live reply, including a plan we may omit.
     progress.current_work_report = None;
     progress.page_server_reads_report = None;
     OwnerVisitor::walk(&progress, &mut |_| true).map_err(walk_error)?;

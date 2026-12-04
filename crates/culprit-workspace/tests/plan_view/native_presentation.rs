@@ -1,3 +1,4 @@
+use crate::plan_view::inputs::cheap_plan_runs;
 use culprit_core::{
     Engine, NodeKind, Plan, PlanKind, PlanNode, PlanNodeFacts, Properties, QueryStat, Snapshot,
     telemetry::MssqlIndexParentKind,
@@ -186,8 +187,12 @@ fn native_costs_remain_uncalibrated_while_logical_catalog_rows_explain_scans() {
     let plan = query.plan.as_ref().unwrap();
     let scan = plan.nodes().into_iter().find(|node| node.kind == NodeKind::Scan).unwrap();
     assert_eq!(scan.table_rows, Some(20_000.0));
-    assert_eq!(estimated_work_threshold(plan), None);
-    assert!(!does_real_work(plan));
+    assert_eq!(
+        culprit_plans::insights::PlanInput::Resolved(crate::fixture_admission::admit_plan(plan))
+            .estimated_work_threshold(),
+        None
+    );
+    assert!(!culprit_plans::insights::PlanInput::Resolved(crate::fixture_admission::admit_plan(plan)).does_real_work());
     assert_eq!(cheap_plan_runs(plan, Some(query)), CheapPlanRuns::Unmeasured);
     assert!(
         culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(
@@ -196,7 +201,7 @@ fn native_costs_remain_uncalibrated_while_logical_catalog_rows_explain_scans() {
         .iter()
         .any(|item| item.rule == "scan-filter" && item.nodes.contains(&scan.id))
     );
-    assert!(!plan.states_shares());
+    assert!(!culprit_plans::insights::PlanInput::Resolved(crate::fixture_admission::admit_plan(plan)).states_shares());
 }
 
 // A scan under a TOP that stops at its first row is different from reading a whole table on every run.

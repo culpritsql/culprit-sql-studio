@@ -44,7 +44,12 @@ fn warm_jobless_history_keeps_the_timeline_and_index_ages_without_full_decodes()
             added_at.clone_from(&snapshot.taken_at);
             snapshot.indexes.push(index.clone());
         }
-        let changes = diff(previous.as_ref(), &snapshot, Vec::new());
+        let changes = culprit_checks::history_diff::diff_in(
+            previous.as_ref(),
+            &snapshot,
+            Vec::new(),
+            culprit_core::EngineAccess::admitted(crate::fixture_admission::fixture_engine(snapshot.server.engine)),
+        );
         expected.extend(changes.iter().cloned());
         references.extend(event_inputs(&snapshot, previous.as_ref()));
         reports::save(dir.path(), &crate::fixture_admission::analyze_fixture(snapshot.clone())).unwrap();
@@ -65,7 +70,7 @@ fn warm_jobless_history_keeps_the_timeline_and_index_ages_without_full_decodes()
     for id in reports::report_ids(dir.path()) {
         std::fs::remove_file(path(dir.path(), &id)).unwrap();
     }
-    let _ = events(dir.path(), start, end);
+    let _ = events(dir.path(), start, end, crate::fixture_admission::fixture_roster());
     assert_eq!(HISTORY_FULL_DECODES.with(std::cell::Cell::get), MAX_BACKFILL);
 }
 
@@ -276,7 +281,7 @@ fn missing_event_sidecar_recovers_database_recorded_changes_from_the_report() {
     reports::save(&dir, &report).unwrap();
     let start = epoch("2026-10-10T00:00:00Z").unwrap();
     let end = epoch(&current.taken_at).unwrap();
-    assert!(events(&dir, start, end).iter().any(|e| e.id == event.id));
+    assert!(events(&dir, start, end, crate::fixture_admission::fixture_roster()).iter().any(|e| e.id == event.id));
     assert!(read(&dir, &current.id).unwrap().events.iter().any(|e| e.id == event.id));
     std::fs::remove_dir_all(dir).unwrap();
 }

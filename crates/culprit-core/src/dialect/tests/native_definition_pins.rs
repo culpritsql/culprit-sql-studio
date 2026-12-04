@@ -1,4 +1,5 @@
-use super::{Engine, EngineAccess, base_table, table_ddl_refs};
+use super::{EngineAccess, base_table, table_ddl_refs};
+use crate::Engine;
 
 #[test]
 fn clickhouse_uses_only_the_captured_definition_even_when_the_generic_catalog_has_a_table() {

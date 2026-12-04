@@ -16,7 +16,12 @@ pub(crate) struct FileAccounting {
 
 impl FileAccounting {
     pub(crate) fn new(maximum: u32) -> Self {
-        Self::with_metrics(maximum, ReadMetricsRecorder::new(Engine::Sqlite))
+        Self::with_metrics(
+            maximum,
+            ReadMetricsRecorder::with_grammar(
+                culprit_core::builtin_roster().require(&Engine::Sqlite).unwrap().grammar(),
+            ),
+        )
     }
     pub(super) fn with_grammar(maximum: u32, grammar: &'static culprit_core::dialect::GrammarProfile) -> Self {
         Self::with_metrics(maximum, ReadMetricsRecorder::with_grammar(grammar))

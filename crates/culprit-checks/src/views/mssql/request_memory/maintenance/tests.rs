@@ -3,6 +3,7 @@ use crate::views::request_memory::{
     RequestMemoryEvidence, explain,
     tests::{associated, context, observation},
 };
+use culprit_core::Engine;
 use culprit_core::{
     MemoryParticipantExplanation, MemoryParticipantMechanism, MemoryParticipantsReport, SourceOutcome, SourceState,
     telemetry::*,

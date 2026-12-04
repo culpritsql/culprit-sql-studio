@@ -1,10 +1,10 @@
 //! Compare, scenarios, exports, redaction and verification on real plans and reports from the SQL Server, Postgres and
 //! MySQL demo databases: every engine gets the same treatment.
 
+use crate::fixture_admission::parse_plan_fixture as parse_plan;
 use std::collections::HashSet;
 
 use culprit_core::{Engine, Plan, Report, VerifyStatus, compare_reports};
-use culprit_plans as plans;
 use culprit_plans::{ChangeKind, ScenarioKind};
 use culprit_workspace::export::{self, ExportFormat, ExportNote, ExportOptions};
 
@@ -13,7 +13,7 @@ fn fixture(name: &str) -> String {
 }
 
 fn plan(name: &str) -> Plan {
-    plans::parse_plan(&fixture(name)).unwrap_or_else(|e| panic!("{name}: {}", e.message))
+    parse_plan(&fixture(name)).unwrap_or_else(|e| panic!("{name}: {}", e.message))
 }
 
 #[tokio::test]
@@ -266,7 +266,7 @@ fn native_exports_keep_their_format_and_open_again() {
             "2026-11-22 12:30 UTC",
         )
         .unwrap();
-        let reread = plans::parse_plan(&file.contents)
+        let reread = parse_plan(&file.contents)
             .unwrap_or_else(|e| panic!("{name}: redacted export doesn't parse: {}", e.message));
         assert_eq!(reread.nodes().len(), original.nodes().len(), "{name}");
         assert!((reread.total_cost - original.total_cost).abs() < 1e-6, "{name}: costs must survive redaction");

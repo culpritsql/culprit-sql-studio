@@ -404,9 +404,7 @@ struct AnalysisWitness {
 #[cfg(feature = "sqlite")]
 impl culprit_core::Check for AnalysisWitness {
     fn info_in(&self, engines: culprit_core::CheckEngines<'_>) -> culprit_core::CheckInfo {
-        let culprit_core::CheckEngines::Admitted(roster) = engines else {
-            panic!("admitted analysis metadata used the raw engine list");
-        };
+        let culprit_core::CheckEngines::Admitted(roster) = engines;
         assert!(std::ptr::eq(roster, self.roster.as_ref()));
         culprit_core::CheckInfo {
             id: "replay-witness".into(),

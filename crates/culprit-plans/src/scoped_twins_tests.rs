@@ -411,11 +411,9 @@ fn workload_marks_use_the_rows_own_statement_clock_and_plan_system_objects() {
     assert!(detached.facts().statistics_maintenance.is_none(), "a detached plan reads its own SELECT");
     assert!(detached.root.facts().table_missing.is_none(), "a detached plan has no stop time");
 
-    let mut saved = snapshot;
-    insights::mark_snapshot(&mut saved);
-    for (scoped, row) in plans.iter().zip(saved.queries()) {
-        same_bytes(scoped, &row.plan, "stopped workload", Engine::Mssql);
-    }
+    let full = culprit_core::builtin_roster();
+    let control = insights::mark_snapshot_in(ResolvedSnapshot::resolve(&snapshot, &full).unwrap()).unwrap();
+    same_bytes(&plans, &control, "stopped workload", Engine::Mssql);
 }
 
 #[test]
@@ -607,9 +605,12 @@ fn attached_catalog_stamps_numeric_facts_only_from_their_owner() {
         let view = PlanView::resolve(attached.queries()[0].plan.as_ref().unwrap(), &roster).unwrap();
         let scoped = insights::mark_plan_in(view, admitted).unwrap();
         assert_eq!(scoped.root.table_rows, Some(expected), "{}", snapshot.server.engine);
-        let mut saved = plan.clone();
-        insights::mark_plan(&mut saved, snapshot);
-        assert_eq!(saved.root.table_rows, Some(expected), "saved {}", snapshot.server.engine);
+        let control = insights::mark_plan_in(
+            PlanView::resolve(&plan, &roster).unwrap(),
+            ResolvedSnapshot::resolve(snapshot, &roster).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(control.root.table_rows, plan.root.table_rows, "a detached plan cannot inherit catalog counts");
     }
 
     let sql_server: Snapshot = serde_json::from_str(MSSQL).unwrap();
@@ -632,9 +633,12 @@ fn attached_catalog_stamps_numeric_facts_only_from_their_owner() {
         let view = PlanView::resolve(attached.queries()[0].plan.as_ref().unwrap(), &roster).unwrap();
         let scoped = insights::mark_plan_in(view, admitted).unwrap();
         assert_eq!(scoped.facts().cost_threshold_for_parallelism, Some(expected), "{}", snapshot.server.engine);
-        let mut saved = plan.clone();
-        insights::mark_plan(&mut saved, snapshot);
-        assert_eq!(saved.facts().cost_threshold_for_parallelism, Some(expected), "saved {}", snapshot.server.engine);
+        let control = insights::mark_plan_in(
+            PlanView::resolve(&plan, &roster).unwrap(),
+            ResolvedSnapshot::resolve(snapshot, &roster).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(control.facts().cost_threshold_for_parallelism, Some(999.0));
     }
 }
 

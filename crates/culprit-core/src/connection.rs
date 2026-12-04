@@ -111,12 +111,6 @@ pub fn expand_home(path: &str) -> std::path::PathBuf {
     home.map_or_else(|| path.into(), |home| home.join(relative))
 }
 
-/// Hosts that may receive a Microsoft Entra ID access token for this engine. The token is valid for every Azure database the
-/// person can reach, so it must never be sent to a host outside Azure's database domains.
-pub fn entra_host_allowed(engine: Engine, host: &str) -> bool {
-    entra_host_allowed_for_suffixes(host, engine.spec().entra_allowed_host_suffixes())
-}
-
 /// Match a host against the Entra domains supplied by the admitted engine.
 pub fn entra_host_allowed_for_suffixes(host: &str, suffixes: &[&str]) -> bool {
     let host = host.trim().trim_end_matches('.').to_ascii_lowercase();
@@ -274,16 +268,21 @@ mod tests {
 
     #[test]
     fn entra_tokens_only_go_to_azure_database_hosts() {
-        assert!(entra_host_allowed(Engine::Mssql, "shop.database.windows.net"));
-        assert!(entra_host_allowed(Engine::Mssql, "tr5.westeurope1-a.worker.database.windows.net."));
-        assert!(!entra_host_allowed(Engine::Mssql, "database.windows.net"));
-        assert!(!entra_host_allowed(Engine::Mssql, "shop.database.windows.net.attacker.example"));
-        assert!(!entra_host_allowed(Engine::Mssql, "evil-database.windows.net.example.com"));
-        assert!(!entra_host_allowed(Engine::Mssql, "127.0.0.1"));
-        assert!(entra_host_allowed(Engine::Postgres, "shop.postgres.database.azure.com"));
-        assert!(!entra_host_allowed(Engine::Postgres, "shop.database.windows.net"));
-        assert!(entra_host_allowed(Engine::Mysql, "shop.mysql.database.azure.com"));
-        assert!(!entra_host_allowed(Engine::Mysql, "shop.postgres.database.azure.com"));
+        let roster = crate::builtin_roster();
+        let allowed = |engine, host| {
+            let suffixes = roster.require(&engine).unwrap().spec().entra_allowed_host_suffixes();
+            entra_host_allowed_for_suffixes(host, suffixes)
+        };
+        assert!(allowed(Engine::Mssql, "shop.database.windows.net"));
+        assert!(allowed(Engine::Mssql, "tr5.westeurope1-a.worker.database.windows.net."));
+        assert!(!allowed(Engine::Mssql, "database.windows.net"));
+        assert!(!allowed(Engine::Mssql, "shop.database.windows.net.attacker.example"));
+        assert!(!allowed(Engine::Mssql, "evil-database.windows.net.example.com"));
+        assert!(!allowed(Engine::Mssql, "127.0.0.1"));
+        assert!(allowed(Engine::Postgres, "shop.postgres.database.azure.com"));
+        assert!(!allowed(Engine::Postgres, "shop.database.windows.net"));
+        assert!(allowed(Engine::Mysql, "shop.mysql.database.azure.com"));
+        assert!(!allowed(Engine::Mysql, "shop.postgres.database.azure.com"));
     }
 
     #[test]

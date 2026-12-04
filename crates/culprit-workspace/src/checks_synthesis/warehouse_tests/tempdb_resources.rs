@@ -553,8 +553,8 @@ async fn tempdb_data_vs_log_xtp_metadata_memory_adr_pvs_and_shared_allocation_ma
     };
     let mut bad_est = culprit_plans::mssql::parse_statement(&spill_xml(1), None).unwrap();
     let mut legit_vol = culprit_plans::mssql::parse_statement(&spill_xml(50_000), None).unwrap();
-    culprit_plans::insights::annotate(&mut bad_est);
-    culprit_plans::insights::annotate(&mut legit_vol);
+    bad_est.insights = Some(culprit_plans::insights::annotate_in(crate::fixture_admission::admit_plan(&bad_est)));
+    legit_vol.insights = Some(culprit_plans::insights::annotate_in(crate::fixture_admission::admit_plan(&legit_vol)));
     let bad_rules: std::collections::BTreeSet<_> =
         bad_est.insights.as_ref().unwrap().items.iter().map(|i| i.rule.as_str()).collect();
     let legit_rules: std::collections::BTreeSet<_> =

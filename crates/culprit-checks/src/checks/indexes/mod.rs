@@ -53,6 +53,7 @@ pub(crate) fn widen_index_in(snapshot: &Snapshot, id: Engine, existing: &IndexSt
 }
 
 /// [`widen_index`] as a fix: the statement, or, where none is safe, the sentence that says why and no SQL.
+#[cfg(test)]
 pub(crate) fn widen_fix(snapshot: &Snapshot, existing: &IndexStat, include: &[String]) -> Fix {
     widen_fix_in(snapshot, snapshot.server.engine, existing, include)
 }
@@ -133,12 +134,14 @@ fn new_index_fix_with(
 
 /// What an index to add costs the table's writes, for a fix whose SQL creates it ("this index"). A fix that only says
 /// to add one, with no SQL, names it [`write_cost_of`]'s way: "this index" is said only beside the SQL that creates it.
+#[cfg(test)]
 pub(crate) fn write_cost(snapshot: &Snapshot, schema: &str, table: &str) -> Option<String> {
     write_cost_of(snapshot, schema, table, &t!("common.write_cost.this_index"))
 }
 
 /// [`write_cost`], with the index named as the fix names it: "this index" beside SQL that creates it, "any index you
 /// add" for a fix that only says to add one.
+#[cfg(test)]
 pub(crate) fn write_cost_of(snapshot: &Snapshot, schema: &str, table: &str, index: &str) -> Option<String> {
     write_cost_of_with(snapshot, schema, table, index, None)
 }

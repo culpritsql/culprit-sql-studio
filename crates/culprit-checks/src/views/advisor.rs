@@ -9,11 +9,7 @@ use culprit_core::{
     MergedRequest, Profile, QueryStat, Report, Snapshot, SubjectKind, TableAdvice, TableAdviceKind, format, t,
 };
 
-use crate::index_health::{hide_index_sql, overlapping_pairs};
-use crate::indexes::{
-    asking_queries, backs_foreign_key, candidate_fix, is_unused_in, merge_candidates, redundant_indexes, same_keys,
-    scan_groups, widen_fix, write_cost, writes_per_day,
-};
+use crate::indexes::{asking_queries, backs_foreign_key, is_unused_in, same_keys, writes_per_day};
 use crate::support::*;
 
 use crate::indexes::MAX_INCLUDE;
@@ -95,38 +91,29 @@ struct AdvisorScope<'a> {
     snapshot: &'a Snapshot,
     ids: HashSet<&'a str>,
     profile: &'a Profile,
-    engine: Option<EngineAccess>,
+    engine: EngineAccess,
 }
 
 impl<'a> AdvisorScope<'a> {
-    fn new(report: &'a Report, profile: &'a Profile, engine: Option<EngineAccess>) -> Self {
+    fn new(report: &'a Report, profile: &'a Profile, engine: EngineAccess) -> Self {
         let ids = report.findings.iter().map(|f| f.id.as_str()).collect();
         Self { report, snapshot: &report.snapshot, ids, profile, engine }
     }
 
     fn since(&self) -> String {
-        self.engine.map_or_else(|| since_phrase(self.snapshot), |engine| since_phrase_in(self.snapshot, engine))
+        since_phrase_in(self.snapshot, self.engine)
     }
 
     fn counted(&self, total: f64, days: f64, noun: &str) -> String {
-        self.engine.map_or_else(
-            || how_many(self.snapshot, total, days, noun),
-            |engine| how_many_in(self.snapshot, total, days, noun, engine),
-        )
+        how_many_in(self.snapshot, total, days, noun, self.engine)
     }
 
     fn write_cost(&self, schema: &str, table: &str) -> Option<String> {
-        self.engine.map_or_else(
-            || write_cost(self.snapshot, schema, table),
-            |access| crate::indexes::write_cost_in(self.snapshot, access, schema, table),
-        )
+        crate::indexes::write_cost_in(self.snapshot, self.engine, schema, table)
     }
 
     fn hide_index(&self, index: &culprit_core::IndexStat) -> String {
-        self.engine.map_or_else(
-            || hide_index_sql(self.snapshot, index),
-            |access| crate::index_health::hide_index_sql_in(self.snapshot, index, access),
-        )
+        crate::index_health::hide_index_sql_in(self.snapshot, index, self.engine)
     }
 
     fn link(&self, id: String) -> Option<String> {
@@ -140,18 +127,18 @@ pub fn index_advice_in(
     plans: culprit_core::CheckPlans<'_>,
 ) -> culprit_core::Result<IndexAdvice> {
     engine.require_owner(report.snapshot.server.engine)?;
-    Ok(index_advice_with(report, engine.profile(), Some((engine, plans))))
+    Ok(index_advice_with(report, engine.profile(), engine, plans))
 }
 
 fn index_advice_with(
     report: &Report,
     profile: &Profile,
-    admitted: Option<(EngineAccess, culprit_core::CheckPlans<'_>)>,
+    engine: EngineAccess,
+    plans: culprit_core::CheckPlans<'_>,
 ) -> IndexAdvice {
-    let (engine, plans) = admitted.unzip();
+    let plans = Some(plans);
     let s = &report.snapshot;
-    let access = engine.unwrap_or_else(|| crate::compatibility_access(s.server.engine));
-    let catalog = crate::evidence::index_catalog_in(s, access);
+    let catalog = crate::evidence::index_catalog_in(s, engine);
     if let Some(reason) = catalog {
         return IndexAdvice {
             connection: s.connection.clone(),
@@ -195,8 +182,7 @@ fn collect_optimizer_candidates(
 ) {
     let s = scope.snapshot;
     let queries = s.queries();
-    let requests =
-        scope.engine.map_or_else(|| merge_candidates(s), |access| crate::indexes::merge_candidates_in(s, access.id()));
+    let requests = crate::indexes::merge_candidates_in(s, scope.engine.id());
     for mut c in requests {
         let keys = c.keys();
         let table_name = format!("{}.{}", c.schema, c.table);
@@ -226,10 +212,9 @@ fn collect_optimizer_candidates(
         }
         // What else a person should know about its columns, after the steps that verify it.
         let mut notes = Vec::new();
-        if let Some(note) = match scope.engine {
-            Some(access) => crate::indexes::drop_large_includes_in(s, access.id(), &c.schema, &c.table, &mut c.include),
-            None => crate::indexes::drop_large_includes(s, &c.schema, &c.table, &mut c.include),
-        } {
+        if let Some(note) =
+            crate::indexes::drop_large_includes_in(s, scope.engine.id(), &c.schema, &c.table, &mut c.include)
+        {
             notes.push(note);
         }
         if c.include.len() > MAX_INCLUDE {
@@ -239,9 +224,7 @@ fn collect_optimizer_candidates(
         let (index_keys, include, sql, filter, widens, mut verify) = match &parameterized {
             Some(p) => {
                 let remainder = p.remainder(&c.include);
-                let sql = scope
-                    .engine
-                    .map_or_else(|| p.remainder_sql(s, &remainder), |access| p.remainder_sql_in(s, &remainder, access));
+                let sql = p.remainder_sql_in(s, &remainder, scope.engine);
                 let Some((sql, widens)) = sql else { continue };
                 let filter = p.index.filter.clone();
                 let columns = format::list(&p.columns());
@@ -285,10 +268,7 @@ fn collect_optimizer_candidates(
             None => {
                 // The same fix the missing-index finding gives: widen or bring back the index with these keys, or
                 // create one.
-                let fix = scope.engine.map_or_else(
-                    || candidate_fix(s, &c, &asking),
-                    |access| crate::indexes::candidate_fix_in(s, &c, &asking, access),
-                );
+                let fix = crate::indexes::candidate_fix_in(s, &c, &asking, scope.engine);
                 // A fix that rebuilds an existing index keeps that index's keys and adds the rest as included columns:
                 // the candidate shows what its statement builds.
                 let rebuilt = fix.fix.sql.as_ref().and(fix.widens.as_ref()).and_then(|name| {
@@ -377,7 +357,7 @@ fn collect_plan_scan_candidates(
 ) {
     let s = scope.snapshot;
     let report = scope.report;
-    let groups = scope.engine.map_or_else(|| scan_groups(s), |access| crate::indexes::scan_groups_in(s, access, plans));
+    let groups = crate::indexes::scan_groups_in(s, scope.engine, plans);
     for g in groups {
         let table_name = format!("{}.{}", g.schema, g.table);
         let group_queries: Vec<&QueryStat> = g.queries.iter().map(|(q, _)| *q).collect();
@@ -420,15 +400,7 @@ fn collect_plan_scan_candidates(
             )
             .replace("  ", " "),
             sql: match disabled {
-                Some(i) => {
-                    scope
-                        .engine
-                        .map_or_else(
-                            || widen_fix(s, i, &[]),
-                            |access| crate::indexes::widen_fix_in(s, access.id(), i, &[]),
-                        )
-                        .sql
-                }
+                Some(i) => crate::indexes::widen_fix_in(s, scope.engine.id(), i, &[]).sql,
                 None => create_index_sql_in(s, &g.schema, &g.table, &g.keys, &[], scope.profile),
             },
             filter: disabled.and_then(|i| i.filter.clone()),
@@ -531,10 +503,8 @@ fn collect_foreign_key_candidates(
             continue;
         }
         // The finding's own list: a statement whose plan shows the index wouldn't serve it isn't listed (MS-5).
-        let through_key = scope.engine.zip(plans).map_or_else(
-            || crate::indexes::through_foreign_key(s, fk),
-            |(access, plans)| crate::indexes::through_foreign_key_in(s, fk, access, plans),
-        );
+        let through_key =
+            plans.map_or_else(Vec::new, |plans| crate::indexes::through_foreign_key_in(s, fk, scope.engine, plans));
         // Weight comes only from statements whose plan shows no index serving the key (see `plan_reads_whole`).
         let slowed: Vec<&QueryStat> = through_key
             .iter()
@@ -611,10 +581,7 @@ fn collect_foreign_key_candidates(
                 rows = format::count(rows),
                 child = &child
             ))
-            .chain(scope.engine.map_or_else(
-                || crate::indexes::parent_never_deletes(s, fk),
-                |access| crate::indexes::parent_never_deletes_in(s, fk, access),
-            ))
+            .chain(crate::indexes::parent_never_deletes_in(s, fk, scope.engine))
             .collect::<Vec<_>>()
             .join(" "),
             sql: create_index_sql_in(s, &fk.schema, &fk.table, &fk.columns, &[], scope.profile),
@@ -696,8 +663,7 @@ fn prune_and_rank_candidates(scope: &AdvisorScope<'_>, candidates: &mut Vec<Inde
 fn collect_cleanups(scope: &AdvisorScope<'_>, candidates: &[IndexCandidate]) -> Vec<IndexCleanup> {
     let s = scope.snapshot;
     let mut cleanups: Vec<IndexCleanup> = Vec::new();
-    let redundant =
-        scope.engine.map_or_else(|| redundant_indexes(s), |engine| crate::indexes::redundant_indexes_in(s, engine));
+    let redundant = crate::indexes::redundant_indexes_in(s, scope.engine);
     for (a, b) in redundant {
         let exact = same_keys(a, b);
         let table_name = format!("{}.{}", a.schema, a.table);
@@ -746,9 +712,7 @@ fn collect_cleanups(scope: &AdvisorScope<'_>, candidates: &[IndexCandidate]) -> 
             finding_id: scope.link(format!("duplicate-index:{table_name}.{}", a.name)),
         });
     }
-    let overlapping = scope
-        .engine
-        .map_or_else(|| overlapping_pairs(s), |access| crate::index_health::overlapping_pairs_in(s, access));
+    let overlapping = crate::index_health::overlapping_pairs_in(s, scope.engine);
     for (a, b) in overlapping {
         let table_name = format!("{}.{}", a.schema, a.table);
         cleanups.push(IndexCleanup {
@@ -984,7 +948,7 @@ fn collect_advisor_notes(
     let mut rewrites = Vec::new();
     for q in app_queries_with_profile(s, scope.profile).filter(|q| !crate::query_is_history(s, q)) {
         let Some(input) = check_query_plan(q, plans) else { continue };
-        let rewrite = crate::queries::late_filter_rewrite_in(s, q, input, scope.engine);
+        let rewrite = crate::queries::late_filter_rewrite_in(s, q, input, Some(scope.engine));
         if rewrite.is_some() {
             rewrites.push(q.id.as_str());
         }
@@ -1021,7 +985,7 @@ fn collect_advisor_notes(
             && f.subject.kind == SubjectKind::Database
     }) {
         let threshold = crate::indexes::FK_OWN_FINDING_ROWS;
-        let access = scope.engine.unwrap_or_else(|| crate::compatibility_access(s.server.engine));
+        let access = scope.engine;
         let small = crate::indexes::unindexed_foreign_keys_in(s, access)
             .iter()
             .filter(|(_, rows)| rows.is_some_and(|r| r < threshold))

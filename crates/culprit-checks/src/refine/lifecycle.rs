@@ -42,13 +42,6 @@ impl Refine for Rule {
     fn name(&self) -> &str {
         self.0.label()
     }
-    fn refine(&self, s: &Snapshot, findings: &mut Vec<Finding>) {
-        let _ = self.refine_traced(s, findings);
-    }
-    fn refine_traced(&self, s: &Snapshot, findings: &mut Vec<Finding>) -> Vec<RefinementDecision> {
-        self.apply(s, findings, || crate::compatibility_access(s.server.engine).profile(), None)
-    }
-
     fn refine_traced_in(
         &self,
         s: &Snapshot,
@@ -443,7 +436,7 @@ impl Decision {
 
 #[cfg(test)]
 pub(super) fn stopped_running(s: &Snapshot, findings: &mut Vec<Finding>) {
-    Rule(Policy::Stopped).refine(s, findings);
+    Rule(Policy::Stopped).refine_fixture(s, findings);
 }
 
 #[cfg(test)]
@@ -571,7 +564,7 @@ mod tests {
             replaced.verify = vec![t!("check.missing_index.verify.too_small", table = "orders", rows = "1M")];
             replaced.facts.nothing_to_check = Some(NothingToCheck::WhileSmall);
             let mut findings = vec![kept, replaced];
-            Rule(Policy::Verification).refine(&s, &mut findings);
+            Rule(Policy::Verification).refine_fixture(&s, &mut findings);
             assert_eq!(findings[0].verify, [step]);
             assert_eq!(findings[1].verify, [t!("refine.lifecycle.verify_if_it_runs_again")]);
             assert_eq!(findings[1].facts.nothing_to_check, Some(NothingToCheck::UntilItReturns));
@@ -596,16 +589,16 @@ mod tests {
         let (mut s, mut f) = scenario();
         f.queries.push(QueryRef { id: "not-in-the-scan".into(), plan_node: None, note: None });
         let mut findings = vec![f];
-        let trace = Rule(Policy::Stopped).refine_traced(&s, &mut findings);
+        let trace = Rule(Policy::Stopped).refine_fixture_traced(&s, &mut findings);
         assert!(!findings[0].inactive);
         assert!(!trace.iter().any(|r| matches!(r.outcome, RefinementOutcome::Historical { .. })));
         assert!(trace.iter().any(|r|matches!(&r.outcome,RefinementOutcome::InsufficientEvidence {missing_queries} if missing_queries==&vec!["not-in-the-scan".to_string()])));
         s.workload.as_mut().unwrap().queries[0].executions = 1.0;
-        Rule(Policy::Once).refine(&s, &mut findings);
+        Rule(Policy::Once).refine_fixture(&s, &mut findings);
         assert_ne!(findings[0].actionability, Actionability::History);
         assert_eq!(findings[0].impact.score, 80.0);
         s.tables.clear();
-        Rule(Policy::Gone).refine(&s, &mut findings);
+        Rule(Policy::Gone).refine_fixture(&s, &mut findings);
         assert!(findings[0].fix.as_ref().unwrap().sql.is_some());
     }
 
@@ -616,13 +609,13 @@ mod tests {
         w.kind = Some(WorkloadKind::SlowLog);
         w.queries[0].executions = 1.0;
         let mut findings = vec![f];
-        let stopped = Rule(Policy::Stopped).refine_traced(&s, &mut findings);
+        let stopped = Rule(Policy::Stopped).refine_fixture_traced(&s, &mut findings);
         assert!(
             !stopped
                 .iter()
                 .any(|d| matches!(d.outcome, RefinementOutcome::Historical { basis: HistoryBasis::Stopped, .. }))
         );
-        let trace = Rule(Policy::Once).refine_traced(&s, &mut findings);
+        let trace = Rule(Policy::Once).refine_fixture_traced(&s, &mut findings);
         assert!(matches!(
             trace[0].outcome,
             RefinementOutcome::Historical { basis: HistoryBasis::SingleLoggedExecution, .. }
@@ -635,7 +628,7 @@ mod tests {
         let (s, mut f) = scenario();
         f.inactive = true;
         let mut findings = vec![f];
-        let trace = Rule(Policy::Creation).refine_traced(&s, &mut findings);
+        let trace = Rule(Policy::Creation).refine_fixture_traced(&s, &mut findings);
         assert!(matches!(
             trace[0].outcome,
             RefinementOutcome::FixWithheld { basis: FixWithholdingBasis::StatementsStopped }
@@ -657,7 +650,7 @@ mod tests {
             )
             .is_empty()
         );
-        Rule(Policy::Creation).refine(&s, &mut findings);
+        Rule(Policy::Creation).refine_fixture(&s, &mut findings);
         assert!(findings[0].fix.as_ref().unwrap().sql.is_some());
     }
 }

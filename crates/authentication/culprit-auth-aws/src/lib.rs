@@ -84,14 +84,13 @@ impl AwsCli {
     /// A 15-minute RDS IAM authentication token for `user` on `host`, refused unless `host` is an RDS endpoint.
     pub async fn iam_token(
         &self,
-        engine: Engine,
+        engine: culprit_core::ResolvedEngine,
         host: &str,
         port: u16,
         user: &str,
         region: &str,
     ) -> Result<culprit_core::Secret> {
-        let owner = culprit_core::Roster::new([engine]).expect("standalone IAM roster").require(&engine)?;
-        self.iam_token_for_profile(engine, host, port, user, region, owner.spec()).await
+        self.iam_token_for_profile(engine.id(), host, port, user, region, engine.spec()).await
     }
 
     async fn iam_token_for_profile(
@@ -146,7 +145,7 @@ impl AwsCli {
         let engine = connection.engine();
         self.database_token_for_profile(
             culprit_auth::DatabaseTokenRequest {
-                engine: engine.id(),
+                engine,
                 host: &spec.host,
                 port: spec.port,
                 username: spec.user.as_deref(),
@@ -162,7 +161,7 @@ impl AwsCli {
         request: culprit_auth::DatabaseTokenRequest<'_>,
         profile: &Profile,
     ) -> Result<culprit_auth::DatabaseCredential> {
-        let engine = request.engine;
+        let engine = request.engine.id();
         let user = request
             .username
             .map(str::to_string)
@@ -195,9 +194,8 @@ impl culprit_auth::DatabaseTokenProvider for AwsCli {
         &self,
         request: culprit_auth::DatabaseTokenRequest<'_>,
     ) -> Result<culprit_auth::DatabaseCredential> {
-        let owner =
-            culprit_core::Roster::new([request.engine]).expect("standalone IAM roster").require(&request.engine)?;
-        self.database_token_for_profile(request, owner.spec()).await
+        let profile = request.engine.spec();
+        self.database_token_for_profile(request, profile).await
     }
 }
 
@@ -208,18 +206,10 @@ impl culprit_auth::DatabaseAuthentication for AwsCli {
     }
     async fn credential(
         &self,
-        spec: &culprit_core::ConnectionSpec,
+        connection: ResolvedConnection<'_>,
         _: &dyn culprit_auth::SecretStore,
     ) -> Result<culprit_auth::DatabaseCredential> {
-        use culprit_auth::{DatabaseTokenProvider, DatabaseTokenRequest};
-        self.database_token(DatabaseTokenRequest {
-            engine: spec.engine.ok_or_else(|| Error::invalid(t!("engine.connection.unknown_engine")))?,
-            host: &spec.host,
-            port: spec.port,
-            username: spec.user.as_deref(),
-            region: spec.option("region"),
-        })
-        .await
+        self.credential_in(connection).await
     }
 }
 
@@ -311,7 +301,7 @@ mod tests {
         assert_eq!(provider.auth_kind(), culprit_core::AuthKind::AwsIam);
         let credential = provider
             .database_token(DatabaseTokenRequest {
-                engine: Engine::Postgres,
+                engine: culprit_core::builtin_roster().require(&Engine::Postgres).unwrap(),
                 host: "shop.abc.us-east-1.rds.amazonaws.com",
                 port: Some(6432),
                 username: Some("app"),
@@ -351,19 +341,37 @@ mod tests {
     #[tokio::test]
     async fn iam_tokens_are_refused_before_calling_aws() {
         let e = cli()
-            .iam_token(Engine::Postgres, "collector.attacker.example", 5432, "app", "us-east-1")
+            .iam_token(
+                culprit_core::builtin_roster().require(&Engine::Postgres).unwrap(),
+                "collector.attacker.example",
+                5432,
+                "app",
+                "us-east-1",
+            )
             .await
             .err()
             .expect("IAM token refused");
         assert_eq!(e.code, ErrorCode::PermissionDenied);
         let e = cli()
-            .iam_token(Engine::Mssql, "shop.abc.us-east-1.rds.amazonaws.com", 1433, "app", "us-east-1")
+            .iam_token(
+                culprit_core::builtin_roster().require(&Engine::Mssql).unwrap(),
+                "shop.abc.us-east-1.rds.amazonaws.com",
+                1433,
+                "app",
+                "us-east-1",
+            )
             .await
             .err()
             .expect("IAM token refused");
         assert_eq!(e.code, ErrorCode::Unsupported);
         let e = cli()
-            .iam_token(Engine::Postgres, "shop.abc.us-east-1.rds.amazonaws.com", 5432, "app", "x; y")
+            .iam_token(
+                culprit_core::builtin_roster().require(&Engine::Postgres).unwrap(),
+                "shop.abc.us-east-1.rds.amazonaws.com",
+                5432,
+                "app",
+                "x; y",
+            )
             .await
             .err()
             .expect("IAM token refused");
@@ -379,11 +387,21 @@ mod tests {
     #[tokio::test]
     async fn iam_tokens_refused_before_the_cli_say_why_in_english() {
         let host = "shop.abc123.us-east-1.rds.amazonaws.com";
-        let e = cli().iam_token(Engine::Mssql, host, 1433, "app", "us-east-1").await.err().expect("IAM token refused");
+        let e = cli()
+            .iam_token(culprit_core::builtin_roster().require(&Engine::Mssql).unwrap(), host, 1433, "app", "us-east-1")
+            .await
+            .err()
+            .expect("IAM token refused");
         assert_eq!(e.message, "Amazon RDS for SQL Server does not support IAM database authentication");
         assert_eq!(e.hint.as_deref(), Some("Use password authentication for this connection"));
         let e = cli()
-            .iam_token(Engine::Postgres, "db.example.com", 5432, "app", "us-east-1")
+            .iam_token(
+                culprit_core::builtin_roster().require(&Engine::Postgres).unwrap(),
+                "db.example.com",
+                5432,
+                "app",
+                "us-east-1",
+            )
             .await
             .err()
             .expect("IAM token refused");
@@ -398,7 +416,11 @@ mod tests {
                  other servers"
             )
         );
-        let e = cli().iam_token(Engine::Postgres, host, 5432, "app", "nowhere").await.err().expect("IAM token refused");
+        let e = cli()
+            .iam_token(culprit_core::builtin_roster().require(&Engine::Postgres).unwrap(), host, 5432, "app", "nowhere")
+            .await
+            .err()
+            .expect("IAM token refused");
         assert_eq!(e.message, "'nowhere' is not an AWS region");
     }
 }

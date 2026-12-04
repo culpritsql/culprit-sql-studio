@@ -211,11 +211,11 @@ impl EntraAuth {
 
     pub async fn credential(
         &self,
-        engine: Engine,
+        owner: culprit_core::ResolvedEngine,
         spec: &ConnectionSpec,
         secrets: &dyn SecretStore,
     ) -> Result<culprit_auth::DatabaseCredential> {
-        self.token(engine, spec, secrets).await.map(|token| crate::database_credential(engine, token))
+        self.token(owner, spec, secrets).await.map(|token| crate::database_credential(owner.id(), token))
     }
     pub async fn credential_in(
         &self,
@@ -228,9 +228,13 @@ impl EntraAuth {
     }
 
     /// A token for `spec`'s host, refused unless the host is an Azure database host for that engine.
-    pub async fn token(&self, engine: Engine, spec: &ConnectionSpec, secrets: &dyn SecretStore) -> Result<Secret> {
-        let owner = culprit_core::Roster::new([engine]).expect("standalone Entra roster").require(&engine)?;
-        self.token_for_profile(engine, spec, secrets, owner.spec()).await
+    pub async fn token(
+        &self,
+        owner: culprit_core::ResolvedEngine,
+        spec: &ConnectionSpec,
+        secrets: &dyn SecretStore,
+    ) -> Result<Secret> {
+        self.token_for_profile(owner.id(), spec, secrets, owner.spec()).await
     }
 
     async fn token_for_profile(
@@ -536,11 +540,10 @@ impl culprit_auth::DatabaseAuthentication for EntraAuth {
     }
     async fn credential(
         &self,
-        spec: &ConnectionSpec,
+        connection: ResolvedConnection<'_>,
         secrets: &dyn SecretStore,
     ) -> Result<culprit_auth::DatabaseCredential> {
-        let engine = spec.engine.ok_or_else(|| Error::invalid(t!("engine.connection.unknown_engine")))?;
-        EntraAuth::credential(self, engine, spec, secrets).await
+        self.credential_in(connection, secrets).await
     }
     fn set_sign_in_handler(&self, handler: Option<SignInHandler>) {
         self.set_handler(handler);
@@ -642,7 +645,11 @@ mod tests {
             let secrets = Memory::default();
             let account = authority().refresh_account();
             secrets.set(&account, &"fixture-refresh".into()).unwrap();
-            let error = auth.token(Engine::Mssql, &spec, &secrets).await.err().unwrap();
+            let error = auth
+                .token(culprit_core::builtin_roster().require(&Engine::Mssql).unwrap(), &spec, &secrets)
+                .await
+                .err()
+                .unwrap();
             assert_eq!(error.message, cli_error.message);
             assert_eq!(error.code, cli_error.code);
             assert_eq!(error.diagnostic().and_then(|d| d.class), Some(FailureClass::Http(expected)));
@@ -859,7 +866,11 @@ mod tests {
     async fn tokens_never_go_to_other_hosts() {
         let auth = EntraAuth::with_endpoint(Script::new(vec![]), Arc::new(NoCommands));
         let spec = ConnectionSpec { host: "db.attacker.example".into(), ..Default::default() };
-        let e = auth.token(Engine::Postgres, &spec, &Memory::default()).await.err().expect("credential refused");
+        let e = auth
+            .token(culprit_core::builtin_roster().require(&Engine::Postgres).unwrap(), &spec, &Memory::default())
+            .await
+            .err()
+            .expect("credential refused");
         assert_eq!(e.code, ErrorCode::PermissionDenied);
     }
 
@@ -938,7 +949,11 @@ mod tests {
     async fn refused_hosts_and_missing_people_say_why_in_english() {
         let auth = EntraAuth::with_endpoint(Script::new(vec![]), Arc::new(NoCommands));
         let spec = ConnectionSpec { host: "db.example.com".into(), ..Default::default() };
-        let e = auth.token(Engine::Postgres, &spec, &Memory::default()).await.err().expect("credential refused");
+        let e = auth
+            .token(culprit_core::builtin_roster().require(&Engine::Postgres).unwrap(), &spec, &Memory::default())
+            .await
+            .err()
+            .expect("credential refused");
         assert_eq!(
             e.message,
             "Refusing to send a Microsoft Entra ID token to 'db.example.com', which is not an Azure PostgreSQL host"

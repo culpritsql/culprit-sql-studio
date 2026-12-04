@@ -321,10 +321,14 @@ async fn gold(input: &SynthesisInput, revision: &DiagnosticRevision, sequence: u
     let originals = std::iter::once(&history_original as &dyn OriginalProjection)
         .chain(native.iter().map(|capture| capture as &dyn OriginalProjection))
         .collect::<Vec<_>>();
-    ChecksSynthesizer::new(Arc::new(culprit_checks::Pipeline::builtin()), "native-output-retention-acceptance-1")
-        .unwrap()
-        .analyze_originals(&originals, input.recorded_at(), input.display(), vec![])
-        .unwrap()
+    ChecksSynthesizer::new_in(
+        Arc::new(culprit_checks::Pipeline::builtin()),
+        "native-output-retention-acceptance-1",
+        std::sync::Arc::new(culprit_core::builtin_roster()),
+    )
+    .unwrap()
+    .analyze_originals(&originals, input.recorded_at(), input.display(), vec![])
+    .unwrap()
 }
 fn verify_gold(
     diagnosis: &DerivedDiagnosis,

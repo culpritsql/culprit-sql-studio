@@ -216,7 +216,7 @@ fn plan_reads_whole_for(
         })
     };
     // SQLite's plans name no conditions: there the statement says what it looks the rows up by.
-    let Ok(view) = input.admitted_view() else { return false };
+    let view = input.admitted_view();
     let omits_filter_predicates = view.policy().plan_omits_filter_predicates();
     let by_key = |n: &culprit_core::PlanNode| {
         let names_key = if omits_filter_predicates {
@@ -880,11 +880,6 @@ fn unindexed_key_finding(snapshot: &Snapshot, k: UnindexedKey<'_>) -> Finding {
 /// one whose captured plan shows the index wouldn't serve it: a plan that reads the child some other way (the build
 /// side of a hash join, a filter on another column) or never reads it at all. A plan that reads the child by the key
 /// without an index ([`plan_reads_whole`]) is one it serves; a statement with no captured plan may be, and stays.
-pub(crate) fn through_foreign_key<'a>(snapshot: &'a Snapshot, fk: &culprit_core::ForeignKey) -> Vec<&'a QueryStat> {
-    let id = snapshot.server.engine;
-    through_foreign_key_for(snapshot, fk, id.grammar(), None)
-}
-
 pub(crate) fn through_foreign_key_in<'a>(
     snapshot: &'a Snapshot,
     fk: &ForeignKey,
@@ -984,11 +979,6 @@ fn quiet_parent_sentence(quiet: &QuietParent<'_>, since: String) -> String {
 
 /// The sentence that says a key's parent table has deleted nothing ([`parent_quiet`]), as the index advisor says it
 /// too.
-pub(crate) fn parent_never_deletes(snapshot: &Snapshot, fk: &ForeignKey) -> Option<String> {
-    parent_quiet(snapshot, fk, crate::compatibility_access(snapshot.server.engine).profile())
-        .map(|quiet| quiet_parent_sentence(&quiet, since_phrase(snapshot)))
-}
-
 pub(crate) fn parent_never_deletes_in(
     snapshot: &Snapshot,
     fk: &ForeignKey,

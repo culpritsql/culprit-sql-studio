@@ -76,6 +76,7 @@ impl Candidate {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn merge_candidates(snapshot: &Snapshot) -> Vec<Candidate> {
     merge_candidates_in(snapshot, snapshot.server.engine)
 }

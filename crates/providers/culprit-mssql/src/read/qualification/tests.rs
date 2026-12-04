@@ -28,7 +28,7 @@ impl ScriptedSession {
             io,
             queries: 0,
             generation: 1,
-            metrics: crate::read_metrics::Metrics::new(culprit_core::Engine::Mssql),
+            metrics: crate::read_metrics::Metrics::with_grammar(crate::conn::standalone_owner().grammar()),
             work: session_work::SessionWork::default(),
             admission,
             pending: None,
@@ -131,7 +131,7 @@ impl QualificationSession for ScriptedSession {
         self.trace.lock().unwrap().push(format!("{}:consumed-transfer", self.label));
         // Original query trace is retained. The caller sealed this preparation accounting before transfer.
         self.queries = 0;
-        self.metrics = crate::read_metrics::Metrics::new(culprit_core::Engine::Mssql);
+        self.metrics = crate::read_metrics::Metrics::with_grammar(crate::conn::standalone_owner().grammar());
         self.work = session_work::SessionWork::default();
         self
     }

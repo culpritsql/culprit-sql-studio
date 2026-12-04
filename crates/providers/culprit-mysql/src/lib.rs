@@ -166,8 +166,14 @@ impl MysqlProvider {
                     result => result?.ok_or_else(|| no_plan(PlanCommand::Explain))?,
                 };
                 let json = row.text("explain").ok_or_else(|| no_plan(PlanCommand::Explain))?;
-                culprit_plans::mysql::parse(&json, PlanKind::Estimated, Some(statement), schema)
-                    .map(|plan| self.versioned(plan))
+                culprit_plans::mysql::parse_in(
+                    &json,
+                    PlanKind::Estimated,
+                    Some(statement),
+                    schema,
+                    self.connector.owner.plan_policy(),
+                )
+                .map(|plan| self.versioned(plan))
             }
             ExplainMode::Analyze => {
                 if !self.connector.measures_runs() {
@@ -193,7 +199,13 @@ impl MysqlProvider {
                     }
                     Flavor::Mariadb => {
                         let json = row.first_text().ok_or_else(|| no_plan(PlanCommand::Analyze))?;
-                        culprit_plans::mysql::parse(&json, PlanKind::Actual, Some(statement), schema)
+                        culprit_plans::mysql::parse_in(
+                            &json,
+                            PlanKind::Actual,
+                            Some(statement),
+                            schema,
+                            self.connector.owner.plan_policy(),
+                        )
                     }
                 }
                 .map(|mut plan| {

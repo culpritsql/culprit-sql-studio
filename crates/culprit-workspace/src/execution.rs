@@ -293,7 +293,7 @@ impl Execution<'_> {
         let route = self.connections.saved_route(name)?;
         let hypothetical = self.explain_hypothetical_on(name, Some(&route), sql, indexes).await?;
         let baseline = self.explain_on(name, Some(&route), sql, ExplainMode::Estimated, false).await?;
-        Ok(culprit_plans::verify_hypothetical_index(baseline, hypothetical))
+        culprit_plans::verify_hypothetical_index_in(baseline, hypothetical, self.reports.roster)
     }
 
     /// The actual plan of a query's last run as the engine kept it (SQL Server 2019+ with LAST_QUERY_PLAN_STATS).

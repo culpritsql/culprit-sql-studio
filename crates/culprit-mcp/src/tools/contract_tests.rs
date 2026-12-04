@@ -2,7 +2,7 @@
 use super::incidents::tests::{Host, body, report};
 use super::*;
 use crate::CompletedTool;
-use culprit_core::telemetry::DeliveryProblem;
+use culprit_core::{Engine, Roster, telemetry::DeliveryProblem};
 use culprit_workspace::{AuditOutcome, NewConnection};
 use rmcp::model::{CallToolResult, JsonObject};
 

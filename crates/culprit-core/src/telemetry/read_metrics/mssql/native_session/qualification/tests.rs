@@ -3,7 +3,8 @@ use crate::{Engine, telemetry::ReadMetricsRecorder};
 use std::time::Duration;
 
 fn metrics(queries: u32) -> ReadWorkMetrics {
-    let recorder = ReadMetricsRecorder::new(Engine::Mssql);
+    let recorder =
+        ReadMetricsRecorder::with_grammar(crate::builtin_roster().require(&Engine::Mssql).unwrap().grammar());
     for _ in 0..queries {
         let id = recorder.begin("SELECT /* culprit */ N'private-paid-phase-canary'");
         recorder.finish(id.as_deref(), Duration::ZERO, &ReadProgress::default(), &ReadTaskOutcome::default());

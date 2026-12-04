@@ -63,7 +63,7 @@ fn history_checks_the_native_run_receipt_in_the_report_and_cached_sidecar() {
     let job = culprit_checks::jobs::execution_events_snapshot(&scan).unwrap().remove(0);
     let read_timeline = |dir: &Path| {
         let end = epoch(&scan.taken_at).unwrap();
-        events(dir, end - 7200.0, end + 1.0)
+        events(dir, end - 7200.0, end + 1.0, crate::fixture_admission::fixture_roster())
     };
     let mut false_job = job.clone();
     let false_receipt = false_job.job_execution.as_mut().unwrap();

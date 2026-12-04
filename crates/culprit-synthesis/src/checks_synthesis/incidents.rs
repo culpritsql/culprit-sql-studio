@@ -194,22 +194,11 @@ pub(super) fn project(
             caller,
             entry,
         };
-        redact_incident(&mut incident, engine.owner(), primary.source().target.engine());
+        incident.redact_for_grammar(engine.admitted_owner()?.grammar());
         budget.admit(&incident)?;
         output.push(incident);
     }
     Ok(output)
-}
-
-fn redact_incident(
-    incident: &mut DerivedIncident,
-    owner: Option<ResolvedEngine>,
-    saved_engine: culprit_core::EngineId,
-) {
-    match owner {
-        Some(owner) => incident.redact_for_grammar(owner.grammar()),
-        None => incident.redact(saved_engine),
-    }
 }
 
 fn affected(originals: &[&dyn OriginalProjection], episode: &DiagnosticEpisode) -> Result<Vec<DerivedIncidentQuery>> {
@@ -289,7 +278,7 @@ mod redaction_tests {
         query.sql = DefinitionPayload::sql_with_grammar(&format!("SELECT $token${canary}$token$"), owner.grammar());
         assert!(serde_json::to_string(&query.sql).unwrap().contains(canary));
         let roster = Roster::new([Engine::Postgres]).unwrap();
-        redact_incident(&mut incident, Some(roster.require(&Engine::Postgres).unwrap()), Engine::Mssql);
+        incident.redact_for_grammar(roster.require(&Engine::Postgres).unwrap().grammar());
         assert!(!serde_json::to_string(&incident.affected_queries[0].sql).unwrap().contains(canary));
     }
 }

@@ -190,13 +190,6 @@ impl Refine for Rule {
     fn name(&self) -> &str {
         self.0.label()
     }
-    fn refine(&self, s: &Snapshot, findings: &mut Vec<Finding>) {
-        let _ = self.refine_traced(s, findings);
-    }
-    fn refine_traced(&self, s: &Snapshot, findings: &mut Vec<Finding>) -> Vec<RefinementDecision> {
-        self.apply(s, findings, crate::compatibility_access(s.server.engine).profile(), None, None)
-    }
-
     fn refine_traced_in(
         &self,
         s: &Snapshot,
@@ -237,7 +230,7 @@ impl Rule {
 
 #[cfg(test)]
 pub(super) fn caveats_repeat_nothing(s: &Snapshot, findings: &mut Vec<Finding>) {
-    Rule(Policy::Caveats).refine(s, findings);
+    Rule(Policy::Caveats).refine_fixture(s, findings);
 }
 
 #[cfg(test)]
@@ -275,7 +268,7 @@ mod tests {
         let before = policy_fields(&f);
         let mut findings = vec![f];
         for policy in [Policy::AbsoluteCost, Policy::Names, Policy::Caveats] {
-            Rule(policy).refine(&s, &mut findings);
+            Rule(policy).refine_fixture(&s, &mut findings);
             assert_eq!(before, policy_fields(&findings[0]));
         }
         assert!(!findings[0].summary.contains(&format!("[{}]", s.server.database)));

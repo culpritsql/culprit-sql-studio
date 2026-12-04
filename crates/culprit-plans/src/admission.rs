@@ -188,7 +188,7 @@ mod tests {
         let installed = PlanRoster::new(&postgres, BUILTIN_PLAN_FORMATS);
         let excluded = PlanRoster::new(&sqlite, BUILTIN_PLAN_FORMATS);
         let no_parser = PlanRoster::new(&postgres, &[]);
-        let plan = crate::parse_plan(POSTGRES_PLAN).unwrap();
+        let plan = crate::parse_fixture_plan(POSTGRES_PLAN).unwrap();
         let view = installed.open(&plan).unwrap();
         let policy = view.policy();
         assert_eq!(view.id(), Engine::Postgres);
@@ -209,8 +209,8 @@ mod tests {
     fn retained_parser_rejects_foreign_native_formats_before_entering_any_codec() {
         let showplan = r#"<ShowPlanXML><BatchSequence><Batch><Statements><StmtSimple><QueryPlan><RelOp NodeId="0" PhysicalOp="Table Scan" EstimateRows="10" EstimatedTotalSubtreeCost="1" /></QueryPlan></StmtSimple></Statements></Batch></BatchSequence></ShowPlanXML>"#;
         let malformed = "<ShowPlanXML><BatchSequence><Batch><Statements><StmtSimple><QueryPlan /></StmtSimple></Statements></Batch></BatchSequence></ShowPlanXML>";
-        assert!(crate::parse_plan(showplan).is_ok());
-        assert!(crate::parse_plan(malformed).is_err());
+        assert!(crate::parse_fixture_plan(showplan).is_ok());
+        assert!(crate::parse_fixture_plan(malformed).is_err());
         for roster in [culprit_core::builtin_roster(), Roster::new([Engine::Postgres]).unwrap()] {
             let parser = PlanRoster::new(&roster, BUILTIN_PLAN_FORMATS);
             let owner = roster.require(&Engine::Postgres).unwrap();
@@ -261,7 +261,7 @@ mod tests {
         let installed = PlanRoster::new(&postgres, BUILTIN_PLAN_FORMATS);
 
         let malformed = crate::decode(br#"{"Plan":}"#).unwrap();
-        let decode_error = malformed.parse().unwrap_err();
+        let decode_error = malformed.parse_in(&crate::fixture_plan_roster()).unwrap_err();
         let scoped_error = malformed.parse_in(&missing_owner).unwrap_err();
         assert_eq!(scoped_error.code, decode_error.code);
         assert_eq!(scoped_error.message, decode_error.message);
@@ -273,7 +273,7 @@ mod tests {
         let parser_error = unreadable.parse_in(&missing_parser).unwrap_err();
         assert_eq!(parser_error.code, culprit_core::ErrorCode::Unsupported);
         assert_eq!(parser_error.hint.as_deref(), Some("postgres"));
-        let raw_error = unreadable.parse().unwrap_err();
+        let raw_error = unreadable.parse_in(&crate::fixture_plan_roster()).unwrap_err();
         let scoped_error = unreadable.parse_in(&installed).unwrap_err();
         assert_eq!(scoped_error.code, raw_error.code);
         assert_eq!(scoped_error.message, raw_error.message);
@@ -286,7 +286,7 @@ mod tests {
         let owner = full.require(&Engine::Postgres).unwrap();
         let sqlite = Roster::new([Engine::Sqlite]).unwrap();
         let postgres = Roster::new([Engine::Postgres]).unwrap();
-        let plan = crate::parse_plan(POSTGRES_PLAN).unwrap();
+        let plan = crate::parse_fixture_plan(POSTGRES_PLAN).unwrap();
         let text = serde_json::to_string(&plan).unwrap();
         for (roster, codecs, refusal) in [
             (&sqlite, BUILTIN_PLAN_FORMATS, EngineRefusal::UnknownEngine { tag: "postgres".into() }),
@@ -323,7 +323,7 @@ mod tests {
         assert_eq!(steps, [PlanReadStep::Codec, PlanReadStep::Insights, PlanReadStep::Presentation]);
         assert_eq!(
             serde_json::to_vec(&parsed).unwrap(),
-            serde_json::to_vec(&crate::parse_plan(&text).unwrap()).unwrap()
+            serde_json::to_vec(&crate::parse_fixture_plan(&text).unwrap()).unwrap()
         );
         for malformed in
             [format!("[{text}]"), format!(r#"{{"EXPLAIN":{text}}}"#), text.replace(r#""postgres""#, "false")]
@@ -338,7 +338,7 @@ mod tests {
         let full = culprit_core::builtin_roster();
         let excluded = Roster::new([Engine::Sqlite]).unwrap();
         let owner = full.require(&Engine::Postgres).unwrap();
-        let plan = crate::parse_plan(POSTGRES_PLAN).unwrap();
+        let plan = crate::parse_fixture_plan(POSTGRES_PLAN).unwrap();
         let wire = serde_json::to_string(&plan).unwrap();
         let mut missing_id = serde_json::to_value(&plan).unwrap();
         missing_id["root"].as_object_mut().unwrap().remove("id");
@@ -350,7 +350,7 @@ mod tests {
             ("root shape", wire.replace("\"root\":{", "\"root\":null,\"unused\":{")),
         ] {
             assert_ne!(input, wire, "{case}");
-            let expected = crate::parse_plan(&input).unwrap_err();
+            let expected = crate::parse_fixture_plan(&input).unwrap_err();
             let expected = serde_json::to_value(expected).unwrap();
             let mut wire_error = None;
             for (roster, codecs) in [(&full, BUILTIN_PLAN_FORMATS), (&excluded, BUILTIN_PLAN_FORMATS), (&full, &[][..])]
@@ -371,7 +371,7 @@ mod tests {
     fn portable_plan_refuses_foreign_type_schema_before_its_decoder() {
         use culprit_core::telemetry::{MssqlCurrentTypeSchema, MssqlCurrentTypeSchemaStatus};
 
-        let mut plan = crate::parse_plan(POSTGRES_PLAN).unwrap();
+        let mut plan = crate::parse_fixture_plan(POSTGRES_PLAN).unwrap();
         plan.facts_mut().current_type_schema = Some(Box::new(MssqlCurrentTypeSchema::unavailable(
             "2026-11-19T12:00:00Z".into(),
             MssqlCurrentTypeSchemaStatus::Restricted,
@@ -405,7 +405,7 @@ mod tests {
     }
     #[test]
     fn portable_decoder_refuses_foreign_page_server_io_without_validating_the_counter() {
-        let plan = crate::parse_plan(POSTGRES_PLAN).unwrap();
+        let plan = crate::parse_fixture_plan(POSTGRES_PLAN).unwrap();
         let mut wire = serde_json::to_value(plan).unwrap();
         wire["root"]["runtime"] = serde_json::to_value(culprit_core::NodeRuntime::default()).unwrap();
         let facts = serde_json::json!({
@@ -439,7 +439,7 @@ mod tests {
 
     #[test]
     fn portable_decoder_refuses_foreign_facts_that_typed_normalization_would_clear() {
-        let plan = crate::parse_plan(POSTGRES_PLAN).unwrap();
+        let plan = crate::parse_fixture_plan(POSTGRES_PLAN).unwrap();
         let roster = culprit_core::builtin_roster();
         let parser = PlanRoster::new(&roster, BUILTIN_PLAN_FORMATS);
         let source = serde_json::to_value(plan).unwrap();
@@ -463,8 +463,13 @@ mod tests {
             let mut wire = source.clone();
             wire.pointer_mut(parent).unwrap()[field] = invalid;
             let text = wire.to_string();
-            let saved = crate::parse_plan(&text).unwrap();
-            assert!(serde_json::to_value(&saved).unwrap().pointer(&format!("{parent}/{field}")).is_none());
+            let decoded_without_admission: culprit_core::Plan = serde_json::from_str(&text).unwrap();
+            assert!(
+                serde_json::to_value(&decoded_without_admission)
+                    .unwrap()
+                    .pointer(&format!("{parent}/{field}"))
+                    .is_none()
+            );
             let error = parser.decode_portable(&text, |step, _| panic!("entered {step:?}")).unwrap_err();
             assert!(matches!(error, PlanReadError::Refused(EngineRefusal::InvalidSource)));
         }
@@ -472,7 +477,7 @@ mod tests {
 
     #[test]
     fn detected_codec_cannot_return_a_different_admitted_owner() {
-        let plan = crate::parse_plan(POSTGRES_PLAN).unwrap();
+        let plan = crate::parse_fixture_plan(POSTGRES_PLAN).unwrap();
         let roster = culprit_core::builtin_roster();
         let policy = roster.require(&Engine::Sqlite).unwrap().plan_policy();
         let error = crate::require_codec_owner(&plan, policy).unwrap_err();

@@ -132,6 +132,7 @@ impl ReadSession {
     /// Shared wire ownership only. The caller supplies its engine for SQL redaction/accounting and owns every
     /// source query, scope, identity and counter interpretation; this never selects PostgreSQL collectors.
     pub fn for_engine(connector: Connector, budget: CollectionBudget, engine: Engine) -> Self {
+        let grammar = connector.owner().grammar();
         let fence = connector.fence.clone();
         let observation = connector.observation.is_observed().then(|| connector.observation.reader(engine));
         if let Some(observer) = &observation {
@@ -153,7 +154,7 @@ impl ReadSession {
             profile: None,
             closed: false,
             fence,
-            metrics: ReadMetricsRecorder::new(engine),
+            metrics: ReadMetricsRecorder::with_grammar(grammar),
             notices: None,
             observation,
             connection_work,

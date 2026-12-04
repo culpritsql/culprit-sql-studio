@@ -57,9 +57,11 @@ pub use drift::drift_in;
 pub use pipeline::{Pipeline, Prepare, Refine};
 pub(crate) use refine::{all_stopped, query_is_history, query_stopped, ran_once, without_database};
 pub use summary::summarize_in;
+use views::digest;
 pub use views::plan_advice::annotate_admitted_plans as annotate_plans_in;
-pub use views::plan_advice::{annotate_plans, present_retained_plan_in, query_plan_insights_in};
+pub use views::plan_advice::{present_retained_plan_in, query_plan_insights_in};
 pub use views::sql_lint::{apply_sql_fixes_in, lint_sql_in};
+pub use views::{dashboard, drift};
 
 /// Every built-in check: each area's own list (`checks::AREAS`), in the order they run.
 pub fn all() -> Vec<Box<dyn Check>> {
@@ -90,6 +92,27 @@ impl Check for Registered {
     fn evidence_in(&self, snapshot: &Snapshot, engine: culprit_core::EngineAccess) -> culprit_core::CheckEvidence {
         self.0.evidence_in(snapshot, engine)
     }
+}
+
+pub fn pipeline_in(extra: &[Arc<dyn Check>], roster: &culprit_core::Roster) -> Pipeline {
+    let engines = culprit_core::CheckEngines::Admitted(roster);
+    extra.iter().fold(Pipeline::builtin(), |pipeline, check| pipeline.with_check_in(check.clone(), engines))
+}
+
+pub fn infos_in(extra: &[Arc<dyn Check>], roster: &culprit_core::Roster) -> Vec<CheckInfo> {
+    let engines = culprit_core::CheckEngines::Admitted(roster);
+    pipeline_in(extra, roster).checks().iter().map(|check| check.info_in(engines)).collect()
+}
+
+pub fn locked_in(server: &ServerInfo, extra: &[Arc<dyn Check>], roster: &culprit_core::Roster) -> Vec<LockedCheck> {
+    infos_in(extra, roster)
+        .into_iter()
+        .filter(|info| info.engines.contains(&server.engine))
+        .filter_map(|info| {
+            let missing = missing_for(&info, server);
+            (!missing.is_empty()).then_some(LockedCheck { check: info, missing })
+        })
+        .collect()
 }
 
 fn missing_for(info: &CheckInfo, server: &ServerInfo) -> Vec<Capability> {

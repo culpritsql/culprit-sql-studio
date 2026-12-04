@@ -90,7 +90,10 @@ fn redacted_native_xml_cannot_turn_two_placeholders_into_equal_original_represen
         r#"<ParameterList><ColumnReference Column="@p" ParameterDataType="int" ParameterCompiledValue="(4)" ParameterRuntimeValue="(5)"/></ParameterList>"#,
         RUNTIME,
     );
-    let redacted = culprit_core::redact::redact_native(&original, Engine::Mssql);
+    let redacted = culprit_core::redact::redact_native_in(
+        &original,
+        culprit_core::builtin_roster().require(&Engine::Mssql).unwrap().plan_policy(),
+    );
     let context = read_context(&redacted);
     assert_eq!(context.parameters[0].compiled, State::Redacted);
     assert_eq!(context.parameters[0].runtime, State::Redacted);
@@ -261,7 +264,10 @@ fn restore_preserves_original_recorded_facts_when_reparsed_values_are_redacted_o
     let native = read_context(&native_xml);
     assert_eq!(native.parameters[0].compiled, State::Recorded);
     assert_eq!(native.parameters[0].runtime, State::Recorded);
-    let redacted = culprit_core::redact::redact_native(&native_xml, Engine::Mssql);
+    let redacted = culprit_core::redact::redact_native_in(
+        &native_xml,
+        culprit_core::builtin_roster().require(&Engine::Mssql).unwrap().plan_policy(),
+    );
     let empty = xml(
         r#"<ParameterList><ColumnReference Column="@p" ParameterDataType="int" ParameterCompiledValue="" ParameterRuntimeValue=""/></ParameterList>"#,
         RUNTIME,

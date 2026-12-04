@@ -155,18 +155,9 @@ pub(crate) fn late_filter_rewrite_in(
     engine: Option<culprit_core::EngineAccess>,
 ) -> Option<culprit_plans::insights::PlanInsight> {
     let plan = input.wire();
-    let monitoring = match input {
-        culprit_plans::insights::PlanInput::Saved(_) => crate::support::is_monitoring_query(q),
-        culprit_plans::insights::PlanInput::Resolved(_) => crate::support::is_monitoring_query_in(q, input),
-    };
-    let kind = match input {
-        culprit_plans::insights::PlanInput::Saved(_) => kind_of(q),
-        culprit_plans::insights::PlanInput::Resolved(view) => {
-            // Scoped callers checked the attached plan directly or admitted its enclosing snapshot.
-            // For a separately fetched plan, only a same-engine attached plan can inform the statement kind.
-            kind_of_with_plan(q, q.plan.as_ref().filter(|plan| plan.engine == view.id()))
-        }
-    };
+    let monitoring = crate::support::is_monitoring_query_in(q, input);
+    let view = input.admitted_view();
+    let kind = kind_of_with_plan(q, q.plan.as_ref().filter(|plan| plan.engine == view.id()));
     if monitoring
         || !matches!(kind, StatementKind::Read | StatementKind::Aggregate)
         || plan.nodes().iter().any(|n| n.kind == NodeKind::Modify)

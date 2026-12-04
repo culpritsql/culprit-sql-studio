@@ -149,11 +149,24 @@ fn existing_refinement_extensions_keep_their_behavior_and_record_their_boundary(
         fn name(&self) -> &str {
             "acme.team-policy"
         }
-        fn refine(&self, _: &Snapshot, findings: &mut Vec<Finding>) {
+        fn refine_traced_in(
+            &self,
+            _: &Snapshot,
+            findings: &mut Vec<Finding>,
+            _: culprit_core::EngineAccess,
+            _: culprit_core::CheckEngines<'_>,
+        ) -> Vec<culprit_core::RefinementDecision> {
             self.0.fetch_add(1, Ordering::SeqCst);
             for finding in findings {
                 finding.caveats.push("Team policy was applied.".into());
             }
+            vec![culprit_core::RefinementDecision {
+                rule: self.name().into(),
+                finding: None,
+                outcome: culprit_core::RefinementOutcome::RuleApplied,
+                queries: vec![],
+                tables: vec![],
+            }]
         }
     }
     let calls = Arc::new(AtomicUsize::new(0));

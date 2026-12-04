@@ -1,6 +1,7 @@
 use super::predicates::is_value;
 use super::*;
 use culprit_core::Capability;
+use culprit_core::Engine;
 
 #[test]
 fn a_counter_rate_requires_its_own_valid_epoch_and_enough_observation_time() {

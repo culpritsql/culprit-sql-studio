@@ -377,8 +377,12 @@ async fn gold(
     let originals = std::iter::once(&history_original as &dyn OriginalProjection)
         .chain(native.iter().map(|capture| capture as &dyn OriginalProjection))
         .collect::<Vec<_>>();
-    ChecksSynthesizer::new(Arc::new(culprit_checks::Pipeline::builtin()), "native-serial-tvp-acceptance-1")?
-        .analyze_originals(&originals, input.recorded_at(), input.display(), vec![])
+    ChecksSynthesizer::new_in(
+        Arc::new(culprit_checks::Pipeline::builtin()),
+        "native-serial-tvp-acceptance-1",
+        std::sync::Arc::new(culprit_core::builtin_roster()),
+    )?
+    .analyze_originals(&originals, input.recorded_at(), input.display(), vec![])
 }
 fn verify_gold(
     result: &DerivedDiagnosis,

@@ -80,15 +80,19 @@ fn removed_findings_have_a_trace_to_a_retained_cause() {
                 edges.insert(decision.finding.clone().expect("a removed finding"), targets);
             }
         }
+        let admitted = crate::fixture_admission::admit_snapshot(&report.snapshot);
+        let engines = culprit_core::CheckEngines::Admitted(admitted.roster());
         for check in culprit_checks::all() {
-            let info = check.info();
+            let info = check.info_in(engines);
             let ran = report.assessments.iter().any(|a| {
                 a.check == info.id && !matches!(a.status, CheckStatus::Unavailable | CheckStatus::NotApplicable)
             });
             if !ran {
                 continue;
             }
-            for finding in check.run(&report.snapshot) {
+            for finding in
+                check.run_in(&report.snapshot, culprit_core::EngineAccess::admitted(admitted.engine()), engines.plans())
+            {
                 if retained.contains(&finding.id) {
                     continue;
                 }
@@ -240,7 +244,7 @@ fn a_plan_note_never_uses_pages_alone_as_proof_of_a_row_misestimate() {
         for q in report.snapshot.workload.iter().flat_map(|w| &w.queries) {
             let Some(plan) = &q.plan else { continue };
             if matches!(
-                culprit_plans::insights::cheap_plan_runs(plan, Some(q)),
+                crate::plan_view::inputs::cheap_plan_runs(plan, Some(q)),
                 culprit_plans::insights::CheapPlanRuns::MoreReads { .. }
             ) {
                 let note =
@@ -1427,7 +1431,8 @@ fn demo_reports_without_index_requests() -> Vec<(String, Report)> {
 
 /// Whether the statement's runs are as cheap as its plan is costed, or can't say: only then is a plan "cheap".
 fn cheap_as_measured(plan: &culprit_core::Plan, q: &culprit_core::QueryStat) -> bool {
-    use culprit_plans::insights::{CheapPlanRuns, cheap_plan_runs};
+    use crate::plan_view::inputs::cheap_plan_runs;
+    use culprit_plans::insights::CheapPlanRuns;
     matches!(cheap_plan_runs(plan, Some(q)), CheapPlanRuns::Cheap | CheapPlanRuns::Unmeasured)
 }
 
@@ -1436,7 +1441,6 @@ fn cheap_as_measured(plan: &culprit_core::Plan, q: &culprit_core::QueryStat) -> 
 /// it, or a loop's over one). Where none is, the reason given is the true one: a plan whose costs rest on a guess, or
 /// whose runs far exceed its estimate or read a whole table, is never called cheap.
 fn plan_rule_holds(name: &str, report: &Report) -> usize {
-    use culprit_plans::insights::does_real_work;
     let Some(w) = report.snapshot.workload.as_ref() else { return 0 };
     let mut read = 0;
     for q in &w.queries {
@@ -1444,15 +1448,27 @@ fn plan_rule_holds(name: &str, report: &Report) -> usize {
         read += 1;
         let guessed: Vec<u32> = plan.guesses().into_iter().map(|(id, _)| id).collect();
         for n in plan.nodes() {
-            if plan.step_share(n).is_some() {
-                assert!(does_real_work(plan) && !guessed.contains(&n.id), "{name} {}: a share for step {}", q.id, n.id);
+            if culprit_plans::insights::PlanInput::Resolved(crate::fixture_admission::admit_plan(plan))
+                .step_share(n)
+                .is_some()
+            {
+                assert!(
+                    culprit_plans::insights::PlanInput::Resolved(crate::fixture_admission::admit_plan(plan))
+                        .does_real_work()
+                        && !guessed.contains(&n.id),
+                    "{name} {}: a share for step {}",
+                    q.id,
+                    n.id
+                );
             }
         }
         let policy = crate::fixture_admission::admit_plan(plan);
         let view = culprit_plans::view::plan_view_resolved(policy);
         for (index, i) in plan.insights.iter().flat_map(|i| &i.items).enumerate() {
             let says = format!("{} {}", i.title, i.detail).contains("of this plan's work");
-            let may = plan.states_shares() && !i.nodes.iter().any(|id| guessed.contains(id));
+            let may = culprit_plans::insights::PlanInput::Resolved(crate::fixture_admission::admit_plan(plan))
+                .states_shares()
+                && !i.nodes.iter().any(|id| guessed.contains(id));
             assert!(!says || may, "{name} {}: insight {} states a share it can't: {}", q.id, i.rule, i.detail);
             assert!(view.insights[index].share.is_none() || may, "{name} {} {}", q.id, i.rule);
         }
@@ -1471,7 +1487,7 @@ fn plan_rule_holds(name: &str, report: &Report) -> usize {
         )
         .unwrap()
         .contents;
-        if !plan.states_shares() {
+        if !culprit_plans::insights::PlanInput::Resolved(crate::fixture_admission::admit_plan(plan)).states_shares() {
             assert!(!md.contains("Where the cost goes"), "{name} {}: the export puts a share on a step", q.id);
             let costs = md
                 .lines()
@@ -1496,7 +1512,13 @@ fn plan_rule_holds(name: &str, report: &Report) -> usize {
             let rest = &rest[..rest[1..].find("Query `").map_or(rest.len(), |i| i + 1)];
             let Some(line) = rest.lines().find(|l| l.starts_with("Plan:")) else { continue };
             if line.contains("of estimated cost)") {
-                assert!(does_real_work(plan) && plan.guess(node).is_none(), "{name} {}: {line}", f.id);
+                assert!(
+                    culprit_plans::insights::PlanInput::Resolved(crate::fixture_admission::admit_plan(plan))
+                        .does_real_work()
+                        && plan.guess(node).is_none(),
+                    "{name} {}: {line}",
+                    f.id
+                );
             }
             if line.contains("is cheap") {
                 assert!(!plan.has_guess() && cheap_as_measured(plan, q), "{name} {}: {line}", f.id);
@@ -1532,7 +1554,7 @@ fn a_plan_reading_states_a_share_only_where_the_plan_supports_one() {
 // (the plan's note, a step's reason, a brief's Plan line, the exports) says it from the same place.
 #[test]
 fn a_whole_table_read_is_said_only_where_it_can_matter() {
-    use culprit_plans::insights::{PlanInput, does_real_work, whole_read_matters_in};
+    use culprit_plans::insights::{PlanInput, whole_read_matters_in};
     let mut trivial = 0;
     let mut notes = 0;
     for (name, report) in demo_reports() {
@@ -1545,7 +1567,11 @@ fn a_whole_table_read_is_said_only_where_it_can_matter() {
             let input = PlanInput::Resolved(view);
             let matters: Vec<&culprit_core::PlanNode> =
                 plan.nodes().into_iter().filter(|n| whole_read_matters_in(input, n)).collect();
-            if plan.weighed() && !does_real_work(plan) && matters.is_empty() {
+            if plan.weighed()
+                && !culprit_plans::insights::PlanInput::Resolved(crate::fixture_admission::admit_plan(plan))
+                    .does_real_work()
+                && matters.is_empty()
+            {
                 trivial += plan.nodes().iter().any(|n| n.reads_table_whole()) as usize;
             }
             let mut said: Vec<String> = [Some(&workload), None]
@@ -2042,7 +2068,9 @@ fn an_upsert_is_said_to_insert_or_update() {
 #[test]
 fn a_mariadb_slow_log_in_a_table_says_what_it_does_to_lock_time() {
     for (name, report) in demo_reports() {
-        if !report.snapshot.server.product_descriptor().is_some_and(|product| product.id == "mariadb") {
+        let roster = culprit_core::builtin_roster();
+        let admitted = culprit_core::ResolvedSnapshot::resolve(&report.snapshot, &roster).unwrap();
+        if !admitted.server().product_descriptor().is_some_and(|product| product.id == "mariadb") {
             continue;
         }
         for f in &report.findings {

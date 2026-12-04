@@ -94,15 +94,9 @@ pub fn with_plan<R>(
     let Some(query) = query else {
         return project(plan_roster.open(plan).unwrap(), None);
     };
-    let mut snapshot: Snapshot = serde_json::from_str(match plan.engine {
-        Engine::Mssql => include_str!("../../../../fixtures/mssql-demo.json"),
-        Engine::Postgres => include_str!("../../../../fixtures/postgres-demo.json"),
-        Engine::Yugabyte => include_str!("../../../../fixtures/yugabyte-demo.json"),
-        Engine::Mysql => include_str!("../../../../fixtures/mysql-demo.json"),
-        Engine::Clickhouse => include_str!("../../../../fixtures/clickhouse-demo.json"),
-        Engine::Sqlite => include_str!("../../../../fixtures/sqlite-demo.json"),
-    })
-    .unwrap();
+    let file = format!("{}-demo.json", culprit_core::wire_name(&plan.engine));
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures").join(file);
+    let mut snapshot: Snapshot = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     let mut query = query.clone();
     query.plan = Some(plan.clone());
     snapshot.workload.as_mut().unwrap().queries = vec![query];
@@ -111,6 +105,11 @@ pub fn with_plan<R>(
     let view = plan_roster.open(row.plan.as_ref().unwrap()).unwrap();
     let workload = culprit_plans::insights::WorkloadPlan::open(view, snapshot, row).unwrap();
     project(view, Some(&workload))
+}
+
+#[cfg(test)]
+pub fn cheap_plan_runs(plan: &Plan, query: Option<&QueryStat>) -> culprit_plans::insights::CheapPlanRuns {
+    with_plan(plan, query, culprit_plans::insights::cheap_plan_runs_in)
 }
 
 pub fn plan_view(plan: &Plan, query: Option<&QueryStat>) -> culprit_core::plan_view::PlanView {

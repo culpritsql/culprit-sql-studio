@@ -47,10 +47,10 @@ pub async fn snapshot(
     // What the sources could read, starting from what the probe found (`culprit_core::Coverage`).
     let mut coverage = Coverage::with(std::mem::take(&mut server.capabilities), std::mem::take(&mut server.missing));
     if options.collect_shared_resources {
-        coverage.shared_resource_details_unavailable(Engine::Mysql);
+        coverage.shared_resource_details_unavailable_in(&Engine::Mysql.to_string());
     }
     if options.collect_request_memory {
-        coverage.request_memory_unavailable(Engine::Mysql);
+        coverage.request_memory_unavailable_in(&Engine::Mysql.to_string());
     }
 
     let mut source_waits = Vec::new();

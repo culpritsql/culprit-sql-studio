@@ -42,15 +42,6 @@ impl ChecksSynthesizer {
     /// `primary` selects the output family; context keeps its own identity and clocks. This method performs no
     /// warehouse, recovery or source reads: callers retain their existing cumulative read budget and cancellation.
     /// Saved Gold wording is English; `recorded_at`, display metadata and the constructor's rules policy are explicit.
-    pub fn synthesize_captures(
-        &self,
-        primary: &EvidenceCapture,
-        context: &[&EvidenceCapture],
-        recorded_at: &str,
-        display: &DerivedDisplayContext,
-    ) -> Result<DerivedDiagnosis> {
-        self.synthesize_captures_impl(primary, context, recorded_at, display, None)
-    }
     pub fn synthesize_captures_in(
         &self,
         primary: &EvidenceCapture,
@@ -58,16 +49,6 @@ impl ChecksSynthesizer {
         recorded_at: &str,
         display: &DerivedDisplayContext,
         roster: &Roster,
-    ) -> Result<DerivedDiagnosis> {
-        self.synthesize_captures_impl(primary, context, recorded_at, display, Some(roster))
-    }
-    fn synthesize_captures_impl(
-        &self,
-        primary: &EvidenceCapture,
-        context: &[&EvidenceCapture],
-        recorded_at: &str,
-        display: &DerivedDisplayContext,
-        roster: Option<&Roster>,
     ) -> Result<DerivedDiagnosis> {
         if context.len() >= MAX_DERIVED_CAPTURES {
             return Err(capacity());
@@ -77,10 +58,7 @@ impl ChecksSynthesizer {
             .map(EvidenceCapture::verified_original)
             .collect::<Result<Vec<_>>>()?;
         let borrowed = originals.iter().map(|original| original as &dyn OriginalProjection).collect::<Vec<_>>();
-        match roster {
-            Some(roster) => self.analyze_originals_in(&borrowed, recorded_at, display, vec![], roster),
-            None => self.analyze_originals(&borrowed, recorded_at, display, vec![]),
-        }
+        self.analyze_originals_in(&borrowed, recorded_at, display, vec![], roster)
     }
     pub fn analyzer(&self) -> ComponentVersion {
         Self::builtin_analyzer()
@@ -98,18 +76,6 @@ impl ChecksSynthesizer {
             option_env!("CULPRIT_BUILD_REVISION").or(option_env!("GITHUB_SHA")),
         )
     }
-    pub fn analyze_originals(
-        &self,
-        originals: &[&dyn OriginalProjection],
-        recorded_at: &str,
-        display: &DerivedDisplayContext,
-        context_issues: Vec<DerivedContextIssue>,
-    ) -> Result<DerivedDiagnosis> {
-        // One wording owner serves both authenticated intake adapters and restores the caller's locale.
-        culprit_core::i18n::scope("en", || {
-            self.project_originals(originals, recorded_at, display, context_issues, None)
-        })
-    }
     pub fn analyze_originals_in(
         &self,
         originals: &[&dyn OriginalProjection],
@@ -119,7 +85,7 @@ impl ChecksSynthesizer {
         roster: &Roster,
     ) -> Result<DerivedDiagnosis> {
         culprit_core::i18n::scope("en", || {
-            self.project_originals(originals, recorded_at, display, context_issues, Some(roster))
+            self.project_originals(originals, recorded_at, display, context_issues, roster)
         })
     }
 
@@ -129,7 +95,7 @@ impl ChecksSynthesizer {
         recorded_at: &str,
         display: &DerivedDisplayContext,
         context_issues: Vec<DerivedContextIssue>,
-        roster: Option<&Roster>,
+        roster: &Roster,
     ) -> Result<DerivedDiagnosis> {
         let primary = *originals.first().ok_or_else(|| locate_error!(invalid()))?;
         if !display.is_valid()
@@ -146,17 +112,15 @@ impl ChecksSynthesizer {
         }
         let mut description = description(originals, recorded_at, self.analyzer(), &self.rules_version, display)?;
         description.context_issues = context_issues;
-        if let Some(roster) = roster {
-            if matches!(primary.source().observation, SourceObservation::Diagnostics(_)) {
-                incidents::validate_contributing_originals(primary, originals)?;
-            }
-            let mut owners = culprit_evidence::original_projection::OriginalOwners::default();
-            for original in originals {
-                owners.include(original.source(), original.records().iter().map(|row| row.row()))?;
-            }
-            owners.admit(roster)?;
+        if matches!(primary.source().observation, SourceObservation::Diagnostics(_)) {
+            incidents::validate_contributing_originals(primary, originals)?;
         }
-        let engine = RetainedAccess::resolve(roster, primary.source().target.engine())?;
+        let mut owners = culprit_evidence::original_projection::OriginalOwners::default();
+        for original in originals {
+            owners.include(original.source(), original.records().iter().map(|row| row.row()))?;
+        }
+        owners.admit(roster)?;
+        let engine = RetainedAccess::resolve(Some(roster), primary.source().target.engine())?;
         let standalone_catalog = if catalog_findings::supports(primary) {
             Some(catalog_findings::analyze(primary, originals, &self.pipeline, engine)?)
         } else {
@@ -243,10 +207,7 @@ impl ChecksSynthesizer {
             description.finding_evaluations = projected.evaluations;
             description.output_coverage.findings = DerivedOutputCoverage::Evaluated;
         }
-        output.changes = match engine.owner() {
-            Some(_) => changes.project_in(&description, &self.pipeline, engine, &mut budget)?,
-            None => changes.project(&description, &self.pipeline, &mut budget)?,
-        };
+        output.changes = changes.project_in(&description, &self.pipeline, engine, &mut budget)?;
         if let Some(comparison) = replication {
             output.changes.extend(comparison.project(&description, engine, &mut budget)?);
         }

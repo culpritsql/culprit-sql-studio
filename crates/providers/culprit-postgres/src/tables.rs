@@ -290,8 +290,11 @@ mod tests {
         let index_scan = &plan.root.children[0];
         assert!(index_scan.props[culprit_core::GUESSED_SELECTIVITY].contains("10 values for ANY"));
         assert!(plan.root.facts().selectivity_guess.is_some());
-        assert_eq!(plan.step_share(index_scan), None);
-        assert_eq!(plan.step_share(&plan.root), None);
+        let roster = culprit_core::builtin_roster();
+        let view = culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap();
+        let admitted = culprit_plans::insights::PlanInput::Resolved(view);
+        assert_eq!(admitted.step_share(index_scan), None);
+        assert_eq!(admitted.step_share(&plan.root), None);
         // An equality on a parameter is estimated from statistics: no mark.
         let json = r#"[{"Plan": {"Node Type": "Index Scan", "Relation Name": "apps", "Schema": "public",
             "Index Name": "PK_apps", "Total Cost": 8.3, "Plan Rows": 1, "Index Cond": "((id)::text = $1)"}}]"#;

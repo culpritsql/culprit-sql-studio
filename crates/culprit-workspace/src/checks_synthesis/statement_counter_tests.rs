@@ -84,19 +84,23 @@ async fn seal_original(source: CollectionDescription, records: Vec<TelemetryReco
 }
 
 fn project(capture: &EvidenceCapture) -> DerivedDiagnosis {
-    ChecksSynthesizer::new(Arc::new(culprit_checks::Pipeline::builtin()), "controlled-counter-assessment-1")
-        .unwrap()
-        .synthesize_captures(
-            capture,
-            &[],
-            "2020-01-01T12:02:00Z",
-            &DerivedDisplayContext {
-                connection_alias: "Approved counter alias".into(),
-                environment: None,
-                database_name: None,
-            },
-        )
-        .unwrap()
+    ChecksSynthesizer::new_in(
+        Arc::new(culprit_checks::Pipeline::builtin()),
+        "controlled-counter-assessment-1",
+        std::sync::Arc::new(culprit_core::builtin_roster()),
+    )
+    .unwrap()
+    .synthesize_captures(
+        capture,
+        &[],
+        "2020-01-01T12:02:00Z",
+        &DerivedDisplayContext {
+            connection_alias: "Approved counter alias".into(),
+            environment: None,
+            database_name: None,
+        },
+    )
+    .unwrap()
 }
 fn assessment(output: &DerivedDiagnosis) -> &DerivedFindingAssessment {
     assert_eq!(output.description.finding_evaluations.assessment_count, 1);
@@ -197,9 +201,12 @@ async fn automatic_completed_counter_capture_seals_its_assessment_through_the_ex
         synthesis::{AutomaticSynthesis, SynthesisTurn},
     };
     use culprit_core::limits::OperationGuard;
-    let policy =
-        ChecksSynthesizer::new(Arc::new(culprit_checks::Pipeline::builtin()), "automatic-counter-assessment-1")
-            .unwrap();
+    let policy = ChecksSynthesizer::new_in(
+        Arc::new(culprit_checks::Pipeline::builtin()),
+        "automatic-counter-assessment-1",
+        std::sync::Arc::new(culprit_core::builtin_roster()),
+    )
+    .unwrap();
     let automatic = AutomaticSynthesis::new(Arc::new(policy), CompletedCaptureBudget::default()).unwrap();
     let (source, records) = evidence(true, "4");
     let mut fixture = Box::pin(LocalCaptureFixture::with_automatic_synthesis(source, records, &automatic)).await;
@@ -370,19 +377,23 @@ async fn seal_stream(
 }
 
 fn project_with_context(primary: &EvidenceCapture, context: &[&EvidenceCapture]) -> DerivedDiagnosis {
-    ChecksSynthesizer::new(Arc::new(culprit_checks::Pipeline::builtin()), "controlled-counter-definitions-1")
-        .unwrap()
-        .synthesize_captures(
-            primary,
-            context,
-            "2020-01-01T12:05:00Z",
-            &DerivedDisplayContext {
-                connection_alias: "Approved counter alias".into(),
-                environment: None,
-                database_name: None,
-            },
-        )
-        .unwrap()
+    ChecksSynthesizer::new_in(
+        Arc::new(culprit_checks::Pipeline::builtin()),
+        "controlled-counter-definitions-1",
+        std::sync::Arc::new(culprit_core::builtin_roster()),
+    )
+    .unwrap()
+    .synthesize_captures(
+        primary,
+        context,
+        "2020-01-01T12:05:00Z",
+        &DerivedDisplayContext {
+            connection_alias: "Approved counter alias".into(),
+            environment: None,
+            database_name: None,
+        },
+    )
+    .unwrap()
 }
 
 #[tokio::test]
@@ -680,9 +691,12 @@ async fn automatic_synthesis_selects_retained_same_owner_definitions_and_publish
     };
     use culprit_core::limits::OperationGuard;
 
-    let policy =
-        ChecksSynthesizer::new(Arc::new(culprit_checks::Pipeline::builtin()), "automatic-pg-counter-findings-1")
-            .unwrap();
+    let policy = ChecksSynthesizer::new_in(
+        Arc::new(culprit_checks::Pipeline::builtin()),
+        "automatic-pg-counter-findings-1",
+        std::sync::Arc::new(culprit_core::builtin_roster()),
+    )
+    .unwrap();
     let automatic = AutomaticSynthesis::new(Arc::new(policy), CompletedCaptureBudget::default()).unwrap();
 
     let (mut counter_source, _) = evidence(true, "1");

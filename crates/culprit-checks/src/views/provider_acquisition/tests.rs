@@ -11,7 +11,8 @@ fn summary(separate: bool, complete: bool) -> ProviderAcquisitionSummary {
         context.complete_reader_coverage();
     }
     let reader = context.reader(Engine::Postgres);
-    let metrics = ReadMetricsRecorder::new(Engine::Postgres);
+    let metrics =
+        ReadMetricsRecorder::with_grammar(culprit_core::builtin_roster().require(&Engine::Postgres).unwrap().grammar());
     let id = metrics.begin("SELECT 'private-source-canary'");
     metrics.finish(
         id.as_deref(),
@@ -21,7 +22,13 @@ fn summary(separate: bool, complete: bool) -> ProviderAcquisitionSummary {
     );
     reader.checkpoint(3, metrics.snapshot());
     if separate {
-        reader.setup_checkpoint(1, ReadMetricsRecorder::new(Engine::Postgres).snapshot());
+        reader.setup_checkpoint(
+            1,
+            ReadMetricsRecorder::with_grammar(
+                culprit_core::builtin_roster().require(&Engine::Postgres).unwrap().grammar(),
+            )
+            .snapshot(),
+        );
     } else {
         reader.setup_included();
     }

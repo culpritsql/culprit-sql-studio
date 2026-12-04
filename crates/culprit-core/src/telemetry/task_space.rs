@@ -174,10 +174,6 @@ impl TaskSpaceObservation {
                 .is_none_or(|identity| identity.is_valid() && self.statement_identity.is_some())
     }
 
-    pub fn redact(&mut self, engine: crate::Engine) {
-        self.redact_for_grammar(engine.grammar());
-    }
-
     pub(crate) fn redact_for_grammar(&mut self, grammar: &crate::dialect::GrammarProfile) {
         if let Some(request) = &mut self.request {
             request.redact_for_grammar(grammar);

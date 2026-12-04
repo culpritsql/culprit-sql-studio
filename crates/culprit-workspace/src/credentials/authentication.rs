@@ -65,15 +65,19 @@ impl AuthenticationRegistry {
             AuthenticationAdapter::Azure(provider) => provider.credential_in(connection, secrets).await,
             #[cfg(feature = "auth-aws")]
             AuthenticationAdapter::Aws(provider) => provider.credential_in(connection).await,
-            AuthenticationAdapter::Extension(provider) => provider.credential(connection.wire(), secrets).await,
+            AuthenticationAdapter::Extension(provider) => provider.credential(connection, secrets).await,
         }
     }
 }
 
 #[async_trait::async_trait]
 impl AuthenticationService for AuthenticationRegistry {
-    async fn credential(&self, connection: &ConnectionSpec, secrets: &dyn SecretStore) -> Result<DatabaseCredential> {
-        self.select(connection.auth)?.adapter().credential(connection, secrets).await
+    async fn credential(
+        &self,
+        connection: ResolvedConnection<'_>,
+        secrets: &dyn SecretStore,
+    ) -> Result<DatabaseCredential> {
+        self.credential_in(connection, secrets).await
     }
     fn set_sign_in_handler(&self, handler: Option<SignInHandler>) {
         for provider in &self.0 {

@@ -1,4 +1,5 @@
 use super::*;
+use crate::Engine;
 use crate::{DatabaseIdentity, telemetry::*};
 
 const NATIVE_SOURCE: &str = "native-statements";

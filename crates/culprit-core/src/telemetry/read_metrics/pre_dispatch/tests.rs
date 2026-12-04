@@ -13,7 +13,10 @@ fn failed_roster(count: usize) -> ReadWorkMetrics {
         attempt.phase(ReadConnectionStage::Transport, None).finish(failure());
         acquire.finish(failure());
     }
-    let mut metrics = ReadMetricsRecorder::new(crate::Engine::Mssql).snapshot().unwrap();
+    let mut metrics =
+        ReadMetricsRecorder::with_grammar(crate::builtin_roster().require(&crate::Engine::Mssql).unwrap().grammar())
+            .snapshot()
+            .unwrap();
     metrics.connection_work = recorder.snapshot().map(Box::new);
     metrics
 }
@@ -157,7 +160,8 @@ fn any_dispatched_active_or_untracked_read_work_withholds_the_proof() {
     let mut untracked = failed_roster(1);
     untracked.untracked_tasks = 1;
     assert!(!untracked.proves_pre_dispatch_connection_failure(SourceWorkState::Quiescent));
-    let recorder = ReadMetricsRecorder::new(crate::Engine::Mssql);
+    let recorder =
+        ReadMetricsRecorder::with_grammar(crate::builtin_roster().require(&crate::Engine::Mssql).unwrap().grammar());
     let template = recorder.begin("SELECT /* culprit */ 1");
     recorder.finish(
         template.as_deref(),
@@ -241,7 +245,10 @@ fn unavailable_native_work_must_not_hide_intervals_qualification_or_another_unkn
     assert!(metrics.is_valid());
     assert!(!metrics.proves_pre_dispatch_connection_failure(SourceWorkState::Quiescent));
 
-    let empty = ReadMetricsRecorder::new(crate::Engine::Mssql).snapshot().unwrap();
+    let empty =
+        ReadMetricsRecorder::with_grammar(crate::builtin_roster().require(&crate::Engine::Mssql).unwrap().grammar())
+            .snapshot()
+            .unwrap();
     let phase =
         || ReadPhaseAccounting { queries: 0, metrics: Box::new(empty.clone()), session_setup: Box::new(empty.clone()) };
     let crate::telemetry::NativeSessionReadWork::Engine(crate::facts::EngineFact::Mssql(

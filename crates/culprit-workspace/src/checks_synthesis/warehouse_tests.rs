@@ -43,8 +43,16 @@ fn display() -> DerivedDisplayContext {
     }
 }
 fn policy(many: bool) -> ChecksSynthesizer {
-    let pipeline = culprit_checks::Pipeline::builtin().with_check(Arc::new(CaptureFinding { many }));
-    ChecksSynthesizer::new(Arc::new(pipeline), "warehouse-controlled-rules-1").unwrap()
+    let pipeline = culprit_checks::Pipeline::builtin().with_check_in(
+        Arc::new(CaptureFinding { many }),
+        culprit_core::CheckEngines::Admitted(crate::fixture_admission::fixture_roster()),
+    );
+    ChecksSynthesizer::new_in(
+        Arc::new(pipeline),
+        "warehouse-controlled-rules-1",
+        std::sync::Arc::new(culprit_core::builtin_roster()),
+    )
+    .unwrap()
 }
 
 // Delegation changes only observation/omission timing. Encoding, namespace, proofs, decoder and EOF stay real.
@@ -276,7 +284,14 @@ async fn explicit_policy_rejects_duplicate_originals_bad_metadata_and_output_ove
     let warehouse = Warehouse::open(ReadOnlyFixture::capture(source, rows).await, false).await;
     let capture = warehouse.read(QUERY_FAMILIES).await;
     let before = warehouse.work();
-    assert!(ChecksSynthesizer::new(Arc::new(culprit_checks::Pipeline::builtin()), "\n").is_err());
+    assert!(
+        ChecksSynthesizer::new_in(
+            Arc::new(culprit_checks::Pipeline::builtin()),
+            "\n",
+            std::sync::Arc::new(culprit_core::builtin_roster())
+        )
+        .is_err()
+    );
     let policy = policy(false);
     assert!(policy.synthesize_captures(&capture, &[&capture], RECORDED_AT, &display()).is_err());
     assert!(policy.synthesize_captures(&capture, &[], "unknown-time", &display()).is_err());

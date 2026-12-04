@@ -155,20 +155,20 @@ Sessions: SQLite has no server, so no sessions to list. | -"
 
 #[test]
 fn plans() {
-    let fixture_roster = culprit_core::Roster::new([culprit_core::Engine::Sqlite]).unwrap();
     use crate::plan::explain;
-    use culprit_plans::sqlite::{parse_text, plan_from_rows_for_grammar};
+    use culprit_plans::sqlite::{parse_text_in, plan_from_rows_for_grammar};
     let conn = Connection::open_in_memory().unwrap();
     conn.execute_batch("CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT)").unwrap();
     let roster = culprit_core::builtin_roster();
-    let grammar = roster.resolve(&culprit_core::Engine::Sqlite).unwrap().grammar();
+    let owner = roster.require(&culprit_core::Engine::Sqlite).unwrap();
+    let grammar = owner.grammar();
     let plan = explain(&conn, "SELECT name FROM t WHERE id = ?", grammar).unwrap();
     let reason = "Planned without parameter values: with statistics that hold value distributions, the chosen index \
                   can depend on them.";
     assert_eq!(plan.facts.generic_plan_reason.as_deref(), Some(reason));
     assert_eq!(plan.props.get("Generic Plan").map(String::as_str), Some(reason));
 
-    let text = |t: &str| said(&parse_text(t).unwrap_err());
+    let text = |t: &str| said(&parse_text_in(t, owner.plan_policy()).unwrap_err());
     assert_eq!(text("QUERY PLAN\nSCAN t"), "Line 2 isn't a plan step");
     assert_eq!(text("QUERY PLAN\n   |--SCAN t"), "Line 2 skips a parent level");
     assert_eq!(text("1|0|0"), "A SQLite plan row must be id|parent|notused|detail");
@@ -178,14 +178,7 @@ fn plans() {
 
     let rows = |rows: &[(i64, i64, &str)]| {
         let rows: Vec<(i64, i64, String)> = rows.iter().map(|(a, b, c)| (*a, *b, c.to_string())).collect();
-        said(
-            &plan_from_rows_for_grammar(
-                "",
-                &rows,
-                fixture_roster.require(&culprit_core::Engine::Sqlite).unwrap().grammar(),
-            )
-            .unwrap_err(),
-        )
+        said(&plan_from_rows_for_grammar("", &rows, grammar).unwrap_err())
     };
     assert_eq!(rows(&[(0, 0, "SCAN t")]), "SQLite plan step IDs must be unique positive 32-bit integers");
     assert_eq!(rows(&[(1, 5, "SCAN t")]), "The SQLite plan references a missing parent step");
@@ -194,14 +187,7 @@ fn plans() {
     assert_eq!(rows(&deep), "The SQLite plan exceeds 32 nested steps");
     let wide: Vec<(i64, i64, String)> = (1..=10_001).map(|i| (i, 0, "SCAN t".to_string())).collect();
     assert_eq!(
-        said(
-            &plan_from_rows_for_grammar(
-                "",
-                &wide,
-                fixture_roster.require(&culprit_core::Engine::Sqlite).unwrap().grammar()
-            )
-            .unwrap_err()
-        ),
+        said(&plan_from_rows_for_grammar("", &wide, grammar).unwrap_err()),
         "The SQLite plan exceeds 10000 steps"
     );
 }

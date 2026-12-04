@@ -209,10 +209,13 @@ mod preview_tests {
     fn preview_checks_structure_and_admission_before_tls_wording() {
         let home = std::env::temp_dir();
         let roster = Arc::new(Roster::new([Engine::Sqlite]).unwrap());
-        let ws = culprit_workspace::Workspace::open_in(home, roster);
+        let ws = culprit_workspace::Workspace::open_in(&home, roster);
         for ssh in [false, true] {
             for malformed in ["postgres://", "postgres://fixture.invalid:bad/shop"] {
-                let expected = culprit_workspace::parse_connection(malformed, None).err().unwrap();
+                let expected = culprit_workspace::Workspace::open_in(&home, Arc::new(culprit_core::builtin_roster()))
+                    .parse_connection_in(malformed, None, false)
+                    .err()
+                    .unwrap();
                 let actual = preview_connection(&ws, malformed, None, ssh).err().unwrap();
                 assert_eq!(
                     (actual.code, actual.message, actual.hint),

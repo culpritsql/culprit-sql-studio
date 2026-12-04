@@ -16,20 +16,16 @@ pub(super) use culprit_synthesis::checks_synthesis::{evaluation, incidents, quer
 
 pub struct ChecksSynthesizer {
     inner: culprit_synthesis::ChecksSynthesizer,
-    roster: Option<Arc<Roster>>,
+    roster: Arc<Roster>,
 }
 
 impl ChecksSynthesizer {
-    pub fn new(pipeline: Arc<culprit_checks::Pipeline>, rules_version: impl Into<String>) -> Result<Self> {
-        Ok(Self { inner: culprit_synthesis::ChecksSynthesizer::new(pipeline, rules_version)?, roster: None })
-    }
-
     pub fn new_in(
         pipeline: Arc<culprit_checks::Pipeline>,
         rules_version: impl Into<String>,
         roster: Arc<Roster>,
     ) -> Result<Self> {
-        Ok(Self { inner: culprit_synthesis::ChecksSynthesizer::new(pipeline, rules_version)?, roster: Some(roster) })
+        Ok(Self { inner: culprit_synthesis::ChecksSynthesizer::new(pipeline, rules_version)?, roster })
     }
 
     pub fn synthesize_captures(
@@ -39,10 +35,7 @@ impl ChecksSynthesizer {
         recorded_at: &str,
         display: &DerivedDisplayContext,
     ) -> Result<DerivedDiagnosis> {
-        match &self.roster {
-            Some(roster) => self.inner.synthesize_captures_in(primary, context, recorded_at, display, roster),
-            None => self.inner.synthesize_captures(primary, context, recorded_at, display),
-        }
+        self.inner.synthesize_captures_in(primary, context, recorded_at, display, &self.roster)
     }
 
     pub fn analyze_originals(
@@ -52,10 +45,7 @@ impl ChecksSynthesizer {
         display: &DerivedDisplayContext,
         context_issues: Vec<DerivedContextIssue>,
     ) -> Result<DerivedDiagnosis> {
-        match &self.roster {
-            Some(roster) => self.inner.analyze_originals_in(originals, recorded_at, display, context_issues, roster),
-            None => self.inner.analyze_originals(originals, recorded_at, display, context_issues),
-        }
+        self.inner.analyze_originals_in(originals, recorded_at, display, context_issues, &self.roster)
     }
 
     pub fn analyzer(&self) -> ComponentVersion {

@@ -92,8 +92,14 @@ fn foreign_indexed_views_leave_the_root_coverage_unchanged() {
             "fixture-indexed-views"
         }
 
-        fn prepare_in(&self, snapshot: &mut Snapshot, _: culprit_core::EngineAccess) {
+        fn prepare_in_roster(
+            &self,
+            snapshot: &mut Snapshot,
+            _: culprit_core::EngineAccess,
+            _: &culprit_core::Roster,
+        ) -> culprit_core::Result<()> {
             culprit_core::facts::mssql::set_indexed_views(snapshot, Some(Box::new(self.0.clone())));
+            Ok(())
         }
     }
 

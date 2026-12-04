@@ -116,16 +116,22 @@ impl culprit_checks::pipeline::Prepare for GlobalWitness {
     fn name(&self) -> &str {
         "native global settings original witness"
     }
-    fn prepare_in(&self, snapshot: &mut Snapshot, _engine: culprit_core::EngineAccess) {
+    fn prepare_in_roster(
+        &self,
+        snapshot: &mut Snapshot,
+        _engine: culprit_core::EngineAccess,
+        _: &culprit_core::Roster,
+    ) -> culprit_core::Result<()> {
         assert!(snapshot.workload.is_none() && culprit_core::facts::postgres::settings_read(snapshot).is_none());
         assert!(snapshot.server.capabilities.is_empty());
         assert!(snapshot.server.cloud.is_none() && snapshot.server.platform.is_none());
         assert_eq!(snapshot.setting("performance_schema").unwrap().value, "OFF");
         assert_eq!(
-            snapshot.server.product_descriptor().is_some_and(|product| product.id == "mariadb"),
+            _engine.profile().product(&snapshot.server.product).is_some_and(|product| product.id == "mariadb"),
             self.format == NativeSettingsFormat::MariaDbGlobalVariables
         );
         self.entered.store(true, Ordering::SeqCst);
+        Ok(())
     }
 }
 #[tokio::test]
@@ -135,11 +141,18 @@ async fn shared_prepare_pipeline_and_plugin_remain_the_only_settings_analysis_ow
         let entered = Arc::new(AtomicBool::new(false));
         let pipeline = culprit_checks::Pipeline::builtin()
             .with_prepare(Arc::new(GlobalWitness { format, entered: entered.clone() }))
-            .with_check(Arc::new(super::super::test_support::CaptureFinding { many: false }));
-        let output = ChecksSynthesizer::new(Arc::new(pipeline), "global-settings-installed-rules")
-            .unwrap()
-            .synthesize_captures(&capture, &[], RECORDED_AT, &display())
-            .unwrap();
+            .with_check_in(
+                Arc::new(super::super::test_support::CaptureFinding { many: false }),
+                culprit_core::CheckEngines::Admitted(crate::fixture_admission::fixture_roster()),
+            );
+        let output = ChecksSynthesizer::new_in(
+            Arc::new(pipeline),
+            "global-settings-installed-rules",
+            std::sync::Arc::new(culprit_core::builtin_roster()),
+        )
+        .unwrap()
+        .synthesize_captures(&capture, &[], RECORDED_AT, &display())
+        .unwrap();
         assert!(entered.load(Ordering::SeqCst));
         assert!(setting(&output, "performance_schema").is_some());
         assert!(output.findings.iter().any(|row| row.finding.check == "controlled-capture"));

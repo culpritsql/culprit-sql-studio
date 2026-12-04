@@ -745,12 +745,12 @@ impl Out {
         let brief = culprit_workspace::agent_brief_in(admitted, finding)?;
         let report = admitted.wire();
         if self.format == Format::Json {
-            let queries: Vec<Value> = finding
+            let queries = finding
                 .queries
                 .iter()
                 .filter_map(|r| report.snapshot.workload.as_ref()?.query(&r.id))
-                .map(|q| query_json(report, q))
-                .collect();
+                .map(|q| query_json_in(admitted, q))
+                .collect::<culprit_core::Result<Vec<_>>>()?;
             self.json(&json!({ "finding": finding, "queries": queries, "brief": brief }));
         } else {
             print!("{brief}");
@@ -758,14 +758,21 @@ impl Out {
         Ok(())
     }
 
-    pub fn top(&self, report: &Report, by: TopBy, limit: usize) {
+    pub fn top_in(
+        &self,
+        admitted: &culprit_core::ResolvedReport<'_>,
+        by: TopBy,
+        limit: usize,
+    ) -> culprit_core::Result<()> {
+        let report = admitted.wire();
         let Some(w) = &report.snapshot.workload else {
             let why = report.summary.no_workload.clone().unwrap_or_else(|| t!("cli.top.no_history"));
             if self.format == Format::Json {
-                return self.json(&json!({ "queries": [], "note": why }));
+                self.json(&json!({ "queries": [], "note": why }));
+                return Ok(());
             }
             println!("{why}");
-            return;
+            return Ok(());
         };
         let mut queries: Vec<&QueryStat> = w.queries.iter().collect();
         let key = |q: &QueryStat| match by {
@@ -778,8 +785,9 @@ impl Out {
         queries.sort_by(|a, b| key(b).total_cmp(&key(a)));
         queries.truncate(limit);
         if self.format == Format::Json {
-            let list: Vec<Value> = queries.iter().map(|q| query_json(report, q)).collect();
-            return self.json(&json!({ "source": w.source, "window_hours": w.measurement_hours(), "queries": list }));
+            let list = queries.iter().map(|q| query_json_in(admitted, q)).collect::<culprit_core::Result<Vec<_>>>()?;
+            self.json(&json!({ "source": w.source, "window_hours": w.measurement_hours(), "queries": list }));
+            return Ok(());
         }
         // Under 20 hours of history, runs per day would be an extrapolation: show the runs counted, and over what.
         let short_window = w.measurement_hours() < 20.0;
@@ -814,6 +822,7 @@ impl Out {
                 short
             );
         }
+        Ok(())
     }
 
     pub fn sources(&self, engines: &[(culprit_core::ResolvedEngine, &[culprit_core::Source])]) {
@@ -862,11 +871,17 @@ impl Out {
     }
 }
 
-pub(super) fn query_json(report: &Report, q: &QueryStat) -> Value {
+fn query_json_in(admitted: &culprit_core::ResolvedReport<'_>, q: &QueryStat) -> culprit_core::Result<Value> {
+    let report = admitted.wire();
     let w = report.snapshot.workload.as_ref();
-    let hot = q.plan.as_ref().and_then(|p| {
-        use culprit_plans::view::{StepShare, hottest_step};
-        let (n, share) = hottest_step(p)?;
+    let view = q
+        .plan
+        .as_ref()
+        .map(|plan| culprit_core::engines::PlanView::resolve(plan, admitted.snapshot().roster()))
+        .transpose()?;
+    let hot = view.and_then(|view| {
+        use culprit_plans::view::{StepShare, hottest_step_in};
+        let (n, share) = hottest_step_in(view)?;
         let mut operator = json!({
             "op": n.op,
             "object": n.object,
@@ -874,7 +889,7 @@ pub(super) fn query_json(report: &Report, q: &QueryStat) -> Value {
             "predicate": n.predicate,
             "cost_share": match share {
                 StepShare::EstimatedCost(cost) => Some(cost),
-                StepShare::MeasuredTime { .. } => p.step_share(n),
+                StepShare::MeasuredTime { .. } => culprit_plans::insights::PlanInput::Resolved(view).step_share(n),
             },
             "warnings": n.warnings,
         });
@@ -883,7 +898,7 @@ pub(super) fn query_json(report: &Report, q: &QueryStat) -> Value {
         }
         Some(operator)
     });
-    json!({
+    Ok(json!({
         "id": q.id,
         "text": q.text,
         "object_name": q.object_name,
@@ -934,7 +949,7 @@ pub(super) fn query_json(report: &Report, q: &QueryStat) -> Value {
         "trend_mean_ms": q.trend.as_ref().map(|t| {
             (0..t.time_ms.len()).map(|i| t.mean_ms(i).map(|m| (m * 100.0).round() / 100.0)).collect::<Vec<_>>()
         }),
-    })
+    }))
 }
 
 pub(super) fn compact_report_in(report: &Report, path: &Path, profile: &culprit_core::Profile) -> Value {

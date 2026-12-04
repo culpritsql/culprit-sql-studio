@@ -102,10 +102,11 @@ PLAN_ENTRIES = {
     "insights/statistics.rs": {"stale_index_statistics_in": "insights::stale_index_statistics_in"},
     "insights/conversions.rs": {"conversion_evidence_in": None},
     "insights/mod.rs": {
-        "annotate_in": "", "insight_set_in": "", "coverage_note_in": None, "insights_in": None,
+        "annotate_in": "", "insight_set_in": "", "cheap_plan_runs_in": "",
+        "coverage_note_in": None, "insights_in": None,
         "whole_read_matters_in": None, "runs_cheaply_in": None, "has_insight_in": None, "working_step_in": None,
     },
-    "plan_diff.rs": {"plan_diff_for_views": "", "verify_hypothetical_index_in": ""},
+    "plan_diff.rs": {"plan_diff_for_views": "", "verify_hypothetical_index_in": None},
     "plan_compare.rs": {"compare_native_pair_in": ""},
 }
 
@@ -122,6 +123,7 @@ SAVED_PLAN_OPERANDS = {
     "runs_cheaply_in": [(0, "PlanInput")],
     "has_insight_in": [(0, "PlanInput")],
     "working_step_in": [(0, "PlanInput")],
+    "verify_hypothetical_index_in": [(0, "Plan"), (1, "Plan"), (2, "Roster")],
     "PlanRoster::open": [(1, "Plan")],
     "PlanRoster::open_pair": [(1, "Plan"), (2, "Plan")],
     "NativeRuntimeInputPair::from_native": [(0, "Plan"), (1, "Plan")],
@@ -154,7 +156,7 @@ PLAN_OPERANDS = {
     "compare_plans_in": [(0, "PlanView"), (2, "PlanView")],
     "export_diff_in": [(0, "PlanView"), (1, "PlanView")],
     "plan_diff_for_views": [(0, "PlanView"), (2, "PlanView")],
-    "verify_hypothetical_index_in": [(0, "PlanView"), (1, "PlanView")],
+    "cheap_plan_runs_in": [(0, "PlanView"), (1, "WorkloadPlan")],
     "compare_native_pair_in": [(1, "PlanView"), (2, "PlanView")],
     "finding_no_share_reason_in": [(0, "PlanView"), (2, "WorkloadPlan")],
     "no_share_reason_in": [(0, "PlanView"), (2, "WorkloadPlan")],
@@ -521,7 +523,7 @@ class SignatureProbeTests(unittest.TestCase):
         for (path, name), target in expected.items():
             signature = actual[path, name]
             if target is None:
-                self.assertEqual(plan_operand_types(signature, ("Plan", "PlanInput", "Snapshot")),
+                self.assertEqual(plan_operand_types(signature, ("Plan", "PlanInput", "Snapshot", "Roster")),
                                  SAVED_PLAN_OPERANDS[name], f"{path}:{name}")
             else:
                 self.assertTrue(list(plan_probes(path, name, signature, target)))

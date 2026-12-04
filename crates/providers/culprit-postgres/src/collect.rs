@@ -96,7 +96,7 @@ pub async fn snapshot(
     // What the sources could read, starting from what the probe found (`culprit_core::Coverage`).
     let mut coverage = Coverage::with(std::mem::take(&mut server.capabilities), std::mem::take(&mut server.missing));
     if options.collect_request_memory {
-        coverage.request_memory_unavailable(Engine::Postgres);
+        coverage.request_memory_unavailable_in(&Engine::Postgres.to_string());
     }
 
     let mut families = Vec::new();

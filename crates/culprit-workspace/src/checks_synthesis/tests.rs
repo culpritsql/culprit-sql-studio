@@ -8,7 +8,12 @@ use culprit_evidence::analytical::test_support;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 fn synthesizer() -> ChecksSynthesizer {
-    ChecksSynthesizer::new(Arc::new(culprit_checks::Pipeline::builtin()), "controlled-rules-1").unwrap()
+    ChecksSynthesizer::new_in(
+        Arc::new(culprit_checks::Pipeline::builtin()),
+        "controlled-rules-1",
+        Arc::new(culprit_core::builtin_roster()),
+    )
+    .unwrap()
 }
 fn original(fixture: &LocalCaptureFixture) -> DiagnosticCaptureRef {
     fixture.original_reference()
@@ -55,18 +60,23 @@ async fn sealed_query_original_reuses_native_checks_without_warehouse_handles_or
             move |input| {
                 let policy = synthesizer();
                 let native = input.primary().verified_original()?;
-                let expected = crate::collected_evidence::analyze_original_with_catalogs(
+                let roster = culprit_core::builtin_roster();
+                let mut expected = Vec::new();
+                crate::collected_evidence::analyze_original_for_findings(
                     &native,
                     &native.original().key()?,
                     policy.pipeline(),
                     &crate::collected_evidence::catalogs::CatalogContext::default(),
+                    &roster,
+                    &mut |report| {
+                        let snapshot = culprit_core::ResolvedSnapshot::resolve(&report.snapshot, &roster)?;
+                        for finding in &report.findings {
+                            expected.push(culprit_core::redact::redact_finding_in(finding, &snapshot)?);
+                        }
+                        Ok(())
+                    },
                 )?;
                 let output = policy.synthesize(&input)?;
-                let expected = expected
-                    .into_iter()
-                    .flat_map(|analysis| analysis.findings)
-                    .map(|finding| culprit_core::redact::redact_finding(&finding, native.source().target.engine()))
-                    .collect::<Vec<_>>();
                 assert_eq!(output.findings.iter().map(|row| row.finding.clone()).collect::<Vec<_>>(), expected);
                 assert_eq!(output.description.inputs[0].capture, *input.primary().original());
                 assert_eq!(output.description.recorded_at, canonical_time(input.recorded_at())?);
@@ -263,8 +273,16 @@ async fn injected_pipeline_rules_and_capture_wide_basis_are_preserved_and_output
     for many in [false, true] {
         let (source, records) = test_support::query_evidence();
         let fixture = LocalCaptureFixture::query_history(source, records).await;
-        let pipeline = Arc::new(culprit_checks::Pipeline::builtin().with_check(Arc::new(CaptureFinding { many })));
-        let policy = ChecksSynthesizer::new(pipeline, "controlled-plugin-policy-2").unwrap();
+        let pipeline = Arc::new(culprit_checks::Pipeline::builtin().with_check_in(
+            Arc::new(CaptureFinding { many }),
+            culprit_core::CheckEngines::Admitted(crate::fixture_admission::fixture_roster()),
+        ));
+        let policy = ChecksSynthesizer::new_in(
+            pipeline,
+            "controlled-plugin-policy-2",
+            std::sync::Arc::new(culprit_core::builtin_roster()),
+        )
+        .unwrap();
         assert_eq!(policy.rules_version(), "controlled-plugin-policy-2");
         let result = run(&fixture, vec![], policy).await;
         if many {
@@ -357,7 +375,7 @@ fn real_saved_check_shapes_share_state_and_bound_large_multi_population_details_
             }],
             provenance: None,
         };
-        evaluations.add(&analysis, 0, &[], Engine::Mssql).unwrap();
+        evaluations.add(&analysis, 0, &[], crate::fixture_admission::fixture_engine(Engine::Mssql)).unwrap();
     }
     let compact = evaluations.finish();
     assert_eq!(compact.assessment_count, 100);
@@ -374,7 +392,10 @@ fn real_saved_check_shapes_share_state_and_bound_large_multi_population_details_
         let original = assessments.iter().find(|assessment| assessment.check == lock.check.id).unwrap();
         assert_eq!(
             state.reason,
-            original.reason.as_ref().map(|reason| culprit_core::redact::redact_prose(reason, Engine::Mssql))
+            original.reason.as_ref().map(|reason| culprit_core::redact::redact_prose_for_grammar(
+                reason,
+                crate::fixture_admission::fixture_engine(Engine::Mssql).grammar()
+            ))
         );
     }
     assert_eq!(compact.assessments.len() as u32 + compact.omitted_assessments, 100);
@@ -411,7 +432,7 @@ fn assessment_and_lock_are_one_unavailable_check_while_repeated_or_contradictory
         provenance: None,
     };
     let mut inventory = evaluation::Evaluations::new();
-    inventory.add(&analysis, 0, &[], Engine::Mssql).unwrap();
+    inventory.add(&analysis, 0, &[], crate::fixture_admission::fixture_engine(Engine::Mssql)).unwrap();
     let compact = inventory.finish();
     assert_eq!(compact.checks.len(), 1);
     assert_eq!(compact.assessments[0].checks.len(), 1);
@@ -419,13 +440,25 @@ fn assessment_and_lock_are_one_unavailable_check_while_repeated_or_contradictory
     assert_eq!(compact.checks[0].missing, lock.missing);
     assert_eq!(compact.checks[0].status, CheckStatus::Unavailable);
     analysis.assessments[0].status = CheckStatus::Assessed;
-    assert!(evaluation::Evaluations::new().add(&analysis, 0, &[], Engine::Mssql).is_err());
+    assert!(
+        evaluation::Evaluations::new()
+            .add(&analysis, 0, &[], crate::fixture_admission::fixture_engine(Engine::Mssql))
+            .is_err()
+    );
     analysis.assessments[0] = assessment.clone();
     analysis.assessments.push(assessment);
-    assert!(evaluation::Evaluations::new().add(&analysis, 0, &[], Engine::Mssql).is_err());
+    assert!(
+        evaluation::Evaluations::new()
+            .add(&analysis, 0, &[], crate::fixture_admission::fixture_engine(Engine::Mssql))
+            .is_err()
+    );
     analysis.assessments.pop();
     analysis.locked.push(lock);
-    assert!(evaluation::Evaluations::new().add(&analysis, 0, &[], Engine::Mssql).is_err());
+    assert!(
+        evaluation::Evaluations::new()
+            .add(&analysis, 0, &[], crate::fixture_admission::fixture_engine(Engine::Mssql))
+            .is_err()
+    );
 }
 
 #[tokio::test]
@@ -436,7 +469,12 @@ async fn the_workspace_synthesis_adapter_admits_before_running_checks_and_preser
             "refused-original"
         }
 
-        fn prepare_in(&self, _: &mut Snapshot, _: culprit_core::EngineAccess) {
+        fn prepare_in_roster(
+            &self,
+            _: &mut Snapshot,
+            _: culprit_core::EngineAccess,
+            _: &culprit_core::Roster,
+        ) -> culprit_core::Result<()> {
             panic!("the Workspace adapter analyzed a capture whose owner the roster excluded");
         }
     }
@@ -452,8 +490,16 @@ async fn the_workspace_synthesis_adapter_admits_before_running_checks_and_preser
     assert_eq!((error.code, error.message, error.hint), (expected.code, expected.message, expected.hint));
 
     let full = Arc::new(culprit_core::builtin_roster());
-    let pipeline = Arc::new(culprit_checks::Pipeline::builtin().with_check(Arc::new(CaptureFinding { many: false })));
-    let saved = ChecksSynthesizer::new(pipeline.clone(), "controlled-rules-1").unwrap();
+    let pipeline = Arc::new(culprit_checks::Pipeline::builtin().with_check_in(
+        Arc::new(CaptureFinding { many: false }),
+        culprit_core::CheckEngines::Admitted(crate::fixture_admission::fixture_roster()),
+    ));
+    let saved = ChecksSynthesizer::new_in(
+        pipeline.clone(),
+        "controlled-rules-1",
+        std::sync::Arc::new(culprit_core::builtin_roster()),
+    )
+    .unwrap();
     let scoped = ChecksSynthesizer::new_in(pipeline, "controlled-rules-1", full).unwrap();
     let guard = OperationGuard::new(std::time::Duration::from_secs(10)).unwrap();
     fixture

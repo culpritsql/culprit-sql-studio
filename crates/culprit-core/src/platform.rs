@@ -6,7 +6,6 @@
 //! that can see it: nothing else matches on platform names.
 
 use crate::cloud::CloudProvider;
-use crate::model::Engine;
 use crate::t;
 
 mod value;

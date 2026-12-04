@@ -8,7 +8,8 @@ use std::{sync::atomic::Ordering, time::Duration};
 pub const SOURCE_OVERHEAD_QUERY_COUNT: u32 = 100;
 
 pub fn source_overhead_read_metrics() -> ReadWorkMetrics {
-    let recorder = ReadMetricsRecorder::new(Engine::Postgres);
+    let recorder =
+        ReadMetricsRecorder::with_grammar(culprit_core::builtin_roster().require(&Engine::Postgres).unwrap().grammar());
     let progress = ReadProgress::default();
     progress.rows.store(u64::MAX, Ordering::Relaxed);
     progress.bytes.store(9_007_199_254_740_993, Ordering::Relaxed);

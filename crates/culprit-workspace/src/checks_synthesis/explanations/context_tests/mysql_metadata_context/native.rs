@@ -305,9 +305,10 @@ async fn gold(
     let originals = std::iter::once(&history_original as &dyn OriginalProjection)
         .chain(native.iter().map(|capture| capture as &dyn OriginalProjection))
         .collect::<Vec<_>>();
-    ChecksSynthesizer::new(
+    ChecksSynthesizer::new_in(
         Arc::new(culprit_checks::Pipeline::builtin()),
         crate::checks_synthesis::BUILTIN_RULES_VERSION,
+        std::sync::Arc::new(culprit_core::builtin_roster()),
     )?
     .analyze_originals(&originals, input.recorded_at(), input.display(), vec![])
 }

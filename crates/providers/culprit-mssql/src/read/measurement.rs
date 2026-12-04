@@ -381,7 +381,7 @@ impl ReadSession {
         self.budget = budget;
         self.deadline = Instant::now() + Duration::from_millis(self.budget.total_timeout_ms.into());
         self.queries = 0;
-        self.metrics = crate::read_metrics::Metrics::new(culprit_core::Engine::Mssql);
+        self.metrics = crate::read_metrics::Metrics::with_grammar(self.pool.engine().grammar());
         self.native_work = super::session_work::SessionWork::default();
         Ok(())
     }

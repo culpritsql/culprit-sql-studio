@@ -213,13 +213,6 @@ impl Refine for Rule {
     fn name(&self) -> &str {
         self.0.label()
     }
-    fn refine(&self, s: &Snapshot, findings: &mut Vec<Finding>) {
-        let _ = self.refine_traced(s, findings);
-    }
-    fn refine_traced(&self, s: &Snapshot, findings: &mut Vec<Finding>) -> Vec<RefinementDecision> {
-        self.apply(s, findings, crate::compatibility_access(s.server.engine).grammar(), None, None)
-    }
-
     fn refine_traced_in(
         &self,
         s: &Snapshot,

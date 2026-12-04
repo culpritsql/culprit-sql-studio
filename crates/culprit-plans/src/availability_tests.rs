@@ -1,7 +1,7 @@
 use super::*;
 
 fn portable_plan() -> String {
-    serde_json::to_string(&parse_plan(SHOWPLAN).unwrap()).unwrap()
+    serde_json::to_string(&parse_fixture_plan(SHOWPLAN).unwrap()).unwrap()
 }
 
 const SHOWPLAN: &str = r#"<ShowPlanXML><StmtSimple><QueryPlan>
@@ -29,7 +29,7 @@ fn every_native_format_parses_without_database_provider_features() {
     ];
     for (format, text) in inputs {
         assert_eq!(detect(text), Some(format), "{format:?}");
-        let plan = parse_plan(text).unwrap_or_else(|error| panic!("{format:?}: {}", error.message));
+        let plan = parse_fixture_plan(text).unwrap_or_else(|error| panic!("{format:?}: {}", error.message));
         assert!(!plan.nodes().is_empty(), "{format:?}");
     }
 }
@@ -39,20 +39,20 @@ fn native_yugabyte_context_selects_its_parser_for_an_unmarked_qpm_plan() {
     let text = include_str!("../../providers/culprit-yugabyte/tests/data/qpm.json");
     assert_eq!(detect(text), Some(PlanFormat::PostgresJson));
     assert_eq!(detect_native(text, Engine::Yugabyte), Some(PlanFormat::YugabyteJson));
-    let plan = parse_native_plan(text, Engine::Yugabyte).unwrap();
+    let plan = parse_retained_fixture(text, Engine::Yugabyte).unwrap();
     {
         assert_eq!(plan.engine, Engine::Yugabyte);
         assert!(plan.facts().estimated_cost_unavailable);
         assert!(plan.nodes().iter().all(|node| node.facts().estimated_rows_unavailable));
         assert!(plan.root.act_rows.is_none() && plan.facts().elapsed_ms.is_none());
     }
-    assert_eq!(parse_plan(text).unwrap().engine, Engine::Postgres, "pasted-plan detection is unchanged");
+    assert_eq!(parse_fixture_plan(text).unwrap().engine, Engine::Postgres, "pasted-plan detection is unchanged");
 }
 
 #[test]
 fn native_context_cannot_relabel_a_serialized_foreign_plan() {
     let portable = portable_plan();
-    assert_eq!(parse_plan(&portable).unwrap().engine, Engine::Mssql);
-    assert!(parse_native_plan(&portable, Engine::Mysql).is_err());
-    assert_eq!(parse_native_plan(&portable, Engine::Mssql).unwrap().engine, Engine::Mssql);
+    assert_eq!(parse_fixture_plan(&portable).unwrap().engine, Engine::Mssql);
+    assert!(parse_retained_fixture(&portable, Engine::Mysql).is_err());
+    assert_eq!(parse_retained_fixture(&portable, Engine::Mssql).unwrap().engine, Engine::Mssql);
 }

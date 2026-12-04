@@ -6,7 +6,7 @@ use culprit_plans::CompareCatalogs;
 use culprit_plans::compare_plans_in;
 use culprit_workspace::{
     Workspace,
-    export::{ExportOptions, diff_html, diff_markdown},
+    export::{ExportFormat, ExportOptions},
 };
 
 fn pair() -> (Plan, Plan) {
@@ -107,8 +107,24 @@ fn sdk_json_and_human_exports_preserve_the_native_same_input_comparison_without_
         assert_private_values_absent(&serde_json::to_string(&comparison).unwrap());
         let title = t!("core.plan_compare.scalar_reuse.title", reused = "Reused", scan = "Scan");
         for text in [
-            diff_html(&a, &b, &comparison, "Reused", "Scan", &ExportOptions::default()),
-            diff_markdown(&a, &b, &comparison, "Reused", "Scan", &ExportOptions::default()),
+            crate::fixture_admission::fixture_diff_file(
+                (&a, "Reused"),
+                (&b, "Scan"),
+                ExportFormat::Html,
+                &ExportOptions::default(),
+                "2026-01-01 00:00 UTC",
+            )
+            .unwrap()
+            .contents,
+            crate::fixture_admission::fixture_diff_file(
+                (&a, "Reused"),
+                (&b, "Scan"),
+                ExportFormat::Markdown,
+                &ExportOptions::default(),
+                "2026-01-01 00:00 UTC",
+            )
+            .unwrap()
+            .contents,
         ] {
             assert!(text.contains(&title));
             assert!(text.contains(&t!("core.plan_compare.scalar_reuse.limit")));
@@ -173,8 +189,24 @@ fn sdk_equal_compiled_inputs_preserve_only_measured_work_and_qualified_guidance_
     assert_eq!(serde_json::to_value(&restored).unwrap(), serde_json::to_value(&comparison).unwrap());
     assert_private_values_absent(&json);
     for text in [
-        diff_html(&equal, &scan, &comparison, "Lookup", "Scan", &ExportOptions::default()),
-        diff_markdown(&equal, &scan, &comparison, "Lookup", "Scan", &ExportOptions::default()),
+        crate::fixture_admission::fixture_diff_file(
+            (&equal, "Lookup"),
+            (&scan, "Scan"),
+            ExportFormat::Html,
+            &ExportOptions::default(),
+            "2026-01-01 00:00 UTC",
+        )
+        .unwrap()
+        .contents,
+        crate::fixture_admission::fixture_diff_file(
+            (&equal, "Lookup"),
+            (&scan, "Scan"),
+            ExportFormat::Markdown,
+            &ExportOptions::default(),
+            "2026-01-01 00:00 UTC",
+        )
+        .unwrap()
+        .contents,
     ] {
         assert!(text.contains(&t!("core.plan_compare.scalar_reuse.title", reused = "Lookup", scan = "Scan")));
         assert!(text.contains(&t!("core.plan_compare.scalar_reuse.equal_compile_input")));

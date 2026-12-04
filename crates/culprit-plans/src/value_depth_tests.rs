@@ -39,7 +39,7 @@ fn yugabyte_value_checks_nesting_before_enriching_the_plan() {
 fn mariadb_value_checks_nesting_before_looking_for_runtime_members() {
     verify_depth_under_small_stack(
         json!({"query_block": {"table": {"table_name": "orders", "access_type": "ALL", "rows": 1}}}),
-        |value| crate::mysql::plan_maria::parse(value, "", PlanKind::Estimated, None, None),
+        |value| crate::mysql::plan_maria::read_mariadb_fixture(value, "", PlanKind::Estimated, None, None),
     );
 }
 
@@ -58,7 +58,7 @@ fn mariadb_text_keeps_both_join_members_at_the_original_depth_limit() {
     let wrapped = serde_json::json!({"EXPLAIN": at_limit}).to_string();
     let array = format!("[{}]", document(123));
     let shallow = document(0);
-    let direct = |text: &str| crate::mysql::parse(text, PlanKind::Estimated, None, None).unwrap();
+    let direct = |text: &str| crate::mysql::read_mysql_fixture(text, PlanKind::Estimated, None, None).unwrap();
     let imported = |text: &str| scoped.parse(text, None, |_, _| {}).unwrap();
     let direct_shallow = direct(&shallow);
     let scoped_shallow = imported(&shallow);
@@ -75,7 +75,7 @@ fn mariadb_text_keeps_both_join_members_at_the_original_depth_limit() {
     }
 
     let too_deep = document(125);
-    let direct = crate::mysql::parse(&too_deep, PlanKind::Estimated, None, None).unwrap_err();
+    let direct = crate::mysql::read_mysql_fixture(&too_deep, PlanKind::Estimated, None, None).unwrap_err();
     let browser = scoped.parse(&too_deep, None, |step, _| panic!("unexpected {step:?}")).unwrap_err().into_error();
     for error in [direct, browser] {
         assert!(error.message.contains("invalid syntax"), "{error}");
@@ -90,10 +90,11 @@ fn mariadb_programmatic_values_have_a_work_limit_even_without_deep_nesting() {
     // Root, query block, table, three scalar fields and the extra array are seven visits.
     value["extra"] = Value::Array(vec![Value::Null; 1_048_576 - 7]);
     assert!(is_mariadb(&value));
-    assert!(crate::mysql::plan_maria::parse(&value, "", PlanKind::Estimated, None, None).is_ok());
+    assert!(crate::mysql::plan_maria::read_mariadb_fixture(&value, "", PlanKind::Estimated, None, None).is_ok());
     value["private-plan-sample"] = true.into();
     assert!(!is_mariadb(&value));
-    let error = crate::mysql::plan_maria::parse(&value, "", PlanKind::Estimated, None, None).unwrap_err();
+    let error =
+        crate::mysql::plan_maria::read_mariadb_fixture(&value, "", PlanKind::Estimated, None, None).unwrap_err();
     assert_eq!(error.message, culprit_core::t!("plans.parse.data"));
     assert!(!serde_json::to_string(&error).unwrap().contains("private-plan-sample"));
 }
@@ -147,8 +148,8 @@ fn terminal_scalar_reaches_all_381_normalized_containers() {
     let scoped = crate::admission::PlanRoster::new(&roster, crate::admission::BUILTIN_PLAN_FORMATS);
     let shallow = build(1);
     assert_eq!(
-        objects(&crate::mysql::parse(&now, PlanKind::Estimated, None, None).unwrap()),
-        objects(&crate::mysql::parse(&shallow, PlanKind::Estimated, None, None).unwrap())
+        objects(&crate::mysql::read_mysql_fixture(&now, PlanKind::Estimated, None, None).unwrap()),
+        objects(&crate::mysql::read_mysql_fixture(&shallow, PlanKind::Estimated, None, None).unwrap())
     );
     assert_eq!(
         objects(&scoped.parse(&now, None, |_, _| {}).unwrap()),
@@ -167,7 +168,7 @@ fn the_mysql_text_budget_counts_original_bytes() {
     drop(normalized);
     let roster = culprit_core::Roster::new([culprit_core::Engine::Mysql]).unwrap();
     let scoped = crate::admission::PlanRoster::new(&roster, crate::admission::BUILTIN_PLAN_FORMATS);
-    assert_eq!(objects(&crate::mysql::parse(&raw, PlanKind::Estimated, None, None).unwrap()), ["orders"]);
+    assert_eq!(objects(&crate::mysql::read_mysql_fixture(&raw, PlanKind::Estimated, None, None).unwrap()), ["orders"]);
     assert_eq!(objects(&scoped.parse(&raw, None, |_, _| {}).unwrap()), ["orders"]);
     assert!(scoped.parse(&(raw + " "), None, |step, _| panic!("entered {step:?}")).is_err());
 }

@@ -3,7 +3,7 @@ use super::markdown::metric_text;
 use super::{ExportOptions, ReportExport, exported_at, finding_line, node_label, rows_phrase, server_line, stats_line};
 use culprit_core::{Finding, Report, Severity, Unit, format, t};
 use culprit_plans::export::html::{notes_html, page};
-use culprit_plans::export::svg::{diagram, escape};
+use culprit_plans::export::svg::{diagram_in, escape};
 use std::collections::HashMap;
 use std::fmt::Write;
 
@@ -74,17 +74,12 @@ fn finding_body(
             let plan = export.prepare_plan(plan)?;
             let view = export.plan_view(&plan)?;
             // The step the finding names, else its plan's working step where the finding is about one.
-            let focus = view
-                .map_or_else(
-                    || culprit_checks::finding_step(finding, r, &plan),
-                    |view| culprit_checks::finding_step_in(finding, r, view),
-                )
-                .map(|node| node.id);
+            let focus = culprit_checks::finding_step_in(finding, r, view).map(|node| node.id);
             let label = t!("engine.export.page.plan_of_query", id = &q.id);
             let _ = write!(
                 out,
                 r#"<div class="wrap" style="margin-top:12px">{}</div>"#,
-                diagram(&plan, &HashMap::new(), focus, &label, &format!("f{index}q{qi}"))
+                diagram_in(view, &HashMap::new(), focus, &label, &format!("f{index}q{qi}"))
             );
             if let Some(node) = focus.and_then(|id| plan.nodes().into_iter().find(|n| n.id == id)) {
                 let step = format!("<b>{}</b>", escape(&node_label(node)));
@@ -94,12 +89,7 @@ fn finding_body(
                     .or(node.seek_predicate.as_deref())
                     .map(|p| format!("<code>{}</code>", escape(&format::predicate(p))));
                 // A share only where the plan can state one, and rows only where it estimates them.
-                let share = plan.weighed().then(|| {
-                    view.map_or_else(
-                        || culprit_checks::finding_step_share(&plan, node),
-                        |view| culprit_checks::finding_step_share_in(view, node),
-                    )
-                });
+                let share = plan.weighed().then(|| culprit_checks::finding_step_share_in(view, node));
                 let rows = || escape(&rows_phrase(node));
                 let said = match (share, predicate) {
                     (None, None) => t!("engine.export.page.step.plain", step = step),
@@ -119,7 +109,7 @@ fn finding_body(
                         predicate = predicate
                     ),
                 };
-                let why = super::finding_no_share_reason(export, &plan, node, q)
+                let why = super::finding_no_share_reason(export, node, q)
                     .map(|w| format!(" {}", escape(&w.replace('`', ""))))
                     .unwrap_or_default();
                 let _ = write!(out, r#"<p class="note" style="margin-top:8px">{said}{why}</p>"#);
@@ -176,7 +166,7 @@ pub fn finding_html_in(
     finding: &Finding,
     options: &ExportOptions,
 ) -> culprit_core::Result<String> {
-    finding_page(ReportExport::new(report.wire(), Some(*report.snapshot()), options)?, finding)
+    finding_page(ReportExport::new(report.wire(), *report.snapshot(), options)?, finding)
 }
 
 pub(super) fn finding_page(export: ReportExport<'_>, finding: &Finding) -> culprit_core::Result<String> {
@@ -191,12 +181,12 @@ pub fn report_html_in(
     report: &culprit_core::ResolvedReport<'_>,
     options: &ExportOptions,
 ) -> culprit_core::Result<String> {
-    report_page(report.wire(), Some(*report.snapshot()), options)
+    report_page(report.wire(), *report.snapshot(), options)
 }
 
 fn report_page(
     report: &Report,
-    snapshot: Option<culprit_core::ResolvedSnapshot<'_>>,
+    snapshot: culprit_core::ResolvedSnapshot<'_>,
     options: &ExportOptions,
 ) -> culprit_core::Result<String> {
     let n = report.findings.len();
@@ -225,6 +215,6 @@ fn report_page(
             finding_body(&mut body, &export, f, "h1", i + 1)?;
         }
     }
-    let label = snapshot.map_or_else(|| report.snapshot.server.name(), |s| s.server().name());
+    let label = snapshot.server().name();
     Ok(page(&t!("engine.export.page.report_title"), &[label.to_string()], &body, options, &exported_at()))
 }

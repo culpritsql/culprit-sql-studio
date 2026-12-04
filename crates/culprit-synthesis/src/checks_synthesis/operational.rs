@@ -25,7 +25,7 @@ pub(super) fn findings(
         }
     };
     let mut evaluations = evaluation::Evaluations::new();
-    evaluations.add_operational(&analysis, 0, catalogs.inputs(), engine.id())?;
+    evaluations.add_operational(&analysis, 0, catalogs.inputs(), engine.admitted_owner()?)?;
     let database = primary.source().target.database().map(IncidentDatabaseSelector::from_route).transpose()?;
     let native = crate::collected_evidence::native_operations::for_source(primary.source());
     let mut findings = finding_rows::FindingRows::new();

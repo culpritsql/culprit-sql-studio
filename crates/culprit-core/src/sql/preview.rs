@@ -3,7 +3,7 @@ use ts_rs::TS;
 
 use super::lexer::{Token, readings_for_grammar};
 use crate::{
-    Engine, Error, Result, ResultSet,
+    Error, Result, ResultSet,
     dialect::{GrammarProfile, PreviewLimit},
     t,
 };

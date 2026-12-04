@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::{i18n::CatalogKey, model::Engine};
+use crate::i18n::CatalogKey;
 
 #[cfg(feature = "telemetry")]
 use super::maintenance_kind::MaintenanceKind;

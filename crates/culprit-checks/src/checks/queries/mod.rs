@@ -2,7 +2,7 @@
 //! the worse, statements that got slower, runs that swing with their values, and spills to temporary files. What several of them share (how a slow log's time is named, the
 //! statement's shape) is here; each check is a file of its own.
 
-pub(crate) use crate::indexes::{scan_groups, scan_groups_in};
+pub(crate) use crate::indexes::scan_groups_in;
 pub(crate) use crate::support::*;
 pub(crate) use culprit_core::{
     Capability, Category, Check, CheckInfo, Confidence, Engine, Finding, Fix, Metric, NodeKind, Plan, PlanNode,

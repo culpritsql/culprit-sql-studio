@@ -29,12 +29,6 @@ check!(
 /// included column is no part of the index's search (PostgreSQL may check it only on the table's row). It must hold every
 /// row the other does, so no filter, and it must not be the clustered index (InnoDB's PRIMARY too): seeking that reads
 /// whole rows, which is what the narrow index spares its queries.
-pub(crate) fn overlapping_pairs(snapshot: &Snapshot) -> Vec<(&IndexStat, &IndexStat)> {
-    overlapping_pairs_with(snapshot, crate::compatibility_access(snapshot.server.engine).profile(), || {
-        redundant_indexes(snapshot)
-    })
-}
-
 pub(crate) fn overlapping_pairs_in(
     snapshot: &Snapshot,
     access: culprit_core::EngineAccess,

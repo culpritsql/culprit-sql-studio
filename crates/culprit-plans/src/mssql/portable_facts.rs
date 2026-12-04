@@ -37,7 +37,8 @@ mod tests {
 
     #[test]
     fn raw_showplan_claims_match_the_typed_owners_before_normalization() {
-        let baseline = crate::parse_plan(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#).unwrap();
+        let baseline =
+            crate::parse_fixture_plan(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#).unwrap();
         let mut baseline = serde_json::to_value(baseline).unwrap();
         baseline["root"]["runtime"] = json!({"thread_rows":[]});
         let oracle = Roster::new([Engine::Postgres]).unwrap();

@@ -224,7 +224,10 @@ fn estimated_desire_does_not_become_an_actual_reservation_or_a_pressure_verdict(
     sort.est_rows = 2_000_000.0;
     let mut planned = plan(Engine::Mssql, sort);
     planned.facts_mut().memory_desired_kb = Some(2000000.0);
-    assert!(does_real_work(&planned), "an expensive estimate cannot supply missing pressure evidence");
+    assert!(
+        crate::fixture_plan_input(&planned).does_real_work(),
+        "an expensive estimate cannot supply missing pressure evidence"
+    );
     let insight = grant(&planned);
     assert_eq!(insight.severity, Severity::Low);
     assert_eq!(insight.title, t!("insight.memory_grant.desired.title", size = "1.9 GB"));

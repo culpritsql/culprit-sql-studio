@@ -1,7 +1,12 @@
 use super::*;
 
 pub(super) fn policy() -> ChecksSynthesizer {
-    ChecksSynthesizer::new(Arc::new(culprit_checks::Pipeline::builtin()), "retained-catalog-policy-1").unwrap()
+    ChecksSynthesizer::new_in(
+        Arc::new(culprit_checks::Pipeline::builtin()),
+        "retained-catalog-policy-1",
+        std::sync::Arc::new(culprit_core::builtin_roster()),
+    )
+    .unwrap()
 }
 pub(super) fn display() -> DerivedDisplayContext {
     DerivedDisplayContext {
@@ -127,9 +132,9 @@ pub(super) async fn index(
             payload: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
         }
     } else {
-        CatalogExpression::sql(
+        CatalogExpression::sql_for_grammar(
             if other_literal { "[status] = N'other-catalog-canary'" } else { "[status] = N'private-catalog-canary'" },
-            Engine::Mssql,
+            crate::fixture_admission::fixture_engine(Engine::Mssql).grammar(),
             MAX_CATALOG_EXPRESSION_BYTES,
         )
     });

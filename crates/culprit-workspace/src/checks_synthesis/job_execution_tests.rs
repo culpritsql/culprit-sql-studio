@@ -6,7 +6,12 @@ use culprit_evidence::analytical::{
     test_support::{self, JobExecutionCase as Case},
 };
 fn policy() -> ChecksSynthesizer {
-    ChecksSynthesizer::new(Arc::new(culprit_checks::Pipeline::builtin()), "job-record-rules-1").unwrap()
+    ChecksSynthesizer::new_in(
+        Arc::new(culprit_checks::Pipeline::builtin()),
+        "job-record-rules-1",
+        std::sync::Arc::new(culprit_core::builtin_roster()),
+    )
+    .unwrap()
 }
 fn display() -> DerivedDisplayContext {
     DerivedDisplayContext { connection_alias: "Explicit job alias".into(), environment: None, database_name: None }

@@ -8,8 +8,8 @@ use crate::{
 };
 use culprit_cloud::discovery::InventoryTargets;
 use culprit_collector::fleet::onboarding::{
-    OnboardedConnection, OnboardingCandidate, OnboardingOptions, OnboardingPlan, PlannedShard, plan_inventory,
-    plan_inventory_in, validate_onboarding_options,
+    OnboardedConnection, OnboardingCandidate, OnboardingOptions, OnboardingPlan, PlannedShard, plan_inventory_in,
+    validate_onboarding_options,
 };
 use culprit_core::{AuthKind, Error, ResolvedEngine, Result, Roster, t, telemetry::OutboxLimits};
 use serde::{Deserialize, Serialize};
@@ -102,23 +102,19 @@ pub trait InventoryRenderer: Send + Sync {
 
 /// Convert a bounded cloud `DiscoveryResult` into `OnboardingCandidate` entries, refusing incomplete pages
 /// or cloud warnings so partial discovery never silently omits databases from static shard assignments.
-pub fn candidates_from_discovery(result: &DiscoveryResult) -> Result<Vec<OnboardingCandidate>> {
+#[cfg(test)]
+fn candidates_from_discovery(result: &DiscoveryResult) -> Result<Vec<OnboardingCandidate>> {
     result.require_complete_inventory()?;
     result.items.iter().map(candidate_from_discovered).collect()
 }
 
-pub fn candidate_from_discovered(d: &DiscoveredDatabase) -> Result<OnboardingCandidate> {
-    candidate_from_discovered_with_owner(d, None)
+#[cfg(test)]
+fn candidate_from_discovered(d: &DiscoveredDatabase) -> Result<OnboardingCandidate> {
+    candidate_from_discovered_with_owner(d, crate::fixture_admission::fixture_roster().require(&d.engine)?)
 }
 
-fn candidate_from_discovered_with_owner(
-    d: &DiscoveredDatabase,
-    owner: Option<ResolvedEngine>,
-) -> Result<OnboardingCandidate> {
-    let resolved = match owner {
-        Some(owner) => crate::connection::resolve_cloud_target_in(d, owner.spec())?,
-        None => crate::connection::resolve_cloud_target(d)?,
-    };
+fn candidate_from_discovered_with_owner(d: &DiscoveredDatabase, owner: ResolvedEngine) -> Result<OnboardingCandidate> {
+    let resolved = crate::connection::resolve_cloud_target_in(d, owner.spec())?;
     Ok(OnboardingCandidate {
         alias: d.alias.clone(),
         engine: d.engine,
@@ -133,9 +129,10 @@ fn candidate_from_discovered_with_owner(
     })
 }
 
-pub fn plan_discovered_inventory(result: &DiscoveryResult, options: &OnboardingOptions) -> Result<OnboardingPlan> {
+#[cfg(test)]
+fn plan_discovered_inventory(result: &DiscoveryResult, options: &OnboardingOptions) -> Result<OnboardingPlan> {
     let candidates = candidates_from_discovery(result)?;
-    plan_inventory(&candidates, options)
+    plan_inventory_in(&candidates, options, crate::fixture_admission::fixture_roster())
 }
 
 /// Plan a complete discovery result using the roster supplied by the inventory command.
@@ -176,7 +173,7 @@ impl crate::Workspace {
 }
 
 fn inventory_candidate(row: &DiscoveredDatabase, owner: ResolvedEngine) -> Result<OnboardingCandidate> {
-    candidate_from_discovered_with_owner(row, Some(owner))
+    candidate_from_discovered_with_owner(row, owner)
 }
 
 fn plan_inventory_targets<'a>(

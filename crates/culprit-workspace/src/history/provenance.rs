@@ -13,18 +13,6 @@ use crate::{reports, trends};
 /// earlier scans', so a check doesn't call an index unused before it has existed long enough to be read. Usage counters
 /// the scans saw start over date [`IndexStat::counters_since`] and [`culprit_core::TableStat::counters_since`], and
 /// count as a creation: what the counters say covers only the time since.
-pub fn date_new_indexes(dir: &Path, snapshot: &mut Snapshot, current: &[ChangeEvent]) {
-    let _ = date_new_indexes_traced(dir, snapshot, current);
-}
-
-pub(crate) fn date_new_indexes_traced(
-    dir: &Path,
-    snapshot: &mut Snapshot,
-    current: &[ChangeEvent],
-) -> Vec<culprit_core::BaselineReference> {
-    date_new_indexes_for(dir, snapshot, current, None, |server| server.product_descriptor())
-}
-
 pub(crate) fn date_new_indexes_admitted(
     dir: &Path,
     snapshot: &mut Snapshot,

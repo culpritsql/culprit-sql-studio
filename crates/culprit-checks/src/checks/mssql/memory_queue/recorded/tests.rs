@@ -3,6 +3,11 @@ use crate::views::request_memory::tests::{associated, context, observation};
 use culprit_core::{CheckStatus, OpenTransaction, SourceOutcome, TransactionActivity};
 use serde_json::json;
 
+fn render_recorded(case: RecordedQueue<'_>) -> Finding {
+    let owner = culprit_core::builtin_roster().require(&culprit_core::Engine::Mssql).unwrap();
+    super::render(case, owner.grammar())
+}
+
 fn grant(id: &str, state: ExecutionGrantState) -> ExecutionGrantObservation {
     let mut row = observation(id, state);
     associated(&mut row);
@@ -80,7 +85,7 @@ fn captured(snapshot: &mut Snapshot) -> &mut RequestMemorySnapshot {
     snapshot.pressure.as_mut().unwrap().request_memory.as_mut().unwrap()
 }
 fn finding_at_point(snapshot: &Snapshot) -> Option<Finding> {
-    decide(snapshot).map(render)
+    decide(snapshot).map(render_recorded)
 }
 fn observed_text(finding: &Finding) -> String {
     serde_json::to_string(&finding.metrics).unwrap()
@@ -119,7 +124,7 @@ fn partial_native_reads_preserve_positive_requests_as_a_lower_bound_without_coun
         assert_eq!(case.source_state, SourceState::Partial);
         assert_eq!(case.waiting.len(), count);
         assert_eq!(case.reservations.len(), 1);
-        let finding = render(case);
+        let finding = render_recorded(case);
         assert_eq!(finding.id, collected.id, "source completeness cannot invent a different native point");
         let expected_summary = match count {
             1 => "Recorded at 2020-01-01T08:01:00Z. At least 1 request was waiting for query memory.",
@@ -555,7 +560,7 @@ fn concurrent_reservations_identify_original_same_resource_participants_in_both_
     let case = decide(&snapshot).unwrap();
     assert!(matches!(case.investigation, QueueInvestigation::Concurrency));
     assert_eq!(case.reservations.len(), 2);
-    let finding = render(case);
+    let finding = render_recorded(case);
     assert!(finding.summary.contains(&t!("check.memory_queue.recorded.concurrency")));
     assert!(finding.summary.contains(&t!("check.memory_queue.recorded.reservations", n = 2, count = "2")));
     assert_eq!(finding.fix.as_ref().unwrap().summary, t!("check.memory_queue.recorded.concurrency_investigation"));
@@ -581,7 +586,7 @@ fn concurrency_requires_distinct_granted_requests_on_one_waiting_resource_withou
             snapshot(vec![grant("41", ExecutionGrantState::Waiting), ordinary_reservation("42", Some(grant_size))]);
         let case = decide(&one).unwrap();
         assert!(matches!(case.investigation, QueueInvestigation::Waiting));
-        let finding = render(case);
+        let finding = render_recorded(case);
         assert!(observed_text(&finding).contains("reservation_42"));
         assert_eq!(finding.fix.as_ref().unwrap().summary, t!("view.request_memory.waiting.investigation"));
     }
@@ -599,7 +604,7 @@ fn concurrency_requires_distinct_granted_requests_on_one_waiting_resource_withou
     let case = decide(&snapshot).unwrap();
     assert_eq!(case.reservations.len(), 2);
     assert!(matches!(case.investigation, QueueInvestigation::Waiting), "different semaphores cannot be pooled");
-    let finding = render(case);
+    let finding = render_recorded(case);
     assert!(!finding.summary.contains(&t!("check.memory_queue.recorded.concurrency")));
     assert!(observed_text(&finding).contains("reservation_42") && observed_text(&finding).contains("reservation_52"));
 }
@@ -618,7 +623,7 @@ fn ordinary_reservations_require_positive_current_grants_without_borrowing_waiti
         let case = decide(&snapshot).unwrap();
         assert_eq!(case.reservations.len(), 1);
         assert!(matches!(case.investigation, QueueInvestigation::Waiting));
-        let finding = render(case);
+        let finding = render_recorded(case);
         assert!(observed_text(&finding).contains("reservation_42"));
         assert!(!observed_text(&finding).contains("reservation_43"));
         assert!(!observed_text(&finding).contains(&u64::MAX.to_string()));
@@ -681,7 +686,7 @@ fn ordinary_reservation_context_keeps_existing_clock_scope_generation_and_duplic
             let case = decide(&snapshot).unwrap();
             assert_eq!(case.reservations.len(), 1);
             assert!(matches!(case.investigation, QueueInvestigation::Waiting));
-            assert!(!observed_text(&render(case)).contains("reservation_43"));
+            assert!(!observed_text(&render_recorded(case)).contains("reservation_43"));
         } else {
             assert!(finding_at_point(&snapshot).is_none(), "{change}");
         }

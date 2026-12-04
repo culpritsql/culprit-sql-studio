@@ -22,7 +22,7 @@ fn saved_plan_error_keeps_data_category_and_character_position_without_the_strin
     let raw = serde_json::from_str::<Plan>(json).unwrap_err();
     assert!(raw.to_string().contains(MARKER));
 
-    let error = crate::parse_plan(json).unwrap_err();
+    let error = crate::parse_fixture_plan(json).unwrap_err();
     assert_eq!(error.hint.as_deref(), Some("Open the engine's original plan text (XML, JSON or text)."));
     assert_safe_error(
         error,
@@ -45,12 +45,12 @@ fn json_plan_parsers_give_the_complete_safe_message_at_the_character_position() 
             format!("PostgreSQL returned a plan Culprit cannot read: {syntax}"),
         ),
         (
-            crate::mysql::parse(json, kind, None, None).unwrap_err(),
+            crate::mysql::read_mysql_fixture(json, kind, None, None).unwrap_err(),
             ErrorCode::Internal,
             format!("The server returned a plan Culprit cannot read: {syntax}"),
         ),
         (
-            crate::parse_plan(json).unwrap_err(),
+            crate::parse_fixture_plan(json).unwrap_err(),
             ErrorCode::InvalidInput,
             format!("The plan is not valid JSON ({syntax})"),
         ),
@@ -63,13 +63,13 @@ fn json_plan_parsers_give_the_complete_safe_message_at_the_character_position() 
         format!("\u{feff}{json}"),
     ] {
         assert_safe_error(
-            crate::parse_plan(&normalized).unwrap_err(),
+            crate::parse_fixture_plan(&normalized).unwrap_err(),
             ErrorCode::InvalidInput,
             "The plan is not valid JSON (invalid syntax)",
         );
     }
     assert_safe_error(
-        crate::parse_plan("{\n  \"Plan\": {\n").unwrap_err(),
+        crate::parse_fixture_plan("{\n  \"Plan\": {\n").unwrap_err(),
         ErrorCode::InvalidInput,
         "The plan is not valid JSON (unexpected end of input at line 3)",
     );
@@ -80,7 +80,7 @@ fn both_xml_paste_parsers_keep_the_original_character_position_without_names_or_
     // The parser sees two leading blank lines and Unicode before the mismatched tag.
     let xml = "\n\n<ShowPlanXML>\n<marker-plan value='é界-marker-plan'></wrong></ShowPlanXML>";
     assert_safe_error(
-        crate::parse_plan(xml).unwrap_err(),
+        crate::parse_fixture_plan(xml).unwrap_err(),
         ErrorCode::InvalidInput,
         "This looks like SQL Server showplan XML but Culprit couldn't read it: Could not read the SQL Server plan XML: mismatched XML tags at line 4, column 37",
     );
@@ -107,7 +107,7 @@ fn xml_errors_without_trustworthy_positions_never_claim_one() {
     let xml = "<?xml version=\"1.0\" encoding=\"utf-16\"?><ShowPlanXML><marker-plan></wrong></ShowPlanXML>";
     for text in [xml.to_owned(), format!("\n\n{xml}")] {
         assert_safe_error(
-            crate::parse_plan(&text).unwrap_err(),
+            crate::parse_fixture_plan(&text).unwrap_err(),
             ErrorCode::InvalidInput,
             "This looks like SQL Server showplan XML but Culprit couldn't read it: Could not read the SQL Server plan XML: mismatched XML tags",
         );
@@ -122,7 +122,7 @@ fn utf16_le(text: &str) -> Vec<u8> {
 fn decoded_plan_files_keep_positions_only_without_a_decode_transform() {
     let json = r#"{"x": "encoding='utf-16'",}"#;
     assert_safe_error(
-        crate::decode(json.as_bytes()).unwrap().parse().unwrap_err(),
+        crate::decode(json.as_bytes()).unwrap().parse_in(&crate::fixture_plan_roster()).unwrap_err(),
         ErrorCode::InvalidInput,
         "The plan is not valid JSON (invalid syntax at line 1, column 27)",
     );
@@ -130,14 +130,14 @@ fn decoded_plan_files_keep_positions_only_without_a_decode_transform() {
     let decoded = crate::decode(&utf16_le(json)).unwrap();
     assert_eq!(decoded.as_str(), r#"{"x": "encoding='utf-8'",}"#);
     assert_safe_error(
-        decoded.parse().unwrap_err(),
+        decoded.parse_in(&crate::fixture_plan_roster()).unwrap_err(),
         ErrorCode::InvalidInput,
         "The plan is not valid JSON (invalid syntax)",
     );
 
     for bytes in [utf16_le("{]"), b"\xEF\xBB\xBF{]".to_vec()] {
         assert_safe_error(
-            crate::decode(&bytes).unwrap().parse().unwrap_err(),
+            crate::decode(&bytes).unwrap().parse_in(&crate::fixture_plan_roster()).unwrap_err(),
             ErrorCode::InvalidInput,
             "The plan is not valid JSON (invalid syntax)",
         );
@@ -146,7 +146,7 @@ fn decoded_plan_files_keep_positions_only_without_a_decode_transform() {
     let xml = "\n\n<ShowPlanXML>\n<x name='é界-marker-plan'></wrong></ShowPlanXML>";
     for text in [xml.to_owned(), format!("<?xml version=\"1.0\" encoding=\"utf-16\"?>{xml}")] {
         assert_safe_error(
-            crate::decode(&utf16_le(&text)).unwrap().parse().unwrap_err(),
+            crate::decode(&utf16_le(&text)).unwrap().parse_in(&crate::fixture_plan_roster()).unwrap_err(),
             ErrorCode::InvalidInput,
             "This looks like SQL Server showplan XML but Culprit couldn't read it: Could not read the SQL Server plan XML: mismatched XML tags",
         );
@@ -165,7 +165,7 @@ fn lone_carriage_returns_suppress_xml_positions_for_pasted_and_native_readers() 
 
     let bare_cr = xml.replace('\n', "\r");
     assert_safe_error(
-        crate::parse_plan(&bare_cr).unwrap_err(),
+        crate::parse_fixture_plan(&bare_cr).unwrap_err(),
         ErrorCode::InvalidInput,
         "This looks like SQL Server showplan XML but Culprit couldn't read it: Could not read the SQL Server plan XML: mismatched XML tags",
     );
@@ -186,12 +186,16 @@ fn lone_carriage_returns_suppress_xml_positions_for_pasted_and_native_readers() 
 fn sqlite_shell_reports_the_original_line_number_without_the_rejected_line() {
     let text = "\n\nQUERY PLAN\n|--SCAN orders\n\nmarker-plan\n";
     assert_safe_error(
-        crate::sqlite::parse_text(text).unwrap_err(),
+        crate::sqlite::parse_text_in(
+            text,
+            culprit_core::builtin_roster().require(&culprit_core::Engine::Sqlite).unwrap().plan_policy(),
+        )
+        .unwrap_err(),
         ErrorCode::InvalidInput,
         "Line 6 isn't a plan step",
     );
     assert_safe_error(
-        crate::parse_plan(text).unwrap_err(),
+        crate::parse_fixture_plan(text).unwrap_err(),
         ErrorCode::InvalidInput,
         "This looks like SQLite EXPLAIN QUERY PLAN but Culprit couldn't read it: Line 6 isn't a plan step",
     );

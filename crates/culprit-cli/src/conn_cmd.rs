@@ -505,7 +505,10 @@ mod tests {
             ("per-host address", "jdbc:mysql://address=(host=db.invalid)(password=example-password)/shop"),
             ("parenthesized list", "jdbc:mysql://(host=db.invalid,PwD = example-password)/shop"),
         ] {
-            assert!(culprit_workspace::connstr::parse(input).is_err(), "{form}");
+            assert!(
+                culprit_workspace::connstr::parse_with_roster(input, &culprit_core::builtin_roster()).is_err(),
+                "{form}"
+            );
             assert!(has_password(input, None), "{form}");
         }
     }

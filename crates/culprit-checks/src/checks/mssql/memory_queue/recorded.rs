@@ -118,7 +118,7 @@ fn investigation(participants: &[Participant<'_>], reservations: &[Reservation])
     }
 }
 
-pub(super) fn render(case: RecordedQueue<'_>) -> Finding {
+pub(super) fn render(case: RecordedQueue<'_>, grammar: &culprit_core::dialect::GrammarProfile) -> Finding {
     let database = case.captured.context.target.database().expect("the typed case requires a database target");
     let mut finding =
         finding("memory-queue", &case.key, Category::Configuration, subject(SubjectKind::Database, &database.database));
@@ -170,7 +170,7 @@ pub(super) fn render(case: RecordedQueue<'_>) -> Finding {
         .take(MAX_DISPLAYED_CONTEXTS)
         .collect::<Vec<_>>();
     for (index, role) in &displayed {
-        append_context(&mut finding, &case.participants[*index], *role, case.captured.context.target.engine());
+        append_context(&mut finding, &case.participants[*index], *role, grammar);
     }
     let omitted = case.waiting.len() + case.reservations.len() - displayed.len();
     if omitted > 0 {
@@ -214,7 +214,12 @@ enum ContextRole {
     Reservation,
     OutputReservation,
 }
-fn append_context(finding: &mut Finding, participant: &Participant<'_>, role: ContextRole, engine: Engine) {
+fn append_context(
+    finding: &mut Finding,
+    participant: &Participant<'_>,
+    role: ContextRole,
+    grammar: &culprit_core::dialect::GrammarProfile,
+) {
     let request = participant.request().expect("context attaches only to an admitted request");
     let native = request.key.request.as_ref().expect("an admitted grant request has its original request identity");
     let label = match role {
@@ -230,7 +235,7 @@ fn append_context(finding: &mut Finding, participant: &Participant<'_>, role: Co
             request = &native.id
         ),
     };
-    let statement = statement_preview(participant.current_statement(), engine);
+    let statement = statement_preview(participant.current_statement(), grammar);
     finding.metrics.push(Metric::text(label, statement).keyed(&format!("request-context:{}", participant.key())));
     let (memory, label) = match role {
         ContextRole::Waiting => {
@@ -260,13 +265,9 @@ fn append_context(finding: &mut Finding, participant: &Participant<'_>, role: Co
     );
 }
 
-fn statement_preview(statement: Option<&DefinitionPayload>, engine: Engine) -> String {
+fn statement_preview(statement: Option<&DefinitionPayload>, grammar: &culprit_core::dialect::GrammarProfile) -> String {
     let safe = match statement {
-        Some(DefinitionPayload::Available { text, .. }) => {
-            let roster = culprit_core::Roster::new([engine]).expect("recorded queue owner is a built-in engine");
-            let owner = roster.require(&engine).expect("recorded queue owner is registered");
-            DefinitionPayload::sql_with_grammar(text, owner.grammar())
-        }
+        Some(DefinitionPayload::Available { text, .. }) => DefinitionPayload::sql_with_grammar(text, grammar),
         _ => return t!("check.memory_queue.recorded.statement_unavailable"),
     };
     let DefinitionPayload::Available { text, .. } = safe else {

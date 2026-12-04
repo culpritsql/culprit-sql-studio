@@ -494,10 +494,10 @@ mod tests {
         plan.props.clear();
         plan.root.props.clear();
         plan.root.children[0].props.clear();
-        let summary = culprit_core::actual_summary_in(crate::fixture_plan(&plan)).unwrap();
+        let summary = culprit_core::actual::actual_summary_in(crate::fixture_plan(&plan)).unwrap();
         assert_eq!(summary.elapsed_ms, Some(100.5));
         assert_eq!(summary.triggers[0].time_ms, 0.004);
-        let found = crate::insights::insights(&plan);
+        let found = crate::insights::insights_in(crate::fixture_plan_input(&plan));
         for rule in ["spill", "workers-short", "jit"] {
             assert!(found.iter().any(|i| i.rule == rule), "missing {rule}");
         }
@@ -578,7 +578,7 @@ mod tests {
         assert_eq!((scan.logical_reads, scan.physical_reads), (Some(130.0), Some(30.0)));
         assert_eq!(scan.thread_rows, vec![70.0, 10.0]);
         assert_eq!(plan.props.get("ElapsedMs").map(String::as_str), Some("31.5"));
-        let summary = culprit_core::actual_summary_in(crate::fixture_plan(&plan)).unwrap();
+        let summary = culprit_core::actual::actual_summary_in(crate::fixture_plan(&plan)).unwrap();
         assert_eq!((summary.elapsed_ms, summary.logical_reads), (Some(31.5), Some(150.0)));
     }
 

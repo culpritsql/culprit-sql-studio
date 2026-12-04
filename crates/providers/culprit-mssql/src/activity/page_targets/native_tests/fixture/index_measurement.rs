@@ -259,7 +259,7 @@ mod tests {
         resources::test_support::{FakeRead, replace},
         value::{Rec, Val},
     };
-    use culprit_core::{Engine, ErrorCode, telemetry::ReadTaskOutcome};
+    use culprit_core::{ErrorCode, telemetry::ReadTaskOutcome};
     use std::time::Duration;
 
     struct Reader {
@@ -278,7 +278,7 @@ mod tests {
                 inner: FakeRead::new(replies),
                 generation: Some(7),
                 reconnect_at: None,
-                metrics: Metrics::new(Engine::Mssql),
+                metrics: Metrics::with_grammar(crate::conn::standalone_owner().grammar()),
                 edit_metrics: None,
                 omit_metrics: false,
                 pause_close: false,

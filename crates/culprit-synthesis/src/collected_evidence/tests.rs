@@ -382,7 +382,12 @@ impl culprit_checks::Prepare for NeverPrepare {
         "refused-original"
     }
 
-    fn prepare_in(&self, _: &mut Snapshot, _: culprit_core::EngineAccess) {
+    fn prepare_in_roster(
+        &self,
+        _: &mut Snapshot,
+        _: culprit_core::EngineAccess,
+        _: &culprit_core::Roster,
+    ) -> culprit_core::Result<()> {
         panic!("an excluded original reached the analysis pipeline");
     }
 }
@@ -898,7 +903,8 @@ async fn retained_snapshot_uses_only_the_supplied_check_catalog() {
     .await;
     let original = capture.verified_original().unwrap();
     let check = Arc::new(CheckScopeProbe::default());
-    let pipeline = culprit_checks::Pipeline::builtin().with_check(check.clone());
+    let pipeline = culprit_checks::Pipeline::builtin()
+        .with_check_in(check.clone(), culprit_core::CheckEngines::Admitted(&culprit_core::builtin_roster()));
     let catalogs = catalogs::CatalogContext::default();
     let inspect_missing = |reports: &mut Vec<Vec<u8>>, report: &culprit_core::Report| {
         reports.push(serde_json::to_vec(&report.snapshot.server.missing).unwrap());
@@ -1143,7 +1149,9 @@ fn replay_with_both_policies(
     let analyzer = ChecksSynthesizer::new(pipeline, "archive-redaction-parity").unwrap();
     let display = DerivedDisplayContext { connection_alias: "Orders".into(), environment: None, database_name: None };
     let recorded_at = "2026-11-22T10:01:00Z";
-    let legacy = analyzer.synthesize_captures(primary, context, recorded_at, &display).unwrap();
+    let legacy = analyzer
+        .synthesize_captures_in(primary, context, recorded_at, &display, &culprit_core::builtin_roster())
+        .unwrap();
     let scoped = analyzer
         .synthesize_captures_in(primary, context, recorded_at, &display, &culprit_core::builtin_roster())
         .unwrap();

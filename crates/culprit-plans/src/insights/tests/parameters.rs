@@ -153,7 +153,14 @@ fn duplicate_names_cannot_gain_comparison_authority_from_an_in_memory_or_saved_p
     let context = plan.facts_mut().parameter_context.as_mut().unwrap();
     context.parameters.push(parameter("@customer"));
     context.issues.push(PlanParameterIssue::DuplicateName);
-    assert!(context_insight(&plan).is_none(), "duplicate native names have no representative comparison");
+    let roster = culprit_core::builtin_roster();
+    assert_eq!(
+        culprit_core::engines::PlanView::resolve(&plan, &roster).err(),
+        Some(culprit_core::EngineRefusal::InvalidSource),
+        "duplicate names with comparison claims are refused before advice"
+    );
+    let saved: Plan = serde_json::from_value(serde_json::to_value(&plan).unwrap()).unwrap();
+    assert!(context_insight(&saved).is_none(), "saved duplicate names gain no representative comparison");
     for parameter in &mut plan.facts_mut().parameter_context.as_mut().unwrap().parameters {
         parameter.comparison = Comparison::Unavailable;
     }
@@ -167,7 +174,7 @@ fn constant_redaction_preserves_only_the_safe_precomputed_comparison_and_redacts
     plan.facts_mut().compiled_parameters = Some("@customer = N'private-value-canary'".into());
     plan.facts_mut().parameter_context.as_mut().unwrap().parameters[0].data_type =
         Some("[private-database-canary].[dbo].[CustomerType]".into());
-    annotate(&mut plan);
+    plan.insights = Some(annotate_in(crate::fixture_plan(&plan)));
     let redacted = crate::redact_plan_in(crate::fixture_plan(&plan));
     let context = redacted.facts().parameter_context.as_ref().unwrap();
     assert!(context.is_valid());
@@ -185,7 +192,14 @@ fn redaction_that_withholds_an_invalid_parameter_name_also_withholds_its_compari
     let mut plan = recorded_plan();
     plan.facts_mut().parameter_context.as_mut().unwrap().parameters[0].name =
         Some("@invalid N'private-name-canary'".into());
-    let redacted = crate::redact_plan_in(crate::fixture_plan(&plan));
+    let roster = culprit_core::builtin_roster();
+    assert_eq!(
+        culprit_core::engines::PlanView::resolve(&plan, &roster).err(),
+        Some(culprit_core::EngineRefusal::InvalidSource),
+    );
+    let mut redacted = plan.clone();
+    let policy = roster.require(&plan.engine).unwrap().plan_policy();
+    culprit_core::redact::redact_parameter_context_in(redacted.facts_mut().parameter_context.as_mut().unwrap(), policy);
     let parameter = &redacted.facts().parameter_context.as_ref().unwrap().parameters[0];
     assert!(parameter.name.is_none());
     assert_eq!(parameter.comparison, Comparison::Unavailable);

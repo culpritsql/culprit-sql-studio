@@ -4,10 +4,7 @@
 pub(crate) use crate::dialect::{DoubleQuote, SqlToken as Token};
 use std::ops::Range;
 
-use crate::{
-    Engine,
-    dialect::{Backslash, GrammarProfile, SqlMode as Mode},
-};
+use crate::dialect::{Backslash, GrammarProfile, SqlMode as Mode};
 pub use culprit_model::error_detail::LexError;
 
 /// Top-level tokens, with literals and comments skipped. Errors on text it can't lex safely.

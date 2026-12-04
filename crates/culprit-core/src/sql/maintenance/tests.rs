@@ -1,4 +1,5 @@
 use super::*;
+use crate::Engine;
 
 #[test]
 fn each_sql_grammar_classifies_only_its_own_current_maintenance_operations() {

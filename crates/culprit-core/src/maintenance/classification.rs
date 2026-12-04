@@ -1,9 +1,6 @@
 //! A current, source-qualified statement can establish maintenance syntax. Generic command labels cannot.
 use super::{MaintenanceClassification, MaintenanceClassificationIssue};
-use crate::{
-    Engine,
-    telemetry::{ActivityObservation, DefinitionPayload},
-};
+use crate::telemetry::{ActivityObservation, DefinitionPayload};
 
 pub const MAX_MAINTENANCE_STATEMENT_BYTES: usize = 64 * 1024;
 

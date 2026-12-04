@@ -121,8 +121,8 @@ fn stored_definition(source: &CollectionDescription) -> MssqlCachedDefinition {
         module_parameters: Some(parameters(&context, SQL, true)),
         context,
         query_plan_hash: None,
-        statement: stored_payload(SQL, DefinitionPayload::sql),
-        estimated_plan: stored_payload(&xml(SQL, "app", "r"), DefinitionPayload::plan),
+        statement: stored_payload(SQL, |text, policy| DefinitionPayload::sql_with_grammar(text, policy.grammar())),
+        estimated_plan: stored_payload(&xml(SQL, "app", "r"), DefinitionPayload::plan_in),
         current_type_schema: None,
         relational_input_proof: None,
     };
@@ -132,11 +132,14 @@ fn stored_definition(source: &CollectionDescription) -> MssqlCachedDefinition {
 }
 
 #[cfg(feature = "telemetry")]
-fn stored_payload(text: &str, redact: fn(&str, culprit_core::Engine) -> DefinitionPayload) -> MssqlCachedPayload {
+fn stored_payload(text: &str, redact: fn(&str, culprit_core::PlanPolicy) -> DefinitionPayload) -> MssqlCachedPayload {
     MssqlCachedPayload {
         source_utf16_bytes: Some((text.encode_utf16().count() * 2).to_string()),
         native_sha256: Some(digest(text.as_bytes())),
-        payload: redact(text, culprit_core::Engine::Mssql),
+        payload: redact(
+            text,
+            culprit_core::builtin_roster().require(&culprit_core::Engine::Mssql).unwrap().plan_policy(),
+        ),
     }
 }
 
@@ -200,7 +203,11 @@ fn exported_redacted_definition_reuses_exact_original_proof_and_missing_or_tampe
         match defect {
             "binding" => changed.relational_input_proof.as_mut().unwrap().bindings[0].node_id = 3,
             "scope" => changed.relational_input_proof.as_mut().unwrap().source_scope = digest(b"another-owner"),
-            _ => changed.statement = stored_payload("SELECT * FROM @Rows", DefinitionPayload::sql),
+            _ => {
+                changed.statement = stored_payload("SELECT * FROM @Rows", |text, policy| {
+                    DefinitionPayload::sql_with_grammar(text, policy.grammar())
+                })
+            }
         }
         assert!(crate::mssql::parse_cached_definition(&changed, &source).is_err(), "{defect}");
     }

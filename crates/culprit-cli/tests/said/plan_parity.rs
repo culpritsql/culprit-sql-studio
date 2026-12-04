@@ -13,8 +13,13 @@ struct Case {
     time_share: Option<f64>,
 }
 
+fn parse_fixture(native: &str) -> Plan {
+    use culprit_plans::admission::{BUILTIN_PLAN_FORMATS, PlanRoster};
+    let roster = culprit_core::builtin_roster();
+    PlanRoster::new(&roster, BUILTIN_PLAN_FORMATS).parse(native, None, |_, _| {}).unwrap()
+}
 fn pg_plan(root: Value) -> Plan {
-    culprit_plans::parse_plan(&json!([{ "Plan": root, "Execution Time": 100 }]).to_string()).unwrap()
+    parse_fixture(&json!([{ "Plan": root, "Execution Time": 100 }]).to_string())
 }
 
 fn pg_sort(cost: i32, scan_cost: i32, scan_ms: i32) -> Plan {
@@ -45,7 +50,7 @@ fn gather_with_untimed_scan() -> Plan {
 }
 
 fn cases() -> Vec<Case> {
-    let capture = |native| culprit_plans::parse_plan(native).unwrap();
+    let capture = parse_fixture;
     let grant = capture(include_str!("../../../culprit-workspace/tests/insights/mssql-grant.sqlplan"));
     let parallel = capture(include_str!("../../../culprit-workspace/tests/insights/mssql-parallel.sqlplan"));
     let spill = capture(include_str!("../../../culprit-workspace/tests/insights/mssql-sort-spill.sqlplan"));
@@ -103,11 +108,13 @@ async fn cli_mcp_and_viewer_select_the_same_plan_operator() {
     }
     let server = culprit_mcp::CulpritMcp::new(ws.clone(), Default::default());
     for Case { name, plan, operator, time_share } in cases() {
-        let view = culprit_plans::view::plan_view_standalone(&plan);
+        let roster = ws.roster();
+        let admitted = culprit_core::engines::PlanView::resolve(&plan, roster).unwrap();
+        let view = culprit_plans::view::plan_view_resolved(admitted);
         let selected = if view.timed_total_ms.is_some() { view.hottest_time } else { view.hottest_cost };
         assert_eq!(selected, Some(operator), "{name}");
         let node = plan.nodes().into_iter().find(|node| node.id == operator).unwrap();
-        let cost_share = plan.step_share(node).unwrap();
+        let cost_share = culprit_plans::insights::PlanInput::Resolved(admitted).step_share(node).unwrap();
         let op = node.op.clone();
         let mut label = op.clone();
         if let Some(object) = &node.object {

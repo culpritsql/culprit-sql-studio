@@ -10,7 +10,7 @@ fn mysql_wrapper(wrapper: &str, temporary: Value, filesort: Value) -> Plan {
         "table": {"table_name":"orders", "access_type":"ALL", "rows_examined_per_scan":100000,
             "rows_produced_per_join":100000, "cost_info":{"read_cost":"50", "eval_cost":"50"}}
     }}});
-    parse(&plan.to_string(), PlanKind::Estimated, None, Some("shop")).unwrap()
+    read_mysql_fixture(&plan.to_string(), PlanKind::Estimated, None, Some("shop")).unwrap()
 }
 
 fn root_operation(plan: &Plan) -> &PlanNode {
@@ -46,7 +46,7 @@ fn false_missing_and_malformed_native_flags_do_not_become_positive_temporary_or_
         assert_eq!(root_operation(&plan).facts().filesort, expected_sort);
         assert!(!plan.has_warning(PlanWarning::Spill));
     }
-    let plan = parse(r#"{"query_block":{"grouping_operation":{"table":{"table_name":"orders","access_type":"ALL","rows_examined_per_scan":100000,"rows_produced_per_join":100000}}}}"#,
+    let plan = read_mysql_fixture(r#"{"query_block":{"grouping_operation":{"table":{"table_name":"orders","access_type":"ALL","rows_examined_per_scan":100000,"rows_produced_per_join":100000}}}}"#,
         PlanKind::Estimated, None, Some("shop")).unwrap();
     assert!(root_operation(&plan).facts().temporary_table.is_none());
     assert!(root_operation(&plan).facts().filesort.is_none());
@@ -58,7 +58,7 @@ fn materialized_subquery_and_union_are_not_grouping_and_do_not_create_standalone
         "rows_examined_per_scan":100000,"rows_produced_per_join":100000,
         "materialized_from_subquery":{"using_temporary_table":true,"query_block":{"table":{
             "table_name":"orders","access_type":"ALL","rows_examined_per_scan":100000,"rows_produced_per_join":100000}}}}}}"#;
-    let plan = parse(subquery, PlanKind::Estimated, None, Some("shop")).unwrap();
+    let plan = read_mysql_fixture(subquery, PlanKind::Estimated, None, Some("shop")).unwrap();
     assert_eq!(root_operation(&plan).facts().temporary_table, Some(PlanTemporaryTableUse::Materialization));
     assert!(root_operation(&plan).children[0].facts().temporary_table.is_none());
     assert!(
@@ -68,7 +68,7 @@ fn materialized_subquery_and_union_are_not_grouping_and_do_not_create_standalone
     );
     let union = r#"{"query_block":{"union_result":{"using_temporary_table":true,"query_specifications":[
         {"query_block":{"table":{"table_name":"orders","access_type":"ALL","rows_examined_per_scan":100000,"rows_produced_per_join":100000}}}]}}}"#;
-    let plan = parse(union, PlanKind::Estimated, None, Some("shop")).unwrap();
+    let plan = read_mysql_fixture(union, PlanKind::Estimated, None, Some("shop")).unwrap();
     assert_eq!(root_operation(&plan).facts().temporary_table, Some(PlanTemporaryTableUse::Materialization));
     assert!(!plan.has_warning(PlanWarning::Spill));
 }
@@ -77,9 +77,13 @@ fn materialized_subquery_and_union_are_not_grouping_and_do_not_create_standalone
 fn maria_temporary_wrapper_stays_unknown_even_when_the_statement_has_a_group_by() {
     let json = r#"{"query_block":{"select_id":1,"filesort":{"sort_key":"orders.category","temporary_table":{
         "table":{"table_name":"orders","access_type":"ALL","rows":100000,"filtered":100}}}}}"#;
-    let plan =
-        parse(json, PlanKind::Estimated, Some("SELECT category,COUNT(*) FROM orders GROUP BY category"), Some("shop"))
-            .unwrap();
+    let plan = read_mysql_fixture(
+        json,
+        PlanKind::Estimated,
+        Some("SELECT category,COUNT(*) FROM orders GROUP BY category"),
+        Some("shop"),
+    )
+    .unwrap();
     assert_eq!(root_operation(&plan).facts().filesort, Some(true));
     assert_eq!(root_operation(&plan).children[0].facts().temporary_table, Some(PlanTemporaryTableUse::Unknown));
     assert!(root_operation(&plan).children[0].facts().filesort.is_none());
@@ -98,7 +102,7 @@ fn maria_materialization_does_not_overwrite_its_inner_temporary_wrapper_or_measu
         "rows":100000,"filtered":100,"materialized":{"query_block":{"select_id":2,"filesort":{
             "sort_key":"orders.category","r_sort_passes":3,"temporary_table":{"table":{
                 "table_name":"orders","access_type":"ALL","rows":100000,"filtered":100}}}}}}}}"#;
-    let plan = parse(json, PlanKind::Actual, None, Some("shop")).unwrap();
+    let plan = read_mysql_fixture(json, PlanKind::Actual, None, Some("shop")).unwrap();
     assert_eq!(root_operation(&plan).facts().temporary_table, Some(PlanTemporaryTableUse::Materialization));
     let sorting = &root_operation(&plan).children[0].children[0];
     assert_eq!(sorting.facts().filesort, Some(true));

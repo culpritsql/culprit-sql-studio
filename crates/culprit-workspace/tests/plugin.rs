@@ -318,7 +318,7 @@ impl Provider for NativeText {
     }
 
     async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {
-        culprit_plans::parse_plan(SPILLED_SORT)
+        crate::fixture_admission::parse_plan_fixture(SPILLED_SORT)
     }
 
     async fn live(&self) -> Result<LiveState> {

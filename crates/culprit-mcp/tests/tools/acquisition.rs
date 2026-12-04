@@ -21,7 +21,9 @@ impl Provider for ObservedReplay {
     async fn snapshot(&self, name: &str, options: &SnapshotOptions) -> Result<Snapshot> {
         let reader = self.context.reader(Engine::Mssql);
         reader.setup_included();
-        let metrics = ReadMetricsRecorder::new(Engine::Mssql);
+        let metrics = ReadMetricsRecorder::with_grammar(
+            culprit_core::builtin_roster().require(&Engine::Mssql).unwrap().grammar(),
+        );
         let id = metrics.begin("SELECT N'private-mcp-template-9264'");
         metrics.finish(id.as_deref(), Duration::from_millis(1), &ReadProgress::default(), &ReadTaskOutcome::default());
         reader.checkpoint(1, metrics.snapshot());

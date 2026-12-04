@@ -251,11 +251,13 @@ async fn missing_body_and_altered_exact_row_reference_cannot_supply_complete_con
     let mut inputs = super::super::commit_pipeline::inputs(&borrowed, originals[0].original()).unwrap();
     let reference = originals[0].reference(0).unwrap();
     inputs[2].read_complete = false;
-    let report = culprit_checks::commit_pipeline::explain(&inputs, &reference).unwrap();
+    let owner = crate::fixture_admission::fixture_engine(originals[0].source().target.engine());
+    let access = culprit_core::EngineAccess::admitted(owner);
+    let report = culprit_checks::commit_pipeline::explain_in(&inputs, &reference, access).unwrap();
     assert_eq!(transaction_count(&report), 0);
     assert_eq!(allocation_count(&report), 1);
     inputs[2].rows[0].reference.payload_sha256 = digest(b"different-original-body");
-    assert!(culprit_checks::commit_pipeline::explain(&inputs, &reference).is_err());
+    assert!(culprit_checks::commit_pipeline::explain_in(&inputs, &reference, access).is_err());
 }
 
 #[tokio::test]

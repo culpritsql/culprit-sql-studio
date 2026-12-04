@@ -208,10 +208,6 @@ impl Input {
     }
 }
 
-pub(crate) fn reread(input: Input, extra: &[Arc<dyn Check>]) -> Report {
-    run(input, extra)
-}
-
 pub(crate) fn admitted(
     input: Input,
     extra: &[Arc<dyn Check>],
@@ -241,11 +237,6 @@ pub(crate) fn admitted_selection<T>(
             Ok(selected)
         },
     )
-}
-
-pub(crate) fn shared(input: Input, extra: &[Arc<dyn Check>]) -> Report {
-    let redacted = culprit_core::redact::redact_snapshot(&input.snapshot);
-    run(share_input(input, redacted), extra)
 }
 
 pub(crate) fn shared_in(
@@ -287,12 +278,6 @@ impl Input {
         input.retained.baselines = history_inputs;
         input
     }
-}
-
-fn run(input: Input, extra: &[Arc<dyn Check>]) -> Report {
-    run_with(input, |snapshot| Ok(culprit_checks::analyze_with(snapshot, extra)), |_, _| Ok(()))
-        .expect("legacy analysis has no admission to invalidate")
-        .0
 }
 
 fn run_with<T>(

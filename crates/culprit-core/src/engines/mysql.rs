@@ -40,10 +40,10 @@ pub fn activity_statement_identity(
 
 #[cfg(feature = "telemetry")]
 fn mysql_product(server: &ServerInfo) -> &'static ProductDescriptor {
-    server
-        .product_descriptor()
-        .filter(|resolved| portable::PRODUCTS.iter().any(|product| product.id == resolved.id))
-        .unwrap_or(&PRIMARY_PRODUCT)
+    if server.engine != crate::Engine::Mysql {
+        return &PRIMARY_PRODUCT;
+    }
+    portable::PROFILE.product(&server.product).unwrap_or(&PRIMARY_PRODUCT)
 }
 
 #[cfg(feature = "telemetry")]

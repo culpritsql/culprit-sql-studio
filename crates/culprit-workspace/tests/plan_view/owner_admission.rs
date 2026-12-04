@@ -235,8 +235,8 @@ fn saved_plan_json_nesting_error_does_not_depend_on_the_roster() {
 
 #[tokio::test]
 async fn query_store_distinguishes_a_missing_plan_pair_from_a_refused_pair() {
-    let first = culprit_plans::parse_plan(include_str!("../plans/mssql-seek.sqlplan")).unwrap();
-    let mut second = culprit_plans::parse_plan(include_str!("../plans/mssql-scan.sqlplan")).unwrap();
+    let first = crate::fixture_admission::parse_plan_fixture(include_str!("../plans/mssql-seek.sqlplan")).unwrap();
+    let mut second = crate::fixture_admission::parse_plan_fixture(include_str!("../plans/mssql-scan.sqlplan")).unwrap();
     second.facts.docdb = Some(DocdbMetrics { read_requests: Some(0.0), ..Default::default() });
     let request = ChangeRequest { cloud: Some(false), ..Default::default() };
     let input = "mssql://reader@sample.invalid/culprit_demo";

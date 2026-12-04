@@ -63,6 +63,7 @@ impl ProbePreparation {
 
 pub(crate) struct Connections<'a> {
     pub paths: &'a Paths,
+    pub roster: &'a Roster,
     pub store: &'a Store,
     pub secrets: &'a dyn SecretStore,
     pub authentication: &'a crate::credentials::AuthenticationRegistry,
@@ -292,12 +293,12 @@ impl Connections<'_> {
     }
 
     pub(crate) fn connections(&self) -> Result<Vec<ConnectionInfo>> {
-        self.store.list()?.into_iter().map(|(name, stored)| Ok(self.info(&name, &stored))).collect()
+        self.store.list()?.into_iter().map(|(name, stored)| self.info(&name, &stored)).collect()
     }
 
     pub(crate) fn connection(&self, name: &str) -> Result<ConnectionInfo> {
         let stored = self.store.get(name)?;
-        Ok(self.info(name, &stored))
+        self.info(name, &stored)
     }
 
     pub(crate) fn connection_in(&self, name: &str, roster: &Roster) -> Result<(ConnectionInfo, ResolvedEngine)> {
@@ -305,7 +306,7 @@ impl Connections<'_> {
     }
 
     pub(crate) fn connection_by_id(&self, id: &str) -> Result<Option<ConnectionInfo>> {
-        Ok(self.store.find_by_id(id)?.map(|(name, stored)| self.info(&name, &stored)))
+        self.store.find_by_id(id)?.map(|(name, stored)| self.info(&name, &stored)).transpose()
     }
 
     pub(crate) fn connection_at_route_in(
@@ -316,8 +317,8 @@ impl Connections<'_> {
         self.info_in(&route.name, &route.stored, roster)
     }
 
-    fn info(&self, name: &str, stored: &StoredConnection) -> ConnectionInfo {
-        self.info_with_security(name, stored, culprit_core::connection_security(&stored.spec()), None)
+    fn info(&self, name: &str, stored: &StoredConnection) -> Result<ConnectionInfo> {
+        self.info_in(name, stored, self.roster).map(|(info, _)| info)
     }
 
     pub(crate) fn info_in(
@@ -473,7 +474,7 @@ impl Connections<'_> {
     ) -> Result<ConnectionInfo> {
         self.store.try_update(name, |stored| {
             let mut spec = stored.spec();
-            let engine = roster.map(|roster| roster.require(&stored.engine)).transpose()?;
+            let engine = Some(roster.unwrap_or(self.roster).require(&stored.engine)?);
             prepare_security_in(&mut spec, settings.security.as_ref(), engine)?;
             stored.options = spec.options;
             stored.environment = settings.environment;
@@ -509,8 +510,8 @@ impl Connections<'_> {
         route.changed = store::connection_not_found;
         self.require_current_route(&route)?;
         let mut spec = route.stored.spec();
-        let engine = roster.map(|roster| roster.require(&route.stored.engine)).transpose()?;
-        let security = security_for_route(&spec, engine);
+        let engine = Some(roster.unwrap_or(self.roster).require(&route.stored.engine)?);
+        let security = security_for_route(engine);
         prepare_security_in(&mut spec, settings.security.as_ref(), engine)?;
         spec.environment = settings.environment;
         self.materialize_certificates_with_security(&mut spec, security.as_ref())?;
@@ -539,7 +540,7 @@ impl Connections<'_> {
             return Err(Error::invalid(t!("engine.connection.name_taken", name = &new.name))
                 .with_hint(t!("engine.connection.replace_hint")));
         }
-        let (spec, _) = merge_with_roster(&new, roster)?;
+        let (spec, _) = merge_with_roster(&new, roster.unwrap_or(self.roster))?;
         let engine = spec.engine.ok_or_else(|| {
             Error::invalid(t!("engine.connection.unknown_engine")).with_hint(t!("engine.connection.choose_engine_hint"))
         })?;
@@ -595,7 +596,7 @@ impl Connections<'_> {
         if let Ok(stored) = self.store.get(&new.name) {
             let is_file = match roster {
                 Some(roster) => roster.resolve(&stored.engine).is_ok_and(|engine| !engine.spec().abilities().sessions),
-                None => !stored.engine.has_server(),
+                None => self.roster.require(&stored.engine).is_ok_and(|owner| !owner.spec().abilities().sessions),
             };
             if is_file {
                 self.discover_query_log_for_file(&new.name, &stored);
@@ -658,7 +659,7 @@ impl Connections<'_> {
         self.evict_cached_provider(name);
         match roster {
             Some(roster) => self.info_in(name, &updated, roster).map(|(info, _)| info),
-            None => Ok(self.info(name, &updated)),
+            None => self.info(name, &updated),
         }
     }
 
@@ -773,7 +774,7 @@ impl Connections<'_> {
     ) -> Result<ConnectionInfo> {
         self.store.try_update(name, |stored| {
             let mut spec = stored.spec();
-            let engine = roster.map(|roster| roster.require(&stored.engine)).transpose()?;
+            let engine = Some(roster.unwrap_or(self.roster).require(&stored.engine)?);
             spec.ssh = ssh;
             crate::ssh::validate_spec_in(&mut spec, engine)?;
             stored.ssh = spec.ssh;
@@ -815,8 +816,12 @@ impl Connections<'_> {
         source: Option<ImportSource>,
         roster: Option<&Roster>,
     ) -> Result<Vec<import::PreparedImport>> {
-        let mut found = import::scan_prepared_in(source, roster);
-        import::reconcile_in(found.iter_mut().map(|candidate| &mut candidate.row), &self.store.list()?, roster);
+        let mut found = import::scan_prepared_in(source, roster.unwrap_or(self.roster));
+        import::reconcile_in(
+            found.iter_mut().map(|candidate| &mut candidate.row),
+            &self.store.list()?,
+            roster.unwrap_or(self.roster),
+        );
         Ok(found)
     }
 
@@ -839,8 +844,12 @@ impl Connections<'_> {
             Some(s) => s,
             None => import::guess_source(path)?,
         };
-        let mut found = import::read_prepared_file_in(source, path, roster)?;
-        import::reconcile_in(found.iter_mut().map(|candidate| &mut candidate.row), &self.store.list()?, roster);
+        let mut found = import::read_prepared_file_in(source, path, roster.unwrap_or(self.roster))?;
+        import::reconcile_in(
+            found.iter_mut().map(|candidate| &mut candidate.row),
+            &self.store.list()?,
+            roster.unwrap_or(self.roster),
+        );
         Ok(found.into_iter().map(import::PreparedImport::into_candidate).collect())
     }
 
@@ -853,10 +862,7 @@ impl Connections<'_> {
         let rows = items
             .iter()
             .map(|candidate| {
-                let (stored, _) = match roster {
-                    Some(roster) => import::prepare_in(candidate, roster)?,
-                    None => import::prepare(candidate)?,
-                };
+                let (stored, _) = import::prepare_in(candidate, roster.unwrap_or(self.roster))?;
                 Ok((candidate.alias.clone(), stored))
             })
             .collect::<Result<Vec<_>>>()?;
@@ -882,7 +888,7 @@ impl Connections<'_> {
             .map(|(_, row)| {
                 let spec = row.spec();
                 let engine = roster.map(|roster| roster.require(&row.engine)).transpose()?;
-                let security = security_for_route(&spec, engine);
+                let security = security_for_route(engine);
                 if let Some(security) = &security {
                     security.validate_route(&spec)?;
                 }
@@ -913,7 +919,7 @@ impl Connections<'_> {
     #[cfg(test)]
     fn materialize_certificates(&self, spec: &mut ConnectionSpec) -> Result<()> {
         let owner = spec.engine.map(crate::fixture_admission::fixture_engine);
-        let security = security_for_route(spec, owner);
+        let security = security_for_route(owner);
         self.materialize_certificates_with_security(spec, security.as_ref())
     }
 
@@ -1236,9 +1242,13 @@ impl Connections<'_> {
         ssh: Option<culprit_core::SshConfig>,
         engine: Option<ResolvedEngine>,
     ) -> Result<ConnectionSpec> {
+        let engine = Some(match engine {
+            Some(owner) => owner,
+            None => self.roster.require(&stored.engine)?,
+        });
         let mut spec = stored.spec();
         spec.ssh = ssh;
-        let security = security_for_route(&spec, engine);
+        let security = security_for_route(engine);
         if let Some(security) = &security {
             security.validate_route(&spec)?;
         }
@@ -1278,8 +1288,8 @@ impl Connections<'_> {
         new: &NewConnection,
         roster: Option<&Roster>,
     ) -> Result<(ConnectionSpec, Option<ResolvedEngine>)> {
-        let (mut spec, engine) = merge_with_roster(new, roster)?;
-        let security = security_for_route(&spec, engine);
+        let (mut spec, engine) = merge_with_roster(new, roster.unwrap_or(self.roster))?;
+        let security = security_for_route(engine);
         self.materialize_certificates_with_security(&mut spec, security.as_ref())?;
         self.ssh.attach_in(&mut spec, engine)?;
         spec.environment = new.environment;
@@ -1416,8 +1426,13 @@ impl Connections<'_> {
             return Ok(());
         }
         let engine = spec.engine.ok_or_else(|| Error::invalid(t!("engine.connection.unknown_engine")))?;
+        let owner = match admitted {
+            Some(owner) if owner.id() == engine => owner,
+            Some(_) => return Err(culprit_core::EngineRefusal::InvalidSource.into()),
+            None => self.roster.require(&engine)?,
+        };
         let request = DatabaseTokenRequest {
-            engine,
+            engine: owner,
             host: &spec.host,
             port: spec.port,
             username: spec.user.as_deref(),
@@ -1430,10 +1445,8 @@ impl Connections<'_> {
                 return Err(Error::invalid(t!("engine.credentials.invalid_profile")));
             }
             provider.database_token(request).await?
-        } else if let Some(engine) = admitted {
-            self.authentication.credential_in(ResolvedConnection::open(spec, engine)?, self.secrets).await?
         } else {
-            self.authentication.credential(spec, self.secrets).await?
+            self.authentication.credential_in(ResolvedConnection::open(spec, owner)?, self.secrets).await?
         };
         if spec.user.as_deref().is_none_or(str::is_empty) {
             spec.user = credential.username;
@@ -1580,7 +1593,7 @@ impl crate::Workspace {
     }
 
     pub fn validate_connection_draft_in(&self, draft: &NewConnection) -> Result<()> {
-        merge_with_roster(draft, Some(self.roster())).map(|_| ())
+        merge_with_roster(draft, self.roster()).map(|_| ())
     }
 
     pub fn add_connection_in(&self, draft: NewConnection) -> Result<ConnectionInfo> {
@@ -1653,10 +1666,10 @@ fn spec_cache_digest(route_revision: &str, spec: &ConnectionSpec, engine: Option
     };
     push(&mut bytes, route_revision.as_bytes());
     let label = match engine {
-        Some(engine) => Some(engine.label()),
-        None => spec.engine.map(Engine::label),
+        Some(engine) => Some(engine.label().to_owned()),
+        None => spec.engine.map(|id| id.to_string()),
     };
-    push_opt(&mut bytes, label);
+    push_opt(&mut bytes, label.as_deref());
     push(&mut bytes, format!("{:?}", spec.environment).as_bytes());
     push(&mut bytes, spec.host.as_bytes());
     match spec.port {
@@ -1689,7 +1702,7 @@ pub(crate) fn database_file_input(path: &std::path::Path) -> String {
 }
 
 #[cfg(feature = "collector")]
-pub(crate) use discovery::{resolve_cloud_target, resolve_cloud_target_in};
+pub(crate) use discovery::resolve_cloud_target_in;
 
 fn with_password_cleanup_warning(error: Error, warning: Option<&str>) -> Error {
     match (error.hint.as_deref(), warning) {
@@ -1702,11 +1715,8 @@ fn with_password_cleanup_warning(error: Error, warning: Option<&str>) -> Error {
     }
 }
 
-fn security_for_route(spec: &ConnectionSpec, owner: Option<ResolvedEngine>) -> Option<ConnectionSecuritySpec> {
-    match owner {
-        Some(engine) => engine.spec().connection_security(),
-        None => spec.engine.and_then(|id| id.spec().connection_security()),
-    }
+fn security_for_route(owner: Option<ResolvedEngine>) -> Option<ConnectionSecuritySpec> {
+    owner.and_then(|engine| engine.spec().connection_security())
 }
 
 fn prepare_security_in(
@@ -1716,21 +1726,16 @@ fn prepare_security_in(
 ) -> Result<()> {
     match (settings, engine) {
         (Some(settings), Some(engine)) => settings.apply_in(spec, engine),
-        (Some(settings), None) => culprit_core::apply_connection_security(spec, settings),
-        (None, engine) => security_for_route(spec, engine).map_or(Ok(()), |security| security.validate_route(spec)),
+        (Some(settings), None) if settings != &ConnectionSecurity::default() => {
+            Err(Error::invalid(t!("core.connection_security.not_applicable")))
+        }
+        (_, engine) => security_for_route(engine).map_or(Ok(()), |security| security.validate_route(spec)),
     }
 }
 
-pub(crate) fn merge(new: &NewConnection) -> Result<ConnectionSpec> {
-    merge_with_roster(new, None).map(|(spec, _)| spec)
-}
-
-fn merge_with_roster(new: &NewConnection, roster: Option<&Roster>) -> Result<(ConnectionSpec, Option<ResolvedEngine>)> {
+fn merge_with_roster(new: &NewConnection, roster: &Roster) -> Result<(ConnectionSpec, Option<ResolvedEngine>)> {
     let input = new.input.expose_secret();
-    let (mut spec, engine) = match roster {
-        Some(roster) => connstr::parse_as_in(input, new.engine, roster)?,
-        None => (connstr::parse_as(input, new.engine)?, None),
-    };
+    let (mut spec, engine) = connstr::parse_as_in(input, new.engine, roster)?;
     if let Some(var) = new.password_env.as_deref().filter(|v| !v.is_empty()) {
         spec.password = std::env::var(var).ok().map(Into::into).or(spec.password);
     }
@@ -1760,12 +1765,6 @@ fn merge_with_roster(new: &NewConnection, roster: Option<&Roster>) -> Result<(Co
     Ok((spec, engine))
 }
 
-/// What `input` connects to, read as `engine` wherever the text leaves the engine open (see `connstr::parse_as`).
-pub(crate) fn parse_connection(input: &str, engine: Option<Engine>, via_ssh: bool) -> Result<ParsedConnection> {
-    let spec = connstr::parse_as(input, engine)?;
-    parsed_connection(spec, None, via_ssh)
-}
-
 pub(crate) fn parse_connection_for_roster(
     input: &str,
     engine: Option<Engine>,
@@ -1777,14 +1776,11 @@ pub(crate) fn parse_connection_for_roster(
 }
 
 fn parsed_connection(spec: ConnectionSpec, engine: Option<ResolvedEngine>, via_ssh: bool) -> Result<ParsedConnection> {
-    let security = security_for_route(&spec, engine);
+    let security = security_for_route(engine);
     if let Some(security) = &security {
         security.validate_route(&spec)?;
     }
-    let has_server = match engine {
-        Some(engine) => Some(engine.spec().abilities().sessions),
-        None => spec.engine.map(Engine::has_server),
-    };
+    let has_server = engine.map(|owner| owner.spec().abilities().sessions);
     let hint = discover::infer_environment(&format!("{} {}", spec.host, spec.database.as_deref().unwrap_or_default()));
     let environment = match hint {
         Environment::Production | Environment::Staging => hint,

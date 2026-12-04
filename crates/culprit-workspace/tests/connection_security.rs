@@ -498,7 +498,8 @@ async fn sql_server_ca_and_trust_override_are_refused_in_settings_and_at_open() 
 fn seed_legacy_tls(ws: &Workspace, valid_input: &str, legacy: &NewConnection) {
     ws.add_connection_in(NewConnection { name: legacy.name.clone(), input: valid_input.into(), ..Default::default() })
         .unwrap();
-    let options = culprit_workspace::connstr::parse(legacy.input.expose_secret()).unwrap().options;
+    let options =
+        culprit_workspace::connstr::parse_with_roster(legacy.input.expose_secret(), ws.roster()).unwrap().options;
     Store::new(ws.paths()).update(&legacy.name, |stored| stored.options = options).unwrap();
 }
 

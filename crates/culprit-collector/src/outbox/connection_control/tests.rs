@@ -85,7 +85,11 @@ impl TelemetrySource for AttemptSource {
         u32::from(self.case == Case::ChargedConnectionFailure)
     } // This source-boundary stub performs no native SQL or connection work.
     fn read_metrics(&self) -> Option<ReadWorkMetrics> {
-        let mut metrics = ReadMetricsRecorder::new(culprit_core::Engine::Mssql).snapshot().unwrap();
+        let mut metrics = ReadMetricsRecorder::with_grammar(
+            culprit_core::builtin_roster().require(&culprit_core::Engine::Mssql).unwrap().grammar(),
+        )
+        .snapshot()
+        .unwrap();
         metrics.connection_work = self.recorder.snapshot().map(Box::new);
         if self.case == Case::ChargedConnectionFailure {
             metrics.native_session_work =

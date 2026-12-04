@@ -2,10 +2,9 @@
 //! title, detail, fix, SQL and verify step, and the note on what the plan can't show. The words come from
 //! `locales/en.json`; this pins the English, so moving them into the catalog changes none of it.
 
+use crate::fixture_admission::parse_plan_fixture as parse_plan;
 use std::fmt::Write;
 use std::path::Path;
-
-use culprit_plans::parse_plan;
 
 /// Every plan in `dir` (a directory of this crate), in name order, as its insights read.
 fn words(dir: &str) -> String {

@@ -246,6 +246,7 @@ impl ReadSession {
         let deadline = Instant::now() + Duration::from_millis(budget.total_timeout_ms.into());
         let observation = pool.observation.is_observed().then(|| pool.observation.reader(culprit_core::Engine::Mssql));
         let observed = observation.is_some();
+        let grammar = pool.engine().grammar();
         Self {
             pool,
             client: None,
@@ -255,7 +256,7 @@ impl ReadSession {
             active: None,
             acquiring: false,
             cancellation_confirmed: true,
-            metrics: crate::read_metrics::Metrics::new(culprit_core::Engine::Mssql),
+            metrics: crate::read_metrics::Metrics::with_grammar(grammar),
             streaming: None,
             connection_generation: 0,
             connection_work: observed.then(Default::default),

@@ -148,7 +148,7 @@ proptest! {
     fn a_damaged_plan_is_read_or_refused(sample in any::<usize>(), edits in prop::collection::vec(edit(), 1..6)) {
         let corpus = plan_corpus();
         let text = mutate(&corpus, sample, &edits);
-        if let Ok(plan) = culprit_plans::parse_plan(&text) {
+        if let Ok(plan) = crate::fixture_admission::parse_plan_fixture(&text) {
             let json = serde_json::to_string(&plan).expect("a parsed plan serializes");
             let back: culprit_core::Plan = serde_json::from_str(&json).expect("a saved plan reads back");
             prop_assert_eq!(back.nodes().len(), plan.nodes().len());
@@ -158,7 +158,7 @@ proptest! {
     /// Arbitrary text pasted as a plan is refused, never a crash.
     #[test]
     fn arbitrary_text_is_not_a_plan_crash(text in "\\PC{0,400}") {
-        let _ = culprit_plans::parse_plan(&text);
+        let _ = crate::fixture_admission::parse_plan_fixture(&text);
     }
 }
 
@@ -187,13 +187,13 @@ fn a_deeply_nested_plan_is_refused_not_a_stack_overflow() {
                     let result = culprit_plans::mysql::tree::parse(&over_limit, None, None).map(|p| p.depth());
                     assert_eq!(result.unwrap_err().message, too_deep.message);
                 }
-                let error = culprit_plans::parse_plan(&over_limit).unwrap_err();
+                let error = crate::fixture_admission::parse_plan_fixture(&over_limit).unwrap_err();
                 assert_eq!(error.code, too_deep.code);
                 assert_eq!(
                     error.message,
                     culprit_core::t!("engine.plans.unreadable", format = format.label(), why = too_deep.message)
                 );
-                assert_eq!(culprit_plans::parse_plan(&text).unwrap().depth(), MAX_PLAN_DEPTH);
+                assert_eq!(crate::fixture_admission::parse_plan_fixture(&text).unwrap().depth(), MAX_PLAN_DEPTH);
             }
         })
         .unwrap()
@@ -222,7 +222,7 @@ fn deeply_nested_xml_and_json_are_refused() {
         assert!(text.len() < culprit_plans::MAX_PLAN_BYTES);
         let outcome = std::thread::Builder::new()
             .stack_size(2 * 1024 * 1024)
-            .spawn(move || culprit_plans::parse_plan(&text).map(|p| p.nodes().len()))
+            .spawn(move || crate::fixture_admission::parse_plan_fixture(&text).map(|p| p.nodes().len()))
             .unwrap()
             .join()
             .unwrap_or_else(|_| panic!("{format}: the parser panicked"));
@@ -399,14 +399,14 @@ fn a_number_past_a_double_is_refused_not_saved_unreadable() {
         "-> Sort\n    -> Scan  (cost=1 rows=1)\n    -> Sort\n        -> Scan  (cost=1 rows=1e309)",
     ];
     for text in refused {
-        let error = culprit_plans::parse_plan(text).unwrap_err();
+        let error = crate::fixture_admission::parse_plan_fixture(text).unwrap_err();
         assert!(error.message.contains("too large to keep"), "{text}: {}", error.message);
     }
     for text in [
         "Seq Scan on t  (cost=0.00..1e309 rows=1e309 width=4)",
         "-> Table scan on t  (cost=1 rows=1) (actual time=0..1 rows=1e309 loops=1)",
     ] {
-        let plan = culprit_plans::parse_plan(text).unwrap();
+        let plan = crate::fixture_admission::parse_plan_fixture(text).unwrap();
         let json = serde_json::to_string(&plan).unwrap();
         assert!(serde_json::from_str::<culprit_core::Plan>(&json).is_ok(), "{text}");
     }

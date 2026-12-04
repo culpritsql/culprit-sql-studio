@@ -8,7 +8,7 @@ use crate::dialect::GrammarProfile;
 #[cfg(feature = "telemetry")]
 use crate::finding::Finding;
 #[cfg(feature = "telemetry")]
-use crate::model::{Engine, Snapshot};
+use crate::model::Snapshot;
 
 #[cfg(feature = "telemetry")]
 pub(crate) mod clickhouse;
@@ -42,9 +42,9 @@ mod wait_counters;
 #[cfg(feature = "telemetry")]
 pub(crate) mod yugabyte;
 
+pub use plan::is_showplan_xml_document;
 #[cfg(feature = "telemetry")]
 pub(crate) use plan::redact_mssql_parameter_context;
-pub use plan::is_showplan_xml_document;
 pub(crate) use plan::redact_native_for_profile;
 pub use plan::{redact_native_in, redact_parameter_context_in, redact_plan_in};
 pub(crate) use sql::redact_sql_with_grammar;

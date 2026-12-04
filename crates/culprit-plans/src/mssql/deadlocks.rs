@@ -1,8 +1,8 @@
 //! Parse saved SQL Server graphs and native event envelopes without I/O.
 use super::invalid_data;
-use culprit_core::deadlock::classify;
+use culprit_core::deadlock::classify_mssql;
 use culprit_core::{
-    Deadlock, DeadlockProcess, DeadlockResource, Engine, Error, LockHolder, Result, t, telemetry::canonical_time,
+    Deadlock, DeadlockProcess, DeadlockResource, Error, LockHolder, Result, t, telemetry::canonical_time,
 };
 use roxmltree::{Document, Node};
 
@@ -173,7 +173,7 @@ pub fn parse_deadlock_node(node: Node, source: &str, at: Option<String>) -> Opti
         })
         .unwrap_or_default();
     let mut d = Deadlock::new(source, at, processes, resources);
-    classify(Engine::Mssql, &mut d);
+    classify_mssql(&mut d);
     Some(d)
 }
 

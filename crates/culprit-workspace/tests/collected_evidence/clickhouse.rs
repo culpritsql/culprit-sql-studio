@@ -76,7 +76,12 @@ async fn each_execution_pressure_finding_links_to_its_exact_archived_counter() {
 
 fn synthesize(capture: &EvidenceCapture) -> culprit_core::DerivedDiagnosis {
     let pipeline = std::sync::Arc::new(culprit_checks::Pipeline::builtin());
-    let synth = culprit_workspace::ChecksSynthesizer::new(pipeline, "clickhouse-test").unwrap();
+    let synth = culprit_workspace::ChecksSynthesizer::new_in(
+        pipeline,
+        "clickhouse-test",
+        std::sync::Arc::new(culprit_core::builtin_roster()),
+    )
+    .unwrap();
     let display = culprit_core::DerivedDisplayContext {
         connection_alias: "sales".into(),
         environment: None,

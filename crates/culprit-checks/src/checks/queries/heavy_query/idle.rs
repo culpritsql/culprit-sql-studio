@@ -105,7 +105,7 @@ impl Idle {
             Shown::RecordedWait { source, cpu_ms, wait_ms, class, native_name } => {
                 let (cpu_time, wait_time) = (format::duration(*cpu_ms), format::duration(*wait_ms));
                 let wait = wait_name(native_name.as_deref(), *class, profile);
-                let source = source.label(snapshot);
+                let source = source.label(profile.server_policy(&snapshot.server).name());
                 match basis {
                     Some(basis) => t!(
                         "check.heavy_query.idle.evidence.recorded_wait_over",

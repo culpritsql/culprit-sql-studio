@@ -39,7 +39,7 @@ fn index_keys_are_not_parsed_from_ids_or_display_labels() {
     let mut request = finding("missing-index", "shop.orders(other)", &[id]);
     request.facts.index_keys = vec!["state,code".into()];
     let mut findings = vec![scan, request];
-    let trace = indexes::Rule(indexes::Policy::MissingScan).refine_traced(&s, &mut findings);
+    let trace = indexes::Rule(indexes::Policy::MissingScan).refine_fixture_traced(&s, &mut findings);
     assert_eq!(findings.len(), 1);
     assert!(matches!(&trace[0].outcome,RefinementOutcome::Absorbed {into} if into==&findings[0].id));
 }
@@ -59,7 +59,7 @@ fn histogram_coverage_needs_an_actionable_leading_key() {
     });
     index.facts.index_keys = vec!["state".into(), "region".into()];
     let mut findings = vec![histogram.clone(), index.clone()];
-    let trace = indexes::Rule(indexes::Policy::Histogram).refine_traced(&s, &mut findings);
+    let trace = indexes::Rule(indexes::Policy::Histogram).refine_fixture_traced(&s, &mut findings);
     assert_eq!(findings.len(), 2, "the second key doesn't cover a standalone histogram");
     assert!(
         matches!(&trace[0].outcome,RefinementOutcome::ColumnsCovered {columns,..} if columns==&vec!["state".to_string()])
@@ -70,7 +70,7 @@ fn histogram_coverage_needs_an_actionable_leading_key() {
     {
         index.fix.as_mut().unwrap().sql = sql;
         let mut findings = vec![histogram.clone(), index.clone()];
-        assert!(indexes::Rule(indexes::Policy::Histogram).refine_traced(&s, &mut findings).is_empty());
+        assert!(indexes::Rule(indexes::Policy::Histogram).refine_fixture_traced(&s, &mut findings).is_empty());
         assert_eq!(findings.len(), 2);
     }
     index.fix.as_mut().unwrap().sql = Some("CREATE INDEX ix_orders ON shop.orders (state)".into());
@@ -81,7 +81,7 @@ fn histogram_coverage_needs_an_actionable_leading_key() {
     s.workload.as_mut().unwrap().total_time_ms = 0.2;
     let mut findings = vec![histogram, index];
     assert!(
-        indexes::Rule(indexes::Policy::Histogram).refine_traced(&s, &mut findings).is_empty(),
+        indexes::Rule(indexes::Policy::Histogram).refine_fixture_traced(&s, &mut findings).is_empty(),
         "a cheap candidate will not retain SQL to cover the histogram"
     );
 }
@@ -112,18 +112,18 @@ fn scan_causality_uses_the_recorded_plan_transition() {
     regression.facts.plan_change = Some(FindingPlanChange { from: "before".into(), to: "after".into() });
     let mut findings = vec![regression.clone(), scan.clone()];
     assert!(
-        queries::Rule(queries::Policy::ScanRegression).refine_traced(&s, &mut findings).is_empty(),
+        queries::Rule(queries::Policy::ScanRegression).refine_fixture_traced(&s, &mut findings).is_empty(),
         "an unrelated fast plan cannot establish that the transition caused a scan"
     );
     s.workload.as_mut().unwrap().queries[0].plans[1].logical_reads = Some(20.0 * 1000.0);
     let mut findings = vec![regression.clone(), scan.clone()];
-    assert_eq!(queries::Rule(queries::Policy::ScanRegression).refine_traced(&s, &mut findings).len(), 1);
+    assert_eq!(queries::Rule(queries::Policy::ScanRegression).refine_fixture_traced(&s, &mut findings).len(), 1);
     assert!(findings[0].summary.contains("plan before read about 100 pages"));
     regression.facts.plan_change = None;
     regression.metrics.push(Metric::text("Plan change", "before → after"));
     let mut findings = vec![regression, scan];
     assert!(
-        queries::Rule(queries::Policy::ScanRegression).refine_traced(&s, &mut findings).is_empty(),
+        queries::Rule(queries::Policy::ScanRegression).refine_fixture_traced(&s, &mut findings).is_empty(),
         "a display label cannot supply missing transition evidence"
     );
 }
@@ -152,7 +152,7 @@ fn native_recommendations_remain_independent_from_observed_plan_population_diffe
     });
     let grouped = finding("regression", "grouped", &[id, other]);
     let mut findings = vec![recommendation, observation, grouped];
-    let trace = queries::Rule(queries::Policy::PlanStory).refine_traced(&s, &mut findings);
+    let trace = queries::Rule(queries::Policy::PlanStory).refine_fixture_traced(&s, &mut findings);
     assert!(trace.is_empty(), "query identity alone does not establish a shared cause");
     assert_eq!(findings.len(), 3);
     assert_eq!(findings[0].severity, Severity::Medium);
@@ -187,12 +187,15 @@ fn write_merges_keep_schemas_distinct_and_leave_ambiguous_names_alone() {
     for text in ["UPDATE tenant_two.orders SET payload = @p0", "UPDATE orders SET payload = @p0"] {
         s.workload.as_mut().unwrap().queries[0].text = text.into();
         let mut findings = vec![large.clone(), log.clone()];
-        assert!(writes::Rule(writes::Policy::LargeValues).refine_traced(&s, &mut findings).is_empty(), "{text}");
+        assert!(
+            writes::Rule(writes::Policy::LargeValues).refine_fixture_traced(&s, &mut findings).is_empty(),
+            "{text}"
+        );
         assert_eq!(findings.len(), 2);
     }
     s.workload.as_mut().unwrap().queries[0].text = "UPDATE tenant_one.orders SET payload = @p0".into();
     let mut findings = vec![large, log];
-    assert_eq!(writes::Rule(writes::Policy::LargeValues).refine_traced(&s, &mut findings).len(), 1);
+    assert_eq!(writes::Rule(writes::Policy::LargeValues).refine_fixture_traced(&s, &mut findings).len(), 1);
     assert_eq!(findings[0].queries.len(), 1);
     assert!(findings[0].summary.contains("The statement below writes them"));
 }
@@ -280,7 +283,7 @@ fn partial_automatic_index_transfer_remeasures_the_remaining_queries() {
     fk.subject.name = "main.orders".into();
     fk.facts.index_keys = vec!["customer_id".into()];
     let mut findings = vec![group.clone(), fk.clone()];
-    let trace = indexes::Rule(indexes::Policy::AutomaticForeignKey).refine_traced(&s, &mut findings);
+    let trace = indexes::Rule(indexes::Policy::AutomaticForeignKey).refine_fixture_traced(&s, &mut findings);
     assert!(
         matches!(&trace[0].outcome,RefinementOutcome::EvidenceTransferred {queries,..} if queries==&vec!["customer-join".to_string()])
     );
@@ -295,7 +298,7 @@ fn partial_automatic_index_transfer_remeasures_the_remaining_queries() {
     incomplete.queries.push(QueryRef { id: "missing-query".into(), plan_node: None, note: None });
     let mut findings = vec![incomplete, fk];
     assert!(
-        indexes::Rule(indexes::Policy::AutomaticForeignKey).refine_traced(&s, &mut findings).is_empty(),
+        indexes::Rule(indexes::Policy::AutomaticForeignKey).refine_fixture_traced(&s, &mut findings).is_empty(),
         "a partial merge cannot silently drop an unresolved reference"
     );
 }
@@ -341,8 +344,8 @@ fn built_in_refinement_treats_finding_ids_as_opaque() {
             })
             .collect();
         for rule in rules() {
-            rule.refine(&s, &mut expected);
-            rule.refine(&s, &mut actual);
+            rule.refine_fixture(&s, &mut expected);
+            rule.refine_fixture(&s, &mut actual);
         }
         for f in &mut actual {
             f.id = original[&f.id].clone();

@@ -195,8 +195,14 @@ async fn competing_blocking(fixture: &OwnedSourceFixture, database: &str) {
     let lookup_reads = original.logical_reads("Key Lookup");
     let scan_reads = counterpart.logical_reads("Clustered Index Scan");
     assert!(lookup_reads >= 1000.0 && scan_reads < lookup_reads);
-    let comparison =
-        culprit_plans::plan_compare::compare_native_pair(pair, "Blocked original", "Scan", &Default::default());
+    let comparison = {
+        let roster = culprit_core::builtin_roster();
+        let [a, b] = culprit_plans::admission::PlanRoster::new(&roster, &[])
+            .open_pair(&original.plan, &counterpart.plan)
+            .unwrap();
+        culprit_plans::plan_compare::compare_native_pair_in(pair, a, b, "Blocked original", "Scan", Default::default())
+            .unwrap()
+    };
     let observed = comparison
         .scenarios
         .iter()

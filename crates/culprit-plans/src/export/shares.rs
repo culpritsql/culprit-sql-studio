@@ -1,9 +1,9 @@
 //! One cost-share explanation for plan views, brief findings, native exports and portable exports.
-#[cfg(feature = "telemetry")]
-use culprit_core::QueryStat;
 use culprit_core::{Plan, PlanNode, engines::PlanView, format, t};
 
-use crate::insights::{CheapPlanRuns, PlanInput, PlanRunContext, PlanRunTimes, WorkloadPlan, cheap_plan_runs_in};
+use crate::insights::{
+    CheapPlanRuns, PlanInput, PlanRunContext, PlanRunTimes, WorkloadPlan, cheap_plan_runs_with_context,
+};
 
 /// Explain an operator's missing share using the admitted plan and any capture-matched run context.
 pub fn no_share_reason_in(view: PlanView<'_>, node: &PlanNode, runs: Option<&WorkloadPlan<'_>>) -> Option<String> {
@@ -59,8 +59,10 @@ pub(crate) fn finding_no_share_reason_for(
         && !plan.has_guess()
         && !input.does_real_work()
         && input.estimated_work_threshold().is_some();
-    let misestimated =
-        matches!(cheap_plan_runs_in(input, runs), CheapPlanRuns::MoreRows { .. } | CheapPlanRuns::MoreReads { .. });
+    let misestimated = matches!(
+        cheap_plan_runs_with_context(input, runs),
+        CheapPlanRuns::MoreRows { .. } | CheapPlanRuns::MoreReads { .. }
+    );
     Some(if cheap && !misestimated && node.reads_table_whole() { whole_read_reason(plan, node) } else { why })
 }
 
@@ -145,7 +147,7 @@ fn cheap_plan_reason(input: PlanInput<'_>, runs: Option<&PlanRunContext>) -> Str
     if plan.has_guess() {
         return t!("view.plan_shares.guessed_costs");
     }
-    match cheap_plan_runs_in(input, runs) {
+    match cheap_plan_runs_with_context(input, runs) {
         CheapPlanRuns::MoreRows { expected, rows: actual } => t!(
             "view.plan_shares.more_rows",
             expected_n = expected,

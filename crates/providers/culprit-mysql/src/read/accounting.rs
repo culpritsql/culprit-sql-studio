@@ -34,7 +34,9 @@ impl Accounting {
             deadline: Instant::now() + Duration::from_millis(budget.total_timeout_ms.into()),
             budget,
             queries: Arc::new(AtomicU32::new(0)),
-            metrics: ReadMetricsRecorder::new(Engine::Mysql),
+            metrics: ReadMetricsRecorder::with_grammar(
+                culprit_core::builtin_roster().require(&Engine::Mysql).unwrap().grammar(),
+            ),
             observation: None,
             connection_work: None,
             connection_generation: Default::default(),

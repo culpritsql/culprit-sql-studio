@@ -91,7 +91,7 @@ impl SetupWork {
         Self {
             admission: Some(admission),
             profile: None,
-            metrics: crate::read_metrics::Metrics::new(culprit_core::Engine::Mssql),
+            metrics: crate::read_metrics::Metrics::with_grammar(crate::conn::standalone_owner().grammar()),
             queries: Default::default(),
         }
     }
@@ -99,7 +99,7 @@ impl SetupWork {
         Self {
             admission: None,
             profile: None,
-            metrics: crate::read_metrics::Metrics::new(culprit_core::Engine::Mssql),
+            metrics: crate::read_metrics::Metrics::with_grammar(crate::conn::standalone_owner().grammar()),
             queries: Default::default(),
         }
     }
@@ -212,7 +212,7 @@ impl QualificationSession for ReadSession {
         // Preparation accounting is sealed before this consumed transition. Only phase-local counters reset;
         // the client, acquisition history, pending first-query token and parent deadline keep their owner.
         self.queries = 0;
-        self.metrics = crate::read_metrics::Metrics::new(culprit_core::Engine::Mssql);
+        self.metrics = crate::read_metrics::Metrics::with_grammar(self.pool.engine().grammar());
         self.native_work = session_work::SessionWork::default();
         self.session_setup = None;
         self

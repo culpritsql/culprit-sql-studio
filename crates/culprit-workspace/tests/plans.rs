@@ -1,8 +1,9 @@
 //! Plan import and comparison on plans captured from the demo databases (dev/mssql, dev/postgres, dev/mysql).
 
+use crate::fixture_admission::parse_plan_fixture as parse_plan;
 use culprit_core::{Engine, ErrorCode, NodeKind, Plan, PlanKind, PlanNode};
 use culprit_plans::ChangeKind;
-use culprit_plans::{PlanFormat, decode, detect, parse_plan};
+use culprit_plans::{PlanFormat, decode, detect};
 mod hash_build;
 mod native_inputs;
 
@@ -73,7 +74,12 @@ fn reads_sqlplan_files_saved_as_utf16() {
     bytes.extend(declared.encode_utf16().flat_map(u16::to_le_bytes));
     let decoded = decode(&bytes).unwrap();
     assert!(decoded.as_str().starts_with("<?xml version=\"1.0\" encoding=\"utf-8\"?>"));
-    let plan = decoded.parse().unwrap();
+    let plan = decoded
+        .parse_in(&culprit_plans::admission::PlanRoster::new(
+            crate::fixture_admission::fixture_roster(),
+            culprit_plans::admission::BUILTIN_PLAN_FORMATS,
+        ))
+        .unwrap();
     assert!(plan.nodes().iter().any(|n| n.op == "Index Scan"));
     assert_eq!(decode(b"\xEF\xBB\xBFhello").unwrap().as_str(), "hello");
     assert_eq!(decode(&[0xC3, 0x28]).unwrap_err().code, ErrorCode::InvalidInput);

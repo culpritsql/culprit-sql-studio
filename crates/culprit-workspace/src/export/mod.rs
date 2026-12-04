@@ -5,26 +5,12 @@ pub use culprit_core::export::{ExportFile, ExportFormat, ExportNote, ExportOptio
 use culprit_core::{
     Confidence, Environment, Finding, Plan, Report, ResolvedSnapshot, Result, Severity, engines::PlanView, t,
 };
-use culprit_plans::PlanDiff;
-pub use culprit_plans::export::{file_stem, native_extension, plan_native};
+pub use culprit_plans::export::{file_stem, native_extension};
 pub(crate) use culprit_plans::export::{node_label, rows_phrase};
 pub use html::{finding_html_in, report_html_in};
-#[cfg(test)]
-pub(crate) use markdown::finding_detail_shared;
 pub(crate) use markdown::finding_detail_shared_in;
-pub use markdown::{finding_detail, finding_markdown_in, report_markdown_in, verification_markdown};
+pub use markdown::{finding_detail_in, finding_markdown_in, report_markdown_in, verification_markdown};
 use std::borrow::Cow;
-
-pub(crate) fn shared_report(report: &Report) -> Report {
-    crate::analysis::shared(report.clone().into(), &[])
-}
-
-pub(crate) fn shareable(report: &Report, shared: &Report, finding: &Finding) -> Finding {
-    let engine = report.snapshot.server.engine;
-    let rechecked = shared.findings.iter().find(|f| f.id == finding.id);
-    let redacted = culprit_core::redact::redact_finding(rechecked.unwrap_or(finding), engine);
-    keep_rechecked_fix(redacted, rechecked)
-}
 
 fn keep_rechecked_fix(mut redacted: Finding, rechecked: Option<&Finding>) -> Finding {
     // Rechecked fixes were generated from already redacted evidence. Keep their safe SQL constants and syntax;
@@ -41,22 +27,19 @@ fn keep_rechecked_fix(mut redacted: Finding, rechecked: Option<&Finding>) -> Fin
 struct ReportExport<'a> {
     report: &'a Report,
     shared: Option<Report>,
-    snapshot: Option<ResolvedSnapshot<'a>>,
+    snapshot: ResolvedSnapshot<'a>,
     options: &'a ExportOptions,
 }
 
 impl<'a> ReportExport<'a> {
-    fn new(report: &'a Report, snapshot: Option<ResolvedSnapshot<'a>>, options: &'a ExportOptions) -> Result<Self> {
+    fn new(report: &'a Report, snapshot: ResolvedSnapshot<'a>, options: &'a ExportOptions) -> Result<Self> {
         let shared = if options.redact {
-            Some(match snapshot {
-                Some(snapshot) => crate::analysis::shared_in(
-                    report.clone().into(),
-                    &[],
-                    snapshot.roster(),
-                    snapshot.roster().require(&report.analysis_input().server.engine)?,
-                )?,
-                None => shared_report(report),
-            })
+            Some(crate::analysis::shared_in(
+                report.clone().into(),
+                &[],
+                snapshot.roster(),
+                snapshot.roster().require(&report.analysis_input().server.engine)?,
+            )?)
         } else {
             None
         };
@@ -65,39 +48,26 @@ impl<'a> ReportExport<'a> {
 
     fn finding<'f>(&self, finding: &'f Finding) -> Result<Cow<'f, Finding>> {
         let Some(shared) = &self.shared else { return Ok(Cow::Borrowed(finding)) };
-        let Some(snapshot) = self.snapshot else {
-            return Ok(Cow::Owned(shareable(self.report, shared, finding)));
-        };
         let rechecked = shared.findings.iter().find(|f| f.id == finding.id);
-        let redacted = culprit_core::redact::redact_finding_in(rechecked.unwrap_or(finding), &snapshot)?;
+        let redacted = culprit_core::redact::redact_finding_in(rechecked.unwrap_or(finding), &self.snapshot)?;
         Ok(Cow::Owned(keep_rechecked_fix(redacted, rechecked)))
     }
 
-    fn plan_view<'p>(&self, plan: &'p Plan) -> Result<Option<PlanView<'p>>> {
-        self.snapshot
-            .map(|snapshot| PlanView::open(plan, snapshot.roster().require(&plan.engine)?.plan_policy()))
-            .transpose()
+    fn plan_view<'p>(&self, plan: &'p Plan) -> Result<PlanView<'p>> {
+        PlanView::resolve(plan, self.snapshot.roster()).map_err(Into::into)
     }
 
     fn prepare_plan<'p>(&self, plan: &'p Plan) -> Result<Cow<'p, Plan>> {
-        if let Some(view) = self.plan_view(plan)? {
-            Ok(if self.options.redact { Cow::Owned(culprit_plans::redact_plan_in(view)) } else { Cow::Borrowed(plan) })
-        } else {
-            Ok(culprit_plans::export::prepared(plan, self.options))
-        }
+        let view = self.plan_view(plan)?;
+        Ok(if self.options.redact { Cow::Owned(culprit_plans::redact_plan_in(view)) } else { Cow::Borrowed(plan) })
     }
 
     fn sql_text(&self, sql: &str) -> String {
-        match self.snapshot {
-            Some(snapshot) if self.options.redact => {
-                culprit_core::redact::redact_sql_for_grammar(sql.trim(), snapshot.engine().grammar())
-            }
-            _ => culprit_plans::export::sql_text(sql, self.report.snapshot.server.engine, self.options),
-        }
+        culprit_plans::export::sql_text_for_grammar(sql, self.snapshot.engine().grammar(), self.options)
     }
 
     fn label(&self) -> &'static str {
-        self.snapshot.map_or_else(|| self.report.snapshot.server.name(), |snapshot| snapshot.server().name())
+        self.snapshot.server().name()
     }
 }
 
@@ -107,7 +77,7 @@ pub(crate) fn finding_file_in(
     format: ExportFormat,
     options: &ExportOptions,
 ) -> Result<ExportFile> {
-    let export = ReportExport::new(report.wire(), Some(*report.snapshot()), options)?;
+    let export = ReportExport::new(report.wire(), *report.snapshot(), options)?;
     let stem = if options.redact {
         // The built-in recheck establishes the producer independently of the saved check field.
         export
@@ -132,13 +102,10 @@ pub(crate) fn finding_file_in(
 
 fn finding_no_share_reason(
     export: &ReportExport<'_>,
-    plan: &Plan,
     node: &culprit_core::PlanNode,
     query: &culprit_core::QueryStat,
 ) -> Option<String> {
-    let Some(snapshot) = export.snapshot else {
-        return culprit_plans::export::finding_no_share_reason(plan, node, Some(query));
-    };
+    let snapshot = export.snapshot;
     let view = PlanView::resolve(query.plan.as_ref()?, snapshot.roster()).ok()?;
     let runs = culprit_plans::insights::WorkloadPlan::open(view, snapshot, query)?;
     culprit_plans::export::workload_finding_no_share_reason_in(&runs, node.id, export.options.redact)
@@ -209,27 +176,6 @@ pub(crate) fn exported_at() -> String {
 pub(crate) fn server_line(report: &Report) -> String {
     let s = &report.snapshot;
     t!("engine.export.server_line", product = &s.server.product, environment = environment_id(s.environment))
-}
-
-/// Native callers resolve the export clock here; supplied plans use the shared pure renderer.
-pub fn plan_html(plan: &Plan, title: &str, options: &ExportOptions) -> String {
-    culprit_plans::export::plan_html(plan, title, options, &exported_at())
-}
-pub fn plan_markdown(plan: &Plan, title: &str, options: &ExportOptions) -> String {
-    culprit_plans::export::plan_markdown(plan, title, options, &exported_at())
-}
-pub fn diff_html(a: &Plan, b: &Plan, diff: &PlanDiff, name_a: &str, name_b: &str, options: &ExportOptions) -> String {
-    culprit_plans::export::diff_html(a, b, diff, name_a, name_b, options, &exported_at())
-}
-pub fn diff_markdown(
-    a: &Plan,
-    b: &Plan,
-    diff: &PlanDiff,
-    name_a: &str,
-    name_b: &str,
-    options: &ExportOptions,
-) -> String {
-    culprit_plans::export::diff_markdown(a, b, diff, name_a, name_b, options, &exported_at())
 }
 
 #[cfg(test)]

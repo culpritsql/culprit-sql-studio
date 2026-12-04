@@ -71,11 +71,6 @@ impl PageWaitWriterCandidate {
                     && self.request.as_ref().is_some_and(|request| request.statement.is_available()))
     }
 
-    pub fn redact(&mut self, engine: crate::Engine) {
-        let roster = crate::Roster::new([engine]).expect("one page-writer owner");
-        self.redact_with_profile(roster.require(&engine).expect("the page-writer owner was installed").spec());
-    }
-
     fn redact_with_profile(&mut self, profile: &crate::Profile) {
         if let Some(request) = &mut self.request {
             request.redact_for_grammar(profile.grammar());
@@ -128,11 +123,6 @@ impl PageWaitWriterObservation {
             return Err(crate::locate_error!(invalid()));
         }
         hash(&("page-wait-writers-v1", &self.focus_key))
-    }
-
-    pub fn redact(&mut self, engine: crate::Engine) {
-        let roster = crate::Roster::new([engine]).expect("one page-writer owner");
-        self.redact_with_profile(roster.require(&engine).expect("the page-writer owner was installed").spec());
     }
 
     pub(crate) fn redact_with_profile(&mut self, profile: &crate::Profile) {

@@ -9,7 +9,7 @@ pub trait BearerTokenProvider: Send + Sync {
 }
 
 pub struct DatabaseTokenRequest<'a> {
-    pub engine: culprit_core::Engine,
+    pub engine: culprit_core::ResolvedEngine,
     pub host: &'a str,
     pub port: Option<u16>,
     pub username: Option<&'a str>,
@@ -170,7 +170,7 @@ pub trait DatabaseAuthentication: Send + Sync {
     fn auth_kind(&self) -> culprit_core::AuthKind;
     async fn credential(
         &self,
-        connection: &culprit_core::ConnectionSpec,
+        connection: culprit_core::ResolvedConnection<'_>,
         secrets: &dyn SecretStore,
     ) -> Result<DatabaseCredential>;
     fn set_sign_in_handler(&self, _handler: Option<SignInHandler>) {}
@@ -184,7 +184,7 @@ pub trait DatabaseAuthentication: Send + Sync {
 pub trait AuthenticationService: Send + Sync {
     async fn credential(
         &self,
-        connection: &culprit_core::ConnectionSpec,
+        connection: culprit_core::ResolvedConnection<'_>,
         secrets: &dyn SecretStore,
     ) -> Result<DatabaseCredential>;
     fn set_sign_in_handler(&self, handler: Option<SignInHandler>);

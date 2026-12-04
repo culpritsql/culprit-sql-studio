@@ -38,7 +38,7 @@ pub(super) fn findings(
 ) -> Result<queries::FindingProjection> {
     let analysis = crate::collected_evidence::analyze_settings_original_impl(original, pipeline, engine)?;
     let mut evaluations = evaluation::Evaluations::new();
-    evaluations.add_settings(&analysis, 0, original.source().target.engine())?;
+    evaluations.add_settings(&analysis, 0, engine.admitted_owner()?)?;
     let database = original.source().target.database().map(IncidentDatabaseSelector::from_route).transpose()?;
     let mut findings = finding_rows::FindingRows::new();
     for finding in &analysis.report.findings {

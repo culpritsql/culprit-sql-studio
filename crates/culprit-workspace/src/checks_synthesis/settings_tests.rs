@@ -19,7 +19,12 @@ fn display() -> DerivedDisplayContext {
     }
 }
 fn policy() -> ChecksSynthesizer {
-    ChecksSynthesizer::new(Arc::new(culprit_checks::Pipeline::builtin()), "controlled-native-settings-rules-1").unwrap()
+    ChecksSynthesizer::new_in(
+        Arc::new(culprit_checks::Pipeline::builtin()),
+        "controlled-native-settings-rules-1",
+        std::sync::Arc::new(culprit_core::builtin_roster()),
+    )
+    .unwrap()
 }
 async fn read(source: CollectionDescription, records: Vec<TelemetryRecord>, family: EvidenceFamily) -> EvidenceCapture {
     static NEXT_CAPTURE: AtomicU64 = AtomicU64::new(8_000_000);
@@ -101,23 +106,36 @@ impl culprit_checks::pipeline::Prepare for SettingsWitness {
     fn name(&self) -> &str {
         "native settings pipeline witness"
     }
-    fn prepare_in(&self, snapshot: &mut Snapshot, _engine: culprit_core::EngineAccess) {
+    fn prepare_in_roster(
+        &self,
+        snapshot: &mut Snapshot,
+        _engine: culprit_core::EngineAccess,
+        _: &culprit_core::Roster,
+    ) -> culprit_core::Result<()> {
         assert!(snapshot.workload.is_none());
         assert!(snapshot.tables.is_empty() && snapshot.indexes.is_empty());
         assert!(snapshot.server.capabilities.is_empty());
         assert!(snapshot.server.cloud.is_none() && snapshot.server.platform.is_none());
         assert_eq!(snapshot.setting("autovacuum").unwrap().value, "off");
         self.0.store(true, Ordering::SeqCst);
+        Ok(())
     }
 }
 #[tokio::test]
 async fn installed_prepare_checks_and_rules_remain_the_single_settings_analysis_owner() {
     let capture = captured(Case::Disabled).await;
     let entered = Arc::new(AtomicBool::new(false));
-    let pipeline = culprit_checks::Pipeline::builtin()
-        .with_prepare(Arc::new(SettingsWitness(entered.clone())))
-        .with_check(Arc::new(super::test_support::CaptureFinding { many: false }));
-    let policy = ChecksSynthesizer::new(Arc::new(pipeline), "installed-settings-rules-9").unwrap();
+    let pipeline =
+        culprit_checks::Pipeline::builtin().with_prepare(Arc::new(SettingsWitness(entered.clone()))).with_check_in(
+            Arc::new(super::test_support::CaptureFinding { many: false }),
+            culprit_core::CheckEngines::Admitted(crate::fixture_admission::fixture_roster()),
+        );
+    let policy = ChecksSynthesizer::new_in(
+        Arc::new(pipeline),
+        "installed-settings-rules-9",
+        std::sync::Arc::new(culprit_core::builtin_roster()),
+    )
+    .unwrap();
     let output = policy.synthesize_captures(&capture, &[], RECORDED_AT, &display()).unwrap();
     assert!(entered.load(Ordering::SeqCst));
     assert!(autovacuum(&output).is_some());
@@ -204,9 +222,16 @@ async fn a_settings_capture_cannot_erase_or_supply_unresolved_original_query_his
         .await
         .unwrap();
     let settings = captured(Case::Enabled).await;
-    let pipeline =
-        culprit_checks::Pipeline::builtin().with_check(Arc::new(super::test_support::CaptureFinding { many: false }));
-    let policy = ChecksSynthesizer::new(Arc::new(pipeline), "unchanged-unresolved-query-policy").unwrap();
+    let pipeline = culprit_checks::Pipeline::builtin().with_check_in(
+        Arc::new(super::test_support::CaptureFinding { many: false }),
+        culprit_core::CheckEngines::Admitted(crate::fixture_admission::fixture_roster()),
+    );
+    let policy = ChecksSynthesizer::new_in(
+        Arc::new(pipeline),
+        "unchanged-unresolved-query-policy",
+        std::sync::Arc::new(culprit_core::builtin_roster()),
+    )
+    .unwrap();
     let before = policy.synthesize_captures(&query, &[], RECORDED_AT, &display()).unwrap();
     let after = policy.synthesize_captures(&query, &[&settings], RECORDED_AT, &display()).unwrap();
     assert_eq!(

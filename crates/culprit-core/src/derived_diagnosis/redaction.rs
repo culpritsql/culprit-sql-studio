@@ -2,7 +2,6 @@
 //! it is not a native full-definition payload or executable current-catalog authority.
 use super::*;
 use crate::{
-    Engine,
     dialect::GrammarProfile,
     redact::{redact_finding_for_grammar, redact_prose_for_grammar},
 };
@@ -16,10 +15,6 @@ fn words(value: &mut String, grammar: &GrammarProfile) {
     *value = redact_prose_for_grammar(value, grammar);
 }
 impl DerivedIncident {
-    pub fn redact(&mut self, engine: Engine) {
-        self.redact_for_grammar(engine.grammar());
-    }
-
     pub fn redact_for_grammar(&mut self, grammar: &GrammarProfile) {
         for value in [
             &mut self.victim_summary,
@@ -49,10 +44,6 @@ impl DerivedIncident {
     }
 }
 impl DerivedFinding {
-    pub fn redact(&mut self, engine: Engine) {
-        self.redact_for_grammar(engine.grammar());
-    }
-
     pub fn redact_for_grammar(&mut self, grammar: &GrammarProfile) {
         self.finding = redact_finding_for_grammar(&self.finding, grammar);
         if let Some(query) = &mut self.query {
@@ -64,10 +55,6 @@ impl DerivedFinding {
     }
 }
 impl DerivedChange {
-    pub fn redact(&mut self, engine: Engine) {
-        self.redact_for_grammar(engine.grammar());
-    }
-
     pub fn redact_for_grammar(&mut self, grammar: &GrammarProfile) {
         self.change.title.redact(|message| redact_event_message(message, grammar));
         if let Some(detail) = &mut self.change.detail {

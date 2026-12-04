@@ -55,14 +55,12 @@ pub use cloud::CloudProvider;
 pub use cloud::{CloudLimitKind, CloudPoint, CloudSeries, CloudSignals, CloudUnit, ThrottleEpisode, ThrottleKind};
 pub use connection::{
     AuthKind, ConnectionAttempt, ConnectionEndpoint, ConnectionSpec, ConnectionTransport, SshConfig,
-    aws_iam_host_allowed, aws_region_valid, entra_host_allowed, expand_home, is_local_host, transport_error,
+    aws_iam_host_allowed, aws_region_valid, expand_home, is_local_host, transport_error,
 };
 pub use connection_security::route::describe_connection_security;
 #[cfg(not(target_family = "wasm"))]
-pub use connection_security::validate_connection_security;
 pub use connection_security::{
     ConnectionSecurity, ConnectionSecurityInfo, ConnectionSecurityMode, ConnectionSecuritySpec,
-    apply_connection_security, connection_security,
 };
 pub use deadlock::{
     Deadlock, DeadlockFix, DeadlockFixKind, DeadlockPattern, DeadlockProcess, DeadlockReport, DeadlockResource,

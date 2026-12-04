@@ -11,7 +11,9 @@ fn report(readers: usize, complete: bool) -> ProviderAcquisitionReport {
     for _ in 0..readers {
         let reader = context.reader(Engine::Postgres);
         reader.setup_included();
-        let metrics = ReadMetricsRecorder::new(Engine::Postgres);
+        let metrics = ReadMetricsRecorder::with_grammar(
+            culprit_core::builtin_roster().require(&Engine::Postgres).unwrap().grammar(),
+        );
         let id = metrics.begin("SELECT 'private-source-sql-9264'");
         metrics.finish(
             id.as_deref(),

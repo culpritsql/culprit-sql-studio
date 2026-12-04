@@ -255,7 +255,12 @@ async fn counted_lookup(fixture: &OwnedSourceFixture, database: &str) {
     assert!(scan_reads < reads, "the same-input native intervention must actually reduce this access work");
     let pair = culprit_plans::mssql::runtime_input_pair(&affected.plan, &scan_run.plan);
     assert_eq!(pair.relation(), culprit_plans::plan_compare::NativeRuntimeInputRelation::Same);
-    let comparison = culprit_plans::plan_compare::compare_native_pair(pair, "Reused", "Scan", &Default::default());
+    let comparison = {
+        let roster = culprit_core::builtin_roster();
+        let [a, b] =
+            culprit_plans::admission::PlanRoster::new(&roster, &[]).open_pair(&affected.plan, &scan_run.plan).unwrap();
+        culprit_plans::plan_compare::compare_native_pair_in(pair, a, b, "Reused", "Scan", Default::default()).unwrap()
+    };
     let observed = comparison
         .scenarios
         .iter()

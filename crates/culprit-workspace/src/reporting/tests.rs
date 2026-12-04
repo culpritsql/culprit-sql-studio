@@ -173,7 +173,9 @@ fn postgres_demo_keeps_its_locked_checks_with_scoped_applicability() {
 fn report_admission_checks_a_nested_plans_own_engine() {
     let home = tempfile::tempdir().unwrap();
     let (_, mut report) = save(&paths(home.path()), "2026-11-01T10:00:00Z", None);
-    let plan = culprit_plans::parse_plan(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#).unwrap();
+    let plan =
+        crate::fixture_admission::parse_plan_fixture(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#)
+            .unwrap();
     report.snapshot.workload.as_mut().unwrap().queries[0].plan = Some(plan);
     let roster = Roster::new([report.snapshot.server.engine]).unwrap();
     let error = resolve_report(&report, &roster).err().unwrap();
@@ -731,8 +733,10 @@ fn reopen_checks_the_decoded_snapshot_before_rebasing_its_history() {
     crate::reading::open_in(&path, &roster).unwrap();
     assert_eq!(REPLAY_REBASES.with(std::cell::Cell::get), 1);
 
-    snapshot.workload.as_mut().unwrap().queries[0].plan =
-        Some(culprit_plans::parse_plan(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#).unwrap());
+    snapshot.workload.as_mut().unwrap().queries[0].plan = Some(
+        crate::fixture_admission::parse_plan_fixture(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#)
+            .unwrap(),
+    );
     snapshot.workload.as_mut().unwrap().queries[0].plan.as_mut().unwrap().engine = Engine::Mysql;
     write(&snapshot);
     REPLAY_REBASES.with(|count| count.set(0));

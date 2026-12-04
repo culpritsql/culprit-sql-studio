@@ -94,10 +94,14 @@ pub(crate) async fn diff_plans(
     sources: Option<[Option<culprit_workspace::PlanComparisonSource>; 2]>,
 ) -> Result<PlanDiff> {
     blocking_workspace(ws.inner().clone(), move |ws| {
-        ws.diff_plans(
-            &a,
+        let [a, b] = PlanRoster::new(ws.roster(), &[])
+            .open_pair(&a, &b)
+            .map_err(PlanReadError::from)
+            .map_err(PlanReadError::into_error)?;
+        ws.diff_plans_in(
+            a,
             &name_a,
-            &b,
+            b,
             &name_b,
             sources.as_ref().map_or([None; 2], |c| c.each_ref().map(Option::as_ref)),
         )
@@ -156,6 +160,16 @@ pub(crate) async fn export_query_plan(
 mod tests;
 
 #[cfg(test)]
+fn fixture_parse_plan(text: &str) -> std::result::Result<Plan, culprit_plans::admission::PlanReadError> {
+    let roster = culprit_core::builtin_roster();
+    culprit_plans::admission::PlanRoster::new(&roster, culprit_plans::admission::BUILTIN_PLAN_FORMATS).parse(
+        text,
+        None,
+        |_, _| {},
+    )
+}
+
+#[cfg(test)]
 mod admission_tests {
     use super::*;
     use culprit_core::Roster;
@@ -175,7 +189,7 @@ mod admission_tests {
         let app = tauri::test::mock_app();
         assert!(app.manage(workspace(culprit_core::builtin_roster())));
         let error = parse_plan(app.state(), UNREADABLE.into()).await.unwrap_err();
-        let raw_error = culprit_plans::parse_plan(UNREADABLE).unwrap_err();
+        let raw_error = fixture_parse_plan(UNREADABLE).unwrap_err().into_error();
         assert_eq!(error.code, raw_error.code);
         assert_eq!(error.message, raw_error.message);
         assert_eq!(error.hint, raw_error.hint);
@@ -213,8 +227,8 @@ mod admission_tests {
         let app = tauri::test::mock_app();
         assert!(app.manage(workspace(Roster::new([]).unwrap())));
         let ws = || app.state::<Arc<Workspace>>();
-        let a = culprit_plans::parse_plan(VALID).unwrap();
-        let b = culprit_plans::parse_plan("QUERY PLAN\n`--SCAN orders").unwrap();
+        let a = fixture_parse_plan(VALID).unwrap();
+        let b = fixture_parse_plan("QUERY PLAN\n`--SCAN orders").unwrap();
         assert_ne!(a.engine, b.engine);
         let expected = ws().roster().require(&a.engine).err().unwrap();
 

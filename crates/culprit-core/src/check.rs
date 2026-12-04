@@ -82,7 +82,7 @@ pub struct CheckPlans<'a>(&'a Roster);
 
 impl CheckPlans<'_> {
     pub fn plan_view<'p>(self, plan: &'p Plan) -> crate::Result<Option<PlanView<'p>>> {
-        PlanView::open(plan, self.0.require(&plan.engine)?.plan_policy()).map(Some)
+        PlanView::resolve(plan, self.0).map(Some).map_err(Into::into)
     }
 }
 

@@ -48,10 +48,7 @@ impl<'a> JobExecutionPlan<'a> {
                 change: event.clone(),
                 inputs: vec![self.original.reference(position)?],
             };
-            match engine.owner() {
-                Some(owner) => row.redact_for_grammar(owner.grammar()),
-                None => row.redact(self.original.source().target.engine()),
-            }
+            row.redact_for_grammar(engine.admitted_owner()?.grammar());
             budget.admit(&row)?;
             changes.push(row);
         }

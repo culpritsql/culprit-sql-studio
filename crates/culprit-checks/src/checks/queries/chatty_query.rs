@@ -134,6 +134,7 @@ fn chatty_queries<'s>(
 
 fn chatty_query_finding(snapshot: &Snapshot, chatty: ChattyQuery<'_>) -> Finding {
     let q = chatty.query;
+    let server_name = chatty.access.profile().server_policy(&snapshot.server).name();
     let workload = snapshot.workload.as_ref().expect("the check needs a workload");
     let mut f = finding("chatty-query", &q.id, Category::Queries, subject(SubjectKind::Query, &q.id));
     f.facts.advice.running_totals_explained = running_totals(snapshot).is_some();
@@ -234,13 +235,13 @@ fn chatty_query_finding(snapshot: &Snapshot, chatty: ChattyQuery<'_>) -> Finding
                         match chatty.locks {
                             Some(locks @ RecordedLocks { total: LockTotal::Observed(_), .. }) => [
                                 t!("check.chatty_query.summary.counter_total", share = &share),
-                                render_locks(snapshot, locks, q.total_time_ms),
+                                render_locks(server_name, locks, q.total_time_ms),
                             ]
                             .join(" "),
                             Some(locks) => t!(
                                 "check.chatty_query.summary.counter_locks",
                                 share = &share,
-                                locks = render_locks(snapshot, locks, q.total_time_ms)
+                                locks = render_locks(server_name, locks, q.total_time_ms)
                             ),
                             None => t!("check.chatty_query.summary.counter_total", share = &share),
                         },
@@ -468,7 +469,7 @@ fn counter_column(text: &str) -> Option<String> {
     })
 }
 
-fn render_locks(snapshot: &Snapshot, locks: RecordedLocks, total_ms: f64) -> String {
+fn render_locks(server_name: &str, locks: RecordedLocks, total_ms: f64) -> String {
     let total = format::duration(total_ms);
     let waits = format::duration(locks.total.milliseconds());
     match (locks.total, locks.source) {
@@ -477,7 +478,12 @@ fn render_locks(snapshot: &Snapshot, locks: RecordedLocks, total_ms: f64) -> Str
             t!("check.chatty_query.locks.query_store", waits = waits, total = total)
         }
         (LockTotal::Measured(_), WaitSource::Engine) => {
-            t!("check.chatty_query.locks.counted", server = locks.source.label(snapshot), waits = waits, total = total)
+            t!(
+                "check.chatty_query.locks.counted",
+                server = locks.source.label(server_name),
+                waits = waits,
+                total = total
+            )
         }
     }
 }

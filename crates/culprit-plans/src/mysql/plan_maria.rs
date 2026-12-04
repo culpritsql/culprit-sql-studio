@@ -48,6 +48,18 @@ fn has_mariadb_markers(value: &Value) -> bool {
     maria
 }
 
+#[cfg(test)]
+pub(crate) fn read_mariadb_fixture(
+    value: &Value,
+    json: &str,
+    kind: PlanKind,
+    statement: Option<&str>,
+    schema: Option<&str>,
+) -> Result<Plan> {
+    crate::value_depth::require_programmatic_mariadb_bounds(value)?;
+    parse_normalized(value, json, kind, statement, schema, super::fixture_policy())
+}
+
 /// Read the tree already checked by the text route's format detector.
 pub(super) fn parse_normalized(
     value: &Value,
@@ -539,7 +551,8 @@ mod tests {
             "table": {"table_name": "orders", "access_type": "ALL", "r_loops": 1, "rows": 226000, "r_rows": 125000,
                       "r_total_time_ms": 50.2, "filtered": 100, "r_filtered": 40, "attached_condition": "orders.status = 'x'"}}}"#;
         let plan =
-            crate::mysql::parse(json, PlanKind::Actual, Some("SELECT COUNT(*) FROM orders"), Some("shop")).unwrap();
+            crate::mysql::read_mysql_fixture(json, PlanKind::Actual, Some("SELECT COUNT(*) FROM orders"), Some("shop"))
+                .unwrap();
         assert_eq!(plan.root.act_rows, None, "{:?}", plan.root);
         assert_eq!(plan.root.est_rows, 226000.0);
     }
@@ -597,7 +610,8 @@ mod tests {
     #[test]
     fn analyze_measures_every_operator() {
         let sql = "SELECT o.id FROM orders o WHERE o.promo_code = 'SPRING1' ORDER BY o.total DESC LIMIT 5";
-        let plan = crate::mysql::parse(ANALYZE_SORT, PlanKind::Estimated, Some(sql), Some("shop")).unwrap();
+        let plan =
+            crate::mysql::read_mysql_fixture(ANALYZE_SORT, PlanKind::Estimated, Some(sql), Some("shop")).unwrap();
         assert_eq!(plan.kind, PlanKind::Actual, "r_* members make it an actual plan");
         assert_eq!(plan.props.get("flavor").map(String::as_str), Some("MariaDB"));
         let sort = &plan.root.children[0];
@@ -620,7 +634,7 @@ mod tests {
     #[test]
     fn joins_buffers_and_dependent_subqueries() {
         let sql = "SELECT oi.quantity, p.name FROM order_items oi JOIN products p ON p.id = oi.product_id, customers c";
-        let plan = crate::mysql::parse(JOIN_11, PlanKind::Estimated, Some(sql), Some("shop")).unwrap();
+        let plan = crate::mysql::read_mysql_fixture(JOIN_11, PlanKind::Estimated, Some(sql), Some("shop")).unwrap();
         assert_eq!(plan.kind, PlanKind::Estimated);
         let join = &plan.root.children[0];
         assert_eq!(join.kind, NodeKind::Join);
@@ -647,7 +661,7 @@ mod tests {
             {"table": {"table_name": "c", "access_type": "eq_ref", "key": "PRIMARY", "used_key_parts": ["id"],
                        "ref": ["shop.o.customer_id"], "loops": 1499, "r_loops": 367, "rows": 1, "r_rows": 1, "cost": 2.2,
                        "filtered": 100, "r_filtered": 100}}]}}}}"#;
-        let plan = crate::mysql::parse(json, PlanKind::Actual, None, Some("shop")).unwrap();
+        let plan = crate::mysql::read_mysql_fixture(json, PlanKind::Actual, None, Some("shop")).unwrap();
         assert_eq!(plan.props.get("ElapsedMs").map(String::as_str), Some("2209"));
         let nodes = progress(&plan);
         assert_eq!(nodes.len(), 2);
@@ -665,7 +679,7 @@ mod tests {
             {"table": {"table_name": "c", "access_type": "eq_ref", "key": "PRIMARY", "used_key_parts": ["id"],
                        "ref": ["shop.o.customer_id"], "loops": 10, "r_loops": 50000, "rows": 1, "r_rows": 1,
                        "filtered": 100, "r_filtered": 100}}]}}"#;
-        let plan = crate::mysql::parse(json, PlanKind::Actual, None, Some("shop")).unwrap();
+        let plan = crate::mysql::read_mysql_fixture(json, PlanKind::Actual, None, Some("shop")).unwrap();
         let join = &plan.root.children[0];
         assert!(join.children[0].warnings.contains(&PlanWarning::Misestimate));
         assert!(!join.children[1].warnings.contains(&PlanWarning::Misestimate));
@@ -676,7 +690,7 @@ mod tests {
         let json = r#"{"query_block": {"select_id": 1, "filesort": {"sort_key": "sum(orders.total) desc",
           "temporary_table": {"nested_loop": [{"table": {"table_name": "orders", "access_type": "ALL", "rows": 498315,
           "filtered": 100}}]}}}}"#;
-        let plan = crate::mysql::parse(json, PlanKind::Estimated, None, Some("shop")).unwrap();
+        let plan = crate::mysql::read_mysql_fixture(json, PlanKind::Estimated, None, Some("shop")).unwrap();
         assert!(plan.props.contains_key("cost_basis"));
         // What the plan says its costs are, word for word: the message comes from locales/en.json.
         let basis = "Rows examined: this MariaDB version reports no optimizer costs, so the costs shown are row counts";
@@ -708,7 +722,7 @@ mod tests {
     #[test]
     fn mariadb_10_joins_keep_every_table() {
         let sql = "SELECT o.id FROM orders o JOIN customers c ON c.region = o.channel JOIN products p ON p.category = o.status";
-        let plan = crate::mysql::parse(JOIN_10_5, PlanKind::Estimated, Some(sql), Some("shop")).unwrap();
+        let plan = crate::mysql::read_mysql_fixture(JOIN_10_5, PlanKind::Estimated, Some(sql), Some("shop")).unwrap();
         let join = &plan.root.children[0];
         assert_eq!(join.op, "Nested loop");
         let tables: Vec<&str> = join.children.iter().filter_map(|c| c.object.as_deref()).collect();
@@ -723,7 +737,7 @@ mod tests {
     #[test]
     fn rows_read_count_every_loop_and_a_buffered_table_once() {
         let join_of = |json: &str| {
-            let plan = crate::mysql::parse(json, PlanKind::Estimated, None, Some("shop")).unwrap();
+            let plan = crate::mysql::read_mysql_fixture(json, PlanKind::Estimated, None, Some("shop")).unwrap();
             plan.root.children[0].children.clone()
         };
         // MariaDB 11: two product lookups of one row; the customers read once into the join buffer.

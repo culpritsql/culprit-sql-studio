@@ -7,7 +7,6 @@ use std::path::{Path, PathBuf};
 
 use culprit_core::{
     AuthKind, ConnectionSpec, Engine, Environment, Error, Result, connection_security::ConnectionReview,
-    entra_host_allowed,
 };
 use culprit_core::{ResolvedConnection, ResolvedEngine, Roster, connection::entra_host_allowed_for_suffixes};
 use serde::{Deserialize, Serialize};
@@ -154,16 +153,7 @@ pub fn default_files(source: ImportSource) -> Vec<PathBuf> {
     out
 }
 
-/// Read every connection the given tools (all when `None`) keep on this machine.
-pub fn scan(source: Option<ImportSource>) -> Vec<ImportCandidate> {
-    scan_prepared(source).into_iter().map(PreparedImport::into_candidate).collect()
-}
-
-pub(crate) fn scan_prepared(source: Option<ImportSource>) -> Vec<PreparedImport> {
-    scan_prepared_in(source, None)
-}
-
-pub(crate) fn scan_prepared_in(source: Option<ImportSource>, roster: Option<&Roster>) -> Vec<PreparedImport> {
+pub(crate) fn scan_prepared_in(source: Option<ImportSource>, roster: &Roster) -> Vec<PreparedImport> {
     let sources: Vec<ImportSource> = source.map(|s| vec![s]).unwrap_or(ImportSource::ALL.to_vec());
     let files: Vec<(ImportSource, PathBuf)> =
         sources.into_iter().flat_map(|s| default_files(s).into_iter().map(move |f| (s, f))).collect();
@@ -174,23 +164,15 @@ pub(crate) fn scan_prepared_in(source: Option<ImportSource>, roster: Option<&Ros
 }
 
 /// Read one tool's file. `source` picks the format; `None` guesses it from the file name and contents.
-pub fn read_file(source: ImportSource, path: &Path) -> Result<Vec<ImportCandidate>> {
-    Ok(read_prepared_file(source, path)?.into_iter().map(PreparedImport::into_candidate).collect())
+pub fn read_file(source: ImportSource, path: &Path, roster: &Roster) -> Result<Vec<ImportCandidate>> {
+    Ok(read_prepared_file_in(source, path, roster)?.into_iter().map(PreparedImport::into_candidate).collect())
 }
 
-pub(crate) fn read_prepared_file(source: ImportSource, path: &Path) -> Result<Vec<PreparedImport>> {
-    read_prepared_file_in(source, path, None)
-}
-
-pub(crate) fn read_prepared_file_in(
-    source: ImportSource,
-    path: &Path,
-    roster: Option<&Roster>,
-) -> Result<Vec<PreparedImport>> {
+pub(crate) fn read_prepared_file_in(source: ImportSource, path: &Path, roster: &Roster) -> Result<Vec<PreparedImport>> {
     read_candidates(source, path, roster)?.into_iter().map(SourceCandidate::finish).collect()
 }
 
-fn read_candidates(source: ImportSource, path: &Path, roster: Option<&Roster>) -> Result<Vec<SourceCandidate>> {
+fn read_candidates(source: ImportSource, path: &Path, roster: &Roster) -> Result<Vec<SourceCandidate>> {
     let text = read_limited(path)?;
     let file = path.display().to_string();
     let mut rows = match source {
@@ -271,7 +253,7 @@ fn parse_vscode_settings(
     source: ImportSource,
     text: &str,
     file: &str,
-    roster: Option<&Roster>,
+    roster: &Roster,
 ) -> Result<Vec<SourceCandidate>> {
     let settings: Json = serde_json::from_str(&strip_jsonc(text)).map_err(|e| invalid_json(file, &e))?;
     let mut out = Vec::new();
@@ -312,7 +294,7 @@ fn ads_profile(
     provider: &str,
     o: &Json,
     tls: SourceTls,
-    roster: Option<&Roster>,
+    roster: &Roster,
 ) -> Option<SourceCandidate> {
     let engine = match provider.to_ascii_uppercase().as_str() {
         "MSSQL" => Engine::Mssql,
@@ -436,7 +418,7 @@ fn jtds_url(url: &str) -> bool {
     url.get(..PREFIX.len()).is_some_and(|prefix| prefix.eq_ignore_ascii_case(PREFIX))
 }
 
-fn parse_dbeaver(text: &str, file: &str, roster: Option<&Roster>) -> Result<Vec<SourceCandidate>> {
+fn parse_dbeaver(text: &str, file: &str, roster: &Roster) -> Result<Vec<SourceCandidate>> {
     let doc: Json = serde_json::from_str(text).map_err(|e| invalid_json(file, &e))?;
     let mut out = Vec::new();
     let mut profiles: Vec<_> = doc.members("connections").flat_map(Json::fields).collect();
@@ -548,7 +530,7 @@ fn parse_datagrip(
     text: &str,
     file: &str,
     users: &BTreeMap<String, String>,
-    roster: Option<&Roster>,
+    roster: &Roster,
 ) -> Result<Vec<SourceCandidate>> {
     culprit_plans::xml::read(text, |doc| {
         let doc = doc.map_err(|e| {
@@ -562,7 +544,7 @@ fn datagrip_sources(
     doc: &roxmltree::Document,
     file: &str,
     users: &BTreeMap<String, String>,
-    roster: Option<&Roster>,
+    roster: &Roster,
 ) -> Result<Vec<SourceCandidate>> {
     let mut out = Vec::new();
     for ds in doc.descendants().filter(|n| n.has_tag_name("data-source")) {
@@ -628,7 +610,7 @@ fn datagrip_user_names(doc: &roxmltree::Document) -> BTreeMap<String, String> {
 }
 
 /// JDBC URLs, including jTDS (`jdbc:jtds:sqlserver://host:port/db`) which `connstr` doesn't speak.
-fn datagrip_url(url: &str, roster: Option<&Roster>) -> Option<ConnectionSpec> {
+fn datagrip_url(url: &str, roster: &Roster) -> Option<ConnectionSpec> {
     let lower = url.to_ascii_lowercase();
     if let Some(rest) = lower.strip_prefix("jdbc:jtds:sqlserver://").map(|_| &url["jdbc:jtds:sqlserver://".len()..]) {
         let rest = rest.split(';').next().unwrap_or(rest);
@@ -677,7 +659,7 @@ fn is_local(host: &str) -> bool {
 struct SourceCandidate {
     row: ImportCandidate,
     tls: SourceTls,
-    engine: Option<ResolvedEngine>,
+    engine: ResolvedEngine,
 }
 
 /// The reviewed route and its display projection from the same preparation.
@@ -695,7 +677,7 @@ impl PreparedImport {
 
 impl SourceCandidate {
     fn finish(mut self) -> Result<PreparedImport> {
-        let (stored, review) = prepare_with_tls(&self.row, &self.tls, self.engine, None)?;
+        let (stored, review) = prepare_with_tls(&self.row, &self.tls, self.engine)?;
         self.row.options = stored.options.clone();
         self.row.review = Some(review);
         Ok(PreparedImport { row: self.row, stored })
@@ -710,16 +692,16 @@ fn candidate(
     spec: ConnectionSpec,
     (environment, mut note): (Option<Environment>, Option<ImportNotice>),
     tls: SourceTls,
-    roster: Option<&Roster>,
+    roster: &Roster,
 ) -> Option<SourceCandidate> {
     let engine = spec.engine?;
     let host = spec.host.trim().to_string();
     if host.is_empty() || host.chars().any(|c| c.is_whitespace() || c.is_control()) {
         return None;
     }
-    let admitted = roster.map(|roster| roster.resolve(&engine)).transpose().ok()?;
+    let admitted = roster.resolve(&engine).ok()?;
     let mut auth = spec.auth;
-    if auth == AuthKind::Entra && !import_entra_host_allowed(engine, admitted, &host) {
+    if auth == AuthKind::Entra && !import_entra_host_allowed(admitted, &host) {
         auth = AuthKind::Password;
         note = Some(ImportNotice::EntraFromAnotherHost);
     }
@@ -783,7 +765,7 @@ fn dedupe(list: &mut Vec<SourceCandidate>) {
     };
     let mut kept: Vec<SourceCandidate> = Vec::with_capacity(list.len());
     for SourceCandidate { row: c, tls, engine } in list.drain(..) {
-        let port = import_default_port(c.engine, engine);
+        let port = engine.spec().default_port();
         let key = target_key_in(c.engine, &c.host, c.port.or(port), c.database.as_deref(), None);
         let twin = kept.iter_mut().find(|k| {
             k.row.engine == c.engine
@@ -808,16 +790,15 @@ fn dedupe(list: &mut Vec<SourceCandidate>) {
     *list = kept;
 }
 
-fn import_default_port(id: Engine, admitted: Option<ResolvedEngine>) -> Option<u16> {
-    match admitted {
-        Some(engine) => engine.spec().default_port(),
-        None => id.spec().default_port(),
-    }
-}
-
 #[cfg(test)]
 fn target_key(engine: Engine, host: &str, port: Option<u16>, db: Option<&str>, user: Option<&str>) -> String {
-    target_key_in(engine, host, port.or_else(|| import_default_port(engine, None)), db, user)
+    target_key_in(
+        engine,
+        host,
+        port.or_else(|| crate::fixture_admission::fixture_roster().require(&engine).unwrap().spec().default_port()),
+        db,
+        user,
+    )
 }
 
 fn target_key_in(engine: Engine, host: &str, port: Option<u16>, db: Option<&str>, user: Option<&str>) -> String {
@@ -836,20 +817,17 @@ pub(crate) fn reconcile<'a>(
     list: impl IntoIterator<Item = &'a mut ImportCandidate>,
     saved: &[(String, store::StoredConnection)],
 ) {
-    reconcile_in(list, saved, None);
+    reconcile_in(list, saved, crate::fixture_admission::fixture_roster());
 }
 
 pub(crate) fn reconcile_in<'a>(
     list: impl IntoIterator<Item = &'a mut ImportCandidate>,
     saved: &[(String, store::StoredConnection)],
-    roster: Option<&Roster>,
+    roster: &Roster,
 ) {
     let mut taken: std::collections::HashSet<String> = saved.iter().map(|(n, _)| n.clone()).collect();
     for c in list {
-        let default_port = match roster {
-            Some(roster) => roster.resolve(&c.engine).ok().and_then(|engine| engine.spec().default_port()),
-            None => import_default_port(c.engine, None),
-        };
+        let default_port = roster.resolve(&c.engine).ok().and_then(|owner| owner.spec().default_port());
         let this = target_key_in(c.engine, &c.host, c.port.or(default_port), c.database.as_deref(), None);
         c.saved_as = saved
             .iter()
@@ -877,67 +855,48 @@ fn invalid_json(file: &str, e: &serde_json::Error) -> Error {
 }
 
 /// Validate the candidate and keep the exact row that a preview or a save would use.
-pub(crate) fn prepare(c: &ImportCandidate) -> Result<(store::StoredConnection, ConnectionReview)> {
-    prepare_with_tls(c, &SourceTls::from(&c.options), None, None)
-}
-
 pub(crate) fn prepare_in(c: &ImportCandidate, roster: &Roster) -> Result<(store::StoredConnection, ConnectionReview)> {
-    prepare_with_tls(c, &SourceTls::from(&c.options), None, Some(roster))
+    prepare_with_tls(c, &SourceTls::from(&c.options), roster.require(&c.engine)?)
 }
 
 fn prepare_with_tls(
     c: &ImportCandidate,
     tls: &SourceTls,
-    admitted: Option<ResolvedEngine>,
-    roster: Option<&Roster>,
+    admitted: ResolvedEngine,
 ) -> Result<(store::StoredConnection, ConnectionReview)> {
-    let (mut stored, admitted) = to_stored_in(c, admitted, roster)?;
+    let (mut stored, admitted) = to_stored_in(c, admitted)?;
     let mut spec = stored.spec();
-    let security = match admitted {
-        Some(engine) => engine.spec().connection_security(),
-        None => stored.engine.spec().connection_security(),
-    };
+    let security = admitted.spec().connection_security();
     let policy = tls.apply_in(&mut spec, security.as_ref());
     stored.options = spec.options.clone();
-    let review = match admitted {
-        Some(engine) => ConnectionReview::from_preview_in(
-            ResolvedConnection::open(&spec, engine)?,
-            policy.imported_mode,
-            policy.omitted,
-        ),
-        None => ConnectionReview::from_preview(stored.engine, &spec, policy.imported_mode, policy.omitted),
-    };
+    let review = ConnectionReview::from_preview_in(
+        ResolvedConnection::open(&spec, admitted)?,
+        policy.imported_mode,
+        policy.omitted,
+    );
     Ok((stored, review))
 }
 
-fn import_entra_host_allowed(id: Engine, admitted: Option<ResolvedEngine>, host: &str) -> bool {
-    match admitted {
-        Some(engine) => entra_host_allowed_for_suffixes(host, engine.spec().entra_allowed_host_suffixes()),
-        None => entra_host_allowed(id, host),
-    }
+fn import_entra_host_allowed(admitted: ResolvedEngine, host: &str) -> bool {
+    entra_host_allowed_for_suffixes(host, admitted.spec().entra_allowed_host_suffixes())
 }
 
 #[cfg(test)]
 fn to_stored(c: &ImportCandidate) -> Result<store::StoredConnection> {
-    to_stored_in(c, None, None).map(|(stored, _)| stored)
+    to_stored_in(c, crate::fixture_admission::fixture_roster().require(&c.engine)?).map(|(stored, _)| stored)
 }
 
-fn to_stored_in(
-    c: &ImportCandidate,
-    admitted: Option<ResolvedEngine>,
-    roster: Option<&Roster>,
-) -> Result<(store::StoredConnection, Option<ResolvedEngine>)> {
+fn to_stored_in(c: &ImportCandidate, admitted: ResolvedEngine) -> Result<(store::StoredConnection, ResolvedEngine)> {
     store::validate_name(&c.alias)?;
     let host = c.host.trim();
     if host.is_empty() || host.chars().any(|ch| ch.is_whitespace() || ch.is_control()) {
         return Err(Error::invalid(culprit_core::t!("engine.import.no_host", alias = &c.alias)));
     }
-    let admitted = match roster {
-        Some(roster) => Some(roster.require(&c.engine)?),
-        None => admitted,
-    };
+    if admitted.id() != c.engine {
+        return Err(culprit_core::EngineRefusal::InvalidSource.into());
+    }
     let auth = match c.auth {
-        AuthKind::Entra if !import_entra_host_allowed(c.engine, admitted, host) => {
+        AuthKind::Entra if !import_entra_host_allowed(admitted, host) => {
             return Err(Error::invalid(culprit_core::t!("engine.import.entra_refused", alias = &c.alias, host = host)));
         }
         AuthKind::AwsIam => AuthKind::Password,
@@ -975,7 +934,7 @@ mod tests {
             {"providerName":"MYSQL","options":{"server":"db.example","sslMode":"VERIFY_IDENTITY"}}
         ]}"#;
         let roster = Roster::new([Engine::Postgres]).unwrap();
-        let rows = super::parse_vscode_settings(ImportSource::Ads, input, "settings.json", Some(&roster)).unwrap();
+        let rows = super::parse_vscode_settings(ImportSource::Ads, input, "settings.json", &roster).unwrap();
         let rows = finish(rows).unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].engine, Engine::Postgres);
@@ -989,15 +948,15 @@ mod tests {
     }
 
     fn parse_vscode_settings(source: ImportSource, text: &str, file: &str) -> Result<Vec<ImportCandidate>> {
-        finish(super::parse_vscode_settings(source, text, file, None)?)
+        finish(super::parse_vscode_settings(source, text, file, crate::fixture_admission::fixture_roster())?)
     }
 
     fn parse_dbeaver(text: &str, file: &str) -> Result<Vec<ImportCandidate>> {
-        finish(super::parse_dbeaver(text, file, None)?)
+        finish(super::parse_dbeaver(text, file, crate::fixture_admission::fixture_roster())?)
     }
 
     fn parse_datagrip(text: &str, file: &str, users: &BTreeMap<String, String>) -> Result<Vec<ImportCandidate>> {
-        finish(super::parse_datagrip(text, file, users, None)?)
+        finish(super::parse_datagrip(text, file, users, crate::fixture_admission::fixture_roster())?)
     }
 
     const ADS: &str = r#"{

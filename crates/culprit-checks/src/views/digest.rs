@@ -155,7 +155,7 @@ fn build(
         top: grouped(&active, top),
         findings: report.findings.iter().filter(|f| !f.inactive).map(|f| item(f, None)).collect(),
         top_queries: heaviest_queries(report, &active, top_queries, profile),
-        index_advice: Some(index_advice(&advice, &active, top)),
+        index_advice: Some(index_advice(report, advice, &active, top)),
         deadlocks: Some(deadlocks(report, previous_at.as_deref(), top)),
     })
 }
@@ -226,7 +226,12 @@ fn heaviest_queries(report: &Report, active: &[&Finding], n: usize, profile: &Pr
 /// The index advisor's plan, capped at `top` per list, with Azure SQL's own recommendations after it: only those its
 /// tuning check kept as findings, which it already set aside when the optimizer asks for the same index, an index
 /// already serves it, or another finding already says to drop it.
-fn index_advice(advice: &culprit_core::IndexAdvice, active: &[&Finding], top: usize) -> DigestIndexAdvice {
+fn index_advice(
+    report: &Report,
+    advice: culprit_core::IndexAdvice,
+    active: &[&Finding],
+    top: usize,
+) -> DigestIndexAdvice {
     let mut create: Vec<DigestIndexCreate> = advice
         .candidates
         .iter()

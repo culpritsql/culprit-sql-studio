@@ -72,8 +72,7 @@ async fn queued_plan_commands_keep_their_language_boundaries() {
     let workspace = Workspace::open_in(dir, Arc::new(culprit_core::builtin_roster()));
     assert!(app.manage(Arc::new(workspace)));
     let ws = || app.state::<Arc<Workspace>>();
-    let mut plan =
-        culprit_plans::parse_plan(r#"[{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}]"#).unwrap();
+    let mut plan = fixture_parse_plan(r#"[{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}]"#).unwrap();
     plan.raw = None;
 
     // Fill the shared pool with real work and wait for both workers to confirm they own a permit.

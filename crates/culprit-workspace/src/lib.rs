@@ -121,7 +121,7 @@ pub use scan::PopulationReports;
 #[cfg(feature = "collector")]
 pub use scan::{CompletedCaptureAnalysis, CompletedCaptureScanInput};
 use secrets::SecretStore;
-pub use share::{ComparisonOperand, PlanComparisonSource, SelectedPlanComparison, export_diff, export_plan};
+pub use share::{ComparisonOperand, PlanComparisonSource, SelectedPlanComparison};
 use store::{Paths, Store};
 pub use types::{
     ConnectionInfo, ConnectionSaveWarning, ConnectionSettings, EventLog, EventsRequest, NewConnection,
@@ -231,6 +231,7 @@ impl Workspace {
     fn connection_service(&self) -> connection::Connections<'_> {
         connection::Connections {
             paths: &self.paths,
+            roster: &self.roster,
             store: &self.store,
             secrets: self.secrets.as_ref(),
             authentication: &self.authentication,
@@ -380,11 +381,11 @@ impl Workspace {
     }
 
     pub fn checks(&self) -> Vec<CheckInfo> {
-        culprit_checks::infos_with(&self.extra_checks)
+        culprit_checks::infos_in(&self.extra_checks, &self.roster)
     }
 
     pub fn locked_checks(&self, server: &ServerInfo) -> Vec<LockedCheck> {
-        culprit_checks::locked_with(server, &self.extra_checks)
+        culprit_checks::locked_in(server, &self.extra_checks, &self.roster)
     }
 
     /// Re-run the checks on a snapshot or report file, so improved checks apply to old scans and shared snapshots.
@@ -889,10 +890,6 @@ impl Workspace {
     }
 
     /// The index advisor's plan for a report already in hand (a saved file, a fixture).
-    pub fn index_advice_for(&self, report: Report) -> culprit_core::IndexAdvice {
-        self.report_service().index_advice_for(report)
-    }
-
     /// Re-check an independently supplied report before giving index advice.
     pub fn index_advice_for_in(&self, report: Report) -> Result<culprit_core::IndexAdvice> {
         self.report_service().index_advice_for_in(report)
@@ -1257,21 +1254,6 @@ pub fn lint_sql_in(snapshot: &culprit_core::ResolvedSnapshot<'_>, sql: &str) -> 
 pub fn apply_sql_fixes_in(snapshot: &culprit_core::ResolvedSnapshot<'_>, sql: &str) -> Result<(String, usize)> {
     let (engine, plans) = reporting::scope(snapshot.engine(), snapshot.roster());
     culprit_checks::apply_sql_fixes_in(snapshot.wire(), sql, engine, plans)
-}
-
-/// Parse and validate a draft before requesting credentials. No provider is opened or row stored.
-pub fn validate_connection_draft(draft: &NewConnection) -> Result<()> {
-    connection::merge(draft).map(drop)
-}
-
-/// What `input` connects to, read as `engine` wherever the text leaves the engine open (see `connstr::parse_as`).
-pub fn parse_connection(input: &str, engine: Option<Engine>) -> Result<ParsedConnection> {
-    connection::parse_connection(input, engine, false)
-}
-
-/// Read defaults for a database reached through SSH. A loopback hostname refers to the remote machine.
-pub fn parse_connection_with_ssh(input: &str, engine: Option<Engine>) -> Result<ParsedConnection> {
-    connection::parse_connection(input, engine, true)
 }
 
 #[cfg(test)]

@@ -119,7 +119,7 @@ pub(super) fn heavy_remedy<'a>(
         }
         if culprit_plans::insights::has_insight_in(input, "big-sort", node) {
             // "Most of the work" only from half of what the plan costs, and a share only where the plan can state one.
-            let part = match plan.step_share(node) {
+            let part = match input.step_share(node) {
                 Some(share) if share >= 0.5 => Part::Most,
                 Some(_) => Part::Largest,
                 None => Part::CostedHighest,
@@ -252,8 +252,7 @@ pub(super) fn scan_step<'a>(
     let table = node.object.as_deref();
     // An index only where the filtered-scan check would suggest one: enough rows, a filter that keeps few by an
     // estimate that isn't a guess, columns an index can seek on, and no index already leading with them.
-    let index_pays = engine
-        .map_or_else(|| scan_groups(snapshot), |access| scan_groups_in(snapshot, access, plans))
+    let index_pays = scan_groups_in(snapshot, engine?, plans)
         .iter()
         .any(|g| g.queries.iter().any(|(scanned, id)| scanned.id == q.id && *id == node.id));
     match node.kept_share() {
@@ -655,7 +654,7 @@ fn write_fix(
             "check.heavy_query.fix.write.unused_indexes",
             count = lever.unused.len(),
             indexes = format::list(&lever.unused),
-            since = access.map_or_else(|| since_phrase(snapshot), |access| since_phrase_in(snapshot, access))
+            since = access.map(|access| since_phrase_in(snapshot, access)).unwrap_or_default()
         ));
     }
     fix.join(" ")
@@ -748,7 +747,7 @@ pub(super) struct ResidualRead<'a> {
 
 pub(super) fn residual_read(input: PlanInput<'_>, reads: f64, returns: Returns) -> Option<ResidualRead<'_>> {
     let plan = input.wire();
-    let read_unit = input.admitted_view().ok()?.policy().read_unit();
+    let read_unit = input.admitted_view().policy().read_unit();
     let nodes = plan.nodes();
     let (seek, check) = nodes
         .iter()

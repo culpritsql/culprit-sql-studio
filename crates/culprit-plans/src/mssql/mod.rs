@@ -1268,7 +1268,7 @@ mod tests {
         assert_eq!(plan.root.children[1].facts().output_columns, Some(vec!["Body".into()]));
         assert_eq!(plan.root.children[0].facts().output_columns, Some(vec![]));
         assert_eq!(culprit_core::signals::plan_row_bytes(&plan), Some(100.0));
-        let expected = serde_json::to_value(crate::insights::insights(&plan)).unwrap();
+        let expected = serde_json::to_value(crate::insights::insights_in(crate::fixture_plan_input(&plan))).unwrap();
         fn clear(n: &mut PlanNode) {
             n.props.clear();
             for c in &mut n.children {
@@ -1277,7 +1277,10 @@ mod tests {
         }
         clear(&mut plan.root);
         plan.props.clear();
-        assert_eq!(serde_json::to_value(crate::insights::insights(&plan)).unwrap(), expected);
+        assert_eq!(
+            serde_json::to_value(crate::insights::insights_in(crate::fixture_plan_input(&plan))).unwrap(),
+            expected
+        );
         assert_eq!(culprit_core::signals::plan_row_bytes(&plan), Some(100.0));
     }
 
@@ -1322,13 +1325,13 @@ mod tests {
         assert_eq!(plan.props.get("ElapsedMs").map(String::as_str), Some("61"));
         assert_eq!(plan.props.get("CpuMs").map(String::as_str), Some("80"));
         assert_eq!(plan.props.get("UsedThreads").map(String::as_str), Some("2"));
-        let summary = culprit_core::actual_summary_in(crate::fixture_plan(&plan)).unwrap();
+        let summary = culprit_core::actual::actual_summary_in(crate::fixture_plan(&plan)).unwrap();
         assert_eq!((summary.elapsed_ms, summary.cpu_ms, summary.spilled), (Some(61.0), Some(80.0), true));
         assert_eq!(plan.root.facts().parallel_threads, Some(2));
         plan.root.props.remove(PARALLEL_THREADS);
         assert_eq!(plan.root.runs(), 1.0, "native thread facts normalize executions without the display property");
         plan.props.clear();
-        let summary = culprit_core::actual_summary_in(crate::fixture_plan(&plan)).unwrap();
+        let summary = culprit_core::actual::actual_summary_in(crate::fixture_plan(&plan)).unwrap();
         assert_eq!((summary.elapsed_ms, summary.cpu_ms, summary.workers), (Some(61.0), Some(80.0), Some(2.0)));
         assert_eq!((summary.memory_granted_kb, summary.memory_used_kb), (Some(1024.0), Some(1024.0)));
     }

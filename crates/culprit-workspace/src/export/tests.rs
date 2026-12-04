@@ -1,3 +1,24 @@
+fn shared_report(report: &Report) -> Report {
+    let roster = crate::fixture_admission::fixture_roster();
+    let owner = roster.require(&report.analysis_input().server.engine).unwrap();
+    crate::analysis::shared_in(report.clone().into(), &[], roster, owner).unwrap()
+}
+
+fn shareable(report: &Report, shared: &Report, finding: &Finding) -> Finding {
+    let snapshot = crate::fixture_admission::admit_snapshot(&report.snapshot);
+    let rechecked = shared.findings.iter().find(|f| f.id == finding.id);
+    let redacted = culprit_core::redact::redact_finding_in(rechecked.unwrap_or(finding), &snapshot).unwrap();
+    keep_rechecked_fix(redacted, rechecked)
+}
+
+fn finding_detail(report: &Report, finding: &Finding) -> culprit_core::DigestDetail {
+    finding_detail_in(&crate::fixture_admission::admit_report(report), finding).unwrap()
+}
+
+fn finding_detail_shared(report: &Report, finding: &Finding) -> culprit_core::DigestDetail {
+    finding_detail_shared_in(report, finding, &crate::fixture_admission::admit_snapshot(&report.snapshot)).unwrap()
+}
+
 use super::*;
 use culprit_core::Engine;
 
@@ -96,13 +117,13 @@ fn report_quoting_values() -> (Report, String) {
 fn redacted_exports_and_digest_details_drop_values_quoted_in_prose() {
     let (report, id) = report_quoting_values();
     let finding = report.findings.iter().find(|f| f.id == id).expect("finding");
-    let markdown = culprit_workspace::export::finding_markdown_in(
+    let markdown = crate::export::finding_markdown_in(
         &crate::fixture_admission::admit_report(&report),
         finding,
         &ExportOptions { redact: true, ..Default::default() },
     )
     .unwrap();
-    let html = culprit_workspace::export::finding_html_in(
+    let html = crate::export::finding_html_in(
         &crate::fixture_admission::admit_report(&report),
         finding,
         &ExportOptions { redact: true, ..Default::default() },
@@ -115,7 +136,7 @@ fn redacted_exports_and_digest_details_drop_values_quoted_in_prose() {
     // The export renders the finding as checked from the redacted snapshot: text added to the original isn't in it.
     assert!(!markdown.contains("It was compiled for"), "{markdown}");
     // Asked for the raw text, an export keeps it.
-    let raw = culprit_workspace::export::finding_markdown_in(
+    let raw = crate::export::finding_markdown_in(
         &crate::fixture_admission::admit_report(&report),
         finding,
         &ExportOptions { redact: false, ..Default::default() },
@@ -141,7 +162,7 @@ fn shared_fixes_keep_generated_sql_constants_and_mask_unrechecked_plugin_values(
     assert_eq!(finding_detail(&report, finding).fix.unwrap().sql.as_ref(), Some(expected));
     assert_eq!(finding_detail_shared(&shared, checked).fix.unwrap().sql.as_ref(), Some(expected));
     assert!(
-        culprit_workspace::export::finding_markdown_in(
+        crate::export::finding_markdown_in(
             &crate::fixture_admission::admit_report(&report),
             finding,
             &ExportOptions::default()
@@ -157,13 +178,13 @@ fn shared_fixes_keep_generated_sql_constants_and_mask_unrechecked_plugin_values(
     for output in [
         serde_json::to_string(&shareable(&report, &shared, &plugin)).unwrap(),
         serde_json::to_string(&finding_detail(&report, &plugin)).unwrap(),
-        culprit_workspace::export::finding_markdown_in(
+        crate::export::finding_markdown_in(
             &crate::fixture_admission::admit_report(&report),
             &plugin,
             &ExportOptions::default(),
         )
         .unwrap(),
-        culprit_workspace::export::finding_html_in(
+        crate::export::finding_html_in(
             &crate::fixture_admission::admit_report(&report),
             &plugin,
             &ExportOptions::default(),
@@ -188,7 +209,7 @@ fn shared_findings_explain_deadlock_collection_limits_without_exposing_private_n
         assert!(!note.contains("private-collector-endpoint"));
         let finding = shared.findings.iter().find(|f| f.check == "deadlocks");
         if database_scoped {
-            let markdown = culprit_workspace::export::finding_markdown_in(
+            let markdown = crate::export::finding_markdown_in(
                 &crate::fixture_admission::admit_report(&shared),
                 finding.unwrap(),
                 &ExportOptions::default(),
@@ -229,18 +250,12 @@ fn shared_text_is_checked_from_a_redacted_snapshot() {
     let options = ExportOptions { redact: true, ..Default::default() };
     let shared = shared_report(&report);
     let mut outputs = vec![
-        culprit_workspace::export::report_markdown_in(&crate::fixture_admission::admit_report(&report), &options)
-            .unwrap(),
-        culprit_workspace::export::report_html_in(&crate::fixture_admission::admit_report(&report), &options).unwrap(),
+        crate::export::report_markdown_in(&crate::fixture_admission::admit_report(&report), &options).unwrap(),
+        crate::export::report_html_in(&crate::fixture_admission::admit_report(&report), &options).unwrap(),
     ];
     for f in &report.findings {
         outputs.push(
-            culprit_workspace::export::finding_markdown_in(
-                &crate::fixture_admission::admit_report(&report),
-                f,
-                &options,
-            )
-            .unwrap(),
+            crate::export::finding_markdown_in(&crate::fixture_admission::admit_report(&report), f, &options).unwrap(),
         );
         outputs.push(serde_json::to_string(&shareable(&report, &shared, f)).expect("json"));
     }
@@ -269,18 +284,14 @@ fn a_step_the_plan_puts_no_cost_on_gets_no_share_in_an_export() {
         culprit_checks::analyze_admitted(serde_json::from_str(&text).expect("snapshot"), &[], &roster, owner).unwrap();
     let finding = report.findings.iter().find(|f| f.id == "heavy-query:19bd4ff468839ea3").expect("the scan's finding");
     let options = ExportOptions { redact: false, ..Default::default() };
-    let markdown = culprit_workspace::export::finding_markdown_in(
-        &crate::fixture_admission::admit_report(&report),
-        finding,
-        &options,
-    )
-    .unwrap();
+    let markdown =
+        crate::export::finding_markdown_in(&crate::fixture_admission::admit_report(&report), finding, &options)
+            .unwrap();
     let line = markdown.lines().find(|l| l.starts_with("Plan:")).expect("its step");
     assert!(!line.contains("of the plan's cost"), "{line}");
     assert!(line.contains("has no cost of its own in the plan, so no share is given"), "{line}");
     let html =
-        culprit_workspace::export::finding_html_in(&crate::fixture_admission::admit_report(&report), finding, &options)
-            .unwrap();
+        crate::export::finding_html_in(&crate::fixture_admission::admit_report(&report), finding, &options).unwrap();
     assert!(!html.contains("100% of the plan's cost") && html.contains("no share is given"), "{html}");
     let plan =
         report.snapshot.workload.as_ref().and_then(|w| w.query("19bd4ff468839ea3")?.plan.as_ref()).expect("plan");
@@ -317,20 +328,13 @@ fn a_total_wait_reads_to_the_second_as_its_title_says_it() {
         culprit_core::Metric::new("Average wait", 2_500.0, culprit_core::Unit::Ms),
     ];
     let options = ExportOptions { redact: false, ..Default::default() };
-    let markdown = culprit_workspace::export::finding_markdown_in(
-        &crate::fixture_admission::admit_report(&report),
-        &finding,
-        &options,
-    )
-    .unwrap();
+    let markdown =
+        crate::export::finding_markdown_in(&crate::fixture_admission::admit_report(&report), &finding, &options)
+            .unwrap();
     assert!(markdown.contains("2 min 32 s") && !markdown.contains("3 min"), "{markdown}");
     assert!(markdown.contains("2.5 s"), "{markdown}");
-    let html = culprit_workspace::export::finding_html_in(
-        &crate::fixture_admission::admit_report(&report),
-        &finding,
-        &options,
-    )
-    .unwrap();
+    let html =
+        crate::export::finding_html_in(&crate::fixture_admission::admit_report(&report), &finding, &options).unwrap();
     assert!(html.contains("2 min 32 s"), "{html}");
 }
 
@@ -346,13 +350,8 @@ fn text_metrics_keep_their_label_and_full_escaped_evidence() {
     let finding = finding.clone();
     let options = ExportOptions { redact: false, ..Default::default() };
     for html in [
-        culprit_workspace::export::finding_html_in(
-            &crate::fixture_admission::admit_report(&report),
-            &finding,
-            &options,
-        )
-        .unwrap(),
-        culprit_workspace::export::report_html_in(&crate::fixture_admission::admit_report(&report), &options).unwrap(),
+        crate::export::finding_html_in(&crate::fixture_admission::admit_report(&report), &finding, &options).unwrap(),
+        crate::export::report_html_in(&crate::fixture_admission::admit_report(&report), &options).unwrap(),
     ] {
         assert!(html.contains(r#"<div class="fig"><div class="v">486K</div><div class="l">Rows</div>"#));
         assert!(html.contains(&format!(
@@ -404,8 +403,8 @@ fn report_label(report: &Report) -> &'static str {
     let roster = culprit_core::builtin_roster();
     let snapshot = crate::resolve_snapshot(&report.snapshot, &roster).unwrap();
     let options = ExportOptions { redact: false, ..Default::default() };
-    let scoped = ReportExport::new(report, Some(snapshot), &options).unwrap().label();
-    assert_eq!(scoped, report.snapshot.server.name());
+    let scoped = ReportExport::new(report, snapshot, &options).unwrap().label();
+    assert_eq!(scoped, snapshot.server().name());
     scoped
 }
 
@@ -425,7 +424,7 @@ fn scoped_mixed_owner_finding_export_labels_measured_reads_with_the_workload_uni
             ),
         ] {
             let mut report: Report = serde_json::from_str(fixture).unwrap();
-            let plan = culprit_plans::parse_plan(plan_source).unwrap();
+            let plan = crate::fixture_admission::parse_plan_fixture(plan_source).unwrap();
             assert_ne!(plan.engine, report.snapshot.server.engine);
             let mut finding = report.findings[0].clone();
             let row = &mut report.snapshot.workload.as_mut().unwrap().queries[0];
@@ -462,7 +461,7 @@ fn scoped_report_exports_mask_literals_in_a_referenced_foreign_plan_grammar() {
         finding.summary = format!("Observed `{sql}`");
         finding.fix =
             Some(culprit_core::Fix { summary: "Review the statement".into(), sql: Some(sql.into()), cost: None });
-        let plan = culprit_plans::parse_plan(
+        let plan = crate::fixture_admission::parse_plan_fixture(
             r#"[{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders","Total Cost":12.5,"Plan Rows":100}}]"#,
         )
         .unwrap();
@@ -517,12 +516,12 @@ fn scoped_finding_exports_use_catalog_corroboration_for_plugin_display_names() {
             report.findings = vec![finding.clone()];
 
             let admitted = culprit_core::ResolvedReport::resolve(&report, &roster).unwrap();
-            let sharing = super::ReportExport::new(&report, Some(*admitted.snapshot()), &safe).unwrap();
+            let sharing = super::ReportExport::new(&report, *admitted.snapshot(), &safe).unwrap();
             let projected = sharing.finding(&finding).unwrap();
             assert_eq!(projected.subject.name, expected);
             assert_eq!(projected.facts.table.as_deref(), Some(expected));
             assert_eq!(projected.facts.catalog_refs, finding.facts.catalog_refs);
-            let unredacted = super::ReportExport::new(&report, Some(*admitted.snapshot()), &raw).unwrap();
+            let unredacted = super::ReportExport::new(&report, *admitted.snapshot(), &raw).unwrap();
             assert_eq!(unredacted.finding(&finding).unwrap().subject.name, name);
             assert_eq!(finding.subject.name, name);
 
@@ -549,7 +548,7 @@ fn scoped_report_summaries_use_the_masked_impact_beyond_the_detail_limits() {
         finding.metrics = vec![culprit_core::Metric::new("Rows from 'metric-sample'", 42.0, culprit_core::Unit::Rows)];
         let row = &mut report.snapshot.workload.as_mut().unwrap().queries[0];
         row.plan = Some(
-            culprit_plans::parse_plan(
+            crate::fixture_admission::parse_plan_fixture(
                 r#"[{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders","Total Cost":12.5,"Plan Rows":100}}]"#,
             )
             .unwrap(),

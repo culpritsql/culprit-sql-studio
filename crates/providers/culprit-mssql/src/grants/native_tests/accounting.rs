@@ -76,7 +76,9 @@ mod tests {
         SnapshotOptions { top_queries: 50, plans: 2, ..Default::default() }
     }
     fn metrics() -> ReadWorkMetrics {
-        let recorder = ReadMetricsRecorder::new(culprit_core::Engine::Mssql);
+        let recorder = ReadMetricsRecorder::with_grammar(
+            culprit_core::builtin_roster().require(&culprit_core::Engine::Mssql).unwrap().grammar(),
+        );
         for (_, sql) in templates(3, 2) {
             let template = recorder.begin(&sql);
             recorder.finish(template.as_deref(), Duration::ZERO, &ReadProgress::default(), &ReadTaskOutcome::default());

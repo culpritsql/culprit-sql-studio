@@ -34,7 +34,7 @@ pub(super) fn project(
     let default_schema = primary.source().target.database().map(|db| db.database.as_str()).unwrap_or_default();
     let database = primary.source().target.database().map(IncidentDatabaseSelector::from_route).transpose()?;
     let mut evaluations = evaluation::Evaluations::new();
-    evaluations.add_catalog(&analysis, 0, &analysis.companion_inputs, engine.id())?;
+    evaluations.add_catalog(&analysis, 0, &analysis.companion_inputs, engine.admitted_owner()?)?;
 
     let mut findings = finding_rows::FindingRows::new();
     for finding in &analysis.report.findings {

@@ -169,13 +169,6 @@ impl Refine for Rule {
     fn name(&self) -> &str {
         self.0.label()
     }
-    fn refine(&self, s: &Snapshot, findings: &mut Vec<Finding>) {
-        let _ = self.refine_traced(s, findings);
-    }
-    fn refine_traced(&self, s: &Snapshot, findings: &mut Vec<Finding>) -> Vec<RefinementDecision> {
-        self.apply(s, findings, crate::compatibility_access(s.server.engine).profile().dialect())
-    }
-
     fn refine_traced_in(
         &self,
         s: &Snapshot,
@@ -308,7 +301,7 @@ mod tests {
             owner.spec().dialect()
         });
         assert_eq!(decisions.len(), 1);
-        let trace = Rule(Policy::Slot).refine_traced(&s, &mut findings);
+        let trace = Rule(Policy::Slot).refine_fixture_traced(&s, &mut findings);
         assert_eq!(findings.len(), 1);
         assert_eq!(findings[0].id, "replica-lag:consumer_a");
         assert!(findings[0].summary.contains("holds VACUUM back by 2.0M transactions"));
@@ -328,7 +321,7 @@ mod tests {
             })
             .is_empty()
         );
-        Rule(Policy::Slot).refine(&s, &mut findings);
+        Rule(Policy::Slot).refine_fixture(&s, &mut findings);
         assert_eq!(findings.len(), 2);
     }
     #[test]
@@ -339,7 +332,7 @@ mod tests {
             culprit_core::telemetry::CleanupHorizon::SharedCatalog,
         ];
         findings[0].facts.cleanup_horizon = Some(culprit_core::telemetry::CleanupHorizon::Catalog);
-        Rule(Policy::Slot).refine(&s, &mut findings);
+        Rule(Policy::Slot).refine_fixture(&s, &mut findings);
         assert!(findings[0].summary.contains("system-catalog cleanup"));
         assert!(!findings[0].summary.contains("any table, in any database"));
         assert!(findings[0].summary.contains("does not establish"));
@@ -387,7 +380,7 @@ mod tests {
                 Metric::said(key!("check.held_cleanup.metric.behind"), 2_000_000.0, Unit::Count),
             ];
             assert_ne!(findings[0].metrics[1].label, "Transactions behind");
-            Rule(Policy::Slot).refine(&s, &mut findings);
+            Rule(Policy::Slot).refine_fixture(&s, &mut findings);
             let carried: Vec<_> = findings[0].metrics.iter().map(|m| m.key.as_str()).collect();
             assert_eq!(carried, [key!("check.held_cleanup.metric.behind")]);
 
@@ -411,7 +404,7 @@ mod tests {
             );
             cache.facts.cause = Some(FindingCause::PlanCache);
             let mut findings = vec![pressure, cache];
-            Rule(Policy::Compiles).refine(&s, &mut findings);
+            Rule(Policy::Compiles).refine_fixture(&s, &mut findings);
             let carried: Vec<_> = findings[0].metrics.iter().map(|m| m.key.as_str()).collect();
             assert_eq!(carried, COMPILES);
 
@@ -459,7 +452,7 @@ mod tests {
                 Some(culprit_core::Fix { summary: String::new(), sql: Some(format!("VACUUM {target};")), cost: None });
             findings.push(cleanup);
 
-            Rule(Policy::Statistics).refine(&s, &mut findings);
+            Rule(Policy::Statistics).refine_fixture(&s, &mut findings);
             let [cleanup] = findings.as_slice() else { panic!("expected statistics to be absorbed") };
             assert_eq!(cleanup.fix.as_ref().unwrap().sql, Some(format!("VACUUM {target};\nANALYZE {target};")));
         }
@@ -485,13 +478,13 @@ mod tests {
         for references in [vec![], vec![CatalogObjectRef::Table { schema: "shop".into(), table: "eu.orders".into() }]] {
             cleanup.facts.catalog_refs = references;
             let mut findings = vec![stats.clone(), cleanup.clone()];
-            assert!(Rule(Policy::Statistics).refine_traced(&s, &mut findings).is_empty());
+            assert!(Rule(Policy::Statistics).refine_fixture_traced(&s, &mut findings).is_empty());
             assert_eq!(findings.len(), 2);
             assert_eq!(findings[1].fix.as_ref().unwrap().sql.as_deref(), Some("VACUUM;"));
         }
         cleanup.facts.catalog_refs.clone_from(&stats.facts.catalog_refs);
         let mut findings = vec![stats, cleanup];
-        Rule(Policy::Statistics).refine(&s, &mut findings);
+        Rule(Policy::Statistics).refine_fixture(&s, &mut findings);
         assert_eq!(findings.len(), 1);
         assert_eq!(findings[0].fix.as_ref().unwrap().sql.as_deref(), Some("VACUUM;\nANALYZE \"shop.eu\".orders;"));
     }
@@ -509,7 +502,7 @@ mod tests {
         for engine in culprit_core::builtin_roster().engines().map(culprit_core::ResolvedEngine::id) {
             s.server.engine = engine;
             let mut findings = vec![stats.clone(), cleanup.clone()];
-            Rule(Policy::Statistics).refine(&s, &mut findings);
+            Rule(Policy::Statistics).refine_fixture(&s, &mut findings);
             let [cleanup] = findings.as_slice() else { panic!("expected statistics to be absorbed") };
             let expected = match engine {
                 Engine::Mssql => "SELECT 1;\nUPDATE STATISTICS [public].[orders];",
@@ -564,7 +557,7 @@ mod tests {
 
         // Base stale-stats is absorbed into base dead-rows while correlated stats stays independent.
         let mut findings = vec![correlated, base_stats, base_dead];
-        Rule(Policy::Statistics).refine(&s, &mut findings);
+        Rule(Policy::Statistics).refine_fixture(&s, &mut findings);
         assert_eq!(findings.len(), 2);
         assert!(findings.iter().any(|f| f.id == "stale-stats:correlated:public.orders(status,region)"));
         assert!(findings.iter().any(|f| f.id == "opaque-cleanup"));

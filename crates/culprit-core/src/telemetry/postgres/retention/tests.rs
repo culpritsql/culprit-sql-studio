@@ -173,7 +173,6 @@ fn empty_sources_preserve_database_qualification_without_claiming_shared_catalog
 
 #[test]
 fn collection_keeps_native_client_context_while_shared_snapshots_remove_it_and_wrappers_cannot_relabel_sources() {
-    let roster = crate::builtin_roster();
     let mut row = slot("consumer", Some(1), None);
     row.client = Some(ActivityClient {
         application: Some("application-worker".into()),

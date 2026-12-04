@@ -288,15 +288,19 @@ async fn evaluate_arm(
     let borrowed: Vec<&dyn OriginalProjection> = vec![&rev_orig, &orig, &before_orig, &after_orig];
     let inputs = super::super::commit_pipeline::inputs(&borrowed[1..], orig.original()).unwrap();
     let report = culprit_checks::commit_pipeline::explain(&inputs, &first_ref).unwrap();
-    let gold = ChecksSynthesizer::new(Arc::new(culprit_checks::Pipeline::builtin()), "native-commit-pipeline-1")
-        .unwrap()
-        .analyze_originals(
-            &borrowed,
-            "2026-11-24T12:00:00Z",
-            &DerivedDisplayContext { connection_alias: "owned-pg18".into(), environment: None, database_name: None },
-            vec![],
-        )
-        .unwrap();
+    let gold = ChecksSynthesizer::new_in(
+        Arc::new(culprit_checks::Pipeline::builtin()),
+        "native-commit-pipeline-1",
+        std::sync::Arc::new(culprit_core::builtin_roster()),
+    )
+    .unwrap()
+    .analyze_originals(
+        &borrowed,
+        "2026-11-24T12:00:00Z",
+        &DerivedDisplayContext { connection_alias: "owned-pg18".into(), environment: None, database_name: None },
+        vec![],
+    )
+    .unwrap();
     gold.validate().unwrap();
     (report, gold)
 }

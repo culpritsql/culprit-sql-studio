@@ -11,23 +11,11 @@
 use std::fmt::Write;
 use std::path::Path;
 
-use culprit_core::{EngineRefusal, Finding, OwnerVisitor, OwnerWalkError, Plan, Report, Result, format};
-
-use crate::reports;
+use culprit_core::{Finding, Plan, Report, Result, format};
 
 /// Reopen a report with a caller-provided roster, after decoding the saved input.
 pub fn open_in(path: &Path, roster: &culprit_core::Roster) -> Result<Report> {
     crate::reporting::analyze_file_in(path, roster, &[])
-}
-
-/// Give a report assembled outside the workspace (`culprit_checks::analyze`) the presentation the app adds, without
-/// replacing its findings. Reports returned by Workspace or `open` already have it; clients render those directly.
-pub fn for_reading(mut report: Report) -> Report {
-    culprit_plans::insights::mark_snapshot(&mut report.snapshot);
-    culprit_plans::insights::mark_snapshot_keys(&mut report.snapshot);
-    culprit_plans::insights::mark_snapshot_index_kinds(&mut report.snapshot);
-    culprit_checks::annotate_plans(&mut report.snapshot);
-    report
 }
 
 /// Write the transcript using the report and plan owners supplied by the caller.
@@ -46,18 +34,6 @@ pub fn text_in(report: &culprit_core::ResolvedReport<'_>) -> Result<String> {
             Ok(())
         },
     )
-}
-
-fn text_with(report: &Report, brief: impl Fn(&Finding) -> Result<String>) -> Result<String> {
-    text_projecting(report, brief, |out, plan, query| {
-        plan_section(
-            out,
-            plan,
-            |_, insight| culprit_plans::insights::stated_share(plan, insight),
-            crate::export::shares_note(plan, Some(query)),
-        );
-        Ok(())
-    })
 }
 
 fn text_projecting(

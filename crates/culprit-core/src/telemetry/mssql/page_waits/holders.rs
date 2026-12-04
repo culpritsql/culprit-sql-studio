@@ -263,10 +263,6 @@ impl PageTaskHolderObservation {
             .map_err(|_| crate::locate_error!(CollectionStop::InvalidPage.error()))
     }
 
-    pub fn redact(&mut self, engine: crate::Engine) {
-        self.redact_for_grammar(engine.grammar());
-    }
-
     pub(crate) fn redact_for_grammar(&mut self, grammar: &crate::dialect::GrammarProfile) {
         if let Some(page) = &mut self.page {
             page.redact_for_grammar(grammar);

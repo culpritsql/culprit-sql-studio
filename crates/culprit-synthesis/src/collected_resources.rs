@@ -102,7 +102,7 @@ use mssql::statement_grants;
 use mssql::task_space;
 pub use mysql::runtime_distributions::runtime_distributions;
 pub use statement_grants::statement_grants;
-pub use statement_work::{statement_work, statement_work_in};
+pub use statement_work::statement_work_in;
 pub use task_space::{task_space, task_space_in};
 
 pub use mssql::memory_failures::{memory_failures, memory_failures_from_original, memory_failures_in};

@@ -1,7 +1,7 @@
 //! A later retained plan supplies context and candidates, never the affected request's executing plan.
 use super::super::*;
 use culprit_core::locate_error;
-use culprit_plans::insights::{RetainedParameterMechanism, retained_parameter_mechanism};
+use culprit_plans::insights::{RetainedParameterMechanism, retained_parameter_mechanism_in};
 
 pub fn append(
     originals: &[&dyn OriginalProjection],
@@ -76,8 +76,12 @@ pub fn append(
         })
         .unwrap_or_default();
 
-    let parameter_mechanism =
-        native.parameter_context_proof.is_some().then(|| retained_parameter_mechanism(&plan)).flatten();
+    let parameter_mechanism = if native.parameter_context_proof.is_some() {
+        let roster = roster.ok_or(culprit_core::EngineRefusal::InvalidSource)?;
+        retained_parameter_mechanism_in(culprit_core::engines::PlanView::resolve(&plan, roster)?)
+    } else {
+        None
+    };
     if qualified_relational.is_empty() && parameter_mechanism.is_none() {
         return Ok(());
     }

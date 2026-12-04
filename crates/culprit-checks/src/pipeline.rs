@@ -39,16 +39,12 @@ mod wait_counters;
 pub trait Prepare: Send + Sync {
     /// What it corrects, in a few words.
     fn name(&self) -> &str;
-    fn prepare_in(&self, snapshot: &mut Snapshot, engine: culprit_core::EngineAccess);
     fn prepare_in_roster(
         &self,
         snapshot: &mut Snapshot,
         engine: culprit_core::EngineAccess,
-        _roster: &culprit_core::Roster,
-    ) -> culprit_core::Result<()> {
-        self.prepare_in(snapshot, engine);
-        Ok(())
-    }
+        roster: &culprit_core::Roster,
+    ) -> culprit_core::Result<()>;
     fn version(&self) -> Option<&str> {
         None
     }
@@ -59,33 +55,18 @@ pub trait Prepare: Send + Sync {
 pub trait Refine: Send + Sync {
     /// What it fixes, in a few words.
     fn name(&self) -> &str;
-    fn refine(&self, snapshot: &Snapshot, findings: &mut Vec<Finding>);
     fn version(&self) -> Option<&str> {
         None
     }
 
-    /// Apply the rule and expose its decisions. Existing extensions keep their original implementation; the default
-    /// records invocation without pretending to know their policy. A structured rule decides before rendering prose.
+    /// Apply the rule to an admitted snapshot and expose its decisions.
     fn refine_traced_in(
         &self,
         snapshot: &Snapshot,
         findings: &mut Vec<Finding>,
-        _engine: culprit_core::EngineAccess,
-        _engines: culprit_core::CheckEngines<'_>,
-    ) -> Vec<culprit_core::RefinementDecision> {
-        self.refine_traced(snapshot, findings)
-    }
-
-    fn refine_traced(&self, snapshot: &Snapshot, findings: &mut Vec<Finding>) -> Vec<culprit_core::RefinementDecision> {
-        self.refine(snapshot, findings);
-        vec![culprit_core::RefinementDecision {
-            rule: self.name().into(),
-            finding: None,
-            outcome: culprit_core::RefinementOutcome::RuleApplied,
-            queries: Vec::new(),
-            tables: Vec::new(),
-        }]
-    }
+        engine: culprit_core::EngineAccess,
+        engines: culprit_core::CheckEngines<'_>,
+    ) -> Vec<culprit_core::RefinementDecision>;
 }
 
 /// A built-in preparation step: a name and a function.
@@ -99,8 +80,14 @@ impl Prepare for Step<fn(&mut Snapshot, culprit_core::EngineAccess)> {
         self.name
     }
 
-    fn prepare_in(&self, snapshot: &mut Snapshot, engine: culprit_core::EngineAccess) {
-        (self.run)(snapshot, engine)
+    fn prepare_in_roster(
+        &self,
+        snapshot: &mut Snapshot,
+        engine: culprit_core::EngineAccess,
+        _: &culprit_core::Roster,
+    ) -> culprit_core::Result<()> {
+        (self.run)(snapshot, engine);
+        Ok(())
     }
 }
 
@@ -122,13 +109,6 @@ impl PlanCatalogStep {
 impl Prepare for PlanCatalogStep {
     fn name(&self) -> &str {
         self.name
-    }
-
-    fn prepare_in(&self, snapshot: &mut Snapshot, _engine: culprit_core::EngineAccess) {
-        let roster = culprit_core::builtin_roster();
-        if let Ok(plans) = culprit_core::ResolvedSnapshot::resolve(snapshot, &roster).and_then(self.project) {
-            Self::apply(snapshot, plans);
-        }
     }
 
     fn prepare_in_roster(
@@ -290,7 +270,7 @@ impl Pipeline {
         self
     }
 
-    pub(crate) fn with_check_in(mut self, check: Arc<dyn Check>, engines: culprit_core::CheckEngines<'_>) -> Self {
+    pub fn with_check_in(mut self, check: Arc<dyn Check>, engines: culprit_core::CheckEngines<'_>) -> Self {
         let id = check.info_in(engines).id;
         if !self.checks.iter().any(|c| c.info_in(engines).id == id) {
             self.extensions.push(culprit_core::AnalysisExtension {
@@ -363,7 +343,7 @@ impl Pipeline {
         mut engine: culprit_core::EngineAccess,
         engines: culprit_core::CheckEngines<'_>,
     ) -> culprit_core::Result<Report> {
-        let roster = engines.roster();
+        let roster = engines.roster().expect("check engines always carry a roster");
         let evidence = Some(culprit_core::ReportEvidence {
             input: Box::new(snapshot.clone()),
             collected: None,
@@ -378,7 +358,7 @@ impl Pipeline {
             ),
             pipeline: culprit_core::PipelineProvenance {
                 prepare: self.prepare.iter().map(|s| s.name().into()).collect(),
-                checks: if roster.is_none() { check_ids() } else { Vec::new() },
+                checks: Vec::new(),
                 refine: self.refine.iter().map(|r| r.name().into()).collect(),
             },
             extensions: self.extensions.clone(),
@@ -388,18 +368,11 @@ impl Pipeline {
             baselines: snapshot.baseline_references_for(engine.id()),
         };
         for step in &self.prepare {
-            match roster {
-                Some(roster) => step.prepare_in_roster(&mut snapshot, engine, roster)?,
-                None => step.prepare_in(&mut snapshot, engine),
-            }
+            step.prepare_in_roster(&mut snapshot, engine, roster)?;
             engine.after_prepare(snapshot.server.engine)?;
-            if let Some(roster) = roster {
-                roster.admit_value(&snapshot)?;
-            }
+            roster.admit_value(&snapshot)?;
         }
-        if roster.is_some() {
-            provenance.pipeline.checks = check_ids();
-        }
+        provenance.pipeline.checks = check_ids();
         let provenance = Some(provenance);
         let operational = operational_reports::explain(&mut snapshot, engine);
         let mut findings = Vec::new();
@@ -468,17 +441,13 @@ impl Pipeline {
                 continue;
             }
             let emitted = check.run_in(&snapshot, engine, engines.plans());
-            if let Some(roster) = roster {
-                roster.admit_value(&emitted)?;
-            }
+            roster.admit_value(&emitted)?;
             findings.extend(emitted);
         }
         let mut refinement = Vec::new();
         for rule in &self.refine {
             let decisions = rule.refine_traced_in(&snapshot, &mut findings, engine, engines);
-            if let Some(roster) = roster {
-                roster.admit_value(&(&findings, &decisions))?;
-            }
+            roster.admit_value(&(&findings, &decisions))?;
             refinement.extend(decisions);
         }
         for f in &mut findings {
@@ -497,21 +466,14 @@ impl Pipeline {
         rank(&mut findings);
         crate::pressure::grade_findings(&mut snapshot, &findings);
         let summary = crate::summary::summarize_in(&snapshot, &findings, engine);
-        match engines {
-            culprit_core::CheckEngines::Admitted(_) => {
-                crate::views::plan_advice::annotate_admitted_plans(&mut snapshot, engine, engines.plans())?
-            }
-            _ => crate::annotate_plans(&mut snapshot),
-        }
+        crate::views::plan_advice::annotate_admitted_plans(&mut snapshot, engine, engines.plans())?;
         for assessment in &mut assessments {
             if findings.iter().any(|f| f.check == assessment.check) {
                 assessment.status = culprit_core::CheckStatus::Findings;
             }
         }
-        if let Some(roster) = roster {
-            // Callback output has already been checked. Validate the derived operational projection independently.
-            roster.admit_value(&operational)?;
-        }
+        // Callback output has already been checked. Validate the derived operational projection independently.
+        roster.admit_value(&operational)?;
         Ok(Report { operational, snapshot, findings, locked, summary, assessments, refinement, provenance, evidence })
     }
 }
@@ -750,11 +712,17 @@ mod tests {
                 "set plan owner"
             }
 
-            fn prepare_in(&self, snapshot: &mut Snapshot, _: culprit_core::EngineAccess) {
+            fn prepare_in_roster(
+                &self,
+                snapshot: &mut Snapshot,
+                _: culprit_core::EngineAccess,
+                _: &culprit_core::Roster,
+            ) -> culprit_core::Result<()> {
                 if self.replace_root {
                     snapshot.server.engine = Engine::Postgres;
                 }
                 snapshot.workload.as_mut().unwrap().queries[0].plan.as_mut().unwrap().engine = self.plan_owner;
+                Ok(())
             }
         }
 
@@ -765,8 +733,14 @@ mod tests {
                 "observe prepared snapshot"
             }
 
-            fn prepare_in(&self, _: &mut Snapshot, _: culprit_core::EngineAccess) {
+            fn prepare_in_roster(
+                &self,
+                _: &mut Snapshot,
+                _: culprit_core::EngineAccess,
+                _: &culprit_core::Roster,
+            ) -> culprit_core::Result<()> {
                 self.0.store(true, Ordering::Relaxed);
+                Ok(())
             }
         }
 
@@ -898,8 +872,9 @@ mod tests {
                     tasks: None,
                 }];
                 for step in preparation() {
-                    let engine = culprit_core::builtin_roster().resolve(&s.server.engine).unwrap();
-                    step.prepare_in(&mut s, culprit_core::EngineAccess::admitted(engine));
+                    let roster = culprit_core::builtin_roster();
+                    let engine = roster.require(&s.server.engine).unwrap();
+                    step.prepare_in_roster(&mut s, culprit_core::EngineAccess::admitted(engine), &roster).unwrap();
                 }
                 assert_eq!(s.waits.len(), 1, "{engine:?}, ratio={ratio}");
                 assert_eq!(s.waits[0].wait_ms, total * ratio);

@@ -91,14 +91,6 @@ impl<'a> ComparisonPlan<'a> {
     pub fn evaluation(&self) -> Option<DerivedChangeEvaluation> {
         self.comparison.as_ref().map(|comparison| comparison.evaluation.clone())
     }
-    pub fn project(
-        &self,
-        description: &DerivedDiagnosisDescription,
-        pipeline: &culprit_checks::Pipeline,
-        budget: &mut OutputBudget,
-    ) -> Result<Vec<DerivedChange>> {
-        self.project_impl(description, pipeline, None, budget)
-    }
     pub(super) fn project_in(
         &self,
         description: &DerivedDiagnosisDescription,
@@ -106,20 +98,11 @@ impl<'a> ComparisonPlan<'a> {
         engine: RetainedAccess<'_>,
         budget: &mut OutputBudget,
     ) -> Result<Vec<DerivedChange>> {
-        self.project_impl(description, pipeline, Some(engine), budget)
-    }
-    fn project_impl(
-        &self,
-        description: &DerivedDiagnosisDescription,
-        pipeline: &culprit_checks::Pipeline,
-        engine: Option<RetainedAccess<'_>>,
-        budget: &mut OutputBudget,
-    ) -> Result<Vec<DerivedChange>> {
         let Some(comparison) = &self.comparison else { return Ok(vec![]) };
         let DerivedChangeEvaluation::Settings { observed_after, observed_until, .. } = &comparison.evaluation else {
             return Err(locate_error!(invalid()));
         };
-        let roster = engine.and_then(RetainedAccess::roster);
+        let roster = engine.roster();
         let previous = crate::collected_evidence::settings_snapshot_with(
             comparison.previous,
             comparison.before.values().cloned().collect(),
@@ -136,10 +119,7 @@ impl<'a> ComparisonPlan<'a> {
         )?;
         let database = current.identity.as_ref().map(IncidentDatabaseSelector::from_route).transpose()?;
         let mut output = Vec::new();
-        let owner = match engine {
-            Some(engine) => engine.admitted_owner()?,
-            None => culprit_core::builtin_roster().require(&current.server.engine)?,
-        };
+        let owner = engine.admitted_owner()?;
         let access = EngineAccess::admitted(owner);
         access.require_owner(previous.server.engine)?;
         access.require_owner(current.server.engine)?;

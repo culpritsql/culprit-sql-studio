@@ -18,6 +18,26 @@ mod deadlocks;
 mod plan_facts_tests;
 
 #[cfg(test)]
+fn fixture_plan_roster() -> admission::PlanRoster<'static> {
+    static ROSTER: std::sync::OnceLock<culprit_core::Roster> = std::sync::OnceLock::new();
+    admission::PlanRoster::new(ROSTER.get_or_init(culprit_core::builtin_roster), admission::BUILTIN_PLAN_FORMATS)
+}
+
+#[cfg(test)]
+fn parse_fixture_plan(text: &str) -> culprit_core::Result<Plan> {
+    fixture_plan_roster().parse(text, None, |_, _| {}).map_err(admission::PlanReadError::into_error)
+}
+
+#[cfg(test)]
+fn parse_retained_fixture(text: &str, engine: Engine) -> culprit_core::Result<Plan> {
+    let roster = culprit_core::builtin_roster();
+    let owner = roster.require(&engine)?;
+    admission::PlanRoster::new(&roster, admission::BUILTIN_PLAN_FORMATS)
+        .parse_retained(text, owner, |_, _| {})
+        .map_err(admission::PlanReadError::into_error)
+}
+
+#[cfg(test)]
 fn fixture_plan(plan: &Plan) -> PlanView<'_> {
     PlanView::resolve(plan, &culprit_core::builtin_roster()).unwrap()
 }
@@ -365,7 +385,7 @@ fn read_plan_with(
     let policy = view.policy();
     observe(PlanReadStep::Insights, policy);
     plan.insights = Some(crate::insights::annotate_in(view));
-    let view = PlanView::open(&plan, policy)?;
+    let view = roster.open(&plan)?;
     observe(PlanReadStep::Presentation, policy);
     plan.view = Some(crate::view::plan_view_resolved(view));
     // A number past what a double holds (1e309) reads as infinity, which a saved plan writes as nothing: the scan or

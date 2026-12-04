@@ -70,7 +70,7 @@ impl CollectorRuntime {
             return Ok(synthesizer.clone());
         }
         Ok(Arc::new(crate::checks_synthesis::ChecksSynthesizer::new_in(
-            Arc::new(culprit_checks::pipeline_with(&workspace.extra_checks)),
+            Arc::new(culprit_checks::pipeline_in(&workspace.extra_checks, &workspace.roster)),
             crate::checks_synthesis::BUILTIN_RULES_VERSION,
             workspace.roster.clone(),
         )?))

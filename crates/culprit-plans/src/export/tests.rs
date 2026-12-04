@@ -1,13 +1,13 @@
 use super::*;
+use culprit_core::Engine;
 const EXPORTED_AT: &str = "2026-11-22 12:30 UTC";
 
 #[test]
 fn plan_policy_saved_flavor_label_matrix() {
-    let mut plan = crate::parse_plan("QUERY PLAN\n`--SCAN orders").unwrap();
+    let mut plan = crate::parse_fixture_plan("QUERY PLAN\n`--SCAN orders").unwrap();
     for owner in culprit_core::builtin_roster().engines() {
         let engine = owner.id();
         plan.engine = engine;
-        let policy = owner.plan_policy();
         for (flavor, recognizes) in [
             (None, false),
             (Some("mariadb"), true),
@@ -24,7 +24,11 @@ fn plan_policy_saved_flavor_label_matrix() {
             for version in [None, Some("10.6.1-MariaDB")] {
                 plan.facts_mut().server_version = version.map(str::to_owned);
                 let expected = if engine == Engine::Mysql && recognizes { "MariaDB" } else { owner.label() };
-                assert_eq!(plan_engine_label_for(&plan, Some(policy)), expected, "{engine} {flavor:?} {version:?}");
+                assert_eq!(
+                    plan_engine_label_in(crate::fixture_plan(&plan)),
+                    expected,
+                    "{engine} {flavor:?} {version:?}"
+                );
             }
         }
     }
@@ -33,11 +37,11 @@ fn plan_policy_saved_flavor_label_matrix() {
 #[test]
 fn scoped_plan_and_diff_exports_preserve_names_and_native_text() {
     let roster = culprit_core::builtin_roster();
-    let before = crate::parse_plan(
+    let before = crate::parse_fixture_plan(
         r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders","Total Cost":12.5,"Plan Rows":100,"Filter":"(status = 'open'::text)"}}"#,
     )
     .unwrap();
-    let after = crate::parse_plan("QUERY PLAN\n`--SCAN orders").unwrap();
+    let after = crate::parse_fixture_plan("QUERY PLAN\n`--SCAN orders").unwrap();
     let before_view = PlanView::resolve(&before, &roster).unwrap();
     let after_view = PlanView::resolve(&after, &roster).unwrap();
     for redact in [true, false] {
@@ -80,12 +84,12 @@ fn scoped_plan_and_diff_exports_preserve_names_and_native_text() {
 fn scoped_share_and_redacted_exports_mask_a_mixed_plan() {
     use culprit_core::{Roster, engines::EngineRefusal, signals::DocdbMetrics};
 
-    let mut before = crate::parse_plan(
+    let mut before = crate::parse_fixture_plan(
         r#"[{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders","Total Cost":12.5,"Plan Rows":100,"Filter":"(status = 'open'::text)"}}]"#,
     )
     .unwrap();
     before.root.facts_mut().docdb = Some(DocdbMetrics { read_requests: Some(0.0), ..DocdbMetrics::default() });
-    let after = crate::parse_plan("QUERY PLAN\n`--SCAN orders").unwrap();
+    let after = crate::parse_fixture_plan("QUERY PLAN\n`--SCAN orders").unwrap();
     let postgres = Roster::new([Engine::Postgres]).unwrap();
     assert!(matches!(
         PlanView::resolve(&before, &postgres).err(),
@@ -133,7 +137,7 @@ fn scoped_share_and_redacted_exports_mask_a_mixed_plan() {
 
 #[test]
 fn landing_two_pin_standalone_share_export_uses_only_the_plan() {
-    let plan = crate::parse_plan(
+    let plan = crate::parse_fixture_plan(
         r#"[{"Plan":{"Node Type":"Index Scan","Relation Name":"items","Plan Rows":1,"Total Cost":0.001}}]"#,
     )
     .unwrap();
@@ -186,7 +190,7 @@ fn native_exports_keep_the_engine_format() {
     plan.raw = Some("<ShowPlanXML/>".into());
     assert_eq!(native_extension(&plan), "sqlplan");
     plan.raw = None;
-    assert!(plan_native(&plan, &ExportOptions::default()).is_none());
+    assert!(plan_native_in(crate::fixture_plan(&plan), &ExportOptions::default()).is_none());
 }
 
 #[test]
@@ -198,7 +202,7 @@ fn redaction_is_on_unless_asked() {
 
 #[test]
 fn redacted_plan_shares_do_not_copy_the_original_title_into_the_file() {
-    let plan = crate::parse_plan(
+    let plan = crate::parse_fixture_plan(
         r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders","Total Cost":12.5,"Plan Rows":100}}"#,
     )
     .unwrap();
@@ -219,10 +223,10 @@ fn redacted_plan_shares_do_not_copy_the_original_title_into_the_file() {
 
 #[test]
 fn redacted_comparison_labels_do_not_carry_sql_literals_into_file_names() {
-    let plan = crate::parse_plan(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#).unwrap();
+    let plan = crate::parse_fixture_plan(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#).unwrap();
     let roster = culprit_core::Roster::new([plan.engine]).unwrap();
     let view = PlanView::resolve(&plan, &roster).unwrap();
-    let export = |format, options| {
+    let export = |format, options: &ExportOptions| {
         export_diff_in(
             (view, "Baseline `SELECT 'customer-marker'`"),
             (view, "Current"),
@@ -246,7 +250,7 @@ fn redacted_comparison_labels_do_not_carry_sql_literals_into_file_names() {
 
 #[test]
 fn redacted_file_names_are_fixed_even_when_labels_survive_masking() {
-    let plan = crate::parse_plan(
+    let plan = crate::parse_fixture_plan(
         r#"{"query_block":{"table":{"table_name":"orders","access_type":"ALL","rows_examined_per_scan":1}}}"#,
     )
     .unwrap();
@@ -288,12 +292,12 @@ fn redacted_file_names_are_fixed_even_when_labels_survive_masking() {
 
 #[test]
 fn scoped_unredacted_comparison_exports_cannot_render_a_detached_diff() {
-    let sqlite = crate::parse_plan("QUERY PLAN\n`--SCAN orders").unwrap();
+    let sqlite = crate::parse_fixture_plan("QUERY PLAN\n`--SCAN orders").unwrap();
     let roster = culprit_core::Roster::new([culprit_core::Engine::Sqlite]).unwrap();
     let view = PlanView::resolve(&sqlite, &roster).unwrap();
     let showplan = r#"<ShowPlanXML><BatchSequence><Batch><Statements><StmtSimple><QueryPlan><RelOp NodeId="0" PhysicalOp="Table Scan" EstimateRows="10" EstimatedTotalSubtreeCost="1" /></QueryPlan></StmtSimple></Statements></Batch></BatchSequence></ShowPlanXML>"#;
-    let before = crate::parse_plan(showplan).unwrap();
-    let after = crate::parse_plan(&showplan.replace("Table Scan", "Hash Match")).unwrap();
+    let before = crate::parse_fixture_plan(showplan).unwrap();
+    let after = crate::parse_fixture_plan(&showplan.replace("Table Scan", "Hash Match")).unwrap();
     let third_pair = crate::fixture_diff_named(&before, "Excluded baseline", &after, "Excluded alternative");
     let third_wire = serde_json::to_string(&third_pair).unwrap();
     assert!(third_wire.contains("Hash Match"), "{third_wire}");

@@ -403,7 +403,7 @@ pub trait Provider: Send + Sync {
 
 // Defaults can be called directly on an embedded provider without a Workspace context.
 fn builtin_provider_owner(id: Engine) -> crate::ResolvedEngine {
-    let roster = crate::Roster::new([id]).expect("one provider owner");
+    let roster = crate::builtin_roster();
     roster.require(&id).expect("the provider owner was installed")
 }
 

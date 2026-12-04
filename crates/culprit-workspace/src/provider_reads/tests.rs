@@ -56,7 +56,9 @@ impl Provider for FixtureProvider {
     async fn probe(&self) -> Result<ServerInfo> {
         let reader = self.context.reader(Engine::Postgres);
         reader.setup_included();
-        let metrics = ReadMetricsRecorder::new(Engine::Postgres);
+        let metrics = ReadMetricsRecorder::with_grammar(
+            culprit_core::builtin_roster().require(&Engine::Postgres).unwrap().grammar(),
+        );
         let template = metrics.begin("SELECT private_fixture_source");
         reader.checkpoint(1, metrics.snapshot());
         if self.state.mode.load(Ordering::Acquire) == 4 {
@@ -291,7 +293,8 @@ async fn agent_and_workspace_progress_share_discard_and_structural_refusal_order
 
     ws.roster = Arc::new(Roster::new([Engine::Postgres]).unwrap());
     let mut excluded =
-        culprit_plans::parse_plan(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#).unwrap();
+        crate::fixture_admission::parse_plan_fixture(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#)
+            .unwrap();
     excluded.engine = Engine::Mysql;
     excluded.raw = Some("unreadable excluded native text".into());
     progress.plan = Some(excluded);
@@ -344,21 +347,28 @@ async fn progress_checks_a_kept_plan_before_presentation_or_optional_omission() 
     let at = "2026-01-01T12:00:01Z";
     let mut progress = QueryProgress::unobserved("42", Engine::Postgres, at.into());
     progress.running = Some(true);
-    let plan = culprit_plans::parse_plan(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#).unwrap();
+    let plan =
+        crate::fixture_admission::parse_plan_fixture(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#)
+            .unwrap();
 
     let mut foreign_child = plan.clone();
     foreign_child.facts_mut().current_type_schema =
         Some(Box::new(MssqlCurrentTypeSchema::unavailable(at.into(), MssqlCurrentTypeSchemaStatus::Restricted)));
-    let mut at_limit = plan.clone();
-    let leaf = at_limit.root.clone();
-    for _ in 1..culprit_core::plan::MAX_PLAN_DEPTH {
-        at_limit.root = culprit_core::PlanNode { children: vec![at_limit.root], ..leaf.clone() };
+    let mut simple = plan.clone();
+    let leaf = simple.root.clone();
+    let nominal_depth = usize::from(culprit_core::MAX_OWNER_DEPTH - 2);
+    // The full walk must also visit the last operator's kind and facts.
+    for _ in 1..nominal_depth - 1 {
+        simple.root = culprit_core::PlanNode { children: vec![simple.root], ..leaf.clone() };
     }
-    assert_eq!(at_limit.depth(), culprit_core::plan::MAX_PLAN_DEPTH);
-    let mut deep = at_limit.clone();
+    assert_eq!(simple.depth(), nominal_depth - 1);
+    let mut at_nominal_limit = simple.clone();
+    at_nominal_limit.root = culprit_core::PlanNode { children: vec![at_nominal_limit.root], ..leaf.clone() };
+    assert_eq!(at_nominal_limit.depth(), nominal_depth);
+    let mut deep = at_nominal_limit.clone();
     deep.engine = Engine::Mysql;
     deep.root = culprit_core::PlanNode { children: vec![deep.root], ..leaf };
-    assert_eq!(deep.depth(), culprit_core::plan::MAX_PLAN_DEPTH + 1);
+    assert_eq!(deep.depth(), nominal_depth + 1);
     let mut deep_foreign = deep.clone();
     deep_foreign.facts_mut().current_type_schema = foreign_child.facts().current_type_schema.clone();
     let mut shallow_foreign = plan.clone();
@@ -366,7 +376,7 @@ async fn progress_checks_a_kept_plan_before_presentation_or_optional_omission() 
     for roster in [culprit_core::builtin_roster(), Roster::new([Engine::Postgres]).unwrap()] {
         let admits_optional = roster.require(&Engine::Mysql).is_ok();
         ws.roster = Arc::new(roster);
-        progress.plan = Some(at_limit.clone());
+        progress.plan = Some(simple.clone());
         *state.progress.lock().unwrap() = Some(progress.clone());
         PLAN_PRESENTATIONS.with(|count| count.set(0));
         let reply = ws.query_progress("pilot", "42", true).await.unwrap();
@@ -382,6 +392,7 @@ async fn progress_checks_a_kept_plan_before_presentation_or_optional_omission() 
 
         for (invalid, expected) in [
             (&foreign_child, Error::from(EngineRefusal::InvalidSource)),
+            (&at_nominal_limit, Error::from(EngineRefusal::DepthLimit)),
             (&deep, culprit_core::plan::too_deep()),
             (&deep_foreign, culprit_core::plan::too_deep()),
         ] {
@@ -474,7 +485,9 @@ async fn bound_progress_refuses_a_foreign_owner_at_final_publication() {
     ws.roster = Arc::new(Roster::new([Engine::Postgres]).unwrap());
     let mut progress = culprit_core::QueryProgress::unobserved("42", Engine::Postgres, "2026-01-01T12:00:01Z".into());
     progress.running = Some(true);
-    let mut plan = culprit_plans::parse_plan(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#).unwrap();
+    let mut plan =
+        crate::fixture_admission::parse_plan_fixture(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#)
+            .unwrap();
     progress.plan = Some(plan.clone());
     *state.progress.lock().unwrap() = Some(progress);
     let agent = ws.agent_read("pilot").unwrap();
@@ -497,7 +510,9 @@ async fn bound_progress_refuses_a_mismatched_native_plan_at_final_publication() 
     let at = "2026-01-01T12:00:01Z";
     let mut progress = culprit_core::QueryProgress::unobserved("42", Engine::Postgres, at.into());
     progress.running = Some(true);
-    let mut plan = culprit_plans::parse_plan(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#).unwrap();
+    let mut plan =
+        crate::fixture_admission::parse_plan_fixture(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#)
+            .unwrap();
     progress.plan = Some(plan.clone());
     *state.progress.lock().unwrap() = Some(progress);
     plan.facts_mut().current_type_schema =

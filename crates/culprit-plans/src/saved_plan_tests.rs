@@ -1,4 +1,4 @@
-use crate::{PlanFormat, parse_plan};
+use crate::{PlanFormat, parse_fixture_plan};
 use culprit_core::{MAX_PLAN_DEPTH, Plan, t};
 
 // With these Sort facts, the first subtree that exceeds serde_json's nesting limit is 63 levels deep.
@@ -20,7 +20,7 @@ fn a_saved_plan_reopens_at_the_depth_limit_on_a_worker_stack() {
         .stack_size(2 * 1024 * 1024)
         .spawn(|| {
             let saved = serde_json::to_string(&unary_plan(MAX_PLAN_DEPTH)).unwrap();
-            assert_eq!(parse_plan(&saved).unwrap().depth(), MAX_PLAN_DEPTH);
+            assert_eq!(parse_fixture_plan(&saved).unwrap().depth(), MAX_PLAN_DEPTH);
 
             let depth_error = t!(
                 "engine.plans.unreadable",
@@ -29,7 +29,7 @@ fn a_saved_plan_reopens_at_the_depth_limit_on_a_worker_stack() {
             );
             for depth in MAX_PLAN_DEPTH + 1..=70 {
                 let input = serde_json::to_string(&unary_plan(depth)).unwrap();
-                let error = parse_plan(&input).unwrap_err();
+                let error = parse_fixture_plan(&input).unwrap_err();
                 if depth < FIRST_DEPTH_PAST_JSON_LIMIT {
                     assert_eq!(error.message, depth_error, "depth {depth}");
                 } else {
@@ -68,7 +68,7 @@ fn unknown_fields_in_a_saved_plan_and_its_operators_are_ignored() {
     let mut saved = serde_json::to_value(unary_plan(2)).unwrap();
     saved["extra"] = true.into();
     saved["root"]["children"][0]["extra"] = true.into();
-    assert_eq!(parse_plan(&saved.to_string()).unwrap().depth(), 2);
+    assert_eq!(parse_fixture_plan(&saved.to_string()).unwrap().depth(), 2);
 }
 
 #[test]
@@ -80,7 +80,7 @@ fn saved_plan_field_errors_keep_their_source_positions() {
         let reason =
             format!("the saved plan does not match the expected shape (invalid data at line 1, column {column})");
         assert_eq!(
-            parse_plan(&input).unwrap_err().message,
+            parse_fixture_plan(&input).unwrap_err().message,
             t!("engine.plans.unreadable", format = PlanFormat::Culprit.label(), why = reason),
         );
     }
@@ -100,7 +100,7 @@ fn scoped_ingress_checks_operator_depth_before_owner_or_codec() {
         format!(r#"[{{"Plan":{root}}}]"#)
     };
     let make_saved = |depth| {
-        let mut plan = crate::parse_plan(&make_native(1)).unwrap();
+        let mut plan = crate::parse_fixture_plan(&make_native(1)).unwrap();
         let leaf = plan.root.clone();
         for _ in 1..depth {
             let child = std::mem::replace(&mut plan.root, leaf.clone());
@@ -113,7 +113,8 @@ fn scoped_ingress_checks_operator_depth_before_owner_or_codec() {
     let saved = make_saved(MAX_PLAN_DEPTH + 1);
     let plan: Plan = serde_json::from_str(&saved).unwrap();
     let too_deep = unary_plan(usize::from(culprit_core::MAX_OWNER_DEPTH) + 1);
-    let expected = [&native, &saved].map(|input| serde_json::to_value(crate::parse_plan(input).unwrap_err()).unwrap());
+    let expected =
+        [&native, &saved].map(|input| serde_json::to_value(crate::parse_fixture_plan(input).unwrap_err()).unwrap());
     for (roster, codecs) in [(&full, BUILTIN_PLAN_FORMATS), (&sqlite, BUILTIN_PLAN_FORMATS), (&full, &[][..])] {
         let plans = PlanRoster::new(roster, codecs);
         for hint in [None, Some(Engine::Postgres)] {
@@ -223,7 +224,7 @@ fn native_xml_text_graph_and_v1_json_check_depth_before_membership() {
     for (name, id, make, maximum, saved_depth) in cases {
         let supported = make(maximum);
         let excessive = make(maximum + 1);
-        let expected = serde_json::to_value(crate::parse_plan(&excessive).unwrap_err()).unwrap();
+        let expected = serde_json::to_value(crate::parse_fixture_plan(&excessive).unwrap_err()).unwrap();
         let good = reader.parse(&supported, None, |_, _| {}).unwrap_or_else(|error| panic!("{name}: {error:?}"));
         assert_eq!(good.depth(), saved_depth, "{name}");
         let no_owner = excluded.parse(&supported, None, |step, _| panic!("{name} entered {step:?}")).unwrap_err();

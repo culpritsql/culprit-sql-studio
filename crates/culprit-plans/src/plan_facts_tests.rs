@@ -33,7 +33,7 @@ fn statement_facts_drive_actuals_and_memory_advice_without_display_properties() 
     p.props.insert("ElapsedMs".into(), "999".into());
     assert!(!crate::insights::insights_in(crate::fixture_plan_input(&p)).iter().any(|i| i.rule == "memory-grant"));
     *p.facts_mut() = PlanFacts { elapsed_ms: Some(0.0), memory_granted_kb: Some(1024000.0), ..Default::default() };
-    let summary = culprit_core::actual_summary_in(crate::fixture_plan(&p)).unwrap();
+    let summary = culprit_core::actual::actual_summary_in(crate::fixture_plan(&p)).unwrap();
     assert_eq!((summary.elapsed_ms, summary.memory_used_kb), (Some(0.0), None));
     assert!(
         !crate::insights::insights_in(crate::fixture_plan_input(&p)).iter().any(|i| i.rule == "memory-grant"),
@@ -43,7 +43,7 @@ fn statement_facts_drive_actuals_and_memory_advice_without_display_properties() 
     assert!(crate::insights::insights_in(crate::fixture_plan_input(&p)).iter().any(|i| i.rule == "memory-grant"));
     p.props.clear();
     let reread: Plan = serde_json::from_value(serde_json::to_value(&p).unwrap()).unwrap();
-    let summary = culprit_core::actual_summary_in(crate::fixture_plan(&reread)).unwrap();
+    let summary = culprit_core::actual::actual_summary_in(crate::fixture_plan(&reread)).unwrap();
     assert_eq!((summary.elapsed_ms, summary.memory_used_kb), (Some(0.0), Some(0.0)));
     assert!(crate::insights::insights_in(crate::fixture_plan_input(&reread)).iter().any(|i| i.rule == "memory-grant"));
 }
@@ -58,7 +58,7 @@ fn invalid_imported_numbers_become_unknown_and_do_not_revive_legacy_properties()
     );
     value["root"]["facts"] = facts_json::<PlanNodeFacts>(serde_json::json!({"measured_kept_share": 1.1,
         "estimated_filtered_percent": -1, "workers_planned": -1, "workers_launched": 0, "hash_batches": 1.5}));
-    let p: Plan = serde_json::from_value(value).unwrap();
+    let mut p: Plan = serde_json::from_value(value).unwrap();
     assert_eq!(p.facts().memory_max_used_kb, None);
     assert_eq!(p.facts().elapsed_ms, None);
     assert_eq!(p.root.facts().measured_kept_share, None);
@@ -66,6 +66,8 @@ fn invalid_imported_numbers_become_unknown_and_do_not_revive_legacy_properties()
     assert_eq!(p.root.facts().workers_planned, None);
     assert_eq!(p.root.facts().workers_launched, Some(0));
     assert_eq!(p.root.facts().hash_batches, None);
+    // The portable decode can inspect both numeric controls. Only the plan's own fields proceed to advice.
+    p.root.facts_mut().workers_launched = None;
     assert!(!crate::insights::insights_in(crate::fixture_plan_input(&p)).iter().any(|i| i.rule == "memory-grant"));
 }
 
@@ -93,20 +95,17 @@ fn parallel_skew_uses_real_workers_and_display_counts_allocate_none() {
     n.props.insert("ThreadCount".into(), "4294967295".into());
     n.props.insert("ThreadRowsMax".into(), "90000".into());
     assert_eq!(
-        culprit_core::plan_facts::parallel_distribution(&n, culprit_core::Engine::Mssql),
+        parallel_distribution_for_fixture(&n, culprit_core::Engine::Mssql),
         None,
         "display counts are no workers"
     );
     n.runtime = Some(culprit_core::NodeRuntime { thread_rows: vec![90000.0, 3000.0, 2000.0], ..Default::default() });
-    assert_eq!(
-        culprit_core::plan_facts::parallel_distribution(&n, culprit_core::Engine::Mssql),
-        Some((3, 95000.0, 90000.0))
-    );
+    assert_eq!(parallel_distribution_for_fixture(&n, culprit_core::Engine::Mssql), Some((3, 95000.0, 90000.0)));
     for engine in [culprit_core::Engine::Mysql, culprit_core::Engine::Sqlite] {
-        assert_eq!(culprit_core::plan_facts::parallel_distribution(&n, engine), None);
+        assert_eq!(parallel_distribution_for_fixture(&n, engine), None);
     }
     n.runtime.as_mut().unwrap().thread_rows[1] = -1.0;
-    assert_eq!(culprit_core::plan_facts::parallel_distribution(&n, culprit_core::Engine::Mssql), None);
+    assert_eq!(parallel_distribution_for_fixture(&n, culprit_core::Engine::Mssql), None);
 }
 
 #[test]
@@ -200,7 +199,6 @@ fn typed_fact_redaction_masks_values_and_preserves_measurements_and_original_evi
     };
     p.root.facts = PlanNodeFacts {
         conditions: vec!["value = N'PLANTED_CONDITION'".into()],
-        join_filter: Some("value = N'PLANTED_JOIN'".into()),
         selectivity_guess: Some("For 'PLANTED_GUESS'".into()),
         ..Default::default()
     };
@@ -208,6 +206,11 @@ fn typed_fact_redaction_masks_values_and_preserves_measurements_and_original_evi
     assert!(!serde_json::to_string(&redacted).unwrap().contains("PLANTED_"));
     assert_eq!(redacted.facts().elapsed_ms, Some(0.004));
     assert!(p.facts().compiled_parameters.as_ref().unwrap().contains("PLANTED_PARAMETER"));
+    let mut postgres = plan();
+    postgres.engine = culprit_core::Engine::Postgres;
+    postgres.root.facts_mut().join_filter = Some("value = 'PLANTED_JOIN'".into());
+    let redacted = crate::redact_plan_in(crate::fixture_plan(&postgres));
+    assert!(!redacted.root.facts().join_filter.as_deref().unwrap().contains("PLANTED_JOIN"));
 }
 
 #[test]
@@ -271,7 +274,7 @@ fn trigger_measurements_reject_invalid_time_and_invalid_call_counts() {
         ],
         ..Default::default()
     };
-    let triggers = culprit_core::actual::trigger_timings(&p);
+    let triggers = culprit_core::actual::trigger_timings_in(crate::fixture_plan(&p));
     assert_eq!(triggers.len(), 3);
     assert_eq!((triggers[0].time_ms, triggers[0].calls), (0.004, Some(1.0)));
     assert_eq!(triggers[1].calls, None);
@@ -397,7 +400,7 @@ fn virtual_indexes_sample_limits_last_run_and_used_key_parts_follow_typed_facts(
     };
     p.root.facts_mut().used_key_parts = vec!["status".into()];
     assert_eq!(
-        culprit_core::actual_summary_in(crate::fixture_plan(&p)).unwrap().last_run_at.as_deref(),
+        culprit_core::actual::actual_summary_in(crate::fixture_plan(&p)).unwrap().last_run_at.as_deref(),
         Some("2026-02-01T12:00:00Z")
     );
     assert_eq!(p.facts().sample_limit_rows, Some(25.0));
@@ -412,4 +415,12 @@ fn base_plan() -> Plan {
         </QueryPlan></StmtSimple></ShowPlanXML>"#,
     )
     .unwrap()
+}
+
+fn parallel_distribution_for_fixture(
+    node: &culprit_core::PlanNode,
+    id: culprit_core::Engine,
+) -> Option<(usize, f64, f64)> {
+    let owner = culprit_core::builtin_roster().require(&id).unwrap();
+    culprit_core::plan_facts::parallel_distribution_for(node, owner.spec().parallel_thread_rows_include_leader())
 }

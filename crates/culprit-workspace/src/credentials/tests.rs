@@ -22,7 +22,7 @@ impl DatabaseTokenProvider for Tokens {
     }
     async fn database_token(&self, request: DatabaseTokenRequest<'_>) -> Result<DatabaseCredential> {
         self.requests.lock().unwrap().push(ObservedRequest {
-            engine: request.engine,
+            engine: request.engine.id(),
             host: request.host.into(),
             port: request.port,
             username: request.username.map(str::to_string),
@@ -116,7 +116,7 @@ impl culprit_auth::DatabaseAuthentication for AuthenticationLifecycle {
     }
     async fn credential(
         &self,
-        _: &culprit_core::ConnectionSpec,
+        _: culprit_core::ResolvedConnection<'_>,
         _: &dyn culprit_auth::SecretStore,
     ) -> Result<DatabaseCredential> {
         self.0.lock().unwrap().push("credential");

@@ -28,16 +28,14 @@ fn estimated_desired_memory_stays_informational_even_for_an_expensive_high_share
     plan.root.warnings.clear();
     plan.root.self_cost = 100.0;
     plan.root.subtree_cost = 100.0;
-    assert!(culprit_plans::insights::does_real_work(plan));
-    let context = {
-        let plan: &culprit_core::Plan = plan;
-        let roster = culprit_core::Roster::new([plan.engine]).unwrap();
-        let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
-        culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(view))
-    }
-    .into_iter()
-    .find(|insight| insight.rule == "memory-grant")
-    .expect("the plan viewer retains the estimated memory context");
+    let roster = culprit_core::builtin_roster();
+    let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
+    let input = culprit_plans::insights::PlanInput::Resolved(view);
+    assert!(input.does_real_work());
+    let context = culprit_plans::insights::insights_in(input)
+        .into_iter()
+        .find(|insight| insight.rule == "memory-grant")
+        .expect("the plan viewer retains the estimated memory context");
     assert_eq!(context.severity, Severity::Low);
     assert_eq!(context.title, culprit_core::t!("insight.memory_grant.desired.title", size = "1.9 GB"));
     assert!(context.fix_sql.is_none());

@@ -1,7 +1,7 @@
 //! Classify the leading operation of one complete statement, never a keyword inside text or another command.
 use super::lexer::{Token, readings_for_grammar};
 use crate::{
-    Engine, Error, Result,
+    Error, Result,
     dialect::{CreateIndexGrammar, GrammarProfile, MaintenanceGrammar, MaintenanceKind},
 };
 

@@ -1,4 +1,5 @@
-use culprit_plans::{export::*, parse_plan};
+use crate::fixture_admission::parse_plan_fixture as parse_plan;
+use culprit_plans::export::*;
 
 const EXPORTED_AT: &str = "2026-11-22 12:30 UTC";
 
@@ -44,14 +45,14 @@ fn comparison_exports_rebuild_scenarios_from_redacted_plans() {
 fn a_plan_file_never_puts_markup_into_an_html_page() {
     let text = include_str!("../plans/mariadb-index.json");
     let mut plan = parse_plan(text).unwrap();
-    assert_eq!(plan_engine_label(&plan), "MariaDB");
+    assert_eq!(plan_engine_label_in(crate::fixture_admission::admit_plan(&plan)), "MariaDB");
     // A plan opened from a saved JSON file can carry any properties.
     for key in ["flavor", "server_version", "query_cost", "dop"] {
         plan.props.insert(key.into(), "<img src=x onerror=alert(1)>".into());
     }
     plan.facts_mut().flavor = Some("<img src=x onerror=alert(1)>".into());
     plan.facts_mut().server_version = Some("<img src=x onerror=alert(1)>".into());
-    assert_eq!(plan_engine_label(&plan), "MySQL");
+    assert_eq!(plan_engine_label_in(crate::fixture_admission::admit_plan(&plan)), "MySQL");
     let options = ExportOptions::default();
     let page = crate::fixture_admission::fixture_plan_file(
         &plan,
@@ -109,7 +110,7 @@ fn caller_owned_clock_makes_plan_and_comparison_exports_deterministic_without_to
     let native =
         crate::fixture_admission::fixture_plan_file(&plan, "Plan", ExportFormat::Native, &options, EXPORTED_AT)
             .unwrap();
-    assert_eq!(native.contents, plan_native(&plan, &options).unwrap());
+    assert_eq!(native.contents, plan_native_in(crate::fixture_admission::admit_plan(&plan), &options).unwrap());
     assert!(!native.contents.contains(EXPORTED_AT));
 }
 

@@ -405,7 +405,7 @@ fn digest_details_say_what_they_said() {
     for &(file, ids) in samples {
         let r = report(file);
         for f in finding_samples(&r, ids) {
-            let detail = export::finding_detail(&r, f);
+            let detail = export::finding_detail_in(&crate::fixture_admission::admit_report(&r), f).unwrap();
             out.push(format!("=== {file} {}", f.id));
             out.push(serde_json::to_string_pretty(&detail).unwrap());
         }

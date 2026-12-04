@@ -103,7 +103,10 @@ async fn hostile_database_hosts_are_rejected_before_any_identity_request() {
     let credential =
         AzureCredential::with_endpoint(IdentityConfig::ManagedIdentity { client_id: None }, endpoint.clone()).unwrap();
     let error = credential
-        .database_token(Engine::Mssql, "database.windows.net.attacker.example")
+        .database_token(
+            culprit_core::builtin_roster().require(&Engine::Mssql).unwrap(),
+            "database.windows.net.attacker.example",
+        )
         .await
         .err()
         .expect("credential refused");

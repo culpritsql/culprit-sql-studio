@@ -46,7 +46,7 @@ pub(super) fn findings(
     let mut findings = finding_rows::FindingRows::new();
     let mut evaluations = evaluation::Evaluations::new();
     for (population, analysis) in analyses.iter().enumerate() {
-        evaluations.add(analysis, 0, catalogs.inputs(), original.source().target.engine())?;
+        evaluations.add(analysis, 0, catalogs.inputs(), engine.admitted_owner()?)?;
         for (index, finding) in analysis.findings.iter().enumerate() {
             let refs = finding_references(original, analysis, finding)?;
             let query = finding_query(original, analysis, finding)?;
@@ -66,7 +66,7 @@ pub(super) fn findings(
                     finding_rows::redact_links(&mut derived, owner.grammar());
                     findings.admit_projected(finding, derived, budget)?;
                 }
-                None => findings.admit(finding, derived, engine.id(), budget)?,
+                None => findings.admit(finding, derived, engine.admitted_owner()?, budget)?,
             }
         }
     }

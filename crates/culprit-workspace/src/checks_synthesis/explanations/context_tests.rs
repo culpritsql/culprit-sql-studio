@@ -107,13 +107,17 @@ fn project_at(
 ) -> Result<DerivedDiagnosis> {
     let originals = captures.iter().map(|capture| capture.verified_original()).collect::<Result<Vec<_>>>()?;
     let borrowed = originals.iter().map(|original| original as &dyn OriginalProjection).collect::<Vec<_>>();
-    ChecksSynthesizer::new(Arc::new(culprit_checks::Pipeline::builtin()), "incident-context-policy-1")?
-        .analyze_originals(
-            &borrowed,
-            recorded_at,
-            &DerivedDisplayContext { connection_alias: "saved-route".into(), environment: None, database_name: None },
-            issues,
-        )
+    ChecksSynthesizer::new_in(
+        Arc::new(culprit_checks::Pipeline::builtin()),
+        "incident-context-policy-1",
+        std::sync::Arc::new(culprit_core::builtin_roster()),
+    )?
+    .analyze_originals(
+        &borrowed,
+        recorded_at,
+        &DerivedDisplayContext { connection_alias: "saved-route".into(), environment: None, database_name: None },
+        issues,
+    )
 }
 
 #[tokio::test]

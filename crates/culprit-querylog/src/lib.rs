@@ -19,7 +19,7 @@ use std::collections::HashMap;
 use culprit_core::dialect::GrammarProfile;
 use culprit_core::fingerprint::{fingerprint_for_grammar, id};
 use culprit_core::telemetry::StatementOrigin;
-use culprit_core::{Engine, QueryStat, Workload};
+use culprit_core::{QueryStat, Workload};
 
 pub use formats::formats;
 
@@ -452,6 +452,7 @@ impl Reader {
 #[cfg(test)]
 mod budget_tests {
     use super::*;
+    use culprit_core::Engine;
 
     fn sqlite_grammar() -> &'static GrammarProfile {
         culprit_core::Roster::new([Engine::Sqlite]).unwrap().require(&Engine::Sqlite).unwrap().grammar()

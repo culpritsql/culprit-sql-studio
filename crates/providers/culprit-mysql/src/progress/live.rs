@@ -40,8 +40,8 @@ pub(super) fn mariadb_phase(state: Option<&str>, stage: u64, stages: u64) -> Str
 
 pub(super) async fn plan<R: QueryRead>(
     reader: &mut R,
-    flavor: Flavor,
-    version: &str,
+    (flavor, version): (Flavor, &str),
+    policy: culprit_core::PlanPolicy,
     session: u64,
     point: &native::StatementPoint,
     with_plan: bool,
@@ -79,13 +79,18 @@ pub(super) async fn plan<R: QueryRead>(
         return Err(CollectionStop::ByteLimit.error());
     }
     let kind = if flavor == Flavor::Mariadb { PlanKind::Actual } else { PlanKind::Estimated };
-    let mut plan =
-        match culprit_plans::mysql::parse(&json, kind, point.sql.as_deref(), Some(&point.observation.database)) {
-            Ok(plan) => plan,
-            Err(error) => {
-                return Ok(PlanEvidence { note: Some(plan_unavailable(&error.message)), ..Default::default() });
-            }
-        };
+    let mut plan = match culprit_plans::mysql::parse_in(
+        &json,
+        kind,
+        point.sql.as_deref(),
+        Some(&point.observation.database),
+        policy,
+    ) {
+        Ok(plan) => plan,
+        Err(error) => {
+            return Ok(PlanEvidence { note: Some(plan_unavailable(&error.message)), ..Default::default() });
+        }
+    };
     plan.raw = None;
     Ok(PlanEvidence { plan: Some(Box::new(plan)), note: None })
 }

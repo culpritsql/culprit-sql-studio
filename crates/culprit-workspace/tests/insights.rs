@@ -2,10 +2,10 @@
 //! written to show one problem, and the matching rule must find it, name it plainly, point at the right operator and say
 //! how to fix it, on every engine.
 
+use crate::fixture_admission::parse_plan_fixture as parse_plan;
 use culprit_core::plan_facts::{RelationalInput, RelationalInputKind, RelationalInputProvenance};
 use culprit_core::{Engine, Severity};
 use culprit_plans::insights::PlanInsight;
-use culprit_plans::parse_plan;
 
 fn load(name: &str) -> culprit_core::Plan {
     load_from("tests/insights", name)

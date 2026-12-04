@@ -1,7 +1,7 @@
 use culprit_core::dialect::GrammarProfile;
 use culprit_core::i18n::LabelPosition;
 use culprit_core::sql::{opaque_identifier_spans, tables_in_for_grammar};
-use culprit_core::{CheckPlans, Engine, Plan, QueryStat, Snapshot, t};
+use culprit_core::{CheckPlans, Plan, QueryStat, Snapshot, t};
 use culprit_plans::insights::PlanInput;
 
 /// Like the saved table relation lookup, with excluded plans following its text branch.
@@ -171,7 +171,7 @@ pub(crate) fn check_monitoring_query(q: &QueryStat, plan: Option<PlanInput<'_>>)
 }
 
 pub fn is_monitoring_query_in(q: &QueryStat, plan: culprit_plans::insights::PlanInput<'_>) -> bool {
-    let Ok(view) = plan.admitted_view() else { return is_monitoring_text(&q.text) };
+    let view = plan.admitted_view();
     let policy = view.policy();
     is_monitoring_with(&q.text, || (policy.monitoring_relations(), policy.grammar()))
 }

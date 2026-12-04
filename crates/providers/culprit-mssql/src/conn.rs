@@ -5,7 +5,7 @@ use crate::read::connection_work::{core_phase, native_phase};
 use culprit_core::telemetry::{ReadConnectionAttemptRecorder, ReadConnectionStage, ReadConnectionUse};
 use culprit_core::{
     AuthKind, ConnectionEndpoint, ConnectionSpec, ConnectionTransport, Engine, Error, ErrorCode, ResolvedEngine,
-    Result, entra_host_allowed, t,
+    Result, t,
 };
 use futures_util::future::BoxFuture;
 use tiberius::{AuthMethod, Client, Config, EncryptionLevel};
@@ -213,12 +213,11 @@ pub fn configured_ca_extends_system_roots(spec: &ConnectionSpec) -> Result<bool>
 
 /// Azure SQL gateways redirect to worker hosts in the same domain; a redirect that leaves it would carry the login (password or
 /// Entra token) to someone else.
-fn redirect_allowed(original_addr: &str, target_host: &str) -> bool {
+fn redirect_allowed(original_addr: &str, target_host: &str, owner: ResolvedEngine) -> bool {
     let original_host = original_addr.rsplit_once(':').map(|(h, _)| h).unwrap_or(original_addr);
-    if !entra_host_allowed(Engine::Mssql, original_host) {
-        return true;
-    }
-    entra_host_allowed(Engine::Mssql, target_host)
+    let suffixes = owner.spec().entra_allowed_host_suffixes();
+    let allowed = |host| culprit_core::connection::entra_host_allowed_for_suffixes(host, suffixes);
+    !allowed(original_host) || allowed(target_host)
 }
 
 async fn endpoint_for(
@@ -335,6 +334,7 @@ async fn connect(
     config: &Config,
     transport: Option<&dyn ConnectionTransport>,
     kind: SessionKind,
+    owner: ResolvedEngine,
     work: &mut ConnectionWork<'_>,
     accounting: Option<&crate::read::qualification::SetupWork>,
     observed: Option<&ReadConnectionAttemptRecorder>,
@@ -346,7 +346,7 @@ async fn connect(
         core_phase(observed, ReadConnectionStage::RouteSelection, endpoint_for(config, transport)).await?;
     let attempt = match open_tcp(config.clone(), endpoint.as_ref(), work, observed, accounting).await? {
         Err(tiberius::error::Error::Routing { host, port }) => {
-            if !redirect_allowed(&config.get_addr(), &host) {
+            if !redirect_allowed(&config.get_addr(), &host, owner) {
                 return Err(redirect_refused(&host));
             }
             let mut routed = config.clone();
@@ -446,7 +446,7 @@ impl Pool {
     ) -> Result<MsClient> {
         self.ensure_available()?;
         let mut work = ConnectionWork { pool: self, started: false };
-        connect(&self.config, self.transport.as_deref(), kind, &mut work, accounting, observed).await
+        connect(&self.config, self.transport.as_deref(), kind, self.engine, &mut work, accounting, observed).await
     }
 
     pub(crate) fn mark_uncertain(&self) {
@@ -638,8 +638,8 @@ mod tests {
         let mut routed = config.clone();
         routed.host("worker.database.windows.net");
         routed.port(11001);
-        assert!(redirect_allowed(&config.get_addr(), "worker.database.windows.net"));
-        assert!(!redirect_allowed(&config.get_addr(), "attacker.example"));
+        assert!(redirect_allowed(&config.get_addr(), "worker.database.windows.net", standalone_owner()));
+        assert!(!redirect_allowed(&config.get_addr(), "attacker.example", standalone_owner()));
         assert_eq!(endpoint_for(&routed, Some(&route)).await.unwrap().unwrap().address.port(), 11433);
         assert_eq!(routed.get_addr(), "worker.database.windows.net:11001");
         assert_eq!(
@@ -751,9 +751,13 @@ mod tests {
 
     #[test]
     fn gateway_redirects_stay_inside_azure_sql() {
-        assert!(redirect_allowed("shop.database.windows.net:1433", "tr5.westeurope1-a.worker.database.windows.net"));
-        assert!(!redirect_allowed("shop.database.windows.net:1433", "collector.attacker.example"));
-        assert!(redirect_allowed("sql01.corp.local:1433", "sql02.corp.local"));
+        assert!(redirect_allowed(
+            "shop.database.windows.net:1433",
+            "tr5.westeurope1-a.worker.database.windows.net",
+            standalone_owner()
+        ));
+        assert!(!redirect_allowed("shop.database.windows.net:1433", "collector.attacker.example", standalone_owner()));
+        assert!(redirect_allowed("sql01.corp.local:1433", "sql02.corp.local", standalone_owner()));
     }
 
     #[test]

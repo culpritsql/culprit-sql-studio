@@ -11,18 +11,13 @@ pub(crate) fn metric_text(m: &Metric) -> String {
 
 /// One finding in full for a digest (a chat thread, a ticket): the same pieces as [`finding_markdown`], always
 /// redacted, as data for the consumer to lay out.
-pub fn finding_detail(report: &Report, finding: &Finding) -> culprit_core::DigestDetail {
-    let shared = super::shared_report(report);
-    detail_saved(report, super::shareable(report, &shared, finding))
-}
-
-#[cfg(test)]
-pub(crate) fn finding_detail_shared(report: &Report, finding: &Finding) -> culprit_core::DigestDetail {
-    detail_saved(report, super::shareable(report, report, finding))
-}
-
-fn detail_saved(report: &Report, finding: Finding) -> culprit_core::DigestDetail {
-    detail(report, finding, None).expect("legacy export has no admission")
+pub fn finding_detail_in(
+    report: &culprit_core::ResolvedReport<'_>,
+    finding: &Finding,
+) -> culprit_core::Result<culprit_core::DigestDetail> {
+    let options = ExportOptions { redact: true, ..Default::default() };
+    let export = ReportExport::new(report.wire(), *report.snapshot(), &options)?;
+    detail(report.wire(), export.finding(finding)?.into_owned(), report.snapshot())
 }
 
 /// The digest already holds the rechecked finding from redacted input.
@@ -32,16 +27,16 @@ pub(crate) fn finding_detail_shared_in(
     snapshot: &culprit_core::ResolvedSnapshot<'_>,
 ) -> culprit_core::Result<culprit_core::DigestDetail> {
     let redacted = culprit_core::redact::redact_finding_in(finding, snapshot)?;
-    detail(report, super::keep_rechecked_fix(redacted, Some(finding)), Some(snapshot))
+    detail(report, super::keep_rechecked_fix(redacted, Some(finding)), snapshot)
 }
 
 fn detail(
     report: &Report,
     f: Finding,
-    snapshot: Option<&culprit_core::ResolvedSnapshot<'_>>,
+    snapshot: &culprit_core::ResolvedSnapshot<'_>,
 ) -> culprit_core::Result<culprit_core::DigestDetail> {
     let s = &report.snapshot;
-    let grammar = snapshot.map_or_else(|| s.server.engine.grammar(), |snapshot| snapshot.engine().grammar());
+    let grammar = snapshot.engine().grammar();
     let queries = s
         .workload
         .as_ref()
@@ -80,25 +75,18 @@ fn detail(
 }
 
 fn detail_plan(
-    snapshot: Option<&culprit_core::ResolvedSnapshot<'_>>,
+    snapshot: &culprit_core::ResolvedSnapshot<'_>,
     finding: &Finding,
     reference: &culprit_core::QueryRef,
     plan: &culprit_core::Plan,
 ) -> culprit_core::Result<Option<String>> {
     use culprit_core::engines::PlanView;
 
-    let view = snapshot.map(|snapshot| PlanView::resolve(plan, snapshot.roster())).transpose()?;
-    let plan = view.map_or_else(|| culprit_plans::redact_plan(plan), culprit_plans::redact_plan_in);
-    let view = view.map(|view| PlanView::open(&plan, view.policy())).transpose()?;
-    let node = view.map_or_else(
-        || culprit_checks::finding_step(finding, reference, &plan),
-        |view| culprit_checks::finding_step_in(finding, reference, view),
-    );
-    let Some(node) = node else { return Ok(None) };
-    let share = view.map_or_else(
-        || culprit_checks::finding_step_share(&plan, node),
-        |view| culprit_checks::finding_step_share_in(view, node),
-    );
+    let view = PlanView::resolve(plan, snapshot.roster())?;
+    let plan = culprit_plans::redact_plan_in(view);
+    let view = PlanView::resolve(&plan, snapshot.roster())?;
+    let Some(node) = culprit_checks::finding_step_in(finding, reference, view) else { return Ok(None) };
+    let share = culprit_checks::finding_step_share_in(view, node);
     let mut line = match (plan.weighed(), share) {
         (true, Some(share)) => {
             format!("{}: {} of the plan's cost, {}", node_label(node), format::percent(share), rows_phrase(node))
@@ -117,7 +105,7 @@ pub fn finding_markdown_in(
     finding: &Finding,
     options: &ExportOptions,
 ) -> culprit_core::Result<String> {
-    finding_document(ReportExport::new(report.wire(), Some(*report.snapshot()), options)?, finding)
+    finding_document(ReportExport::new(report.wire(), *report.snapshot(), options)?, finding)
 }
 
 pub(super) fn finding_document(export: ReportExport<'_>, finding: &Finding) -> culprit_core::Result<String> {
@@ -158,19 +146,11 @@ fn finding_section(
             let plan = export.prepare_plan(plan)?;
             let view = export.plan_view(&plan)?;
             // The step the finding names, else its plan's working step where the finding is about one.
-            if let Some(node) = view.map_or_else(
-                || culprit_checks::finding_step(finding, r, &plan),
-                |view| culprit_checks::finding_step_in(finding, r, view),
-            ) {
+            if let Some(node) = culprit_checks::finding_step_in(finding, r, view) {
                 let step = format!("**{}**", node_label(node));
                 let predicate =
                     node.predicate.as_deref().or(node.seek_predicate.as_deref()).map(|p| code(&format::predicate(p)));
-                let share = plan.weighed().then(|| {
-                    view.map_or_else(
-                        || culprit_checks::finding_step_share(&plan, node),
-                        |view| culprit_checks::finding_step_share_in(view, node),
-                    )
-                });
+                let share = plan.weighed().then(|| culprit_checks::finding_step_share_in(view, node));
                 let mut line = match (share, predicate) {
                     (None, None) => t!("engine.export.md.step.plain", step = step),
                     (None, Some(predicate)) => t!("engine.export.md.step.on", step = step, predicate = predicate),
@@ -196,7 +176,7 @@ fn finding_section(
                     ),
                 };
                 // Where the plan can't state the step's share, why.
-                if let Some(why) = super::finding_no_share_reason(export, &plan, node, q) {
+                if let Some(why) = super::finding_no_share_reason(export, node, q) {
                     let _ = write!(line, " {}", text(&why.replace('`', "")));
                 }
                 let _ = writeln!(out, "{line}\n");
@@ -246,7 +226,7 @@ pub fn report_markdown_in(
     report: &culprit_core::ResolvedReport<'_>,
     options: &ExportOptions,
 ) -> culprit_core::Result<String> {
-    report_document(ReportExport::new(report.wire(), Some(*report.snapshot()), options)?)
+    report_document(ReportExport::new(report.wire(), *report.snapshot(), options)?)
 }
 
 fn report_document(export: ReportExport<'_>) -> culprit_core::Result<String> {

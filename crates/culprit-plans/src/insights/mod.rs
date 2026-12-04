@@ -68,8 +68,7 @@ use statistics::*;
 pub use statistics::{StaleIndexStatistics, stale_index_statistics_detail, stale_index_statistics_in};
 
 pub use culprit_core::plan::{
-    InsightArea, MATERIAL_MS, PlanInsight, PlanInsights, condition_count, does_real_work, estimated_work_threshold,
-    mysql_guessed_filtered,
+    InsightArea, MATERIAL_MS, PlanInsight, PlanInsights, condition_count, mysql_guessed_filtered,
 };
 
 /// The table an index insight is about, where it is gone from the database: there is nothing to create, whatever the
@@ -185,12 +184,8 @@ impl<'a> PlanInput<'a> {
         view
     }
 
-    /// Open a compatibility input once before handing it to a policy consumer.
-    pub fn admitted_view(self) -> culprit_core::ResolveResult<PlanView<'a>> {
-        match self {
-            Self::Resolved(view) => Ok(view),
-            Self::Saved(plan) => PlanView::resolve(plan, &culprit_core::builtin_roster()),
-        }
+    pub fn admitted_view(self) -> PlanView<'a> {
+        self.view()
     }
 
     pub fn wire(self) -> &'a Plan {
@@ -703,7 +698,7 @@ impl<'a> AdmittedInsights<'a> {
 
 /// Derive evidence from this plan under its admitted policy. Saved annotations are output, not proof.
 pub fn insight_set_in(view: PlanView<'_>) -> AdmittedInsights<'_> {
-    AdmittedInsights { plan: view, insights: annotate_resolved(view) }
+    AdmittedInsights { plan: view, insights: annotate_in(view) }
 }
 
 pub(crate) fn stated_share_for(input: PlanInput<'_>, insight: &PlanInsight) -> Option<f64> {
@@ -736,7 +731,13 @@ pub enum CheapPlanRuns {
     Slow(f64),
 }
 
-pub(crate) fn cheap_plan_runs_in(input: PlanInput<'_>, runs: Option<&PlanRunContext>) -> CheapPlanRuns {
+/// Classify plan runs using observations from the row that carries this admitted plan.
+pub fn cheap_plan_runs_in(view: PlanView<'_>, workload: Option<&WorkloadPlan<'_>>) -> CheapPlanRuns {
+    let runs = workload.filter(|workload| workload.matches(view)).map(WorkloadPlan::context);
+    cheap_plan_runs_with_context(PlanInput::Resolved(view), runs)
+}
+
+pub(crate) fn cheap_plan_runs_with_context(input: PlanInput<'_>, runs: Option<&PlanRunContext>) -> CheapPlanRuns {
     let plan = input.wire();
     if !plan.weighed() || input.does_real_work() {
         return CheapPlanRuns::NotCheap;
@@ -792,7 +793,7 @@ pub fn runs_cheaply_in(
     read_unit: culprit_core::engines::ReadUnit,
 ) -> bool {
     let runs = PlanRunContext::from_query_with_read_unit(q, read_unit);
-    cheap_plan_runs_in(input, Some(&runs)) == CheapPlanRuns::Cheap
+    cheap_plan_runs_with_context(input, Some(&runs)) == CheapPlanRuns::Cheap
         && !input.wire().nodes().iter().any(|n| n.reads_table_whole())
 }
 
@@ -915,7 +916,6 @@ fn quote(engine: Engine, name: &str) -> String {
 }
 
 /// A dotted table name as the plan writes it, each part cleaned of the plan's quoting and quoted for a script.
-
 fn qualified_with(dialect: &dyn culprit_core::dialect::Dialect, table: &str) -> String {
     let parts: Vec<String> = table.split('.').map(clean_identifier).collect();
     dialect.qualified(&parts.iter().map(String::as_str).collect::<Vec<_>>())

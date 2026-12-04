@@ -201,10 +201,11 @@ impl Events<'_> {
         self.connections.require_current_route(route)?;
         let directory = self.reports.paths.reports_dir(&route.stored.id);
         let saved_dir = directory.clone();
+        let roster = self.reports.roster.clone();
         let mut events = match crate::run_blocking(move || {
             let mut events: Vec<culprit_core::ChangeEvent> =
                 marks::list(&saved_dir).iter().map(marks::Mark::event).collect();
-            events.extend(history::events(&saved_dir, start, end));
+            events.extend(history::events(&saved_dir, start, end, &roster));
             Ok(events)
         })
         .await

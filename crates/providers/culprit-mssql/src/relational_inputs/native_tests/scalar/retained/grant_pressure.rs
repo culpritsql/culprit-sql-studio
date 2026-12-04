@@ -599,12 +599,21 @@ fn require_unchanged_execution(original: &RecordedRun, counterpart: &RecordedRun
         assert_eq!(insight.fix, culprit_core::t!("insight.parameter_context.fix"));
         assert!(insight.fix_sql.is_none());
     }
-    let compared = culprit_plans::plan_compare::compare_native_pair(
-        pair,
-        "Original queue",
-        "Holder released",
-        &Default::default(),
-    );
+    let compared = {
+        let roster = culprit_core::builtin_roster();
+        let [a, b] = culprit_plans::admission::PlanRoster::new(&roster, &[])
+            .open_pair(&original.plan, &counterpart.plan)
+            .unwrap();
+        culprit_plans::plan_compare::compare_native_pair_in(
+            pair,
+            a,
+            b,
+            "Original queue",
+            "Holder released",
+            Default::default(),
+        )
+        .unwrap()
+    };
     assert!(
         compared.scenarios.iter().all(|scenario| scenario.kind != culprit_plans::ScenarioKind::Parameters),
         "equal native inputs with the same lookup work must not invent a lookup-to-scan/reuse intervention"

@@ -25,6 +25,21 @@ const OPERATIONS: [&str; 7] = [
     "table",
 ];
 
+#[cfg(test)]
+pub(crate) fn fixture_policy() -> culprit_core::PlanPolicy {
+    culprit_core::builtin_roster().require(&Engine::Mysql).unwrap().plan_policy()
+}
+
+#[cfg(test)]
+pub(crate) fn read_mysql_fixture(
+    json: &str,
+    kind: PlanKind,
+    statement: Option<&str>,
+    schema: Option<&str>,
+) -> Result<Plan> {
+    parse_in(json, kind, statement, schema, fixture_policy())
+}
+
 /// Parse EXPLAIN JSON. `schema` is the session's default database, used for unqualified tables; `statement` lets table
 /// aliases resolve back to table names.
 pub fn parse_in(
@@ -641,12 +656,17 @@ mod tests {
     // locales/en.json.
     #[test]
     fn unreadable_plans_say_why_in_english() {
-        let error = parse("{\"query_block\":", PlanKind::Estimated, None, None).unwrap_err();
+        let error = read_mysql_fixture("{\"query_block\":", PlanKind::Estimated, None, None).unwrap_err();
         assert!(error.message.starts_with("The server returned a plan Culprit cannot read: "), "{}", error.message);
-        assert_eq!(parse("{}", PlanKind::Estimated, None, None).unwrap_err().message, "MySQL plan has no query_block");
+        assert_eq!(
+            read_mysql_fixture("{}", PlanKind::Estimated, None, None).unwrap_err().message,
+            "MySQL plan has no query_block"
+        );
         let maria = serde_json::json!({"query_optimization": {"r_total_time_ms": 0.1}});
         assert_eq!(
-            crate::mysql::plan_maria::parse(&maria, "{}", PlanKind::Actual, None, None).unwrap_err().message,
+            crate::mysql::plan_maria::read_mariadb_fixture(&maria, "{}", PlanKind::Actual, None, None)
+                .unwrap_err()
+                .message,
             "MariaDB plan has no query_block"
         );
     }
@@ -659,10 +679,10 @@ mod tests {
             "rows_produced_per_join":4,"filtered":0.004,"possible_keys":["ix, with, commas","ix_customer"],
             "using_join_buffer":"hash join","not_exists":true,"attached_condition":"orders.customer_id = customers.id",
             "cost_info":{"read_cost":"100","eval_cost":"10"}}}]}}"#;
-        let mut p = parse(json, PlanKind::Estimated, None, Some("shop")).unwrap();
+        let mut p = read_mysql_fixture(json, PlanKind::Estimated, None, Some("shop")).unwrap();
         let node = p.nodes().into_iter().find(|n| n.object.as_deref() == Some("shop.orders")).unwrap();
         assert_eq!(node.facts().possible_index_names, vec!["ix, with, commas", "ix_customer"]);
-        let insights = crate::insights::insights(&p);
+        let insights = crate::insights::insights_in(crate::fixture_plan_input(&p));
         assert!(insights.iter().any(|i| i.rule == "join-buffer"));
         let expected = serde_json::to_value(insights).unwrap();
         fn clear(n: &mut PlanNode) {
@@ -673,7 +693,10 @@ mod tests {
         }
         clear(&mut p.root);
         p.props.clear();
-        assert_eq!(serde_json::to_value(crate::insights::insights(&p)).unwrap(), expected);
+        assert_eq!(
+            serde_json::to_value(crate::insights::insights_in(crate::fixture_plan_input(&p))).unwrap(),
+            expected
+        );
     }
 
     #[test]
@@ -682,9 +705,13 @@ mod tests {
             r#"{"query_block":{"select_id":1,"table":{"table_name":"orders","access_type":"ALL","rows_examined_per_scan":10000,"rows_produced_per_join":1,"filtered":"0.004","attached_condition":"orders.state = 'open'"}}}"#,
             r#"{"query_block":{"select_id":1,"table":{"table_name":"orders","access_type":"ALL","loops":1,"rows":10000,"filtered":0.004,"attached_condition":"orders.state = 'open'"}}}"#,
         ] {
-            let mut plan =
-                parse(json, PlanKind::Estimated, Some("SELECT * FROM orders WHERE state = 'open'"), Some("shop"))
-                    .unwrap();
+            let mut plan = read_mysql_fixture(
+                json,
+                PlanKind::Estimated,
+                Some("SELECT * FROM orders WHERE state = 'open'"),
+                Some("shop"),
+            )
+            .unwrap();
             fn check(node: &mut PlanNode) -> bool {
                 if node.kind == NodeKind::Scan {
                     assert_eq!(node.facts().estimated_filtered_percent, Some(0.004));
@@ -703,7 +730,7 @@ mod tests {
     #[test]
     fn a_plan_without_tables_says_so() {
         let json = r#"{"query_block":{"select_id":1,"table":{"message":"No tables used"}}}"#;
-        let plan = parse(json, PlanKind::Estimated, Some("SELECT SLEEP(1)"), Some("shop")).unwrap();
+        let plan = read_mysql_fixture(json, PlanKind::Estimated, Some("SELECT SLEEP(1)"), Some("shop")).unwrap();
         let mut nodes = vec![&plan.root];
         let mut found = false;
         while let Some(n) = nodes.pop() {
@@ -753,7 +780,7 @@ mod tests {
     #[test]
     fn parses_a_sorted_full_scan() {
         let sql = "SELECT o.id, o.total FROM orders o WHERE o.promo_code = 'SPRING' ORDER BY o.total DESC";
-        let plan = parse(SCAN, PlanKind::Estimated, Some(sql), Some("shop")).unwrap();
+        let plan = read_mysql_fixture(SCAN, PlanKind::Estimated, Some(sql), Some("shop")).unwrap();
         assert_eq!(plan.engine, Engine::Mysql);
         assert!((plan.total_cost - 50352.75).abs() < 0.01);
         let sort = &plan.root.children[0];
@@ -776,17 +803,17 @@ mod tests {
             "(`shop`.`o`.`promo_code` = 'SPRING')",
             "((`shop`.`o`.`promo_code` = 'SPRING') and (`shop`.`o`.`channel` = 'web'))",
         );
-        let plan = parse(&guessed, PlanKind::Estimated, None, Some("shop")).unwrap();
+        let plan = read_mysql_fixture(&guessed, PlanKind::Estimated, None, Some("shop")).unwrap();
         assert!(!plan.root.children[0].children[0].warnings.contains(&PlanWarning::ResidualPredicate));
         // One condition can't make 1.00 from guesses: that share comes from statistics.
-        let plan = parse(SCAN, PlanKind::Estimated, None, Some("shop")).unwrap();
+        let plan = read_mysql_fixture(SCAN, PlanKind::Estimated, None, Some("shop")).unwrap();
         assert!(plan.root.children[0].children[0].warnings.contains(&PlanWarning::ResidualPredicate));
     }
 
     #[test]
     fn parses_a_join_with_lookups() {
         let sql = "SELECT * FROM customers c JOIN orders ON orders.customer_id = c.id WHERE c.id = 7";
-        let plan = parse(JOIN, PlanKind::Estimated, Some(sql), Some("shop")).unwrap();
+        let plan = read_mysql_fixture(JOIN, PlanKind::Estimated, Some(sql), Some("shop")).unwrap();
         let join = &plan.root.children[0];
         assert_eq!(join.kind, NodeKind::Join);
         assert_eq!(join.children.len(), 2);
@@ -812,7 +839,7 @@ mod tests {
                      "rows_produced_per_join": 500000, "filtered": "10.00", "using_join_buffer": "hash join",
                      "attached_condition": "(`shop`.`i`.`order_id` = `shop`.`o`.`id`)"}}
         ]}}"#;
-        let plan = parse(json, PlanKind::Estimated, None, Some("shop")).unwrap();
+        let plan = read_mysql_fixture(json, PlanKind::Estimated, None, Some("shop")).unwrap();
         let join = &plan.root.children[0];
         let (lookup, buffered) = (&join.children[1], &join.children[2]);
         assert_eq!((lookup.est_executions, lookup.est_rows, lookup.rows_read), (1000.0, 1.0, Some(1000.0)));

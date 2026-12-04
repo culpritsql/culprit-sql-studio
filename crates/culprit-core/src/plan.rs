@@ -542,30 +542,6 @@ impl Plan {
         (node.self_cost / self.cost_basis()).clamp(0.0, 1.0)
     }
 
-    /// A step's share of the plan's cost where the plan can state one, which is what every "N% of the plan's cost" a
-    /// person reads comes from, on every surface (findings, briefs, exports, the plan viewer, the CLI's tree, MCP).
-    /// `None` where the plan states no shares at all ([`Plan::states_shares`]: a plan without costs, a cheap plan, a
-    /// plan beside whose steps one doing work carries no cost), for a step with no cost of its own, and for a step whose
-    /// cost rests on a default guess for a parameter rather than on statistics ([`Plan::guess`]). `culprit_checks::
-    /// no_share_reason` says why there is none; the app reads the resulting `Plan.view` projection.
-    pub fn step_share(&self, node: &PlanNode) -> Option<f64> {
-        (self.states_shares() && node.self_cost > 0.0 && self.guess(node).is_none()).then(|| self.cost_share(node))
-    }
-
-    /// Whether the plan states any step's share of its cost: it weighs its steps with costs, it does real work
-    /// ([`does_real_work`]: half of a point lookup's cost isn't where its statement's time goes), and
-    /// it puts a cost on every step doing work ([`Plan::uncosted_steps`]: next to MySQL's filesort a scan reads as
-    /// "100%"). A plan insight's share of the work follows the same rule (`culprit_plans::insights::stated_share`).
-    pub fn states_shares(&self) -> bool {
-        if !self.weighed() {
-            return false;
-        }
-        let roster = crate::Roster::new([self.engine]).expect("one plan owner");
-        let policy = roster.require(&self.engine).expect("the plan owner was installed").plan_policy();
-        does_real_work_for(self, || policy.plan_work_threshold(self.cost_input()))
-            && self.uncosted_steps_for(|| policy.has_uncosted_plan_sort_and_temp_steps()).is_empty()
-    }
-
     /// How the cost of `node` rests on a default guess for a parameter ([`crate::GUESSED_SELECTIVITY`]), where it does:
     /// the step or one below it was planned on the guess (the rows it works on are the guess), or a loop runs it once for
     /// each row of an input planned on one (how many times it runs is the guess: the inner side of a nested loop over
@@ -628,14 +604,6 @@ impl Plan {
     /// sort's cost. Beside one, a step's share of what the plan costs isn't its share of the statement's work. Only
     /// theirs: SQL Server and PostgreSQL cost every step, so a step whose own cost works out at nothing there (a Stream
     /// Aggregate whose subtree cost rounds to its input's, a Memoize) costs too little to matter, not nothing.
-    pub fn uncosted_steps(&self) -> Vec<&PlanNode> {
-        self.uncosted_steps_for(|| {
-            let roster = crate::Roster::new([self.engine]).expect("one plan owner");
-            let owner = roster.require(&self.engine).expect("the plan owner was installed");
-            owner.plan_policy().has_uncosted_plan_sort_and_temp_steps()
-        })
-    }
-
     pub fn uncosted_steps_for(&self, engine_has_uncosted_steps: impl FnOnce() -> bool) -> Vec<&PlanNode> {
         if !self.weighed() || !engine_has_uncosted_steps() {
             return Vec::new();
@@ -751,13 +719,6 @@ fn plan_elapsed_ms(plan: &Plan) -> Option<f64> {
         .filter(|ms| ms.is_finite() && *ms >= 0.0 && (*ms > 0.0 || crate::actual::self_times(plan).is_some()))
 }
 
-/// Estimated cost of reading ~10,000 rows (`MANY_ROWS`) in each engine's native units, or `None` when uncalibrated.
-pub fn estimated_work_threshold(plan: &Plan) -> Option<f64> {
-    let roster = crate::Roster::new([plan.engine]).expect("one plan owner");
-    let owner = roster.require(&plan.engine).expect("the plan owner was installed");
-    owner.plan_policy().plan_work_threshold(plan.cost_input())
-}
-
 impl Plan {
     pub fn cost_input(&self) -> crate::engines::PlanCostInput<'_> {
         let facts = self.facts();
@@ -770,11 +731,7 @@ impl Plan {
 }
 
 /// Whether the plan does real work: a measured run of at least [`MATERIAL_MS`], or, unmeasured, an estimated cost of at
-/// least [`estimated_work_threshold`].
-pub fn does_real_work(plan: &Plan) -> bool {
-    does_real_work_for(plan, || estimated_work_threshold(plan))
-}
-
+/// least the supplied threshold.
 pub fn does_real_work_for(plan: &Plan, threshold: impl FnOnce() -> Option<f64>) -> bool {
     match plan_elapsed_ms(plan) {
         Some(ms) => ms >= MATERIAL_MS,

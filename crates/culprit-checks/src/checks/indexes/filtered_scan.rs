@@ -63,9 +63,11 @@ pub(crate) fn filtered_scan(snapshot: &Snapshot) -> Vec<Finding> {
 }
 
 /// Full scans of large tables that keep only rows matching a filter no index leads with, grouped by table and keys.
+#[cfg(test)]
 pub(crate) fn scan_groups(snapshot: &Snapshot) -> Vec<ScanGroup<'_>> {
-    let id = snapshot.server.engine;
-    scan_groups_for(snapshot, id, id.spec(), app_queries(snapshot), None)
+    let roster = culprit_core::builtin_roster();
+    let access = culprit_core::EngineAccess::admitted(roster.require(&snapshot.server.engine).unwrap());
+    scan_groups_in(snapshot, access, Some(culprit_core::CheckEngines::Admitted(&roster).plans()))
 }
 
 pub(crate) fn scan_groups_in<'s>(

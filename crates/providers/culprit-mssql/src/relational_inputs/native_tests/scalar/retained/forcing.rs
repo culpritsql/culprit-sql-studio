@@ -229,12 +229,21 @@ async fn exercise(probe: &mut Probe, fixture: &OwnedSourceFixture, database: &st
     assert_eq!(lookup.facts().table_alias, scan.facts().table_alias);
     assert_eq!(lookup.act_executions, Some(original.result as f64));
     assert_eq!(scan.act_rows, Some(counterpart.result as f64));
-    let comparison = culprit_plans::plan_compare::compare_native_pair(
-        pair,
-        "Recorded forcing context",
-        "After unforce and explicit recompile",
-        &Default::default(),
-    );
+    let comparison = {
+        let roster = culprit_core::builtin_roster();
+        let [a, b] = culprit_plans::admission::PlanRoster::new(&roster, &[])
+            .open_pair(&original.plan, &counterpart.plan)
+            .unwrap();
+        culprit_plans::plan_compare::compare_native_pair_in(
+            pair,
+            a,
+            b,
+            "Recorded forcing context",
+            "After unforce and explicit recompile",
+            Default::default(),
+        )
+        .unwrap()
+    };
     assert!(!comparison.same_shape);
     assert!(!comparison.changes.is_empty());
     let work_scenario = comparison.scenarios.iter().find(|scenario| {

@@ -199,8 +199,12 @@ fn synthesize(
     let mut originals: Vec<&dyn OriginalProjection> = Vec::new();
     originals.extend(hist_origs.iter().map(|o| o as &dyn OriginalProjection));
     originals.extend(cap_origs.iter().map(|o| o as &dyn OriginalProjection));
-    ChecksSynthesizer::new(Arc::new(culprit_checks::Pipeline::builtin()), "native-worker-starvation-1")?
-        .analyze_originals(&originals, input.recorded_at(), input.display(), vec![])
+    ChecksSynthesizer::new_in(
+        Arc::new(culprit_checks::Pipeline::builtin()),
+        "native-worker-starvation-1",
+        std::sync::Arc::new(culprit_core::builtin_roster()),
+    )?
+    .analyze_originals(&originals, input.recorded_at(), input.display(), vec![])
 }
 
 async fn capture_subject(

@@ -389,9 +389,17 @@ fn title(text: &str) -> String {
 mod tests {
     use super::*;
 
+    fn fixture_policy() -> culprit_core::PlanPolicy {
+        culprit_core::builtin_roster().require(&Engine::Sqlite).unwrap().plan_policy()
+    }
+
+    fn from_fixture_rows(statement: &str, rows: &[(i64, i64, String)]) -> Result<Plan> {
+        plan_from_rows_for_grammar(statement, rows, fixture_policy().grammar())
+    }
+
     #[test]
     fn automatic_index_advice_uses_typed_keys_after_the_raw_description_is_removed() {
-        let mut plan = plan_from_rows(
+        let mut plan = from_fixture_rows(
             "SELECT * FROM orders o JOIN items i ON i.order_id = o.id",
             &rows(&[(1, 0, "SCAN o"), (2, 0, "SEARCH i USING AUTOMATIC COVERING INDEX (order_id=?)")]),
         )
@@ -426,14 +434,14 @@ mod tests {
             "1|0|0|SCAN items\nmalformed row",
             "QUERY PLAN\n|--SCAN items\n         `--SCAN orders",
         ] {
-            assert!(parse_text(text).is_err(), "{text}");
+            assert!(parse_text_in(text, fixture_policy()).is_err(), "{text}");
         }
         let deep: Vec<_> = (1..=MAX_DEPTH as i64 + 1).map(|id| (id, id - 1, "SCAN items".into())).collect();
-        assert!(plan_from_rows("", &deep).is_err());
-        assert!(plan_from_rows("", &deep[..MAX_DEPTH]).is_ok());
+        assert!(from_fixture_rows("", &deep).is_err());
+        assert!(from_fixture_rows("", &deep[..MAX_DEPTH]).is_ok());
         let wide: Vec<_> = (1..=MAX_NODES as i64 + 1).map(|id| (id, 0, "SCAN items".into())).collect();
-        assert!(plan_from_rows("", &wide).is_err());
-        assert_eq!(plan_from_rows("", &wide[..MAX_NODES]).unwrap().root.children.len(), MAX_NODES);
+        assert!(from_fixture_rows("", &wide).is_err());
+        assert_eq!(from_fixture_rows("", &wide[..MAX_NODES]).unwrap().root.children.len(), MAX_NODES);
     }
 
     #[test]
@@ -444,7 +452,7 @@ mod tests {
             .stack_size(16 * 1024 * 1024)
             .spawn(|| {
                 let rows: Vec<_> = (1..=MAX_DEPTH as i64).map(|id| (id, id - 1, "SCAN items".into())).collect();
-                let plan = plan_from_rows("SELECT * FROM items", &rows).unwrap();
+                let plan = from_fixture_rows("SELECT * FROM items", &rows).unwrap();
                 let json = serde_json::to_vec(&plan).unwrap();
                 let reopened: Plan = serde_json::from_slice(&json).unwrap();
                 assert_eq!(reopened.nodes().len(), plan.nodes().len());
@@ -456,7 +464,7 @@ mod tests {
 
     #[test]
     fn steps_become_the_shared_tree() {
-        let plan = plan_from_rows(
+        let plan = from_fixture_rows(
             "SELECT …",
             &rows(&[
                 (2, 0, "SCAN orders"),
@@ -477,7 +485,7 @@ mod tests {
 
     #[test]
     fn an_outer_join_flag_isnt_part_of_the_search() {
-        let plan = plan_from_rows(
+        let plan = from_fixture_rows(
             "SELECT …",
             &rows(&[
                 (3, 0, "SCAN customers"),
@@ -498,7 +506,7 @@ mod tests {
     fn the_shell_tree_and_list_rows_read_back() {
         let tree = "QUERY PLAN\n|--SCAN c\n`--CORRELATED SCALAR SUBQUERY 1\n   |--SEARCH o USING INDEX ix_orders_customer (customer_id=?)\n   `--USE TEMP B-TREE FOR ORDER BY\n";
         assert!(is_text_plan(tree));
-        let plan = parse_text(tree).unwrap();
+        let plan = parse_text_in(tree, fixture_policy()).unwrap();
         let comparison = crate::plan_diff::fixture_diff(&plan, &plan);
         assert!(comparison.cost_a.is_none() && comparison.cost_b.is_none() && comparison.cost_ratio.is_none());
         let kids = &plan.root.children;
@@ -511,14 +519,14 @@ mod tests {
         assert_eq!(plan.statement, None);
         let list = "2|0|0|SCAN orders\n14|0|0|USE TEMP B-TREE FOR ORDER BY";
         assert!(is_text_plan(list));
-        assert_eq!(parse_text(list).unwrap().root.children.len(), 2);
+        assert_eq!(parse_text_in(list, fixture_policy()).unwrap().root.children.len(), 2);
         // SQL Server's SHOWPLAN_TEXT isn't SQLite's.
         assert!(!is_text_plan("  |--Clustered Index Scan(OBJECT:([db].[dbo].[t].[pk]))"));
     }
 
     #[test]
     fn older_wording_and_automatic_indexes() {
-        let plan = plan_from_rows(
+        let plan = from_fixture_rows(
             "SELECT …",
             &rows(&[(3, 0, "SCAN TABLE events AS e"), (7, 0, "AUTOMATIC COVERING INDEX ON visits(event_id)")]),
         )
@@ -531,7 +539,7 @@ mod tests {
 
     #[test]
     fn an_automatic_index_inside_a_search_is_found() {
-        let plan = plan_from_rows(
+        let plan = from_fixture_rows(
             "SELECT o.id FROM orders o JOIN order_items i ON i.product_id = o.customer_id",
             &rows(&[
                 (2, 0, "SCAN o"),
@@ -549,7 +557,7 @@ mod tests {
 
     #[test]
     fn a_step_names_the_table_not_its_alias() {
-        let plan = plan_from_rows(
+        let plan = from_fixture_rows(
             "SELECT o.id FROM orders AS o JOIN customers c ON c.id = o.customer_id WHERE o.customer_id = 42",
             &rows(&[(2, 0, "SEARCH c USING INTEGER PRIMARY KEY (rowid=?)"), (5, 0, "SCAN o")]),
         )
@@ -561,7 +569,7 @@ mod tests {
 
     #[test]
     fn nested_steps_keep_their_parent() {
-        let plan = plan_from_rows(
+        let plan = from_fixture_rows(
             "SELECT …",
             &rows(&[
                 (2, 0, "SCAN a"),

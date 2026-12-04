@@ -1,4 +1,5 @@
 use super::*;
+use crate::Engine;
 use crate::{maintenance::MaintenanceKind, telemetry::*};
 
 fn current(sql: &str) -> ActivityObservation {

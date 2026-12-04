@@ -6,14 +6,14 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::model::{Engine, Session};
+use crate::model::Session;
 use crate::{format, t};
 mod activity;
 mod metadata_queue;
 mod native_lock;
 mod native_output;
 mod output_retention;
-pub use activity::{analyze_activity, analyze_activity_in};
+pub use activity::analyze_activity_in;
 pub use metadata_queue::*;
 pub use native_lock::*;
 pub use native_output::*;
@@ -456,6 +456,7 @@ fn advice(profile: &crate::Profile, kind: HeadKind, head: &str, wait_type: Optio
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Engine;
 
     fn session(id: &str, state: &str, blocked_by: Option<&str>) -> Session {
         Session {

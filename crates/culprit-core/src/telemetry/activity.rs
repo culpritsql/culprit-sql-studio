@@ -333,7 +333,7 @@ impl ActivityObservation {
         })
     }
 
-    pub(crate) fn redact_for_grammar(&mut self, grammar: &crate::dialect::GrammarProfile) {
+    pub fn redact_for_grammar(&mut self, grammar: &crate::dialect::GrammarProfile) {
         if let DefinitionPayload::Available { text, .. } = &self.statement {
             self.statement = DefinitionPayload::sql_with_grammar(text, grammar);
         }

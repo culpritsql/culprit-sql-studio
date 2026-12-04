@@ -12,10 +12,6 @@ pub(crate) struct ResolvedCloudTarget {
 }
 
 /// Resolve authentication, default port, and verified TLS options for a cloud-discovered database without wildcards.
-pub(crate) fn resolve_cloud_target(d: &DiscoveredDatabase) -> Result<ResolvedCloudTarget> {
-    resolve_cloud_target_in(d, d.engine.spec())
-}
-
 pub(crate) fn resolve_cloud_target_in(
     d: &DiscoveredDatabase,
     profile: &culprit_core::Profile,
@@ -67,15 +63,9 @@ pub(crate) fn resolve_cloud_target_in(
     Ok(ResolvedCloudTarget { auth, port: d.port.or(default_port), user, options })
 }
 
-fn prepare_discovered_in(
-    d: &DiscoveredDatabase,
-    roster: Option<&Roster>,
-) -> Result<(StoredConnection, ConnectionReview)> {
-    let engine = roster.map(|roster| roster.require(&d.engine)).transpose()?;
-    let resolved = match engine {
-        Some(engine) => resolve_cloud_target_in(d, engine.spec())?,
-        None => resolve_cloud_target(d)?,
-    };
+fn prepare_discovered_in(d: &DiscoveredDatabase, roster: &Roster) -> Result<(StoredConnection, ConnectionReview)> {
+    let engine = roster.require(&d.engine)?;
+    let resolved = resolve_cloud_target_in(d, engine.spec())?;
     let stored = StoredConnection {
         id: String::new(),
         generation: String::new(),
@@ -95,10 +85,7 @@ fn prepare_discovered_in(
         no_query_log: false,
     };
     let spec = stored.spec();
-    let mut review = match engine {
-        Some(engine) => ConnectionReview::from_preview_in(ResolvedConnection::open(&spec, engine)?, false, false),
-        None => ConnectionReview::from_preview(stored.engine, &spec, false, false),
-    };
+    let mut review = ConnectionReview::from_preview_in(ResolvedConnection::open(&spec, engine)?, false, false);
     if d.port.is_none() {
         review.default_port = stored.port;
     }
@@ -125,10 +112,7 @@ impl Connections<'_> {
         roster: Option<&Roster>,
     ) -> Result<DiscoveryResult> {
         let request = culprit_cloud::DiscoveryRequest { terms: terms.to_vec(), regions: regions.to_vec() };
-        let mut found = match roster {
-            Some(roster) => self.cloud.discover_in(cloud, &request, roster).await?,
-            None => self.cloud.discover(cloud, &request).await?,
-        };
+        let mut found = self.cloud.discover_in(cloud, &request, roster.unwrap_or(self.roster)).await?;
         self.mark_saved(&mut found.items, roster)?;
         Ok(found)
     }
@@ -136,7 +120,7 @@ impl Connections<'_> {
     fn mark_saved(&self, found: &mut [DiscoveredDatabase], roster: Option<&Roster>) -> Result<()> {
         let saved = self.store.list()?;
         for d in found {
-            d.review = prepare_discovered_in(d, roster).ok().map(|(_, review)| review);
+            d.review = prepare_discovered_in(d, roster.unwrap_or(self.roster)).ok().map(|(_, review)| review);
             d.saved_as = saved
                 .iter()
                 .find(|(_, c)| {
@@ -164,7 +148,9 @@ impl Connections<'_> {
     ) -> Result<()> {
         preview.publish(rows, preview_changed, |row, id| {
             row.candidate_id = None;
-            let Ok((stored, review)) = prepare_discovered_in(row, roster) else { return Ok(None) };
+            let Ok((stored, review)) = prepare_discovered_in(row, roster.unwrap_or(self.roster)) else {
+                return Ok(None);
+            };
             row.review = Some(review);
             row.candidate_id = Some(id);
             Ok(Some(stored))
@@ -224,7 +210,7 @@ impl Connections<'_> {
         let rows = items
             .into_iter()
             .map(|candidate| {
-                let (stored, _) = prepare_discovered_in(candidate, roster)?;
+                let (stored, _) = prepare_discovered_in(candidate, roster.unwrap_or(self.roster))?;
                 Ok((candidate.alias.clone(), stored))
             })
             .collect::<Result<Vec<_>>>()?;

@@ -15,10 +15,10 @@ impl<'a> FindingRows<'a> {
         &mut self,
         original: &'a Finding,
         mut projected: DerivedFinding,
-        engine: Engine,
+        engine: ResolvedEngine,
         budget: &mut OutputBudget,
     ) -> Result<()> {
-        projected.redact(engine);
+        projected.redact_for_grammar(engine.grammar());
         self.admit_projected(original, projected, budget)
     }
 
@@ -31,7 +31,7 @@ impl<'a> FindingRows<'a> {
         budget: &mut OutputBudget,
     ) -> Result<()> {
         let RetainedAccess::Admitted { roster, owner } = engine else {
-            return self.admit(original, projected, engine.id(), budget);
+            return self.admit(original, projected, engine.admitted_owner()?, budget);
         };
         let snapshot = ResolvedSnapshot::open(snapshot, roster, owner)?;
         projected.finding = culprit_core::redact::redact_finding_in(&projected.finding, &snapshot)?;
