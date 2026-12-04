@@ -1,8 +1,8 @@
 # Background collection and analytical delivery
 
-The collector archives database observations through the CLI, using the same provider readers as scans and live
-views. Database access stays in the collector's network. An analytical destination receives prepared observations;
-investigations do not need a new connection to the production database.
+The collector archives database observations using provider reads and writes to a selected analytical
+destination. Warehouse verifies archived evidence using independent credentials and can replay it without
+connecting to the source database. See [architecture and ownership](ARCHITECTURE.md#ownership-and-dependency-direction).
 
 Remote delivery supports ADX and ClickHouse through one shared preparation, verification and publication path.
 Private Azure Blob or S3 storage retains native recovery evidence through the same conditional-object protocol;

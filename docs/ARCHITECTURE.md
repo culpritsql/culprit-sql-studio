@@ -1,21 +1,36 @@
 # How Culprit is built
 
-Culprit turns a database's own statistics into findings a person can act on. This page is the map: the stages data
-goes through, where each lives, the rules every stage follows so a finding is never a false flag, and how to add a
-provider, a source, a check or a rule. `docs/DESIGN.md` is the source of truth for what the product does and says; this
-page is how the code does it.
+[Product design](DESIGN.md) describes what Culprit shows and says. This page describes who owns the
+facts and how they become a report.
 
-```
- database ──▶ sources ──▶ snapshot ──▶ prepare ──▶ detect ──▶ refine ──▶ rank ──▶ report ──▶ app · CLI · MCP
-             (provider)   (model)      (fix the    (checks:   (rules      (impact,  (findings,  dashboard, digest,
-                                        picture)    one issue  over all    then      locked      index advice, brief
-                                                    each)      findings)   severity) checks)
+```text
+database → owner provider → captured evidence → admitted scan
+  → prepare → operational sections → detect → refine → rank and summarize
+  → plan annotation and report → desktop / CLI / MCP / archive viewer
+
+plan document → owner codec → portable tree + tagged native facts
+  → generic insights, comparison and export → native tools or browser
 ```
 
-Everything left of *snapshot* talks to a database; nothing right of it does. A snapshot is a plain, serializable
-picture of one database at one time, so every stage after it is a pure function: the app, the CLI and the MCP server
-produce the same findings, a saved scan can be analyzed again offline (`culprit analyze`), and every rule is testable
-with a fixture.
+Provider sessions acquire facts under a read budget and settle before evidence leaves the provider.
+Checks and report views consume admitted evidence without a source connection. Saved data carries an
+`EngineId`. A roster resolves it to an immutable `Engine` handle with a `Profile`. Each operation
+receives its roster from its host. The same process can use two disjoint rosters.
+
+### Ownership and dependency direction
+
+| Boundary | Ownership |
+|---|---|
+| Model | Portable values, ownership traversal, SQL grammar mechanics, plan trees and tagged wire admission. |
+| Engine directory | `portable/` owns its profile, grammar, products, plan codecs and format-native facts. `knowledge/` owns declared reads, meanings, checks, sections and wording. `provider/` owns its driver, credentials as supplied by the host, acquisition and settlement. During the move, provider crates still live under [`crates/providers/`](../crates/providers). |
+| Roster | [`engines.toml`](../crates/culprit-portable-roster/engines.toml) declares portable owners. The generator produces Rust registrations, dependency entries and browser schema previews. Native composition installs the provider and knowledge for the engines it supports. |
+| Analysis | Protocol frames typed captures. Check Kit supplies evidence rules and typed decisions, verdicts and wording. Checks and synthesis consume scoped scans and owner contributions. |
+| Storage and front doors | Evidence defines durable shapes and read contracts. Collector writes and publishes. Warehouse reads and verifies the originals selected for replay. Hosts select adapters and language and present the resulting reports. |
+| Browser | WASM links generic Plans, Model and the portable roster with codecs. It parses and analyses locally with no database driver, native capture or Core dependency. |
+
+Generic code takes a fact from an admitted profile or an owner contribution. Portable plan rules never
+interpret captured evidence. A native plan companion stays attached to its own owner and is admitted
+with the plan. A section or wording recipe carries the evidence or arguments needed for presentation.
 
 ## Extending native telemetry
 
@@ -25,26 +40,19 @@ An engine module in `culprit-core/src/local_capture_analysis/` declares each off
 
 ## The crates
 
-| Crate | What it owns |
+| Crates | What they own |
 |---|---|
-| `culprit-model` | Phase 3 shell for the portable model and shared primitives. It has no workspace dependencies. |
-| `culprit-plans` | Pure plan/deadlock parsers, comparison, presentation and explicit-clock plan exports, shared by database providers and the browser. No drivers or native I/O. |
-| `culprit-protocol` | Phase 3 shell for engine-independent capture and session contracts. |
-| `culprit-check-kit` | Phase 3 shell for check declarations, shared evidence rules and contribution contracts. |
-| `culprit-mssql` | Phase 3 shell at `crates/engines/mssql/knowledge/` for SQL Server native types, reads and findings. Its dependencies stay below the checks pipeline and exclude drivers and I/O. |
-| `culprit-wasm` | JSON ABI for the same plan operations; the typed JavaScript package reuses generated Core declarations. |
-| `culprit-read` | Provider-independent response budgets, bounded row delivery, `StreamingCursor`/`SettledSession` lifecycles, native admission fences and snapshot/frame paging. No SQL, connections, scheduling or destination state. |
-| `culprit-pgwire` | Shared PostgreSQL wire-protocol transport, TLS/certificate loading, and recorded-statement privilege isolation (`trust`), shared by `culprit-postgres-provider` and `culprit-yugabyte-provider` without sibling-provider coupling. |
-| `culprit-core` | The model (`Snapshot`, `Plan`, `Finding`, `FindingFacts`, closed per-engine extensions like `MssqlTableExt` / `MssqlIndexExt`), `EngineSpec`, `Dialect`, the `Check`, interactive `Provider` and background `TelemetryProvider` traits, plan insights, `Coverage`, and `reports/` DTOs. No I/O. |
-| `culprit-mssql-provider`, `culprit-postgres-provider`, `culprit-yugabyte-provider`, `culprit-mysql-provider`, `culprit-clickhouse-provider`, `culprit-sqlite-provider` | Providers: the sources for one engine, and explain, live sessions, deadlocks where supported. Every built-in `Provider::run` is read-only by construction. YugabyteDB owns DocDB measurements and shares `culprit-pgwire` wire transport, not PostgreSQL heap collectors. SQLite reads a file, read-only: schema, statistics, settings and plans, no sessions or waits. |
-| `culprit-querylog` | Logs an application's framework already writes (Rails, Django, EF Core, Phoenix/Ecto, JSON lines), read into a `Workload` for an engine that keeps no statement history: one module per format behind a `Format` trait, statements grouped by `culprit_core::fingerprint`. The log's own timestamps are its period (`Workload.log`), never "the last N hours". |
-| `culprit-checks` | The analysis pipeline, every check, the refine rules (driven by typed `FindingFacts` policies rather than check-ID strings), and the views built on a report. |
-| `culprit-synthesis` | Pure retained-evidence, multi-engine `CatalogContext`, and incident synthesis (`ChecksSynthesizer`, `collected_evidence`, `collected_resources`) with zero database drivers, collectors, credentials or host process dependencies. |
-| `culprit-workspace` | Connections and secret storage, adapter composition, scans, saved reports and history. |
-| `culprit-evidence` | Canonical warehouse schemas, projection and native-record decoding, immutable recovery/receipt proofs and bounded source-free evidence reads. No Collector, Outbox, scheduler or source database dependency. |
-| `culprit-collector` | Source-independent capture, local outbox, fleet scheduling, recovery mutations, analytical preparation and service lifecycles. It consumes the shared evidence contracts and verifier. |
-| `culprit-cloud` | Pluggable discovery and metrics with injected authentication, commands, HTTP and cache storage. |
-| `culprit-cli`, `culprit-mcp`, `culprit-archive-web`, `app/` | Surfaces: the same report and archives, worded for a terminal, a coding agent, a fail-closed read-only archive viewer, or a desktop window. |
+| [`culprit-model`](../crates/culprit-model), [`culprit-engine-owners-derive`](../crates/culprit-model/engine-owners-derive) | Portable values and a typed ownership traversal. The derive runs on the build host. |
+| [`culprit-portable-roster`](../crates/culprit-portable-roster), [`crates/engines`](../crates/engines) | Shipped portable registrations and owner crates. PostgreSQL and YugabyteDB share a family crate for shared portable policy. |
+| [`culprit-plans`](../crates/culprit-plans), [`culprit-wasm`](../crates/culprit-wasm) | Registered plan, deadlock and event readers, generic plan analysis and explicit-clock exports. WASM exposes the plan operations to the browser. |
+| [`culprit-protocol`](../crates/culprit-protocol), [`culprit-read`](../crates/culprit-read), [`culprit-pgwire`](../crates/culprit-pgwire) | Typed capture contracts, bounded delivery and settlement, and shared PostgreSQL wire transport. |
+| [`culprit-core`](../crates/culprit-core) | Native composition and the model, provider interfaces and evidence contracts still being moved to their owners. |
+| [`Database providers`](../crates/providers), [`culprit-querylog`](../crates/culprit-querylog) | Source sessions and read-only acquisition. Query Log reads existing application logs and groups statements over the logs' own period. |
+| [`culprit-check-kit`](../crates/culprit-check-kit), [`culprit-checks`](../crates/culprit-checks), [`culprit-synthesis`](../crates/culprit-synthesis) | Check and section contracts, scan analysis and report views, and reconstruction of reports from retained evidence. |
+| [`culprit-evidence`](../crates/culprit-evidence), [`culprit-warehouse`](../crates/culprit-warehouse), [`culprit-collector`](../crates/culprit-collector) | Schemas and verification, read-side replay, and collection, outbox, scheduling and publication. See [Collector](collector.md). |
+| [Telemetry stores](../crates/telemetry), [recovery backends](../crates/recovery), [notification adapters](../crates/notify) | Analytical delivery and access, original-evidence storage, and notification delivery. |
+| [`culprit-workspace`](../crates/culprit-workspace), [`culprit-cloud`](../crates/culprit-cloud), [authentication](../crates/authentication) | Native composition, workspace state and secret references, cloud discovery and metrics, and injected credential providers. |
+| [CLI](../crates/culprit-cli), [MCP](../crates/culprit-mcp), [archive web](../crates/culprit-archive-web), [desktop](../app) | Terminal, tool server, read-only archive viewer and desktop presentation. |
 
 Built-in database providers and built-in authentication adapters have independent Cargo features. Workspace's
 shipped defaults include `auth-aws` and `auth-azure`; a build without them keeps the authentication and cloud
@@ -589,7 +597,7 @@ rows remain different conditions.
 The shared request-memory interpretation qualifies request context over the entire supplied population, including
 negative session-generation evidence from MARS peers. UI and MCP adapters select only its exact `qualified_request`;
 they do not repeat lifecycle policy or recover SQL from an unqualified row. A positive reservation with the same
-qualified request's coordinator output wait has a typed mechanism selected through `EngineSpec` wait semantics.
+qualified request's coordinator output wait has a typed mechanism selected through the owner's wait semantics.
 It establishes neither a client/network fault, an oversized grant nor exclusive responsibility for another
 request's wait. Raw reservation, resource and wait values remain independently available.
 
@@ -690,7 +698,7 @@ rows cannot hide misattributed source coverage. Complete empty sources can estab
 declared scope; unavailable or restricted sources preserve earlier evidence. Azure primary selection is an export
 policy over native updateability facts; the shared activity reader still exposes those facts to interactive consumers.
 
-`culprit-mssql-provider::waits` owns native cumulative wait reads and scan projections. The SQL Server `EngineSpec` classifies
+`culprit-mssql-provider::waits` owns native cumulative wait reads and scan projections. The SQL Server native facet classifies
 native wait types for scans, live sessions, retained snapshots and warehouse incidents. A scan's category mix and
 pressure totals use one native snapshot. Export preserves nonzero idle and unknown types, exact integer
 counts/times, native scope and unknown reset evidence. Short samples subtract integers before converting for display
@@ -732,7 +740,7 @@ state/mode codes, queues and primary-only geo lag are typed facts shared by app 
 metadata chooses optional columns; a failed statement never triggers a schema retry. Source coverage distinguishes
 unavailable reads, unknown direction and successful emptiness, including when independently read parts disagree.
 
-`culprit-mssql-provider::settings` owns database, scoped and server configuration decoding and projects the same typed observations into app settings and current telemetry. Query Store options reuse its existing native source and the app probe's result. Configured and active values, secondary values, NULLs, scope and native/default-spec provenance stay separate. Configuration, state, measurements and unclassified future options are distinct; only comparable configuration facts can establish a configuration change. Per-source failures remain visible even when other settings succeed. Known fresh-install server defaults belong to `EngineSpec`; replica scope comes from the already-read native replication facts.
+`culprit-mssql-provider::settings` owns database, scoped and server configuration decoding and projects the same typed observations into app settings and current telemetry. Query Store options reuse its existing native source and the app probe's result. Configured and active values, secondary values, NULLs, scope and native/default-spec provenance stay separate. Configuration, state, measurements and unclassified future options are distinct; only comparable configuration facts can establish a configuration change. Per-source failures remain visible even when other settings succeed. Known fresh-install server defaults belong to the owner; replica scope comes from the already-read native replication facts.
 
 `culprit-mssql-provider::queues` owns current memory-grant and worker-task gauges. Counts use native request-level database
 attribution; a session's default database cannot establish it. Unattributed members of shared queues remain coverage
@@ -859,11 +867,11 @@ Rules every source follows:
 
 ### Provider collection boundaries
 
-PostgreSQL and MySQL/MariaDB keep collection responsibilities in separate modules. `probe.rs` establishes server
-identity, capabilities and source availability. `catalog.rs` reads tables, indexes, columns, foreign keys, usage and
-settings. `workload.rs` reads statement counters, families or digests, slow-log fallback and safe plan capture, returning
-an explicit `CollectedWorkload` to its caller. `collect.rs` owns concurrent source orchestration, coverage accounting
-and snapshot assembly. Individual source errors still become notes and unavailable capabilities in that one place.
+PostgreSQL and MySQL/MariaDB use `probe.rs` for identity and source availability, `catalog.rs` for schema and
+settings, and `workload.rs` for statement history and safe plan capture. Both assemble the result and record coverage
+in `collect.rs`. PostgreSQL joins independent workload, schema, miscellaneous and shared-resource groups.
+MySQL/MariaDB runs its main scan reads in sequence through one reader, then performs eligible opt-in reads.
+A failed source becomes a note and an unavailable capability.
 
 PostgreSQL's `native/` modules own the statement layout, relation/index/catalog readers, allowlisted settings,
 replication, sequence capacity, cleanup horizons and activity facts used by scans/Live and background collection.
@@ -883,7 +891,7 @@ current-database catalogs and shared catalogs have distinct qualification. `Rete
 an empty collector capture, so warehouse reads do not have to infer completeness from the presence of holders.
 Database-filtered observations cannot qualify a global shared-catalog boundary, and recovery has additional
 unobserved horizons. Pure checks preserve ties and partial observations, without treating previous SQL as the
-transaction's origin or generating a PID-only termination command. `EngineSpec::cleanup_evidence` declares the
+transaction's origin or generating a PID-only termination command. The native facet's cleanup policy declares the
 native retention semantics; shared SQL grammar does not grant another engine PostgreSQL cleanup behavior.
 
 PostgreSQL's native parser owns generic-plan and normalized-statement annotations in `plan_json.rs`, so every plan it
@@ -892,8 +900,8 @@ in `rows.rs`. The public provider traits and PostgreSQL's SQL helper exports ret
 
 YugabyteDB has its own probe, catalogs, workload, native DIST plan reader and live sources. The shared `wire` boundary
 in `culprit-postgres-provider` supplies authenticated/TLS sessions, planning ownership checks and bounded SQL execution.
-`EngineSpec::sql_syntax` shares YSQL's PostgreSQL grammar without inheriting heap, buffer-cache or vacuum measurements.
-`EngineSpec::statement_metrics` separately declares planning terminology and settings, write-row counts, per-statement
+YSQL shares the PostgreSQL family's grammar without inheriting heap, buffer-cache or vacuum measurements.
+YugabyteDB's profile separately declares planning terminology and settings, write-row counts, per-statement
 lock timing, log terminology and missing measurements. The UI consumes these generated facts rather than identifying
 an engine by name. `wait_sampling` describes session sampling versus counter deltas. Each engine must declare both;
 cross-engine tests cover the declarations and query-cost rendering. Shared statement statistics do not imply shared
@@ -902,7 +910,7 @@ WAL, heap or server-wide measurement semantics.
 constraint checks consume that fact. Shared grammar never establishes how an engine accumulates worker timing.
 Database product identity is separate from the execution provider: MariaDB uses the MySQL provider and TimescaleDB
 uses PostgreSQL. Each engine file declares its products, stable `DatabaseProduct` identifiers, labels and recognition
-rules through `EngineSpec::products`. `ServerInfo` resolves those facts without allocating; generated `EngineFacts`
+rules through portable product descriptors. `ServerInfo` resolves those facts without allocating; generated `EngineFacts`
 exports the same metadata, including accepted plan formats, to the UI. Product logos use the generated identifiers and do not infer execution capabilities.
 `tests/plans/samples.json` maps each product to native comparison captures. The `share_sample` example parses that
 catalog to generate lazy-loaded desktop samples and browser comparisons. Tests compare coverage against all declared
@@ -966,25 +974,15 @@ the engine ask it (`settings_control`, `preload_library`, `metrics`, `is_azure_s
 platform names. A new platform is a variant in `crates/culprit-core/src/platform.rs` with its answers there, and its
 detection in the provider.
 
-### Engines: one file each for what Culprit knows about an engine
+### Engine identity and policy
 
-Everything Culprit knows about an engine apart from its provider lives in one file, `crates/culprit-core/src/engines/
-<engine>.rs`, behind the `EngineSpec` trait (`Engine::spec()`):
+Use `Roster::resolve(&id)` at an operation boundary. Pass the resulting handle to code that needs
+the engine's grammar, limits, advice or source interpretations. Plan operations read policy from
+the plan's admitted owner. Workload counters and catalog context stay with their snapshot's owner.
 
-- its name (`label`) and what it can answer (`abilities`: sessions, wait samples, deadlocks, measured runs, plan
-  estimates, writes, periods to compare, last actual plans, live per-step progress, a sign-in);
-- how it spells the SQL Culprit suggests (`Dialect`: quoted names, an index built or dropped without blocking writes,
-  statistics refreshed, a session ended);
-- how it says what every check needs to say about it: applying a setting, refreshing a table's statistics, why a wait
-  isn't put on statements, where the index advisor's candidates come from;
-- what Live may do to a session, and why it refuses what it can't do (`refusal`: the message and the hint every surface
-  returns, providers included).
-
-Checks, insights and providers ask the spec instead of matching the engine. What a single check says about one engine
-(how to fix a spill on PostgreSQL, its thresholds) stays in the check. The same facts reach the app as
-`app/src/gen/engines.json` (written by `cargo test -p culprit-core`), so views offer only what an engine can answer and
-the browser demo answers as the engine does without a copy of its own. A new engine is one file here, one arm in
-`Engine::spec`, and its provider crate.
+Each portable owner declares a complete profile and codec registration. The roster generates UI
+wire identities and composes the owner codecs. Native evidence interpretation uses the owner's
+native facet while the remaining knowledge and provider code moves into the owner directories.
 
 ## 2. The snapshot
 
@@ -1076,35 +1074,28 @@ coverage. Different literal predicates must not become equivalent merely because
 parameterized or unsupported predicates stay unproven.
 Fix SQL rebuilt from redacted evidence keeps generated constants and valid syntax. A finding that cannot be reproduced
 by that recheck, including an unavailable external check, gets fallback literal redaction in its SQL as well as prose.
-Public deadlock collection limits come from `EngineSpec` when private collector notes are removed, so sharing still
+Public deadlock collection limits come from the admitted owner when private collector notes are removed, so sharing still
 explains the latest-only report or the counter without graphs.
 
 ## 3. The pipeline: from a snapshot to a report
 
-`culprit-checks/src/pipeline.rs` runs four stages, in order, each a list you can read top to bottom:
+[`Pipeline::run_admitted`](../crates/culprit-checks/src/pipeline.rs) binds a snapshot to its roster and
+keeps its input for provenance. It runs these steps in order.
 
-1. **Prepare**: make the snapshot say what the database says now, before anything reads it
-   (`pipeline.rs::preparation()`): plans captured before a column changed type, MySQL's possible keys named with their
-   columns, plan operators marked with their index's kind from the catalog (a BRIN bitmap counts pages, not rows), the
-   health counters' grades held to the evidence rules (`pressure::grade_on_evidence`), PostgreSQL's I/O time held
-   within its statement time (`io_within_statement_time`), and
-   MariaDB's lock time read as unknown where the slow log to a table counts a statement's whole run as it
-   (`lock_time_that_counts_the_run`, through `signals::lock_time_counts_the_run`), and what MySQL's runs measured of a
-   scan's filter put on the scan (`indexes::mark_measured_kept`), so the plan's own rules judge it as filtered-scan does.
-2. **Detect**: every check that applies to the engine and can run with what the login sees (`culprit_checks::all()`).
-   A check that needs a missing capability is reported as locked, with the reason, instead of running on missing data.
-3. **Refine**: rules over all the findings (`culprit-checks/src/refine.rs`): two findings about one cause become one,
-   and a finding that rests on statements whose cost is behind them (they stopped running, or ran once) says so and
-   ranks low. A rule here applies to every check on every engine.
-4. **Rank and summarize**: actionable findings first (needs attention, then optional improvements), followed by information and history; by severity and impact within each group. Counts and alerts include only actionable findings; then the headline (`summary.rs`).
+1. Prepare the snapshot and re-admit it after each step that can change evidence.
+2. Project operational sections from the prepared evidence.
+3. Detect findings, assess check coverage and record locked checks with their reasons.
+4. Refine findings across checks using typed evidence and retain the decisions.
+5. Assign final actionability, rank findings, grade health findings and summarize the report.
+6. Annotate admitted plans, record which checks produced findings and admit the operational projection
+   before returning the report.
 
-`culprit_checks::analyze(snapshot)` runs the built-in pipeline. `Pipeline::builtin().with_check(..).with_refine(..)
-.with_prepare(..)` adds an embedder's own; they run, rank and summarize exactly like the built-in ones, and a plug-in
-check can't take over a built-in id.
+An embedder can extend `Pipeline::builtin()` with `with_check_in`, `with_prepare` and `with_refine`.
+An extension cannot replace a built-in check ID.
 
 ### Refinement decisions
 
-The thirty built-in policies live in focused modules under `culprit-checks/src/refine/`. Each selects a structured
+The 26 built-in policies live in focused modules under `culprit-checks/src/refine/`. Each selects a structured
 decision from the evidence before applying semantic state and composing its explanation. Detectors attach the
 cross-finding facts they establish to `Finding::facts`: column lists, a recorded plan transition, lock waits and
 write measurements. Human titles, metric labels and sentences do not identify those facts. Wording-only rules have
@@ -1313,7 +1304,7 @@ populations. The scalar's missing rows and executions remain unknown. Sorts requ
 population; conflicting counts, parallel metadata, filters and row goals cannot authorize this traversal.
 
 Every plan and plan step carries its facts: the engine's parser records them from the native plan, and a provider that
-plugs in either fills them in or hands its native text to the built-in parser (`culprit_plans::parse_plan`).
+plugs in either fills them in or supplies the native document to the registered codec through `culprit_plans::read_plan_in`.
 A fact the parser doesn't know is unknown; a display property never stands in for one, and a saved plan without facts
 is refused. Preparation updates typed facts and their inspection strings together, withdrawing stale derived
 annotations. Catalog enrichment requires an unambiguous table/index identity; an unqualified name shared by
@@ -1334,8 +1325,9 @@ clients on a reusable physical backend. The provider's observation deadline boun
 
 ## Desktop request lifecycles
 
-Session identities are validated through `EngineSpec` before resolving a provider or its credentials. SQL Server,
-PostgreSQL and MySQL use numeric ids; YugabyteDB requires the node, backend PID and backend start time together. The
+The admitted engine's policy validates session identities before resolving a provider or its credentials.
+SQL Server, PostgreSQL and MySQL use numeric IDs. YugabyteDB requires the node, backend PID and backend
+start time together. The
 native provider, Workspace progress/actions and suggested termination SQL use the same identity parser. The provider
 then verifies the current database, node, backend start and direct-client ownership before signaling a session.
 
@@ -1384,6 +1376,28 @@ Implemented provider coverage is indexed in [Engine parity](parity.md). The unim
   `with_check(Arc::new(MyCheck))`. A `Pipeline` can also take extra checks, prepare steps and rules
   (`crates/culprit-checks/tests/plugin.rs`).
 
+### Extension proof
+
+The external [seventh-engine fixture](../tests/seventh_engine_proof.rs) registers a test owner alongside
+a separate SQLite-only roster. It exercises codec detection, the tagged companion, insights, comparison,
+export, capture, and the check and section contracts. It refuses a companion tagged for a different
+owner. The root is a virtual Cargo workspace. Generate the standalone harness with
+`python3 -B dev/test_seventh_engine_touchpoints.py --write-harness`. Use the printed test command on
+the assembled tree with Protocol and Check Kit available. The featureless harness covers only plans.
+
+The [structural proof](../dev/test_seventh_engine_touchpoints.py) runs the real portable roster generator
+in a scratch tree. It measures **one authored roster edit outside the synthetic owner directory, zero
+generic Rust or UI edits**, three generated Rust/Cargo files and five changed TypeScript schema previews.
+It checks the portable registration only. It also checks that a duplicate tag fails before generation and
+that an authored edit in generic plan code appears in the touchpoint count.
+
+| Phase 16.6 measure | Evidence and scope |
+|---|---|
+| New read | The historical MySQL Event Scheduler landing (`a7befddfa`) changed 120 files, including 21 provider files and 13 generated UI files. It bundled other native configuration reads, so 120 is the landing's scope. Recount a single read after the owner switch by listing authored files for the declaration, typed rows, projection, wording and tests. |
+| Engine names outside the owner | At `20a22b069`, 134 tracked Rust or TypeScript source files contain the entire word “ClickHouse” outside its owner and provider directories. The count excludes generated files and test paths, includes comments and may include inline tests. Generic Plans has zero such files. The portable proof adds the new owner at one authored location outside its directory. |
+| New store | The plan records about 14 touchpoints across seven crates plus the UI in the earlier design. Adapter cut `4eba0bdd7` touched 51 files across four backends and the registration contract, including 14 in ClickHouse and 26 in ADX. Measure a new backend after read and write composition both consume registrations. |
+| One-line knowledge edit | At `20a22b069`, 34 other packages are possible reverse dependents of the SQL Server knowledge crate in the tracked normal/build dependency declarations, counting optional and target-specific entries. Plans and WASM are outside the closure. A warm build on the assembled graph is needed to measure actual rebuilds by feature set and elapsed time. |
+
 ## Why this shape
 
 Tools in this category take one of a few shapes. What decides between them here is what Culprit promises: it is run
@@ -1394,7 +1408,7 @@ anyone should be able to add a check.
 |---|---|---|
 | Each check is a script run on the server (sp_Blitz, a folder of SQL per engine) | A check is one query; easy to start | Every check touches production and needs its own permissions; nothing can be analyzed offline or tested on a fixture; each engine repeats each check; and a rule such as "absence needs a week of counters" is restated in every script. |
 | Each check queries the database itself | No shared model to maintain | The same views are read many times, every check needs a connection, and a failing read fails the check instead of locking it with why. One read per source into a snapshot gives the checks a pure, testable input. |
-| One set of checks per engine | No normalized model | The same problem (a missing index, a spill) is written four times and drifts. A normalized snapshot lets a check be written once; what differs per engine lives in its `EngineSpec` and its provider. |
+| One set of checks per engine | No normalized model | The same problem (a missing index, a spill) is written four times and drifts. A normalized snapshot lets a check be written once; the owner supplies its native evidence and policy. |
 | Rules as configuration (thresholds in YAML, a rule DSL) | Thresholds change without code | The rules that keep findings true (rates only over an hour of data, the engine's verdict over a plan's shape, shared counters not graded) are logic, not thresholds; a DSL that can say them becomes a programming language without a compiler or tests. |
 | Checks loaded at run time (dynamic libraries, WASM) | Extend an installed binary | Rust has no stable plugin ABI, and code loaded into a tool that reads production is a risk. An embedding application plugs in checks, sources and rules through the same traits at compile time (`Workspace::with_check`, `with_provider`, `Pipeline::with_*`); a WASM host could sit behind `Check` later without changing the shape. |
 | Checks that register themselves (link-time lists, macros) | No list to edit | Which checks run, and in what order, is hidden. Explicit per-area lists are one line each, and `tests/registry.rs` fails when a check is written but not listed, so the safety is the same and nothing is magic. |
@@ -1422,19 +1436,10 @@ Measured on this code in October 2026:
 - **Reading sources**: the four providers had 39 places handling a failed read by hand, with differing wording and
   rules; declared sources and `Coverage::read` made it one rule, and each demo scan reads the same capabilities and
   notes as before.
-- **A fifth engine**: a provider crate, one `EngineSpec` file and one line in `Engine::spec`, then the 52 matches that
-  name every engine (21 in core, 19 in checks, 12 in Workspace), which the compiler lists because they are
-  exhaustive; most of those in checks are a check's own wording for each engine, which stays with the check.
-- **Splitting `culprit-core`** (a `culprit-sql` or plan crate) for build time: measured in November 2026, a body edit in
-  core rebuilds all 11 crates in 12.6 s against 5.0 s for the same edit in checks. Only modules no provider uses could
-  move after core and save that difference, and those (plan diff and compare, digest, verification) took under a tenth
-  of core's recent edits; the busiest (insights, engines, redact, sql, the model) are read by the providers' own plan
-  parsers and collectors, and a crate before core still rebuilds everything after it.
-
-What the chosen shape costs: the snapshot model grows with each engine's own fields (they stay optional, `None` when
-an engine doesn't keep them), checks are compiled in rather than dropped in, and a new engine is real work (a provider
-crate and an `EngineSpec`). In exchange, every finding comes from one read of each source, passes the same evidence
-rules, and is reproducible offline from a saved scan.
+The current split keeps portable plans independently usable in WASM and keeps native capture in the
+provider. The earlier core monolith took 12.6 s to rebuild after a body edit compared with 5.0 s for
+a checks edit (November 2026). These are historical timings. See the [extension proof](#extension-proof)
+for the current source and manifest measurements.
 
 ## Testing
 

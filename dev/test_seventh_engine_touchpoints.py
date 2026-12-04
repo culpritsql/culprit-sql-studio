@@ -1,0 +1,185 @@
+"""Run the portable owner touchpoint proof without compiling or modifying a checkout."""
+
+import hashlib
+import json
+from pathlib import Path
+import runpy
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+import tomllib
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[1]
+GENERATOR = ROOT / "dev/engine-roster.py"
+ROSTER = Path("crates/culprit-portable-roster")
+MANIFEST = ROSTER / "engines.toml"
+OWNER = Path("crates/engines/fixture-seventh/portable")
+GENERATED_RUST_AND_CARGO = {ROSTER / path for path in ("Cargo.toml", "src/entries.rs", "src/plan_entries.rs")}
+GENERATED_TS = {"Engine.ts", "SqlSyntax.ts", "DatabaseProduct.ts", "AnyNativePlan.ts", "PlanFormat.ts"}
+
+
+def changed_files(before, after):
+    return {path for path in before.keys() | after.keys() if before.get(path) != after.get(path)}
+
+
+def snapshot(root):
+    return {
+        path.relative_to(root): hashlib.sha256(path.read_bytes()).digest()
+        for path in root.rglob("*")
+        if path.is_file()
+    }
+
+
+def copy_inputs(scratch):
+    paths = subprocess.check_output(
+        ["git", "ls-files", "-z", "--", "crates", "app/src", "tests"], cwd=ROOT
+    ).decode().split("\0")
+    for relative in map(Path, filter(None, paths)):
+        if relative != MANIFEST and relative.suffix not in {".rs", ".toml", ".ts", ".tsx", ".js", ".jsx", ".css"}:
+            continue
+        source = ROOT / relative
+        target = scratch / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, target)
+
+
+def generate(scratch, mode):
+    return subprocess.run(
+        [sys.executable, "-B", str(GENERATOR), mode, "--root", str(scratch)],
+        check=True, capture_output=True, text=True,
+    )
+
+
+def append_owner(manifest, priority, rank):
+    with manifest.open("a", encoding="utf-8") as file:
+        file.write(f"""
+[[engines]]
+package = "culprit-fixture-seventh-portable"
+path = "{OWNER.as_posix()}"
+tag = "fixture-seventh"
+presentation_rank = {rank}
+comparison_rank = {rank}
+sql_syntax = "fixture-seventh"
+products = ["fixture-db"]
+native_plan_facts = "FixtureSeventhPlanFacts"
+plan_codecs = [{{ tag = "fixture-plan", priority = {priority} }}]
+deadlock_codecs = []
+event_formats = []
+""")
+
+
+def authored_changes(before, after):
+    return changed_files(before, after) - GENERATED_RUST_AND_CARGO
+
+
+class SeventhEngineTouchpoints(unittest.TestCase):
+    def test_owner_registration_requires_no_generic_source_edits(self):
+        generator = runpy.run_path(str(GENERATOR))
+        with tempfile.TemporaryDirectory(prefix="culprit-seventh-engine-") as directory:
+            scratch = Path(directory)
+            copy_inputs(scratch)
+            manifest_path = scratch / MANIFEST
+            # Normalize both sides with the same generator so prior checked-in drift cannot mask changes.
+            generate(scratch, "--write")
+            manifest = tomllib.loads(manifest_path.read_text(encoding="utf-8"))
+            before = snapshot(scratch)
+            before_ts = generator["typescript_preview"](generator["parse_manifest"](manifest))
+
+            ranks = len(manifest["engines"])
+            priority = 1 + max(codec["priority"] for owner in manifest["engines"] for codec in owner["plan_codecs"])
+            append_owner(manifest_path, priority, ranks)
+            # Generator inputs describe the owner but never read its implementation. The executable fixture lives in tests/.
+            owned_files = {OWNER / "Cargo.toml", OWNER / "src/lib.rs"}
+            for file in owned_files:
+                path = scratch / file
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b"")
+            self.assertEqual(authored_changes(before, snapshot(scratch)), {MANIFEST, *owned_files})
+
+            generate(scratch, "--write")
+            generate(scratch, "--check")
+            after = snapshot(scratch)
+            self.assertEqual(changed_files(before, after), {MANIFEST, *owned_files, *GENERATED_RUST_AND_CARGO})
+            self.assertEqual(authored_changes(before, after), {MANIFEST, *owned_files})
+            self.assertIn(b"owner_fixture_seventh::ID", (scratch / ROSTER / "src/entries.rs").read_bytes())
+            self.assertIn(b"fixture-plan", (scratch / ROSTER / "src/plan_entries.rs").read_bytes())
+            self.assertIn(b"culprit-fixture-seventh-portable", (scratch / ROSTER / "Cargo.toml").read_bytes())
+
+            manifest = generator["parse_manifest"](tomllib.loads(manifest_path.read_text(encoding="utf-8")))
+            after_ts = generator["typescript_preview"](manifest)
+            self.assertEqual(changed_files(before_ts, after_ts), GENERATED_TS)
+            for name, tag in [
+                ("Engine.ts", b'"fixture-seventh"'),
+                ("SqlSyntax.ts", b'"fixture-seventh"'),
+                ("DatabaseProduct.ts", b'"fixture-db"'),
+                ("AnyNativePlan.ts", b'"engine": "fixture-seventh", "facts": FixtureSeventhPlanFacts'),
+                ("PlanFormat.ts", b'"fixture-plan"'),
+            ]:
+                self.assertIn(tag, after_ts[name])
+
+            # A handwritten engine arm in a generic file must show up as an additional authored touchpoint.
+            generic_path = Path("crates/culprit-plans/src/lib.rs")
+            generic = scratch / generic_path
+            generic.write_bytes(generic.read_bytes() + b"\n// Unwanted generic owner branch\n")
+            self.assertEqual(authored_changes(after, snapshot(scratch)), {generic_path})
+
+    def test_duplicate_owner_tag_is_refused_before_writing_generated_files(self):
+        with tempfile.TemporaryDirectory(prefix="culprit-duplicate-engine-") as directory:
+            scratch = Path(directory)
+            path = scratch / MANIFEST
+            path.parent.mkdir(parents=True)
+            data = (ROOT / MANIFEST).read_text(encoding="utf-8")
+            first = data.split("[[engines]]", 2)[1]
+            path.write_text(f"{data}\n[[engines]]{first}", encoding="utf-8")
+            with self.assertRaises(subprocess.CalledProcessError) as refusal:
+                generate(scratch, "--write")
+            self.assertIn("duplicate engine tag", refusal.exception.stderr)
+            self.assertEqual(set(snapshot(scratch)), {MANIFEST})
+
+
+def write_harness():
+    """Place the external Rust test in a scratch Cargo package without modifying the workspace."""
+    directory = ROOT / "target/tmp-builder/seventh-engine-proof"
+    path = directory / "Cargo.toml"
+    test = ROOT / "tests/seventh_engine_proof.rs"
+    crate = ROOT / "crates"
+    shared = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))["workspace"]["dependencies"]
+    serde_version = json.dumps(shared["serde"]["version"])
+    json_version = json.dumps(shared["serde_json"]["version"])
+    directory.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"""[workspace]
+
+[package]
+name = "culprit-seventh-engine-proof"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[[test]]
+name = "seventh_engine_proof"
+path = {json.dumps(str(test))}
+
+[features]
+typed-evidence = ["dep:culprit-protocol", "dep:culprit-check-kit"]
+
+[dependencies]
+culprit-model = {{ path = {json.dumps(str(crate / "culprit-model"))}, default-features = false }}
+culprit-plans = {{ path = {json.dumps(str(crate / "culprit-plans"))}, default-features = false }}
+culprit-portable-roster = {{ path = {json.dumps(str(crate / "culprit-portable-roster"))}, default-features = false, features = ["plan-codecs"] }}
+culprit-protocol = {{ path = {json.dumps(str(crate / "culprit-protocol"))}, optional = true }}
+culprit-check-kit = {{ path = {json.dumps(str(crate / "culprit-check-kit"))}, optional = true }}
+serde = {{ version = {serde_version}, features = ["derive"] }}
+serde_json = {json_version}
+""", encoding="utf-8")
+    print(shlex.join(["cargo", "test", "--offline", "--manifest-path", str(path), "--features", "typed-evidence"]))
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] == ["--write-harness"]:
+        write_harness()
+    else:
+        unittest.main()
