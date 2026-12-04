@@ -200,6 +200,10 @@ mod tests {
             panic!("comparison must not open live view")
         }
 
+        async fn run(&self, _: &str, _: usize) -> Result<culprit_core::ResultSet> {
+            panic!("comparison must not run a statement")
+        }
+
         async fn explain(&self, _: &str, _: culprit_core::ExplainMode) -> Result<Plan> {
             self.0.explained.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             plans::parse_plan(r#"{"Plan":{"Node Type":"Index Scan","Relation Name":"orders","Total Cost":17}}"#)
