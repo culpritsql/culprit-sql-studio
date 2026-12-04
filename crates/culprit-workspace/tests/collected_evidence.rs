@@ -107,7 +107,10 @@ fn recorded() -> (Snapshot, CollectionDescription, Vec<TelemetryRecord>) {
             context: Default::default(),
             context_available: false,
             source_text_bytes: Some(query.text.len().to_string()),
-            sql: DefinitionPayload::sql(&query.text, source.target.engine()),
+            sql: DefinitionPayload::sql_with_grammar(
+                &query.text,
+                crate::fixture_admission::fixture_engine(source.target.engine()).grammar(),
+            ),
         }));
         let mut duration =
             RuntimeMetric::average(RuntimeMetricKey::Duration, RuntimeMetricUnit::Milliseconds, query.mean_time_ms);

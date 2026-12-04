@@ -912,7 +912,8 @@ impl Connections<'_> {
     /// Replace the `rds` placeholder in certificate-authority options with the bundled RDS authorities on disk.
     #[cfg(test)]
     fn materialize_certificates(&self, spec: &mut ConnectionSpec) -> Result<()> {
-        let security = security_for_route(spec, None);
+        let owner = spec.engine.map(crate::fixture_admission::fixture_engine);
+        let security = security_for_route(spec, owner);
         self.materialize_certificates_with_security(spec, security.as_ref())
     }
 
@@ -1575,8 +1576,7 @@ impl crate::Workspace {
     }
 
     pub fn parse_connection_in(&self, input: &str, engine: Option<Engine>, via_ssh: bool) -> Result<ParsedConnection> {
-        let (spec, engine) = connstr::parse_as_in(input, engine, self.roster())?;
-        parsed_connection(spec, engine, via_ssh)
+        parse_connection_for_roster(input, engine, via_ssh, self.roster())
     }
 
     pub fn validate_connection_draft_in(&self, draft: &NewConnection) -> Result<()> {
@@ -1766,6 +1766,16 @@ pub(crate) fn parse_connection(input: &str, engine: Option<Engine>, via_ssh: boo
     parsed_connection(spec, None, via_ssh)
 }
 
+pub(crate) fn parse_connection_for_roster(
+    input: &str,
+    engine: Option<Engine>,
+    via_ssh: bool,
+    roster: &Roster,
+) -> Result<ParsedConnection> {
+    let (spec, engine) = connstr::parse_as_in(input, engine, roster)?;
+    parsed_connection(spec, engine, via_ssh)
+}
+
 fn parsed_connection(spec: ConnectionSpec, engine: Option<ResolvedEngine>, via_ssh: bool) -> Result<ParsedConnection> {
     let security = security_for_route(&spec, engine);
     if let Some(security) = &security {
@@ -1927,7 +1937,7 @@ mod tests {
     mod passwords;
 
     use super::*;
-    use crate::Workspace;
+    use crate::{Workspace, fixture_admission::fixture_roster};
 
     #[test]
     fn scoped_paste_preserves_tls_and_admits_after_structural_validation() {
@@ -1935,13 +1945,13 @@ mod tests {
         let scoped = Workspace::open_in(home.path(), std::sync::Arc::new(Roster::new([Engine::Postgres]).unwrap()));
         let input = "postgres://reader@db.example/orders?sslmode=verify-full";
         let scoped_preview = scoped.parse_connection_in(input, None, false).unwrap();
-        let raw_preview = parse_connection(input, None, false).unwrap();
+        let raw_preview = parse_connection_for_roster(input, None, false, fixture_roster()).unwrap();
         assert_eq!(serde_json::to_value(scoped_preview).unwrap(), serde_json::to_value(raw_preview).unwrap());
 
         let malformed = "mssql://reader@db.example:wrong/orders?encrypt=st_rict";
         assert_eq!(
             scoped.parse_connection_in(malformed, None, false).unwrap_err().message,
-            parse_connection(malformed, None, false).unwrap_err().message,
+            parse_connection_for_roster(malformed, None, false, fixture_roster()).unwrap_err().message,
         );
         let excluded = "mssql://reader@db.example/orders?encrypt=st_rict";
         let refusal = scoped.roster().require(&Engine::Mssql).unwrap_err();
@@ -2081,16 +2091,19 @@ mod tests {
     fn ssh_loopback_defaults_are_remote_and_never_inferred_from_passwords() {
         for host in ["localhost", "127.0.0.1", "[::1]"] {
             let input = format!("postgres://reader@{host}/shop");
-            let direct = parse_connection(&input, None, false).unwrap();
+            let direct = parse_connection_for_roster(&input, None, false, fixture_roster()).unwrap();
             assert_eq!(direct.environment, Environment::Local);
             assert_eq!(direct.suggested_name, "shop-local");
-            let tunneled = parse_connection(&input, None, true).unwrap();
+            let tunneled = parse_connection_for_roster(&input, None, true, fixture_roster()).unwrap();
             assert_eq!(tunneled.environment, Environment::Production);
             assert_eq!(tunneled.suggested_name, "shop");
-            let staging = parse_connection(&format!("{input}_staging"), None, true).unwrap();
+            let staging =
+                parse_connection_for_roster(&format!("{input}_staging"), None, true, fixture_roster()).unwrap();
             assert_eq!(staging.environment, Environment::Staging);
         }
-        let parsed = parse_connection("postgres://reader:production@db.example/shop", None, false).unwrap();
+        let parsed =
+            parse_connection_for_roster("postgres://reader:production@db.example/shop", None, false, fixture_roster())
+                .unwrap();
         assert_eq!(parsed.environment, Environment::Development);
     }
 
@@ -2173,7 +2186,9 @@ mod tests {
 
     #[test]
     fn a_sqlite_file_is_named_after_itself_or_its_project() {
-        let name = |path: &str| parse_connection(path, Some(Engine::Sqlite), false).unwrap().suggested_name;
+        let name = |path: &str| {
+            parse_connection_for_roster(path, Some(Engine::Sqlite), false, fixture_roster()).unwrap().suggested_name
+        };
         assert_eq!(name("/Users/me/code/shop/db/production.sqlite3"), "shop-production");
         assert_eq!(name("/Users/me/Downloads/Chinook.db"), "chinook");
         assert_eq!(name("~/code/blog/instance/app.db"), "blog-app");

@@ -426,7 +426,12 @@ mod tests {
         let (baseline, recent) = default_scan_periods(&history).unwrap();
         let data = from_scans(&history, &baseline, &recent);
         assert!((data.baseline_coverage - 1.0).abs() < 1e-9);
-        let changes = culprit_core::changes::compare("shop", Engine::Postgres, data, &CompareOptions::default());
+        let changes = culprit_core::changes::compare_in(
+            "shop",
+            crate::fixture_admission::fixture_engine(Engine::Postgres),
+            data,
+            &CompareOptions::default(),
+        );
         let a = changes.queries.iter().find(|q| q.query_id == "a").unwrap();
         assert_eq!(a.status, ChangeStatus::Regressed, "2 ms → 20 ms per run");
         let switch = a.plan_switch.as_ref().expect("the captured plan changed");
@@ -467,7 +472,12 @@ mod tests {
         let data = from_scans(&history, &baseline, &recent);
         let n = data.queries.iter().find(|q| q.query_id == "n").expect("n ran recently");
         assert_eq!(n.untracked, None, "first seen after the baseline: new, not untracked");
-        let changes = culprit_core::changes::compare("shop", Engine::Postgres, data, &CompareOptions::default());
+        let changes = culprit_core::changes::compare_in(
+            "shop",
+            crate::fixture_admission::fixture_engine(Engine::Postgres),
+            data,
+            &CompareOptions::default(),
+        );
         let status = changes.queries.iter().find(|q| q.query_id == "n").map(|q| q.status);
         assert_eq!(status, Some(ChangeStatus::New));
     }
@@ -581,7 +591,12 @@ mod tests {
         let p = Period { start: "2026-10-11T00:00:00Z".into(), end: "2026-10-11T06:00:00Z".into() };
         let data = from_scans(&history, &p, &p);
         assert!(data.unavailable.as_deref().is_some_and(|w| w.contains("at least three scans")));
-        let changes = culprit_core::changes::compare("shop", Engine::Postgres, data, &CompareOptions::default());
+        let changes = culprit_core::changes::compare_in(
+            "shop",
+            crate::fixture_admission::fixture_engine(Engine::Postgres),
+            data,
+            &CompareOptions::default(),
+        );
         assert!(changes.summary.starts_with("Can't compare yet."), "{}", changes.summary);
         assert!(!changes.summary.contains("No queries ran"));
     }
@@ -608,7 +623,12 @@ mod tests {
         assert_eq!(data.population, Some(NativeIdentity::new("7")));
         assert_eq!(data.baseline_total.executions, 150.0);
         assert_eq!(data.recent_total.executions, 400.0);
-        let changes = culprit_core::changes::compare("shop", Engine::Postgres, data, &CompareOptions::default());
+        let changes = culprit_core::changes::compare_in(
+            "shop",
+            crate::fixture_admission::fixture_engine(Engine::Postgres),
+            data,
+            &CompareOptions::default(),
+        );
         assert_eq!(changes.population, Some(NativeIdentity::new("7")));
         assert_eq!(changes.queries.len(), 1);
     }

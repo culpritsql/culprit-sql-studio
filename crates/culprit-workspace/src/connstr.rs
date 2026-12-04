@@ -582,7 +582,14 @@ pub(crate) fn describe_in(spec: &ConnectionSpec, file: bool) -> String {
 }
 
 #[cfg(test)]
+fn parse_fixture(input: &str) -> Result<ConnectionSpec> {
+    parse_as_in(input, None, crate::fixture_admission::fixture_roster()).map(|(spec, _)| spec)
+}
+
+#[cfg(test)]
 mod tests {
+    use crate::fixture_admission::fixture_roster;
+
     use super::*;
 
     #[cfg(feature = "clickhouse")]
@@ -649,7 +656,8 @@ mod tests {
         ] {
             let spec = parse_as_in(input, picked, &roster).unwrap().0;
             assert_eq!(spec.password.as_ref().map(culprit_core::Secret::expose_secret), Some(password));
-            let preview = crate::connection::parse_connection(input, picked, false).unwrap();
+            let preview =
+                crate::connection::parse_connection_for_roster(input, picked, false, fixture_roster()).unwrap();
             assert!(preview.has_password);
             let shown = serde_json::to_string(&preview).unwrap();
             assert!(!shown.contains("credential_owned_42"));
@@ -687,12 +695,12 @@ mod tests {
     #[test]
     fn property_values_preserve_quoted_names_and_both_native_separator_grammars() {
         let postgres =
-            parse("host='db.example' user='app user' dbname='shop;scope password=public_name' password='credential_owned_42' ").unwrap();
+            parse_fixture("host='db.example' user='app user' dbname='shop;scope password=public_name' password='credential_owned_42' ").unwrap();
         assert_eq!(postgres.engine, Some(Engine::Postgres));
         assert_eq!(postgres.host, "db.example");
         assert_eq!(postgres.user.as_deref(), Some("app user"));
         assert_eq!(postgres.database.as_deref(), Some("shop;scope password=public_name"));
-        let ado = parse("Data Source='db.example,1433';Initial Catalog='shop;scope password=public_name';User ID='app user';Password='credential_owned_42';").unwrap();
+        let ado = parse_fixture("Data Source='db.example,1433';Initial Catalog='shop;scope password=public_name';User ID='app user';Password='credential_owned_42';").unwrap();
         assert_eq!(ado.engine, Some(Engine::Mssql));
         assert_eq!(ado.host, "db.example");
         assert_eq!(ado.port, Some(1433));
@@ -714,7 +722,7 @@ mod tests {
             ("'my;data=store'", "my;data=store"),
         ] {
             let input = format!("host=db dbname={value} user=app password=credential_owned_42");
-            let spec = parse(&input).unwrap();
+            let spec = parse_fixture(&input).unwrap();
             assert_eq!(spec.database.as_deref(), Some(expected));
             assert_eq!(spec.host, "db");
             assert_eq!(spec.user.as_deref(), Some("app"));
@@ -748,7 +756,8 @@ mod tests {
                 Some(Engine::Sqlite),
                 Some(Engine::Yugabyte),
             ] {
-                let error = crate::connection::parse_connection(input, picked, false).unwrap_err();
+                let error =
+                    crate::connection::parse_connection_for_roster(input, picked, false, fixture_roster()).unwrap_err();
                 assert_eq!(error.message, t!("engine.connstr.invalid_properties"));
                 assert!(!serde_json::to_string(&error).unwrap().contains("credential_owned_42"));
             }
@@ -759,17 +768,17 @@ mod tests {
 
     #[test]
     fn sqlite_files() {
-        let s = parse("sqlite:///Users/me/app.db").unwrap();
+        let s = parse_fixture("sqlite:///Users/me/app.db").unwrap();
         assert_eq!((s.engine, s.database.as_deref()), (Some(Engine::Sqlite), Some("/Users/me/app.db")));
-        assert_eq!(parse("./data/app.sqlite3").unwrap().engine, Some(Engine::Sqlite));
+        assert_eq!(parse_fixture("./data/app.sqlite3").unwrap().engine, Some(Engine::Sqlite));
         // DBeaver and DataGrip write the JDBC form.
-        assert_eq!(parse("jdbc:sqlite:/data/app.db").unwrap().database.as_deref(), Some("/data/app.db"));
+        assert_eq!(parse_fixture("jdbc:sqlite:/data/app.db").unwrap().database.as_deref(), Some("/data/app.db"));
         // Any name, when the person says it's SQLite.
         assert_eq!(parse_sqlite("db/production").unwrap().database.as_deref(), Some("db/production"));
-        assert_eq!(parse("~/shop.db").unwrap().database.as_deref(), Some("~/shop.db"));
-        assert_eq!(describe(&parse("sqlite:app.db").unwrap()), "app.db");
+        assert_eq!(parse_fixture("~/shop.db").unwrap().database.as_deref(), Some("~/shop.db"));
+        assert_eq!(describe(&parse_fixture("sqlite:app.db").unwrap()), "app.db");
         // A host that happens to end in .db is still a host when it has a port or a scheme.
-        assert_ne!(parse("postgres://reports.db:5432/x").unwrap().engine, Some(Engine::Sqlite));
+        assert_ne!(parse_fixture("postgres://reports.db:5432/x").unwrap().engine, Some(Engine::Sqlite));
     }
 
     #[test]
@@ -789,7 +798,9 @@ mod tests {
                         Some(password.as_str())
                     );
                     assert!(!describe(&spec).contains(&password));
-                    let preview = crate::connection::parse_connection(&input, picked, false).unwrap();
+                    let preview =
+                        crate::connection::parse_connection_for_roster(&input, picked, false, fixture_roster())
+                            .unwrap();
                     assert!(preview.has_password);
                     assert!(!serde_json::to_string(&preview).unwrap().contains(&password));
                 }
@@ -827,7 +838,7 @@ mod tests {
             "C:\\data\\user=tenant.db",
             "\\\\server\\files\\user=tenant.db",
         ] {
-            let spec = parse(path).unwrap();
+            let spec = parse_fixture(path).unwrap();
             assert_eq!(spec.engine, Some(Engine::Sqlite));
             assert_eq!(spec.database.as_deref(), Some(path));
         }
@@ -889,7 +900,7 @@ mod tests {
 
     #[test]
     fn postgres_url() {
-        let s = parse("postgres://app:p%40ss@db.example.com:6432/orders?sslmode=require").unwrap();
+        let s = parse_fixture("postgres://app:p%40ss@db.example.com:6432/orders?sslmode=require").unwrap();
         assert_eq!(s.engine, Some(Engine::Postgres));
         assert_eq!(s.host, "db.example.com");
         assert_eq!(s.port, Some(6432));
@@ -901,7 +912,7 @@ mod tests {
 
     #[test]
     fn ado_azure_with_entra() {
-        let s = parse("Server=tcp:shop-staging.database.windows.net,1433;Initial Catalog=shop;Authentication=Active Directory Default;Encrypt=True").unwrap();
+        let s = parse_fixture("Server=tcp:shop-staging.database.windows.net,1433;Initial Catalog=shop;Authentication=Active Directory Default;Encrypt=True").unwrap();
         assert_eq!(s.engine, Some(Engine::Mssql));
         assert_eq!(s.host, "shop-staging.database.windows.net");
         assert_eq!(s.port, Some(1433));
@@ -912,64 +923,67 @@ mod tests {
 
     #[test]
     fn mssql_url_and_jdbc() {
-        let s = parse("mssql://sa:secret@127.0.0.1:14333/shop?encrypt=false&trustServerCertificate=true").unwrap();
+        let s =
+            parse_fixture("mssql://sa:secret@127.0.0.1:14333/shop?encrypt=false&trustServerCertificate=true").unwrap();
         assert_eq!(s.engine, Some(Engine::Mssql));
         assert_eq!(s.flag("trustServerCertificate"), Some(true));
         assert_eq!(s.flag("encrypt"), Some(false));
-        let j = parse("jdbc:sqlserver://host:1433;databaseName=app;encrypt=true").unwrap();
+        let j = parse_fixture("jdbc:sqlserver://host:1433;databaseName=app;encrypt=true").unwrap();
         assert_eq!(j.database.as_deref(), Some("app"));
         assert_eq!(j.port, Some(1433));
     }
 
     #[test]
     fn libpq_and_bare() {
-        let s = parse("host=localhost port=5432 dbname=app user=me sslmode=disable").unwrap();
+        let s = parse_fixture("host=localhost port=5432 dbname=app user=me sslmode=disable").unwrap();
         assert_eq!(s.engine, Some(Engine::Postgres));
         assert_eq!(s.database.as_deref(), Some("app"));
-        let b = parse("myserver.database.windows.net/shop").unwrap();
+        let b = parse_fixture("myserver.database.windows.net/shop").unwrap();
         assert_eq!(b.engine, Some(Engine::Mssql));
         assert_eq!(b.auth, AuthKind::Entra);
-        assert!(parse("").is_err());
+        assert!(parse_fixture("").is_err());
     }
 
     #[test]
     fn percent_signs_before_multibyte_characters_never_panic() {
-        let s = parse("postgres://app:p%aé%20x@h:5432/db").unwrap();
+        let s = parse_fixture("postgres://app:p%aé%20x@h:5432/db").unwrap();
         assert_eq!(s.password.as_ref().map(culprit_core::Secret::expose_secret), Some("p%aé x"));
     }
 
     #[test]
     fn mysql_urls() {
-        let s = parse("mysql://app:secret@db.example.com:3307/shop?ssl-mode=REQUIRED").unwrap();
+        let s = parse_fixture("mysql://app:secret@db.example.com:3307/shop?ssl-mode=REQUIRED").unwrap();
         assert_eq!(s.engine, Some(Engine::Mysql));
         assert_eq!(s.port, Some(3307));
         assert_eq!(s.database.as_deref(), Some("shop"));
-        assert_eq!(parse("db.example.com:3306/shop").unwrap().engine, Some(Engine::Mysql));
+        assert_eq!(parse_fixture("db.example.com:3306/shop").unwrap().engine, Some(Engine::Mysql));
     }
 
     #[test]
     fn sql_server_certificate_options_survive_pasted_urls() {
-        let spec = parse("mssql://reader@db.example/orders?encrypt=strict&trustServerCertificateCA=%2Ftmp%2Fcompany.pem&hostNameInCertificate=db.internal").unwrap();
+        let spec = parse_fixture("mssql://reader@db.example/orders?encrypt=strict&trustServerCertificateCA=%2Ftmp%2Fcompany.pem&hostNameInCertificate=db.internal").unwrap();
         assert_eq!(spec.option("trustServerCertificateCA"), Some("/tmp/company.pem"));
         assert_eq!(spec.option("hostNameInCertificate"), Some("db.internal"));
-        let security = culprit_core::connection_security(&spec).unwrap();
+        let owner = fixture_roster().require(&spec.engine.unwrap()).unwrap();
+        let security = culprit_core::ResolvedConnection::open(&spec, owner).unwrap().connection_security().unwrap();
         assert_eq!(security.settings.ca_certificate.as_deref(), Some("/tmp/company.pem"));
         assert_eq!(security.settings.certificate_hostname.as_deref(), Some("db.internal"));
     }
 
     #[test]
     fn tls_options_survive_any_spelling() {
-        let s = parse("mysql://app@db.example.com/shop?ssl-mode=DISABLED&ssl-ca=/etc/ca.pem").unwrap();
+        let s = parse_fixture("mysql://app@db.example.com/shop?ssl-mode=DISABLED&ssl-ca=/etc/ca.pem").unwrap();
         assert_eq!(s.option("sslmode"), Some("DISABLED"));
         assert_eq!(s.option("sslrootcert"), Some("/etc/ca.pem"));
-        let p = parse("postgres://app@db.example.com/shop?sslmode=verify-full&sslrootcert=/etc/ca.pem").unwrap();
+        let p =
+            parse_fixture("postgres://app@db.example.com/shop?sslmode=verify-full&sslrootcert=/etc/ca.pem").unwrap();
         assert_eq!(p.option("sslmode"), Some("verify-full"));
         assert_eq!(p.option("sslrootcert"), Some("/etc/ca.pem"));
     }
 
     #[test]
     fn describe_hides_password() {
-        let s = parse("postgres://app:secret@h:5432/db").unwrap();
+        let s = parse_fixture("postgres://app:secret@h:5432/db").unwrap();
         assert_eq!(describe(&s), "app@h:5432/db");
     }
 
@@ -997,7 +1011,7 @@ mod tests {
     // What a person reads when the text isn't a connection, word for word: its messages come from locales/en.json.
     #[test]
     fn a_text_that_is_not_a_connection_says_why_in_english() {
-        let said = |input: &str| parse(input).err().expect("connection refused").message;
+        let said = |input: &str| parse_fixture(input).err().expect("connection refused").message;
         assert_eq!(said("  "), "Paste a connection string or a host name");
         assert_eq!(said("sqlite:"), "A SQLite connection needs the database file's path");
         assert_eq!(said("[::1"), "Unclosed IPv6 address");
@@ -1025,7 +1039,7 @@ mod credential_boundaries {
                 let error = result.err().expect("credentials must never become part of the database path");
                 assert_eq!(error.message, t!("engine.connstr.sqlite_path"));
             }
-            let error = parse(input).err().expect("explicit SQLite formats must refuse credentials");
+            let error = parse_fixture(input).err().expect("explicit SQLite formats must refuse credentials");
             assert!(!serde_json::to_string(&error).unwrap().contains("example-password"));
         }
     }
@@ -1050,7 +1064,7 @@ mod credential_boundaries {
             ("file:team@local/shop.db", "team@local/shop.db"),
         ] {
             for result in [
-                parse(input),
+                parse_fixture(input),
                 parse_as_in(input, Some(Engine::Sqlite), &roster).map(|(spec, _)| spec),
                 parse_sqlite(input),
             ] {
@@ -1067,7 +1081,7 @@ mod credential_boundaries {
             "jdbc:mysql://address=(host=db.invalid)(port=3306)(user=reader)(password=example-password)/shop",
             "jdbc:mysql://(host=db.invalid,port=3306,user=reader,password=example-password)/shop",
         ] {
-            let error = parse(input).err().expect("unsupported authority must never become a host");
+            let error = parse_fixture(input).err().expect("unsupported authority must never become a host");
             assert_eq!(error.message, t!("engine.connstr.invalid_url"));
         }
     }
@@ -1089,7 +1103,7 @@ mod credential_boundaries {
                 parse_as_in(input, Some(Engine::Postgres), &roster).err().expect("unsupported layout must fail");
             assert_eq!(error.message, t!("engine.connstr.invalid_url"));
         }
-        let error = parse("db.invalid:example-password").err().expect("invalid port must fail");
+        let error = parse_fixture("db.invalid:example-password").err().expect("invalid port must fail");
         assert_eq!(error.message, t!("engine.connstr.bad_port"));
     }
 }

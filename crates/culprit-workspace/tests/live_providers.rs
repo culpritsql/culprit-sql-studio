@@ -484,7 +484,7 @@ async fn live_registered_provider_collects_and_degrades_without_changing_data() 
     let engine = spec.engine.unwrap();
     let provider = culprit_workspace::registry::provider(&spec).unwrap();
     let schema = configured("CULPRIT_SMOKE_SCHEMA");
-    let table = engine.dialect().qualified(&[&schema, "smoke_rows"]);
+    let table = crate::fixture_admission::fixture_engine(engine).spec().dialect().qualified(&[&schema, "smoke_rows"]);
     let rows_sql = format!("SELECT id, value FROM {table} ORDER BY id");
     let before = provider.run(&rows_sql, 101).await.unwrap();
     assert_eq!(before.rows.len(), 100);
@@ -661,10 +661,13 @@ async fn live_measured_plan_reports_confirmed_protection_without_changing_data()
     let spec = connection();
     let engine = spec.engine.unwrap();
     let provider = culprit_workspace::registry::provider(&spec).unwrap();
-    let table = engine.dialect().qualified(&[&configured("CULPRIT_SMOKE_SCHEMA"), "smoke_rows"]);
+    let table = crate::fixture_admission::fixture_engine(engine)
+        .spec()
+        .dialect()
+        .qualified(&[&configured("CULPRIT_SMOKE_SCHEMA"), "smoke_rows"]);
     let sql = format!("SELECT id, value FROM {table} WHERE id = 42");
     let before = provider.run(&sql, 2).await.unwrap();
-    if !engine.abilities().measures_runs {
+    if !crate::fixture_admission::fixture_engine(engine).spec().abilities().measures_runs {
         assert!(provider.explain(&sql, ExplainMode::Analyze).await.is_err());
         return;
     }

@@ -111,8 +111,3 @@ pub(crate) fn normalize_in(mut ssh: SshConfig, profile: &Profile) -> Result<SshC
         .transpose()?;
     Ok(ssh)
 }
-
-#[cfg(test)]
-pub(crate) fn normalize(ssh: SshConfig, engine: culprit_core::Engine) -> Result<SshConfig> {
-    normalize_in(ssh, engine.spec())
-}

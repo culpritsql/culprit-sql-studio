@@ -151,7 +151,21 @@ pub(super) fn events_traced(
             let prior = ids.get(i.checked_sub(1)?)?;
             reports::load_snapshot_for_history(&dir.join(format!("{prior}.json")), roster).ok()
         });
-        let events = diff(before.as_ref(), &scan, recorded);
+        let events = match roster {
+            Some(roster) => {
+                let Ok(engine) = roster.require(&scan.server.engine) else {
+                    previous = None;
+                    continue;
+                };
+                culprit_checks::history_diff::diff_in(
+                    before.as_ref(),
+                    &scan,
+                    recorded,
+                    culprit_core::EngineAccess::admitted(engine),
+                )
+            }
+            None => diff(before.as_ref(), &scan, recorded),
+        };
         let references = event_inputs(&scan, before.as_ref());
         if current.is_none_or(|s| references.iter().all(|r| reference_matches(r, s, end))) {
             inputs.extend(references);

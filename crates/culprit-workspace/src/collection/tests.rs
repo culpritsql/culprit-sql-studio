@@ -73,9 +73,9 @@ async fn retained_parent_for_route(
     if let Some(member) = member {
         source.partition = SourcePartition::InstanceLocal { member: Some(member), epoch: snapshot.epoch.clone() };
     }
-    let mut observation = activity_observation(DefinitionPayload::sql(
+    let mut observation = activity_observation(DefinitionPayload::sql_with_grammar(
         "SELECT payload FROM dbo.orders WHERE tenant_id=9264",
-        Engine::Mssql,
+        crate::fixture_admission::fixture_engine(Engine::Mssql).grammar(),
     ));
     let resource = ObservedWaitResource { kind: WaitResourceKind::MemoryPage, native: NativeIdentity::new("7:1:4144") };
     observation.wait = Some(ActivityWait {

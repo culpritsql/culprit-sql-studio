@@ -16,7 +16,10 @@ async fn long_sql() -> (Fixture, WarehouseArtifactQuery, String) {
             _ => None,
         })
         .unwrap();
-    definition.sql = DefinitionPayload::sql(&sql, source.target.engine());
+    definition.sql = DefinitionPayload::sql_with_grammar(
+        &sql,
+        crate::fixture_admission::fixture_engine(source.target.engine()).grammar(),
+    );
     let DefinitionPayload::Available { text, sha256, .. } = &definition.sql else { panic!() };
     assert!(text.len() > 1024, "the actual1024-byte public preview must be insufficient");
     let expected = text.clone();

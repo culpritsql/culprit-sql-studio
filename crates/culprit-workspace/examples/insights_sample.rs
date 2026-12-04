@@ -12,13 +12,22 @@ fn generate() -> Result<(), Box<dyn std::error::Error>> {
         std::fs::read_dir(&fixtures)?.map(|entry| entry.map(|entry| entry.path())).collect::<Result<Vec<_>, _>>()?;
     paths.retain(|path| path.file_name().is_some_and(|name| name.to_string_lossy().ends_with(".report.json")));
     paths.sort();
+    let roster = culprit_core::builtin_roster();
+    let plans = culprit_plans::admission::PlanRoster::new(&roster, &[]);
     let mut insights = BTreeMap::new();
     for path in paths {
-        let report = culprit_workspace::reading::open(&path)?;
+        let report = culprit_workspace::reading::open_in(&path, &roster)?;
+        let report_owner = roster.require(&report.snapshot.server.engine)?;
         let mut queries = BTreeMap::new();
         for query in report.snapshot.workload.iter().flat_map(|workload| &workload.queries) {
             if let Some(plan) = &query.plan {
-                let set = culprit_checks::query_plan_insights(&report.snapshot, query, plan);
+                let view = plans.open(plan).map_err(culprit_core::Error::from)?;
+                let set = culprit_checks::query_plan_insights_in(
+                    &report.snapshot,
+                    query,
+                    culprit_plans::insights::PlanInput::Resolved(view),
+                    Some(culprit_core::EngineAccess::admitted(report_owner)),
+                );
                 queries.insert(query.id.clone(), serde_json::to_value(set)?);
             }
         }

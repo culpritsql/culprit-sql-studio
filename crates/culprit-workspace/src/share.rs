@@ -205,7 +205,9 @@ impl Workspace {
         name_b: &str,
         sources: [Option<&PlanComparisonSource>; 2],
     ) -> Result<PlanDiff> {
-        self.diff_plans(a.wire(), name_a, b.wire(), name_b, sources)
+        self.with_comparison_catalogs([a.wire(), b.wire()], sources, false, |[a, b], catalogs| {
+            culprit_plans::compare_plans_in(a, name_a, b, name_b, catalogs, self.roster())
+        })
     }
 
     /// Export a bound plan using the workspace's share timestamp.
@@ -579,7 +581,6 @@ pub fn export_diff(
 #[cfg(test)]
 mod context_tests {
     use super::*;
-    use culprit_plans::CompareContext;
 
     #[test]
     fn scoped_comparison_uses_each_plans_owner() {
@@ -592,9 +593,12 @@ mod context_tests {
         let before_view = workspace.plan_view(&before).unwrap();
         let after_view = workspace.plan_view(&after).unwrap();
         assert_eq!((before_view.id(), after_view.id()), (before.engine, after.engine));
-        let raw = culprit_plans::compare_plans(&before, "Before", &after, "After", &CompareContext::default());
+        let expected = crate::fixture_admission::fixture_plan_diff(&before, "Before", &after, "After");
         let scoped = workspace.diff_plans_in(before_view, "Before", after_view, "After", [None; 2]).unwrap();
-        assert_eq!(serde_json::to_vec(&raw).unwrap(), serde_json::to_vec(&scoped).unwrap());
+        assert_eq!(serde_json::to_vec(&expected).unwrap(), serde_json::to_vec(&scoped).unwrap());
+        assert!(!scoped.comparable);
+        assert!(scoped.cost_ratio.is_none());
+        assert!(scoped.headlines[0].contains("different engines"));
     }
 
     fn comparison_plan() -> Plan {
@@ -628,11 +632,27 @@ mod context_tests {
         let full = Workspace::open_in(dir.path(), std::sync::Arc::new(culprit_core::builtin_roster()));
         for workspace in [&workspace, &full] {
             let absent = PlanComparisonSource { query_id: "missing-query".into(), ..source.clone() };
-            let error = workspace.diff_plans(&plan, "Before", &plan, "After", [Some(&absent), None]).unwrap_err();
+            let error = workspace
+                .diff_plans_in(
+                    workspace.plan_view(&plan).unwrap(),
+                    "Before",
+                    workspace.plan_view(&plan).unwrap(),
+                    "After",
+                    [Some(&absent), None],
+                )
+                .unwrap_err();
             assert_eq!(error.code, culprit_core::ErrorCode::NotFound);
             assert!(error.message.contains("missing-query"));
             let absent = PlanComparisonSource { plan_id: Some("missing-plan".into()), ..source.clone() };
-            let error = workspace.diff_plans(&plan, "Before", &plan, "After", [Some(&absent), None]).unwrap_err();
+            let error = workspace
+                .diff_plans_in(
+                    workspace.plan_view(&plan).unwrap(),
+                    "Before",
+                    workspace.plan_view(&plan).unwrap(),
+                    "After",
+                    [Some(&absent), None],
+                )
+                .unwrap_err();
             assert_eq!(error.code, culprit_core::ErrorCode::NotFound);
             assert!(error.message.contains("missing-plan"));
         }
@@ -957,14 +977,6 @@ mod context_tests {
             crate::reports::save(&workspace.paths().reports_dir(&first.connection), &report).unwrap();
 
             let [a_view, b_view] = [workspace.plan_view(&a).unwrap(), workspace.plan_view(&b).unwrap()];
-            let original = culprit_plans::plan_diff_named(&a, "Before", &b, "After");
-            let parent = culprit_plans::export::DiffExport {
-                before: &a,
-                after: &b,
-                difference: &original,
-                before_name: "Before",
-                after_name: "After",
-            };
             let scoped =
                 workspace.diff_plans_in(a_view, "Before", b_view, "After", [Some(&first), Some(&second)]).unwrap();
             assert!(scoped.scenarios.iter().any(|scenario| {
@@ -978,8 +990,15 @@ mod context_tests {
                         (ExportFormat::Html, "540d795e14fb325dbff8e77ce7751cc8d8a2e6deb2e20df3f3f634f01bfdde60"),
                     ] {
                         let safe = ExportOptions::default();
-                        let expected =
-                            culprit_plans::export::export_diff(&parent, format, &safe, "2026-10-01T00:00:00Z")?;
+                        let expected = culprit_plans::export::export_diff_in(
+                            (a, "Before"),
+                            (b, "After"),
+                            CompareCatalogs::default(),
+                            format,
+                            &safe,
+                            "2026-10-01T00:00:00Z",
+                            workspace.roster(),
+                        )?;
                         let actual = culprit_plans::export::export_diff_in(
                             (a, "Before"),
                             (b, "After"),

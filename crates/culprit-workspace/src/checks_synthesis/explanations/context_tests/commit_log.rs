@@ -17,7 +17,13 @@ fn explain(captures: &[EvidenceCapture]) -> CommitPipelineReport {
     let originals = captures.iter().map(|capture| capture.verified_original().unwrap()).collect::<Vec<_>>();
     let borrowed = originals.iter().map(|original| original as &dyn OriginalProjection).collect::<Vec<_>>();
     let inputs = super::super::commit_pipeline::inputs(&borrowed, originals[0].original()).unwrap();
-    culprit_checks::commit_pipeline::explain(&inputs, &originals[0].reference(0).unwrap()).unwrap()
+    let owner = crate::fixture_admission::fixture_engine(originals[0].source().target.engine());
+    culprit_checks::commit_pipeline::explain_in(
+        &inputs,
+        &originals[0].reference(0).unwrap(),
+        culprit_core::EngineAccess::admitted(owner),
+    )
+    .unwrap()
 }
 fn observe(capture: &EvidenceCapture, previous: Option<&DiagnosticCheckpoint>) -> DiagnosticObservationUpdate {
     let original = capture.verified_original().unwrap();

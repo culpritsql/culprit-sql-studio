@@ -880,10 +880,13 @@ impl Execution<'_> {
         let observed = self.connections.observed_provider_at_route_in(route, self.reports.roster).await?;
         let provider = observed.provider();
         let result = crate::operation::within(culprit_core::limits::OBSERVE_TIMEOUT, async {
+            let engine = self.reports.roster.require(&route.stored.engine)?;
             let mut report = self.connections.forget_rejected_on(
                 &route.name,
                 Some(route),
-                provider.deadlocks(since_hours.clamp(1.0, 24.0 * 30.0)).await,
+                provider
+                    .deadlocks_in(since_hours.clamp(1.0, 24.0 * 30.0), culprit_core::EngineAccess::admitted(engine))
+                    .await,
             )?;
             self.connections.require_current_route(route)?;
             let selection = route.clone();
@@ -913,7 +916,7 @@ impl Execution<'_> {
             )
             .with_hint(t!("engine.execution.interrupt_production_hint")));
         }
-        request.validate()?;
+        request.validate_in(self.reports.roster)?;
         if route.revision != request.route.revision || route.stored.engine != request.target.context.target.engine() {
             return Err(SessionActionTarget::changed());
         }

@@ -332,12 +332,15 @@ mod tests {
                 assert_eq!(review.bundled_rds_ca, cloud == discover::Cloud::Aws);
                 assert_eq!(review.ca_extends_default_roots, cloud == discover::Cloud::Aws && engine == Engine::Mssql);
                 assert_eq!(review.aws_region.as_deref(), (cloud == discover::Cloud::Aws).then_some("us-west-2"));
-                assert_eq!(review.default_port, engine.spec().default_port());
+                let owner = ws.roster().require(&engine).unwrap();
+                assert_eq!(review.default_port, owner.spec().default_port());
                 let mut request = candidate.clone();
                 request.review.as_mut().unwrap().tls_mode = ReviewedTlsMode::NotApplicable;
-                ws.add_discovered(&request).unwrap();
+                ws.add_discoveries_in([&request]).unwrap();
                 let stored = Store::new(ws.paths()).get(&alias).unwrap();
-                let mut saved_review = ConnectionReview::from_preview(stored.engine, &stored.spec(), false, false);
+                let spec = stored.spec();
+                let resolved = culprit_core::ResolvedConnection::open(&spec, owner).unwrap();
+                let mut saved_review = ConnectionReview::from_preview_in(resolved, false, false);
                 saved_review.default_port = stored.port;
                 assert_eq!(review, &saved_review);
                 assert_eq!(stored.options[mode_key], mode);

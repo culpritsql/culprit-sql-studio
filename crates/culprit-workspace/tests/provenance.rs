@@ -320,7 +320,7 @@ fn replay_builds_an_initial_scan_timeline_and_replaces_only_the_history_it_used(
     current.sizes_before = SizeBaseline::from_scan(&old);
     let retained = current.sizes_before.clone();
     std::fs::remove_dir_all(&home).unwrap();
-    reports::rebase_on_scans(&home, &mut current);
+    reports::rebase_on_scans_for_roster(&home, &mut current, &roster).unwrap();
     assert_eq!(current.sizes_before, retained);
     assert!(current.workload.as_ref().unwrap().timeline.is_some());
     assert_eq!(current.workload.as_ref().unwrap().history_inputs, refs);

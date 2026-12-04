@@ -652,15 +652,6 @@ fn with_details_in(
     Ok(digest)
 }
 
-#[cfg(test)]
-fn with_details(report: &Report, mut digest: culprit_core::Digest) -> culprit_core::Digest {
-    for item in &mut digest.top {
-        item.detail =
-            report.findings.iter().find(|f| f.id == item.id).map(|f| export::finding_detail_shared(report, f));
-    }
-    digest
-}
-
 /// `path` as a digest (`culprit digest` output), or `None` when it is a report or snapshot instead.
 fn read_digest(path: &std::path::Path) -> Result<Option<culprit_core::Digest>> {
     let bytes = std::fs::read(path).map_err(|e| Error::not_found(format!("{}: {e}", path.display())))?;

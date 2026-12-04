@@ -1,8 +1,9 @@
 //! The SDK compares existing supplied native bodies, without credentials, a recovery read or application execution.
 use super::*;
+use crate::fixture_admission::{admit_plan, fixture_roster};
 use culprit_core::t;
-use culprit_plans::CompareContext;
-use culprit_plans::compare_plans;
+use culprit_plans::CompareCatalogs;
+use culprit_plans::compare_plans_in;
 use culprit_workspace::{
     Workspace,
     export::{ExportOptions, diff_html, diff_markdown},
@@ -43,7 +44,15 @@ fn different_native_statistics_refresh_context_keeps_only_same_input_observed_wo
     let b = with_statistics(&b, "2020-01-01T12:00:00.003");
     let original_a = a.raw.clone();
     let original_b = b.raw.clone();
-    let comparison = compare_plans(&a, "Original", &b, "After statistics", &CompareContext::default());
+    let comparison = compare_plans_in(
+        admit_plan(&a),
+        "Original",
+        admit_plan(&b),
+        "After statistics",
+        CompareCatalogs::default(),
+        fixture_roster(),
+    )
+    .unwrap();
     assert!(observed(&comparison));
     let scenario = comparison
         .scenarios
@@ -85,7 +94,15 @@ fn sdk_json_and_human_exports_preserve_the_native_same_input_comparison_without_
     let workspace = Workspace::open_in(directory.path(), std::sync::Arc::new(culprit_core::builtin_roster()));
     for b in [b, cached_scan] {
         let original_b = b.raw.clone();
-        let comparison = workspace.diff_plans(&a, "Reused", &b, "Scan", [None; 2]).unwrap();
+        let comparison = workspace
+            .diff_plans_in(
+                workspace.plan_view(&a).unwrap(),
+                "Reused",
+                workspace.plan_view(&b).unwrap(),
+                "Scan",
+                [None; 2],
+            )
+            .unwrap();
         assert!(observed(&comparison));
         assert_private_values_absent(&serde_json::to_string(&comparison).unwrap());
         let title = t!("core.plan_compare.scalar_reuse.title", reused = "Reused", scan = "Scan");
@@ -115,7 +132,15 @@ fn sdk_equal_compiled_inputs_preserve_only_measured_work_and_qualified_guidance_
     let original = equal.raw.clone();
     let directory = tempfile::tempdir().unwrap();
     let workspace = Workspace::open_in(directory.path(), std::sync::Arc::new(culprit_core::builtin_roster()));
-    let comparison = workspace.diff_plans(&equal, "Lookup", &scan, "Scan", [None; 2]).unwrap();
+    let comparison = workspace
+        .diff_plans_in(
+            workspace.plan_view(&equal).unwrap(),
+            "Lookup",
+            workspace.plan_view(&scan).unwrap(),
+            "Scan",
+            [None; 2],
+        )
+        .unwrap();
     assert!(observed(&comparison));
     let scenario = comparison
         .scenarios
@@ -168,8 +193,16 @@ fn imported_json_flags_redaction_and_edited_runtime_cannot_supply_the_missing_na
     let detached = serde_json::from_value::<Plan>(json).unwrap();
     let mut edited = a.clone();
     edited.root.children[0].children[1].runtime.as_mut().unwrap().logical_reads = Some(300_000.0);
-    for unavailable in [detached, culprit_plans::redact_plan(&a), edited] {
-        let comparison = compare_plans(&unavailable, "Reused", &b, "Scan", &CompareContext::default());
+    for unavailable in [detached, culprit_plans::redact_plan_in(crate::fixture_admission::admit_plan(&a)), edited] {
+        let comparison = compare_plans_in(
+            admit_plan(&unavailable),
+            "Reused",
+            admit_plan(&b),
+            "Scan",
+            CompareCatalogs::default(),
+            fixture_roster(),
+        )
+        .unwrap();
         assert!(!observed(&comparison));
         assert!(!comparison.headlines.is_empty(), "ordinary plan comparison remains available");
         assert_private_values_absent(&serde_json::to_string(&comparison).unwrap());
@@ -181,13 +214,31 @@ fn estimated_and_other_engine_plans_keep_the_ordinary_comparison_without_a_scala
     let (a, b) = pair();
     let mut estimated = a.clone();
     estimated.kind = PlanKind::Estimated;
-    assert!(!observed(&compare_plans(&estimated, "Estimated", &b, "Actual", &CompareContext::default())));
+    assert!(!observed(
+        &compare_plans_in(
+            admit_plan(&estimated),
+            "Estimated",
+            admit_plan(&b),
+            "Actual",
+            CompareCatalogs::default(),
+            fixture_roster()
+        )
+        .unwrap()
+    ));
     let mut other_a = a;
     let mut other_b = b;
     other_a.engine = Engine::Postgres;
     other_b.engine = Engine::Postgres;
-    let actual = compare_plans(&other_a, "A", &other_b, "B", &CompareContext::default());
-    let ordinary = culprit_plans::plan_diff_in(&other_a, "A", &other_b, "B", &CompareContext::default());
+    let actual = compare_plans_in(
+        admit_plan(&other_a),
+        "A",
+        admit_plan(&other_b),
+        "B",
+        CompareCatalogs::default(),
+        fixture_roster(),
+    )
+    .unwrap();
+    let ordinary = crate::fixture_admission::fixture_plan_diff(&other_a, "A", &other_b, "B");
     assert!(!observed(&actual));
     assert_eq!(serde_json::to_value(actual).unwrap(), serde_json::to_value(ordinary).unwrap());
 }

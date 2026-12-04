@@ -9,6 +9,17 @@ use std::path::Path;
 use culprit_core::Engine;
 use proptest::prelude::*;
 
+fn parse_fixture_connection(
+    input: &str,
+    engine: Option<Engine>,
+    via_ssh: bool,
+) -> culprit_core::Result<culprit_workspace::ParsedConnection> {
+    let home = tempfile::tempdir().unwrap();
+    let workspace =
+        culprit_workspace::Workspace::open_in(home.path(), std::sync::Arc::new(culprit_core::builtin_roster()));
+    workspace.parse_connection_in(input, engine, via_ssh)
+}
+
 const ENGINES: [Engine; 5] = [Engine::Mssql, Engine::Postgres, Engine::Yugabyte, Engine::Mysql, Engine::Sqlite];
 
 fn config(cases: u32) -> ProptestConfig {
@@ -255,10 +266,10 @@ proptest! {
         engine in prop::sample::select(ENGINES.to_vec()),
     ) {
         let sql = format!("{before} WHERE name = '{secret}' AND id = {number}{after}");
-        let redacted = culprit_core::redact::redact_sql(&sql, engine);
+        let redacted = culprit_core::redact::redact_sql_for_grammar(&sql, crate::fixture_admission::fixture_engine(engine).grammar());
         prop_assert!(!redacted.contains(&secret), "{engine:?}: {redacted}");
         prop_assert!(!redacted.contains(&number.to_string()), "{engine:?}: {redacted}");
-        prop_assert_eq!(culprit_core::redact::redact_sql(&redacted, engine), redacted.clone(), "redacting twice changes nothing");
+        prop_assert_eq!(culprit_core::redact::redact_sql_for_grammar(&redacted, crate::fixture_admission::fixture_engine(engine).grammar()), redacted.clone(), "redacting twice changes nothing");
     }
 
     /// Statements that differ only in their literal values, signs included, are one statement to the workload. (MySQL's
@@ -272,8 +283,8 @@ proptest! {
         y in any::<i64>(),
         engine in prop::sample::select(vec![Engine::Mssql, Engine::Postgres, Engine::Yugabyte, Engine::Sqlite]),
     ) {
-        let one = culprit_core::fingerprint::fingerprint(&format!("{before} WHERE s = '{a}' AND n = {x}"), engine);
-        let two = culprit_core::fingerprint::fingerprint(&format!("{before} WHERE s = '{b}' AND n = {y}"), engine);
+        let one = culprit_core::fingerprint::fingerprint_for_grammar(&format!("{before} WHERE s = '{a}' AND n = {x}"), crate::fixture_admission::fixture_engine(engine).grammar());
+        let two = culprit_core::fingerprint::fingerprint_for_grammar(&format!("{before} WHERE s = '{b}' AND n = {y}"), crate::fixture_admission::fixture_engine(engine).grammar());
         prop_assert_eq!(one.key, two.key);
     }
 
@@ -286,16 +297,16 @@ proptest! {
         engine in prop::sample::select(ENGINES.to_vec()),
     ) {
         let sql = format!("{}{verb}{tail}", lead.concat());
-        prop_assert!(!culprit_core::sql::reads_only(&sql, engine), "{engine:?} took a write for a read: {sql}");
+        prop_assert!(!culprit_core::sql::reads_only_for_grammar(&sql, crate::fixture_admission::fixture_engine(engine)), "{engine:?} took a write for a read: {sql}");
     }
 
     /// Arbitrary text through the statement checks and the DDL linter: an answer, never a crash.
     #[test]
     fn arbitrary_sql_is_checked_not_a_crash(text in "\\PC{0,300}", engine in prop::sample::select(ENGINES.to_vec())) {
-        let _ = culprit_core::sql::check(&text, engine);
-        let _ = culprit_core::sql::reads_only(&text, engine);
-        let _ = culprit_core::redact::redact_sql(&text, engine);
-        let _ = culprit_core::fingerprint::fingerprint(&text, engine);
+        let _ = culprit_core::sql::check_for_grammar(&text, crate::fixture_admission::fixture_engine(engine));
+        let _ = culprit_core::sql::reads_only_for_grammar(&text, crate::fixture_admission::fixture_engine(engine));
+        let _ = culprit_core::redact::redact_sql_for_grammar(&text, crate::fixture_admission::fixture_engine(engine).grammar());
+        let _ = culprit_core::fingerprint::fingerprint_for_grammar(&text, crate::fixture_admission::fixture_engine(engine).grammar());
     }
 
     /// A password in a pasted connection string never comes back in what the form shows.
@@ -322,7 +333,7 @@ proptest! {
             2 => format!("Server=tcp:{host},1433;Database=shop;User ID={user};Password=\"{ado_password}\";Encrypt=True"),
             _ => format!("host={host} port=5432 dbname=shop user={user} password='{libpq_password}'"),
         };
-        let parsed = culprit_workspace::parse_connection(&input, picked)
+        let parsed = parse_fixture_connection(&input, picked, false)
             .map_err(|error| TestCaseError::fail(error.to_string()))?;
         let shown = serde_json::to_value(&parsed).unwrap();
         prop_assert!(!contains_secret(&shown, &password), "the password came back: {shown}");
@@ -332,8 +343,8 @@ proptest! {
     /// Arbitrary text as a connection string: refused or read, never a crash.
     #[test]
     fn arbitrary_connection_text_is_not_a_crash(text in "\\PC{0,200}") {
-        let _ = culprit_workspace::parse_connection(&text, None);
-        let _ = culprit_workspace::parse_connection_with_ssh(&text, Some(Engine::Postgres));
+        let _ = parse_fixture_connection(&text, None, false);
+        let _ = parse_fixture_connection(&text, Some(Engine::Postgres), true);
     }
 
     /// A damaged framework log (Rails, Django, JSON lines) is read line by line, never a crash.
@@ -349,7 +360,13 @@ proptest! {
             .map(|f| std::fs::read_to_string(root.join(f)).unwrap())
             .collect();
         let text = mutate(&logs, sample, &edits);
-        let _ = culprit_querylog::read(text.lines(), engine);
+        let engine = crate::fixture_admission::fixture_engine(engine);
+        if let Some(mut reader) = culprit_querylog::Reader::detect_with_grammar(text.lines(), engine.grammar()) {
+            for line in text.lines() {
+                reader.line(line);
+            }
+            let _ = reader.finish();
+        }
     }
 }
 
@@ -363,9 +380,10 @@ proptest! {
         let snapshot: culprit_core::Snapshot =
             serde_json::from_str(include_str!("../../../fixtures/postgres-demo.json")).unwrap();
         let sql = format!("{before}{text}{after}");
-        let _ = culprit_workspace::lint_sql(&snapshot, &sql);
-        let (fixed, _) = culprit_workspace::apply_sql_fixes(&snapshot, &sql);
-        let (again, applied) = culprit_workspace::apply_sql_fixes(&snapshot, &fixed);
+        let snapshot = crate::fixture_admission::admit_snapshot(&snapshot);
+        let _ = culprit_workspace::lint_sql_in(&snapshot, &sql);
+        let (fixed, _) = culprit_workspace::apply_sql_fixes_in(&snapshot, &sql).unwrap();
+        let (again, applied) = culprit_workspace::apply_sql_fixes_in(&snapshot, &fixed).unwrap();
         prop_assert_eq!(applied, 0, "fixed SQL still had fixes: {}", fixed);
         prop_assert_eq!(again, fixed);
     }

@@ -57,10 +57,39 @@ pub fn text(report: &Report) -> String {
 
 /// Write the transcript using the report and plan owners supplied by the caller.
 pub fn text_in(report: &culprit_core::ResolvedReport<'_>) -> Result<String> {
-    text_with(report.wire(), |finding| crate::agent_brief_in(report, finding))
+    let snapshot = *report.snapshot();
+    let plans = culprit_plans::admission::PlanRoster::new(snapshot.roster(), &[]);
+    text_projecting(
+        report.wire(),
+        |finding| crate::agent_brief_in(report, finding),
+        |out, plan, query| {
+            let view = plans.open(plan)?;
+            let runs = culprit_plans::insights::WorkloadPlan::open(view, snapshot, query);
+            let projected = culprit_plans::view::plan_view_resolved(view);
+            let note = culprit_plans::export::shares_note_in(view, runs.as_ref());
+            plan_section(out, plan, |index, _| projected.insights.get(index).and_then(|item| item.share), note);
+            Ok(())
+        },
+    )
 }
 
 fn text_with(report: &Report, brief: impl Fn(&Finding) -> Result<String>) -> Result<String> {
+    text_projecting(report, brief, |out, plan, query| {
+        plan_section(
+            out,
+            plan,
+            |_, insight| culprit_plans::insights::stated_share(plan, insight),
+            crate::export::shares_note(plan, Some(query)),
+        );
+        Ok(())
+    })
+}
+
+fn text_projecting(
+    report: &Report,
+    brief: impl Fn(&Finding) -> Result<String>,
+    render_plan: impl Fn(&mut String, &Plan, &culprit_core::QueryStat) -> Result<()>,
+) -> Result<String> {
     let mut out = String::new();
     let s = &report.snapshot;
     let _ = writeln!(out, "reading: {} · database {} · scanned {}", s.server.product, s.server.database, s.taken_at);
@@ -79,7 +108,7 @@ fn text_with(report: &Report, brief: impl Fn(&Finding) -> Result<String>) -> Res
         for q in &w.queries {
             if let Some(plan) = &q.plan {
                 let _ = writeln!(out, "\n=== plan {}", q.id);
-                plan_section(&mut out, plan, Some(q));
+                render_plan(&mut out, plan, q)?;
             }
         }
     }
@@ -152,15 +181,20 @@ fn finding(out: &mut String, report: &Report, f: &Finding, brief: &str) {
     block(out, "", "brief", brief);
 }
 
-fn plan_section(out: &mut String, plan: &Plan, q: Option<&culprit_core::QueryStat>) {
+fn plan_section(
+    out: &mut String,
+    plan: &Plan,
+    share: impl Fn(usize, &culprit_core::PlanInsight) -> Option<f64>,
+    shares_note: Option<String>,
+) {
     let insights = plan.insights.as_ref();
     let items = insights.map(|i| i.items.as_slice()).unwrap_or_default();
     if items.is_empty() {
         let _ = writeln!(out, "no insights");
     }
-    for i in items {
+    for (index, i) in items.iter().enumerate() {
         // The share of the work the plan viewer states, where it states one (`insights::stated_share`).
-        let impact = match culprit_plans::insights::stated_share(plan, i) {
+        let impact = match share(index, i) {
             Some(share) => format::percent(share),
             None if i.fixed_weight => "a fixed weight".to_string(),
             None => "no share stated".to_string(),
@@ -182,7 +216,7 @@ fn plan_section(out: &mut String, plan: &Plan, q: Option<&culprit_core::QuerySta
     if let Some(note) = insights.and_then(|i| i.note.as_deref()) {
         line(out, "", "note", note);
     }
-    if let Some(note) = crate::export::shares_note(plan, q) {
+    if let Some(note) = shares_note {
         line(out, "", "shares", &note);
     }
 }

@@ -54,6 +54,15 @@ fn manager(mode: &'static str, marker: Option<PathBuf>) -> Manager {
     Manager { factory: fixture(mode, marker), ..Manager::default() }
 }
 
+fn normalize_fixture(ssh: SshConfig, id: Engine) -> Result<SshConfig> {
+    normalize_in(ssh, crate::fixture_admission::fixture_engine(id).spec())
+}
+
+fn attach_fixture(manager: &Manager, spec: &mut ConnectionSpec) -> Result<()> {
+    let owner = spec.engine.map(crate::fixture_admission::fixture_engine);
+    manager.attach_in(spec, owner)
+}
+
 #[derive(Default)]
 struct ListingCredentials(AtomicUsize);
 impl ListingCredentials {
@@ -165,7 +174,7 @@ fn child_fixture() {
     match mode.as_str() {
         "identity-path" => {
             let config = SshConfig { identity_file: Some("id_ed25519".into()), ..ssh("bastion") };
-            assert!(normalize(config, Engine::Postgres).unwrap_err().message.contains("'%'"));
+            assert!(normalize_fixture(config, Engine::Postgres).unwrap_err().message.contains("'%'"));
         }
         "large" => {
             let _ = std::io::stderr().write_all(&vec![b'x'; MAX_STDERR + 1]);
@@ -218,12 +227,12 @@ fn destination_parsing_preserves_aliases_users_ipv6_and_explicit_ports() {
         ("user@example.com@bastion", "user@example.com@bastion", None),
         ("::1", "::1", None),
     ] {
-        let normalized = normalize(ssh(input), Engine::Postgres).unwrap();
+        let normalized = normalize_fixture(ssh(input), Engine::Postgres).unwrap();
         assert_eq!((normalized.destination.as_str(), normalized.port), (destination, port));
     }
     let duplicate = SshConfig { port: Some(23), ..ssh("bastion:22") };
-    assert!(normalize(duplicate, Engine::Postgres).is_err());
-    assert!(normalize(ssh("bastion"), Engine::Sqlite).is_err());
+    assert!(normalize_fixture(duplicate, Engine::Postgres).is_err());
+    assert!(normalize_fixture(ssh("bastion"), Engine::Sqlite).is_err());
 }
 
 #[test]
@@ -246,7 +255,7 @@ fn commands_and_proxy_expansion_metacharacters_are_rejected_before_persistence()
         "[127.0.0.1]",
         "bástion.example.com",
     ] {
-        assert!(normalize(ssh(input), Engine::Postgres).is_err(), "accepted {input:?}");
+        assert!(normalize_fixture(ssh(input), Engine::Postgres).is_err(), "accepted {input:?}");
     }
     for host in ["host;bad", "host bad", "-host", "host\n", "%h", "[bastion]", "[127.0.0.1]", "bástion"] {
         assert!(Target::new(host, 5432).is_err());
@@ -256,17 +265,17 @@ fn commands_and_proxy_expansion_metacharacters_are_rejected_before_persistence()
 
 #[test]
 fn ipv6_destinations_use_openssh_host_syntax_and_database_hosts_are_normalized() {
-    let ssh = normalize(ssh("reader@[2001:db8::1]:2222"), Engine::Postgres).unwrap();
+    let ssh = normalize_fixture(ssh("reader@[2001:db8::1]:2222"), Engine::Postgres).unwrap();
     let command = command::configure(Command::new("ssh"), &ssh, &Target::new("[::1]", 5432).unwrap());
     let args: Vec<_> = command.as_std().get_args().map(|arg| arg.to_str().unwrap()).collect();
     assert!(args.ends_with(&["-W", "[::1]:5432", "--", "reader@2001:db8::1"]));
     let mut spec = ConnectionSpec { host: " [::1] ".into(), ..spec() };
-    validate_spec(&mut spec).unwrap();
+    validate_spec_in(&mut spec, Some(crate::fixture_admission::fixture_engine(Engine::Postgres))).unwrap();
     assert_eq!(spec.host, "::1");
     let temp = Temp::new();
     let identity_file = temp.0.join("keys/%h.key").to_string_lossy().into_owned();
     let ssh = SshConfig { identity_file: Some(identity_file), ..ssh };
-    assert!(normalize(ssh, Engine::Postgres).unwrap_err().message.contains("'%'"));
+    assert!(normalize_fixture(ssh, Engine::Postgres).unwrap_err().message.contains("'%'"));
 }
 
 #[test]
@@ -313,8 +322,8 @@ fn arguments_keep_a_key_path_as_one_argument_and_disable_prompts_and_background_
 async fn routes_are_shared_only_while_a_provider_owns_them_and_keep_logical_endpoints() {
     let manager = manager("echo", None);
     let (mut first, mut second) = (spec(), spec());
-    manager.attach(&mut first).unwrap();
-    manager.attach(&mut second).unwrap();
+    attach_fixture(&manager, &mut first).unwrap();
+    attach_fixture(&manager, &mut second).unwrap();
     assert_eq!(first.host, "shop.internal.example");
     assert!(first.port.is_none());
     assert!(Arc::ptr_eq(first.transport.as_ref().unwrap(), second.transport.as_ref().unwrap()));
@@ -335,7 +344,7 @@ async fn routes_are_shared_only_while_a_provider_owns_them_and_keep_logical_endp
 async fn ssh_errors_are_available_before_tcp_eof_and_never_contain_raw_diagnostics() {
     let manager = manager("hostkey", None);
     let mut spec = spec();
-    manager.attach(&mut spec).unwrap();
+    attach_fixture(&manager, &mut spec).unwrap();
     let route = spec.transport.as_ref().unwrap();
     let endpoint = route.endpoint(&spec.host, 5432).await.unwrap();
     let mut socket = TcpStream::connect(endpoint.address).await.unwrap();
@@ -360,7 +369,7 @@ async fn output_and_session_counts_are_bounded_without_waiting_tasks() {
         ..Manager::default()
     };
     let mut spec = spec();
-    manager.attach(&mut spec).unwrap();
+    attach_fixture(&manager, &mut spec).unwrap();
     let route = spec.transport.as_ref().unwrap();
     let error = route.endpoint(&spec.host, 5432).await.err().unwrap();
     assert!(error.message.contains("Too many SSH"));
@@ -372,7 +381,7 @@ async fn check_cancellation(drop_provider: bool) {
     let marker = temp.0.join("orphan");
     let manager = manager("wrapper", Some(marker.clone()));
     let mut spec = spec();
-    manager.attach(&mut spec).unwrap();
+    attach_fixture(&manager, &mut spec).unwrap();
     let endpoint = spec.transport.as_ref().unwrap().endpoint(&spec.host, 5432).await.unwrap();
     let owner = Arc::downgrade(spec.transport.as_ref().unwrap());
     let mut socket = TcpStream::connect(endpoint.address).await.unwrap();
@@ -414,7 +423,7 @@ async fn canceling_a_driver_session_kills_ssh_while_the_provider_is_retained() {
 async fn redirect_targets_are_capped_and_the_database_identity_remains_unchanged() {
     let manager = manager("echo", None);
     let mut spec = spec();
-    manager.attach(&mut spec).unwrap();
+    attach_fixture(&manager, &mut spec).unwrap();
     let route = spec.transport.as_ref().unwrap();
     let mut endpoints = Vec::new();
     for n in 0..MAX_ROUTE_SESSIONS {
@@ -554,7 +563,7 @@ async fn parallel_dials_keep_their_diagnoses_and_capacity_rejection_cannot_clobb
         ..Manager::default()
     };
     let mut spec = spec();
-    manager.attach(&mut spec).unwrap();
+    attach_fixture(&manager, &mut spec).unwrap();
     let route = spec.transport.as_ref().unwrap();
     let a = route.endpoint(&spec.host, 5432).await.unwrap();
     let b = route.endpoint(&spec.host, 5432).await.unwrap();
@@ -584,7 +593,7 @@ async fn parallel_dials_keep_their_diagnoses_and_capacity_rejection_cannot_clobb
 async fn half_close_drains_the_final_response_and_database_bytes_take_priority_over_ssh_stderr() {
     let manager = manager("finish_on_eof", None);
     let mut spec = spec();
-    manager.attach(&mut spec).unwrap();
+    attach_fixture(&manager, &mut spec).unwrap();
     let endpoint = spec.transport.as_ref().unwrap().endpoint(&spec.host, 5432).await.unwrap();
     let mut stream = TcpStream::connect(endpoint.address).await.unwrap();
     stream.write_all(b"query").await.unwrap();
@@ -598,7 +607,7 @@ async fn half_close_drains_the_final_response_and_database_bytes_take_priority_o
 // What a person reads about an SSH route, word for word: its messages come from locales/en.json.
 #[test]
 fn ssh_settings_that_cannot_be_used_say_why_in_english() {
-    let said = |config: SshConfig, engine: Engine| normalize(config, engine).unwrap_err();
+    let said = |config: SshConfig, engine: Engine| normalize_fixture(config, engine).unwrap_err();
     assert_eq!(
         said(ssh("bastion"), Engine::Sqlite).message,
         "SSH forwarding is available for server databases; SQLite opens a local file"
@@ -639,7 +648,10 @@ fn ssh_settings_that_cannot_be_used_say_why_in_english() {
         "SSH forwarding needs a database hostname or IP address and a nonzero TCP port"
     );
     let mut unknown = ConnectionSpec { engine: None, ..spec() };
-    assert_eq!(validate_spec(&mut unknown).unwrap_err().message, "Choose a database engine before configuring SSH");
+    assert_eq!(
+        validate_spec_in(&mut unknown, None).unwrap_err().message,
+        "Choose a database engine before configuring SSH"
+    );
     let e = busy("Too many SSH database routes are active");
     assert_eq!(e.hint.as_deref(), Some("Finish or cancel another SSH operation, then retry"));
 

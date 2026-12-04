@@ -3,12 +3,24 @@ pub(super) mod inputs;
 #[path = "plan_view/owner_admission.rs"]
 mod owner_admission;
 
+fn mark_fixture_plans(
+    snapshot: &mut culprit_core::Snapshot,
+    mark: impl FnOnce(culprit_core::ResolvedSnapshot<'_>) -> culprit_core::ResolveResult<Vec<Option<culprit_core::Plan>>>,
+) {
+    let projected = mark(crate::fixture_admission::admit_snapshot(snapshot)).unwrap();
+    let workload = snapshot.workload.as_mut().unwrap();
+    assert_eq!(workload.queries.len(), projected.len());
+    for (row, plan) in workload.queries.iter_mut().zip(projected) {
+        row.plan = plan;
+    }
+}
+
 #[test]
 fn landing_two_pin_current_view_uses_qualified_measurements_original_view_does_not() {
     let mut case = inputs::cases().into_iter().find(|case| case.name == "slow-variant").unwrap();
     let query = case.query.as_mut().unwrap();
-    let current = culprit_plans::view::plan_view(&case.plan, Some(query));
-    let original = culprit_plans::view::plan_view(&case.plan, None);
+    let current = crate::plan_view::inputs::plan_view(&case.plan, Some(query));
+    let original = crate::plan_view::inputs::plan_view(&case.plan, None);
     assert_eq!(current.query.unwrap().plan_id.as_deref(), Some("slow"));
     assert!(original.query.is_none());
     assert_eq!(
@@ -24,7 +36,10 @@ fn landing_two_pin_current_view_uses_qualified_measurements_original_view_does_n
         culprit_plans::insights::cheap_plan_runs(&case.plan, Some(query)),
         culprit_plans::insights::CheapPlanRuns::Unmeasured,
     );
-    assert_eq!(culprit_plans::view::plan_view(&case.plan, Some(query)).cost_note.as_deref(), Some(without_metrics));
+    assert_eq!(
+        crate::plan_view::inputs::plan_view(&case.plan, Some(query)).cost_note.as_deref(),
+        Some(without_metrics)
+    );
 }
 
 #[test]
@@ -45,7 +60,7 @@ fn landing_two_pin_stopped_catalog_requires_known_and_unambiguous_names() {
     let inspect = |snapshot: &mut Snapshot, mut plan: Plan, object: &str| {
         plan.root.object = Some(object.into());
         snapshot.workload.as_mut().unwrap().queries[0].plan = Some(plan);
-        culprit_plans::insights::mark_snapshot(snapshot);
+        mark_fixture_plans(snapshot, culprit_plans::insights::mark_snapshot_in);
         let facts = snapshot.queries()[0].plan.as_ref().unwrap().root.facts();
         (facts.table_indexes.clone(), facts.table_missing.clone())
     };
@@ -353,7 +368,7 @@ async fn landing_three_pin_redacted_retained_plan_bytes() {
     let (_directory, workspace, report) = retained_workspace(query, Some(target), Some(reader));
     let plan =
         workspace.last_actual_plan_at("replayed", &query_id, Some("slow"), Some(&report.snapshot.id)).await.unwrap();
-    let shared = culprit_plans::redact_plan(&plan);
+    let shared = culprit_plans::redact_plan_in(crate::fixture_admission::admit_plan(&plan));
     let bytes = serde_json::to_vec(&shared).unwrap();
     let text = std::str::from_utf8(&bytes).unwrap();
     for withheld in ["private-plan-marker", "owned-test-machine", "replay.invalid", "\"retained\""] {
@@ -560,11 +575,11 @@ fn imported_plan_json_cannot_supply_a_stale_or_forged_projection() {
 fn projected_runs_keep_zero_and_parallel_execution_semantics() {
     let mut plan = inputs::cases().remove(0).plan;
     plan.root.act_executions = Some(0.0);
-    let view = culprit_plans::view::plan_view(&plan, None);
+    let view = crate::plan_view::inputs::plan_view(&plan, None);
     assert_eq!((view.nodes[0].runs, view.nodes[0].estimated_rows_for_runs), (Some(0.0), Some(0.0)));
     plan.root.act_executions = Some(4.0);
     plan.root.facts_mut().parallel_threads = Some(4);
-    let view = culprit_plans::view::plan_view(&plan, None);
+    let view = crate::plan_view::inputs::plan_view(&plan, None);
     assert_eq!((view.nodes[0].runs, view.nodes[0].estimated_rows_for_runs), (Some(1.0), Some(plan.root.est_rows)));
 }
 
@@ -584,7 +599,7 @@ fn browser_plan_view_contracts_match_current_rust_analysis() {
             let plan: Plan = serde_json::from_value(saved.clone()).unwrap();
             crate::invariants::assert_browser_json(
                 &saved["view"],
-                &serde_json::to_value(culprit_plans::view::plan_view(&plan, None)).unwrap(),
+                &serde_json::to_value(crate::plan_view::inputs::plan_view(&plan, None)).unwrap(),
                 "refresh recorded actual plan projections",
             );
         }
@@ -592,7 +607,8 @@ fn browser_plan_view_contracts_match_current_rust_analysis() {
     for frames in actual["progress"].as_object().unwrap().values() {
         for frame in frames.as_array().unwrap().iter().filter(|f| !f["plan"].is_null()) {
             let mut plan: Plan = serde_json::from_value(frame["plan"].clone()).unwrap();
-            culprit_plans::view::present_progress_plan(&mut plan);
+            plan.view =
+                Some(culprit_plans::view::present_progress_plan_in(crate::fixture_admission::admit_plan(&plan)));
             crate::invariants::assert_browser_json(
                 &frame["plan"]["view"],
                 &serde_json::to_value(plan.view).unwrap(),

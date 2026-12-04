@@ -83,7 +83,11 @@ async fn live_native_workspace_session_progress_and_cancel() {
             }
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         };
-        let original = ws.live("native-session-test").await?.action_request(&id, SessionAction::Cancel)?;
+        let original = ws.live("native-session-test").await?.action_request_in(
+            &id,
+            SessionAction::Cancel,
+            crate::fixture_admission::fixture_roster(),
+        )?;
         assert_eq!(ws.interrupt_session(&original).await?, culprit_core::SessionActionOutcome::SignalSent);
         Ok::<_, Error>(progress)
     }
@@ -349,8 +353,16 @@ async fn session_and_optional_event_authentication_failures_invalidate_only_the_
                 .unwrap();
             assert!(out.notes.iter().any(|n| n.contains("Database change events were unavailable")));
         } else {
-            let request =
-                ws.live("first").await.unwrap().action_request("123", culprit_core::SessionAction::Terminate).unwrap();
+            let request = ws
+                .live("first")
+                .await
+                .unwrap()
+                .action_request_in(
+                    "123",
+                    culprit_core::SessionAction::Terminate,
+                    crate::fixture_admission::fixture_roster(),
+                )
+                .unwrap();
             assert_eq!(ws.interrupt_session(&request).await.unwrap_err().code, ErrorCode::AuthFailed);
         }
         assert_eq!(*secrets.forgotten.lock().unwrap(), vec![first_account.clone()]);

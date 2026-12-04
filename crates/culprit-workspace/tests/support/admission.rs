@@ -1,0 +1,77 @@
+use std::sync::OnceLock;
+
+use culprit_core::{
+    Engine, Plan, Report, ResolvedEngine, ResolvedReport, ResolvedSnapshot, Roster, Snapshot, engines::PlanView,
+};
+
+pub(crate) fn fixture_roster() -> &'static Roster {
+    static ROSTER: OnceLock<Roster> = OnceLock::new();
+    ROSTER.get_or_init(culprit_core::builtin_roster)
+}
+
+pub(crate) fn fixture_engine(id: Engine) -> ResolvedEngine {
+    fixture_roster().require(&id).unwrap()
+}
+
+pub(crate) fn admit_snapshot(snapshot: &Snapshot) -> ResolvedSnapshot<'_> {
+    ResolvedSnapshot::resolve(snapshot, fixture_roster()).unwrap()
+}
+
+pub(crate) fn admit_report(report: &Report) -> ResolvedReport<'_> {
+    ResolvedReport::resolve(report, fixture_roster()).unwrap()
+}
+
+pub(crate) fn admit_plan(plan: &Plan) -> PlanView<'_> {
+    culprit_plans::admission::PlanRoster::new(fixture_roster(), &[]).open(plan).unwrap()
+}
+
+pub(crate) fn analyze_fixture(snapshot: Snapshot) -> Report {
+    let roster = fixture_roster();
+    let owner = roster.require(&snapshot.server.engine).unwrap();
+    culprit_checks::analyze_admitted(snapshot, &[], roster, owner).unwrap()
+}
+
+pub(crate) fn fixture_plan_diff(
+    before: &Plan,
+    before_name: &str,
+    after: &Plan,
+    after_name: &str,
+) -> culprit_plans::PlanDiff {
+    culprit_plans::plan_diff_for_views(
+        admit_plan(before),
+        before_name,
+        admit_plan(after),
+        after_name,
+        culprit_plans::CompareCatalogs::default(),
+        fixture_roster(),
+    )
+    .unwrap()
+}
+
+pub(crate) fn fixture_plan_file(
+    plan: &Plan,
+    title: &str,
+    format: culprit_core::export::ExportFormat,
+    options: &culprit_core::export::ExportOptions,
+    exported_at: &str,
+) -> culprit_core::Result<culprit_core::export::ExportFile> {
+    culprit_plans::export::export_plan_in(admit_plan(plan), title, format, options, exported_at)
+}
+
+pub(crate) fn fixture_diff_file(
+    (before, before_name): (&Plan, &str),
+    (after, after_name): (&Plan, &str),
+    format: culprit_core::export::ExportFormat,
+    options: &culprit_core::export::ExportOptions,
+    exported_at: &str,
+) -> culprit_core::Result<culprit_core::export::ExportFile> {
+    culprit_plans::export::export_diff_in(
+        (admit_plan(before), before_name),
+        (admit_plan(after), after_name),
+        culprit_plans::CompareCatalogs::default(),
+        format,
+        options,
+        exported_at,
+        fixture_roster(),
+    )
+}

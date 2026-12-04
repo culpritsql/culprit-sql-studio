@@ -579,7 +579,10 @@ async fn sequential_leaf_inserts_multiple_writers_and_non_rightmost_or_non_leaf_
             NativeActivityIdentity { id: "74".into(), generation: "original-writer-login-2".into() };
         second_writer.key.request =
             Some(NativeActivityIdentity { id: "0".into(), generation: "original-writer-request-second".into() });
-        second_writer.statement = DefinitionPayload::sql(second_sql, Engine::Mssql);
+        second_writer.statement = DefinitionPayload::sql_with_grammar(
+            second_sql,
+            crate::fixture_admission::fixture_engine(Engine::Mssql).grammar(),
+        );
         second_writer.statement_identity = Some(
             NativeIdentity::new("original-native-writer-statement-second")
                 .qualified("native_object", "sys.dm_exec_requests.sql_handle")
@@ -665,7 +668,10 @@ async fn sequential_leaf_inserts_multiple_writers_and_non_rightmost_or_non_leaf_
                 plan_identity: Some(
                     NativeIdentity::new("AABBCC02").qualified("native_object", "sys.dm_exec_requests.plan_handle"),
                 ),
-                plan: DefinitionPayload::plan(&second_plan_xml, Engine::Mssql),
+                plan: DefinitionPayload::plan_in(
+                    &second_plan_xml,
+                    crate::fixture_admission::fixture_engine(Engine::Mssql).plan_policy(),
+                ),
                 relation: PageWriterRelation::TargetObjectWrite,
                 binding: None,
             };
@@ -990,8 +996,10 @@ async fn direct_task_holders_resolved_episodes_and_non_mssql_provider_waits_neve
         frame.native_rows = 1;
         frame.observations = 1;
         frame.coverage = StateSourceCoverage::observed(act_source.source.clone(), 1, false);
-        let mut obs =
-            test_support::activity_observation(DefinitionPayload::sql("SELECT id FROM orders WHERE id = 9264", engine));
+        let mut obs = test_support::activity_observation(DefinitionPayload::sql_with_grammar(
+            "SELECT id FROM orders WHERE id = 9264",
+            crate::fixture_admission::fixture_engine(engine).grammar(),
+        ));
         obs.statement_identity = None;
         obs.session_counters = ActivityCounters::default();
         obs.request_counters = Some(ActivityCounters::default());

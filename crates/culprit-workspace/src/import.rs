@@ -1194,14 +1194,17 @@ mod tests {
                     .iter()
                     .find(|row| row.alias == alias)
                     .unwrap_or_else(|| panic!("missing {alias} in {candidates:?}"));
-                let (stored, _) = prepare(row).unwrap();
+                let (stored, _) = prepare_in(row, crate::fixture_admission::fixture_roster()).unwrap();
                 assert_eq!(stored.user.as_deref(), login, "{alias}");
                 assert_eq!(
                     stored.options.iter().map(|(key, value)| (key.as_str(), value.as_str())).collect::<Vec<_>>(),
                     options,
                     "{alias}"
                 );
-                let security = culprit_core::connection_security(&stored.spec()).unwrap();
+                let spec = stored.spec();
+                let owner = crate::fixture_admission::fixture_engine(stored.engine);
+                let security =
+                    culprit_core::ResolvedConnection::open(&spec, owner).unwrap().connection_security().unwrap();
                 assert_eq!(security.effective_mode, effective_mode, "{alias}");
             }
         }
@@ -1268,7 +1271,7 @@ mod tests {
         let mut ci = list[4].clone();
         ci.options.insert("password".into(), "x".into());
         ci.options.insert("sslrootcert".into(), "/tmp/x".into());
-        let (stored, _) = prepare(&ci).unwrap();
+        let (stored, _) = prepare_in(&ci, crate::fixture_admission::fixture_roster()).unwrap();
         assert!(!stored.options.contains_key("password") && !stored.options.contains_key("sslrootcert"));
         assert_eq!((stored.auth, stored.password_account), (AuthKind::Password, None));
         ci.alias = "bad name".into();

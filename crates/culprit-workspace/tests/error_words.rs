@@ -147,7 +147,13 @@ async fn refusals_say_what_they_said() {
     out.push(said(
         dir,
         "plan with no text",
-        culprit_workspace::export_plan(&plan(), "t", ExportFormat::Native, &options),
+        crate::fixture_admission::fixture_plan_file(
+            &plan(),
+            "t",
+            ExportFormat::Native,
+            &options,
+            "2026-11-22 12:30 UTC",
+        ),
     ));
     pin("errors-refusals", &out.join("\n"));
 }
@@ -232,7 +238,7 @@ fn engines_that_differ_cant_drift() {
         .unwrap()
     };
     let (a, b) = (read("pg-demo.report.json"), read("mysql-demo.report.json"));
-    let error = culprit_workspace::drift_reports(&a, &b).unwrap_err();
+    let error = culprit_workspace::drift_reports_in(&a, &b, crate::fixture_admission::fixture_roster()).unwrap_err();
     assert_eq!(
         error.message,
         "'pg-demo' is PostgreSQL and 'mysql-demo' is MySQL; drift compares databases of the same engine"

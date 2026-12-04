@@ -352,7 +352,10 @@ async fn custom_retained_gold(
     let padded_sql = format!("{sql} /* {} */", "pad ".repeat(120));
     let padded_xml = xml.replace("__SQL__", &padded_sql);
     retained.statement = MssqlCachedPayload {
-        payload: DefinitionPayload::sql(&padded_sql, Engine::Mssql),
+        payload: DefinitionPayload::sql_with_grammar(
+            &padded_sql,
+            crate::fixture_admission::fixture_engine(Engine::Mssql).grammar(),
+        ),
         source_utf16_bytes: Some((padded_sql.encode_utf16().count() * 2).to_string()),
         native_sha256: Some(digest(padded_sql.as_bytes())),
     };
@@ -367,7 +370,10 @@ async fn custom_retained_gold(
         retained.context.identity.plan_generation = "77".into();
     }
     retained.batch_plan = MssqlCachedPayload {
-        payload: DefinitionPayload::plan(&padded_xml, Engine::Mssql),
+        payload: DefinitionPayload::plan_in(
+            &padded_xml,
+            crate::fixture_admission::fixture_engine(Engine::Mssql).plan_policy(),
+        ),
         source_utf16_bytes: Some((padded_xml.encode_utf16().count() * 2).to_string()),
         native_sha256: Some(digest(padded_xml.as_bytes())),
     };

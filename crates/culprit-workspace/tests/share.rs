@@ -5,9 +5,8 @@ use std::collections::HashSet;
 
 use culprit_core::{Engine, Plan, Report, VerifyStatus, compare_reports};
 use culprit_plans as plans;
-use culprit_plans::{ChangeKind, ScenarioKind, plan_diff_named};
+use culprit_plans::{ChangeKind, ScenarioKind};
 use culprit_workspace::export::{self, ExportFormat, ExportNote, ExportOptions};
-use culprit_workspace::{export_diff, export_plan};
 
 fn fixture(name: &str) -> String {
     std::fs::read_to_string(format!("{}/tests/plans/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap()
@@ -51,7 +50,14 @@ async fn saved_query_export_keeps_the_plan_bytes_and_requires_its_own_engine() {
     let options = ExportOptions::default();
     let retained = ws.query_plan_at("shop", &query_id, Some("retained"), Some(report_id)).await.unwrap();
     let title = format!("Plan retained of query {query_id}");
-    let expected = export_plan(&retained, &title, ExportFormat::Native, &options).unwrap();
+    let expected = crate::fixture_admission::fixture_plan_file(
+        &retained,
+        &title,
+        ExportFormat::Native,
+        &options,
+        "2026-11-22 12:30 UTC",
+    )
+    .unwrap();
     let actual = ws
         .export_query_plan_at("shop", report_id, &query_id, Some("retained"), ExportFormat::Native, &options)
         .await
@@ -95,7 +101,7 @@ fn pairs() -> Vec<(Engine, Plan, Plan)> {
 #[test]
 fn every_engine_gets_a_why_headline_regions_and_scenarios() {
     for (engine, a, b) in pairs() {
-        let diff = plan_diff_named(&a, "Fast plan", &b, "Slow plan");
+        let diff = crate::fixture_admission::fixture_plan_diff(&a, "Fast plan", &b, "Slow plan");
         assert_eq!(a.engine, engine);
         let lead = &diff.headlines[0];
         assert!(lead.starts_with("Slow plan"), "{engine:?}: {lead}");
@@ -117,7 +123,7 @@ fn every_engine_gets_a_why_headline_regions_and_scenarios() {
             }
         }
         // Swapping the sides flips the verdict wording, not the facts.
-        let back = plan_diff_named(&b, "Slow plan", &a, "Fast plan");
+        let back = crate::fixture_admission::fixture_plan_diff(&b, "Slow plan", &a, "Fast plan");
         assert!(back.headlines[0].starts_with("Fast plan"), "{engine:?}: {}", back.headlines[0]);
         if diff.changes.iter().any(|c| c.kind == ChangeKind::Access) {
             assert!(
@@ -131,7 +137,7 @@ fn every_engine_gets_a_why_headline_regions_and_scenarios() {
 #[test]
 fn sql_server_explains_the_seek_turning_into_a_scan() {
     let (a, b) = (plan("mssql-seek.sqlplan"), plan("mssql-scan.sqlplan"));
-    let diff = plan_diff_named(&a, "Plan 68", &b, "Plan 69");
+    let diff = crate::fixture_admission::fixture_plan_diff(&a, "Plan 68", &b, "Plan 69");
     assert!(diff.headlines[0].contains("because it scans"), "{:?}", diff.headlines);
     assert!(diff.headlines[0].contains("of its cost) where Plan 68 seeks"), "{:?}", diff.headlines);
     assert!(
@@ -144,7 +150,7 @@ fn sql_server_explains_the_seek_turning_into_a_scan() {
 #[test]
 fn an_actual_plan_against_an_estimated_one_says_so() {
     let (a, b) = (plan("mssql-seek.sqlplan"), plan("mssql-actual.sqlplan"));
-    let diff = plan_diff_named(&a, "estimated", &b, "actual");
+    let diff = crate::fixture_admission::fixture_plan_diff(&a, "estimated", &b, "actual");
     assert!(diff.scenarios.iter().any(|s| s.kind == ScenarioKind::PlanKind), "{:#?}", diff.scenarios);
 }
 
@@ -172,13 +178,52 @@ fn exports_redact_literals_in_every_format_and_engine() {
         let raw: String = [&a, &b].iter().filter_map(|p| p.raw.as_deref()).collect();
         let present: Vec<&str> = literals(engine).iter().copied().filter(|l| leaks(&raw, l)).collect();
         assert!(!present.is_empty(), "{engine:?}: the fixtures should hold a literal to redact");
-        let diff = plan_diff_named(&a, "A", &b, "B");
         let outputs = [
-            export_plan(&a, "Plan", ExportFormat::Markdown, &options).unwrap().contents,
-            export_plan(&a, "Plan", ExportFormat::Html, &options).unwrap().contents,
-            export_diff(&a, &b, &diff, "A", "B", ExportFormat::Markdown, &options).unwrap().contents,
-            export_diff(&a, &b, &diff, "A", "B", ExportFormat::Html, &options).unwrap().contents,
-            export_plan(&b, "Plan", ExportFormat::Native, &options).map(|f| f.contents).unwrap_or_default(),
+            crate::fixture_admission::fixture_plan_file(
+                &a,
+                "Plan",
+                ExportFormat::Markdown,
+                &options,
+                "2026-11-22 12:30 UTC",
+            )
+            .unwrap()
+            .contents,
+            crate::fixture_admission::fixture_plan_file(
+                &a,
+                "Plan",
+                ExportFormat::Html,
+                &options,
+                "2026-11-22 12:30 UTC",
+            )
+            .unwrap()
+            .contents,
+            crate::fixture_admission::fixture_diff_file(
+                (&a, "A"),
+                (&b, "B"),
+                ExportFormat::Markdown,
+                &options,
+                "2026-11-22 12:30 UTC",
+            )
+            .unwrap()
+            .contents,
+            crate::fixture_admission::fixture_diff_file(
+                (&a, "A"),
+                (&b, "B"),
+                ExportFormat::Html,
+                &options,
+                "2026-11-22 12:30 UTC",
+            )
+            .unwrap()
+            .contents,
+            crate::fixture_admission::fixture_plan_file(
+                &b,
+                "Plan",
+                ExportFormat::Native,
+                &options,
+                "2026-11-22 12:30 UTC",
+            )
+            .map(|f| f.contents)
+            .unwrap_or_default(),
         ];
         for out in &outputs {
             for literal in &present {
@@ -186,7 +231,15 @@ fn exports_redact_literals_in_every_format_and_engine() {
             }
         }
         let unredacted = ExportOptions { redact: false, ..ExportOptions::default() };
-        let md = export_plan(&a, "Plan", ExportFormat::Markdown, &unredacted).unwrap().contents;
+        let md = crate::fixture_admission::fixture_plan_file(
+            &a,
+            "Plan",
+            ExportFormat::Markdown,
+            &unredacted,
+            "2026-11-22 12:30 UTC",
+        )
+        .unwrap()
+        .contents;
         assert!(!md.contains("Literal values are redacted"), "{engine:?}");
     }
 }
@@ -205,7 +258,14 @@ fn native_exports_keep_their_format_and_open_again() {
         "mysql-analyze.txt",
     ] {
         let original = plan(name);
-        let file = export_plan(&original, "plan", ExportFormat::Native, &options).unwrap();
+        let file = crate::fixture_admission::fixture_plan_file(
+            &original,
+            "plan",
+            ExportFormat::Native,
+            &options,
+            "2026-11-22 12:30 UTC",
+        )
+        .unwrap();
         let reread = plans::parse_plan(&file.contents)
             .unwrap_or_else(|e| panic!("{name}: redacted export doesn't parse: {}", e.message));
         assert_eq!(reread.nodes().len(), original.nodes().len(), "{name}");
@@ -218,8 +278,24 @@ fn sql_server_exports_drop_the_database_name() {
     let a = plan("mssql-seek.sqlplan");
     let raw = a.raw.clone().unwrap();
     assert!(raw.contains("[culprit_demo]"), "fixture names its database");
-    let md = export_plan(&a, "Plan", ExportFormat::Markdown, &ExportOptions::default()).unwrap().contents;
-    let html = export_plan(&a, "Plan", ExportFormat::Html, &ExportOptions::default()).unwrap().contents;
+    let md = crate::fixture_admission::fixture_plan_file(
+        &a,
+        "Plan",
+        ExportFormat::Markdown,
+        &ExportOptions::default(),
+        "2026-11-22 12:30 UTC",
+    )
+    .unwrap()
+    .contents;
+    let html = crate::fixture_admission::fixture_plan_file(
+        &a,
+        "Plan",
+        ExportFormat::Html,
+        &ExportOptions::default(),
+        "2026-11-22 12:30 UTC",
+    )
+    .unwrap()
+    .contents;
     assert!(!md.contains("culprit_demo") && !html.contains("culprit_demo"));
 }
 
@@ -236,7 +312,15 @@ fn html_exports_are_self_contained_and_escaped() {
             node: Some(0),
         }],
     };
-    let html = export_plan(&a, "<Plan & co>", ExportFormat::Html, &options).unwrap().contents;
+    let html = crate::fixture_admission::fixture_plan_file(
+        &a,
+        "<Plan & co>",
+        ExportFormat::Html,
+        &options,
+        "2026-11-22 12:30 UTC",
+    )
+    .unwrap()
+    .contents;
     assert!(!html.contains("<script"), "scripts are never emitted");
     assert!(!html.contains("<img"), "database and note text is escaped");
     assert!(html.contains("&lt;script&gt;") && html.contains("&lt;Plan &amp; co&gt;"));
@@ -259,7 +343,9 @@ fn notes_from_insights_appear_in_every_format() {
         }],
     };
     for format in [ExportFormat::Markdown, ExportFormat::Html] {
-        let out = export_plan(&a, "Plan", format, &options).unwrap().contents;
+        let out = crate::fixture_admission::fixture_plan_file(&a, "Plan", format, &options, "2026-11-22 12:30 UTC")
+            .unwrap()
+            .contents;
         assert!(out.contains("Full scan of orders") && out.contains("Index orders (status)."), "{format:?}");
     }
 }
@@ -277,8 +363,18 @@ fn finding_exports_never_name_the_connection_and_redact_query_text() {
         let report = culprit_checks::analyze_admitted(report(file).snapshot, &[], &roster, owner).unwrap();
         for finding in &report.findings {
             for out in [
-                export::finding_markdown(&report, finding, &ExportOptions::default()),
-                export::finding_html(&report, finding, &ExportOptions::default()),
+                culprit_workspace::export::finding_markdown_in(
+                    &crate::fixture_admission::admit_report(&report),
+                    finding,
+                    &ExportOptions::default(),
+                )
+                .unwrap(),
+                culprit_workspace::export::finding_html_in(
+                    &crate::fixture_admission::admit_report(&report),
+                    finding,
+                    &ExportOptions::default(),
+                )
+                .unwrap(),
             ] {
                 assert!(!out.contains(&report.snapshot.connection), "{file}: {} names the connection", finding.id);
                 // Markdown escapes `_`, `*`, `[`…; what renders (backslashes removed) is the title.
@@ -304,9 +400,17 @@ fn finding_exports_never_name_the_connection_and_redact_query_text() {
                 );
             }
         }
-        let md = export::report_markdown(&report, &ExportOptions::default());
+        let md = culprit_workspace::export::report_markdown_in(
+            &crate::fixture_admission::admit_report(&report),
+            &ExportOptions::default(),
+        )
+        .unwrap();
         assert!(md.contains("opportunit"), "{file}");
-        let html = export::report_html(&report, &ExportOptions::default());
+        let html = culprit_workspace::export::report_html_in(
+            &crate::fixture_admission::admit_report(&report),
+            &ExportOptions::default(),
+        )
+        .unwrap();
         assert!(html.starts_with("<!doctype html>"), "{file}");
     }
 }
@@ -386,7 +490,14 @@ fn the_browser_demos_finding_exports_are_the_exports_of_the_demo_reports() {
         for f in &r.findings {
             let key = format!("{}|{}", r.snapshot.connection, f.id);
             let entry = saved.get(&key).unwrap_or_else(|| panic!("{key} is missing: regenerate the share sample"));
-            let markdown = unstamped(&export::finding_markdown(&r, f, &options));
+            let markdown = unstamped(
+                &culprit_workspace::export::finding_markdown_in(
+                    &crate::fixture_admission::admit_report(&r),
+                    f,
+                    &options,
+                )
+                .unwrap(),
+            );
             let saved = entry["markdown"].as_str().map(unstamped);
             assert_eq!(saved.as_deref(), Some(markdown.as_str()), "{key}: regenerate the share sample");
             expected.insert(key);

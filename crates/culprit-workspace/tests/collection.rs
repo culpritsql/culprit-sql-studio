@@ -224,9 +224,9 @@ fn definition(stream: TelemetryStream) -> TelemetryRecord {
             context: Default::default(),
             context_available: true,
             source_text_bytes: Some("100".into()),
-            sql: DefinitionPayload::sql(
+            sql: DefinitionPayload::sql_with_grammar(
                 "SELECT * FROM customer WHERE token = N'secret-value' /* secret-comment */",
-                Engine::Mssql,
+                crate::fixture_admission::fixture_engine(Engine::Mssql).grammar(),
             ),
         })
     } else {
@@ -235,9 +235,9 @@ fn definition(stream: TelemetryStream) -> TelemetryRecord {
             id: identity.definition_id(&source).unwrap(),
             query_definition_id: Some(query_id),
             source_text_bytes: Some("200".into()),
-            plan: DefinitionPayload::plan(
+            plan: DefinitionPayload::plan_in(
                 "<ShowPlanXML><StmtSimple StatementText=\"SELECT 'secret-value'\" /></ShowPlanXML>",
-                Engine::Mssql,
+                crate::fixture_admission::fixture_engine(Engine::Mssql).plan_policy(),
             ),
             engine_version: Some("16.0".into()),
             native_properties: [("compatibility_level".into(), "160".to_string())].into(),

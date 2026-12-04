@@ -3,7 +3,6 @@ use culprit_core::{
     plan_facts::{RelationalInput, RelationalInputKind, RelationalInputProvenance},
     t,
 };
-use culprit_plans::insights::insights;
 
 fn scan(id: u32, tvp: bool) -> String {
     let object = if tvp {
@@ -37,7 +36,11 @@ fn supplied_plan(tvp_build: bool) -> Plan {
 
 fn complete_input(plan: &Plan) -> bool {
     let counts = t!("insight.relational_input.completed_input_counts", estimated = "100", actual = "20K");
-    insights(plan).iter().any(|insight| insight.detail.contains(&counts))
+    culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(
+        crate::fixture_admission::admit_plan(plan),
+    ))
+    .iter()
+    .any(|insight| insight.detail.contains(&counts))
 }
 
 fn import(plan: &Plan) -> Plan {

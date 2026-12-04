@@ -2,6 +2,27 @@ use super::*;
 use culprit_core::{SnapshotOptions, telemetry::NativeIdentity};
 use std::path::{Path, PathBuf};
 
+fn fixture_scope(snapshot: &Snapshot) -> (culprit_core::ResolvedEngine, &'static Roster) {
+    let roster = crate::fixture_admission::fixture_roster();
+    (roster.require(&snapshot.server.engine).unwrap(), roster)
+}
+
+fn fixture_shared(input: analysis::Input) -> Report {
+    let (owner, roster) = fixture_scope(&input.snapshot);
+    analysis::shared_in(input, &[], roster, owner).unwrap()
+}
+
+fn fixture_digest(report: &Report, previous: Option<&Report>, top: usize, top_queries: usize) -> culprit_core::Digest {
+    let (owner, roster) = fixture_scope(&report.snapshot);
+    let (engine, plans) = scope(owner, roster);
+    culprit_checks::digest_in(report, previous, top, top_queries, engine, plans).unwrap()
+}
+
+fn fixture_digest_details(report: &Report, digest: culprit_core::Digest) -> culprit_core::Digest {
+    let (owner, roster) = fixture_scope(&report.snapshot);
+    with_details_in(report, digest, roster, owner).unwrap()
+}
+
 fn save(paths: &Paths, at: &str, population: Option<NativeIdentity>) -> (PathBuf, Report) {
     let fixture = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.report.json");
     let mut report: Report = serde_json::from_str(&std::fs::read_to_string(fixture).unwrap()).unwrap();
@@ -93,29 +114,25 @@ fn explicit_baseline_decode_wins_over_the_excluded_digest_owner() {
 }
 
 #[test]
-fn scoped_detached_views_keep_their_full_roster_output() {
+fn detached_views_do_not_depend_on_other_admitted_engines() {
     let home = tempfile::tempdir().unwrap();
     let paths = paths(home.path());
     let (path, _) = save(&paths, "2026-11-01T10:00:00Z", None);
-    let roster = culprit_core::builtin_roster();
-    let report = crate::reading::open_in(&path, &roster).unwrap();
-    let admitted = resolve_report(&report, &roster).unwrap();
-    let bytes = |value: &serde_json::Value| serde_json::to_vec(value).unwrap();
-    let equal = |a, b| assert!(bytes(&a) == bytes(&b));
-    equal(
-        serde_json::json!(crate::dashboard_report(&report)),
-        serde_json::json!(crate::dashboard_report_in(&admitted).unwrap()),
-    );
-    equal(
-        serde_json::json!(crate::explain_waits(&report.snapshot)),
-        serde_json::json!(crate::explain_waits_in(admitted.snapshot())),
-    );
-    equal(
-        serde_json::json!(crate::drift_reports(&report, &report).unwrap()),
-        serde_json::json!(crate::drift_reports_in(&report, &report, &roster).unwrap()),
-    );
-    let legacy = crate::reading::open(&path).unwrap();
-    assert_eq!(crate::reading::text(&legacy), crate::reading::text_in(&admitted).unwrap());
+    let full = culprit_core::builtin_roster();
+    let report = crate::reading::open_in(&path, &full).unwrap();
+    let narrow = Roster::new([report.snapshot.server.engine]).unwrap();
+    let output = |roster| {
+        let report = crate::reading::open_in(&path, roster).unwrap();
+        let admitted = resolve_report(&report, roster).unwrap();
+        serde_json::to_vec(&serde_json::json!({
+            "dashboard": crate::dashboard_report_in(&admitted).unwrap(),
+            "waits": crate::explain_waits_in(admitted.snapshot()),
+            "drift": crate::drift_reports_in(&report, &report, roster).unwrap(),
+            "text": crate::reading::text_in(&admitted).unwrap(),
+        }))
+        .unwrap()
+    };
+    assert_eq!(output(&narrow), output(&full));
 }
 
 #[test]
@@ -174,11 +191,13 @@ fn digest_preserves_single_report_redacted_output() {
     let roster = Arc::new(culprit_core::builtin_roster());
     let service = Reports { paths: &paths, store: &store, roster: &roster, checks: &[] };
     let mut input = reports::load_analysis_input(&path).unwrap();
-    reports::rebase_on_scans(path.parent().unwrap(), &mut input.snapshot);
-    let legacy_report = analysis::shared(input, &[]);
-    let legacy = with_details(&legacy_report, culprit_checks::digest(&legacy_report, None, 5, 5));
+    let roster = crate::fixture_admission::fixture_roster();
+    let owner = roster.require(&input.snapshot.server.engine).unwrap();
+    reports::rebase_on_scans_in(path.parent().unwrap(), &mut input.snapshot, roster, owner);
+    let expected_report = fixture_shared(input);
+    let expected = fixture_digest_details(&expected_report, fixture_digest(&expected_report, None, 5, 5));
     let scoped = service.digest(None, Some(&path), None, 5, 5).unwrap();
-    assert_eq!(serde_json::to_string(&scoped).unwrap(), serde_json::to_string(&legacy).unwrap());
+    assert_eq!(serde_json::to_string(&scoped).unwrap(), serde_json::to_string(&expected).unwrap());
 }
 
 #[test]
@@ -240,15 +259,18 @@ fn digest_with_a_prior_report_or_digest_preserves_details_and_plan_wording() {
     let service = Reports { paths: &paths, store: &store, roster: &roster, checks: &[] };
     let load = |path: &Path| {
         let mut input = reports::load_analysis_input(path).unwrap();
-        reports::rebase_on_scans(path.parent().unwrap(), &mut input.snapshot);
+        let roster = crate::fixture_admission::fixture_roster();
+        let owner = roster.require(&input.snapshot.server.engine).unwrap();
+        reports::rebase_on_scans_in(path.parent().unwrap(), &mut input.snapshot, roster, owner);
         input
     };
-    let prior = analysis::shared(load(&prior_path), &[]);
+    let prior = fixture_shared(load(&prior_path));
     let top = 100;
     let top_queries = 5;
 
     let mut input = load(&path);
-    let redacted = culprit_core::redact::redact_snapshot(&input.snapshot);
+    let redacted =
+        culprit_core::redact::redact_snapshot_in(&crate::fixture_admission::admit_snapshot(&input.snapshot)).unwrap();
     input.snapshot.escalations_before = prior
         .snapshot
         .report_comparison(&redacted)
@@ -259,10 +281,10 @@ fn digest_with_a_prior_report_or_digest_preserves_details_and_plan_wording() {
         input.snapshot.evictions_before =
             culprit_core::CountBaseline::from_setting(&prior.snapshot, &redacted, trends::EVICTIONS_SETTING);
     }
-    let report = analysis::shared(input, &[]);
-    let legacy = with_details(&report, culprit_checks::digest(&report, Some(&prior), top, top_queries));
+    let report = fixture_shared(input);
+    let expected = fixture_digest_details(&report, fixture_digest(&report, Some(&prior), top, top_queries));
     let actual = service.digest(None, Some(&path), Some(&prior_path), top, top_queries).unwrap();
-    assert_eq!(serde_json::to_vec(&actual).unwrap(), serde_json::to_vec(&legacy).unwrap());
+    assert_eq!(serde_json::to_vec(&actual).unwrap(), serde_json::to_vec(&expected).unwrap());
     assert!(
         actual
             .top
@@ -273,14 +295,17 @@ fn digest_with_a_prior_report_or_digest_preserves_details_and_plan_wording() {
     );
 
     let prior_digest_path = home.path().join("previous-digest.json");
-    let prior_digest = culprit_checks::digest(&prior, None, top, top_queries);
+    let prior_digest = fixture_digest(&prior, None, top, top_queries);
     std::fs::write(&prior_digest_path, serde_json::to_vec(&prior_digest).unwrap()).unwrap();
     let mut input = load(&path);
     input.snapshot.escalations_before = None;
-    let report = analysis::shared(input, &[]);
-    let legacy = with_details(&report, culprit_checks::digest_since(&report, &prior_digest, top, top_queries));
+    let report = fixture_shared(input);
+    let (owner, roster) = fixture_scope(&report.snapshot);
+    let (engine, plans) = scope(owner, roster);
+    let expected = culprit_checks::digest_since_in(&report, &prior_digest, top, top_queries, engine, plans).unwrap();
+    let expected = fixture_digest_details(&report, expected);
     let actual = service.digest(None, Some(&path), Some(&prior_digest_path), top, top_queries).unwrap();
-    assert_eq!(serde_json::to_vec(&actual).unwrap(), serde_json::to_vec(&legacy).unwrap());
+    assert_eq!(serde_json::to_vec(&actual).unwrap(), serde_json::to_vec(&expected).unwrap());
 }
 
 #[test]
@@ -449,7 +474,7 @@ fn replay_binds_recorded_job_receipts_to_the_selected_acquisition() {
     let (snapshot, event) = timescale_replay_event();
     let database = snapshot.database_identity();
     let query = snapshot.queries()[0].id.clone();
-    let mut report = culprit_checks::analyze(snapshot.clone());
+    let mut report = crate::fixture_admission::analyze_fixture(snapshot.clone());
     report.evidence.as_mut().unwrap().collected = Some(Box::new(snapshot.clone()));
     let directory = paths.reports_dir("shop");
     let path = directory.join(format!("{}.json", report.snapshot.id));
@@ -537,7 +562,7 @@ fn replay_binds_recorded_job_receipts_to_the_selected_acquisition() {
 
     report.provenance.as_mut().unwrap().collection = Some(collection(None));
     reports::save(&directory, &report).unwrap();
-    let saved = crate::reading::open(&path).unwrap();
+    let saved = crate::reading::open_in(&path, crate::fixture_admission::fixture_roster()).unwrap();
     let reopened = crate::reading::open_in(&path, &roster).unwrap();
     let same_bytes = serde_json::to_vec(&reopened).unwrap() == serde_json::to_vec(&saved).unwrap();
     assert!(same_bytes, "the scoped full roster must preserve the saved report bytes");
@@ -553,7 +578,7 @@ fn replay_refuses_a_native_job_event_with_its_receipt_stripped() {
 
     let (snapshot, mut event) = timescale_replay_event();
     let mark = ChangeEvent::new(EventKind::Mark, EventSource::Mark, "orders", &event.at, "Fixture mark");
-    let mut report = culprit_checks::analyze(snapshot);
+    let mut report = crate::fixture_admission::analyze_fixture(snapshot);
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join(format!("{}.json", report.snapshot.id));
     let roster = Roster::new([Engine::Postgres]).unwrap();
@@ -568,7 +593,7 @@ fn replay_refuses_a_native_job_event_with_its_receipt_stripped() {
     reports::save(dir.path(), &report).unwrap();
     let expected = serde_json::to_value(Error::from(EngineRefusal::InvalidSource)).unwrap();
     let scoped = crate::reading::open_in(&path, &roster).unwrap_err();
-    let saved = crate::reading::open(&path).unwrap_err();
+    let saved = crate::reading::open_in(&path, crate::fixture_admission::fixture_roster()).unwrap_err();
     assert_eq!(serde_json::to_value(scoped).unwrap(), expected);
     assert_eq!(serde_json::to_value(saved).unwrap(), expected);
 }
@@ -582,7 +607,7 @@ fn replay_requires_an_index_age_database_basis_even_after_the_original_file_is_p
     let mut previous = snapshot.clone();
     previous.id = "20261014T210115.000Z".into();
     previous.taken_at = "2026-10-14T21:01:15Z".into();
-    let previous_report = culprit_checks::analyze(previous.clone());
+    let previous_report = crate::fixture_admission::analyze_fixture(previous.clone());
     reports::save(home.path(), &previous_report).unwrap();
     let previous_file = home.path().join(format!("{}.json", previous.id));
     let roster = culprit_core::builtin_roster();
@@ -596,7 +621,7 @@ fn replay_requires_an_index_age_database_basis_even_after_the_original_file_is_p
         })
         .unwrap()
         .clone();
-    let mut report = culprit_checks::analyze(snapshot);
+    let mut report = crate::fixture_admission::analyze_fixture(snapshot);
     report.provenance.as_mut().unwrap().baselines.push(baseline.clone());
     reports::save(home.path(), &report).unwrap();
     let path = home.path().join(format!("{}.json", report.snapshot.id));
@@ -649,7 +674,9 @@ fn replay_keeps_authentic_collection_history_and_changes_byte_for_byte() {
     reports::save(directory, &report).unwrap();
     let path = directory.join(format!("{}.json", report.snapshot.id));
     let narrow = Roster::new([culprit_core::Engine::Sqlite]).unwrap();
-    let expected = serde_json::to_vec(&crate::reading::open(&path).unwrap()).unwrap();
+    let expected =
+        serde_json::to_vec(&crate::reading::open_in(&path, crate::fixture_admission::fixture_roster()).unwrap())
+            .unwrap();
     let replayed = crate::reading::open_in(&path, &narrow).unwrap();
     assert_eq!(serde_json::to_vec(&replayed).unwrap(), expected);
     let evidence = replayed.evidence.unwrap();
@@ -718,13 +745,17 @@ fn reopen_checks_the_decoded_snapshot_before_rebasing_its_history() {
     wrong_identity.identity.as_mut().unwrap().database = "another-database".into();
     let structural = serde_json::to_value(Error::from(EngineRefusal::InvalidSource)).unwrap();
     write(&wrong_identity);
-    assert_eq!(serde_json::to_value(crate::reading::open(&path).unwrap_err()).unwrap(), structural);
+    assert_eq!(
+        serde_json::to_value(crate::reading::open_in(&path, crate::fixture_admission::fixture_roster()).unwrap_err())
+            .unwrap(),
+        structural
+    );
     assert_eq!(REPLAY_REBASES.with(std::cell::Cell::get), 0);
 
     add_mismatched_native_observation(&mut snapshot);
     write(&snapshot);
     let full = culprit_core::builtin_roster();
-    let saved = crate::reading::open(&path).unwrap_err();
+    let saved = crate::reading::open_in(&path, crate::fixture_admission::fixture_roster()).unwrap_err();
     let scoped = crate::reading::open_in(&path, &full).unwrap_err();
     assert_eq!(serde_json::to_value(saved).unwrap(), structural);
     assert_eq!(serde_json::to_value(scoped).unwrap(), structural);
@@ -767,7 +798,7 @@ fn reopen_checks_the_collected_snapshots_typed_children_before_rebase() {
 
     let home = tempfile::tempdir().unwrap();
     let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
-    let mut report = culprit_checks::analyze(snapshot.clone());
+    let mut report = crate::fixture_admission::analyze_fixture(snapshot.clone());
     let path = home.path().join(format!("{}.json", report.snapshot.id));
     let full = culprit_core::builtin_roster();
     report.evidence.as_mut().unwrap().collected = Some(Box::new(snapshot.clone()));
@@ -779,7 +810,7 @@ fn reopen_checks_the_collected_snapshots_typed_children_before_rebase() {
     reports::save(home.path(), &report).unwrap();
     let expected = serde_json::to_vec(&Error::from(EngineRefusal::InvalidSource)).unwrap();
     REPLAY_REBASES.with(|count| count.set(0));
-    let saved = crate::reading::open(&path).unwrap_err();
+    let saved = crate::reading::open_in(&path, crate::fixture_admission::fixture_roster()).unwrap_err();
     let scoped = crate::reading::open_in(&path, &full).unwrap_err();
     assert_eq!(serde_json::to_vec(&saved).unwrap(), expected);
     assert_eq!(serde_json::to_vec(&scoped).unwrap(), expected);

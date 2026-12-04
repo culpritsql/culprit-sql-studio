@@ -248,7 +248,7 @@ fn import_preview_is_bounded_expires_and_cannot_replay_or_mix_selections() {
     ws.pending_imports.expire();
     assert!(ws.import_reviewed_connections(&[selection(&rows[0], "expired")]).is_err());
     let rows = preview_dbeaver(&ws, fixture);
-    let (stored, _) = prepare(&rows[0]).unwrap();
+    let (stored, _) = prepare_in(&rows[0], crate::fixture_admission::fixture_roster()).unwrap();
     let prepared = PreparedImport { row: rows[0].clone(), stored };
     let oversize = vec![prepared.clone(); 513];
     assert!(ws.pending_imports.publish(oversize).is_err());
@@ -628,7 +628,7 @@ fn competing_alias_rejects_the_whole_batch_without_retiring_ids() {
         }),
     );
     let store = Store::new(ws.paths());
-    let (mut competing, _) = prepare(&rows[1]).unwrap();
+    let (mut competing, _) = prepare_in(&rows[1], crate::fixture_admission::fixture_roster()).unwrap();
     competing.host = "competing.example".into();
     crate::connection::batch_save_test::compete_once(move || store.put("second", competing).unwrap());
     let error =

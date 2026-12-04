@@ -909,15 +909,17 @@ fn scoped_import_preserves_file_preview_and_refuses_a_required_excluded_save() {
     )
     .unwrap();
     let full = Workspace::open_in(home.path(), Arc::new(culprit_core::builtin_roster()));
-    let legacy = full.import_file(&source, Some(ImportSource::Ads)).unwrap();
-    let scoped = full.import_file_in(&source, Some(ImportSource::Ads)).unwrap();
-    assert_eq!(legacy.len(), 2);
-    assert_eq!(serde_json::to_vec(&legacy).unwrap(), serde_json::to_vec(&scoped).unwrap());
+    let candidates = full.import_file_in(&source, Some(ImportSource::Ads)).unwrap();
+    assert_eq!(candidates.len(), 2);
+    let postgres = candidates.iter().find(|row| row.engine == Engine::Postgres).unwrap();
+    let mysql = candidates.iter().find(|row| row.engine == Engine::Mysql).unwrap();
+    assert_eq!(postgres.host, "orders.example");
+    assert_eq!(mysql.host, "shop.example");
 
     let excluded = Workspace::open_in(home.path(), Arc::new(Roster::new([Engine::Mysql]).unwrap()));
     let optional = excluded.import_file_in(&source, Some(ImportSource::Ads)).unwrap();
-    assert_eq!(optional.iter().map(|candidate| candidate.engine).collect::<Vec<_>>(), [Engine::Mysql]);
-    let refused = excluded.import_connections_in(&legacy).unwrap_err();
+    assert_eq!(serde_json::to_vec(&optional).unwrap(), serde_json::to_vec(&[mysql]).unwrap());
+    let refused = excluded.import_connections_in(&candidates).unwrap_err();
     assert_eq!(refused.message, "Can't tell which database engine this is");
     assert_eq!(refused.hint.as_deref(), Some("postgres"));
     assert!(full.connections_in().unwrap().is_empty());

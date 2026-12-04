@@ -215,7 +215,12 @@ async fn a_live_refresh_preserves_the_selected_report_and_ranks_its_new_session_
     for session in live.sessions.iter_mut().filter(|s| s.blocked_by.is_some()) {
         session.wait_ms = Some(31_000.0);
     }
-    live.blocking = culprit_core::blocking::analyze(Engine::Postgres, &live.sessions, &[], &[]);
+    live.blocking = culprit_core::blocking::analyze_in(
+        crate::fixture_admission::fixture_engine(Engine::Postgres).spec(),
+        &live.sessions,
+        &[],
+        &[],
+    );
     let f = fixture("success", Ok(live));
     let (before, binding) = f.ws.select_dashboard("replayed", None, Some(CHOSEN_REPORT)).unwrap();
     let result = f.ws.dashboard_live("replayed", &before.report_id, binding.as_deref().unwrap()).await.unwrap();
@@ -440,7 +445,7 @@ async fn dashboard_refresh_keeps_the_exact_board_after_a_same_id_report_rewrite(
     snapshot.id = CHOSEN_REPORT.into();
     snapshot.connection = "replayed".into();
     snapshot.workload = None;
-    let report = culprit_checks::analyze(snapshot);
+    let report = crate::fixture_admission::analyze_fixture(snapshot);
     culprit_workspace::reports::save(&f.ws.connection_reports_dir("replayed"), &report).unwrap();
     let (replacement, _) = f.ws.select_dashboard("replayed", None, Some(CHOSEN_REPORT)).unwrap();
     assert_ne!(replacement.coverage, original.coverage);

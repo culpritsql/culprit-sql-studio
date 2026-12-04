@@ -213,7 +213,7 @@ impl Provider for Sessions {
         Err(Error::new(ErrorCode::Unsupported, "test double"))
     }
     async fn live(&self) -> Result<LiveState> {
-        let native = match self.0.spec().session_id_format() {
+        let native = match crate::fixture_admission::fixture_engine(self.0).spec().session_id_format() {
             culprit_core::engines::SessionIdFormat::NativeId => "42",
             culprit_core::engines::SessionIdFormat::NativeIdAndGeneration => "3d2d9e10-555b-4ae2-a683-a8402505e416/42",
         };
@@ -277,7 +277,8 @@ async fn sessions_are_never_interrupted_on_production() {
 
     let dev = ws.live("shop-dev").await.unwrap();
     assert_eq!(dev.session_actions, vec![SessionAction::Cancel]);
-    let request = dev.action_request("42", SessionAction::Cancel).unwrap();
+    let request =
+        dev.action_request_in("42", SessionAction::Cancel, crate::fixture_admission::fixture_roster()).unwrap();
     let mut unsupported = request.clone();
     unsupported.action = SessionAction::Terminate;
     assert_eq!(ws.interrupt_session(&unsupported).await.unwrap_err().code, ErrorCode::Unsupported);
@@ -323,7 +324,8 @@ async fn native_sessions_keep_complete_identity_for_progress_and_actions() {
         assert_eq!(ws.query_progress("yb-dev", malformed, false).await.unwrap_err().code, ErrorCode::InvalidInput);
     }
     let live = ws.live("yb-dev").await.unwrap();
-    let request = live.action_request(id, SessionAction::Cancel).unwrap();
+    let request =
+        live.action_request_in(id, SessionAction::Cancel, crate::fixture_admission::fixture_roster()).unwrap();
     let mut production = request.clone();
     production.route.connection = "yb-prod".into();
     assert_eq!(ws.interrupt_session(&production).await.unwrap_err().code, ErrorCode::PermissionDenied);

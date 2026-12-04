@@ -83,9 +83,50 @@ fn variant(id: &str, mean: f64, reads: f64) -> PlanVariant {
     .unwrap()
 }
 
+pub fn with_plan<R>(
+    plan: &Plan,
+    query: Option<&QueryStat>,
+    project: impl FnOnce(culprit_core::engines::PlanView<'_>, Option<&culprit_plans::insights::WorkloadPlan<'_>>) -> R,
+) -> R {
+    let roster = culprit_core::builtin_roster();
+    let owner = roster.require(&plan.engine).unwrap();
+    let plan_roster = culprit_plans::admission::PlanRoster::new(&roster, &[]);
+    let Some(query) = query else {
+        return project(plan_roster.open(plan).unwrap(), None);
+    };
+    let mut snapshot: Snapshot = serde_json::from_str(match plan.engine {
+        Engine::Mssql => include_str!("../../../../fixtures/mssql-demo.json"),
+        Engine::Postgres => include_str!("../../../../fixtures/postgres-demo.json"),
+        Engine::Yugabyte => include_str!("../../../../fixtures/yugabyte-demo.json"),
+        Engine::Mysql => include_str!("../../../../fixtures/mysql-demo.json"),
+        Engine::Clickhouse => include_str!("../../../../fixtures/clickhouse-demo.json"),
+        Engine::Sqlite => include_str!("../../../../fixtures/sqlite-demo.json"),
+    })
+    .unwrap();
+    let mut query = query.clone();
+    query.plan = Some(plan.clone());
+    snapshot.workload.as_mut().unwrap().queries = vec![query];
+    let snapshot = culprit_core::ResolvedSnapshot::open(&snapshot, &roster, owner).unwrap();
+    let row = &snapshot.wire().queries()[0];
+    let view = plan_roster.open(row.plan.as_ref().unwrap()).unwrap();
+    let workload = culprit_plans::insights::WorkloadPlan::open(view, snapshot, row).unwrap();
+    project(view, Some(&workload))
+}
+
+pub fn plan_view(plan: &Plan, query: Option<&QueryStat>) -> culprit_core::plan_view::PlanView {
+    with_plan(plan, query, |view, workload| {
+        if let Some(workload) = workload {
+            culprit_plans::view::with_insights_in(view, workload).unwrap()
+        } else {
+            culprit_plans::view::plan_view_resolved(view)
+        }
+    })
+}
+
 fn finish(name: &str, mut plan: Plan, query: Option<QueryStat>) -> Case {
-    culprit_plans::insights::annotate(&mut plan);
-    culprit_plans::view::present_plan(&mut plan, query.as_ref());
+    plan.insights =
+        Some(with_plan(&plan, None, |view, _| culprit_plans::insights::insight_set_in(view).insights().clone()));
+    plan.view = Some(plan_view(&plan, query.as_ref()));
     Case { name: name.into(), plan, query }
 }
 
@@ -231,7 +272,7 @@ pub fn cases() -> Vec<Case> {
         vec![timed(&template, 1, None, vec![]), timed(&template, 2, Some(20.0), vec![])],
     );
     cases.push(finish("partial-times", partial.clone(), None));
-    culprit_plans::view::present_progress_plan(&mut partial);
+    partial.view = Some(with_plan(&partial, None, |view, _| culprit_plans::view::present_progress_plan_in(view)));
     cases.push(Case { name: "in-progress".into(), plan: partial, query: None });
     cases
 }

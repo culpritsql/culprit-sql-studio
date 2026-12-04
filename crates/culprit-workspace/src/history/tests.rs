@@ -47,7 +47,7 @@ fn warm_jobless_history_keeps_the_timeline_and_index_ages_without_full_decodes()
         let changes = diff(previous.as_ref(), &snapshot, Vec::new());
         expected.extend(changes.iter().cloned());
         references.extend(event_inputs(&snapshot, previous.as_ref()));
-        reports::save(dir.path(), &culprit_checks::analyze(snapshot.clone())).unwrap();
+        reports::save(dir.path(), &crate::fixture_admission::analyze_fixture(snapshot.clone())).unwrap();
         keep_scan(dir.path(), &snapshot, previous.as_ref(), &changes);
         previous = Some(snapshot.clone());
     }

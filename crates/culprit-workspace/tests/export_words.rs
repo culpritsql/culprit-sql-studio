@@ -9,7 +9,6 @@
 use std::path::{Path, PathBuf};
 
 use culprit_core::{Report, VerifyStatus, compare_reports};
-use culprit_plans::plan_diff_named;
 use culprit_workspace::export::{self, ExportNote, ExportOptions};
 
 use crate::plan_samples::captured;
@@ -81,15 +80,55 @@ fn the_browser_demos_plan_exports_are_the_exports_of_the_samples() {
     for (sample, saved) in samples.into_iter().zip(saved) {
         let [a, b] = sample.plans;
         let [name_a, name_b] = sample.names;
-        let diff = plan_diff_named(&a, &name_a, &b, &name_b);
         let said = [
-            ("markdown", export::diff_markdown(&a, &b, &diff, &name_a, &name_b, &options)),
-            ("html", export::diff_html(&a, &b, &diff, &name_a, &name_b, &options)),
+            (
+                "markdown",
+                crate::fixture_admission::fixture_diff_file(
+                    (&a, &name_a),
+                    (&b, &name_b),
+                    culprit_core::export::ExportFormat::Markdown,
+                    &options,
+                    "2026-11-22 12:30 UTC",
+                )
+                .unwrap()
+                .contents,
+            ),
+            (
+                "html",
+                crate::fixture_admission::fixture_diff_file(
+                    (&a, &name_a),
+                    (&b, &name_b),
+                    culprit_core::export::ExportFormat::Html,
+                    &options,
+                    "2026-11-22 12:30 UTC",
+                )
+                .unwrap()
+                .contents,
+            ),
         ];
         for (key, text) in said {
             assert_eq!(unstamped(&text), unstamped(saved[key].as_str().unwrap()), "{name_a} → {name_b}: {key}");
         }
-        let plans = [export::plan_markdown(&a, &name_a, &options), export::plan_markdown(&b, &name_b, &options)];
+        let plans = [
+            crate::fixture_admission::fixture_plan_file(
+                &a,
+                &name_a,
+                culprit_core::export::ExportFormat::Markdown,
+                &options,
+                "2026-11-22 12:30 UTC",
+            )
+            .unwrap()
+            .contents,
+            crate::fixture_admission::fixture_plan_file(
+                &b,
+                &name_b,
+                culprit_core::export::ExportFormat::Markdown,
+                &options,
+                "2026-11-22 12:30 UTC",
+            )
+            .unwrap()
+            .contents,
+        ];
         for (i, text) in plans.iter().enumerate() {
             assert_eq!(unstamped(text), unstamped(saved["plan_markdown"][i].as_str().unwrap()), "{name_a}: plan {i}");
         }
@@ -107,7 +146,18 @@ fn the_browser_demos_finding_pages_are_the_pages_of_the_demo_reports() {
         for f in r.findings.iter().take(3) {
             let key = format!("{}|{}", r.snapshot.connection, f.id);
             let page = saved[&key]["html"].as_str().unwrap_or_else(|| panic!("{key}: no page"));
-            assert_eq!(unstamped(&export::finding_html(&r, f, &options)), unstamped(page), "{key}");
+            assert_eq!(
+                unstamped(
+                    &culprit_workspace::export::finding_html_in(
+                        &crate::fixture_admission::admit_report(&r),
+                        f,
+                        &options
+                    )
+                    .unwrap()
+                ),
+                unstamped(page),
+                "{key}"
+            );
         }
     }
 }
@@ -119,7 +169,20 @@ fn plan_pages_say_what_they_said() {
     let mut pages = Vec::new();
     for sample in captured::samples() {
         for (plan, name) in sample.plans.iter().zip(&sample.names) {
-            pages.push(format!("=== {name}\n{}", unstamped(&export::plan_html(plan, name, &redacted))));
+            pages.push(format!(
+                "=== {name}\n{}",
+                unstamped(
+                    &crate::fixture_admission::fixture_plan_file(
+                        plan,
+                        name,
+                        culprit_core::export::ExportFormat::Html,
+                        &redacted,
+                        "2026-11-22 12:30 UTC"
+                    )
+                    .unwrap()
+                    .contents
+                )
+            ));
         }
     }
     pin("plan-pages", &pages.join("\n"));
@@ -142,8 +205,28 @@ fn plan_pages_say_what_they_said() {
         "plan-raw",
         &format!(
             "{}\n=== html\n{}",
-            unstamped(&export::plan_markdown(plan, "A plan", &raw)),
-            unstamped(&export::plan_html(plan, "A plan", &raw))
+            unstamped(
+                &crate::fixture_admission::fixture_plan_file(
+                    plan,
+                    "A plan",
+                    culprit_core::export::ExportFormat::Markdown,
+                    &raw,
+                    "2026-11-22 12:30 UTC"
+                )
+                .unwrap()
+                .contents
+            ),
+            unstamped(
+                &crate::fixture_admission::fixture_plan_file(
+                    plan,
+                    "A plan",
+                    culprit_core::export::ExportFormat::Html,
+                    &raw,
+                    "2026-11-22 12:30 UTC"
+                )
+                .unwrap()
+                .contents
+            )
         ),
     );
 }
@@ -178,8 +261,20 @@ fn report_exports_say_what_they_said() {
                 &format!("report-{name}-{how}"),
                 &format!(
                     "{}\n=== html\n{}",
-                    unstamped(&export::report_markdown(&r, &options)),
-                    unstamped(&export::report_html(&r, &options))
+                    unstamped(
+                        &culprit_workspace::export::report_markdown_in(
+                            &crate::fixture_admission::admit_report(&r),
+                            &options
+                        )
+                        .unwrap()
+                    ),
+                    unstamped(
+                        &culprit_workspace::export::report_html_in(
+                            &crate::fixture_admission::admit_report(&r),
+                            &options
+                        )
+                        .unwrap()
+                    )
                 ),
             );
         }
@@ -189,10 +284,25 @@ fn report_exports_say_what_they_said() {
     pin(
         "report-mysql-none-and-one",
         &[
-            unstamped(&export::report_markdown(&none, &options)),
-            unstamped(&export::report_html(&none, &options)),
-            unstamped(&export::report_markdown(&one, &options)),
-            unstamped(&export::report_html(&one, &options)),
+            unstamped(
+                &culprit_workspace::export::report_markdown_in(
+                    &crate::fixture_admission::admit_report(&none),
+                    &options,
+                )
+                .unwrap(),
+            ),
+            unstamped(
+                &culprit_workspace::export::report_html_in(&crate::fixture_admission::admit_report(&none), &options)
+                    .unwrap(),
+            ),
+            unstamped(
+                &culprit_workspace::export::report_markdown_in(&crate::fixture_admission::admit_report(&one), &options)
+                    .unwrap(),
+            ),
+            unstamped(
+                &culprit_workspace::export::report_html_in(&crate::fixture_admission::admit_report(&one), &options)
+                    .unwrap(),
+            ),
         ]
         .join("\n=== next\n"),
     );
@@ -214,8 +324,22 @@ fn finding_exports_with_their_values_say_what_they_said() {
     for &(file, ids) in samples {
         let r = report(file);
         for f in finding_samples(&r, ids) {
-            out.push(format!("=== {file} {}\n{}", f.id, unstamped(&export::finding_markdown(&r, f, &options))));
-            out.push(unstamped(&export::finding_html(&r, f, &options)));
+            out.push(format!(
+                "=== {file} {}\n{}",
+                f.id,
+                unstamped(
+                    &culprit_workspace::export::finding_markdown_in(
+                        &crate::fixture_admission::admit_report(&r),
+                        f,
+                        &options
+                    )
+                    .unwrap()
+                )
+            ));
+            out.push(unstamped(
+                &culprit_workspace::export::finding_html_in(&crate::fixture_admission::admit_report(&r), f, &options)
+                    .unwrap(),
+            ));
         }
     }
     pin("findings-raw", &out.join("\n"));
@@ -231,7 +355,12 @@ fn landing_two_pin_finding_share_export_uses_the_selected_variant() {
     finding.queries[0].plan_node = Some(case.plan.root.id);
     query.plan = Some(case.plan);
     report.snapshot.workload.as_mut().unwrap().queries = vec![query];
-    let markdown = export::finding_markdown(&report, &finding, &ExportOptions { redact: false, ..Default::default() });
+    let markdown = culprit_workspace::export::finding_markdown_in(
+        &crate::fixture_admission::admit_report(&report),
+        &finding,
+        &ExportOptions { redact: false, ..Default::default() },
+    )
+    .unwrap();
     assert!(markdown.contains(
         "Its runs read 322 pages a run; the plan's estimated cost is too small to say where that reading happens, so no share of it is put on one step."
     ), "{markdown}");

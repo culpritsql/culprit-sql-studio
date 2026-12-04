@@ -15,15 +15,19 @@ fn main() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let recorded: BTreeMap<String, LiveState> =
         serde_json::from_slice(&std::fs::read(root.join("fixtures/live.sample.json")).unwrap()).unwrap();
+    let roster = culprit_core::builtin_roster();
     let mut output: BTreeMap<String, BTreeMap<String, DashboardLive>> = BTreeMap::new();
     for entry in std::fs::read_dir(root.join("fixtures")).unwrap() {
         let path = entry.unwrap().path();
         if !path.to_string_lossy().ends_with(".report.json") {
             continue;
         }
-        let report = culprit_workspace::reading::open(&path).unwrap();
-        let engine = report.snapshot.server.engine;
-        let Some(captured) = recorded.get(&report.snapshot.connection).or_else(|| recorded.get(&engine.to_string()))
+        let report = culprit_workspace::reading::open_in(&path, &roster).unwrap();
+        let admitted = culprit_core::ResolvedReport::resolve(&report, &roster).unwrap();
+        let engine = admitted.snapshot().engine();
+        let dashboard = culprit_workspace::dashboard_report_in(&admitted).unwrap();
+        let Some(captured) =
+            recorded.get(&report.snapshot.connection).or_else(|| recorded.get(&engine.id().to_string()))
         else {
             continue;
         };
@@ -53,24 +57,21 @@ fn main() {
             }
             let relevant: Vec<_> =
                 captured_locks.iter().filter(|l| !ended.contains(&l.session.as_str())).cloned().collect();
-            live.blocking = culprit_core::blocking::analyze(engine, &live.sessions, &relevant, &[]);
+            live.blocking = culprit_core::blocking::analyze_in(engine.spec(), &live.sessions, &relevant, &[]);
             let mut remaining: Vec<_> = live.sessions.iter().map(|s| &s.id).collect();
             remaining.sort();
             let key = serde_json::to_string(&remaining).unwrap();
-            cases.insert(key, culprit_checks::dashboard::refresh(culprit_checks::dashboard(&report), Ok(live)));
+            cases.insert(key, culprit_checks::dashboard::refresh(dashboard.clone(), Ok(live)));
         }
         let mut incomplete = captured.clone();
         incomplete.sessions.clear();
         incomplete.blocking = None;
         incomplete.notes = vec!["Lock instrumentation unavailable".into()];
-        cases.insert(
-            "incomplete".into(),
-            culprit_checks::dashboard::refresh(culprit_checks::dashboard(&report), Ok(incomplete)),
-        );
+        cases.insert("incomplete".into(), culprit_checks::dashboard::refresh(dashboard.clone(), Ok(incomplete)));
         cases.insert(
             "unavailable".into(),
             culprit_checks::dashboard::refresh(
-                culprit_checks::dashboard(&report),
+                dashboard.clone(),
                 Err(culprit_core::Error::new(
                     culprit_core::ErrorCode::PermissionDenied,
                     "Session visibility was denied",

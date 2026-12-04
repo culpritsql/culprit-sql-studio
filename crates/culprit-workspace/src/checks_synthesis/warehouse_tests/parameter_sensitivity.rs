@@ -178,7 +178,10 @@ fn build_scalar_retained(
             let mut def = MssqlRetainedPlanDefinition {
                 context,
                 statement: MssqlCachedPayload {
-                    payload: DefinitionPayload::sql(&sql, Engine::Mssql),
+                    payload: DefinitionPayload::sql_with_grammar(
+                        &sql,
+                        crate::fixture_admission::fixture_engine(Engine::Mssql).grammar(),
+                    ),
                     source_utf16_bytes: Some((sql.encode_utf16().count() * 2).to_string()),
                     native_sha256: Some(digest(sql.as_bytes())),
                 },
@@ -190,7 +193,10 @@ fn build_scalar_retained(
                 last_start_without_offset: Some("2020-01-01T11:59:59.003".into()),
                 database_last_query_plan_stats: Some(true),
                 batch_plan: MssqlCachedPayload {
-                    payload: DefinitionPayload::plan(&xml, Engine::Mssql),
+                    payload: DefinitionPayload::plan_in(
+                        &xml,
+                        crate::fixture_admission::fixture_engine(Engine::Mssql).plan_policy(),
+                    ),
                     source_utf16_bytes: Some((xml.encode_utf16().count() * 2).to_string()),
                     native_sha256: Some(digest(xml.as_bytes())),
                 },
@@ -224,7 +230,10 @@ fn build_scalar_retained(
             let mut def = MssqlRetainedPlanDefinition {
                 context,
                 statement: MssqlCachedPayload {
-                    payload: DefinitionPayload::sql(&sql, Engine::Mssql),
+                    payload: DefinitionPayload::sql_with_grammar(
+                        &sql,
+                        crate::fixture_admission::fixture_engine(Engine::Mssql).grammar(),
+                    ),
                     source_utf16_bytes: Some((sql.encode_utf16().count() * 2).to_string()),
                     native_sha256: Some(digest(sql.as_bytes())),
                 },
@@ -236,7 +245,10 @@ fn build_scalar_retained(
                 last_start_without_offset: Some("2020-01-01T11:59:59.003".into()),
                 database_last_query_plan_stats: Some(true),
                 batch_plan: MssqlCachedPayload {
-                    payload: DefinitionPayload::plan(&xml, Engine::Mssql),
+                    payload: DefinitionPayload::plan_in(
+                        &xml,
+                        crate::fixture_admission::fixture_engine(Engine::Mssql).plan_policy(),
+                    ),
                     source_utf16_bytes: Some((xml.encode_utf16().count() * 2).to_string()),
                     native_sha256: Some(digest(xml.as_bytes())),
                 },

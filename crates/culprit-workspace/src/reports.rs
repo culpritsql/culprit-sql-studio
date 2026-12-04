@@ -297,6 +297,13 @@ pub fn rebase_on_scans(dir: &Path, snapshot: &mut culprit_core::Snapshot) {
     rebase_on_scans_with(dir, snapshot, None, culprit_core::operations::compare);
 }
 
+/// Admit a snapshot before rebasing it against the scans in `dir`.
+pub fn rebase_on_scans_for_roster(dir: &Path, snapshot: &mut culprit_core::Snapshot, roster: &Roster) -> Result<()> {
+    let owner = culprit_core::ResolvedSnapshot::resolve(snapshot, roster)?.engine();
+    rebase_on_scans_in(dir, snapshot, roster, owner);
+    Ok(())
+}
+
 pub(crate) fn rebase_on_scans_in(
     dir: &Path,
     snapshot: &mut culprit_core::Snapshot,

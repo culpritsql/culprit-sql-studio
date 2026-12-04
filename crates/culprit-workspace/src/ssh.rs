@@ -22,8 +22,6 @@ use tokio::sync::{Notify, Semaphore};
 use tokio::task::JoinHandle;
 
 use crate::process::OwnedChild;
-#[cfg(test)]
-pub(crate) use config::normalize;
 use config::{Target, normalize_in};
 
 /// SSH routes one workspace keeps; a dial past it fails before creating a listener or task.
@@ -56,11 +54,6 @@ impl Drop for Attempt {
     fn drop(&mut self) {
         self.canceled.notify_one();
     }
-}
-
-#[cfg(test)]
-fn validate_spec(spec: &mut ConnectionSpec) -> Result<()> {
-    validate_spec_in(spec, None)
 }
 
 pub(crate) fn validate_spec_in(
@@ -105,11 +98,6 @@ impl Default for Manager {
 }
 
 impl Manager {
-    #[cfg(test)]
-    pub fn attach(&self, spec: &mut ConnectionSpec) -> Result<()> {
-        self.attach_in(spec, None)
-    }
-
     pub fn attach_in(&self, spec: &mut ConnectionSpec, engine: Option<culprit_core::ResolvedEngine>) -> Result<()> {
         validate_spec_in(spec, engine)?;
         let Some(ssh) = spec.ssh.clone() else { return Ok(()) };

@@ -267,7 +267,9 @@ async fn scan_shaped_and_retained_settings_use_one_role_policy_and_preserve_the_
         // Neither a changed display value nor the safe-session flag can replace the original native role/value.
         direct_snapshot.settings.iter_mut().find(|setting| setting.name == "autovacuum").unwrap().value = "on".into();
         direct_snapshot.server.read_only_session = !matches!(case, Case::ReadOnly);
-        let direct = pipeline.run(direct_snapshot);
+        let roster = crate::fixture_admission::fixture_roster();
+        let owner = roster.require(&direct_snapshot.server.engine).unwrap();
+        let direct = pipeline.run_admitted(direct_snapshot, roster, owner).unwrap();
         let configured = |report: &culprit_core::Report| {
             report
                 .findings
@@ -410,8 +412,10 @@ async fn mssql_and_managed_instance_settings_reach_config_check_with_row_lineage
         assert!(culprit_core::facts::postgres::settings_read(&report.snapshot).is_none());
 
         let mut live_snapshot = report.evidence.as_ref().unwrap().input.as_ref().clone();
-        live_snapshot.server.set_platform(platform);
-        let live = pipeline.run(live_snapshot);
+        let roster = crate::fixture_admission::fixture_roster();
+        let owner = roster.require(&live_snapshot.server.engine).unwrap();
+        live_snapshot.server.set_platform_in(platform, owner).unwrap();
+        let live = pipeline.run_admitted(live_snapshot, roster, owner).unwrap();
         let compatibility_summary = |report: &culprit_core::Report| {
             report
                 .findings

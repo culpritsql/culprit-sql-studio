@@ -149,7 +149,12 @@ fn add(workspace: &Workspace, environment: Environment, auth: AuthKind) {
         .unwrap();
 }
 async fn request(workspace: &Workspace, action: SessionAction) -> SessionActionRequest {
-    workspace.live("pilot").await.unwrap().action_request("42", action).unwrap()
+    workspace
+        .live("pilot")
+        .await
+        .unwrap()
+        .action_request_in("42", action, crate::fixture_admission::fixture_roster())
+        .unwrap()
 }
 async fn debt(workspace: &Workspace) -> culprit_core::telemetry::CollectionAdmissionStatus {
     SourceAdmission::inspect(workspace.paths().data.join("collection-admission")).await.unwrap()

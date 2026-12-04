@@ -923,7 +923,7 @@ async fn postgres_archive_index_synthesis_preserves_opclasses_and_isolates_sibli
     )
     .unwrap();
     assert!(retained.issues.is_empty(), "expression index must not mark Indexes partial: {:?}", retained.issues);
-    let live_equiv = culprit_checks::analyze(retained.report.snapshot.clone());
+    let live_equiv = crate::fixture_admission::analyze_fixture(retained.report.snapshot.clone());
     assert_eq!(
         retained.report.findings.iter().map(|f| &f.id).collect::<Vec<_>>(),
         live_equiv.findings.iter().map(|f| &f.id).collect::<Vec<_>>()
@@ -1144,7 +1144,7 @@ async fn mysql_archive_preserves_mixed_collations_delete_rules_functional_indexe
     .unwrap();
     assert!(retained.issues.is_empty(), "functional MySQL index must not poison Indexes: {:?}", retained.issues);
     assert_eq!(retained.report.snapshot.foreign_keys[0].delete_rule, None, "NO ACTION normalizes to None");
-    let live_equiv = culprit_checks::analyze(retained.report.snapshot.clone());
+    let live_equiv = crate::fixture_admission::analyze_fixture(retained.report.snapshot.clone());
     assert_eq!(
         retained.report.findings.iter().map(|f| &f.id).collect::<Vec<_>>(),
         live_equiv.findings.iter().map(|f| &f.id).collect::<Vec<_>>()

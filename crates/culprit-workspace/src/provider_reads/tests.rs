@@ -1178,7 +1178,8 @@ async fn saved_scan_rereads_current_accounting_source_free_and_whole_input_shari
     };
     assert_eq!(summary.as_ref(), &expected);
     assert_eq!(state.factories.load(Ordering::SeqCst), 1);
-    let shared = culprit_core::redact::redact_snapshot(&saved.snapshot);
+    let shared =
+        culprit_core::redact::redact_snapshot_in(&crate::fixture_admission::admit_snapshot(&saved.snapshot)).unwrap();
     assert!(matches!(
         shared.provider_acquisition(),
         Some(culprit_core::RecordedProviderAcquisition::Unavailable { .. })

@@ -1,7 +1,7 @@
 //! Plan import and comparison on plans captured from the demo databases (dev/mssql, dev/postgres, dev/mysql).
 
 use culprit_core::{Engine, ErrorCode, NodeKind, Plan, PlanKind, PlanNode};
-use culprit_plans::{ChangeKind, plan_diff, plan_diff_named};
+use culprit_plans::ChangeKind;
 use culprit_plans::{PlanFormat, decode, detect, parse_plan};
 mod hash_build;
 mod native_inputs;
@@ -244,7 +244,7 @@ fn explains_what_it_cannot_read() {
 fn compares_a_seek_with_the_scan_an_implicit_conversion_forces() {
     let seek = parse_plan(&fixture("mssql-seek.sqlplan")).unwrap();
     let scan = parse_plan(&fixture("mssql-scan.sqlplan")).unwrap();
-    let diff = plan_diff(&seek, &scan);
+    let diff = crate::fixture_admission::fixture_plan_diff(&seek, "Plan A", &scan, "Plan B");
     assert!(diff.comparable);
     assert!(!diff.same_shape);
     assert!(diff.only_a.is_empty() && diff.only_b.is_empty(), "{diff:#?}");
@@ -252,7 +252,7 @@ fn compares_a_seek_with_the_scan_an_implicit_conversion_forces() {
     assert_eq!(access.title, "customers: Index Seek (ix_customers_email) → Index Scan (ix_customers_email)");
     assert!(
         diff.headlines.iter().any(|h| h
-            == "Plan B is estimated 151× more expensive because it scans customers (88% of its cost) where plan A seeks \
+            == "Plan B is estimated 151× more expensive because it scans customers (88% of its cost) where Plan A seeks \
                 ix_customers_email."),
         "{:?}",
         diff.headlines
@@ -262,7 +262,7 @@ fn compares_a_seek_with_the_scan_an_implicit_conversion_forces() {
             || diff.headlines.len() >= 2
     );
 
-    let named = plan_diff_named(&seek, "Plan 815", &scan, "Plan 685");
+    let named = crate::fixture_admission::fixture_plan_diff(&seek, "Plan 815", &scan, "Plan 685");
     assert!(
         named.headlines[0].starts_with("Plan 685 is estimated")
             && named.headlines[0].contains("because it scans customers"),
@@ -275,7 +275,7 @@ fn compares_a_seek_with_the_scan_an_implicit_conversion_forces() {
 fn compares_postgres_index_and_sequential_plans() {
     let index = parse_plan(&fixture("pg-index.json")).unwrap();
     let seq = parse_plan(&fixture("pg-seqscan.json")).unwrap();
-    let diff = plan_diff(&index, &seq);
+    let diff = crate::fixture_admission::fixture_plan_diff(&index, "Plan A", &seq, "Plan B");
     assert!(diff.cost_ratio.unwrap() > 10.0);
     assert!(diff.headlines[0].contains("more expensive"), "{:?}", diff.headlines);
     assert!(
@@ -284,12 +284,12 @@ fn compares_postgres_index_and_sequential_plans() {
         diff.changes
     );
 
-    let same = plan_diff(&index, &index);
+    let same = crate::fixture_admission::fixture_plan_diff(&index, "Plan A", &index, "Plan B");
     assert!(same.same_shape && same.changes.is_empty());
-    assert_eq!(same.headlines, ["Plan B runs the same steps as plan A."]);
+    assert_eq!(same.headlines, ["Plan B runs the same steps as Plan A."]);
 
     let mysql = parse_plan(&fixture("mysql-index.json")).unwrap();
-    let cross = plan_diff(&index, &mysql);
+    let cross = crate::fixture_admission::fixture_plan_diff(&index, "Plan A", &mysql, "Plan B");
     assert!(!cross.comparable && cross.cost_ratio.is_none());
     assert!(cross.headlines[0].contains("different engines"));
 }

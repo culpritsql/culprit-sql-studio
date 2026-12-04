@@ -5,7 +5,6 @@
 use std::fmt::Write;
 use std::path::Path;
 
-use culprit_plans::insights::{coverage_note, insights};
 use culprit_plans::parse_plan;
 
 /// Every plan in `dir` (a directory of this crate), in name order, as its insights read.
@@ -22,10 +21,14 @@ fn words(dir: &str) -> String {
         let text = std::fs::read_to_string(base.join(&name)).unwrap();
         let plan = parse_plan(&text).unwrap_or_else(|e| panic!("{name}: {}", e.message));
         let _ = writeln!(out, "== {dir}/{name}");
-        if let Some(note) = coverage_note(&plan) {
+        if let Some(note) = culprit_plans::insights::coverage_note_in(culprit_plans::insights::PlanInput::Resolved(
+            crate::fixture_admission::admit_plan(&plan),
+        )) {
             let _ = writeln!(out, "note: {note}");
         }
-        for i in insights(&plan) {
+        for i in culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(
+            crate::fixture_admission::admit_plan(&plan),
+        )) {
             let _ = writeln!(out, "[{}] {}", i.rule, i.title);
             let _ = writeln!(out, "  detail: {}", i.detail);
             let _ = writeln!(out, "  fix: {}", i.fix);

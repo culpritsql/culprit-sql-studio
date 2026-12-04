@@ -218,9 +218,9 @@ async fn evaluate_arm(
     let pid = "4242";
     let backend_gen = "2026-01-01T00:00:01Z";
     let query_gen = "2026-01-01T00:00:02Z";
-    let mut actor = test_support::activity_observation(DefinitionPayload::sql(
+    let mut actor = test_support::activity_observation(DefinitionPayload::sql_with_grammar(
         "INSERT INTO events(id, payload) VALUES (1, 'redacted')",
-        Engine::Postgres,
+        crate::fixture_admission::fixture_engine(Engine::Postgres).grammar(),
     ));
     actor.key = ActivityKey {
         session: NativeActivityIdentity { id: pid.into(), generation: backend_gen.into() },

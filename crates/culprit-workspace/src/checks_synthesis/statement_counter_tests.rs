@@ -426,20 +426,26 @@ async fn same_owner_pg_definitions_and_counters_emit_performance_findings_withou
             (
                 heavy_id.clone(),
                 StatementOrigin::Application,
-                DefinitionPayload::sql(
+                DefinitionPayload::sql_with_grammar(
                     "SELECT payload FROM public.orders WHERE tenant_secret = 'private-9264' AND status = 'open'",
-                    Engine::Postgres,
+                    crate::fixture_admission::fixture_engine(Engine::Postgres).grammar(),
                 ),
             ),
             (
                 culprit_id,
                 StatementOrigin::Culprit,
-                DefinitionPayload::sql("/* culprit */ SELECT count(*) FROM pg_stat_activity", Engine::Postgres),
+                DefinitionPayload::sql_with_grammar(
+                    "/* culprit */ SELECT count(*) FROM pg_stat_activity",
+                    crate::fixture_admission::fixture_engine(Engine::Postgres).grammar(),
+                ),
             ),
             (
                 nested_id,
                 StatementOrigin::Application,
-                DefinitionPayload::sql("SELECT inner_step FROM public.audit_log", Engine::Postgres),
+                DefinitionPayload::sql_with_grammar(
+                    "SELECT inner_step FROM public.audit_log",
+                    crate::fixture_admission::fixture_engine(Engine::Postgres).grammar(),
+                ),
             ),
         ],
     );
@@ -485,7 +491,10 @@ async fn same_owner_pg_definitions_and_counters_emit_performance_findings_withou
         vec![(
             wrong_user_id,
             StatementOrigin::Application,
-            DefinitionPayload::sql("SELECT payload FROM public.orders", Engine::Postgres),
+            DefinitionPayload::sql_with_grammar(
+                "SELECT payload FROM public.orders",
+                crate::fixture_admission::fixture_engine(Engine::Postgres).grammar(),
+            ),
         )],
     );
     let wrong_defs = seal_stream(
@@ -587,7 +596,10 @@ async fn restricted_entry_retains_its_measured_denominator_and_paired_counter_de
             (
                 app_id,
                 StatementOrigin::Application,
-                DefinitionPayload::sql("SELECT id FROM public.accounts WHERE id = $1", Engine::Postgres),
+                DefinitionPayload::sql_with_grammar(
+                    "SELECT id FROM public.accounts WHERE id = $1",
+                    crate::fixture_admission::fixture_engine(Engine::Postgres).grammar(),
+                ),
             ),
             (
                 restricted_id,
@@ -706,9 +718,9 @@ async fn automatic_synthesis_selects_retained_same_owner_definitions_and_publish
         vec![(
             heavy_id,
             StatementOrigin::Application,
-            DefinitionPayload::sql(
+            DefinitionPayload::sql_with_grammar(
                 "SELECT line_total FROM public.invoice_lines WHERE invoice_id = $1",
-                Engine::Postgres,
+                crate::fixture_admission::fixture_engine(Engine::Postgres).grammar(),
             ),
         )],
     );
@@ -829,7 +841,10 @@ async fn three_guarded_statement_points_compare_latency_and_per_call_work_with_a
         vec![(
             id,
             StatementOrigin::Application,
-            DefinitionPayload::sql("SELECT id FROM public.accounts", Engine::Postgres),
+            DefinitionPayload::sql_with_grammar(
+                "SELECT id FROM public.accounts",
+                crate::fixture_admission::fixture_engine(Engine::Postgres).grammar(),
+            ),
         )],
     );
     let defs =

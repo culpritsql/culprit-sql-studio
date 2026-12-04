@@ -106,9 +106,9 @@ async fn synthesize_tempdb_followup(case: TaskFollowupCase, seq: u64) -> Derived
                 task.user_deallocated_pages = Some("0".into());
                 task.internal_allocated_pages = Some("4096".into());
                 task.internal_deallocated_pages = Some("0".into());
-                task.request.as_mut().unwrap().statement = DefinitionPayload::sql(
+                task.request.as_mut().unwrap().statement = DefinitionPayload::sql_with_grammar(
                     "SELECT customer_id, SUM(total) FROM dbo.orders GROUP BY customer_id ORDER BY SUM(total) DESC",
-                    Engine::Mssql,
+                    crate::fixture_admission::fixture_engine(Engine::Mssql).grammar(),
                 );
             }
             TaskFollowupCase::UserTempObjectsLaterWaitfor => {
@@ -117,8 +117,10 @@ async fn synthesize_tempdb_followup(case: TaskFollowupCase, seq: u64) -> Derived
                 task.internal_allocated_pages = Some("0".into());
                 task.internal_deallocated_pages = Some("0".into());
                 // Current SQL is a later WAITFOR DELAY statement in the batch after earlier #temp allocation.
-                task.request.as_mut().unwrap().statement =
-                    DefinitionPayload::sql("WAITFOR DELAY '00:00:10'", Engine::Mssql);
+                task.request.as_mut().unwrap().statement = DefinitionPayload::sql_with_grammar(
+                    "WAITFOR DELAY '00:00:10'",
+                    crate::fixture_admission::fixture_engine(Engine::Mssql).grammar(),
+                );
             }
             TaskFollowupCase::MixedAllocations => {
                 task.user_allocated_pages = Some("1024".into());

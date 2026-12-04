@@ -145,12 +145,12 @@ async fn postgres_wire_plans_keep_their_full_explain_and_progress_views() {
         assert_eq!(explained.depth(), depth);
         assert_eq!(
             serde_json::to_value(explained.view.unwrap()).unwrap(),
-            serde_json::to_value(culprit_plans::view::plan_view(&plan, None)).unwrap()
+            serde_json::to_value(crate::plan_view::inputs::plan_view(&plan, None)).unwrap()
         );
         let progress = scoped.query_progress("sample", "42", true).await.unwrap().plan.unwrap();
         assert_eq!(progress.depth(), depth);
         let mut saved = plan;
-        culprit_plans::view::present_progress_plan(&mut saved);
+        saved.view = Some(culprit_plans::view::present_progress_plan_in(crate::fixture_admission::admit_plan(&saved)));
         assert_eq!(
             serde_json::to_value(progress.view.unwrap()).unwrap(),
             serde_json::to_value(saved.view.unwrap()).unwrap(),

@@ -5,6 +5,8 @@ mod cases;
 fn main() {
     use serde::Serialize;
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let roster = culprit_core::builtin_roster();
+    let plans = culprit_plans::admission::PlanRoster::new(&roster, &[]);
     let path = root.join("fixtures/plan-view.sample.json");
     std::fs::write(&path, serde_json::to_vec(&cases::cases()).unwrap()).unwrap();
     let path = root.join("fixtures/actual.sample.json");
@@ -12,7 +14,8 @@ fn main() {
     for queries in actual["last_actual"].as_object_mut().unwrap().values_mut() {
         for value in queries.as_object_mut().unwrap().values_mut() {
             let plan: culprit_core::Plan = serde_json::from_value(value.clone()).unwrap();
-            value["view"] = serde_json::to_value(culprit_plans::view::plan_view(&plan, None)).unwrap();
+            value["view"] =
+                serde_json::to_value(culprit_plans::view::plan_view_resolved(plans.open(&plan).unwrap())).unwrap();
         }
     }
     for frames in actual["progress"].as_object_mut().unwrap().values_mut() {
@@ -20,9 +23,9 @@ fn main() {
             if frame["plan"].is_null() {
                 continue;
             }
-            let mut plan: culprit_core::Plan = serde_json::from_value(frame["plan"].clone()).unwrap();
-            culprit_plans::view::present_progress_plan(&mut plan);
-            frame["plan"]["view"] = serde_json::to_value(plan.view).unwrap();
+            let plan: culprit_core::Plan = serde_json::from_value(frame["plan"].clone()).unwrap();
+            let view = culprit_plans::view::present_progress_plan_in(plans.open(&plan).unwrap());
+            frame["plan"]["view"] = serde_json::to_value(view).unwrap();
         }
     }
     let mut text = Vec::new();

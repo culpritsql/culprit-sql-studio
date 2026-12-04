@@ -79,7 +79,7 @@ fn history_checks_the_native_run_receipt_in_the_report_and_cached_sidecar() {
 
     for cached in [false, true] {
         let dir = tempfile::tempdir().unwrap();
-        let mut report = culprit_checks::analyze(scan.clone());
+        let mut report = crate::fixture_admission::analyze_fixture(scan.clone());
         report.evidence.as_mut().unwrap().recorded_changes = vec![job.clone()];
         reports::save(dir.path(), &report).unwrap();
         if cached {

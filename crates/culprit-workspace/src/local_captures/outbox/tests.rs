@@ -89,13 +89,13 @@ async fn only_an_exact_original_definition_binding_may_provide_a_bounded_redacte
         .unwrap();
     for record in &mut case.records {
         if let TelemetryRecord::QueryDefinition(definition) = record {
-            definition.sql = DefinitionPayload::sql(
+            definition.sql = DefinitionPayload::sql_with_grammar(
                 &format!(
                     "SELECT '{}' AS secret, {} FROM dbo.orders WHERE tenant_id=9371",
                     "private-literal-canary",
                     vec!["column_name"; 100].join(",")
                 ),
-                culprit_core::Engine::Mssql,
+                crate::fixture_admission::fixture_engine(culprit_core::Engine::Mssql).grammar(),
             );
         }
     }

@@ -80,8 +80,16 @@ async fn sealed_success_and_failure_history_attach_after_shutdown_and_reread_off
         );
         assert_eq!(state.factories.load(Ordering::SeqCst), 1, "saved reanalysis starts no new provider");
         for contents in [
-            culprit_workspace::export::report_markdown(&reopened, &Default::default()),
-            culprit_workspace::export::report_html(&reopened, &Default::default()),
+            culprit_workspace::export::report_markdown_in(
+                &crate::fixture_admission::admit_report(&reopened),
+                &Default::default(),
+            )
+            .unwrap(),
+            culprit_workspace::export::report_html_in(
+                &crate::fixture_admission::admit_report(&reopened),
+                &Default::default(),
+            )
+            .unwrap(),
         ] {
             assert!(!contents.contains(&expected.manifest_sha256));
             assert!(!contents.contains(&expected.fingerprint));

@@ -4,7 +4,7 @@
 
 use culprit_core::plan_facts::{RelationalInput, RelationalInputKind, RelationalInputProvenance};
 use culprit_core::{Engine, Severity};
-use culprit_plans::insights::{PlanInsight, coverage_note, insights};
+use culprit_plans::insights::PlanInsight;
 use culprit_plans::parse_plan;
 
 fn load(name: &str) -> culprit_core::Plan {
@@ -33,12 +33,19 @@ fn with_table_size(mut plan: culprit_core::Plan, table: &str, rows: f64) -> culp
 }
 
 fn rules_of(plan: &culprit_core::Plan) -> Vec<String> {
-    insights(plan).into_iter().map(|i| i.rule).collect()
+    culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(
+        crate::fixture_admission::admit_plan(plan),
+    ))
+    .into_iter()
+    .map(|i| i.rule)
+    .collect()
 }
 
 fn find(name: &str, rule: &str) -> PlanInsight {
     let plan = load(name);
-    let all = insights(&plan);
+    let all = culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(
+        crate::fixture_admission::admit_plan(&plan),
+    ));
     let found = all.iter().find(|i| i.rule == rule).cloned();
     found.unwrap_or_else(|| {
         panic!("{name}: no {rule} insight; got {:?}", all.iter().map(|i| &i.rule).collect::<Vec<_>>())
@@ -46,12 +53,19 @@ fn find(name: &str, rule: &str) -> PlanInsight {
 }
 
 fn rules(name: &str) -> Vec<String> {
-    insights(&load(name)).into_iter().map(|i| i.rule).collect()
+    culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(
+        crate::fixture_admission::admit_plan(&load(name)),
+    ))
+    .into_iter()
+    .map(|i| i.rule)
+    .collect()
 }
 
 /// Every insight is complete: a sentence, a fix, a verify step and an operator to show.
 fn complete(name: &str) {
-    for i in insights(&load(name)) {
+    for i in culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(
+        crate::fixture_admission::admit_plan(&load(name)),
+    )) {
         assert!(
             !i.title.is_empty() && !i.detail.is_empty() && !i.fix.is_empty() && !i.verify.is_empty(),
             "{name}: {i:?}"
@@ -140,7 +154,12 @@ fn native_grant_increase_is_statement_context_without_replacing_the_spilling_ope
     assert_eq!(plan.facts().memory_requested_kb, Some(3232.0));
     assert_eq!(plan.facts().memory_granted_kb, Some(7328.0));
     assert_eq!(plan.facts().memory_grant_warning.as_deref(), Some("Grant Increase"));
-    let spill = insights(&plan).into_iter().find(|insight| insight.rule == "spill").unwrap();
+    let spill = culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(
+        crate::fixture_admission::admit_plan(&plan),
+    ))
+    .into_iter()
+    .find(|insight| insight.rule == "spill")
+    .unwrap();
     assert!(spill.detail.contains(&culprit_core::t!(
         "insight.spill.tempdb.grant.above",
         requested = culprit_core::format::bytes(3232.0 * 1024.0),
@@ -161,7 +180,12 @@ fn postgres_shapes() {
     let function = with_table_size(load("pg-function.json"), "public.orders", 2_000_000.0);
     let scan = &function.root.children[0];
     assert!((scan.est_rows - 4_167.0 * 2.4).abs() < 1.0, "{}", scan.est_rows);
-    let nonsargable = insights(&function).into_iter().find(|i| i.rule == "non-sargable").expect("non-sargable");
+    let nonsargable = culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(
+        crate::fixture_admission::admit_plan(&function),
+    ))
+    .into_iter()
+    .find(|i| i.rule == "non-sargable")
+    .expect("non-sargable");
     assert!(nonsargable.title.starts_with("DATE_TRUNC() around created_at"), "{}", nonsargable.title);
     // Without the table's size the estimate can't say how much of it the filter keeps: no index advice.
     assert!(!rules("pg-function.json").contains(&"non-sargable".into()));
@@ -221,11 +245,41 @@ fn mysql_shapes() {
 
 #[test]
 fn coverage_notes_say_what_each_plan_cannot_show() {
-    assert!(coverage_note(&load("mssql-sort-spill.sqlplan")).is_none(), "an actual SQL Server plan has it all");
-    assert!(coverage_note(&load("mssql-like.sqlplan")).unwrap().contains("actual plan"));
-    assert!(coverage_note(&load("pg-like.json")).unwrap().contains("EXPLAIN ANALYZE"));
-    assert!(coverage_note(&load("mysql-like.json")).unwrap().contains("EXPLAIN ANALYZE"));
-    assert!(coverage_note(&load("mysql-analyze-join.txt")).unwrap().contains("spills"));
+    assert!(
+        culprit_plans::insights::coverage_note_in(culprit_plans::insights::PlanInput::Resolved(
+            crate::fixture_admission::admit_plan(&load("mssql-sort-spill.sqlplan"))
+        ))
+        .is_none(),
+        "an actual SQL Server plan has it all"
+    );
+    assert!(
+        culprit_plans::insights::coverage_note_in(culprit_plans::insights::PlanInput::Resolved(
+            crate::fixture_admission::admit_plan(&load("mssql-like.sqlplan"))
+        ))
+        .unwrap()
+        .contains("actual plan")
+    );
+    assert!(
+        culprit_plans::insights::coverage_note_in(culprit_plans::insights::PlanInput::Resolved(
+            crate::fixture_admission::admit_plan(&load("pg-like.json"))
+        ))
+        .unwrap()
+        .contains("EXPLAIN ANALYZE")
+    );
+    assert!(
+        culprit_plans::insights::coverage_note_in(culprit_plans::insights::PlanInput::Resolved(
+            crate::fixture_admission::admit_plan(&load("mysql-like.json"))
+        ))
+        .unwrap()
+        .contains("EXPLAIN ANALYZE")
+    );
+    assert!(
+        culprit_plans::insights::coverage_note_in(culprit_plans::insights::PlanInput::Resolved(
+            crate::fixture_admission::admit_plan(&load("mysql-analyze-join.txt"))
+        ))
+        .unwrap()
+        .contains("spills")
+    );
     let engines: Vec<Engine> =
         ["mssql-like.sqlplan", "pg-like.json", "mysql-like.json"].iter().map(|f| load(f).engine).collect();
     assert_eq!(engines, vec![Engine::Mssql, Engine::Postgres, Engine::Mysql]);

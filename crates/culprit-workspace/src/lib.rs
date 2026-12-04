@@ -1300,6 +1300,10 @@ pub fn parse_connection_with_ssh(input: &str, engine: Option<Engine>) -> Result<
 }
 
 #[cfg(test)]
+#[path = "../tests/support/admission.rs"]
+mod fixture_admission;
+
+#[cfg(test)]
 mod tests;
 
 fn ensure_source_quiet(provider: &dyn culprit_core::Provider) -> culprit_core::Result<()> {
