@@ -815,7 +815,8 @@ mod tests {
                 }),
             },
             sources: vec![SourceOutcome {
-                source: "replication-channels".into(),
+                source: culprit_core::coverage::SourceId::parse("replication-channels")
+                    .expect("a valid source identifier"),
                 state: SourceState::Partial,
                 reason: Some(culprit_core::LocalizedText::raw("Native visibility is incomplete.")),
             }],
@@ -977,7 +978,7 @@ mod tests {
             title: "Cleanup evidence".into(),
             summary: "Eight native observations.".into(),
             sources: vec![SourceOutcome {
-                source: "cleanup-source".into(),
+                source: culprit_core::coverage::SourceId::parse("cleanup-source").expect("a valid source identifier"),
                 state: SourceState::Partial,
                 reason: Some(culprit_core::LocalizedText::raw("Original native visibility was incomplete.")),
             }],
@@ -1023,7 +1024,8 @@ mod tests {
             title: "Captured plan evidence".into(),
             summary: "Retained definitions inspected: 8.".into(),
             sources: vec![SourceOutcome {
-                source: "native-definitions".into(),
+                source: culprit_core::coverage::SourceId::parse("native-definitions")
+                    .expect("a valid source identifier"),
                 state: SourceState::Partial,
                 reason: Some(culprit_core::LocalizedText::raw("Original native visibility was incomplete.")),
             }],
@@ -1054,9 +1056,15 @@ mod tests {
     fn distribution_output_keeps_independent_source_coverage_and_bounds_details() {
         let mut report = RuntimeDistributionReport {
             sources: vec![
-                SourceOutcome { source: "native-summary".into(), state: SourceState::Collected, reason: None },
                 SourceOutcome {
-                    source: "native-histogram".into(),
+                    source: culprit_core::coverage::SourceId::parse("native-summary")
+                        .expect("a valid source identifier"),
+                    state: SourceState::Collected,
+                    reason: None,
+                },
+                SourceOutcome {
+                    source: culprit_core::coverage::SourceId::parse("native-histogram")
+                        .expect("a valid source identifier"),
                     state: SourceState::Unavailable,
                     reason: Some(culprit_core::LocalizedText::raw("Histogram visibility was not established.")),
                 },

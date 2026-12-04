@@ -453,7 +453,7 @@ fn read_committed_snapshot_says_what_reads_waited() {
     // Demos MS-12: a minute in six days, nearly all of it one read's: a rate a day.
     let mut s = fixture("mssql-demo.json");
     let w = s.workload.as_mut().unwrap();
-    w.window_hours = 146.66;
+    w.window_hours = Some(146.66);
     let read = w.queries.iter_mut().find(|q| q.text.starts_with("SELECT")).unwrap();
     read.waits.push(WaitStat {
         mechanism: None,
@@ -855,16 +855,16 @@ fn pg_stat_statements_evictions_say_how_many_and_whose() {
     all.extend(evictions(&evicting("15397", Some(("20000", Some("5000"))), 6_000.0)));
     // A few rounds in a long window: a rate a day.
     let mut s = evicting("40", Some(("5000", None)), 3_000.0);
-    s.workload.as_mut().unwrap().window_hours = 240.0;
+    s.workload.as_mut().unwrap().window_hours = Some(240.0);
     all.extend(evictions(&s));
     // Rounds that fill the added room in a few days.
     let mut s = evicting("200", Some(("5000", None)), 3_000.0);
-    s.workload.as_mut().unwrap().window_hours = 240.0;
+    s.workload.as_mut().unwrap().window_hours = Some(240.0);
     all.extend(evictions(&s));
     // A window too short for a rate, its reset undated.
     let mut s = evicting("15397", Some(("5000", None)), 3_000.0);
     let w = s.workload.as_mut().unwrap();
-    (w.window_start, w.window_hours) = (None, 0.5);
+    (w.window_start, w.window_hours) = (None, Some(0.5));
     all.extend(evictions(&s));
     pin(
         "config_postgres_evictions",
@@ -1006,7 +1006,7 @@ fn pg_stat_statements_evictions_since_the_previous_scan() {
     all.extend(evictions(&with_before(&s, "2026-10-09T11:54:21Z", "15387")));
     let mut s = base(("5000", None));
     s.workload.as_mut().unwrap().window_start = Some("2026-10-09T11:00:00Z".into());
-    s.workload.as_mut().unwrap().window_hours = 48.9;
+    s.workload.as_mut().unwrap().window_hours = Some(48.9);
     all.extend(evictions(&with_before(&s, "2026-10-10T11:54:21Z", "15000")));
     pin(
         "config_postgres_evictions_since_scan",

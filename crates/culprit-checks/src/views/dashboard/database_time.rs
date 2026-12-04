@@ -46,7 +46,7 @@ pub(super) fn trend(w: &Workload) -> Option<Trend> {
     for (i, start) in starts.iter().enumerate() {
         let stop = starts.get(i + 1).copied().unwrap_or(end);
         let width = stop - start;
-        let time = t.time_ms.get(i).copied().unwrap_or(0.0);
+        let time = t.time_ms.get(i).copied().flatten().unwrap_or_default();
         if width <= 0.0 {
             continue;
         }
@@ -128,18 +128,18 @@ pub(super) fn plan_changes<'a>(s: &'a Snapshot, w: &Workload, profile: &Profile)
 
 pub(super) fn db_time(s: &Snapshot, profile: &Profile) -> Tile {
     let Some(w) = &s.workload else { return no_workload(TileKey::DbTime, t!("view.dashboard.no_workload.db_time")) };
-    let per_day = w.measurement_hours() >= PER_DAY_MIN_HOURS;
+    let per_day = w.measurement_hours().is_some_and(|hours| hours >= PER_DAY_MIN_HOURS);
     let window = window_phrase(w);
     let mut metrics = Vec::new();
     if per_day {
-        let day = w.per_day(w.total_time_ms);
+        let day = w.per_day(w.total_time_ms).expect("a measured positive window");
         metrics.push(TileMetric::new(
             "per-day",
             &t!("view.dashboard.db_time.metric.per_day"),
             Some(day),
             format::duration(day),
         ));
-        let runs = w.per_day(w.total_executions);
+        let runs = w.per_day(w.total_executions).expect("a measured positive window");
         metrics.push(TileMetric::new(
             "runs-per-day",
             &t!("common.metric.runs_per_day"),
@@ -172,8 +172,8 @@ pub(super) fn db_time(s: &Snapshot, profile: &Profile) -> Tile {
     metrics.push(TileMetric::new(
         "window-hours",
         &t!("view.dashboard.metric.covers"),
-        Some(w.measurement_hours()),
-        span(w.measurement_hours()),
+        w.measurement_hours(),
+        span(w.measurement_hours().unwrap_or_default()),
     ));
 
     let changes = plan_changes(s, w, profile);
@@ -212,14 +212,17 @@ pub(super) fn db_time(s: &Snapshot, profile: &Profile) -> Tile {
         }
         Some(_) if per_day => (
             TileStatus::Good,
-            t!("view.dashboard.db_time.steady_per_day", per_day = format::duration(w.per_day(w.total_time_ms))),
+            t!(
+                "view.dashboard.db_time.steady_per_day",
+                per_day = format::duration(w.per_day(w.total_time_ms).expect("a measured positive window"))
+            ),
         ),
         Some(_) => (TileStatus::Good, t!("view.dashboard.db_time.steady", total = &total, window = &window)),
         None if per_day => (
             TileStatus::Info,
             t!(
                 "view.dashboard.db_time.per_day",
-                per_day = format::duration(w.per_day(w.total_time_ms)),
+                per_day = format::duration(w.per_day(w.total_time_ms).expect("a measured positive window")),
                 window = &window
             ),
         ),

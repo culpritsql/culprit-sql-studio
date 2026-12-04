@@ -6,9 +6,9 @@ use crate::{
     read::{OwnedRead, ReadSession},
     session_memory, sources,
 };
+use culprit_core::read_adapter::{FrozenObservation, FrozenSource, ObservationReader};
 use culprit_core::telemetry::MysqlDataset;
 use culprit_core::{Result, telemetry::*};
-use culprit_read::{FrozenObservation, FrozenSource, ObservationReader};
 use std::sync::Arc;
 
 pub(super) fn source(connector: Arc<Connector>, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {

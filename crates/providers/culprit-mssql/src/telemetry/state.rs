@@ -110,7 +110,7 @@ pub(super) struct StateSource<R = ReadSession> {
     pool_settings_point: Option<MssqlPoolSettingsPoint>,
     offset: usize,
     progress: Progress,
-    profile: Option<culprit_read::SourceProfileGuard>,
+    profile: Option<culprit_core::read_adapter::SourceProfileGuard>,
     profile_observed_from: Option<String>,
     builtin_policy: Option<BuiltinRecipeSafety>,
 }
@@ -163,7 +163,7 @@ impl StateSource {
         if expected_budget != request.budget {
             return Err(culprit_core::Error::new(ErrorCode::Unsupported, culprit_core::t!("collection.unsupported")));
         }
-        let profile = culprit_read::SourceProfileGuard::new(request, admission)?;
+        let profile = culprit_core::read_adapter::SourceProfileGuard::new(request, admission)?;
         let builtin_policy = profile.builtin_policy().cloned();
         let io = ReadSession::collection(pool, request.budget.clone())?.with_profile(profile.clone());
         let mut source = Self::with_io(io, request, host, port)?;

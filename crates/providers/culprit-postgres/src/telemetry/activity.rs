@@ -4,7 +4,7 @@ use crate::native::{
     activity,
     local_context::{self, Context},
 };
-use culprit_read::{FrozenObservation, FrozenSource, ObservationReader};
+use culprit_core::read_adapter::{FrozenObservation, FrozenSource, ObservationReader};
 #[cfg(test)]
 mod tests;
 
@@ -24,7 +24,7 @@ struct ActivityReader<R = ReadSession> {
     host: String,
     port: u16,
     verified: Option<CollectionDescription>,
-    profile: Option<culprit_read::SourceProfileGuard>,
+    profile: Option<culprit_core::read_adapter::SourceProfileGuard>,
 }
 #[cfg(test)]
 pub(crate) fn fixture_source(
@@ -66,7 +66,7 @@ pub(crate) fn profile_source(
     if request.selection != CollectionSelection::plain_activity() || bounded_budget(&request.budget) != request.budget {
         return Err(Error::new(ErrorCode::Unsupported, culprit_core::t!("collection.unsupported")));
     }
-    let profile = culprit_read::SourceProfileGuard::new(request, admission)?;
+    let profile = culprit_core::read_adapter::SourceProfileGuard::new(request, admission)?;
     let reader = ActivityReader {
         host: connector.host.clone(),
         port: connector.port,
@@ -117,7 +117,7 @@ async fn capture_with_profile<R: crate::read::QueryRead>(
     host: &str,
     port: u16,
     request: &CollectionRequest,
-    profile: Option<&culprit_read::SourceProfileGuard>,
+    profile: Option<&culprit_core::read_adapter::SourceProfileGuard>,
 ) -> Result<FrozenObservation> {
     if let Some(profile) = profile {
         profile.ensure_active()?;

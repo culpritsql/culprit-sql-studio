@@ -8,8 +8,8 @@ use crate::{
     },
     read::{OwnedRead, ReadSession},
 };
+use culprit_core::read_adapter::{FrozenObservation, FrozenSource, ObservationReader};
 use culprit_core::{ErrorCode, MeasurementScope, ResetMarker, Result, telemetry::*};
-use culprit_read::{FrozenObservation, FrozenSource, ObservationReader};
 use std::{collections::BTreeSet, sync::Arc};
 
 // Seven setup phases + three parameterized identity reads (six phases) + two column reads + parameterized summary

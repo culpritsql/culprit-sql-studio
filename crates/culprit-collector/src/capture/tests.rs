@@ -69,7 +69,7 @@ async fn cancellation_closes_native_work_before_waiting_for_stalled_artifact_io(
     let files = ObservationWriter::create(
         directory.path().join("capture"),
         request.clone(),
-        culprit_read::admission::observation_identity().unwrap(),
+        culprit_admission::observation_identity().unwrap(),
         None,
         None,
     )

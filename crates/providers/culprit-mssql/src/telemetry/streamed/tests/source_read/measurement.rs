@@ -155,7 +155,7 @@ async fn capture_source<R: NativeStreamRead + 'static>(
     let factory = OwnedSource(Mutex::new(Some(source)));
     let directory = tempfile::tempdir().unwrap();
     capture::collect_once(
-        &culprit_read::admission::SourceGate::default(),
+        &culprit_admission::SourceGate::default(),
         &factory,
         request,
         &directory.path().join("capture"),

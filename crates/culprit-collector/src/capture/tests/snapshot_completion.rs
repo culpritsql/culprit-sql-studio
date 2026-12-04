@@ -1,9 +1,10 @@
 //! Scripted native lifecycle only; owned provider fixtures separately establish live compatibility.
 use super::*;
 use crate::outbox::{CapturePublication, Outbox};
+use culprit_core::read_adapter::{SnapshotReader, SnapshotRecheck, SnapshotRecord, SnapshotScope, SnapshotSource};
 use culprit_evidence::analytical::test_support;
+use culprit_read::ReadBatch;
 use culprit_read::cancellation::CollectionCancellation;
-use culprit_read::{ReadBatch, SnapshotReader, SnapshotRecheck, SnapshotRecord, SnapshotScope, SnapshotSource};
 use std::{collections::VecDeque, path::PathBuf, sync::Mutex};
 
 #[derive(Clone, Copy)]
@@ -158,7 +159,7 @@ async fn capture(mode: Mode, into_outbox: bool) -> Captured {
     let directory = lease.as_ref().map_or_else(|| root.path().join("capture"), |lease| lease.directory().to_owned());
     let identity = lease
         .as_ref()
-        .map_or_else(|| culprit_read::admission::observation_identity().unwrap(), |lease| lease.identity().clone());
+        .map_or_else(|| culprit_admission::observation_identity().unwrap(), |lease| lease.identity().clone());
     let (source, mut rows) = test_support::statement_work_evidence_cases().remove(0);
     if matches!(mode, Mode::LateClock) {
         let TelemetryRecord::Operational(row) = &mut rows[0] else { panic!() };

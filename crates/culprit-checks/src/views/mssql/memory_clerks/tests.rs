@@ -95,7 +95,12 @@ fn observation(sample: NativeCounterSet) -> culprit_core::Observation {
     )
 }
 fn source(state: SourceState) -> SourceOutcome {
-    SourceOutcome { source: culprit_core::source_id::MEMORY_CLERKS.into(), state, reason: None }
+    SourceOutcome {
+        source: culprit_core::coverage::SourceId::parse(culprit_core::source_id::MEMORY_CLERKS)
+            .expect("a valid source identifier"),
+        state,
+        reason: None,
+    }
 }
 fn point(samples: &[NativeCounterSet]) -> Result<MemoryClerkReport> {
     explain(MemoryClerkEvidence::Snapshot {

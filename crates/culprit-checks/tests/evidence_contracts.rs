@@ -56,7 +56,7 @@ fn empty_partial_and_unavailable_are_distinct_and_do_not_invent_negative_results
         (SourceState::NotApplicable, "inapplicable"),
     ] {
         s.sources = vec![SourceOutcome {
-            source: "team.policy".into(),
+            source: culprit_core::coverage::SourceId::parse("team.policy").expect("a valid source identifier"),
             state,
             reason: Some(culprit_core::LocalizedText::raw("Source explanation")),
         }];
@@ -172,7 +172,7 @@ fn external_checks_declare_requirements_without_a_central_id_registry() {
         ] {
             let mut s = snapshot();
             s.sources.push(SourceOutcome {
-                source: "team.policy".into(),
+                source: culprit_core::coverage::SourceId::parse("team.policy").expect("a valid source identifier"),
                 state,
                 reason: Some(culprit_core::LocalizedText::raw("Source explanation")),
             });
@@ -302,11 +302,15 @@ fn successful_fallback_is_not_blocked_by_an_unused_source_failure() {
     s.workload.as_mut().unwrap().kind = Some(culprit_core::WorkloadKind::PlanCache);
     s.sources = vec![
         SourceOutcome {
-            source: "query_store".into(),
+            source: culprit_core::coverage::SourceId::parse("query_store").expect("a valid source identifier"),
             state: SourceState::Unavailable,
             reason: Some(culprit_core::LocalizedText::raw("Query Store unavailable")),
         },
-        SourceOutcome { source: "plan_cache".into(), state: SourceState::Collected, reason: None },
+        SourceOutcome {
+            source: culprit_core::coverage::SourceId::parse("plan_cache").expect("a valid source identifier"),
+            state: SourceState::Collected,
+            reason: None,
+        },
     ];
     assert!(matches!(
         {
@@ -906,8 +910,8 @@ fn incomplete_statement_timeline_cannot_verify_a_disappearing_regression() {
     let timeline = workload.timeline.as_mut().unwrap();
     timeline.end = timeline.starts[4].clone();
     timeline.starts.truncate(4);
-    timeline.time_ms = vec![2_000.0, 2_000.0, 20_000.0, 20_000.0];
-    timeline.executions = vec![200.0; 4];
+    timeline.time_ms = vec![Some(2_000.0), Some(2_000.0), Some(20_000.0), Some(20_000.0)];
+    timeline.executions = vec![Some(200.0); 4];
     for (query, sql) in workload.queries.iter_mut().zip(["SELECT id FROM shop.orders", "SELECT id FROM shop.items"]) {
         query.text = sql.into();
         query.plan = None;
@@ -1507,7 +1511,7 @@ fn a_read_is_established_by_its_recorded_outcome_never_by_a_payload_or_a_note() 
         CheckEvidence::Insufficient(_)
     ));
     let outcome = |state, reason: Option<&str>| SourceOutcome {
-        source: "missing_indexes".into(),
+        source: culprit_core::coverage::SourceId::parse("missing_indexes").expect("a valid source identifier"),
         state,
         reason: (reason.map(str::to_string)).map(culprit_core::LocalizedText::raw),
     };

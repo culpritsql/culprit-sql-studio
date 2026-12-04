@@ -118,7 +118,7 @@ fn populate_operational(original: &dyn OriginalProjection, snapshot: &mut Snapsh
         for coverage in &header.sources {
             if snapshot.source_outcome(&coverage.source).is_none() {
                 snapshot.sources.push(culprit_core::SourceOutcome {
-                    source: coverage.source.clone(),
+                    source: culprit_core::coverage::SourceId::parse(&coverage.source)?,
                     state: coverage.state,
                     reason: None,
                 });
@@ -184,7 +184,8 @@ fn record_posture_collected(snapshot: &mut Snapshot) {
         existing.reason = None;
     } else {
         snapshot.sources.push(SourceOutcome {
-            source: culprit_core::POSTURE_SOURCE.into(),
+            source: culprit_core::coverage::SourceId::parse(culprit_core::POSTURE_SOURCE)
+                .expect("a valid source identifier"),
             state: SourceState::Collected,
             reason: None,
         });

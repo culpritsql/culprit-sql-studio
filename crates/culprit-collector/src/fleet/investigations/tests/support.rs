@@ -13,13 +13,14 @@ use crate::fleet::FleetCaptureOutcome;
 use crate::fleet::FleetJournal;
 use crate::fleet::FleetSourceAdmission;
 use crate::outbox::Outbox;
+use culprit_admission::SourceGate;
+use culprit_core::read_adapter::{FrozenObservation, FrozenSource, ObservationReader};
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::telemetry::{MssqlQuestion, MysqlQuestion, PostgresQuestion};
 use culprit_core::{ComponentVersion, MeasurementScope, Result, telemetry::*};
 use culprit_evidence::analytical::test_support::investigation_fixture;
 use culprit_evidence::delivery::mutations::Fence;
 use culprit_read::cancellation::CollectionCancellation;
-use culprit_read::{FrozenObservation, FrozenSource, ObservationReader, admission::SourceGate};
 use std::sync::{
     Arc,
     atomic::{AtomicBool, AtomicUsize, Ordering},

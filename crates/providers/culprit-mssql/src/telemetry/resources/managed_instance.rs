@@ -31,7 +31,7 @@ pub(in crate::telemetry) fn bounded_budget(requested: &CollectionBudget) -> Coll
     }
 }
 pub(in crate::telemetry) struct ManagedInstanceResourceSource<R: NativeStreamRead = Session> {
-    inner: culprit_read::FrozenSource<Reader<R>>,
+    inner: culprit_core::read_adapter::FrozenSource<Reader<R>>,
 }
 struct Reader<R: NativeStreamRead> {
     io: R,
@@ -59,7 +59,7 @@ impl<R: NativeStreamRead> ManagedInstanceResourceSource<R> {
         request.budget = bounded_budget(&request.budget);
         request.budget.validate()?;
         window(&request)?;
-        Ok(Self { inner: culprit_read::FrozenSource::new(Reader { io, original: None }, &request)? })
+        Ok(Self { inner: culprit_core::read_adapter::FrozenSource::new(Reader { io, original: None }, &request)? })
     }
 }
 fn window(request: &CollectionRequest) -> Result<Window> {
@@ -79,8 +79,8 @@ fn unsupported() -> Error {
     Error::new(ErrorCode::Unsupported, culprit_core::t!("collection.unsupported"))
 }
 #[async_trait]
-impl<R: NativeStreamRead> culprit_read::ObservationReader for Reader<R> {
-    async fn observe(&mut self, request: &CollectionRequest) -> Result<culprit_read::FrozenObservation> {
+impl<R: NativeStreamRead> culprit_core::read_adapter::ObservationReader for Reader<R> {
+    async fn observe(&mut self, request: &CollectionRequest) -> Result<culprit_core::read_adapter::FrozenObservation> {
         let before = instance::observe(&mut self.io).await?;
         let owner = before.identity().ok_or_else(unsupported)?.clone();
         let target = CollectionTarget::Shared(owner.clone());
@@ -159,7 +159,7 @@ impl<R: NativeStreamRead> culprit_read::ObservationReader for Reader<R> {
             JsonSizeError::Serialization => invalid_data(),
         })?;
         self.original = Some(Original { observation: before, context, connection: generation });
-        Ok(culprit_read::FrozenObservation { description, records })
+        Ok(culprit_core::read_adapter::FrozenObservation { description, records })
     }
     async fn verify(&mut self, description: &CollectionDescription) -> Result<bool> {
         let before = self.original.as_ref().ok_or_else(invalid_data)?;

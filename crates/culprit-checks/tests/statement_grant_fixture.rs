@@ -87,7 +87,7 @@ pub(crate) fn install(snapshot: &mut Snapshot) {
     snapshot.pressure.get_or_insert_default().grants = vec![read];
     snapshot.sources.retain(|source| source.source != source_id::GRANTS);
     snapshot.sources.push(culprit_core::SourceOutcome {
-        source: source_id::GRANTS.into(),
+        source: culprit_core::coverage::SourceId::parse(source_id::GRANTS).expect("a valid source identifier"),
         state: SourceState::Partial,
         reason: Some(culprit_core::LocalizedText::raw("Bounded native cache selection")),
     });

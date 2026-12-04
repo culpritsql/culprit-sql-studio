@@ -5,6 +5,7 @@ use ts_rs::TS;
 
 /// Statements that differ only in literal values: each is compiled and cached on its own.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct QueryFamily {
     /// What groups them: SQL Server's query_hash, or the normalized text with value lists collapsed.
     pub key: String,
@@ -23,6 +24,7 @@ pub struct QueryFamily {
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct RequestEvidence {
     /// Counts describe the bounded set of request identifiers actually present in the log.
     pub requests: u32,
@@ -33,6 +35,7 @@ pub struct RequestEvidence {
 
 /// Previous adjacent interval for the same native statement generation, with two measured endpoints.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct StatementWorkBaseline {
     pub from: String,
     pub until: String,
@@ -46,6 +49,7 @@ pub struct StatementWorkBaseline {
 /// workload's window (or since its statistics began, for sources that keep running totals).
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, crate::EngineOwners)]
 #[serde(deny_unknown_fields)]
+#[engine_owners(api = crate)]
 pub struct QueryCosts {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -99,6 +103,7 @@ impl QueryCosts {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 #[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub enum StatementTemporaryWork {
     /// Statement resource totals can include planning and execution. Reported zero timings do not establish
     /// complete historical timing coverage, and parallel I/O time is not an exclusive elapsed-time component.
@@ -191,6 +196,7 @@ fn nonnegative(value: f64) -> bool {
 /// Exact worker counts from the same statement population.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
 #[serde(deny_unknown_fields)]
+#[engine_owners(api = crate)]
 pub struct ParallelWorkerCounts {
     pub requested: Counter,
     pub launched: Counter,

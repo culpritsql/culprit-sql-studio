@@ -132,7 +132,7 @@ fn regressions<'s>(snapshot: &'s Snapshot, queries: impl Iterator<Item = &'s Que
     let Some(timeline) = workload.timeline.as_ref().filter(|t| t.len() >= 4) else { return Vec::new() };
     // A bucket of the slow query log averages the runs it kept, the slow ones: a wider tail (one lock episode) reads as
     // the statement getting slower while its typical run didn't change.
-    if matches!(timeline.source, TimelineSource::SlowLog | TimelineSource::ClickHouseLog) {
+    if matches!(timeline.source, TimelineSource::SlowLog | TimelineSource::TerminalQueryLog) {
         return Vec::new();
     }
     let mut cases: Vec<Regression> = queries
@@ -162,7 +162,8 @@ fn regression_of<'s>(
     let since_epoch = parse_epoch_seconds(since)?;
     let end_epoch = parse_epoch_seconds(&timeline.end)?;
     let after_hours = ((end_epoch - since_epoch) / 3600.0).max(1.0 / 60.0);
-    let workload_after: f64 = timeline.time_ms[s.start..].iter().sum();
+    let workload_after: f64 =
+        timeline.time_ms[s.start..].iter().try_fold(0.0, |sum, time| time.map(|time| sum + time))?;
     if workload_after <= 0.0 {
         return None;
     }

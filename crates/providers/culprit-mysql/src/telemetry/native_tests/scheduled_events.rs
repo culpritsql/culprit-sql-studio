@@ -7,9 +7,9 @@ use crate::{
     native,
     read::{OwnedRead, ReadSession, confirmed_result},
 };
+use culprit_admission::SourceGate;
 use culprit_collector::outbox::Outbox;
 use culprit_core::{Provider, Result, SourceState, telemetry::*};
-use culprit_read::admission::SourceGate;
 use culprit_read::cancellation::CollectionCancellation;
 use std::time::Duration;
 use tokio::time::Instant;

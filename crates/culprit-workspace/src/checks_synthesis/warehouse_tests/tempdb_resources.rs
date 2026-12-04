@@ -573,7 +573,11 @@ async fn tempdb_data_vs_log_xtp_metadata_memory_adr_pvs_and_shared_allocation_ma
     for plan in [&mut bad_est, &mut legit_vol] {
         let input = culprit_checks::plan_presentation::PlanInput::from_view(crate::fixture_admission::admit_plan(plan));
         let insights = culprit_checks::plan_presentation::insights_in(input).unwrap();
-        plan.edit_portable(|plan| { plan.insights = Some(insights); Ok(()) }).unwrap();
+        plan.edit_portable(|plan| {
+            plan.insights = Some(insights);
+            Ok(())
+        })
+        .unwrap();
     }
     let bad_rules: std::collections::BTreeSet<_> =
         bad_est.insights.as_ref().unwrap().items.iter().map(|i| i.rule.as_str()).collect();
@@ -581,7 +585,11 @@ async fn tempdb_data_vs_log_xtp_metadata_memory_adr_pvs_and_shared_allocation_ma
         legit_vol.insights.as_ref().unwrap().items.iter().map(|i| i.rule.as_str()).collect();
     assert!(bad_rules.contains("spill") && bad_rules.contains("misestimate"));
     assert!(legit_rules.contains("spill") && !legit_rules.contains("misestimate"));
-    let _ = SourceOutcome { source: source_id::TASK_SPACE.into(), state: SourceState::Collected, reason: None };
+    let _ = SourceOutcome {
+        source: culprit_core::coverage::SourceId::parse(source_id::TASK_SPACE).expect("a valid source identifier"),
+        state: SourceState::Collected,
+        reason: None,
+    };
     let _ = TaskAllocationActivity::InternalObjects;
     let _ = EvidenceGapReason::MissingRows;
     let _ = reference(&shared_cap, 0);

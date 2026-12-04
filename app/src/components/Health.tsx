@@ -114,13 +114,13 @@ export function HealthTab({
   const knownJobSources = jobSources();
   const jobsAssessed = Boolean(jobs) || sources.some((outcome) => knownJobSources.some((source) => source === outcome.source));
   const explicitNativeFailureSource = sources.some((outcome) => outcome.source === (nativeFailures?.source ?? SOURCE_IDS.NATIVE_FAILURES));
-  const nativeIssue = nativeFailureReadIssue(nativeFailures?.source, sources, report.snapshot.options?.collect_native_failures === true && (!jobsAssessed || explicitNativeFailureSource));
+  const nativeIssue = nativeFailureReadIssue(nativeFailures?.source, sources, report.snapshot.scan_request?.collect_native_failures === true && (!jobsAssessed || explicitNativeFailureSource));
   const requests = report.snapshot.pressure?.request_memory;
   const requestReport = report.request_memory;
-  const requestIssue = observationReadIssue(requests?.source ?? SOURCE_IDS.CURRENT_REQUEST_MEMORY, sources, report.snapshot.options?.collect_request_memory === true);
+  const requestIssue = observationReadIssue(requests?.source ?? SOURCE_IDS.CURRENT_REQUEST_MEMORY, sources, report.snapshot.scan_request?.collect_request_memory === true);
   const sessions = extractNativeSessionMemory(report.snapshot);
   const sessionReport = report.session_memory;
-  const sessionIssue = observationReadIssue(sessions?.source ?? SOURCE_IDS.SESSION_MEMORY, sources, report.snapshot.options?.collect_session_memory === true);
+  const sessionIssue = observationReadIssue(sessions?.source ?? SOURCE_IDS.SESSION_MEMORY, sources, report.snapshot.scan_request?.collect_session_memory === true);
   const jobsSources = sources.filter((outcome) => knownJobSources.some((source) => source === outcome.source));
   const jobsIssues = jobsSources.map((source) => observationReadIssue(source.source, jobsSources, true)).filter((source) => source !== undefined);
   const statementWork = statementWorkOf(report.snapshot);

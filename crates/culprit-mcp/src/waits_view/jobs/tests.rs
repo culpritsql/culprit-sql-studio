@@ -140,7 +140,7 @@ fn report() -> Box<Report> {
         .sources
         .retain(|source| !matches!(source.source.as_str(), TIMESCALE_JOBS_SOURCE | TIMESCALE_JOB_RUNS_SOURCE));
     report.snapshot.sources.push(SourceOutcome {
-        source: TIMESCALE_JOBS_SOURCE.into(),
+        source: culprit_core::coverage::SourceId::parse(TIMESCALE_JOBS_SOURCE).expect("a valid source identifier"),
         state: SourceState::Collected,
         reason: None,
     });
@@ -255,7 +255,7 @@ fn source_only_failure_remains_explicit_and_a_stale_cached_view_cannot_resurrect
         .sources
         .retain(|source| !matches!(source.source.as_str(), TIMESCALE_JOBS_SOURCE | TIMESCALE_JOB_RUNS_SOURCE));
     report.snapshot.sources.push(SourceOutcome {
-        source: TIMESCALE_JOBS_SOURCE.into(),
+        source: culprit_core::coverage::SourceId::parse(TIMESCALE_JOBS_SOURCE).expect("a valid source identifier"),
         state: SourceState::Unavailable,
         reason: Some(culprit_core::LocalizedText::raw("Native permission denied.")),
     });

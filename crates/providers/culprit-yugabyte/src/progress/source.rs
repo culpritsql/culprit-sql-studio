@@ -2,7 +2,7 @@
 use super::*;
 use crate::native;
 use culprit_core::engine_ids;
-use culprit_read::{FrozenObservation, FrozenSource, ObservationReader};
+use culprit_core::read_adapter::{FrozenObservation, FrozenSource, ObservationReader};
 
 struct Reader<R = ReadSession> {
     io: R,

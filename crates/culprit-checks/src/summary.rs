@@ -123,7 +123,8 @@ fn runs_said(snapshot: &Snapshot) -> Vec<culprit_core::RunsSaid> {
         .iter()
         .filter(|q| {
             w.cadence(q).is_burst()
-                || (w.measurement_hours() >= culprit_core::PER_DAY_MIN_HOURS && w.runs_per_day_of(q).is_none())
+                || (w.measurement_hours().is_some_and(|hours| hours >= culprit_core::PER_DAY_MIN_HOURS)
+                    && w.runs_per_day_of(q).is_none())
         })
         .map(|q| culprit_core::RunsSaid { query: q.id.clone(), runs: w.cost_of(q).runs })
         .collect()
@@ -160,7 +161,7 @@ mod window_tests {
         let mut snapshot = snapshot_with(culprit_core::engine_ids::MSSQL);
         let workload = snapshot.workload.as_mut().expect("fixture has a workload");
         workload.windowed = true;
-        workload.window_hours = 6.0;
+        workload.window_hours = Some(6.0);
         assert_eq!(
             {
                 let snapshot: &culprit_core::Snapshot = &snapshot;
@@ -182,7 +183,7 @@ mod window_tests {
         snapshot.options = Some(culprit_core::SnapshotOptions::default().with_window_minutes(360));
         let workload = snapshot.workload.as_mut().expect("fixture has a workload");
         workload.windowed = true;
-        workload.window_hours = 6.9;
+        workload.window_hours = Some(6.9);
         assert_eq!(
             {
                 let snapshot: &culprit_core::Snapshot = &snapshot;
@@ -195,7 +196,7 @@ mod window_tests {
             "Nothing stands out over the last 6 hours (Query Store keeps whole intervals, so this covers 7)."
         );
         // Rounding that doesn't show isn't mentioned.
-        snapshot.workload.as_mut().unwrap().window_hours = 6.3;
+        snapshot.workload.as_mut().unwrap().window_hours = Some(6.3);
         assert_eq!(
             {
                 let snapshot: &culprit_core::Snapshot = &snapshot;
@@ -208,7 +209,7 @@ mod window_tests {
             "Nothing stands out over the last 6 hours."
         );
         // Less data than asked for: what it covers.
-        snapshot.workload.as_mut().unwrap().window_hours = 2.0;
+        snapshot.workload.as_mut().unwrap().window_hours = Some(2.0);
         assert_eq!(
             {
                 let snapshot: &culprit_core::Snapshot = &snapshot;

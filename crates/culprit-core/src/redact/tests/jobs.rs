@@ -183,7 +183,7 @@ fn snapshot(read: Box<TimescaleJobsSnapshot>) -> Snapshot {
         .sources
         .retain(|source| source.source != TIMESCALE_JOBS_SOURCE && source.source != TIMESCALE_JOB_RUNS_SOURCE);
     snapshot.sources.push(SourceOutcome {
-        source: TIMESCALE_JOBS_SOURCE.into(),
+        source: crate::coverage::SourceId::parse(TIMESCALE_JOBS_SOURCE).expect("a valid source identifier"),
         state: SourceState::Collected,
         reason: Some(crate::LocalizedText::raw("JOBS-REDACTION-PRIVATE-prior-source-detail")),
     });

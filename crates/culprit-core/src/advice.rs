@@ -8,26 +8,7 @@ use ts_rs::TS;
 
 use crate::model::EngineId;
 
-/// Statements that differ only in literal values: each is compiled and cached on its own.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct QueryFamily {
-    /// What groups them: SQL Server's query_hash, or the normalized text with value lists collapsed.
-    pub key: String,
-    /// One member's text, as the database recorded it.
-    pub sample: String,
-    /// Distinct statements (Query Store queries, pg_stat_statements entries) in the family.
-    pub variants: f64,
-    pub executions: f64,
-    pub total_time_ms: f64,
-    /// Bytes in this family's exclusively attributable single-lookup Adhoc cache objects (SQL Server).
-    /// Prepared/reused objects are excluded. A shared batch or unresolved ownership makes the value unknown;
-    /// cache lookups are not execution counts, and a batch object's bytes are never repeated per statement.
-    pub cached_bytes: Option<f64>,
-    /// A few member ids, to open them in Queries.
-    pub query_ids: Vec<String>,
-}
+pub use culprit_model::workload::QueryFamily;
 
 /// Database plan-cache footprint. The single-use subset contains only Adhoc entries with usecounts=1.
 /// This is a cache lookup count, not an execution count; parameterized Prepared entries are excluded.

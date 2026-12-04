@@ -578,7 +578,7 @@ fn jit_over_a_log_and_over_a_window_of_unknown_length() {
     s.workload.as_mut().unwrap().log = Some("slow query".into());
     let mut findings = run("jit-overhead", &s);
     let mut s = jit(2_500.0);
-    s.workload.as_mut().unwrap().window_hours = 0.0;
+    s.workload.as_mut().unwrap().window_hours = Some(0.0);
     findings.extend(run("jit-overhead", &s));
     says(
         &findings,
@@ -2637,7 +2637,7 @@ fn large(name: &str, table: &str, columns: &[(&str, &str)]) -> Snapshot {
         });
     }
     let w = s.workload.as_mut().expect("workload");
-    w.window_hours = 24.0;
+    w.window_hours = Some(24.0);
     let mut template = w.queries[0].clone();
     (template.plan, template.costs, template.first_seen, template.last_seen) = (None, None, None, None);
     (template.object_name, template.resolved_write_target, template.query_hash) = (None, None, None);

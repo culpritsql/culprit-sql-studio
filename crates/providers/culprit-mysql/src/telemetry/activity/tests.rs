@@ -258,8 +258,11 @@ fn admitted(reader: &mut ActivityReader<Read>, request: &CollectionRequest) {
         || true,
     )
     .unwrap();
-    reader.connector =
-        Arc::new(reader.connector.with_profile(culprit_read::SourceProfileGuard::new(request, &admission).unwrap()));
+    reader.connector = Arc::new(
+        reader
+            .connector
+            .with_profile(culprit_core::read_adapter::SourceProfileGuard::new(request, &admission).unwrap()),
+    );
 }
 #[tokio::test]
 async fn source_owned_baseline_admission_binds_both_supported_native_members_and_the_same_held_generation() {

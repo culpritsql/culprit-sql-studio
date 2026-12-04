@@ -9,8 +9,8 @@ use crate::{
     identity::{Identity, instant},
     workload::Window,
 };
+use culprit_core::read_adapter::{FrozenObservation, FrozenSource, ObservationReader};
 use culprit_core::{DatabaseIdentity, Error, ErrorCode, Result, message, source_id, telemetry::*};
-use culprit_read::{FrozenObservation, FrozenSource, ObservationReader};
 
 const HISTORY_MINUTES: u32 = 15;
 // Initial identity, post-read identity and the final source verification.

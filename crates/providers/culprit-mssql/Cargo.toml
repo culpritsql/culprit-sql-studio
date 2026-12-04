@@ -15,6 +15,7 @@ doctest = false
 native-test-support = []
 
 [dependencies]
+culprit-admission.workspace = true
 culprit-checks.workspace = true
 culprit-mssql-portable = { path = "../../engines/mssql/portable", default-features = false, features = ["native-profile", "plan-codecs"] }
 culprit-plans.workspace = true

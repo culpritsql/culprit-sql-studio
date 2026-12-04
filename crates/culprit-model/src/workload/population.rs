@@ -8,6 +8,7 @@ pub const MAX_RUNTIME_POPULATIONS: usize = 128;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
 #[serde(deny_unknown_fields)]
+#[engine_owners(api = crate)]
 pub struct RuntimePopulation {
     /// The selected source owns the native identifier and qualifiers. A role label cannot choose this identity.
     pub identity: NativeIdentity,
@@ -16,6 +17,7 @@ pub struct RuntimePopulation {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
 #[serde(deny_unknown_fields)]
+#[engine_owners(api = crate)]
 pub struct RuntimePopulationCatalog {
     pub source: String,
     pub membership: RuntimePopulationMembership,
@@ -31,6 +33,7 @@ pub struct RuntimePopulationCatalog {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub enum RuntimePopulationMembership {
     NativeCatalog,
     ObservedWindow { from: crate::UtcInstant, until: crate::UtcInstant },

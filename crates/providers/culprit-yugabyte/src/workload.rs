@@ -168,10 +168,11 @@ async fn statement_rows(
         .iter()
         .map(|metric| {
             let column = metric.column;
+            let sql_type = if metric.exact_count { "numeric" } else { "float8" };
             if columns.contains(column) {
-                format!("CASE WHEN count({column})=count(*) THEN sum({column}::float8) END AS {column}")
+                format!("CASE WHEN count({column})=count(*) THEN sum({column}::{sql_type}) END AS {column}")
             } else {
-                format!("NULL::float8 AS {column}")
+                format!("NULL::{sql_type} AS {column}")
             }
         })
         .collect::<Vec<_>>()

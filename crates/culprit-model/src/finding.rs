@@ -14,6 +14,7 @@ pub use facts::*;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[serde(rename_all = "lowercase")]
 #[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub enum Category {
     Indexes,
     Queries,
@@ -37,6 +38,7 @@ impl Category {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[serde(rename_all = "lowercase")]
 #[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub enum Confidence {
     Low,
     Medium,
@@ -48,6 +50,7 @@ pub enum Confidence {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "kebab-case")]
 #[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub enum Actionability {
     NeedsAttention,
     #[default]
@@ -77,6 +80,7 @@ impl Actionability {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub enum VerificationBasis {
     #[default]
     Rescan,
@@ -86,6 +90,7 @@ pub enum VerificationBasis {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 #[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub enum SubjectKind {
     Query,
     Table,
@@ -95,12 +100,14 @@ pub enum SubjectKind {
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct Subject {
     pub kind: SubjectKind,
     pub name: String,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct Impact {
     /// 0–100, the ranking key across all findings.
     pub score: f64,
@@ -128,6 +135,7 @@ impl Impact {
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct QueryRef {
     pub id: String,
     pub plan_node: Option<u32>,
@@ -144,6 +152,7 @@ fn empty_facts<Facts: Default + PartialEq>(facts: &Facts) -> bool {
     deserialize = "Facts: Deserialize<'de> + Default"
 ))]
 #[ts(rename = "PortableFinding")]
+#[engine_owners(api = crate)]
 pub struct Finding<Facts = FindingFacts> {
     pub id: FindingId,
     pub check: CheckId,
@@ -186,6 +195,7 @@ impl<Facts> Finding<Facts> {
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct CheckInfo {
     pub id: CheckId,
     pub title: String,
@@ -197,12 +207,14 @@ pub struct CheckInfo {
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct LockedCheck {
     pub check: CheckInfo,
     pub missing: Vec<Capability>,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct Summary {
     pub opportunities: u32,
     pub by_category: Vec<CategoryCount>,
@@ -273,6 +285,7 @@ impl Summary {
 
 /// One captured query plan's use of a catalog index, keyed by `schema.table.index` (lowercased, unquoted).
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct PlanIndexUse {
     pub key: String,
     pub query_id: String,
@@ -281,6 +294,7 @@ pub struct PlanIndexUse {
 
 /// One line under an index in the schema view ([`Summary::index_notes`]).
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct IndexNote {
     pub schema: String,
     pub table: String,
@@ -295,6 +309,7 @@ pub struct IndexNote {
 
 /// Whether an index serves a foreign key ([`Summary::foreign_key_indexes`]).
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct ForeignKeyIndex {
     pub schema: String,
     pub table: String,
@@ -306,6 +321,7 @@ pub struct ForeignKeyIndex {
 
 /// How one statement's runs are said where a rate a day would misstate them ([`Summary::runs_said`]).
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct RunsSaid {
     /// The statement's id in the workload.
     pub query: String,
@@ -314,12 +330,14 @@ pub struct RunsSaid {
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct CategoryCount {
     pub category: Category,
     pub count: u32,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct SeverityCount {
     pub severity: Severity,
     pub count: u32,

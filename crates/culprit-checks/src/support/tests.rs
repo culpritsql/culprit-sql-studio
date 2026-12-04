@@ -219,7 +219,7 @@ fn a_share_over_the_scans_is_graded_on_their_amount_not_the_totals() {
     let mut s: Snapshot = serde_json::from_str(&std::fs::read_to_string(path).expect("fixture")).expect("snapshot");
     let w = s.workload.as_mut().expect("workload");
     // 40 days of totals; 36 hours of scans, in which the database ran 10 s a 12-hour step and the statement 3 s.
-    (w.window_start, w.window_hours) = (Some("2026-09-01T11:54:21Z".into()), 960.0);
+    (w.window_start, w.window_hours) = (Some("2026-09-01T11:54:21Z".into()), Some(960.0));
     w.timeline = Some(
         serde_json::from_value(serde_json::json!({
             "source": "scans",
@@ -260,7 +260,7 @@ fn no_writes_on_counters_that_may_be_reset_waits_a_week_of_their_own() {
     let digests = |s: &mut Snapshot, days: f64| {
         let w = s.workload.as_mut().expect("workload");
         w.window_start = Some(culprit_core::format::iso_from_epoch(taken - days * 86_400.0));
-        w.window_hours = days * 24.0;
+        w.window_hours = Some(days * 24.0);
     };
     digests(&mut s, 2.0);
     assert!(counters_may_be_reset(&s) && watched_days(&s) == Some(2.0));
@@ -693,7 +693,7 @@ fn over_scans() -> (Snapshot, QueryStat) {
     let path = format!("{}/../../fixtures/postgres-demo.json", env!("CARGO_MANIFEST_DIR"));
     let mut s: Snapshot = serde_json::from_str(&std::fs::read_to_string(path).expect("fixture")).expect("snapshot");
     let w = s.workload.as_mut().expect("workload");
-    (w.window_start, w.window_hours) = (Some("2026-09-01T11:54:21Z".into()), 960.0);
+    (w.window_start, w.window_hours) = (Some("2026-09-01T11:54:21Z".into()), Some(960.0));
     w.timeline = Some(
         serde_json::from_value(serde_json::json!({
             "source": "scans",
@@ -731,9 +731,9 @@ fn support_phrases_read_as_english_writes_them() {
     pin("cost", query_cost_context(&s, &[q]).unwrap_or_default());
     pin("share", share_label(0.31));
     let mut short = s.clone();
-    short.workload.as_mut().unwrap().window_hours = 5.0;
+    short.workload.as_mut().unwrap().window_hours = Some(5.0);
     pin("runs short", runs_phrase(&short, 3.0));
-    short.workload.as_mut().unwrap().window_hours = 0.0;
+    short.workload.as_mut().unwrap().window_hours = Some(0.0);
     pin("runs unknown", runs_phrase(&short, 3.0));
     let mut burst = q.clone();
     (burst.executions, burst.first_seen, burst.last_seen) =
@@ -836,7 +836,7 @@ fn support_phrases_read_as_english_writes_them() {
     pin("pg deadlock 2s", log_next_waits(&pg, None).lead);
     // A day or more of window: a rate a day, and rare waits on MySQL.
     let mut day = crate::waits::snapshot_with(culprit_core::engine_ids::MYSQL);
-    day.workload.as_mut().unwrap().window_hours = 48.0;
+    day.workload.as_mut().unwrap().window_hours = Some(48.0);
     pin("runs a day", runs_phrase(&day, 48_000.0));
     pin("runs few", runs_phrase(&day, 1.0));
     let mut q = day.queries()[0].clone();
@@ -872,7 +872,7 @@ fn support_phrases_read_as_english_writes_them() {
     let mut s = crate::waits::snapshot_with(culprit_core::engine_ids::POSTGRES);
     let w = s.workload.as_mut().unwrap();
     (w.windowed, w.window_hours, w.window_start, w.window_end) =
-        (true, 144.0, Some("2026-10-05T12:00:00Z".into()), Some("2026-10-11T12:00:00Z".into()));
+        (true, Some(144.0), Some("2026-10-05T12:00:00Z".into()), Some("2026-10-11T12:00:00Z".into()));
     let mut q = s.queries()[0].clone();
     (q.executions, q.first_seen, q.last_seen) =
         (50.0, Some("2026-10-05T12:00:00Z".into()), Some("2026-10-06T12:00:00Z".into()));

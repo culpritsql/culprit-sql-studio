@@ -85,7 +85,7 @@ fn render(snapshot: &Snapshot, case: RetriedStatement<'_>) -> Finding {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_core::{signals::DocdbMetrics, telemetry::NativeQueryIdentity};
+    use culprit_core::{signals::DocdbStatementMetrics, telemetry::NativeQueryIdentity};
 
     #[test]
     fn frequent_recorded_retries_require_an_exact_local_query_and_sufficient_attempts_and_calls() {
@@ -99,16 +99,16 @@ mod tests {
                 .into(),
         });
         for (calls, total, expected) in [
-            (240., Some(1352.), true),
-            (240., Some(0.), false),
-            (21., Some(10.), false),
-            (20., Some(10.), true),
-            (9., Some(30.), false),
+            (240., Some(culprit_model::Counter::new(1352)), true),
+            (240., Some(culprit_model::Counter::new(0)), false),
+            (21., Some(culprit_model::Counter::new(10)), false),
+            (20., Some(culprit_model::Counter::new(10)), true),
+            (9., Some(culprit_model::Counter::new(30)), false),
             (20., None, false),
         ] {
             query.executions = calls;
             query.costs = Some(culprit_core::QueryCosts {
-                docdb: Some(DocdbMetrics { retries: total, ..Default::default() }),
+                docdb: Some(DocdbStatementMetrics { retries: total, ..Default::default() }),
                 ..Default::default()
             });
             let mut snapshot = crate::waits::snapshot_with(culprit_core::engine_ids::YUGABYTE);

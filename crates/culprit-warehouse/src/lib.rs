@@ -3,12 +3,9 @@
 pub mod evidence;
 pub mod profiles;
 
-pub use culprit_read::{
-    recovery_config,
-    warehouse_fleet::{WarehouseFleetReader, WarehouseFleetTask},
-    warehouse_incidents::{
-        WarehouseArtifactsTask, WarehouseIncidentReader, WarehouseIncidentTask, WarehouseResourcesTask,
-        WarehouseWindowTask,
-    },
+pub use culprit_admission::recovery_config;
+pub use culprit_evidence::reader_contract::{
+    WarehouseArtifactsTask, WarehouseFleetReader, WarehouseFleetTask, WarehouseIncidentReader, WarehouseIncidentTask,
+    WarehouseResourcesTask, WarehouseWindowTask,
 };
 pub use profiles::{ConfiguredCredentials, CredentialProfile};

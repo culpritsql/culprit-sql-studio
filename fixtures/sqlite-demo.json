@@ -28,7 +28,7 @@
       "reason": null
     }
   ],
-  "format": 64,
+  "format": 65,
   "id": "20261016T210115.862Z",
   "connection": "sqlite-demo",
   "environment": "development",
@@ -1331,11 +1331,6 @@
     }
   ],
   "pressure": null,
-  "options": {
-    "window_minutes": 10080,
-    "top_queries": 60,
-    "plans": 25
-  },
   "query_families": [],
   "plan_cache": null,
   "tuning": null,
@@ -1354,5 +1349,18 @@
       "path": "/data/demo.db"
     },
     "incarnation": null
+  },
+  "scan_request": {
+    "window_minutes": 10080,
+    "top_queries": 60,
+    "plans": 25,
+    "population": "default",
+    "collect_shared_resources": false,
+    "collect_request_memory": false,
+    "collect_memory_failures": false,
+    "collect_native_failures": false,
+    "collect_session_memory": false,
+    "collect_page_wait_targets": false,
+    "collect_task_space": false
   }
 }

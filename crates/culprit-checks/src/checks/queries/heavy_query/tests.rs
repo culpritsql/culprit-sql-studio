@@ -388,7 +388,8 @@ fn each_side_of_a_union_names_the_index_it_has_or_the_one_it_needs() {
     let mut unavailable = snapshot.clone();
     unavailable.sources.retain(|o| o.source != culprit_core::source_id::INDEXES);
     unavailable.sources.push(culprit_core::SourceOutcome {
-        source: culprit_core::source_id::INDEXES.into(),
+        source: culprit_core::coverage::SourceId::parse(culprit_core::source_id::INDEXES)
+            .expect("a valid source identifier"),
         state: culprit_core::SourceState::Unavailable,
         reason: Some(culprit_core::LocalizedText::raw("permission denied for pg_index")),
     });
@@ -839,7 +840,7 @@ fn heavy_insert(text: &str, rows: Option<f64>) -> Snapshot {
 /// `s` with statement `id` quiet for the last three of six days of statistics: it stopped.
 fn stopped(mut s: Snapshot, id: &str) -> Snapshot {
     let w = s.workload.as_mut().unwrap();
-    (w.window_start, w.window_hours) = (Some("2026-10-05T11:54:21Z".into()), 144.0);
+    (w.window_start, w.window_hours) = (Some("2026-10-05T11:54:21Z".into()), Some(144.0));
     let q = query_mut(&mut s, id);
     (q.first_seen, q.last_seen, q.trend) =
         (Some("2026-10-06T00:00:00Z".into()), Some("2026-10-08T00:00:00Z".into()), None);
@@ -850,7 +851,7 @@ fn stopped(mut s: Snapshot, id: &str) -> Snapshot {
 /// database time each, in which statement `id` ran `runs` times in `time_ms` a step.
 fn with_scans_of(mut s: Snapshot, id: &str, runs: f64, time_ms: f64) -> Snapshot {
     let w = s.workload.as_mut().unwrap();
-    (w.window_start, w.window_hours) = (Some("2026-09-01T11:54:21Z".into()), 40.0 * 24.0);
+    (w.window_start, w.window_hours) = (Some("2026-09-01T11:54:21Z".into()), Some(40.0 * 24.0));
     w.timeline = Some(
         serde_json::from_value(serde_json::json!({
             "source": "scans",
@@ -1454,7 +1455,7 @@ fn title_scenarios(add: &mut impl FnMut(&'static str, Snapshot, &str)) {
     let q = query_mut(&mut s, MYSQL_LOOKUP);
     (q.first_seen, q.last_seen) = (Some("2026-10-06T00:00:00Z".into()), Some("2026-10-08T00:00:00Z".into()));
     let w = s.workload.as_mut().unwrap();
-    (w.window_start, w.window_hours) = (Some("2026-10-05T12:09:00Z".into()), 144.0);
+    (w.window_start, w.window_hours) = (Some("2026-10-05T12:09:00Z".into()), Some(144.0));
     add("title/nothing-rows-examined-stopped", s, MYSQL_LOOKUP);
     add("title/many-per-row-pages", postgres_demo(), "5308963031944094559");
     add("title/many-per-row-rows-examined", mysql_demo(), "19bd4ff468839ea3");
@@ -1667,7 +1668,7 @@ fn summary_scenarios(add: &mut impl FnMut(&'static str, Snapshot, &str)) {
     add("summary/of-what-it-could-attribute", s, "-3722457391793582113");
     let mut s = point_lookup(1.0, 0.0066);
     let w = s.workload.as_mut().unwrap();
-    (w.window_start, w.window_hours) = (Some("2026-10-05T12:13:47Z".into()), 144.0);
+    (w.window_start, w.window_hours) = (Some("2026-10-05T12:13:47Z".into()), Some(144.0));
     let q = query_mut(&mut s, "7");
     (q.first_seen, q.last_seen) = (Some("2026-10-11T07:44:33Z".into()), Some("2026-10-11T07:47:52Z".into()));
     add("summary/burst-counted", s, "7");
@@ -1906,7 +1907,7 @@ fn fix_scenarios(add: &mut impl FnMut(&'static str, Snapshot, &str)) {
         q.waits.clear();
         (q.executions, q.mean_time_ms, q.total_time_ms) = (100_000.0, 1.0, 100_000.0);
         (q.rows, q.logical_reads) = (Some(q.executions), Some(3.0 * q.executions));
-        (w.windowed, w.window_hours, w.hourly_time_ms) = (engine == culprit_core::engine_ids::MSSQL, 24.0, None);
+        (w.windowed, w.window_hours, w.hourly_time_ms) = (engine == culprit_core::engine_ids::MSSQL, Some(24.0), None);
         (w.total_time_ms, w.total_executions) = (q.total_time_ms, q.executions);
         w.queries = vec![q];
         add(name, s, "compound-counter");

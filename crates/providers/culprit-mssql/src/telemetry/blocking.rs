@@ -42,7 +42,7 @@ pub(super) fn profile_source(
     if bounded_budget(&request.budget) != request.budget {
         return Err(crate::read::invalid_data());
     }
-    let profile = culprit_read::SourceProfileGuard::new(request, admission)?;
+    let profile = culprit_core::read_adapter::SourceProfileGuard::new(request, admission)?;
     let options = ReadOptions { budget: request.budget.clone(), identity: IdentityDetail::Endpoint };
     let reader = ActivityReader::open_profiled_collection(pool, options, host, port, profile.clone())?;
     Ok(Box::new(from_reader_with_profile(reader, request, Some(profile))?))
@@ -51,29 +51,29 @@ pub(super) fn profile_source(
 fn from_reader<R: NativeRead>(
     reader: ActivityReader<R>,
     request: &CollectionRequest,
-) -> Result<culprit_read::FrozenSource<BlockingReader<R>>> {
+) -> Result<culprit_core::read_adapter::FrozenSource<BlockingReader<R>>> {
     from_reader_with_profile(reader, request, None)
 }
 fn from_reader_with_profile<R: NativeRead>(
     reader: ActivityReader<R>,
     request: &CollectionRequest,
-    profile: Option<culprit_read::SourceProfileGuard>,
-) -> Result<culprit_read::FrozenSource<BlockingReader<R>>> {
+    profile: Option<culprit_core::read_adapter::SourceProfileGuard>,
+) -> Result<culprit_core::read_adapter::FrozenSource<BlockingReader<R>>> {
     request.validate()?;
     request.subject.require_database()?;
     if !matches!(request.selection, CollectionSelection::Activity { focus: Some(_) }) {
         return Err(CollectionStop::InvalidPage.error());
     }
-    culprit_read::FrozenSource::new(BlockingReader { reader, verified: None, profile }, request)
+    culprit_core::read_adapter::FrozenSource::new(BlockingReader { reader, verified: None, profile }, request)
 }
 struct BlockingReader<R: NativeRead> {
     reader: ActivityReader<R>,
     verified: Option<CollectionDescription>,
-    profile: Option<culprit_read::SourceProfileGuard>,
+    profile: Option<culprit_core::read_adapter::SourceProfileGuard>,
 }
 #[async_trait::async_trait]
-impl<R: NativeRead> culprit_read::ObservationReader for BlockingReader<R> {
-    async fn observe(&mut self, request: &CollectionRequest) -> Result<culprit_read::FrozenObservation> {
+impl<R: NativeRead> culprit_core::read_adapter::ObservationReader for BlockingReader<R> {
+    async fn observe(&mut self, request: &CollectionRequest) -> Result<culprit_core::read_adapter::FrozenObservation> {
         let CollectionSelection::Activity { focus: Some(focus) } = &request.selection else {
             return Err(CollectionStop::InvalidPage.error());
         };

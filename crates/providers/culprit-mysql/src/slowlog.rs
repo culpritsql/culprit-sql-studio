@@ -267,8 +267,8 @@ pub fn workload(
         _ => window_start.to_string(),
     };
     let window_hours = match (culprit_core::changes::epoch(&window_start_text), culprit_core::changes::epoch(now)) {
-        (Some(a), Some(b)) if b > a => (b - a) / 3600.0,
-        _ => 1.0 / 60.0,
+        (Some(a), Some(b)) if b >= a => Some((b - a) / 3600.0),
+        _ => None,
     };
     let timeline = timeline(runs, &window_start_text, now);
     let mut samples = Vec::new();
@@ -388,16 +388,16 @@ fn timeline(runs: &[Run], start: &str, end: &str) -> Option<(Timeline, f64)> {
         source: TimelineSource::SlowLog,
         starts: (0..len).map(|i| iso((first_bucket + i as f64) * size)).collect(),
         end: end.to_string(),
-        time_ms: vec![0.0; len],
-        executions: vec![0.0; len],
+        time_ms: vec![Some(0.0); len],
+        executions: vec![Some(0.0); len],
         unknown: None,
     };
     for run in runs {
         let i = ((run.at / size).floor() - first_bucket).clamp(0.0, len as f64 - 1.0) as usize;
-        t.time_ms[i] += run.ms;
-        t.executions[i] += 1.0;
+        *t.time_ms[i].get_or_insert(0.0) += run.ms;
+        *t.executions[i].get_or_insert(0.0) += 1.0;
     }
-    t.time_ms.iter_mut().for_each(|v| *v = (*v * 100.0).round() / 100.0);
+    t.time_ms.iter_mut().flatten().for_each(|v| *v = (*v * 100.0).round() / 100.0);
     Some((t, size))
 }
 
@@ -670,7 +670,7 @@ mod tests {
         assert!(!observed.histogram.is_empty());
         let timeline = w.timeline.as_ref().unwrap();
         assert_eq!(timeline.source, TimelineSource::SlowLog);
-        assert_eq!(timeline.executions.iter().sum::<f64>(), 41.0);
+        assert_eq!(timeline.executions.iter().flatten().sum::<f64>(), 41.0);
         let trend = lookup.trend.as_ref().unwrap();
         assert_eq!(trend.executions.iter().flatten().sum::<f64>(), 40.0);
         assert_eq!(c.samples[0].1, "SELECT * FROM t WHERE id = 39", "the newest run is the sample");
@@ -689,11 +689,11 @@ mod tests {
         let week = iso(now - 7.0 * 86_400.0);
         let c = workload(&runs, &week, &iso(now), Some(1.0), 10, false, crate::fixture_owner().grammar());
         assert_eq!(c.workload.window_start.as_deref(), Some(week.as_str()));
-        assert!((c.workload.window_hours - 168.0).abs() < 1e-6);
+        assert!((c.workload.window_hours.unwrap() - 168.0).abs() < 1e-6);
         // A read cut short at the row limit covers only what it reached.
         let c = workload(&runs, &week, &iso(now), Some(1.0), 10, true, crate::fixture_owner().grammar());
         assert_eq!(c.workload.window_start, Some(iso(now - 1200.0)));
-        assert!((c.workload.window_hours - 1200.0 / 3600.0).abs() < 1e-6);
+        assert!((c.workload.window_hours.unwrap() - 1200.0 / 3600.0).abs() < 1e-6);
         // A zero threshold still does not establish that every session and statement was logged.
         assert_eq!(
             workload(&runs, &week, &iso(now), Some(0.0), 10, false, crate::fixture_owner().grammar())

@@ -41,7 +41,11 @@ fn rows(amounts: &[u64], total: u64, grantees: u64) -> Vec<ExecutionGrantObserva
 }
 
 fn outcome(state: SourceState) -> SourceOutcome {
-    SourceOutcome { source: "current request memory".into(), state, reason: None }
+    SourceOutcome {
+        source: culprit_core::coverage::SourceId::parse("current request memory").expect("a valid source identifier"),
+        state,
+        reason: None,
+    }
 }
 
 fn report(rows: &[ExecutionGrantObservation], state: SourceState) -> MemoryParticipantsReport {

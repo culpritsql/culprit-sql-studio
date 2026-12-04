@@ -10,6 +10,7 @@ use crate::{
     },
     sources,
 };
+use culprit_core::read_adapter::{FrozenObservation, FrozenSource, ObservationReader};
 use culprit_core::{
     Coverage, Error, ErrorCode, NativeLogLimits, Result, Snapshot, t,
     telemetry::{
@@ -20,7 +21,6 @@ use culprit_core::{
         StateSourceCoverage, TelemetryRecord, TelemetrySource, canonical_time, digest,
     },
 };
-use culprit_read::{FrozenObservation, FrozenSource, ObservationReader};
 use std::sync::Arc;
 
 const MIN_NATIVE_MAJOR: u32 = 14;

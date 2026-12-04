@@ -98,7 +98,7 @@ pub(super) fn prepare(
         workload.query_count = total.queries.len() as f64;
         workload.window_start = Some(observed.from.clone());
         workload.window_end = Some(observed.until.clone());
-        workload.window_hours = validation::hours(&observed.from, &observed.until)?;
+        workload.window_hours = Some(validation::hours(&observed.from, &observed.until)?);
     }
     if workload.is_none() && totals.as_ref().is_none_or(|total| total.executions > 0) {
         partial = true;

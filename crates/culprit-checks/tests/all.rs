@@ -59,7 +59,7 @@ pub fn record(s: &mut culprit_core::Snapshot, source: &str, state: culprit_core:
 /// length disagree has no length Culprit stands behind).
 pub fn last_hours(w: &mut culprit_core::Workload, hours: f64) {
     use culprit_core::format::{epoch_seconds, iso_from_epoch};
-    (w.windowed, w.window_hours) = (true, hours);
+    (w.windowed, w.window_hours) = (true, Some(hours));
     w.window_start = w.window_end.as_deref().and_then(epoch_seconds).map(|end| iso_from_epoch(end - hours * 3600.0));
 }
 

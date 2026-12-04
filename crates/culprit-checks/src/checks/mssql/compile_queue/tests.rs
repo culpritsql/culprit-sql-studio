@@ -39,7 +39,8 @@ fn observed_queue() -> Snapshot {
         }),
     );
     snapshot.sources.push(SourceOutcome {
-        source: culprit_core::source_id::QUERY_COMPILATION.into(),
+        source: culprit_core::coverage::SourceId::parse(culprit_core::source_id::QUERY_COMPILATION)
+            .expect("a valid source identifier"),
         state: SourceState::Collected,
         reason: None,
     });

@@ -411,8 +411,8 @@ pub fn from_scans(snapshot: &mut Snapshot, evictions: Option<f64>, history: &[Co
         source: TimelineSource::Scans,
         starts: merged.iter().map(|s| iso(s.start)).collect(),
         end: taken_at.to_string(),
-        time_ms: merged.iter().map(|s| round(s.time_ms)).collect(),
-        executions: merged.iter().map(|s| s.executions.round()).collect(),
+        time_ms: merged.iter().map(|s| Some(round(s.time_ms))).collect(),
+        executions: merged.iter().map(|s| Some(s.executions.round())).collect(),
         unknown: merged.iter().any(|s| s.unknown).then(|| merged.iter().map(|s| s.unknown).collect()),
     });
     for (i, id) in ids.iter().enumerate() {
@@ -593,7 +593,7 @@ pub fn infer_window(snapshot: &mut Snapshot, previous: Option<&Snapshot>) {
         && let (Some(s), Some(n)) = (epoch(&start), epoch(&taken_at))
         && n > s
     {
-        workload.window_hours = (n - s) / 3600.0;
+        workload.window_hours = Some((n - s) / 3600.0);
         workload.window_start = Some(start);
         workload.history_inputs.retain(|r| r.purpose != culprit_core::BaselinePurpose::WindowInference);
         workload.history_inputs.push(culprit_core::BaselineReference {
@@ -664,7 +664,7 @@ mod tests {
             windowed: false,
             window_start: (!reset.is_empty()).then(|| reset.into()),
             window_end: None,
-            window_hours: 1.0,
+            window_hours: Some(1.0),
             total_time_ms: queries.iter().map(|q| q.total_time_ms).sum(),
             total_cpu_ms: None,
             total_executions: queries.iter().map(|q| q.executions).sum(),
@@ -732,7 +732,7 @@ mod tests {
         let t = w.timeline.as_ref().unwrap();
         assert_eq!(t.source, TimelineSource::Scans);
         assert_eq!(t.starts, vec!["2026-10-10T00:00:00Z", "2026-10-10T06:00:00Z"]);
-        assert_eq!(t.time_ms, vec![60.0, 270.0]);
+        assert_eq!(t.time_ms, vec![Some(60.0), Some(270.0)]);
         let a = w.queries[0].trend.as_ref().unwrap();
         assert_eq!(a.time_ms, vec![Some(60.0), Some(240.0)]);
         assert_eq!(a.mean_ms(1), Some(60.0), "four runs averaging 60 ms, up from 10 ms");
@@ -762,7 +762,7 @@ mod tests {
         let mut w = workload("2026-10-10T03:00:00Z", vec![query("a", 30.0, 3.0)]);
         rebuild(&mut w, "2026-10-10T06:00:00Z", &history);
         let t = w.timeline.as_ref().unwrap();
-        assert_eq!((t.time_ms[0], t.executions[0]), (30.0, 3.0));
+        assert_eq!((t.time_ms[0], t.executions[0]), (Some(30.0), Some(3.0)));
         assert_eq!(w.queries[0].trend.as_ref().unwrap().time_ms, vec![Some(30.0)]);
     }
 
@@ -792,7 +792,7 @@ mod tests {
         rebuild(&mut w, "2026-10-10T00:10:00Z", &history);
         let t = w.timeline.as_ref().unwrap();
         assert_eq!(t.len(), 2, "ten one-minute steps fold into five-minute buckets");
-        assert_eq!(t.time_ms.iter().sum::<f64>(), 100.0);
+        assert_eq!(t.time_ms.iter().flatten().sum::<f64>(), 100.0);
         assert_eq!(t.unknown, None);
     }
 
@@ -812,8 +812,8 @@ mod tests {
         let t = w.timeline.as_ref().unwrap();
         assert_eq!(t.unknown, Some(vec![false, true]));
         // The first step grew as usual; the second holds only what "a" grew by (the new entry's start is unknown).
-        assert_eq!(t.time_ms[1], 400.0);
-        assert!(t.time_ms[1] < 10_000.0, "not weeks of totals in one bucket");
+        assert_eq!(t.time_ms[1], Some(400.0));
+        assert!(t.time_ms[1].is_some_and(|ms| ms < 10_000.0), "not weeks of totals in one bucket");
         assert_eq!(w.queries[0].trend.as_ref().unwrap().time_ms, vec![Some(600.0), Some(400.0)]);
 
         // Evictions counted by the source flag a step even when the totals still grew.
@@ -835,7 +835,7 @@ mod tests {
         let mut w = workload(reset, vec![query("q", 110_821.999_999_9, 21_936.0), query("a", 3_198.0, 400.0)]);
         rebuild(&mut w, "2026-10-10T06:00:00Z", &history);
         let t = w.timeline.as_ref().unwrap();
-        assert_eq!((t.time_ms[0], t.executions[0]), (3_098.0, 390.0));
+        assert_eq!((t.time_ms[0], t.executions[0]), (Some(3_098.0), Some(390.0)));
         let q = w.queries.iter().find(|q| q.id == "q").unwrap().trend.as_ref().unwrap();
         assert_eq!((q.time_ms[0], q.executions[0]), (Some(0.0), Some(0.0)));
 
@@ -908,11 +908,11 @@ mod tests {
             s.workload.unwrap()
         };
         let mut unknown = workload("", vec![query("a", 200.0, 20.0)]);
-        unknown.window_hours = 0.0;
+        unknown.window_hours = Some(0.0);
         assert!(unknown.window_unknown());
         // The scan before had narrowed its own window the same way: a bound, not a reset time.
         let mut before = workload("2026-09-01T00:00:00Z", vec![query("a", 100.0, 10.0)]);
-        before.window_hours = 39.0 * 24.0;
+        before.window_hours = Some(39.0 * 24.0);
         before.history_inputs.push(culprit_core::BaselineReference {
             purpose: culprit_core::BaselinePurpose::WindowInference,
             scan: culprit_core::ScanReference::dated("2026-08-31T00:00:00Z"),
@@ -920,17 +920,17 @@ mod tests {
         });
         let w = infer(&unknown, &before);
         assert_eq!(w.window_start.as_deref(), Some("2026-09-01T00:00:00Z"));
-        assert!((w.measurement_hours() - 40.0 * 24.0).abs() < 1e-6);
+        assert!((w.measurement_hours().unwrap() - 40.0 * 24.0).abs() < 1e-6);
         assert!(w.history_inputs.iter().any(|r| r.purpose == culprit_core::BaselinePurpose::WindowInference
             && r.scan.taken_at == "2026-10-10T00:00:00Z"
             && r.measurement.is_some()));
 
         // The counters started over after the previous scan: the window is at most the time since it.
         let mut reset = workload("", vec![query("a", 5.0, 1.0)]);
-        reset.window_hours = 0.0;
+        reset.window_hours = Some(0.0);
         let reset = infer(&reset, &before);
         assert_eq!(reset.window_start.as_deref(), Some("2026-10-10T00:00:00Z"));
-        assert!((reset.window_hours - 24.0).abs() < 1e-6);
+        assert!((reset.window_hours.unwrap() - 24.0).abs() < 1e-6);
 
         // An eviction shrinks the totals too, but what stays keeps counting: the same counters.
         let mut evicted_before = before.clone();
@@ -942,7 +942,7 @@ mod tests {
 
         // Kept counting from a start the scan before didn't know either: still unknown.
         let mut unknown_before = workload("", vec![query("a", 100.0, 10.0)]);
-        unknown_before.window_hours = 0.0;
+        unknown_before.window_hours = Some(0.0);
         assert!(infer(&unknown, &unknown_before).window_unknown());
 
         // A digest table's totals come and go with its entries: shrinking says nothing of when they started.
@@ -965,7 +965,7 @@ mod tests {
     /// A PostgreSQL 13 workload whose totals started over since the scan before.
     fn reset_workload() -> Workload {
         let mut w = workload("", vec![query("a", 5.0, 1.0)]);
-        w.window_hours = 0.0;
+        w.window_hours = Some(0.0);
         w
     }
 

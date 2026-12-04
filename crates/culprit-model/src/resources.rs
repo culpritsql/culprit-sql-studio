@@ -16,6 +16,7 @@ pub use crate::plan::deadlock::DeadlockReport;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 #[serde(rename_all = "kebab-case")]
 #[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub enum DataIoAccounting {
     #[default]
     Unknown,
@@ -53,6 +54,7 @@ impl DataIoAccounting {
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct ResourceSample {
     pub data_io_accounting: DataIoAccounting,
     pub at: String,
@@ -81,6 +83,7 @@ impl ResourceSample {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub enum SignalUnit {
     Percent,
     PerSecond,
@@ -94,6 +97,7 @@ pub enum SignalUnit {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "kebab-case")]
 #[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub enum SignalStatus {
     Good,
     Info,
@@ -145,6 +149,7 @@ pub mod signal_id {
 
 /// One health number, with the threshold stated in words so nobody has to know it by heart.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct Signal {
     /// Stable key, e.g. compiles-per-batch, cache-hit, checkpoints-requested.
     pub key: String,
@@ -203,6 +208,7 @@ impl Signal {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "kebab-case")]
 #[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub enum CleanupHolder {
     #[default]
     Session,
@@ -216,6 +222,7 @@ pub enum CleanupHolder {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "snake_case")]
 #[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub enum TransactionActivity {
     /// As the engine says in `state` (PostgreSQL's pg_stat_activity.state: active, fastpath function call).
     #[default]
@@ -240,6 +247,7 @@ pub enum TransactionActivity {
 /// snapshot or changes of its own (SQL Server, PostgreSQL), or one with a read view on a server whose undo history is
 /// shared by every database (InnoDB).
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Default, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct OpenTransaction {
     pub catalog_only: bool,
     /// The session id; for a replication slot its name, for a prepared transaction its global id.
@@ -289,6 +297,7 @@ impl OpenTransaction {
 /// Pressure signals from cheap counters, collected with every scan.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Default, crate::EngineOwners)]
 #[ts(rename = "PortablePressure")]
+#[engine_owners(api = crate)]
 pub struct Pressure {
     /// How long the "since startup" signals cover.
     pub uptime_hours: Option<f64>,
@@ -313,6 +322,7 @@ impl Pressure {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub enum IoAccounting {
     /// Operations at the native storage interface. A measured delay does not establish a hardware fault.
     StorageOperation,
@@ -348,6 +358,7 @@ impl IoAccounting {
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct FileIoContext {
     pub read: IoAccounting,
     pub write: IoAccounting,
@@ -390,6 +401,7 @@ const MAX_REPLICA_ID_BYTES: usize = 256;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 #[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub enum FileSize {
     NotApplicable,
     Bytes { bytes: Counter },
@@ -399,6 +411,7 @@ pub enum FileSize {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 #[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub enum FileSizeLimit {
     NoGrowth,
     /// No fixed maximum is configured for this file. Storage, database and platform limits still apply.
@@ -420,6 +433,7 @@ impl FileSizeLimit {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub enum FileScope {
     Database,
     Server,
@@ -428,6 +442,7 @@ pub enum FileScope {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub enum FileWriteOperation {
     Write,
     Flush,
@@ -436,6 +451,7 @@ pub enum FileWriteOperation {
 /// Reads and writes against one database file (or, on PostgreSQL, one kind of I/O), since the server started or
 /// its statistics were reset. Latency is time per operation as the engine measured it.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct FileIo {
     /// The file's logical name or path; on PostgreSQL the kind of object read ("tables and indexes").
     pub name: String,
@@ -478,6 +494,7 @@ pub struct FileIo {
 
 /// Identity of a measured storage source, without its display wording or counters.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct FileReference {
     pub name: String,
     pub kind: FileKind,
@@ -607,6 +624,7 @@ impl FileIo {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub enum ReplicaRole {
     /// A copy this server sends changes to (PostgreSQL pg_stat_replication, SQL Server availability replicas).
     Replica,
@@ -622,6 +640,7 @@ pub enum ReplicaRole {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "snake_case")]
 #[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub enum ReplicaCondition {
     /// Running as the engine reports it: `state` holds its word (streaming, catchup, SYNCHRONIZED, a WAL receiver's
     /// status).
@@ -659,6 +678,7 @@ impl ReplicaCondition {
 
 /// How far a copy of the data is behind, as the engine reports it.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct Replica {
     /// Replica, application or slot name (database text).
     pub name: String,
@@ -751,6 +771,7 @@ impl Replica {
 
 /// How big each table's data was at an earlier scan, to tell how fast it grows.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct SizeBaseline {
     /// When the earlier scan was taken (UTC, ISO 8601).
     pub taken_at: String,
@@ -780,6 +801,7 @@ impl SizeBaseline {
 /// A count kept since its source last started over, as an earlier scan read it: what tells what was counted since then
 /// from what was counted before.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct CountBaseline {
     /// When the earlier scan was taken (UTC, ISO 8601).
     pub taken_at: String,
@@ -856,6 +878,7 @@ fn restarted(before: &str, after: &str) -> Option<bool> {
 
 /// Saved scan intent without provider selectors or observed coverage.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct ScanRequestSummary {
     pub window_minutes: u32,
     pub top_queries: u32,
@@ -872,6 +895,7 @@ pub struct ScanRequestSummary {
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, crate::EngineOwners)]
 #[serde(rename_all = "kebab-case")]
+#[engine_owners(api = crate)]
 pub enum PopulationIntent {
     Default,
     Explicit,

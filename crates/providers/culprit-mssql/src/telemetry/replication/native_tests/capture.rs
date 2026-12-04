@@ -1,7 +1,7 @@
 use super::*;
 
 pub(super) struct Capture {
-    pub(super) observation: Result<culprit_read::FrozenObservation>,
+    pub(super) observation: Result<culprit_core::read_adapter::FrozenObservation>,
     pub(super) verification: Option<Result<bool>>,
     pub(super) shutdown: SourceShutdown,
     pub(super) scope: NativeReadContext,

@@ -263,7 +263,8 @@ fn sql_server_totals_require_observed_capture_off_before_giving_configuration_ad
             ),
         ] {
             s.sources = vec![SourceOutcome {
-                source: source_id::QUERY_STORE_SETTINGS.into(),
+                source: culprit_core::coverage::SourceId::parse(source_id::QUERY_STORE_SETTINGS)
+                    .expect("a valid source identifier"),
                 state,
                 reason: reason.map(Into::into),
             }];
@@ -295,7 +296,8 @@ fn sql_server_totals_require_query_wait_coverage_before_reporting_no_waits() {
     set(&mut s, "query_store_options.actual_state_desc", "READ_WRITE");
     set(&mut s, "query_store_options.wait_stats_capture_mode_desc", "ON");
     s.sources = vec![SourceOutcome {
-        source: source_id::QUERY_STORE_SETTINGS.into(),
+        source: culprit_core::coverage::SourceId::parse(source_id::QUERY_STORE_SETTINGS)
+            .expect("a valid source identifier"),
         state: SourceState::Collected,
         reason: None,
     }];
@@ -325,7 +327,11 @@ fn sql_server_totals_require_query_wait_coverage_before_reporting_no_waits() {
             }
             _ => (None, totals.to_owned()),
         };
-        s.sources.push(SourceOutcome { source: source_id::QUERY_WAITS.into(), state, reason });
+        s.sources.push(SourceOutcome {
+            source: culprit_core::coverage::SourceId::parse(source_id::QUERY_WAITS).expect("a valid source identifier"),
+            state,
+            reason,
+        });
         assert_eq!(
             {
                 let snapshot: &culprit_core::Snapshot = &s;

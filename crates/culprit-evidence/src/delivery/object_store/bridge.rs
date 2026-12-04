@@ -176,7 +176,7 @@ mod tests {
     fn upload_distinguishes_a_missing_file_from_an_invalid_file_shape() {
         let executable = std::env::current_exe().unwrap();
         let directory = executable.parent().unwrap();
-        let missing = directory.join(culprit_read::durable_fs::random_id().unwrap());
+        let missing = directory.join(culprit_admission::durable_fs::random_id().unwrap());
         let error = open_upload(&missing, 0).unwrap_err();
         assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Transport)));
         let diagnostic = error.diagnostic().unwrap();

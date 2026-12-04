@@ -1,10 +1,12 @@
 use super::*;
+use culprit_admission::SourceGate;
 use culprit_collector::capture;
 use culprit_collector::capture::SourceFactory;
 use culprit_collector::delivery::evidence::PreparedRange;
 use culprit_collector::delivery::file_store::FileRecoveryStore;
 use culprit_collector::delivery::recovery::*;
 use culprit_collector::outbox::DiagnosticUpdate;
+use culprit_core::read_adapter::{FrozenObservation, FrozenSource, ObservationReader};
 use culprit_evidence::delivery::evidence::RangeManifest;
 use culprit_evidence::delivery::heads::DiagnosticHeadPage;
 use culprit_evidence::delivery::mutations::{CommitReceipt, Fence, StagedBatch};
@@ -12,7 +14,6 @@ use culprit_evidence::delivery::originals::OriginalHistoryLookup;
 use culprit_evidence::delivery::recovery::{
     CommittedRange, PayloadObject, RecoveryOrder, RecoveryPage, RecoveryReader,
 };
-use culprit_read::{FrozenObservation, FrozenSource, ObservationReader, admission::SourceGate};
 use std::{collections::VecDeque, sync::Mutex};
 
 struct NativeFrame {

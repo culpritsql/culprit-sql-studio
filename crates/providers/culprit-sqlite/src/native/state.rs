@@ -1,8 +1,8 @@
 //! Bounded native file recipes. No destination, scheduler or asynchronous worker ownership.
 use super::*;
 use crate::file::FileIdentity;
+use culprit_core::read_adapter::SnapshotScope;
 use culprit_core::{MeasurementScope, telemetry::*};
-use culprit_read::SnapshotScope;
 use rusqlite::Connection;
 use std::{collections::BTreeMap, path::Path};
 const FILE_SOURCE: &str = "sqlite-file-metadata";

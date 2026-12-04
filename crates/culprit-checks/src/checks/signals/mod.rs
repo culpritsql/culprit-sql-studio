@@ -122,9 +122,11 @@ pub(crate) fn window_phrase(snapshot: &Snapshot) -> String {
     match snapshot.workload.as_ref() {
         Some(w) if w.log.is_some() => t!("common.signals.window.over", window = w.window_phrase()),
         Some(w) if w.is_windowed() => {
-            t!("common.signals.window.in", window = culprit_core::last_span(w.measurement_hours()))
+            t!("common.signals.window.in", window = culprit_core::last_span(w.measurement_hours().unwrap_or_default()))
         }
-        Some(w) if w.measurement_hours() > 0.0 => began_ago(w.measurement_hours()),
+        Some(w) if w.measurement_hours().is_some_and(|hours| hours > 0.0) => {
+            began_ago(w.measurement_hours().expect("a measured positive window"))
+        }
         _ => t!("common.signals.window.began"),
     }
 }
@@ -220,7 +222,7 @@ pub(crate) fn looks_like_export(snapshot: &Snapshot, q: &QueryStat) -> bool {
     let few_a_day = snapshot
         .workload
         .as_ref()
-        .filter(|w| w.measurement_hours() >= culprit_core::PER_DAY_MIN_HOURS)
+        .filter(|w| w.measurement_hours().is_some_and(|hours| hours >= culprit_core::PER_DAY_MIN_HOURS))
         .and_then(|w| w.rate_per_day_of(q, q.executions))
         .is_some_and(|d| d <= 4.0);
     unfiltered && few_a_day
@@ -314,7 +316,9 @@ pub(crate) fn runs_at_least(
     let runs: f64 = queries.iter().map(|q| q.executions).sum();
     let rate: Option<f64> = queries.iter().map(|q| w.rate_per_day_of(q, q.executions)).sum();
     rate.is_some_and(|r| r >= per_day)
-        || (w.measurement_hours() > 0.0 && w.measurement_hours() <= 24.0 && runs >= per_day)
+        || (w.measurement_hours().is_some_and(|hours| hours > 0.0)
+            && w.measurement_hours().is_some_and(|hours| hours <= 24.0)
+            && runs >= per_day)
 }
 
 /// [`rate_per_day_of`] statement `q`'s `value` for a threshold (a burst's own total, never extrapolated to a day),

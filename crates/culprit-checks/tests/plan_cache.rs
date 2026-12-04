@@ -63,7 +63,7 @@ fn a_plan_cached_for_a_month_claims_what_it_costs_an_hour() {
     w.timeline = None;
     w.window_end = Some("2026-10-11T12:00:00Z".into());
     w.window_start = Some("2026-09-11T12:00:00Z".into());
-    w.window_hours = 720.0;
+    w.window_hours = Some(720.0);
     let (old, recent) = (w.queries[0].id.clone(), w.queries[1].id.clone());
     for (q, (ms, first)) in
         w.queries.iter_mut().zip([(900_000.0, "2026-09-11T12:00:00Z"), (100_000.0, "2026-10-11T11:00:00Z")])

@@ -80,7 +80,11 @@ fn mixed_index_prefix_rejects_duplicate_keys_and_changed_native_parent_even_with
 }
 #[test]
 fn empty_partial_denied_and_combined_parent_prefix_counts_remain_distinct() {
-    let source = |state| crate::SourceOutcome { source: crate::source_id::INDEXES.into(), state, reason: None };
+    let source = |state| crate::SourceOutcome {
+        source: crate::coverage::SourceId::parse(crate::source_id::INDEXES).expect("a valid source identifier"),
+        state,
+        reason: None,
+    };
     let catalog = MssqlIndexedViewCatalog {
         source: source(crate::SourceState::Collected),
         retained_index_rows: Some(3),
@@ -114,7 +118,7 @@ fn saved_catalog_reason_preserves_original_bytes_until_explicit_reader_localizat
     let message = crate::message!("view.indexed_views.sharing_withheld");
     let original = crate::i18n::scope("en", || MssqlIndexedViewCatalog {
         source: crate::SourceOutcome {
-            source: crate::source_id::INDEXES.into(),
+            source: crate::coverage::SourceId::parse(crate::source_id::INDEXES).expect("a valid source identifier"),
             state: crate::SourceState::Partial,
             reason: Some(message.clone().into()),
         },

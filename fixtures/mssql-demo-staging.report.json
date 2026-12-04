@@ -1546,7 +1546,7 @@
         "table": "ticket_events"
       }
     ],
-    "format": 64,
+    "format": 65,
     "histograms": null,
     "id": "20261011T121512.204Z",
     "identity": {
@@ -2072,18 +2072,6 @@
         "source": "indexes"
       }
     ],
-    "options": {
-      "collect_memory_failures": false,
-      "collect_native_failures": false,
-      "collect_page_wait_targets": false,
-      "collect_request_memory": false,
-      "collect_session_memory": false,
-      "collect_shared_resources": false,
-      "collect_task_space": false,
-      "plans": 25,
-      "top_queries": 60,
-      "window_minutes": 10080
-    },
     "plan_cache": null,
     "pressure": {
       "cpus": null,
@@ -5472,7 +5460,20 @@
         "wait_type": "Lock"
       }
     ],
-    "workload": null
+    "workload": null,
+    "scan_request": {
+      "window_minutes": 10080,
+      "top_queries": 60,
+      "plans": 25,
+      "population": "default",
+      "collect_shared_resources": false,
+      "collect_request_memory": false,
+      "collect_memory_failures": false,
+      "collect_native_failures": false,
+      "collect_session_memory": false,
+      "collect_page_wait_targets": false,
+      "collect_task_space": false
+    }
   },
   "source_acquisitions": [],
   "summary": {

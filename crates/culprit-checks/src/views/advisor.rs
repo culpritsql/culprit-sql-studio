@@ -1289,7 +1289,8 @@ mod tests {
         r.snapshot.server.product = "YugabyteDB 2.20.1.0".into();
         r.snapshot.taken_at = "2026-10-25T12:00:00Z".into();
         r.snapshot.sources.push(culprit_core::SourceOutcome {
-            source: culprit_core::source_id::DOCDB_INDEX_USAGE.into(),
+            source: culprit_core::coverage::SourceId::parse(culprit_core::source_id::DOCDB_INDEX_USAGE)
+                .expect("a valid source identifier"),
             state: culprit_core::SourceState::Collected,
             reason: None,
         });

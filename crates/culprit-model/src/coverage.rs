@@ -9,6 +9,7 @@ use crate::{Capability, Error, ErrorCode, MissingCapability, ServerInfo, error_d
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "kebab-case")]
 #[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub enum SourceState {
     Collected,
     Empty,
@@ -21,6 +22,7 @@ pub enum SourceState {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 #[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct SourceOutcome {
     #[ts(type = "string")]
     pub source: SourceId,
@@ -31,6 +33,7 @@ pub struct SourceOutcome {
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 #[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct CollectorNote {
     pub collector: String,
     pub message: crate::LocalizedText,
@@ -433,6 +436,7 @@ pub fn source_problem(outcomes: &[SourceOutcome], names: &[&str]) -> Option<Stri
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct StateSourceCoverage {
     pub source: String,
     pub state: SourceState,

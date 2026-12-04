@@ -11,7 +11,7 @@ fn snapshot() -> Snapshot {
     // Two hours of statement history: enough for a rate. The statements run over all of it, not the fixture's two
     // minutes, which in two hours would be a burst.
     let workload = s.workload.as_mut().expect("workload");
-    workload.window_hours = 2.0;
+    workload.window_hours = Some(2.0);
     for q in &mut workload.queries {
         (q.first_seen, q.last_seen) = (None, None);
     }
@@ -69,7 +69,7 @@ fn a_count_over_a_short_window_counts_when_it_already_passes_the_daily_bar() {
     let busy = |runs: f64| {
         let mut s = with_insert(0.0, Some(runs));
         let workload = s.workload.as_mut().expect("workload");
-        workload.window_hours = 1.0 / 60.0;
+        workload.window_hours = Some(1.0 / 60.0);
         workload.queries[0].executions = runs;
         workload.queries[0].total_time_ms = runs * 0.4;
         workload.total_executions = workload.queries.iter().map(|q| q.executions).sum();
@@ -85,7 +85,7 @@ fn a_read_in_a_loop_costs_round_trips_and_is_verified_over_the_window_it_was_cou
     // counters say nothing about a day.
     let mut s = snapshot();
     let workload = s.workload.as_mut().expect("workload");
-    workload.window_hours = 2.0 / 60.0;
+    workload.window_hours = Some(2.0 / 60.0);
     let q = &mut workload.queries[0];
     q.text = "SELECT `name`, `price` FROM `shop`.`products` WHERE `id` = ?".into();
     (q.executions, q.total_time_ms, q.mean_time_ms) = (30_000.0, 30_000.0 * 0.4, 0.4);
@@ -615,13 +615,13 @@ fn chatty_statements_say_what_their_round_trips_do_in_english() {
         let w = scanned.workload.as_mut().unwrap();
         let end = epoch_seconds(w.window_end.as_deref().unwrap()).unwrap();
         let at = |hours: f64| iso_from_epoch(end - hours * 3600.0);
-        (w.window_start, w.window_hours) = (Some(at(960.0)), 960.0);
+        (w.window_start, w.window_hours) = (Some(at(960.0)), Some(960.0));
         w.timeline = Some(culprit_core::Timeline {
             source: culprit_core::TimelineSource::Scans,
             starts: vec![at(36.0), at(24.0), at(12.0)],
             end: iso_from_epoch(end),
-            time_ms: vec![10_000.0; 3],
-            executions: vec![40_000.0; 3],
+            time_ms: vec![Some(10_000.0); 3],
+            executions: vec![Some(40_000.0); 3],
             unknown: None,
         });
         if others > 0.0 {

@@ -568,7 +568,7 @@ pub fn watched_days_in(snapshot: &Snapshot, profile: &culprit_core::Profile) -> 
             .reduce(f64::min);
     }
     if counters_may_be_reset_in(snapshot, profile) {
-        return snapshot.workload.as_ref().map(|w| (w.measurement_hours() / 24.0).max(0.0));
+        return snapshot.workload.as_ref().and_then(|w| w.measurement_hours()).map(|hours| hours / 24.0);
     }
     counter_days(snapshot)
 }
@@ -685,15 +685,20 @@ fn times_in(runs: f64, window: String) -> String {
 /// misleads, and so does "0.2 times a day" for one run in six days.
 pub fn runs_phrase(snapshot: &Snapshot, executions: f64) -> String {
     match &snapshot.workload {
-        Some(w) if w.measurement_hours() >= 20.0 && w.per_day(executions) < 1.0 => {
+        Some(w)
+            if w.measurement_hours().is_some_and(|hours| hours >= 20.0)
+                && w.per_day(executions).is_some_and(|runs| runs < 1.0) =>
+        {
             times_in(executions, w.window_phrase())
         }
-        Some(w) if w.measurement_hours() >= 20.0 => about_a_day(w.per_day(executions)),
+        Some(w) if w.measurement_hours().is_some_and(|hours| hours >= 20.0) => {
+            about_a_day(w.per_day(executions).expect("a measured positive window"))
+        }
         // A window nobody can date (a log without timestamps, counters with no reset time) isn't "1 minute".
         Some(w) if w.window_unknown() => {
             t!("support.runs.over", times = times(executions), window = w.window_phrase())
         }
-        Some(w) => times_in(executions, culprit_core::span_words(w.measurement_hours())),
+        Some(w) => times_in(executions, culprit_core::span_words(w.measurement_hours().unwrap_or_default())),
         None => times(executions),
     }
 }
@@ -716,7 +721,11 @@ pub fn statement_runs(snapshot: &Snapshot, q: &QueryStat) -> (String, String) {
         }
         culprit_core::Cadence::Burst { runs, .. } => times(runs),
         // The window the sentence names holds them.
-        culprit_core::Cadence::Counted(runs) if w.measurement_hours() >= culprit_core::PER_DAY_MIN_HOURS => times(runs),
+        culprit_core::Cadence::Counted(runs)
+            if w.measurement_hours().is_some_and(|hours| hours >= culprit_core::PER_DAY_MIN_HOURS) =>
+        {
+            times(runs)
+        }
         culprit_core::Cadence::Counted(runs) => runs_phrase(snapshot, runs),
     };
     (count, when)
@@ -759,7 +768,7 @@ pub fn runs_of_all(snapshot: &Snapshot, queries: &[&QueryStat]) -> String {
     match (queries, snapshot.workload.as_ref()) {
         ([q], _) => runs_of(snapshot, q),
         (_, Some(w))
-            if w.measurement_hours() >= culprit_core::PER_DAY_MIN_HOURS
+            if w.measurement_hours().is_some_and(|hours| hours >= culprit_core::PER_DAY_MIN_HOURS)
                 && queries.iter().any(|q| w.runs_per_day_of(q).is_none()) =>
         {
             times_in(runs, w.window_phrase())
@@ -912,13 +921,14 @@ pub(crate) fn summary_window_with(
     let Some(asked) = asked.filter(|a| {
         w.is_windowed()
             && profile().rounds_windowed_workload_to_intervals()
-            && w.measurement_hours() > *a
-            && w.measurement_hours() <= a + 1.5
+            && w.measurement_hours().is_some_and(|hours| hours > *a)
+            && w.measurement_hours().is_some_and(|hours| hours <= a + 1.5)
     }) else {
         return Some(w.window_message());
     };
     use culprit_core::SpanLength::{Days, Hours, Minutes};
-    let (said, covered) = (culprit_core::span_length(asked), culprit_core::span_length(w.measurement_hours()));
+    let (said, covered) =
+        (culprit_core::span_length(asked), culprit_core::span_length(w.measurement_hours().unwrap_or_default()));
     let window = culprit_core::last_span_message(asked);
     if said == covered {
         return Some(window);
@@ -928,7 +938,7 @@ pub(crate) fn summary_window_with(
         (Days(a), Days(n)) | (Hours(a), Hours(n)) | (Minutes(a), Minutes(n)) if (a == 1.0) == (n == 1.0) => {
             MessageValue::Digits(n.to_string())
         }
-        _ => culprit_core::span_words_message(w.measurement_hours()).into(),
+        _ => culprit_core::span_words_message(w.measurement_hours().unwrap_or_default()).into(),
     };
     Some(culprit_core::message!("support.window.query_store_intervals", window = window, covered = covered))
 }
@@ -975,7 +985,9 @@ pub fn at_least_per_day_of(snapshot: &Snapshot, q: &QueryStat, total: f64, per_d
         return false;
     }
     rate_per_day_of(snapshot, &[q], total).is_some_and(|r| r >= per_day)
-        || (w.measurement_hours() > 0.0 && w.measurement_hours() <= 24.0 && total >= per_day)
+        || (w.measurement_hours().is_some_and(|hours| hours > 0.0)
+            && w.measurement_hours().is_some_and(|hours| hours <= 24.0)
+            && total >= per_day)
 }
 
 /// Days of cumulative counters (see [`counter_days`]) when they cover at least an hour
@@ -1057,8 +1069,8 @@ pub fn too_rare_to_catch(snapshot: &Snapshot, waits: f64) -> bool {
     snapshot
         .workload
         .as_ref()
-        .filter(|w| !w.window_unknown() && w.measurement_hours() > 0.0)
-        .is_some_and(|w| waits.ceil() / w.measurement_hours() < 1.0)
+        .filter(|w| !w.window_unknown() && w.measurement_hours().is_some_and(|hours| hours > 0.0))
+        .is_some_and(|w| w.measurement_hours().is_some_and(|hours| waits.ceil() / hours < 1.0))
 }
 
 /// What to find a lock wait's holder with ([`find_lock_holder_in`]), and the SQL that sets it up where that is SQL.

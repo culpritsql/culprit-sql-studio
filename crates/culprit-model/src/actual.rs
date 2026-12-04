@@ -11,6 +11,7 @@ pub use crate::plan::actual::{
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 #[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub enum NodeState {
     Pending,
     Running,
@@ -19,6 +20,7 @@ pub enum NodeState {
 
 /// One operator of a running statement, so far.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct NodeProgress {
     pub node_id: u32,
     pub state: NodeState,

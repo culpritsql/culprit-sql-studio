@@ -59,7 +59,7 @@ fn rcsi_preserves_lock_symptoms_without_claiming_a_proven_isolation_cure() {
 fn rcsi_candidate_keeps_share_cadence_and_largest_reader_as_observations() {
     let mut s = fixture("mssql-demo.json");
     let w = s.workload.as_mut().unwrap();
-    w.window_hours = 146.66;
+    w.window_hours = Some(146.66);
     let read = w.queries.iter_mut().find(|q| q.text.starts_with("SELECT")).unwrap();
     read.waits.push(WaitStat {
         mechanism: None,

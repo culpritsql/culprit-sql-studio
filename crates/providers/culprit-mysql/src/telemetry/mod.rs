@@ -25,8 +25,9 @@ use crate::{
     vars::VariableSet,
 };
 use culprit_core::MeasurementScope;
+use culprit_core::read_adapter::{SnapshotReader, SnapshotRecheck, SnapshotRecord, SnapshotScope, SnapshotSource};
 use culprit_core::{Error, ErrorCode, Result, telemetry::*};
-use culprit_read::{ReadBatch, SnapshotReader, SnapshotRecheck, SnapshotRecord, SnapshotScope, SnapshotSource};
+use culprit_read::ReadBatch;
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
     sync::Arc,

@@ -62,7 +62,7 @@ fn other() -> NativeCounterSet {
 fn snapshot(points: Vec<NativeCounterSet>) -> Snapshot {
     let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
     snapshot.sources = vec![SourceOutcome {
-        source: crate::source_id::MEMORY_CLERKS.into(),
+        source: crate::coverage::SourceId::parse(crate::source_id::MEMORY_CLERKS).expect("a valid source identifier"),
         state: SourceState::Collected,
         reason: None,
     }];

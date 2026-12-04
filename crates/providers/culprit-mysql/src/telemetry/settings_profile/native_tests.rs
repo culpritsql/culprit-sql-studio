@@ -1,12 +1,13 @@
 //! Eventual production admission and existing collector/manifest owner; no fake verifier or native workload.
 use super::*;
+use culprit_admission::SourceGate;
 use culprit_collector::{
     capture::{self, SourceFactory},
     outbox::Outbox,
 };
 use culprit_core::Provider;
 use culprit_core::TelemetryProvider;
-use culprit_read::{admission::SourceGate, cancellation::CollectionCancellation};
+use culprit_read::cancellation::CollectionCancellation;
 use std::sync::atomic::{AtomicBool, Ordering};
 struct Factory {
     provider: crate::MysqlProvider,

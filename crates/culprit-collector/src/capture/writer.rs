@@ -79,7 +79,7 @@ mod tests {
         let writer = ObservationWriter::create(
             directory.path().join("capture"),
             request,
-            culprit_read::admission::observation_identity().unwrap(),
+            culprit_admission::observation_identity().unwrap(),
             None,
             None,
         )

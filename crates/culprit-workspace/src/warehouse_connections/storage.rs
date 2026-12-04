@@ -140,7 +140,7 @@ impl Storage {
         if file.connections.len() >= MAX_CONNECTIONS {
             return Err(capacity());
         }
-        let id = culprit_read::durable_fs::random_id()?;
+        let id = culprit_admission::durable_fs::random_id()?;
         let stored = Stored {
             password_account: password.as_ref().map(|_| format!("warehouse-password:{id}")),
             id,

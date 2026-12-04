@@ -15,7 +15,7 @@ fn recorded_messages_and_capability_actions_do_not_retain_private_collector_deta
     let message = crate::message!("engine.query_log.stopped", why = "private-collector-canary");
     snapshot.notes.push(crate::CollectorNote::recorded("query log", message.clone()));
     snapshot.sources.push(crate::SourceOutcome {
-        source: "query log".into(),
+        source: crate::coverage::SourceId::parse("query log").expect("a valid source identifier"),
         state: crate::SourceState::Partial,
         reason: Some(crate::LocalizedText::new(message)),
     });

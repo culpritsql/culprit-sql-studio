@@ -118,7 +118,7 @@ pub(super) fn limit_parameter(limit: usize) -> Vec<Parameter> {
 use std::sync::Arc;
 
 pub(super) struct StreamedSnapshot<D: SnapshotRecipe, R: NativeStreamRead = ReadSession> {
-    inner: culprit_read::SnapshotSource<NativeSnapshotReader<D, R>>,
+    inner: culprit_core::read_adapter::SnapshotSource<NativeSnapshotReader<D, R>>,
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SnapshotPurpose {
@@ -238,11 +238,11 @@ impl<D: SnapshotRecipe, R: NativeStreamRead> StreamedSnapshot<D, R> {
             purpose,
             layout: None,
         };
-        Ok(Self { inner: culprit_read::SnapshotSource::new(reader, &request)? })
+        Ok(Self { inner: culprit_core::read_adapter::SnapshotSource::new(reader, &request)? })
     }
 }
 #[async_trait::async_trait]
-impl<D: SnapshotRecipe, R: NativeStreamRead> culprit_read::SnapshotReader for NativeSnapshotReader<D, R> {
+impl<D: SnapshotRecipe, R: NativeStreamRead> culprit_core::read_adapter::SnapshotReader for NativeSnapshotReader<D, R> {
     type Row = Rec;
     fn supports_source_read(&self, question: SourceReadQuestion) -> bool {
         D::SOURCE_READ == Some(question)
@@ -345,16 +345,19 @@ impl<D: SnapshotRecipe, R: NativeStreamRead> culprit_read::SnapshotReader for Na
         self.recipe.observe_batch(&batch.rows, layout)?;
         Ok(batch)
     }
-    fn decode(&self, row: &Rec, source: &CollectionDescription) -> Result<culprit_read::SnapshotRecord> {
+    fn decode(&self, row: &Rec, source: &CollectionDescription) -> Result<culprit_core::read_adapter::SnapshotRecord> {
         let layout = self.layout.as_ref().ok_or_else(invalid_data)?;
         let record = self.recipe.decode(row, layout, source)?;
-        Ok(culprit_read::SnapshotRecord {
+        Ok(culprit_core::read_adapter::SnapshotRecord {
             source: D::SOURCE.name.into(),
             complete_scope: self.recipe.complete_record_scope(&record),
             record,
         })
     }
-    async fn recheck(&mut self, initial: &CollectionDescription) -> Result<culprit_read::SnapshotRecheck> {
+    async fn recheck(
+        &mut self,
+        initial: &CollectionDescription,
+    ) -> Result<culprit_core::read_adapter::SnapshotRecheck> {
         if let Some(layout) = &self.layout {
             self.recipe.recheck(&mut self.io, layout).await?;
         }
@@ -372,7 +375,7 @@ impl<D: SnapshotRecipe, R: NativeStreamRead> culprit_read::SnapshotReader for Na
             let after = before.recheck(&mut self.io, &self.host, self.port).await?;
             if matches!(D::ACQUISITION, SnapshotAcquisition::KnownReadableDatabaseCache) && !before.same_source(&after)
             {
-                return Ok(culprit_read::SnapshotRecheck {
+                return Ok(culprit_core::read_adapter::SnapshotRecheck {
                     settings_context: None,
                     execution: None,
                     unchanged: false,
@@ -383,7 +386,7 @@ impl<D: SnapshotRecipe, R: NativeStreamRead> culprit_read::SnapshotReader for Na
             let context = match before.completed(&after) {
                 Ok(context) => context,
                 Err(error) if CollectionStop::from_error(&error) == CollectionStop::SourceChanged => {
-                    return Ok(culprit_read::SnapshotRecheck {
+                    return Ok(culprit_core::read_adapter::SnapshotRecheck {
                         settings_context: None,
                         execution: None,
                         unchanged: false,
@@ -414,9 +417,9 @@ impl<D: SnapshotRecipe, R: NativeStreamRead> culprit_read::SnapshotReader for Na
                 None => true,
             };
             let scope = if self.layout.is_none() {
-                culprit_read::SnapshotScope::NotApplicable { source: D::SOURCE.name.into() }
+                culprit_core::read_adapter::SnapshotScope::NotApplicable { source: D::SOURCE.name.into() }
             } else {
-                culprit_read::SnapshotScope::Available {
+                culprit_core::read_adapter::SnapshotScope::Available {
                     source: D::SOURCE.name.into(),
                     complete: context.partition.is_qualified()
                         && before.database_wide
@@ -426,7 +429,7 @@ impl<D: SnapshotRecipe, R: NativeStreamRead> culprit_read::SnapshotReader for Na
                 }
             };
             self.io.finish_measurement().await.map_err(ReadError::into_error)?;
-            return Ok(culprit_read::SnapshotRecheck {
+            return Ok(culprit_core::read_adapter::SnapshotRecheck {
                 settings_context: None,
                 unchanged: true,
                 observed_until: context.observed_until.clone(),
@@ -439,7 +442,7 @@ impl<D: SnapshotRecipe, R: NativeStreamRead> culprit_read::SnapshotReader for Na
         };
         let (database, physical) = description::identity(&mut self.io, &self.host, self.port).await?;
         if initial.target.database() != Some(&database) || physical_incarnation != &physical {
-            return Ok(culprit_read::SnapshotRecheck {
+            return Ok(culprit_core::read_adapter::SnapshotRecheck {
                 settings_context: None,
                 execution: None,
                 unchanged: false,
@@ -449,16 +452,16 @@ impl<D: SnapshotRecipe, R: NativeStreamRead> culprit_read::SnapshotReader for Na
         }
         let (observed_until, metadata_visible) = state::clock(&mut self.io).await?;
         let scope = if self.layout.is_none() {
-            culprit_read::SnapshotScope::NotApplicable { source: D::SOURCE.name.into() }
+            culprit_core::read_adapter::SnapshotScope::NotApplicable { source: D::SOURCE.name.into() }
         } else {
             let complete = !D::REQUIRES_FULL_METADATA || metadata_visible;
-            culprit_read::SnapshotScope::Available {
+            culprit_core::read_adapter::SnapshotScope::Available {
                 source: D::SOURCE.name.into(),
                 complete,
                 error_code: (!complete).then_some(culprit_core::ErrorCode::PermissionDenied),
             }
         };
-        Ok(culprit_read::SnapshotRecheck {
+        Ok(culprit_core::read_adapter::SnapshotRecheck {
             settings_context: None,
             unchanged: true,
             observed_until,

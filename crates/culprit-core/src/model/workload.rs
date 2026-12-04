@@ -6,4 +6,4 @@ pub use culprit_model::workload::{
 };
 
 mod native;
-pub use native::{QueryCostsNative, QueryNative, WorkloadNative, WorkloadPlanSlot};
+pub use native::{PlanAttachment, QueryCostsNative, QueryNative, WorkloadNative, WorkloadPlanSlot};

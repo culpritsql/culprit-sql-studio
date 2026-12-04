@@ -327,7 +327,8 @@ fn apply_cloud_posture(snapshot: &mut Snapshot, result: &Result<culprit_core::Po
                     existing.reason = None;
                 } else {
                     snapshot.sources.push(SourceOutcome {
-                        source: POSTURE_SOURCE.into(),
+                        source: culprit_core::coverage::SourceId::parse(POSTURE_SOURCE)
+                            .expect("a valid source identifier"),
                         state: SourceState::Collected,
                         reason: None,
                     });
@@ -355,7 +356,7 @@ fn apply_cloud_posture(snapshot: &mut Snapshot, result: &Result<culprit_core::Po
                 }
             } else if !snapshot.sources.iter().any(|s| s.source == POSTURE_SOURCE) {
                 snapshot.sources.push(SourceOutcome {
-                    source: POSTURE_SOURCE.into(),
+                    source: culprit_core::coverage::SourceId::parse(POSTURE_SOURCE).expect("a valid source identifier"),
                     state: SourceState::Unavailable,
                     reason: Some(LocalizedText::raw(note)),
                 });
@@ -673,7 +674,8 @@ mod tests {
             record_unreported_optional_sources_in(&mut snapshot, &options, owner);
             assert_eq!(snapshot.sources, original, "an assessed category cannot gain an unreported log placeholder");
             let explicit = SourceOutcome {
-                source: culprit_core::source_id::NATIVE_FAILURES.into(),
+                source: culprit_core::coverage::SourceId::parse(culprit_core::source_id::NATIVE_FAILURES)
+                    .expect("a valid source identifier"),
                 state: SourceState::Unavailable,
                 reason: Some(culprit_core::LocalizedText::raw("explicit retained-log source failure")),
             };
@@ -740,7 +742,8 @@ mod tests {
             let roster = culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap();
             let owner = roster.require(&engine_ids::POSTGRES).unwrap();
             snapshot.sources.push(SourceOutcome {
-                source: culprit_core::source_id::NATIVE_FAILURES.into(),
+                source: culprit_core::coverage::SourceId::parse(culprit_core::source_id::NATIVE_FAILURES)
+                    .expect("a valid source identifier"),
                 state,
                 reason: Some(culprit_core::LocalizedText::raw("provider-owned qualification")),
             });
@@ -773,7 +776,11 @@ mod tests {
         let mut snapshot = recorded(engine_ids::POSTGRES);
         let roster = culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap();
         let owner = roster.require(&engine_ids::POSTGRES).unwrap();
-        let unrelated = SourceOutcome { source: "SESSION_MEMORY".into(), state: SourceState::Collected, reason: None };
+        let unrelated = SourceOutcome {
+            source: culprit_core::coverage::SourceId::parse("SESSION_MEMORY").expect("a valid source identifier"),
+            state: SourceState::Collected,
+            reason: None,
+        };
         snapshot.sources.push(unrelated.clone());
         let options = SnapshotOptions { collect_session_memory: true, ..Default::default() };
         record_unreported_optional_sources_in(&mut snapshot, &options, owner);

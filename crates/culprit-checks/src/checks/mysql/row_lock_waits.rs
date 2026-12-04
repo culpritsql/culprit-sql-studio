@@ -78,8 +78,10 @@ fn row_lock_time(snapshot: &Snapshot, access: EngineAccess) -> Vec<RowLockWaits<
     let share = snapshot
         .workload
         .as_ref()
-        .filter(|w| w.measurement_hours() >= culprit_core::RATE_MIN_HOURS && w.total_time_ms > 0.0)
-        .map(|w| per_hour_ms / (w.total_time_ms / w.measurement_hours()));
+        .filter(|w| {
+            w.measurement_hours().is_some_and(|hours| hours >= culprit_core::RATE_MIN_HOURS) && w.total_time_ms > 0.0
+        })
+        .map(|w| per_hour_ms / (w.total_time_ms / w.measurement_hours().expect("a measured positive window")));
     // InnoDB reads a plain SELECT from a snapshot, taking no row locks (except under SERIALIZABLE, which makes it a
     // locking read): its lock time is table and metadata locks, never these waits.
     let serializable = ["transaction_isolation", "tx_isolation"]

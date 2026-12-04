@@ -169,7 +169,7 @@ fn snapshots() -> PopulationSnapshots {
     requested.bind_identity(identity.clone());
     workload.window_start = Some("2026-11-01T00:00:00Z".into());
     workload.window_end = Some("2026-11-01T01:00:00Z".into());
-    workload.window_hours = 1.0;
+    workload.window_hours = Some(1.0);
     workload.timeline = None;
     workload.population_catalog = Some(catalog.clone());
     let populations = catalog

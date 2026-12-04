@@ -1,10 +1,10 @@
 use super::*;
 use crate::capture;
 use crate::capture::SourceFactory;
+use culprit_admission::SourceGate;
 use culprit_core::ErrorDetail;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_evidence::analytical::test_support::cached_runtime_evidence_cases;
-use culprit_read::admission::SourceGate;
 use culprit_read::cancellation::CollectionCancellation;
 use std::path::PathBuf;
 use std::time::Duration;

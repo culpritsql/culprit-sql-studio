@@ -300,7 +300,7 @@ fn daily_ci_digest_compares_workload_windows_without_inventing_escalation_counte
     day1_snap.taken_at = "2026-10-22T06:00:00Z".into();
     day1_snap.server.started_at = Some(started.into());
     day1_snap.options = Some(SnapshotOptions::default().with_window_minutes(7 * 24 * 60));
-    day1_snap.workload.as_mut().unwrap().window_hours = 24.0;
+    day1_snap.workload.as_mut().unwrap().window_hours = Some(24.0);
     day1_snap.workload.as_mut().unwrap().window_start = Some("2026-10-21T06:00:00Z".into());
     day1_snap.workload.as_mut().unwrap().window_end = Some("2026-10-22T06:00:00Z".into());
     day1_snap.bind_identity(day1_snap.database_identity());
@@ -313,7 +313,7 @@ fn daily_ci_digest_compares_workload_windows_without_inventing_escalation_counte
     day2_snap.taken_at = "2026-10-23T06:01:00Z".into();
     day2_snap.server.started_at = Some(started.into());
     day2_snap.options = Some(SnapshotOptions::default().with_window_minutes(7 * 24 * 60));
-    day2_snap.workload.as_mut().unwrap().window_hours = 48.0;
+    day2_snap.workload.as_mut().unwrap().window_hours = Some(48.0);
     day2_snap.workload.as_mut().unwrap().window_start = Some("2026-10-21T06:01:00Z".into());
     day2_snap.workload.as_mut().unwrap().window_end = Some("2026-10-23T06:01:00Z".into());
     day2_snap.bind_identity(day2_snap.database_identity());
@@ -333,7 +333,7 @@ fn daily_ci_digest_compares_workload_windows_without_inventing_escalation_counte
     let mut day2_24h = day2_snap.clone();
     day2_24h.taken_at = "2026-10-23T06:05:00Z".into();
     day2_24h.options = Some(SnapshotOptions::default().with_window_minutes(24 * 60));
-    day2_24h.workload.as_mut().unwrap().window_hours = 24.0;
+    day2_24h.workload.as_mut().unwrap().window_hours = Some(24.0);
     day2_24h.workload.as_mut().unwrap().window_start = Some("2026-10-22T06:05:00Z".into());
     day2_24h.workload.as_mut().unwrap().window_end = Some("2026-10-23T06:05:00Z".into());
     day2_24h.bind_identity(day2_24h.database_identity());
@@ -354,7 +354,7 @@ fn server_scan(taken_at: &str, escalations: u32) -> Snapshot {
     s.server.started_at = Some("2026-10-19T12:41:00Z".into());
     s.options = Some(SnapshotOptions::default().with_window_minutes(2 * 24 * 60));
     let workload = s.workload.as_mut().expect("a workload");
-    workload.window_hours = 48.0;
+    workload.window_hours = Some(48.0);
     workload.window_start = Some(start.to_rfc3339_opts(chrono::SecondsFormat::Secs, true));
     workload.window_end = Some(taken_at.into());
     s.bind_identity(DatabaseIdentity {

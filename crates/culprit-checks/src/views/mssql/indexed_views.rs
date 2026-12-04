@@ -75,7 +75,7 @@ pub fn explain_recorded(original: &RecordedOperationalRead) -> Result<IndexedVie
 }
 pub fn unavailable(reason: &culprit_core::i18n::Message) -> IndexedViewsReport {
     let source = SourceOutcome {
-        source: source_id::INDEXES.into(),
+        source: culprit_core::coverage::SourceId::parse(source_id::INDEXES).expect("a valid source identifier"),
         state: SourceState::Unavailable,
         reason: Some(culprit_core::LocalizedText::raw(reason.render())),
     };

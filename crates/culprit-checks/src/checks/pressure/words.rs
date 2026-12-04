@@ -102,7 +102,7 @@ fn azure(mut s: Snapshot) -> Snapshot {
 /// A workload window of the last `hours`, ending where it ends now.
 fn last_hours(s: &mut Snapshot, hours: f64) {
     let w = s.workload.as_mut().unwrap();
-    (w.windowed, w.window_hours) = (true, hours);
+    (w.windowed, w.window_hours) = (true, Some(hours));
     let end = w.window_end.as_deref().and_then(format::epoch_seconds).unwrap();
     w.window_start = Some(format::iso_from_epoch(end - hours * 3600.0));
 }
@@ -315,7 +315,7 @@ fn memory_queue_words() {
     let mut windowed = snapshot_with(culprit_core::engine_ids::MSSQL);
     windowed.workload.as_mut().unwrap().queries[0].waits =
         vec![WaitStat { mechanism: None, category: "Memory".into(), wait_type: None, wait_ms: 1_000.0, tasks: None }];
-    let hours = windowed.workload.as_ref().unwrap().window_hours;
+    let hours = windowed.workload.as_ref().unwrap().window_hours.unwrap();
     let windowed = memory_waits(windowed, 20.0 * MINUTE_MS * hours * 4.0);
     // The instance's totals since it started, with queries queueing now.
     let shared = memory_waits(pending(2.0), 72.0 * 30.0 * MINUTE_MS * 10.0);

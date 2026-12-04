@@ -17,6 +17,7 @@ pub const RATE_MIN_HOURS: f64 = 1.0;
 /// The kind of evidence that a workload records.
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, crate::EngineOwners)]
 #[serde(rename_all = "kebab-case")]
+#[engine_owners(api = crate)]
 pub enum WorkloadKind {
     /// Terminal statement events on the selected database and node.
     #[serde(rename = "click-house-query-log")]
@@ -84,6 +85,7 @@ impl Comparison {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", content = "source", rename_all = "kebab-case")]
 #[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub enum MeasurementSource {
     Workload(WorkloadKind),
     Named(String),
@@ -92,6 +94,7 @@ pub enum MeasurementSource {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 #[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub enum MeasurementPeriod {
     Window { span: Option<Period>, hours: Option<f64>, requested_minutes: Option<u32> },
     Cumulative { observed_at: String, hours: Option<f64> },
@@ -138,6 +141,7 @@ impl MeasurementPeriod {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, Eq)]
 #[serde(tag = "kind", content = "value", rename_all = "kebab-case")]
 #[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub enum ResetMarker {
     At(String),
     Generation(String),
@@ -152,6 +156,7 @@ impl ResetMarker {
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct MeasurementContext {
     pub database: DatabaseIdentity,
     pub source: MeasurementSource,
@@ -327,6 +332,7 @@ impl ObservationBounds {
 
 /// UTC bounds during which an observation was read.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct ObservationWindow {
     pub observed_from: String,
     pub observed_until: String,
@@ -339,6 +345,7 @@ impl ObservationWindow {
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct TelemetryInterval {
     pub native_id: String,
     pub from: String,
@@ -348,6 +355,7 @@ pub struct TelemetryInterval {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub enum SourceContinuity {
     Unverified,
 }

@@ -139,7 +139,7 @@ fn how_often_never_extrapolates_a_short_window() {
         windowed,
         window_start: None,
         window_end: None,
-        window_hours: hours,
+        window_hours: Some(hours),
         total_time_ms: 0.0,
         total_cpu_ms: None,
         total_executions: 0.0,
@@ -156,7 +156,7 @@ fn how_often_never_extrapolates_a_short_window() {
     let mut logged = w(5.0, false);
     logged.log = Some("Rails".into());
     let mut unknown_log = logged.clone();
-    unknown_log.window_hours = 0.0;
+    unknown_log.window_hours = Some(0.0);
     for w in [w(10.0, true), w(1.0, true), w(0.25, true), w(72.0, true), w(0.0, true), w(5.0, false), w(0.0, false)]
         .into_iter()
         .chain([logged, unknown_log])
@@ -176,14 +176,14 @@ fn how_often_never_extrapolates_a_short_window() {
     assert_eq!(unknown.how_often(3.0), "3 runs over the time since statistics were last reset");
     assert_eq!(unknown.rate_per_day(3.0), None);
     // Once it says when it started, and so for how long, it has one.
-    (unknown.window_start, unknown.window_hours) = (Some("2026-10-01T00:00:00Z".into()), 240.0);
+    (unknown.window_start, unknown.window_hours) = (Some("2026-10-01T00:00:00Z".into()), Some(240.0));
     assert!(!unknown.window_unknown());
     // An application's log covers its own period, which needn't end at the scan; one without timestamps, a period
     // nobody can say.
     let mut log = w(0.8, true);
     log.log = Some("Rails".into());
     assert_eq!(log.how_often(3.0), "3 runs over the 48 minutes the Rails log covers");
-    log.window_hours = 0.0;
+    log.window_hours = Some(0.0);
     assert!(log.window_unknown());
     assert_eq!(log.how_often(3.0), "3 runs over the period the Rails log covers");
     // Fewer runs than days: what they are, not "0.2 runs a day".
@@ -272,7 +272,7 @@ fn a_burst_in_a_window_under_a_day_is_when_it_ran_and_its_total() {
     assert_eq!(w.rate_per_day_of(&steady, 1.66), Some(24.0));
     // Under an hour of window there is no rate to judge: the total is all there is.
     let mut minutes = w.clone();
-    minutes.window_hours = 0.03;
+    minutes.window_hours = Some(0.03);
     assert_eq!(minutes.cadence(&burst), Cadence::Counted(30_000.0));
     assert_eq!(minutes.rate_per_day_of(&burst, 30_000.0), None);
 }
@@ -284,8 +284,8 @@ fn six_days_in_buckets() -> Workload {
     let starts: Vec<String> = (0..72).map(|i| crate::format::iso_from_epoch(start + i as f64 * 7200.0)).collect();
     w.timeline = Some(Timeline {
         source: TimelineSource::QueryStore,
-        time_ms: vec![1000.0; starts.len()],
-        executions: vec![1000.0; starts.len()],
+        time_ms: vec![Some(1000.0); starts.len()],
+        executions: vec![Some(1000.0); starts.len()],
         starts,
         end: "2026-10-17T06:00:00Z".into(),
         unknown: None,
@@ -396,7 +396,7 @@ fn a_rate_on_running_totals_is_what_culprits_scans_measured() {
     let (mut w, q) = running_totals(800.0, 3000.0);
     w.timeline.as_mut().unwrap().unknown = Some(vec![false, true, false]);
     assert_eq!(w.over_scans(&q).map(|s| s.hours), Some(24.0));
-    w.timeline.as_mut().unwrap().time_ms[0] = 100.0;
+    w.timeline.as_mut().unwrap().time_ms[0] = Some(100.0);
     assert_eq!(w.over_scans(&q), None);
     // A windowed source's own timeline is no scans of Culprit's.
     let (mut w, q) = running_totals(800.0, 3000.0);
@@ -522,12 +522,12 @@ fn the_workload_s_phrases_read_as_english_writes_them() {
     assert_eq!(span_words(168.0), "7 days");
     let mut w = six_days();
     assert_eq!(w.window_phrase(), "the last 6 days");
-    w.window_hours = 0.0;
+    w.window_hours = Some(0.0);
     assert_eq!(w.window_phrase(), "the recorded workload window");
     // Days the statement ran on, past three: how many, from the first to the last (in a window of ten days, of which
     // they are few).
     let mut w = six_days_in_buckets();
-    (w.window_start, w.window_hours) = (Some("2026-10-07T06:00:00Z".into()), 240.0);
+    (w.window_start, w.window_hours) = (Some("2026-10-07T06:00:00Z".into()), Some(240.0));
     let four =
         in_buckets(&[(0, 10.0), (24, 10.0), (36, 10.0), (60, 10.0)], "2026-10-11T06:10:00Z", "2026-10-16T07:00:00Z");
     assert_eq!(w.how_often_of(&four), "40 runs on 4 days between Oct 11 and Oct 16");

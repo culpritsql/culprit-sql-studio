@@ -5,6 +5,7 @@ use ts_rs::TS;
 use crate::{IndexState, dialect::grammar::strip_direction, i18n::Message};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct TableStat {
     pub schema: String,
     pub name: String,
@@ -74,6 +75,7 @@ impl TableStat {
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct IndexStat {
     pub schema: String,
     pub table: String,
@@ -157,6 +159,7 @@ impl IndexStat {
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct IndexFilterFacts {
     pub fingerprint: String,
     pub matching_queries: Vec<String>,
@@ -165,6 +168,7 @@ pub struct IndexFilterFacts {
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct ColumnInfo {
     pub schema: String,
     pub table: String,
@@ -179,6 +183,7 @@ pub struct ColumnInfo {
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct ForeignKey {
     pub name: String,
     pub schema: String,
@@ -193,6 +198,7 @@ pub struct ForeignKey {
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct MissingIndex {
     pub schema: String,
     pub table: String,
@@ -208,6 +214,7 @@ pub struct MissingIndex {
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct Setting {
     pub name: String,
     pub value: String,
@@ -223,6 +230,7 @@ impl Setting {
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct StatisticsInfo {
     pub schema: String,
     pub table: String,
@@ -237,6 +245,7 @@ pub struct StatisticsInfo {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub enum ConstraintKind {
     ForeignKey,
     Check,
@@ -245,6 +254,7 @@ pub enum ConstraintKind {
 /// A constraint the engine doesn't rely on: never checked against existing rows (SQL Server WITH NOCHECK, PostgreSQL
 /// NOT VALID) or switched off.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct ConstraintIssue {
     pub schema: String,
     pub table: String,
@@ -259,6 +269,7 @@ pub struct ConstraintIssue {
 
 /// A column histogram the optimizer can use (MySQL 8 COLUMN_STATISTICS, MariaDB mysql.column_stats).
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct ColumnHistogram {
     pub schema: String,
     pub table: String,
@@ -270,6 +281,7 @@ pub struct ColumnHistogram {
 
 /// Normalized table storage and update statistics.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct TableStorage {
     /// Updates that stayed on the same page and wrote no index entries (n_tup_hot_upd).
     pub hot_updates: Option<f64>,
@@ -337,6 +349,7 @@ pub const REPLICA_SETTING: &str = "replica";
 
 /// One SQL block or localized comment note in a rebuilt table DDL script.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct TableDdlItem {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -368,6 +381,7 @@ impl TableDdlItem {
 
 /// Rebuilt or captured DDL for one catalog table ([`crate::finding::Summary::table_ddls`]).
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct TableDdl {
     pub schema: String,
     pub table: String,

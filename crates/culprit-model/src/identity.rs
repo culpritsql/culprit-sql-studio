@@ -15,6 +15,7 @@ use crate::{
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 #[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub enum DatabaseLocation {
     Server { host: String, port: u16, instance: Option<String> },
     Socket { directory: String, port: u16 },
@@ -23,6 +24,7 @@ pub enum DatabaseLocation {
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct DatabaseIdentity {
     pub engine: EngineId,
     pub database: String,
@@ -121,6 +123,7 @@ pub const MAX_NATIVE_QUALIFIERS: usize = 32;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[serde(deny_unknown_fields)]
 #[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct NativeIdentity {
     pub id: String,
     pub qualifiers: BTreeMap<String, String>,
@@ -143,6 +146,7 @@ pub fn native_properties_valid(properties: &BTreeMap<String, String>) -> bool {
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct NativeQueryIdentity {
     pub query_id: String,
     pub qualifiers: BTreeMap<String, String>,
@@ -157,6 +161,7 @@ impl NativeQueryIdentity {
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct NativePlanIdentity {
     pub plan_id: String,
     pub query: NativeQueryIdentity,
@@ -174,6 +179,7 @@ impl NativePlanIdentity {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[serde(rename_all = "kebab-case")]
 #[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub enum SharedResourceKind {
     Instance,
     Pool,
@@ -185,6 +191,7 @@ pub enum SharedResourceKind {
 /// or process-local identifier alone cannot establish identity across unrelated servers or clusters.
 /// Resource incarnation belongs here; counter resets and process/session lifetimes remain measurement evidence.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct SharedResourceIdentity {
     pub engine: EngineId,
     pub kind: SharedResourceKind,
@@ -199,6 +206,7 @@ impl SharedResourceIdentity {
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct NativeActivityIdentity {
     pub id: String,
     pub generation: String,
@@ -210,6 +218,7 @@ impl NativeActivityIdentity {
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct ActivityKey {
     pub session: NativeActivityIdentity,
     pub request: Option<NativeActivityIdentity>,
@@ -233,6 +242,7 @@ fn activity_identifier(value: &str) -> bool {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct ConfiguredConnectionIdentity {
     pub id: String,
     pub route_revision: String,
@@ -250,6 +260,7 @@ impl ConfiguredConnectionIdentity {
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct CaptureRevision {
     pub outbox_id: String,
     pub owner_epoch: String,
@@ -257,6 +268,7 @@ pub struct CaptureRevision {
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct CaptureIdentity {
     pub observation_id: String,
     pub revision: Option<CaptureRevision>,
@@ -274,6 +286,7 @@ impl CaptureIdentity {
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct ScanReference {
     pub id: Option<String>,
     pub taken_at: String,
@@ -293,6 +306,7 @@ impl ScanReference {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub enum BaselinePurpose {
     Compilation,
     WorkloadTrend,
@@ -307,6 +321,7 @@ pub enum BaselinePurpose {
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct BaselineReference {
     pub purpose: BaselinePurpose,
     pub scan: ScanReference,

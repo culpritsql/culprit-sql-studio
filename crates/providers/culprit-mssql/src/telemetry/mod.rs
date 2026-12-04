@@ -103,10 +103,10 @@ pub(crate) fn safety_source(
     profile: &culprit_core::telemetry::SourceProfileAdmission,
 ) -> Result<Box<dyn TelemetrySource>> {
     use crate::activity::{ActivityReader, IdentityDetail, ReadOptions};
+    use culprit_core::read_adapter::{GuardedTelemetrySource, SourceProfileGuard};
     use culprit_core::telemetry::{
         FocusedRecipeKind, RecipeSelector, SnapshotDataset, SourceReadQuestion, TelemetryCollection,
     };
-    use culprit_read::{GuardedTelemetrySource, SourceProfileGuard};
     match profile.selector() {
         RecipeSelector::Collection(TelemetryCollection::Activity)
         | RecipeSelector::Collection(TelemetryCollection::DeadlockHistory)

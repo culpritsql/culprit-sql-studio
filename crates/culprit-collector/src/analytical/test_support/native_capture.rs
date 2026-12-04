@@ -4,8 +4,9 @@ use crate::{
     capture::{SourceFactory, collect},
     outbox::Outbox,
 };
+use culprit_admission::SourceGate;
 use culprit_core::{Result, telemetry::*};
-use culprit_read::{admission::SourceGate, cancellation::CollectionCancellation};
+use culprit_read::cancellation::CollectionCancellation;
 use std::{
     io::Read,
     path::{Path, PathBuf},

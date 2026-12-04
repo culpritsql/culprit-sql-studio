@@ -19,6 +19,7 @@ evidence-azure = ["dep:culprit-blob-azure"]
 evidence-s3 = ["dep:culprit-blob-s3"]
 
 [dependencies]
+culprit-admission.workspace = true
 culprit-portable-roster = { path = "../culprit-portable-roster", default-features = false, features = ["native-profile", "plan-codecs"] }
 culprit-core.workspace = true
 culprit-plans.workspace = true

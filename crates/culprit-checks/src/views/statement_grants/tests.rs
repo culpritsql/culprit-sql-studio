@@ -45,7 +45,7 @@ fn independent_failed_reads_and_partial_positive_rows_keep_their_own_coverage() 
     description.records = 0;
     description.sources = vec![StateSourceCoverage::unavailable(source, ErrorCode::PermissionDenied, None)];
     let outcome = SourceOutcome {
-        source: source_id::GRANTS.into(),
+        source: culprit_core::coverage::SourceId::parse(source_id::GRANTS).expect("a valid source identifier"),
         state: SourceState::Partial,
         reason: Some(culprit_core::LocalizedText::raw("One native selection failed")),
     };

@@ -354,7 +354,7 @@ pub(super) fn wanted_before_window(snapshot: &Snapshot, c: &Candidate) -> Option
     let (end, start) = match &snapshot.workload {
         Some(w) => {
             let end = parse_epoch_seconds(w.window_end.as_deref().unwrap_or(&snapshot.taken_at))?;
-            (end, end - w.measurement_hours() * 3600.0)
+            (end, end - w.measurement_hours().unwrap_or_default() * 3600.0)
         }
         None => {
             let end = parse_epoch_seconds(&snapshot.taken_at)?;

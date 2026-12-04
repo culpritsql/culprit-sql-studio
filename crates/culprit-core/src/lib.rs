@@ -6,8 +6,7 @@ pub use culprit_model::{EngineOwners, OwnerVisitor, OwnerWalkError, OwnerWalkRes
 pub mod actual;
 pub mod changes;
 pub mod cloud;
-mod secret;
-pub use secret::Secret;
+pub use culprit_model::Secret;
 pub mod connection;
 pub mod connection_security;
 pub mod deadlock;
@@ -33,6 +32,8 @@ pub mod plan_format;
 pub mod plan_view;
 pub mod platform;
 pub mod provenance;
+#[cfg(feature = "telemetry")]
+pub mod read_adapter;
 pub mod redact;
 pub mod serialization;
 pub mod signals;

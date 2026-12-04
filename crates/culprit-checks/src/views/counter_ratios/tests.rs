@@ -77,7 +77,8 @@ fn missing_and_rejected_inputs_stay_unknown_while_zero_remains_zero() {
 #[test]
 fn partial_and_unavailable_sources_never_become_a_healthy_empty_cache() {
     let source = SourceOutcome {
-        source: culprit_core::source_id::PERFORMANCE_COUNTERS.into(),
+        source: culprit_core::coverage::SourceId::parse(culprit_core::source_id::PERFORMANCE_COUNTERS)
+            .expect("a valid source identifier"),
         state: SourceState::Partial,
         reason: None,
     };
@@ -85,7 +86,10 @@ fn partial_and_unavailable_sources_never_become_a_healthy_empty_cache() {
     assert!(!report.read_complete);
     assert!(report.entries.is_empty());
     assert_eq!(report.summary, t!("view.counter_ratios.summary.partial"));
-    let wrong = SourceOutcome { source: "other-native-source".into(), ..source };
+    let wrong = SourceOutcome {
+        source: culprit_core::coverage::SourceId::parse("other-native-source").expect("a valid source identifier"),
+        ..source
+    };
     assert!(explain(&[sample()], Some(&wrong), true).is_err());
 }
 

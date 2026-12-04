@@ -1,7 +1,6 @@
 //! Connection metadata, provider resolution and authentication. Dependencies are explicit; scan analysis and
 //! query execution do not belong to this service.
 
-use culprit_auth::AuthenticationService;
 use culprit_core::ConnectionSecuritySpecExt;
 use culprit_core::cloud::aws;
 use culprit_core::engine_ids;
@@ -76,7 +75,7 @@ pub(crate) struct Connections<'a> {
     pub providers: &'a [(EngineId, ProviderRegistration)],
     pub provider_pool: &'a std::sync::Mutex<std::collections::BTreeMap<String, CachedProvider>>,
     pub ssh: &'a crate::ssh::Manager,
-    pub source_gate: &'a culprit_read::admission::SourceGate,
+    pub source_gate: &'a culprit_admission::SourceGate,
     #[cfg(feature = "collector")]
     pub qualification_bindings: &'a std::sync::Arc<crate::qualification_bindings::QualificationBindings>,
 }
@@ -107,7 +106,7 @@ impl Connections<'_> {
     pub(crate) fn sign_out(&self) -> Result<usize> {
         self.clear_cached_providers();
         let connections = self.store.list()?.into_iter().map(|(_, stored)| stored.spec()).collect::<Vec<_>>();
-        self.authentication.sign_out(&connections, self.secrets)
+        self.authentication.sign_out_connections(&connections, self.secrets)
     }
 
     fn open_provider(&self, spec: &ConnectionSpec) -> Result<Box<dyn Provider>> {

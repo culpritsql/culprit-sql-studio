@@ -468,7 +468,7 @@ async fn profiled_settings_bind_builtin_safety_emit_snapshot_acquisition_and_ref
     .unwrap();
 
     let mut source = settings_source(replies(), &bounded);
-    source.profile = Some(culprit_read::SourceProfileGuard::new(&bounded, &admission).unwrap());
+    source.profile = Some(culprit_core::read_adapter::SourceProfileGuard::new(&bounded, &admission).unwrap());
     let description = source.describe().await.unwrap();
     assert!(description.partition_is_consistent());
     assert_eq!(
@@ -486,7 +486,7 @@ async fn profiled_settings_bind_builtin_safety_emit_snapshot_acquisition_and_ref
     sql15[1] = Ok(vec![replace(&metadata(), &[("major", Val::Text("15".into()))])]);
     sql15[3] = Ok(vec![replace(&authority("2020-01-01T06:00:00Z"), &[("major", Val::Int(15))])]);
     let mut refused = settings_source(sql15, &bounded);
-    refused.profile = Some(culprit_read::SourceProfileGuard::new(&bounded, &admission).unwrap());
+    refused.profile = Some(culprit_core::read_adapter::SourceProfileGuard::new(&bounded, &admission).unwrap());
     assert_eq!(CollectionStop::from_error(&refused.describe().await.unwrap_err()), CollectionStop::SourceChanged);
     assert_eq!(refused.query_count(), 4);
     assert_eq!(refused.close().await, SourceShutdown::Quiescent);
@@ -528,7 +528,7 @@ async fn profiled_azure_sql_settings_operational_and_waits_bind_target_authority
     settings_rows
         .extend([Ok(vec![super::super::tests::clock(true, "2020-01-01T06:02:01Z")]), Ok(vec![azure_identity.clone()])]);
     let mut settings_src = settings_source(settings_rows, &settings_req);
-    let guard = culprit_read::SourceProfileGuard::new(&settings_req, &settings_admission).unwrap();
+    let guard = culprit_core::read_adapter::SourceProfileGuard::new(&settings_req, &settings_admission).unwrap();
     settings_src.builtin_policy = guard.builtin_policy().cloned();
     settings_src.profile = Some(guard);
     let desc = settings_src.describe().await.unwrap();
@@ -570,7 +570,7 @@ async fn profiled_azure_sql_settings_operational_and_waits_bind_target_authority
         1433,
     )
     .unwrap();
-    let guard = culprit_read::SourceProfileGuard::new(&waits_req, &waits_admission).unwrap();
+    let guard = culprit_core::read_adapter::SourceProfileGuard::new(&waits_req, &waits_admission).unwrap();
     waits_src.builtin_policy = guard.builtin_policy().cloned();
     waits_src.profile = Some(guard);
     let waits_desc = waits_src.describe().await.unwrap();

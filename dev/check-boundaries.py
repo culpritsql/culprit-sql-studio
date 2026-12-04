@@ -85,13 +85,15 @@ NATIVE_IO = {"tokio", "tokio-util", "reqwest", "hyper", "object_store", "azure_c
              "aws-sdk-s3", "ssh2", "openssh", "libssh2-sys"}
 PORTABLE_FORBIDDEN = (FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | NOTIFICATIONS | LOCAL_DATABASE_FILES |
                       DATABASE_DRIVERS | NATIVE_IO |
-                      {"culprit-core", "culprit-auth", "culprit-read", "culprit-evidence", "culprit-synthesis", "culprit-warehouse", "culprit-workspace", "culprit-checks"})
+                      {"culprit-core", "culprit-auth", "culprit-read", "culprit-admission", "culprit-evidence", "culprit-synthesis", "culprit-warehouse", "culprit-workspace", "culprit-checks"})
 WASM_MODEL_ROOTS = {"Plan", "PlanDiff", "Deadlock", "Engine", "CompareContext", "ExportFile", "ExportFormat",
                     "ExportOptions", "ExtendedEventsBatch", "ExtendedEventsFormat", "NativeLogLimits", "Error",
                     "PlanFormat", "PlanRule", "PortablePlan", "AnyNativePlan"}
 FOUNDATION_LAYERS = {
     "culprit-model": {"culprit-engine-owners-derive"},
-    "culprit-protocol": {"culprit-model", "culprit-plans"},
+    "culprit-protocol": {"culprit-model"},
+    "culprit-read": {"culprit-model", "culprit-protocol"},
+    "culprit-admission": {"culprit-model", "culprit-protocol"},
     "culprit-check-kit": {"culprit-model", "culprit-plans", "culprit-protocol"},
     "culprit-mssql": {"culprit-model", "culprit-plans", "culprit-protocol", "culprit-check-kit"},
 }
@@ -100,7 +102,7 @@ KNOWLEDGE_IO = DATABASE_DRIVERS | NATIVE_IO | LOCAL_DATABASE_FILES | {"dirs", "s
 ALL_FEATURES = object()
 
 
-def tree_output(package, features, output_format, target=None, *, incoming=False):
+def tree_output(package, features, output_format, target=None, *, incoming=False, edges="normal,build"):
     # None proves the shipped default package. An explicit empty selection proves the adapter's read-only build.
     selection = []
     if features is ALL_FEATURES:
@@ -113,7 +115,7 @@ def tree_output(package, features, output_format, target=None, *, incoming=False
         selection += ["--target", target]
     scope = ["--workspace", "--invert", package, "--depth", "1"] if incoming else ["--package", package]
     result = subprocess.run(
-        ["cargo", "tree", "--locked", *scope, "--edges", "normal,build",
+        ["cargo", "tree", "--locked", *scope, "--edges", edges,
          "--prefix", "none", "--format", output_format, *selection], cwd=ROOT, check=True, text=True, capture_output=True)
     return result.stdout.splitlines()
 
@@ -122,8 +124,8 @@ def package_names(lines):
     return {line.split()[0] for line in lines if line.strip()}
 
 
-def dependencies(package, features=None, target=None):
-    return package_names(tree_output(package, features, "{p}", target)) - {package}
+def dependencies(package, features=None, target=None, *, edges="normal,build"):
+    return package_names(tree_output(package, features, "{p}", target, edges=edges)) - {package}
 
 
 def feature_names(enabled):
@@ -195,8 +197,9 @@ def read_adapter_rules():
     return {package: forbidden | ((STORES | RECOVERY) - {package}) for package in STORES | RECOVERY}
 
 
-def verify(package, features, forbidden, *, target=None, allowed_workspace=None):
-    actual = dependencies(package, features) if target is None else dependencies(package, features, target)
+def verify(package, features, forbidden, *, target=None, allowed_workspace=None, edges="normal,build"):
+    actual = (dependencies(package, features, target, edges=edges)
+              if edges != "normal,build" else dependencies(package, features, target))
     leaked = actual & forbidden
     if allowed_workspace is not None:
         # The model's host-only derive is also present in its consumers' Cargo trees.
@@ -211,14 +214,18 @@ def verify(package, features, forbidden, *, target=None, allowed_workspace=None)
         selection += f", {target}"
     if leaked:
         raise RuntimeError(f"{package} [{selection}] includes forbidden build dependencies: {', '.join(sorted(leaked))}")
-    print(f"{package} [{selection}]: normal/build dependency boundary verified")
+    print(f"{package} [{selection}]: {edges} dependency boundary verified")
 
 
 def verify_foundation_dependencies():
     verify("culprit-engine-owners-derive", ALL_FEATURES, set(), target="all", allowed_workspace=set())
     for package, allowed in FOUNDATION_LAYERS.items():
-        forbidden = KNOWLEDGE_IO if package in {"culprit-mssql", MODEL_PACKAGE} else set()
-        verify(package, ALL_FEATURES, forbidden, target="all", allowed_workspace=allowed)
+        forbidden = KNOWLEDGE_IO if package in {"culprit-mssql", MODEL_PACKAGE, "culprit-protocol"} else set()
+        if package == "culprit-protocol":
+            forbidden |= {"keyring", "process-wrap", "ring"}
+        edges = "normal,build,dev" if package in LOWER_TRANSPORT else "normal,build"
+        verify(package, ALL_FEATURES, forbidden, target="all", allowed_workspace=allowed, edges=edges)
+    verify("culprit-check-kit", ALL_FEATURES, PORTABLE_FORBIDDEN, target="all", edges="normal,build,dev")
 
     # Check direct consumers. A front door may reach knowledge through Core or its provider.
     consumers = package_names(tree_output("culprit-mssql", ALL_FEATURES, "{p}", "all", incoming=True))
@@ -2072,6 +2079,20 @@ def resolved_dependency_entries(root, manifest):
         yield location, kind, alias, spec.get("package", alias), spec, dependency_path
 
 
+LOWER_TRANSPORT = {"culprit-protocol", "culprit-read", "culprit-admission"}
+
+
+def verify_lower_transport_manifests(root=ROOT):
+    """Check all declared local edges, including optional, target and dev dependencies."""
+    for package in sorted(LOWER_TRANSPORT):
+        allowed = FOUNDATION_LAYERS[package] | FOUNDATION_LAYERS[MODEL_PACKAGE]
+        prohibited = (KNOWLEDGE_IO | {"keyring", "process-wrap", "ring"}) if package == "culprit-protocol" else set()
+        manifest = root / "crates" / package / "Cargo.toml"
+        for site, _, _, name, _, _ in resolved_dependency_entries(root, manifest):
+            if name in prohibited or (name.startswith("culprit-") and name not in allowed):
+                raise RuntimeError(f"{manifest.relative_to(root)} [{site}] has forbidden dependency {name}")
+
+
 def verify_narrow_browser_plan_surface(root=ROOT):
     paths = (ROSTER_PATH / "src/plan_entries.rs", ROSTER_PATH / "src/plan_edit.rs", ROSTER_PATH / "src/plan_lift.rs",
              Path("crates/culprit-wasm/src/lib.rs"))
@@ -3112,6 +3133,7 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
 
 def main():
     verify_semantic_boundaries(strict=True)
+    verify_lower_transport_manifests()
     verify_foundation_dependencies()
     verify_owner_derive_target()
     subprocess.run([sys.executable, "-B", ROOT / "dev/warehouse-read-boundary.py"], cwd=ROOT, check=True)
@@ -3144,6 +3166,7 @@ def main():
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--source-only", action="store_true", help="Check Rust sources and declared lower-layer edges without Cargo")
     mode.add_argument("--report", action="store_true", help="List measured architecture ceilings and all counted sites without resolving dependencies")
     mode.add_argument("--portable", action="store_true", help="Check only pure Plans/Wasm normal/build graphs and standalone selection")
     mode.add_argument("--wasm-artifacts", action="store_true", help="Verify the actual built standalone browser distribution")
@@ -3152,6 +3175,9 @@ if __name__ == "__main__":
     options = parser.parse_args()
     if options.report:
         verify_ceilings(ROOT, report=True, rust=RustSources(ROOT, strict=True))
+    elif options.source_only:
+        verify_semantic_boundaries(strict=True)
+        verify_lower_transport_manifests()
     elif options.wasm_artifacts:
         verify_wasm_artifacts()
         verify_named_browser_catalog_keys()

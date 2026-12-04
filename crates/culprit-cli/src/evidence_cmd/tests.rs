@@ -456,7 +456,11 @@ fn tuning_text_uses_existing_source_qualification_and_bounded_titles_without_pay
         verify: Message::from("capture again"),
     };
     let report = TuningReport {
-        sources: vec![SourceOutcome { source: "native-source".into(), state: SourceState::Partial, reason: None }],
+        sources: vec![SourceOutcome {
+            source: culprit_core::coverage::SourceId::parse("native-source").expect("a valid source identifier"),
+            state: SourceState::Partial,
+            reason: None,
+        }],
         title: Message::from("Recorded tuning"),
         summary: Message::from("Retained native observations"),
         limitations: vec![Message::from("Unknown scope remains unknown")],
@@ -507,7 +511,7 @@ fn cached_grant_text_preserves_independent_qualification_and_bounds_entry_explan
     };
     let report = StatementGrantReport {
         sources: vec![culprit_core::SourceOutcome {
-            source: "native-grants".into(),
+            source: culprit_core::coverage::SourceId::parse("native-grants").expect("a valid source identifier"),
             state: culprit_core::SourceState::Partial,
             reason: None,
         }],

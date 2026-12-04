@@ -30,7 +30,7 @@ pub(super) fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
     }
 }
 pub(super) struct RowgroupSource<R: NativeRead = ReadSession> {
-    inner: culprit_read::FrozenSource<RowgroupReader<R>>,
+    inner: culprit_core::read_adapter::FrozenSource<RowgroupReader<R>>,
 }
 struct RowgroupReader<R: NativeRead> {
     io: R,
@@ -69,7 +69,7 @@ impl<R: NativeRead> RowgroupSource<R> {
         request.budget = bounded_budget(&request.budget);
         request.budget.validate()?;
         let reader = RowgroupReader { io, host, port, target, original: None };
-        Ok(Self { inner: culprit_read::FrozenSource::new(reader, &request)? })
+        Ok(Self { inner: culprit_core::read_adapter::FrozenSource::new(reader, &request)? })
     }
 }
 fn require_owner(context: &Context, target: &MssqlColumnstoreTarget) -> Result<()> {
@@ -89,8 +89,8 @@ fn require_owner(context: &Context, target: &MssqlColumnstoreTarget) -> Result<(
     Ok(())
 }
 #[async_trait::async_trait]
-impl<R: NativeRead> culprit_read::ObservationReader for RowgroupReader<R> {
-    async fn observe(&mut self, request: &CollectionRequest) -> Result<culprit_read::FrozenObservation> {
+impl<R: NativeRead> culprit_core::read_adapter::ObservationReader for RowgroupReader<R> {
+    async fn observe(&mut self, request: &CollectionRequest) -> Result<culprit_core::read_adapter::FrozenObservation> {
         let before = Context::read(&mut self.io, &self.host, self.port).await?;
         require_owner(&before, &self.target)?;
         let selected = native::target(&mut self.io, &self.target).await?;
@@ -159,7 +159,7 @@ impl<R: NativeRead> culprit_read::ObservationReader for RowgroupReader<R> {
             JsonSizeError::Serialization => invalid_data(),
         })?;
         self.original = Some((before, selected));
-        Ok(culprit_read::FrozenObservation { description, records })
+        Ok(culprit_core::read_adapter::FrozenObservation { description, records })
     }
     async fn verify(&mut self, description: &CollectionDescription) -> Result<bool> {
         let (before, selected) = self.original.as_ref().ok_or_else(invalid_data)?;

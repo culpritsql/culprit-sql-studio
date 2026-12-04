@@ -63,7 +63,7 @@ fn cumulative_history_never_blends_same_named_databases_on_different_endpoints()
     let mut same = snapshot("first.example", "2026-10-11T00:00:00Z", 200.0, 20.0);
     build(&mut same, &history);
     let timeline = same.workload.as_ref().unwrap().timeline.as_ref().unwrap();
-    assert_eq!(timeline.time_ms.iter().sum::<f64>(), 100.0);
+    assert_eq!(timeline.time_ms.iter().flatten().sum::<f64>(), 100.0);
 }
 
 #[test]
@@ -200,7 +200,7 @@ fn different_selected_windows_do_not_verify_query_findings_as_fixed() {
     let mut after = before.clone();
     after.findings.clear();
     let w = after.snapshot.workload.as_mut().unwrap();
-    (w.windowed, w.window_hours) = (true, 1.0);
+    (w.windowed, w.window_hours) = (true, Some(1.0));
     (w.window_start, w.window_end) = (Some("2026-10-10T23:00:00Z".into()), Some("2026-10-11T00:00:00Z".into()));
     assert!(matches!(
         after.snapshot.workload_measurement().unwrap().period,
@@ -258,7 +258,7 @@ fn every_selected_window_retains_actual_source_coverage() {
         let w = s.workload.as_mut().unwrap();
         w.kind = Some(WorkloadKind::QueryStore);
         w.windowed = true;
-        w.window_hours = 0.5;
+        w.window_hours = Some(0.5);
         w.window_start = Some("2026-10-10T23:30:00Z".into());
         w.window_end = Some("2026-10-11T00:00:00Z".into());
         let context = MeasurementContext::workload(identity, w, &s.taken_at, Some(options.window_in_minutes()));

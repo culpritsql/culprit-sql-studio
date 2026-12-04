@@ -46,7 +46,7 @@ mod telemetry_measurement {
                 .kind()
                 .map(MeasurementSource::Workload)
                 .unwrap_or_else(|| MeasurementSource::Named(workload.source.clone()));
-            let hours = Some(workload.window_hours).filter(|h| h.is_finite() && *h > 0.0);
+            let hours = workload.measurement_hours().filter(|h| *h > 0.0);
             let bounds = workload
                 .window_start
                 .as_ref()
@@ -182,18 +182,6 @@ mod telemetry_measurement {
         /// Record which database the scan read: what its comparisons with other scans are decided by.
         pub fn bind_identity(&mut self, identity: DatabaseIdentity) {
             self.identity = Some(identity);
-        }
-    }
-
-    impl Workload {
-        pub fn is_cumulative(&self) -> bool {
-            !self.windowed
-        }
-        pub fn is_windowed(&self) -> bool {
-            self.windowed
-        }
-        pub fn measurement_hours(&self) -> f64 {
-            if self.window_hours.is_finite() && self.window_hours >= 0.0 { self.window_hours } else { 0.0 }
         }
     }
 
@@ -485,7 +473,7 @@ mod telemetry_measurement {
             let s: Snapshot = serde_json::from_str(include_str!("../../../fixtures/postgres-demo.json")).unwrap();
             let mut w = s.workload.unwrap();
             // A windowed source that didn't say how long its window is.
-            (w.windowed, w.window_hours) = (true, 0.0);
+            (w.windowed, w.window_hours) = (true, Some(0.0));
             assert!(
                 MeasurementContext::workload(database("db.example"), &w, &s.taken_at, Some(60))
                     .period
@@ -502,7 +490,7 @@ mod telemetry_measurement {
             w.kind = Some(WorkloadKind::QueryLog);
             w.log = Some("JSON".into());
             w.windowed = true;
-            w.window_hours = 0.0;
+            w.window_hours = Some(0.0);
             w.window_start = Some("2026-10-10T00:00:00Z".into());
             w.window_end = Some("2026-10-11T00:00:00Z".into());
             let c = MeasurementContext::workload(database("db.example"), &w, &s.taken_at, Some(60));

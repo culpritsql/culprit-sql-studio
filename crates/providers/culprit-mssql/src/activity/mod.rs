@@ -252,7 +252,7 @@ impl ActivityReader {
         options: ReadOptions,
         host: String,
         port: u16,
-        profile: culprit_read::SourceProfileGuard,
+        profile: culprit_core::read_adapter::SourceProfileGuard,
     ) -> Result<Self> {
         let io = ReadSession::collection(pool, options.budget.clone())?.with_profile(profile);
         Ok(Self::new(io, options, host, port))

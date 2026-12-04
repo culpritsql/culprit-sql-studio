@@ -410,7 +410,7 @@ mod tests {
             *n.facts_mut() = Default::default();
         });
         w.windowed = true;
-        w.window_hours = hours;
+        w.window_hours = Some(hours);
         w.hourly_time_ms = None;
         w.total_time_ms = q.total_time_ms;
         w.total_executions = q.executions;
@@ -711,7 +711,7 @@ mod tests {
         s.server.capabilities.retain(|c| *c != culprit_core::Capability::IndexUsage);
         s.sources.retain(|o| o.source != "indexes");
         s.sources.push(culprit_core::SourceOutcome {
-            source: "indexes".into(),
+            source: culprit_core::coverage::SourceId::parse("indexes").expect("a valid source identifier"),
             state: culprit_core::SourceState::Unavailable,
             reason: Some(culprit_core::LocalizedText::raw("Index definitions unavailable")),
         });
@@ -938,7 +938,7 @@ note: Estimated plan: misestimates, spills, unused memory grants and uneven thre
         s.server.capabilities.retain(|c| *c != culprit_core::Capability::IndexUsage);
         s.sources.retain(|o| o.source != "indexes");
         s.sources.push(culprit_core::SourceOutcome {
-            source: "indexes".into(),
+            source: culprit_core::coverage::SourceId::parse("indexes").expect("a valid source identifier"),
             state: culprit_core::SourceState::Unavailable,
             reason: Some(culprit_core::LocalizedText::raw("Index definitions unavailable")),
         });

@@ -221,7 +221,7 @@ pub(crate) async fn periods(
     let session = client.session()?;
     let owner = Identity::read(&session).await?;
     let mut data = PeriodData {
-        source: TimelineSource::ClickHouseLog,
+        source: TimelineSource::TerminalQueryLog,
         baseline: baseline.clone(),
         recent: recent.clone(),
         notes: vec![t!("provider.clickhouse.timeline")],

@@ -5,7 +5,7 @@
 //! a missing capability are listed as locked instead of running on missing data.
 
 use crate::error::{Error, ErrorCode};
-use culprit_model::SourceId;
+pub use culprit_model::SourceId;
 pub use culprit_model::coverage::{CollectorNote, Coverage, Source, SourceOutcome, SourceState, same_source};
 
 /// Canonical built-in source identifiers shared between engine collectors and check evidence contracts.

@@ -24,7 +24,12 @@ impl Frame {
         Self {
             context,
             rows,
-            source: SourceOutcome { source: "selected-cache-memory".into(), state: SourceState::Partial, reason: None },
+            source: SourceOutcome {
+                source: culprit_core::coverage::SourceId::parse("selected-cache-memory")
+                    .expect("a valid source identifier"),
+                state: SourceState::Partial,
+                reason: None,
+            },
             complete: true,
         }
     }

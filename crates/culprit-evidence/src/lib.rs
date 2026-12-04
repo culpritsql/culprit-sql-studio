@@ -7,6 +7,7 @@ pub mod collection_references;
 pub mod delivery;
 
 pub mod original_projection;
+pub mod reader_contract;
 
 #[cfg(test)]
 mod boundary_tests;

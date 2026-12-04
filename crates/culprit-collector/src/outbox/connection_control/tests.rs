@@ -1,8 +1,9 @@
 use super::*;
 use crate::capture::{self, SourceFactory};
 use crate::collection_files::ObservationFiles;
+use culprit_admission::SourceGate;
 use culprit_core::engine_ids;
-use culprit_read::{admission::SourceGate, cancellation::CollectionCancellation};
+use culprit_read::cancellation::CollectionCancellation;
 use std::sync::{
     Arc,
     atomic::{AtomicU32, Ordering},

@@ -112,6 +112,7 @@ pub fn valid_digest(value: &str) -> bool {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, TS, crate::EngineOwners)]
 #[serde(try_from = "String", into = "String")]
 #[ts(type = "string")]
+#[engine_owners(api = crate)]
 pub struct Counter(u64);
 
 impl Counter {

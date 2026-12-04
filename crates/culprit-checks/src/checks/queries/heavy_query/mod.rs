@@ -603,7 +603,9 @@ fn render(snapshot: &Snapshot, q: &QueryStat, case: &HeavyCase) -> Finding {
             }
             if beside && s.runs_differ(w, q) && !w.cadence(q).is_burst() {
                 let label = over(t!("common.metric.runs_per_day"), &totals);
-                f.metrics.push(Metric::new(label, w.per_day(q.executions), Unit::Count));
+                if let Some(runs) = w.per_day(q.executions) {
+                    f.metrics.push(Metric::new(label, runs, Unit::Count));
+                }
             }
             f.metrics.extend(average_metrics(snapshot, q));
         }

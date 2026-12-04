@@ -153,7 +153,8 @@ fn clickhouse_live_comparison_rejects_an_unlisted_opt_in_outcome_beside_the_fall
     assert_requested_outcomes(&baseline, &snapshot, &[opt_in], &known);
 
     snapshot.sources.push(culprit_core::SourceOutcome {
-        source: "fixture-new-shared-detail".into(),
+        source: culprit_core::coverage::SourceId::parse("fixture-new-shared-detail")
+            .expect("a valid source identifier"),
         state: SourceState::Empty,
         reason: None,
     });

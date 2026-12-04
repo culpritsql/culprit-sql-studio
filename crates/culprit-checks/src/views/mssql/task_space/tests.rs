@@ -21,7 +21,11 @@ fn observation() -> TaskSpaceObservation {
     }
 }
 fn source(state: SourceState) -> SourceOutcome {
-    SourceOutcome { source: "native-task-space".into(), state, reason: None }
+    SourceOutcome {
+        source: culprit_core::coverage::SourceId::parse("native-task-space").expect("a valid source identifier"),
+        state,
+        reason: None,
+    }
 }
 
 #[test]

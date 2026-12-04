@@ -122,7 +122,11 @@ fn conflicting_source_state_duplicate_identity_or_non_database_scope_is_rejected
         sample.scope = scope;
         assert!(report_for(&context(), &[&changed], None).is_err());
     }
-    let source = SourceOutcome { source: "another-source".into(), state: SourceState::Collected, reason: None };
+    let source = SourceOutcome {
+        source: culprit_core::coverage::SourceId::parse("another-source").expect("a valid source identifier"),
+        state: SourceState::Collected,
+        reason: None,
+    };
     assert!(report_for(&context(), &[&observation], Some(&source)).is_err());
 }
 
@@ -130,7 +134,8 @@ fn conflicting_source_state_duplicate_identity_or_non_database_scope_is_rejected
 fn unavailable_empty_and_partial_native_reads_stay_explicit_without_manufacturing_work() {
     for state in [SourceState::Empty, SourceState::Unavailable, SourceState::NotApplicable, SourceState::Partial] {
         let source = SourceOutcome {
-            source: "arbitrary-native-source".into(),
+            source: culprit_core::coverage::SourceId::parse("arbitrary-native-source")
+                .expect("a valid source identifier"),
             state,
             reason: Some(culprit_core::LocalizedText::raw("native source qualification")),
         };

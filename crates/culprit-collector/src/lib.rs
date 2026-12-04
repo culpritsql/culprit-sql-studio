@@ -5,7 +5,7 @@ mod collection_files;
 mod failure;
 mod journal_open;
 mod quarantine;
-use culprit_read::durable_fs;
+use culprit_admission::durable_fs;
 pub mod outbox;
 mod record_verification;
 

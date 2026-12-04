@@ -1,5 +1,6 @@
 //! Synthetic native rows pass through the real capture, Outbox, scan and report owners; no database is contacted.
 use super::*;
+use culprit_admission::SourceGate;
 use culprit_collector::capture;
 use culprit_collector::capture::SourceFactory;
 use culprit_collector::outbox::CompletedCaptureBudget;
@@ -9,7 +10,6 @@ use culprit_core::engine_ids;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{CompletedSpillState, DatabaseLocation, SourceState, telemetry::*};
 use culprit_evidence::analytical::test_support::cached_runtime_evidence_cases;
-use culprit_read::admission::SourceGate;
 use culprit_read::cancellation::CollectionCancellation;
 use culprit_workspace::{CompletedCaptureAnalysis, CompletedCaptureScanInput};
 

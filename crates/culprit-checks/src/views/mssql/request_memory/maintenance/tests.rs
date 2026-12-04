@@ -51,7 +51,12 @@ fn rows() -> Vec<ExecutionGrantObservation> {
 fn report(rows: &[ExecutionGrantObservation], state: SourceState) -> MemoryParticipantsReport {
     explain_in(
         RequestMemoryEvidence { context: &native_context(), observations: &rows.iter().collect::<Vec<_>>() },
-        Some(&SourceOutcome { source: "current request memory".into(), state, reason: None }),
+        Some(&SourceOutcome {
+            source: culprit_core::coverage::SourceId::parse("current request memory")
+                .expect("a valid source identifier"),
+            state,
+            reason: None,
+        }),
         crate::test_access(&culprit_core::engine_ids::MSSQL),
     )
     .unwrap()

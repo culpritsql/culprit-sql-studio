@@ -78,7 +78,9 @@ type WorkloadTrendProps = {
 
 /** Database time across the window as steps, each bucket exactly as wide as the time it covers. */
 export function WorkloadTrend({ timeline, windowStart, flags, onSelect, selection, onCompare, events, actions }: WorkloadTrendProps) {
-  const b = useMemo(() => bucketsOf(timeline, windowStart), [timeline, windowStart]);
+  const b = useMemo(() => bucketsOf(timeline, windowStart).map((bucket, index) =>
+    timeline.time_ms[index] == null || timeline.executions[index] == null ? { ...bucket, unknown: true } : bucket),
+  [timeline, windowStart]);
   const unit = useMemo(() => rateUnit(b), [b]);
   const rate = useMemo(() => b.map((x, i) => ((timeline.time_ms[i] ?? 0) / Math.max(coveredMs(x), 1000)) * unit.ms), [b, timeline, unit]);
   // Data that starts mid-bucket: the first bucket far below the rest is a partial one, not a quiet hour.

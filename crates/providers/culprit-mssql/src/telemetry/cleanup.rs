@@ -36,14 +36,14 @@ pub(super) fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
 }
 
 pub(super) struct CleanupSource<R: NativeRead = ReadSession> {
-    inner: culprit_read::FrozenSource<CleanupReader<R>>,
+    inner: culprit_core::read_adapter::FrozenSource<CleanupReader<R>>,
 }
 struct CleanupReader<R: NativeRead> {
     io: R,
     host: String,
     port: u16,
     context: Option<Context>,
-    profile: Option<culprit_read::SourceProfileGuard>,
+    profile: Option<culprit_core::read_adapter::SourceProfileGuard>,
     builtin_policy: Option<BuiltinRecipeSafety>,
 }
 impl CleanupSource {
@@ -69,7 +69,7 @@ pub(super) fn profile_source(
             culprit_core::t!("collection.unsupported"),
         ));
     }
-    let guard = culprit_read::SourceProfileGuard::new(request, admission)?;
+    let guard = culprit_core::read_adapter::SourceProfileGuard::new(request, admission)?;
     let io = ReadSession::collection(pool, request.budget.clone())?.with_profile(guard.clone());
     let inner =
         CleanupSource::with_io_and_policy(io, request, host, port, Some(guard), admission.builtin_policy().cloned())?;
@@ -84,7 +84,7 @@ impl<R: NativeRead> CleanupSource<R> {
         request: &CollectionRequest,
         host: String,
         port: u16,
-        profile: Option<culprit_read::SourceProfileGuard>,
+        profile: Option<culprit_core::read_adapter::SourceProfileGuard>,
         builtin_policy: Option<BuiltinRecipeSafety>,
     ) -> Result<Self> {
         request.validate()?;
@@ -96,13 +96,13 @@ impl<R: NativeRead> CleanupSource<R> {
         request.budget = bounded_budget(&request.budget);
         request.budget.validate()?;
         let reader = CleanupReader { io, host, port, context: None, profile, builtin_policy };
-        Ok(Self { inner: culprit_read::FrozenSource::new(reader, &request)? })
+        Ok(Self { inner: culprit_core::read_adapter::FrozenSource::new(reader, &request)? })
     }
 }
 
 #[async_trait::async_trait]
-impl<R: NativeRead> culprit_read::ObservationReader for CleanupReader<R> {
-    async fn observe(&mut self, request: &CollectionRequest) -> Result<culprit_read::FrozenObservation> {
+impl<R: NativeRead> culprit_core::read_adapter::ObservationReader for CleanupReader<R> {
+    async fn observe(&mut self, request: &CollectionRequest) -> Result<culprit_core::read_adapter::FrozenObservation> {
         if let Some(profile) = &self.profile {
             profile.ensure_active()?;
         }
@@ -163,7 +163,7 @@ impl<R: NativeRead> culprit_read::ObservationReader for CleanupReader<R> {
             observation,
         };
         self.context = Some(context);
-        Ok(culprit_read::FrozenObservation { description, records })
+        Ok(culprit_core::read_adapter::FrozenObservation { description, records })
     }
     async fn verify(&mut self, description: &CollectionDescription) -> Result<bool> {
         if let Some(profile) = &self.profile {

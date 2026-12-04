@@ -1,8 +1,8 @@
 //! A node-qualified YSQL metadata baseline. DocDB lock RPCs and SQL text are separate investigations.
 use super::*;
 use culprit_core::MeasurementScope;
+use culprit_core::read_adapter::{FrozenObservation, FrozenSource, ObservationReader};
 use culprit_pgwire::{NativeRead, activity as sql_activity};
-use culprit_read::{FrozenObservation, FrozenSource, ObservationReader};
 const MAX_BASELINE_ROWS: u32 = 500;
 const MAX_BASELINE_QUERIES: u32 = 8; // Three metadata reads at either bound, one local frame and owned setup.
 pub(super) fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {

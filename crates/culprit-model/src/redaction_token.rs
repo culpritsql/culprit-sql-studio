@@ -12,6 +12,7 @@ const SHA256_HEX_LENGTH: usize = 64;
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, TS, crate::EngineOwners)]
 #[serde(try_from = "String")]
 #[ts(type = "string")]
+#[engine_owners(api = crate)]
 pub struct RedactionToken(String);
 
 impl RedactionToken {
@@ -54,6 +55,7 @@ impl fmt::Display for RedactionToken {
 /// A private label and its optional equality operand. Plain text alone establishes no matching identity.
 #[derive(Clone, Serialize, Deserialize, TS, crate::EngineOwners)]
 #[serde(deny_unknown_fields)]
+#[engine_owners(api = crate)]
 pub struct SensitiveValue {
     pub token: Option<RedactionToken>,
     pub plain: Option<String>,

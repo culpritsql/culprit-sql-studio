@@ -77,6 +77,32 @@ mod telemetry_signals {
         pub parallel_workers: Option<crate::telemetry::ParallelWorkerCounts>,
     }
 
+    /// Native DocDB work; requests, operations and storage rows are different from PostgreSQL pages or SQL result rows.
+    /// Timings can overlap and must not be turned into exclusive shares of execution time.
+    #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
+    #[ts(export)]
+    #[derive(crate::EngineOwners)]
+    #[engine_owners(fixed = culprit_yugabyte_portable::ID)]
+    pub struct DocdbStatementMetrics {
+        pub read_requests: Option<f64>,
+        pub write_requests: Option<f64>,
+        pub read_operations: Option<f64>,
+        pub write_operations: Option<f64>,
+        pub rows_scanned: Option<f64>,
+        pub rows_returned: Option<f64>,
+        pub read_ms: Option<f64>,
+        pub write_ms: Option<f64>,
+        pub wait_ms: Option<f64>,
+        pub catalog_ms: Option<f64>,
+        pub retries: Option<culprit_model::Counter>,
+        pub conflict_retries: Option<culprit_model::Counter>,
+        pub read_restarts: Option<culprit_model::Counter>,
+        pub obsolete_rows_scanned: Option<f64>,
+        pub seeks: Option<f64>,
+        pub nexts: Option<f64>,
+        pub prevs: Option<f64>,
+    }
+
     /// What a statement's runs cost besides elapsed time, as far as the engine keeps it. Totals cover all its runs in the
     /// workload's window (or since its statistics began, for sources that keep running totals).
     #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
@@ -122,7 +148,7 @@ mod telemetry_signals {
         pub compile_history: Option<CompileHistory>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
-        pub docdb: Option<DocdbMetrics>,
+        pub docdb: Option<DocdbStatementMetrics>,
     }
 
     impl QueryCosts {
@@ -1030,44 +1056,11 @@ mod telemetry_signals {
         out
     }
 
-    #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-    #[serde(rename_all = "kebab-case")]
-    #[ts(export)]
-    #[derive(crate::EngineOwners)]
-    pub enum ConstraintKind {
-        ForeignKey,
-        Check,
-    }
+    pub use culprit_model::catalog::ConstraintKind;
 
-    /// A constraint the engine doesn't rely on: never checked against existing rows (SQL Server WITH NOCHECK, PostgreSQL
-    /// NOT VALID) or switched off.
-    #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-    #[ts(export)]
-    #[derive(crate::EngineOwners)]
-    pub struct ConstraintIssue {
-        pub schema: String,
-        pub table: String,
-        pub name: String,
-        pub kind: ConstraintKind,
-        /// Switched off entirely (SQL Server NOCHECK CONSTRAINT): new rows aren't checked either.
-        pub disabled: bool,
-        /// The table inherits from another (PostgreSQL legacy inheritance, not a declarative partition): the planner reads
-        /// CHECK constraints there to skip it (constraint exclusion), and only validated ones.
-        pub inheritance_child: bool,
-    }
+    pub use culprit_model::catalog::ConstraintIssue;
 
-    /// A column histogram the optimizer can use (MySQL 8 COLUMN_STATISTICS, MariaDB mysql.column_stats).
-    #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-    #[ts(export)]
-    #[derive(crate::EngineOwners)]
-    pub struct ColumnHistogram {
-        pub schema: String,
-        pub table: String,
-        pub column: String,
-        /// singleton, equi-height, JSON_HB, DOUBLE_PREC_HB…
-        pub kind: Option<String>,
-        pub buckets: Option<f64>,
-    }
+    pub use culprit_model::catalog::ColumnHistogram;
 
     /// TimescaleDB's logical hypertable and the managed chunks holding its rows. Counts and dimensions come from its
     /// information views; sizes on the owning TableStat include its chunks, including compressed storage.

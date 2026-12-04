@@ -18,8 +18,9 @@ use crate::native::metadata;
 use crate::native::metadata::Metadata;
 use crate::read::{NativeRead, ReadSession};
 use crate::rows::Row;
+use culprit_core::read_adapter::{SnapshotReader, SnapshotRecheck, SnapshotRecord, SnapshotScope, SnapshotSource};
 use culprit_core::{Error, ErrorCode, Result, telemetry::*};
-use culprit_read::{ReadBatch, SnapshotReader, SnapshotRecheck, SnapshotRecord, SnapshotScope, SnapshotSource};
+use culprit_read::ReadBatch;
 pub(crate) use recipes::{declarations, open as source, profile_selectors, profile_source};
 use snapshot_io::SnapshotIo;
 #[derive(Clone, Copy)]
@@ -314,7 +315,7 @@ fn snapshot_source_with_profile(
     connector: Connector,
     request: &CollectionRequest,
     recipe: Recipe,
-    profile: Option<culprit_read::SourceProfileGuard>,
+    profile: Option<culprit_core::read_adapter::SourceProfileGuard>,
 ) -> Result<Box<dyn TelemetrySource>> {
     let io = ReadSession::new(connector.clone(), request.budget.clone());
     let io = match &profile {
@@ -349,7 +350,7 @@ struct PostgresSnapshotReader<R = ReadSession> {
     memory_access: native::memory::Access,
     acquisition: Option<native::local_context::Context>,
     generation: Option<u64>,
-    profile: Option<culprit_read::SourceProfileGuard>,
+    profile: Option<culprit_core::read_adapter::SourceProfileGuard>,
 }
 // Opening and closing identity checks around the ordinary four-statement snapshot.
 const OWNER_BRACKETED_SNAPSHOT_QUERIES: u32 = 6;
@@ -362,7 +363,11 @@ impl<R: SnapshotIo> PostgresSnapshotReader<R> {
             _ => metadata::read(&mut self.io, &self.host, self.port).await,
         }
     }
-    fn verify_profile_native(&self, profile: &culprit_read::SourceProfileGuard, metadata: &Metadata) -> Result<()> {
+    fn verify_profile_native(
+        &self,
+        profile: &culprit_core::read_adapter::SourceProfileGuard,
+        metadata: &Metadata,
+    ) -> Result<()> {
         if metadata.version / 10_000 != 18 {
             return Err(Error::new(ErrorCode::Unsupported, culprit_core::t!("collection.unsupported")));
         }

@@ -17,7 +17,7 @@ fn counter() -> Snapshot {
     query.spread = None;
     workload.total_time_ms = query.total_time_ms;
     workload.total_executions = query.executions;
-    workload.window_hours = 1.0;
+    workload.window_hours = Some(1.0);
     snapshot
 }
 

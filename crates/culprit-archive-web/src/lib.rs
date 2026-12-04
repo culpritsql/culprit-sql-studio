@@ -16,12 +16,13 @@ use culprit_core::{
     t,
     telemetry::digest,
 };
+use culprit_evidence::reader_contract::FleetReadFailure;
 use culprit_model::plan::{WireDepth, WireShape};
 use culprit_plans::PlanDiff;
 use culprit_plans::export::{export_diff_in, export_plan_in};
 use culprit_plans::{PlanReadError, PlanScope, PlanSource};
 use culprit_portable_roster::{AnyNativePlan, ExtendedEventsBatch, PLAN_REGISTRATIONS};
-use culprit_read::{cancellation::CollectionCancellation, warehouse_fleet::FleetReadFailure};
+use culprit_read::cancellation::CollectionCancellation;
 use culprit_warehouse::{WarehouseFleetReader, WarehouseIncidentReader, evidence::EvidenceConfig};
 use serde::{Deserialize, Serialize};
 use std::{

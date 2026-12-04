@@ -604,7 +604,8 @@ fn native_terminations_keep_their_own_dates_and_never_become_workload_failure_ra
     culprit_core::facts::yugabyte::set_termination_history(&mut s, None);
     s.sources.retain(|s| s.source != culprit_core::source_id::DOCDB_TERMINATIONS);
     s.sources.push(culprit_core::SourceOutcome {
-        source: culprit_core::source_id::DOCDB_TERMINATIONS.into(),
+        source: culprit_core::coverage::SourceId::parse(culprit_core::source_id::DOCDB_TERMINATIONS)
+            .expect("a valid source identifier"),
         state: culprit_core::SourceState::Unavailable,
         reason: Some(culprit_core::LocalizedText::raw("The native view was denied")),
     });

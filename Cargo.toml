@@ -46,6 +46,7 @@ culprit-model = { path = "crates/culprit-model" }
 culprit-plans = { path = "crates/culprit-plans" }
 culprit-protocol = { path = "crates/culprit-protocol" }
 culprit-check-kit = { path = "crates/culprit-check-kit" }
+culprit-admission = { path = "crates/culprit-admission" }
 culprit-read = { path = "crates/culprit-read" }
 culprit-collector = { path = "crates/culprit-collector" }
 culprit-evidence = { path = "crates/culprit-evidence" }

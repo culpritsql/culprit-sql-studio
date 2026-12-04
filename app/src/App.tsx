@@ -206,7 +206,7 @@ function TopBar() {
                 : t("ui.app.log_title_from", { log: w.log, from: when(w.window_start).full })
           }
         >
-          {windowUnknown(w)
+          {(w.window_hours == null || windowUnknown(w))
             ? t("ui.app.log_no_timestamps", { source: workloadSource(w) })
             : t("ui.app.log_window", { source: workloadSource(w), window: windowSpan(w.window_hours) })}
         </span>

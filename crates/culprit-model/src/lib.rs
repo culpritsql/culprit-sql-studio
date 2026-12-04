@@ -1,7 +1,9 @@
 //! Portable models and shared primitives for Culprit. The ownership derive is compiled on the host.
 
 pub mod actual;
+mod auth_kind;
 pub mod capability;
+pub mod catalog;
 pub mod cloud_provider;
 pub mod connection_security;
 pub mod coverage;
@@ -12,6 +14,7 @@ pub mod engine_owners;
 pub mod error;
 pub mod error_detail;
 pub mod file_kind;
+pub mod finding;
 pub mod fix;
 pub mod format;
 pub mod i18n;
@@ -32,10 +35,12 @@ pub mod presentation;
 pub mod products;
 pub mod profile;
 pub mod redaction_token;
+pub mod resources;
 pub mod roster;
+mod secret;
 pub mod server;
 pub mod session;
-#[cfg(feature = "native-profile")]
+pub mod snapshot;
 pub mod span;
 pub mod sql;
 pub mod statement_metrics;
@@ -45,6 +50,7 @@ pub mod waits;
 pub mod wire_leaves;
 pub mod workload;
 
+pub use auth_kind::AuthKind;
 pub use capability::*;
 pub use cloud_provider::CloudProvider;
 pub use connection_security::{ConnectionSecurityMode, ConnectionSecuritySpec};
@@ -79,9 +85,10 @@ pub use products::*;
 pub use profile::*;
 pub use redaction_token::{RedactionToken, SensitiveValue};
 pub use roster::{EngineRefusal, ResolveResult, Roster, RosterBuildError, ValueAdmissionError};
+pub use secret::Secret;
 pub use server::{ResolvedServer, ServerInfo, version_at_least};
 pub use session::{SessionAction, session_number};
-#[cfg(feature = "native-profile")]
+pub use snapshot::{Environment, SnapshotBase, SnapshotBaseFields};
 pub use span::*;
 pub use statement_metrics::*;
 pub use time::{

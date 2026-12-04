@@ -9,7 +9,7 @@ fn snapshot() -> Snapshot {
     let mut s: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
     let w = s.workload.as_mut().unwrap();
     w.timeline = None;
-    w.window_hours = 24.0;
+    w.window_hours = Some(24.0);
     w.queries.truncate(2);
     for q in &mut w.queries {
         q.executions = 100.0;

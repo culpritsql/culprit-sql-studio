@@ -125,7 +125,12 @@ fn sample() -> NativeCounterSet {
     }
 }
 fn outcome(state: SourceState) -> SourceOutcome {
-    SourceOutcome { source: culprit_core::source_id::PERFORMANCE_COUNTERS.into(), state, reason: None }
+    SourceOutcome {
+        source: culprit_core::coverage::SourceId::parse(culprit_core::source_id::PERFORMANCE_COUNTERS)
+            .expect("a valid source identifier"),
+        state,
+        reason: None,
+    }
 }
 fn explain_sample(set: &NativeCounterSet) -> Result<PerformanceCounterReport> {
     explain_in(

@@ -62,7 +62,7 @@ fn snapshot(rows: Vec<ExecutionGrantObservation>) -> Snapshot {
     });
     snapshot.sources.retain(|source| source.source != "current request memory");
     snapshot.sources.push(SourceOutcome {
-        source: "current request memory".into(),
+        source: culprit_core::coverage::SourceId::parse("current request memory").expect("a valid source identifier"),
         state: SourceState::Collected,
         reason: None,
     });

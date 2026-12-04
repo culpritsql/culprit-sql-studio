@@ -129,7 +129,7 @@ fn timeline(w: &mut culprit_core::Workload, end: &str, hours: usize, time_ms: Ve
         starts,
         end: end.into(),
         time_ms,
-        executions: vec![1.0; n],
+        executions: vec![Some(1.0); n],
         unknown: None,
     });
 }

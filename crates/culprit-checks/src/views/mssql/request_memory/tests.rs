@@ -77,7 +77,11 @@ fn explain_read(
 }
 
 fn coverage(state: SourceState) -> SourceOutcome {
-    SourceOutcome { source: "current request memory".into(), state, reason: None }
+    SourceOutcome {
+        source: culprit_core::coverage::SourceId::parse("current request memory").expect("a valid source identifier"),
+        state,
+        reason: None,
+    }
 }
 
 #[test]

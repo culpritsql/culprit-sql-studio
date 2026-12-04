@@ -516,7 +516,7 @@ async fn collect_original_mode(
     .unwrap();
     let capture_directory = lease.directory().to_owned();
     let result = capture::collect(
-        &culprit_read::admission::SourceGate::default(),
+        &culprit_admission::SourceGate::default(),
         &factory,
         request,
         &capture_directory,

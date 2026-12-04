@@ -27,7 +27,8 @@ fn recorded() -> Snapshot {
         }),
     );
     snapshot.sources.push(SourceOutcome {
-        source: source_id::QUERY_COMPILATION.into(),
+        source: culprit_core::coverage::SourceId::parse(source_id::QUERY_COMPILATION)
+            .expect("a valid source identifier"),
         state: SourceState::Collected,
         reason: None,
     });
@@ -69,7 +70,7 @@ fn comparable_material_compilation_keeps_its_supported_severity_and_impact_inste
     let mut workload = template;
     workload.window_start = Some("2020-01-01T06:00:00Z".into());
     workload.window_end = Some("2020-01-01T12:00:00Z".into());
-    workload.window_hours = 6.0;
+    workload.window_hours = Some(6.0);
     let mut query = workload
         .queries
         .iter()

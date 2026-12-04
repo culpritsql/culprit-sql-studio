@@ -75,7 +75,7 @@ pub(crate) fn waits_window(snapshot: &Snapshot, access: EngineAccess) -> (Option
     let windowed = access.profile().rounds_windowed_workload_to_intervals()
         && app_queries_in(snapshot, access).any(|q| q.waits.iter().any(|w| w.wait_ms > 0.0));
     let hours = if windowed {
-        snapshot.workload.as_ref().map(|w| w.measurement_hours())
+        snapshot.workload.as_ref().and_then(|w| w.measurement_hours())
     } else {
         pressure(snapshot).and_then(|p| p.uptime_hours)
     };

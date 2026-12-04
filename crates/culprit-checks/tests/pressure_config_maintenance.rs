@@ -941,7 +941,7 @@ fn pg_stat_statements_evictions_close_only_once_the_raised_room_has_had_time_to_
     let w = s.workload.as_mut().unwrap();
     w.query_count = 22.0;
     w.window_start = Some("2023-04-17T10:00:21Z".into());
-    w.window_hours = 1_273.08 * 24.0;
+    w.window_hours = Some(1_273.08 * 24.0);
     let id = "config:pg_stat_statements.max";
 
     // Before the change: 15,397 rounds of 250 over 1,273 days, about 3,000 entries a day; 15,000 entries of new room.
@@ -989,7 +989,7 @@ fn pg_stat_statements_evictions_close_only_once_the_raised_room_has_had_time_to_
     assert!(find(&after(&s, 6).findings, id).is_none(), "six quiet days: past the room's fill, the table has room");
 
     // A table that churns fast fills new room within a day: a day is enough, as before.
-    s.workload.as_mut().unwrap().window_hours = 24.0;
+    s.workload.as_mut().unwrap().window_hours = Some(24.0);
     let f = find(&after(&s, 0).findings, id).cloned().expect("no previous scan");
     assert!(f.verify[0].starts_with("Re-scan once the change has taken effect, then a day later"), "{:?}", f.verify);
     assert!(find(&after(&s, 1).findings, id).is_none(), "a quiet day closes it when the room fills in hours");
@@ -1156,7 +1156,7 @@ fn temporary_work_verification_requires_latency_and_counter_continuity() {
     let workload = later.workload.as_mut().unwrap();
     workload.window_start = Some(reset.clone());
     workload.window_end = Some(later.taken_at.clone());
-    workload.window_hours = 24.0;
+    workload.window_hours = Some(24.0);
     workload.timeline = None;
     let query = workload.queries.iter_mut().find(|q| q.id == "9065391607317686058").unwrap();
     query.first_seen = Some(reset);

@@ -241,7 +241,7 @@ pub fn unavailable(reason: &culprit_core::i18n::Message) -> GaleraReport {
     GaleraReport {
         original: None,
         sources: vec![SourceOutcome {
-            source: MARIADB_GALERA_SOURCE.into(),
+            source: culprit_core::coverage::SourceId::parse(MARIADB_GALERA_SOURCE).expect("a valid source identifier"),
             state: SourceState::Unavailable,
             reason: Some(culprit_core::LocalizedText::new(reason.clone())),
         }],

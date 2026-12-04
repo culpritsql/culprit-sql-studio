@@ -1,10 +1,10 @@
 //! Shared owned-loopback admission and actual collector receipts; fixture-specific writers live elsewhere.
 use super::Factory;
+use culprit_admission::SourceGate;
 use culprit_collector::capture::collect;
 use culprit_collector::capture::collect_once;
 use culprit_collector::outbox::Outbox;
 use culprit_core::{ConnectionSpec, Provider, telemetry::*};
-use culprit_read::admission::SourceGate;
 use culprit_read::cancellation::CollectionCancellation;
 
 pub(super) use crate::native_test_support::{owner, specification};

@@ -317,7 +317,7 @@ async fn alternate_writer_callers_share_request_validation_before_creating_initi
     let error = ObservationWriter::create(
         output.clone(),
         unrelated,
-        culprit_read::admission::observation_identity().unwrap(),
+        culprit_admission::observation_identity().unwrap(),
         Some(owner),
         None,
     )

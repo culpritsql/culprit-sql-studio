@@ -125,7 +125,7 @@ fn source_outcomes_and_native_context_use_existing_snapshot_privacy_policy() {
     read.context =
         Some(ObservationReadContext::Native { context: Box::new(NativeReadContext::from_snapshot(&source).unwrap()) });
     snapshot.sources.push(SourceOutcome {
-        source: "private-source-canary".into(),
+        source: crate::coverage::SourceId::parse("private-source-canary").expect("a valid source identifier"),
         state: SourceState::Collected,
         reason: None,
     });

@@ -158,7 +158,7 @@ function WaitsContents({ report, initialTab, initialCategory, onClose }: WaitsPa
               <HealthTab report={report} pressure={report.snapshot.pressure ?? null} resources={report.snapshot.resources} engineLabel={engine} engine={report.snapshot.server.engine} />
               <CloudLimits
                 connection={connection}
-                windowMinutes={windowMinutes ?? report.snapshot.options?.window_minutes ?? 7 * 1440}
+                windowMinutes={windowMinutes ?? report.snapshot.scan_request?.window_minutes ?? 7 * 1440}
                 onCompare={(from, to) => {
                   onClose();
                   setState({ changes: changeRequest({ recent_start: new Date(from).toISOString(), recent_end: new Date(to).toISOString() }) });

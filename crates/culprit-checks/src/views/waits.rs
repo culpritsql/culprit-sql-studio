@@ -172,7 +172,7 @@ fn scope_and_source(snapshot: &Snapshot, profile: &culprit_core::Profile) -> (Wa
     let attributed = app_queries_with_profile(snapshot, profile).any(|q| q.waits.iter().any(|w| w.wait_ms > 0.0));
     let period = WaitPolicyPeriod {
         server: profile.server_policy(&snapshot.server),
-        workload_hours: snapshot.workload.as_ref().map(|workload| workload.measurement_hours()),
+        workload_hours: snapshot.workload.as_ref().and_then(|workload| workload.measurement_hours()),
         uptime_hours: snapshot.pressure.as_ref().and_then(|pressure| pressure.uptime_hours),
     };
     profile.wait_report_scope_and_source(period, attributed)
@@ -408,7 +408,7 @@ mod tests {
         assert_eq!(activity.categories[0].events[0].node.as_deref(), Some("recorded-node"));
         assert_eq!(activity.categories[0].queries[0].share_of_category, 1.0);
         let workload = snapshot.workload.as_mut().unwrap();
-        workload.window_hours = 9_000.0;
+        workload.window_hours = Some(9_000.0);
         workload.total_time_ms *= 100_000.0;
         for q in &mut workload.queries {
             q.executions *= 100_000.0;

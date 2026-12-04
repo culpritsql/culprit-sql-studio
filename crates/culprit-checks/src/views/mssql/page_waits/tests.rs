@@ -84,7 +84,11 @@ pub(crate) fn observation(session: &str, kind: WaitResourceKind) -> PageWaitObse
     row
 }
 fn source(state: SourceState) -> SourceOutcome {
-    SourceOutcome { source: "native page observations".into(), state, reason: None }
+    SourceOutcome {
+        source: culprit_core::coverage::SourceId::parse("native page observations").expect("a valid source identifier"),
+        state,
+        reason: None,
+    }
 }
 
 #[test]

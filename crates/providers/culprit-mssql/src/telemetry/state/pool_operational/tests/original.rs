@@ -1,10 +1,11 @@
 //! The real canonical writer/reopen path, over the same scripted NativeRead. This is not native cost qualification.
 use super::*;
+use culprit_admission::SourceGate;
 use culprit_collector::{
     capture::{self, SourceFactory},
     outbox::{CompletedCaptureBudget, Outbox},
 };
-use culprit_read::{admission::SourceGate, cancellation::CollectionCancellation};
+use culprit_read::cancellation::CollectionCancellation;
 use std::sync::Mutex;
 struct Factory(Mutex<Option<StateSource<FakeRead>>>);
 #[async_trait::async_trait]

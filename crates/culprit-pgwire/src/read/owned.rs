@@ -17,7 +17,7 @@ pub(super) struct ReadRequest {
     pub byte_limit: usize,
     pub timeout: Duration,
     pub dispatch: ReadDispatch,
-    pub profile: Option<culprit_read::SourceProfileGuard>,
+    pub profile: Option<culprit_core::read_adapter::SourceProfileGuard>,
 }
 pub(super) struct ReadTask {
     pub client: Client,

@@ -38,27 +38,27 @@ pub(crate) async fn attach(client: &Client, owner: &Identity, window: &Window, w
     params.extend([("width_us", (width * 1_000_000).to_string()), ("families", format!("[{ids}]"))]);
     let rows: Vec<Bucket> = client.rows(queries::TIMELINE, params).await?;
     let mut timeline = Timeline {
-        source: TimelineSource::ClickHouseLog,
+        source: TimelineSource::TerminalQueryLog,
         starts: (0..count).map(|i| instant(window.start + TimeDelta::seconds(width * i as i64))).collect(),
         end: instant(window.end),
-        time_ms: vec![0.0; count],
-        executions: vec![0.0; count],
+        time_ms: vec![Some(0.0); count],
+        executions: vec![Some(0.0); count],
         unknown: None,
     };
     for row in rows {
         if row.node != owner.node || row.bucket >= count || row.executions == 0 {
             return Err(invalid_response());
         }
-        timeline.time_ms[row.bucket] += row.elapsed_ms as f64;
-        timeline.executions[row.bucket] += row.executions as f64;
+        *timeline.time_ms[row.bucket].get_or_insert(0.0) += row.elapsed_ms as f64;
+        *timeline.executions[row.bucket].get_or_insert(0.0) += row.executions as f64;
         if !row.family.is_empty() {
             let trend = trends.get_mut(&row.family).ok_or_else(invalid_response)?;
             trend.time_ms[row.bucket] = Some(row.elapsed_ms as f64);
             trend.executions[row.bucket] = Some(row.executions as f64);
         }
     }
-    if timeline.time_ms.iter().sum::<f64>() != workload.total_time_ms
-        || timeline.executions.iter().sum::<f64>() != workload.total_executions
+    if timeline.time_ms.iter().flatten().sum::<f64>() != workload.total_time_ms
+        || timeline.executions.iter().flatten().sum::<f64>() != workload.total_executions
         || workload.queries.iter().take(MAX_FAMILIES).any(|query| {
             !trends.get(&query.id).is_some_and(|trend| {
                 trend.time_ms.iter().flatten().sum::<f64>() == query.total_time_ms
@@ -71,7 +71,7 @@ pub(crate) async fn attach(client: &Client, owner: &Identity, window: &Window, w
             culprit_core::message!("provider.clickhouse.window_changed"),
         ));
     }
-    timeline.unknown = Some(timeline.executions.iter().map(|n| *n == 0.0).collect());
+    timeline.unknown = Some(timeline.executions.iter().map(|n| *n == Some(0.0)).collect());
     for query in &mut workload.queries {
         query.trend = trends.remove(&query.id);
     }

@@ -7,6 +7,7 @@ pub use crate::plan_leaves::Period;
 /// Execution-weighted totals. An unmeasured component is null, including after merging partial intervals.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, crate::EngineOwners)]
 #[serde(deny_unknown_fields)]
+#[engine_owners(api = crate)]
 pub struct PeriodStats {
     pub executions: Option<f64>,
     pub total_ms: Option<f64>,

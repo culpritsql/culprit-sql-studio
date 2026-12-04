@@ -760,7 +760,7 @@ fn large_rows_need_live_large_rows() {
 #[test]
 fn a_scan_of_the_in_row_pages_is_not_a_whole_row_read() {
     let mut s = tickets("mssql-demo");
-    s.workload.as_mut().unwrap().window_hours = 24.0;
+    s.workload.as_mut().unwrap().window_hours = Some(24.0);
     let q = heaviest(&mut s);
     q.text = "SELECT count(*) FROM shop.support_tickets WHERE status = @P1".into();
     q.plan = None;
@@ -1089,7 +1089,7 @@ fn old_mysql_failures_are_history_and_nowait_is_not_a_failure() {
 fn a_short_lock_incident_in_a_quiet_database_is_not_high() {
     let lock = |window_hours: f64| {
         let mut s = fixture("mysql-demo");
-        s.workload.as_mut().unwrap().window_hours = window_hours;
+        s.workload.as_mut().unwrap().window_hours = Some(window_hours);
         let q = heaviest(&mut s);
         q.text = "UPDATE `stock` SET `qty` = `qty` - ? WHERE `sku` = ?".into();
         q.executions = 4.0;
@@ -1424,7 +1424,7 @@ fn updates_to_a_table_without_indexes_rewrite_no_index() {
 /// statements wrote) for `rows` rows, in the `hours` since its statistics were reset.
 fn wal(bytes: f64, rows: f64, hours: f64) -> Snapshot {
     let mut s = fixture("postgres-demo");
-    s.workload.as_mut().unwrap().window_hours = hours;
+    s.workload.as_mut().unwrap().window_hours = Some(hours);
     let q = heaviest(&mut s);
     q.text = "INSERT INTO events (kind, payload) VALUES ($1, $2)".into();
     q.plan = None;

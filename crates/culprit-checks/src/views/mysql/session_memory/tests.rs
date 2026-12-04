@@ -25,7 +25,11 @@ fn observation(id: &str) -> SessionMemoryObservation {
 }
 
 fn coverage(state: SourceState) -> SourceOutcome {
-    SourceOutcome { source: "session memory".into(), state, reason: None }
+    SourceOutcome {
+        source: culprit_core::coverage::SourceId::parse("session memory").expect("a valid source identifier"),
+        state,
+        reason: None,
+    }
 }
 
 #[test]

@@ -41,6 +41,7 @@ pub enum SignalScope {
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct WaitStat {
     pub mechanism: Option<WaitMechanism>,
     /// A source's unclassified wait remains unknown, even when it has a measured duration.
@@ -54,6 +55,7 @@ pub struct WaitStat {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[serde(rename_all = "kebab-case")]
 #[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub enum WaitClass {
     Cpu,
     Workers,
@@ -137,6 +139,7 @@ impl WaitClass {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[serde(rename_all = "kebab-case")]
 #[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub enum LogRateGovernanceReason {
     PageServerLogApply,
     ReplicaLogApply,
@@ -173,6 +176,7 @@ impl LogRateGovernanceReason {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[serde(tag = "kind", content = "reason", rename_all = "kebab-case")]
 #[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub enum WaitMechanism {
     LogRateGovernance(LogRateGovernanceReason),
     /// A native wait for result transfer to the client. It does not identify a client or transport fault.
@@ -197,6 +201,7 @@ impl WaitMechanism {
 /// Qualification of query wait classes, independent of their positive observed totals. A source can measure only
 /// some classes; an enabled, completely read I/O source does not establish zero lock waiting.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct QueryWaitCoverage {
     pub classes: Vec<WaitClass>,
     pub complete: bool,
@@ -212,6 +217,7 @@ impl QueryWaitCoverage {
 
 /// One query's part in a wait category.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct WaitQuery {
     pub id: String,
     /// The statement on one line, shortened.
@@ -228,6 +234,7 @@ pub struct WaitQuery {
 /// An independently typed native mechanism subtotal. The containing report owns its original measurement period;
 /// a historical counter does not identify a current named component or a current application incident.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct WaitMechanismSummary {
     pub mechanism: WaitMechanism,
     pub label: String,
@@ -237,6 +244,7 @@ pub struct WaitMechanismSummary {
 
 /// One category of waiting, explained in plain words.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct WaitCategory {
     pub mechanisms: Vec<WaitMechanismSummary>,
     /// Stable analytical key from [`WaitClass::key`].
@@ -260,6 +268,7 @@ pub struct WaitCategory {
 /// Recorded waits or sampled activity, with the source's own period. Activity observations have no measured
 /// millisecond total; their weights must not be interpreted as query elapsed time or CPU utilization.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct WaitsReport {
     pub engine: EngineId,
     pub scope: WaitScope,
@@ -278,13 +287,14 @@ pub struct WaitsReport {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct ActivityPeriod {
     pub source: crate::LocalizedText,
     pub requested_start: String,
     pub requested_end: String,
     pub first_sample: Option<String>,
     pub last_sample: Option<String>,
-    pub scope: crate::CounterScope,
+    pub scope: crate::workload::CounterScope,
     pub nodes: Vec<String>,
     pub observations: f64,
     pub weighted_observations: f64,
@@ -294,12 +304,14 @@ pub struct ActivityPeriod {
 
 /// Aggregated native task observations, kept apart from measured wait durations and statement lifetime totals.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct ActivityHistory {
     pub period: ActivityPeriod,
     pub events: Vec<ActivityEvent>,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct ActivityEvent {
     pub category: String,
     pub component: String,
@@ -314,12 +326,14 @@ pub struct ActivityEvent {
 
 /// Sample shares, never shares of a statement's elapsed time. Queries may span several concurrent native components.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct ActivityReport {
     pub period: ActivityPeriod,
     pub categories: Vec<ActivityCategory>,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct ActivityCategory {
     pub key: String,
     pub label: String,
@@ -331,6 +345,7 @@ pub struct ActivityCategory {
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct ActivityQuery {
     pub id: String,
     pub text: Option<String>,
@@ -341,6 +356,7 @@ pub struct ActivityQuery {
 
 /// A short "right now" sample: the difference between two readings, or sessions sampled every second.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct WaitSample {
     pub engine: EngineId,
     pub taken_at: String,

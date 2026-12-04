@@ -16,7 +16,7 @@ type MysqlFkGroup<'a> = BTreeMap<(String, String), Vec<(u32, usize, &'a NativeCa
 type MysqlIndexGroup<'a> = BTreeMap<(String, String), Vec<(u32, usize, &'a NativeCatalogCounters)>>;
 
 impl CatalogContext {
-    pub(super) fn set_canonical_source(&mut self, source_name: &str, empty: bool, partial: bool) {
+    pub(super) fn set_canonical_source(&mut self, source_name: &'static str, empty: bool, partial: bool) {
         let state = if partial {
             SourceState::Partial
         } else if empty {
@@ -30,7 +30,11 @@ impl CatalogContext {
             existing.state = state;
             existing.reason = reason;
         } else {
-            self.upsert_sources.push(SourceOutcome { source: source_name.into(), state, reason });
+            self.upsert_sources.push(SourceOutcome {
+                source: culprit_core::coverage::SourceId::parse(source_name).expect("a registered catalog source"),
+                state,
+                reason,
+            });
         }
     }
 

@@ -42,6 +42,22 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
     SessionAction SessionIdFormat IndexState MaintenanceKind PartitionTail ConstraintValidation
     CleanupEvidence StatisticsFreshness EvidencePresentation Refusal Connect WaitSampling PlanningStep
     WriteLog ReadUnit WriteRows StatementMetrics Fix MeasurementScope WaitScope SignalScope FileKind
+    CollectorNote SourceOutcome SourceState StateSourceCoverage ActivityKey BaselinePurpose BaselineReference
+    CaptureIdentity CaptureRevision ConfiguredConnectionIdentity DatabaseIdentity DatabaseLocation NativeActivityIdentity
+    NativeIdentity NativePlanIdentity NativeQueryIdentity ScanReference SharedResourceIdentity SharedResourceKind
+    CheckId ConnectionName FindingId MetricKey SourceId StoreKind Comparison ComparisonReason MeasurementContext
+    MeasurementPeriod MeasurementSource ObservationWindow ResetMarker SourceContinuity TelemetryInterval WorkloadKind
+    Counter AuthKind Environment ScanRequestSummary PopulationIntent RedactionToken SensitiveValue
+    StatisticsInfo ColumnInfo ForeignKey MissingIndex Setting QueryFamily ConstraintIssue ColumnHistogram
+    ConstraintKind RequestEvidence NodeProgress NodeState Timeline TimelineSource QueryTrend Spread
+    StatementCost StatementActivity CounterSet CounterScope PlanHistoryKind
+""".split())
+
+PROTOCOL = frozenset(name + ".ts" for name in """
+    protocol/CapturedRead protocol/CollectionDescription protocol/Sample protocol/ObservationFrame protocol/Dataset
+    protocol/Selection protocol/CollectionRequest protocol/CollectionRead protocol/SourceCompletion
+    CollectionBudget TelemetryStream TelemetrySemantics ConnectionTestKind SourceAdmissionRoute
+    CollectionAdmissionRecord CollectionAdmissionStatus
 """.split())
 
 
@@ -58,7 +74,7 @@ def files_in(directory):
 
 
 def binding_owners(paths):
-    owned = {"roster": ROSTER, "model": MODEL, "plans": PLANS, **NATIVE_PLAN}
+    owned = {"roster": ROSTER, "model": MODEL, "protocol": PROTOCOL, "plans": PLANS, **NATIVE_PLAN}
     claimed = set()
     for owner, names in owned.items():
         if duplicate := claimed & names:
@@ -74,7 +90,7 @@ def staged_bindings(reference, stages):
     for index, first in enumerate(roots):
         if any(first.is_relative_to(second) or second.is_relative_to(first) for second in roots[index + 1:]):
             raise ValueError("the reference and all export directories must be disjoint")
-    paths = files_in(reference) | ROSTER | PLAN_MODEL | PLANS | set().union(*NATIVE_PLAN.values())
+    paths = files_in(reference) | ROSTER | MODEL | PROTOCOL | PLANS | set().union(*NATIVE_PLAN.values())
     result = {}
     ownership = binding_owners(paths)
     for owner, required in ownership.items():
@@ -86,6 +102,8 @@ def staged_bindings(reference, stages):
         references = set()
         if owner == "core":
             references = set().union(*(names for writer, names in ownership.items() if writer != owner))
+        elif owner == "protocol":
+            references = MODEL
         elif owner in NATIVE_PLAN or owner == "plans":
             references = MODEL | ROSTER
         known_shadows = {name for name in references if name.endswith(".ts")}
@@ -98,7 +116,7 @@ def staged_bindings(reference, stages):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--reference", type=Path, default=ROOT / "app/src/gen")
-    owners = ("core", "model", "plans", "roster", *NATIVE_PLAN)
+    owners = ("core", "model", "protocol", "plans", "roster", *NATIVE_PLAN)
     for owner in owners:
         parser.add_argument(f"--{owner}", type=Path, required=True)
     mode = parser.add_mutually_exclusive_group(required=True)

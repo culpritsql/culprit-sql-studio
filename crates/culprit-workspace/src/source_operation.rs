@@ -1,10 +1,10 @@
 //! Workspace-wide native ownership, shared by scans and the capture controller.
 use crate::{connection::Connections, store::Paths};
+use culprit_admission::{SourceAdmission, SourcePermit};
 use culprit_core::{
     ProviderCall, ProviderOperationObservation, ProviderReadDisposition, Result, Roster,
     telemetry::{CollectionStop, SourceAdmissionRoute, SourceShutdown},
 };
-use culprit_read::admission::{SourceAdmission, SourcePermit};
 
 pub(crate) struct SourceOperation<'a> {
     // Retire the native permit before releasing the durable owner on cancellation.
@@ -175,7 +175,7 @@ impl<'a> Connections<'a> {
         }
         let id = match observation.observation_id() {
             Some(id) => id,
-            None => culprit_read::admission::observation_identity()?.observation_id,
+            None => culprit_admission::observation_identity()?.observation_id,
         };
         journal.started(id, route.clone()).await?;
         // A start record is internal bookkeeping. A queued journal write can settle after

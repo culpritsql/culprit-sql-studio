@@ -107,7 +107,10 @@ fn duplicate_positions_or_contradictory_source_cannot_become_an_explanation() {
     for state in [SourceState::Empty, SourceState::Unavailable, SourceState::NotApplicable] {
         assert!(explain(&evidence, Some(&source(&evidence, state))).is_err());
     }
-    let mismatch = SourceOutcome { source: "different-source".into(), ..source(&evidence, SourceState::Collected) };
+    let mismatch = SourceOutcome {
+        source: culprit_core::coverage::SourceId::parse("different-source").expect("a valid source identifier"),
+        ..source(&evidence, SourceState::Collected)
+    };
     assert!(explain(&evidence, Some(&mismatch)).is_err());
     if let EngineFact::Mysql(MysqlFact::ErrorLog(snap)) = &mut evidence {
         snap.observations.push(snap.observations[0].clone());

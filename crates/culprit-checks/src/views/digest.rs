@@ -468,7 +468,7 @@ fn day_over_day(w: &Workload) -> Option<DigestDay> {
             if t.is_unknown(i) {
                 return None;
             }
-            total += t.time_ms.get(i).copied().unwrap_or(0.0) * overlap / width;
+            total += t.time_ms.get(i).copied().flatten().unwrap_or_default() * overlap / width;
         }
         Some(total)
     };
@@ -624,7 +624,7 @@ mod tests {
             starts: (first..60).map(at).collect(),
             end: at(60),
             time_ms: (first..60).map(|h| ms(60 - h)).collect(),
-            executions: vec![0.0; hours],
+            executions: vec![Some(0.0); hours],
             unknown: None,
         });
         w

@@ -5,8 +5,8 @@ use crate::{
     read::{OwnedRead, ReadSession, confirmed_result},
     sources,
 };
+use culprit_core::read_adapter::{FrozenObservation, FrozenSource, ObservationReader};
 use culprit_core::{Coverage, Result, Snapshot, SourceState, telemetry::*};
-use culprit_read::{FrozenObservation, FrozenSource, ObservationReader};
 use std::sync::Arc;
 
 // At most seven native owner setup statements, three five-dispatch native contexts

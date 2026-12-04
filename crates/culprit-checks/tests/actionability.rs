@@ -364,7 +364,7 @@ fn an_old_index_request_is_context_even_when_its_query_still_runs() {
         }];
         let w = s.workload.as_mut().unwrap();
         w.windowed = true;
-        w.window_hours = hours;
+        w.window_hours = Some(hours);
         w.window_end = Some(s.taken_at.clone());
         w.timeline = None;
         w.queries.truncate(1);
@@ -481,7 +481,7 @@ fn query_lock_evidence_does_not_inherit_lifetime_wait_totals() {
     let table = format!("{}.{}", index.schema, index.table);
     let w = s.workload.as_mut().unwrap();
     w.windowed = true;
-    w.window_hours = 2.0;
+    w.window_hours = Some(2.0);
     w.timeline = None;
     w.queries.truncate(1);
     let q = &mut w.queries[0];

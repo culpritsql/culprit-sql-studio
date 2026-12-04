@@ -101,7 +101,7 @@ fn memory_waits_need_an_amount_not_only_a_share() {
 
     // Twenty minutes an hour, a quarter of all waiting, in Query Store's window: a real queue.
     let mut s = fixture("mssql-demo.json");
-    let hours = s.workload.as_ref().unwrap().window_hours;
+    let hours = s.workload.as_ref().unwrap().window_hours.unwrap();
     let other: f64 = s.waits.iter().filter(|w| w.category != "Memory").map(|w| w.wait_ms).sum();
     let planted = (20.0 * MINUTE_MS * hours).max(other / 3.0);
     s.waits.retain(|w| w.category != "Memory");
@@ -493,7 +493,7 @@ fn row_lock_waits_are_graded_on_time_and_said_to_be_server_wide() {
 fn measured_zero_query_waits_do_not_shorten_the_clock_of_server_memory_waits() {
     let mut s = crate::waits::snapshot_with(culprit_core::engine_ids::MSSQL);
     s.pressure.get_or_insert_default().uptime_hours = Some(100.0);
-    s.workload.as_mut().unwrap().window_hours = 1.0;
+    s.workload.as_mut().unwrap().window_hours = Some(1.0);
     s.workload.as_mut().unwrap().queries[0].waits = vec![culprit_core::WaitStat {
         mechanism: None,
         category: "Lock".into(),

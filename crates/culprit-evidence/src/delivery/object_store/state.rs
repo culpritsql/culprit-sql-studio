@@ -63,7 +63,7 @@ impl Root {
     pub fn new(contract: Contract) -> Result<Self> {
         contract.validate()?;
         let store_id = digest(
-            &serde_json::to_vec(&(&contract, culprit_read::durable_fs::random_id()?))
+            &serde_json::to_vec(&(&contract, culprit_admission::durable_fs::random_id()?))
                 .map_err(|_| locate_error!(integrity()))?,
         );
         Ok(Self {

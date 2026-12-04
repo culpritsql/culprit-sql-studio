@@ -144,7 +144,7 @@ async fn query_store_records_incomplete_statement_buckets_with_the_available_tot
             note.collector == crate::sources::QUERY_STORE.name && note.message.source() == Some(&reason)
         })
     );
-    assert_eq!(result.workload.timeline.unwrap().time_ms, [4.0]);
+    assert_eq!(result.workload.timeline.unwrap().time_ms, [Some(4.0)]);
     let trend = result.workload.queries[0].trend.as_ref().unwrap();
     assert_eq!(trend.time_ms, [None]);
     assert_eq!(trend.executions, [Some(2.0)]);
@@ -184,7 +184,7 @@ async fn original_runtime_identity_authorizes_definition_plan_and_same_populatio
     let database = result.database.as_ref().expect("the same Query Store reader observed the database identity");
     assert_eq!(database.database, "culprit_demo");
     assert_eq!(database.identity("saved-alias.invalid", 1433).incarnation.as_deref(), Some("logical-database-guid"));
-    assert_eq!(result.workload.window_hours, 1.0);
+    assert_eq!(result.workload.window_hours, Some(1.0));
     assert_eq!(result.workload.window_end.as_deref(), Some("2020-01-01T07:00:00Z"));
     assert_eq!(reader.queries(), 11, "outcomes and log volume require no later runtime read");
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);

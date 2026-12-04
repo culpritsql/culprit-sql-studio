@@ -147,16 +147,7 @@ pub struct LoggedFailure {
     pub last_at: Option<String>,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct RequestEvidence {
-    /// Counts describe the bounded set of request identifiers actually present in the log.
-    pub requests: u32,
-    pub repeated_requests: u32,
-    pub most_calls: u32,
-    pub sample_truncated: bool,
-}
+pub use culprit_model::workload::RequestEvidence;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]

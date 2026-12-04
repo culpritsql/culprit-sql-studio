@@ -32,7 +32,7 @@ fn batch() -> PopulationSnapshots {
     workload.population_catalog = Some(catalog.clone());
     workload.window_start = Some("2026-10-11T11:00:00Z".into());
     workload.window_end = Some("2026-10-11T12:00:00Z".into());
-    workload.window_hours = 1.0;
+    workload.window_hours = Some(1.0);
     let populations = catalog
         .populations
         .iter()

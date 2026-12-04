@@ -214,7 +214,8 @@ fn ordinary_snapshot_rows_have_no_invented_native_read_interval_and_sharing_with
     snapshot.pressure = Some(Pressure { resource_counters: Some(vec![sample(0)]), ..Default::default() });
     snapshot.sources.retain(|source| source.source != culprit_core::source_id::SCHEDULERS);
     snapshot.sources.push(SourceOutcome {
-        source: culprit_core::source_id::SCHEDULERS.into(),
+        source: culprit_core::coverage::SourceId::parse(culprit_core::source_id::SCHEDULERS)
+            .expect("a valid source identifier"),
         state: SourceState::Collected,
         reason: None,
     });

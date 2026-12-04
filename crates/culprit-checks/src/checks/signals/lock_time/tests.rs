@@ -21,7 +21,7 @@ fn capture(recorded_ms: f64) -> Snapshot {
     workload.queries = vec![query];
     workload.total_time_ms = 10_000.0;
     workload.total_executions = 2.0;
-    workload.window_hours = 24.0;
+    workload.window_hours = Some(24.0);
     workload.window_start = Some("2026-11-12T00:00:00Z".into());
     workload.window_end = Some(snapshot.taken_at.clone());
     workload.timeline = None;
@@ -150,7 +150,7 @@ fn unknown_or_short_native_period_cannot_promote_a_large_wait_total() {
         let workload = snapshot.workload.as_mut().unwrap();
         workload.window_start = None;
         workload.window_end = None;
-        workload.window_hours = hours;
+        workload.window_hours = Some(hours);
         assert_eq!(lock_waits_in(&snapshot, access, plans)[0].severity, Severity::Low);
         assert!(lock_waits_in(&snapshot, access, plans)[0].no_rate);
     }
@@ -166,7 +166,7 @@ fn recent_execution_cadence_cannot_turn_lifetime_lock_totals_into_current_wait_r
     workload.kind = Some(culprit_core::WorkloadKind::PerformanceSchema);
     workload.windowed = false;
     workload.window_start = Some("2026-11-03T00:00:00Z".into());
-    workload.window_hours = 240.0;
+    workload.window_hours = Some(240.0);
     let query = &mut workload.queries[0];
     query.executions = 2_000.0;
     query.trend = Some(culprit_core::QueryTrend {
@@ -177,8 +177,8 @@ fn recent_execution_cadence_cannot_turn_lifetime_lock_totals_into_current_wait_r
         source: TimelineSource::Scans,
         starts: vec!["2026-11-12T00:00:00Z".into(), "2026-11-12T12:00:00Z".into()],
         end: "2026-11-13T00:00:00Z".into(),
-        time_ms: vec![1000.0, 1000.0],
-        executions: vec![500.0, 500.0],
+        time_ms: vec![Some(1000.0), Some(1000.0)],
+        executions: vec![Some(500.0), Some(500.0)],
         unknown: None,
     });
     let query = &workload.queries[0];

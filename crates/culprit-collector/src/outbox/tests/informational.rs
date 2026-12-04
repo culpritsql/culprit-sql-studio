@@ -82,7 +82,7 @@ async fn collect_into(
     let directory = lease.directory().to_owned();
     let identity = lease.identity().clone();
     let manifest = collect(
-        &culprit_read::admission::SourceGate::default(),
+        &culprit_admission::SourceGate::default(),
         &factory,
         request,
         &directory,

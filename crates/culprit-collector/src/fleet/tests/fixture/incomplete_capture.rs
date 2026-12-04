@@ -3,7 +3,7 @@ use crate::{
     capture::{SourceFactory, collect_diagnosed},
     health::CollectorHealth,
 };
-use culprit_read::admission::SourceGate;
+use culprit_admission::SourceGate;
 use std::path::PathBuf;
 
 #[derive(Clone, Copy)]

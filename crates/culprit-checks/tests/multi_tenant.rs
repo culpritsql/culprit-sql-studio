@@ -66,7 +66,7 @@ fn advice_about_a_query_that_stopped_running_is_marked_inactive() {
     let mut s = quiet;
     s.tuning = tuning;
     let w = s.workload.as_mut().unwrap();
-    w.window_hours += 48.0;
+    w.window_hours = w.window_hours.map(|hours| hours + 48.0);
     w.queries[0].first_seen = Some("2026-10-09T07:30:00Z".into());
     w.queries[0].last_seen = Some("2026-10-10T08:00:00Z".into());
     let report = {

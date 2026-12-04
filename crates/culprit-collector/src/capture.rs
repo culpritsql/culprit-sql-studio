@@ -3,6 +3,7 @@ use culprit_core::locate_error;
 use culprit_read::cancellation::CollectionCancellation;
 mod writer;
 use crate::outbox::CaptureLease;
+use culprit_admission::SourceGate;
 use culprit_core::{
     Error, Result,
     error::ErrorDiagnostic,
@@ -12,7 +13,6 @@ use culprit_core::{
         TelemetryStream,
     },
 };
-use culprit_read::admission::SourceGate;
 use std::{collections::HashSet, path::Path, time::Duration};
 use tokio::time::Instant;
 use writer::ObservationWriter;
@@ -120,7 +120,7 @@ pub async fn collect_once(
     output: &Path,
     cancellation: &CollectionCancellation,
 ) -> Result<CollectionManifest> {
-    let capture = culprit_read::admission::observation_identity()?;
+    let capture = culprit_admission::observation_identity()?;
     collect(admission, factory, request, output, capture, cancellation, None).await
 }
 

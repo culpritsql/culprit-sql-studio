@@ -34,7 +34,8 @@ fn snapshot(files: Vec<FileIo>) -> Snapshot {
     snapshot.pressure.get_or_insert_default().files = files;
     snapshot.sources.retain(|source| !culprit_core::same_source(&source.source, culprit_core::source_id::FILE_LATENCY));
     snapshot.sources.push(SourceOutcome {
-        source: culprit_core::source_id::FILE_LATENCY.into(),
+        source: culprit_core::coverage::SourceId::parse(culprit_core::source_id::FILE_LATENCY)
+            .expect("a valid source identifier"),
         state: SourceState::Collected,
         reason: None,
     });

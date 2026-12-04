@@ -137,7 +137,8 @@ impl CatalogContext {
             .any(|source| matches!(source.source.as_str(), source_id::FOREIGN_KEYS | source_id::CHECK_CONSTRAINTS));
         if any {
             self.sources.push(SourceOutcome {
-                source: source_id::CONSTRAINTS.into(),
+                source: culprit_core::coverage::SourceId::parse(source_id::CONSTRAINTS)
+                    .expect("a valid source identifier"),
                 state: if !assessed {
                     SourceState::Partial
                 } else if self.constraints.is_empty() {

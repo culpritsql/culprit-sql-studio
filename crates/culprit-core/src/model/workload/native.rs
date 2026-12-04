@@ -2,10 +2,10 @@ use std::collections::BTreeMap;
 
 use crate::plan::AnyNativePlan;
 use crate::runtime_population::RuntimePopulationProperties;
-use crate::signals::{CompileHistory, DocdbMetrics};
+use crate::signals::{CompileHistory, DocdbStatementMetrics};
 use crate::telemetry::{ClickHouseQueryResources, PageServerReadSummary};
 
-use super::Workload;
+use culprit_model::workload::Workload;
 
 /// Native evidence for the workload, keyed by its original position in the portable snapshot.
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize, crate::EngineOwners)]
@@ -19,10 +19,18 @@ pub struct WorkloadNative {
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize, crate::EngineOwners)]
 #[serde(deny_unknown_fields)]
 pub struct QueryNative {
-    pub direct_plan: Option<AnyNativePlan>,
-    pub history_plan: Option<AnyNativePlan>,
+    pub direct_plan: Option<PlanAttachment>,
+    pub history_plan: Option<PlanAttachment>,
     pub costs: Option<QueryCostsNative>,
     pub variant_page_server_reads: BTreeMap<usize, Box<PageServerReadSummary>>,
+}
+
+/// A native companion cannot be swapped between the captured plan slots of a query.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize, crate::EngineOwners)]
+#[serde(deny_unknown_fields)]
+pub struct PlanAttachment {
+    pub plan_id: String,
+    pub facts: AnyNativePlan,
 }
 
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize, crate::EngineOwners)]
@@ -30,7 +38,7 @@ pub struct QueryNative {
 pub struct QueryCostsNative {
     pub compile_history: Option<CompileHistory>,
     pub clickhouse: Option<Box<ClickHouseQueryResources>>,
-    pub docdb: Option<DocdbMetrics>,
+    pub docdb: Option<DocdbStatementMetrics>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,13 +56,21 @@ impl WorkloadNative {
         slot: WorkloadPlanSlot,
     ) -> crate::Result<Option<crate::Plan>> {
         let row = workload.queries.get(query).ok_or_else(invalid_slot)?;
-        let plan = match slot {
-            WorkloadPlanSlot::Direct => row.plan.as_ref(),
-            WorkloadPlanSlot::History => row.plan_history.as_ref().and_then(|history| history.captured_plan.as_ref()),
+        let (plan, id) = match slot {
+            WorkloadPlanSlot::Direct => (row.plan.as_ref(), row.plan_id.as_deref()),
+            WorkloadPlanSlot::History => row
+                .plan_history
+                .as_ref()
+                .map_or((None, None), |history| (history.captured_plan.as_ref(), history.captured_plan_id.as_deref())),
         };
         let attached = self.queries.get(&query).and_then(|row| row.plan(slot));
-        match (plan, attached) {
-            (Some(portable), attachment) => crate::Plan::from_parts(portable.clone(), attachment.cloned()).map(Some),
+        let native = match attached {
+            Some(attached) if Some(attached.plan_id.as_str()) == id => Some(attached.facts.clone()),
+            Some(_) => return Err(invalid_slot()),
+            None => None,
+        };
+        match (plan, native) {
+            (Some(portable), native) => crate::Plan::from_parts(portable.clone(), native).map(Some),
             (None, None) => Ok(None),
             (None, Some(_)) => Err(invalid_slot()),
         }
@@ -72,7 +88,9 @@ impl WorkloadNative {
         }
         for (&position, native) in &self.queries {
             let row = workload.queries.get(position).ok_or_else(invalid_slot)?;
-            if native.variant_page_server_reads.keys().any(|slot| *slot >= row.plans.len()) {
+            if (native.costs.is_some() && row.costs.is_none())
+                || native.variant_page_server_reads.keys().any(|slot| *slot >= row.plans.len())
+            {
                 return Err(invalid_slot());
             }
         }
@@ -89,7 +107,7 @@ fn invalid_slot() -> crate::Error {
 }
 
 impl QueryNative {
-    pub fn plan(&self, slot: WorkloadPlanSlot) -> Option<&AnyNativePlan> {
+    pub fn plan(&self, slot: WorkloadPlanSlot) -> Option<&PlanAttachment> {
         match slot {
             WorkloadPlanSlot::Direct => self.direct_plan.as_ref(),
             WorkloadPlanSlot::History => self.history_plan.as_ref(),

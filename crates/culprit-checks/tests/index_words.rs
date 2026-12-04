@@ -1272,7 +1272,7 @@ fn a_scan_on_yugabyte() {
     let workload = s.workload.as_mut().unwrap();
     // Display the native view name for the synthetic sample. The YSQL counter-set identity stays intact.
     workload.set_source_label("pg_stat_statements");
-    workload.window_hours = 4.87542468;
+    workload.window_hours = Some(4.87542468);
     workload.total_time_ms = 157151.39308999997;
     let mut query = workload.queries[0].clone();
     query.native_identity = None;
@@ -2824,7 +2824,7 @@ caveat: Counters accumulate since statistics were last reset; one nightly report
 #[test]
 fn a_request_beside_a_window_of_unknown_length() {
     let mut s = snapshot("mssql-demo.json");
-    s.workload.as_mut().unwrap().window_hours = 0.0;
+    s.workload.as_mut().unwrap().window_hours = Some(0.0);
     s.missing_indexes.iter_mut().find(|m| m.table == "order_items").unwrap().last_used =
         Some("2026-10-11T06:00:00Z".into());
     pin(

@@ -152,10 +152,7 @@ impl NativeEngineSpec for Yugabyte {
             return None;
         }
         let costs = query.costs.as_ref()?.docdb.as_ref()?;
-        let count = |value: Option<f64>| {
-            let value = value?;
-            (value.fract() == 0.0 && (0.0..(1u64 << 53) as f64).contains(&value)).then(|| (value as u64).to_string())
-        };
+        let count = |value: Option<culprit_model::Counter>| value.map(|count| count.get().to_string());
         let counts = crate::statement_work_report::StatementRetryCounts::recorded(
             count(costs.retries),
             count(costs.conflict_retries),

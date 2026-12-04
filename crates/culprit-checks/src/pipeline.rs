@@ -204,7 +204,7 @@ fn measurement_context(snapshot: &mut Snapshot) {
         return;
     }
     if let Some(workload) = &mut snapshot.workload {
-        workload.window_hours = context.period.hours().unwrap_or(0.0);
+        workload.window_hours = context.period.hours();
     }
 }
 

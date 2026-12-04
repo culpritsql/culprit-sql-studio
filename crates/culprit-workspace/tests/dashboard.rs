@@ -379,7 +379,7 @@ async fn a_dashboard_is_pinned_to_the_displayed_report_when_another_window_finis
     newer.snapshot.id = "20261011T000000Z".into();
     newer.snapshot.options = Some(SnapshotOptions::default().with_window_minutes(60));
     let w = newer.snapshot.workload.as_mut().unwrap();
-    w.window_hours = 1.0;
+    w.window_hours = Some(1.0);
     let end = culprit_core::format::epoch_seconds(w.window_end.as_deref().unwrap()).unwrap();
     w.window_start = Some(culprit_core::format::iso_from_epoch(end - 3600.0));
     let directory = f.ws.connection_reports_dir("windowed");

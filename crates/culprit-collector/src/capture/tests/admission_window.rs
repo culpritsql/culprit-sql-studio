@@ -114,7 +114,7 @@ async fn prepared(path: &Path, request: &CollectionRequest) -> ObservationWriter
     ObservationWriter::create(
         path.into(),
         request.clone(),
-        culprit_read::admission::observation_identity().unwrap(),
+        culprit_admission::observation_identity().unwrap(),
         None,
         None,
     )

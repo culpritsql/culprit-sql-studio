@@ -448,7 +448,7 @@ mod tests {
         let mut s: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
         let w = s.workload.as_mut().unwrap();
         w.timeline = None;
-        w.window_hours = 96.0;
+        w.window_hours = Some(96.0);
         w.window_end = Some("2026-10-20T00:00:00Z".into());
         let q = &mut w.queries[0];
         q.first_seen = Some("2026-10-16T00:00:00Z".into());

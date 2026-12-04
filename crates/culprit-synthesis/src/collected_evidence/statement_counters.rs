@@ -643,8 +643,8 @@ fn evaluate_population<'a>(
     } else {
         let total_time_ms = total_time_ms.unwrap_or(0.0);
         let (windowed, window_start, window_end, window_hours) = match &windows.current {
-            Some(window) => (true, Some(window.from.clone()), Some(window.until.clone()), window.hours),
-            None => (false, None, Some(canonical_time(&primary_ctx.observed_until)?), 0.0),
+            Some(window) => (true, Some(window.from.clone()), Some(window.until.clone()), Some(window.hours)),
+            None => (false, None, Some(canonical_time(&primary_ctx.observed_until)?), None),
         };
         Some(Workload {
             population: None,

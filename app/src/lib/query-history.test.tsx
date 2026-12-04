@@ -64,8 +64,9 @@ test("a selection prompt keeps the exact source failure visible and escaped", ()
 
 test("explicit missing groups retain source failures and their existing explicit action", () => inEnglish(() => {
   const report = overview();
-  if (!report.snapshot.options) throw new Error("The fixture has explicit options");
-  report.snapshot.options.workload_population = GROUP_A;
+  if (!report.snapshot.scan_request) throw new Error("The fixture has explicit options");
+  report.snapshot.scan_request.population = "explicit";
+  report.snapshot.native_workload_selector = GROUP_A;
   report.summary.no_workload = "The selected group could not be read.";
   const html = renderToStaticMarkup(<QueryHistoryEmpty report={report} />);
   expect(html).toContain("The selected group could not be read.");

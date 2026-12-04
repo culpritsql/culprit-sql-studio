@@ -10,7 +10,7 @@ pub(crate) struct PendingActivityFrame {
     before: AuthorityRead,
     authority: ActivityAuthorityPolicy,
     census_scope: super::census_scope::CensusScope,
-    profile: Option<culprit_read::SourceProfileGuard>,
+    profile: Option<culprit_core::read_adapter::SourceProfileGuard>,
 }
 pub(crate) struct CompletedActivityFrame {
     pub description: CollectionDescription,
@@ -52,7 +52,7 @@ impl PendingActivityFrame {
     pub(crate) async fn begin_profiled_blocking<R: crate::read::NativeRead>(
         reader: &mut ActivityReader<R>,
         focus: &ActivityRequestFocus,
-        profile: &culprit_read::SourceProfileGuard,
+        profile: &culprit_core::read_adapter::SourceProfileGuard,
     ) -> Result<Self> {
         Self::begin_with_projection(
             reader,
@@ -73,7 +73,7 @@ impl PendingActivityFrame {
     }
     pub(crate) async fn begin_profiled_census<R: crate::read::NativeRead>(
         reader: &mut ActivityReader<R>,
-        profile: &culprit_read::SourceProfileGuard,
+        profile: &culprit_core::read_adapter::SourceProfileGuard,
     ) -> Result<Self> {
         Self::begin_with_projection(
             reader,
@@ -87,7 +87,7 @@ impl PendingActivityFrame {
         reader: &mut ActivityReader<R>,
         authority: ActivityAuthorityPolicy,
         projection: MetadataProjection<'_>,
-        profile: Option<culprit_read::SourceProfileGuard>,
+        profile: Option<culprit_core::read_adapter::SourceProfileGuard>,
     ) -> Result<Self> {
         let census_scope = reader.census_scope.clone();
         if !matches!(&projection, MetadataProjection::Census) && !census_scope.is_database() {

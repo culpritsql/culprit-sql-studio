@@ -593,7 +593,7 @@ pub(super) fn statistics(report: &Report, profile: &Profile, plans: Option<culpr
             }
             // A log without timestamps covers a period nobody can say: not "thin", unknown.
             let short = if w.log.is_some() { !w.window_unknown() } else { !w.is_windowed() };
-            if short && w.measurement_hours() < 1.0 {
+            if short && w.measurement_hours().is_some_and(|hours| hours < 1.0) {
                 status = status.max(TileStatus::Watch);
                 takeaway = if w.log.is_some() {
                     t!("view.dashboard.statistics.thin_log", window = &window)
@@ -624,8 +624,8 @@ pub(super) fn statistics(report: &Report, profile: &Profile, plans: Option<culpr
                 TileMetric::new(
                     "window-hours",
                     &t!("view.dashboard.metric.covers"),
-                    Some(w.measurement_hours()),
-                    span(w.measurement_hours()),
+                    w.measurement_hours(),
+                    span(w.measurement_hours().unwrap_or_default()),
                 ),
             ];
             t.items = stats_findings

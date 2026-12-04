@@ -795,7 +795,7 @@ mod tests {
         // The same runs over three and a half years of counters.
         let rare = |platform: Option<culprit_core::Platform>| {
             let mut s = unstable_insert(SKIPS_EXISTING);
-            s.workload.as_mut().unwrap().window_hours = 30_000.0;
+            s.workload.as_mut().unwrap().window_hours = Some(30_000.0);
             {
                 let server = &mut s.server;
                 let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&server.engine)).unwrap();
@@ -828,7 +828,7 @@ mod tests {
     fn historical_outliers_do_not_change_logging_for_a_fast_replacement() {
         let mut s = unstable_insert(SKIPS_EXISTING);
         let w = s.workload.as_mut().unwrap();
-        w.window_hours = 48.0;
+        w.window_hours = Some(48.0);
         let q = w.queries.iter_mut().find(|q| q.id == "3432126458605143571").unwrap();
         (q.first_seen, q.last_seen) = (Some("2026-10-09T12:00:00Z".into()), Some("2026-10-10T08:00:00Z".into()));
         let next = w.queries.iter_mut().find(|q| q.id == "2885972271926804069").unwrap();

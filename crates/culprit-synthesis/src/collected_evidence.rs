@@ -345,7 +345,7 @@ fn workload(
         log: None,
         window_start: Some(history.interval.from.clone()),
         window_end: Some(history.interval.until.clone()),
-        window_hours: hours,
+        window_hours: Some(hours),
         total_time_ms: time_ms,
         total_cpu_ms: totals.cpu_ms,
         total_executions: totals.executions as f64,
@@ -375,24 +375,27 @@ fn snapshot(
     let mut sources = engine
         .archive_placeholder_sources()?
         .iter()
-        .map(|source| SourceOutcome {
-            source: (*source).into(),
-            state: SourceState::Unavailable,
-            reason: Some(culprit_core::LocalizedText::new(reason.clone())),
+        .map(|source| {
+            Ok(SourceOutcome {
+                source: culprit_core::coverage::SourceId::parse(source)?,
+                state: SourceState::Unavailable,
+                reason: Some(culprit_core::LocalizedText::new(reason.clone())),
+            })
         })
-        .collect::<Vec<_>>();
-    let mut record = |id: &str, partial: bool| {
+        .collect::<Result<Vec<_>>>()?;
+    let mut record = |id: &str, partial: bool| -> Result<()> {
         let state = if partial { SourceState::Partial } else { SourceState::Collected };
         let reason = partial.then(|| culprit_core::message!("engine.collected_analysis.partial_workload").into());
         if let Some(source) = sources.iter_mut().find(|source| source.source == id) {
             source.state = state;
             source.reason = reason;
         } else {
-            sources.push(SourceOutcome { source: id.into(), state, reason });
+            sources.push(SourceOutcome { source: culprit_core::coverage::SourceId::parse(id)?, state, reason });
         }
+        Ok(())
     };
     if workload.is_some() {
-        record(source_id::WORKLOAD, partial);
+        record(source_id::WORKLOAD, partial)?;
     }
     if let Some(workload) = &workload
         && workload.queries.iter().any(|query| query.waits_coverage.is_some())
@@ -400,10 +403,10 @@ fn snapshot(
         let complete = workload.queries.iter().all(|query| {
             query.waits_coverage.as_ref().is_some_and(|coverage| coverage.complete && coverage.is_valid())
         });
-        record(source_id::QUERY_WAITS, !complete);
+        record(source_id::QUERY_WAITS, !complete)?;
     }
     if have_plans {
-        record(source_id::RETAINED_PLANS, true);
+        record(source_id::RETAINED_PLANS, true)?;
     }
     let roster = engine.roster().ok_or(culprit_core::EngineRefusal::InvalidSource)?;
     let capabilities = policy
