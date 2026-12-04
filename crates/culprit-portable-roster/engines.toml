@@ -1,0 +1,61 @@
+# Presentation rank controls public lists and engines.json.
+# Comparison rank controls historical sorting and the compatibility unions.
+
+[union_docs]
+Engine = ""
+SqlSyntax = "The SQL grammar a server speaks, independently of its storage engine and measurements."
+DatabaseProduct = "The database product a provider identified. Product branding does not select an execution provider."
+
+[[engines]]
+package = "culprit-mssql-portable"
+path = "crates/engines/mssql/portable"
+tag = "mssql"
+presentation_rank = 0
+comparison_rank = 1
+sql_syntax = "mssql"
+products = ["mssql"]
+
+[[engines]]
+package = "culprit-postgres-portable"
+path = "crates/engines/postgres/portable"
+tag = "postgres"
+presentation_rank = 1
+comparison_rank = 2
+sql_syntax = "postgres"
+products = ["postgres", "timescale"]
+
+[[engines]]
+package = "culprit-yugabyte-portable"
+path = "crates/engines/yugabyte/portable"
+tag = "yugabyte"
+presentation_rank = 2
+comparison_rank = 3
+sql_syntax = "postgres"
+products = ["yugabyte"]
+
+[[engines]]
+package = "culprit-mysql-portable"
+path = "crates/engines/mysql/portable"
+tag = "mysql"
+presentation_rank = 3
+comparison_rank = 4
+sql_syntax = "mysql"
+products = ["mysql", "mariadb"]
+
+[[engines]]
+package = "culprit-sqlite-portable"
+path = "crates/engines/sqlite/portable"
+tag = "sqlite"
+presentation_rank = 4
+comparison_rank = 5
+sql_syntax = "sqlite"
+products = ["sqlite"]
+
+[[engines]]
+package = "culprit-clickhouse-portable"
+path = "crates/engines/clickhouse/portable"
+tag = "clickhouse"
+presentation_rank = 5
+comparison_rank = 0
+sql_syntax = "clickhouse"
+products = ["clickhouse"]
