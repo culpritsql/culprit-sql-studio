@@ -1,2 +1,41 @@
-//! Shared check declarations, evidence rules and contributions for Culprit. Workspace dependencies are
-//! limited to the model, plans and protocol crates.
+//! Portable check declarations, evidence rules, and section builders.
+//!
+//! An external consumer receives the admitted inputs and can produce a model finding directly.
+//!
+//! ```
+//! use culprit_check_kit::{Check, Contributions, Scan};
+//! use culprit_model::{Engine, Finding, Result, SnapshotBase};
+//!
+//! fn analyze(
+//!     check: &dyn Check,
+//!     base: &SnapshotBase,
+//!     engine: Engine,
+//!     contributions: &Contributions,
+//! ) -> Result<Vec<Finding>> {
+//!     check.run(&Scan::open(base, engine, contributions)?)
+//! }
+//! ```
+//!
+//! The crate's unit tests are also consumers of the public interface.
+#[cfg(test)]
+extern crate self as culprit_check_kit;
+
+#[doc(hidden)]
+pub use culprit_model::{Finding, Result};
+
+pub mod evidence;
+pub mod sections;
+
+mod check;
+mod scan;
+mod wording;
+
+pub use check::{
+    Applicability, Check, CheckDecl, Decision, Diagnosis, Evidence, GradedSignal, ImpactEvidence, MetricEvidence,
+    MetricValue, ScoreBasis, Tense, Verdict, Words, run_diagnosis,
+};
+pub use scan::{CaptureModeRemedy, ConfigCase, Contributed, Contributions, DashboardSignal, Scan};
+pub use wording::{IndexTarget, Wording};
+
+#[cfg(test)]
+mod tests;
