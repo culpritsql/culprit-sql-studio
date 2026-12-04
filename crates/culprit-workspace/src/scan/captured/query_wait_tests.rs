@@ -4,7 +4,7 @@ use crate::{
 };
 use culprit_collector::analytical::test_support::LocalCaptureFixture;
 use culprit_collector::outbox::CompletedCaptureBudget;
-use culprit_core::{SourceState, limits::OperationGuard, telemetry::*};
+use culprit_core::{Engine, ResolvedSnapshot, Roster, SourceState, limits::OperationGuard, telemetry::*};
 use culprit_evidence::analytical::test_support::query_wait_fragment_evidence;
 async fn original() -> Box<CapturedQueryHistoryRead> {
     let (source, rows) = query_wait_fragment_evidence();
@@ -31,6 +31,8 @@ fn snapshot() -> Snapshot {
 }
 #[tokio::test]
 async fn saved_wait_original_replays_with_original_database_interval_and_fragments_after_route_drift() {
+    let roster = Roster::new([Engine::Mssql]).unwrap();
+    let owner = roster.require(&Engine::Mssql).unwrap();
     let read = original().await;
     let expected = read.description.clone();
     let mut snapshot = snapshot();
@@ -38,7 +40,7 @@ async fn saved_wait_original_replays_with_original_database_interval_and_fragmen
     CapturedScanEvidence::query_wait_fragments(read.clone()).unwrap().attach(&mut snapshot).unwrap();
     CapturedScanEvidence::query_wait_fragments(read).unwrap().attach(&mut snapshot).unwrap();
     let saved: Snapshot = serde_json::from_slice(&serde_json::to_vec(&snapshot).unwrap()).unwrap();
-    let report = culprit_checks::analyze(saved);
+    let report = culprit_checks::analyze_admitted(saved, &[], &roster, owner).unwrap();
     let waits = report.query_wait_fragments.as_ref().unwrap();
     assert_eq!(waits.description.as_deref(), Some(&expected));
     assert_eq!(waits.entries.len(), 2);
@@ -59,22 +61,32 @@ async fn saved_wait_original_replays_with_original_database_interval_and_fragmen
 }
 #[tokio::test]
 async fn conflicting_selected_originals_refuse_and_sharing_withdraws_native_history_as_one_indivisible_input() {
+    let roster = Roster::new([Engine::Mssql]).unwrap();
+    let owner = roster.require(&Engine::Mssql).unwrap();
     let read = original().await;
     let mut snapshot = snapshot();
     CapturedScanEvidence::query_wait_fragments(read.clone()).unwrap().attach(&mut snapshot).unwrap();
     let second = original().await;
     assert_ne!(read.read.capture, second.read.capture);
     assert!(CapturedScanEvidence::query_wait_fragments(second).unwrap().attach(&mut snapshot).is_err());
-    let shared = culprit_core::redact::redact_snapshot(&snapshot);
+    let shared =
+        culprit_core::redact::redact_snapshot_in(&ResolvedSnapshot::open(&snapshot, &roster, owner).unwrap()).unwrap();
     assert!(matches!(
         culprit_core::facts::mssql::query_wait_fragments(&shared),
         Some(RecordedQueryHistoryRead::Unavailable { .. })
     ));
-    let replay = culprit_checks::analyze(serde_json::from_slice(&serde_json::to_vec(&shared).unwrap()).unwrap());
+    let replay = culprit_checks::analyze_admitted(
+        serde_json::from_slice(&serde_json::to_vec(&shared).unwrap()).unwrap(),
+        &[],
+        &roster,
+        owner,
+    )
+    .unwrap();
     let report = replay.query_wait_fragments.as_ref().unwrap();
     assert_eq!(report.source_state, SourceState::Unavailable);
     assert!(report.read.is_none() && report.description.is_none() && report.entries.is_empty());
-    let twice = culprit_core::redact::redact_snapshot(&shared);
+    let twice =
+        culprit_core::redact::redact_snapshot_in(&ResolvedSnapshot::open(&shared, &roster, owner).unwrap()).unwrap();
     assert_eq!(
         culprit_core::facts::mssql::query_wait_fragments(&twice),
         culprit_core::facts::mssql::query_wait_fragments(&shared)
@@ -103,6 +115,8 @@ async fn runtime_original() -> Box<CapturedQueryHistoryRead> {
 }
 #[tokio::test]
 async fn saved_runtime_and_wait_originals_coexist_with_independent_capture_clocks_and_share_withdrawal() {
+    let roster = Roster::new([Engine::Mssql]).unwrap();
+    let owner = roster.require(&Engine::Mssql).unwrap();
     let runtime = runtime_original().await;
     let waits = original().await;
     assert_ne!(runtime.read.capture, waits.read.capture);
@@ -116,7 +130,13 @@ async fn saved_runtime_and_wait_originals_coexist_with_independent_capture_clock
     CapturedScanEvidence::query_wait_fragments(waits.clone()).unwrap().attach(&mut snapshot).unwrap();
     assert!(CapturedScanEvidence::runtime_fragments(waits).is_err());
     assert!(CapturedScanEvidence::query_wait_fragments(runtime.clone()).is_err());
-    let replay = culprit_checks::analyze(serde_json::from_slice(&serde_json::to_vec(&snapshot).unwrap()).unwrap());
+    let replay = culprit_checks::analyze_admitted(
+        serde_json::from_slice(&serde_json::to_vec(&snapshot).unwrap()).unwrap(),
+        &[],
+        &roster,
+        owner,
+    )
+    .unwrap();
     let native = replay.runtime_fragments.as_ref().unwrap();
     let native_wait = replay.query_wait_fragments.as_ref().unwrap();
     assert_eq!(native.description.as_deref(), Some(&runtime_source));
@@ -131,8 +151,9 @@ async fn saved_runtime_and_wait_originals_coexist_with_independent_capture_clock
     );
     assert_eq!(native.entries.len(), 2);
     assert!(!native_wait.entries.is_empty());
-    let shared = culprit_core::redact::redact_snapshot(&snapshot);
-    let shared = culprit_checks::analyze(shared);
+    let shared =
+        culprit_core::redact::redact_snapshot_in(&ResolvedSnapshot::open(&snapshot, &roster, owner).unwrap()).unwrap();
+    let shared = culprit_checks::analyze_admitted(shared, &[], &roster, owner).unwrap();
     for (state, empty, original) in [
         (
             shared.runtime_fragments.as_ref().unwrap().source_state,

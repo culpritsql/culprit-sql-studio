@@ -96,7 +96,10 @@ impl Provider for NativeProvider {
     }
 }
 
-struct OwnerCheck(Arc<NativeState>);
+struct OwnerCheck {
+    state: Arc<NativeState>,
+    roster: Arc<culprit_core::Roster>,
+}
 impl Check for OwnerCheck {
     fn info_in(&self, _engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
         CheckInfo {
@@ -114,16 +117,18 @@ impl Check for OwnerCheck {
     fn run_in(
         &self,
         snapshot: &Snapshot,
-        _engine: culprit_core::EngineAccess,
+        engine: culprit_core::EngineAccess,
         _plans: culprit_core::CheckPlans<'_>,
     ) -> Vec<Finding> {
-        assert_eq!(self.0.active.load(Ordering::SeqCst), 0, "analysis must not retain a provider");
-        self.0
+        assert_eq!(self.state.active.load(Ordering::SeqCst), 0, "analysis must not retain a provider");
+        self.state
             .analyzed
             .lock()
             .unwrap()
             .push(snapshot.workload.as_ref().and_then(|workload| workload.population.clone()));
-        let mut finding = culprit_checks::analyze(snapshot.clone()).findings.into_iter().next().unwrap();
+        let owner = engine.resolved().expect("population analysis holds the admitted scan owner");
+        let report = culprit_checks::analyze_admitted(snapshot.clone(), &[], &self.roster, owner).unwrap();
+        let mut finding = report.findings.into_iter().next().unwrap();
         finding.id = "fixture.owner:shared-id".into();
         finding.check = "fixture.owner".into();
         finding.subject.kind = culprit_core::SubjectKind::Query;
@@ -198,7 +203,8 @@ fn workspace(
         analyzed: Mutex::new(vec![]),
     });
     let source = state.clone();
-    let workspace = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_core::builtin_roster()))
+    let roster = Arc::new(culprit_core::Roster::new([Engine::Mssql]).unwrap());
+    let workspace = Workspace::open_in(home.path(), roster.clone())
         .with_provider(
             Engine::Mssql,
             ProviderRegistration::new(
@@ -212,9 +218,9 @@ fn workspace(
             )
             .unwrap(),
         )
-        .with_check(Arc::new(OwnerCheck(state.clone())));
+        .with_check(Arc::new(OwnerCheck { state: state.clone(), roster }));
     workspace
-        .add_connection(NewConnection {
+        .add_connection_in(NewConnection {
             name: "shop".into(),
             input: "mssql://reader@fixture.invalid/shop".into(),
             auth: Some(AuthKind::None),

@@ -6,7 +6,7 @@ use crate::{
 };
 use culprit_collector::analytical::test_support::LocalCaptureFixture;
 use culprit_collector::outbox::CompletedCaptureBudget;
-use culprit_core::{SourceState, limits::OperationGuard, telemetry::*};
+use culprit_core::{Engine, ResolvedSnapshot, Roster, SourceState, limits::OperationGuard, telemetry::*};
 use culprit_evidence::analytical::test_support::CdcCase;
 use culprit_evidence::analytical::test_support::ChangeFeedCase;
 use culprit_evidence::analytical::test_support::cdc_evidence;
@@ -47,6 +47,8 @@ fn snapshot() -> Snapshot {
 }
 #[tokio::test]
 async fn independent_original_families_replay_idempotently_after_current_database_and_member_drift() {
+    let roster = Roster::new([Engine::Mssql]).unwrap();
+    let owner = roster.require(&Engine::Mssql).unwrap();
     let cdc = original(MssqlChangeCaptureFamily::Cdc).await.into_read();
     let feed = original(MssqlChangeCaptureFamily::ChangeFeed).await.into_read();
     let mut saved = snapshot();
@@ -65,7 +67,7 @@ async fn independent_original_families_replay_idempotently_after_current_databas
         1
     );
     let saved: Snapshot = serde_json::from_slice(&serde_json::to_vec(&saved).unwrap()).unwrap();
-    let report = culprit_checks::analyze(saved);
+    let report = culprit_checks::analyze_admitted(saved, &[], &roster, owner).unwrap();
     let cdc_report = &report.change_capture.cdc.as_ref().unwrap()[0];
     let feed_report = &report.change_capture.change_feed.as_ref().unwrap()[0];
     assert_eq!(cdc_report.context.as_ref().unwrap().target, cdc.description.target);
@@ -95,6 +97,8 @@ async fn independent_original_families_replay_idempotently_after_current_databas
 }
 #[tokio::test]
 async fn foreign_family_and_changed_original_receipts_never_keep_a_measured_survivor() {
+    let roster = Roster::new([Engine::Mssql]).unwrap();
+    let engine = roster.require(&Engine::Mssql).unwrap();
     let read = original(MssqlChangeCaptureFamily::Cdc).await.into_read();
     assert!(CapturedScanEvidence::change_capture(MssqlChangeCaptureFamily::ChangeFeed, read.clone()).is_err());
     let mut owner = RecordedChangeCaptureHistories::default();
@@ -130,7 +134,7 @@ async fn foreign_family_and_changed_original_receipts_never_keep_a_measured_surv
         .push(serde_json::to_value(RecordedOperationalRead::Captured { read: changed }).unwrap());
     let saved: Snapshot = serde_json::from_value(imported).unwrap();
     let raw = culprit_core::facts::mssql::change_capture_originals(&saved, MssqlChangeCaptureFamily::Cdc).to_vec();
-    let report = culprit_checks::analyze(saved);
+    let report = culprit_checks::analyze_admitted(saved, &[], &roster, engine).unwrap();
     assert_eq!(
         culprit_core::facts::mssql::change_capture_originals(&report.snapshot, MssqlChangeCaptureFamily::Cdc),
         raw
@@ -141,6 +145,8 @@ async fn foreign_family_and_changed_original_receipts_never_keep_a_measured_surv
 }
 #[tokio::test]
 async fn sharing_withdraws_both_independent_histories_instead_of_masking_or_reissuing_original_receipts() {
+    let roster = Roster::new([Engine::Mssql]).unwrap();
+    let owner = roster.require(&Engine::Mssql).unwrap();
     let mut saved = snapshot();
     for family in [MssqlChangeCaptureFamily::Cdc, MssqlChangeCaptureFamily::ChangeFeed] {
         CapturedScanEvidence::change_capture(family, original(family).await.into_read())
@@ -148,8 +154,10 @@ async fn sharing_withdraws_both_independent_histories_instead_of_masking_or_reis
             .attach(&mut saved)
             .unwrap();
     }
-    let shared = culprit_core::redact::redact_snapshot(&saved);
-    let twice = culprit_core::redact::redact_snapshot(&shared);
+    let shared =
+        culprit_core::redact::redact_snapshot_in(&ResolvedSnapshot::open(&saved, &roster, owner).unwrap()).unwrap();
+    let twice =
+        culprit_core::redact::redact_snapshot_in(&ResolvedSnapshot::open(&shared, &roster, owner).unwrap()).unwrap();
     assert_eq!(
         culprit_core::facts::mssql::change_capture_originals(&shared, MssqlChangeCaptureFamily::Cdc),
         culprit_core::facts::mssql::change_capture_originals(&twice, MssqlChangeCaptureFamily::Cdc)
@@ -165,7 +173,7 @@ async fn sharing_withdraws_both_independent_histories_instead_of_masking_or_reis
         assert!(matches!(&originals[0], RecordedOperationalRead::Unavailable { .. }));
         assert!(!serde_json::to_string(originals).unwrap().contains("original-instance"));
     }
-    let report = culprit_checks::analyze(shared);
+    let report = culprit_checks::analyze_admitted(shared, &[], &roster, owner).unwrap();
     let cdc = &report.change_capture.cdc.as_ref().unwrap()[0];
     let feed = &report.change_capture.change_feed.as_ref().unwrap()[0];
     assert!(cdc.context.is_none() && feed.context.is_none());

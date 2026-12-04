@@ -4,11 +4,13 @@ use crate::{
 };
 use culprit_collector::analytical::test_support::LocalCaptureFixture;
 use culprit_collector::outbox::CompletedCaptureBudget;
-use culprit_core::{limits::OperationGuard, telemetry::*};
+use culprit_core::{Engine, Roster, limits::OperationGuard, telemetry::*};
 use culprit_evidence::analytical::test_support::NumaNodeCase;
 use culprit_evidence::analytical::test_support::numa_node_evidence;
 #[tokio::test]
 async fn original_node_attachment_is_idempotent_and_a_changed_same_identity_withdraws_every_measured_survivor() {
+    let roster = Roster::new([Engine::Mssql]).unwrap();
+    let owner = roster.require(&Engine::Mssql).unwrap();
     let (source, rows) = numa_node_evidence(NumaNodeCase::Exact);
     let fixture = LocalCaptureFixture::snapshot(source.clone(), rows).await;
     let reader =
@@ -37,7 +39,7 @@ async fn original_node_attachment_is_idempotent_and_a_changed_same_identity_with
         CapturedScanEvidence::numa_nodes(original).unwrap().attach(&mut snapshot).unwrap();
     }
     assert_eq!(culprit_core::facts::mssql::numa_nodes(&snapshot).len(), 1);
-    let original = culprit_checks::analyze(snapshot.clone());
+    let original = culprit_checks::analyze_admitted(snapshot.clone(), &[], &roster, owner).unwrap();
     let client = serde_json::to_value(crate::reports::display(&original)).unwrap();
     assert_eq!(client["numa_nodes"], serde_json::to_value(&original.numa_nodes).unwrap());
     assert_eq!(
@@ -58,7 +60,7 @@ async fn original_node_attachment_is_idempotent_and_a_changed_same_identity_with
     assert!(CapturedScanEvidence::numa_nodes(changed.clone()).unwrap().attach(&mut snapshot).is_err());
     culprit_core::facts::mssql::push_numa_node(&mut snapshot, RecordedOperationalRead::Captured { read: changed });
     let raw = culprit_core::facts::mssql::numa_nodes(&snapshot).clone();
-    let report = culprit_checks::analyze(snapshot);
+    let report = culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap();
     assert_eq!(culprit_core::facts::mssql::numa_nodes(&report.snapshot), raw);
     let report = report.numa_nodes.as_ref().unwrap();
     assert_eq!(report[0].source_state, culprit_core::SourceState::Unavailable);

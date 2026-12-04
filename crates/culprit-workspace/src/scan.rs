@@ -411,18 +411,31 @@ impl CollectedScan {
 }
 
 #[cfg(test)]
-fn record_unreported_optional_sources(snapshot: &mut Snapshot, options: &SnapshotOptions) {
-    let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
-    let engine = roster.require(&snapshot.server.engine).unwrap();
-    record_unreported_optional_sources_in(snapshot, options, engine);
-}
-
-#[cfg(test)]
 mod tests {
     use super::*;
 
-    fn recorded() -> Snapshot {
-        serde_json::from_str(include_str!("../../../fixtures/postgres-demo.json")).unwrap()
+    use culprit_core::{Engine, EngineRefusal, ResolvedSnapshot, Roster};
+
+    fn recorded(engine: Engine) -> Snapshot {
+        let wire = match engine {
+            Engine::Postgres => include_str!("../../../fixtures/postgres-demo.json"),
+            Engine::Yugabyte => include_str!("../../../fixtures/yugabyte-demo.json"),
+            Engine::Mssql => include_str!("../../../fixtures/mssql-demo.json"),
+            Engine::Mysql => include_str!("../../../fixtures/mysql-demo.json"),
+            Engine::Clickhouse => include_str!("../../../fixtures/clickhouse-demo.json"),
+            Engine::Sqlite => unreachable!("the fixture matrix asks about a server"),
+        };
+        serde_json::from_str(wire).unwrap()
+    }
+
+    #[test]
+    fn relabelled_scan_backstop_inputs_do_not_pass_admission() {
+        for engine in [Engine::Clickhouse, Engine::Yugabyte, Engine::Mssql, Engine::Mysql] {
+            let mut snapshot = recorded(Engine::Postgres);
+            snapshot.server.engine = engine;
+            let roster = Roster::new([engine]).unwrap();
+            assert_eq!(ResolvedSnapshot::resolve(&snapshot, &roster).err(), Some(EngineRefusal::InvalidSource));
+        }
     }
 
     #[test]
@@ -450,8 +463,10 @@ mod tests {
     }
 
     fn assert_empty_collector_backstop(engine: culprit_core::Engine) {
-        let mut snapshot = recorded();
-        snapshot.server.engine = engine;
+        let mut snapshot = recorded(engine);
+        let roster = Roster::new([engine]).unwrap();
+        let owner = roster.require(&engine).unwrap();
+        ResolvedSnapshot::open(&snapshot, &roster, owner).unwrap();
         snapshot.sources.clear();
         snapshot.notes.clear();
         snapshot.pressure = None;
@@ -466,7 +481,7 @@ mod tests {
             collect_native_failures: true,
             ..Default::default()
         };
-        record_unreported_optional_sources(&mut snapshot, &options);
+        record_unreported_optional_sources_in(&mut snapshot, &options, owner);
 
         let reason = culprit_core::LocalizedText::new(culprit_core::message!("provider.optional_source.unreported"));
         assert_eq!(snapshot.sources.len(), SnapshotOptIn::ALL.len());
@@ -486,13 +501,14 @@ mod tests {
 
     #[test]
     fn clickhouse_records_unreported_shared_resources_once() {
-        let mut snapshot: Snapshot =
-            serde_json::from_str(include_str!("../../../fixtures/clickhouse-demo.json")).unwrap();
+        let mut snapshot = recorded(Engine::Clickhouse);
+        let roster = Roster::new([Engine::Clickhouse]).unwrap();
+        let owner = roster.require(&Engine::Clickhouse).unwrap();
         let options = SnapshotOptions { collect_shared_resources: true, ..Default::default() };
         let original_sources = snapshot.sources.len();
         let original_notes = snapshot.notes.len();
         for _ in 0..2 {
-            record_unreported_optional_sources(&mut snapshot, &options);
+            record_unreported_optional_sources_in(&mut snapshot, &options, owner);
             assert_eq!(snapshot.sources.len(), original_sources + 1);
             assert_eq!(snapshot.notes.len(), original_notes + 1);
             let source = &snapshot.sources[original_sources];
@@ -508,9 +524,11 @@ mod tests {
 
     #[test]
     fn an_ignored_diagnostic_opt_in_reports_unknown_coverage_without_inventing_an_empty_read() {
-        let mut snapshot = recorded();
+        let mut snapshot = recorded(Engine::Postgres);
+        let roster = Roster::new([Engine::Postgres]).unwrap();
+        let owner = roster.require(&Engine::Postgres).unwrap();
         let original = snapshot.sources.clone();
-        record_unreported_optional_sources(&mut snapshot, &SnapshotOptions::default());
+        record_unreported_optional_sources_in(&mut snapshot, &SnapshotOptions::default(), owner);
         assert_eq!(snapshot.sources, original, "default scans acquire no new diagnostic source");
         let options = SnapshotOptions {
             collect_request_memory: true,
@@ -521,7 +539,7 @@ mod tests {
             collect_native_failures: true,
             ..Default::default()
         };
-        record_unreported_optional_sources(&mut snapshot, &options);
+        record_unreported_optional_sources_in(&mut snapshot, &options, owner);
         let expected = snapshot.sources.clone();
         for source in [
             culprit_core::source_id::CURRENT_REQUEST_MEMORY,
@@ -540,7 +558,7 @@ mod tests {
             );
         }
         let note_count = snapshot.notes.len();
-        record_unreported_optional_sources(&mut snapshot, &options);
+        record_unreported_optional_sources_in(&mut snapshot, &options, owner);
         assert_eq!(snapshot.sources, expected, "qualification is recorded only once");
         assert_eq!(snapshot.notes.len(), note_count, "repeated qualification must not duplicate notes");
     }
@@ -555,7 +573,9 @@ mod tests {
         for state in
             [SourceState::Collected, SourceState::Partial, SourceState::Unavailable, SourceState::NotApplicable]
         {
-            let mut snapshot = recorded();
+            let mut snapshot = recorded(Engine::Postgres);
+            let roster = Roster::new([Engine::Postgres]).unwrap();
+            let owner = roster.require(&Engine::Postgres).unwrap();
             for source in [TIMESCALE_JOBS_SOURCE, TIMESCALE_JOB_RUNS_SOURCE] {
                 snapshot.sources.push(SourceOutcome {
                     source: source.into(),
@@ -564,7 +584,7 @@ mod tests {
                 });
             }
             let original = snapshot.sources.clone();
-            record_unreported_optional_sources(&mut snapshot, &options);
+            record_unreported_optional_sources_in(&mut snapshot, &options, owner);
             assert_eq!(snapshot.sources, original, "an assessed category cannot gain an unreported log placeholder");
             let explicit = SourceOutcome {
                 source: culprit_core::source_id::NATIVE_FAILURES.into(),
@@ -572,7 +592,7 @@ mod tests {
                 reason: Some(culprit_core::LocalizedText::raw("explicit retained-log source failure")),
             };
             snapshot.sources.push(explicit.clone());
-            record_unreported_optional_sources(&mut snapshot, &options);
+            record_unreported_optional_sources_in(&mut snapshot, &options, owner);
             assert_eq!(
                 snapshot
                     .sources
@@ -602,8 +622,11 @@ mod tests {
             (Engine::Mysql, SnapshotOptIn::NativeFailures, MYSQL_SCHEDULED_EVENTS_SOURCE),
         ];
         for (engine, opt_in, source) in cases {
-            let mut snapshot = recorded();
-            snapshot.server.engine = engine;
+            let mut snapshot = recorded(engine);
+            let roster = Roster::new([engine]).unwrap();
+            let owner = roster.require(&engine).unwrap();
+            snapshot.observations.clear();
+            snapshot.pressure = None;
             snapshot.sources = vec![SourceOutcome {
                 source: source.into(),
                 state: SourceState::Unavailable,
@@ -616,7 +639,7 @@ mod tests {
                 collect_native_failures: opt_in == SnapshotOptIn::NativeFailures,
                 ..Default::default()
             };
-            record_unreported_optional_sources(&mut snapshot, &options);
+            record_unreported_optional_sources_in(&mut snapshot, &options, owner);
             assert_eq!(snapshot.sources, original_sources, "{engine:?} {source}");
             assert_eq!(snapshot.notes.len(), original_notes);
         }
@@ -627,18 +650,22 @@ mod tests {
         use culprit_core::{SourceOutcome, SourceState, telemetry::MysqlErrorLogSnapshot};
         let options = SnapshotOptions { collect_native_failures: true, ..Default::default() };
         for state in [SourceState::Partial, SourceState::Unavailable, SourceState::NotApplicable, SourceState::Empty] {
-            let mut snapshot = recorded();
+            let mut snapshot = recorded(Engine::Postgres);
+            let roster = Roster::new([Engine::Postgres]).unwrap();
+            let owner = roster.require(&Engine::Postgres).unwrap();
             snapshot.sources.push(SourceOutcome {
                 source: culprit_core::source_id::NATIVE_FAILURES.into(),
                 state,
                 reason: Some(culprit_core::LocalizedText::raw("provider-owned qualification")),
             });
             let original = snapshot.sources.clone();
-            record_unreported_optional_sources(&mut snapshot, &options);
+            record_unreported_optional_sources_in(&mut snapshot, &options, owner);
             assert_eq!(snapshot.sources, original);
         }
-        let mut snapshot = recorded();
-        snapshot.server.engine = culprit_core::Engine::Mysql;
+        let mut snapshot = recorded(Engine::Mysql);
+        let roster = Roster::new([Engine::Mysql]).unwrap();
+        let owner = roster.require(&Engine::Mysql).unwrap();
+        snapshot.sources.clear();
         culprit_core::facts::mysql::set_error_log(
             &mut snapshot,
             Some(MysqlErrorLogSnapshot {
@@ -650,18 +677,20 @@ mod tests {
             }),
         );
         let original = snapshot.sources.clone();
-        record_unreported_optional_sources(&mut snapshot, &options);
+        record_unreported_optional_sources_in(&mut snapshot, &options, owner);
         assert_eq!(snapshot.sources, original, "an embedding provider owns its native source qualification");
     }
 
     #[test]
     fn an_unrelated_source_spelling_cannot_qualify_a_missing_native_observation() {
         use culprit_core::{SourceOutcome, SourceState, source_id};
-        let mut snapshot = recorded();
+        let mut snapshot = recorded(Engine::Postgres);
+        let roster = Roster::new([Engine::Postgres]).unwrap();
+        let owner = roster.require(&Engine::Postgres).unwrap();
         let unrelated = SourceOutcome { source: "SESSION_MEMORY".into(), state: SourceState::Collected, reason: None };
         snapshot.sources.push(unrelated.clone());
         let options = SnapshotOptions { collect_session_memory: true, ..Default::default() };
-        record_unreported_optional_sources(&mut snapshot, &options);
+        record_unreported_optional_sources_in(&mut snapshot, &options, owner);
         assert!(snapshot.sources.contains(&unrelated));
         let native = snapshot.sources.iter().find(|outcome| outcome.source == source_id::SESSION_MEMORY).unwrap();
         assert_eq!(native.state, SourceState::Unavailable);
