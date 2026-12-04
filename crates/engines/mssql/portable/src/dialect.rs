@@ -1,0 +1,514 @@
+//! SQL Server's identifier, DDL and token policies.
+
+#[cfg(feature = "native-profile")]
+use culprit_model::Result;
+use culprit_model::catalog_key;
+use culprit_model::dialect::{
+    Backslash::Literal,
+    DashCommentRule, Dialect,
+    DoubleQuote::{Identifier, String as StringQuote},
+    GrammarProfile, IdentifierQuote, ImplicitStatementBoundary, IndexKeys, NewIndex, Online, PredicateCase,
+    PreviewLimit, ReadSafetyProfile, SettingTextLiteral, SqlMode, SqlToken as Token, included, unique,
+};
+#[cfg(feature = "native-profile")]
+use culprit_model::dialect::{
+    CreateIndexGrammar, MaintenanceGrammar, MaintenanceKind,
+    maintenance::{invalid, name_end, word},
+};
+
+pub(super) struct Mssql;
+
+impl Dialect for Mssql {
+    fn quote(&self, ident: &str) -> String {
+        format!("[{}]", ident.replace(']', "]]"))
+    }
+
+    fn create_index_with_keys(&self, index: &NewIndex, key_source: IndexKeys<'_>) -> Option<String> {
+        let mut sql = format!(
+            "CREATE {}NONCLUSTERED INDEX {}\n    ON {} ({})",
+            unique(index),
+            self.quote(index.name),
+            index.target,
+            key_source.render(self, index, false)
+        );
+        let include = included(self, index);
+        if !include.is_empty() {
+            sql.push_str(&format!("\n    INCLUDE ({})", include.join(", ")));
+        }
+        if let Some(filter) = index.filter {
+            sql.push_str(&format!("\n    WHERE {filter}"));
+        }
+        match index.online {
+            Online::Yes => sql.push_str("\n    WITH (ONLINE = ON);"),
+            Online::No => sql.push(';'),
+            Online::Unknown => sql.push_str(
+                ";\n-- Add WITH (ONLINE = ON) on Enterprise or Azure SQL to keep the table available while it builds.",
+            ),
+        }
+        Some(sql)
+    }
+
+    fn drop_index(&self, schema: &str, table: &str, index: &str) -> String {
+        format!("DROP INDEX {} ON {};", self.quote(index), self.qualified(&[schema, table]))
+    }
+
+    fn refresh_statistics(&self, target: &str) -> Option<String> {
+        Some(format!("UPDATE STATISTICS {target};"))
+    }
+
+    fn end_session(&self, session: &str) -> Option<String> {
+        Some(format!("KILL {session};"))
+    }
+}
+
+fn mutating_function(_: &str) -> bool {
+    false
+}
+
+pub static GRAMMAR: GrammarProfile = GrammarProfile {
+    strict_identifier_quote: IdentifierQuote::BracketDoubling,
+    modes: &[
+        SqlMode { backslash: Literal, double_quote: Identifier },
+        SqlMode { backslash: Literal, double_quote: StringQuote },
+    ],
+    default_double_quote: Identifier,
+    default_string_backslash_escapes: false,
+    ansi_quotes_sql_mode: false,
+    accept_bracket_identifiers: true,
+    accept_backtick_identifiers: false,
+    unambiguous_double_quoted_identifiers: false,
+    backtick_identifier_backslash_escapes: false,
+    double_quoted_identifier_backslash_escapes: false,
+    reject_identifier_backslashes_for_catalog_lookup: false,
+    lowercase_bare_catalog_identifiers: false,
+    catalog_identifier_case_may_be_ambiguous: true,
+    statement_word_extra_continue: b"@#",
+    predicate_case: PredicateCase::Preserve,
+    bare_predicate_keywords: &[
+        "and", "or", "not", "is", "null", "in", "like", "between", "case", "when", "then", "else", "end", "as",
+        "collate", "exists", "distinct", "from",
+    ],
+    reserved_identifiers: &[],
+    dollar_quote: culprit_model::dialect::DollarQuote::Disabled,
+    unicode_quotes: None,
+    parenthesized_parameter_prefixes: b"",
+    e_prefixed_string_escapes: false,
+    escape_string_continuation_space: b"",
+    hash_line_comment: culprit_model::dialect::HashLineComment::Disabled,
+    slash_line_comments: false,
+    line_comment_end: culprit_model::dialect::LineCommentEnd::CrOrLf,
+    read_dash_comment: DashCommentRule::Always,
+    span_dash_comment: DashCommentRule::Always,
+    nested_block_comments: true,
+    executable_comments: false,
+    unclosed_quote_after_separator_is_error: false,
+    fingerprint_named_parameters: b"@",
+    fingerprint_dollar_number_parameters: true,
+    fingerprint_fold_unary_sign: true,
+    fingerprint_interval_unit_prefix: None,
+    insert_format_has_raw_payload: false,
+    setting_text_literal: SettingTextLiteral::UnicodePrefix,
+    preview_limit: PreviewLimit::Top,
+    limit_offset_comma: false,
+    counter_update_last_insert_id: false,
+    implicit_statement_boundary: Some(ImplicitStatementBoundary {
+        second_statement: mssql_second_statement,
+        error_hint: catalog_key!("core.sql.mssql_second_statement_hint"),
+    }),
+    #[cfg(feature = "native-profile")]
+    maintenance: MaintenanceGrammar {
+        classify_non_create,
+        create_index: Some(CreateIndexGrammar {
+            modifiers: &["UNIQUE", "CLUSTERED", "NONCLUSTERED", "COLUMNSTORE", "SPATIAL"],
+            or_replace: false,
+            concurrently: false,
+            if_not_exists: false,
+            omitted_name: false,
+            using_before_on: false,
+            only_after_on: false,
+        }),
+    },
+};
+
+pub(super) static READ_SAFETY: ReadSafetyProfile = ReadSafetyProfile {
+    mutating_function,
+    read_starts: &["SELECT", "WITH"],
+    side_effect_functions: &["openrowset", "opendatasource", "openquery"],
+    side_effect_family: mssql_side_effect_family,
+    deny_advisory_function_names: false,
+    deny_explain_pragma: false,
+    deny_next_value_for: true,
+};
+
+fn mssql_side_effect_family(n: &str) -> bool {
+    n.starts_with("open") && matches!(n, "openrowset" | "opendatasource" | "openquery" | "openxml")
+}
+
+#[cfg(feature = "native-profile")]
+fn classify_non_create(tokens: &[Token<'_>]) -> Result<Option<MaintenanceKind>> {
+    if word(tokens, 0, "ALTER") && word(tokens, 1, "INDEX") {
+        let at = name_end(tokens, 2).ok_or_else(invalid)?;
+        if !word(tokens, at, "ON") {
+            return Err(invalid());
+        }
+        let at = name_end(tokens, at + 1).ok_or_else(invalid)?;
+        return Ok(if word(tokens, at, "REBUILD") {
+            Some(MaintenanceKind::IndexRebuild)
+        } else if word(tokens, at, "REORGANIZE") {
+            Some(MaintenanceKind::IndexReorganize)
+        } else {
+            None
+        });
+    }
+    if word(tokens, 0, "UPDATE") && word(tokens, 1, "STATISTICS") {
+        name_end(tokens, 2).ok_or_else(invalid)?;
+        return Ok(Some(MaintenanceKind::Statistics));
+    }
+    Ok(None)
+}
+
+/// Keywords that can only start a T-SQL statement: at the top level after the first word they begin a second one.
+const MSSQL_STATEMENTS: &[&str] = &[
+    "EXEC",
+    "EXECUTE",
+    "COMMIT",
+    "ROLLBACK",
+    "BEGIN",
+    "SAVE",
+    "GRANT",
+    "REVOKE",
+    "DENY",
+    "DBCC",
+    "KILL",
+    "SHUTDOWN",
+    "BACKUP",
+    "RESTORE",
+    "USE",
+    "DECLARE",
+    "WAITFOR",
+    "RAISERROR",
+    "THROW",
+    "PRINT",
+    "GO",
+    "CHECKPOINT",
+    "RECONFIGURE",
+    "DEALLOCATE",
+    "WHILE",
+    "RETURN",
+    "GOTO",
+    "TRUNCATE",
+    "CREATE",
+    "ALTER",
+    "DROP",
+    "IF",
+    "SET",
+    "SELECT",
+    "INSERT",
+    "UPDATE",
+    "DELETE",
+    "MERGE",
+    "WITH",
+    "OPEN",
+    "CLOSE",
+    "BULK",
+    "SETUSER",
+    "REVERT",
+    "ENABLE",
+    "DISABLE",
+    "RECEIVE",
+    "SEND",
+    "MOVE",
+    "GET",
+    "UPDATETEXT",
+    "WRITETEXT",
+    "READTEXT",
+    "FETCH",
+    "BREAK",
+    "CONTINUE",
+    "LINENO",
+    "END",
+    "ADD",
+];
+
+pub fn mssql_statement_keywords() -> &'static [&'static str] {
+    MSSQL_STATEMENTS
+}
+
+/// The keyword that starts a second statement in one T-SQL text, if any. Conservative: a word SQL Server might read
+/// as a new statement counts unless the first statement's grammar clearly allows it there (UNION SELECT, a CTE's main
+/// query, MERGE's THEN UPDATE, ALTER TABLE … DROP COLUMN, DROP … IF EXISTS, a table hint's WITH (…)).
+fn mssql_second_statement<'a>(tokens: &[Token<'a>]) -> Option<&'a str> {
+    second_statement_at(tokens, 0)
+}
+
+/// IFs nested deeper than this count as more than one statement: the check recurses once per IF, and text from an
+/// editor or an agent can nest them without end.
+const MAX_IF_NESTING: u8 = 8;
+
+fn second_statement_at<'a>(tokens: &[Token<'a>], nesting: u8) -> Option<&'a str> {
+    // Query Store's parameterized text starts with the parameter declarations: `(@P1 nvarchar(4000))SELECT …`.
+    let tokens = match tokens {
+        [Token::Punct('('), Token::Word(w), ..] if w.starts_with('@') => {
+            let mut depth = 0i32;
+            let close = tokens.iter().position(|t| {
+                match t {
+                    Token::Punct('(') => depth += 1,
+                    Token::Punct(')') => depth -= 1,
+                    _ => {}
+                }
+                depth == 0
+            });
+            match close {
+                Some(at) => &tokens[at + 1..],
+                None => tokens,
+            }
+        }
+        _ => tokens,
+    };
+    let upper = |t: &Token| match t {
+        Token::Word(w) => Some(w.to_ascii_uppercase()),
+        _ => None,
+    };
+    let first = tokens.iter().find_map(upper)?;
+    let words: Vec<String> = tokens.iter().filter_map(upper).collect();
+    // A module body (procedure, function, trigger) is a batch of its own: Culprit never runs one as a read, and a
+    // production change asks first with the full text shown.
+    let module = |w: &str| matches!(w, "PROC" | "PROCEDURE" | "FUNCTION" | "TRIGGER");
+    if (first == "CREATE" || first == "ALTER") && words.iter().take(4).any(|w| module(w)) {
+        return None;
+    }
+    // The main query a statement may still introduce: a CTE's or INSERT's SELECT (or a CTE's DML), one each.
+    let mut main_query = matches!(first.as_str(), "WITH" | "INSERT");
+    // The statement a CTE introduces (`WITH c AS (…) UPDATE …`): its clauses are read as that statement's.
+    let mut cte_main: Option<String> = None;
+    // An UPDATE (a statement's, or a MERGE's `THEN UPDATE`) whose SET clause hasn't come yet. That SET is
+    // the UPDATE's; any other SET starts a statement (`UPDATE t SET x = 1 SET NOCOUNT ON` is two).
+    let mut update_awaits_set = first == "UPDATE";
+    let mut depth = 0i32;
+    let mut seen_first = false;
+    let mut previous: Option<String> = None;
+    let mut seen_select = false;
+    // GRANT/REVOKE/DENY name permissions (SELECT, EXECUTE, ALTER…) before ON or TO: words, not statements.
+    let mut permissions = matches!(first.as_str(), "GRANT" | "REVOKE" | "DENY");
+    for (i, token) in tokens.iter().enumerate() {
+        match token {
+            Token::Punct('(') => depth += 1,
+            Token::Punct(')') => depth = (depth - 1).max(0),
+            _ => {}
+        }
+        let Token::Word(raw) = token else {
+            if !matches!(token, Token::Punct(_)) {
+                previous = None;
+            }
+            continue;
+        };
+        let word = raw.to_ascii_uppercase();
+        if permissions {
+            if matches!(word.as_str(), "ON" | "TO" | "FROM") {
+                permissions = false;
+            }
+            previous = Some(word);
+            seen_first = true;
+            continue;
+        }
+        if !seen_first {
+            seen_first = true;
+            previous = Some(word);
+            continue;
+        }
+        // `t.exec`, `[t].exec`, `@begin`, `#tmp` and the like are names. A number before the dot is not: SQL Server reads
+        // `1.EXEC` as the literal `1.` and then a new statement, and `1e.EXEC` likewise.
+        let digit = |t: Option<&Token>| matches!(t, Some(Token::Punct(c)) if c.is_ascii_digit());
+        let qualified = i >= 2
+            && matches!(tokens[i - 1], Token::Punct('.'))
+            && match tokens[i - 2] {
+                Token::Quoted(..) => true,
+                Token::Word(w) => {
+                    w.starts_with(|c: char| c.is_alphabetic() || c == '_' || c == '#' || c == '@')
+                        && !digit(i.checked_sub(3).and_then(|k| tokens.get(k)))
+                }
+                _ => false,
+            };
+        let next_word = tokens.get(i + 1).and_then(upper);
+        let next_is_paren = matches!(tokens.get(i + 1), Some(Token::Punct('(')));
+        let prev = previous.clone().unwrap_or_default();
+        let starts = depth <= 0
+            && !qualified
+            && !raw.starts_with(['@', '#'])
+            && MSSQL_STATEMENTS.contains(&word.as_str())
+            && match word.as_str() {
+                "SELECT" => {
+                    let set_op = matches!(prev.as_str(), "UNION" | "EXCEPT" | "INTERSECT" | "ALL");
+                    let allowed = set_op || (main_query && !seen_select);
+                    if allowed && !set_op {
+                        main_query = false;
+                        if first == "WITH" {
+                            cte_main = Some(word.clone());
+                        }
+                    }
+                    !allowed
+                }
+                "INSERT" | "UPDATE" | "DELETE" | "MERGE" => {
+                    let merge_action = (first == "MERGE" || cte_main.as_deref() == Some("MERGE")) && prev == "THEN";
+                    let join_hint = word == "MERGE" && next_word.as_deref() == Some("JOIN");
+                    let cte_dml = first == "WITH" && main_query && !seen_select;
+                    if cte_dml {
+                        main_query = false;
+                        cte_main = Some(word.clone());
+                    }
+                    if word == "UPDATE" && (merge_action || cte_dml) {
+                        update_awaits_set = true;
+                    }
+                    !(merge_action || join_hint || cte_dml)
+                }
+                // Table hints and options: WITH (NOLOCK), WITH TIES, WITH CHECK, WITH GRANT OPTION…; a CTE is `WITH x AS (`.
+                "WITH" => {
+                    matches!(tokens.get(i + 1), Some(Token::Word(_)) | Some(Token::Quoted(..)))
+                        && tokens.get(i + 2).and_then(upper).as_deref() == Some("AS")
+                }
+                // UPDATE … SET is a clause, after a CTE too (`WITH c AS (…) UPDATE c SET …`).
+                "SET" if update_awaits_set => {
+                    update_awaits_set = false;
+                    false
+                }
+                "SET" => {
+                    let statement =
+                        if first == "WITH" { cte_main.as_deref().unwrap_or("WITH") } else { first.as_str() };
+                    matches!(
+                        statement,
+                        "SELECT" | "WITH" | "INSERT" | "UPDATE" | "DELETE" | "MERGE" | "DROP" | "CREATE" | "TRUNCATE"
+                    )
+                }
+                "DROP" => first != "ALTER",
+                "ALTER" => !(first == "CREATE" && prev == "OR"),
+                "IF" => !(prev == "DROP" || matches!(next_word.as_deref(), Some("EXISTS") | Some("NOT"))),
+                "ROLLBACK" | "GRANT" | "REVOKE" | "DENY" => prev != "WITH",
+                "EXEC" | "EXECUTE" => !(first == "INSERT" && !seen_select),
+                // `OPEN`/`CLOSE`/`GET`/`MOVE` and friends are only statements when followed by a name, not a call.
+                "OPEN" | "CLOSE" | "GET" | "MOVE" | "SEND" | "RECEIVE" | "ENABLE" | "DISABLE" | "BULK" => {
+                    !next_is_paren && first != "ALTER"
+                }
+                // A cursor fetch; in a query it's `OFFSET n ROWS FETCH NEXT m ROWS ONLY`.
+                "FETCH" => !matches!(prev.as_str(), "ROW" | "ROWS"),
+                // CASE … END is an expression; END CONVERSATION is a statement.
+                "END" => next_word.as_deref() == Some("CONVERSATION"),
+                // ALTER TABLE … ADD is a clause; ADD SIGNATURE / COUNTERSIGNATURE is a statement.
+                "ADD" => matches!(next_word.as_deref(), Some("SIGNATURE") | Some("COUNTERSIGNATURE")),
+                _ => true,
+            };
+        if word == "SELECT" && depth <= 0 {
+            seen_select = true;
+        }
+        // `IF <condition> <statement>` is one statement: the first one after the condition is its body, checked as a
+        // statement of its own. An ELSE branch or a BEGIN … END block of several still counts as more than one.
+        if starts && first == "IF" {
+            if nesting >= MAX_IF_NESTING {
+                return Some(raw);
+            }
+            return second_statement_at(&tokens[i..], nesting + 1);
+        }
+        if starts {
+            return Some(raw);
+        }
+        previous = Some(word);
+    }
+    None
+}
+
+/// The grammar used to interpret filters and other SQL Server fragments.
+pub fn filter_grammar() -> &'static GrammarProfile {
+    &GRAMMAR
+}
+
+/// The table named by a statistics refresh, if all token readings agree.
+/// `UPDATE statistics SET …` (including an alias) is an ordinary row update.
+pub fn mssql_statistics_target_for_readings(readings: &[Vec<Token<'_>>]) -> Option<String> {
+    let target = |tokens: &[Token<'_>]| -> Option<String> {
+        if !matches!(tokens.first(), Some(Token::Word(w)) if w.eq_ignore_ascii_case("update"))
+            || !matches!(tokens.get(1), Some(Token::Word(w)) if w.eq_ignore_ascii_case("statistics"))
+            || tokens.iter().any(|t| matches!(t, Token::Word(w) if w.eq_ignore_ascii_case("set")))
+        {
+            return None;
+        }
+        let mut at = 2;
+        loop {
+            let name = match tokens.get(at)? {
+                Token::Word(w) if !w.starts_with('@') => (*w).to_string(),
+                Token::Quoted(w, b']') => w.replace("]]", "]"),
+                Token::Quoted(w, b'"') => w.replace("\"\"", "\""),
+                _ => return None,
+            };
+            if tokens.get(at + 1) != Some(&Token::Punct('.')) {
+                return (!name.is_empty()).then_some(name);
+            }
+            at += 2;
+        }
+    };
+    let first = target(readings.first()?)?;
+    readings.iter().all(|tokens| target(tokens).as_deref() == Some(first.as_str())).then_some(first)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn index_ddl_keeps_quoting_columns_filter_and_online_mode() {
+        let index = NewIndex {
+            target: "[sales].[stock]",
+            unique: true,
+            name: "ix]stock",
+            keys: &["tenant_id".into(), "sku DESC".into()],
+            include: &["TENANT_ID".into(), "payload".into()],
+            filter: Some("[active] = 1"),
+            online: Online::Yes,
+        };
+        assert_eq!(
+            Mssql.create_index(&index).as_deref(),
+            Some(
+                "CREATE UNIQUE NONCLUSTERED INDEX [ix]]stock]\n    ON [sales].[stock] ([tenant_id], [sku] DESC)\n    INCLUDE ([payload])\n    WHERE [active] = 1\n    WITH (ONLINE = ON);"
+            ),
+        );
+        assert_eq!(Mssql.drop_index("sales", "stock", "ix]stock"), "DROP INDEX [ix]]stock] ON [sales].[stock];",);
+        assert_eq!(Mssql.refresh_statistics(index.target).as_deref(), Some("UPDATE STATISTICS [sales].[stock];"));
+    }
+
+    #[test]
+    fn read_admission_keeps_implicit_boundaries_and_side_effect_families() {
+        assert!(std::ptr::eq(filter_grammar(), &GRAMMAR));
+        let boundary = GRAMMAR.implicit_statement_boundary.as_ref().unwrap();
+        let second_statement = boundary.second_statement;
+        let select = [Token::Word("SELECT"), Token::Word("sku"), Token::Word("FROM"), Token::Word("stock")];
+        assert_eq!(second_statement(&select), None);
+        let mut batch = select.to_vec();
+        batch.extend([Token::Word("EXEC"), Token::Word("refresh_stock")]);
+        assert_eq!(second_statement(&batch), Some("EXEC"));
+        assert!(mssql_statement_keywords().contains(&"EXEC"));
+        assert!((READ_SAFETY.side_effect_family)("openxml"));
+        assert!(READ_SAFETY.deny_next_value_for);
+    }
+
+    #[test]
+    fn statistics_target_requires_one_agreed_identifier_across_readings() {
+        let reading = |leaf| {
+            vec![Token::Word("UPDATE"), Token::Word("STATISTICS"), Token::Word("sales"), Token::Punct('.'), leaf]
+        };
+        let bracketed = reading(Token::Quoted("stock]]daily", b']'));
+        let double_quoted = reading(Token::Quoted("stock]daily", b'"'));
+        let different = reading(Token::Word("items"));
+        assert_eq!(
+            mssql_statistics_target_for_readings(&[bracketed.clone(), double_quoted]).as_deref(),
+            Some("stock]daily"),
+        );
+        assert_eq!(mssql_statistics_target_for_readings(&[bracketed, different]), None);
+        assert_eq!(
+            mssql_statistics_target_for_readings(&[vec![
+                Token::Word("UPDATE"),
+                Token::Word("statistics"),
+                Token::Word("SET"),
+            ]]),
+            None,
+        );
+        assert_eq!(mssql_statistics_target_for_readings(&[]), None);
+    }
+}

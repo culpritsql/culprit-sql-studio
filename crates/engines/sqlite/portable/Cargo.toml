@@ -1,0 +1,17 @@
+[package]
+name = "culprit-sqlite-portable"
+description = "SQLite's portable profiles and SQL grammar for Culprit"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+doctest = false
+
+[features]
+default = []
+native-profile = ["culprit-model/native-profile"]
+
+[dependencies]
+culprit-model = { path = "../../../culprit-model", default-features = false }

@@ -1,0 +1,620 @@
+//! SQL Server's portable connection, catalog, plan and reporting policies.
+
+use crate::{
+    ID,
+    dialect::{GRAMMAR, Mssql, READ_SAFETY},
+};
+use culprit_model::dialect::{CompilationDirective, Dialect};
+use culprit_model::profile::{
+    CapabilityProfile, CatalogProfile, ConnectValues, ConnectionProfile, DateCastIndexUse, EvidenceValues,
+    ParallelWorkerRows, ParallelWorkerUnit, PlanCostInput, PlanCoverageWording, PlanProfile, RefusalKeys,
+    ReportingProfile, ServerPolicyInput, StatementMetricValues, TlsModeValues, TlsValues, TypeParameters,
+    default_missing_connection_signal_reason, default_missing_unfinished_runs_reason, no_storage_latency_samples,
+    validate_numeric_session_id,
+};
+#[cfg(feature = "native-profile")]
+use culprit_model::profile::{WaitPolicyPeriod, wait_per_unit};
+use culprit_model::{
+    Capability, CheckSupport, CleanupEvidence, ConnectionChurnDetail, ConnectionChurnFix, ConnectionChurnSpec,
+    ConstraintValidation, CounterResetBasis, EngineAbilities, Fix, IndexState, IndexWriteAccounting, LockCapture,
+    LockHistory, MeasurementScope, OnlineIndexDdlKind, PartitionTail, PlanPolicy, PlanningStep, Platform,
+    ProductDescriptor, Profile, QueryFamilyGrouping, ReadUnit, ReferencedKeyLockKind, ReplicaLagKind,
+    SequenceAllocationAdvice, SessionAction, SessionIdFormat, SettingChange, StatisticsFreshness, StorageFileGrouping,
+    StorageWaitComparison, TextSpec, UnstableQueryGuidance, UuidStorage, WaitSampling, WriteLog, WriteRows,
+    catalog_key, key, t,
+};
+#[cfg(feature = "native-profile")]
+use culprit_model::{FileKind, SignalScope, WaitScope};
+
+pub const PRIMARY_PRODUCT: ProductDescriptor = ProductDescriptor {
+    id: "mssql",
+    label: "SQL Server",
+    plan_format: key!("core.engines.mssql.plan_format"),
+    prefix: None,
+    wait_history_override: None,
+    index_visibility: None,
+    allows_set_persist: false,
+    sequence_advice: None,
+    histogram: None,
+    slow_log_table_lock_time_counts_run: false,
+    has_userstat_index_counters: false,
+};
+
+static PRODUCTS: &[ProductDescriptor] = &[PRIMARY_PRODUCT];
+
+static CONNECTION: ConnectionProfile = ConnectionProfile {
+    connection_options: &[],
+    default_database: "master",
+    system_databases: &["master"],
+    default_port: Some(1433),
+    connection_security: Some(TlsValues {
+        raw_mode_trims_whitespace: true,
+        raw_mode_ignores_separators: false,
+        modes: &[
+            TlsModeValues {
+                value: "false",
+                aliases: &["optional"],
+                raw_aliases: &["optional", "no", "0"],
+                label: key!("ui.connection_security.mode.optional"),
+                description: key!("ui.connection_security.description.optional"),
+                allows_plaintext: true,
+                verifies_identity: false,
+                verifies_chain: false,
+                certificate_options: true,
+                uses_ca: true,
+                allows_trust_certificate: true,
+                ca_verifies_certificate: false,
+            },
+            TlsModeValues {
+                value: "true",
+                aliases: &["mandatory"],
+                raw_aliases: &["mandatory", "yes", "1"],
+                label: key!("ui.connection_security.mode.required"),
+                description: key!("ui.connection_security.description.mssql_required"),
+                allows_plaintext: false,
+                verifies_identity: true,
+                verifies_chain: false,
+                certificate_options: true,
+                uses_ca: true,
+                allows_trust_certificate: true,
+                ca_verifies_certificate: false,
+            },
+            TlsModeValues {
+                value: "strict",
+                aliases: &[],
+                raw_aliases: &[],
+                label: key!("ui.connection_security.mode.strict"),
+                description: key!("ui.connection_security.description.strict"),
+                allows_plaintext: false,
+                verifies_identity: true,
+                verifies_chain: false,
+                certificate_options: true,
+                uses_ca: true,
+                allows_trust_certificate: false,
+                ca_verifies_certificate: false,
+            },
+        ],
+        default_mode: "true",
+        local_default_mode: "true",
+        mode_option: "encrypt",
+        mode_aliases: &["encrypt"],
+        ca_option: "trustServerCertificateCA",
+        ca_aliases: &["trustServerCertificateCA"],
+        ca_is_exclusive: false,
+        trust_certificate_option: Some("trustServerCertificate"),
+        hostname_option: Some("hostNameInCertificate"),
+    }),
+    session_advice,
+    connect: ConnectValues {
+        choice: "SQL Server",
+        file: false,
+        ssh: true,
+        example: "Server=tcp:shop.database.windows.net;Database=shop;User ID=app",
+        accepts: key!("core.engines.mssql.accepts"),
+    },
+    session_actions: &[SessionAction::Terminate],
+    session_id_format: SessionIdFormat::NativeId,
+    #[cfg(feature = "native-profile")]
+    live_session_id: SessionIdFormat::display,
+    validate_session_id: validate_numeric_session_id,
+    waiting_state: "suspended",
+    validates_statements_on_server: true,
+    server_read_statements: &["SELECT", "SELECT WITHOUT QUERY", "XML SELECT", "JSON SELECT"],
+    entra_allowed_host_suffixes: &[
+        ".database.windows.net",
+        ".database.usgovcloudapi.net",
+        ".database.chinacloudapi.cn",
+        ".sql.azuresynapse.net",
+        ".datawarehouse.fabric.microsoft.com",
+    ],
+    azure_database_label: "Azure SQL",
+    azure_resource_type: Some("Microsoft.Sql/servers"),
+    read_safety: &READ_SAFETY,
+};
+
+static PLAN: PlanProfile = PlanProfile {
+    catalog_numbers: culprit_model::profile::PlanCatalogNumbers {
+        logical_table_row_estimates: false,
+        parallel_settings: Some(culprit_model::profile::ParallelCatalogSettings {
+            cost_threshold: "cost threshold for parallelism",
+            server_max_degree: "max degree of parallelism",
+            database_max_degree: "MAXDOP",
+        }),
+    },
+    plan_work_threshold,
+    infer_unqualified_catalog_objects: true,
+    date_cast_index_use: DateCastIndexUse::MaySeek,
+    parallel_worker_rows: Some(ParallelWorkerRows { includes_leader: true, unit: ParallelWorkerUnit::Threads }),
+    plan_export_flavor_labels: &[],
+    coverage_wording: PlanCoverageWording {
+        generic_override: None,
+        regular: Some(|input| (!input.observed_actuals).then_some(catalog_key!("insight.note.mssql_estimated"))),
+    },
+    deadlock_retry_detail: Some(TextSpec {
+        key: catalog_key!("core.deadlock.fix.retry.detail_error"),
+        args: &[("error", "1205")],
+    }),
+    deadlock_limitation: None,
+    dialect: &Mssql,
+    table_dialects: &[],
+    native_plan_extension: Some("sqlplan"),
+    native_plan_save_label: key!("ui.plans.share.save_sqlplan"),
+    native_plan_save_hint: key!("ui.plans.share.save_sqlplan_hint"),
+    at_prefixed_compiled_parameters: true,
+    primary_key_size_note: None,
+    distributed_query_workers: false,
+    plans_may_be_generic: false,
+    plan_omits_filter_predicates: false,
+    supports_plan_trigger_timings: false,
+    deadlock_key_lookup_uses_rcsi: true,
+    deadlock_write_lock_hint_sql: "SELECT … FROM … WITH (UPDLOCK, ROWLOCK) WHERE …;",
+    has_uncosted_plan_sort_and_temp_steps: false,
+    supports_memory_grant_feedback: true,
+    nested_loop_conditions_support_cross_join_inference: false,
+    redact_database_qualifiers: true,
+    preserve_subplan_references: false,
+    redact_function_to_two_parts: true,
+    redact_parameter_type_schema: true,
+    redact_xml_plan: true,
+};
+
+static CATALOG: CatalogProfile = CatalogProfile {
+    tables_dataset_proves_statistics_coverage: false,
+    inactive_index_state,
+    hide_index,
+    unused_index_advice,
+    change_setting,
+    default_setting_values: &[
+        ("cost threshold for parallelism", "5"),
+        ("max degree of parallelism", "0"),
+        ("optimize for ad hoc workloads", "0"),
+        ("max server memory (MB)", "2147483647"),
+    ],
+    database_setting: no_database_setting,
+    supports_online_rebuild,
+    refresh_statistics,
+    index_advice_sources,
+    metadata_only_type_widening,
+    force_plan_sql,
+    is_large_value_column_type,
+    #[cfg(feature = "native-profile")]
+    table_ddl_generated_column_clauses,
+    #[cfg(feature = "native-profile")]
+    index_clustering_keywords: ["NONCLUSTERED ", "CLUSTERED "],
+    fk_type_affinity: no_fk_type_affinity,
+};
+
+static CAPABILITIES: CapabilityProfile = CapabilityProfile {
+    index_write_accounting: IndexWriteAccounting::Statements,
+    uuid_storage: Some(UuidStorage { data_type: "uniqueidentifier", cost_context: "mssql" }),
+    evidence_presentation: EvidenceValues {
+        storage_about: key!("ui.beyond_time.storage.about"),
+        storage_untimed: key!("ui.beyond_time.storage.untimed"),
+        health_empty: key!("ui.health.empty_hint"),
+        generic_plan_context: key!("ui.plan_surface.generic_settings"),
+        statistics_freshness: StatisticsFreshness::PerObject,
+        statistics_absence_known: false,
+        workload_windowed_by_default: true,
+        deadlock_source: key!("ui.deadlocks.source.mssql"),
+        wait_history: key!("ui.waits_panel.no_history.mssql"),
+        deadlock_time_window: true,
+        retained_actual_plans: true,
+    },
+    partition_tail: PartitionTail::Unbounded,
+    constraint_validation: ConstraintValidation::OptimizerTrust,
+    cleanup_evidence: CleanupEvidence::LoggedAndVersionedTransactions,
+    abilities: EngineAbilities {
+        sessions: true,
+        wait_sample: true,
+        deadlocks: true,
+        measures_runs: true,
+        plan_estimates: true,
+        writes: true,
+        periods: true,
+        last_actual_plan: true,
+        operator_progress: true,
+        sign_in: true,
+    },
+    estimated_plans_label: catalog_key!("core.model.capability.showplan"),
+    advisor_strips_database_prefix: true,
+    foreign_key_requires_backing_index: false,
+    requires_native_index_definition: false,
+    online_index_ddl: OnlineIndexDdlKind::OnlineOn,
+    supports_vacuum_and_not_valid_constraints: false,
+    refusals: &[],
+    refusal_fallback: RefusalKeys { message: catalog_key!("core.engines.refusal.cant"), hint: None },
+    check_support: CheckSupport {
+        deadlocks: true,
+        over_indexed: true,
+        index_usage_or_filtered: true,
+        scan_heavy: false,
+        btree_duplicate_or_fk: true,
+        stale_stats: true,
+        config: true,
+        server_posture: true,
+        network_and_backup_posture: true,
+        operational_signals: true,
+        chatty_query: true,
+        query_plans_or_regression: true,
+        failing_query: true,
+        large_rows_or_log_or_planning: true,
+        untrusted_or_query_family: true,
+    },
+    preserves_generated_index_name_case: true,
+    requires_sharding_for_index_catalog: false,
+    counts_per_index_writes: true,
+    foreign_keys_opt_in_per_connection: false,
+    enforces_integer_column_bounds: true,
+    tracks_heap_hot_updates: false,
+    compresses_large_values_out_of_line: false,
+    character_types_share_fk_text_family: false,
+};
+
+static REPORTING: ReportingProfile = ReportingProfile {
+    unavailable_wait_categories: None,
+    query_family_grouping: Some(QueryFamilyGrouping::CachedStatements),
+    lock_history,
+    integrity_history_note: Some(key!("core.engines.mssql.integrity_history")),
+    statement_metrics: StatementMetricValues {
+        planning: PlanningStep::Compiling,
+        planning_label: key!("core.engines.planning.compiling"),
+        planning_setting: None,
+        compilation_history: true,
+        reads: ReadUnit::Pages,
+        reads_label: key!("common.metric.pages_read_per_run"),
+        write_rows: Some(WriteRows::Rows),
+        write_rows_label: Some(TextSpec { key: catalog_key!("core.engines.write_rows.rows"), args: &[] }),
+        lock_time: true,
+        log: WriteLog::TransactionLog,
+        log_name: key!("core.engines.log.transaction_log"),
+        log_label: key!("core.engines.log_written.transaction_log"),
+        missing_costs_note: None,
+        errors_note: Some(key!("core.engines.mssql.errors_note")),
+        runtime_note: key!("core.engines.mssql.runtime_note"),
+        runtime_histogram_note: None,
+        runtime_cache_note: Some(key!("core.engines.mssql.runtime_cache_note")),
+    },
+    wait_sampling: Some(WaitSampling::Counters),
+    signal_scope,
+    #[cfg(feature = "native-profile")]
+    scoped_signal_label,
+    page_size_kb: Some(8),
+    limitation_keys: &[
+        catalog_key!("core.engines.mssql.limitation.query_store"),
+        catalog_key!("core.engines.mssql.limitation.estimated_plan"),
+        catalog_key!("core.engines.mssql.limitation.host"),
+    ],
+    wait_not_per_statement,
+    #[cfg(feature = "native-profile")]
+    storage_file_label,
+    missing_storage_latency_reason: no_storage_latency_samples,
+    missing_connection_signal_reason: default_missing_connection_signal_reason,
+    missing_unfinished_runs_reason: default_missing_unfinished_runs_reason,
+    workload_window_start_is_exact_reset: false,
+    #[cfg(feature = "native-profile")]
+    wait_report_scope_and_source,
+    strips_bracketed_database_prefix: true,
+    rounds_windowed_workload_to_intervals: true,
+    statement_digests_reset_with_table_counters: false,
+    per_node_index_usage_resets: false,
+    counter_reset_basis: CounterResetBasis::ServerRestart,
+    unknown_counter_start_key: no_counter_start_key,
+    many_keys_phrase,
+    bulk_insert_phrase: TextSpec { key: catalog_key!("queries.bulk_insert.mssql"), args: &[] },
+    sequence_allocation_advice,
+    deadlocks_keep_latest_only: false,
+    unstable_query_guidance: UnstableQueryGuidance {
+        verify_log_key: key!("check.unstable_query.verify.server_log"),
+        storage_wait_key: key!("check.unstable_query.wait.storage_commit"),
+        referenced_lock: ReferencedKeyLockKind::Shared,
+        query_store_waits_only: true,
+        can_log_slow_waits: false,
+        storage_comparison: StorageWaitComparison::LogAndStorage,
+    },
+    connection_churn_spec,
+    failing_query_windowed_aborts_without_codes: true,
+    replica_lag_kind: ReplicaLagKind::TransactionLogRedo,
+    replica_table_write_counters_unavailable: false,
+    storage_file_grouping: StorageFileGrouping::DatabaseFiles,
+    connection_slot_uses_processes: None,
+    session_wait_reports_lock_type: true,
+    idle_in_transaction_prevention_advice: TextSpec {
+        key: catalog_key!("core.blocking.advice.prevent.mssql"),
+        args: &[],
+    },
+    reader_lock_rcsi_advice: Some(TextSpec { key: catalog_key!("core.blocking.advice.readers_rcsi"), args: &[] }),
+    numbers_query_store_plans: true,
+    wait_log_category_meaning: TextSpec { key: catalog_key!("core.waits.category.log.meaning.mssql"), args: &[] },
+    wait_log_category_gist: TextSpec { key: catalog_key!("core.waits.category.log.gist.mssql"), args: &[] },
+    explain_aggregate_run_variation: false,
+    compilation_recheck_directive: Some(CompilationDirective { clause: "option", word: "recompile" }),
+    retains_statement_family_entries: false,
+    unqualified_monitoring_relations: &[],
+};
+
+pub static PROFILE: Profile = Profile {
+    id: &ID,
+    debug_name: "Mssql",
+    products: PRODUCTS,
+    connection: &CONNECTION,
+    plan: &PLAN,
+    grammar: &GRAMMAR,
+    wire_sql_syntax: "mssql",
+    catalog: &CATALOG,
+    capabilities: &CAPABILITIES,
+    reporting: &REPORTING,
+};
+
+pub static PLAN_POLICY: PlanPolicy = PlanPolicy {
+    id: &ID,
+    plan: &PLAN,
+    label: PRIMARY_PRODUCT.label,
+    native_plan_extension: PLAN.native_plan_extension,
+    preserves_generated_index_name_case: CAPABILITIES.preserves_generated_index_name_case,
+    requires_docdb_sharding_for_index_catalog: CAPABILITIES.requires_sharding_for_index_catalog,
+    grammar: &GRAMMAR,
+    system_databases: CONNECTION.system_databases,
+    products: PRODUCTS,
+    read_unit: REPORTING.statement_metrics.reads,
+    read_per_run_key: REPORTING.statement_metrics.reads_label,
+    monitoring_relations: REPORTING.unqualified_monitoring_relations,
+};
+
+fn session_advice(_: &str) -> Option<String> {
+    Some(t!("core.engines.mssql.session_advice"))
+}
+
+fn plan_work_threshold(_: PlanCostInput<'_>) -> Option<f64> {
+    Some(0.1)
+}
+
+fn inactive_index_state(_: ServerPolicyInput<'_>) -> IndexState {
+    IndexState::Disabled
+}
+
+fn hide_index(_: ServerPolicyInput<'_>, schema: &str, table: &str, index: &str) -> Option<String> {
+    Some(format!("ALTER INDEX {} ON {} DISABLE;", Mssql.quote(index), Mssql.qualified(&[schema, table])))
+}
+
+fn unused_index_advice(_: ServerPolicyInput<'_>, _: Option<&str>) -> String {
+    t!("core.engines.mssql.unused_index")
+}
+
+fn change_setting(_: ServerPolicyInput<'_>, name: &str, value: &str) -> SettingChange {
+    let literal = GRAMMAR.setting_literal(value);
+    SettingChange {
+        how: t!("core.engines.mssql.change_setting", name = name, value = value),
+        sql: literal.map(|literal| format!("EXEC sp_configure '{name}', {literal};\nRECONFIGURE;")),
+    }
+}
+
+fn no_database_setting(_: ServerPolicyInput<'_>, _: &str, _: &str) -> Option<SettingChange> {
+    None
+}
+
+fn no_fk_type_affinity(_: &str) -> Option<&'static str> {
+    None
+}
+
+fn no_counter_start_key(_: ServerPolicyInput<'_>) -> Option<&'static str> {
+    None
+}
+
+fn supports_online_rebuild(server: ServerPolicyInput<'_>) -> bool {
+    server.platform.is_some_and(Platform::is_azure)
+        || server.edition.is_some_and(|edition| {
+            edition.contains("Enterprise") || edition.contains("Developer") || edition.contains("Azure")
+        })
+}
+
+fn refresh_statistics(dialect: &dyn Dialect, target: &str) -> Fix {
+    Fix {
+        summary: t!("core.engines.mssql.refresh_statistics.summary"),
+        sql: dialect.refresh_statistics(target),
+        cost: Some(t!("core.engines.mssql.refresh_statistics.cost")),
+    }
+}
+
+fn index_advice_sources(server: ServerPolicyInput<'_>, _: bool) -> Option<String> {
+    (!server.has(Capability::MissingIndexes)).then(|| t!("core.engines.mssql.index_advice_sources"))
+}
+
+fn metadata_only_type_widening(
+    old_base: &str,
+    old_params: TypeParameters,
+    new_base: &str,
+    new_params: TypeParameters,
+) -> bool {
+    match (old_base, new_base) {
+        ("varchar", "varchar") => matches!(
+            (old_params, new_params),
+            (Some((old_len, None)), Some((new_len, None))) if new_len >= old_len && new_len <= 8000
+        ),
+        ("nvarchar", "nvarchar") => matches!(
+            (old_params, new_params),
+            (Some((old_len, None)), Some((new_len, None))) if new_len >= old_len && new_len <= 4000
+        ),
+        _ => false,
+    }
+}
+
+fn force_plan_sql(query_id: &str, plan_id: &str) -> Option<String> {
+    let numeric = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    (numeric(query_id) && numeric(plan_id))
+        .then(|| format!("EXEC sp_query_store_force_plan @query_id = {query_id}, @plan_id = {plan_id};"))
+}
+
+fn is_large_value_column_type(data_type: &str) -> bool {
+    let lower = data_type.to_ascii_lowercase();
+    lower.ends_with("(max)") || matches!(lower.as_str(), "xml" | "text" | "ntext" | "image" | "geography" | "geometry")
+}
+
+#[cfg(feature = "native-profile")]
+fn table_ddl_generated_column_clauses(nullability: &str, _: Option<&str>) -> Option<Vec<String>> {
+    Some(vec!["IDENTITY".into(), nullability.into()])
+}
+
+fn lock_history(server: ServerPolicyInput<'_>) -> LockHistory {
+    let (capture, label) = if server.on(Platform::AzureSqlDatabase) {
+        (key!("support.lock_holder.azure_sql_database"), key!("support.lock_holder.log.azure_sql_database"))
+    } else {
+        (key!("support.lock_holder.mssql"), key!("support.lock_holder.log.mssql"))
+    };
+    LockHistory { capture: LockCapture::Existing(capture), label }
+}
+
+fn signal_scope(server: ServerPolicyInput<'_>, key: &str) -> MeasurementScope {
+    let azure = server.on(Platform::AzureSqlDatabase);
+    let shared = matches!(
+        key,
+        "batch-requests"
+            | "compiles-per-batch"
+            | "recompiles-per-batch"
+            | "page-life"
+            | "new-connections"
+            | "pooled-reuse"
+    ) || (!azure
+        && matches!(key, "signal-wait" | "threadpool-waits" | "threadpool-wait-ms" | "grant-wait-ms"));
+    if shared { MeasurementScope::Server } else { MeasurementScope::Database }
+}
+
+#[cfg(feature = "native-profile")]
+fn scoped_signal_label(key: &str, scope: SignalScope) -> Option<culprit_model::i18n::Message> {
+    let whole = if scope == SignalScope::Sampled { "instance" } else { "server" };
+    Some(match key {
+        "batch-requests" => culprit_model::message!("provider.mssql.signal.batch_requests", whole = "server"),
+        "compiles-per-batch" => culprit_model::message!("provider.mssql.signal.plans_compiled", whole = whole),
+        "recompiles-per-batch" => culprit_model::message!("provider.mssql.signal.plans_recompiled", whole = "server"),
+        "page-life" => culprit_model::message!("provider.mssql.signal.page_life", whole = "server"),
+        "new-connections" => culprit_model::message!("provider.mssql.signal.new_connections", whole = "server"),
+        "pooled-reuse" => culprit_model::message!("provider.mssql.signal.pooled_reuse", whole = "server"),
+        "threadpool-wait-ms" => culprit_model::message!("provider.mssql.signal.threadpool_wait_ms", whole = "instance"),
+        "grant-wait-ms" => culprit_model::message!("provider.mssql.signal.grant_wait_ms", whole = "instance"),
+        _ => return None,
+    })
+}
+
+fn wait_not_per_statement(_: ServerPolicyInput<'_>, _: &str) -> String {
+    t!("core.engines.mssql.wait_not_per_statement")
+}
+
+#[cfg(feature = "native-profile")]
+fn storage_file_label(kind: FileKind, database: Option<&str>, name: &str) -> String {
+    match (kind, database) {
+        (FileKind::Log, Some(db)) => t!("view.dashboard.storage.file.log", database = db),
+        (_, Some(db)) if db.eq_ignore_ascii_case("tempdb") => "tempdb".into(),
+        _ => name.to_owned(),
+    }
+}
+
+#[cfg(feature = "native-profile")]
+fn wait_report_scope_and_source(period: WaitPolicyPeriod<'_>, attributed: bool) -> (WaitScope, String) {
+    if attributed {
+        let keys = [
+            catalog_key!("view.waits.source.query_store_days"),
+            catalog_key!("view.waits.source.query_store_hours"),
+            catalog_key!("view.waits.source.query_store_minutes"),
+        ];
+        return (WaitScope::Window, wait_per_unit(period.workload_hours.unwrap_or_default(), keys, &[]));
+    }
+    if period.server.on(Platform::AzureSqlDatabase) {
+        return (
+            WaitScope::SinceStartup,
+            match period.uptime_hours {
+                Some(uptime) => {
+                    let keys = [
+                        catalog_key!("view.waits.source.database_totals_days_ago"),
+                        catalog_key!("view.waits.source.database_totals_hours_ago"),
+                        catalog_key!("view.waits.source.database_totals_minutes_ago"),
+                    ];
+                    wait_per_unit(uptime, keys, &[])
+                }
+                None => t!("view.waits.source.database_totals"),
+            },
+        );
+    }
+    (
+        WaitScope::SinceStartup,
+        match period.uptime_hours {
+            Some(uptime) => {
+                let keys = [
+                    catalog_key!("view.waits.source.server_totals_days_ago"),
+                    catalog_key!("view.waits.source.server_totals_hours_ago"),
+                    catalog_key!("view.waits.source.server_totals_minutes_ago"),
+                ];
+                wait_per_unit(uptime, keys, &[])
+            }
+            None => t!("view.waits.source.server_totals"),
+        },
+    )
+}
+
+fn many_keys_phrase(verb: &str) -> String {
+    t!("queries.many_keys.mssql", verb = verb)
+}
+
+fn sequence_allocation_advice(_: ServerPolicyInput<'_>) -> SequenceAllocationAdvice {
+    SequenceAllocationAdvice::CounterSequence(t!("check.chatty_query.sequence.mssql"))
+}
+
+fn connection_churn_spec(server: ServerPolicyInput<'_>) -> Option<ConnectionChurnSpec> {
+    if server.on(Platform::AzureSqlDatabase) {
+        return None;
+    }
+    Some(ConnectionChurnSpec {
+        min_per_second: 10.0,
+        check_long_session_length: false,
+        check_high_pooled_reuse: true,
+        check_thread_cache: false,
+        detail: ConnectionChurnDetail::PooledReuse,
+        fix: ConnectionChurnFix::Static(key!("check.connection_churn.fix.mssql")),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn narrow_plan_registration_uses_the_owner_values() {
+        assert_eq!(PLAN_POLICY.id(), ID);
+        assert_eq!(PLAN_POLICY.label(), "SQL Server");
+        assert_eq!(PLAN_POLICY.native_plan_extension(), Some("sqlplan"));
+        assert_eq!(PLAN_POLICY.read_unit(), ReadUnit::Pages);
+        assert!(std::ptr::eq(PLAN_POLICY.grammar(), &GRAMMAR));
+        assert!(std::ptr::eq(PLAN_POLICY.products(), PROFILE.products()));
+    }
+
+    #[test]
+    fn connection_profile_keeps_its_route_facts() {
+        assert_eq!(PROFILE.default_port(), Some(1433));
+        let security = PROFILE.connection_security().unwrap();
+        assert_eq!(
+            security.modes.iter().map(|mode| mode.value.as_str()).collect::<Vec<_>>(),
+            ["false", "true", "strict"]
+        );
+        assert!(security.modes[1].allows_trust_certificate);
+        assert!(!security.modes[2].allows_trust_certificate);
+        assert!(!security.ca_is_exclusive);
+    }
+}
