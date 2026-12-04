@@ -65,6 +65,10 @@ pub use captured_reference::{
 };
 pub use captured_snapshot::{CapturedSnapshotOrigin, CapturedSnapshotPosition};
 mod catalog;
+mod collection_activity;
+mod collection_references;
+pub use collection_activity::ActivityRecords;
+pub use collection_references::ObservationReferences;
 mod clickhouse;
 mod counter_history;
 mod counters;

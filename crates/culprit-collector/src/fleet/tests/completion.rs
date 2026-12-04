@@ -122,7 +122,7 @@ async fn custom_complete_without_reference_integrity_keeps_the_original_interval
         assert_eq!(refused.source, None);
         assert_eq!(journal.gaps(None, 10).await.unwrap().gaps.len(), 0);
         *backend.reference_coverage.lock().unwrap() =
-            culprit_evidence::collection_references::ObservationReferences::default().coverage(true, None);
+            culprit_core::telemetry::ObservationReferences::default().coverage(true, None);
         let accepted = work::execute(
             &admitted(&backend),
             &journal,

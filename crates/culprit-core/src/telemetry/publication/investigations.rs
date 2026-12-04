@@ -18,7 +18,7 @@ struct DiagnosticContext<'a> {
     scope_keys: Vec<&'a str>,
 }
 
-pub fn diagnostic_context(value: &DiagnosticCaptureDescription) -> Result<Value> {
+pub(super) fn diagnostic_context(value: &DiagnosticCaptureDescription) -> Result<Value> {
     serde_json::to_value(DiagnosticContext {
         controller_version: value.controller_version,
         parent: &value.parent,

@@ -1,7 +1,5 @@
-use crate::{
-    analytical::test_support::focused_request_memory_evidence_with_peers, collection_references::ObservationReferences,
-};
 use culprit_core::telemetry::*;
+use culprit_evidence::analytical::test_support::focused_request_memory_evidence_with_peers;
 
 #[test]
 fn the_original_and_every_declared_peer_are_required_even_when_individual_rows_are_admissible() {

@@ -437,8 +437,7 @@ pub fn fixture() -> (RangeManifest, ExportedRecord) {
         contract,
         range_id,
         capture,
-        reference_coverage: crate::collection_references::ObservationReferences::default()
-            .coverage(true, Some(&source)),
+        reference_coverage: ObservationReferences::default().coverage(true, Some(&source)),
         source,
         collected_from: "2020-01-01T12:00:00Z".into(),
         collected_until: "2020-01-01T12:00:01Z".into(),
@@ -660,7 +659,7 @@ impl Recovery {
         manifest.capture.revision.as_mut().unwrap().sequence = sequence.to_string();
         manifest.contract = Contract::new("pipeline".into(), "shard-0".into(), destination.into(), schema.into())?;
         manifest.range_id = digest(&serde_json::to_vec(&(&manifest.contract, &manifest.capture)).unwrap());
-        let mut references = crate::collection_references::ObservationReferences::default();
+        let mut references = ObservationReferences::default();
         for record in &records {
             references.record(record);
         }

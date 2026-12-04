@@ -1,5 +1,5 @@
 //! Individual row admission cannot prove that the original subject and the entire declared peer roster arrived.
-use culprit_core::telemetry::{CollectionDescription, ExecutionGrantObservation, MAX_REQUEST_MEMORY_OBSERVATIONS};
+use crate::telemetry::{CollectionDescription, ExecutionGrantObservation, MAX_REQUEST_MEMORY_OBSERVATIONS};
 use culprit_model::NativeIdentity;
 use culprit_protocol::canonical_time;
 use std::collections::BTreeSet;
@@ -12,8 +12,6 @@ pub(super) struct GrantReferences {
     invalid: bool,
 }
 
-#[cfg(test)]
-mod tests;
 impl GrantReferences {
     pub fn record(&mut self, row: &ExecutionGrantObservation) {
         let Ok(point) = canonical_time(&row.observed_at) else {

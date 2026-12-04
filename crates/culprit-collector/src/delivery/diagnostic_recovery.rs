@@ -550,7 +550,7 @@ async fn read_positions(
     manifest: &RangeManifest,
     only: Option<TelemetryStream>,
     focus: Option<&SourceReadFocus>,
-) -> Result<(Vec<(u32, ExportedRecord)>, culprit_evidence::collection_references::ObservationReferences)> {
+) -> Result<(Vec<(u32, ExportedRecord)>, culprit_core::telemetry::ObservationReferences)> {
     let batches =
         manifest.batches.iter().filter(|batch| only.is_none_or(|stream| stream == batch.stream)).collect::<Vec<_>>();
     if batches.iter().map(|batch| batch.bytes).sum::<u64>() > MAX_DIAGNOSTIC_RECOVERY_BYTES
@@ -559,7 +559,7 @@ async fn read_positions(
         return Err(locate_error!(DeliveryProblem::Capacity.error()));
     }
     let mut output = vec![];
-    let mut references = culprit_evidence::collection_references::ObservationReferences::default();
+    let mut references = culprit_core::telemetry::ObservationReferences::default();
     for batch in batches {
         let mut records = RecoveryRecords::open(store, batch).await?;
         let mut ordinal = 0;

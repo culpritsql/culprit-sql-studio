@@ -1,7 +1,8 @@
 use super::*;
+use crate::analytical::publication::LegacyPublication;
 use crate::analytical::schema::LogicalSchema;
 use crate::analytical::test_support::fixture;
-use culprit_core::telemetry::{CollectionTarget, TelemetryRecord};
+use culprit_core::telemetry::{CollectionDescription, CollectionTarget, TelemetryRecord};
 use culprit_model::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 
 #[test]

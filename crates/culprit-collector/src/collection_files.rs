@@ -9,11 +9,11 @@ use crate::{
     durable_fs,
 };
 use chrono::Utc;
+use culprit_core::telemetry::ObservationReferences;
 use culprit_core::telemetry::{
     CollectionDescription, CollectionManifest, CollectionRequest, DiagnosticInvestigationLineage, ExportedRecord,
     TelemetryRecord,
 };
-use culprit_evidence::collection_references::ObservationReferences;
 use culprit_model::CaptureIdentity;
 use culprit_model::error_detail::CollectionStop;
 use culprit_model::locate_error;

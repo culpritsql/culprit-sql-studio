@@ -566,7 +566,7 @@ async fn unresolved_history_stays_canonically_retained_without_invalid_local_or_
 #[test]
 fn complete_original_definition_identity_accepts_unavailable_sql_but_rejects_missing_or_tampered_coverage() {
     let (source, rows) = diagnostic_original_evidence(Case::HistoryException);
-    let mut references = culprit_evidence::collection_references::ObservationReferences::default();
+    let mut references = culprit_core::telemetry::ObservationReferences::default();
     for row in &rows {
         references.record(row);
     }
@@ -576,7 +576,7 @@ fn complete_original_definition_identity_accepts_unavailable_sql_but_rejects_mis
         if matches!(plan.plan, DefinitionPayload::Unavailable { .. }))));
     assert!(crate::outbox::diagnostic_manifest_eligible(&source, None, &complete).unwrap());
     let (unresolved, rows) = diagnostic_original_evidence(Case::HistoryUnresolved);
-    let mut references = culprit_evidence::collection_references::ObservationReferences::default();
+    let mut references = culprit_core::telemetry::ObservationReferences::default();
     for row in &rows {
         references.record(row);
     }

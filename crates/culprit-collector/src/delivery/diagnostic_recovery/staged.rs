@@ -1,7 +1,7 @@
 //! Authenticate staged diagnostic evidence before publishing any original heads.
 use super::*;
 
-use culprit_evidence::collection_references::ObservationReferences;
+use culprit_core::telemetry::ObservationReferences;
 
 /// Validates staged evidence before the authoritative commit can release a native input.
 pub(in crate::delivery) async fn validate_staged(

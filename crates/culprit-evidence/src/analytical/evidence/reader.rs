@@ -4,6 +4,7 @@ use crate::{
     analytical::{
         ProjectionCatalog,
         indexes::{ExpectedRow, IndexKey, ProjectionIndexes},
+        publication,
         read_store::{AnalyticalReadPage, AnalyticalReadStore},
     },
     delivery::{
@@ -363,7 +364,7 @@ impl EvidenceReader {
             return Err(locate_error!(invalid()));
         }
         let schema = catalog.publication();
-        let wanted = super::super::projection::digest(&schema.project(&D::publication(catalog, range)?)?)?;
+        let wanted = super::super::projection::digest(&schema.project(&publication::input(catalog, range)?)?)?;
         for row in publications.rows {
             if schema.returned_digest(&row)? != wanted {
                 return Err(locate_error!(invalid()));

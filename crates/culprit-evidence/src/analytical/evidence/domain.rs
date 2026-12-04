@@ -1,12 +1,18 @@
 //! Source-owned reconstruction services. Evidence owns the receipt and budget checks.
 use crate::{
-    analytical::{ProjectionCatalog, publication},
-    delivery::{evidence::NativeRange, range::RangeDomain, recovery::CommittedRange},
+    analytical::{
+        ProjectionCatalog, envelope,
+        publication::{self, PublicationContent, PublicationRow},
+    },
+    delivery::{
+        evidence::NativeRange,
+        range::{RangeDomain, RangeManifest},
+    },
 };
-use culprit_core::telemetry::{StatementReferences, TelemetryRecord};
+use culprit_core::telemetry::{ReadWorkSummary, StatementReferences, TelemetryRecord};
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::{Result, locate_error};
-use culprit_protocol::{DecodedProjection, DefinitionContentKind, RetainedRecord, TelemetryStream};
+use culprit_protocol::{DecodedProjection, DefinitionContentKind, ExportedRecord, RetainedRecord, TelemetryStream};
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 use std::fmt::Debug;
@@ -22,6 +28,7 @@ pub struct DefinitionRequest<Binding> {
 pub trait EvidenceDomain: RangeDomain {
     type Row: RetainedRecord<Source = Self::Source> + DeserializeOwned + Debug + Send + Sync;
     type DefinitionBinding: Clone + Debug + Send + Sync;
+    type MetricsSummary: serde::Serialize;
 
     fn definition_requests(
         source: &Self::Source,
@@ -35,7 +42,14 @@ pub trait EvidenceDomain: RangeDomain {
         row: &Self::Row,
     ) -> Result<bool>;
 
-    fn publication(catalog: &dyn ProjectionCatalog, range: &CommittedRange<Self>) -> Result<Value>;
+    fn capture_context(manifest: &RangeManifest<Self>, manifest_digest: &str) -> Result<Value>;
+
+    fn prepare_row(input: &mut Value, row: PublicationRow<'_, Self::Source, ExportedRecord<Self::Row>>) -> Result<()>;
+
+    fn publication_content<'a>(
+        catalog: &dyn ProjectionCatalog,
+        manifest: &'a RangeManifest<Self>,
+    ) -> Result<PublicationContent<'a, Self::MetricsSummary>>;
 
     fn decode(
         source: &Self::Source,
@@ -47,6 +61,7 @@ pub trait EvidenceDomain: RangeDomain {
 impl EvidenceDomain for NativeRange {
     type Row = TelemetryRecord;
     type DefinitionBinding = StatementReferences;
+    type MetricsSummary = ReadWorkSummary;
 
     fn definition_requests(
         source: &Self::Source,
@@ -86,8 +101,19 @@ impl EvidenceDomain for NativeRange {
         }
     }
 
-    fn publication(catalog: &dyn ProjectionCatalog, range: &CommittedRange<Self>) -> Result<Value> {
-        publication::input(catalog, range)
+    fn capture_context(manifest: &RangeManifest<Self>, manifest_digest: &str) -> Result<Value> {
+        envelope::capture_context(manifest, manifest_digest)
+    }
+
+    fn prepare_row(input: &mut Value, row: PublicationRow<'_, Self::Source, ExportedRecord<Self::Row>>) -> Result<()> {
+        culprit_core::telemetry::publication::prepare(input, &row.row().record, &row.source().target)
+    }
+
+    fn publication_content<'a>(
+        catalog: &dyn ProjectionCatalog,
+        manifest: &'a RangeManifest<Self>,
+    ) -> Result<PublicationContent<'a, Self::MetricsSummary>> {
+        publication::native_content(manifest, catalog.publication_domain())
     }
 
     fn decode(

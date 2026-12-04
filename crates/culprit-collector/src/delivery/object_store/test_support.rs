@@ -134,8 +134,7 @@ fn empty_range(
         contract,
         range_id,
         capture,
-        reference_coverage: culprit_evidence::collection_references::ObservationReferences::default()
-            .coverage(true, Some(&source)),
+        reference_coverage: culprit_core::telemetry::ObservationReferences::default().coverage(true, Some(&source)),
         source,
         collected_from: "2020-01-01T06:02:00Z".into(),
         collected_until: "2020-01-01T06:02:01Z".into(),
