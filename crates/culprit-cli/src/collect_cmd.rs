@@ -392,9 +392,9 @@ pub(crate) fn schema(args: SchemaArgs, out: &Out) -> Result<u8> {
 fn test_recipes() -> &'static [culprit_core::telemetry::RecipeDescriptor] {
     static RECIPES: std::sync::OnceLock<Vec<culprit_core::telemetry::RecipeDescriptor>> = std::sync::OnceLock::new();
     RECIPES.get_or_init(|| {
-        culprit_core::Engine::ALL
-            .iter()
-            .filter_map(|engine| culprit_workspace::registry::registration(*engine).ok())
+        culprit_core::builtin_roster()
+            .engines()
+            .filter_map(|engine| culprit_workspace::registry::registration(engine.id()).ok())
             .flat_map(|registration| registration.telemetry_recipes().to_vec())
             .collect()
     })

@@ -73,9 +73,9 @@ fn task_report(sql: DefinitionPayload) -> PageWaitReport {
 
 #[test]
 fn an_empty_current_capture_keeps_recorded_sql_client_and_time_without_native_proof_details() {
-    let report = report(DefinitionPayload::sql(
+    let report = report(DefinitionPayload::sql_with_grammar(
         "SELECT * FROM dbo.recorded_waiter WHERE id = 8765",
-        culprit_core::Engine::Mssql,
+        culprit_core::builtin_roster().require(&culprit_core::Engine::Mssql).unwrap().grammar(),
     ));
     let incident = report.recorded_incident.as_ref().unwrap();
     let output = page_waits(&report);
@@ -111,7 +111,10 @@ fn every_recorded_sql_unavailability_stays_explicit_without_a_fallback_statement
 
 #[test]
 fn absent_authenticated_originals_do_not_create_recorded_context_or_sql() {
-    let mut report = report(DefinitionPayload::sql("SELECT * FROM dbo.recorded_waiter", culprit_core::Engine::Mssql));
+    let mut report = report(DefinitionPayload::sql_with_grammar(
+        "SELECT * FROM dbo.recorded_waiter",
+        culprit_core::builtin_roster().require(&culprit_core::Engine::Mssql).unwrap().grammar(),
+    ));
     report.recorded_incident = None;
     let output = page_waits(&report);
     assert!(!output.contains(&t!("view.page_waits.recorded.title")));
@@ -121,9 +124,9 @@ fn absent_authenticated_originals_do_not_create_recorded_context_or_sql() {
 
 #[test]
 fn recorded_excerpt_and_client_values_are_bounded_and_terminal_control_text_is_escaped() {
-    let mut report = report(DefinitionPayload::sql(
+    let mut report = report(DefinitionPayload::sql_with_grammar(
         &format!("SELECT {} FROM dbo.hidden_tail", "列".repeat(1000)),
-        culprit_core::Engine::Mssql,
+        culprit_core::builtin_roster().require(&culprit_core::Engine::Mssql).unwrap().grammar(),
     ));
     report.recorded_incident.as_mut().unwrap().client.as_mut().unwrap().application =
         Some(format!("label\n\x1b[31m{}", "x".repeat(500)));
@@ -137,9 +140,9 @@ fn recorded_excerpt_and_client_values_are_bounded_and_terminal_control_text_is_e
 
 #[test]
 fn task_sql_uses_its_earlier_context_without_borrowing_a_resource_or_exposing_private_receipts() {
-    let report = task_report(DefinitionPayload::sql(
+    let report = task_report(DefinitionPayload::sql_with_grammar(
         "SELECT earlier_marker FROM dbo.orders WHERE customer = 8821",
-        culprit_core::Engine::Mssql,
+        culprit_core::builtin_roster().require(&culprit_core::Engine::Mssql).unwrap().grammar(),
     ));
     let context = report.entries[0].recorded_request.as_ref().unwrap();
     let output = page_waits(&report);
@@ -178,9 +181,9 @@ fn earlier_task_unavailability_is_preserved_without_a_fallback_statement() {
 
 #[test]
 fn task_request_output_preserves_common_count_and_unicode_detail_limits() {
-    let mut report = task_report(DefinitionPayload::sql(
+    let mut report = task_report(DefinitionPayload::sql_with_grammar(
         &format!("SELECT {} FROM hidden_sql_tail", "列".repeat(1000)),
-        culprit_core::Engine::Mssql,
+        culprit_core::builtin_roster().require(&culprit_core::Engine::Mssql).unwrap().grammar(),
     ));
     let mut entry = report.entries.remove(0);
     let request = entry.recorded_request.as_mut().unwrap();

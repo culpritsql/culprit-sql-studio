@@ -258,9 +258,9 @@ async fn compilation_retains_verified_bounded_sql_and_historical_incarnation_wit
             DefinitionPayload::Unavailable { reason: PayloadUnavailable::Restricted }
         } else {
             let columns = (0..80).map(|index| format!("column_{index}")).collect::<Vec<_>>().join(",");
-            DefinitionPayload::sql(
+            DefinitionPayload::sql_with_grammar(
                 &format!("SELECT {columns} FROM dbo.original_compile_input WHERE private_value='raw-literal-canary'"),
-                Engine::Mssql,
+                culprit_core::builtin_roster().require(&Engine::Mssql).unwrap().grammar(),
             )
         };
         let query_id = native.identity.query_id.clone();

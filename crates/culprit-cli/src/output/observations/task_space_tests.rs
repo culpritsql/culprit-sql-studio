@@ -185,7 +185,10 @@ fn unavailable_sql_reasons_and_withheld_context_have_distinct_cli_output() {
 fn long_unicode_statement_and_client_context_are_bounded_without_hiding_verification() {
     let mut row = observation();
     let raw = format!("SELECT {} FROM dbo.orders WHERE id=9264", "長".repeat(1000));
-    row.request.as_mut().unwrap().statement = DefinitionPayload::sql(&raw, culprit_core::Engine::Mssql);
+    row.request.as_mut().unwrap().statement = DefinitionPayload::sql_with_grammar(
+        &raw,
+        culprit_core::builtin_roster().require(&culprit_core::Engine::Mssql).unwrap().grammar(),
+    );
     row.request.as_mut().unwrap().client =
         Some(ActivityClient { application: Some("界".repeat(100)), user: None, host: None });
     let report = report(&[row], SourceState::Collected);

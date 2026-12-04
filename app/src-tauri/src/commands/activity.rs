@@ -106,7 +106,9 @@ mod tests {
             "/../../fixtures/pg-demo.report.json"
         )))
         .unwrap();
-        let dashboard = culprit_workspace::dashboard_report(&report);
+        let roster = culprit_core::builtin_roster();
+        let admitted = culprit_workspace::resolve_report(&report, &roster).unwrap();
+        let dashboard = culprit_workspace::dashboard_report_in(&admitted).unwrap();
         let census = serde_json::from_str(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../fixtures/session-census.native.json"

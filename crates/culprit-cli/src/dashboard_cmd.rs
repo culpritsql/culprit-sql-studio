@@ -354,9 +354,10 @@ mod tests {
     #[test]
     fn a_dashboard_never_suggests_an_unsupported_deadlock_command() {
         let tile = Tile::new(TileKey::Deadlocks, TileStatus::Unavailable, "History unavailable");
-        assert!(next(&tile, "native", culprit_core::Engine::Yugabyte.spec()).is_none());
+        let roster = culprit_core::builtin_roster();
+        assert!(next(&tile, "native", roster.require(&culprit_core::Engine::Yugabyte).unwrap().spec()).is_none());
         assert_eq!(
-            next(&tile, "postgres", culprit_core::Engine::Postgres.spec()).as_deref(),
+            next(&tile, "postgres", roster.require(&culprit_core::Engine::Postgres).unwrap().spec()).as_deref(),
             Some("culprit deadlocks postgres")
         );
     }

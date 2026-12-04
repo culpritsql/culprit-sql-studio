@@ -63,7 +63,10 @@ pub(crate) fn incident_report() -> culprit_core::IncidentReadReport {
         candidate_queries: vec![DerivedIncidentQuery {
             causal_role: None,
             identity: None,
-            sql: DefinitionPayload::sql("SELECT name FROM dbo.orders", Engine::Mssql),
+            sql: DefinitionPayload::sql_with_grammar(
+                "SELECT name FROM dbo.orders",
+                culprit_core::builtin_roster().require(&Engine::Mssql).unwrap().grammar(),
+            ),
             caller: None,
             evidence: vec![history.entries[0].evidence[0].reference.clone().unwrap()],
         }],

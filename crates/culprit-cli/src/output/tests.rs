@@ -59,7 +59,9 @@ fn all_scan_renderers_cover_the_same_observation_sections() {
         "suspect_pages",
         "table_memory",
     ]);
-    let compact = compact_report(&report(), Path::new("scan.json"));
+    let report = report();
+    let engine = culprit_core::builtin_roster().require(&report.snapshot.server.engine).unwrap();
+    let compact = compact_report_in(&report, Path::new("scan.json"), engine.spec());
     let mut keys = compact.as_object().unwrap().keys().cloned().collect::<BTreeSet<_>>();
     for metadata in [
         "connection",
@@ -135,7 +137,8 @@ fn compact_saved_scan_json_preserves_both_counter_populations_without_private_or
         &culprit_core::message!("view.performance_counters.sharing_withheld"),
     );
     report.performance_counters = vec![shared, selected];
-    let value = compact_report(&report, Path::new("saved-report.json"));
+    let engine = culprit_core::builtin_roster().require(&report.snapshot.server.engine).unwrap();
+    let value = compact_report_in(&report, Path::new("saved-report.json"), engine.spec());
     assert_eq!(value["performance_counters"], serde_json::to_value(&report.performance_counters).unwrap());
     assert_eq!(value["performance_counters"][0]["population"], "shared-server");
     assert_eq!(value["performance_counters"][1]["population"], "selected-database");
@@ -168,7 +171,8 @@ fn compact_scan_history_stays_visible_without_an_event_finding_or_private_origin
         let history = suspect_history(case);
         let original = serde_json::to_value(&history).unwrap();
         scan.suspect_pages = Some(Box::new(history.clone()));
-        let output = compact_report(&scan, Path::new("saved-report.json"));
+        let engine = culprit_core::builtin_roster().require(&scan.snapshot.server.engine).unwrap();
+        let output = compact_report_in(&scan, Path::new("saved-report.json"), engine.spec());
         let shown = &output["suspect_pages"];
         assert!(output["findings"].as_array().unwrap().is_empty());
         assert_eq!(shown["active_rows"], serde_json::to_value(&history.active_rows).unwrap());

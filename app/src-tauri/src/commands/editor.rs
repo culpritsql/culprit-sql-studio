@@ -92,8 +92,12 @@ pub(crate) fn checks(ws: Ws<'_>) -> Vec<culprit_core::CheckInfo> {
 }
 /// What a statement does, for the question asked before it changes data on production. Pure; no connection.
 #[tauri::command]
-pub(crate) fn check_statement(engine: culprit_core::Engine, sql: String) -> culprit_core::sql::StatementCheck {
-    culprit_core::sql::check(&sql, engine)
+pub(crate) fn check_statement(
+    ws: Ws<'_>,
+    engine: culprit_core::Engine,
+    sql: String,
+) -> Result<culprit_core::sql::StatementCheck> {
+    Ok(culprit_core::sql::check_for_grammar(&sql, ws.roster().require(&engine)?))
 }
 /// Lint migration or DDL SQL offline against the connection's latest saved snapshot (no database access).
 #[tauri::command]

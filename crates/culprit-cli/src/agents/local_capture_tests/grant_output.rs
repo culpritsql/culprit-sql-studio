@@ -9,9 +9,9 @@ const PRIVATE_CUSTOMER_LITERAL: &str = "__private_grant_customer_qxzjwv__";
 
 #[tokio::test]
 async fn original_grants_reach_real_mcp_with_one_shared_request_decision_and_independent_raw_wait_context() {
-    let statement = DefinitionPayload::sql(
+    let statement = DefinitionPayload::sql_with_grammar(
         &format!("SELECT payload FROM dbo.orders WHERE customer_id='{PRIVATE_CUSTOMER_LITERAL}'"),
-        Engine::Mssql,
+        culprit_core::builtin_roster().require(&Engine::Mssql).unwrap().grammar(),
     );
     for case in GrantOutputCase::ALL {
         let (source, mut records) = grant_output_evidence(case);

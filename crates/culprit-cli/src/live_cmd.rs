@@ -16,7 +16,7 @@ pub(super) async fn run(ws: &Workspace, args: LiveArgs, out: &Out) -> Result<u8>
     if let Some((id, action)) = target {
         let path = args.observation.as_deref().ok_or_else(SessionActionTarget::unavailable)?;
         let observed = read_observation(path)?;
-        let request = action_request(&args.connection, &observed, &id, action)?;
+        let request = action_request(&args.connection, &observed, &id, action, ws.roster())?;
         let outcome = ws.interrupt_session(&request).await?;
         out.session_signal(&id, outcome);
         return Ok(0);
@@ -37,8 +37,14 @@ pub(super) async fn run(ws: &Workspace, args: LiveArgs, out: &Out) -> Result<u8>
     Ok(0)
 }
 
-fn action_request(name: &str, observed: &LiveState, id: &str, action: SessionAction) -> Result<SessionActionRequest> {
-    let request = observed.action_request(id, action)?;
+fn action_request(
+    name: &str,
+    observed: &LiveState,
+    id: &str,
+    action: SessionAction,
+    roster: &culprit_core::Roster,
+) -> Result<SessionActionRequest> {
+    let request = observed.action_request_in(id, action, roster)?;
     if request.route.connection != name {
         return Err(Error::invalid(t!("cli.live.wrong_observation", connection = name)));
     }

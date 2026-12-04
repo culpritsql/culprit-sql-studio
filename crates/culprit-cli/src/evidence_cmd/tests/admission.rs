@@ -108,7 +108,10 @@ async fn command_plan_replay_keeps_foreign_formats_unavailable_on_both_rosters()
     assert_eq!(source.target.engine(), Engine::Postgres);
     for row in &mut query_rows {
         if let TelemetryRecord::PlanDefinition(plan) = row {
-            plan.plan = DefinitionPayload::plan(FOREIGN_PLAN, Engine::Postgres);
+            plan.plan = DefinitionPayload::plan_in(
+                FOREIGN_PLAN,
+                culprit_core::builtin_roster().require(&Engine::Postgres).unwrap().plan_policy(),
+            );
         }
     }
     let query_fixture = ReadOnlyFixture::capture(source, query_rows).await;
@@ -121,7 +124,10 @@ async fn command_plan_replay_keeps_foreign_formats_unavailable_on_both_rosters()
     for row in &mut cached_rows {
         let TelemetryRecord::ObjectDefinition(definition) = row else { continue };
         let ObjectDefinitionFact::RetainedPlan(retained) = &mut definition.fact else { continue };
-        retained.definition.plan = DefinitionPayload::plan(FOREIGN_PLAN, Engine::Postgres);
+        retained.definition.plan = DefinitionPayload::plan_in(
+            FOREIGN_PLAN,
+            culprit_core::builtin_roster().require(&Engine::Postgres).unwrap().plan_policy(),
+        );
         *definition = ObjectDefinitionRecord::new(definition.source.clone(), definition.fact.clone()).unwrap();
         found = true;
     }
@@ -490,7 +496,10 @@ async fn compilation_checks_conflicting_original_sql_before_admission_and_baseli
     else {
         panic!()
     };
-    native.statement = DefinitionPayload::sql("SELECT status FROM dbo.orders OPTION(RECOMPILE)", Engine::Mssql);
+    native.statement = DefinitionPayload::sql_with_grammar(
+        "SELECT status FROM dbo.orders OPTION(RECOMPILE)",
+        culprit_core::builtin_roster().require(&Engine::Mssql).unwrap().grammar(),
+    );
     native.origin = StatementOrigin::Application;
     let definitions = ReadOnlyFixture::capture_at(
         definition_source,

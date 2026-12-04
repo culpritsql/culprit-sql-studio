@@ -175,12 +175,12 @@ async fn blocking_presentation_limits_graph_details_without_truncating_original_
         owner.key.session =
             NativeActivityIdentity { id: id.to_string(), generation: format!("2020-01-01T10:00:{id}Z") };
         owner.statement_identity = Some(NativeIdentity::new(format!("native-statement-{id}")));
-        owner.statement = DefinitionPayload::sql(
+        owner.statement = DefinitionPayload::sql_with_grammar(
             &format!(
                 "SELECT '{PRIVATE_OWNER_LITERAL}', {}, 'private-literal-canary' FROM orders",
                 (0..100).map(|index| format!("column_{index}")).collect::<Vec<_>>().join(",")
             ),
-            Engine::Postgres,
+            culprit_core::builtin_roster().require(&Engine::Postgres).unwrap().grammar(),
         );
         rows.push(owner.into());
     }
@@ -229,9 +229,9 @@ async fn idle_or_prepared_owners_never_gain_previous_sql_or_a_current_administra
         if case == BlockingCase::IdleOwner {
             let TelemetryRecord::Activity(owner) = rows.last_mut().unwrap() else { panic!() };
             assert!(owner.idle && owner.key.request.is_none());
-            owner.statement = DefinitionPayload::sql(
+            owner.statement = DefinitionPayload::sql_with_grammar(
                 "SELECT private_prior_batch_column FROM orders WHERE tenant_id=9264",
-                Engine::Postgres,
+                culprit_core::builtin_roster().require(&Engine::Postgres).unwrap().grammar(),
             );
         }
         let mut fixture = LocalCaptureFixture::activity(source, rows).await;

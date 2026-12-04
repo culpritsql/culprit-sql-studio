@@ -40,9 +40,9 @@ fn request_report(source: &CollectionDescription, rows: &[TelemetryRecord]) -> M
 
 fn group_report() -> MemoryParticipantsReport {
     let (mut source, mut rows) = request_memory_evidence(
-        DefinitionPayload::sql(
+        DefinitionPayload::sql_with_grammar(
             "SELECT payload FROM dbo.private_request_input WHERE id=9264",
-            culprit_core::Engine::Mssql,
+            culprit_core::builtin_roster().require(&culprit_core::Engine::Mssql).unwrap().grammar(),
         ),
         true,
     );

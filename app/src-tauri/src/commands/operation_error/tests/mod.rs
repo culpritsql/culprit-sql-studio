@@ -95,7 +95,7 @@ fn desktop_projection_preserves_the_base_shape_without_a_native_failure() {
     assert_eq!(tauri::ipc::InvokeError::from(DesktopError::for_call(Some(true))(error)).0, expected);
 
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/postgres-demo.json");
-    let report = culprit_workspace::reading::open(&path).unwrap();
+    let report = culprit_workspace::reading::open_in(&path, &culprit_core::builtin_roster()).unwrap();
     let probe = ObservedProbeAttempt {
         outcome: ProbeOutcome::Connected { server: report.snapshot.server.clone() },
         acquisition: ProviderAcquisitionReport::Unavailable { reason: "sample".into() },

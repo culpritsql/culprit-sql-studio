@@ -190,7 +190,7 @@ mod report_projection_tests {
     fn ui_renders_population_messages_without_changing_native_selection_or_catalog_context() {
         use culprit_core::{RuntimePopulation, RuntimePopulationCatalog, telemetry::NativeIdentity};
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/mssql-demo.json");
-        let mut report = culprit_workspace::reading::open(&path).unwrap();
+        let mut report = culprit_workspace::reading::open_in(&path, &culprit_core::builtin_roster()).unwrap();
         let identity = NativeIdentity::new("17").qualified("native-context", "9007199254740993");
         let label = culprit_core::message!(
             "provider.mssql.query_store.population_group",
@@ -231,7 +231,7 @@ mod report_projection_tests {
     #[test]
     fn ui_omits_replay_copies_and_native_text_while_keeping_provenance_and_views() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/mssql-demo.json");
-        let mut report = culprit_workspace::reading::open(&path).unwrap();
+        let mut report = culprit_workspace::reading::open_in(&path, &culprit_core::builtin_roster()).unwrap();
         let collected = report.analysis_input().clone();
         report.evidence.as_mut().unwrap().collected = Some(Box::new(collected));
         let provenance = serde_json::to_value(&report.provenance).unwrap();

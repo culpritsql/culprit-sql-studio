@@ -85,7 +85,8 @@ async fn both_cli_histories_retain_original_scope_sources_and_clocks_through_off
         };
         assert_eq!(reopened, view);
         assert_eq!(calls.load(Ordering::SeqCst), 1);
-        let compact = crate::output::compact_report(&report, &path);
+        let engine = culprit_core::builtin_roster().require(&report.snapshot.server.engine).unwrap();
+        let compact = crate::output::compact_report_in(&report, &path, engine.spec());
         let key = if flag == "--cdc-capture" { "cdc" } else { "change_feed" };
         assert!(compact.get("cdc").is_none() && compact.get("change_feed").is_none());
         assert_eq!(

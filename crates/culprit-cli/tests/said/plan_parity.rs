@@ -128,7 +128,9 @@ async fn cli_mcp_and_viewer_select_the_same_plan_operator() {
         queries.truncate(1);
         queries[0].plan = Some(plan);
         let query_id = queries[0].id.clone();
-        let report = culprit_checks::analyze(snapshot);
+        let roster = culprit_core::builtin_roster();
+        let engine = roster.require(&snapshot.server.engine).unwrap();
+        let report = culprit_checks::analyze_admitted(snapshot, &[], &roster, engine).unwrap();
         reports::save_for_connection(&ws, &connection, &report).unwrap();
 
         let args = json!({ "connection": connection, "query_id": query_id });
