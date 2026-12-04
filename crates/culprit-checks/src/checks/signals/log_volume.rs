@@ -190,20 +190,33 @@ fn log_writes<'s>(
     let engine = access.resolved().expect("check access is admitted");
     let compression = snapshot.setting("wal_compression").map(|setting| wal_compressed(&setting.value));
     let target = |query: &QueryStat| {
-        let position = workload.queries.iter().position(|row| std::ptr::eq(row, query))?;
-        let plan = snapshot.plan_at(position, culprit_core::WorkloadPlanSlot::Direct).ok().flatten();
-        let plan_view = plan.as_ref().and_then(|plan| plans.plan_view(plan).ok().flatten());
-        let target = crate::support::write_targets_with(query, plan_view.map(|view| view.wire()), || access.grammar())
-            .into_iter()
-            .find_map(|object| snapshot.tables.iter().find(|table| names_table(&object, &table.schema, &table.name)))?;
-        let unread = snapshot
-            .indexes_on(&target.schema, &target.name)
-            .any(|index| crate::indexes::is_unused_in(snapshot, index, access.profile()));
-        Some((target, unread))
+        log_target(snapshot, access, plans, query)
+            .map(|target| (&snapshot.tables[target.table_position], target.has_unused_index))
     };
     cases(workload, &snapshot.server, engine, app_queries_in(snapshot, access), compression, target, |query| {
         crate::all_stopped(snapshot, &[query])
     })
+}
+
+pub(crate) fn log_target(
+    snapshot: &Snapshot,
+    access: EngineAccess,
+    plans: culprit_core::CheckPlans<'_>,
+    query: &QueryStat,
+) -> Option<LogTarget> {
+    let workload = snapshot.workload.as_ref()?;
+    let position = workload.queries.iter().position(|row| std::ptr::eq(row, query))?;
+    let plan = snapshot.plan_at(position, culprit_core::WorkloadPlanSlot::Direct).ok().flatten();
+    let plan_view = plan.as_ref().and_then(|plan| plans.plan_view(plan).ok().flatten());
+    let objects = crate::support::write_targets_with(query, plan_view.map(|view| view.wire()), || access.grammar());
+    let table_position = objects
+        .into_iter()
+        .find_map(|object| snapshot.tables.iter().position(|table| names_table(&object, &table.schema, &table.name)))?;
+    let table = &snapshot.tables[table_position];
+    let has_unused_index = snapshot
+        .indexes_on(&table.schema, &table.name)
+        .any(|index| crate::indexes::is_unused_in(snapshot, index, access.profile()));
+    Some(LogTarget { table_position, has_unused_index })
 }
 
 fn wal_compressed(value: &str) -> bool {

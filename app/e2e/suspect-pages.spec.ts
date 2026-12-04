@@ -10,13 +10,14 @@ test("retained page history disclosure preserves local clock, no fake health and
     const { getState, setState } = await import(storePath) as {
       getState: () => State; setState: (patch: Partial<State>) => void;
     };
-    const { suspectPageHistoryReport } = await import(fixturePath) as typeof import("../src/test/suspect-pages");
+    const { sectionValue, suspectPageHistoryReport } = await import(fixturePath) as typeof import("../src/test/suspect-pages");
     const state = getState();
     if (state.report.status !== "ready") throw new Error("Settled report required");
     const history = suspectPageHistoryReport();
-    history.database = "<img src=x onerror=alert(1)>🧪";
-    const report = structuredClone(state.report.report);
-    report.suspect_pages = history;
+    history.body.values = history.body.values.map(entry => entry.key === "database"
+      ? sectionValue("database", entry.label.text, "<img src=x onerror=alert(1)>🧪")
+      : entry);
+    const report = { ...structuredClone(state.report.report), sections: [history] };
     setState({ report: { ...state.report, report } });
   }, { storePath: "/src/lib/store.ts", fixturePath: "/src/test/suspect-pages.ts" });
   await page.locator('[data-tile="health"]').click();

@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 pub(crate) mod executions;
 mod shared;
 
+pub(crate) use shared::section_from_report;
 pub use shared::section_snapshot;
 
 pub(crate) fn invalid() -> Error {
@@ -26,7 +27,7 @@ pub fn explain_snapshot(
     Ok(explained_snapshot(snapshot, engine)?.map(|(report, _)| report))
 }
 
-fn explained_snapshot(
+pub(crate) fn explained_snapshot(
     snapshot: &culprit_core::Snapshot,
     engine: culprit_core::EngineAccess,
 ) -> Result<Option<(JobsReport, bool)>> {

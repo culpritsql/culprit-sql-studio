@@ -7,8 +7,7 @@ use super::{
         explained_memory_failures, explained_page_waits, explained_task_space, full_text_populations,
         hyperscale_log_components, index_configuration, indexed_views, instance_resources, managed_instance_resources,
         memory_clerks, numa_nodes, page_server_reads, performance_counters, pool_settings, query_runtime_fragments,
-        query_wait_fragments, storage, suspect_pages, table_full_text, table_memory, table_temporal,
-        tempdb_metadata_memory,
+        query_wait_fragments, storage, table_full_text, table_memory, table_temporal, tempdb_metadata_memory,
     },
     mysql::{explained_session_memory, galera, group_replication},
     replication, statement_work, wait_counters,
@@ -21,12 +20,28 @@ fn compose<R: EngineOwners<EngineId> + Default>(engine: &EngineId, explain: impl
 
 pub(super) fn explain(snapshot: &mut Snapshot, access: culprit_core::EngineAccess) -> OperationalReports {
     let engine = snapshot.server.engine.clone();
+    let section = if engine == culprit_core::engine_ids::MSSQL {
+        let result = crate::suspect_pages::explain_snapshot(snapshot);
+        super::admit_explanation(
+            snapshot,
+            culprit_core::reports::suspect_pages::SECTION_ID.into(),
+            culprit_core::message!("view.suspect_pages.invalid"),
+            result,
+        )
+        .flatten()
+        .map(|section| vec![section])
+    } else {
+        None
+    };
+    let mut job_section = None;
     macro_rules! reports {
         ($($field:ident: $explain:expr),+ $(,)?) => {
             OperationalReports {
                 $($field: compose(&engine, || $explain)),+,
                 // These reports describe independently scoped recorded originals. The snapshot
                 // walk admits those owners before composition, separately from the scan root.
+                sections: section,
+                job_section,
                 group_replication: group_replication::explain(snapshot),
                 galera: galera::explain(snapshot),
             }
@@ -60,7 +75,6 @@ pub(super) fn explain(snapshot: &mut Snapshot, access: culprit_core::EngineAcces
         change_capture: change_capture::explain(snapshot),
         database_properties: database_properties::explain(snapshot, access),
         pool_settings: pool_settings::explain(snapshot),
-        suspect_pages: suspect_pages::explain(snapshot),
         table_full_text: table_full_text::explain(snapshot),
         table_temporal: table_temporal::explain(snapshot),
         index_configuration: index_configuration::explain(snapshot),
@@ -68,7 +82,11 @@ pub(super) fn explain(snapshot: &mut Snapshot, access: culprit_core::EngineAcces
         storage: storage::explain(snapshot),
         instance_resources: instance_resources::explain(snapshot),
         numa_nodes: numa_nodes::explain(snapshot),
-        jobs: jobs::explain(snapshot, access),
+        jobs: {
+            let (report, section) = jobs::explain(snapshot, access);
+            job_section = section;
+            report
+        },
         statement_work: statement_work::explain(snapshot, access),
         page_server_reads: page_server_reads::explain(snapshot),
         query_wait_fragments: query_wait_fragments::explain(snapshot),
@@ -117,7 +135,7 @@ mod tests {
             assert!(reports.performance_counters.is_empty());
             assert!(reports.memory_clerks.is_none());
             assert!(reports.database_properties.is_none());
-            assert!(reports.suspect_pages.is_none());
+            assert!(reports.section(culprit_core::reports::suspect_pages::SECTION_ID).is_none());
         }
     }
 
@@ -172,25 +190,26 @@ mod tests {
             performance_counters::explain(&mut raw, access),
             memory_clerks::explain(&mut raw).unwrap(),
             database_properties::explain(&mut raw, access).unwrap(),
-            suspect_pages::explain(&mut raw).unwrap(),
+            crate::suspect_pages::explain_snapshot(&raw).unwrap().unwrap(),
         );
         assert_eq!(unavailable.0.source_state, SourceState::Unavailable);
         assert_eq!(unavailable.1.len(), 1);
         assert_eq!(unavailable.1[0].source_state, Some(SourceState::Unavailable));
         assert_eq!(unavailable.2.source_state, Some(SourceState::Unavailable));
         assert_eq!(unavailable.3.source_state, Some(SourceState::Unavailable));
-        assert_eq!(unavailable.4.source_state, Some(SourceState::Unavailable));
+        assert_eq!(unavailable.4.header.status, culprit_model::SectionStatus::Unavailable);
         let expected = serde_json::to_vec(&unavailable).unwrap();
         for roster in [&full, &narrow] {
             let owner = roster.require(&engine).unwrap();
             let report = super::super::Pipeline::builtin().run_admitted(snapshot.clone(), roster, owner).unwrap();
             let reports = report.operational;
+            let section = reports.section(culprit_core::reports::suspect_pages::SECTION_ID).unwrap().clone();
             let actual = (
                 reports.instance_resources.unwrap(),
                 reports.performance_counters,
                 reports.memory_clerks.unwrap(),
                 reports.database_properties.unwrap(),
-                reports.suspect_pages.unwrap(),
+                section,
             );
             assert_eq!(serde_json::to_vec(&actual).unwrap(), expected);
         }

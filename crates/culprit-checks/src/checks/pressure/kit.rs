@@ -32,7 +32,7 @@ fn verify_origin(
     taken_at: &culprit_model::UtcInstant,
 ) -> Result<()> {
     if &origin.engine != engine
-        || origin.scan_id != scan_id
+        || origin.scan_id.as_deref() != Some(scan_id)
         || origin.database.as_ref() != database
         || parse_utc_instant(origin.taken_at.as_str())? != parse_utc_instant(taken_at.as_str())?
     {
@@ -195,7 +195,7 @@ mod tests {
         let other_instant = UtcInstant::parse("2026-02-01T22:00:01Z").unwrap();
         let origin = SectionProvenance {
             engine: engine.clone(),
-            scan_id: "first".into(),
+            scan_id: Some("first".into()),
             database: Some(database.clone()),
             taken_at: UtcInstant::parse("2026-02-02T00:00:00+02:00").unwrap(),
         };

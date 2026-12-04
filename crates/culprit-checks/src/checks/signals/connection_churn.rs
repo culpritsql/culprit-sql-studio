@@ -110,14 +110,21 @@ pub struct ConnectionChurn {
 fn new_connections(snapshot: &Snapshot, access: EngineAccess) -> Vec<ConnectionChurn> {
     let Some(pressure) = snapshot.pressure.as_ref() else { return Vec::new() };
     let engine = access.resolved().expect("check access is admitted");
-    let period = pressure.connection_outcomes.as_ref().map(|read| {
+    let period = connection_period(snapshot, engine);
+    let cache = snapshot.setting("thread_cache_size").and_then(|s| s.value.trim().parse::<f64>().ok());
+    churn_case(&snapshot.server, engine, Some(&pressure.base), period, cache).into_iter().collect()
+}
+
+pub(crate) fn connection_period(
+    snapshot: &Snapshot,
+    engine: Engine,
+) -> Option<Option<culprit_core::ConnectionOutcomeRate>> {
+    snapshot.pressure.as_ref()?.connection_outcomes.as_ref().map(|read| {
         if !read.target.snapshot_namespace_comparison(snapshot).allows_comparison() {
             return None;
         }
         read.rate_in(culprit_core::ConnectionOutcomeMetricKind::SessionsEstablished, engine)
-    });
-    let cache = snapshot.setting("thread_cache_size").and_then(|s| s.value.trim().parse::<f64>().ok());
-    churn_case(&snapshot.server, engine, Some(&pressure.base), period, cache).into_iter().collect()
+    })
 }
 
 fn churn_case(

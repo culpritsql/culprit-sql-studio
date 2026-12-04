@@ -75,7 +75,7 @@ fn base(engine: EngineId, coverage: Coverage) -> SnapshotBase {
 fn provenance() -> SectionProvenance {
     SectionProvenance {
         engine: profile::ID,
-        scan_id: SCAN_ID.into(),
+        scan_id: Some(SCAN_ID.into()),
         database: None,
         taken_at: UtcInstant::parse(TIME).unwrap(),
     }
@@ -117,7 +117,7 @@ fn slots_require_the_selected_acquisition_and_preserve_missing_evidence() {
     assert!(Scan::open(&base, engine, &malformed).is_err());
 
     for wrong in [
-        SectionProvenance { scan_id: "another".into(), ..origin.clone() },
+        SectionProvenance { scan_id: Some("another".into()), ..origin.clone() },
         SectionProvenance {
             database: Some(DatabaseIdentity::server(profile::ID, "another", "fixture.invalid", 1000, None)),
             ..origin.clone()
@@ -158,7 +158,7 @@ mod external_consumer {
     };
     use culprit_model::{
         FindingFacts, MetricKey, Result, Severity, Unit,
-        finding::{Actionability, Category, Confidence, Subject, SubjectKind},
+        finding::{Actionability, Category, Confidence, QueryRef, Subject, SubjectKind},
     };
     use std::sync::Mutex;
 
@@ -183,10 +183,14 @@ mod external_consumer {
                 subject: Subject { kind: SubjectKind::Database, name: database.clone() },
                 evidence: Evidence {
                     impact: ImpactEvidence { score: ScoreBasis::DatabaseTimeShare(0.04), ..Default::default() },
-                    metrics: vec![MetricEvidence {
-                        key: Some(MetricKey::parse("common.metric.runs")?),
-                        value: MetricValue::Number { value: 0.0, unit: Unit::Count },
-                    }],
+                    metrics: vec![
+                        MetricEvidence {
+                            key: Some(MetricKey::parse("common.metric.runs")?),
+                            value: MetricValue::Number { value: 0.0, unit: Unit::Count },
+                        },
+                        MetricEvidence { key: None, value: MetricValue::Number { value: 1.0, unit: Unit::Count } },
+                    ],
+                    queries: vec![QueryRef { id: "statement".into(), plan_node: None, note: None }],
                     ..Default::default()
                 },
                 facts: FindingFacts::default(),
@@ -212,11 +216,13 @@ mod external_consumer {
             assert_eq!(wording.tense(), Tense::Historical);
             assert_eq!(wording.first_statement_word(" /* trivia */ SELECT x"), Some("SELECT"));
             assert_eq!(wording.first_statement_word(" /* unterminated SELECT"), None);
-            assert_eq!(wording.first_statement_word(""quoted" SELECT"), None);
+            assert_eq!(wording.first_statement_word(r#""quoted" SELECT"#), None);
             Words {
                 title: wording.quote_identifier(case),
                 summary: culprit_model::t!("core.finding.actionability.history"),
-                metric_labels: vec![culprit_model::t!("common.metric.runs")],
+                metric_labels: vec![culprit_model::t!("common.metric.runs"); 2],
+                metric_texts: vec![None, Some("recorded".into())],
+                query_notes: vec![Some("one observed statement".into())],
                 ..Default::default()
             }
         }
@@ -243,10 +249,13 @@ fn external_check_preserves_decision_verdict_and_wording_order() {
     assert_eq!(findings.len(), 1);
     let finding = &findings[0];
     assert_eq!(finding.id.as_str(), "external-example:orders");
-    assert_eq!(finding.title, ""orders"");
+    assert_eq!(finding.title, r#""orders""#);
     assert_eq!(finding.impact.score, 20.0);
     assert_eq!(finding.actionability, Actionability::History);
     assert_eq!(finding.metrics[0].value, 0.0);
+    assert_eq!(finding.metrics[0].text, None);
+    assert_eq!(finding.metrics[1].text.as_deref(), Some("recorded"));
+    assert_eq!(finding.queries[0].note.as_deref(), Some("one observed statement"));
     assert_eq!(finding.facts.refine_role, Some(FindingRole::HeavyQuery));
     assert_eq!(finding.facts.signal_slot, Some(DashboardSignalSlot::OperationalHealth));
     assert_eq!(finding.facts.explains_elapsed_time, Some(ElapsedTimeExplanation::Direct));

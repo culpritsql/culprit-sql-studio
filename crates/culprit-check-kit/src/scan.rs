@@ -118,7 +118,7 @@ impl<'s> Scan<'s> {
     fn matches_origin(&self, origin: &SectionProvenance) -> bool {
         let fields = self.base.fields();
         origin.engine == fields.server.engine
-            && origin.scan_id == fields.id
+            && origin.scan_id.as_deref() == Some(fields.id.as_str())
             && origin.database == fields.identity
             && parse_utc_instant(origin.taken_at.as_str()).is_ok_and(|taken_at| {
                 parse_utc_instant(fields.taken_at.as_str()).is_ok_and(|scan_time| taken_at == scan_time)

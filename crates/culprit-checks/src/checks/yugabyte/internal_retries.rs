@@ -165,6 +165,20 @@ fn legacy_counts(counts: StatementRetryCounts) -> RetryCounts {
     }
 }
 
+pub(crate) fn retry_reading(
+    engine: culprit_core::Engine,
+    query_position: usize,
+    query: &QueryStat,
+) -> Option<RetryReading> {
+    let (member, counts) = culprit_core::native_spec(engine).query_retries(query)?;
+    Some(RetryReading {
+        query_position,
+        identity: query.native_identity.clone()?,
+        member,
+        counts: legacy_counts(counts),
+    })
+}
+
 fn frequent_retries(snapshot: &Snapshot, access: culprit_core::EngineAccess) -> Vec<RetriedStatement<'_>> {
     let Some(workload) = snapshot.workload.as_ref() else { return Vec::new() };
     let native = culprit_core::native_spec(access.resolved().expect("check access is admitted"));

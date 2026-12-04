@@ -14,25 +14,10 @@ async fn retained_history_uses_original_proof_and_one_canonical_explanation_with
         let analysis = culprit_workspace::collected_resources::suspect_pages(&capture).unwrap();
         assert_eq!(analysis.context.source, source);
         assert_eq!(fixture.recovery_object_reads(), opened);
-        let observations = rows
-            .iter()
-            .map(|row| match row {
-                TelemetryRecord::Operational(row) => row,
-                _ => unreachable!(),
-            })
-            .collect::<Vec<_>>();
-        let read = SuspectPageHistoryRead::from_source(&source, &observations, true).unwrap();
-        let expected = culprit_checks::suspect_pages::explain(&read).unwrap();
-        assert_eq!(serde_json::to_value(&*analysis.report).unwrap(), serde_json::to_value(&expected).unwrap());
-        assert_eq!(analysis.report.native_source.as_ref().unwrap(), &source.observation.snapshot().unwrap().sources[0]);
-        if matches!(case, SuspectPageHistoryCase::Denied | SuspectPageHistoryCase::Unsupported) {
-            assert!(analysis.report.retained_rows.is_none());
-            assert!(analysis.report.metrics.is_empty());
-        } else if case == SuspectPageHistoryCase::RepairedOnly {
-            assert_eq!(analysis.report.active_rows.as_deref(), Some("0"));
-            assert_eq!(analysis.report.retained_rows.as_deref(), Some("3"));
-        }
-        assert!(analysis.report.limitations.contains(&culprit_core::t!("view.suspect_pages.limit.incarnation")));
+        let section = serde_json::to_value(&*analysis.report).unwrap();
+        case.assert_public_section(&section, capture.is_read_complete());
+        assert_eq!(section["header"]["provenance"]["engine"], serde_json::json!(source.target.engine()));
+        assert!(section["header"]["provenance"].get("scan_id").is_none());
     }
 }
 #[tokio::test]
@@ -44,8 +29,6 @@ async fn absent_original_body_retains_a_gap_and_never_recovers_or_reports_zero()
     let capture =
         fixture.read_families(&[culprit_evidence::analytical::evidence::EvidenceFamily::OperationalSamples]).await;
     let analysis = culprit_workspace::collected_resources::suspect_pages(&capture).unwrap();
-    assert_eq!(analysis.report.source_state, Some(culprit_core::SourceState::Partial));
-    assert!(analysis.report.retained_rows.is_none());
-    assert!(analysis.report.active_rows.is_none());
+    SuspectPageHistoryCase::Active.assert_public_section(&serde_json::to_value(&*analysis.report).unwrap(), false);
     assert_eq!(fixture.recovery_object_reads(), opened);
 }

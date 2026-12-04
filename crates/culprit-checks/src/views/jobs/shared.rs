@@ -38,9 +38,18 @@ pub fn section_snapshot(
 ) -> Result<Option<JobsSection<JobEntryRow>>> {
     engine.require_owner(&snapshot.server.engine)?;
     let report = super::explained_snapshot(snapshot, engine)?;
+    section_from_report(snapshot, declared_sources, title, report)
+}
+
+pub(crate) fn section_from_report(
+    snapshot: &Snapshot,
+    declared_sources: &[SourceId],
+    title: LocalizedText,
+    report: Option<(JobsReport, bool)>,
+) -> Result<Option<JobsSection<JobEntryRow>>> {
     let origin = SectionProvenance {
         engine: snapshot.server.engine.clone(),
-        scan_id: snapshot.id.clone(),
+        scan_id: Some(snapshot.id.clone()),
         database: snapshot.identity.clone(),
         taken_at: UtcInstant::parse(snapshot.taken_at.as_str())?,
     };
@@ -151,7 +160,7 @@ mod tests {
             || SectionDecl { id: "jobs", sources: std::slice::from_ref(&source), public_fields: PUBLIC_FIELDS };
         let origin = || SectionProvenance {
             engine: EngineId::from_static("test-engine"),
-            scan_id: "orders".into(),
+            scan_id: Some("orders".into()),
             database: None,
             taken_at: UtcInstant::parse("2025-01-01T00:00:00Z").unwrap(),
         };

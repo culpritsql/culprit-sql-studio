@@ -13,7 +13,7 @@ fn read() -> CapturedRead<SuspectPages> {
             target: CollectionTarget::Database(DatabaseIdentity::server(ID, "shop", "example.invalid", 1433, None)),
             partition: SourcePartition::Target,
             continuity: SourceContinuity::Unverified,
-            scope: SuspectPagesScope::Scan { version: LOCAL },
+            scope: SuspectPagesScope::Scan { database_writable: None },
             observation: ObservationFrame::Snapshot {
                 observed_from: point(0),
                 observed_until: point(5),
@@ -123,9 +123,13 @@ fn denied_unsupported_and_partial_have_distinct_meaning_from_empty() {
 fn selected_capture_requires_the_writable_primary_and_the_current_numeric_database_id() {
     let mut read = read();
     let (context, authority) = local();
-    read.description.partition = context.partition;
+    let mut partition = context.partition;
+    let SourcePartition::InstanceLocal { epoch, .. } = &mut partition else { unreachable!() };
+    *epoch = Some(culprit_model::plan::digest(&serde_json::to_vec(&authority.identity).unwrap()));
+    read.description.partition = partition;
     read.description.target = context.target;
-    read.description.scope = SuspectPagesScope::Selected { version: LOCAL, authority, database_writable: true };
+    read.description.scope =
+        SuspectPagesScope::Selected { native_database: authority.identity, database_writable: true };
     read.rows[0].row.database_writable = Some(true);
     let coverage = Coverage::default();
     assert!((READ.meaning)(Some(&read), &coverage).is_ok());

@@ -18,6 +18,9 @@ name = "all"
 path = "tests/all.rs"
 
 [dependencies]
+culprit-check-kit.workspace = true
+culprit-model.workspace = true
+culprit-mssql.workspace = true
 culprit-plans.workspace = true
 culprit-core.workspace = true
 chrono.workspace = true

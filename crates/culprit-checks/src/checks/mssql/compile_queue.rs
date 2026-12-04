@@ -17,8 +17,8 @@ const CANDIDATE_MEMORY_KB: f64 = 16.0 * 1024.0;
 const MAX_CANDIDATES: usize = 5;
 
 const ID: &str = "compile-queue";
-static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    kit::declaration(
+pub(crate) static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
+    let mut declaration = kit::declaration(
         ID,
         Category::Queries,
         &[],
@@ -30,7 +30,11 @@ static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
                 .and_then(|pressure| pressure.signal(signal_id::COMPILATION_WAITING))
                 .is_some()
         })],
-    )
+    );
+    declaration.graded_signal = Some(culprit_check_kit::GradedSignal {
+        key: culprit_model::MetricKey::parse(signal_id::COMPILATION_WAITING).expect("a valid signal key"),
+    });
+    declaration
 });
 
 kit::native_diagnosis!(

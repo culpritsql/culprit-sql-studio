@@ -9,8 +9,8 @@ use culprit_check_kit::{CheckDecl, Decision, Verdict, Words, evidence::Requireme
 mod recorded;
 
 const ID: &str = "memory-queue";
-static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    kit::declaration(
+pub(crate) static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
+    let mut declaration = kit::declaration(
         ID,
         Category::Configuration,
         &[],
@@ -22,7 +22,12 @@ static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
                 .and_then(|pressure| pressure.signal(culprit_core::signal_id::MEMORY_GRANTS_PENDING))
                 .is_some()
         })],
-    )
+    );
+    declaration.graded_signal = Some(culprit_check_kit::GradedSignal {
+        key: culprit_model::MetricKey::parse(culprit_core::signal_id::MEMORY_GRANTS_PENDING)
+            .expect("a valid signal key"),
+    });
+    declaration
 });
 
 kit::native_diagnosis!(

@@ -125,7 +125,7 @@ async fn collect_with<R: crate::read::NativeRead>(
     let mut points = Vec::new();
     let mut sources = Vec::new();
     for (kind, result) in staged {
-        let result = culprit_protocol::confirm_shutdown(shutdown, result).map_err(|error| {
+        let mut result = culprit_protocol::confirm_shutdown(shutdown, result).map_err(|error| {
             if error.code == culprit_core::ErrorCode::PermissionDenied {
                 error.with_hint(probe.grant_hint())
             } else {
@@ -133,10 +133,10 @@ async fn collect_with<R: crate::read::NativeRead>(
             }
         });
         if kind == native::Kind::SuspectPages {
-            culprit_core::facts::mssql::set_suspect_pages(
-                snapshot,
-                settled_suspect_pages(&target, &result, started, shutdown),
-            );
+            let read = settled_suspect_pages(&target, &result, started, shutdown);
+            if let Err(error) = snapshot.set_mssql_suspect_pages(read) {
+                result = Err(error);
+            }
         }
         if StorageRead::recognizes(kind.source().name) {
             sources.push(match &result {
@@ -206,7 +206,7 @@ fn settled_suspect_pages(
     result: &culprit_core::Result<(native::Facts, Vec<culprit_core::Observation>)>,
     started: std::time::SystemTime,
     shutdown: culprit_protocol::SourceShutdown,
-) -> Option<Box<culprit_core::telemetry::SuspectPageHistoryRead>> {
+) -> Option<culprit_mssql_knowledge::suspect_pages::SuspectPagesRead> {
     use culprit_core::telemetry::*;
     let (source, observation, context) = match result {
         Ok((native::Facts::SuspectPages(point), _)) => (
@@ -241,6 +241,5 @@ fn settled_suspect_pages(
         read_complete: shutdown == culprit_protocol::SourceShutdown::Quiescent
             && result.as_ref().err().is_none_or(|error| !crate::read::stops_remaining_reads(error)),
     };
-    read.declared_scan().ok()?;
-    Some(Box::new(read))
+    read.declared_scan().ok()
 }

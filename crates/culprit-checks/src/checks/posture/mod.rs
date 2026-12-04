@@ -89,11 +89,11 @@ macro_rules! posture_check {
             decl
         });
 
-        struct PostureDiagnosis<'a> {
+        pub(super) struct PostureDiagnosis<'a> {
             proof: Option<Bound<'a, Measurements>>,
         }
 
-        fn prepare<'a>(snapshot: &'a Snapshot, _: EngineAccess, _: CheckPlans<'_>) -> PostureDiagnosis<'a> {
+        pub(super) fn prepare<'a>(snapshot: &'a Snapshot, _: EngineAccess, _: CheckPlans<'_>) -> PostureDiagnosis<'a> {
             PostureDiagnosis { proof: posture(snapshot) }
         }
 
@@ -149,3 +149,18 @@ pub(crate) const CHECKS: &[&dyn Check] = &[
     &backup_retention_short::BackupRetentionShortCheck,
     &integrity_check_overdue::IntegrityCheckOverdueCheck,
 ];
+
+pub(crate) fn portable<'a>(
+    snapshot: &'a Snapshot,
+    access: EngineAccess,
+    plans: CheckPlans<'_>,
+) -> Vec<Box<dyn culprit_check_kit::Check + 'a>> {
+    vec![
+        Box::new(public_endpoint::prepare(snapshot, access, plans)),
+        Box::new(unencrypted_connections::prepare(snapshot, access, plans)),
+        Box::new(password_auth_enabled::prepare(snapshot, access, plans)),
+        Box::new(audit_disabled::prepare(snapshot, access, plans)),
+        Box::new(backup_retention_short::prepare(snapshot, access, plans)),
+        Box::new(integrity_check_overdue::prepare(snapshot, access, plans)),
+    ]
+}

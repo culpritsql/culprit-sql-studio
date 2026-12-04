@@ -102,3 +102,28 @@ pub(crate) const AREAS: &[&[&dyn Check]] = &[
     signals::CHECKS,
     mssql::actual::CHECKS,
 ];
+
+/// Reuse the shipped ordering for portable diagnoses. Plug-ins with new IDs follow the built-ins.
+pub(crate) fn ordered_portable<'a>(
+    roster: &culprit_core::Roster,
+    candidates: impl IntoIterator<Item = &'a dyn culprit_check_kit::Check>,
+) -> Vec<&'a dyn culprit_check_kit::Check> {
+    let engines = culprit_core::CheckEngines::Admitted(roster);
+    let mut pending = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for check in candidates {
+        if seen.insert(check.declaration().id.clone()) {
+            pending.push(check);
+        }
+    }
+    let mut ordered = Vec::with_capacity(pending.len());
+    for check in AREAS.iter().flat_map(|area| area.iter()) {
+        let id = check.info_in(engines).id;
+        if let Some(position) = pending.iter().position(|candidate| candidate.declaration().id.as_str() == id.as_str())
+        {
+            ordered.push(pending.remove(position));
+        }
+    }
+    ordered.extend(pending);
+    ordered
+}

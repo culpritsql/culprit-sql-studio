@@ -14,6 +14,7 @@ pub(crate) fn open<'s>(roster: &Roster, base: &'s SnapshotBase, contributions: &
 }
 
 /// Use the admitted scan for all plug-ins in the caller's order. Each reply passes the same roster.
+#[cfg(test)]
 pub(crate) fn run(
     roster: &Roster,
     base: &SnapshotBase,
@@ -21,10 +22,19 @@ pub(crate) fn run(
     checks: &[&dyn Check],
 ) -> Result<Vec<Finding>> {
     let scan = open(roster, base, contributions)?;
+    run_admitted(roster, &scan, checks)
+}
+
+pub(crate) fn run_admitted(roster: &Roster, scan: &Scan<'_>, checks: &[&dyn Check]) -> Result<Vec<Finding>> {
+    roster.admit_value(scan.base())?;
+    let owner = roster.require(&scan.server().engine)?;
+    if !std::ptr::eq(owner.spec(), scan.engine().spec()) {
+        return Err(culprit_model::EngineRefusal::InvalidSource.into());
+    }
     let mut findings = Vec::new();
     for check in checks {
         if check.declaration().applies(scan.engine()) {
-            let returned = check.run(&scan)?;
+            let returned = check.run(scan)?;
             roster.admit_value(&returned)?;
             findings.extend(returned);
         }

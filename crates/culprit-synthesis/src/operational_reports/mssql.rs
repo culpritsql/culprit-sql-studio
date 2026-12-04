@@ -133,7 +133,7 @@ pub(super) fn explain(
             Box::new(crate::collected_resources::table_full_text::from_read(read)?),
         ))),
         MssqlCaptureAnalysis::SuspectPages => Ok(LocalSnapshotReport::Mssql(MssqlSnapshotReport::SuspectPages(
-            Box::new(culprit_core::SuspectPageHistoryReport::from_captured(read)?),
+            Box::new(culprit_core::reports::suspect_pages::from_captured(read)?),
         ))),
         MssqlCaptureAnalysis::DatabaseProperties => {
             required_source(read, DATABASE_PROPERTIES_SOURCE)?;

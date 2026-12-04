@@ -17,10 +17,12 @@ telemetry = [
     "culprit-mysql-portable/native-profile",
     "culprit-sqlite-portable/native-profile",
     "culprit-clickhouse-portable/native-profile",
+    "dep:culprit-protocol",
 ]
 test-support = ["culprit-model/test-support"]
 
 [dependencies]
+culprit-protocol = { workspace = true, optional = true }
 async-trait.workspace = true
 chrono.workspace = true
 culprit-model = { path = "../culprit-model", default-features = false }

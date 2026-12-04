@@ -11,7 +11,7 @@ pub(crate) use culprit_core::{
 
 mod chatty_query;
 mod heavy_query;
-mod parameter_sensitive;
+pub(crate) mod parameter_sensitive;
 mod plan_insights;
 mod plan_warnings;
 pub(crate) mod recorded_waits;

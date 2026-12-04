@@ -28,16 +28,34 @@ fn read(active: &str, total: &str) -> SuspectPageHistoryRead {
         })),
     }
 }
+fn explain(read: &SuspectPageHistoryRead) -> Result<GenericSection> {
+    let mut snapshot = crate::waits::snapshot_with(culprit_core::engine_ids::MSSQL);
+    snapshot.identity = None;
+    snapshot.server.database = "sample".into();
+    snapshot.taken_at = "2020-01-01T00:00:01Z".into();
+    suspect_pages::from_scan(&snapshot, &read.declared_scan()?)
+}
+
+fn text(report: &GenericSection, key: &str) -> Option<String> {
+    report.text(key).map(ToString::to_string)
+}
+
 #[test]
 fn repaired_history_and_known_zero_remain_recorded_counts_without_an_integrity_verdict() {
     for (active, total) in [("0", "0"), ("0", "3"), ("2", "4")] {
         let report = explain(&read(active, total)).unwrap();
-        assert_eq!(report.active_rows.as_deref(), Some(active));
-        assert_eq!(report.retained_rows.as_deref(), Some(total));
-        assert_eq!(report.metrics.len(), 2);
-        assert!(report.limitations.contains(&t!("view.suspect_pages.limit.zero")));
-        assert!(report.limitations.contains(&t!("view.suspect_pages.limit.incarnation")));
-        assert!(report.last_reported_time_without_offset.is_none());
+        assert_eq!(text(&report, "active_rows").as_deref(), Some(active));
+        assert_eq!(text(&report, "retained_rows").as_deref(), Some(total));
+        assert_eq!(report.header.observed_rows, Some(1));
+        assert!(report.header.limitations.iter().any(|limit| limit.to_string() == t!("view.suspect_pages.limit.zero")));
+        assert!(
+            report
+                .header
+                .limitations
+                .iter()
+                .any(|limit| limit.to_string() == t!("view.suspect_pages.limit.incarnation"))
+        );
+        assert!(report.text("last_active_at").is_none());
     }
 }
 #[test]
@@ -47,24 +65,24 @@ fn denied_unsupported_partial_and_missing_bodies_do_not_become_empty_healthy_his
         read.observation = None;
         read.source = StateSourceCoverage::unavailable(culprit_core::source_id::SUSPECT_PAGES.into(), code, None);
         let report = explain(&read).unwrap();
-        assert_eq!(report.source_state, Some(SourceState::Unavailable));
-        assert!(report.retained_rows.is_none());
-        assert!(report.active_rows.is_none());
-        assert!(report.metrics.is_empty());
-        assert!(report.source_reason.is_some());
+        assert_eq!(report.header.status, culprit_model::SectionStatus::Unavailable);
+        assert!(report.text("retained_rows").is_none());
+        assert!(report.text("active_rows").is_none());
+        assert_eq!(report.header.observed_rows, None);
+        assert_eq!(report.header.unavailable_reasons.len(), 1);
     }
     let mut read = read("2", "4");
     read.source.complete_scope = false;
     read.source.state = SourceState::Partial;
     let report = explain(&read).unwrap();
-    assert_eq!(report.retained_rows.as_deref(), Some("4"));
-    assert_eq!(report.source_state, Some(SourceState::Partial));
-    assert!(report.limitations.contains(&t!("view.suspect_pages.limit.read")));
+    assert_eq!(text(&report, "retained_rows").as_deref(), Some("4"));
+    assert_eq!(report.header.status, culprit_model::SectionStatus::Partial);
+    assert!(report.header.limitations.iter().any(|limit| limit.to_string() == t!("view.suspect_pages.limit.read")));
     read.observation = None;
     read.read_complete = false;
     let report = explain(&read).unwrap();
-    assert!(report.retained_rows.is_none());
-    assert_eq!(report.source_state, Some(SourceState::Partial));
+    assert!(report.text("retained_rows").is_none());
+    assert_eq!(report.header.status, culprit_model::SectionStatus::Partial);
 }
 #[test]
 fn foreign_scan_or_unavailable_original_source_never_reuses_a_positive_point() {
@@ -72,6 +90,7 @@ fn foreign_scan_or_unavailable_original_source_never_reuses_a_positive_point() {
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();
     scan.sources.clear();
+    scan.identity = None;
     let mut original = read("0", "3");
     original.target = culprit_core::DatabaseIdentity::server(
         culprit_core::engine_ids::MSSQL,
@@ -83,7 +102,7 @@ fn foreign_scan_or_unavailable_original_source_never_reuses_a_positive_point() {
     .into();
     original.observation.as_mut().unwrap().database = scan.server.database.clone();
     assert!(original.is_valid());
-    culprit_core::facts::mssql::set_suspect_pages(&mut scan, Some(Box::new(original)));
+    scan.set_mssql_suspect_pages(Some(original.declared_scan().unwrap())).unwrap();
     assert!(explain_snapshot(&scan).unwrap().is_some());
     scan.record_unavailable_evidence(
         culprit_core::source_id::SUSPECT_PAGES,
@@ -115,17 +134,17 @@ fn coverage_only_suspect_pages_belong_to_sql_server() {
     }
 
     let native = explain_snapshot(&sql_server).unwrap().unwrap();
-    assert_eq!(native.source_state, Some(SourceState::Unavailable));
-    assert_eq!(native.source_reason, Some(t!("engine.collected_analysis.not_captured")));
-    assert!(native.metrics.is_empty());
+    assert_eq!(native.header.status, culprit_model::SectionStatus::Unavailable);
+    assert_eq!(native.header.unavailable_reasons[0].message.to_string(), t!("engine.collected_analysis.not_captured"));
+    assert!(native.body.values.is_empty());
 
     let roster = culprit_portable_roster::builtin_roster();
     let postgres_owner = roster.require(&culprit_core::engine_ids::POSTGRES).unwrap();
     let report = crate::Pipeline::builtin().run_admitted(postgres, &roster, postgres_owner).unwrap();
     assert!(report.snapshot.sources.iter().any(|source| source.source == culprit_core::source_id::SUSPECT_PAGES));
     assert!(
-        report.suspect_pages.is_none(),
+        report.section(suspect_pages::SECTION_ID).is_none(),
         "foreign suspect-page section: {}",
-        serde_json::to_string(&report.suspect_pages).unwrap()
+        serde_json::to_string(&report.sections).unwrap()
     );
 }

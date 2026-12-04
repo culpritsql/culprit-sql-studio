@@ -26,7 +26,7 @@ impl<T> Bound<T> {
         Ok(Self {
             origin: SectionProvenance {
                 engine: source.server.engine.clone(),
-                scan_id: source.id.clone(),
+                scan_id: Some(source.id.clone()),
                 database: source.identity.clone(),
                 taken_at: UtcInstant::parse(source.taken_at.as_str())?,
             },
@@ -53,7 +53,7 @@ fn verify_origin(
     taken_at: &UtcInstant,
 ) -> culprit_model::Result<()> {
     if &origin.engine != engine
-        || origin.scan_id != scan_id
+        || origin.scan_id.as_deref() != Some(scan_id)
         || origin.database.as_ref() != database
         || parse_utc_instant(origin.taken_at.as_str())? != parse_utc_instant(taken_at.as_str())?
     {
@@ -254,7 +254,7 @@ mod tests {
         let other_instant = UtcInstant::parse("2025-01-10T10:00:00.002Z").unwrap();
         let origin = SectionProvenance {
             engine: engine.clone(),
-            scan_id: "one".into(),
+            scan_id: Some("one".into()),
             database: Some(database.clone()),
             taken_at,
         };

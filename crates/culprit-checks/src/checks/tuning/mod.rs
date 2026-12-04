@@ -9,7 +9,7 @@ pub(crate) use culprit_core::{
 };
 
 pub use crate::views::tuning::explain;
-mod query_family;
+pub(crate) mod query_family;
 pub(crate) mod scope;
 
 pub(crate) use scope::{can_change_plan, plan_workload, unpartitioned_workload};

@@ -63,7 +63,7 @@ import {
   processCpuOriginals,
   queryCompilation,
   storageRead as storageReadOf,
-  suspectPages as suspectPagesRead,
+  suspectPages as suspectPagesSection,
   taskSpace as taskSpaceRead,
   tempdbMetadataMemory as tempdbMetadataReadOf,
 } from "./facts";
@@ -137,8 +137,8 @@ function mssqlHealthState(report: Report) {
   const hyperscaleLogRead = hyperscaleLogComponentsRead(report.snapshot);
   const hyperscaleLogRecorded = sources.some((s) => s.source === SOURCE_IDS.HYPERSCALE_LOG_COMPONENTS);
   const hyperscaleLogIssue = observationReadIssue(SOURCE_IDS.HYPERSCALE_LOG_COMPONENTS, sources, hyperscaleLogRecorded);
-  const suspectPages = report.suspect_pages;
-  const suspectRecorded = Boolean(suspectPagesRead(report.snapshot)) || sources.some((s) => s.source === SOURCE_IDS.SUSPECT_PAGES);
+  const suspectPages = suspectPagesSection(report);
+  const suspectRecorded = sources.some((s) => s.source === SOURCE_IDS.SUSPECT_PAGES);
   const suspectIssue = observationReadIssue(SOURCE_IDS.SUSPECT_PAGES, sources, suspectRecorded);
   const numaNodes = report.numa_nodes ?? [];
   const numaRecorded = numaNodesRead(report.snapshot).length > 0 || sources.some((s) => s.source === SOURCE_IDS.MSSQL_CPU_NODES || s.source === SOURCE_IDS.MSSQL_MEMORY_NODES);

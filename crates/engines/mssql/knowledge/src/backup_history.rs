@@ -211,7 +211,9 @@ pub struct BackupRow {
     pub record: MssqlBackupRecord,
 }
 
-#[derive(crate::EngineOwners)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS, culprit_model::EngineOwners)]
+#[serde(rename_all = "kebab-case")]
+#[engine_owners(api = culprit_model)]
 pub enum MssqlBackupType {
     Database,
     DifferentialDatabase,
@@ -224,7 +226,8 @@ pub enum MssqlBackupType {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
 pub struct MssqlAzureSqlBackup {
     pub backup_file_id: String,
     pub logical_database_id: String,
@@ -240,7 +243,8 @@ pub struct MssqlAzureSqlBackup {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
 pub struct MssqlBackupLsns {
     #[serde(deserialize_with = "Option::deserialize")]
     pub first: Option<String>,
@@ -264,7 +268,8 @@ impl MssqlBackupLsns {
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
 pub struct MssqlBackupFlags {
     #[serde(deserialize_with = "Option::deserialize")]
     pub copy_only: Option<bool>,
@@ -281,7 +286,8 @@ pub struct MssqlBackupFlags {
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
 pub struct MssqlBackupSoftware {
     #[serde(deserialize_with = "Option::deserialize")]
     pub vendor_id: Option<i32>,
@@ -295,7 +301,8 @@ pub struct MssqlBackupSoftware {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
 pub struct MssqlMsdbBackup {
     pub backup_set_id: u32,
     pub backup_set_uuid: String,
@@ -334,7 +341,8 @@ pub struct MssqlMsdbBackup {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
 #[engine_owners(api = culprit_model, fixed = ID)]
 pub enum MssqlBackupRecord {
     AzureSqlDatabase(Box<MssqlAzureSqlBackup>),

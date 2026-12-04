@@ -103,6 +103,45 @@ impl SuspectPageHistoryCase {
         );
     }
 
+    pub fn assert_public_section(self, section: &Value, read_complete: bool) {
+        let header = &section["header"];
+        let counts = self.counts().filter(|_| read_complete);
+        let source_state = match self {
+            Self::Denied | Self::Unsupported => SourceState::Unavailable,
+            _ if !read_complete || self == Self::Partial => SourceState::Partial,
+            _ => SourceState::Collected,
+        };
+        let field = |key| {
+            section["body"]["values"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|value| value["key"] == key)
+                .map(|value| value["cell"]["text"].clone())
+                .unwrap_or(Value::Null)
+        };
+        let as_value = |key| field(key).get("text").cloned().unwrap_or(Value::Null);
+        assert_eq!(header["id"], culprit_core::source_id::SUSPECT_PAGES);
+        assert_eq!(header["status"], json!(source_state));
+        assert_eq!(header["observed_rows"], json!(counts.map(|_| 1)));
+        assert_eq!(header["sources"], json!([{"source":culprit_core::source_id::SUSPECT_PAGES,"state":source_state}]));
+        self.assert_section(
+            &json!({
+                "title": header["title"],
+                "summary": section["body"]["summary"],
+                "source_state": header["sources"][0]["state"],
+                "read_complete": read_complete,
+                "active_rows": as_value("active_rows"),
+                "retained_rows": as_value("retained_rows"),
+                "observed_at": as_value("observed_at"),
+                "last_reported_time_without_offset": as_value("last_active_at"),
+                "unavailable_reason": header["unavailable_reasons"][0]["message"],
+                "limitations": header["limitations"],
+            }),
+            read_complete,
+        );
+    }
+
     /// The handoff to meaning is the authenticated projection, never the fixture's planted native rows.
     pub fn verify_readback<'a>(self, capture: &'a EvidenceCapture, range: &CommittedRange) -> VerifiedOriginal<'a> {
         let (source, rows) = suspect_page_history_evidence(self);

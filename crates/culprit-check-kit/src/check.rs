@@ -157,6 +157,10 @@ pub struct Words {
     pub impact_label_key: String,
     /// In decision order, one wording for every metric. The case retains the numbers and stable keys.
     pub metric_labels: Vec<String>,
+    /// Optional text overrides in the same order as the metric evidence.
+    pub metric_texts: Vec<Option<String>>,
+    /// Optional notes in the same order as the query references.
+    pub query_notes: Vec<Option<String>>,
 }
 
 pub trait Diagnosis: Send + Sync {
@@ -192,10 +196,23 @@ fn build_finding<Case>(
     verdict: Verdict,
     words: Words,
 ) -> Result<Finding> {
-    if words.metric_labels.len() != decision.evidence.metrics.len() {
+    let metrics = decision.evidence.metrics.len();
+    let queries = decision.evidence.queries.len();
+    if words.metric_labels.len() != metrics
+        || (!words.metric_texts.is_empty() && words.metric_texts.len() != metrics)
+        || (!words.query_notes.is_empty() && words.query_notes.len() != queries)
+    {
         return Err(EngineRefusal::InvalidSource.into());
     }
-    let evidence = decision.evidence;
+    let mut evidence = decision.evidence;
+    for (metric, text) in evidence.metrics.iter_mut().zip(words.metric_texts) {
+        if let Some(text) = text {
+            metric.value = MetricValue::Text(text);
+        }
+    }
+    for (query, note) in evidence.queries.iter_mut().zip(words.query_notes) {
+        query.note = note;
+    }
     let mut facts = decision.facts;
     if let Some(role) = declaration.refine_role {
         facts.refine_role = Some(role);
@@ -258,7 +275,7 @@ fn score(basis: ScoreBasis, severity: Severity) -> Result<f64> {
             Severity::Low => 8.0,
         },
         ScoreBasis::DatabaseTimeShare(share) if share.is_finite() => share.clamp(0.0, 1.0).sqrt() * 100.0,
-        ScoreBasis::Explicit(score) if score.is_finite() => score.clamp(0.0, 100.0),
+        ScoreBasis::Explicit(score) if score.is_finite() => score,
         _ => return Err(EngineRefusal::InvalidSource.into()),
     };
     Ok(score)
@@ -278,4 +295,24 @@ macro_rules! check {
             }
         }
     };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ranking_preserves_finite_explicit_scores_and_refuses_nonfinite_scores() {
+        for value in [-12.0, 0.0, 124.5] {
+            assert_eq!(score(ScoreBasis::Explicit(value), Severity::High).unwrap(), value);
+        }
+        assert!(score(ScoreBasis::Explicit(f64::INFINITY), Severity::High).is_err());
+    }
+
+    #[test]
+    fn wording_overrides_require_an_empty_vector_or_an_exact_match() {
+        assert!(aligned::<Option<String>>(&[], 3));
+        assert!(aligned::<Option<String>>(&[None, None, None], 3));
+        assert!(!aligned::<Option<String>>(&[None, None], 3));
+    }
 }

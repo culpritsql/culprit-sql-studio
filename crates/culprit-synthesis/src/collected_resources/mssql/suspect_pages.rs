@@ -8,7 +8,7 @@ pub fn suspect_pages(capture: &EvidenceCapture) -> Result<CollectedSuspectPageHi
         .into_iter()
         .find(|input| input.coverage.source == culprit_core::source_id::SUSPECT_PAGES)
         .ok_or_else(|| locate_error!(invalid()))?;
-    let report = culprit_core::SuspectPageHistoryReport::from_retained(
+    let report = culprit_core::reports::suspect_pages::from_retained(
         capture.source(),
         &input.rows()?,
         capture.is_read_complete(),

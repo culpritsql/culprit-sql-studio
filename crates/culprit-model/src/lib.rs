@@ -27,6 +27,7 @@ pub mod presentation;
 pub mod products;
 pub mod profile;
 pub mod roster;
+pub mod sections;
 pub mod server;
 pub mod session;
 #[cfg(feature = "native-profile")]
@@ -62,6 +63,7 @@ pub use presentation::*;
 pub use products::*;
 pub use profile::*;
 pub use roster::{EngineRefusal, ResolveResult, Roster, RosterBuildError, ValueAdmissionError};
+pub use sections::*;
 pub use server::{ResolvedServer, ServerInfo, version_at_least};
 pub use session::{SessionAction, session_number};
 #[cfg(feature = "native-profile")]

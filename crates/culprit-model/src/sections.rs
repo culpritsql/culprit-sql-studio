@@ -22,7 +22,9 @@ pub enum SectionStatus {
 #[engine_owners(api = crate)]
 pub struct SectionProvenance {
     pub engine: EngineId,
-    pub scan_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub scan_id: Option<String>,
     pub database: Option<DatabaseIdentity>,
     pub taken_at: UtcInstant,
 }
@@ -112,6 +114,15 @@ pub struct SectionBody {
 pub struct GenericSection {
     pub header: SectionHeader,
     pub body: SectionBody,
+}
+
+impl GenericSection {
+    pub fn text(&self, key: &str) -> Option<&LocalizedText> {
+        self.body.values.iter().find_map(|value| match &value.cell {
+            SectionCell::Text { text } if value.key == key => Some(text),
+            _ => None,
+        })
+    }
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, EngineOwners)]
