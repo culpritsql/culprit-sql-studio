@@ -370,7 +370,7 @@ async fn fetched_plan_is_admitted_before_contextual_presentation() {
     let mut deep = foreign_root.clone();
     let mut leaf = plan.root.clone();
     leaf.children.clear();
-    for _ in 0..culprit_core::MAX_PLAN_DEPTH {
+    for _ in 0..usize::from(culprit_core::MAX_OWNER_DEPTH) {
         let mut parent = leaf.clone();
         parent.children.push(deep.root);
         deep.root = parent;

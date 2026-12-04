@@ -399,10 +399,6 @@ impl Store {
         Ok(self.load()?.connections)
     }
 
-    pub(crate) fn snapshot_rows_locked(&self) -> Result<BTreeMap<String, StoredConnection>> {
-        Ok(self.load_locked()?.connections)
-    }
-
     pub fn list(&self) -> Result<Vec<(String, StoredConnection)>> {
         Ok(self.load()?.connections.into_iter().collect())
     }
@@ -434,12 +430,22 @@ impl Store {
         id: &str,
         required: crate::AgentAccess,
     ) -> Result<Option<(String, StoredConnection)>> {
+        self.find_visible_granted_by_id_locked(alias, id, required, |_, _| true)
+    }
+
+    pub(crate) fn find_visible_granted_by_id_locked(
+        &self,
+        alias: &str,
+        id: &str,
+        required: crate::AgentAccess,
+        visible: impl FnOnce(&str, crate::AgentAccess) -> bool,
+    ) -> Result<Option<(String, StoredConnection)>> {
         let (mut file, declaration) = self.load_declaration()?;
-        if !file
-            .connections
-            .iter()
-            .any(|(name, row)| row.id == id && name == alias && required.allows(row.agent.unwrap_or_default()))
-        {
+        let eligible = file.connections.get(alias).is_some_and(|row| {
+            let access = row.agent.unwrap_or_default();
+            row.id == id && required.allows(access) && visible(alias, access)
+        });
+        if !eligible {
             return Ok(None);
         }
         Generations::beside(&self.file).reconcile(&mut file.connections, &declaration, &BTreeSet::new())?;

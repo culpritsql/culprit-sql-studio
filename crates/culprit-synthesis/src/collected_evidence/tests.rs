@@ -1351,8 +1351,25 @@ async fn incident_contributors_must_share_the_scope_and_the_rows_typed_owner() {
             capture_selected(source.clone(), rows, 583, at, families).await
         };
         let original = activity.verified_original().unwrap();
-        let TelemetryRecord::Activity(actor) = &original.records()[0].row().record else { panic!("activity") };
-        let reference = original.reference(0).unwrap();
+        let exported = original.records()[0].row();
+        let TelemetryRecord::Activity(actor) = &exported.record else { panic!("activity") };
+        let reference = if foreign_native {
+            assert!(original.reference(0).is_err());
+            DiagnosticEvidenceRef {
+                capture: exported.capture.clone(),
+                manifest_sha256: original.capture_manifest_sha256().into(),
+                source_scope_id: original.source().captured_range().unwrap().scope_id.clone(),
+                stream: exported.record.stream(),
+                native_key: exported.record.native_identity(),
+                batch_id: exported.batch_id.clone(),
+                record_id: exported.record_id.clone().unwrap(),
+                payload_sha256: exported.payload_sha256().unwrap(),
+                representation_version: exported.representation_version,
+                row_ordinal: 0,
+            }
+        } else {
+            original.reference(0).unwrap()
+        };
         scope.target = source.target.clone();
         if foreign_database {
             let CollectionTarget::Database(target) = &mut scope.target else { panic!("database") };

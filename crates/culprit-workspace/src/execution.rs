@@ -641,7 +641,7 @@ impl Execution<'_> {
 
     fn bind_plan(&self, route: &SavedRoute, plan: Plan) -> Result<(Plan, PlanPolicy)> {
         self.connections.require_current_route(route)?;
-        if plan.depth() > culprit_core::MAX_PLAN_DEPTH {
+        if plan.depth() > usize::from(culprit_core::MAX_OWNER_DEPTH - 1) {
             return Err(culprit_core::too_deep());
         }
         culprit_core::OwnerVisitor::walk(&plan, &mut |owner| *owner == route.stored.engine)

@@ -142,18 +142,30 @@ fn saved_scan_pipeline_reuses_the_exact_view_without_borrowing_a_later_probe_or_
     );
     // The native namespace check still runs independently of the outer roster refusal.
     assert!(explain_snapshot(&snapshot).is_err());
+    let full_roster = culprit_core::builtin_roster();
+    let full_owner = full_roster.require(&Engine::Mssql).unwrap();
+    let mut baseline = snapshot.clone();
+    baseline.pressure.as_mut().unwrap().wait_counters = None;
+    let baseline = crate::analyze_admitted(baseline, &[], &full_roster, full_owner).unwrap();
+    let foreign_denied = crate::analyze_admitted(snapshot.clone(), &[], &full_roster, full_owner).unwrap();
+    assert!(foreign_denied.wait_counters.is_none());
+    assert_eq!(
+        serde_json::to_value((&foreign_denied.snapshot.sources, &foreign_denied.snapshot.notes)).unwrap(),
+        serde_json::to_value((&baseline.snapshot.sources, &baseline.snapshot.notes)).unwrap(),
+    );
+
     let read = snapshot.pressure.as_mut().unwrap().wait_counters.as_mut().unwrap();
     let Some(ObservationReadContext::Native { context }) = read.context.as_mut() else { panic!() };
     context.target =
         culprit_core::DatabaseIdentity::server(Engine::Mssql, "foreign", "owned.invalid", 1433, None).into();
-    let mut baseline = snapshot.clone();
-    baseline.pressure.as_mut().unwrap().wait_counters = None;
-    let baseline = crate::analyze_admitted(baseline, &[], &roster, owner).unwrap();
     let denied = crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap();
     assert!(denied.wait_counters.is_none());
-    assert_eq!(
-        serde_json::to_value((&denied.snapshot.sources, &denied.snapshot.notes)).unwrap(),
-        serde_json::to_value((&baseline.snapshot.sources, &baseline.snapshot.notes)).unwrap(),
+    assert!(
+        denied
+            .snapshot
+            .sources
+            .iter()
+            .any(|source| source.source == culprit_core::source_id::WAITS && source.state == SourceState::Unavailable)
     );
 }
 

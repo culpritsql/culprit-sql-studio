@@ -491,8 +491,30 @@ impl AgentRead<'_> {
         &self,
         visible: impl FnOnce(&str, AgentAccess) -> bool,
     ) -> Result<Option<AgentConnectionMetadata>, AgentRouteReadError> {
-        let rows = self.workspace.store.snapshot_rows_locked().map_err(AgentRouteReadError::Store)?;
-        self.grant_on_rows(&rows, visible)
+        let route = self.admission.route();
+        let current = match route.agent_requirement() {
+            Some(required) => self
+                .workspace
+                .store
+                .find_visible_granted_by_id_locked(&route.name, &route.stored.id, required, visible)
+                .map_err(AgentRouteReadError::Store)?,
+            None => self
+                .workspace
+                .store
+                .find_by_id_locked(&route.stored.id)
+                .map_err(AgentRouteReadError::Store)?
+                .filter(|(name, row)| visible(name, row.agent.unwrap_or_default())),
+        };
+        let Some((name, row)) = current else {
+            self.workspace.store.retire_generation(&route.stored.generation).map_err(AgentRouteReadError::Store)?;
+            return Ok(None);
+        };
+        if !route.matches_row(&name, &row) {
+            return Ok(None);
+        }
+        let revision =
+            self.workspace.connection_service().revision_for(&name, &row).map_err(AgentRouteReadError::Revision)?;
+        Ok((revision == route.revision).then(|| AgentConnectionMetadata::new(name, row)))
     }
 
     fn grant_on_rows(
