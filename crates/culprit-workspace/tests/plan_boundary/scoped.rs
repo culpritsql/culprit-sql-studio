@@ -2,8 +2,8 @@ use culprit_core::BuiltinPlanExt;
 use culprit_core::engines::ids;
 
 use culprit_core::{
-    EngineId, NodeKind, Plan, PlanInsight, PlanKind, QueryStat, ResolvedSnapshot, Snapshot, engines::PlanView,
-    plan::InsightArea,
+    EngineId, NodeKind, Plan, PlanInsight, PlanKind, QueryStat, ResolvedSnapshot, SnapshotDraft as Snapshot,
+    engines::PlanView, plan::InsightArea,
 };
 use culprit_portable_roster::builtin_roster;
 use serde::Serialize;

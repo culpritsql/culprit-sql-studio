@@ -1,8 +1,8 @@
 use super::*;
 use culprit_core::TelemetryProvider;
 use culprit_core::engine_ids;
+use culprit_core::read_adapter::SourceProfileGuard;
 use culprit_evidence::analytical::test_support::baseline_profile_expectation;
-use culprit_read::SourceProfileGuard;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},

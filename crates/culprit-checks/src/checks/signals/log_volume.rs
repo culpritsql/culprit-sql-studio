@@ -5,7 +5,7 @@ use crate::evidence::{QueryMeasure, Requirement as Evidence};
 
 pub fn log_volume_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
-        id: "log-volume".into(),
+        id: culprit_core::CheckId::parse("log-volume").expect("declared check ID"),
         title: t!("check.log_volume.info.title"),
         category: Category::Queries,
         engines: engines.where_supported(|s| s.large_rows_or_log_or_planning),

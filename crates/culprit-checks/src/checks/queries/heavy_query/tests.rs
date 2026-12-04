@@ -141,7 +141,7 @@ fn rewrite_observation_is_shared_without_premature_index_sql() {
     q.plan = Some(apps_plan());
     let p = q.plan.as_ref().unwrap();
     let insight = {
-        let snapshot: &culprit_core::Snapshot = &s;
+        let snapshot: &culprit_core::SnapshotDraft = &s;
         let plan: &culprit_core::Plan = p;
         let roster = if snapshot.server.engine == plan.engine.clone() {
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap()
@@ -378,7 +378,8 @@ fn each_side_of_a_union_names_the_index_it_has_or_the_one_it_needs() {
     let mut unavailable = snapshot.clone();
     unavailable.sources.retain(|o| o.source != culprit_core::source_id::INDEXES);
     unavailable.sources.push(culprit_core::SourceOutcome {
-        source: culprit_core::source_id::INDEXES.into(),
+        source: culprit_core::coverage::SourceId::parse(culprit_core::source_id::INDEXES)
+            .expect("a valid source identifier"),
         state: culprit_core::SourceState::Unavailable,
         reason: Some(culprit_core::LocalizedText::raw("permission denied for pg_index")),
     });
@@ -752,7 +753,7 @@ fn wait(category: &str, wait_type: &str, ms: f64) -> culprit_core::WaitStat {
         mechanism: None,
         category: category.into(),
         wait_type: Some(wait_type.into()),
-        wait_ms: ms,
+        wait_ms: Some(ms),
         tasks: None,
     }
 }
@@ -832,7 +833,7 @@ fn heavy_insert(text: &str, rows: Option<f64>) -> Snapshot {
 /// `s` with statement `id` quiet for the last three of six days of statistics: it stopped.
 fn stopped(mut s: Snapshot, id: &str) -> Snapshot {
     let w = s.workload.as_mut().unwrap();
-    (w.window_start, w.window_hours) = (Some("2026-10-05T11:54:21Z".into()), 144.0);
+    (w.window_start, w.window_hours) = (Some("2026-10-05T11:54:21Z".into()), Some(144.0));
     let q = query_mut(&mut s, id);
     (q.first_seen, q.last_seen, q.trend) =
         (Some("2026-10-06T00:00:00Z".into()), Some("2026-10-08T00:00:00Z".into()), None);
@@ -843,7 +844,7 @@ fn stopped(mut s: Snapshot, id: &str) -> Snapshot {
 /// database time each, in which statement `id` ran `runs` times in `time_ms` a step.
 fn with_scans_of(mut s: Snapshot, id: &str, runs: f64, time_ms: f64) -> Snapshot {
     let w = s.workload.as_mut().unwrap();
-    (w.window_start, w.window_hours) = (Some("2026-09-01T11:54:21Z".into()), 40.0 * 24.0);
+    (w.window_start, w.window_hours) = (Some("2026-09-01T11:54:21Z".into()), Some(40.0 * 24.0));
     w.timeline = Some(
         serde_json::from_value(serde_json::json!({
             "source": "scans",
@@ -1069,7 +1070,8 @@ fn embedded_native_timers_and_declared_read_units_do_not_require_a_provider_iden
             owner.spec()
         });
         assert!(
-            material.contains("Native.ParallelLock") && material.contains(&format::duration(query.waits[0].wait_ms))
+            material.contains("Native.ParallelLock")
+                && material.contains(&format::duration(query.waits[0].wait_ms.unwrap()))
         );
 
         let query = query_mut(&mut snapshot, "10");
@@ -1147,7 +1149,7 @@ fn recorded_waits_remain_totals_even_when_parallel_waits_exceed_execution_time()
         query.mean_time_ms = 200.0;
         query.total_time_ms = 1000.0;
         query.cpu_time_ms = Some(20.0);
-        query.waits[0].wait_ms = wait_ms;
+        query.waits[0].wait_ms = Some(wait_ms);
         query.waits_coverage = Some(culprit_core::QueryWaitCoverage {
             classes: vec![culprit_core::telemetry::WaitClass::Lock],
             complete: false,
@@ -1208,7 +1210,7 @@ fn material_io_waits_do_not_prove_a_cache_miss_or_an_elapsed_share() {
     let mut snapshot = query_store_wait("IO", "Native.TableHandler", 2.5);
     let query = query_mut(&mut snapshot, "10");
     query.waits_coverage = None;
-    let wait_ms = query.waits[0].wait_ms;
+    let wait_ms = query.waits[0].wait_ms.unwrap();
     // An opaque, larger category does not erase a recognized positive I/O observation.
     query.waits.push(wait("FutureNativeCategory", "unknown-native", wait_ms * 2.0));
     let query = snapshot.queries().iter().find(|query| query.id == "10").unwrap();
@@ -1233,7 +1235,7 @@ fn invalid_wait_totals_do_not_become_material_positive_evidence() {
     for wait_ms in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -1.0, 0.0] {
         let mut snapshot = query_store_wait("IO", "native-io", 0.8);
         let query = query_mut(&mut snapshot, "10");
-        query.waits[0].wait_ms = wait_ms;
+        query.waits[0].wait_ms = Some(wait_ms);
         assert!(dominant_wait(query).is_none(), "invalid recorded wait: {wait_ms}");
     }
 }
@@ -1447,7 +1449,7 @@ fn title_scenarios(add: &mut impl FnMut(&'static str, Snapshot, &str)) {
     let q = query_mut(&mut s, MYSQL_LOOKUP);
     (q.first_seen, q.last_seen) = (Some("2026-10-06T00:00:00Z".into()), Some("2026-10-08T00:00:00Z".into()));
     let w = s.workload.as_mut().unwrap();
-    (w.window_start, w.window_hours) = (Some("2026-10-05T12:09:00Z".into()), 144.0);
+    (w.window_start, w.window_hours) = (Some("2026-10-05T12:09:00Z".into()), Some(144.0));
     add("title/nothing-rows-examined-stopped", s, MYSQL_LOOKUP);
     add("title/many-per-row-pages", postgres_demo(), "5308963031944094559");
     add("title/many-per-row-rows-examined", mysql_demo(), "19bd4ff468839ea3");
@@ -1660,7 +1662,7 @@ fn summary_scenarios(add: &mut impl FnMut(&'static str, Snapshot, &str)) {
     add("summary/of-what-it-could-attribute", s, "-3722457391793582113");
     let mut s = point_lookup(1.0, 0.0066);
     let w = s.workload.as_mut().unwrap();
-    (w.window_start, w.window_hours) = (Some("2026-10-05T12:13:47Z".into()), 144.0);
+    (w.window_start, w.window_hours) = (Some("2026-10-05T12:13:47Z".into()), Some(144.0));
     let q = query_mut(&mut s, "7");
     (q.first_seen, q.last_seen) = (Some("2026-10-11T07:44:33Z".into()), Some("2026-10-11T07:47:52Z".into()));
     add("summary/burst-counted", s, "7");
@@ -1899,7 +1901,7 @@ fn fix_scenarios(add: &mut impl FnMut(&'static str, Snapshot, &str)) {
         q.waits.clear();
         (q.executions, q.mean_time_ms, q.total_time_ms) = (100_000.0, 1.0, 100_000.0);
         (q.rows, q.logical_reads) = (Some(q.executions), Some(3.0 * q.executions));
-        (w.windowed, w.window_hours, w.hourly_time_ms) = (engine == culprit_core::engine_ids::MSSQL, 24.0, None);
+        (w.windowed, w.window_hours, w.hourly_time_ms) = (engine == culprit_core::engine_ids::MSSQL, Some(24.0), None);
         (w.total_time_ms, w.total_executions) = (q.total_time_ms, q.executions);
         w.queries = vec![q];
         add(name, s, "compound-counter");

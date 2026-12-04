@@ -15,6 +15,7 @@ doctest = false
 native-test-support = ["dep:culprit-collector", "culprit-pgwire/native-test-support"]
 
 [dependencies]
+culprit-admission.workspace = true
 culprit-model = { path = "../../culprit-model", default-features = false }
 culprit-postgres-family-knowledge = { path = "../../engines/postgres-family/knowledge" }
 culprit-postgres-knowledge = { path = "../../engines/postgres/knowledge" }

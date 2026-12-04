@@ -89,11 +89,11 @@ async fn observe(session: &mut ReadSession, requested: u32) -> Result<WaitSample
             mechanism: None,
             category,
             wait_type: Some(event),
-            wait_ms: n / samples * elapsed * 1000.0,
+            wait_ms: Some(n / samples * elapsed * 1000.0),
             tasks: Some(n),
         })
         .collect();
-    categories.sort_by(|a, b| b.wait_ms.total_cmp(&a.wait_ms));
+    categories.sort_by(|a, b| b.compare_duration(a));
     let mut notes = vec![t!("provider.yugabyte.waits.weighted")];
     if partial {
         notes.push(t!("provider.yugabyte.waits.partial"));

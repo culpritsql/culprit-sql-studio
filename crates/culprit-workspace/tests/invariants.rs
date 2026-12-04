@@ -209,7 +209,7 @@ fn no_stopped_finding_promises_a_fix_when_only_its_table_grows() {
         let mut snapshot = report.snapshot;
         let Some(w) = snapshot.workload.as_mut() else { continue };
         let end = chrono::DateTime::parse_from_rfc3339(w.window_end.as_deref().unwrap_or(&snapshot.taken_at)).unwrap();
-        w.window_hours = 96.0;
+        w.window_hours = Some(96.0);
         for q in &mut w.queries {
             q.first_seen = Some((end - chrono::Duration::hours(96)).to_rfc3339());
             q.last_seen = Some((end - chrono::Duration::hours(48)).to_rfc3339());
@@ -672,7 +672,7 @@ fn demo_reports_quiet_for(hours: f64) -> Vec<(String, Report)> {
         .collect()
 }
 
-fn quiet_for(s: &mut culprit_core::Snapshot, hours: f64) {
+fn quiet_for(s: &mut culprit_core::SnapshotDraft, hours: f64) {
     use culprit_core::format::{epoch_seconds, iso_from_epoch};
     let taken = s.taken_at.clone();
     // The optimizer's requests went quiet with the statements that made them.
@@ -684,7 +684,7 @@ fn quiet_for(s: &mut culprit_core::Snapshot, hours: f64) {
     }
     let Some(w) = s.workload.as_mut() else { return };
     let Some(end) = epoch_seconds(w.window_end.get_or_insert(taken)) else { return };
-    let window = w.window_hours * 3600.0;
+    let window = w.window_hours.unwrap() * 3600.0;
     let last = end - hours * 3600.0;
     let moved = |t: &Option<String>, by: f64| t.as_deref().and_then(epoch_seconds).map(|t| iso_from_epoch(t - by));
     for q in &mut w.queries {
@@ -879,7 +879,7 @@ fn demo_reports_up_for(days: f64, digests_too: bool) -> Vec<(String, Report)> {
                     s.workload.as_mut().filter(|w| w.kind() == Some(culprit_core::WorkloadKind::PerformanceSchema))
             {
                 w.window_start = s.server.started_at.clone();
-                w.window_hours = w.window_hours.max(days * 24.0);
+                w.window_hours = Some(w.measurement_hours().map_or(days * 24.0, |hours| hours.max(days * 24.0)));
             }
             let label = if digests_too { "with its digests" } else { "its digests as they were" };
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&s.server.engine)).unwrap();
@@ -900,7 +900,9 @@ fn absence_on_counters_that_may_be_reset_waits_a_week_of_their_own() {
     let mut reset = 0;
     for (name, report) in demo_reports_up_for(30.0, false) {
         let Some(w) = report.snapshot.workload.as_ref() else { continue };
-        if w.kind() != Some(culprit_core::WorkloadKind::PerformanceSchema) || w.window_hours >= 7.0 * 24.0 {
+        if w.kind() != Some(culprit_core::WorkloadKind::PerformanceSchema)
+            || w.measurement_hours().is_some_and(|hours| hours >= 7.0 * 24.0)
+        {
             continue;
         }
         reset += 1;
@@ -909,11 +911,16 @@ fn absence_on_counters_that_may_be_reset_waits_a_week_of_their_own() {
                 !matches!(f.check.as_str(), "unused-index" | "overlapping-index"),
                 "{name} {}: absence on {:.1} h of digests: {}",
                 f.id,
-                w.window_hours,
+                w.window_hours.unwrap(),
                 f.title
             );
             for m in f.metrics.iter().filter(|m| m.label == "Counting for") {
-                assert!(m.value * 24.0 <= w.window_hours + 1e-6, "{name} {}: counting for {} days", f.id, m.value);
+                assert!(
+                    m.value * 24.0 <= w.window_hours.unwrap() + 1e-6,
+                    "{name} {}: counting for {} days",
+                    f.id,
+                    m.value
+                );
             }
         }
         let roster =
@@ -958,8 +965,8 @@ fn demo_reports_with_scans_stretched(factor: f64) -> Vec<(String, Report)> {
             for start in t.starts.iter_mut() {
                 *start = iso_from_epoch(end - (end - epoch_seconds(start)?) * factor);
             }
-            w.window_hours = w.window_hours.max(30.0 * 24.0);
-            w.window_start = Some(iso_from_epoch(end - w.window_hours * 3600.0));
+            w.window_hours = Some(w.measurement_hours().map_or(30.0 * 24.0, |hours| hours.max(30.0 * 24.0)));
+            w.window_start = Some(iso_from_epoch(end - w.window_hours.unwrap() * 3600.0));
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&s.server.engine)).unwrap();
             let owner = roster.require(&s.server.engine).unwrap();
             Some((
@@ -985,8 +992,8 @@ fn demo_reports_with_long_totals() -> Vec<(String, Report)> {
             for start in t.starts.iter_mut() {
                 *start = iso_from_epoch(end - (end - epoch_seconds(start)?) * 8.0);
             }
-            w.window_hours = w.window_hours.max(30.0 * 24.0);
-            w.window_start = Some(iso_from_epoch(end - w.window_hours * 3600.0));
+            w.window_hours = Some(w.measurement_hours().map_or(30.0 * 24.0, |hours| hours.max(30.0 * 24.0)));
+            w.window_start = Some(iso_from_epoch(end - w.window_hours.unwrap() * 3600.0));
             let ten = |v: &mut Option<f64>| *v = v.map(|v| v * 10.0);
             w.total_time_ms *= 10.0;
             w.total_executions *= 10.0;
@@ -1036,7 +1043,7 @@ fn demo_reports_with_long_totals() -> Vec<(String, Report)> {
                 }
                 ten(&mut q.rows_affected);
                 for wait in &mut q.waits {
-                    wait.wait_ms *= 10.0;
+                    wait.wait_ms = wait.wait_ms.map(|ms| ms * 10.0);
                 }
             }
             let label = format!("{name}, long totals");
@@ -1254,12 +1261,12 @@ fn demo_reports_in_a_burst(hours: f64) -> Vec<(String, Report)> {
         .collect()
 }
 
-fn in_a_burst(s: &mut culprit_core::Snapshot, hours: f64) {
+fn in_a_burst(s: &mut culprit_core::SnapshotDraft, hours: f64) {
     use culprit_core::format::{epoch_seconds, iso_from_epoch};
     let taken = s.taken_at.clone();
     let Some(w) = s.workload.as_mut() else { return };
     let Some(end) = epoch_seconds(w.window_end.get_or_insert(taken)) else { return };
-    w.window_hours = hours;
+    w.window_hours = Some(hours);
     w.window_start = Some(iso_from_epoch(end - hours * 3600.0));
     // Buckets would say the runs came elsewhere.
     w.timeline = None;
@@ -1824,17 +1831,17 @@ fn a_lock_holder_is_found_live_only_where_its_waits_come_often() {
                 );
                 continue;
             }
-            if w.window_hours <= 0.0 {
+            if w.measurement_hours().is_none_or(|hours| hours <= 0.0) {
                 continue;
             }
             for q in statements {
                 assert!(
-                    q.executions.ceil() / w.window_hours >= 1.0,
+                    q.executions.ceil() / w.window_hours.unwrap() >= 1.0,
                     "{name} {}: query {} ran {} times in {} h, too seldom to catch live: {}",
                     f.id,
                     q.id,
                     q.executions,
-                    w.window_hours,
+                    w.window_hours.unwrap(),
                     fix.summary
                 );
             }
@@ -2342,7 +2349,7 @@ fn adversarial_and_nan_mutated_snapshots_never_panic_or_emit_nan() {
             i.writes = Some(-10.0);
         }
         if let Some(w) = s.workload.as_mut() {
-            w.window_hours = 0.0;
+            w.window_hours = Some(0.0);
             if let Some(q) = w.queries.first_mut() {
                 q.executions = 0.0;
                 q.total_time_ms = f64::NAN;

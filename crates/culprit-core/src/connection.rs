@@ -58,19 +58,7 @@ pub fn transport_error(endpoint: Option<&ConnectionEndpoint>, error: Error) -> E
     error
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, Default)]
-#[serde(rename_all = "lowercase")]
-#[ts(export)]
-pub enum AuthKind {
-    #[default]
-    Password,
-    /// Microsoft Entra ID through the Azure CLI's signed-in account. No secret is stored.
-    Entra,
-    /// Amazon RDS IAM database authentication: a short-lived token from the AWS CLI's signed-in account. No secret is stored.
-    #[serde(rename = "aws-iam")]
-    AwsIam,
-    None,
-}
+pub use culprit_model::AuthKind;
 
 /// Everything a provider needs to open connections. Secrets are resolved by the engine at connect time and never persisted here.
 #[derive(Deserialize, TS, Default)]

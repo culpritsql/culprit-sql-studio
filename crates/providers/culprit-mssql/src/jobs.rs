@@ -12,8 +12,8 @@ use crate::{
     },
     value::Rec,
 };
-use culprit_core::{Coverage, Error, ErrorCode, Result, Snapshot, telemetry::*};
-use culprit_read::{FrozenObservation, FrozenSource, ObservationReader};
+use culprit_core::read_adapter::{FrozenObservation, FrozenSource, ObservationReader};
+use culprit_core::{Coverage, Error, ErrorCode, Result, SnapshotDraft as Snapshot, telemetry::*};
 use std::sync::Arc;
 
 const MAX_JOB_ROWS: u32 = 128;

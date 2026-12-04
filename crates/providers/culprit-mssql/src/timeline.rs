@@ -34,10 +34,15 @@ pub(crate) async fn collect<R: crate::read::NativeRead>(
     };
     let minutes = bucket_minutes(history_hours.min(f64::from(window_minutes) / 60.0), interval);
     let (total_rows, query_rows) = reader.series_rows(window_minutes, minutes, query_ids).await?;
-    let totals: Vec<(i64, f64, f64)> = total_rows
-        .iter()
-        .filter_map(|r| Some((r.f64("bucket")? as i64, r.f64_or_zero("total_ms"), r.f64_or_zero("executions"))))
-        .collect();
+    let mut totals = Vec::new();
+    for row in &total_rows {
+        let Some(bucket) = row.f64("bucket") else { continue };
+        totals.push((
+            bucket as i64,
+            optional_nonnegative_number(row, "total_ms")?,
+            optional_nonnegative_number(row, "executions")?,
+        ));
+    }
     let (Some(first), Some(last)) = (totals.iter().map(|t| t.0).min(), totals.iter().map(|t| t.0).max()) else {
         return Ok(None);
     };
@@ -46,20 +51,23 @@ pub(crate) async fn collect<R: crate::read::NativeRead>(
         source: TimelineSource::QueryStore,
         starts: (first..=last).map(|b| iso_minutes(b * i64::from(minutes))).collect(),
         end: window_end.map(str::to_string).unwrap_or_else(|| iso_minutes((last + 1) * i64::from(minutes))),
-        time_ms: vec![0.0; len],
-        executions: vec![0.0; len],
+        time_ms: vec![None; len],
+        executions: vec![None; len],
         unknown: None,
     };
     for (bucket, time, runs) in totals {
         let i = (bucket - first) as usize;
-        timeline.time_ms[i] = round(time);
-        timeline.executions[i] = runs.round();
+        timeline.time_ms[i] = time.map(round);
+        timeline.executions[i] = runs.map(f64::round);
     }
 
-    let mut trends: HashMap<String, QueryTrend> = query_ids
-        .iter()
-        .map(|id| (id.clone(), QueryTrend { time_ms: vec![Some(0.0); len], executions: vec![Some(0.0); len] }))
-        .collect();
+    // An absent query row can establish zero only for a bucket component the same read measured.
+    let empty_trend = QueryTrend {
+        time_ms: timeline.time_ms.iter().map(|time| time.map(|_| 0.0)).collect(),
+        executions: timeline.executions.iter().map(|runs| runs.map(|_| 0.0)).collect(),
+    };
+    let mut trends: HashMap<String, QueryTrend> =
+        query_ids.iter().map(|id| (id.clone(), empty_trend.clone())).collect();
     for r in query_rows {
         let Some(bucket) = r.f64("bucket").map(|b| b as i64) else { continue };
         let Some(trend) = trends.get_mut(&r.string("query_id")) else { continue };

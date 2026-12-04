@@ -1,7 +1,7 @@
 //! Bind retained interpretation to the authenticated original and the operation's roster.
 use crate::report_parts::{ReportInput, ReportPartsBuilder};
 use culprit_check_kit::Contributions;
-use culprit_core::{Plan, Report, ResolvedReport, ResolvedSnapshot, Snapshot};
+use culprit_core::{Plan, Report, ResolvedReport, ResolvedSnapshot, SnapshotDraft as Snapshot};
 use culprit_model::{
     EngineId, EngineRefusal, PlanPolicy, ResolvedEngine, Result, Roster, error_detail::DeliveryProblem,
 };

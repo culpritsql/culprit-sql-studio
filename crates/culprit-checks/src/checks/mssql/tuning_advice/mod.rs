@@ -17,7 +17,7 @@ use index_advice::{
 
 pub fn tuning_advice_info() -> CheckInfo {
     CheckInfo {
-        id: "tuning-advice".into(),
+        id: culprit_core::CheckId::parse("tuning-advice").expect("declared check ID"),
         title: t!("check.tuning_advice.info.title"),
         category: Category::Queries,
         engines: vec![culprit_core::engine_ids::MSSQL],

@@ -99,11 +99,12 @@ fn sharing_withdraws_native_governor_identity_labels_and_statistics_clock_withou
     let roster = culprit_portable_roster::builtin_roster();
     let (_, sample) = original();
     let exact = sample.counters[0].value.clone();
-    let mut snapshot: crate::Snapshot =
+    let mut snapshot: crate::SnapshotDraft =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();
     snapshot.sources = vec![crate::SourceOutcome {
-        source: crate::source_id::PERFORMANCE_COUNTERS.into(),
+        source: crate::coverage::SourceId::parse(crate::source_id::PERFORMANCE_COUNTERS)
+            .expect("a valid source identifier"),
         state: crate::SourceState::Collected,
         reason: None,
     }];

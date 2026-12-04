@@ -9,7 +9,7 @@ fn has_cluster_health(s: &Snapshot) -> bool {
 
 pub fn cluster_health_info() -> CheckInfo {
     CheckInfo {
-        id: "cluster-health".into(),
+        id: culprit_core::CheckId::parse("cluster-health").expect("declared check ID"),
         title: t!("check.cluster_health.info.title"),
         category: Category::Configuration,
         engines: vec![culprit_core::engine_ids::MYSQL],

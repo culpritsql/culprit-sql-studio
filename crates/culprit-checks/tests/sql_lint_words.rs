@@ -2,7 +2,7 @@
 //! the language catalog (locales/en.json); these tests hold the English to what the linter said when it wrote it in
 //! code.
 
-use culprit_core::{ColumnInfo, Finding, Snapshot};
+use culprit_core::{ColumnInfo, Finding, SnapshotDraft as Snapshot};
 
 fn snapshot(name: &str) -> Snapshot {
     let text =
@@ -77,7 +77,7 @@ fn postgres_migrations_say_what_they_block_in_english() {
                ALTER TABLE orders RENAME TO orders_old;";
     same(
         &words(&{
-            let snapshot: &culprit_core::Snapshot = &s;
+            let snapshot: &culprit_core::SnapshotDraft = &s;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -272,7 +272,7 @@ fn postgres_concurrent_statements_in_a_transaction_say_so_in_english() {
                COMMIT;";
     same(
         &words(&{
-            let snapshot: &culprit_core::Snapshot = &s;
+            let snapshot: &culprit_core::SnapshotDraft = &s;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -353,7 +353,7 @@ fn table_sizes_are_said_with_what_the_snapshot_knows() {
     let sql = "VACUUM FULL customers;\nVACUUM FULL order_items;";
     same(
         &words(&{
-            let snapshot: &culprit_core::Snapshot = &s;
+            let snapshot: &culprit_core::SnapshotDraft = &s;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -395,7 +395,7 @@ fn mysql_migrations_say_what_they_block_in_english() {
                ALTER TABLE customers ADD COLUMN code varchar(10) NOT NULL;";
     same(
         &words(&{
-            let snapshot: &culprit_core::Snapshot = &s;
+            let snapshot: &culprit_core::SnapshotDraft = &s;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -470,7 +470,7 @@ fn sql_server_migrations_say_what_they_block_in_english() {
                ALTER TABLE shop.orders ALTER COLUMN status varchar(40);";
     same(
         &words(&{
-            let snapshot: &culprit_core::Snapshot = &s;
+            let snapshot: &culprit_core::SnapshotDraft = &s;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();

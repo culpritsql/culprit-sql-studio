@@ -32,22 +32,21 @@ export type Honest = {
 /** Whether nobody can say how long the workload covers: a source that didn't say, or a log without timestamps. The
  * core's `Workload::window_unknown`. */
 export function windowUnknown(w: Workload): boolean {
-  return !(w.window_hours > 0);
+  return w.window_hours == null || !Number.isFinite(w.window_hours) || w.window_hours <= 0;
 }
 
 /** "the last 7 days", "the 35 minutes since statistics were reset", "the 50 minutes the Rails log covers": the core's phrase. */
 export function windowPhrase(w: Workload): string {
-  const unknown = windowUnknown(w);
   const hours = w.window_hours;
   if (w.log != null) {
-    if (unknown) return t("ui.rates.window.log_period", { log: w.log });
+    if (hours == null || windowUnknown(w)) return t("ui.rates.window.log_period", { log: w.log });
     return byPeriod(hours, { day: key("ui.rates.window.log_days"), hour: key("ui.rates.window.log_hours"), minute: key("ui.rates.window.log_minutes") }, { log: w.log });
   }
   if (w.windowed) {
-    if (unknown) return t("ui.rates.window.recorded");
+    if (hours == null || windowUnknown(w)) return t("ui.rates.window.recorded");
     return byPeriod(hours, { day: key("ui.rates.window.last_days"), hour: key("ui.rates.window.last_hours"), minute: key("ui.rates.window.last_minutes") });
   }
-  if (unknown) return t("ui.rates.window.since_last_reset");
+  if (hours == null || windowUnknown(w)) return t("ui.rates.window.since_last_reset");
   return byPeriod(hours, { day: key("ui.rates.window.since_reset_days"), hour: key("ui.rates.window.since_reset_hours"), minute: key("ui.rates.window.since_reset_minutes") });
 }
 
@@ -68,7 +67,8 @@ export function honest(w: Workload): Honest {
 
 /** `honest` without its words, for figures worked out per statement. */
 function rate(w: Workload): Pick<Honest, "perDay" | "value"> {
-  return w.window_hours >= PER_DAY_MIN_HOURS ? { perDay: true, value: (v) => (v * 24) / w.window_hours } : { perDay: false, value: (v) => v };
+  const hours = w.window_hours;
+  return hours != null && hours >= PER_DAY_MIN_HOURS ? { perDay: true, value: (v) => (v * 24) / hours } : { perDay: false, value: (v) => v };
 }
 
 /** A statement's share of database time, runs and average run as every surface states them. */

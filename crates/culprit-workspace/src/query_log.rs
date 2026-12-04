@@ -12,7 +12,8 @@ use std::time::{Duration, Instant};
 use culprit_core::dialect::GrammarProfile;
 use culprit_core::i18n::{Message, MessageValue};
 use culprit_core::{
-    Capability, CollectorNote, Error, ErrorCode, Provider, Result, Snapshot, SnapshotOptions, Source, message, t,
+    Capability, CollectorNote, Error, ErrorCode, Provider, Result, SnapshotDraft as Snapshot, SnapshotOptions, Source,
+    message, t,
 };
 use culprit_querylog::{Aggregator, Reader};
 

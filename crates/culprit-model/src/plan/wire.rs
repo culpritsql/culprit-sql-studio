@@ -95,6 +95,10 @@ impl<F: NativePlanFacts> PlanWire<F> {
         self.plan_version
     }
 
+    pub fn into_parts(self) -> (PortablePlan, Option<F>) {
+        (self.portable, self.native)
+    }
+
     pub fn portable(&self) -> &PortablePlan {
         &self.portable
     }

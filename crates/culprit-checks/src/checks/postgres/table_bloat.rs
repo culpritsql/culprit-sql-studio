@@ -5,7 +5,7 @@ use crate::evidence::Requirement as Evidence;
 
 pub fn table_bloat_info() -> CheckInfo {
     CheckInfo {
-        id: "table-bloat".into(),
+        id: culprit_core::CheckId::parse("table-bloat").expect("declared check ID"),
         title: t!("check.table_bloat.info.title"),
         category: Category::Maintenance,
         engines: vec![culprit_core::engine_ids::POSTGRES],

@@ -21,6 +21,7 @@ culprit-mysql-knowledge.workspace = true
 culprit-protocol.workspace = true
 culprit-sqlite-knowledge.workspace = true
 culprit-portable-roster = { path = "../culprit-portable-roster", default-features = false, features = ["native-profile"] }
+culprit-read.workspace = true
 culprit-mssql-portable = { path = "../engines/mssql/portable", default-features = false }
 culprit-postgres-portable = { path = "../engines/postgres/portable", default-features = false }
 culprit-yugabyte-portable = { path = "../engines/yugabyte/portable", default-features = false }
@@ -31,7 +32,8 @@ serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 ts-rs.workspace = true
-zeroize.workspace = true
 
 [dev-dependencies]
+futures-util.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
 culprit-model = { path = "../culprit-model", default-features = false, features = ["test-support"] }

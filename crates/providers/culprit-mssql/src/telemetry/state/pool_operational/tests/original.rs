@@ -1,10 +1,11 @@
 //! The real canonical writer/reopen path, over the same scripted NativeRead. This is not native cost qualification.
 use super::*;
+use culprit_admission::SourceGate;
 use culprit_collector::{
     capture::{self, SourceFactory},
     outbox::{CompletedCaptureBudget, Outbox},
 };
-use culprit_read::{admission::SourceGate, cancellation::CollectionCancellation};
+use culprit_read::cancellation::CollectionCancellation;
 use std::sync::Mutex;
 struct Factory(Mutex<Option<StateSource<FakeRead>>>);
 #[async_trait::async_trait]
@@ -160,8 +161,8 @@ async fn unconfirmed_native_shutdown_keeps_failed_bytes_sealed_and_never_publish
     assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Outbox(OutboxProblem::SourceUnconfirmed)));
 }
 
-fn empty_scan() -> culprit_core::Snapshot {
-    use culprit_core::{Environment, SNAPSHOT_FORMAT, ServerInfo, Snapshot};
+fn empty_scan() -> culprit_core::SnapshotDraft {
+    use culprit_core::{Environment, SNAPSHOT_FORMAT, ServerInfo, SnapshotDraft as Snapshot};
     Snapshot {
         observations: Vec::new(),
         format: SNAPSHOT_FORMAT,

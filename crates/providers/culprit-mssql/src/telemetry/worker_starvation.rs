@@ -25,7 +25,7 @@ pub(super) fn bounded_budget(caller: &CollectionBudget) -> CollectionBudget {
     })
 }
 pub(super) struct WorkerStarvationSource<R: NativeRead = ReadSession> {
-    inner: culprit_read::FrozenSource<Reader<R>>,
+    inner: culprit_core::read_adapter::FrozenSource<Reader<R>>,
 }
 struct Reader<R: NativeRead> {
     reader: ActivityReader<R>,
@@ -66,7 +66,7 @@ impl<R: NativeRead> WorkerStarvationSource<R> {
             port,
         );
         Ok(Self {
-            inner: culprit_read::FrozenSource::new(
+            inner: culprit_core::read_adapter::FrozenSource::new(
                 Reader { reader, expected: execution.as_ref().clone(), focus_key: focus.key()?, owner: None },
                 &request,
             )?,
@@ -74,8 +74,8 @@ impl<R: NativeRead> WorkerStarvationSource<R> {
     }
 }
 #[async_trait::async_trait]
-impl<R: NativeRead> culprit_read::ObservationReader for Reader<R> {
-    async fn observe(&mut self, _: &CollectionRequest) -> Result<culprit_read::FrozenObservation> {
+impl<R: NativeRead> culprit_core::read_adapter::ObservationReader for Reader<R> {
+    async fn observe(&mut self, _: &CollectionRequest) -> Result<culprit_core::read_adapter::FrozenObservation> {
         let capture = self.reader.capture_worker_starvation(&self.expected).await?;
         let point = capture.point;
         let context = point.context.clone();
@@ -107,7 +107,7 @@ impl<R: NativeRead> culprit_read::ObservationReader for Reader<R> {
             ),
         };
         self.owner = Some(capture.owner);
-        Ok(culprit_read::FrozenObservation {
+        Ok(culprit_core::read_adapter::FrozenObservation {
             description,
             records: vec![TelemetryRecord::Operational(culprit_core::Observation::sample(
                 culprit_core::source_id::WORKER_QUEUE,

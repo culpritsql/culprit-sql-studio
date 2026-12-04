@@ -1,6 +1,6 @@
 //! Controlled source facts pass through the real Outbox owner; they never qualify native cost or live timing.
 use super::*;
-use culprit_admission::admission::SourceGate;
+use culprit_admission::SourceGate;
 use culprit_collector::capture;
 use culprit_collector::capture::SourceFactory;
 use culprit_collector::outbox::Outbox;

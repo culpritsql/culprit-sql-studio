@@ -22,7 +22,7 @@ pub(super) fn bounded_budget(caller: &CollectionBudget) -> CollectionBudget {
 }
 
 pub(super) struct ReplicationSource<R: NativeRead = ReadSession> {
-    inner: culprit_read::FrozenSource<Reader<R>>,
+    inner: culprit_core::read_adapter::FrozenSource<Reader<R>>,
 }
 
 struct Reader<R: NativeRead> {
@@ -48,13 +48,13 @@ impl<R: NativeRead> ReplicationSource<R> {
             return Err(invalid_data());
         }
         let reader = Reader { io, host, port, owner: None, replica_authority: None };
-        Ok(Self { inner: culprit_read::FrozenSource::new(reader, request)? })
+        Ok(Self { inner: culprit_core::read_adapter::FrozenSource::new(reader, request)? })
     }
 }
 
 #[async_trait::async_trait]
-impl<R: NativeRead> culprit_read::ObservationReader for Reader<R> {
-    async fn observe(&mut self, request: &CollectionRequest) -> Result<culprit_read::FrozenObservation> {
+impl<R: NativeRead> culprit_core::read_adapter::ObservationReader for Reader<R> {
+    async fn observe(&mut self, request: &CollectionRequest) -> Result<culprit_core::read_adapter::FrozenObservation> {
         let before = Context::read(&mut self.io, &self.host, self.port).await?;
         // Azure keeps its native pressure fence. This source-specific route does not relax the generic state
         // adapter's platform/role policy, and boxed SQL/MI never parse an Azure-only pressure view here.
@@ -116,7 +116,7 @@ impl<R: NativeRead> culprit_read::ObservationReader for Reader<R> {
             observation,
         };
         self.owner = Some(after);
-        Ok(culprit_read::FrozenObservation { description, records })
+        Ok(culprit_core::read_adapter::FrozenObservation { description, records })
     }
 
     async fn verify(&mut self, _: &CollectionDescription) -> Result<bool> {

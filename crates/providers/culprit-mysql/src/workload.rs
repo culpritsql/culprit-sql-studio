@@ -88,7 +88,7 @@ pub(crate) async fn collect_workload(
     let query_count = all.len() as f64;
     let window_start = all.iter().filter_map(|d| d.stat.first_seen.clone()).min().or(probe.started_at.clone());
     let window_hours =
-        window_start.as_deref().and_then(|start| hours_between(start, &probe.now)).unwrap_or(0.0).max(1.0 / 60.0);
+        window_start.as_deref().and_then(|start| hours_between(start, &probe.now)).map(|hours| hours.max(1.0 / 60.0));
 
     let mut kept = select_top(all, options.top_queries as usize);
     attach_histograms(conn, &probe.database, &mut kept).await;
@@ -830,7 +830,11 @@ mod tests {
             q.waits[0].wait_type.as_deref(),
             Some("performance_schema.events_statements_summary_by_digest.SUM_LOCK_TIME")
         );
-        assert_eq!(q.waits[0].wait_ms, raw as f64 / PICOS_PER_MS, "do not clamp a native subtotal to elapsed time");
+        assert_eq!(
+            q.waits[0].wait_ms,
+            Some(raw as f64 / PICOS_PER_MS),
+            "do not clamp a native subtotal to elapsed time"
+        );
         assert_eq!(q.waits_coverage, None);
         assert_eq!(q.measured_wait_ms(WaitClass::Lock), None);
     }

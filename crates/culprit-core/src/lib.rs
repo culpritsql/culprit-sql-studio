@@ -6,8 +6,8 @@ pub use culprit_model::{EngineOwners, OwnerVisitor, OwnerWalkError, OwnerWalkRes
 pub mod actual;
 pub mod changes;
 pub mod cloud;
-mod secret;
-pub use secret::Secret;
+pub use culprit_model::Secret;
+pub use culprit_model::{CheckId, Counter, FindingId, MetricKey};
 pub mod connection;
 pub mod connection_security;
 pub mod deadlock;

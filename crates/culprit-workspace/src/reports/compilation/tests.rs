@@ -1,7 +1,7 @@
 use super::*;
 use culprit_core::engine_ids;
 use culprit_core::{
-    BaselinePurpose, CompilationComparisonIssue, Roster, Snapshot, SourceOutcome, SourceState,
+    BaselinePurpose, CompilationComparisonIssue, Roster, SnapshotDraft as Snapshot, SourceOutcome, SourceState,
     telemetry::{CompilationSnapshot, NativeIdentity, NativeReadContext, TelemetryRecord},
 };
 use culprit_evidence::analytical::test_support::compilation_interval_evidence;

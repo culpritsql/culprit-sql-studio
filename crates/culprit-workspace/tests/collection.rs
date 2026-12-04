@@ -6,7 +6,7 @@ use culprit_core::telemetry::{
 };
 use culprit_core::{
     AuthKind, DatabaseIdentity, Error, ErrorCode, ExplainMode, LiveState, Plan, Provider, Result, ResultSet,
-    ServerInfo, Snapshot, SnapshotOptions,
+    ServerInfo, SnapshotDraft as Snapshot, SnapshotOptions,
     telemetry::{
         CollectionBudget, CollectionDescription, CollectionRead, CollectionRequest, CollectionStatus, CollectionStop,
         DefinitionPayload, NativeMeasurementKey, NativePlanIdentity, NativeQueryIdentity, PlanDefinition,

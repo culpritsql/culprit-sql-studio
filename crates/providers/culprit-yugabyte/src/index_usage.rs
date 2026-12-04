@@ -1,6 +1,6 @@
 use crate::read::NoticeRead;
 use crate::{global, probe::Probe};
-use culprit_core::{Capability, Coverage, Pressure, Result, Snapshot, SourceState, t};
+use culprit_core::{Capability, Coverage, Pressure, Result, SnapshotDraft as Snapshot, SourceState, t};
 use std::collections::{BTreeMap, BTreeSet};
 #[cfg(test)]
 mod tests;

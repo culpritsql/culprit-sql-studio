@@ -10,8 +10,8 @@ pub enum SourceProgress {
     Finished,
 }
 
-use crate::invalid_source;
-use culprit_core::{
+use super::invalid_source;
+use crate::{
     Result,
     telemetry::{CollectionRead, TelemetryCollection, TelemetryStream},
 };

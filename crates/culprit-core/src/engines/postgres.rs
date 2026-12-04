@@ -118,7 +118,7 @@ impl NativeEngineSpec for Postgres {
         }
     }
 
-    fn snapshot_opt_in_has_evidence(&self, opt_in: crate::SnapshotOptIn, snapshot: &crate::Snapshot) -> bool {
+    fn snapshot_opt_in_has_evidence(&self, opt_in: crate::SnapshotOptIn, snapshot: &crate::SnapshotDraft) -> bool {
         use crate::{SnapshotOptIn::*, facts::postgres};
         match opt_in {
             NativeFailures => {
@@ -250,7 +250,7 @@ impl NativeEngineSpec for Postgres {
 
     fn wait_report_notes(
         &self,
-        _snapshot: &crate::Snapshot,
+        _snapshot: &crate::SnapshotDraft,
         _scope: crate::WaitScope,
         io_timing_change: Option<&SettingChange>,
     ) -> Vec<String> {

@@ -210,7 +210,7 @@ fn task_outer_source_and_key_are_bound_and_payload_inventory_points_to_the_exact
 #[test]
 fn snapshot_sharing_sanitizes_task_client_and_sql_without_changing_collected_counter_evidence() {
     let roster = culprit_portable_roster::builtin_roster();
-    let mut scan: crate::Snapshot =
+    let mut scan: crate::SnapshotDraft =
         serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
     let mut row = checked();
     let request = row.request.as_mut().unwrap();

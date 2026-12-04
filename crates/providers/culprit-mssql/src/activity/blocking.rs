@@ -17,14 +17,14 @@ impl<R: NativeRead> ActivityReader<R> {
     pub(crate) async fn capture_focused_blocking(
         &mut self,
         focus: &ActivityRequestFocus,
-    ) -> Result<culprit_read::FrozenObservation> {
+    ) -> Result<culprit_core::read_adapter::FrozenObservation> {
         self.capture_focused_blocking_with_profile(focus, None).await
     }
     pub(crate) async fn capture_focused_blocking_with_profile(
         &mut self,
         focus: &ActivityRequestFocus,
-        profile: Option<&culprit_read::SourceProfileGuard>,
-    ) -> Result<culprit_read::FrozenObservation> {
+        profile: Option<&culprit_core::read_adapter::SourceProfileGuard>,
+    ) -> Result<culprit_core::read_adapter::FrozenObservation> {
         validate_focus(focus)?;
         let mut pending = match profile {
             Some(profile) => PendingActivityFrame::begin_profiled_blocking(self, focus, profile).await?,
@@ -134,7 +134,7 @@ fn finish_observation(
     focus: &ActivityRequestFocus,
     selected: BlockingSelection,
     check: FinalRequestCheck,
-) -> Result<culprit_read::FrozenObservation> {
+) -> Result<culprit_core::read_adapter::FrozenObservation> {
     let context = completed.action_context.as_ref().ok_or_else(|| CollectionStop::SourceUnavailable.error())?;
     if !focused_request_original_scope_matches(focus, context)
         || check.at.as_deref().is_some_and(|at| {
@@ -170,7 +170,7 @@ fn finish_observation(
     if !result.accepts_frame(&evidence) {
         return Err(invalid());
     }
-    Ok(culprit_read::FrozenObservation {
+    Ok(culprit_core::read_adapter::FrozenObservation {
         description: completed.description,
         records: observations.into_iter().map(TelemetryRecord::from).collect(),
     })

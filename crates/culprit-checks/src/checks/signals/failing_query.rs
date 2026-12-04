@@ -6,7 +6,7 @@ use culprit_core::QueryCosts;
 
 pub fn failing_query_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
-        id: "failing-query".into(),
+        id: culprit_core::CheckId::parse("failing-query").expect("declared check ID"),
         title: t!("check.failing_query.info.title"),
         category: Category::Queries,
         engines: engines.where_supported(|s| s.failing_query),

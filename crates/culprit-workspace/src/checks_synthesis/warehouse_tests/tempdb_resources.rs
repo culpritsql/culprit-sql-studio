@@ -585,7 +585,11 @@ async fn tempdb_data_vs_log_xtp_metadata_memory_adr_pvs_and_shared_allocation_ma
         legit_vol.insights.as_ref().unwrap().items.iter().map(|i| i.rule.as_str()).collect();
     assert!(bad_rules.contains("spill") && bad_rules.contains("misestimate"));
     assert!(legit_rules.contains("spill") && !legit_rules.contains("misestimate"));
-    let _ = SourceOutcome { source: source_id::TASK_SPACE.into(), state: SourceState::Collected, reason: None };
+    let _ = SourceOutcome {
+        source: culprit_core::coverage::SourceId::parse(source_id::TASK_SPACE).expect("a valid source identifier"),
+        state: SourceState::Collected,
+        reason: None,
+    };
     let _ = TaskAllocationActivity::InternalObjects;
     let _ = EvidenceGapReason::MissingRows;
     let _ = reference(&shared_cap, 0);

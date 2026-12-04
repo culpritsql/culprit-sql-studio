@@ -1,13 +1,13 @@
 use super::*;
 use crate::{NewConnection, ProviderRegistration};
-use culprit_auth::{DatabaseAuthentication, DatabaseCredential};
+use culprit_auth::{AuthenticationInput, DatabaseAuthentication, DatabaseCredential};
 use culprit_collector::{capture::CollectionAdmissionWindow, fleet::FleetSourceAdmission};
 use culprit_core::Secret;
 use culprit_core::engine_ids;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{
     AuthKind, ConnectionSpec, EngineId, Environment, Error, ExplainMode, LiveState, Plan, Provider, ResultSet,
-    ServerInfo, Snapshot, SnapshotOptions, SshConfig,
+    ServerInfo, SnapshotDraft as Snapshot, SnapshotOptions, SshConfig,
 };
 use std::{collections::BTreeMap, sync::Mutex, time::Duration};
 use tokio::{sync::Notify, time::Instant};
@@ -37,6 +37,35 @@ impl From<&ConnectionSpec> for SavedRoute {
         }
     }
 }
+#[derive(Debug, PartialEq, Eq)]
+struct AuthenticationRoute {
+    engine: EngineId,
+    host: String,
+    port: Option<u16>,
+    user: Option<String>,
+    auth: AuthKind,
+    region: Option<String>,
+    tenant: Option<String>,
+    client_id: Option<String>,
+    login: Option<String>,
+}
+
+impl From<AuthenticationInput<'_>> for AuthenticationRoute {
+    fn from(input: AuthenticationInput<'_>) -> Self {
+        Self {
+            engine: input.request.engine.id(),
+            host: input.request.host.into(),
+            port: input.request.port,
+            user: input.request.username.map(str::to_string),
+            auth: input.kind,
+            region: input.request.region.map(str::to_string),
+            tenant: input.options.tenant.map(str::to_string),
+            client_id: input.options.client_id.map(str::to_string),
+            login: input.options.login.map(str::to_string),
+        }
+    }
+}
+
 #[derive(Default)]
 struct Boundaries {
     authentication: AtomicU32,
@@ -53,7 +82,7 @@ struct Boundaries {
     obstruct_manifest_on_close: Mutex<Option<std::path::PathBuf>>,
     entered: Notify,
     release: Notify,
-    requests: Mutex<Vec<SavedRoute>>,
+    requests: Mutex<Vec<AuthenticationRoute>>,
     constructed: Mutex<Vec<SavedRoute>>,
 }
 struct AuthenticationOwner(Arc<Boundaries>);
@@ -70,11 +99,11 @@ impl DatabaseAuthentication for Credentials {
     }
     async fn credential(
         &self,
-        spec: culprit_core::ResolvedConnection<'_>,
+        input: AuthenticationInput<'_>,
         _: &dyn culprit_auth::SecretStore,
     ) -> Result<DatabaseCredential> {
         self.0.authentication.fetch_add(1, Ordering::SeqCst);
-        self.0.requests.lock().unwrap().push(SavedRoute::from(spec.wire()));
+        self.0.requests.lock().unwrap().push(AuthenticationRoute::from(input));
         self.0.active_authentication.store(true, Ordering::SeqCst);
         let _owner = AuthenticationOwner(self.0.clone());
         self.0.entered.notify_one();
@@ -370,7 +399,18 @@ async fn admitted_authentication_keeps_the_captured_route_and_never_opens_after_
     state.hold_authentication.store(true, Ordering::SeqCst);
     let workspace = configured(directory.path(), &state);
     let admission = admitted(&workspace);
-    let original = SavedRoute::from(&workspace.store.get("pilot").unwrap().spec());
+    let original = workspace.store.get("pilot").unwrap().spec();
+    let route = AuthenticationRoute {
+        engine: original.engine.clone().unwrap(),
+        host: original.host.clone(),
+        port: original.port,
+        user: original.user.clone(),
+        auth: original.auth,
+        region: original.option("region").map(str::to_string),
+        tenant: original.option("entra-tenant").map(str::to_string),
+        client_id: original.option("entra-client-id").map(str::to_string),
+        login: original.option("entra-login").map(str::to_string),
+    };
     let connections = workspace.connection_service();
     let provider = connections.provider_admitted("pilot", &admission);
     tokio::pin!(provider);
@@ -395,7 +435,7 @@ async fn admitted_authentication_keeps_the_captured_route_and_never_opens_after_
     state.release.notify_one();
     let error = provider.await.err().expect("a changed route must not reach the provider");
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
-    assert_eq!(*state.requests.lock().unwrap(), vec![original.clone()]);
+    assert_eq!(*state.requests.lock().unwrap(), vec![route]);
     assert!(state.constructed.lock().unwrap().is_empty());
     assert_ne!(
         workspace.connection_service().route_revision("pilot").unwrap(),
@@ -662,8 +702,7 @@ async fn interval_discovery_refuses_tls_hardening_before_authentication() {
     let result = workspace.discover_intervals_admitted("pilot", &request, &admission).await;
     assert_eq!(workspace.store.get("pilot").unwrap().options["sslmode"], "verify-full");
     let requests = state.requests.lock().unwrap();
-    let seen: Vec<_> = requests.iter().map(|route| route.options["sslmode"].as_str()).collect();
-    assert!(seen.is_empty(), "authentication saw old TLS modes {seen:?}");
+    assert!(requests.is_empty(), "authentication received an endpoint after its TLS policy changed");
     let error = result.unwrap_err();
     assert_eq!(error.code, ErrorCode::QueryFailed);
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);

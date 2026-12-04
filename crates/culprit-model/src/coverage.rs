@@ -1,0 +1,541 @@
+//! Source outcomes, capabilities, and absence evidence shared by capture and snapshots.
+
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+use crate::{Capability, Error, ErrorCode, MissingCapability, ServerInfo, error_detail::CollectionStop, ids::SourceId};
+
+/// What actually happened when a source was read. Notes are prose, never a success/failure protocol.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "kebab-case")]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub enum SourceState {
+    Collected,
+    Empty,
+    Partial,
+    Unavailable,
+    NotApplicable,
+}
+
+/// Source names are open identifiers so an embedding provider can declare its own sources.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct SourceOutcome {
+    #[ts(type = "string")]
+    pub source: SourceId,
+    pub state: SourceState,
+    pub reason: Option<crate::LocalizedText>,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct CollectorNote {
+    pub collector: String,
+    pub message: crate::LocalizedText,
+    /// The table it is about (`schema.table`), where it is about one: what its view shows it under.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub table: Option<String>,
+}
+
+impl CollectorNote {
+    pub fn recorded(collector: &str, message: crate::i18n::Message) -> Self {
+        Self { collector: collector.into(), message: message.into(), table: None }
+    }
+
+    pub fn refresh_language(&mut self) {
+        self.message.render();
+    }
+}
+
+pub fn same_source(a: &str, b: &str) -> bool {
+    let normalize = |byte: u8| if byte == b' ' { b'_' } else { byte.to_ascii_lowercase() };
+    a.len() == b.len() && a.bytes().map(normalize).eq(b.bytes().map(normalize))
+}
+
+impl SourceOutcome {
+    pub fn reason_text(&self) -> Option<&str> {
+        self.reason.as_ref().map(crate::LocalizedText::text)
+    }
+
+    pub fn refresh_language(&mut self) {
+        if let Some(reason) = &mut self.reason {
+            reason.render();
+        }
+    }
+
+    /// Combine independently read parts conservatively. A successful part cannot erase a failed part.
+    fn merge(&mut self, other: Self) {
+        use SourceState::*;
+        self.state = match (self.state, other.state) {
+            (a, b) if a == b => a,
+            (Collected, Empty) | (Empty, Collected) => Collected,
+            _ => Partial,
+        };
+        if let Some(incoming) = other.reason {
+            use crate::i18n::Message;
+            let incoming = incoming.message();
+            let message = match self.reason.take() {
+                Some(existing) => {
+                    let existing = existing.message();
+                    if existing == incoming { existing } else { Message::paragraph(vec![existing, incoming]) }
+                }
+                None => incoming,
+            };
+            self.reason = Some(message.into());
+        }
+    }
+}
+
+/// One source a provider reads from its engine: a statistics view, the catalog, a log. Each provider declares its
+/// sources in one list (`<provider>/src/sources.rs`), so what a scan reads on an engine is a table anyone can read, and
+/// reading one goes through [`Coverage::read`], so what a failing source means is said once for every engine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Source {
+    /// Its name in the scan's notes: "tables", "query_store".
+    pub name: &'static str,
+    /// Catalog key describing what it reads, used in "Reading {reads} failed".
+    pub reads: crate::i18n::CatalogKey<'static>,
+    /// What the checks get from it: the capabilities a failure locks. Empty for a source that only adds detail.
+    pub delivers: &'static [Capability],
+}
+
+impl Source {
+    /// An application's statement log can supply a workload independently of the database driver.
+    pub const QUERY_LOG: Self = Self {
+        name: "query log",
+        reads: crate::catalog_key!("engine.query_log.source.reads"),
+        delivers: &[Capability::QueryLog],
+    };
+    pub const SHARED_RESOURCE_DETAILS: Self = Self {
+        name: "shared-resource-details",
+        reads: crate::catalog_key!("provider.shared_resources.details"),
+        delivers: &[],
+    };
+    pub const CURRENT_REQUEST_MEMORY: Self = Self {
+        name: "current request memory",
+        reads: crate::catalog_key!("provider.request_memory.details"),
+        delivers: &[],
+    };
+    pub fn description(&self) -> String {
+        crate::i18n::t(self.reads, &[])
+    }
+}
+
+impl Serialize for Source {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        let mut source = serializer.serialize_struct("Source", 3)?;
+        source.serialize_field("name", self.name)?;
+        source.serialize_field("reads", &self.description())?;
+        source.serialize_field("delivers", self.delivers)?;
+        source.end()
+    }
+}
+
+/// The capabilities a scan's sources delivered, the ones they couldn't (with why and how to fix it), and notes.
+#[derive(Default, Debug, Clone)]
+pub struct Coverage {
+    have: Vec<Capability>,
+    missing: Vec<MissingCapability>,
+    notes: Vec<CollectorNote>,
+    sources: Vec<SourceOutcome>,
+}
+
+impl Coverage {
+    pub fn is_empty(&self) -> bool {
+        self.have.is_empty() && self.missing.is_empty() && self.notes.is_empty() && self.sources.is_empty()
+    }
+
+    /// Start from what a probe already found: the capabilities the login and server settings allow, and what they
+    /// don't. Sources then confirm them, or [`Coverage::lost`] one they couldn't read after all.
+    pub fn with(have: Vec<Capability>, missing: Vec<MissingCapability>) -> Self {
+        Coverage { have, missing, ..Self::default() }
+    }
+
+    pub fn recorded(&mut self, source: &Source, state: SourceState, reason: Option<String>) {
+        self.record_named(source.name, state, reason.map(crate::LocalizedText::raw));
+    }
+
+    pub fn recorded_message(&mut self, source: &Source, state: SourceState, message: crate::i18n::Message) {
+        self.record_named(source.name, state, Some(message.into()));
+    }
+
+    /// Finish decoding a successful read. A previous failure or partial result is never cleared by this update.
+    pub fn completed(&mut self, source: &Source, rows: usize) {
+        let state = if rows == 0 { SourceState::Empty } else { SourceState::Collected };
+        if let Some(existing) = self.sources.iter_mut().find(|s| same_source(&s.source, source.name))
+            && matches!(existing.state, SourceState::Collected | SourceState::Empty)
+        {
+            existing.state = state;
+        } else {
+            self.recorded(source, state, None);
+        }
+    }
+
+    fn record_named(&mut self, name: &str, state: SourceState, reason: Option<crate::LocalizedText>) {
+        match SourceId::parse(name) {
+            Ok(source) => self.record(SourceOutcome { source, state, reason }),
+            Err(error) => self.note(name, error.message_source()),
+        }
+    }
+
+    fn record(&mut self, outcome: SourceOutcome) {
+        merge_outcome(&mut self.sources, outcome);
+    }
+
+    /// Some objects or measurements could not be read, though the source delivered useful data.
+    pub fn partial(&mut self, source: &Source, reason: impl Into<crate::i18n::Message>) {
+        let reason = reason.into();
+        self.note(source.name, reason.clone());
+        self.recorded_message(source, SourceState::Partial, reason);
+    }
+
+    /// The engine or configuration does not have this source. This is different from an unreadable source.
+    pub fn not_applicable(&mut self, source: &Source, reason: impl Into<crate::i18n::Message>) {
+        let reason = reason.into();
+        if let Some(existing) = self.sources.iter_mut().find(|s| same_source(&s.source, source.name))
+            && matches!(existing.state, SourceState::Collected | SourceState::Empty)
+        {
+            // A successful configuration probe may establish that the source does not apply.
+            existing.state = SourceState::NotApplicable;
+            existing.reason = Some(reason.into());
+        } else {
+            self.recorded_message(source, SourceState::NotApplicable, reason);
+        }
+    }
+
+    /// Source outcomes, including successful reads. `finish` retains its original public tuple contract.
+    pub fn outcomes(&self) -> Vec<SourceOutcome> {
+        self.sources.clone()
+    }
+
+    /// Attach a later collector's evidence and capability changes without losing the main collector's account.
+    pub fn apply_to(self, server: &mut ServerInfo, notes: &mut Vec<CollectorNote>, sources: &mut Vec<SourceOutcome>) {
+        let (have, missing, added_notes, outcomes) = self.into_parts();
+        for outcome in outcomes {
+            merge_outcome(sources, outcome);
+        }
+        for capability in have {
+            if !server.has(capability) {
+                server.capabilities.push(capability);
+            }
+            server.missing.retain(|m| m.capability != capability);
+        }
+        for missing in missing {
+            server.capabilities.retain(|c| *c != missing.capability);
+            server.missing.retain(|m| m.capability != missing.capability);
+            server.missing.push(missing);
+        }
+        server.capabilities.sort();
+        notes.extend(added_notes);
+    }
+
+    /// A source delivered `capability`.
+    pub fn delivered(&mut self, capability: Capability) {
+        if !self.have.contains(&capability) {
+            self.have.push(capability);
+        }
+    }
+
+    /// `capability` isn't available: the setting is off, the edition lacks it, the login can't read it. The first
+    /// reason given for a capability is kept.
+    pub fn lacking(&mut self, capability: Capability, reason: impl Into<crate::i18n::Message>, fix: Option<String>) {
+        let mut missing = MissingCapability::new(capability, reason);
+        if let Some(fix) = fix {
+            missing = missing.with_fix(fix);
+        }
+        self.missing_capability(missing);
+    }
+
+    /// Keep the provider's structured repair with its explanation. The first diagnosis owns the repair.
+    pub fn missing_capability(&mut self, missing: MissingCapability) {
+        if !self.missing.iter().any(|m| m.capability == missing.capability) {
+            self.missing.push(missing);
+        }
+    }
+
+    /// A capability the probe expected that a source then couldn't deliver: no longer available, and missing with why.
+    /// Unlike [`Coverage::lacking`], this overrides an earlier `delivered`, and its reason replaces one the probe gave:
+    /// the source knows more about why.
+    pub fn lost(&mut self, capability: Capability, reason: impl Into<crate::i18n::Message>, fix: Option<String>) {
+        let mut missing = MissingCapability::new(capability, reason);
+        if let Some(fix) = fix {
+            missing = missing.with_fix(fix);
+        }
+        self.lost_capability(missing);
+    }
+
+    pub fn lost_capability(&mut self, missing: MissingCapability) {
+        self.have.retain(|c| *c != missing.capability);
+        self.missing.retain(|m| m.capability != missing.capability);
+        self.missing_capability(missing);
+    }
+
+    /// A capability the probe expected that turned out to hold nothing (no statement could be planned, nothing was timed),
+    /// without a missing reason of its own: the scan's notes, or the views that read it, say why.
+    pub fn withdraw(&mut self, capability: Capability) {
+        self.have.retain(|c| *c != capability);
+    }
+
+    /// Something the reader of the report should know about what `source` read, without a capability at stake.
+    pub fn note(&mut self, source: &str, message: impl Into<crate::i18n::Message>) {
+        self.notes.push(CollectorNote::recorded(source, message.into()));
+    }
+
+    /// `source` read part of what it should about one table (`schema.table`): a note about that table, and the
+    /// source partial.
+    pub fn partial_table(&mut self, source: &Source, table: &str, reason: impl Into<crate::i18n::Message>) {
+        let reason = reason.into();
+        let mut note = CollectorNote::recorded(source.name, reason.clone());
+        note.table = Some(table.into());
+        self.notes.push(note);
+        self.recorded_message(source, SourceState::Partial, reason);
+    }
+
+    /// Reading `source` failed: a note with the error, and `capability` locked with why. A permission error says the
+    /// login lacks the permission, and `grant` (the statement that gives it) becomes the fix.
+    pub fn failed(&mut self, source: &str, capability: Capability, error: &Error, grant: Option<String>) {
+        self.record_named(source, SourceState::Unavailable, Some(error.message_source().into()));
+        self.note(source, error.message_source());
+        let denied = error.code == ErrorCode::PermissionDenied;
+        let reason = if denied {
+            crate::message!("model.source.no_permission")
+        } else {
+            crate::message!("model.source.failed", error = error.message_source())
+        };
+        let fix = if denied {
+            grant.map(crate::i18n::Message::from).or_else(|| error.hint_source())
+        } else {
+            error.hint_source()
+        };
+        let mut missing = MissingCapability::new(capability, reason);
+        if let Some(fix) = fix {
+            missing = missing.with_fix(fix);
+        }
+        self.missing_capability(missing);
+    }
+
+    /// What reading `source` gave: its value, or `None` with the failure recorded. A failing source never fails the scan:
+    /// a note with the error, and each capability it delivers lost with the source's own reason (a permission error
+    /// says the login lacks the permission, and the error's hint, the statement that grants it, is the fix).
+    pub fn read<T>(&mut self, source: &Source, result: Result<T, Error>) -> Option<T> {
+        match result {
+            Ok(value) => {
+                self.recorded(source, SourceState::Collected, None);
+                Some(value)
+            }
+            Err(error) => {
+                self.source_failed(source, &error);
+                None
+            }
+        }
+    }
+
+    /// A successful empty catalog is evidence too; a failed catalog is never an empty one.
+    pub fn read_rows<T>(&mut self, source: &Source, result: Result<Vec<T>, Error>) -> Option<Vec<T>> {
+        match result {
+            Ok(rows) => {
+                self.recorded(source, if rows.is_empty() { SourceState::Empty } else { SourceState::Collected }, None);
+                Some(rows)
+            }
+            Err(error) => {
+                self.source_failed(source, &error);
+                None
+            }
+        }
+    }
+
+    /// Record that reading `source` failed with `error` (see [`Coverage::read`]), for a source read in parts.
+    pub fn source_failed(&mut self, source: &Source, error: &Error) {
+        self.recorded_message(source, SourceState::Unavailable, error.message_source());
+        self.note(source.name, error.message_source());
+        let reason = if error.code == ErrorCode::PermissionDenied {
+            crate::message!(
+                "model.source.no_permission_to_read",
+                reads = crate::i18n::Message::catalog(source.reads, &[])
+            )
+        } else {
+            crate::message!(
+                "model.source.reading_failed",
+                reads = crate::i18n::Message::catalog(source.reads, &[]),
+                error = error.message_source()
+            )
+        };
+        for capability in source.delivers {
+            let mut missing = MissingCapability::new(*capability, reason.clone());
+            if let Some(hint) = error.hint_source() {
+                missing = missing.with_fix(hint);
+            }
+            self.lost_capability(missing);
+        }
+    }
+
+    /// A failed shared connection prevents every source assigned to it from being read.
+    pub fn sources_failed(&mut self, sources: &[Source], error: &Error) {
+        for source in sources {
+            self.source_failed(source, error);
+        }
+    }
+
+    /// Take in what another part of the scan found (sources read on another connection, concurrently).
+    pub fn merge(&mut self, other: Coverage) {
+        for outcome in other.sources {
+            self.record(outcome);
+        }
+        for capability in other.have {
+            self.delivered(capability);
+        }
+        for m in other.missing {
+            self.missing_capability(m);
+        }
+        self.notes.extend(other.notes);
+    }
+
+    pub fn has(&self, capability: Capability) -> bool {
+        self.have.contains(&capability)
+    }
+
+    /// The account for the snapshot: what was delivered (sorted), what wasn't (a capability one source delivered isn't
+    /// missing because another couldn't), and the notes.
+    pub fn finish(self) -> (Vec<Capability>, Vec<MissingCapability>, Vec<CollectorNote>) {
+        let (have, missing, notes, _) = self.into_parts();
+        (have, missing, notes)
+    }
+
+    /// The complete snapshot projection, including the outcome of every recorded source.
+    pub fn into_parts(mut self) -> (Vec<Capability>, Vec<MissingCapability>, Vec<CollectorNote>, Vec<SourceOutcome>) {
+        self.missing.retain(|m| !self.have.contains(&m.capability));
+        self.have.sort();
+        (self.have, self.missing, self.notes, self.sources)
+    }
+}
+
+fn merge_outcome(outcomes: &mut Vec<SourceOutcome>, outcome: SourceOutcome) {
+    if let Some(existing) = outcomes.iter_mut().find(|s| same_source(s.source.as_str(), outcome.source.as_str())) {
+        existing.merge(outcome);
+    } else {
+        outcomes.push(outcome);
+    }
+}
+
+pub fn source_outcome<'a>(outcomes: &'a [SourceOutcome], name: &str) -> Option<&'a SourceOutcome> {
+    outcomes.iter().find(|outcome| same_source(outcome.source.as_str(), name))
+}
+
+/// Why one of these sources didn't deliver in full: its recorded outcome, partial or unavailable. Notes are prose,
+/// never read as a failure; a source the scan didn't record has no problem to report (and no clean result either).
+pub fn source_problem(outcomes: &[SourceOutcome], names: &[&str]) -> Option<String> {
+    names.iter().find_map(|name| {
+        let outcome = source_outcome(outcomes, name)?;
+        matches!(outcome.state, SourceState::Partial | SourceState::Unavailable).then(|| {
+            outcome.reason_text().map(str::to_owned).unwrap_or_else(|| format!("{name} was not completely collected."))
+        })
+    })
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct StateSourceCoverage {
+    pub source: String,
+    pub state: SourceState,
+    pub records: u32,
+    pub complete_scope: bool,
+    pub error_code: Option<ErrorCode>,
+    pub stopped: Option<CollectionStop>,
+}
+impl StateSourceCoverage {
+    pub fn collected(source: String, records: u32) -> Self {
+        Self::observed(source, records, true)
+    }
+    pub fn observed(source: String, records: u32, complete_scope: bool) -> Self {
+        Self {
+            source,
+            state: if !complete_scope {
+                SourceState::Partial
+            } else if records == 0 {
+                SourceState::Empty
+            } else {
+                SourceState::Collected
+            },
+            records,
+            complete_scope,
+            error_code: None,
+            stopped: None,
+        }
+    }
+    pub fn unavailable(source: String, error_code: ErrorCode, stopped: Option<CollectionStop>) -> Self {
+        Self {
+            source,
+            state: SourceState::Unavailable,
+            records: 0,
+            complete_scope: false,
+            error_code: Some(error_code),
+            stopped,
+        }
+    }
+    pub fn not_applicable(source: String) -> Self {
+        Self {
+            source,
+            state: SourceState::NotApplicable,
+            records: 0,
+            complete_scope: false,
+            error_code: None,
+            stopped: None,
+        }
+    }
+    pub fn is_valid(&self) -> bool {
+        let observed = match self.state {
+            SourceState::Collected => self.records > 0 && self.complete_scope,
+            SourceState::Empty => self.records == 0 && self.complete_scope,
+            SourceState::Partial => !self.complete_scope,
+            SourceState::Unavailable | SourceState::NotApplicable => self.records == 0 && !self.complete_scope,
+        };
+        crate::ids::valid_evidence_key(&self.source) && observed && self.records <= 100_000
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PRIMARY: Source =
+        Source { name: "Custom stats", reads: "custom statistics", delivers: &[Capability::TableStats] };
+    const SECONDARY: Source = Source { name: "Custom_stats", ..PRIMARY };
+
+    #[test]
+    fn complete_coverage_keeps_source_spelling_and_distinguishes_empty_from_absence() {
+        let mut coverage = Coverage::default();
+        assert_eq!(coverage.read_rows::<u64>(&PRIMARY, Ok(Vec::new())), Some(Vec::new()));
+        let (_, _, _, outcomes) = coverage.into_parts();
+        assert_eq!(source_outcome(&outcomes, SECONDARY.name).unwrap().state, SourceState::Empty);
+        assert_eq!(source_problem(&outcomes, &[SECONDARY.name, "never read"]), None);
+        assert!(source_outcome(&outcomes, "never read").is_none());
+        assert_eq!(
+            serde_json::to_string(&outcomes).unwrap(),
+            r#"[{"source":"Custom stats","state":"empty","reason":null}]"#
+        );
+    }
+
+    #[test]
+    fn merging_parts_keeps_failures_and_only_removes_missing_delivered_capabilities() {
+        let mut first = Coverage::with(vec![Capability::TableStats], Vec::new());
+        first.recorded(&PRIMARY, SourceState::Collected, None);
+        let mut second = Coverage::default();
+        second.source_failed(&SECONDARY, &Error::internal("read stopped"));
+        first.merge(second);
+        let (have, missing, notes, outcomes) = first.into_parts();
+        assert_eq!(have, [Capability::TableStats]);
+        assert!(missing.is_empty());
+        assert_eq!(notes.len(), 1);
+        assert_eq!(outcomes.len(), 1);
+        assert_eq!(outcomes[0].state, SourceState::Partial);
+        assert_eq!(outcomes[0].source.as_str(), PRIMARY.name);
+        assert_eq!(source_problem(&outcomes, &[PRIMARY.name]).as_deref(), Some("read stopped"));
+    }
+}

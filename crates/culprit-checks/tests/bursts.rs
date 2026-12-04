@@ -4,7 +4,7 @@
 //! afternoon and stopped.
 
 use culprit_core::format::{epoch_seconds, iso_from_epoch};
-use culprit_core::{QueryTrend, Severity, Snapshot, Timeline, TimelineSource, WaitStat};
+use culprit_core::{QueryTrend, Severity, SnapshotDraft as Snapshot, Timeline, TimelineSource, WaitStat};
 
 fn fixture(name: &str) -> Snapshot {
     let text =
@@ -24,15 +24,15 @@ fn six_days(burst: &str, ran: &[(usize, f64)]) -> Snapshot {
     let start = end - buckets as f64 * 7200.0;
     let w = s.workload.as_mut().expect("workload");
     w.window_end = Some(END.into());
-    w.window_hours = buckets as f64 * 2.0;
+    w.window_hours = Some(buckets as f64 * 2.0);
     w.window_start = Some(iso_from_epoch(start));
     let starts: Vec<String> = (0..buckets).map(|i| iso_from_epoch(start + i as f64 * 7200.0)).collect();
     let total: f64 = w.queries.iter().map(|q| q.total_time_ms).sum();
     let runs: f64 = w.queries.iter().map(|q| q.executions).sum();
     w.timeline = Some(Timeline {
         source: TimelineSource::QueryStore,
-        time_ms: vec![total / buckets as f64; buckets],
-        executions: vec![runs / buckets as f64; buckets],
+        time_ms: vec![Some(total / buckets as f64); buckets],
+        executions: vec![Some(runs / buckets as f64); buckets],
         starts,
         end: END.into(),
         unknown: None,
@@ -104,7 +104,7 @@ fn a_minute_in_two_hours() -> Snapshot {
     let mut s = fixture("mysql-demo.json");
     let w = s.workload.as_mut().expect("workload");
     let end = epoch_seconds(w.window_end.as_deref().expect("end")).expect("time");
-    w.window_hours = 1.66;
+    w.window_hours = Some(1.66);
     w.window_start = Some(iso_from_epoch(end - 1.66 * 3600.0));
     w.timeline = None;
     for q in &mut w.queries {
@@ -162,8 +162,13 @@ fn reads_that_waited_one_afternoon_and_stopped_are_said_by_when() {
     q.last_seen = Some("2026-10-11T14:19:10Z".into());
     q.total_time_ms = 71_698.8;
     q.mean_time_ms = q.total_time_ms / 3.0;
-    q.waits =
-        vec![WaitStat { mechanism: None, category: "Lock".into(), wait_type: None, wait_ms: 71_600.0, tasks: None }];
+    q.waits = vec![WaitStat {
+        mechanism: None,
+        category: "Lock".into(),
+        wait_type: None,
+        wait_ms: Some(71_600.0),
+        tasks: None,
+    }];
     w.total_time_ms = w.queries.iter().map(|q| q.total_time_ms).sum();
     let report = {
         let snapshot = s;

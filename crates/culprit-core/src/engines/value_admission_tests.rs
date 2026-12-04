@@ -107,7 +107,7 @@ mod fixtures {
     use super::*;
     use crate::{
         BaselinePurpose, BaselineReference, PlanHistory, PlanHistoryKind, Report, ResolvedSnapshot, ScanReference,
-        Snapshot,
+        SnapshotDraft as Snapshot,
     };
     use serde::de::DeserializeOwned;
 
@@ -449,7 +449,7 @@ mod fixtures {
         let mysql_plan = mysql.workload.as_ref().unwrap().queries[0].plan.as_ref().unwrap();
         let mysql_baseline = BaselineReference {
             purpose: BaselinePurpose::WorkloadTrend,
-            scan: ScanReference::of(&mysql),
+            scan: ScanReference::from(&mysql),
             measurement: None,
         };
         assert_eq!(roster.admit_value(&sqlite), Ok(()));

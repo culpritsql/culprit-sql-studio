@@ -7,7 +7,7 @@ use culprit_core::t;
 
 pub fn over_indexed_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
-        id: "over-indexed".into(),
+        id: culprit_core::CheckId::parse("over-indexed").expect("declared check ID"),
         title: t!("check.over_indexed.info.title"),
         category: Category::Indexes,
         engines: engines.where_supported(|s| s.over_indexed),

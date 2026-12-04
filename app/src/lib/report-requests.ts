@@ -128,8 +128,8 @@ export class ReportRequests {
       if (!request.current() || !displayed()) return;
       if (this.refuseUnknownEngine(report)) return;
       const target: ReportSelection = {
-        name: selection.name, windowMinutes: report.snapshot.options?.window_minutes ?? 0,
-        population: report.snapshot.options?.workload_population ?? null,
+        name: selection.name, windowMinutes: report.snapshot.scan_request?.window_minutes ?? 0,
+        population: report.snapshot.native_workload_selector ?? null,
       };
       if (report.snapshot.id !== afterId || target.windowMinutes !== selection.windowMinutes
         || !samePopulation(target.population, expectedPopulation) || !reportMatchesSelection(report, target)) {

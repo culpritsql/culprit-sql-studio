@@ -7,7 +7,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use culprit_core::{
-    Finding, FindingCause, FindingRole, QueryStat, Severity, Snapshot, SubjectKind, WorkloadDependency, format, key, t,
+    Finding, FindingCause, FindingRole, QueryStat, Severity, SnapshotDraft as Snapshot, SubjectKind,
+    WorkloadDependency, format, key, t,
 };
 
 use crate::pipeline::Refine;
@@ -161,7 +162,7 @@ fn query_quiet(snapshot: &Snapshot, q: &QueryStat) -> Option<(f64, String)> {
     }
     let workload = snapshot.workload.as_ref()?;
     let end = workload.window_end.as_deref().and_then(support::parse_epoch_seconds)?;
-    let window_start = end - workload.measurement_hours() * 3600.0;
+    let window_start = end - workload.measurement_hours().unwrap_or_default() * 3600.0;
     let last_text = q.last_seen.clone()?;
     let last = support::parse_epoch_seconds(&last_text)?;
     let first = q.first_seen.as_deref().and_then(support::parse_epoch_seconds).unwrap_or(window_start);
@@ -181,7 +182,10 @@ fn query_quiet(snapshot: &Snapshot, q: &QueryStat) -> Option<(f64, String)> {
         })
         .unwrap_or(900.0);
     let began_inside = first - window_start > bucket.max(900.0);
-    if began_inside && (last - first) < workload.measurement_hours() * 3600.0 * 0.5 && silence < DAILY_SECONDS {
+    if began_inside
+        && (last - first) < workload.measurement_hours().unwrap_or_default() * 3600.0 * 0.5
+        && silence < DAILY_SECONDS
+    {
         return None;
     }
     // A query that runs in bursts (an eval run, a batch) is quiet between them: being silent no longer than a gap it
@@ -453,7 +457,7 @@ mod tests {
             plan.root.facts.disk_usage_kb = Some(65_536.0);
         });
         let native = {
-            let snapshot: &culprit_core::Snapshot = &snapshot;
+            let snapshot: &culprit_core::SnapshotDraft = &snapshot;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();

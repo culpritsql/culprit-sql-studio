@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use culprit_core::{AnalysisOrigin, AnalysisStage, Check, CheckInfo, Finding, Report, Snapshot};
+use culprit_core::{AnalysisOrigin, AnalysisStage, Check, CheckInfo, Finding, Report, SnapshotDraft as Snapshot};
 
 use crate::pipeline::{Pipeline, Prepare, Refine};
 
@@ -159,7 +159,7 @@ fn pure_analysis_is_deterministic_and_shared_evidence_is_redacted() {
     planted.workload.as_mut().unwrap().queries[0].text = "SELECT 'PROVENANCE_PRIVATE_VALUE'".into();
     let shared = {
         let snapshot = {
-            let snapshot: &culprit_core::Snapshot = &planted;
+            let snapshot: &culprit_core::SnapshotDraft = &planted;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             culprit_core::redact::redact_snapshot_in(
@@ -280,7 +280,7 @@ fn plans_inserted_by_preparation_are_admitted_before_check_callbacks() {
         fn info_in(&self, _: CheckEngines<'_>) -> CheckInfo {
             self.callback();
             CheckInfo {
-                id: "nested-plan-witness".into(),
+                id: culprit_core::CheckId::parse("nested-plan-witness").expect("declared check ID"),
                 title: "Nested plan witness".into(),
                 category: culprit_core::Category::Queries,
                 engines: vec![culprit_core::engine_ids::MSSQL],

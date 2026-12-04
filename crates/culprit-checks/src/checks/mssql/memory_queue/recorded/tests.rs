@@ -62,7 +62,7 @@ fn snapshot(rows: Vec<ExecutionGrantObservation>) -> Snapshot {
     });
     snapshot.sources.retain(|source| source.source != "current request memory");
     snapshot.sources.push(SourceOutcome {
-        source: "current request memory".into(),
+        source: culprit_core::coverage::SourceId::parse("current request memory").expect("a valid source identifier"),
         state: SourceState::Collected,
         reason: None,
     });
@@ -168,7 +168,7 @@ fn partial_native_reads_never_establish_a_healthy_queue_from_missing_or_unowned_
         assert!(finding_at_point(&snapshot).is_none());
         assert!(matches!(
             {
-                let snapshot: &culprit_core::Snapshot = &snapshot;
+                let snapshot: &culprit_core::SnapshotDraft = &snapshot;
                 let roster =
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -279,7 +279,7 @@ fn the_pipeline_keeps_native_positive_evidence_without_an_unrelated_aggregate_si
         snapshot.sources.last_mut().unwrap().state = state;
         assert!(matches!(
             {
-                let snapshot: &culprit_core::Snapshot = &snapshot;
+                let snapshot: &culprit_core::SnapshotDraft = &snapshot;
                 let roster =
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();

@@ -1,6 +1,6 @@
 //! InnoDB's latest report is a retained buffer, never a complete history. Native row contents are not exported.
 use super::*;
-use culprit_read::{FrozenObservation, FrozenSource, ObservationReader};
+use culprit_core::read_adapter::{FrozenObservation, FrozenSource, ObservationReader};
 
 const MAX_DEADLOCK_ROWS: u32 = 16;
 // Seven owned setup phases, five metadata phases at each bound (observe before/after + verify),
@@ -41,12 +41,12 @@ pub(super) fn profile_source(
     if bounded_budget(&request.budget) != request.budget {
         return Err(native::invalid());
     }
-    open(connector, request, Some(culprit_read::SourceProfileGuard::new(request, profile)?))
+    open(connector, request, Some(culprit_core::read_adapter::SourceProfileGuard::new(request, profile)?))
 }
 fn open(
     connector: Arc<Connector>,
     request: &CollectionRequest,
-    profile: Option<culprit_read::SourceProfileGuard>,
+    profile: Option<culprit_core::read_adapter::SourceProfileGuard>,
 ) -> Result<Box<dyn TelemetrySource>> {
     request.validate()?;
     request.subject.require_database()?;

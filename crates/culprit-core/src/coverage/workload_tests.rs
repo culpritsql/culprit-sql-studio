@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
-    RuntimePopulation, RuntimePopulationCatalog, RuntimePopulationMembership, Snapshot, WorkloadKind, i18n::Message,
-    telemetry::NativeIdentity,
+    RuntimePopulation, RuntimePopulationCatalog, RuntimePopulationMembership, SnapshotDraft as Snapshot, WorkloadKind,
+    i18n::Message, telemetry::NativeIdentity,
 };
 
 fn snapshot() -> Snapshot {
@@ -55,7 +55,7 @@ fn recorded_failure_and_incomplete_membership_withhold_absence_without_inventing
     observed(&mut snapshot);
     assert!(snapshot.workload_absence_problem().is_some(), "explicit observed membership is not complete history");
     snapshot.sources.push(SourceOutcome {
-        source: source_id::QUERY_STORE.into(),
+        source: crate::coverage::SourceId::parse(source_id::QUERY_STORE).expect("a valid source identifier"),
         state: SourceState::Unavailable,
         reason: Some(crate::LocalizedText::raw("original native permission refusal")),
     });
@@ -75,7 +75,7 @@ fn independent_cache_workload_does_not_borrow_an_unrelated_observed_catalog_gap(
     workload.population = None;
     workload.kind = Some(WorkloadKind::PlanCache);
     snapshot.sources = vec![SourceOutcome {
-        source: source_id::QUERY_STORE.into(),
+        source: crate::coverage::SourceId::parse(source_id::QUERY_STORE).expect("a valid source identifier"),
         state: SourceState::Partial,
         reason: Some(crate::LocalizedText::raw("different source membership is incomplete")),
     }];

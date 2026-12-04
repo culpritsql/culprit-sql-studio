@@ -39,7 +39,11 @@ fn view() -> MssqlIndexSnapshot {
     }
 }
 fn outcome(state: SourceState) -> SourceOutcome {
-    SourceOutcome { source: source_id::INDEXES.into(), state, reason: None }
+    SourceOutcome {
+        source: culprit_core::coverage::SourceId::parse(source_id::INDEXES).expect("a valid source identifier"),
+        state,
+        reason: None,
+    }
 }
 fn original() -> (CollectionDescription, culprit_core::Observation) {
     let index = view();

@@ -15,7 +15,7 @@ pub(super) fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
     ReadSession::budget_including_setup(requested, crate::task_space::bounded_budget(requested))
 }
 pub(super) struct TaskSpaceSource<R: NativeRead = ReadSession> {
-    inner: culprit_read::FrozenSource<TaskSpaceReader<R>>,
+    inner: culprit_core::read_adapter::FrozenSource<TaskSpaceReader<R>>,
 }
 struct TaskSpaceReader<R: NativeRead> {
     reader: ActivityReader<R>,
@@ -69,13 +69,16 @@ impl<R: NativeRead> TaskSpaceSource<R> {
             _ => None,
         };
         Ok(Self {
-            inner: culprit_read::FrozenSource::new(TaskSpaceReader { reader, context: None, source_read }, &request)?,
+            inner: culprit_core::read_adapter::FrozenSource::new(
+                TaskSpaceReader { reader, context: None, source_read },
+                &request,
+            )?,
         })
     }
 }
 #[async_trait::async_trait]
-impl<R: NativeRead> culprit_read::ObservationReader for TaskSpaceReader<R> {
-    async fn observe(&mut self, _: &CollectionRequest) -> Result<culprit_read::FrozenObservation> {
+impl<R: NativeRead> culprit_core::read_adapter::ObservationReader for TaskSpaceReader<R> {
+    async fn observe(&mut self, _: &CollectionRequest) -> Result<culprit_core::read_adapter::FrozenObservation> {
         let captured = match &self.source_read {
             Some((_, execution)) => self.reader.capture_task_space_question(execution).await?,
             None => self.reader.capture_task_space_telemetry().await?,
@@ -140,7 +143,7 @@ impl<R: NativeRead> culprit_read::ObservationReader for TaskSpaceReader<R> {
             observation,
         };
         self.context = Some(captured.context);
-        Ok(culprit_read::FrozenObservation { description, records })
+        Ok(culprit_core::read_adapter::FrozenObservation { description, records })
     }
     async fn verify(&mut self, description: &CollectionDescription) -> Result<bool> {
         let until = &description.observation.snapshot().ok_or_else(invalid_data)?.observed_until;

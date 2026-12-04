@@ -559,10 +559,13 @@ impl Out {
         );
         if let Some(w) = &s.workload {
             // Under 20 hours of history a per-day figure would be an extrapolation: say what was measured, and over what.
-            let time = if w.measurement_hours() < 20.0 {
+            let time = if w.measurement_hours().is_none_or(|hours| hours < 20.0) {
                 t!("cli.scan.time_over", time = format::duration(w.total_time_ms), window = w.window_phrase())
             } else {
-                t!("cli.scan.time_per_day", time = format::duration(w.per_day(w.total_time_ms)))
+                t!(
+                    "cli.scan.time_per_day",
+                    time = format::duration(w.per_day(w.total_time_ms).expect("a measured positive window"))
+                )
             };
             let queries = t!(
                 "cli.scan.queries",
@@ -835,8 +838,8 @@ impl Out {
             return Ok(());
         }
         // Under 20 hours of history, runs per day would be an extrapolation: show the runs counted, and over what.
-        let short_window = w.measurement_hours() < 20.0;
-        let span = format::duration(w.measurement_hours() * 3_600_000.0);
+        let short_window = w.measurement_hours().is_none_or(|hours| hours < 20.0);
+        let span = format::duration(w.measurement_hours().unwrap_or_default() * 3_600_000.0);
         // On a source of running totals, what Culprit's scans measured of the statements they did, as every surface
         // states it; the source's totals for the rest.
         let scans = queries.iter().filter_map(|q| w.scans_of(q)).max_by(|a, b| a.hours.total_cmp(&b.hours));
@@ -961,7 +964,7 @@ fn query_json_in(admitted: &culprit_core::ResolvedReport<'_>, q: &QueryStat) -> 
             None => w.runs_per_day_of(q),
         }),
         "how_often": w.map(|w| w.cost_of(q).runs),
-        "window_hours": w.map(|w| w.measurement_hours()),
+        "window_hours": w.and_then(|w| w.measurement_hours()),
         "measured_over": w.and_then(|w| w.scans_of(q)).map(|s| s.phrase()),
         "totals": w.and_then(|w| w.cost_of(q).totals),
         "mean_time_ms": w.map_or(q.mean_time_ms, |w| w.statement_mean_ms(q)),

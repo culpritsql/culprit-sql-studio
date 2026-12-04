@@ -5,7 +5,7 @@ use culprit_core::{
     telemetry::SourceAdmissionRoute,
 };
 
-pub fn explain_snapshot(snapshot: &culprit_core::Snapshot) -> Option<Box<ProviderAcquisitionReport>> {
+pub fn explain_snapshot(snapshot: &culprit_core::SnapshotDraft) -> Option<Box<ProviderAcquisitionReport>> {
     snapshot.provider_acquisition().map(|recorded| {
         Box::new(match recorded {
             RecordedProviderAcquisition::Available { summary } => {

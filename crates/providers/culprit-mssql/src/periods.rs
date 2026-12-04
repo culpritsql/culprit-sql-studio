@@ -11,7 +11,7 @@ use culprit_core::changes::{Period, PeriodData, PeriodStats, PlanPeriods, QueryP
 use crate::workload::split_parameters;
 
 use crate::query_store::period_sql::{coverage_sql, literal, per_plan_sql, totals_sql};
-use crate::read::boolean;
+use crate::read::{boolean, optional_nonnegative_number};
 
 pub(crate) async fn collect<R: crate::read::NativeRead>(
     reader: &mut crate::query_store::Reader<R>,
@@ -37,7 +37,10 @@ pub(crate) async fn collect<R: crate::read::NativeRead>(
         if crate::query_store::replicas::Population::from_row(&r)? != population {
             return Err(reader.source_changed());
         }
-        let stats = PeriodStats::new(r.f64_or_zero("executions"), r.f64_or_zero("total_ms"));
+        let stats = PeriodStats::new(
+            optional_nonnegative_number(&r, "executions")?,
+            optional_nonnegative_number(&r, "total_ms")?,
+        );
         let snapped =
             Period { start: r.str("period_start").unwrap_or_default(), end: r.str("period_end").unwrap_or_default() };
         if boolean(&r, "recent")? {
@@ -68,7 +71,10 @@ pub(crate) async fn collect<R: crate::read::NativeRead>(
             return Err(reader.source_changed());
         }
         let query_id = r.string("query_id");
-        let mut stats = PeriodStats::new(r.f64_or_zero("executions"), r.f64_or_zero("total_ms"));
+        let mut stats = PeriodStats::new(
+            optional_nonnegative_number(&r, "executions")?,
+            optional_nonnegative_number(&r, "total_ms")?,
+        );
         stats.min_ms = r.f64("min_ms");
         stats.max_ms = r.f64("max_ms");
         let is_recent = boolean(&r, "recent")?;
@@ -201,11 +207,11 @@ mod tests {
                     let result = result.unwrap().unwrap();
                     if per_plan {
                         let plan = &result.queries[0].plans[0];
-                        assert_eq!(plan.baseline.as_ref().unwrap().executions, 2.0);
+                        assert_eq!(plan.baseline.as_ref().unwrap().executions, Some(2.0));
                         assert!(plan.recent.is_none());
                     } else {
-                        assert_eq!(result.baseline_total.executions, 2.0);
-                        assert_eq!(result.recent_total.executions, 0.0);
+                        assert_eq!(result.baseline_total.executions, Some(2.0));
+                        assert_eq!(result.recent_total.executions, None);
                     }
                 } else {
                     assert_eq!(CollectionStop::from_error(&result.unwrap_err()), CollectionStop::InvalidPage);

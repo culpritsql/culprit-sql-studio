@@ -1,10 +1,11 @@
 //! Actual canonical capture/receipt/EOF, over the shared scripted native owner.
 use super::*;
+use culprit_admission::SourceGate;
 use culprit_collector::{
     capture::{self, SourceFactory},
     outbox::Outbox,
 };
-use culprit_read::{admission::SourceGate, cancellation::CollectionCancellation};
+use culprit_read::cancellation::CollectionCancellation;
 use std::sync::Mutex;
 struct Factory(Mutex<Option<ResourceSource<FakeRead>>>);
 #[async_trait::async_trait]

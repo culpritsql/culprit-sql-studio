@@ -76,7 +76,7 @@ async fn contiguous_native_intervals_feed_one_real_weighted_workload_and_the_exi
     assert_eq!(section.inputs.len(), 2);
     assert_eq!(section.analysis.runtime_totals.as_ref().unwrap().executions, "100");
     let workload = section.analysis.workload.as_ref().unwrap();
-    assert_eq!(workload.window_hours, 2.0);
+    assert_eq!(workload.window_hours, Some(2.0));
     assert_eq!(workload.total_executions, 100.0);
     assert_eq!(workload.total_time_ms, expected_time);
     assert_eq!(workload.total_cpu_ms, Some(expected_cpu));

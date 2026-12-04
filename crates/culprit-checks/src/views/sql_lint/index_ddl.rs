@@ -1,7 +1,9 @@
 //! Index DDL, maintenance, `DROP`/`TRUNCATE`, and active workload reference checks.
 
 use culprit_core::engines::OnlineIndexDdlKind;
-use culprit_core::{Actionability, Category, Confidence, Finding, Fix, Severity, Snapshot, SubjectKind, TableStat, t};
+use culprit_core::{
+    Actionability, Category, Confidence, Finding, Fix, Severity, SnapshotDraft as Snapshot, SubjectKind, TableStat, t,
+};
 
 use crate::support::{base_score, finding, subject};
 

@@ -7,7 +7,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use async_trait::async_trait;
 use culprit_core::{
-    AuthKind, Error, ExplainMode, LiveState, Plan, Provider, Result, ResultSet, ServerInfo, Snapshot, SnapshotOptions,
+    AuthKind, Error, ExplainMode, LiveState, Plan, Provider, Result, ResultSet, ServerInfo, SnapshotDraft as Snapshot,
+    SnapshotOptions,
 };
 use culprit_workspace::{NewConnection, Workspace};
 

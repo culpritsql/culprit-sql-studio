@@ -64,7 +64,7 @@ async fn application<R: NativeRead>(reader: &mut R) -> Result<projection::Summar
 pub(crate) async fn collect(
     pool: std::sync::Arc<crate::conn::Pool>,
     probe: &crate::probe::Probe,
-    snapshot: &mut culprit_core::Snapshot,
+    snapshot: &mut culprit_core::SnapshotDraft,
 ) {
     let mut reader = crate::read::ReadSession::application(pool);
     let result = application(&mut reader).await;

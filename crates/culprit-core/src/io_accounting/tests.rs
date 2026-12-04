@@ -4,6 +4,7 @@ use crate::{FileIo, FileKind, FileScope};
 fn log(context: FileIoContext) -> FileIo {
     FileIo {
         name: "native-log".into(),
+        name_token: Some(culprit_model::RedactionToken::parse(&format!("redacted-{}", "c".repeat(64))).unwrap()),
         kind: FileKind::Log,
         context,
         database: Some("shop".into()),
@@ -63,7 +64,10 @@ fn logs_from_different_accounting_domains_or_replicas_never_merge() {
         assert_eq!(merged.len(), 2);
         assert_eq!(crate::signals::merged_from(&merged[0], &files), [physical.reference()]);
         assert_eq!(crate::signals::merged_from(&merged[1], &files), [other.reference()]);
-        assert_ne!(physical.reference().key().unwrap(), other.reference().key().unwrap());
+        assert_ne!(
+            crate::signals::file_reference_key(&physical.reference()).unwrap(),
+            crate::signals::file_reference_key(&other.reference()).unwrap()
+        );
     }
 }
 
@@ -73,9 +77,15 @@ fn source_reference_identity_excludes_counters_but_keeps_native_period_and_repli
     let mut later = original.clone();
     later.writes = 5000.0;
     later.write_ms = Some(30001.0);
-    assert_eq!(original.reference().key().unwrap(), later.reference().key().unwrap());
+    assert_eq!(
+        crate::signals::file_reference_key(&original.reference()).unwrap(),
+        crate::signals::file_reference_key(&later.reference()).unwrap()
+    );
     later.stats_reset = None;
-    assert_ne!(original.reference().key().unwrap(), later.reference().key().unwrap());
+    assert_ne!(
+        crate::signals::file_reference_key(&original.reference()).unwrap(),
+        crate::signals::file_reference_key(&later.reference()).unwrap()
+    );
     let mut changed = serde_json::to_value(original).unwrap();
     changed.as_object_mut().unwrap().remove("context");
     assert!(serde_json::from_value::<FileIo>(changed).is_err(), "unknown old semantics are not upgraded to storage");
@@ -91,8 +101,8 @@ fn file_coverage_uses_its_own_period_and_localizes_independently_of_engine() {
     for engine in roster.engines().map(|owner| owner.id()) {
         let mut snapshot = report.snapshot.clone();
         snapshot.server.engine = engine;
-        assert_eq!(file.coverage(&snapshot), "shop, over an unknown statistics period");
-        let translated = crate::i18n::scope("fr", || file.coverage(&snapshot));
-        assert_ne!(translated, file.coverage(&snapshot));
+        assert_eq!(file.coverage(&snapshot.server.database), "shop, over an unknown statistics period");
+        let translated = crate::i18n::scope("fr", || file.coverage(&snapshot.server.database));
+        assert_ne!(translated, file.coverage(&snapshot.server.database));
     }
 }

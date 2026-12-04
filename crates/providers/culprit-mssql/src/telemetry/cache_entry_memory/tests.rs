@@ -301,10 +301,10 @@ async fn safety_profile_guard_binds_cache_entry_memory_owner_and_refuses_revoked
         move || flag.load(Ordering::Acquire),
     )
     .unwrap();
-    let guard = culprit_read::SourceProfileGuard::new(&requested, &profile).unwrap();
+    let guard = culprit_core::read_adapter::SourceProfileGuard::new(&requested, &profile).unwrap();
     let reader = FakeRead::new(replies(native_rows(), crate::grants::tests::authority(AT))).with_generation(1);
     let inner = CacheEntryMemorySource::with_io(reader, &requested, "fixture.invalid".into(), 1433).unwrap();
-    let mut source = culprit_read::GuardedTelemetrySource::new(inner, guard.clone());
+    let mut source = culprit_core::read_adapter::GuardedTelemetrySource::new(inner, guard.clone());
     // Bind socket generation as ReadSession::with_profile does before native work.
     guard.check_connection(Some(1)).unwrap();
     source.describe().await.unwrap();
@@ -318,13 +318,13 @@ async fn safety_profile_guard_binds_cache_entry_memory_owner_and_refuses_revoked
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 
     // Revoking admission blocks both in-flight guarded sources and subsequent guard construction.
-    let revoked_guard = culprit_read::SourceProfileGuard::new(&requested, &profile).unwrap();
+    let revoked_guard = culprit_core::read_adapter::SourceProfileGuard::new(&requested, &profile).unwrap();
     active.store(false, Ordering::Release);
     let inner =
         CacheEntryMemorySource::with_io(FakeRead::new(vec![]), &requested, "fixture.invalid".into(), 1433).unwrap();
-    let mut revoked = culprit_read::GuardedTelemetrySource::new(inner, revoked_guard);
+    let mut revoked = culprit_core::read_adapter::GuardedTelemetrySource::new(inner, revoked_guard);
     assert_eq!(CollectionStop::from_error(&revoked.describe().await.unwrap_err()), CollectionStop::SourceChanged);
     assert_eq!(revoked.query_count(), 0);
     assert_eq!(revoked.close().await, SourceShutdown::Quiescent);
-    assert!(culprit_read::SourceProfileGuard::new(&requested, &profile).is_err());
+    assert!(culprit_core::read_adapter::SourceProfileGuard::new(&requested, &profile).is_err());
 }

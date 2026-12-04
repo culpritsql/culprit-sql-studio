@@ -6,7 +6,7 @@ use culprit_core::{EngineAccess, t};
 
 pub fn heap_table_info() -> CheckInfo {
     CheckInfo {
-        id: "heap-table".into(),
+        id: culprit_core::CheckId::parse("heap-table").expect("declared check ID"),
         title: t!("check.heap_table.info.title"),
         category: Category::Maintenance,
         engines: vec![culprit_core::engine_ids::MSSQL],

@@ -73,7 +73,7 @@ async fn each_native_dataset_is_read_once_and_partitioned_without_borrowing_othe
     assert_eq!(waits::fold(&selected).values[0].wait_ms, 20.0);
     let (timeline, trends) =
         crate::timeline::collect(&mut reader, 60, 1.0, None, &["3".into()]).await.unwrap().unwrap();
-    assert_eq!(timeline.time_ms, [40.0]);
+    assert_eq!(timeline.time_ms, [Some(40.0)]);
     assert_eq!(trends["3"].time_ms, [Some(40.0)]);
     assert_eq!(reader.queries(), 8);
 
@@ -87,7 +87,7 @@ async fn each_native_dataset_is_read_once_and_partitioned_without_borrowing_othe
     assert!(all.iter().all(|wait| wait.plan_id.is_none()));
     let (timeline, trends) =
         crate::timeline::collect(&mut reader, 60, 1.0, None, &["8".into()]).await.unwrap().unwrap();
-    assert_eq!(timeline.time_ms, [3.0]);
+    assert_eq!(timeline.time_ms, [Some(3.0)]);
     assert_eq!(trends["8"].time_ms, [Some(3.0)]);
     assert_eq!(reader.queries(), 8, "later groups only select frozen rows");
     assert_eq!(reader.io.calls[4].parameters.len(), 1);

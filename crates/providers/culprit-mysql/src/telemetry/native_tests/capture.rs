@@ -44,7 +44,7 @@ pub(super) async fn acquire(
     let factory = Factory(provider);
     let result = Box::new(
         Box::pin(capture::collect(
-            &culprit_read::admission::SourceGate::default(),
+            &culprit_admission::SourceGate::default(),
             &factory,
             request.clone(),
             &output,

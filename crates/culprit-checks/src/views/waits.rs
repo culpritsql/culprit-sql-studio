@@ -5,7 +5,9 @@ use std::collections::BTreeMap;
 
 use culprit_core::engines::WaitPolicyPeriod;
 use culprit_core::waits::{category_info_in, category_key};
-use culprit_core::{ActivityReport, QueryStat, Snapshot, WaitCategory, WaitQuery, WaitScope, WaitsReport, format, t};
+use culprit_core::{
+    ActivityReport, QueryStat, SnapshotDraft as Snapshot, WaitCategory, WaitQuery, WaitScope, WaitsReport, format, t,
+};
 
 use crate::support::{app_queries_with_profile, setting_change_in};
 
@@ -28,11 +30,12 @@ pub(crate) fn explain_with(
     let (scope, source) = scope_and_source(snapshot, profile);
     let mut totals: BTreeMap<&'static str, (f64, BTreeMap<String, f64>)> = BTreeMap::new();
     for w in &snapshot.waits {
+        let Some(wait_ms) = w.measured_wait_ms() else { continue };
         let key = category_key(&w.category);
         let entry = totals.entry(key).or_default();
-        entry.0 += w.wait_ms;
+        entry.0 += wait_ms;
         if let Some(t) = &w.wait_type {
-            *entry.1.entry(t.clone()).or_default() += w.wait_ms;
+            *entry.1.entry(t.clone()).or_default() += wait_ms;
         }
     }
     let total_ms: f64 = totals.values().map(|(ms, _)| ms).sum();
@@ -108,7 +111,7 @@ pub(crate) fn explain_with(
         notes.push(t!("view.waits.note.independent_totals"));
     }
     if queries.iter().any(|query| {
-        query.waits.iter().any(|wait| wait.wait_ms.is_finite() && wait.wait_ms > 0.0)
+        query.waits.iter().any(|wait| wait.measured_wait_ms().is_some_and(|ms| ms > 0.0))
             && !query.waits_coverage.as_ref().is_some_and(|coverage| coverage.complete && coverage.is_valid())
     }) {
         notes.push(t!("view.waits.note.observed_attribution"));
@@ -132,9 +135,8 @@ fn mechanisms(
     for wait in snapshot.waits.iter().filter(|wait| category_key(&wait.category) == category) {
         let Some(mechanism) = wait.mechanism else { continue };
         let Some(native_type) = wait.wait_type.as_deref() else { continue };
-        if !wait.wait_ms.is_finite()
-            || wait.wait_ms <= 0.0
-            || mechanism.class().key() != category
+        let Some(wait_ms) = wait.measured_wait_ms().filter(|ms| *ms > 0.0) else { continue };
+        if mechanism.class().key() != category
             || culprit_core::native_spec(engine).native_wait_mechanism(native_type) != Some(mechanism)
         {
             continue;
@@ -145,7 +147,7 @@ fn mechanisms(
             native_types: vec![],
             wait_ms: 0.0,
         });
-        let total = row.wait_ms + wait.wait_ms;
+        let total = row.wait_ms + wait_ms;
         if !total.is_finite() {
             continue;
         }
@@ -169,10 +171,11 @@ fn activity(snapshot: &Snapshot, profile: &culprit_core::Profile) -> Option<Acti
 }
 
 fn scope_and_source(snapshot: &Snapshot, profile: &culprit_core::Profile) -> (WaitScope, String) {
-    let attributed = app_queries_with_profile(snapshot, profile).any(|q| q.waits.iter().any(|w| w.wait_ms > 0.0));
+    let attributed = app_queries_with_profile(snapshot, profile)
+        .any(|q| q.waits.iter().any(|w| w.measured_wait_ms().is_some_and(|ms| ms > 0.0)));
     let period = WaitPolicyPeriod {
         server: profile.server_policy(&snapshot.server),
-        workload_hours: snapshot.workload.as_ref().map(|workload| workload.measurement_hours()),
+        workload_hours: snapshot.workload.as_ref().and_then(|workload| workload.measurement_hours()),
         uptime_hours: snapshot.pressure.as_ref().and_then(|pressure| pressure.uptime_hours),
     };
     profile.wait_report_scope_and_source(period, attributed)
@@ -184,7 +187,8 @@ fn attribute<'a>(queries: &[&'a QueryStat]) -> BTreeMap<&'static str, Vec<(&'a Q
     for q in queries {
         let mut per_key: BTreeMap<&'static str, f64> = BTreeMap::new();
         for w in &q.waits {
-            *per_key.entry(category_key(&w.category)).or_default() += w.wait_ms;
+            let Some(wait_ms) = w.measured_wait_ms() else { continue };
+            *per_key.entry(category_key(&w.category)).or_default() += wait_ms;
         }
         for (key, ms) in per_key {
             if ms > 0.0 {
@@ -341,7 +345,7 @@ mod tests {
             mechanism: None,
             category: category.into(),
             wait_type: Some(wait_type.into()),
-            wait_ms: ms,
+            wait_ms: Some(ms),
             tasks: None,
         }
     }
@@ -391,7 +395,7 @@ mod tests {
     fn activity_weights_never_become_query_time_or_borrow_the_workload_period() {
         let mut snapshot = sampled_activity();
         let report = {
-            let snapshot: &culprit_core::Snapshot = &snapshot;
+            let snapshot: &culprit_core::SnapshotDraft = &snapshot;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -408,7 +412,7 @@ mod tests {
         assert_eq!(activity.categories[0].events[0].node.as_deref(), Some("recorded-node"));
         assert_eq!(activity.categories[0].queries[0].share_of_category, 1.0);
         let workload = snapshot.workload.as_mut().unwrap();
-        workload.window_hours = 9_000.0;
+        workload.window_hours = Some(9_000.0);
         workload.total_time_ms *= 100_000.0;
         for q in &mut workload.queries {
             q.executions *= 100_000.0;
@@ -417,7 +421,7 @@ mod tests {
         assert_eq!(
             activity,
             {
-                let snapshot: &culprit_core::Snapshot = &snapshot;
+                let snapshot: &culprit_core::SnapshotDraft = &snapshot;
                 let roster =
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -442,7 +446,7 @@ mod tests {
         history.events[0].category = "lock".into();
         history.events[0].weighted_observations = 1e12;
         let activity = {
-            let snapshot: &culprit_core::Snapshot = &snapshot;
+            let snapshot: &culprit_core::SnapshotDraft = &snapshot;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -481,7 +485,7 @@ mod tests {
         snapshot.waits = vec![wait("Memory", "RESOURCE_SEMAPHORE", 600_000.0)];
         snapshot.workload.as_mut().unwrap().queries[0].waits = vec![wait("Lock", "Lock", 0.0)];
         let report = {
-            let snapshot: &culprit_core::Snapshot = &snapshot;
+            let snapshot: &culprit_core::SnapshotDraft = &snapshot;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -507,7 +511,7 @@ mod tests {
                 complete: true,
             });
             let report = {
-                let snapshot: &culprit_core::Snapshot = &snapshot;
+                let snapshot: &culprit_core::SnapshotDraft = &snapshot;
                 let roster =
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -540,7 +544,7 @@ mod tests {
             query.waits = snapshot.waits.clone();
             query.waits_coverage = coverage;
             let report = {
-                let snapshot: &culprit_core::Snapshot = &snapshot;
+                let snapshot: &culprit_core::SnapshotDraft = &snapshot;
                 let roster =
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -565,7 +569,7 @@ mod tests {
         query.executions = 0.0;
         query.waits = snapshot.waits.clone();
         let report = {
-            let snapshot: &culprit_core::Snapshot = &snapshot;
+            let snapshot: &culprit_core::SnapshotDraft = &snapshot;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -587,7 +591,7 @@ mod tests {
         query.cpu_time_ms = None;
         query.waits = snapshot.waits.clone();
         let report = {
-            let snapshot: &culprit_core::Snapshot = &snapshot;
+            let snapshot: &culprit_core::SnapshotDraft = &snapshot;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -610,7 +614,7 @@ mod tests {
         query.executions = 2.0;
         query.waits = vec![wait("Parallelism", "native-workers", 120_000.0)];
         let report = {
-            let snapshot: &culprit_core::Snapshot = &snapshot;
+            let snapshot: &culprit_core::SnapshotDraft = &snapshot;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -638,7 +642,7 @@ mod tests {
         w.queries[0].waits = vec![wait("Network", "Network IO", 500.0)];
         w.queries[1].waits = vec![wait("Lock", "Lock", 300.0), wait("Network", "Network IO", 100.0)];
         let report = {
-            let snapshot: &culprit_core::Snapshot = &snapshot;
+            let snapshot: &culprit_core::SnapshotDraft = &snapshot;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -674,7 +678,7 @@ mod tests {
         ];
         mysql.workload.as_mut().unwrap().queries[0].waits = vec![wait("Lock", "Lock", 80.0)];
         let report = {
-            let snapshot: &culprit_core::Snapshot = &mysql;
+            let snapshot: &culprit_core::SnapshotDraft = &mysql;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -691,7 +695,7 @@ mod tests {
         pg.waits = vec![wait("Other", "statement time", 1000.0)];
         pg.settings.retain(|s| s.name != "track_io_timing");
         let report = {
-            let snapshot: &culprit_core::Snapshot = &pg;
+            let snapshot: &culprit_core::SnapshotDraft = &pg;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -710,7 +714,7 @@ mod tests {
         pg.waits = vec![wait("Other", "statement time", 1000.0)];
         assert!(
             !{
-                let snapshot: &culprit_core::Snapshot = &pg;
+                let snapshot: &culprit_core::SnapshotDraft = &pg;
                 let roster =
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -732,7 +736,7 @@ mod tests {
             server.set_platform_in(Some(culprit_core::Platform::AmazonRds), owner).unwrap()
         };
         let notes = {
-            let snapshot: &culprit_core::Snapshot = &pg;
+            let snapshot: &culprit_core::SnapshotDraft = &pg;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -757,7 +761,7 @@ mod tests {
         set(&mut s, "query_store_options.wait_stats_capture_mode_desc", "OFF");
         let note = |s: &Snapshot| {
             {
-                let snapshot: &culprit_core::Snapshot = s;
+                let snapshot: &culprit_core::SnapshotDraft = s;
                 let roster =
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -820,7 +824,7 @@ mod tests {
         snapshot.waits.clear();
         assert!(
             {
-                let snapshot: &culprit_core::Snapshot = &snapshot;
+                let snapshot: &culprit_core::SnapshotDraft = &snapshot;
                 let roster =
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -854,7 +858,7 @@ mod log_governance_tests {
             .map(|name| WaitStat {
                 category: "Log Governance".into(),
                 wait_type: Some(name.into()),
-                wait_ms: 100.0,
+                wait_ms: Some(100.0),
                 tasks: Some(1.0),
                 mechanism: culprit_core::native_spec(
                     culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
@@ -865,12 +869,12 @@ mod log_governance_tests {
         snapshot.waits.push(WaitStat {
             category: "Log".into(),
             wait_type: Some("WRITELOG".into()),
-            wait_ms: 10.0,
+            wait_ms: Some(10.0),
             tasks: Some(1.0),
             mechanism: None,
         });
         let report = {
-            let snapshot: &culprit_core::Snapshot = &snapshot;
+            let snapshot: &culprit_core::SnapshotDraft = &snapshot;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -902,7 +906,7 @@ mod log_governance_tests {
             snapshot.waits = vec![WaitStat {
                 category: "Log Governance".into(),
                 wait_type: Some("WRITELOG".into()),
-                wait_ms: 100.0,
+                wait_ms: Some(100.0),
                 tasks: None,
                 mechanism: culprit_core::native_spec(
                     culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),

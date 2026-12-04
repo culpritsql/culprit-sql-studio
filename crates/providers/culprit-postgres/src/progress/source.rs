@@ -1,6 +1,6 @@
 //! Focused capture uses the same selected maintenance reader as Live, with one native owner and budget.
 use super::*;
-use culprit_read::{FrozenObservation, FrozenSource, ObservationReader};
+use culprit_core::read_adapter::{FrozenObservation, FrozenSource, ObservationReader};
 
 struct Reader<R = ReadSession> {
     grammar: &'static culprit_core::dialect::GrammarProfile,
@@ -27,13 +27,13 @@ pub(crate) fn profile_source(
     if expected != request.budget {
         return Err(native::invalid());
     }
-    open(connector, request, Some(culprit_read::SourceProfileGuard::new(request, admission)?))
+    open(connector, request, Some(culprit_core::read_adapter::SourceProfileGuard::new(request, admission)?))
 }
 
 fn open(
     connector: Connector,
     request: &CollectionRequest,
-    profile: Option<culprit_read::SourceProfileGuard>,
+    profile: Option<culprit_core::read_adapter::SourceProfileGuard>,
 ) -> Result<Box<dyn TelemetrySource>> {
     request.validate()?;
     request.subject.require_database()?;
@@ -52,7 +52,7 @@ fn open(
         Reader { grammar: connector.owner().grammar(), host: connector.host, port: connector.port, io, verified: None };
     let frozen = FrozenSource::new(reader, &request)?;
     Ok(match profile {
-        Some(guard) => Box::new(culprit_read::GuardedTelemetrySource::new(frozen, guard)),
+        Some(guard) => Box::new(culprit_core::read_adapter::GuardedTelemetrySource::new(frozen, guard)),
         None => Box::new(frozen),
     })
 }

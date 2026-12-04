@@ -1,5 +1,7 @@
 //! Saved native history is replayed only from its original typed carrier, never the current pressure point.
-use culprit_core::{ManagedInstanceResourceReport, Snapshot, telemetry::RecordedManagedInstanceResourceRead};
+use culprit_core::{
+    ManagedInstanceResourceReport, SnapshotDraft as Snapshot, telemetry::RecordedManagedInstanceResourceRead,
+};
 pub(crate) fn explain(snapshot: &Snapshot) -> Option<Box<ManagedInstanceResourceReport>> {
     culprit_core::facts::mssql::managed_instance_resources(snapshot).map(|original| {
         Box::new(match original {

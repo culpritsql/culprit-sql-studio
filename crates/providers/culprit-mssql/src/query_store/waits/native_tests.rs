@@ -164,14 +164,14 @@ async fn native_query_store_wait_ids_semantics_and_scan_totals_agree_without_his
         assert_eq!(analytical_native_totals,raw_totals);
         assert!(raw_totals.get(&3).is_some_and(|total|*total>0),"native lock waiting must reach Query Store");
         let folded = fold(&observed);
-        assert!(folded.values.iter().any(|wait|wait.category==WaitClass::Lock.category()&&wait.wait_ms>0.0));
+        assert!(folded.values.iter().any(|wait|wait.category==WaitClass::Lock.category()&&wait.measured_wait_ms().is_some_and(|ms| ms > 0.0)));
         assert_eq!(reader.verify_window().await.unwrap(), super::super::window_sql::WindowVerification::Unchanged);
         let scan = crate::workload::from_query_store(&mut reader,&SnapshotOptions{window_minutes:60,plans:0,..Default::default()}).await.unwrap();
         let scan_query = scan.workload.queries.iter().find(|row|row.id==query.id).unwrap();
         assert!(scan_query.observed_wait_ms(WaitClass::Lock).is_some_and(|total|total>0.0));
         assert!(scan_query.measured_wait_ms(WaitClass::Network).is_none(),"current ON does not qualify missing historical waits");
         assert!(!scan_query.waits_coverage.as_ref().unwrap().complete);
-        assert!(scan_query.waits.iter().all(|wait|wait.wait_ms>0.0));
+        assert!(scan_query.waits.iter().all(|wait|wait.measured_wait_ms().is_some_and(|ms| ms > 0.0)));
         let final_window = reader.window(60).await.unwrap();
         assert_eq!(scan.workload.window_start,final_window.start);
         assert_eq!(scan.workload.window_end,final_window.end);

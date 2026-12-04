@@ -1,6 +1,6 @@
 use super::*;
 
-fn known_database() -> (CachedRuntimeRead, crate::Snapshot) {
+fn known_database() -> (CachedRuntimeRead, crate::SnapshotDraft) {
     let mut read = read();
     let mut database = read.description.target.database().unwrap().clone();
     database.incarnation = Some("original-native-database-guid".into());

@@ -1,7 +1,7 @@
 //! Native multi-source recipes use the same snapshot lifecycle and source-by-source coverage as every provider.
 use super::*;
 use crate::native::operational::Kind;
-use culprit_read::SnapshotBuffer;
+use culprit_core::read_adapter::SnapshotBuffer;
 struct OperationalReader {
     io: ReadSession,
     host: String,

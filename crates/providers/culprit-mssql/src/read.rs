@@ -107,7 +107,7 @@ struct ReadQuery {
     byte_limit: usize,
     output: Output,
     admission: Option<Arc<qualification::Admission>>,
-    profile: Option<culprit_read::SourceProfileGuard>,
+    profile: Option<culprit_core::read_adapter::SourceProfileGuard>,
 }
 
 enum QueryDispatch {
@@ -219,7 +219,7 @@ pub(crate) struct ReadSession {
     native_work: session_work::SessionWork,
     admission: Option<Arc<qualification::Admission>>,
     session_setup: Option<qualification::SetupWork>,
-    profile: Option<culprit_read::SourceProfileGuard>,
+    profile: Option<culprit_core::read_adapter::SourceProfileGuard>,
     observation: Option<culprit_core::ProviderReaderObservation>,
 }
 
@@ -290,7 +290,7 @@ impl ReadSession {
         }
     }
 
-    pub(crate) fn with_profile(mut self, profile: culprit_read::SourceProfileGuard) -> Self {
+    pub(crate) fn with_profile(mut self, profile: culprit_core::read_adapter::SourceProfileGuard) -> Self {
         self.session_setup = Some(qualification::SetupWork::for_profile(profile.clone()));
         self.profile = Some(profile);
         self

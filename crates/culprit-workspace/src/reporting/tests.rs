@@ -621,7 +621,7 @@ fn replay_requires_an_index_age_database_basis_even_after_the_original_file_is_p
     let baseline = baselines
         .iter()
         .find(|reference| {
-            reference.purpose == BaselinePurpose::IndexAge && reference.scan == ScanReference::of(&previous)
+            reference.purpose == BaselinePurpose::IndexAge && reference.scan == ScanReference::from(&previous)
         })
         .unwrap()
         .clone();

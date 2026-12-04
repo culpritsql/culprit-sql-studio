@@ -7,9 +7,9 @@ use crate::{
     resources::test_support::{FakeRead, latest_row, replace},
     value::{Rec, Val},
 };
+use culprit_core::read_adapter::ObservationReader;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{Error, ErrorCode, SourceState};
-use culprit_read::ObservationReader;
 
 const BEFORE: &str = "2020-01-01T06:01:58Z";
 const AFTER: &str = "2020-01-01T06:02:01Z";

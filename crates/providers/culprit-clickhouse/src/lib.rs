@@ -19,7 +19,7 @@ mod workload;
 use async_trait::async_trait;
 use culprit_core::{
     ConnectionSpec, Environment, ExplainMode, LiveState, Plan, Provider, ProviderReadContext, Result, ResultSet,
-    ServerInfo, Snapshot, SnapshotOptions, telemetry::*,
+    ServerInfo, SnapshotDraft as Snapshot, SnapshotOptions, telemetry::*,
 };
 pub use telemetry::telemetry_recipes;
 

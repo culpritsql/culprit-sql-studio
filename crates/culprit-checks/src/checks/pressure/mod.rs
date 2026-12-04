@@ -6,7 +6,8 @@ pub(crate) use crate::support::*;
 pub(crate) use culprit_core::waits::category_key;
 pub(crate) use culprit_core::{
     Category, Check, CheckInfo, CleanupHolder, Confidence, EngineAccess, Finding, Fix, Metric, Pressure, QueryStat,
-    Severity, SignalStatus, SignalUnit, Snapshot, SubjectKind, TransactionActivity, Unit, format, key, t,
+    Severity, SignalStatus, SignalUnit, SnapshotDraft as Snapshot, SubjectKind, TransactionActivity, Unit, format, key,
+    t,
 };
 
 pub(crate) mod health;
@@ -73,9 +74,10 @@ pub(crate) use health::{grade_findings, grade_on_evidence_in};
 /// intervals) rather than totals since the server started. `None` when unknown or under an hour.
 pub(crate) fn waits_window(snapshot: &Snapshot, access: EngineAccess) -> (Option<f64>, bool) {
     let windowed = access.profile().rounds_windowed_workload_to_intervals()
-        && app_queries_in(snapshot, access).any(|q| q.waits.iter().any(|w| w.wait_ms > 0.0));
+        && app_queries_in(snapshot, access)
+            .any(|q| q.waits.iter().any(|w| w.measured_wait_ms().is_some_and(|ms| ms > 0.0)));
     let hours = if windowed {
-        snapshot.workload.as_ref().map(|w| w.measurement_hours())
+        snapshot.workload.as_ref().and_then(|w| w.measurement_hours())
     } else {
         pressure(snapshot).and_then(|p| p.uptime_hours)
     };

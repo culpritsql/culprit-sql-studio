@@ -10,7 +10,7 @@ use culprit_core::{Result, telemetry::*};
 use std::sync::Arc;
 
 pub(super) struct PageWaitSource<R: NativeRead = ReadSession> {
-    inner: culprit_read::FrozenSource<PageWaitReader<R>>,
+    inner: culprit_core::read_adapter::FrozenSource<PageWaitReader<R>>,
 }
 struct PageWaitReader<R: NativeRead> {
     reader: ActivityReader<R>,
@@ -147,12 +147,14 @@ impl<R: NativeRead> PageWaitSource<R> {
         if !valid_selection {
             return Err(invalid_data());
         }
-        Ok(Self { inner: culprit_read::FrozenSource::new(PageWaitReader { reader, guard: None }, request)? })
+        Ok(Self {
+            inner: culprit_core::read_adapter::FrozenSource::new(PageWaitReader { reader, guard: None }, request)?,
+        })
     }
 }
 #[async_trait::async_trait]
-impl<R: NativeRead> culprit_read::ObservationReader for PageWaitReader<R> {
-    async fn observe(&mut self, request: &CollectionRequest) -> Result<culprit_read::FrozenObservation> {
+impl<R: NativeRead> culprit_core::read_adapter::ObservationReader for PageWaitReader<R> {
+    async fn observe(&mut self, request: &CollectionRequest) -> Result<culprit_core::read_adapter::FrozenObservation> {
         use culprit_core::facts::{EngineFact, MssqlFact};
         if let CollectionSelection::Snapshot {
             dataset: SnapshotDataset::Mssql(MssqlDataset::PageTaskHolders),
@@ -303,7 +305,7 @@ impl<R: NativeRead> culprit_read::ObservationReader for PageWaitReader<R> {
             observation,
         };
         self.guard = Some(captured.guard);
-        Ok(culprit_read::FrozenObservation { description, records })
+        Ok(culprit_core::read_adapter::FrozenObservation { description, records })
     }
     async fn verify(&mut self, _: &CollectionDescription) -> Result<bool> {
         self.reader.verify_page_wait_context(self.guard.as_ref().ok_or_else(invalid_data)?).await
@@ -320,7 +322,10 @@ impl<R: NativeRead> culprit_read::ObservationReader for PageWaitReader<R> {
 }
 
 impl<R: NativeRead> PageWaitReader<R> {
-    async fn observe_task_holders(&mut self, focus: &PageTaskHolderFocus) -> Result<culprit_read::FrozenObservation> {
+    async fn observe_task_holders(
+        &mut self,
+        focus: &PageTaskHolderFocus,
+    ) -> Result<culprit_core::read_adapter::FrozenObservation> {
         let captured = self.reader.capture_page_task_holders(focus).await?;
         let mut coverage = StateSourceCoverage::observed(sources::PAGE_WAIT_TARGETS.name.into(), 1, false);
         let record = TelemetryRecord::Operational(culprit_core::Observation::sample(
@@ -370,9 +375,12 @@ impl<R: NativeRead> PageWaitReader<R> {
             ),
         };
         self.guard = Some(captured.guard);
-        Ok(culprit_read::FrozenObservation { description, records })
+        Ok(culprit_core::read_adapter::FrozenObservation { description, records })
     }
-    async fn observe_writers(&mut self, focus: &PageWaitWriterFocus) -> Result<culprit_read::FrozenObservation> {
+    async fn observe_writers(
+        &mut self,
+        focus: &PageWaitWriterFocus,
+    ) -> Result<culprit_core::read_adapter::FrozenObservation> {
         let captured = self.reader.capture_page_wait_writers(focus).await?;
         let mut coverage = StateSourceCoverage::observed(sources::PAGE_WAIT_TARGETS.name.into(), 1, false);
         if captured.observation.candidates.iter().any(|candidate| {
@@ -414,7 +422,7 @@ impl<R: NativeRead> PageWaitReader<R> {
             ),
         };
         self.guard = Some(captured.guard);
-        Ok(culprit_read::FrozenObservation { description, records })
+        Ok(culprit_core::read_adapter::FrozenObservation { description, records })
     }
 }
 #[async_trait::async_trait]

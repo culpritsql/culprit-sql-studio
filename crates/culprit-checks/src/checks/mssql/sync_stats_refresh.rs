@@ -12,7 +12,7 @@ const HIGH_HOURLY_WAIT_MS: f64 = 60_000.0;
 
 pub fn sync_stats_refresh_info() -> CheckInfo {
     CheckInfo {
-        id: "sync-stats-refresh".into(),
+        id: culprit_core::CheckId::parse("sync-stats-refresh").expect("declared check ID"),
         title: t!("check.sync_stats_refresh.info.title"),
         category: Category::Configuration,
         engines: vec![culprit_core::engine_ids::MSSQL],
@@ -48,15 +48,16 @@ fn sync_stats_cases(snapshot: &Snapshot, access: EngineAccess) -> Vec<SyncStatsC
     let db_wait: (f64, Option<f64>) = snapshot
         .waits
         .iter()
-        .filter(|w| w.wait_type.as_deref() == Some(SYNC_STATS_WAIT) && w.wait_ms.is_finite() && w.wait_ms > 0.0)
-        .fold((0.0, None), |(ms, tasks), w| {
+        .filter(|w| w.wait_type.as_deref() == Some(SYNC_STATS_WAIT))
+        .filter_map(|w| w.measured_wait_ms().filter(|ms| *ms > 0.0).map(|ms| (w, ms)))
+        .fold((0.0, None), |(ms, tasks), (w, wait_ms)| {
             let next_tasks = match (tasks, w.tasks.filter(|t| t.is_finite() && *t > 0.0)) {
                 (Some(a), Some(b)) => Some(a + b),
                 (Some(a), None) => Some(a),
                 (None, Some(b)) => Some(b),
                 (None, None) => None,
             };
-            (ms + w.wait_ms, next_tasks)
+            (ms + wait_ms, next_tasks)
         });
 
     let mut queries: Vec<(&QueryStat, f64)> = app_queries_in(snapshot, access)
@@ -64,8 +65,8 @@ fn sync_stats_cases(snapshot: &Snapshot, access: EngineAccess) -> Vec<SyncStatsC
             let ms: f64 = q
                 .waits
                 .iter()
-                .filter(|w| w.wait_type.as_deref() == Some(SYNC_STATS_WAIT) && w.wait_ms.is_finite() && w.wait_ms > 0.0)
-                .map(|w| w.wait_ms)
+                .filter(|w| w.wait_type.as_deref() == Some(SYNC_STATS_WAIT))
+                .filter_map(|w| w.measured_wait_ms().filter(|ms| *ms > 0.0))
                 .sum();
             (ms > 0.0).then_some((q, ms))
         })
@@ -154,7 +155,7 @@ mod tests {
         s.waits = vec![WaitStat {
             category: "Compilation".into(),
             wait_type: Some(SYNC_STATS_WAIT.into()),
-            wait_ms,
+            wait_ms: Some(wait_ms),
             tasks: Some(18.0),
             mechanism: None,
         }];
@@ -180,7 +181,7 @@ mod tests {
     fn sync_stats_refresh_stalls_recommend_async_auto_stats_when_off() {
         let snap = mssql_snapshot(120_000.0, Some("0"), Some(1.5));
         let findings = {
-            let snapshot: &culprit_core::Snapshot = &snap;
+            let snapshot: &culprit_core::SnapshotDraft = &snap;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();

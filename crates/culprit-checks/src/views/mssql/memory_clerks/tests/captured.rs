@@ -174,7 +174,7 @@ fn sharing_original_capture_keeps_a_repeatable_unavailable_view_without_proof_in
     culprit_core::facts::mssql::set_memory_clerks(&mut snapshot, Some(Box::new(captured())));
     let before = serde_json::to_vec(&culprit_core::facts::mssql::memory_clerks(&snapshot)).unwrap();
     let shared = {
-        let snapshot: &culprit_core::Snapshot = &snapshot;
+        let snapshot: &culprit_core::SnapshotDraft = &snapshot;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         culprit_core::redact::redact_snapshot_in(&culprit_core::ResolvedSnapshot::resolve(snapshot, &roster).unwrap())
             .unwrap()
@@ -185,7 +185,7 @@ fn sharing_original_capture_keeps_a_repeatable_unavailable_view_without_proof_in
     assert!(report.native_rows.is_none());
     assert!(report.context.is_none());
     let repeated = {
-        let snapshot: &culprit_core::Snapshot = &shared;
+        let snapshot: &culprit_core::SnapshotDraft = &shared;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         culprit_core::redact::redact_snapshot_in(&culprit_core::ResolvedSnapshot::resolve(snapshot, &roster).unwrap())
             .unwrap()

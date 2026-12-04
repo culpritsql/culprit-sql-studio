@@ -6,7 +6,7 @@ use culprit_core::BuiltinPlanExt;
 use culprit_core::engine_ids;
 use culprit_core::{
     AuthKind, EngineId, Error, ErrorCode, ExplainMode, LiveState, Plan, Provider, ProviderAcquisitionReport,
-    ProviderReadContext, ProviderReadKind, Result, ResultSet, Snapshot, SnapshotOptions, telemetry::*,
+    ProviderReadContext, ProviderReadKind, Result, ResultSet, SnapshotDraft as Snapshot, SnapshotOptions, telemetry::*,
 };
 use std::sync::{
     Arc,

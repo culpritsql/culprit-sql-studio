@@ -7,8 +7,8 @@ use culprit_collector::{
 };
 use culprit_core::engine_ids;
 use culprit_core::{
-    AuthKind, ExplainMode, LiveState, Plan, Provider, Result, ResultSet, ServerInfo, Snapshot, SnapshotOptions,
-    TelemetryProvider, telemetry::*,
+    AuthKind, ExplainMode, LiveState, Plan, Provider, Result, ResultSet, ServerInfo, SnapshotDraft as Snapshot,
+    SnapshotOptions, TelemetryProvider, telemetry::*,
 };
 use culprit_read::cancellation::CollectionCancellation;
 use std::sync::Arc;

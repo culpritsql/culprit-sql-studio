@@ -1,7 +1,7 @@
 //! Admit independent native cleanup reads without replacing the captured evidence or inventing coverage.
 use crate::cleanup::{self, CleanupEvidence};
 use culprit_core::{
-    CleanupReport, CollectorNote, Snapshot, SourceOutcome, SourceState,
+    CleanupReport, CollectorNote, SnapshotDraft as Snapshot, SourceOutcome, SourceState,
     telemetry::{RetentionCoverage, RetentionSnapshot},
 };
 use std::collections::{BTreeMap, BTreeSet};

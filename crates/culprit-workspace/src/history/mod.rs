@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 
 use culprit_core::changes::epoch;
 use culprit_core::events::in_range;
-use culprit_core::{ChangeEvent, EventKind, Snapshot};
+use culprit_core::{ChangeEvent, EventKind, SnapshotDraft as Snapshot};
 
 use crate::{private_fs, reports};
 
@@ -74,11 +74,11 @@ fn append_cached(
 }
 
 fn event_inputs(current: &Snapshot, previous: Option<&Snapshot>) -> Vec<culprit_core::ScanReference> {
-    let mut inputs = vec![culprit_core::ScanReference::of(current)];
+    let mut inputs = vec![culprit_core::ScanReference::from(current)];
     if let Some(previous) = previous.filter(|p| {
         same_database(p, current) && epoch(&p.taken_at).zip(epoch(&current.taken_at)).is_some_and(|(a, b)| a < b)
     }) {
-        inputs.push(culprit_core::ScanReference::of(previous));
+        inputs.push(culprit_core::ScanReference::from(previous));
     }
     inputs
 }

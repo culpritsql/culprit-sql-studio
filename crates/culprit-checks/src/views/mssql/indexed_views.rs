@@ -1,8 +1,8 @@
 //! One informational interpretation of current and independently authenticated original indexed-view catalogs.
 use super::table_catalog::MssqlCatalogEvidence;
 use culprit_core::{
-    IndexedViewIndexEntry, IndexedViewsReport, Result, Snapshot, SourceOutcome, SourceState, locate_error, source_id,
-    t, telemetry::*,
+    IndexedViewIndexEntry, IndexedViewsReport, Result, SnapshotDraft as Snapshot, SourceOutcome, SourceState,
+    locate_error, source_id, t, telemetry::*,
 };
 const MAX_ENTRIES: usize = 64;
 const MAX_COLUMNS: usize = 32;
@@ -75,7 +75,7 @@ pub fn explain_recorded(original: &RecordedOperationalRead) -> Result<IndexedVie
 }
 pub fn unavailable(reason: &culprit_core::i18n::Message) -> IndexedViewsReport {
     let source = SourceOutcome {
-        source: source_id::INDEXES.into(),
+        source: culprit_core::coverage::SourceId::parse(source_id::INDEXES).expect("a valid source identifier"),
         state: SourceState::Unavailable,
         reason: Some(culprit_core::LocalizedText::raw(reason.render())),
     };

@@ -3,8 +3,8 @@ use crate::{NewConnection, Workspace};
 use async_trait::async_trait;
 use culprit_core::engine_ids;
 use culprit_core::{
-    AuthKind, EngineId, Error, ErrorCode, ExplainMode, LiveState, Plan, Provider, ResultSet, ServerInfo, Snapshot,
-    SnapshotOptions,
+    AuthKind, EngineId, Error, ErrorCode, ExplainMode, LiveState, Plan, Provider, ResultSet, ServerInfo,
+    SnapshotDraft as Snapshot, SnapshotOptions,
     telemetry::{CollectionRequest, CollectionSelection, SnapshotDataset},
 };
 use culprit_read::cancellation::CollectionCancellation;
@@ -551,7 +551,7 @@ async fn admitted_discovery_times_out_on_an_occupied_permit_without_authenticati
         }
         async fn credential(
             &self,
-            _: culprit_core::ResolvedConnection<'_>,
+            _: culprit_auth::AuthenticationInput<'_>,
             _: &dyn culprit_auth::SecretStore,
         ) -> Result<culprit_auth::DatabaseCredential> {
             self.0.fetch_add(1, Ordering::SeqCst);
@@ -600,7 +600,7 @@ async fn admitted_discovery_times_out_on_an_occupied_permit_without_authenticati
 
     // A separate persisted debt is refused, never cleared by a new admitted operation's setup failure.
     let journal = SourceAdmission::acquire(workspace.collection_admission_path()).await.unwrap();
-    let original = culprit_admission::admission::observation_identity().unwrap();
+    let original = culprit_admission::observation_identity().unwrap();
     journal
         .started(
             original.observation_id.clone(),
@@ -810,7 +810,7 @@ struct BlockingAnalysis {
 impl culprit_core::Check for BlockingAnalysis {
     fn info_in(&self, _engines: culprit_core::CheckEngines<'_>) -> culprit_core::CheckInfo {
         culprit_core::CheckInfo {
-            id: "test.offline-analysis".into(),
+            id: culprit_core::CheckId::parse("test.offline-analysis").expect("declared check ID"),
             title: "offline fixture".into(),
             description: "blocks offline analysis".into(),
             category: culprit_core::Category::Configuration,
@@ -920,7 +920,7 @@ async fn all_normal_probe_route_kinds_use_the_same_original_journal_and_gate() {
         let home = tempfile::tempdir().unwrap();
         let state = Arc::new(State::default());
         let ws = configured(home.path(), &state);
-        let id = culprit_admission::admission::observation_identity().unwrap().observation_id;
+        let id = culprit_admission::observation_identity().unwrap().observation_id;
         let owner = ProviderReadObservation::begin(id.clone(), ProviderReadKind::Probe).unwrap();
         let association = match variant {
             0 => SourceAdmissionRoute::SavedConnection { name: "pilot".into() },
@@ -954,7 +954,7 @@ async fn canceled_normal_probe_owner_cannot_claim_quiet_from_a_finished_reader_s
     let home = tempfile::tempdir().unwrap();
     let state = Arc::new(State::default());
     let ws = configured(home.path(), &state);
-    let id = culprit_admission::admission::observation_identity().unwrap().observation_id;
+    let id = culprit_admission::observation_identity().unwrap().observation_id;
     let owner = ProviderReadObservation::begin(id, ProviderReadKind::Probe).unwrap();
     let context = owner.context();
     let mut operation = ws
@@ -985,7 +985,7 @@ async fn normal_probe_retains_original_failure_when_the_real_owner_refuses_shutd
     let home = tempfile::tempdir().unwrap();
     let state = Arc::new(State::default());
     let ws = configured(home.path(), &state);
-    let id = culprit_admission::admission::observation_identity().unwrap().observation_id;
+    let id = culprit_admission::observation_identity().unwrap().observation_id;
     let owner = ProviderReadObservation::begin(id, ProviderReadKind::Probe).unwrap();
     let mut operation = ws
         .connection_service()
@@ -1018,7 +1018,7 @@ async fn successful_native_probe_value_is_retained_when_durable_finalization_fai
     let home = tempfile::tempdir().unwrap();
     let state = Arc::new(State::default());
     let ws = configured(home.path(), &state);
-    let id = culprit_admission::admission::observation_identity().unwrap().observation_id;
+    let id = culprit_admission::observation_identity().unwrap().observation_id;
     let owner = ProviderReadObservation::begin(id, ProviderReadKind::Probe).unwrap();
     let mut operation = ws
         .connection_service()
@@ -1428,7 +1428,7 @@ struct RevokeDuringAnalysis(crate::store::Store);
 impl culprit_core::Check for RevokeDuringAnalysis {
     fn info_in(&self, _: culprit_core::CheckEngines<'_>) -> culprit_core::CheckInfo {
         culprit_core::CheckInfo {
-            id: "fixture.revoke".into(),
+            id: culprit_core::CheckId::parse("fixture.revoke").expect("declared check ID"),
             title: "Revoke access".into(),
             category: culprit_core::Category::Configuration,
             engines: vec![engine_ids::POSTGRES],

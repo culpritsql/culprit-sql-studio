@@ -6,7 +6,7 @@ use super::*;
 /// it. A sample taken just now needs a second of waiting in it.
 fn material(s: &Snapshot, scope: WaitScope, ms: f64) -> bool {
     let hours = match scope {
-        WaitScope::Window | WaitScope::Statements => s.workload.as_ref().map(|w| w.measurement_hours()),
+        WaitScope::Window | WaitScope::Statements => s.workload.as_ref().and_then(|w| w.measurement_hours()),
         WaitScope::SinceStartup => s.pressure.as_ref().and_then(|p| p.uptime_hours),
         WaitScope::Sampled => return ms >= 1_000.0,
     };
@@ -264,7 +264,7 @@ mod tests {
                 mechanism: None,
                 category: "Lock".into(),
                 wait_type: Some("native lock time".into()),
-                wait_ms: 6_000.0,
+                wait_ms: Some(6_000.0),
                 tasks: None,
             }];
             let tile = waits(&snapshot, crate::test_engine_access(&snapshot).resolved().unwrap(), {
@@ -289,7 +289,7 @@ mod tests {
                 mechanism: None,
                 category: "IO".into(),
                 wait_type: None,
-                wait_ms: 6_000.0,
+                wait_ms: Some(6_000.0),
                 tasks: None,
             }];
             let tile = waits(&snapshot, crate::test_engine_access(&snapshot).resolved().unwrap(), {

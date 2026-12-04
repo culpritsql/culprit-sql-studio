@@ -88,13 +88,16 @@ fn script(edition: i64, rows: Vec<Rec>) -> Vec<ReadResult<Vec<Rec>>> {
         Ok(vec![authority(edition, UNTIL)]),
     ]
 }
-fn frozen(io: FakeRead, request: &CollectionRequest) -> culprit_read::FrozenSource<NativeActivityReader<ObservedRead>> {
+fn frozen(
+    io: FakeRead,
+    request: &CollectionRequest,
+) -> culprit_core::read_adapter::FrozenSource<NativeActivityReader<ObservedRead>> {
     observed_source(io, request).0
 }
 fn observed_source(
     io: FakeRead,
     request: &CollectionRequest,
-) -> (culprit_read::FrozenSource<NativeActivityReader<ObservedRead>>, Calls) {
+) -> (culprit_core::read_adapter::FrozenSource<NativeActivityReader<ObservedRead>>, Calls) {
     let calls: Calls = Default::default();
     let reader = ActivityReader::new(
         ObservedRead { native: io, calls: calls.clone() },
@@ -104,8 +107,11 @@ fn observed_source(
     )
     .with_census_scope(CensusScope::from_request(request).unwrap());
     (
-        culprit_read::FrozenSource::new(NativeActivityReader { reader, verified: None, profile: None }, request)
-            .unwrap(),
+        culprit_core::read_adapter::FrozenSource::new(
+            NativeActivityReader { reader, verified: None, profile: None },
+            request,
+        )
+        .unwrap(),
         calls,
     )
 }
@@ -117,7 +123,9 @@ async fn request() -> CollectionRequest {
         budget: bounded_budget(&CollectionBudget::default()),
     }
 }
-async fn drain(source: &mut culprit_read::FrozenSource<NativeActivityReader<ObservedRead>>) -> Vec<TelemetryRecord> {
+async fn drain(
+    source: &mut culprit_core::read_adapter::FrozenSource<NativeActivityReader<ObservedRead>>,
+) -> Vec<TelemetryRecord> {
     let mut rows = Vec::new();
     let mut cursor: Option<String> = None;
     loop {

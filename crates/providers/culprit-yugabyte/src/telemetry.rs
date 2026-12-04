@@ -9,9 +9,10 @@ use crate::native::{
     metadata::{self, Metadata},
     schema, statements,
 };
+use culprit_core::read_adapter::{SnapshotReader, SnapshotRecheck, SnapshotRecord, SnapshotScope, SnapshotSource};
 use culprit_core::{Error, ErrorCode, Result, telemetry::*};
 use culprit_pgwire::{Connector, NativeRead, ReadSession, Row, catalog};
-use culprit_read::{ReadBatch, SnapshotReader, SnapshotRecheck, SnapshotRecord, SnapshotScope, SnapshotSource};
+use culprit_read::ReadBatch;
 pub(crate) use recipes::{declarations, open as source};
 #[derive(Clone, Copy)]
 enum Recipe {

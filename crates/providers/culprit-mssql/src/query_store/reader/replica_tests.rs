@@ -123,8 +123,8 @@ async fn one_selected_native_group_scopes_runtime_waits_and_trends_to_the_same_f
             .await
             .unwrap()
             .unwrap();
-    assert_eq!(timeline.time_ms, [4.0]);
-    assert_eq!(timeline.executions, [2.0]);
+    assert_eq!(timeline.time_ms, [Some(4.0)]);
+    assert_eq!(timeline.executions, [Some(2.0)]);
     assert_eq!(trends["3"].time_ms, [Some(4.0)]);
     reader.verify_window().await.unwrap();
     assert_eq!(reader.selected_population().unwrap(), Some(NativeIdentity::new("7")));

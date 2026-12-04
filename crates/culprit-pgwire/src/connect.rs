@@ -48,7 +48,7 @@ pub struct Connector {
     tls: MakeRustlsConnect,
     certificate_hint: Option<Message>,
     transport: Option<Arc<dyn ConnectionTransport>>,
-    profile: Option<culprit_read::SourceProfileGuard>,
+    profile: Option<culprit_core::read_adapter::SourceProfileGuard>,
     pub fence: culprit_read::ReadFence,
     pub observation: culprit_core::ProviderReadContext,
     pub host: String,
@@ -193,7 +193,7 @@ impl Connector {
         self.observation = context;
         self
     }
-    pub fn set_profile(&mut self, profile: culprit_read::SourceProfileGuard) {
+    pub fn set_profile(&mut self, profile: culprit_core::read_adapter::SourceProfileGuard) {
         self.profile = Some(profile);
     }
     fn check_profile(&self) -> Result<()> {

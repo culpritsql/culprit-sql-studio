@@ -179,7 +179,7 @@ async fn capture_application<R: NativeRead>(
     port: u16,
 ) -> Result<StatementGrantSnapshot> {
     validate_hashes(hashes)?;
-    let capture = culprit_read::admission::observation_identity()?;
+    let capture = culprit_admission::observation_identity()?;
     let before = crate::local_source::Context::read(reader, host, port).await?;
     let rows = application(reader, hashes).await?;
     let after = before.recheck(reader, host, port).await?;

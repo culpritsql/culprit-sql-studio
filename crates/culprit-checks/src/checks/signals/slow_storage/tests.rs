@@ -8,6 +8,7 @@ use culprit_core::{CheckEvidence, FileIoContext, FileWriteOperation, IoAccountin
 fn file(name: &str) -> FileIo {
     FileIo {
         name: name.into(),
+        name_token: Some(culprit_model::RedactionToken::parse(&format!("redacted-{}", "b".repeat(64))).unwrap()),
         kind: FileKind::Data,
         context: FileIoContext::STORAGE,
         database: Some("shop".into()),
@@ -34,7 +35,8 @@ fn snapshot(files: Vec<FileIo>) -> Snapshot {
     snapshot.pressure.get_or_insert_default().files = files;
     snapshot.sources.retain(|source| !culprit_core::same_source(&source.source, culprit_core::source_id::FILE_LATENCY));
     snapshot.sources.push(SourceOutcome {
-        source: culprit_core::source_id::FILE_LATENCY.into(),
+        source: culprit_core::coverage::SourceId::parse(culprit_core::source_id::FILE_LATENCY)
+            .expect("a valid source identifier"),
         state: SourceState::Collected,
         reason: None,
     });
@@ -154,7 +156,7 @@ fn invalid_native_values_and_aggregate_overflow_do_not_authorize_storage_advice(
     assert!(slow_groups(&[first.clone(), second.clone()]).is_empty());
     assert!(matches!(
         {
-            let snapshot: &culprit_core::Snapshot = &snapshot(vec![first, second]);
+            let snapshot: &culprit_core::SnapshotDraft = &snapshot(vec![first, second]);
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -170,7 +172,7 @@ fn invalid_native_values_and_aggregate_overflow_do_not_authorize_storage_advice(
     assert!(slow_files(&observed).is_empty());
     assert!(matches!(
         {
-            let snapshot: &culprit_core::Snapshot = &observed;
+            let snapshot: &culprit_core::SnapshotDraft = &observed;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -191,7 +193,7 @@ fn native_log_grouping_keeps_each_reference_once_and_zero_operation_unknown_timi
     let observed = snapshot(vec![active.clone(), idle]);
     assert!(matches!(
         {
-            let snapshot: &culprit_core::Snapshot = &observed;
+            let snapshot: &culprit_core::SnapshotDraft = &observed;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -224,7 +226,7 @@ fn complete_storage_assessment_accepts_native_zeroes_and_explicitly_nondurable_l
     let observed = snapshot(vec![file("data"), idle, non_durable]);
     assert!(matches!(
         {
-            let snapshot: &culprit_core::Snapshot = &observed;
+            let snapshot: &culprit_core::SnapshotDraft = &observed;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -240,7 +242,7 @@ fn complete_storage_assessment_accepts_native_zeroes_and_explicitly_nondurable_l
     let combined = snapshot(vec![first, second]);
     assert!(matches!(
         {
-            let snapshot: &culprit_core::Snapshot = &combined;
+            let snapshot: &culprit_core::SnapshotDraft = &combined;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -260,7 +262,7 @@ fn mixed_unqualified_population_retains_physical_positives_but_cannot_look_healt
         assert_eq!(slow_files(&snapshot).len(), 1);
         assert!(matches!(
             {
-                let snapshot: &culprit_core::Snapshot = &snapshot;
+                let snapshot: &culprit_core::SnapshotDraft = &snapshot;
                 let roster =
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -278,7 +280,7 @@ fn mixed_unqualified_population_retains_physical_positives_but_cannot_look_healt
     no_reads.read_ms = Some(0.0);
     assert!(matches!(
         {
-            let snapshot: &culprit_core::Snapshot = &snapshot(vec![no_reads]);
+            let snapshot: &culprit_core::SnapshotDraft = &snapshot(vec![no_reads]);
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -290,7 +292,7 @@ fn mixed_unqualified_population_retains_physical_positives_but_cannot_look_healt
     too_few.reads = 999.0;
     assert!(matches!(
         {
-            let snapshot: &culprit_core::Snapshot = &snapshot(vec![too_few]);
+            let snapshot: &culprit_core::SnapshotDraft = &snapshot(vec![too_few]);
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -310,7 +312,7 @@ fn native_file_source_failure_partial_and_missing_outcome_prevent_complete_stora
         assert!(
             !matches!(
                 {
-                    let snapshot: &culprit_core::Snapshot = &snapshot;
+                    let snapshot: &culprit_core::SnapshotDraft = &snapshot;
                     let roster =
                         culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                     let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -329,7 +331,7 @@ fn native_file_source_failure_partial_and_missing_outcome_prevent_complete_stora
     snapshot.sources.retain(|source| source.source != culprit_core::source_id::FILE_LATENCY);
     assert!(matches!(
         {
-            let snapshot: &culprit_core::Snapshot = &snapshot;
+            let snapshot: &culprit_core::SnapshotDraft = &snapshot;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -341,15 +343,15 @@ fn native_file_source_failure_partial_and_missing_outcome_prevent_complete_stora
 
 #[test]
 fn governance_stalls_and_file_limits_are_exact_context_without_subtracting_latency_or_assigning_a_cause() {
-    use culprit_core::telemetry::{FileSize, FileSizeLimit};
+    use culprit_model::resources::{FileSize, FileSizeLimit};
     let original = snapshot(vec![file("data")]);
     let original_case = slow_files(&original).pop().unwrap();
     let original_finding = slow_storage_finding(&original, original_case);
     let mut observed = original.clone();
     let native = &mut observed.pressure.as_mut().unwrap().files[0];
-    native.queued_read_ms = Some("9007199254740993".into());
-    native.queued_write_ms = Some("0".into());
-    native.logical_size = Some(FileSize::Bytes { bytes: "9007199254740993".into() });
+    native.queued_read_ms = Some(culprit_core::Counter::new(9007199254740993));
+    native.queued_write_ms = Some(culprit_core::Counter::new(0));
+    native.logical_size = Some(FileSize::Bytes { bytes: culprit_core::Counter::new(9007199254740993) });
     native.maximum_size = Some(FileSizeLimit::Unlimited);
     let case = slow_files(&observed).pop().unwrap();
     assert_eq!(case.avg_ms, 30.0, "native governance totals do not turn the cumulative average into disk service time");
@@ -370,11 +372,11 @@ fn governance_stalls_and_file_limits_are_exact_context_without_subtracting_laten
 
 #[test]
 fn native_gauge_or_governance_context_alone_never_authorizes_a_storage_finding() {
-    use culprit_core::telemetry::{FileSize, FileSizeLimit};
+    use culprit_model::resources::{FileSize, FileSizeLimit};
     let mut raw = file("native");
     raw.reads = 0.0;
     raw.read_ms = None;
-    raw.queued_read_ms = Some("9007199254740993".into());
+    raw.queued_read_ms = Some(culprit_core::Counter::new(9007199254740993));
     raw.logical_size = Some(FileSize::NotApplicable);
     raw.maximum_size = Some(FileSizeLimit::NoGrowth);
     assert!(slow_files(&snapshot(vec![raw.clone()])).is_empty());

@@ -91,7 +91,7 @@ fn malformed_native_carriers_cannot_become_valid_through_masking_or_canonical_ke
             "{change}"
         );
 
-        let mut snapshot: Box<crate::Snapshot> =
+        let mut snapshot: Box<crate::SnapshotDraft> =
             serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mysql-demo.json")))
                 .unwrap();
         snapshot.set_statement_work(Some(original));

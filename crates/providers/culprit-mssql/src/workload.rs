@@ -245,7 +245,7 @@ pub(crate) async fn from_query_store<R: crate::read::NativeRead>(
     result.database = Some(window.database);
     result.workload.window_start = window.start;
     result.workload.window_end = window.end;
-    result.workload.window_hours = window.hours;
+    result.workload.window_hours = window.start.as_ref().zip(window.end.as_ref()).map(|_| window.hours);
     result.workload.population_catalog = reader.population_catalog().cloned();
     if let Some(timeline) = &mut result.workload.timeline {
         timeline.end = result.workload.window_end.clone().ok_or_else(crate::read::invalid_data)?;
@@ -443,7 +443,7 @@ pub(crate) async fn read_query_store<R: crate::read::NativeRead>(
             .partial(&crate::sources::QUERY_STORE, culprit_core::message!("provider.mssql.query_store.history_only"));
     }
     let window = reader.window(window_minutes).await?;
-    let window_hours = window.hours;
+    let window_hours = window.start.as_ref().zip(window.end.as_ref()).map(|_| window.hours);
     let window_end = window.end.clone();
     if let Some(timeline) = &mut timeline {
         timeline.end = window_end.clone().ok_or_else(crate::read::invalid_data)?;
@@ -861,7 +861,7 @@ pub(crate) async fn from_plan_cache(
         windowed: false,
         window_start: rows.iter().map(|(summary, _)| summary.first_seen_utc_estimate.clone()).min(),
         window_end,
-        window_hours,
+        window_hours: rows.first().map(|_| window_hours),
         total_time_ms,
         total_cpu_ms: Some(total_cpu_ms),
         total_executions,

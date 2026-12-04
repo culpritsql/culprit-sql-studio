@@ -59,11 +59,11 @@ fn fold(items: impl IntoIterator<Item = (String, f64, f64)>) -> Vec<WaitStat> {
             mechanism: None,
             category: category.into(),
             wait_type: Some(top),
-            wait_ms: ms,
+            wait_ms: Some(ms),
             tasks: Some(tasks),
         })
         .collect();
-    out.sort_by(|a, b| b.wait_ms.total_cmp(&a.wait_ms));
+    out.sort_by(|a, b| b.compare_duration(a));
     out
 }
 
@@ -511,7 +511,7 @@ impl Sampled {
         let busy: f64 = observed.values().sum();
         let mut notes = vec![t!("provider.mysql.wait_sample.whole_server")];
         let span = t!("common.duration.s", n = format::digits(seconds.to_string()));
-        let (categories, method) = if instrumented.iter().map(|c| c.wait_ms).sum::<f64>() > 0.0 {
+        let (categories, method) = if instrumented.iter().filter_map(|c| c.measured_wait_ms()).sum::<f64>() > 0.0 {
             (instrumented, t!("provider.mysql.wait_sample.method.instruments", span = &span))
         } else {
             // Each observation stands for one second of one session's time.
@@ -530,18 +530,18 @@ impl Sampled {
                     mechanism: None,
                     category: category.into(),
                     wait_type: Some(top),
-                    wait_ms: n / samples * elapsed * 1000.0,
+                    wait_ms: Some(n / samples * elapsed * 1000.0),
                     tasks: Some(n),
                 })
                 .collect();
-            sampled.sort_by(|a, b| b.wait_ms.total_cmp(&a.wait_ms));
+            sampled.sort_by(|a, b| b.compare_duration(a));
             notes.push(match first {
                 Some(_) => t!("provider.mysql.wait_sample.no_instrument_recorded"),
                 None => t!("provider.mysql.wait_sample.performance_schema_off"),
             });
             (sampled, t!("provider.mysql.wait_sample.method.process_list", span = &span))
         };
-        let total_ms: f64 = categories.iter().map(|c| c.wait_ms).sum();
+        let total_ms: f64 = categories.iter().filter_map(|c| c.measured_wait_ms()).sum();
         let delta = |k: &str| {
             let d = status_after.get(k)? - status_before.get(k)?;
             (d >= 0.0).then_some(d)
@@ -610,7 +610,7 @@ mod tests {
             ("wait/lock/table/sql/handler".into(), 5.0, 2.0),
         ]);
         assert_eq!(folded[0].category, "IO");
-        assert_eq!(folded[0].wait_ms, 80.0);
+        assert_eq!(folded[0].wait_ms, Some(80.0));
         assert_eq!(folded[0].wait_type.as_deref(), Some("wait/io/file/sql/binlog"));
     }
 

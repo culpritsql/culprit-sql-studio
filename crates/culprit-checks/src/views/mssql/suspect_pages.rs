@@ -1,5 +1,7 @@
 //! One informational interpretation for scan facts and independently authenticated native originals.
-use culprit_core::{Result, Snapshot, SourceState, SuspectPageHistoryReport, locate_error, telemetry::*};
+use culprit_core::{
+    Result, SnapshotDraft as Snapshot, SourceState, SuspectPageHistoryReport, locate_error, telemetry::*,
+};
 
 pub fn explain_snapshot(snapshot: &Snapshot) -> Result<Option<SuspectPageHistoryReport>> {
     if let Some(read) = culprit_core::facts::mssql::suspect_pages(snapshot) {

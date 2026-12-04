@@ -4,14 +4,18 @@ use culprit_core::telemetry::CompilationBaseline;
 
 const MAX_BASELINE_READS: usize = 32;
 
-pub(crate) fn apply(dir: &Path, snapshot: &mut culprit_core::Snapshot, immediate: Option<&culprit_core::Snapshot>) {
+pub(crate) fn apply(
+    dir: &Path,
+    snapshot: &mut culprit_core::SnapshotDraft,
+    immediate: Option<&culprit_core::SnapshotDraft>,
+) {
     apply_scoped(dir, snapshot, immediate, None);
 }
 
 pub(super) fn apply_scoped(
     dir: &Path,
-    snapshot: &mut culprit_core::Snapshot,
-    immediate: Option<&culprit_core::Snapshot>,
+    snapshot: &mut culprit_core::SnapshotDraft,
+    immediate: Option<&culprit_core::SnapshotDraft>,
     roster: Option<&Roster>,
 ) {
     if culprit_core::facts::mssql::query_compilation(snapshot).is_none() {
@@ -49,7 +53,7 @@ pub(super) fn apply_scoped(
     // A retained baseline survives pruning of its original report. Its native authority is rechecked by the view.
 }
 
-fn eligible_snapshot(previous: &culprit_core::Snapshot, current: &culprit_core::Snapshot) -> bool {
+fn eligible_snapshot(previous: &culprit_core::SnapshotDraft, current: &culprit_core::SnapshotDraft) -> bool {
     previous.id != current.id
         && previous.options.as_ref().is_none_or(|options| options.workload_population.is_none())
         && predates(&previous.taken_at, &current.taken_at)

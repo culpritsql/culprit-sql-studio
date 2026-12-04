@@ -41,7 +41,8 @@ fn absent_average_base_is_unknown_in_a_partial_original_and_zero_is_not_absence(
     point.counters.pop();
     point.ratios[0].base = None;
     let source = SourceOutcome {
-        source: culprit_core::source_id::PERFORMANCE_COUNTERS.into(),
+        source: culprit_core::coverage::SourceId::parse(culprit_core::source_id::PERFORMANCE_COUNTERS)
+            .expect("a valid source identifier"),
         state: SourceState::Partial,
         reason: None,
     };

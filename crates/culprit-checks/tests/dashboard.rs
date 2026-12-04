@@ -270,7 +270,7 @@ fn plans_tile_keeps_individual_assessment_notes_in_the_plan() {
     assert_eq!(plans.detail.as_deref(), Some("8 current queries have plans. 4 past or one-off queries are excluded."));
     let query = r.snapshot.queries().iter().find(|q| q.plan.is_some()).expect("a captured plan");
     let reading = {
-        let snapshot: &culprit_core::Snapshot = &r.snapshot;
+        let snapshot: &culprit_core::SnapshotDraft = &r.snapshot;
         let plan: &culprit_core::Plan = query.plan.as_ref().unwrap();
         let roster = if snapshot.server.engine == plan.engine.clone() {
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap()
@@ -327,8 +327,17 @@ fn a_trend_compares_the_last_stretch_with_what_came_before() {
         source: TimelineSource::QueryStore,
         starts,
         end: "2026-10-11T10:00:00Z".into(),
-        time_ms: vec![10_000.0, 10_000.0, 10_000.0, 10_000.0, 10_000.0, 10_000.0, 30_000.0, 30_000.0],
-        executions: vec![1.0; 8],
+        time_ms: vec![
+            Some(10_000.0),
+            Some(10_000.0),
+            Some(10_000.0),
+            Some(10_000.0),
+            Some(10_000.0),
+            Some(10_000.0),
+            Some(30_000.0),
+            Some(30_000.0),
+        ],
+        executions: vec![Some(1.0); 8],
         unknown: None,
     });
     let d = {
@@ -590,7 +599,7 @@ fn slow_log_lock_time_is_not_called_where_time_goes() {
         mechanism: None,
         category: "Lock".into(),
         wait_type: Some("lock time".into()),
-        wait_ms: 9.0,
+        wait_ms: Some(9.0),
         tasks: None,
     }];
     let d = {
@@ -663,6 +672,7 @@ fn storage_connections_replication_and_failures_say_what_they_saw() {
         FileIo {
             context: culprit_core::FileIoContext::STORAGE,
             name: "relation".into(),
+            name_token: None,
             kind: FileKind::Data,
             database: None,
             reads: 50_000.0,
@@ -683,6 +693,7 @@ fn storage_connections_replication_and_failures_say_what_they_saw() {
         FileIo {
             context: culprit_core::FileIoContext::STORAGE,
             name: "wal".into(),
+            name_token: None,
             kind: FileKind::Log,
             database: None,
             reads: 0.0,
@@ -829,7 +840,7 @@ fn the_top_share_is_the_same_number_as_the_findings_summary() {
         let takeaway = &tile(&d, TileKey::Findings).takeaway;
         // Recompute the summary from the same findings: both must name the same share.
         let summary = {
-            let snapshot: &culprit_core::Snapshot = &r.snapshot;
+            let snapshot: &culprit_core::SnapshotDraft = &r.snapshot;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -905,7 +916,7 @@ fn the_headline_counts_statements_that_stopped_not_findings() {
         f.inactive = true;
     }
     let headline = {
-        let snapshot: &culprit_core::Snapshot = &report.snapshot;
+        let snapshot: &culprit_core::SnapshotDraft = &report.snapshot;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_checks::summarize_in(snapshot, &findings, culprit_core::EngineAccess::admitted(owner))
@@ -918,7 +929,7 @@ fn the_headline_counts_statements_that_stopped_not_findings() {
     (unnamed.id, unnamed.queries) = ("missing-index:unnamed".into(), Vec::new());
     findings.push(unnamed);
     let headline = {
-        let snapshot: &culprit_core::Snapshot = &report.snapshot;
+        let snapshot: &culprit_core::SnapshotDraft = &report.snapshot;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_checks::summarize_in(snapshot, &findings, culprit_core::EngineAccess::admitted(owner))
@@ -990,8 +1001,13 @@ fn postgres_storage_waits_and_plan_counts_keep_their_own_meaning() {
     assert!(coverage.contains("2026-10-19") && coverage.contains("2026-10-18"), "{coverage}");
     assert!(storage.items.iter().any(|i| i.value.as_deref().is_some_and(|v| v.contains("per flush"))));
     let waits = tile(&d, TileKey::Waits);
-    let io_ms: f64 =
-        r.snapshot.waits.iter().filter(|wait| wait.category.eq_ignore_ascii_case("io")).map(|wait| wait.wait_ms).sum();
+    let io_ms: f64 = r
+        .snapshot
+        .waits
+        .iter()
+        .filter(|wait| wait.category.eq_ignore_ascii_case("io"))
+        .filter_map(|wait| wait.measured_wait_ms())
+        .sum();
     assert!(waits.metrics.iter().any(|m| m.label == "Recorded category time" && m.value == Some(io_ms)));
     assert!(!waits.detail.as_deref().unwrap_or_default().contains("including CPU and unclassified time"));
     assert!(!r.snapshot.waits.iter().any(|wait| wait.category.eq_ignore_ascii_case("other")));
@@ -1012,7 +1028,7 @@ fn saved_postgres_io_that_exceeds_execution_time_is_not_an_exclusive_share() {
         mechanism: None,
         category: "IO".into(),
         wait_type: Some("data file reads and writes".into()),
-        wait_ms: 150.0,
+        wait_ms: Some(150.0),
         tasks: None,
     }];
     s.waits = w.queries[0].waits.clone();
@@ -1026,10 +1042,10 @@ fn saved_postgres_io_that_exceeds_execution_time_is_not_an_exclusive_share() {
         culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     assert_eq!(r.snapshot.waits.len(), 1);
-    assert_eq!(r.snapshot.waits[0].wait_ms, 150.0);
+    assert_eq!(r.snapshot.waits[0].wait_ms, Some(150.0));
     assert!(r.snapshot.server.capabilities.contains(&Capability::WaitStats));
     assert_eq!(r.snapshot.workload.as_ref().unwrap().total_time_ms, 100.0);
-    assert_eq!(r.snapshot.workload.as_ref().unwrap().queries[0].waits[0].wait_ms, 150.0);
+    assert_eq!(r.snapshot.workload.as_ref().unwrap().queries[0].waits[0].wait_ms, Some(150.0));
     assert!(
         !r.snapshot
             .notes

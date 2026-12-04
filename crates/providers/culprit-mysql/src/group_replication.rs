@@ -5,9 +5,9 @@ use crate::{
     native::{self, group_replication as group},
     read::{OwnedRead, ReadSession},
 };
+use culprit_core::read_adapter::{FrozenObservation, FrozenSource, ObservationReader};
 use culprit_core::telemetry::MysqlDataset;
 use culprit_core::{Result, telemetry::*};
-use culprit_read::{FrozenObservation, FrozenSource, ObservationReader};
 use std::sync::Arc;
 
 pub(crate) fn budget() -> CollectionBudget {

@@ -1,7 +1,7 @@
 //! Portable binding checks for a row in an already authenticated original.
 use crate::delivery::evidence::RowReceipt;
 use culprit_model::{CaptureIdentity, EngineId, EngineOwners, Result, error_detail::DeliveryProblem, locate_error};
-use culprit_protocol::{ExportedRecord, RetainedRecord, TelemetryStream};
+use culprit_protocol::{CaptureExport, ExportedRecord, RetainedRecord, TelemetryStream};
 
 /// The composition root supplies the native envelope, row and receipt types.
 pub trait CaptureDomain {
@@ -29,7 +29,7 @@ impl<Row> ExportCapture<Row> {
 }
 
 impl<Row: RetainedRecord> CaptureDomain for ExportCapture<Row> {
-    type Source = Row::Source;
+    type Source = <Row as CaptureExport>::Source;
     type Row = ExportedRecord<Row>;
     type Payload = Row;
     type Receipt = RowReceipt;

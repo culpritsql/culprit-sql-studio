@@ -238,7 +238,7 @@ fn stats(executions: f64, total_ms: f64, min_ms: Option<f64>, max_ms: Option<f64
     {
         return Err(locate_error!(invalid()));
     }
-    Ok(PeriodStats { min_ms, max_ms, ..PeriodStats::new(executions, total_ms) })
+    Ok(PeriodStats { min_ms, max_ms, ..PeriodStats::measured(executions, total_ms) })
 }
 fn add_plan(plans: &mut Vec<PlanPeriods>, plan: &PlanVariant, earlier: bool) -> Result<()> {
     let index = match plans.iter().position(|candidate| candidate.id == plan.id) {

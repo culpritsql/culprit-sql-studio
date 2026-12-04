@@ -19,7 +19,7 @@ fn plan(name: &str) -> Plan {
 
 #[tokio::test]
 async fn saved_query_export_keeps_the_plan_bytes_and_requires_its_own_engine() {
-    use culprit_core::{LocalizedText, PlanHistory, PlanHistoryKind, Snapshot};
+    use culprit_core::{LocalizedText, PlanHistory, PlanHistoryKind, SnapshotDraft as Snapshot};
     use culprit_workspace::{NewConnection, Workspace, reports};
     use std::sync::Arc;
 

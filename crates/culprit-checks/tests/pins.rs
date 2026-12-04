@@ -4,7 +4,7 @@
 //! To fill in a new pin from the code as it is, run its test with `CULPRIT_PIN_RECORD=<dir>`: each pin writes what the
 //! findings say to `<dir>/<name>.txt` instead of comparing.
 
-use culprit_core::{Finding, Snapshot};
+use culprit_core::{Finding, SnapshotDraft as Snapshot};
 
 /// A demo snapshot from `fixtures/`.
 pub fn fixture(name: &str) -> Snapshot {
@@ -27,7 +27,7 @@ pub fn set(s: &mut Snapshot, name: &str, value: &str) {
 /// The findings one built-in check makes of `s`, as it makes them (before the pipeline refines them).
 pub fn run(check: &str, s: &Snapshot) -> Vec<Finding> {
     {
-        let snapshot: &culprit_core::Snapshot = s;
+        let snapshot: &culprit_core::SnapshotDraft = s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_checks::all().into_iter().find(|c| { let roster = culprit_portable_roster::builtin_roster(); c.info_in(culprit_core::CheckEngines::Admitted(&roster)) }.id == check).expect("a built-in check").run_in(snapshot, culprit_core::EngineAccess::admitted(owner), culprit_core::CheckEngines::Admitted(&roster).plans())

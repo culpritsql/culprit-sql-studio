@@ -12,7 +12,7 @@ fn has_multixacts(s: &Snapshot) -> bool {
 
 pub fn multixact_age_info() -> CheckInfo {
     CheckInfo {
-        id: "multixact-age".into(),
+        id: culprit_core::CheckId::parse("multixact-age").expect("declared check ID"),
         title: t!("check.multixact_age.info.title"),
         category: Category::Maintenance,
         engines: vec![culprit_core::engine_ids::POSTGRES],

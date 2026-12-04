@@ -166,7 +166,7 @@ impl WorkloadPart {
         self.database = Some(window.database.clone());
         workload.window_start = window.start.clone();
         workload.window_end = window.end.clone();
-        workload.window_hours = window.hours;
+        workload.window_hours = window.start.as_ref().zip(window.end.as_ref()).map(|_| window.hours);
         if let Some(timeline) = &mut workload.timeline
             && let Some(end) = &window.end
         {

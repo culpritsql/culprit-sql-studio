@@ -125,7 +125,12 @@ fn sample() -> NativeCounterSet {
     }
 }
 fn outcome(state: SourceState) -> SourceOutcome {
-    SourceOutcome { source: culprit_core::source_id::PERFORMANCE_COUNTERS.into(), state, reason: None }
+    SourceOutcome {
+        source: culprit_core::coverage::SourceId::parse(culprit_core::source_id::PERFORMANCE_COUNTERS)
+            .expect("a valid source identifier"),
+        state,
+        reason: None,
+    }
 }
 fn explain_sample(set: &NativeCounterSet) -> Result<PerformanceCounterReport> {
     explain_in(
@@ -291,7 +296,7 @@ fn snapshot_sharing_keeps_a_repeatable_withheld_explanation_without_repairing_in
     set.properties.insert("credential_canary".into(), "password=secret_canary /private/canary".into());
     snapshot.pressure.get_or_insert_with(Default::default).resource_counters = Some(vec![set]);
     let shared = {
-        let snapshot: &culprit_core::Snapshot = &snapshot;
+        let snapshot: &culprit_core::SnapshotDraft = &snapshot;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         culprit_core::redact::redact_snapshot_in(&culprit_core::ResolvedSnapshot::resolve(snapshot, &roster).unwrap())
             .unwrap()
@@ -302,7 +307,7 @@ fn snapshot_sharing_keeps_a_repeatable_withheld_explanation_without_repairing_in
     assert_eq!(report.observed_counter_rows, 2);
     assert!(!serde_json::to_string(&shared).unwrap().contains("canary"));
     let again = {
-        let snapshot: &culprit_core::Snapshot = &shared;
+        let snapshot: &culprit_core::SnapshotDraft = &shared;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         culprit_core::redact::redact_snapshot_in(&culprit_core::ResolvedSnapshot::resolve(snapshot, &roster).unwrap())
             .unwrap()
@@ -311,7 +316,7 @@ fn snapshot_sharing_keeps_a_repeatable_withheld_explanation_without_repairing_in
     let set = &mut snapshot.pressure.as_mut().unwrap().resource_counters.as_mut().unwrap()[0];
     set.counters[0].unit = CounterUnit::Bytes;
     let refused = {
-        let snapshot: &culprit_core::Snapshot = &snapshot;
+        let snapshot: &culprit_core::SnapshotDraft = &snapshot;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         culprit_core::redact::redact_snapshot_in(&culprit_core::ResolvedSnapshot::resolve(snapshot, &roster).unwrap())
             .unwrap()
@@ -355,7 +360,7 @@ fn scalar_descriptor_withholding_preserves_existing_same_read_fraction_relations
     snapshot.pressure.get_or_insert_with(Default::default).resource_counters = Some(vec![set]);
     let original = explain_snapshot_in(&snapshot, crate::test_engine_access(&snapshot)).unwrap().unwrap();
     let shared = {
-        let snapshot: &culprit_core::Snapshot = &snapshot;
+        let snapshot: &culprit_core::SnapshotDraft = &snapshot;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         culprit_core::redact::redact_snapshot_in(&culprit_core::ResolvedSnapshot::resolve(snapshot, &roster).unwrap())
             .unwrap()
@@ -368,7 +373,7 @@ fn scalar_descriptor_withholding_preserves_existing_same_read_fraction_relations
     assert_eq!(serde_json::to_value(actual).unwrap(), serde_json::to_value(expected).unwrap());
     assert!(actual.iter().any(|metric| metric.key == "view.counter_ratios.metric.percent"));
     let again = {
-        let snapshot: &culprit_core::Snapshot = &shared;
+        let snapshot: &culprit_core::SnapshotDraft = &shared;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         culprit_core::redact::redact_snapshot_in(&culprit_core::ResolvedSnapshot::resolve(snapshot, &roster).unwrap())
             .unwrap()

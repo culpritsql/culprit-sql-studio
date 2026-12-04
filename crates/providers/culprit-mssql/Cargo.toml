@@ -15,6 +15,7 @@ doctest = false
 native-test-support = []
 
 [dependencies]
+culprit-admission.workspace = true
 culprit-checks.workspace = true
 culprit-mssql-knowledge = { package = "culprit-mssql", path = "../../engines/mssql/knowledge" }
 culprit-model.workspace = true

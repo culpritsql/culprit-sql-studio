@@ -14,7 +14,7 @@ pub(super) const OWNER_KEY: &str = "_culprit_owner";
 // Catalog arguments own observation text; imported native events retain their distinct provenance.
 const STORAGE_VERSION: u32 = 7;
 
-fn retained_snapshot(snapshot: &culprit_core::Snapshot) -> serde_json::Result<Value> {
+fn retained_snapshot(snapshot: &culprit_core::SnapshotDraft) -> serde_json::Result<Value> {
     let mut snapshot = snapshot.clone();
     snapshot.clear_observation_recorded_text();
     if let Some(workload) = &mut snapshot.workload {
@@ -429,7 +429,7 @@ fn refuse_mismatched_acquisition(
 pub(super) fn read_snapshot(
     snapshot: Value,
     roster: Option<&culprit_core::Roster>,
-) -> Result<Box<culprit_core::Snapshot>, SavedInputError> {
+) -> Result<Box<culprit_core::SnapshotDraft>, SavedInputError> {
     check_snapshot_format(&snapshot)?;
     if let Some(roster) = roster {
         if !acquisition_header(&snapshot)?.acquisition().identity_matches() {
@@ -490,7 +490,7 @@ pub(super) fn analysis_input(
         apply(&mut snapshot, stored.input)?;
         let (snapshot, collected) = match stored.collected {
             Some(diff) if diff.changes.is_empty() => {
-                let snapshot: Box<culprit_core::Snapshot> = read_snapshot(snapshot, roster)?;
+                let snapshot: Box<culprit_core::SnapshotDraft> = read_snapshot(snapshot, roster)?;
                 let collected = Some(snapshot.clone());
                 (snapshot, collected)
             }
@@ -550,10 +550,10 @@ pub(super) fn share_native_text(report: &mut Report) {
     share_snapshots(std::iter::once(&mut report.snapshot).chain(evidence));
 }
 
-fn share_snapshots<'a>(snapshots: impl IntoIterator<Item = &'a mut culprit_core::Snapshot>) {
+fn share_snapshots<'a>(snapshots: impl IntoIterator<Item = &'a mut culprit_core::SnapshotDraft>) {
     use std::{collections::HashSet, sync::Arc};
     let mut texts: HashSet<Arc<str>> = HashSet::new();
-    let mut share = |snapshot: &mut culprit_core::Snapshot| {
+    let mut share = |snapshot: &mut culprit_core::SnapshotDraft| {
         for q in snapshot.workload.iter_mut().flat_map(|w| &mut w.queries) {
             for plan in q.plan.iter_mut().chain(q.plan_history.iter_mut().flat_map(|h| h.captured_plan.iter_mut())) {
                 let Some(raw) = plan.raw.as_ref() else { continue };
@@ -586,7 +586,7 @@ mod tests {
         let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
         let engine = roster.require(&engine_ids::MSSQL).unwrap();
         use culprit_core::i18n::{MessageValue, scope};
-        let mut snapshot: culprit_core::Snapshot =
+        let mut snapshot: culprit_core::SnapshotDraft =
             serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
         snapshot.notes.push(culprit_core::CollectorNote::recorded(
             "query log",
@@ -690,7 +690,7 @@ mod tests {
     fn compact_reports_preserve_all_evidence_without_repeating_native_plans() {
         let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
         let engine = roster.require(&engine_ids::MSSQL).unwrap();
-        let mut snapshot: culprit_core::Snapshot =
+        let mut snapshot: culprit_core::SnapshotDraft =
             serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
         let native = "retained-native-plan-canary".repeat(20_000);
         let plan = snapshot.workload.as_mut().unwrap().queries.iter_mut().find_map(|q| q.plan.as_mut()).unwrap();
@@ -703,7 +703,7 @@ mod tests {
         let evidence = report.evidence.as_mut().unwrap();
         evidence.collected = Some(Box::new(snapshot));
         evidence.input.indexes[0].counters_since = Some("2026-10-01T00:00:00Z".into());
-        let raw = |s: &culprit_core::Snapshot| {
+        let raw = |s: &culprit_core::SnapshotDraft| {
             s.workload
                 .as_ref()
                 .unwrap()
@@ -750,7 +750,7 @@ mod tests {
     fn replay_recomputes_output_and_rejects_invalid_retained_data() {
         let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
         let engine = roster.require(&engine_ids::MSSQL).unwrap();
-        let snapshot: culprit_core::Snapshot =
+        let snapshot: culprit_core::SnapshotDraft =
             serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
         let report = culprit_checks::analyze_admitted(snapshot, &[], &roster, engine).unwrap();
         let mut value = serde_json::from_slice::<Value>(&encode(&report, None).unwrap()).unwrap();
@@ -772,7 +772,7 @@ mod tests {
     fn identical_collection_is_cloned_after_decoding_and_keeps_shared_native_text() {
         let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
         let engine = roster.require(&engine_ids::MSSQL).unwrap();
-        let snapshot: culprit_core::Snapshot =
+        let snapshot: culprit_core::SnapshotDraft =
             serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
         let mut report = culprit_checks::analyze_admitted(snapshot, &[], &roster, engine).unwrap();
         let evidence = report.evidence.as_mut().unwrap();
@@ -786,7 +786,7 @@ mod tests {
             serde_json::to_value(&replay.snapshot).unwrap(),
             serde_json::to_value(report.analysis_input()).unwrap()
         );
-        let native = |s: &culprit_core::Snapshot| {
+        let native = |s: &culprit_core::SnapshotDraft| {
             s.queries().iter().find_map(|q| q.plan.as_ref().and_then(|p| p.raw.clone())).unwrap()
         };
         assert!(std::sync::Arc::ptr_eq(&native(&replay.snapshot), &native(collected)));

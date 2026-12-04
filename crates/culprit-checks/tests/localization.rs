@@ -1,4 +1,4 @@
-use culprit_core::{RefinementOutcome, Report, Snapshot, i18n};
+use culprit_core::{RefinementOutcome, Report, SnapshotDraft as Snapshot, i18n};
 use serde_json::{Value, json};
 
 /// Compare the decisions clients act on, retaining finding order (rank), evidence, measurements and executable SQL.

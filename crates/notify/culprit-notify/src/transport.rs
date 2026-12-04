@@ -1,7 +1,7 @@
 use async_trait::async_trait;
-use culprit_core::Secret;
-use culprit_core::error::{FailureClass, HttpFailure};
-use culprit_core::{Error, ErrorCode, Result, locate_error, t, telemetry::CollectionStop};
+use culprit_model::Secret;
+use culprit_model::error::{FailureClass, HttpFailure};
+use culprit_model::{Error, ErrorCode, Result, error_detail::CollectionStop, locate_error, t};
 use culprit_read::cancellation::CollectionCancellation;
 use std::{collections::VecDeque, io::Read, sync::Mutex};
 

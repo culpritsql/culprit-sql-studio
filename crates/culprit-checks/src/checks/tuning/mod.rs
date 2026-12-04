@@ -5,7 +5,8 @@ pub(crate) use crate::indexes::leading_index;
 pub(crate) use crate::support::*;
 pub(crate) use culprit_core::{
     Capability, Category, Check, CheckInfo, Confidence, Finding, Fix, ForcedPlan, IndexStat, Metric, NodeKind,
-    QueryRef, QueryStat, RecommendedIndex, Severity, Snapshot, SubjectKind, TuningRecommendation, Unit, format,
+    QueryRef, QueryStat, RecommendedIndex, Severity, SnapshotDraft as Snapshot, SubjectKind, TuningRecommendation,
+    Unit, format,
 };
 
 pub use crate::views::tuning::explain;

@@ -6,7 +6,7 @@ use ts_rs::TS;
 use crate::i18n::Message;
 
 use super::strip_asc_desc;
-use crate::model::{ColumnInfo, ForeignKey, IndexStat, Snapshot, TableStat};
+use crate::model::{ColumnInfo, ForeignKey, IndexStat, SnapshotDraft as Snapshot, TableStat};
 
 /// One SQL block or localized comment note in a rebuilt table DDL script.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]

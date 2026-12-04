@@ -1,5 +1,5 @@
 //! A native lock total is an observation, not a causal assignment to the statement's slow calls.
-use culprit_core::{QueryStat, Snapshot, WorkloadKind, telemetry::WaitClass};
+use culprit_core::{QueryStat, SnapshotDraft as Snapshot, WorkloadKind, telemetry::WaitClass};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum LockTotal {

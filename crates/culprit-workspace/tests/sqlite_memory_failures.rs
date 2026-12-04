@@ -1,5 +1,7 @@
 //! Native allocation codes survive the real application-log parser and existing pure diagnosis pipeline.
-use culprit_core::{Actionability, Capability, Report, Severity, Snapshot, SourceOutcome, SourceState, source_id};
+use culprit_core::{
+    Actionability, Capability, Report, Severity, SnapshotDraft as Snapshot, SourceOutcome, SourceState, source_id,
+};
 use serde_json::{Value, json};
 
 fn analyze_log(code: Value) -> Report {
@@ -36,7 +38,7 @@ fn analyze_log(code: Value) -> Report {
     }
     snapshot.sources.retain(|source| source.source != source_id::QUERY_LOG);
     snapshot.sources.push(SourceOutcome {
-        source: source_id::QUERY_LOG.into(),
+        source: culprit_core::coverage::SourceId::parse(source_id::QUERY_LOG).expect("a valid source identifier"),
         state: SourceState::Collected,
         reason: None,
     });

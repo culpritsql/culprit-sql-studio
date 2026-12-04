@@ -17,7 +17,7 @@ const FROM: &str = "2020-01-01T06:00:00Z";
 const UNTIL: &str = "2020-01-01T06:00:00.200000Z";
 struct Stream {
     native: Read,
-    profile: culprit_read::SourceProfileGuard,
+    profile: culprit_core::read_adapter::SourceProfileGuard,
     active: Arc<AtomicBool>,
     retire_after: Option<usize>,
     batches: VecDeque<Result<ReadBatch<Rec>>>,
@@ -158,7 +158,7 @@ async fn reader(
     let active = Arc::new(AtomicBool::new(true));
     let flag = active.clone();
     let admission = baseline_profile_expectation(request, &expected, move || flag.load(Ordering::Acquire));
-    let profile = culprit_read::SourceProfileGuard::new(request, &admission).unwrap();
+    let profile = culprit_core::read_adapter::SourceProfileGuard::new(request, &admission).unwrap();
     let connector = Arc::new(original.with_profile(profile.clone()));
     (
         MysqlSnapshotReader {

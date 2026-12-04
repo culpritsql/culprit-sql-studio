@@ -2,7 +2,7 @@
 //! headline sentence.
 
 use culprit_core::i18n::{Message, MessageValue};
-use culprit_core::{Category, CategoryCount, Finding, Severity, SeverityCount, Snapshot, Summary};
+use culprit_core::{Category, CategoryCount, Finding, Severity, SeverityCount, SnapshotDraft as Snapshot, Summary};
 
 use crate::support;
 
@@ -123,7 +123,8 @@ fn runs_said(snapshot: &Snapshot) -> Vec<culprit_core::RunsSaid> {
         .iter()
         .filter(|q| {
             w.cadence(q).is_burst()
-                || (w.measurement_hours() >= culprit_core::PER_DAY_MIN_HOURS && w.runs_per_day_of(q).is_none())
+                || (w.measurement_hours().is_some_and(|hours| hours >= culprit_core::PER_DAY_MIN_HOURS)
+                    && w.runs_per_day_of(q).is_none())
         })
         .map(|q| culprit_core::RunsSaid { query: q.id.clone(), runs: w.cost_of(q).runs })
         .collect()
@@ -160,10 +161,10 @@ mod window_tests {
         let mut snapshot = snapshot_with(culprit_core::engine_ids::MSSQL);
         let workload = snapshot.workload.as_mut().expect("fixture has a workload");
         workload.windowed = true;
-        workload.window_hours = 6.0;
+        workload.window_hours = Some(6.0);
         assert_eq!(
             {
-                let snapshot: &culprit_core::Snapshot = &snapshot;
+                let snapshot: &culprit_core::SnapshotDraft = &snapshot;
                 let roster =
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -182,10 +183,10 @@ mod window_tests {
         snapshot.options = Some(culprit_core::SnapshotOptions::default().with_window_minutes(360));
         let workload = snapshot.workload.as_mut().expect("fixture has a workload");
         workload.windowed = true;
-        workload.window_hours = 6.9;
+        workload.window_hours = Some(6.9);
         assert_eq!(
             {
-                let snapshot: &culprit_core::Snapshot = &snapshot;
+                let snapshot: &culprit_core::SnapshotDraft = &snapshot;
                 let roster =
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -195,10 +196,10 @@ mod window_tests {
             "Nothing stands out over the last 6 hours (Query Store keeps whole intervals, so this covers 7)."
         );
         // Rounding that doesn't show isn't mentioned.
-        snapshot.workload.as_mut().unwrap().window_hours = 6.3;
+        snapshot.workload.as_mut().unwrap().window_hours = Some(6.3);
         assert_eq!(
             {
-                let snapshot: &culprit_core::Snapshot = &snapshot;
+                let snapshot: &culprit_core::SnapshotDraft = &snapshot;
                 let roster =
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -208,10 +209,10 @@ mod window_tests {
             "Nothing stands out over the last 6 hours."
         );
         // Less data than asked for: what it covers.
-        snapshot.workload.as_mut().unwrap().window_hours = 2.0;
+        snapshot.workload.as_mut().unwrap().window_hours = Some(2.0);
         assert_eq!(
             {
-                let snapshot: &culprit_core::Snapshot = &snapshot;
+                let snapshot: &culprit_core::SnapshotDraft = &snapshot;
                 let roster =
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -240,7 +241,7 @@ mod window_tests {
             f.inactive = inactive;
             f
         };
-        let said = |findings: &[culprit_core::Finding]| { let snapshot: &culprit_core::Snapshot = &snapshot; let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap(); let owner = roster.require(&snapshot.server.engine).unwrap(); crate::summarize_in(snapshot, findings, culprit_core::EngineAccess::admitted(owner)) }.headline;
+        let said = |findings: &[culprit_core::Finding]| { let snapshot: &culprit_core::SnapshotDraft = &snapshot; let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap(); let owner = roster.require(&snapshot.server.engine).unwrap(); crate::summarize_in(snapshot, findings, culprit_core::EngineAccess::admitted(owner)) }.headline;
         let active = on("a", &[q(0)], false);
         let other = on("b", &[q(1)], false);
         let stopped = on("c", &[q(2)], true);
@@ -297,7 +298,7 @@ mod window_tests {
         cached.workload.as_mut().unwrap().hourly_time_ms = Some(1_000.0);
         assert_eq!(
             {
-                let snapshot: &culprit_core::Snapshot = &cached;
+                let snapshot: &culprit_core::SnapshotDraft = &cached;
                 let roster =
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -314,7 +315,7 @@ mod window_tests {
         none.workload = None;
         assert_eq!(
             {
-                let snapshot: &culprit_core::Snapshot = &none;
+                let snapshot: &culprit_core::SnapshotDraft = &none;
                 let roster =
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -325,7 +326,7 @@ mod window_tests {
         );
         assert_eq!(
             {
-                let snapshot: &culprit_core::Snapshot = &none;
+                let snapshot: &culprit_core::SnapshotDraft = &none;
                 let roster =
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -342,7 +343,7 @@ mod window_tests {
 
     #[test]
     fn index_usage_resolves_unqualified_plan_objects_against_catalog_indexes_unambiguously() {
-        let mut s: culprit_core::Snapshot =
+        let mut s: culprit_core::SnapshotDraft =
             serde_json::from_str(include_str!("../../../fixtures/postgres-demo.json")).unwrap();
         let target_idx = s.indexes.iter().find(|i| !i.is_primary_key).unwrap().clone();
         let q = &mut s.workload.as_mut().unwrap().queries[0];
@@ -358,7 +359,7 @@ mod window_tests {
         let q_id = q.id.clone();
 
         let summary = {
-            let snapshot: &culprit_core::Snapshot = &s;
+            let snapshot: &culprit_core::SnapshotDraft = &s;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();

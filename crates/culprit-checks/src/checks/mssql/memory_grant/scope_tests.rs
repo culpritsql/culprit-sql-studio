@@ -16,7 +16,7 @@ fn snapshot() -> Snapshot {
         mechanism: None,
         category: "Memory".into(),
         wait_type: None,
-        wait_ms: query.total_time_ms * 0.5,
+        wait_ms: Some(query.total_time_ms * 0.5),
         tasks: None,
     }];
     snapshot
@@ -204,7 +204,7 @@ fn no_current_pressure_assessment_is_inferred_from_complete_or_failed_cache_read
     source.reason = None;
     assert!(matches!(
         {
-            let snapshot: &culprit_core::Snapshot = &snapshot;
+            let snapshot: &culprit_core::SnapshotDraft = &snapshot;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -215,7 +215,7 @@ fn no_current_pressure_assessment_is_inferred_from_complete_or_failed_cache_read
     snapshot.pressure.as_mut().unwrap().grants.clear();
     assert!(matches!(
         {
-            let snapshot: &culprit_core::Snapshot = &snapshot;
+            let snapshot: &culprit_core::SnapshotDraft = &snapshot;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -227,6 +227,6 @@ fn no_current_pressure_assessment_is_inferred_from_complete_or_failed_cache_read
     source.state = culprit_core::SourceState::Unavailable;
     source.reason = Some("Original cache source was denied".into());
     assert!(
-        matches!({ let snapshot: &culprit_core::Snapshot = &snapshot; let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap(); let owner = roster.require(&snapshot.server.engine).unwrap(); culprit_core::Check::evidence_in(&MemoryGrantCheck, snapshot, culprit_core::EngineAccess::admitted(owner)) }, culprit_core::CheckEvidence::Unavailable(reason) if reason == "Original cache source was denied")
+        matches!({ let snapshot: &culprit_core::SnapshotDraft = &snapshot; let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap(); let owner = roster.require(&snapshot.server.engine).unwrap(); culprit_core::Check::evidence_in(&MemoryGrantCheck, snapshot, culprit_core::EngineAccess::admitted(owner)) }, culprit_core::CheckEvidence::Unavailable(reason) if reason == "Original cache source was denied")
     );
 }

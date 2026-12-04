@@ -226,7 +226,8 @@ fn record_posture_collected(snapshot: &mut Snapshot) {
         existing.reason = None;
     } else {
         snapshot.sources.push(SourceOutcome {
-            source: culprit_core::POSTURE_SOURCE.into(),
+            source: culprit_core::coverage::SourceId::parse(culprit_core::POSTURE_SOURCE)
+                .expect("a valid source identifier"),
             state: SourceState::Collected,
             reason: None,
         });

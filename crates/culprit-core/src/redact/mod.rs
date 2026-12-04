@@ -6,7 +6,7 @@
 
 use crate::dialect::GrammarProfile;
 use crate::finding::Finding;
-use crate::model::Snapshot;
+use crate::model::SnapshotDraft as Snapshot;
 
 pub(crate) mod clickhouse;
 mod connection_outcomes;
@@ -20,6 +20,7 @@ pub(crate) mod postgres;
 mod replication;
 mod resource_counters;
 mod resources;
+mod sensitive;
 mod sql;
 pub(crate) mod sqlite;
 mod statement_work;
@@ -30,6 +31,7 @@ pub use plan::is_showplan_xml_document;
 pub(crate) use plan::redact_mssql_parameter_context;
 pub(crate) use plan::redact_native_for_profile;
 pub use plan::{redact_native_in, redact_parameter_context_in, redact_plan_in};
+pub use sensitive::shared_sensitive_label;
 pub use sql::{redact_prose_for_grammar, strip_database};
 pub use sql::{
     redact_prose_in_mode_for_grammar, redact_sql_for_grammar, redact_sql_in_mode_for_grammar,
@@ -41,6 +43,7 @@ pub(crate) enum FactShareDisposition {
     DropAndRecordUnavailable { order: u8, source: &'static str, message: crate::i18n::Message },
 }
 
+/// Mask a string on the pre-token wire. A masked string here is never an admitted identity token.
 pub(crate) fn opaque(value: &str) -> String {
     use sha2::{Digest, Sha256};
     // Preserve our own tokens when a shared artifact is read again.
@@ -50,6 +53,10 @@ pub(crate) fn opaque(value: &str) -> String {
         let digest: String = Sha256::digest(value.as_bytes()).iter().map(|byte| format!("{byte:02x}")).collect();
         format!("redacted-{digest}")
     }
+}
+
+fn stamped_name(token: Option<&culprit_model::RedactionToken>) -> String {
+    token.map_or_else(|| "[redacted]".to_owned(), |token| token.as_str().to_owned())
 }
 
 /// Physical paths are not public finding identifiers. Logical catalog names remain recognizable.
@@ -668,12 +675,12 @@ fn redact_snapshot_with<E>(
         if let Some(transaction) = &mut p.oldest_transaction {
             transaction.program = None;
         }
-        if let Some(retention) = &mut p.retention {
+        if let Some(retention) = &mut p.native.retention {
             for holder in &mut retention.holders {
                 holder.redact_context();
             }
         }
-        if let Some(grants) = &mut p.request_memory {
+        if let Some(grants) = &mut p.native.request_memory {
             redact_read_context(&mut grants.context);
             for grant in &mut grants.observations {
                 if let Some(request) = &mut grant.request {
@@ -682,7 +689,7 @@ fn redact_snapshot_with<E>(
                 }
             }
         }
-        for read in &mut p.grants {
+        for read in &mut p.native.grants {
             redact_target(&mut read.description.target);
             redact_partition(&mut read.description.partition);
             read.capture.observation_id = opaque(&read.capture.observation_id);
@@ -695,7 +702,7 @@ fn redact_snapshot_with<E>(
             }
         }
         for file in &mut p.files {
-            file.name = shareable_name(&file.name);
+            file.name = stamped_name(file.name_token.as_ref());
         }
         for replica in &mut p.replicas {
             replica.error = replica.error.as_deref().map(|e| {
@@ -703,7 +710,7 @@ fn redact_snapshot_with<E>(
             });
         }
         // A failed re-key cannot leave a raw native identity in the shared snapshot.
-        p.replication = p.replication.take().and_then(|read| replication::redact(read).ok());
+        p.native.replication = p.native.replication.take().and_then(|read| replication::redact(read).ok());
     }
     for space in s.spaces_mut() {
         space.origin = None;
@@ -851,6 +858,9 @@ fn redact_finding_with_grammars(
     f.facts.statement = None;
     // A standalone finding has no shared snapshot against which to rebuild its private read/row reference.
     f.facts.statement_grant = None;
+    for file in &mut f.facts.storage_files {
+        file.name = stamped_name(file.name_token.as_ref());
+    }
     f.title = prose(&f.title);
     f.summary = prose(&f.summary);
     f.caveats = f.caveats.iter().map(|c| prose(c)).collect();
@@ -899,7 +909,8 @@ mod tests;
 #[cfg(test)]
 #[test]
 fn admitted_snapshot_redaction_matches_saved_snapshot_redaction() {
-    let snapshot: crate::Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mysql-demo.json")).unwrap();
+    let snapshot: crate::SnapshotDraft =
+        serde_json::from_str(include_str!("../../../../fixtures/mysql-demo.json")).unwrap();
     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
     let admitted = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
     assert_eq!(

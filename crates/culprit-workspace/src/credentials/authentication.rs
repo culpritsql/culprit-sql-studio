@@ -1,5 +1,8 @@
 //! Provider selection and lifecycle dispatch; no native token, tenant or sign-in policy lives here.
-use culprit_auth::{AuthenticationService, DatabaseAuthentication, DatabaseCredential, SecretStore, SignInHandler};
+use culprit_auth::{
+    AuthenticationInput, AuthenticationOptions, AuthenticationService, DatabaseAuthentication, DatabaseCredential,
+    DatabaseTokenRequest, SecretStore, SignInHandler,
+};
 use culprit_core::{AuthKind, ConnectionSpec, Error, ErrorCode, ResolvedConnection, Result, t};
 use std::sync::Arc;
 
@@ -55,6 +58,15 @@ impl AuthenticationRegistry {
             .ok_or_else(|| Error::new(ErrorCode::Unsupported, t!("engine.credentials.auth_unavailable")))
     }
 
+    pub(crate) fn sign_out_connections(
+        &self,
+        connections: &[ConnectionSpec],
+        secrets: &dyn SecretStore,
+    ) -> Result<usize> {
+        let options: Vec<_> = connections.iter().map(options_for).collect();
+        self.sign_out(&options, secrets)
+    }
+
     pub(crate) async fn credential_in(
         &self,
         connection: ResolvedConnection<'_>,
@@ -65,7 +77,25 @@ impl AuthenticationRegistry {
             AuthenticationAdapter::Azure(provider) => provider.credential_in(connection, secrets).await,
             #[cfg(feature = "auth-aws")]
             AuthenticationAdapter::Aws(provider) => provider.credential_in(connection).await,
-            AuthenticationAdapter::Extension(provider) => provider.credential(connection, secrets).await,
+            AuthenticationAdapter::Extension(provider) => {
+                let spec = connection.wire();
+                provider
+                    .credential(
+                        AuthenticationInput {
+                            request: DatabaseTokenRequest {
+                                engine: connection.engine(),
+                                host: &spec.host,
+                                port: spec.port,
+                                username: spec.user.as_deref(),
+                                region: spec.option("region"),
+                            },
+                            kind: spec.auth,
+                            options: options_for(spec),
+                        },
+                        secrets,
+                    )
+                    .await
+            }
         }
     }
 }
@@ -74,10 +104,10 @@ impl AuthenticationRegistry {
 impl AuthenticationService for AuthenticationRegistry {
     async fn credential(
         &self,
-        connection: ResolvedConnection<'_>,
+        input: AuthenticationInput<'_>,
         secrets: &dyn SecretStore,
     ) -> Result<DatabaseCredential> {
-        self.credential_in(connection, secrets).await
+        self.select(input.kind)?.adapter().credential(input, secrets).await
     }
     fn set_sign_in_handler(&self, handler: Option<SignInHandler>) {
         for provider in &self.0 {
@@ -89,10 +119,10 @@ impl AuthenticationService for AuthenticationRegistry {
             provider.adapter().cancel_sign_in();
         }
     }
-    fn sign_out(&self, connections: &[ConnectionSpec], secrets: &dyn SecretStore) -> Result<usize> {
+    fn sign_out(&self, options: &[AuthenticationOptions<'_>], secrets: &dyn SecretStore) -> Result<usize> {
         let mut removed = 0;
         for provider in &self.0 {
-            removed += provider.adapter().sign_out(connections, secrets)?;
+            removed += provider.adapter().sign_out(options, secrets)?;
         }
         Ok(removed)
     }
@@ -100,3 +130,11 @@ impl AuthenticationService for AuthenticationRegistry {
 
 #[cfg(test)]
 mod tests;
+
+fn options_for(spec: &ConnectionSpec) -> AuthenticationOptions<'_> {
+    AuthenticationOptions {
+        tenant: spec.option("entra-tenant"),
+        client_id: spec.option("entra-client-id"),
+        login: spec.option("entra-login"),
+    }
+}

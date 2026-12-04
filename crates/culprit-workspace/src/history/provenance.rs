@@ -2,7 +2,8 @@ use std::path::Path;
 
 use culprit_core::changes::epoch;
 use culprit_core::{
-    Capability, ChangeEvent, EventAction, EventKind, EventSource, IndexStat, MissingCapability, SizeBaseline, Snapshot,
+    Capability, ChangeEvent, EventAction, EventKind, EventSource, IndexStat, MissingCapability, SizeBaseline,
+    SnapshotDraft as Snapshot,
 };
 
 use super::{MAX_BACKFILL, SAME_TIME, events_traced, is_usage_reset, same_database};
@@ -47,7 +48,7 @@ fn date_new_indexes_for(
         .find(|s| same_database(s, snapshot) && epoch(&s.taken_at).is_some_and(|t| t < now));
     let first_scan = first.as_ref().and_then(|s| epoch(&s.taken_at));
     if let Some(first) = first {
-        let reference = culprit_core::ScanReference::of(&first);
+        let reference = culprit_core::ScanReference::from(&first);
         if !inputs.contains(&reference) {
             inputs.push(reference);
         }
@@ -120,7 +121,7 @@ fn userstat_since(
         if !same_database(&s, current) || epoch(&s.taken_at).is_none_or(|t| t >= now) {
             break;
         }
-        inputs.push(culprit_core::ScanReference::of(&s));
+        inputs.push(culprit_core::ScanReference::from(&s));
         if !usage_from_userstat(&s, product) {
             break;
         }

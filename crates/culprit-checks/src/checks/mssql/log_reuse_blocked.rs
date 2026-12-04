@@ -12,7 +12,7 @@ const LOG_REUSE_HIGH_PERCENT: u32 = 85;
 
 pub fn log_reuse_blocked_info() -> CheckInfo {
     CheckInfo {
-        id: "log-reuse-blocked".into(),
+        id: culprit_core::CheckId::parse("log-reuse-blocked").expect("declared check ID"),
         title: t!("check.log_reuse_blocked.info.title"),
         category: Category::Configuration,
         engines: vec![culprit_core::engine_ids::MSSQL],
@@ -243,7 +243,7 @@ mod tests {
         ] {
             let snap = log_snapshot(900.0, 1000.0, false, Some(reason));
             let findings = {
-                let snapshot: &culprit_core::Snapshot = &snap;
+                let snapshot: &culprit_core::SnapshotDraft = &snap;
                 let roster =
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();

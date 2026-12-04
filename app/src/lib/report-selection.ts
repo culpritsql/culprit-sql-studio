@@ -15,9 +15,9 @@ export function populationKey(population: NativeIdentity | null): string {
 
 /** Actual workload identity may be known on a default scan; it never changes which saved view was requested. */
 export function reportMatchesSelection(report: Report, selection: ReportSelection): boolean {
-  const options = report.snapshot.options;
+  const options = report.snapshot.scan_request;
   if (options?.window_minutes !== selection.windowMinutes
-    || !samePopulation(options?.workload_population ?? null, selection.population)) return false;
+    || !samePopulation(report.snapshot.native_workload_selector ?? null, selection.population)) return false;
   const actual = report.snapshot.workload?.population;
   return selection.population === null || report.snapshot.workload == null
     || (actual != null && samePopulation(actual, selection.population));

@@ -3,7 +3,7 @@
 //! locales/en.json.
 
 use crate::pins::{fixture, info, pin, pin_text, run, set};
-use culprit_core::{PlanCacheUse, Platform, QueryFamily, Snapshot};
+use culprit_core::{PlanCacheUse, Platform, QueryFamily, SnapshotDraft as Snapshot};
 
 fn family(sample: &str, variants: f64, ids: &[&str]) -> QueryFamily {
     QueryFamily {

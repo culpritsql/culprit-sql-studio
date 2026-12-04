@@ -4,7 +4,7 @@ use crate::{
     value::Rec,
 };
 use culprit_core::{
-    Coverage, Pressure, Replica, ReplicaCondition, ReplicaRole, Result, Snapshot,
+    Coverage, Pressure, Replica, ReplicaCondition, ReplicaRole, Result, SnapshotDraft as Snapshot,
     telemetry::{AvailabilityReplicaSample, CollectionStop, GeoReplicationSample, ReplicationFact, canonical_time},
 };
 use std::collections::BTreeSet;

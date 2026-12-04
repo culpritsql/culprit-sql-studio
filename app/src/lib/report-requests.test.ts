@@ -214,7 +214,7 @@ test("Verification opens its exact report reference and atomically adopts its ac
   await h.requests.showVerified({ name: "a", windowMinutes: 60, population: null }, "before", "verified");
   equal(h.visible(), ["verified", false, null], "The exact verified report was not shown");
   equal([h.read().workloadPopulation, h.read().windowMinutes, exactReads], [population, 60, ["a:verified"]], "The actual verified scope or immutable reference was replaced");
-  equal(before.snapshot.options?.workload_population, undefined, "Adoption mutated the original default snapshot");
+  equal(before.snapshot.native_workload_selector, undefined, "Adoption mutated the original default snapshot");
 
   for (const wrong of [report("newer latest", 60, population), report("verified", 360, population), report("verified", 60, { id: "18", qualifiers: {} })]) {
     const invalid = harness(async () => ({ latestReport: async () => null, scan: async () => report("wrong"), reportAt: async () => wrong }));

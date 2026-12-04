@@ -1,7 +1,7 @@
 pub(crate) use crate::support::*;
 pub(crate) use culprit_core::{
     Capability, Category, Check, CheckInfo, Confidence, EngineId, Finding, Fix, IndexStat, Metric, MissingIndex,
-    NodeKind, QueryStat, Severity, Snapshot, SubjectKind, Unit, format, t,
+    NodeKind, QueryStat, Severity, SnapshotDraft as Snapshot, SubjectKind, Unit, format, t,
 };
 
 mod duplicate_index;

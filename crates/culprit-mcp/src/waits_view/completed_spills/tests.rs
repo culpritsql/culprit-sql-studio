@@ -265,7 +265,7 @@ fn a_source_only_gap_is_explicit_and_does_not_render_private_reason_text() {
     let mut data = data(0);
     culprit_core::facts::mssql::set_cached_runtime(&mut data.snapshot, None);
     data.snapshot.sources = vec![SourceOutcome {
-        source: CACHED_RUNTIME_READ_SOURCE.into(),
+        source: culprit_core::coverage::SourceId::parse(CACHED_RUNTIME_READ_SOURCE).expect("a valid source identifier"),
         state: SourceState::Unavailable,
         reason: Some(culprit_core::LocalizedText::raw("private-permission-query-canary")),
     }];

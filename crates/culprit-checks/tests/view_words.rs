@@ -2,7 +2,7 @@
 //! invariants compare) don't reach. Their words come from the language catalog (locales/en.json); these tests hold the
 //! English to what the views said when they wrote it in code.
 
-use culprit_core::{Drift, IndexAdvice, IndexStat, MissingIndex, PlanNode, Report, Snapshot};
+use culprit_core::{Drift, IndexAdvice, IndexStat, MissingIndex, PlanNode, Report, SnapshotDraft as Snapshot};
 
 #[test]
 fn drift_and_history_detect_a_changed_index_operator_class() {
@@ -50,7 +50,7 @@ fn drift_and_history_detect_a_changed_index_operator_class() {
     assert_eq!(changed.b.as_deref(), Some("(status text_pattern_ops)"));
 
     let events = {
-        let snapshot: &culprit_core::Snapshot = &after;
+        let snapshot: &culprit_core::SnapshotDraft = &after;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_checks::history_diff::diff_in(

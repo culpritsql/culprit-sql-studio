@@ -1,8 +1,6 @@
 //! Shared policy for manual scans and Live observations, independent of native drivers.
-use culprit_core::{
-    limits::{MAX_RESULT_BYTES, MAX_RESULT_ROWS, OBSERVE_TIMEOUT},
-    telemetry::CollectionBudget,
-};
+use culprit_model::limits::{MAX_RESULT_BYTES, MAX_RESULT_ROWS, OBSERVE_TIMEOUT};
+use culprit_protocol::CollectionBudget;
 use std::time::Duration;
 
 const QUERY_ALLOWANCE: u32 = 512;

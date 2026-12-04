@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 
 use clap::Args;
 use culprit_core::{
-    Error, FileIo, Pressure, Replica, ReplicaRole, Result, Signal, SignalScope, SignalStatus, SignalUnit, Snapshot,
-    WaitSample, WaitsReport, format, t,
+    Error, FileIo, Pressure, Replica, ReplicaRole, Result, Signal, SignalScope, SignalStatus, SignalUnit,
+    SnapshotDraft as Snapshot, WaitSample, WaitsReport, format, t,
 };
 use culprit_workspace::Workspace;
 use serde_json::json;

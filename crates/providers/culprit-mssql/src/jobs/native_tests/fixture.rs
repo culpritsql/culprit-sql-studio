@@ -19,7 +19,7 @@ pub(super) struct AgentJob<'a> {
 }
 impl<'a> AgentJob<'a> {
     pub fn new(fixture: &'a OwnedSourceFixture) -> Result<Self> {
-        let identity = culprit_read::admission::observation_identity()?;
+        let identity = culprit_admission::observation_identity()?;
         let owner = std::env::var("CULPRIT_SMOKE_OWNER").map_err(|_| invalid_data())?;
         // OwnedSourceFixture has already checked the full nonce against the native machine/database.
         let name = format!("culprit_agent_{owner}_{}", &digest(identity.observation_id.as_bytes())[..16]);

@@ -121,7 +121,7 @@ pub(super) fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
     }
 }
 pub(super) struct ChangeCaptureSource<R: NativeRead = ReadSession> {
-    inner: culprit_read::FrozenSource<ChangeCaptureReader<R>>,
+    inner: culprit_core::read_adapter::FrozenSource<ChangeCaptureReader<R>>,
 }
 struct ChangeCaptureReader<R: NativeRead> {
     io: R,
@@ -144,7 +144,7 @@ impl<R: NativeRead> ChangeCaptureSource<R> {
         request.budget = bounded_budget(&request.budget);
         request.budget.validate()?;
         Ok(Self {
-            inner: culprit_read::FrozenSource::new(
+            inner: culprit_core::read_adapter::FrozenSource::new(
                 ChangeCaptureReader { io, host, port, context: None, family },
                 &request,
             )?,
@@ -162,8 +162,8 @@ impl<R: NativeRead> ChangeCaptureReader<R> {
     }
 }
 #[async_trait::async_trait]
-impl<R: NativeRead> culprit_read::ObservationReader for ChangeCaptureReader<R> {
-    async fn observe(&mut self, request: &CollectionRequest) -> Result<culprit_read::FrozenObservation> {
+impl<R: NativeRead> culprit_core::read_adapter::ObservationReader for ChangeCaptureReader<R> {
+    async fn observe(&mut self, request: &CollectionRequest) -> Result<culprit_core::read_adapter::FrozenObservation> {
         let context = Context::read(&mut self.io, &self.host, self.port).await?;
         require_owner(&context)?;
         let mut points = Vec::new();
@@ -244,7 +244,7 @@ impl<R: NativeRead> culprit_read::ObservationReader for ChangeCaptureReader<R> {
             }),
         };
         self.context = Some(context);
-        Ok(culprit_read::FrozenObservation { description, records })
+        Ok(culprit_core::read_adapter::FrozenObservation { description, records })
     }
     async fn verify(&mut self, description: &CollectionDescription) -> Result<bool> {
         let original = self.context.as_ref().ok_or_else(invalid_data)?;

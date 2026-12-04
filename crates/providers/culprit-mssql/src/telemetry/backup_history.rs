@@ -30,7 +30,7 @@ pub(super) fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
     }
 }
 pub(super) struct BackupHistorySource<R: NativeRead = ReadSession> {
-    inner: culprit_read::FrozenSource<BackupHistoryReader<R>>,
+    inner: culprit_core::read_adapter::FrozenSource<BackupHistoryReader<R>>,
 }
 struct BackupHistoryReader<R: NativeRead> {
     io: R,
@@ -55,7 +55,7 @@ impl<R: NativeRead> BackupHistorySource<R> {
         request.budget = bounded_budget(&request.budget);
         request.budget.validate()?;
         let reader = BackupHistoryReader { io, host, port, original: None };
-        Ok(Self { inner: culprit_read::FrozenSource::new(reader, &request)? })
+        Ok(Self { inner: culprit_core::read_adapter::FrozenSource::new(reader, &request)? })
     }
 }
 impl<R: NativeRead> BackupHistoryReader<R> {
@@ -77,8 +77,8 @@ impl<R: NativeRead> BackupHistoryReader<R> {
     }
 }
 #[async_trait::async_trait]
-impl<R: NativeRead> culprit_read::ObservationReader for BackupHistoryReader<R> {
-    async fn observe(&mut self, request: &CollectionRequest) -> Result<culprit_read::FrozenObservation> {
+impl<R: NativeRead> culprit_core::read_adapter::ObservationReader for BackupHistoryReader<R> {
+    async fn observe(&mut self, request: &CollectionRequest) -> Result<culprit_core::read_adapter::FrozenObservation> {
         let authority = Authority::read(&mut self.io, &self.host, self.port).await?;
         let before = backup_history::metadata(&mut self.io, &authority).await?;
         let initial = before.witness(&authority, authority.at(), &before.observed_at)?;
@@ -146,7 +146,7 @@ impl<R: NativeRead> culprit_read::ObservationReader for BackupHistoryReader<R> {
         };
         backup_history_context(&description)?;
         self.original = Some((authority, completed));
-        Ok(culprit_read::FrozenObservation { description, records })
+        Ok(culprit_core::read_adapter::FrozenObservation { description, records })
     }
     async fn verify(&mut self, description: &CollectionDescription) -> Result<bool> {
         let (original, witness) = self.original.as_ref().ok_or_else(invalid_data)?;

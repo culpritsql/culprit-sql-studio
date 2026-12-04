@@ -7,7 +7,7 @@ use culprit_core::t;
 
 pub fn query_family_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
-        id: "query-family".into(),
+        id: culprit_core::CheckId::parse("query-family").expect("declared check ID"),
         title: t!("check.query_family.info.title"),
         category: Category::Queries,
         engines: engines.where_supported(|s| s.untrusted_or_query_family),

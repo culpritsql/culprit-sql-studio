@@ -537,7 +537,7 @@ mod tests {
     use crate::model::TimelineSource;
 
     fn stats(runs: f64, mean: f64) -> PeriodStats {
-        PeriodStats::new(runs, runs * mean)
+        PeriodStats::measured(runs, runs * mean)
     }
 
     fn changes(queries: Vec<QueryPeriods>) -> Changes {

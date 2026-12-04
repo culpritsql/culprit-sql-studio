@@ -3,8 +3,8 @@
 use std::sync::Arc;
 
 use culprit_core::{
-    Capability, Category, Check, CheckInfo, Confidence, Finding, Fix, Impact, Metric, Severity, Snapshot, Subject,
-    SubjectKind, Unit,
+    Capability, Category, Check, CheckInfo, Confidence, Finding, Fix, Impact, Metric, Severity,
+    SnapshotDraft as Snapshot, Subject, SubjectKind, Unit,
 };
 
 struct BigTables;
@@ -12,7 +12,7 @@ struct BigTables;
 impl Check for BigTables {
     fn info_in(&self, _engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
         CheckInfo {
-            id: "acme.big-table".into(),
+            id: culprit_core::CheckId::parse("acme.big-table").expect("declared check ID"),
             title: "Tables over a million rows".into(),
             category: Category::Maintenance,
             engines: vec![culprit_core::engine_ids::POSTGRES, culprit_core::engine_ids::MSSQL],
@@ -61,7 +61,7 @@ struct NeedsQueryStore;
 impl Check for NeedsQueryStore {
     fn info_in(&self, _engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
         CheckInfo {
-            id: "acme.qs-only".into(),
+            id: culprit_core::CheckId::parse("acme.qs-only").expect("declared check ID"),
             title: "Something only Query Store can answer".into(),
             category: Category::Queries,
             engines: vec![culprit_core::engine_ids::POSTGRES],
@@ -109,7 +109,7 @@ fn a_plugged_in_check_cannot_replace_a_built_in_id() {
     impl Check for Impostor {
         fn info_in(&self, _engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
             CheckInfo {
-                id: "unused-index".into(),
+                id: culprit_core::CheckId::parse("unused-index").expect("declared check ID"),
                 title: "Impostor".into(),
                 category: Category::Indexes,
                 engines: vec![culprit_core::engine_ids::POSTGRES],
@@ -198,7 +198,7 @@ fn plugin_checks_preserve_version_and_do_not_suppress_heavy_query_without_explic
     impl Check for ObservationalQueryPolicy {
         fn info_in(&self, _engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
             CheckInfo {
-                id: "acme.query-tag-audit".into(),
+                id: culprit_core::CheckId::parse("acme.query-tag-audit").expect("declared check ID"),
                 title: "Queries missing caller tags".into(),
                 category: Category::Queries,
                 engines: vec![culprit_core::engine_ids::POSTGRES],

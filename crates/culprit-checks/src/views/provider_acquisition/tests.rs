@@ -84,16 +84,16 @@ fn malformed_or_edited_reader_metadata_is_unavailable_instead_of_a_healthy_empty
 #[test]
 fn saved_current_observation_rereads_without_credentials_and_sharing_withdraws_it_indivisibly() {
     let raw = summary(false, true);
-    let mut snapshot: culprit_core::Snapshot =
+    let mut snapshot: culprit_core::SnapshotDraft =
         serde_json::from_str(include_str!("../../../../../fixtures/postgres-demo.json")).unwrap();
     snapshot.set_provider_acquisition(Some(Box::new(RecordedProviderAcquisition::Available {
         summary: Box::new(raw.clone()),
     })));
-    let decoded: culprit_core::Snapshot = serde_json::from_slice(&serde_json::to_vec(&snapshot).unwrap()).unwrap();
+    let decoded: culprit_core::SnapshotDraft = serde_json::from_slice(&serde_json::to_vec(&snapshot).unwrap()).unwrap();
     let report = explain_snapshot(&decoded).unwrap();
     assert!(matches!(*report, ProviderAcquisitionReport::Available { .. }));
     let shared = {
-        let snapshot: &culprit_core::Snapshot = &decoded;
+        let snapshot: &culprit_core::SnapshotDraft = &decoded;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         culprit_core::redact::redact_snapshot_in(&culprit_core::ResolvedSnapshot::resolve(snapshot, &roster).unwrap())
             .unwrap()
@@ -106,7 +106,7 @@ fn saved_current_observation_rereads_without_credentials_and_sharing_withdraws_i
 
 #[test]
 fn saved_current_acquisition_rejects_a_foreign_logical_route_kind_or_provider_without_native_rebinding() {
-    let mut snapshot: culprit_core::Snapshot =
+    let mut snapshot: culprit_core::SnapshotDraft =
         serde_json::from_str(include_str!("../../../../../fixtures/postgres-demo.json")).unwrap();
     let raw = summary(false, true);
     for change in 0..3 {

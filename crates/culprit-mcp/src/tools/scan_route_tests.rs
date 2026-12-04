@@ -1,6 +1,8 @@
 //! The MCP scan publishes only the saved route granted at dispatch or its own committed query-log successor.
 use super::*;
-use culprit_core::{AuthKind, ExplainMode, LiveState, Plan, Provider, ResultSet, ServerInfo, Snapshot};
+use culprit_core::{
+    AuthKind, ExplainMode, LiveState, Plan, Provider, ResultSet, ServerInfo, SnapshotDraft as Snapshot,
+};
 use culprit_workspace::{NewConnection, ProviderConstructionPolicy, ProviderRegistration, Workspace};
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -264,7 +266,7 @@ async fn verify_publishes_only_the_exact_successor_that_linked_its_query_log() {
 
 #[tokio::test]
 async fn scan_and_verify_publish_setup_errors_after_linking_their_log() {
-    use culprit_admission::admission::{SourceAdmission, observation_identity};
+    use culprit_admission::{SourceAdmission, observation_identity};
     use culprit_core::telemetry::{CollectionStop, SourceAdmissionRoute};
 
     for tool in ["scan", "verify"] {

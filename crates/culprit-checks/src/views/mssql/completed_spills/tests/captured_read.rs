@@ -80,7 +80,7 @@ fn canonical_changed_bytes_and_foreign_source_namespace_cannot_reuse_a_captured_
 fn a_valid_independent_captured_read_cannot_borrow_an_enclosing_scans_known_namespace() {
     let input = Evidence::runtime(Some("17"));
     let CollectionTarget::Database(database) = &input.source.target else { panic!() };
-    let mut snapshot: culprit_core::Snapshot =
+    let mut snapshot: culprit_core::SnapshotDraft =
         serde_json::from_str(include_str!("../../../../../../../fixtures/mssql-demo.json")).unwrap();
     snapshot.server.engine = database.engine.clone();
     snapshot.server.database = database.database.clone();

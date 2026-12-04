@@ -4,7 +4,7 @@ use culprit_core::{
     Result, SourceState, format, locate_error, t, telemetry::ConfiguredLogRateRead,
 };
 
-pub fn explain_snapshot(snapshot: &culprit_core::Snapshot) -> Result<Option<ConfiguredLogRateReport>> {
+pub fn explain_snapshot(snapshot: &culprit_core::SnapshotDraft) -> Result<Option<ConfiguredLogRateReport>> {
     let Some(read) = snapshot.pressure.as_ref().and_then(|pressure| pressure.configured_log_rates.as_deref()) else {
         return Ok(None);
     };

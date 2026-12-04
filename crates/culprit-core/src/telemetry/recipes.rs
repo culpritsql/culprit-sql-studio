@@ -19,24 +19,6 @@ pub fn recipe_catalog_is_valid(recipes: &[RecipeDescriptor]) -> bool {
         })
 }
 
-impl CollectionBudget {
-    /// Native profile envelopes and caller limits both apply; intersect every independently enforced dimension.
-    pub fn intersection(&self, other: &Self) -> Self {
-        Self {
-            page_rows: self.page_rows.min(other.page_rows),
-            max_snapshot_rows: self.max_snapshot_rows.min(other.max_snapshot_rows),
-            page_bytes: self.page_bytes.min(other.page_bytes),
-            total_bytes: self.total_bytes.min(other.total_bytes),
-            max_sql_bytes: self.max_sql_bytes.min(other.max_sql_bytes),
-            max_plan_bytes: self.max_plan_bytes.min(other.max_plan_bytes),
-            max_pages: self.max_pages.min(other.max_pages),
-            max_queries: self.max_queries.min(other.max_queries),
-            statement_timeout_ms: self.statement_timeout_ms.min(other.statement_timeout_ms),
-            total_timeout_ms: self.total_timeout_ms.min(other.total_timeout_ms),
-        }
-    }
-}
-
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]

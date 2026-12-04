@@ -5,7 +5,7 @@ use crate::native::{
     local_context::{self, Context},
 };
 use crate::read::NativeRead;
-use culprit_read::{FrozenObservation, FrozenSource, ObservationReader};
+use culprit_core::read_adapter::{FrozenObservation, FrozenSource, ObservationReader};
 use std::collections::BTreeSet;
 
 const SOURCE: &str = "postgres-blocking";
@@ -39,12 +39,12 @@ pub(super) fn profile_source(
     if bounded_budget(&request.budget) != request.budget {
         return Err(native::invalid());
     }
-    open(connector, request, Some(culprit_read::SourceProfileGuard::new(request, admission)?))
+    open(connector, request, Some(culprit_core::read_adapter::SourceProfileGuard::new(request, admission)?))
 }
 fn open(
     connector: Connector,
     request: &CollectionRequest,
-    profile: Option<culprit_read::SourceProfileGuard>,
+    profile: Option<culprit_core::read_adapter::SourceProfileGuard>,
 ) -> Result<Box<dyn TelemetrySource>> {
     request.validate()?;
     request.subject.require_database()?;
@@ -78,7 +78,7 @@ struct Reader<R = ReadSession> {
     host: String,
     port: u16,
     verified: Option<CollectionDescription>,
-    profile: Option<culprit_read::SourceProfileGuard>,
+    profile: Option<culprit_core::read_adapter::SourceProfileGuard>,
 }
 
 #[async_trait::async_trait]
@@ -121,7 +121,7 @@ async fn capture_with_profile<R: NativeRead>(
     host: &str,
     port: u16,
     request: &CollectionRequest,
-    profile: Option<&culprit_read::SourceProfileGuard>,
+    profile: Option<&culprit_core::read_adapter::SourceProfileGuard>,
     grammar: &culprit_core::dialect::GrammarProfile,
 ) -> Result<FrozenObservation> {
     if let Some(profile) = profile {

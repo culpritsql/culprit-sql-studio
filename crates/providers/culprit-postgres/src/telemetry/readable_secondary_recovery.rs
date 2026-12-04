@@ -5,7 +5,7 @@ use crate::native::{
     local_context::{self, Context, SameConnection},
 };
 use crate::read::QueryRead;
-use culprit_read::{FrozenObservation, FrozenSource, ObservationReader, SourceProfileGuard};
+use culprit_core::read_adapter::{FrozenObservation, FrozenSource, ObservationReader, SourceProfileGuard};
 const MAX_QUERIES: u32 = 9; // metadata/member2 + actor1 + endpoint2 + actor1 + final metadata/member2 + SET1
 const STATEMENT_TIMEOUT_MS: u32 = 1000;
 const TOTAL_TIMEOUT_MS: u32 = 5000;

@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 
 pub fn slow_storage_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
-        id: "slow-storage".into(),
+        id: culprit_core::CheckId::parse("slow-storage").expect("declared check ID"),
         title: t!("check.slow_storage.info.title"),
         category: Category::Configuration,
         engines: engines.where_supported(|_| true),
@@ -263,7 +263,11 @@ fn slow_files(snapshot: &Snapshot, access: EngineAccess) -> Vec<SlowFiles> {
                 Operation::Write
             };
             let references: Vec<_> = g.files.iter().map(|file| file.reference()).collect();
-            let mut keys = references.iter().map(FileReference::key).collect::<culprit_core::Result<Vec<_>>>().ok()?;
+            let mut keys = references
+                .iter()
+                .map(culprit_core::signals::file_reference_key)
+                .collect::<culprit_core::Result<Vec<_>>>()
+                .ok()?;
             keys.sort();
             let key = culprit_core::telemetry::digest(keys.join("|").as_bytes());
             // Request size supplies context, not a workload identity or an elapsed query delay.
@@ -324,7 +328,7 @@ fn slow_storage_finding(snapshot: &Snapshot, slow: SlowFiles) -> Finding {
     let coverage = slow
         .files
         .iter()
-        .map(|file| file.coverage(snapshot))
+        .map(|file| file.coverage(&snapshot.server.database))
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect::<Vec<_>>()

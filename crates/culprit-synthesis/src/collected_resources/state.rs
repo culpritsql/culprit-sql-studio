@@ -174,7 +174,7 @@ pub fn read_outcome(coverage: &StateSourceCoverage, rows: usize, read_complete: 
     };
     let incomplete_read = readable && (!read_complete || rows != coverage.records as usize);
     Ok(SourceOutcome {
-        source: coverage.source.clone(),
+        source: culprit_core::coverage::SourceId::parse(&coverage.source)?,
         state: if incomplete_read { SourceState::Partial } else { coverage.state },
         reason: incomplete_read.then(|| {
             culprit_core::LocalizedText::new(culprit_core::message!("engine.collected_resources.incomplete_read"))

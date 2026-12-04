@@ -6,7 +6,7 @@ use culprit_core::t;
 
 pub fn checkpoint_pressure_info() -> CheckInfo {
     CheckInfo {
-        id: "checkpoint-pressure".into(),
+        id: culprit_core::CheckId::parse("checkpoint-pressure").expect("declared check ID"),
         title: t!("check.checkpoint_pressure.info.title"),
         category: Category::Configuration,
         engines: vec![culprit_core::engine_ids::POSTGRES],
@@ -31,7 +31,7 @@ check!(
 #[cfg(test)]
 pub(crate) fn checkpoint_pressure(snapshot: &Snapshot) -> Vec<Finding> {
     {
-        let snapshot: &culprit_core::Snapshot = snapshot;
+        let snapshot: &culprit_core::SnapshotDraft = snapshot;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(

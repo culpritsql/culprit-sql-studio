@@ -11,7 +11,7 @@ fn snapshot(code: &str, last_at: Option<&str>) -> Snapshot {
     }
     snapshot.sources.retain(|source| source.source != source_id::QUERY_LOG);
     snapshot.sources.push(SourceOutcome {
-        source: source_id::QUERY_LOG.into(),
+        source: culprit_core::coverage::SourceId::parse(source_id::QUERY_LOG).expect("a valid source identifier"),
         state: SourceState::Collected,
         reason: None,
     });

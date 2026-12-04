@@ -2,8 +2,8 @@
 use culprit_core::BuiltinPlanExt;
 use culprit_core::engine_ids;
 use culprit_core::{
-    AuthKind, ExplainMode, LiveState, Plan, Provider, QueryProgress, Result, ResultSet, ServerInfo, Snapshot,
-    SnapshotOptions,
+    AuthKind, ExplainMode, LiveState, Plan, Provider, QueryProgress, Result, ResultSet, ServerInfo,
+    SnapshotDraft as Snapshot, SnapshotOptions,
     telemetry::{MssqlCurrentTypeSchema, MssqlCurrentTypeSchemaStatus},
 };
 use culprit_workspace::plan_io;

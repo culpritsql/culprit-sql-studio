@@ -6,7 +6,7 @@ use culprit_core::t;
 
 pub fn public_endpoint_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
-        id: "public-endpoint".into(),
+        id: culprit_core::CheckId::parse("public-endpoint").expect("declared check ID"),
         title: t!("check.public_endpoint.info.title"),
         category: Category::Posture,
         engines: engines.where_supported(|s| s.network_and_backup_posture),

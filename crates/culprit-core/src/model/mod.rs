@@ -3,10 +3,12 @@ use ts_rs::TS;
 
 use crate::provider::SnapshotOptions;
 
+mod scan_request;
 mod server;
 mod session_action;
 #[cfg(test)]
 mod snapshot_admission_tests;
+mod snapshot_pair;
 #[cfg(test)]
 mod tests;
 mod workload;
@@ -16,7 +18,9 @@ pub use culprit_model::{
     Ability, Capability, CapabilityAction, Engine, EngineAbilities, EngineId, IndexState, MissingCapability, wire_name,
 };
 pub use culprit_model::{SessionAction, session_number};
+pub use culprit_model::{SnapshotBase, SnapshotBaseFields};
 pub use server::{ServerInfo, version_at_least};
+pub use snapshot_pair::{IndexNative, Snapshot, SnapshotNative, TableNative};
 
 pub use session_action::{SessionActionOutcome, SessionActionRequest, SessionActionRoute, SessionActionTarget};
 
@@ -26,14 +30,14 @@ pub use culprit_model::span::{
 };
 
 pub use workload::{
-    Cadence, CounterScope, CounterSet, PER_DAY_MIN_HOURS, PlanHistory, PlanHistoryKind, PlanVariant, QueryStat,
-    QueryTrend, QueryVariantFamily, RATE_MIN_HOURS, ScanSpan, Spread, StatementActivity, StatementCost, Timeline,
-    TimelineSource, Workload,
+    Cadence, CounterScope, CounterSet, PER_DAY_MIN_HOURS, PlanAttachment, PlanHistory, PlanHistoryKind, PlanVariant,
+    QueryCostsNative, QueryNative, QueryStat, QueryTrend, QueryVariantFamily, RATE_MIN_HOURS, ScanSpan, Spread,
+    StatementActivity, StatementCost, Timeline, TimelineSource, Workload, WorkloadNative, WorkloadPlanSlot,
 };
 
 /// The format a snapshot is saved in. One saved in another (by an older Culprit) isn't read: its fields may be missing
 /// or mean something else.
-pub const SNAPSHOT_FORMAT: u32 = 64;
+pub const SNAPSHOT_FORMAT: u32 = 65;
 
 /// [`SNAPSHOT_FORMAT`] as a snapshot writes it, and the refusal of any other as it is read.
 mod current_format {
@@ -56,61 +60,9 @@ mod current_format {
     }
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, Default)]
-#[serde(rename_all = "lowercase")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum Environment {
-    Production,
-    Staging,
-    #[default]
-    Development,
-    Local,
-}
+pub use culprit_model::{Environment, WorkloadKind};
 
-impl Environment {
-    pub fn is_production(self) -> bool {
-        self == Environment::Production
-    }
-}
-
-/// What a workload was read from. The rules that depend on it ask this, never the name in `Workload::source`: a slow
-/// query log keeps only the runs it logged, performance_schema's histograms count from the server's start, the plan
-/// cache forgets what it evicts. A provider sets it; [`Workload::kind`] reads it.
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum WorkloadKind {
-    /// Initial terminal events from the selected node and database in system.query_log.
-    ClickHouseQueryLog,
-    /// SQL Server's Query Store: runtime statistics by interval, so a scan picks its window.
-    QueryStore,
-    /// SQL Server's plan cache: totals since each plan was cached.
-    PlanCache,
-    /// PostgreSQL's pg_stat_statements: totals since its last reset.
-    StatementStats,
-    /// MySQL and MariaDB's performance_schema statement digests: totals since the server started or they were reset.
-    PerformanceSchema,
-    /// MySQL and MariaDB's slow query log table: the runs it logged, one by one.
-    SlowLog,
-    /// An application's own log of its statements (a Rails or Django log), for an engine that keeps none.
-    QueryLog,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct StatisticsInfo {
-    pub schema: String,
-    pub table: String,
-    pub name: String,
-    pub last_updated: Option<String>,
-    pub rows: Option<f64>,
-    pub rows_sampled: Option<f64>,
-    pub modifications: Option<f64>,
-    pub auto_created: bool,
-}
+pub use culprit_model::catalog::StatisticsInfo;
 
 pub(crate) use culprit_model::format::moments;
 pub use culprit_model::format::span_when;
@@ -355,64 +307,13 @@ mod telemetry_model {
         }
     }
 
-    #[derive(Serialize, Deserialize, TS, Clone, Debug)]
-    #[ts(export)]
-    #[derive(crate::EngineOwners)]
-    pub struct IndexFilterFacts {
-        pub fingerprint: String,
-        pub matching_queries: Vec<String>,
-        // Only column names and redacted values; positive coverage is retained separately by statement identity.
-        pub equalities: Option<Vec<(String, String)>>,
-    }
+    pub use culprit_model::catalog::IndexFilterFacts;
 
-    #[derive(Serialize, Deserialize, TS, Clone, Debug)]
-    #[ts(export)]
-    #[derive(crate::EngineOwners)]
-    pub struct ColumnInfo {
-        pub schema: String,
-        pub table: String,
-        pub name: String,
-        /// Engine type as the database spells it, with length/precision: `varchar(20)`, `numeric(12,2)`, `timestamptz`.
-        pub data_type: String,
-        pub nullable: bool,
-        pub default: Option<String>,
-        /// Identity / auto-increment / serial-backed column.
-        pub generated: bool,
-        pub ordinal: u32,
-    }
+    pub use culprit_model::catalog::ColumnInfo;
 
-    #[derive(Serialize, Deserialize, TS, Clone, Debug)]
-    #[ts(export)]
-    #[derive(crate::EngineOwners)]
-    pub struct ForeignKey {
-        pub name: String,
-        pub schema: String,
-        pub table: String,
-        pub columns: Vec<String>,
-        pub ref_schema: String,
-        pub ref_table: String,
-        pub ref_columns: Vec<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        pub delete_rule: Option<String>,
-    }
+    pub use culprit_model::catalog::ForeignKey;
 
-    #[derive(Serialize, Deserialize, TS, Clone, Debug)]
-    #[ts(export)]
-    #[derive(crate::EngineOwners)]
-    pub struct MissingIndex {
-        pub schema: String,
-        pub table: String,
-        pub equality: Vec<String>,
-        pub inequality: Vec<String>,
-        pub include: Vec<String>,
-        pub seeks: f64,
-        pub scans: f64,
-        pub avg_query_cost: f64,
-        pub avg_impact_pct: f64,
-        pub last_used: Option<String>,
-        pub query_hashes: Vec<String>,
-    }
+    pub use culprit_model::catalog::MissingIndex;
 
     #[derive(Serialize, Deserialize, TS, Clone, Debug)]
     #[ts(export)]
@@ -421,8 +322,34 @@ mod telemetry_model {
         pub mechanism: Option<crate::telemetry::WaitMechanism>,
         pub category: String,
         pub wait_type: Option<String>,
-        pub wait_ms: f64,
+        pub wait_ms: Option<f64>,
         pub tasks: Option<f64>,
+    }
+
+    impl WaitStat {
+        pub fn measured_wait_ms(&self) -> Option<f64> {
+            self.wait_ms.filter(|ms| ms.is_finite() && *ms >= 0.0)
+        }
+
+        pub fn compare_duration(&self, other: &Self) -> std::cmp::Ordering {
+            match (self.measured_wait_ms(), other.measured_wait_ms()) {
+                (Some(left), Some(right)) => left.total_cmp(&right),
+                (Some(_), None) => std::cmp::Ordering::Greater,
+                (None, Some(_)) => std::cmp::Ordering::Less,
+                (None, None) => std::cmp::Ordering::Equal,
+            }
+        }
+    }
+
+    impl culprit_model::waits::RecordedWait for WaitStat {
+        fn class(&self) -> Option<crate::telemetry::WaitClass> {
+            crate::waits::known_category_key(&self.category)
+                .and_then(|key| crate::telemetry::WaitClass::ALL.iter().copied().find(|class| class.key() == key))
+        }
+
+        fn duration_ms(&self) -> Option<f64> {
+            self.measured_wait_ms()
+        }
     }
 
     /// The setting a provider adds when the connection reached a replica (a readable secondary, a standby, a replicating
@@ -430,15 +357,7 @@ mod telemetry_model {
     /// about what the primary's workload uses.
     pub const REPLICA_SETTING: &str = "replica";
 
-    #[derive(Serialize, Deserialize, TS, Clone, Debug)]
-    #[ts(export)]
-    #[derive(crate::EngineOwners)]
-    pub struct Setting {
-        pub name: String,
-        pub value: String,
-        pub default_value: Option<String>,
-        pub scope: String,
-    }
+    pub use culprit_model::catalog::Setting;
 
     #[derive(Serialize, Deserialize, TS, Clone, Debug)]
     #[ts(export)]
@@ -522,34 +441,14 @@ mod telemetry_model {
         }
     }
 
-    #[derive(Serialize, Deserialize, TS, Clone, Debug)]
-    #[ts(export)]
-    #[serde(deny_unknown_fields)]
-    #[derive(crate::EngineOwners)]
-    pub struct CollectorNote {
-        pub collector: String,
-        pub message: crate::LocalizedText,
-        /// The table it is about (`schema.table`), where it is about one: what its view shows it under.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        pub table: Option<String>,
-    }
-
-    impl CollectorNote {
-        pub fn recorded(collector: &str, message: crate::i18n::Message) -> Self {
-            Self { collector: collector.into(), message: message.into(), table: None }
-        }
-
-        pub fn refresh_language(&mut self) {
-            self.message.render();
-        }
-    }
+    pub use culprit_model::CollectorNote;
 
     #[derive(Serialize, Deserialize, TS, Clone, Debug)]
-    #[ts(export)]
+    #[ts(export, rename = "Snapshot")]
+    #[serde(remote = "SnapshotDraft")]
     #[derive(crate::EngineOwners)]
     #[engine_owners(owner = Self::admission_owner, validate = Self::validate_admission_identity)]
-    pub struct Snapshot {
+    pub struct SnapshotDraft {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         pub observations: Vec<crate::Observation>,
         #[serde(with = "current_format")]
@@ -580,6 +479,8 @@ mod telemetry_model {
         /// Pressure signals from cheap counters (compiles, memory grants, cache hits, open transactions).
         pub pressure: Option<crate::waits::Pressure>,
         /// What the scan asked for; the workload's own window says what the source could actually cover.
+        #[serde(flatten, with = "scan_request")]
+        #[ts(flatten, as = "scan_request::RecordedScanRequest")]
         pub options: Option<SnapshotOptions>,
         /// Statements that differ only in literal values (Query Store query_hash, pg_stat_statements entries).
         pub query_families: Vec<crate::advice::QueryFamily>,
@@ -618,7 +519,7 @@ mod telemetry_model {
         pub identity: Option<crate::measurement::DatabaseIdentity>,
     }
 
-    impl Snapshot {
+    impl SnapshotDraft {
         fn admission_owner(&self) -> Option<crate::EngineId> {
             Some(self.server.engine.clone())
         }

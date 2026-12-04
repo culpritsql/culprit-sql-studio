@@ -151,7 +151,7 @@ fn metric_vocabulary_is_explicit_for_every_engine_and_unknown_sources_never_borr
 #[test]
 fn a_saved_point_needs_the_same_outer_database_namespace_and_known_identity_without_shared_substitution() {
     let mut read = snapshot();
-    let mut outer: Box<crate::Snapshot> =
+    let mut outer: Box<crate::SnapshotDraft> =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/postgres-demo.json")))
             .unwrap();
     outer.server.engine = crate::engine_ids::POSTGRES;

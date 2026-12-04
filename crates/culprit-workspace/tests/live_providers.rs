@@ -1,8 +1,8 @@
 //! Real collection against a disposable database owned by dev/smoke-providers.py.
 use culprit_core::engine_ids;
 use culprit_core::{
-    AuthKind, ConnectionSpec, EngineId, Environment, LocalizedText, Snapshot, SnapshotOptIn, SnapshotOptions,
-    SourceState,
+    AuthKind, ConnectionSpec, EngineId, Environment, LocalizedText, SnapshotDraft as Snapshot, SnapshotOptIn,
+    SnapshotOptions, SourceState,
 };
 use culprit_workspace::{NewConnection, Workspace};
 use std::time::Duration;
@@ -153,7 +153,8 @@ fn clickhouse_live_comparison_rejects_an_unlisted_opt_in_outcome_beside_the_fall
     assert_requested_outcomes(&baseline, &snapshot, &[opt_in], &known);
 
     snapshot.sources.push(culprit_core::SourceOutcome {
-        source: "fixture-new-shared-detail".into(),
+        source: culprit_core::coverage::SourceId::parse("fixture-new-shared-detail")
+            .expect("a valid source identifier"),
         state: SourceState::Empty,
         reason: None,
     });
@@ -413,7 +414,7 @@ impl culprit_core::Check for AnalysisWitness {
         let culprit_core::CheckEngines::Admitted(roster) = engines;
         assert!(std::ptr::eq(roster, self.roster.as_ref()));
         culprit_core::CheckInfo {
-            id: "replay-witness".into(),
+            id: culprit_core::CheckId::parse("replay-witness").expect("declared check ID"),
             title: "Replay witness".into(),
             category: culprit_core::Category::Queries,
             engines: engines.where_supported(|_| true),

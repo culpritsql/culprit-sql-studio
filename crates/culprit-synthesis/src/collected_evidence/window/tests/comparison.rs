@@ -33,12 +33,12 @@ async fn compatible_periods_keep_native_weighted_totals_and_feed_existing_regres
     assert_eq!(result.recent_inputs[0].capture, *after.capture());
     let changes = result.changes.as_ref().unwrap();
     assert_eq!(changes.source, TimelineSource::NativeIntervals);
-    assert_eq!(changes.baseline_total.executions, 50.0);
-    assert_eq!(changes.recent_total.executions, 50.0);
-    assert_eq!(changes.baseline_total.total_ms, 9500.0);
-    assert_eq!(changes.recent_total.total_ms, 19000.0);
-    assert_eq!(changes.baseline_total.mean_ms, 190.0);
-    assert_eq!(changes.recent_total.mean_ms, 380.0);
+    assert_eq!(changes.baseline_total.executions, Some(50.0));
+    assert_eq!(changes.recent_total.executions, Some(50.0));
+    assert_eq!(changes.baseline_total.total_ms, Some(9500.0));
+    assert_eq!(changes.recent_total.total_ms, Some(19000.0));
+    assert_eq!(changes.baseline_total.mean_ms, Some(190.0));
+    assert_eq!(changes.recent_total.mean_ms, Some(380.0));
     assert_eq!(report.sections[0].analysis.workload.as_ref().unwrap().total_time_ms, 28500.0);
     let [query] = changes.queries.as_slice() else { panic!() };
     assert_eq!(query.status, culprit_core::ChangeStatus::Regressed);
@@ -64,10 +64,10 @@ async fn higher_execution_volume_is_not_a_per_execution_regression_or_a_running_
     let after = capture(source, rows, 2).await;
     let report = analyze_window(&[&before, &after], &window(6, 8)).unwrap();
     let changes = comparison(&report).changes.as_ref().unwrap();
-    assert_eq!(changes.baseline_total.executions, 50.0);
-    assert_eq!(changes.recent_total.executions, 100.0);
-    assert_eq!(changes.baseline_total.total_ms, 9500.0);
-    assert_eq!(changes.recent_total.total_ms, 19000.0);
+    assert_eq!(changes.baseline_total.executions, Some(50.0));
+    assert_eq!(changes.recent_total.executions, Some(100.0));
+    assert_eq!(changes.baseline_total.total_ms, Some(9500.0));
+    assert_eq!(changes.recent_total.total_ms, Some(19000.0));
     assert_eq!(changes.baseline_total.mean_ms, changes.recent_total.mean_ms);
     assert!(changes.queries.iter().all(|query| query.status == culprit_core::ChangeStatus::Unchanged));
     assert_eq!(changes.unchanged, 1);
@@ -132,8 +132,8 @@ async fn requested_period_edges_follow_whole_native_boundaries_without_prorating
     assert_eq!(changes.recent.end, canonical_time(&window(7, 12).until).unwrap());
     assert_eq!(result.baseline_inputs.len(), 1);
     assert_eq!(result.recent_inputs.len(), 2);
-    assert_eq!(changes.baseline_total.executions, 50.0);
-    assert_eq!(changes.recent_total.executions, 100.0);
+    assert_eq!(changes.baseline_total.executions, Some(50.0));
+    assert_eq!(changes.recent_total.executions, Some(100.0));
     assert_eq!(
         result.gaps.iter().filter(|gap| matches!(gap, CollectedComparisonGap::NativeBoundarySelected { .. })).count(),
         2

@@ -7,10 +7,11 @@ use crate::{
     },
     read::{FileAccounting, FileReader},
 };
-use culprit_core::{Error, ErrorCode, Result, telemetry::*};
-use culprit_read::{
-    ReadBatch, SnapshotBuffer, SnapshotReader, SnapshotRecheck, SnapshotRecord, SnapshotScope, SnapshotSource,
+use culprit_core::read_adapter::{
+    SnapshotBuffer, SnapshotReader, SnapshotRecheck, SnapshotRecord, SnapshotScope, SnapshotSource,
 };
+use culprit_core::{Error, ErrorCode, Result, telemetry::*};
+use culprit_read::ReadBatch;
 use std::{path::PathBuf, time::Duration};
 
 // Bound native file ownership for metadata capture before handing pages to the caller.

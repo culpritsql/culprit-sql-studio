@@ -6,7 +6,7 @@ use crate::{
     ConnectionSpec, EngineId, Error, Plan, PlanPolicy, ResolveResult, ResolvedEngine, Result, Roster,
     dialect::GrammarProfile, t,
 };
-use crate::{Report, ResolvedServer, Snapshot};
+use crate::{Report, ResolvedServer, SnapshotDraft as Snapshot};
 
 /// The admitted engine policy for a check and its helpers.
 #[derive(Clone, Copy)]
@@ -315,7 +315,7 @@ mod tests {
         collected.evidence.as_mut().unwrap().collected = Some(Box::new(mysql.clone()));
         report.provenance.as_mut().unwrap().baselines.push(BaselineReference {
             purpose: BaselinePurpose::WorkloadTrend,
-            scan: ScanReference::of(&mysql),
+            scan: ScanReference::from(&mysql),
             measurement: None,
         });
 

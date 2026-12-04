@@ -7,7 +7,7 @@ use crate::{
     test_support::recorded_runtime::{RecordedRuntime, same_duration},
 };
 use culprit_core::engine_ids;
-use culprit_core::{Capability, Environment, ServerInfo, Snapshot, SnapshotOptions};
+use culprit_core::{Capability, Environment, ServerInfo, SnapshotDraft as Snapshot, SnapshotOptions};
 use culprit_read::cancellation::CollectionCancellation;
 use std::{collections::BTreeSet, sync::Arc};
 

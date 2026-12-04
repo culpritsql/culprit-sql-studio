@@ -209,7 +209,7 @@ fn retained_response_requires_an_actual_plan_from_the_provenance_database_engine
 }
 
 fn actual_response() -> RetainedActualPlan {
-    let snapshot: crate::Snapshot =
+    let snapshot: crate::SnapshotDraft =
         serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
     let mut plan = snapshot.queries()[0].plan.as_ref().unwrap().clone();
     plan.edit_portable(|plan| {

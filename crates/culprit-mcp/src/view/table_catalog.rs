@@ -1,6 +1,6 @@
 //! Project only the selected table's original native catalog, with its source qualification.
 use super::*;
-use culprit_core::{Snapshot, SourceState, TableStat, source_id, t};
+use culprit_core::{SnapshotDraft as Snapshot, SourceState, TableStat, source_id, t};
 
 struct CatalogSource {
     state: Option<SourceState>,

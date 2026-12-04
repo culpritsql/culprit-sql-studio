@@ -23,7 +23,7 @@ pub(super) struct EventSource<R = ReadSession> {
     host: String,
     port: u16,
     io: R,
-    profile: Option<culprit_read::SourceProfileGuard>,
+    profile: Option<culprit_core::read_adapter::SourceProfileGuard>,
     builtin_policy: Option<BuiltinRecipeSafety>,
     initial_at: Option<String>,
     description: Option<CollectionDescription>,
@@ -94,7 +94,7 @@ pub(super) fn profile_source(
     port: u16,
     profile: &SourceProfileAdmission,
 ) -> Result<Box<dyn TelemetrySource>> {
-    use culprit_read::SourceProfileGuard;
+    use culprit_core::read_adapter::SourceProfileGuard;
     let bounded = bounded_request(request)?;
     if bounded.budget != request.budget {
         return Err(invalid_data());
@@ -618,7 +618,7 @@ mod tests {
             || true,
         )
         .unwrap();
-        let guard = culprit_read::SourceProfileGuard::new(&bounded, &admission).unwrap();
+        let guard = culprit_core::read_adapter::SourceProfileGuard::new(&bounded, &admission).unwrap();
         let io = FakeRead::new(vec![
             Ok(vec![server()]),
             Ok(vec![identity()]),

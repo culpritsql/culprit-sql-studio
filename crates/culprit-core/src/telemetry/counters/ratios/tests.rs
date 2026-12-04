@@ -162,7 +162,7 @@ fn sharing_preserves_typed_pairing_and_exact_values_without_private_native_label
         counter.native_object = "private-counter-object".into();
         counter.native_instance = Some("private-cache-instance".into());
     }
-    let mut snapshot: crate::Snapshot =
+    let mut snapshot: crate::SnapshotDraft =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();
     snapshot.pressure.get_or_insert_with(Default::default).resource_counters = Some(vec![point]);
@@ -195,7 +195,7 @@ fn sharing_does_not_repair_a_malformed_original_pair_or_hide_its_failure_as_empt
     let roster = culprit_portable_roster::builtin_roster();
     let mut point = sample();
     point.ratios[0].base = Some("private-forged-input".into());
-    let mut snapshot: crate::Snapshot =
+    let mut snapshot: crate::SnapshotDraft =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();
     snapshot.pressure.get_or_insert_with(Default::default).resource_counters = Some(vec![point]);

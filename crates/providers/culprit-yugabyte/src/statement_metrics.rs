@@ -1,6 +1,7 @@
 //! Native statement instrumentation shared by grouped scans and node-local counter captures.
 use crate::read::Row;
-use culprit_core::signals::DocdbMetrics;
+use culprit_core::signals::DocdbStatementMetrics;
+use culprit_model::Counter;
 
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Instruments {
@@ -19,16 +20,21 @@ enum Instrument {
 pub(crate) struct Metric {
     pub column: &'static str,
     pub milliseconds: bool,
+    pub exact_count: bool,
     instrument: Instrument,
 }
 
 impl Metric {
     const fn count(column: &'static str, instrument: Instrument) -> Self {
-        Self { column, milliseconds: false, instrument }
+        Self { column, milliseconds: false, exact_count: false, instrument }
+    }
+
+    const fn retry(column: &'static str) -> Self {
+        Self { column, milliseconds: false, exact_count: true, instrument: Instrument::Statement }
     }
 
     const fn time(column: &'static str, instrument: Instrument) -> Self {
-        Self { column, milliseconds: true, instrument }
+        Self { column, milliseconds: true, exact_count: false, instrument }
     }
 
     pub(crate) fn is_retry(self) -> bool {
@@ -41,6 +47,13 @@ impl Metric {
             Instrument::Rpc => instruments.rpc,
             Instrument::Storage => instruments.storage,
         }
+    }
+
+    fn exact_count(self, row: &Row, instruments: Instruments) -> Option<Counter> {
+        if !self.enabled(instruments) {
+            return None;
+        }
+        Counter::parse(row.value(self.column).flatten()?).ok()
     }
 
     fn value(self, row: &Row, instruments: Instruments) -> Option<f64> {
@@ -67,9 +80,9 @@ const NEXTS: Metric = Metric::count("docdb_nexts", Storage);
 const PREVS: Metric = Metric::count("docdb_prevs", Storage);
 const READ_TIME: Metric = Metric::time("docdb_read_time", Storage);
 const WRITE_TIME: Metric = Metric::time("docdb_write_time", Storage);
-const RETRIES: Metric = Metric::count("total_retries", Statement);
-const CONFLICTS: Metric = Metric::count("conflict_retries", Statement);
-const RESTARTS: Metric = Metric::count("read_restart_retries", Statement);
+const RETRIES: Metric = Metric::retry("total_retries");
+const CONFLICTS: Metric = Metric::retry("conflict_retries");
+const RESTARTS: Metric = Metric::retry("read_restart_retries");
 
 pub(crate) const METRICS: &[Metric] = &[
     READ_RPCS,
@@ -92,8 +105,8 @@ pub(crate) const METRICS: &[Metric] = &[
 ];
 
 impl Instruments {
-    pub fn measurements(self, row: &Row) -> DocdbMetrics {
-        DocdbMetrics {
+    pub fn measurements(self, row: &Row) -> DocdbStatementMetrics {
+        DocdbStatementMetrics {
             read_requests: READ_RPCS.value(row, self),
             write_requests: WRITE_RPCS.value(row, self),
             read_operations: READ_OPS.value(row, self),
@@ -108,9 +121,9 @@ impl Instruments {
             prevs: PREVS.value(row, self),
             read_ms: READ_TIME.value(row, self),
             write_ms: WRITE_TIME.value(row, self),
-            retries: RETRIES.value(row, self),
-            conflict_retries: CONFLICTS.value(row, self),
-            read_restarts: RESTARTS.value(row, self),
+            retries: RETRIES.exact_count(row, self),
+            conflict_retries: CONFLICTS.exact_count(row, self),
+            read_restarts: RESTARTS.exact_count(row, self),
         }
     }
 }

@@ -923,7 +923,7 @@
         "table": "orders"
       }
     ],
-    "format": 64,
+    "format": 65,
     "histograms": null,
     "id": "20261016T210115.862Z",
     "identity": {
@@ -1071,18 +1071,6 @@
         }
       }
     ],
-    "options": {
-      "collect_memory_failures": false,
-      "collect_native_failures": false,
-      "collect_page_wait_targets": false,
-      "collect_request_memory": false,
-      "collect_session_memory": false,
-      "collect_shared_resources": false,
-      "collect_task_space": false,
-      "plans": 25,
-      "top_queries": 60,
-      "window_minutes": 10080
-    },
     "plan_cache": null,
     "pressure": null,
     "query_families": [],
@@ -2631,6 +2619,19 @@
       "window_hours": 1.4991666666666668,
       "window_start": "2026-10-15T09:00:00Z",
       "windowed": true
+    },
+    "scan_request": {
+      "window_minutes": 10080,
+      "top_queries": 60,
+      "plans": 25,
+      "population": "default",
+      "collect_shared_resources": false,
+      "collect_request_memory": false,
+      "collect_memory_failures": false,
+      "collect_native_failures": false,
+      "collect_session_memory": false,
+      "collect_page_wait_targets": false,
+      "collect_task_space": false
     }
   },
   "source_acquisitions": [],

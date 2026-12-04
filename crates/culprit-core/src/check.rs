@@ -2,7 +2,7 @@ use crate::finding::{CheckInfo, Finding};
 use crate::{
     EngineAccess, EngineId, Plan, Roster,
     engines::{CheckSupport, PlanView},
-    model::Snapshot,
+    model::SnapshotDraft as Snapshot,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;

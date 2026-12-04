@@ -208,7 +208,7 @@ fn still_present_note(was: &Finding, now: &Finding, after: &Report) -> Option<St
     if !now.queries.is_empty()
         && let Some(w) = after.snapshot.workload.as_ref()
     {
-        let span = format::duration(w.measurement_hours() * 3_600_000.0);
+        let span = format::duration(w.measurement_hours().unwrap_or_default() * 3_600_000.0);
         return Some(if let Some(log) = &w.log {
             t!("model.verify.still_in_the_log", log = log)
         } else if w.is_windowed() {

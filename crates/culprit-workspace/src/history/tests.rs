@@ -4,7 +4,7 @@ use super::*;
 use culprit_checks::history_diff::diff_in;
 #[cfg(test)]
 use culprit_core::engine_ids;
-use culprit_core::{Capability, EventAction, EventKind, EventSource, Report, Snapshot};
+use culprit_core::{Capability, EventAction, EventKind, EventSource, Report, SnapshotDraft as Snapshot};
 
 mod jobs;
 

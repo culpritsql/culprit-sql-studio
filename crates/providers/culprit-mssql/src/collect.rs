@@ -6,7 +6,8 @@ use std::time::Instant;
 
 use culprit_core::{
     Capability, ColumnInfo, Coverage, ForeignKey, IndexStat, MissingCapability, MissingIndex, ResourceSample, Result,
-    SNAPSHOT_FORMAT, Setting, Snapshot, SnapshotOptions, StatisticsInfo, TableStat, WaitStat, Workload,
+    SNAPSHOT_FORMAT, Setting, SnapshotDraft as Snapshot, SnapshotOptions, StatisticsInfo, TableStat, WaitStat,
+    Workload,
 };
 
 use crate::{
@@ -828,7 +829,7 @@ mod tests {
     }
 
     fn cache_result(coverage: culprit_core::Coverage, plan_errors: usize) -> crate::workload::WorkloadResult {
-        let mut snapshot: culprit_core::Snapshot =
+        let mut snapshot: culprit_core::SnapshotDraft =
             serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
         let mut workload = snapshot.workload.take().unwrap();
         workload.kind = Some(culprit_core::WorkloadKind::PlanCache);
@@ -963,7 +964,7 @@ mod tests {
             let mut native = FakeRead::new(vec![reply]);
             let mut coverage = culprit_core::Coverage::default();
             coverage.completed(&crate::sources::INDEXES, 1);
-            let mut snapshot: culprit_core::Snapshot =
+            let mut snapshot: culprit_core::SnapshotDraft =
                 serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
             let index = &mut snapshot.indexes[0];
             index.counters_since = None;

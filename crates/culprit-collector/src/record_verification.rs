@@ -27,21 +27,23 @@ pub(crate) trait VerificationObserver {
     }
 }
 
-impl ByteObserver for dyn VerificationObserver + '_ {
+pub(crate) struct NativeObserver<'a>(pub &'a mut dyn VerificationObserver);
+
+impl ByteObserver for NativeObserver<'_> {
     fn check(&self) -> Result<()> {
-        VerificationObserver::check(self)
+        self.0.check()
     }
     fn allowance(&self, requested: usize) -> Result<usize> {
-        VerificationObserver::allowance(self, requested)
+        self.0.allowance(requested)
     }
     fn charged(&mut self, bytes: usize) -> Result<()> {
-        VerificationObserver::charged(self, bytes)
+        self.0.charged(bytes)
     }
 }
 
-impl RecordObserver<TelemetryRecord> for dyn VerificationObserver + '_ {
+impl RecordObserver<TelemetryRecord> for NativeObserver<'_> {
     fn row(&mut self, row: &ExportedRecord, ordinal: u32) -> Result<()> {
-        VerificationObserver::row(self, row, ordinal)
+        self.0.row(row, ordinal)
     }
 }
 
@@ -79,7 +81,7 @@ pub(crate) fn verify_file(
         RecordFileContext { source, capture: &manifest.capture, max_line_bytes: manifest.request.budget.page_bytes },
         destination,
         verification,
-        observer,
+        &mut NativeObserver(observer),
         errors,
     )
 }

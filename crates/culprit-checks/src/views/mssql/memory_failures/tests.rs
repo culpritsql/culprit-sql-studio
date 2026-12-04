@@ -138,7 +138,10 @@ fn malformed_scope_generation_clock_or_source_cannot_be_rendered_as_qualified_ev
     for state in [SourceState::Empty, SourceState::Unavailable, SourceState::NotApplicable] {
         assert!(explain(&invalid, Some(&source(&invalid, state))).is_err());
     }
-    let mismatched = SourceOutcome { source: "another-source".into(), ..source(&invalid, SourceState::Collected) };
+    let mismatched = SourceOutcome {
+        source: culprit_core::coverage::SourceId::parse("another-source").expect("a valid source identifier"),
+        ..source(&invalid, SourceState::Collected)
+    };
     assert!(explain(&invalid, Some(&mismatched)).is_err());
     invalid.observations.push(invalid.observations[0].clone());
     assert!(explain(&invalid, None).is_err(), "positions are capture-local keys and must be unique");
@@ -177,7 +180,8 @@ fn malformed_native_capture_withholds_only_its_derived_view_and_retains_raw_evid
     let mut snapshot = crate::waits::snapshot_with(culprit_core::engine_ids::MSSQL);
     culprit_core::facts::mssql::set_memory_failures(&mut snapshot, Some(captured.clone()));
     let canonical = SourceOutcome {
-        source: culprit_core::source_id::MEMORY_FAILURES.into(),
+        source: culprit_core::coverage::SourceId::parse(culprit_core::source_id::MEMORY_FAILURES)
+            .expect("a valid source identifier"),
         state: SourceState::Collected,
         reason: None,
     };

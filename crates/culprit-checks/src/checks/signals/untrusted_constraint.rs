@@ -6,7 +6,7 @@ use crate::evidence::Requirement as Evidence;
 
 pub fn untrusted_constraint_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
-        id: "untrusted-constraint".into(),
+        id: culprit_core::CheckId::parse("untrusted-constraint").expect("declared check ID"),
         title: t!("check.untrusted_constraint.info.title"),
         category: Category::Maintenance,
         engines: engines.where_supported(|s| s.untrusted_or_query_family),

@@ -13,8 +13,13 @@ fn query_store_notes_use_the_first_saved_source_refusal_before_version_or_settin
             let owner = roster.require(&server.engine).unwrap();
             server.set_platform_in(None, owner).unwrap()
         };
-        snapshot.waits =
-            vec![WaitStat { mechanism: None, category: "CPU".into(), wait_type: None, wait_ms: 10.0, tasks: None }];
+        snapshot.waits = vec![WaitStat {
+            mechanism: None,
+            category: "CPU".into(),
+            wait_type: None,
+            wait_ms: Some(10.0),
+            tasks: None,
+        }];
         snapshot.sources = [("Recorded refusal.", SourceState::Unavailable), ("Later evidence.", SourceState::Empty)]
             .into_iter()
             .map(|(reason, state)| SourceOutcome {
@@ -26,7 +31,7 @@ fn query_store_notes_use_the_first_saved_source_refusal_before_version_or_settin
 
         let last_note = |snapshot: &_| {
             {
-                let snapshot: &culprit_core::Snapshot = snapshot;
+                let snapshot: &culprit_core::SnapshotDraft = snapshot;
                 let roster =
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();

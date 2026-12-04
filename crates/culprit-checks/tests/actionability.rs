@@ -1,6 +1,7 @@
 //! Shared evidence rules, with arbitrary application SQL and all providers. Both quiet and costly controls matter.
 use culprit_core::{
-    Actionability, Category, Check, CheckInfo, EngineId, Finding, Fix, IndexContention, QueryRef, Severity, Snapshot,
+    Actionability, Category, Check, CheckInfo, EngineId, Finding, Fix, IndexContention, QueryRef, Severity,
+    SnapshotDraft as Snapshot,
 };
 use std::sync::Arc;
 
@@ -45,7 +46,7 @@ struct Probe(Finding);
 impl Check for Probe {
     fn info_in(&self, _engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
         CheckInfo {
-            id: "example.index".into(),
+            id: culprit_core::CheckId::parse("example.index").expect("declared check ID"),
             title: "Example index".into(),
             category: Category::Indexes,
             engines: vec![
@@ -364,7 +365,7 @@ fn an_old_index_request_is_context_even_when_its_query_still_runs() {
         }];
         let w = s.workload.as_mut().unwrap();
         w.windowed = true;
-        w.window_hours = hours;
+        w.window_hours = Some(hours);
         w.window_end = Some(s.taken_at.clone());
         w.timeline = None;
         w.queries.truncate(1);
@@ -481,7 +482,7 @@ fn query_lock_evidence_does_not_inherit_lifetime_wait_totals() {
     let table = format!("{}.{}", index.schema, index.table);
     let w = s.workload.as_mut().unwrap();
     w.windowed = true;
-    w.window_hours = 2.0;
+    w.window_hours = Some(2.0);
     w.timeline = None;
     w.queries.truncate(1);
     let q = &mut w.queries[0];
@@ -500,7 +501,7 @@ fn query_lock_evidence_does_not_inherit_lifetime_wait_totals() {
         mechanism: None,
         category: "Lock".into(),
         wait_type: None,
-        wait_ms: 20_000.0,
+        wait_ms: Some(20_000.0),
         tasks: None,
     }];
     w.total_time_ms = q.total_time_ms;

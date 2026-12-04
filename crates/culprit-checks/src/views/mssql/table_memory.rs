@@ -134,7 +134,8 @@ pub fn unavailable(reason: &culprit_core::i18n::Message) -> TableMemoryReport {
     TableMemoryReport {
         original: None,
         source: SourceOutcome {
-            source: MSSQL_TABLE_MEMORY_SOURCE.into(),
+            source: culprit_core::coverage::SourceId::parse(MSSQL_TABLE_MEMORY_SOURCE)
+                .expect("a valid source identifier"),
             state: SourceState::Unavailable,
             reason: Some(culprit_core::LocalizedText::new(reason.clone())),
         },

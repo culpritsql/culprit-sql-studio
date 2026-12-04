@@ -6,7 +6,7 @@ use culprit_core::engines::HistogramStrategy;
 
 pub fn missing_histogram_info() -> CheckInfo {
     CheckInfo {
-        id: "missing-histogram".into(),
+        id: culprit_core::CheckId::parse("missing-histogram").expect("declared check ID"),
         title: t!("check.missing_histogram.info.title"),
         category: Category::Maintenance,
         engines: vec![culprit_core::engine_ids::MYSQL],

@@ -6,7 +6,7 @@ use culprit_core::{EngineAccess, OpenTransaction, TableStat, t};
 
 pub fn dead_rows_info() -> CheckInfo {
     CheckInfo {
-        id: "dead-rows".into(),
+        id: culprit_core::CheckId::parse("dead-rows").expect("declared check ID"),
         title: t!("check.dead_rows.info.title"),
         category: Category::Maintenance,
         engines: vec![culprit_core::engine_ids::POSTGRES],
@@ -27,7 +27,7 @@ check!(
 #[cfg(test)]
 pub(crate) fn dead_rows(snapshot: &Snapshot) -> Vec<Finding> {
     {
-        let snapshot: &culprit_core::Snapshot = snapshot;
+        let snapshot: &culprit_core::SnapshotDraft = snapshot;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(

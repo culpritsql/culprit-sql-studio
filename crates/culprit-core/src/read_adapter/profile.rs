@@ -1,5 +1,5 @@
 //! An approved profile is checked inside an existing held reader; this guard owns no native work.
-use culprit_core::{Result, telemetry::*};
+use crate::{Result, telemetry::*};
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, AtomicU64, Ordering},
@@ -28,7 +28,7 @@ impl SourceProfileGuard {
             observed_generation: Arc::new(AtomicU64::new(0)),
         })
     }
-    fn refuse(&self) -> culprit_core::Error {
+    fn refuse(&self) -> crate::Error {
         self.refused.store(true, Ordering::Release);
         changed()
     }
@@ -164,6 +164,6 @@ impl<S: TelemetrySource> TelemetrySource for GuardedTelemetrySource<S> {
         self.inner.close().await
     }
 }
-fn changed() -> culprit_core::Error {
+fn changed() -> crate::Error {
     CollectionStop::SourceChanged.error()
 }

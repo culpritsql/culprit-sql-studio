@@ -6,7 +6,7 @@ use culprit_core::t;
 
 pub fn unencrypted_connections_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
-        id: "unencrypted-connections".into(),
+        id: culprit_core::CheckId::parse("unencrypted-connections").expect("declared check ID"),
         title: t!("check.unencrypted_connections.info.title"),
         category: Category::Posture,
         engines: engines.where_supported(|s| s.network_and_backup_posture),

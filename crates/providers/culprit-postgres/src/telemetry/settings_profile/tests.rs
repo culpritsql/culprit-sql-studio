@@ -18,7 +18,7 @@ const UNTIL: &str = "2026-11-15T10:00:00.030Z";
 const START: &str = "2026-11-14T00:00:00Z";
 struct Read {
     original: test_support::Reader,
-    profile: culprit_read::SourceProfileGuard,
+    profile: culprit_core::read_adapter::SourceProfileGuard,
     active: Arc<AtomicBool>,
     retire_after: Option<usize>,
     change_after: Option<usize>,
@@ -149,7 +149,7 @@ fn reader_for(
     let active = Arc::new(AtomicBool::new(true));
     let flag = active.clone();
     let admission = baseline_profile_expectation(request, &expected, move || flag.load(Ordering::Acquire));
-    let profile = culprit_read::SourceProfileGuard::new(request, &admission).unwrap();
+    let profile = culprit_core::read_adapter::SourceProfileGuard::new(request, &admission).unwrap();
     let original = test_support::Reader {
         replies: replies(writable, settings()),
         query_limit: Some(request.budget.max_queries.saturating_sub(1) as usize),

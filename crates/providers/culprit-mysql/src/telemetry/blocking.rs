@@ -1,8 +1,8 @@
 //! One selected lock point shares Activity/native lock decoders and the held read owner.
 use super::*;
 use crate::read::{OwnedRead, QueryRead, SameConnection};
+use culprit_core::read_adapter::{FrozenObservation, FrozenSource, ObservationReader, SourceProfileGuard};
 use culprit_core::telemetry::MysqlQuestion;
-use culprit_read::{FrozenObservation, FrozenSource, ObservationReader, SourceProfileGuard};
 use mysql_async::Value;
 mod edges;
 mod metadata_context;

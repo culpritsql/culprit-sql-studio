@@ -31,7 +31,7 @@ pub struct SelectedPlanComparison {
 
 enum SelectedOperand {
     Provider(Box<Plan>),
-    Report { source: PlanComparisonSource, snapshot: Box<culprit_core::Snapshot> },
+    Report { source: PlanComparisonSource, snapshot: Box<culprit_core::SnapshotDraft> },
 }
 
 impl SelectedPlanComparison {
@@ -154,7 +154,7 @@ impl Workspace {
     fn bind_comparison_catalog<'a>(
         &'a self,
         supplied: PlanView<'a>,
-        source: Option<(&PlanComparisonSource, &'a culprit_core::Snapshot)>,
+        source: Option<(&PlanComparisonSource, &'a culprit_core::SnapshotDraft)>,
     ) -> Result<(PlanView<'a>, Option<CompareCatalog<'a>>)> {
         let Some((source, snapshot)) = source else { return Ok((supplied, None)) };
         let invalid = || Error::from(culprit_core::EngineRefusal::InvalidSource);
@@ -171,7 +171,7 @@ impl Workspace {
     fn admit_comparison_catalog<'a>(
         &'a self,
         plan: &'a Plan,
-        snapshot: &'a culprit_core::Snapshot,
+        snapshot: &'a culprit_core::SnapshotDraft,
     ) -> Result<(PlanView<'a>, CompareCatalog<'a>)> {
         let snapshot = crate::resolve_snapshot(snapshot, self.roster())?;
         let stored = PlanView::resolve(plan, self.roster())?;
@@ -499,21 +499,21 @@ pub(crate) fn not_scanned(name: &str) -> Error {
 }
 
 fn comparison_row<'a>(
-    snapshot: &'a culprit_core::Snapshot,
+    snapshot: &'a culprit_core::SnapshotDraft,
     source: &PlanComparisonSource,
 ) -> Option<&'a culprit_core::model::QueryStat> {
     snapshot.workload.as_ref()?.query(&source.query_id)
 }
 
 fn required_comparison_row<'a>(
-    snapshot: &'a culprit_core::Snapshot,
+    snapshot: &'a culprit_core::SnapshotDraft,
     source: &PlanComparisonSource,
 ) -> Result<&'a culprit_core::model::QueryStat> {
     comparison_row(snapshot, source).ok_or_else(|| comparison_query_missing(source))
 }
 
 fn required_comparison_plan<'a>(
-    snapshot: &'a culprit_core::Snapshot,
+    snapshot: &'a culprit_core::SnapshotDraft,
     source: &PlanComparisonSource,
 ) -> Result<&'a Plan> {
     let row = required_comparison_row(snapshot, source)?;

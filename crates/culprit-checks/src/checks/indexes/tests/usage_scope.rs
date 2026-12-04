@@ -41,7 +41,7 @@ fn identical_zero_counts_and_a_week_require_explicit_all_read_member_coverage() 
         assert_eq!(is_unused(&snapshot, &snapshot.indexes[0]), qualified);
         assert_eq!(unused_index(&snapshot).len(), usize::from(qualified));
         let evidence = {
-            let snapshot: &culprit_core::Snapshot = &snapshot;
+            let snapshot: &culprit_core::SnapshotDraft = &snapshot;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();

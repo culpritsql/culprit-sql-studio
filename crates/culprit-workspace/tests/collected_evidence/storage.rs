@@ -109,7 +109,7 @@ async fn saved_storage_reanalysis_retains_the_original_census_and_withdraws_it_i
     let fixture = Fixture::new(source.clone(), rows.clone()).await;
     let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
     let expected = culprit_workspace::collected_resources::storage(&capture).unwrap();
-    let mut snapshot: culprit_core::Snapshot =
+    let mut snapshot: culprit_core::SnapshotDraft =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();
     culprit_core::facts::mssql::set_storage_read(
@@ -131,7 +131,7 @@ async fn saved_storage_reanalysis_retains_the_original_census_and_withdraws_it_i
     // The fixture attaches one independent original read, not a chart projection from the demo's old sources.
     snapshot.clear_spaces();
     let raw = serde_json::to_vec(&snapshot).unwrap();
-    let mut restored: culprit_core::Snapshot = serde_json::from_slice(&raw).unwrap();
+    let mut restored: culprit_core::SnapshotDraft = serde_json::from_slice(&raw).unwrap();
     restored.server.database = "later-scan-database".into();
     assert_eq!(
         culprit_core::ResolvedSnapshot::resolve(&restored, &roster).err(),

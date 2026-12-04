@@ -30,7 +30,7 @@ async fn a_live_owner_prevents_replacement_and_operator_acknowledgement() {
     let owner = SourceAdmission::acquire(root.clone()).await.unwrap();
     owner.started(FIRST.into(), SourceAdmissionRoute::SavedConnection { name: "production".into() }).await.unwrap();
     let busy = SourceAdmission::acquire(root.clone()).await.err().unwrap();
-    assert_eq!(busy.detail, Some(culprit_core::ErrorDetail::SourceAdmissionBusy));
+    assert_eq!(busy.detail, Some(culprit_model::ErrorDetail::SourceAdmissionBusy));
     assert!(SourceAdmission::acknowledge(root.clone(), FIRST).await.is_err());
     owner.confirmed_quiet().await.unwrap();
     assert!(SourceAdmission::acquire(root.clone()).await.is_err());
@@ -60,28 +60,21 @@ async fn corrupt_or_unsupported_safety_state_never_admits_new_work() {
 }
 
 #[tokio::test]
-async fn upgrading_preserves_legacy_pending_work_and_accepts_a_quiet_record() {
-    let directory = tempfile::tempdir().unwrap();
-    let root = directory.path().to_owned();
-    let state = root.join(STATE_FILE);
-    fs::write(&state, br#"{"format":1,"work":{"state":"quiet"}}"#).unwrap();
-    drop(SourceAdmission::acquire(root.clone()).await.unwrap());
-    let pending =
-        serde_json::json!({"format":1,"work":{"state":"started","observation_id":FIRST,"connection":"production"}});
-    let bytes = serde_json::to_vec(&pending).unwrap();
-    fs::write(&state, &bytes).unwrap();
-    assert!(SourceAdmission::acquire(root.clone()).await.is_err());
-    let record = SourceAdmission::inspect_record(root.clone()).await.unwrap();
-    let status = record.status;
-    assert_eq!(status.observation_id.as_deref(), Some(FIRST));
-    assert_eq!(status.route.unwrap().saved_connection(), Some("production"));
-    assert!(record.recorded_at_unix_seconds.is_some());
-    assert_eq!(fs::read(&state).unwrap(), bytes);
-    assert!(SourceAdmission::acknowledge(root.clone(), SECOND).await.is_err());
-    SourceAdmission::acknowledge(root.clone(), FIRST).await.unwrap();
-    let stored: serde_json::Value = serde_json::from_slice(&fs::read(state).unwrap()).unwrap();
-    assert_eq!(stored, serde_json::json!({"format":FORMAT,"work":{"state":"quiet"}}));
-    assert!(SourceAdmission::acquire(root).await.is_ok());
+async fn refusing_older_journals_leaves_their_bytes_intact() {
+    for work in [
+        serde_json::json!({"state":"quiet"}),
+        serde_json::json!({"state":"started","observation_id":FIRST,"connection":"production"}),
+    ] {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().to_owned();
+        let state = root.join(STATE_FILE);
+        let bytes = serde_json::to_vec(&serde_json::json!({"format":1,"work":work})).unwrap();
+        fs::write(&state, &bytes).unwrap();
+        assert!(SourceAdmission::acquire(root.clone()).await.is_err());
+        assert!(SourceAdmission::inspect(root.clone()).await.is_err());
+        assert!(SourceAdmission::acknowledge(root, FIRST).await.is_err());
+        assert_eq!(fs::read(state).unwrap(), bytes);
+    }
 }
 
 #[tokio::test]
@@ -174,7 +167,7 @@ async fn contradictory_or_invalid_test_routes_cannot_start_or_replace_the_origin
         SourceAdmissionRoute::SavedConnection { name: "".into() },
         SourceAdmissionRoute::SavedConnectionTest {
             name: "private\nroute".into(),
-            test: culprit_core::telemetry::ConnectionTestKind::Ssh,
+            test: culprit_protocol::ConnectionTestKind::Ssh,
         },
     ] {
         assert!(owner.started(FIRST.into(), route).await.is_err());
@@ -182,7 +175,7 @@ async fn contradictory_or_invalid_test_routes_cannot_start_or_replace_the_origin
     assert!(!owner.status().await.source_quiescence_required);
     let route = SourceAdmissionRoute::SavedConnectionTest {
         name: "production".into(),
-        test: culprit_core::telemetry::ConnectionTestKind::Settings,
+        test: culprit_protocol::ConnectionTestKind::Settings,
     };
     owner.started(FIRST.into(), route.clone()).await.unwrap();
     assert!(

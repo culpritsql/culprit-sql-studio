@@ -1,6 +1,6 @@
 //! Every provider uses this lifecycle; native fixtures separately prove protocol completion and source semantics.
 use super::*;
-use culprit_core::{DatabaseIdentity, MeasurementScope, SourceState};
+use crate::{DatabaseIdentity, MeasurementScope, SourceState};
 use std::{
     collections::VecDeque,
     sync::{Arc, Mutex},
@@ -50,15 +50,9 @@ impl SnapshotReader for Reader {
     async fn describe(&mut self, _: &CollectionRequest) -> Result<CollectionDescription> {
         self.called("describe");
         Ok(CollectionDescription {
-            partition: culprit_core::telemetry::SourcePartition::Target,
-            target: DatabaseIdentity::server(
-                culprit_core::engine_ids::POSTGRES,
-                "fixture",
-                "fixture.invalid",
-                5432,
-                None,
-            )
-            .into(),
+            partition: crate::telemetry::SourcePartition::Target,
+            target: DatabaseIdentity::server(crate::engine_ids::POSTGRES, "fixture", "fixture.invalid", 5432, None)
+                .into(),
             source: "scripted-native-source".into(),
             continuity: SourceContinuity::Unverified,
             observation: SourceObservation::paged(PagedSnapshotDescription {
@@ -98,10 +92,10 @@ impl SnapshotReader for Reader {
         Ok(SnapshotRecord {
             source: row.source.into(),
             complete_scope: row.complete_scope,
-            record: TelemetryRecord::Operational(culprit_core::Observation::sample(
+            record: TelemetryRecord::Operational(crate::Observation::sample(
                 row.source,
                 counters.key()?,
-                culprit_core::ObservationBody::CounterSet(Box::new(counters)),
+                crate::ObservationBody::CounterSet(Box::new(counters)),
             )),
         })
     }
@@ -128,7 +122,7 @@ impl SnapshotReader for Reader {
 }
 fn request() -> CollectionRequest {
     CollectionRequest {
-        subject: culprit_core::telemetry::CollectionSubject::Database,
+        subject: crate::telemetry::CollectionSubject::Database,
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Operational),
         budget: CollectionBudget { page_rows: 1, max_snapshot_rows: 2, ..Default::default() },
     }

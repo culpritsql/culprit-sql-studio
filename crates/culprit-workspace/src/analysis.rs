@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use culprit_core::{
     AnalysisOrigin, BaselinePurpose, BaselineReference, ChangeEvent, Check, CollectionProvenance, ComponentVersion,
-    EngineRefusal, OwnerVisitor, OwnerWalkError, Report, Snapshot,
+    EngineRefusal, OwnerVisitor, OwnerWalkError, Report, SnapshotDraft as Snapshot,
     telemetry::{ObservationBounds, parse_utc_instant},
 };
 
@@ -360,7 +360,7 @@ mod tests {
         let snapshot: Snapshot = serde_json::from_str(include_str!("../../../fixtures/sqlite-demo.json")).unwrap();
         let roster = culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap();
         let engine = roster.require(&engine_ids::SQLITE).unwrap();
-        let mut scan = ScanReference::of(&snapshot);
+        let mut scan = ScanReference::from(&snapshot);
         scan.id = Some("previous".into());
         scan.taken_at = "2026-10-14T21:01:15Z".into();
         let baseline = BaselineReference { purpose: BaselinePurpose::IndexAge, scan, measurement: None };
@@ -391,7 +391,7 @@ mod tests {
     #[test]
     fn index_age_accepts_a_measurement_basis_and_checks_both_when_present() {
         let snapshot: Snapshot = serde_json::from_str(include_str!("../../../fixtures/postgres-demo.json")).unwrap();
-        let mut scan = ScanReference::of(&snapshot);
+        let mut scan = ScanReference::from(&snapshot);
         scan.id = Some("previous".into());
         scan.taken_at = "2000-01-01T00:00:00Z".into();
         let database = scan.database.take().unwrap();

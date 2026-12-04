@@ -67,7 +67,11 @@ fn source(count: u32) -> CollectionDescription {
     }
 }
 fn outcome(state: SourceState) -> SourceOutcome {
-    SourceOutcome { source: source_id::INDEXES.into(), state, reason: None }
+    SourceOutcome {
+        source: culprit_core::coverage::SourceId::parse(source_id::INDEXES).expect("a valid source identifier"),
+        state,
+        reason: None,
+    }
 }
 fn current() -> Snapshot {
     let mut snapshot: Snapshot =

@@ -34,7 +34,7 @@ fn rcsi_preserves_lock_symptoms_without_claiming_a_proven_isolation_cure() {
         mechanism: None,
         category: "Lock".into(),
         wait_type: None,
-        wait_ms: 300_000.0,
+        wait_ms: Some(300_000.0),
         tasks: None,
     });
     w.total_time_ms += 300_000.0;
@@ -59,13 +59,13 @@ fn rcsi_preserves_lock_symptoms_without_claiming_a_proven_isolation_cure() {
 fn rcsi_candidate_keeps_share_cadence_and_largest_reader_as_observations() {
     let mut s = fixture("mssql-demo.json");
     let w = s.workload.as_mut().unwrap();
-    w.window_hours = 146.66;
+    w.window_hours = Some(146.66);
     let read = w.queries.iter_mut().find(|q| q.text.starts_with("SELECT")).unwrap();
     read.waits.push(WaitStat {
         mechanism: None,
         category: "Lock".into(),
         wait_type: None,
-        wait_ms: 71_692.0,
+        wait_ms: Some(71_692.0),
         tasks: None,
     });
     (read.first_seen, read.last_seen, read.trend) = (None, None, None);
@@ -100,7 +100,7 @@ fn schema_and_unknown_aggregate_lock_waits_require_resource_investigation_before
             mechanism: None,
             category: "Lock".into(),
             wait_type: native_type.map(str::to_owned),
-            wait_ms: 300_000.0,
+            wait_ms: Some(300_000.0),
             tasks: None,
         }];
         read.waits_coverage = Some(culprit_core::QueryWaitCoverage {
@@ -144,7 +144,7 @@ fn rcsi_absence_requires_qualified_lock_measurements_for_every_captured_read() {
     let workload = s.workload.as_mut().unwrap();
     let mut read = workload.queries.iter().find(|q| mssql::row_versioning_candidate(q, None)).unwrap().clone();
     read.waits =
-        vec![WaitStat { mechanism: None, category: "IO".into(), wait_type: None, wait_ms: 100.0, tasks: None }];
+        vec![WaitStat { mechanism: None, category: "IO".into(), wait_type: None, wait_ms: Some(100.0), tasks: None }];
     read.waits_coverage = Some(QueryWaitCoverage { classes: vec![WaitClass::Lock], complete: true });
     let mut unqualified = read.clone();
     unqualified.id.push_str("-unqualified");
@@ -552,7 +552,7 @@ fn flat_unknown_foreign_and_changed_settings_cannot_manufacture_primary_maintena
     );
     assert!(matches!(
         {
-            let snapshot: &culprit_core::Snapshot = &snapshot;
+            let snapshot: &culprit_core::SnapshotDraft = &snapshot;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();

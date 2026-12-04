@@ -142,7 +142,7 @@ fn replies(first: Vec<Rec>, last: Vec<Rec>) -> Vec<ReadResult<Vec<Rec>>> {
     replies.extend(bound());
     replies
 }
-fn report(observation: &culprit_read::FrozenObservation) -> culprit_core::BlockingReport {
+fn report(observation: &culprit_core::read_adapter::FrozenObservation) -> culprit_core::BlockingReport {
     let rows = observation
         .records
         .iter()

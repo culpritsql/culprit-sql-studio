@@ -27,7 +27,7 @@ use crate::operations::{
     SqliteFileHealth,
 };
 use crate::telemetry::DefinitionReference;
-use crate::{Observation, ObservationBody, Snapshot};
+use crate::{Observation, ObservationBody, SnapshotDraft as Snapshot};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "engine", content = "fact", rename_all = "lowercase")]

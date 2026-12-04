@@ -3,7 +3,7 @@
 
 use culprit_core::{
     CandidateSource, CleanupKind, Confidence, ConstraintIssue, ConstraintKind, Finding, IndexStat, MissingIndex,
-    NodeKind, PlanNode, QueryStat, Report, Severity, Snapshot, TableStorage,
+    NodeKind, PlanNode, QueryStat, Report, Severity, SnapshotDraft as Snapshot, TableStorage,
 };
 
 fn snapshot(name: &str) -> Snapshot {

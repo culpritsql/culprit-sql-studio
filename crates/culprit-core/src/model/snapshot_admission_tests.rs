@@ -1,5 +1,5 @@
 use crate::{
-    Error, Report, ReportEvidence, ResolvedSnapshot, Snapshot,
+    Error, Report, ReportEvidence, ResolvedSnapshot, SnapshotDraft as Snapshot,
     engines::{EngineRefusal, ResolvedReport, ValueAdmissionError, lookup_observer::observe},
 };
 

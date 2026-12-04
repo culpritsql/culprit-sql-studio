@@ -185,7 +185,7 @@ pub(super) struct Phase<'a> {
     accounting: &'a Accounting,
     shutdown: &'a mut SourceShutdown,
     interrupted: &'a mut bool,
-    profile: Option<&'a culprit_read::SourceProfileGuard>,
+    profile: Option<&'a culprit_core::read_adapter::SourceProfileGuard>,
 }
 impl Phase<'_> {
     async fn optional_setup(&mut self, client: &mut Conn, sql: String) -> Result<()> {
@@ -392,7 +392,7 @@ async fn initialize(
         .native_text("version")?
         .ok_or_else(|| CollectionStop::InvalidPage.error())?;
     let flavor = Flavor::of_version(&version);
-    if let Some(policy) = connector.profile().and_then(culprit_read::SourceProfileGuard::builtin_policy) {
+    if let Some(policy) = connector.profile().and_then(culprit_core::read_adapter::SourceProfileGuard::builtin_policy) {
         crate::builtin_safety::verify_native(policy, flavor, &version)?;
     }
     connector.record_version(version);

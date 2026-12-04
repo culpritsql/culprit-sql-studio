@@ -1,9 +1,6 @@
 //! Bounded source observations. Export completeness describes reads, never atomicity or proven source continuity.
 
-pub use culprit_model::time::{SourceContinuity, TelemetryInterval};
-pub use culprit_protocol::{
-    CollectedFile, CollectionBudget, CollectionStatus, NativeRecordIdentity, SourceShutdown, TelemetryStream,
-};
+pub use culprit_protocol::{CollectedFile, CollectionStatus, NativeRecordIdentity, TelemetryRange};
 pub type CollectionManifest = culprit_protocol::CollectionManifest<
     CollectionRequest,
     DiagnosticInvestigationLineage,
@@ -31,8 +28,17 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 pub use crate::derived_diagnosis::*;
+// Concrete legacy read types remain below their existing names in this module.
 pub use crate::observation::{Observation, ObservationBody, ObservationWindow, SourceId};
 use crate::{DatabaseIdentity, Error, ErrorCode, Result, t};
+pub use culprit_model::time::{SourceContinuity, TelemetryInterval};
+pub use culprit_protocol as protocol;
+pub use culprit_protocol::{
+    CapturedRead, CapturedReadFields, CollectionBudget, CollectionDescriptionFields, CollectionReadFields,
+    CollectionRequestFields, DatasetFields, EngineTypes, MAX_CURSOR_BYTES, MAX_HISTORY_WINDOW_SECONDS,
+    ObservationFrame, Sample, SelectionFields, SettledSession, SourceCompletionFields, SourceShutdown,
+    TelemetrySemantics, TelemetryStream, confirm_shutdown,
+};
 pub(crate) use storage::{storage_name, storage_time};
 
 mod primitives;
@@ -203,8 +209,6 @@ pub use tuning::*;
 pub use wait_semantics::*;
 pub use yugabyte::*;
 
-pub const MAX_CURSOR_BYTES: usize = 16 * 1024;
-
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
 pub struct CollectionRequest {
@@ -363,7 +367,6 @@ impl CollectionRequest {
     }
 }
 
-pub const MAX_HISTORY_WINDOW_SECONDS: u32 = 86_400;
 fn history_bounds(from: &str, until: &str) -> Result<(DateTime<Utc>, DateTime<Utc>)> {
     bounded_history_bounds(from, until, MAX_HISTORY_WINDOW_SECONDS, || {
         Error::invalid(t!("collection.invalid_interval"))

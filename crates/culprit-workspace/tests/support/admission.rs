@@ -2,7 +2,8 @@ use culprit_plans::PlanReadError;
 use std::sync::OnceLock;
 
 use culprit_core::{
-    EngineId, Plan, Report, ResolvedEngine, ResolvedReport, ResolvedSnapshot, Roster, Snapshot, engines::PlanView,
+    EngineId, Plan, Report, ResolvedEngine, ResolvedReport, ResolvedSnapshot, Roster, SnapshotDraft as Snapshot,
+    engines::PlanView,
 };
 
 pub(crate) fn fixture_roster() -> &'static Roster {

@@ -4,8 +4,8 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use culprit_core::changes::{ChangeRequest, Period, PeriodData, PeriodStats, PlanPeriods, QueryPeriods};
 use culprit_core::{
-    Error, ExplainMode, LiveState, Plan, Provider, QueryProgress, Result, ResultSet, Roster, ServerInfo, Snapshot,
-    SnapshotOptions, TimelineSource, telemetry::NativeIdentity,
+    Error, ExplainMode, LiveState, Plan, Provider, QueryProgress, Result, ResultSet, Roster, ServerInfo,
+    SnapshotDraft as Snapshot, SnapshotOptions, TimelineSource, telemetry::NativeIdentity,
 };
 use culprit_workspace::{NewConnection, ProviderConstructionPolicy, ProviderRegistration, Workspace};
 
@@ -54,8 +54,8 @@ impl Provider for PlanSource {
         recent: &Period,
         _: Option<&NativeIdentity>,
     ) -> Result<Option<PeriodData>> {
-        let before = PeriodStats::new(20.0, 40.0);
-        let after = PeriodStats::new(20.0, 400.0);
+        let before = PeriodStats::measured(20.0, 40.0);
+        let after = PeriodStats::measured(20.0, 400.0);
         Ok(Some(PeriodData {
             source: TimelineSource::QueryStore,
             baseline: baseline.clone(),

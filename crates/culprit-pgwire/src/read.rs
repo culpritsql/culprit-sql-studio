@@ -157,7 +157,7 @@ pub struct ReadSession {
     initialized: bool,
     setup: SessionSetup,
     application_scope: Option<ApplicationReadScope>,
-    profile: Option<culprit_read::SourceProfileGuard>,
+    profile: Option<culprit_core::read_adapter::SourceProfileGuard>,
     closed: bool,
     fence: culprit_read::ReadFence,
     metrics: ReadMetricsRecorder,
@@ -225,7 +225,7 @@ impl ReadSession {
         reader.application_scope = Some(scope);
         reader
     }
-    pub fn with_profile(mut self, profile: culprit_read::SourceProfileGuard) -> Self {
+    pub fn with_profile(mut self, profile: culprit_core::read_adapter::SourceProfileGuard) -> Self {
         self.connector.set_profile(profile.clone());
         self.profile = Some(profile);
         self

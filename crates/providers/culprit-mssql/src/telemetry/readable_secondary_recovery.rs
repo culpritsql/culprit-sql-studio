@@ -3,8 +3,8 @@ use super::*;
 use crate::activity::{ActivityReader, IdentityDetail, ReadOptions};
 use crate::read::NativeRead;
 use crate::read::ReadSession;
+use culprit_core::read_adapter::{FrozenObservation, FrozenSource, ObservationReader};
 use culprit_core::telemetry::*;
-use culprit_read::{FrozenObservation, FrozenSource, ObservationReader};
 const MAX_QUERIES: u32 = 15; // local Context3+3, actor1+1, selected AG layout/row2+2, redo1+1, SET1
 const STATEMENT_TIMEOUT_MS: u32 = 1000;
 const TOTAL_TIMEOUT_MS: u32 = 5000;
@@ -61,7 +61,7 @@ pub(super) fn profile_source(
     if bounded_budget(&request.budget) != request.budget {
         return Err(crate::read::invalid_data());
     }
-    let profile = culprit_read::SourceProfileGuard::new(request, admission)?;
+    let profile = culprit_core::read_adapter::SourceProfileGuard::new(request, admission)?;
     let io = ReadSession::collection(pool, request.budget.clone())?.with_profile(profile.clone());
     with_io_and_profile(io, request, host, port, Some(profile))
 }
@@ -79,7 +79,7 @@ fn with_io_and_profile<R: NativeRead + 'static>(
     request: &CollectionRequest,
     host: String,
     port: u16,
-    profile: Option<culprit_read::SourceProfileGuard>,
+    profile: Option<culprit_core::read_adapter::SourceProfileGuard>,
 ) -> Result<Box<dyn TelemetrySource>> {
     selection(request)?;
     let activity = ActivityReader::new(
@@ -94,7 +94,7 @@ struct Reader<R: NativeRead> {
     activity: ActivityReader<R>,
     verified: Option<CollectionDescription>,
     generation: Option<u64>,
-    profile: Option<culprit_read::SourceProfileGuard>,
+    profile: Option<culprit_core::read_adapter::SourceProfileGuard>,
 }
 #[async_trait::async_trait]
 impl<R: NativeRead> ObservationReader for Reader<R> {

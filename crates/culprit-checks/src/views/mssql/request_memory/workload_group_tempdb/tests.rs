@@ -35,7 +35,8 @@ fn report(rows: &[&ExecutionGrantObservation]) -> MemoryParticipantsReport {
     super::super::explain_in(
         RequestMemoryEvidence { context: &context(), observations: rows },
         Some(&SourceOutcome {
-            source: culprit_core::source_id::CURRENT_REQUEST_MEMORY.into(),
+            source: culprit_core::coverage::SourceId::parse(culprit_core::source_id::CURRENT_REQUEST_MEMORY)
+                .expect("a valid source identifier"),
             state: SourceState::Partial,
             reason: None,
         }),

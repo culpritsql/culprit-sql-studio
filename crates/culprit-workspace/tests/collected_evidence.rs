@@ -1,5 +1,6 @@
 use culprit_core::{
-    Capability, CheckStatus, QueryStat, Snapshot, collected_analysis::CollectedAnalysisLimit, telemetry::*,
+    Capability, CheckStatus, QueryStat, SnapshotDraft as Snapshot, collected_analysis::CollectedAnalysisLimit,
+    telemetry::*,
 };
 use culprit_workspace::collected_evidence;
 

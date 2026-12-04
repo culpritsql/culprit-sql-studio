@@ -176,7 +176,7 @@ fn an_operational_wrapper_cannot_substitute_another_source_for_the_native_sessio
 #[test]
 fn sharing_session_allocations_sanitizes_physical_identity_in_both_resource_and_observation_references() {
     let roster = culprit_portable_roster::builtin_roster();
-    let mut original: crate::Snapshot =
+    let mut original: crate::SnapshotDraft =
         serde_json::from_str(include_str!("../../../../../../fixtures/mysql-demo.json")).unwrap();
     let evidence = snapshot();
     crate::facts::mysql::set_session_memory(&mut original, Some(evidence.clone()));

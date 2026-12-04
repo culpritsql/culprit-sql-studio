@@ -40,7 +40,7 @@ impl<D: SnapshotRecipe, R: NativeStreamRead> NativeSnapshotReader<D, R> {
     pub(super) async fn recheck_catalog(
         &mut self,
         initial: &CollectionDescription,
-    ) -> Result<culprit_read::SnapshotRecheck> {
+    ) -> Result<culprit_core::read_adapter::SnapshotRecheck> {
         let SnapshotAuthority::Catalog(before) = &self.authority else { return Err(invalid_data()) };
         let after = before.recheck(&mut self.io, &self.host, self.port).await?;
         let context = before.completed(&after)?;
@@ -49,15 +49,15 @@ impl<D: SnapshotRecipe, R: NativeStreamRead> NativeSnapshotReader<D, R> {
         }
         let visible = if D::REQUIRES_FULL_METADATA { state::clock(&mut self.io).await?.1 } else { true };
         let scope = if self.layout.is_none() {
-            culprit_read::SnapshotScope::NotApplicable { source: D::SOURCE.name.into() }
+            culprit_core::read_adapter::SnapshotScope::NotApplicable { source: D::SOURCE.name.into() }
         } else {
-            culprit_read::SnapshotScope::Available {
+            culprit_core::read_adapter::SnapshotScope::Available {
                 source: D::SOURCE.name.into(),
                 complete: before.database_wide() && after.database_wide() && visible,
                 error_code: (!visible).then_some(culprit_core::ErrorCode::PermissionDenied),
             }
         };
-        Ok(culprit_read::SnapshotRecheck {
+        Ok(culprit_core::read_adapter::SnapshotRecheck {
             settings_context: None,
             unchanged: true,
             observed_until: context.observed_until.clone(),

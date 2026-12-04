@@ -1,6 +1,6 @@
 //! Exact native cache-entry fixtures; these are not a query-hash aggregate or native cost qualification.
 use culprit_core::telemetry::MssqlDataset;
-use culprit_core::{ResetMarker, Snapshot, SourceState, source_id, telemetry::*};
+use culprit_core::{ResetMarker, SnapshotDraft as Snapshot, SourceState, source_id, telemetry::*};
 
 pub(crate) fn read(snapshot: &Snapshot) -> StatementGrantSnapshot {
     let statement = "SELECT value FROM dbo.grant_input";
@@ -87,7 +87,7 @@ pub(crate) fn install(snapshot: &mut Snapshot) {
     snapshot.pressure.get_or_insert_default().grants = vec![read];
     snapshot.sources.retain(|source| source.source != source_id::GRANTS);
     snapshot.sources.push(culprit_core::SourceOutcome {
-        source: source_id::GRANTS.into(),
+        source: culprit_core::coverage::SourceId::parse(source_id::GRANTS).expect("a valid source identifier"),
         state: SourceState::Partial,
         reason: Some(culprit_core::LocalizedText::raw("Bounded native cache selection")),
     });

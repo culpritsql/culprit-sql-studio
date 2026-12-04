@@ -46,7 +46,12 @@ mod view_words;
 mod waits_words;
 
 /// Record `source`'s outcome in `s`, in place of any the scan recorded for it.
-pub fn record(s: &mut culprit_core::Snapshot, source: &str, state: culprit_core::SourceState, reason: Option<&str>) {
+pub fn record(
+    s: &mut culprit_core::SnapshotDraft,
+    source: &str,
+    state: culprit_core::SourceState,
+    reason: Option<&str>,
+) {
     s.sources.retain(|o| o.source != source);
     s.sources.push(culprit_core::SourceOutcome {
         source: source.into(),
@@ -59,7 +64,7 @@ pub fn record(s: &mut culprit_core::Snapshot, source: &str, state: culprit_core:
 /// length disagree has no length Culprit stands behind).
 pub fn last_hours(w: &mut culprit_core::Workload, hours: f64) {
     use culprit_core::format::{epoch_seconds, iso_from_epoch};
-    (w.windowed, w.window_hours) = (true, hours);
+    (w.windowed, w.window_hours) = (true, Some(hours));
     w.window_start = w.window_end.as_deref().and_then(epoch_seconds).map(|end| iso_from_epoch(end - hours * 3600.0));
 }
 
@@ -86,7 +91,7 @@ pub fn words(f: &culprit_core::Finding) -> String {
 }
 
 /// What the built-in check `id` finds in `s` on its own, before the report refines its findings.
-pub fn run(id: &str, s: &culprit_core::Snapshot) -> Vec<culprit_core::Finding> {
+pub fn run(id: &str, s: &culprit_core::SnapshotDraft) -> Vec<culprit_core::Finding> {
     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&s.server.engine)).unwrap();
     let owner = roster.require(&s.server.engine).unwrap();
     let engines = culprit_core::CheckEngines::Admitted(&roster);

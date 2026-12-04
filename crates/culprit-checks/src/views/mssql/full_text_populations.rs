@@ -198,7 +198,8 @@ pub fn unavailable(reason: &culprit_core::i18n::Message) -> FullTextPopulationRe
     FullTextPopulationReport {
         original: None,
         source: SourceOutcome {
-            source: MSSQL_FULL_TEXT_POPULATIONS_SOURCE.into(),
+            source: culprit_core::coverage::SourceId::parse(MSSQL_FULL_TEXT_POPULATIONS_SOURCE)
+                .expect("a valid source identifier"),
             state: SourceState::Unavailable,
             reason: Some(culprit_core::LocalizedText::new(reason.clone())),
         },

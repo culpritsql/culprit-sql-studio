@@ -37,17 +37,17 @@ macro_rules! check {
             }
 
             fn decide_in<$l>(
-                &self, snapshot: &$l culprit_core::Snapshot, engine: culprit_core::EngineAccess, plans: culprit_core::CheckPlans<'_>,
+                &self, snapshot: &$l culprit_core::SnapshotDraft, engine: culprit_core::EngineAccess, plans: culprit_core::CheckPlans<'_>,
             ) -> Vec<Self::Case<$l>> {
                 check!(@decide $decide, snapshot, engine, plans $(, $policy)?)
             }
 
-            fn render<$l>(&self, snapshot: &$l culprit_core::Snapshot, case: Self::Case<$l>) -> culprit_core::Finding {
+            fn render<$l>(&self, snapshot: &$l culprit_core::SnapshotDraft, case: Self::Case<$l>) -> culprit_core::Finding {
                 $render(snapshot, case)
             }
 
             fn evidence_in(
-                &self, snapshot: &culprit_core::Snapshot, engine: culprit_core::EngineAccess,
+                &self, snapshot: &culprit_core::SnapshotDraft, engine: culprit_core::EngineAccess,
             ) -> culprit_core::CheckEvidence {
                 crate::evidence::assess_in(check!(@requirements $($requirements)?), snapshot, engine)
             }

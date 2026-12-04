@@ -570,7 +570,7 @@ impl Execution<'_> {
         &self,
         mut plan: Plan,
         policy: PlanPolicy,
-        snapshot: Option<&culprit_core::Snapshot>,
+        snapshot: Option<&culprit_core::SnapshotDraft>,
         query_id: &str,
         plan_id: Option<&str>,
     ) -> Result<(Plan, bool)> {

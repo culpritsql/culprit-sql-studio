@@ -36,7 +36,7 @@ impl<R: NativeRead> ActivityReader<R> {
         &mut self,
         focus: &SourceReadFocus,
         execution: &SourceReadExecutionScope,
-        profile: Option<&culprit_read::SourceProfileGuard>,
+        profile: Option<&culprit_core::read_adapter::SourceProfileGuard>,
     ) -> Result<MssqlReadableSecondaryRecoveryPoint> {
         if self.observed {
             return Err(invalid_data());
@@ -49,7 +49,7 @@ impl<R: NativeRead> ActivityReader<R> {
         validate_focus(original)?;
         let before = Box::new(Box::pin(Context::read(&mut self.io, &self.host, self.port)).await?);
         validate_native(&before)?;
-        if let Some(policy) = profile.and_then(culprit_read::SourceProfileGuard::builtin_policy) {
+        if let Some(policy) = profile.and_then(culprit_core::read_adapter::SourceProfileGuard::builtin_policy) {
             crate::builtin_safety::verify_readable_secondary_recovery(policy, &before)?;
         }
         let initial = before.completed(&before)?;

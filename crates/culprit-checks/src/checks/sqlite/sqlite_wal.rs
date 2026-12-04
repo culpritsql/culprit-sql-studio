@@ -9,7 +9,7 @@ fn has_wal_size(s: &Snapshot) -> bool {
 
 pub fn sqlite_wal_info() -> CheckInfo {
     CheckInfo {
-        id: "sqlite-wal".into(),
+        id: culprit_core::CheckId::parse("sqlite-wal").expect("declared check ID"),
         title: t!("check.sqlite_wal.info.title"),
         category: Category::Maintenance,
         engines: vec![culprit_core::engine_ids::SQLITE],

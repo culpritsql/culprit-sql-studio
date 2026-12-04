@@ -4,8 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use culprit_core::i18n::Arg;
 use culprit_core::{
-    ColumnInfo, Drift, DriftItem, DriftKind, DriftPresence, DriftSide, IndexStat, Report, Snapshot, format,
-    server_label, t,
+    ColumnInfo, Drift, DriftItem, DriftKind, DriftPresence, DriftSide, IndexStat, Report, SnapshotDraft as Snapshot,
+    format, server_label, t,
 };
 
 use super::index_definition::{IndexDefinitionMatch, RedactedFilterComparison, compare_index_definition};

@@ -6,7 +6,8 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use culprit_core::{
-    AuthKind, ExplainMode, LiveState, Plan, Provider, Report, Result, ResultSet, ServerInfo, Snapshot, SnapshotOptions,
+    AuthKind, ExplainMode, LiveState, Plan, Provider, Report, Result, ResultSet, ServerInfo, SnapshotDraft as Snapshot,
+    SnapshotOptions,
 };
 use culprit_mcp::{CulpritMcp, Options};
 use culprit_workspace::{AgentAccess, AuditOutcome, NewConnection, Workspace, reports};

@@ -2,10 +2,10 @@
 use super::*;
 use crate::file::FileIdentity;
 use crate::native;
+use culprit_core::read_adapter::SnapshotScope;
 use culprit_core::{MeasurementScope, telemetry::*};
 use culprit_model::{Counter, UtcInstant, coverage::StateSourceCoverage as TypedCoverage};
 use culprit_protocol::{CapturedRead, CapturedReadFields, CollectionDescriptionFields, ObservationFrame, Sample};
-use culprit_read::SnapshotScope;
 use culprit_sqlite_knowledge::{
     catalog::{
         ColumnRow, ForeignKeyRow, IndexKey, IndexOrigin, IndexRow, ObjectKind, SCHEMA_CONTAINS, SEQUENCES, SchemaRow,

@@ -1,5 +1,5 @@
 use super::*;
-use culprit_admission::admission::SourceGate;
+use culprit_admission::SourceGate;
 use culprit_core::read_adapter::{FrozenObservation, FrozenSource, ObservationReader};
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{ErrorCode, ErrorDetail, ObservedWaitResource, WaitResourceKind, telemetry::*};

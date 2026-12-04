@@ -1,10 +1,10 @@
-//! Typed SQL Server snapshot accessors over [`crate::Snapshot::observations`].
+//! Typed SQL Server snapshot accessors over [`crate::SnapshotDraft::observations`].
 
 use super::MssqlFact;
 use crate::facts::EngineFact;
 use crate::operations::MemoryFailureSnapshot;
 use crate::telemetry::*;
-use crate::{MeasurementScope, Observation, ObservationBody, Result, Snapshot, source_id};
+use crate::{MeasurementScope, Observation, ObservationBody, Result, SnapshotDraft as Snapshot, source_id};
 
 fn mssql_facts(snapshot: &Snapshot) -> impl Iterator<Item = &MssqlFact> {
     snapshot.observations.iter().filter_map(|obs| match &obs.body {

@@ -63,7 +63,7 @@ pub fn explain_read(read: &CachedRuntimeRead) -> Result<CompletedSpillReport> {
 
 /// An independent captured entry may be displayed under unknown scan identity, with an explicit limit.
 /// A known database/engine/endpoint/incarnation conflict cannot borrow the scan's namespace.
-pub fn explain_snapshot(snapshot: &culprit_core::Snapshot) -> Result<Option<CompletedSpillReport>> {
+pub fn explain_snapshot(snapshot: &culprit_core::SnapshotDraft) -> Result<Option<CompletedSpillReport>> {
     let Some(read) = culprit_core::facts::mssql::cached_runtime(snapshot) else { return Ok(None) };
     if matches!(read.origin, CachedRuntimeReadOrigin::Captured { .. }) {
         return if read.matches_native_database(snapshot) {

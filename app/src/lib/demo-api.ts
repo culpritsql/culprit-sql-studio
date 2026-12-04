@@ -284,7 +284,7 @@ export async function demoApi(): Promise<Api> {
           takeaway: r.summary.takeaway ?? null,
           headline_message: r.summary.headline_message,
           takeaway_message: r.summary.takeaway_message,
-          window_minutes: r.snapshot.options?.window_minutes ?? null,
+          window_minutes: r.snapshot.scan_request?.window_minutes ?? null,
           product: r.snapshot.server.product,
           no_workload: r.snapshot.workload ? null : (r.summary.no_workload ?? t("ui.demo_api.no_query_history")),
         },
@@ -321,10 +321,20 @@ export async function demoApi(): Promise<Api> {
   const selectedReport = (name: string, windowMinutes: number | null, population: NativeIdentity | null): Report | null => {
     knownConnection(name);
     const report = byConnection(name);
-    if (!report || !samePopulation(report.snapshot.options?.workload_population ?? null, population)) return null;
-    return { ...report, snapshot: { ...report.snapshot, options: {
-      ...report.snapshot.options, top_queries: report.snapshot.options?.top_queries ?? 60,
-      plans: report.snapshot.options?.plans ?? 25, window_minutes: windowMinutes ?? report.snapshot.options?.window_minutes ?? 10080,
+    if (!report || !samePopulation(report.snapshot.native_workload_selector ?? null, population)) return null;
+    const request = report.snapshot.scan_request;
+    return { ...report, snapshot: { ...report.snapshot, scan_request: {
+      top_queries: request?.top_queries ?? 60,
+      plans: request?.plans ?? 25,
+      window_minutes: windowMinutes ?? request?.window_minutes ?? 10080,
+      population: request?.population ?? "default",
+      collect_shared_resources: request?.collect_shared_resources ?? false,
+      collect_request_memory: request?.collect_request_memory ?? false,
+      collect_memory_failures: request?.collect_memory_failures ?? false,
+      collect_native_failures: request?.collect_native_failures ?? false,
+      collect_session_memory: request?.collect_session_memory ?? false,
+      collect_page_wait_targets: request?.collect_page_wait_targets ?? false,
+      collect_task_space: request?.collect_task_space ?? false,
     } } };
   };
   const liveView = async (name: string): Promise<DashboardLive> => {

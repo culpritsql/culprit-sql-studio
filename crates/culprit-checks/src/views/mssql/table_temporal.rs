@@ -1,8 +1,8 @@
 //! The same original configuration interpreter serves retained table rows and saved scan details.
 use super::table_catalog::MssqlCatalogEvidence;
 use culprit_core::{
-    EngineId, Result, Snapshot, SourceOutcome, SourceState, TableStat, TableTemporalEntry, TableTemporalField,
-    TableTemporalReport, format, key, locate_error, source_id, t, telemetry::*,
+    EngineId, Result, SnapshotDraft as Snapshot, SourceOutcome, SourceState, TableStat, TableTemporalEntry,
+    TableTemporalField, TableTemporalReport, format, key, locate_error, source_id, t, telemetry::*,
 };
 
 pub fn explain_snapshot(snapshot: &Snapshot) -> Result<Option<TableTemporalReport>> {

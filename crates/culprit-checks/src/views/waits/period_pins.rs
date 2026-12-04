@@ -20,12 +20,12 @@ fn wait_periods_keep_recorded_clocks_and_each_engines_missing_data_policy() {
             snapshot.server.capabilities.clear();
             snapshot.pressure = None;
             let wait =
-                WaitStat { mechanism: None, category: "CPU".into(), wait_type: None, wait_ms: 10.0, tasks: None };
+                WaitStat { mechanism: None, category: "CPU".into(), wait_type: None, wait_ms: Some(10.0), tasks: None };
             snapshot.waits = vec![wait.clone()];
             let mut workload = snapshot.workload.take().unwrap();
             let assert_source = |snapshot: &_, scope, source: &str| {
                 let report = {
-                    let snapshot: &culprit_core::Snapshot = snapshot;
+                    let snapshot: &culprit_core::SnapshotDraft = snapshot;
                     let roster =
                         culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                     let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -59,7 +59,7 @@ fn wait_periods_keep_recorded_clocks_and_each_engines_missing_data_policy() {
                     assert_source(&snapshot, WaitScope::SinceStartup, &format!("{database} over 30 minutes"));
                     snapshot.pressure = None;
                     assert_source(&snapshot, WaitScope::SinceStartup, database);
-                    workload.window_hours = 48.0;
+                    workload.window_hours = Some(48.0);
                     workload.queries[0].waits = vec![wait];
                     snapshot.workload = Some(workload);
                     assert_source(&snapshot, WaitScope::Window, "Query Store, last 2 days");
@@ -67,7 +67,7 @@ fn wait_periods_keep_recorded_clocks_and_each_engines_missing_data_policy() {
                 "postgres" => {
                     let source = "Statement timing from pg_stat_statements";
                     assert_source(&snapshot, WaitScope::Statements, source);
-                    workload.window_hours = f64::NAN;
+                    workload.window_hours = Some(f64::NAN);
                     snapshot.workload = Some(workload);
                     assert_source(
                         &snapshot,
@@ -77,7 +77,7 @@ fn wait_periods_keep_recorded_clocks_and_each_engines_missing_data_policy() {
                 }
                 "mysql" => {
                     snapshot.server.product = "MariaDB 11.8.9".into();
-                    workload.window_hours = 2.0;
+                    workload.window_hours = Some(2.0);
                     snapshot.workload = Some(workload);
                     snapshot.pressure = Some(Pressure { uptime_hours: Some(0.5), ..Default::default() });
                     assert_source(
@@ -93,7 +93,7 @@ fn wait_periods_keep_recorded_clocks_and_each_engines_missing_data_policy() {
                     );
                 }
                 "yugabyte" | "sqlite" | "clickhouse" => {
-                    workload.window_hours = 48.0;
+                    workload.window_hours = Some(48.0);
                     workload.queries[0].waits = vec![wait];
                     snapshot.workload = Some(workload);
                     let (scope, source) = match engine.as_str() {

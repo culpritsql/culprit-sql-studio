@@ -157,7 +157,7 @@ pub(crate) fn categories(totals: &WaitTotals) -> Vec<WaitStat> {
             tasks: Some(totals.tasks),
         })
         .collect();
-    result.sort_by(|a, b| b.wait_ms.total_cmp(&a.wait_ms).then_with(|| a.category.cmp(&b.category)));
+    result.sort_by(|a, b| b.compare_duration(a).then_with(|| a.category.cmp(&b.category)));
     result
 }
 

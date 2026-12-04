@@ -23,7 +23,7 @@ pub(crate) mod tuning_advice;
 pub(crate) mod worker_pressure;
 
 pub(crate) fn config_cases<'s>(
-    s: &'s culprit_core::Snapshot,
+    s: &'s culprit_core::SnapshotDraft,
     access: culprit_core::EngineAccess,
     plans: culprit_core::CheckPlans<'_>,
 ) -> Vec<crate::checks::config::ConfigCase<'s>> {

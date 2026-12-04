@@ -5,8 +5,8 @@ use crate::{
     read::{NativeRead, ReadSession},
     sources,
 };
-use culprit_core::{Coverage, Result, Snapshot, message, telemetry::*};
-use culprit_read::{FrozenObservation, FrozenSource, ObservationReader};
+use culprit_core::read_adapter::{FrozenObservation, FrozenSource, ObservationReader};
+use culprit_core::{Coverage, Result, SnapshotDraft as Snapshot, message, telemetry::*};
 
 mod freshness;
 pub(crate) use freshness::FreshnessObjectives;

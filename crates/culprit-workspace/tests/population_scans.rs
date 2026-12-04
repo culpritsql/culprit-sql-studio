@@ -4,8 +4,8 @@ mod completed_runtime;
 use async_trait::async_trait;
 use culprit_core::{
     AuthKind, Category, Check, CheckEvidence, CheckInfo, DatabaseIdentity, Error, ExplainMode, Finding, LiveState,
-    Plan, PopulationSnapshots, Provider, Result, RuntimePopulation, RuntimePopulationCatalog, ServerInfo, Snapshot,
-    SnapshotOptions,
+    Plan, PopulationSnapshots, Provider, Result, RuntimePopulation, RuntimePopulationCatalog, ServerInfo,
+    SnapshotDraft as Snapshot, SnapshotOptions,
     i18n::Message,
     telemetry::{CollectionStop, NativeIdentity, SourceShutdown},
 };
@@ -103,7 +103,7 @@ struct OwnerCheck {
 impl Check for OwnerCheck {
     fn info_in(&self, _engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
         CheckInfo {
-            id: "fixture.owner".into(),
+            id: culprit_core::CheckId::parse("fixture.owner").expect("declared check ID"),
             title: "Native lifecycle".into(),
             category: Category::Configuration,
             engines: vec![culprit_core::engine_ids::MSSQL],
@@ -169,7 +169,7 @@ fn snapshots() -> PopulationSnapshots {
     requested.bind_identity(identity.clone());
     workload.window_start = Some("2026-11-01T00:00:00Z".into());
     workload.window_end = Some("2026-11-01T01:00:00Z".into());
-    workload.window_hours = 1.0;
+    workload.window_hours = Some(1.0);
     workload.timeline = None;
     workload.population_catalog = Some(catalog.clone());
     let populations = catalog

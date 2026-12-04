@@ -523,7 +523,7 @@ async fn paired_task_population_echoes_the_original_capture_in_the_same_reader_w
 #[tokio::test]
 async fn known_empty_native_population_has_a_valid_partial_header_before_frozen_paging() {
     let mut owner = PageWaitReader { reader: reader((0..4).map(|_| Ok(vec![context()])).collect()), guard: None };
-    let frame = culprit_read::ObservationReader::observe(&mut owner, &request())
+    let frame = culprit_core::read_adapter::ObservationReader::observe(&mut owner, &request())
         .await
         .unwrap_or_else(|error| panic!("empty native population, queries {}: {error:?}", owner.reader.query_count()));
     assert!(frame.records.is_empty());
@@ -531,7 +531,7 @@ async fn known_empty_native_population_has_a_valid_partial_header_before_frozen_
     assert!(frame.description.observation.covers_request(), "{:?}", frame.description);
     assert!(frame.description.matches_request(&request()).is_ok(), "{:?}", frame.description);
     assert_eq!(owner.reader.query_count(), 3);
-    assert!(culprit_read::ObservationReader::verify(&mut owner, &frame.description).await.unwrap());
+    assert!(culprit_core::read_adapter::ObservationReader::verify(&mut owner, &frame.description).await.unwrap());
     assert_eq!(owner.reader.query_count(), 4);
     assert_eq!(owner.reader.close().await, SourceShutdown::Quiescent);
 }

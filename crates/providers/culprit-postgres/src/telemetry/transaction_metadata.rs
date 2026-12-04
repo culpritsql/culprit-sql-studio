@@ -5,9 +5,9 @@ use crate::native::{
     local_context::{self, Context, SameConnection},
 };
 use crate::read::QueryRead;
+use culprit_core::read_adapter::{FrozenObservation, FrozenSource, ObservationReader};
 use culprit_core::telemetry::PostgresDataset;
 use culprit_core::telemetry::PostgresQuestion;
-use culprit_read::{FrozenObservation, FrozenSource, ObservationReader};
 use std::collections::BTreeSet;
 
 const MAX_QUERIES: u32 = 12;
@@ -37,12 +37,12 @@ pub(super) fn profile_source(
     if bounded_budget(&request.budget) != request.budget {
         return Err(native::invalid());
     }
-    open(connector, request, Some(culprit_read::SourceProfileGuard::new(request, admission)?))
+    open(connector, request, Some(culprit_core::read_adapter::SourceProfileGuard::new(request, admission)?))
 }
 fn open(
     connector: Connector,
     request: &CollectionRequest,
-    profile: Option<culprit_read::SourceProfileGuard>,
+    profile: Option<culprit_core::read_adapter::SourceProfileGuard>,
 ) -> Result<Box<dyn TelemetrySource>> {
     request.validate()?;
     request.subject.require_database()?;
@@ -64,7 +64,7 @@ fn open(
     };
     let frozen = FrozenSource::new(reader, &request)?;
     Ok(match profile {
-        Some(guard) => Box::new(culprit_read::GuardedTelemetrySource::new(frozen, guard)),
+        Some(guard) => Box::new(culprit_core::read_adapter::GuardedTelemetrySource::new(frozen, guard)),
         None => Box::new(frozen),
     })
 }

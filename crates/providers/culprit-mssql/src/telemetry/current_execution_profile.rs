@@ -26,7 +26,7 @@ pub(super) fn bounded_budget(caller: &CollectionBudget) -> CollectionBudget {
     })
 }
 pub(super) struct CurrentExecutionProfileSource<R: NativeRead = ReadSession> {
-    inner: culprit_read::FrozenSource<Reader<R>>,
+    inner: culprit_core::read_adapter::FrozenSource<Reader<R>>,
 }
 struct Reader<R: NativeRead> {
     reader: ActivityReader<R>,
@@ -72,7 +72,7 @@ impl<R: NativeRead> CurrentExecutionProfileSource<R> {
             port,
         );
         Ok(Self {
-            inner: culprit_read::FrozenSource::new(
+            inner: culprit_core::read_adapter::FrozenSource::new(
                 Reader {
                     reader,
                     focus: Box::new(participant),
@@ -87,8 +87,8 @@ impl<R: NativeRead> CurrentExecutionProfileSource<R> {
     }
 }
 #[async_trait::async_trait]
-impl<R: NativeRead> culprit_read::ObservationReader for Reader<R> {
-    async fn observe(&mut self, request: &CollectionRequest) -> Result<culprit_read::FrozenObservation> {
+impl<R: NativeRead> culprit_core::read_adapter::ObservationReader for Reader<R> {
+    async fn observe(&mut self, request: &CollectionRequest) -> Result<culprit_core::read_adapter::FrozenObservation> {
         let point = self.reader.capture_current_execution_profile(&self.focus).await?;
         if !self.execution.matches_context(&point.context)
             || ObservationBounds::new(&self.prerequisite_until, &point.context.observed_from).is_none()
@@ -124,7 +124,7 @@ impl<R: NativeRead> culprit_read::ObservationReader for Reader<R> {
             return Err(CollectionStop::SourceChanged.error().with_diagnostic_from(&mismatch));
         }
         self.verified = Some(description.clone());
-        Ok(culprit_read::FrozenObservation {
+        Ok(culprit_core::read_adapter::FrozenObservation {
             description,
             records: vec![TelemetryRecord::Operational(culprit_core::Observation::sample(
                 culprit_core::source_id::CURRENT_EXECUTION_PROFILE,

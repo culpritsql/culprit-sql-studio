@@ -139,14 +139,14 @@ async fn the_output_subtype_reuses_one_native_read_and_preserves_independent_net
     let display = categories(&totals(&records));
     assert_eq!(display.len(), 2);
     assert!(display.iter().all(|category| category.category == "Network"));
-    assert_eq!(display.iter().map(|category| category.wait_ms).sum::<f64>(), 300.0);
+    assert_eq!(display.iter().filter_map(|category| category.measured_wait_ms()).sum::<f64>(), 300.0);
     assert_eq!(display.iter().filter_map(|category| category.tasks).sum::<f64>(), 6.0);
     let output = display.iter().find(|category| category.mechanism == Some(WaitMechanism::ClientResultOutput)).unwrap();
     assert_eq!(output.wait_type.as_deref(), Some("ASYNC_NETWORK_IO"));
-    assert_eq!(output.wait_ms, 100.0);
+    assert_eq!(output.wait_ms, Some(100.0));
     let other = display.iter().find(|category| category.mechanism.is_none()).unwrap();
     assert_eq!(other.wait_type.as_deref(), Some("NET_WAIT"));
-    assert_eq!(other.wait_ms, 200.0);
+    assert_eq!(other.wait_ms, Some(200.0));
     assert_eq!(reader.calls.len(), 1);
     assert_eq!(reader.calls[0].limit, 16);
     assert!(reader.calls[0].sql.contains("sys.dm_os_wait_stats"));

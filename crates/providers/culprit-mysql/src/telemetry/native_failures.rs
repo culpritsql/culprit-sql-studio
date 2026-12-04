@@ -7,8 +7,8 @@ use crate::{
     read::{OwnedRead, ReadSession},
     sources,
 };
+use culprit_core::read_adapter::{FrozenObservation, FrozenSource, ObservationReader};
 use culprit_core::{Result, telemetry::*};
-use culprit_read::{FrozenObservation, FrozenSource, ObservationReader};
 use std::sync::Arc;
 
 pub(super) fn source(connector: Arc<Connector>, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {

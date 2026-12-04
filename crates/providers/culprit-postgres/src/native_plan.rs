@@ -22,9 +22,9 @@ fn finish(plan: Plan) -> Result<Plan> {
 }
 
 use culprit_core::{Error, PlanKind, t};
-pub(crate) use culprit_postgres_family_portable::plan::{guessed_selectivity, parameter_guess};
 use culprit_postgres_portable::plan;
 pub(crate) use culprit_postgres_portable::plan::deadlocks;
+pub(crate) use culprit_postgres_portable::plan::{guessed_selectivity, parameter_guess};
 
 pub(crate) fn parse(raw: &str, kind: PlanKind, statement: Option<&str>) -> Result<Plan> {
     if raw.len() > culprit_plans::MAX_PLAN_BYTES {
@@ -37,7 +37,7 @@ pub(crate) fn parse(raw: &str, kind: PlanKind, statement: Option<&str>) -> Resul
 }
 
 pub(crate) fn mark_generic(plan: &mut PortablePlan) {
-    culprit_postgres_family_portable::plan::mark_generic(plan);
+    plan::mark_generic(plan);
 }
 
 pub(crate) fn mark_planned_text(plan: &mut PortablePlan, statement_id: &str) {

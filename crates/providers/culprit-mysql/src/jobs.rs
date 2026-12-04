@@ -5,8 +5,8 @@ use crate::{
     read::{OwnedRead, ReadSession, confirmed_result},
     sources,
 };
-use culprit_core::{Coverage, Result, Snapshot, SourceState, telemetry::*};
-use culprit_read::{FrozenObservation, FrozenSource, ObservationReader};
+use culprit_core::read_adapter::{FrozenObservation, FrozenSource, ObservationReader};
+use culprit_core::{Coverage, Result, SnapshotDraft as Snapshot, SourceState, telemetry::*};
 use std::sync::Arc;
 
 pub(crate) use culprit_core::telemetry::declared_event_budget as bounded_budget;

@@ -85,7 +85,7 @@ async fn saved_history_is_independent_idempotent_conflict_checked_and_wholly_wit
     .unwrap();
     let result = analyze(&reader, "local-evidence", &fixture.manifest.capture.observation_id).await.unwrap();
     let read = result.into_read();
-    let mut snapshot: culprit_core::Snapshot =
+    let mut snapshot: culprit_core::SnapshotDraft =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();
     snapshot.server.database = "unrelated-current-db".into();

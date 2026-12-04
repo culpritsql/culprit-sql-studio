@@ -9,7 +9,7 @@ use culprit_checks::{
 use culprit_core::engine_ids;
 use culprit_core::{
     EngineId, NodeKind, Plan, PlanKind, PlanNode, PlanNodeFacts, PlanRelationKind, PlanRelationName, PortablePlan,
-    Properties, QueryStat, Snapshot, SqlIdent,
+    Properties, QueryStat, SnapshotDraft as Snapshot, SqlIdent,
 };
 use culprit_plans::insights::*;
 
@@ -219,7 +219,7 @@ fn separately_opened_plans_receive_the_same_catalog_facts_as_snapshot_plans() {
 
 #[test]
 fn native_costs_remain_uncalibrated_while_logical_catalog_rows_explain_scans() {
-    let mut snapshot: culprit_core::Snapshot =
+    let mut snapshot: culprit_core::SnapshotDraft =
         serde_json::from_str(include_str!("../../../../fixtures/yugabyte-demo.json")).unwrap();
     mark_fixture_plans(&mut snapshot, mark_snapshot_in);
     let query = snapshot.queries().iter().find(|query| query.text.contains("WHERE customer_id")).unwrap();

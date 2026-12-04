@@ -4,13 +4,14 @@ use crate::{
     deadlocks::system_health::tests::owned_fixture,
     test_support::{config, save_cost_receipt},
 };
+use culprit_admission::SourceGate;
 use culprit_collector::capture::{self, SourceFactory};
 use culprit_core::TelemetryProvider;
 use culprit_core::{
     Environment, Provider, SnapshotOptions,
     telemetry::{CollectionStatus, MssqlExtendedEventKind, SharedResourceIdentity},
 };
-use culprit_read::{admission::SourceGate, cancellation::CollectionCancellation};
+use culprit_read::cancellation::CollectionCancellation;
 use serde_json::json;
 
 fn provider(port: u16, database: &str, password: &str) -> MssqlProvider {

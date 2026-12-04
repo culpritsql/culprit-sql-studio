@@ -24,7 +24,7 @@ pub(super) fn focused_budget(caller: &CollectionBudget) -> CollectionBudget {
 }
 
 pub(super) struct CompilerAdmissionSource<R: NativeRead = ReadSession> {
-    inner: culprit_read::FrozenSource<CompilerObservationReader<R>>,
+    inner: culprit_core::read_adapter::FrozenSource<CompilerObservationReader<R>>,
 }
 struct CompilerObservationReader<R: NativeRead> {
     reader: ActivityReader<R>,
@@ -51,12 +51,17 @@ impl<R: NativeRead> CompilerAdmissionSource<R> {
         ) {
             return Err(invalid_data());
         }
-        Ok(Self { inner: culprit_read::FrozenSource::new(CompilerObservationReader { reader, owner: None }, request)? })
+        Ok(Self {
+            inner: culprit_core::read_adapter::FrozenSource::new(
+                CompilerObservationReader { reader, owner: None },
+                request,
+            )?,
+        })
     }
 }
 #[async_trait::async_trait]
-impl<R: NativeRead> culprit_read::ObservationReader for CompilerObservationReader<R> {
-    async fn observe(&mut self, request: &CollectionRequest) -> Result<culprit_read::FrozenObservation> {
+impl<R: NativeRead> culprit_core::read_adapter::ObservationReader for CompilerObservationReader<R> {
+    async fn observe(&mut self, request: &CollectionRequest) -> Result<culprit_core::read_adapter::FrozenObservation> {
         let focus = request.focus().ok_or_else(invalid_data)?;
         let shared = match &request.subject {
             CollectionSubject::Database => None,
@@ -94,7 +99,7 @@ impl<R: NativeRead> culprit_read::ObservationReader for CompilerObservationReade
             ),
         };
         self.owner = Some(captured.owner);
-        Ok(culprit_read::FrozenObservation {
+        Ok(culprit_core::read_adapter::FrozenObservation {
             description,
             records: captured.observations.into_iter().map(TelemetryRecord::Operational).collect(),
         })

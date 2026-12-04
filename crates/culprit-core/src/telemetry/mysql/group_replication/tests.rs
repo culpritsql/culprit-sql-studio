@@ -193,7 +193,7 @@ fn known_shared_instance_selection_is_required_without_database_scope_from_names
 #[test]
 fn sharing_withdraws_each_original_instead_of_preserving_native_ownership_or_a_healthy_zero() {
     let roster = culprit_portable_roster::builtin_roster();
-    let mut snapshot: crate::Snapshot =
+    let mut snapshot: crate::SnapshotDraft =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mysql-demo.json")))
             .unwrap();
     crate::facts::mysql::set_group_replication(

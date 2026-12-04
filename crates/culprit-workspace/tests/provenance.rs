@@ -6,7 +6,7 @@ use culprit_core::operations::{OperationalCounter, OperationalCounterKind};
 use culprit_core::{
     AnalysisOrigin, AuthKind, BaselinePurpose, CollectionProvenance, ComponentVersion, ContentionBaseline,
     CountBaseline, DatabaseIdentity, Error, EscalationBaseline, ExplainMode, FileScope, IndexContention, LiveState,
-    Plan, Provider, Result, ResultSet, Setting, SizeBaseline, Snapshot, SnapshotOptions,
+    Plan, Provider, Result, ResultSet, Setting, SizeBaseline, SnapshotDraft as Snapshot, SnapshotOptions,
 };
 use culprit_workspace::{
     NewConnection, Workspace, reading, reports,
@@ -312,7 +312,7 @@ fn replay_builds_an_initial_scan_timeline_and_replaces_only_the_history_it_used(
     assert!(current.workload.as_ref().unwrap().timeline.is_none());
     reports::rebuild_timeline(&home, &mut current);
     let w = current.workload.as_ref().unwrap();
-    assert_eq!(w.timeline.as_ref().unwrap().time_ms.iter().sum::<f64>(), 100.0);
+    assert_eq!(w.timeline.as_ref().unwrap().time_ms.iter().flatten().sum::<f64>(), 100.0);
     let refs = w.history_inputs.clone();
     reports::rebuild_timeline(&home, &mut current);
     assert_eq!(current.workload.as_ref().unwrap().history_inputs, refs);

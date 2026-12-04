@@ -1,6 +1,8 @@
 use super::fixture::Fixture;
 use culprit_core::engine_ids;
-use culprit_core::{Snapshot, SourceOutcome, SourceState, operations::MemoryFailureSnapshot, source_id, telemetry::*};
+use culprit_core::{
+    SnapshotDraft as Snapshot, SourceOutcome, SourceState, operations::MemoryFailureSnapshot, source_id, telemetry::*,
+};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::test_support::{self, memory_failure_evidence};
 use culprit_workspace::collected_resources;

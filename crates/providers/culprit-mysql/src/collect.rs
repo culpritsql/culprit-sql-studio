@@ -8,7 +8,8 @@ use crate::{
 };
 use culprit_core::engine_ids;
 use culprit_core::{
-    Capability, Coverage, Environment, Result, SNAPSHOT_FORMAT, Setting, Snapshot, SnapshotOptions, WorkloadKind,
+    Capability, Coverage, Environment, Result, SNAPSHOT_FORMAT, Setting, SnapshotDraft as Snapshot, SnapshotOptions,
+    WorkloadKind,
 };
 use std::time::Instant;
 

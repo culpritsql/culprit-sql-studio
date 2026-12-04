@@ -1,7 +1,7 @@
 //! A pure explanation of native per-component reports, independent of waits, throughput and statement causes.
 use culprit_core::{
-    HyperscaleLogComponentEntry, HyperscaleLogComponentReport, Metric, Result, Snapshot, SourceState, format,
-    locate_error, t, telemetry::*,
+    HyperscaleLogComponentEntry, HyperscaleLogComponentReport, Metric, Result, SnapshotDraft as Snapshot, SourceState,
+    format, locate_error, t, telemetry::*,
 };
 pub const MAX_HYPERSCALE_LOG_COMPONENT_ENTRIES: usize = 256;
 

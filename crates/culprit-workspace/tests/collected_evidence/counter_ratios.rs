@@ -1,5 +1,5 @@
 use super::fixture::Fixture;
-use culprit_core::{Snapshot, SourceOutcome, telemetry::*};
+use culprit_core::{SnapshotDraft as Snapshot, SourceOutcome, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
 use culprit_evidence::analytical::test_support;

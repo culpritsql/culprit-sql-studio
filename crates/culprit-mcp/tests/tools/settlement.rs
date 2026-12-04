@@ -12,7 +12,7 @@ struct PausedAnalysis {
 impl culprit_core::Check for PausedAnalysis {
     fn info_in(&self, _engines: culprit_core::CheckEngines<'_>) -> culprit_core::CheckInfo {
         culprit_core::CheckInfo {
-            id: "test.report-settlement".into(),
+            id: culprit_core::CheckId::parse("test.report-settlement").expect("declared check ID"),
             title: "test".into(),
             category: culprit_core::Category::Queries,
             engines: vec![culprit_core::engine_ids::MSSQL],

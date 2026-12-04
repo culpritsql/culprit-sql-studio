@@ -418,7 +418,7 @@ async fn live_cluster_skipped_node_withdraws_complete_counters_and_marks_native_
         eprintln!("Cluster failure workload read: {:?}", began.elapsed());
         assert!(!workload.counter_set.as_ref().unwrap().complete);
         assert!(!workload.counter_set.as_ref().unwrap().epochs_known());
-        assert!(workload.window_start.is_none() && workload.window_hours == 0.0);
+        assert!(workload.window_start.is_none() && workload.window_hours.is_none());
         assert!(monitor.notices() > before, "the native skipped-node WARNING must reach the reader");
         assert!(
             coverage.outcomes().iter().any(|o| o.source == sources::WORKLOAD.name && o.state == SourceState::Partial)

@@ -107,13 +107,13 @@ function mssqlHealthState(report: Report) {
   const sources = report.snapshot.sources ?? [];
   const memoryFailures = memoryFailuresRead(report.snapshot);
   const memoryReport = report.memory_failures;
-  const memoryIssue = memoryFailureReadIssue(memoryFailures?.source, sources, report.snapshot.options?.collect_memory_failures === true);
+  const memoryIssue = memoryFailureReadIssue(memoryFailures?.source, sources, report.snapshot.scan_request?.collect_memory_failures === true);
   const pageWaits = pageWaitsRead(report.snapshot);
   const pageReport = report.page_waits;
-  const pageIssue = observationReadIssue(pageWaits?.source ?? SOURCE_IDS.PAGE_WAIT_TARGETS, sources, report.snapshot.options?.collect_page_wait_targets === true);
+  const pageIssue = observationReadIssue(pageWaits?.source ?? SOURCE_IDS.PAGE_WAIT_TARGETS, sources, report.snapshot.scan_request?.collect_page_wait_targets === true);
   const tasks = taskSpaceRead(report.snapshot);
   const taskReport = report.task_space;
-  const taskIssue = observationReadIssue(tasks?.source ?? SOURCE_IDS.TASK_SPACE, sources, report.snapshot.options?.collect_task_space === true);
+  const taskIssue = observationReadIssue(tasks?.source ?? SOURCE_IDS.TASK_SPACE, sources, report.snapshot.scan_request?.collect_task_space === true);
   const compilerAdmission = compilerAdmissionRead(report.snapshot);
   const compilerAdmissionReport = report.compiler_admission;
   const compilerAdmissionIssue = observationReadIssue(compilerAdmission?.source ?? SOURCE_IDS.COMPILATION_GATEWAYS, sources);

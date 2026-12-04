@@ -11,7 +11,7 @@ use culprit_core::{Result, telemetry::*};
 use std::sync::Arc;
 
 pub(super) struct MemorySource<R: NativeRead = ReadSession> {
-    inner: culprit_read::FrozenSource<MemoryObservationReader<R>>,
+    inner: culprit_core::read_adapter::FrozenSource<MemoryObservationReader<R>>,
 }
 struct MemoryObservationReader<R: NativeRead> {
     reader: ActivityReader<R>,
@@ -50,12 +50,17 @@ impl<R: NativeRead> MemorySource<R> {
         {
             return Err(crate::read::invalid_data());
         }
-        Ok(Self { inner: culprit_read::FrozenSource::new(MemoryObservationReader { reader, context: None }, request)? })
+        Ok(Self {
+            inner: culprit_core::read_adapter::FrozenSource::new(
+                MemoryObservationReader { reader, context: None },
+                request,
+            )?,
+        })
     }
 }
 #[async_trait::async_trait]
-impl<R: NativeRead> culprit_read::ObservationReader for MemoryObservationReader<R> {
-    async fn observe(&mut self, request: &CollectionRequest) -> Result<culprit_read::FrozenObservation> {
+impl<R: NativeRead> culprit_core::read_adapter::ObservationReader for MemoryObservationReader<R> {
+    async fn observe(&mut self, request: &CollectionRequest) -> Result<culprit_core::read_adapter::FrozenObservation> {
         let (captured, focused) = match &request.selection {
             CollectionSelection::SourceRead { focus, execution } => {
                 let request = focus.output_request().ok_or_else(crate::read::invalid_data)?;
@@ -122,7 +127,7 @@ impl<R: NativeRead> culprit_read::ObservationReader for MemoryObservationReader<
             },
         };
         self.context = Some(captured.owner);
-        Ok(culprit_read::FrozenObservation { description, records })
+        Ok(culprit_core::read_adapter::FrozenObservation { description, records })
     }
     async fn verify(&mut self, source: &CollectionDescription) -> Result<bool> {
         match self.reader.verify_memory_context(self.context.as_ref().ok_or_else(crate::read::invalid_data)?).await {

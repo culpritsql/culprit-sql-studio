@@ -13,7 +13,7 @@ fn capture(recorded_ms: f64) -> Snapshot {
         mechanism: None,
         category: WaitClass::Network.category().into(),
         wait_type: Some("Native.TransportWait".into()),
-        wait_ms: recorded_ms,
+        wait_ms: Some(recorded_ms),
         tasks: None,
     }];
     snapshot.taken_at = "2026-11-13T00:00:00Z".into();
@@ -21,7 +21,7 @@ fn capture(recorded_ms: f64) -> Snapshot {
     workload.queries = vec![query];
     workload.total_time_ms = 10_000.0;
     workload.total_executions = 2.0;
-    workload.window_hours = 24.0;
+    workload.window_hours = Some(24.0);
     workload.window_start = Some("2026-11-12T00:00:00Z".into());
     workload.window_end = Some(snapshot.taken_at.clone());
     workload.timeline = None;
@@ -106,7 +106,7 @@ fn unknown_or_short_native_period_does_not_turn_a_large_network_total_into_a_hig
         let workload = snapshot.workload.as_mut().unwrap();
         workload.window_start = None;
         workload.window_end = None;
-        workload.window_hours = hours;
+        workload.window_hours = Some(hours);
         assert_eq!(network_waits_in(&snapshot, crate::test_engine_access(&snapshot))[0].severity, Severity::Low);
     }
 }

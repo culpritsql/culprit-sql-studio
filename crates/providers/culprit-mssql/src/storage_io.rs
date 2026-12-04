@@ -155,25 +155,36 @@ pub(crate) fn observations(rows: Vec<FileIoCounters>) -> Vec<culprit_core::Obser
         .collect()
 }
 pub(crate) fn display(rows: &[FileIoCounters]) -> Vec<FileIo> {
-    let number = |value: &str| value.parse::<u64>().expect("validated native file counter") as f64;
+    use culprit_core::signals::{PortableFileSize as LogicalSize, PortableFileSizeLimit as SizeLimit};
+
+    let counter = |value: &str| culprit_core::Counter::new(value.parse().expect("validated native file counter"));
+    let number = |value: &str| counter(value).get() as f64;
     let mut files: Vec<_> = rows
         .iter()
         .filter(|row| row.reads != "0" || row.writes != "0")
         .map(|row| FileIo {
             context: row.context.clone(),
             name: row.native_name.clone().unwrap_or_else(|| row.file_id.clone()),
+            name_token: None,
             kind: row.kind,
             database: row.database.clone(),
             reads: number(&row.reads),
             read_ms: row.read_ms.as_deref().map(number),
-            queued_read_ms: row.queued_read_ms.clone(),
+            queued_read_ms: row.queued_read_ms.as_deref().map(counter),
             read_bytes: row.read_bytes.as_deref().map(number),
             writes: number(&row.writes),
             write_ms: row.write_ms.as_deref().map(number),
-            queued_write_ms: row.queued_write_ms.clone(),
+            queued_write_ms: row.queued_write_ms.as_deref().map(counter),
             write_bytes: row.write_bytes.as_deref().map(number),
-            logical_size: row.logical_size.clone(),
-            maximum_size: row.maximum_size.clone(),
+            logical_size: row.logical_size.as_ref().map(|size| match size {
+                FileSize::NotApplicable => LogicalSize::NotApplicable,
+                FileSize::Bytes { bytes } => LogicalSize::Bytes { bytes: counter(bytes) },
+            }),
+            maximum_size: row.maximum_size.as_ref().map(|limit| match limit {
+                FileSizeLimit::NoGrowth => SizeLimit::NoGrowth,
+                FileSizeLimit::Unlimited => SizeLimit::Unlimited,
+                FileSizeLimit::Bytes { bytes } => SizeLimit::Bytes { bytes: counter(bytes) },
+            }),
             scope: Some(row.scope),
             stats_reset: None,
             write_operation: None,

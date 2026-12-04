@@ -2,7 +2,8 @@
 
 use culprit_core::{
     AutomaticTuningOption, CleanupKind, Finding, ForcedPlan, MissingIndex, PlanCacheUse, PlanNode, QueryFamily,
-    RecommendedIndex, Setting, Severity, Snapshot, TableAdviceKind, TuningAdvice, TuningRecommendation,
+    RecommendedIndex, Setting, Severity, SnapshotDraft as Snapshot, TableAdviceKind, TuningAdvice,
+    TuningRecommendation,
 };
 
 fn snapshot(name: &str) -> Snapshot {
@@ -1102,7 +1103,7 @@ fn a_filtered_index_is_widened_only_for_queries_that_fit_its_filter() {
 /// One check's findings on a snapshot, before the pipeline refines them.
 fn run(check: &str, s: &Snapshot) -> Vec<Finding> {
     {
-        let snapshot: &culprit_core::Snapshot = s;
+        let snapshot: &culprit_core::SnapshotDraft = s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_checks::all().into_iter().find(|c| { let roster = culprit_portable_roster::builtin_roster(); c.info_in(culprit_core::CheckEngines::Admitted(&roster)) }.id == check).expect("a check").run_in(snapshot, culprit_core::EngineAccess::admitted(owner), culprit_core::CheckEngines::Admitted(&roster).plans())

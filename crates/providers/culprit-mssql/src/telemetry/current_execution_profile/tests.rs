@@ -395,14 +395,14 @@ async fn safety_profile_guard_enforces_exact_budget_and_refuses_revoked_executio
         move || flag.load(Ordering::Acquire),
     )
     .unwrap();
-    let guard = culprit_read::SourceProfileGuard::new(&req, &profile).unwrap();
+    let guard = culprit_core::read_adapter::SourceProfileGuard::new(&req, &profile).unwrap();
     let inner = CurrentExecutionProfileSource::with_io(current::io(vec![]), &req, "fixture.invalid".into(), 1433)
         .expect("lazy guarded profile source");
-    let mut source = culprit_read::GuardedTelemetrySource::new(inner, guard);
+    let mut source = culprit_core::read_adapter::GuardedTelemetrySource::new(inner, guard);
     assert_eq!(source.query_count(), 0);
     active.store(false, Ordering::Release);
     assert_eq!(CollectionStop::from_error(&source.describe().await.unwrap_err()), CollectionStop::SourceChanged);
     assert_eq!(source.query_count(), 0, "revoked builtin admission refuses before any native query");
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
-    assert!(culprit_read::SourceProfileGuard::new(&req, &profile).is_err());
+    assert!(culprit_core::read_adapter::SourceProfileGuard::new(&req, &profile).is_err());
 }

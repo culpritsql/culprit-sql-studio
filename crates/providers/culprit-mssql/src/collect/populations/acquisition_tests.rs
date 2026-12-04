@@ -263,7 +263,7 @@ async fn every_group_uses_its_own_runtime_with_one_shared_definition_and_final_n
         assert_eq!(workload.population.as_ref(), Some(population));
         assert_eq!(workload.queries[0].text, "SELECT 1");
         assert_eq!(workload.window_end.as_deref(), Some("2020-01-01T07:00:00Z"));
-        assert_eq!(workload.window_hours, 1.0);
+        assert_eq!(workload.window_hours, Some(1.0));
     }
     assert_eq!(reader.queries(), 14, "all groups share the original datasets and one compilation acquisition");
     assert!(reader.is_population_batch());

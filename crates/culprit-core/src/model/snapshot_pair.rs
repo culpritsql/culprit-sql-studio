@@ -1,0 +1,410 @@
+//! Join settled portable measurements to their position-bound native companions.
+
+use std::collections::BTreeMap;
+
+use culprit_model::{
+    EngineId, NativeIdentity, OwnerVisitor, SnapshotBase, SnapshotBaseFields, UtcInstant, catalog,
+    resources as portable_resources, waits as portable_waits, workload as portable_workload,
+};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+use crate::{
+    Observation, Plan, Result, SNAPSHOT_FORMAT, WorkloadNative, WorkloadPlanSlot,
+    advice::{PlanCacheUse, TuningAdvice},
+    model::{MssqlIndexExt, MssqlTableExt},
+    runtime_population::RuntimePopulationProperties,
+    signals::{ContentionBaseline, DocdbIndex, DocdbTable, EscalationBaseline, HypertableStorage, IndexContention},
+    telemetry::{CompilationBaseline, ResourceMeasurement},
+    waits::PressureNative,
+};
+
+use super::{SnapshotDraft, scan_request::RecordedScanRequest};
+
+mod catalog_rows;
+mod workload_rows;
+
+/// Native facts as received from one snapshot owner. Indexed companions address original row positions.
+#[derive(Clone, Debug, crate::EngineOwners)]
+pub struct SnapshotNative {
+    pub owner: EngineId,
+    pub observations: Vec<Observation>,
+    pub native_workload_selector: Option<NativeIdentity>,
+    pub population_properties: RuntimePopulationProperties,
+    pub workload: WorkloadNative,
+    pub tables: BTreeMap<usize, TableNative>,
+    pub indexes: BTreeMap<usize, IndexNative>,
+    pub resource_measurements: BTreeMap<usize, Box<ResourceMeasurement>>,
+    pub wait_categories: BTreeMap<usize, String>,
+    pub pressure: Option<PressureNative>,
+    pub plan_cache: Option<PlanCacheUse>,
+    pub tuning: Option<TuningAdvice>,
+    pub escalations_before: Option<EscalationBaseline>,
+    pub compilations_before: Option<CompilationBaseline>,
+    pub contention_before: Option<ContentionBaseline>,
+}
+
+#[derive(Clone, Debug, crate::EngineOwners)]
+pub struct TableNative {
+    pub schema: String,
+    pub name: String,
+    pub mssql: Option<MssqlTableExt>,
+    pub hypertable: Option<HypertableStorage>,
+    pub docdb: Option<DocdbTable>,
+}
+
+#[derive(Clone, Debug, crate::EngineOwners)]
+pub struct IndexNative {
+    pub schema: String,
+    pub table: String,
+    pub name: String,
+    pub mssql: Option<MssqlIndexExt>,
+    pub contention: Option<IndexContention>,
+    pub docdb: Option<DocdbIndex>,
+}
+
+impl SnapshotNative {
+    pub fn empty(owner: EngineId) -> Self {
+        Self {
+            owner,
+            observations: Vec::new(),
+            native_workload_selector: None,
+            population_properties: BTreeMap::new(),
+            workload: WorkloadNative::default(),
+            tables: BTreeMap::new(),
+            indexes: BTreeMap::new(),
+            resource_measurements: BTreeMap::new(),
+            wait_categories: BTreeMap::new(),
+            pressure: None,
+            plan_cache: None,
+            tuning: None,
+            escalations_before: None,
+            compilations_before: None,
+            contention_before: None,
+        }
+    }
+}
+
+/// A checked pair. Editing an intake draft requires assembling a fresh pair before it becomes saved evidence.
+#[derive(Clone, Debug, crate::EngineOwners)]
+#[engine_owners(owner = Self::admission_owner)]
+pub struct Snapshot {
+    base: SnapshotBase,
+    native: SnapshotNative,
+}
+
+impl Snapshot {
+    fn admission_owner(&self) -> Option<EngineId> {
+        Some(self.native.owner.clone())
+    }
+
+    pub fn from_parts(base: SnapshotBase, native: SnapshotNative) -> Result<Self> {
+        let fields = base.fields();
+        if fields.server.engine != native.owner
+            || fields
+                .scan_request
+                .as_ref()
+                .is_some_and(|request| request.population == portable_resources::PopulationIntent::Explicit)
+                != native.native_workload_selector.is_some()
+            || native.native_workload_selector.as_ref().is_some_and(|selector| !selector.is_valid())
+            || (native.pressure.is_some() && fields.pressure.is_none())
+            || native.tables.iter().any(|(i, facts)| {
+                fields.tables.get(*i).is_none_or(|row| {
+                    row.schema != facts.schema
+                        || row.name != facts.name
+                        || ((facts.hypertable.is_some() || facts.docdb.is_some()) && row.storage.is_none())
+                })
+            })
+            || native.indexes.iter().any(|(i, facts)| {
+                fields
+                    .indexes
+                    .get(*i)
+                    .is_none_or(|row| row.schema != facts.schema || row.table != facts.table || row.name != facts.name)
+            })
+            || native.resource_measurements.iter().any(|(i, facts)| {
+                fields.resources.get(*i).is_none_or(|row| !catalog_rows::matches_resource(row, facts))
+            })
+            || native.wait_categories.keys().any(|i| *i >= fields.waits.len())
+        {
+            return Err(invalid_pair());
+        }
+        if let Some(catalog) = &fields.runtime_populations {
+            crate::runtime_population::NativeRuntimePopulationCatalog::from_catalog(
+                catalog,
+                &native.population_properties,
+            )?;
+        } else if !native.population_properties.is_empty() {
+            return Err(invalid_pair());
+        }
+        if let Some(workload) = &fields.workload {
+            native.workload.validate(workload)?;
+        } else if !native.workload.queries.is_empty() || !native.workload.population_properties.is_empty() {
+            return Err(invalid_pair());
+        }
+        let pair = Self { base, native };
+        OwnerVisitor::collect(&pair).map_err(|_| invalid_pair())?;
+        Ok(pair)
+    }
+
+    pub fn base(&self) -> &SnapshotBase {
+        &self.base
+    }
+
+    pub fn native(&self) -> &SnapshotNative {
+        &self.native
+    }
+
+    pub fn plan_at(&self, query: usize, slot: WorkloadPlanSlot) -> Result<Option<Plan>> {
+        let workload = self.base.fields().workload.as_ref().ok_or_else(invalid_pair)?;
+        self.native.workload.plan_at(workload, query, slot)
+    }
+}
+
+impl TryFrom<SnapshotDraft> for Snapshot {
+    type Error = crate::Error;
+
+    fn try_from(draft: SnapshotDraft) -> Result<Self> {
+        if draft.format != SNAPSHOT_FORMAT {
+            return Err(invalid_pair());
+        }
+        let request = RecordedScanRequest::from_options(draft.options.as_ref());
+        let (tables, native_tables) = catalog_rows::split_tables(draft.tables);
+        let (indexes, native_indexes) = catalog_rows::split_indexes(draft.indexes);
+        let (resources, resource_measurements) = catalog_rows::split_resources(draft.resources);
+        let (waits, wait_categories) = split_waits(draft.waits);
+        let (workload, workload_native) = workload_rows::split(draft.workload)?;
+        let (pressure, native_pressure) =
+            draft.pressure.map_or((None, None), |pressure| (Some(pressure.base), Some(pressure.native)));
+        let native = SnapshotNative {
+            owner: draft.server.engine.clone(),
+            observations: draft.observations,
+            native_workload_selector: request.native_workload_selector,
+            population_properties: BTreeMap::new(),
+            workload: workload_native,
+            tables: native_tables,
+            indexes: native_indexes,
+            resource_measurements,
+            wait_categories,
+            pressure: native_pressure,
+            plan_cache: draft.plan_cache,
+            tuning: draft.tuning,
+            escalations_before: draft.escalations_before,
+            compilations_before: draft.compilations_before,
+            contention_before: draft.contention_before,
+        };
+        let base = SnapshotBase::assemble(
+            SnapshotBaseFields {
+                id: draft.id,
+                connection: draft.connection,
+                environment: draft.environment,
+                taken_at: UtcInstant::parse(&draft.taken_at)?,
+                duration_ms: draft.duration_ms,
+                server: draft.server,
+                identity: draft.identity,
+                runtime_populations: draft.runtime_populations,
+                workload,
+                query_families: draft.query_families,
+                tables,
+                indexes,
+                columns: draft.columns,
+                foreign_keys: draft.foreign_keys,
+                missing_indexes: draft.missing_indexes,
+                statistics: draft.statistics,
+                constraints: draft.constraints,
+                histograms: draft.histograms,
+                settings: draft.settings,
+                waits,
+                resources,
+                pressure,
+                deadlocks: draft.deadlocks,
+                evictions_before: draft.evictions_before.map(catalog_rows::portable_count),
+                sizes_before: draft.sizes_before.map(catalog_rows::portable_size),
+                scan_request: request.scan_request,
+                notes: draft.notes,
+                sources: draft.sources,
+            },
+            culprit_model::Coverage::default(),
+        )?;
+        Self::from_parts(base, native)
+    }
+}
+
+impl Snapshot {
+    pub fn into_draft(self) -> Result<SnapshotDraft> {
+        let base = self.base.into_fields();
+        let native = self.native;
+        if !native.population_properties.is_empty() || !native.workload.population_properties.is_empty() {
+            return Err(invalid_pair());
+        }
+        let workload = workload_rows::join(base.workload, native.workload)?;
+        let request = RecordedScanRequest {
+            scan_request: base.scan_request,
+            native_workload_selector: native.native_workload_selector,
+        };
+        Ok(SnapshotDraft {
+            format: SNAPSHOT_FORMAT,
+            id: base.id,
+            connection: base.connection,
+            environment: base.environment,
+            taken_at: base.taken_at.to_string(),
+            duration_ms: base.duration_ms,
+            server: base.server,
+            identity: base.identity,
+            observations: native.observations,
+            runtime_populations: base.runtime_populations,
+            workload,
+            tables: catalog_rows::join_tables(base.tables, native.tables),
+            indexes: catalog_rows::join_indexes(base.indexes, native.indexes),
+            columns: base.columns,
+            foreign_keys: base.foreign_keys,
+            missing_indexes: base.missing_indexes,
+            statistics: base.statistics,
+            waits: join_waits(base.waits, native.wait_categories),
+            resources: catalog_rows::join_resources(base.resources, native.resource_measurements),
+            settings: base.settings,
+            notes: base.notes,
+            pressure: base
+                .pressure
+                .map(|base| crate::waits::Pressure { base, native: native.pressure.unwrap_or_default() }),
+            options: request.into_options().map_err(|_| invalid_pair())?,
+            query_families: base.query_families,
+            plan_cache: native.plan_cache,
+            tuning: native.tuning,
+            deadlocks: base.deadlocks,
+            constraints: base.constraints,
+            histograms: base.histograms,
+            escalations_before: native.escalations_before,
+            compilations_before: native.compilations_before,
+            contention_before: native.contention_before,
+            evictions_before: base.evictions_before.map(catalog_rows::composed_count),
+            sizes_before: base.sizes_before.map(catalog_rows::composed_size),
+            sources: base.sources,
+        })
+    }
+}
+
+/// The DTO is private. Both paired and mutable Rust values use the same flat record on the wire.
+#[derive(Serialize, Deserialize)]
+#[serde(transparent)]
+struct SnapshotWire(#[serde(with = "SnapshotDraft")] SnapshotDraft);
+
+impl Serialize for SnapshotDraft {
+    fn serialize<S: Serializer>(&self, output: S) -> std::result::Result<S::Ok, S::Error> {
+        SnapshotDraft::serialize(self, output)
+    }
+}
+
+impl<'de> Deserialize<'de> for SnapshotDraft {
+    fn deserialize<D: Deserializer<'de>>(input: D) -> std::result::Result<Self, D::Error> {
+        let draft = SnapshotWire::deserialize(input)?.0;
+        Snapshot::try_from(draft.clone()).map_err(serde::de::Error::custom)?;
+        Ok(draft)
+    }
+}
+
+impl Serialize for Snapshot {
+    fn serialize<S: Serializer>(&self, output: S) -> std::result::Result<S::Ok, S::Error> {
+        SnapshotWire(self.clone().into_draft().map_err(serde::ser::Error::custom)?).serialize(output)
+    }
+}
+
+impl<'de> Deserialize<'de> for Snapshot {
+    fn deserialize<D: Deserializer<'de>>(input: D) -> std::result::Result<Self, D::Error> {
+        Self::try_from(SnapshotWire::deserialize(input)?.0).map_err(serde::de::Error::custom)
+    }
+}
+
+fn invalid_pair() -> crate::Error {
+    crate::telemetry::CollectionStop::InvalidPage.error()
+}
+
+fn split_waits(values: Vec<crate::WaitStat>) -> (Vec<portable_waits::WaitStat>, BTreeMap<usize, String>) {
+    let mut native = BTreeMap::new();
+    let portable = values
+        .into_iter()
+        .enumerate()
+        .map(|(i, value)| {
+            let category = portable_waits::WaitClass::ALL.iter().copied().find(|class| {
+                class.category().eq_ignore_ascii_case(&value.category)
+                    || class.key().eq_ignore_ascii_case(&value.category)
+            });
+            if category.is_none_or(|class| class.category() != value.category) {
+                native.insert(i, value.category);
+            }
+            portable_waits::WaitStat {
+                category,
+                mechanism: value.mechanism,
+                wait_type: value.wait_type,
+                wait_ms: value.wait_ms,
+                tasks: value.tasks,
+            }
+        })
+        .collect();
+    (portable, native)
+}
+
+fn join_waits(values: Vec<portable_waits::WaitStat>, mut native: BTreeMap<usize, String>) -> Vec<crate::WaitStat> {
+    values
+        .into_iter()
+        .enumerate()
+        .map(|(i, value)| crate::WaitStat {
+            category: native
+                .remove(&i)
+                .unwrap_or_else(|| value.category.map_or_else(String::new, |category| category.category().into())),
+            mechanism: value.mechanism,
+            wait_type: value.wait_type,
+            wait_ms: value.wait_ms,
+            tasks: value.tasks,
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn demo() -> SnapshotDraft {
+        serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap()
+    }
+
+    #[test]
+    fn checked_snapshot_uses_the_same_flat_wire_and_rejoins_its_plan_slots() {
+        let draft = demo();
+        let original = serde_json::to_value(&draft).unwrap();
+        let checked = Snapshot::try_from(draft).unwrap();
+        assert_eq!(checked.base().fields().server.engine, checked.native().owner);
+        let wire = serde_json::to_value(&checked).unwrap();
+        assert_eq!(wire["format"], 65);
+        assert!(wire.get("base").is_none());
+        assert!(wire.get("native").is_none());
+        assert_eq!(original, wire);
+        let reopened: Snapshot = serde_json::from_value(wire).unwrap();
+        let query = reopened
+            .base()
+            .fields()
+            .workload
+            .as_ref()
+            .unwrap()
+            .queries
+            .iter()
+            .position(|query| query.plan.is_some())
+            .unwrap();
+        let plan = reopened.plan_at(query, WorkloadPlanSlot::Direct).unwrap().unwrap();
+        assert_eq!(plan.engine, reopened.native().owner);
+    }
+
+    #[test]
+    fn stale_format_and_wrong_snapshot_or_companion_owner_are_refused() {
+        let draft = demo();
+        let mut wire = serde_json::to_value(&draft).unwrap();
+        wire["format"] = serde_json::Value::from(64);
+        assert!(serde_json::from_value::<Snapshot>(wire).is_err());
+        let checked = Snapshot::try_from(draft).unwrap();
+        let mut foreign = checked.native.clone();
+        foreign.owner = crate::engine_ids::SQLITE;
+        assert!(Snapshot::from_parts(checked.base.clone(), foreign).is_err());
+
+        let mut dangling = checked.native;
+        dangling.workload.queries.insert(usize::MAX, crate::QueryNative::default());
+        assert!(Snapshot::from_parts(checked.base, dangling).is_err());
+    }
+}

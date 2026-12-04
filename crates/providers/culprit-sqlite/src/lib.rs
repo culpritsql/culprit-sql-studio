@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 use async_trait::async_trait;
 use culprit_core::{
     Ability, ConnectionSpec, Error, ErrorCode, ExplainMode, LiveState, Plan, Provider, Result, ResultSet, ServerInfo,
-    Snapshot, SnapshotOptions, t,
+    SnapshotDraft as Snapshot, SnapshotOptions, t,
 };
 #[cfg(test)]
 use rusqlite::Connection;

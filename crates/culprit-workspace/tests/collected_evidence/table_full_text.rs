@@ -53,7 +53,7 @@ async fn original_table_catalog_states_share_the_scan_interpretation_without_cur
             };
             assert_eq!(table.schema, entry.schema);
             assert_eq!(table.name, entry.table);
-            let mut scan: culprit_core::Snapshot = serde_json::from_str(include_str!(concat!(
+            let mut scan: culprit_core::SnapshotDraft = serde_json::from_str(include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
                 "/../../fixtures/mssql-demo.json"
             )))

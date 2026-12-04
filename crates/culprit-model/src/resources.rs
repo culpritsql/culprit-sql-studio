@@ -1,0 +1,940 @@
+//! Normalized snapshot resource measurements. Exact native observations remain beside these values.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+use crate::{
+    Counter, FileKind, MeasurementContext, catalog::TableStat, format, identity::ScanReference, t, waits::SignalScope,
+};
+
+pub use crate::plan::deadlock::DeadlockReport;
+
+/// What the native data-I/O utilization percentage accounts for. Its measurement scope and limit denominator
+/// remain independent; an unknown deployment must not inherit conventional storage semantics.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+#[serde(rename_all = "kebab-case")]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub enum DataIoAccounting {
+    #[default]
+    Unknown,
+    /// Governed data-file I/O includes both reads and writes; it is independent of transaction-log throughput.
+    DataFiles,
+    /// Local SSD operations from the compute cache and temporary database, excluding remote page-server I/O.
+    ComputeLocalSsd,
+}
+impl DataIoAccounting {
+    /// A mixed population has no common accounting basis. The original samples remain independently available.
+    pub fn common(values: impl IntoIterator<Item = Self>) -> Option<Self> {
+        let mut values = values.into_iter();
+        let first = values.next()?;
+        values.all(|value| value == first).then_some(first)
+    }
+
+    pub fn label_message(self) -> crate::i18n::Message {
+        match self {
+            Self::Unknown => crate::message!("core.resource_io.unknown.label"),
+            Self::DataFiles => crate::message!("core.resource_io.data_files.label"),
+            Self::ComputeLocalSsd => crate::message!("core.resource_io.compute_local_ssd.label"),
+        }
+    }
+    pub fn label(self) -> String {
+        self.label_message().render()
+    }
+
+    pub fn meaning(self) -> String {
+        match self {
+            Self::Unknown => crate::t!("core.resource_io.unknown.meaning"),
+            Self::DataFiles => crate::t!("core.resource_io.data_files.meaning"),
+            Self::ComputeLocalSsd => crate::t!("core.resource_io.compute_local_ssd.meaning"),
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct ResourceSample {
+    pub data_io_accounting: DataIoAccounting,
+    pub at: String,
+    pub cpu_pct: Option<f64>,
+    pub data_io_pct: Option<f64>,
+    pub log_write_pct: Option<f64>,
+    pub memory_pct: Option<f64>,
+    pub workers_pct: Option<f64>,
+}
+
+impl ResourceSample {
+    /// Only measured data-I/O values participate in the accounting population. Unknown is explicit; different
+    /// known bases cannot be pooled into one utilization verdict.
+    pub fn common_data_io_accounting(samples: &[Self]) -> Option<DataIoAccounting> {
+        DataIoAccounting::common(
+            samples
+                .iter()
+                .filter(|sample| {
+                    sample.data_io_pct.is_some_and(|value| value.is_finite() && (0.0..=100.0).contains(&value))
+                })
+                .map(|sample| sample.data_io_accounting),
+        )
+    }
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub enum SignalUnit {
+    Percent,
+    PerSecond,
+    PerHour,
+    Count,
+    Bytes,
+    Milliseconds,
+    Seconds,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "kebab-case")]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub enum SignalStatus {
+    Good,
+    Info,
+    Watch,
+    Bad,
+}
+
+/// Canonical pressure signal keys shared between engine collectors and check contracts.
+pub mod signal_id {
+    pub const MEMORY_GRANTS_PENDING: &str = "memory-grants-pending";
+    pub const GRANT_WAIT_MS: &str = "grant-wait-ms";
+    pub const ROW_LOCK_AVG: &str = "row-lock-avg";
+    pub const ROW_LOCK_WAITS: &str = "row-lock-waits";
+    pub const ROW_LOCK_TIME: &str = "row-lock-time";
+    pub const CHECKPOINTS: &str = "checkpoints";
+    pub const CHECKPOINTS_REQUESTED: &str = "checkpoints-requested";
+    pub const COMPILES_PER_BATCH: &str = "compiles-per-batch";
+    pub const RECOMPILES_PER_BATCH: &str = "recompiles-per-batch";
+    pub const BATCH_REQUESTS: &str = "batch-requests";
+    pub const DATABASE_COMPILES: &str = "database-compiles";
+    pub const DATABASE_COMPILE_TIME: &str = "database-compile-time";
+    pub const COMPILATION_WAITING: &str = "compilation-waiting";
+    pub const CONNECTIONS: &str = "connections";
+    pub const MAX_USED_CONNECTIONS: &str = "max-used-connections";
+    pub const MAX_USED_CONNECTIONS_AGO: &str = "max-used-connections-ago";
+    pub const NEW_CONNECTIONS: &str = "new-connections";
+    pub const SESSION_LENGTH: &str = "session-length";
+    pub const SESSIONS_ABANDONED: &str = "sessions-abandoned";
+    pub const POOLED_REUSE: &str = "pooled-reuse";
+    pub const THREAD_CACHE_MISSES: &str = "thread-cache-misses";
+    pub const WORKERS_WAITING: &str = "workers-waiting";
+    pub const THREADPOOL_WAITING: &str = "threadpool-waiting";
+    pub const THREADPOOL_WAIT_MS: &str = "threadpool-wait-ms";
+    pub const THREADPOOL_WAITS: &str = "threadpool-waits";
+    pub const OLDEST_TRANSACTION: &str = "oldest-transaction";
+    pub const VERSION_STORE: &str = "version-store";
+    pub const PERSISTENT_VERSION_STORE: &str = "persistent-version-store";
+    pub const HISTORY_LENGTH: &str = "history-length";
+    pub const CACHE_HIT: &str = "cache-hit";
+    pub const BUFFER_POOL_HIT: &str = "buffer-pool-hit";
+    pub const BUFFER_POOL_READS: &str = "buffer-pool-reads";
+    pub const TMP_DISK_TABLES: &str = "tmp-disk-tables";
+    pub const TEMP_BYTES: &str = "temp-bytes";
+    pub const PAGE_LIFE: &str = "page-life";
+    pub const DATA_IO: &str = "data-io";
+    pub const MEMORY_USE: &str = "memory-use";
+    pub const SIGNAL_WAIT: &str = "signal-wait";
+}
+
+/// One health number, with the threshold stated in words so nobody has to know it by heart.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct Signal {
+    /// Stable key, e.g. compiles-per-batch, cache-hit, checkpoints-requested.
+    pub key: String,
+    pub label: String,
+    pub value: f64,
+    pub unit: SignalUnit,
+    pub scope: SignalScope,
+    /// What healthy looks like, e.g. "under 10% is healthy".
+    pub healthy: Option<String>,
+    pub status: SignalStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub measurement_scope: Option<crate::MeasurementScope>,
+    pub label_message: crate::i18n::Message,
+}
+
+impl Signal {
+    pub fn new(
+        key: &str,
+        label: impl Into<crate::i18n::Message>,
+        value: f64,
+        unit: SignalUnit,
+        scope: SignalScope,
+    ) -> Signal {
+        let message = label.into();
+        Signal {
+            key: key.into(),
+            label: message.render(),
+            value,
+            unit,
+            scope,
+            healthy: None,
+            status: SignalStatus::Info,
+            measurement_scope: None,
+            label_message: message,
+        }
+    }
+
+    /// State the healthy range and grade the value: `watch`/`bad` are the thresholds, `higher_is_worse` their direction.
+    pub fn graded(mut self, healthy: &str, watch: f64, bad: f64, higher_is_worse: bool) -> Signal {
+        self.healthy = Some(healthy.into());
+        let worse = |limit: f64| if higher_is_worse { self.value >= limit } else { self.value <= limit };
+        self.status = if worse(bad) {
+            SignalStatus::Bad
+        } else if worse(watch) {
+            SignalStatus::Watch
+        } else {
+            SignalStatus::Good
+        };
+        self
+    }
+}
+
+/// What holds cleanup back: an open transaction in a session, or (PostgreSQL) a replication slot or a prepared
+/// transaction, which keep the VACUUM horizon where they started just as a session does.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "kebab-case")]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub enum CleanupHolder {
+    #[default]
+    Session,
+    ReplicationSlot,
+    PreparedTransaction,
+}
+
+/// What an open transaction (or a slot, or a prepared transaction) is doing, as its provider establishes it: what
+/// held-cleanup decides on, said from the catalog ([`OpenTransaction::state_words`]). `Reported` leaves the engine's own
+/// word in [`OpenTransaction::state`].
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub enum TransactionActivity {
+    /// As the engine says in `state` (PostgreSQL's pg_stat_activity.state: active, fastpath function call).
+    #[default]
+    Reported,
+    /// Its session is idle with the transaction open (MySQL Sleep, SQL Server sleeping, PostgreSQL idle in
+    /// transaction; `state` keeps PostgreSQL's own word).
+    IdleInTransaction,
+    /// Its session is running a statement (MySQL, SQL Server).
+    Running,
+    /// A SQL Server snapshot reader: it keeps row versions in the version store.
+    Snapshot,
+    /// A replication slot with a consumer attached.
+    SlotActive,
+    /// A replication slot without a consumer.
+    SlotInactive,
+    /// A prepared transaction waiting to be committed or rolled back.
+    Prepared,
+}
+
+/// The open transaction that holds the scanned database's cleanup back: the one whose snapshot or changes keep old row
+/// versions (or log) alive. Collectors report only a transaction that does hold it: one in this database with a
+/// snapshot or changes of its own (SQL Server, PostgreSQL), or one with a read view on a server whose undo history is
+/// shared by every database (InnoDB).
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Default, crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct OpenTransaction {
+    pub catalog_only: bool,
+    /// The session id; for a replication slot its name, for a prepared transaction its global id.
+    pub session: String,
+    /// How long it has been open. Zero when the engine doesn't say (a replication slot).
+    pub seconds: f64,
+    pub program: Option<String>,
+    /// What it's doing, as a fact: what held-cleanup decides on, and what [`OpenTransaction::state_words`] says.
+    #[serde(default)]
+    pub activity: TransactionActivity,
+    /// The engine's own word for what it's doing (PostgreSQL's pg_stat_activity.state), shown as data; `None` where
+    /// the activity says it all.
+    pub state: Option<String>,
+    /// Bytes of old versions held (SQL Server version store of this database).
+    pub held_bytes: Option<f64>,
+    /// What it is: a session, a replication slot or a prepared transaction.
+    pub holder: CleanupHolder,
+    /// Transactions started since its snapshot (PostgreSQL `age(backend_xmin)`): how far back it holds the horizon.
+    pub xid_age: Option<f64>,
+    /// It changed data in the scanned database and hasn't committed (SQL Server, MySQL): its locks stay held, and on
+    /// SQL Server the log can't be reused past its first change.
+    pub wrote: Option<bool>,
+    /// The database its session is connected to, when that may not be the scanned one (MySQL: InnoDB's purge is the
+    /// whole server's, so a transaction in another database holds this one's cleanup too).
+    pub database: Option<String>,
+}
+
+impl OpenTransaction {
+    /// What it's doing, in the reader's language: the activity said from the catalog, or the engine's own word where it
+    /// gives one ("idle in transaction", "snapshot", "inactive slot").
+    pub fn state_words(&self) -> Option<String> {
+        let own = || self.state.clone();
+        Some(match self.activity {
+            TransactionActivity::Reported => return own(),
+            TransactionActivity::IdleInTransaction => {
+                own().unwrap_or_else(|| t!("model.transaction.state.idle_in_transaction"))
+            }
+            TransactionActivity::Running => t!("model.transaction.state.running"),
+            TransactionActivity::Snapshot => t!("model.transaction.state.snapshot"),
+            TransactionActivity::SlotActive => t!("model.transaction.state.slot_active"),
+            TransactionActivity::SlotInactive => t!("model.transaction.state.slot_inactive"),
+            TransactionActivity::Prepared => t!("model.transaction.state.prepared"),
+        })
+    }
+}
+
+/// Pressure signals from cheap counters, collected with every scan.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Default, crate::EngineOwners)]
+#[ts(rename = "PortablePressure")]
+#[engine_owners(api = crate)]
+pub struct Pressure {
+    /// How long the "since startup" signals cover.
+    pub uptime_hours: Option<f64>,
+    pub signals: Vec<Signal>,
+    pub oldest_transaction: Option<OpenTransaction>,
+    /// Read and write latency per database file (or kind of I/O), since startup.
+    pub files: Vec<FileIo>,
+    /// Replicas and replication slots, and how far behind they are.
+    pub replicas: Vec<Replica>,
+    /// Logical processors the server schedules work on (SQL Server `cpu_count`), when the engine says.
+    pub cpus: Option<f64>,
+    /// NUMA nodes those processors are split into (SQL Server), when the engine says.
+    pub numa_nodes: Option<f64>,
+}
+
+impl Pressure {
+    pub fn signal(&self, key: &str) -> Option<&Signal> {
+        self.signals.iter().find(|s| s.key == key)
+    }
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub enum IoAccounting {
+    /// Operations at the native storage interface. A measured delay does not establish a hardware fault.
+    StorageOperation,
+    /// Cache pages serviced; one storage request can account for multiple pages.
+    CachePage,
+    /// A remote page response, which can include page replay/catch-up and transfer time.
+    PageServerResponse,
+    /// Durable log-service writes on a native writer, rather than writes to a local log device.
+    LogServiceWrite,
+    /// Native bookkeeping does not describe an actual storage operation.
+    Simulated,
+    /// Replica accounting does not measure transaction-log hardening on that replica.
+    ReplicaLogAccounting,
+    /// Temporary log work that does not provide transaction commit durability.
+    NonDurableLog,
+    /// Counters exist, but their operation meaning has not been established.
+    Unknown,
+}
+
+impl IoAccounting {
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::StorageOperation => "storage-operation",
+            Self::CachePage => "cache-page",
+            Self::PageServerResponse => "page-server-response",
+            Self::LogServiceWrite => "log-service-write",
+            Self::Simulated => "simulated",
+            Self::ReplicaLogAccounting => "replica-log-accounting",
+            Self::NonDurableLog => "non-durable-log",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct FileIoContext {
+    pub read: IoAccounting,
+    pub write: IoAccounting,
+    /// A native replica identifier local to this source; neither a globally unique ID nor a counter reset epoch.
+    pub replica_id: Option<String>,
+}
+
+impl FileIoContext {
+    pub const STORAGE: Self =
+        Self { read: IoAccounting::StorageOperation, write: IoAccounting::StorageOperation, replica_id: None };
+    pub const UNKNOWN: Self = Self { read: IoAccounting::Unknown, write: IoAccounting::Unknown, replica_id: None };
+
+    pub fn is_valid(&self) -> bool {
+        matches!(
+            self.read,
+            IoAccounting::StorageOperation
+                | IoAccounting::CachePage
+                | IoAccounting::PageServerResponse
+                | IoAccounting::ReplicaLogAccounting
+                | IoAccounting::Unknown
+        ) && matches!(
+            self.write,
+            IoAccounting::StorageOperation
+                | IoAccounting::CachePage
+                | IoAccounting::LogServiceWrite
+                | IoAccounting::Simulated
+                | IoAccounting::ReplicaLogAccounting
+                | IoAccounting::NonDurableLog
+                | IoAccounting::Unknown
+        ) && self
+            .replica_id
+            .as_ref()
+            .is_none_or(|id| !id.is_empty() && id.len() <= MAX_REPLICA_ID_BYTES && !id.chars().any(char::is_control))
+    }
+}
+
+const MAX_REPLICA_ID_BYTES: usize = 256;
+
+/// A source-qualified logical file size. Unknown metadata is represented by `None`, separately from zero.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub enum FileSize {
+    NotApplicable,
+    Bytes { bytes: Counter },
+}
+
+/// The file's configured maximum, not database capacity, free space or permission to grow automatically.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub enum FileSizeLimit {
+    NoGrowth,
+    /// No fixed maximum is configured for this file. Storage, database and platform limits still apply.
+    Unlimited,
+    Bytes {
+        bytes: Counter,
+    },
+}
+
+impl FileSizeLimit {
+    pub fn is_valid(&self) -> bool {
+        match self {
+            Self::NoGrowth | Self::Unlimited => true,
+            Self::Bytes { bytes } => bytes.get() > 0,
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub enum FileScope {
+    Database,
+    Server,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub enum FileWriteOperation {
+    Write,
+    Flush,
+}
+
+/// Reads and writes against one database file (or, on PostgreSQL, one kind of I/O), since the server started or
+/// its statistics were reset. Latency is time per operation as the engine measured it.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct FileIo {
+    /// The file's logical name or path; on PostgreSQL the kind of object read ("tables and indexes").
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub name_token: Option<crate::RedactionToken>,
+    pub kind: FileKind,
+    pub context: FileIoContext,
+    /// The database the file belongs to, when the engine says (tempdb, the scanned database).
+    pub database: Option<String>,
+    pub reads: f64,
+    /// Total time reads took; `None` when the engine doesn't time them (PostgreSQL without track_io_timing).
+    pub read_ms: Option<f64>,
+    /// Exact cumulative milliseconds introduced by native read I/O resource governance, when recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub queued_read_ms: Option<Counter>,
+    pub read_bytes: Option<f64>,
+    pub writes: f64,
+    pub write_ms: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub queued_write_ms: Option<Counter>,
+    pub write_bytes: Option<f64>,
+    /// Independent catalog gauges. They do not enter I/O deltas or establish available capacity.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub logical_size: Option<FileSize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub maximum_size: Option<FileSizeLimit>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub scope: Option<FileScope>,
+    /// This source's own reset timestamp; another source's reset is not its measurement period.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub stats_reset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub write_operation: Option<FileWriteOperation>,
+}
+
+/// Identity of a measured storage source, without its display wording or counters.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct FileReference {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub name_token: Option<crate::RedactionToken>,
+    pub kind: FileKind,
+    pub context: FileIoContext,
+    pub database: Option<String>,
+    pub scope: Option<FileScope>,
+    pub stats_reset: Option<String>,
+    pub write_operation: Option<FileWriteOperation>,
+}
+
+impl FileIo {
+    pub fn reference(&self) -> FileReference {
+        FileReference {
+            name: self.name.clone(),
+            name_token: self.name_token.clone(),
+            kind: self.kind,
+            context: self.context.clone(),
+            database: self.database.clone(),
+            scope: self.scope,
+            stats_reset: self.stats_reset.clone(),
+            write_operation: self.write_operation,
+        }
+    }
+}
+
+/// The captured files represented by an aggregate log or a single file.
+pub fn merged_from(merged: &FileIo, files: &[FileIo]) -> Vec<FileReference> {
+    if merged.kind != FileKind::Log {
+        return vec![merged.reference()];
+    }
+    files.iter().filter(|f| f.same_log(merged)).map(FileIo::reference).collect()
+}
+
+impl FileIo {
+    /// Comparable pieces of the same log have the same accounting and counter epoch.
+    pub fn same_log(&self, other: &Self) -> bool {
+        self.kind == FileKind::Log
+            && other.kind == FileKind::Log
+            && self.database == other.database
+            && self.scope == other.scope
+            && self.stats_reset == other.stats_reset
+            && self.write_operation == other.write_operation
+            && self.context == other.context
+    }
+
+    /// Combine comparable measurements, leaving the display name to the caller.
+    pub fn merge_log(&mut self, other: &Self) -> bool {
+        if !self.same_log(other) {
+            return false;
+        }
+        // Unknown timing or bytes for part of the log cannot become a zero and dilute its average.
+        let sum = |a: Option<f64>, b: Option<f64>| a.zip(b).map(|(a, b)| a + b);
+        self.reads += other.reads;
+        self.writes += other.writes;
+        self.read_ms = sum(self.read_ms, other.read_ms);
+        self.write_ms = sum(self.write_ms, other.write_ms);
+        self.queued_read_ms = sum_exact(self.queued_read_ms, other.queued_read_ms);
+        self.queued_write_ms = sum_exact(self.queued_write_ms, other.queued_write_ms);
+        self.read_bytes = sum(self.read_bytes, other.read_bytes);
+        self.write_bytes = sum(self.write_bytes, other.write_bytes);
+        // File configuration does not describe the aggregate of independently configured files.
+        self.logical_size = None;
+        self.maximum_size = None;
+        true
+    }
+}
+
+fn sum_exact(left: Option<Counter>, right: Option<Counter>) -> Option<Counter> {
+    left?.get().checked_add(right?.get()).map(Counter::new)
+}
+
+impl FileIo {
+    /// Independent native facts for this exact file; none are a current bottleneck or a derived capacity verdict.
+    pub fn recorded_details(&self) -> Vec<String> {
+        let mut details = Vec::new();
+        for (direction, value) in [("read", &self.queued_read_ms), ("write", &self.queued_write_ms)] {
+            if let Some(value) = value {
+                details.push(t!(
+                    "core.io.recorded.governance",
+                    direction = direction,
+                    milliseconds = format::digits(value.get().to_string())
+                ));
+            }
+        }
+        if let Some(size) = &self.logical_size {
+            details.push(match size {
+                FileSize::NotApplicable => t!("core.io.recorded.logical_not_applicable"),
+                FileSize::Bytes { bytes } => {
+                    t!("core.io.recorded.logical_bytes", bytes = format::digits(bytes.get().to_string()))
+                }
+            });
+        }
+        if let Some(limit) = &self.maximum_size {
+            details.push(match limit {
+                FileSizeLimit::NoGrowth => t!("core.io.recorded.maximum_no_growth"),
+                FileSizeLimit::Unlimited => t!("core.io.recorded.maximum_unlimited"),
+                FileSizeLimit::Bytes { bytes } => {
+                    t!("core.io.recorded.maximum_bytes", bytes = format::digits(bytes.get().to_string()))
+                }
+            });
+        }
+        details
+    }
+
+    pub fn coverage(&self, selected_database: &str) -> String {
+        let database = self.database.as_deref().unwrap_or_default();
+        let scope = match self.scope {
+            Some(FileScope::Server) => "server",
+            Some(FileScope::Database) if !database.is_empty() && database != selected_database => "named",
+            Some(FileScope::Database) => "database",
+            None => "unknown",
+        };
+        match self.stats_reset.as_deref() {
+            Some(at) => t!("core.io.coverage.since", scope = scope, database = database, at = at),
+            None => t!("core.io.coverage.unknown", scope = scope, database = database),
+        }
+    }
+
+    pub fn avg_read_ms(&self) -> Option<f64> {
+        self.read_ms.filter(|_| self.reads > 0.0).map(|ms| ms / self.reads)
+    }
+
+    pub fn avg_write_ms(&self) -> Option<f64> {
+        self.write_ms.filter(|_| self.writes > 0.0).map(|ms| ms / self.writes)
+    }
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub enum ReplicaRole {
+    /// A copy this server sends changes to (PostgreSQL pg_stat_replication, SQL Server availability replicas).
+    Replica,
+    /// This server is the copy; the lag is its own (PostgreSQL standby, MySQL/MariaDB replica).
+    ThisServer,
+    /// A replication slot that keeps WAL for a consumer (PostgreSQL).
+    Slot,
+}
+
+/// How a replica, this server or a slot stands, as its provider establishes it from the engine's own fields: what
+/// replica-lag decides on, said from the catalog ([`Replica::state_words`]). `Reported` leaves the engine's own word in
+/// [`Replica::state`].
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub enum ReplicaCondition {
+    /// Running as the engine reports it: `state` holds its word (streaming, catchup, SYNCHRONIZED, a WAL receiver's
+    /// status).
+    #[default]
+    Reported,
+    /// Both MySQL replication threads run.
+    Replicating,
+    /// MySQL's I/O thread is off (`state` keeps the thread's own value: No, Connecting).
+    ReceivingStopped,
+    /// MySQL's SQL thread is off.
+    ApplyingStopped,
+    /// Replication stopped: both MySQL threads off with an error, a PostgreSQL WAL receiver that says it stopped, or
+    /// SQL Server's NOT SYNCHRONIZING. `state` keeps the engine's word when it has one.
+    Stopped,
+    /// Both MySQL threads report No without a recorded error. Intent and promotion history remain unknown.
+    ThreadsStopped,
+    /// A PostgreSQL standby meant to stream (primary_conninfo set) without a WAL receiver.
+    NotReceiving,
+    /// A PostgreSQL standby without a WAL receiver that restores WAL from an archive.
+    RestoringFromArchive,
+    /// A PostgreSQL standby neither streaming nor set up to (whether it would is unknown).
+    NotStreaming,
+    /// A replication slot with a consumer attached.
+    SlotActive,
+    /// A replication slot without a consumer.
+    SlotInactive,
+}
+
+impl ReplicaCondition {
+    /// Whether replication has stopped: a thread off, a receiver missing or stopped, the engine's own stop.
+    pub fn is_stopped(self) -> bool {
+        matches!(self, Self::ReceivingStopped | Self::ApplyingStopped | Self::Stopped | Self::NotReceiving)
+    }
+}
+
+/// How far a copy of the data is behind, as the engine reports it.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct Replica {
+    /// Replica, application or slot name (database text).
+    pub name: String,
+    pub role: ReplicaRole,
+    /// How it stands, as a fact: what replica-lag decides on, and what [`Replica::state_words`] says.
+    #[serde(default)]
+    pub condition: ReplicaCondition,
+    /// The engine's own word for what it's doing (streaming, catchup, SYNCHRONIZED, NOT SYNCHRONIZING, MySQL's I/O
+    /// thread state), shown as data; `None` where the condition says it all.
+    pub state: Option<String>,
+    /// Synchronous or asynchronous, when known.
+    pub sync: Option<String>,
+    /// Native replication timing beyond an explicitly applicable configured delay. A last-replayed-commit age
+    /// does not become replication latency merely because received WAL remains to be replayed.
+    pub lag_seconds: Option<f64>,
+    /// Bytes not yet applied (PostgreSQL replay lag, SQL Server redo queue) or kept for a slot.
+    pub lag_bytes: Option<f64>,
+    /// Bytes the primary hasn't sent yet (SQL Server log send queue).
+    pub unsent_bytes: Option<f64>,
+    /// The last replication error, as the engine reports it (database text).
+    pub error: Option<String>,
+    /// A delay it is configured to apply changes with, on purpose (MySQL SQL_Delay, PostgreSQL
+    /// recovery_min_apply_delay); already taken out of `lag_seconds`.
+    pub delay_seconds: Option<f64>,
+    /// A logical consumer (a subscription, a CDC tool such as Debezium or Fivetran) rather than a copy of the server.
+    pub logical: Option<bool>,
+    /// How long a replication slot has been without a consumer (PostgreSQL 17+ `inactive_since`).
+    pub inactive_seconds: Option<f64>,
+    /// Whether a slot's WAL is still kept for it: reserved, extended, unreserved (about to be given up) or lost
+    /// (PostgreSQL 13+).
+    pub wal_status: Option<String>,
+    /// WAL that can still be written before the slot is given up under max_slot_wal_keep_size; `None` when nothing
+    /// caps what slots keep (PostgreSQL 13+ `safe_wal_size`).
+    pub safe_wal_bytes: Option<f64>,
+    /// The database a logical walsender or slot decodes (PostgreSQL); `None` for a physical one, which carries every
+    /// database. Another database's consumer is that database's lag, though its slot keeps WAL for the whole server.
+    pub database: Option<String>,
+}
+
+impl Replica {
+    /// A replica, slot or this server by name, with nothing measured yet.
+    pub fn new(name: impl Into<String>, role: ReplicaRole) -> Replica {
+        Replica {
+            name: name.into(),
+            role,
+            condition: ReplicaCondition::Reported,
+            state: None,
+            sync: None,
+            lag_seconds: None,
+            lag_bytes: None,
+            unsent_bytes: None,
+            error: None,
+            delay_seconds: None,
+            logical: None,
+            inactive_seconds: None,
+            wal_status: None,
+            safe_wal_bytes: None,
+            database: None,
+        }
+    }
+
+    /// How it stands, in the reader's language: the condition said from the catalog, with the engine's own word where
+    /// it gives one ("not receiving", "receiving stopped (I/O thread: Connecting)", "streaming").
+    pub fn state_words(&self) -> Option<String> {
+        let own = || self.state.clone();
+        Some(match self.condition {
+            ReplicaCondition::Reported => return own(),
+            ReplicaCondition::Stopped => own().unwrap_or_else(|| t!("model.replica.state.stopped")),
+            ReplicaCondition::Replicating => t!("model.replica.state.replicating"),
+            ReplicaCondition::ReceivingStopped => match own() {
+                Some(thread) => t!("model.replica.state.receiving_stopped", thread = thread),
+                None => t!("model.replica.state.receiving_stopped_unknown"),
+            },
+            ReplicaCondition::ApplyingStopped => t!("model.replica.state.applying_stopped"),
+            ReplicaCondition::ThreadsStopped => t!("model.replica.state.stopped"),
+            ReplicaCondition::NotReceiving => t!("model.replica.state.not_receiving"),
+            ReplicaCondition::RestoringFromArchive => t!("model.replica.state.restoring_from_archive"),
+            ReplicaCondition::NotStreaming => t!("model.replica.state.not_streaming"),
+            ReplicaCondition::SlotActive => t!("model.replica.state.slot_active"),
+            ReplicaCondition::SlotInactive => t!("model.replica.state.slot_inactive"),
+        })
+    }
+
+    /// A logical consumer: a walsender or slot that decodes changes for a subscription or a CDC tool. Slots said so
+    /// in `sync` (their type) before `logical` existed.
+    pub fn is_logical(&self) -> bool {
+        self.logical.unwrap_or(self.role == ReplicaRole::Slot && self.sync.as_deref() == Some("logical"))
+    }
+}
+
+/// How big each table's data was at an earlier scan, to tell how fast it grows.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct SizeBaseline {
+    /// When the earlier scan was taken (UTC, ISO 8601).
+    pub taken_at: String,
+    /// Bytes of each table's own rows (`schema.table`) then: its heap or clustered index, large values included.
+    pub tables: BTreeMap<String, f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub reference: Option<ScanReference>,
+}
+
+impl SizeBaseline {
+    /// Capture the known sizes as one baseline while preserving the original scan reference.
+    pub fn from_tables(taken_at: &str, tables: &[TableStat], reference: ScanReference) -> Option<Self> {
+        let tables: BTreeMap<_, _> = tables
+            .iter()
+            .filter_map(|table| Some((table.qualified().to_ascii_lowercase(), table.rows_bytes()?)))
+            .collect();
+        (!tables.is_empty()).then(|| Self { taken_at: taken_at.into(), tables, reference: Some(reference) })
+    }
+
+    /// Bytes of `table` (`schema.table`) at the earlier scan.
+    pub fn bytes(&self, table: &str) -> Option<f64> {
+        self.tables.get(&table.to_ascii_lowercase()).copied()
+    }
+}
+
+/// A count kept since its source last started over, as an earlier scan read it: what tells what was counted since then
+/// from what was counted before.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct CountBaseline {
+    /// When the earlier scan was taken (UTC, ISO 8601).
+    pub taken_at: String,
+    /// What it counted then; 0 when the count started over after it, so all of this scan's count came later.
+    pub count: f64,
+    /// The count started over between the earlier scan and this one.
+    pub restarted: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub reference: Option<ScanReference>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub measurement: Option<MeasurementContext>,
+}
+
+impl CountBaseline {
+    /// Compare a source counter using its recorded clock. Shrinking totals without a reset remain unknown.
+    pub fn in_context(
+        taken_at: &str,
+        then: f64,
+        now: f64,
+        before: &MeasurementContext,
+        after: &MeasurementContext,
+    ) -> Option<Self> {
+        if !then.is_finite() || !now.is_finite() || then < 0.0 || now < 0.0 {
+            return None;
+        }
+        let restarted = match before.counter_transition(after) {
+            crate::time::CounterTransition::Reset => true,
+            crate::time::CounterTransition::Continued | crate::time::CounterTransition::Unmarked if now >= then => {
+                false
+            }
+            _ => return None,
+        };
+        Some(Self {
+            taken_at: taken_at.into(),
+            count: if restarted { 0.0 } else { then },
+            restarted,
+            reference: None,
+            measurement: Some(before.clone()),
+        })
+    }
+
+    /// The count `then` an earlier scan taken at `taken_at` read, against `now`: it started over when it shrank, or
+    /// when the statistics that keep it were reset after that scan (`start_then` and `start_now`, when each scan says
+    /// they last started).
+    pub fn between(
+        taken_at: &str,
+        then: f64,
+        now: f64,
+        start_then: Option<&str>,
+        start_now: Option<&str>,
+    ) -> CountBaseline {
+        let reset = start_then.zip(start_now).and_then(|(a, b)| restarted(a, b)).unwrap_or(false);
+        let restarted = reset || now < then;
+        CountBaseline {
+            taken_at: taken_at.to_string(),
+            count: if restarted { 0.0 } else { then },
+            restarted,
+            reference: None,
+            measurement: None,
+        }
+    }
+}
+
+/// Start times read a second or two apart are the same start.
+const SAME_START_SECONDS: f64 = 120.0;
+
+/// Whether the server started again between two readings of its start time; `None` when either doesn't parse.
+fn restarted(before: &str, after: &str) -> Option<bool> {
+    let (before, after) = (crate::format::epoch_seconds(before)?, crate::format::epoch_seconds(after)?);
+    Some((after - before).abs() > SAME_START_SECONDS)
+}
+
+/// Saved scan intent without provider selectors or observed coverage.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct ScanRequestSummary {
+    pub window_minutes: u32,
+    pub top_queries: u32,
+    pub plans: u32,
+    pub population: PopulationIntent,
+    pub collect_shared_resources: bool,
+    pub collect_request_memory: bool,
+    pub collect_memory_failures: bool,
+    pub collect_native_failures: bool,
+    pub collect_session_memory: bool,
+    pub collect_page_wait_targets: bool,
+    pub collect_task_space: bool,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[serde(rename_all = "kebab-case")]
+#[engine_owners(api = crate)]
+pub enum PopulationIntent {
+    Default,
+    Explicit,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn log_merge_preserves_exact_counters_and_does_not_infer_timings() {
+        let mut log: FileIo = serde_json::from_value(serde_json::json!({
+            "name": "orders",
+            "kind": "log",
+            "context": { "read": "storage-operation", "write": "storage-operation", "replica_id": null },
+            "reads": 0.0,
+            "writes": 3.0,
+            "write_ms": 6.0,
+            "queued_write_ms": "9007199254740993"
+        }))
+        .unwrap();
+        let mut other = log.clone();
+        other.stats_reset = Some("2025-01-01T00:00:00Z".into());
+        assert!(!log.merge_log(&other));
+        assert_eq!(log.writes, 3.0);
+
+        other.stats_reset = None;
+        other.write_ms = None;
+        other.queued_write_ms = Some(Counter::new(1));
+        assert!(log.merge_log(&other));
+        assert_eq!(log.writes, 6.0);
+        assert_eq!(log.avg_write_ms(), None);
+        assert_eq!(log.queued_write_ms, Some(Counter::new(9_007_199_254_740_994)));
+    }
+}

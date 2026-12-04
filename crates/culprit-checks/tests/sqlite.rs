@@ -2,7 +2,7 @@
 //! `dev/sqlite/app-log.py` writes). The index SQLite builds for itself on every run becomes index advice, weighed by
 //! the statements that need it; nothing the plan doesn't have (costs, a hottest step) is invented.
 
-use culprit_core::{CandidateSource, Severity, Snapshot};
+use culprit_core::{CandidateSource, Severity, SnapshotDraft as Snapshot};
 
 fn demo() -> Snapshot {
     let text = std::fs::read_to_string(format!("{}/../../fixtures/sqlite-demo.json", env!("CARGO_MANIFEST_DIR")))

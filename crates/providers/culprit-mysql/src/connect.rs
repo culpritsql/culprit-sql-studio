@@ -182,7 +182,7 @@ pub struct Connector {
     pub database: Option<String>,
     pub(crate) fence: culprit_read::ReadFence,
     pub(crate) observation: culprit_core::ProviderReadContext,
-    profile: Option<culprit_read::SourceProfileGuard>,
+    profile: Option<culprit_core::read_adapter::SourceProfileGuard>,
 }
 
 impl Connector {
@@ -273,7 +273,7 @@ impl Connector {
         })
     }
 
-    pub(crate) fn with_profile(&self, profile: culprit_read::SourceProfileGuard) -> Self {
+    pub(crate) fn with_profile(&self, profile: culprit_core::read_adapter::SourceProfileGuard) -> Self {
         Self {
             owner: self.owner,
             base: self.base.clone(),
@@ -291,7 +291,7 @@ impl Connector {
             profile: Some(profile),
         }
     }
-    pub(crate) fn profile(&self) -> Option<&culprit_read::SourceProfileGuard> {
+    pub(crate) fn profile(&self) -> Option<&culprit_core::read_adapter::SourceProfileGuard> {
         self.profile.as_ref()
     }
     pub(crate) fn check_profile(&self) -> Result<()> {
@@ -357,7 +357,7 @@ impl Connector {
     async fn open_connection(
         &self,
         bootstrap: Bootstrap,
-        profile: Option<&culprit_read::SourceProfileGuard>,
+        profile: Option<&culprit_core::read_adapter::SourceProfileGuard>,
     ) -> Result<Conn> {
         let (base, endpoint) = self.dial_options(profile).await?;
         let base = bootstrap.options(base);
@@ -413,7 +413,7 @@ impl Connector {
 
     async fn dial_options(
         &self,
-        profile: Option<&culprit_read::SourceProfileGuard>,
+        profile: Option<&culprit_core::read_adapter::SourceProfileGuard>,
     ) -> Result<(OptsBuilder, Option<ConnectionEndpoint>)> {
         check_admission(profile)?;
         let mut base = self.base.clone();
@@ -486,8 +486,8 @@ impl Connector {
     }
 }
 
-fn check_admission(profile: Option<&culprit_read::SourceProfileGuard>) -> Result<()> {
-    profile.map_or(Ok(()), culprit_read::SourceProfileGuard::ensure_active)
+fn check_admission(profile: Option<&culprit_core::read_adapter::SourceProfileGuard>) -> Result<()> {
+    profile.map_or(Ok(()), culprit_core::read_adapter::SourceProfileGuard::ensure_active)
 }
 
 fn no_server_tls(error: &mysql_async::Error) -> bool {
@@ -781,8 +781,8 @@ mod tests {
                 move || observed.load(Ordering::SeqCst),
             )
             .unwrap();
-            let connector =
-                connector.with_profile(culprit_read::SourceProfileGuard::new(&request, &admission).unwrap());
+            let connector = connector
+                .with_profile(culprit_core::read_adapter::SourceProfileGuard::new(&request, &admission).unwrap());
             if retired_before_route {
                 active.store(false, Ordering::SeqCst);
             }

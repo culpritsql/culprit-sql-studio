@@ -720,7 +720,8 @@ mod tests {
             .collect::<Vec<_>>();
         data.cleanup = Some(CleanupReport {
             sources: vec![SourceOutcome {
-                source: "native-retainer-source".into(),
+                source: culprit_core::coverage::SourceId::parse("native-retainer-source")
+                    .expect("a valid source identifier"),
                 state: SourceState::Partial,
                 reason: Some(culprit_core::LocalizedText::raw("Native visibility remains partial.")),
             }],
@@ -818,7 +819,8 @@ mod tests {
                 serde_json::from_str(include_str!("../../../fixtures/mssql-demo.report.json")).unwrap();
             data.cleanup = Some(CleanupReport {
                 sources: vec![SourceOutcome {
-                    source: "explicit-native-cleanup-source".into(),
+                    source: culprit_core::coverage::SourceId::parse("explicit-native-cleanup-source")
+                        .expect("a valid source identifier"),
                     state,
                     reason: Some(culprit_core::LocalizedText::raw("Native source qualification.")),
                 }],
@@ -853,7 +855,7 @@ mod tests {
             mechanism: None,
             category: "Lock".into(),
             wait_type: None,
-            wait_ms: 4000.0,
+            wait_ms: Some(4000.0),
             tasks: None,
         }];
         let rendered = render_fixture_report(&data).unwrap();

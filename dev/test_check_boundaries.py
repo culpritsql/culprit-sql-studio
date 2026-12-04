@@ -12,7 +12,7 @@ from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
-from generated_bindings import MODEL, NATIVE_PLAN, PLANS, ROSTER, staged_bindings
+from generated_bindings import MODEL, NATIVE_PLAN, PLANS, PROTOCOL, ROSTER, staged_bindings
 
 from test_signature_probes import SignatureProbeTests  # Run external signature probes in the standing gate.
 
@@ -274,18 +274,35 @@ class GeneratedBindingsTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             reference = root / "reference"
-            stages = {owner: root / owner for owner in ("core", "model", "plans", "roster", *NATIVE_PLAN)}
+            stages = {owner: root / owner for owner in ("core", "model", "protocol", "plans", "roster", *NATIVE_PLAN)}
             for path in (reference, *stages.values()):
                 path.mkdir()
-            groups = {"core": {"source-ids.json"}, "model": MODEL, "plans": PLANS, "roster": ROSTER, **NATIVE_PLAN}
+            groups = {"core": {"source-ids.json", "CollectionDescription.ts"}, "model": MODEL,
+                      "protocol": PROTOCOL, "plans": PLANS, "roster": ROSTER, **NATIVE_PLAN}
             for owner, names in groups.items():
                 for name in names:
+                    (reference / name).parent.mkdir(parents=True, exist_ok=True)
+                    (stages[owner] / name).parent.mkdir(parents=True, exist_ok=True)
                     (reference / name).write_text(owner)
                     (stages[owner] / name).write_text(owner)
             (stages["core"] / "Engine.ts").write_text("recursive shadow")
             (stages["core"] / "ServerInfo.ts").write_text("recursive shadow")
             assembled = staged_bindings(reference, stages)
-            self.assertEqual(assembled, {path.name: path.read_bytes() for path in reference.iterdir()})
+            self.assertEqual(assembled, {path.relative_to(reference).as_posix(): path.read_bytes()
+                                         for path in reference.rglob("*.ts")} | {"source-ids.json": b"core", "engines.json": b"roster"})
+            nested = "protocol/CollectionDescription.ts"
+            (stages["core"] / "protocol").mkdir()
+            (stages["core"] / nested).write_text("recursive shadow")
+            self.assertEqual(staged_bindings(reference, stages)[nested], b"protocol")
+            self.assertEqual(staged_bindings(reference, stages)["CollectionDescription.ts"], b"core")
+            (stages["protocol"] / nested).unlink()
+            with self.assertRaisesRegex(ValueError, "protocol: missing owned bindings: " + nested):
+                staged_bindings(reference, stages)
+            (stages["protocol"] / nested).write_text("protocol")
+            (stages["protocol"] / "Unexpected.ts").write_text("protocol")
+            with self.assertRaisesRegex(ValueError, "protocol: unexpected bindings: Unexpected.ts"):
+                staged_bindings(reference, stages)
+            (stages["protocol"] / "Unexpected.ts").unlink()
             (stages["core"] / "PortablePlan.ts").write_text("recursive shadow")
             (stages["core"] / "MssqlPlanFacts.ts").write_text("recursive shadow")
             self.assertEqual(staged_bindings(reference, stages)["PortablePlan.ts"], b"model")
@@ -1224,7 +1241,7 @@ class ArchitectureCeilingTests(unittest.TestCase):
         owner = "crates/culprit-checks/src/checks/mssql/heap_table.rs"
         self.write(owner, '''
             fn heap_table_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
-                CheckInfo { id: "heap-table".into() }
+                CheckInfo { id: culprit_core::CheckId::parse("heap-table").expect("declared check ID") }
             }
             check!(HeapTableCheck: heap_table_info, select = roster, decide = d);
         ''')
@@ -2343,9 +2360,14 @@ class SecretBoundaryTests(unittest.TestCase):
         self.crate = self.root / "crates/culprit-core"
         self.src = self.crate / "src"
         self.src.mkdir(parents=True)
-        (self.crate / "Cargo.toml").write_text('[package]\nname="culprit-core"\nversion="0.1.0"\n[dependencies]\nserde="1"\nzeroize="1"\n')
-        (self.src / "lib.rs").write_text('mod secret; pub use secret::Secret; #[path="wire.rs"] mod holder;')
-        (self.src / "secret.rs").write_text('use zeroize::{Zeroize, Zeroizing}; pub struct Secret<T: Zeroize = String>(Zeroizing<T>);')
+        model = self.root / "crates/culprit-model"
+        (model / "src").mkdir(parents=True)
+        (model / "Cargo.toml").write_text('[package]\nname="culprit-model"\nversion="0.1.0"\n[dependencies]\nzeroize="1"\n')
+        (model / "src/lib.rs").write_text('mod secret; pub use secret::Secret;')
+        self.secret = model / "src/secret.rs"
+        self.secret.write_text('use zeroize::{Zeroize, Zeroizing}; pub struct Secret<T: Zeroize = String>(Zeroizing<T>);')
+        (self.crate / "Cargo.toml").write_text('[package]\nname="culprit-core"\nversion="0.1.0"\n[dependencies]\nserde="1"\nzeroize="1"\nculprit-model={path="../culprit-model"}\n')
+        (self.src / "lib.rs").write_text('pub use culprit_model::Secret; #[path="wire.rs"] mod holder;')
         self.wire = self.src / "wire.rs"
         with (self.src / "lib.rs").open("a") as source:
             source.write(" pub struct ConnectionSpec { password: Option<Secret>, token: Option<Secret> }")
@@ -2562,7 +2584,7 @@ class SecretBoundaryTests(unittest.TestCase):
             self.verify()
 
     def test_secret_itself_forbids_all_four_traits_derived_or_implemented_through_an_alias(self):
-        owner = self.src / "secret.rs"
+        owner = self.secret
         original = owner.read_text()
         self.wire.write_text("")
         consumer = self.root / "crates/culprit-workspace/src/lib.rs"
@@ -2591,9 +2613,9 @@ class SecretBoundaryTests(unittest.TestCase):
     def test_secret_trait_guard_includes_local_and_unit_test_impls_in_the_defining_library(self):
         self.wire.write_text("macro_rules! unused { () => { impl Clone for crate::Secret {} }; }")
         self.verify()
-        with (self.src / "lib.rs").open("a") as source:
+        with self.secret.with_name("lib.rs").open("a") as source:
             source.write(" #[cfg(test)] mod private_tests;")
-        unit = self.src / "private_tests.rs"
+        unit = self.secret.with_name("private_tests.rs")
         unit.write_text("fn example() { use crate::Secret as Key; use std::clone::Clone as Duplicate;"
                         " impl Duplicate for Key {} }")
         with self.assertRaisesRegex(RuntimeError, r"private_tests.rs: secret holder Secret implements Clone"):
@@ -2657,10 +2679,10 @@ class SecretBoundaryTests(unittest.TestCase):
         self.wire.write_text('')
         for source in ['pub type Secret = String;', 'pub struct Secret(String);',
                        'struct Zeroizing<T>(T); pub struct Secret<T>(Zeroizing<T>);']:
-            (self.src / "secret.rs").write_text(source)
+            self.secret.write_text(source)
             with self.assertRaisesRegex(RuntimeError, r"secret\.rs: expected.*Secret"):
                 self.verify()
-        (self.src / "lib.rs").write_text('mod holder {}')
+        self.secret.with_name("lib.rs").write_text("")
         with self.assertRaisesRegex(RuntimeError, r"secret\.rs: expected.*Secret"):
             self.verify()
 

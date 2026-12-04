@@ -17,8 +17,8 @@ mod target;
 mod tests;
 
 use culprit_core::{
-    CheckPlans, EngineAccess, Finding, FindingCause, Metric, Profile, Snapshot, StatementEvidence, TableStat, Unit,
-    format, t,
+    CheckPlans, EngineAccess, Finding, FindingCause, Metric, Profile, SnapshotDraft as Snapshot, StatementEvidence,
+    TableStat, Unit, format, t,
 };
 
 use alter_table::{check_alter_table, collect_validated_constraint_tables};

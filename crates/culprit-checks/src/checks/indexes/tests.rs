@@ -33,7 +33,7 @@ fn hiding_filter_literals_preserves_equality_and_statement_coverage() {
         })
         .collect();
     let shared = {
-        let snapshot: &culprit_core::Snapshot = &s;
+        let snapshot: &culprit_core::SnapshotDraft = &s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         culprit_core::redact::redact_snapshot_in(&culprit_core::ResolvedSnapshot::resolve(snapshot, &roster).unwrap())
             .unwrap()
@@ -51,7 +51,7 @@ fn hiding_filter_literals_preserves_equality_and_statement_coverage() {
     }
     assert_eq!(
         {
-            let snapshot: &culprit_core::Snapshot = &s;
+            let snapshot: &culprit_core::SnapshotDraft = &s;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -59,7 +59,7 @@ fn hiding_filter_literals_preserves_equality_and_statement_coverage() {
         }
         .len(),
         {
-            let snapshot: &culprit_core::Snapshot = &shared;
+            let snapshot: &culprit_core::SnapshotDraft = &shared;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();

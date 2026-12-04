@@ -7,7 +7,7 @@ const MAX_POLICY_FINDINGS: usize = 5;
 
 pub fn compilation_policy_info() -> CheckInfo {
     CheckInfo {
-        id: "compilation-policy".into(),
+        id: culprit_core::CheckId::parse("compilation-policy").expect("declared check ID"),
         title: t!("check.compilation_policy.info.title"),
         category: Category::Queries,
         engines: vec![culprit_core::engine_ids::MSSQL],

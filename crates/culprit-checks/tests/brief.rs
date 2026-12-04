@@ -3,7 +3,7 @@
 //! matches where the fix lives (the statements, the schema, a setting, the database's upkeep, the connection pool),
 //! never a promise that the finding goes away where a later scan can't show it.
 
-use culprit_core::{Category, Finding, Fix, Metric, QueryRef, Report, Snapshot, SubjectKind, Unit};
+use culprit_core::{Category, Finding, Fix, Metric, QueryRef, Report, SnapshotDraft as Snapshot, SubjectKind, Unit};
 
 fn snapshot(name: &str) -> Snapshot {
     let text =
@@ -1284,7 +1284,7 @@ fn a_statement_that_waited_is_not_rewritten() {
         mechanism: None,
         category: "Lock".into(),
         wait_type: None,
-        wait_ms: 4500.0,
+        wait_ms: Some(4500.0),
         tasks: None,
     }];
     update.cpu_time_ms = None;

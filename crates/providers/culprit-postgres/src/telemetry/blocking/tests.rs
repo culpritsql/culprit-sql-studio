@@ -404,8 +404,8 @@ impl culprit_collector::capture::SourceFactory for Factory {
 
 #[tokio::test]
 async fn the_generic_capture_owner_requires_confirmed_close_and_never_publishes_a_failed_provisional_closure() {
+    use culprit_admission::SourceGate;
     use culprit_collector::capture::collect_once;
-    use culprit_read::admission::SourceGate;
     use culprit_read::cancellation::CollectionCancellation;
     let requested = request(qualified_focus().await);
     let directory = tempfile::tempdir().unwrap();
@@ -484,7 +484,7 @@ async fn the_final_native_member_process_and_role_guard_runs_before_any_complete
 /// The shared guard delegates to the actual scripted native reader; it does not interpret any SQL or output.
 struct ProfiledBlockingRead {
     native: NativeReader,
-    guard: culprit_read::SourceProfileGuard,
+    guard: culprit_core::read_adapter::SourceProfileGuard,
     active: std::sync::Arc<std::sync::atomic::AtomicBool>,
     retire_after: Option<usize>,
 }
@@ -546,7 +546,7 @@ async fn builtin_focused_blocking_uses_the_same_native_reader_and_refuses_every_
         )
         .unwrap();
         assert!(admission.qualification().is_none());
-        let guard = culprit_read::SourceProfileGuard::new(&request, &admission).unwrap();
+        let guard = culprit_core::read_adapter::SourceProfileGuard::new(&request, &admission).unwrap();
         let mut reader = ProfiledBlockingRead { native: scripted(), guard: guard.clone(), active, retire_after: stop };
         let capture = capture_with_profile(
             &mut reader,
@@ -578,7 +578,7 @@ async fn builtin_focused_blocking_uses_the_same_native_reader_and_refuses_every_
         || true,
     )
     .unwrap();
-    let guard = culprit_read::SourceProfileGuard::new(&request, &admission).unwrap();
+    let guard = culprit_core::read_adapter::SourceProfileGuard::new(&request, &admission).unwrap();
     let mut reader = ProfiledBlockingRead {
         native: scripted(),
         guard: guard.clone(),

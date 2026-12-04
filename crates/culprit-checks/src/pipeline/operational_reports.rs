@@ -13,7 +13,7 @@ use super::{
     mysql::{explained_session_memory, galera, group_replication},
     replication, statement_work, wait_counters,
 };
-use culprit_core::{EngineId, EngineOwners, OperationalReports, Snapshot};
+use culprit_core::{EngineId, EngineOwners, OperationalReports, SnapshotDraft as Snapshot};
 
 fn compose<R: EngineOwners<EngineId> + Default>(engine: &EngineId, explain: impl FnOnce() -> R) -> R {
     if R::FIXED_OWNER.is_none_or(|owner| &owner == engine) { explain() } else { R::default() }

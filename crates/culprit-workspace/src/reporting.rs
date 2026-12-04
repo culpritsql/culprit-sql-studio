@@ -4,7 +4,7 @@
 use crate::{ReportSummary, analysis, export, reports, store::Paths, trends};
 use culprit_core::{
     Check, CheckEngines, CheckPlans, Drift, EngineAccess, EngineRefusal, Error, Report, ResolvedReport,
-    ResolvedSnapshot, Result, Roster, Snapshot, t,
+    ResolvedSnapshot, Result, Roster, SnapshotDraft as Snapshot, t,
 };
 use std::sync::Arc;
 
@@ -335,7 +335,7 @@ impl Reports<'_> {
         report_id: &str,
         route: Option<&crate::connection::SavedRoute>,
         source: Option<&crate::PlanComparisonSource>,
-    ) -> Result<culprit_core::Snapshot> {
+    ) -> Result<culprit_core::SnapshotDraft> {
         let directory = self.paths.reports_dir(route.map_or(name, |route| route.stored.id.as_str()));
         let path = report_path_at(&directory, name, report_id)?;
         let snapshot = match source {
@@ -354,7 +354,7 @@ impl Reports<'_> {
     }
 
     /// The newest saved snapshot for `name`, without re-parsing execution plans or re-running the check pipeline.
-    pub(crate) fn latest_snapshot(&self, name: &str) -> Result<Option<culprit_core::Snapshot>> {
+    pub(crate) fn latest_snapshot(&self, name: &str) -> Result<Option<culprit_core::SnapshotDraft>> {
         let dir = self.try_reports_dir(name)?;
         let Some(summary) = reports::latest_summary(&dir, None) else { return Ok(None) };
         let snapshot =
@@ -566,7 +566,9 @@ pub(crate) mod comparison_read_test {
 pub(crate) fn analyze_file_in(path: &std::path::Path, roster: &Roster, checks: &[Arc<dyn Check>]) -> Result<Report> {
     let input = reports::load_analysis_input_in(path, Some(roster))?;
     input.validate_retained_binding()?;
-    let (input, engine) = rebase_input(path, input, roster)?;
+    let (mut input, engine) = rebase_input(path, input, roster)?;
+    // Detached files carry no proof that their tokens were minted in this workspace.
+    crate::redaction_ingress::detach_snapshot(&mut input.snapshot);
     analysis::admitted(input, checks, roster, engine)
 }
 

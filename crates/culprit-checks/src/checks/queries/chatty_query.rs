@@ -7,7 +7,7 @@ use culprit_core::{ScanSpan, key, t};
 
 pub fn chatty_query_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
-        id: "chatty-query".into(),
+        id: culprit_core::CheckId::parse("chatty-query").expect("declared check ID"),
         title: t!("check.chatty_query.info.title"),
         category: Category::Queries,
         engines: engines.where_supported(|s| s.chatty_query),
@@ -341,10 +341,11 @@ fn chatty_query_finding(snapshot: &Snapshot, chatty: ChattyQuery<'_>) -> Finding
     }
     if let (Some(s), Some(totals)) = (&chatty.scans, &beside)
         && s.runs_differ(workload, q)
+        && let Some(runs) = workload.per_day(q.executions)
     {
         f.metrics.push(Metric::new(
             t!("check.chatty_query.metric.runs_per_day_over", over = totals),
-            workload.per_day(q.executions),
+            runs,
             Unit::Count,
         ));
     }

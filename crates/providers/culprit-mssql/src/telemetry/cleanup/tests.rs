@@ -349,7 +349,7 @@ async fn azure_database_cleanup_supports_hyperscale_and_primary_database_under_b
             ])]),
             Ok(vec![azure_final]),
         ];
-        let guard = culprit_read::SourceProfileGuard::new(&bounded, &admission).unwrap();
+        let guard = culprit_core::read_adapter::SourceProfileGuard::new(&bounded, &admission).unwrap();
         let io = Reader {
             inner: FakeRead::new(rows).with_query_limit(bounded.budget.max_queries),
             trace: Arc::new(Trace::default()),

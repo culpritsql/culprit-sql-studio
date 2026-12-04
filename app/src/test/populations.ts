@@ -20,11 +20,12 @@ export const POPULATIONS: RuntimePopulationCatalog = {
 /** Bounded UI-only reports: one shared query id in independent groups, with no borrowed plan or compiled data. */
 export function executionGroupReport(base: Report, name: string, windowMinutes: number, population: NativeIdentity | null): Report {
   const report = structuredClone(base);
-  if (!report.snapshot.options || !report.snapshot.workload) throw new Error("The fixture requires a recorded workload and options");
+  if (!report.snapshot.scan_request || !report.snapshot.workload) throw new Error("The fixture requires a recorded workload and options");
   report.snapshot.id = `fixture-${name}-${population?.id ?? "overview"}-${windowMinutes}`;
   report.snapshot.connection = name;
   report.snapshot.runtime_populations = structuredClone(POPULATIONS);
-  report.snapshot.options = { ...report.snapshot.options, window_minutes: windowMinutes, workload_population: population ?? undefined };
+  report.snapshot.native_workload_selector = population ?? undefined;
+  report.snapshot.scan_request = { ...report.snapshot.scan_request, window_minutes: windowMinutes, population: population == null ? "default" : "explicit" };
   report.findings = [];
   if (!population) {
     report.snapshot.workload = null;

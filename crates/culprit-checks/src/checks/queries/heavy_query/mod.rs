@@ -18,7 +18,7 @@ use rewrite::{Narrowing, narrowed_later_fix, narrowing_above};
 
 pub fn heavy_query_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
-        id: "heavy-query".into(),
+        id: culprit_core::CheckId::parse("heavy-query").expect("declared check ID"),
         title: t!("check.heavy_query.info.title"),
         category: Category::Queries,
         engines: engines.where_supported(|_| true),
@@ -39,7 +39,7 @@ check!(
 #[cfg(test)]
 pub(crate) fn heavy_query(snapshot: &Snapshot) -> Vec<Finding> {
     {
-        let snapshot: &culprit_core::Snapshot = snapshot;
+        let snapshot: &culprit_core::SnapshotDraft = snapshot;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
@@ -602,7 +602,9 @@ fn render(snapshot: &Snapshot, q: &QueryStat, case: &HeavyCase) -> Finding {
             }
             if beside && s.runs_differ(w, q) && !w.cadence(q).is_burst() {
                 let label = over(t!("common.metric.runs_per_day"), &totals);
-                f.metrics.push(Metric::new(label, w.per_day(q.executions), Unit::Count));
+                if let Some(runs) = w.per_day(q.executions) {
+                    f.metrics.push(Metric::new(label, runs, Unit::Count));
+                }
             }
             f.metrics.extend(average_metrics(snapshot, q));
         }

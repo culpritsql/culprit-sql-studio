@@ -27,7 +27,8 @@ fn with_shared_counters() -> PopulationSnapshots {
     batch.requested.pressure.get_or_insert_with(Default::default).resource_counters = Some(sets);
     batch.requested.sources.retain(|source| source.source != culprit_core::source_id::PERFORMANCE_COUNTERS);
     batch.requested.sources.push(culprit_core::SourceOutcome {
-        source: culprit_core::source_id::PERFORMANCE_COUNTERS.into(),
+        source: culprit_core::coverage::SourceId::parse(culprit_core::source_id::PERFORMANCE_COUNTERS)
+            .expect("a valid source identifier"),
         state: SourceState::Collected,
         reason: None,
     });

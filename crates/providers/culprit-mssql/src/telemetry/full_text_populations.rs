@@ -37,7 +37,7 @@ fn reader_budget(requested: &CollectionBudget) -> Result<CollectionBudget> {
     ReadSession::budget_after_setup(bounded_budget(requested))
 }
 pub(super) struct FullTextPopulationSource<R: NativeRead = ReadSession> {
-    inner: culprit_read::FrozenSource<PopulationReader<R>>,
+    inner: culprit_core::read_adapter::FrozenSource<PopulationReader<R>>,
 }
 struct PopulationReader<R: NativeRead> {
     io: R,
@@ -76,7 +76,7 @@ impl<R: NativeRead> FullTextPopulationSource<R> {
         request.budget = bounded_budget(&request.budget);
         request.budget.validate()?;
         let reader = PopulationReader { io, host, port, target, original: None };
-        Ok(Self { inner: culprit_read::FrozenSource::new(reader, &request)? })
+        Ok(Self { inner: culprit_core::read_adapter::FrozenSource::new(reader, &request)? })
     }
 }
 fn require_owner(context: &Context, target: &MssqlFullTextPopulationTarget) -> Result<native::StatePermission> {
@@ -105,8 +105,8 @@ fn require_owner(context: &Context, target: &MssqlFullTextPopulationTarget) -> R
     })
 }
 #[async_trait::async_trait]
-impl<R: NativeRead> culprit_read::ObservationReader for PopulationReader<R> {
-    async fn observe(&mut self, request: &CollectionRequest) -> Result<culprit_read::FrozenObservation> {
+impl<R: NativeRead> culprit_core::read_adapter::ObservationReader for PopulationReader<R> {
+    async fn observe(&mut self, request: &CollectionRequest) -> Result<culprit_core::read_adapter::FrozenObservation> {
         let before = Context::read(&mut self.io, &self.host, self.port).await?;
         let permission = require_owner(&before, &self.target)?;
         if before.activity.edition == crate::probe::ENGINE_EDITION_AZURE_SQL_DATABASE {
@@ -157,7 +157,7 @@ impl<R: NativeRead> culprit_read::ObservationReader for PopulationReader<R> {
             JsonSizeError::Serialization => invalid_data(),
         })?;
         self.original = Some(before);
-        Ok(culprit_read::FrozenObservation { description, records })
+        Ok(culprit_core::read_adapter::FrozenObservation { description, records })
     }
     async fn verify(&mut self, description: &CollectionDescription) -> Result<bool> {
         let before = self.original.as_ref().ok_or_else(invalid_data)?;

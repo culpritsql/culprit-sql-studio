@@ -6,7 +6,7 @@ use culprit_core::{EngineAccess, OpenTransaction, TableStat, t};
 
 pub fn xid_age_info() -> CheckInfo {
     CheckInfo {
-        id: "xid-age".into(),
+        id: culprit_core::CheckId::parse("xid-age").expect("declared check ID"),
         title: t!("check.xid_age.info.title"),
         category: Category::Maintenance,
         engines: vec![culprit_core::engine_ids::POSTGRES],

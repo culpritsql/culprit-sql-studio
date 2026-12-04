@@ -9,7 +9,7 @@ struct FixedFinding(Finding);
 impl Check for FixedFinding {
     fn info_in(&self, engines: CheckEngines<'_>) -> CheckInfo {
         engines.restrict(CheckInfo {
-            id: "fixture-check".into(),
+            id: culprit_core::CheckId::parse("fixture-check").expect("declared check ID"),
             title: String::new(),
             category: Category::Queries,
             engines: vec![culprit_core::engine_ids::SQLITE],

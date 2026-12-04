@@ -1,6 +1,6 @@
 //! Read-only operational evidence. Each counter keeps its own scope/reset, and a comparison is made only between
 //! matching sources in scans of the same database. Missing measurements never become zero.
-use crate::{FileKind, FileScope, Snapshot};
+use crate::{FileKind, FileScope, SnapshotDraft as Snapshot};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -147,16 +147,7 @@ pub struct LoggedFailure {
     pub last_at: Option<String>,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct RequestEvidence {
-    /// Counts describe the bounded set of request identifiers actually present in the log.
-    pub requests: u32,
-    pub repeated_requests: u32,
-    pub most_calls: u32,
-    pub sample_truncated: bool,
-}
+pub use culprit_model::workload::RequestEvidence;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
@@ -355,7 +346,7 @@ fn compare_for_owner(previous: &Snapshot, current: &mut Snapshot, id: crate::Eng
     {
         return;
     }
-    let reference = crate::ScanReference::of(previous);
+    let reference = crate::ScanReference::from(previous);
     for counter in current.counters_mut() {
         counter.before = previous
             .counters()

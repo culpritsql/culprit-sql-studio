@@ -1,6 +1,6 @@
 //! One native acquisition can supply independent workloads without making the populations interchangeable.
 use super::*;
-use crate::{Result, Snapshot, SnapshotOptions, telemetry::CollectionStop};
+use crate::{Result, SnapshotDraft as Snapshot, SnapshotOptions, telemetry::CollectionStop};
 
 /// An exact requested snapshot and separately selected snapshots from the same native acquisition.
 /// Providers acquire shared sources once; each returned snapshot remains an independently replayable pure input.

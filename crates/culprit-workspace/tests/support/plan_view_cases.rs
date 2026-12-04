@@ -1,5 +1,5 @@
 //! Shared inputs for native regression tests and the web renderer's generated contract fixtures.
-use culprit_core::{NodeKind, Plan, PlanKind, PlanNode, PlanVariant, QueryStat, Snapshot};
+use culprit_core::{NodeKind, Plan, PlanKind, PlanNode, PlanVariant, QueryStat, SnapshotDraft as Snapshot};
 use serde::Serialize;
 
 #[derive(Serialize)]

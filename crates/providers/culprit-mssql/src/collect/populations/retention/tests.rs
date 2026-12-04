@@ -9,7 +9,7 @@ fn shared() -> Box<Snapshot> {
     // Native shared context remains useful in the requested report but must not multiply without a total limit.
     snapshot.tables[0].name = "private-shared-object-".repeat(1_024);
     snapshot.sources = vec![culprit_core::SourceOutcome {
-        source: sources::TABLES.name.into(),
+        source: culprit_core::coverage::SourceId::parse(sources::TABLES.name).expect("a valid source identifier"),
         state: culprit_core::SourceState::Collected,
         reason: None,
     }];

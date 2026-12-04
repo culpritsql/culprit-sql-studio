@@ -5,7 +5,7 @@ use crate::evidence::Requirement as Evidence;
 
 pub fn connection_churn_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
-        id: "connection-churn".into(),
+        id: culprit_core::CheckId::parse("connection-churn").expect("declared check ID"),
         title: t!("check.connection_churn.info.title"),
         category: Category::Configuration,
         engines: engines.where_supported(|s| s.operational_signals),

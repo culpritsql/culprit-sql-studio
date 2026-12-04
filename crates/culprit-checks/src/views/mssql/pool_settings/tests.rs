@@ -1,5 +1,5 @@
 use super::*;
-use culprit_core::{MeasurementScope, Snapshot};
+use culprit_core::{MeasurementScope, SnapshotDraft as Snapshot};
 fn evidence() -> (CollectionDescription, Vec<SettingObservation>) {
     let source = CollectionDescription {
         target: CollectionTarget::Shared(SharedResourceIdentity {
@@ -179,7 +179,7 @@ fn original_receipts_reject_tampering_and_sharing_withdraws_membership_without_a
         Some(Box::new(RecordedPoolSettingsRead::Captured { read: Box::new(original) })),
     );
     let shared = {
-        let snapshot: &culprit_core::Snapshot = &snapshot;
+        let snapshot: &culprit_core::SnapshotDraft = &snapshot;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         culprit_core::redact::redact_snapshot_in(&culprit_core::ResolvedSnapshot::resolve(snapshot, &roster).unwrap())
             .unwrap()

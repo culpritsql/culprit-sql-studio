@@ -2,7 +2,7 @@
 
 use crate::facts::EngineFact;
 use crate::telemetry::*;
-use crate::{Observation, ObservationBody, Snapshot};
+use crate::{Observation, ObservationBody, SnapshotDraft as Snapshot};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 

@@ -34,7 +34,7 @@ fn a_rails_log_adds_up_the_listing_query() {
     assert_eq!(w.total_executions, 7.0);
     // Three requests a second apart: a two-second window, dated in UTC.
     assert_eq!(w.window_start.as_deref(), Some("2026-10-15T12:00:01Z"));
-    assert!((w.window_hours * 3600.0 - 2.0).abs() < 1e-6, "{}", w.window_hours);
+    assert!((w.window_hours.unwrap() * 3600.0 - 2.0).abs() < 1e-6, "{:?}", w.window_hours);
 }
 
 #[test]

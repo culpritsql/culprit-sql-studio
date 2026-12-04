@@ -11,7 +11,7 @@ const MIN_QUERY_CONTEXT_SHARE: f64 = 0.01;
 
 pub fn temp_spill_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
-        id: "temp-spill".into(),
+        id: culprit_core::CheckId::parse("temp-spill").expect("declared check ID"),
         title: t!("check.temp_spill.info.title"),
         category: Category::Queries,
         engines: engines.where_supported(|_| true),

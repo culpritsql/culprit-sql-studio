@@ -81,7 +81,7 @@ impl CachedRuntimeRead {
 
     /// A native database incarnation may survive a rename or endpoint alias. Labels and routes alone never
     /// authorize attaching an independent captured population to a scan; body/provenance validation is separate.
-    pub fn matches_native_database(&self, snapshot: &crate::Snapshot) -> bool {
+    pub fn matches_native_database(&self, snapshot: &crate::SnapshotDraft) -> bool {
         self.description.target.matches_native_database(snapshot)
     }
 

@@ -1,9 +1,9 @@
 use super::*;
+use culprit_admission::SourceGate;
 use culprit_collector::{
     capture::{SourceFactory, collect},
     outbox::Outbox,
 };
-use culprit_read::admission::SourceGate;
 
 pub(super) struct OriginalAttempt {
     pub receipt: DiagnosticAttemptReceipt,

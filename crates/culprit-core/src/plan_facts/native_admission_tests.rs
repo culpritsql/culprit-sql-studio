@@ -1,5 +1,5 @@
 use super::*;
-use crate::{EngineId, EngineOwners, Plan, Roster, Snapshot, engines::ValueAdmissionError};
+use crate::{EngineId, EngineOwners, Plan, Roster, SnapshotDraft as Snapshot, engines::ValueAdmissionError};
 
 const MSSQL: &str = include_str!("../../../../fixtures/mssql-demo.json");
 const MYSQL: &str = include_str!("../../../../fixtures/mysql-demo.json");

@@ -1,71 +1,17 @@
 //! Shared limits for interactive database work. Drivers own protocol cancellation; blocking workers observe a handle.
 
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
-};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use crate::{Error, Result};
-pub use culprit_model::limits::timeout_error;
+pub use culprit_model::limits::{
+    MAX_RESULT_BYTES, MAX_RESULT_ROWS, OBSERVE_TIMEOUT, OperationGuard, OperationHandle, timeout_error,
+};
 
 /// One query or measured plan, from connection setup and server validation to its last row. A person's credential
 /// sign-in happens before this deadline starts.
 pub const QUERY_TIMEOUT: Duration = Duration::from_secs(30);
-/// One observation (live sessions, a plan read, a catalog, a session action), and a session's statement timeout.
-pub const OBSERVE_TIMEOUT: Duration = Duration::from_secs(10);
 /// A table preview, enforced by the engine itself where it can (statement or session timeout, SQLite's progress
 /// handler, SQL Server's Attention).
 pub const PREVIEW_TIMEOUT: Duration = Duration::from_secs(5);
-/// Rows a result keeps. Providers still drain the rest, so a failure after the last kept row is reported.
-pub const MAX_RESULT_ROWS: usize = 10_000;
-/// Cell data a result keeps, counted by [`ResultBudget`] before display values are allocated.
-pub const MAX_RESULT_BYTES: usize = 8 * 1024 * 1024;
-
-#[derive(Clone)]
-pub struct OperationHandle {
-    deadline: Instant,
-    cancelled: Arc<AtomicBool>,
-}
-
-impl OperationHandle {
-    pub fn is_cancelled(&self) -> bool {
-        self.cancelled.load(Ordering::Acquire)
-    }
-
-    pub fn stopped(&self) -> bool {
-        self.is_cancelled() || Instant::now() >= self.deadline
-    }
-
-    pub fn remaining(&self) -> Duration {
-        self.deadline.saturating_duration_since(Instant::now())
-    }
-
-    pub fn check(&self) -> Result<()> {
-        if self.stopped() { Err(timeout_error()) } else { Ok(()) }
-    }
-}
-
-/// Keep this in the async caller, and clone its handle into native work. Dropping the caller cancels that work.
-pub struct OperationGuard(OperationHandle);
-
-impl OperationGuard {
-    pub fn new(timeout: Duration) -> Result<Self> {
-        let deadline =
-            Instant::now().checked_add(timeout).ok_or_else(|| Error::invalid("The execution timeout is too large"))?;
-        Ok(Self(OperationHandle { deadline, cancelled: Arc::new(AtomicBool::new(false)) }))
-    }
-
-    pub fn handle(&self) -> OperationHandle {
-        self.0.clone()
-    }
-}
-
-impl Drop for OperationGuard {
-    fn drop(&mut self) {
-        self.0.cancelled.store(true, Ordering::Release);
-    }
-}
 
 /// Retained display rows, independent of the driver's buffering. A rejected row ends retention, never execution:
 /// network drivers must still drain completion and errors before a write can be reported as successful.

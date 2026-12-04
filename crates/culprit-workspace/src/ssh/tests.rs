@@ -105,7 +105,7 @@ impl culprit_auth::DatabaseAuthentication for ListingCredentials {
     }
     async fn credential(
         &self,
-        _: culprit_core::ResolvedConnection<'_>,
+        _: culprit_auth::AuthenticationInput<'_>,
         _: &dyn culprit_auth::SecretStore,
     ) -> Result<culprit_auth::DatabaseCredential> {
         Err(self.touched())

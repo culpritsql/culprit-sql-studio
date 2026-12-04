@@ -3,7 +3,8 @@
 use crate::pins::{fixture, info, pin, pin_text, run, set};
 use crate::postgres_settings_fixture::record_settings_acquisition;
 use culprit_core::{
-    Deadlock, DeadlockFix, DeadlockReport, Platform, Pressure, Signal, SignalScope, SignalUnit, Snapshot, WaitStat,
+    Deadlock, DeadlockFix, DeadlockReport, Platform, Pressure, Signal, SignalScope, SignalUnit,
+    SnapshotDraft as Snapshot, WaitStat,
 };
 
 fn config(s: &Snapshot) -> Vec<culprit_core::Finding> {
@@ -390,7 +391,13 @@ verify: Re-scan once the change has taken effect: this finding is gone."#,
 fn lock_wait(s: &mut Snapshot, id: &str, ms: f64) {
     let w = s.workload.as_mut().unwrap();
     let q = w.queries.iter_mut().find(|q| q.id == id).unwrap();
-    q.waits.push(WaitStat { mechanism: None, category: "Lock".into(), wait_type: None, wait_ms: ms, tasks: None });
+    q.waits.push(WaitStat {
+        mechanism: None,
+        category: "Lock".into(),
+        wait_type: None,
+        wait_ms: Some(ms),
+        tasks: None,
+    });
     w.total_time_ms += ms;
 }
 
@@ -453,13 +460,13 @@ fn read_committed_snapshot_says_what_reads_waited() {
     // Demos MS-12: a minute in six days, nearly all of it one read's: a rate a day.
     let mut s = fixture("mssql-demo.json");
     let w = s.workload.as_mut().unwrap();
-    w.window_hours = 146.66;
+    w.window_hours = Some(146.66);
     let read = w.queries.iter_mut().find(|q| q.text.starts_with("SELECT")).unwrap();
     read.waits.push(WaitStat {
         mechanism: None,
         category: "Lock".into(),
         wait_type: None,
-        wait_ms: 71_692.0,
+        wait_ms: Some(71_692.0),
         tasks: None,
     });
     (read.first_seen, read.last_seen, read.trend) = (None, None, None);
@@ -743,7 +750,7 @@ fn postgres_memory_settings_say_what_they_hold() {
     set(&mut s, "shared_buffers", "128MB");
     all.extend(only(&s, "config:shared_buffers"));
     let io = s.workload.as_ref().unwrap().total_time_ms * 0.5;
-    s.waits.push(WaitStat { mechanism: None, category: "IO".into(), wait_type: None, wait_ms: io, tasks: None });
+    s.waits.push(WaitStat { mechanism: None, category: "IO".into(), wait_type: None, wait_ms: Some(io), tasks: None });
     s.workload.as_mut().unwrap().total_time_ms += io;
     all.extend(only(&s, "config:shared_buffers"));
     set(&mut s, "shared_buffers", "64MB");
@@ -855,16 +862,16 @@ fn pg_stat_statements_evictions_say_how_many_and_whose() {
     all.extend(evictions(&evicting("15397", Some(("20000", Some("5000"))), 6_000.0)));
     // A few rounds in a long window: a rate a day.
     let mut s = evicting("40", Some(("5000", None)), 3_000.0);
-    s.workload.as_mut().unwrap().window_hours = 240.0;
+    s.workload.as_mut().unwrap().window_hours = Some(240.0);
     all.extend(evictions(&s));
     // Rounds that fill the added room in a few days.
     let mut s = evicting("200", Some(("5000", None)), 3_000.0);
-    s.workload.as_mut().unwrap().window_hours = 240.0;
+    s.workload.as_mut().unwrap().window_hours = Some(240.0);
     all.extend(evictions(&s));
     // A window too short for a rate, its reset undated.
     let mut s = evicting("15397", Some(("5000", None)), 3_000.0);
     let w = s.workload.as_mut().unwrap();
-    (w.window_start, w.window_hours) = (None, 0.5);
+    (w.window_start, w.window_hours) = (None, Some(0.5));
     all.extend(evictions(&s));
     pin(
         "config_postgres_evictions",
@@ -1006,7 +1013,7 @@ fn pg_stat_statements_evictions_since_the_previous_scan() {
     all.extend(evictions(&with_before(&s, "2026-10-09T11:54:21Z", "15387")));
     let mut s = base(("5000", None));
     s.workload.as_mut().unwrap().window_start = Some("2026-10-09T11:00:00Z".into());
-    s.workload.as_mut().unwrap().window_hours = 48.9;
+    s.workload.as_mut().unwrap().window_hours = Some(48.9);
     all.extend(evictions(&with_before(&s, "2026-10-10T11:54:21Z", "15000")));
     pin(
         "config_postgres_evictions_since_scan",

@@ -196,6 +196,7 @@
   "engine.saved.not_found_hint": "List them with `culprit saved list`, save one with `culprit saved add`",
   "engine.scan_first": "Run `culprit scan {name}` first",
   "engine.secrets.keychain_error": "OS keychain: {error}",
+  "engine.secrets.redaction_key_unavailable": "Culprit could not load or create the workspace redaction key. Check that the workspace and its secret store are available.",
   "engine.secrets.unavailable_hint.linux": "Culprit keeps passwords in the Secret Service (GNOME Keyring, KWallet). Without one, as on servers, containers and CI, pass the password with --password-env NAME and set CULPRIT_KEYCHAIN=off",
   "engine.secrets.unavailable_hint.macos": "Unlock the login keychain, or pass the password with --password-env NAME (and set CULPRIT_KEYCHAIN=off to skip the keychain)",
   "engine.secrets.unavailable_hint.windows": "Culprit keeps passwords in Windows Credential Manager; pass the password with --password-env NAME instead (and set CULPRIT_KEYCHAIN=off to skip it)",

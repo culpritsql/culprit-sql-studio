@@ -23,7 +23,8 @@ fn snapshot() -> Snapshot {
     });
     snapshot.sources.retain(|source| source.source != culprit_core::source_id::QUERY_STORE);
     snapshot.sources.push(SourceOutcome {
-        source: culprit_core::source_id::QUERY_STORE.into(),
+        source: culprit_core::coverage::SourceId::parse(culprit_core::source_id::QUERY_STORE)
+            .expect("a valid source identifier"),
         state: SourceState::Empty,
         reason: None,
     });

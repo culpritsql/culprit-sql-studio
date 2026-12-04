@@ -5,7 +5,7 @@ use crate::evidence::{QueryMeasure, Requirement as Evidence};
 
 pub fn planning_time_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
-        id: "planning-time".into(),
+        id: culprit_core::CheckId::parse("planning-time").expect("declared check ID"),
         title: t!("check.planning_time.info.title"),
         category: Category::Queries,
         engines: engines.where_supported(|s| s.large_rows_or_log_or_planning),

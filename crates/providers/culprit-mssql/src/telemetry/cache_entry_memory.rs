@@ -15,7 +15,7 @@ pub(super) fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
     ReadSession::budget_including_setup(requested, crate::cache_entry_memory::bounded_budget(requested))
 }
 pub(super) struct CacheEntryMemorySource<R: NativeRead = ReadSession> {
-    inner: culprit_read::FrozenSource<EntryReader<R>>,
+    inner: culprit_core::read_adapter::FrozenSource<EntryReader<R>>,
 }
 
 struct EntryReader<R: NativeRead> {
@@ -84,13 +84,13 @@ impl<R: NativeRead> CacheEntryMemorySource<R> {
             point: None,
             bindings: Bindings::default(),
         };
-        Ok(Self { inner: culprit_read::FrozenSource::new(reader, &request)? })
+        Ok(Self { inner: culprit_core::read_adapter::FrozenSource::new(reader, &request)? })
     }
 }
 
 #[async_trait::async_trait]
-impl<R: NativeRead> culprit_read::ObservationReader for EntryReader<R> {
-    async fn observe(&mut self, _: &CollectionRequest) -> Result<culprit_read::FrozenObservation> {
+impl<R: NativeRead> culprit_core::read_adapter::ObservationReader for EntryReader<R> {
+    async fn observe(&mut self, _: &CollectionRequest) -> Result<culprit_core::read_adapter::FrozenObservation> {
         let before = Context::read(&mut self.reader, &self.host, self.port).await?;
         if before.activity.edition != crate::probe::ENGINE_EDITION_AZURE_SQL_DATABASE {
             return Err(Error::new(ErrorCode::Unsupported, culprit_core::t!("collection.azure_sql_only")));
@@ -148,7 +148,7 @@ impl<R: NativeRead> culprit_read::ObservationReader for EntryReader<R> {
         };
         self.point = Some(point);
         self.before = Some(before);
-        Ok(culprit_read::FrozenObservation { description, records })
+        Ok(culprit_core::read_adapter::FrozenObservation { description, records })
     }
 
     async fn verify(&mut self, _: &CollectionDescription) -> Result<bool> {

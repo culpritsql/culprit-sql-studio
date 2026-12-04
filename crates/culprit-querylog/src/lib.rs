@@ -302,10 +302,10 @@ impl Aggregator {
     pub fn workload(self, format: &str, top: usize) -> Workload {
         let iso = |m: Option<Moment>| m.filter(|m| m.zoned).map(|m| culprit_core::format::iso_from_epoch(m.epoch));
         let span_hours = match (self.first, self.last) {
-            (Some(a), Some(b)) => ((b.epoch - a.epoch) / 3600.0).max(0.0),
-            _ => 0.0,
+            (Some(a), Some(b)) => Some(((b.epoch - a.epoch) / 3600.0).max(0.0)),
+            _ => None,
         };
-        let dated = span_hours > 0.0;
+        let dated = span_hours.is_some_and(|hours| hours > 0.0);
         let total_time_ms = self.total_ms;
         let total_executions: f64 = self.shapes.values().map(|s| s.runs).sum();
         let query_count = self.shapes.len() as f64;

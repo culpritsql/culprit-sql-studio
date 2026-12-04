@@ -1,6 +1,6 @@
 use super::record_unreported_optional_sources_in;
 use culprit_core::telemetry::{NativeReadContext, RequestMemorySnapshot, SourcePartition};
-use culprit_core::{DatabaseIdentity, Snapshot, SnapshotOptions, SourceState, source_id};
+use culprit_core::{DatabaseIdentity, SnapshotDraft as Snapshot, SnapshotOptions, SourceState, source_id};
 
 #[test]
 fn scan_backstop_uses_typed_request_memory_when_the_provider_has_no_source_outcome() {

@@ -70,7 +70,7 @@ impl Route {
                 if self.bounded_budget(&request.budget) != request.budget {
                     return Err(native::invalid());
                 }
-                let guard = culprit_read::SourceProfileGuard::new(request, profile)?;
+                let guard = culprit_core::read_adapter::SourceProfileGuard::new(request, profile)?;
                 snapshot_source_with_profile(connector, request, recipe, Some(guard))
             }
             _ => Err(unsupported()),

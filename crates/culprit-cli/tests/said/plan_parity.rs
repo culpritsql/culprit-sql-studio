@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use culprit_core::{AuthKind, Plan, PlanKind, Snapshot};
+use culprit_core::{AuthKind, Plan, PlanKind, SnapshotDraft as Snapshot};
 use culprit_workspace::{NewConnection, Workspace, reports};
 use serde_json::{Value, json};
 

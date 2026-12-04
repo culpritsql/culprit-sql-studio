@@ -45,7 +45,7 @@ fn pct(ratio: f64) -> f64 {
 fn window(w: &Workload) -> Value {
     json!({
         "source": w.source,
-        "hours": round(w.measurement_hours(), 1),
+        "hours": w.measurement_hours().map(|hours| round(hours, 1)),
         "cumulative_since_stats_reset": !w.is_windowed(),
         "application_log": w.log,
         "start": w.window_start,
@@ -205,7 +205,7 @@ fn query_row(w: &Workload, q: &QueryStat, policy: SqlDisclosure) -> Value {
         // How often it ran in words, as the brief says it: a burst by when it ran ("750 runs on Oct 11, 15:51–15:55
         // UTC"), never a rate a day.
         "how_often": cost.runs,
-        "window_hours": round(w.measurement_hours(), 2),
+        "window_hours": w.measurement_hours().map(|hours| round(hours, 2)),
         "measured_over": scans.map(|s| s.phrase()),
         "totals": cost.totals,
         "avg_ms": round(cost.mean_ms, 3),
@@ -604,7 +604,7 @@ pub fn live(live: &LiveState) -> Value {
             "transaction_ms": s.transaction_ms.map(|v| round(v, 0)),
             "sql": s.sql.as_deref().map(|t| clip(t, TEXT_SHORT)),
         })).collect::<Vec<_>>(),
-        "waits": live.waits.iter().take(10).map(|w| json!({ "category": w.category, "type": w.wait_type, "ms": round(w.wait_ms, 0) })).collect::<Vec<_>>(),
+        "waits": live.waits.iter().take(10).map(|w| json!({ "category": w.category, "type": w.wait_type, "ms": w.measured_wait_ms().map(|ms| round(ms, 0)) })).collect::<Vec<_>>(),
     })
 }
 
@@ -1127,7 +1127,7 @@ mod tests {
         // MySQL costs the scan and not the filesort above it: the scan isn't "100%" of the work, nor the hottest step.
         let text = std::fs::read_to_string(format!("{}/../../fixtures/mysql-demo.json", env!("CARGO_MANIFEST_DIR")))
             .expect("fixture");
-        let snapshot: culprit_core::Snapshot = serde_json::from_str(&text).expect("snapshot");
+        let snapshot: culprit_core::SnapshotDraft = serde_json::from_str(&text).expect("snapshot");
         let plan =
             snapshot.workload.as_ref().and_then(|w| w.query("19bd4ff468839ea3")?.plan.clone()).expect("its plan");
         let roster = culprit_portable_roster::builtin_roster();

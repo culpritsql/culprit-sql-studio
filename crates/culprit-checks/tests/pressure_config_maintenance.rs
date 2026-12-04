@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use culprit_core::{
     Actionability, CatalogObjectRef, Check, CheckInfo, CleanupHolder, Finding, OpenTransaction, PlanCacheUse, Pressure,
-    Report, Setting, Severity, Signal, SignalScope, SignalUnit, Snapshot, StatementTemporaryWork, StatisticsInfo,
-    TableStorage, Unit, WaitStat,
+    Report, Setting, Severity, Signal, SignalScope, SignalUnit, SnapshotDraft as Snapshot, StatementTemporaryWork,
+    StatisticsInfo, TableStorage, Unit, WaitStat,
 };
 
 fn snapshot(name: &str) -> Snapshot {
@@ -57,7 +57,7 @@ impl Check for MaintenanceExtension {
 fn extension(detector: &str, subject: &str, references: Vec<CatalogObjectRef>, sql: &str) -> Arc<dyn Check> {
     let builtin = culprit_checks::all().into_iter().find(|c| { let roster = culprit_portable_roster::builtin_roster(); c.info_in(culprit_core::CheckEngines::Admitted(&roster)) }.id == detector).unwrap();
     let mut finding = {
-        let snapshot: &culprit_core::Snapshot = &report_snapshot("pg-demo");
+        let snapshot: &culprit_core::SnapshotDraft = &report_snapshot("pg-demo");
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         builtin.run_in(
@@ -897,7 +897,7 @@ fn network_waits_do_not_hide_a_heavy_query_without_an_exclusive_causal_measureme
             mechanism: None,
             category: "Network".into(),
             wait_type: None,
-            wait_ms: q.total_time_ms * share,
+            wait_ms: Some(q.total_time_ms * share),
             tasks: None,
         }];
         {
@@ -941,7 +941,7 @@ fn pg_stat_statements_evictions_close_only_once_the_raised_room_has_had_time_to_
     let w = s.workload.as_mut().unwrap();
     w.query_count = 22.0;
     w.window_start = Some("2023-04-17T10:00:21Z".into());
-    w.window_hours = 1_273.08 * 24.0;
+    w.window_hours = Some(1_273.08 * 24.0);
     let id = "config:pg_stat_statements.max";
 
     // Before the change: 15,397 rounds of 250 over 1,273 days, about 3,000 entries a day; 15,000 entries of new room.
@@ -989,7 +989,7 @@ fn pg_stat_statements_evictions_close_only_once_the_raised_room_has_had_time_to_
     assert!(find(&after(&s, 6).findings, id).is_none(), "six quiet days: past the room's fill, the table has room");
 
     // A table that churns fast fills new room within a day: a day is enough, as before.
-    s.workload.as_mut().unwrap().window_hours = 24.0;
+    s.workload.as_mut().unwrap().window_hours = Some(24.0);
     let f = find(&after(&s, 0).findings, id).cloned().expect("no previous scan");
     assert!(f.verify[0].starts_with("Re-scan once the change has taken effect, then a day later"), "{:?}", f.verify);
     assert!(find(&after(&s, 1).findings, id).is_none(), "a quiet day closes it when the room fills in hours");
@@ -1156,7 +1156,7 @@ fn temporary_work_verification_requires_latency_and_counter_continuity() {
     let workload = later.workload.as_mut().unwrap();
     workload.window_start = Some(reset.clone());
     workload.window_end = Some(later.taken_at.clone());
-    workload.window_hours = 24.0;
+    workload.window_hours = Some(24.0);
     workload.timeline = None;
     let query = workload.queries.iter_mut().find(|q| q.id == "9065391607317686058").unwrap();
     query.first_seen = Some(reset);

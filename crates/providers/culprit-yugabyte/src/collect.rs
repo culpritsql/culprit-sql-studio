@@ -1,6 +1,6 @@
 use crate::{YugabyteProvider, catalog, probe, sources, workload};
 use culprit_core::engine_ids;
-use culprit_core::{Capability, Coverage, SNAPSHOT_FORMAT, Snapshot, SnapshotOptions, StatisticsInfo};
+use culprit_core::{Capability, Coverage, SNAPSHOT_FORMAT, SnapshotDraft as Snapshot, SnapshotOptions, StatisticsInfo};
 use culprit_pgwire::{COLLECTOR, ReadSession};
 use std::time::Instant;
 

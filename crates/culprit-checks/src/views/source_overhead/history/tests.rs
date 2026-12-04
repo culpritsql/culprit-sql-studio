@@ -102,7 +102,7 @@ fn sharing_withdraws_each_indivisible_input_and_reanalysis_keeps_no_hash_body_or
     let digest = original.manifest_sha256.clone();
     snapshot.set_source_acquisitions(vec![RecordedSourceAcquisition::Captured { original }]);
     let shared = {
-        let snapshot: &culprit_core::Snapshot = &snapshot;
+        let snapshot: &culprit_core::SnapshotDraft = &snapshot;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         culprit_core::redact::redact_snapshot_in(&culprit_core::ResolvedSnapshot::resolve(snapshot, &roster).unwrap())
             .unwrap()
@@ -116,7 +116,7 @@ fn sharing_withdraws_each_indivisible_input_and_reanalysis_keeps_no_hash_body_or
     assert!(!encoded.contains("2020-01-01"));
     assert_eq!(
         {
-            let snapshot: &culprit_core::Snapshot = &shared;
+            let snapshot: &culprit_core::SnapshotDraft = &shared;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             culprit_core::redact::redact_snapshot_in(

@@ -4,7 +4,8 @@
 
 use culprit_checks::dashboard::{refresh, with_now};
 use culprit_core::{
-    Dashboard, DeadlockReport, LiveState, Report, Session, Signal, SignalStatus, Snapshot, Tile, TileKey, Timeline,
+    Dashboard, DeadlockReport, LiveState, Report, Session, Signal, SignalStatus, SnapshotDraft as Snapshot, Tile,
+    TileKey, Timeline,
 };
 use serde_json::json;
 
@@ -129,7 +130,7 @@ fn timeline(w: &mut culprit_core::Workload, end: &str, hours: usize, time_ms: Ve
         starts,
         end: end.into(),
         time_ms,
-        executions: vec![1.0; n],
+        executions: vec![Some(1.0); n],
         unknown: None,
     });
 }

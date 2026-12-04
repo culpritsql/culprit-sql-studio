@@ -257,7 +257,7 @@ async fn legacy_layout_and_restricted_optional_reset_metadata_keep_qualified_nat
             assert!(reader.calls[2].contains("NULL::text AS temp_blk_write_time"));
         }
         assert!(workload.window_start.is_none());
-        assert_eq!(workload.window_hours, 0.0);
+        assert_eq!(workload.window_hours, None);
         assert!(!workload.counter_set.as_ref().unwrap().epochs_known());
         assert!(coverage.outcomes().iter().any(
             |outcome| outcome.source == sources::EPOCHS.name && outcome.state == culprit_core::SourceState::Partial
@@ -332,6 +332,7 @@ async fn scan_and_native_points_follow_the_same_instruments_without_extra_reads(
             let costs = snapshot.queries[0].costs.as_ref().unwrap().docdb.as_ref().unwrap();
             assert_eq!(reader.calls.len(), 4);
             assert!(reader.calls[2].contains("sum(docdb_wait_time::float8) END AS docdb_wait_time"));
+            assert!(reader.calls[2].contains("sum(total_retries::numeric) END AS total_retries"));
             assert_eq!(costs.read_requests, rpc.then_some(3.0));
             assert_eq!(costs.read_operations, rpc.then_some(3.0));
             assert_eq!(costs.wait_ms, rpc.then_some(3.0));
@@ -339,8 +340,8 @@ async fn scan_and_native_points_follow_the_same_instruments_without_extra_reads(
             assert_eq!(costs.seeks, storage.then_some(3.0));
             assert_eq!(costs.read_ms, storage.then_some(3.0));
             assert_eq!(costs.rows_scanned, Some(3.0));
-            assert_eq!(costs.conflict_retries, Some(3.0));
-            assert_eq!(costs.read_restarts, Some(3.0));
+            assert_eq!(costs.conflict_retries, Some(culprit_model::Counter::new(3)));
+            assert_eq!(costs.read_restarts, Some(culprit_model::Counter::new(3)));
 
             let instruments = Instruments { rpc, storage };
             let layout = statements::Layout {
@@ -379,8 +380,8 @@ fn missing_or_invalid_measurements_do_not_turn_into_zero_or_hide_independent_ret
     ]);
     let costs = Instruments { rpc: true, storage: true }.measurements(&values);
     assert_eq!(costs.retries, None);
-    assert_eq!(costs.conflict_retries, Some(0.0));
-    assert_eq!(costs.read_restarts, Some(2.0));
+    assert_eq!(costs.conflict_retries, Some(culprit_model::Counter::new(0)));
+    assert_eq!(costs.read_restarts, Some(culprit_model::Counter::new(2)));
     assert_eq!(costs.wait_ms, None);
     assert_eq!(costs.read_ms, None);
 }

@@ -448,7 +448,7 @@ fn ordinary_redaction_preserves_native_client_context_and_the_payload_inventory_
 #[test]
 fn snapshot_sharing_strips_page_wait_clients_and_physical_metadata_without_changing_collected_evidence() {
     let roster = culprit_portable_roster::builtin_roster();
-    let mut original: crate::Snapshot =
+    let mut original: crate::SnapshotDraft =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();
     let mut evidence = snapshot();

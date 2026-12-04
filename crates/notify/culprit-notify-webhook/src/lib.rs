@@ -2,8 +2,8 @@
 
 use async_trait::async_trait;
 use culprit_auth::{CredentialResolver, https_origin};
-use culprit_core::Secret;
-use culprit_core::{Error, Result, t};
+use culprit_model::Secret;
+use culprit_model::{Error, Result, t};
 use culprit_notify::{
     HttpMethod, MAX_ALERT_RESPONSE_BYTES, NotificationSink, NotificationTransport, OutboundHttpRequest,
     SanitizedAlertEvent, SinkDeliveryReceipt,
@@ -160,7 +160,7 @@ mod tests {
             category: AlertCategory::HighFinding,
             transition: AlertTransition::Triggered,
             severity: AlertSeverity::High,
-            engine: Some(culprit_core::engine_ids::POSTGRES),
+            engine: Some(culprit_model::EngineId::from_static("postgres")),
             resource_alias: "analytics-prod".into(),
             database_name: Some("analytics".into()),
             environment: Some("production".into()),
@@ -225,7 +225,7 @@ mod tests {
 
     #[tokio::test]
     async fn rejected_status_keeps_its_class_and_original_error() {
-        use culprit_core::{
+        use culprit_model::{
             ErrorCode,
             error::{FailureClass, HttpFailure},
         };

@@ -234,17 +234,20 @@ function Header({
   const flags: Flag[] = w ? planFlags(w, compareSince) : [];
   if (changes?.since) flags.push({ at: Date.parse(changes.since), label: t("ui.overview.since_flag"), tone: "anchor" });
   // Under 20 hours of history a "per day" figure would be an extrapolation: show what was measured, and over how long.
-  const short = w != null && w.window_hours < 20;
+  const hours = w?.window_hours ?? null;
+  const short = w != null && (hours == null || hours < 20);
   const emptyHistory = queryHistoryEmptyState(report);
   const span = !w
     ? ""
-    : w.log != null
+    : hours == null
+      ? windowPhrase(w)
+      : w.log != null
       ? windowUnknown(w)
         ? t("ui.overview.span.log", { log: w.log })
-        : t("ui.overview.span.log_over", { log: w.log, span: compactSpan(w.window_hours) })
+        : t("ui.overview.span.log_over", { log: w.log, span: compactSpan(hours) })
       : w.windowed
-        ? byPeriod(w.window_hours, { day: key("ui.overview.span.last_days"), hour: key("ui.overview.span.last_hours"), minute: key("ui.overview.span.last_minutes") })
-        : t("ui.overview.span.since_reset", { span: compactSpan(w.window_hours) });
+        ? byPeriod(hours, { day: key("ui.overview.span.last_days"), hour: key("ui.overview.span.last_hours"), minute: key("ui.overview.span.last_minutes") })
+        : t("ui.overview.span.since_reset", { span: compactSpan(hours) });
   return (
     <div className="ov-head">
       <h2>
@@ -254,12 +257,12 @@ function Header({
       <div className="vitals">
         <div className="vital">
           <div className="label">{short ? t("ui.overview.db_time") : t("ui.overview.db_time_per_day")}</div>
-          <div className="value">{w ? duration(short ? w.total_time_ms : perDay(w.total_time_ms, w.window_hours)) : "—"}</div>
+          <div className="value">{w ? duration(short || hours == null ? w.total_time_ms : perDay(w.total_time_ms, hours)) : "—"}</div>
           <div className="hint" title={w ? t("ui.overview.workload_title", { queryCount: w.query_count, queries: count(w.query_count), runCount: w.total_executions, runs: count(w.total_executions), span }) : undefined}>
             {w
-              ? short
+              ? short || hours == null
                 ? span
-                : t("ui.overview.workload_hint", { span, queryCount: w.query_count, queries: count(w.query_count), runCount: perDay(w.total_executions, w.window_hours), runs: count(perDay(w.total_executions, w.window_hours)) })
+                : t("ui.overview.workload_hint", { span, queryCount: w.query_count, queries: count(w.query_count), runCount: perDay(w.total_executions, hours), runs: count(perDay(w.total_executions, hours)) })
               : emptyHistory?.kind === "choose-group" ? emptyHistory.detail : t("ui.overview.no_workload")}
           </div>
         </div>

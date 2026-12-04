@@ -17,7 +17,7 @@ pub(crate) fn primary_source(fact: &EngineFact) -> Option<&'static str> {
 /// Ordinary scans may display independent native positives under unknown identity only with an explicit limit.
 /// A known namespace conflict cannot borrow the scan's database; archive explanation remains source-owned.
 pub fn explain_snapshot(
-    snapshot: &culprit_core::Snapshot,
+    snapshot: &culprit_core::SnapshotDraft,
     engine: culprit_core::EngineAccess,
 ) -> Result<Option<JobsReport>> {
     let Some(read) = snapshot.jobs_fact() else {
@@ -70,7 +70,7 @@ pub fn execution_projection(read: &EngineFact) -> Result<JobExecutionProjection>
 }
 /// Verify a retained execution receipt against the original native read without projecting timeline text.
 pub fn recorded_executions_match(
-    snapshot: &culprit_core::Snapshot,
+    snapshot: &culprit_core::SnapshotDraft,
     events: &[&culprit_core::ChangeEvent],
 ) -> Result<bool> {
     if events.is_empty() {
@@ -88,7 +88,7 @@ pub fn recorded_executions_match(
 }
 
 /// Timeline attachment requires actual original database-namespace agreement; unidentified positives remain in JobsReport.
-pub fn execution_events_snapshot(snapshot: &culprit_core::Snapshot) -> Result<Vec<culprit_core::ChangeEvent>> {
+pub fn execution_events_snapshot(snapshot: &culprit_core::SnapshotDraft) -> Result<Vec<culprit_core::ChangeEvent>> {
     let Some(read) = snapshot.jobs_fact() else {
         return Ok(vec![]);
     };

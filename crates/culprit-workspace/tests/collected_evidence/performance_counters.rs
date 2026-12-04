@@ -239,7 +239,7 @@ async fn authenticated_counter_sets_with_contradictory_native_semantics_are_refu
 
 #[tokio::test]
 async fn public_report_display_keeps_a_counter_collection_and_present_exact_text() {
-    let snapshot: culprit_core::Snapshot =
+    let snapshot: culprit_core::SnapshotDraft =
         serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
     let mut report = {
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();

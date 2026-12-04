@@ -6,7 +6,7 @@ pub use overhead::inspect_source_overhead;
 #[cfg(test)]
 mod tests;
 use crate::Workspace;
-use culprit_admission::admission::SourceAdmission;
+use culprit_admission::SourceAdmission;
 use culprit_collector::capture;
 use culprit_collector::capture::SourceFactory;
 use culprit_collector::fleet::FleetCaptureOutcome;
@@ -250,7 +250,7 @@ impl Workspace {
         }
         self.connection(name)?;
         let admission = SourceAdmission::acquire(self.collection_admission_path()).await?;
-        let identity = culprit_admission::admission::observation_identity()?;
+        let identity = culprit_admission::observation_identity()?;
         let source = AuthenticatedSource {
             workspace: self,
             name,

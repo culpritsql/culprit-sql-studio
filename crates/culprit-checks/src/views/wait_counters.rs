@@ -1,7 +1,8 @@
 //! Exact native wait inputs remain independent of category summaries, current pressure and query attribution.
 use culprit_core::{
-    Comparison, ComparisonReason, EngineId, Error, MeasurementScope, Metric, ResetMarker, Result, Snapshot,
-    SourceOutcome, SourceState, WaitCounterEntry, WaitCounterIssue, WaitCounterReport, format, locate_error, t,
+    Comparison, ComparisonReason, EngineId, Error, MeasurementScope, Metric, ResetMarker, Result,
+    SnapshotDraft as Snapshot, SourceOutcome, SourceState, WaitCounterEntry, WaitCounterIssue, WaitCounterReport,
+    format, locate_error, t,
     telemetry::{ObservationReadContext, StateSourceCoverage, WaitCounterObservation, WaitCounterSnapshot},
 };
 

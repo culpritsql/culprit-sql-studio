@@ -1,7 +1,8 @@
 //! Native projections of a sealed operational capture for snapshot analysis, finding references and archive windows.
 use culprit_check_kit::Contributions;
 use culprit_core::{
-    DerivedQuery, Finding, LocalCaptureAnalysisKind, LocalSnapshotReport, Snapshot, WindowTelemetry, telemetry::*,
+    DerivedQuery, Finding, LocalCaptureAnalysisKind, LocalSnapshotReport, SnapshotDraft as Snapshot, WindowTelemetry,
+    telemetry::*,
 };
 use culprit_evidence::{analytical::evidence::EvidenceCapture, original_projection::OriginalProjection};
 use culprit_model::{Engine, EngineId, Result, SourceId};

@@ -4,7 +4,7 @@ use crate::{
     read::measurement::{MeasuredRead, assert_no_followup, shutdown_state},
     test_support::{OwnedSourceFixture, receipt_directory, save_cost_receipt},
 };
-use culprit_read::ObservationReader;
+use culprit_core::read_adapter::ObservationReader;
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 

@@ -7,7 +7,7 @@ use culprit_core::t;
 
 pub fn repeated_request_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
-        id: "repeated-request".into(),
+        id: culprit_core::CheckId::parse("repeated-request").expect("declared check ID"),
         title: t!("check.repeated_request.info.title"),
         category: Category::Queries,
         engines: engines.where_supported(|s| s.btree_duplicate_or_fk),

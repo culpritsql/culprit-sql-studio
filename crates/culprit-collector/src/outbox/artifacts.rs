@@ -5,8 +5,8 @@ use crate::failure::{io_failure, io_failure_at};
 use culprit_model::locate_error;
 mod read;
 use crate::durable_fs;
+use crate::record_verification::{NativeObserver, ObservedFile, RecordFileErrors, RecordVerification, read_error};
 pub(super) use crate::record_verification::{NoObservation, VerificationObserver};
-use crate::record_verification::{ObservedFile, RecordFileErrors, RecordVerification, read_error};
 use culprit_core::telemetry::*;
 use culprit_model::Result;
 pub(super) use read::{CanonicalRows, MAX_CANONICAL_ROWS};
@@ -55,7 +55,8 @@ pub(super) fn manifest_observed(
     if length > MANIFEST_LIMIT as u64 {
         return Err(locate_error!(integrity(), "outbox.manifest.size_bounded"));
     }
-    let mut input = ObservedFile::new(input, length, observer, RECORD_FILE_ERRORS);
+    let mut observed = NativeObserver(observer);
+    let mut input = ObservedFile::new(input, length, &mut observed, RECORD_FILE_ERRORS);
     let mut bytes = Vec::new();
     input
         .read_to_end(&mut bytes)

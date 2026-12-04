@@ -12,7 +12,7 @@ export type QueryHistoryEmptyState = {
 export function queryHistoryEmptyState(report: Report): QueryHistoryEmptyState | null {
   if (report.snapshot.workload) return null;
   const catalog = report.snapshot.runtime_populations;
-  if (report.snapshot.options?.workload_population == null
+  if (report.snapshot.native_workload_selector == null
     && catalog?.partitioned && catalog.requires_selection && catalog.populations.length > 0) {
     const source = report.snapshot.sources?.find((outcome) => outcome.source === catalog.source);
     const missing = report.snapshot.server.missing.find((capability) => capability.capability === report.summary.no_workload_capability);

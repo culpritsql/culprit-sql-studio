@@ -313,7 +313,7 @@ mod tests {
         native.last_compile_at = "2020-01-01T12:00:02Z".into();
         native.seconds_since_first_compile = -1;
         assert!(skewed.is_valid(), "native clock skew remains recorded, not replaced by the collector clock");
-        let mut snap: crate::Snapshot =
+        let mut snap: crate::SnapshotDraft =
             serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
                 .unwrap();
         crate::facts::mssql::set_query_compilation(&mut snap, Some(value));

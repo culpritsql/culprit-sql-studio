@@ -4,9 +4,9 @@ use crate::{
     native::{self, galera},
     read::{OwnedRead, ReadSession},
 };
+use culprit_core::read_adapter::{FrozenObservation, FrozenSource, ObservationReader};
 use culprit_core::telemetry::MysqlDataset;
 use culprit_core::{ErrorCode, Result, SourceState, telemetry::*};
-use culprit_read::{FrozenObservation, FrozenSource, ObservationReader};
 use std::sync::Arc;
 
 // Existing seven setup statements + three native three-query contexts + one fixed SHOW status query.

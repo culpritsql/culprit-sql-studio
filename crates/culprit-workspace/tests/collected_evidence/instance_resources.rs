@@ -443,7 +443,7 @@ fn imported_cpu_original_conflicts_withdraw_interval_even_beyond_display_cap_and
     let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
     let owner = roster.require(&engine_ids::MSSQL).unwrap();
     let [a, b] = test_support::process_cpu_interval_originals(test_support::ProcessCpuIntervalCase::Exact);
-    let mut snapshot: Box<culprit_core::Snapshot> =
+    let mut snapshot: Box<culprit_core::SnapshotDraft> =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();
     culprit_core::facts::mssql::set_process_cpu_originals(
@@ -553,7 +553,7 @@ fn changed_native_cpu_counter_or_owner_cannot_borrow_an_original_structural_rece
 }
 
 fn replay_cpu_originals(
-    snapshot: &culprit_core::Snapshot,
+    snapshot: &culprit_core::SnapshotDraft,
     roster: &culprit_core::Roster,
     owner: culprit_core::ResolvedEngine,
 ) -> Box<culprit_core::InstanceResourceReport> {

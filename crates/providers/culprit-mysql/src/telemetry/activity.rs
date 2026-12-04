@@ -1,7 +1,7 @@
 //! A metadata baseline is verified and frozen before optional native investigations are scheduled.
 use super::*;
 use crate::read::QueryRead;
-use culprit_read::{FrozenObservation, FrozenSource, ObservationReader};
+use culprit_core::read_adapter::{FrozenObservation, FrozenSource, ObservationReader};
 #[cfg(test)]
 pub(super) mod tests;
 const MAX_BASELINE_ROWS: u32 = 500;
@@ -39,12 +39,12 @@ pub(super) fn profile_source(
     if bounded_budget(&request.budget) != request.budget {
         return Err(native::invalid());
     }
-    open(connector, request, Some(culprit_read::SourceProfileGuard::new(request, profile)?))
+    open(connector, request, Some(culprit_core::read_adapter::SourceProfileGuard::new(request, profile)?))
 }
 fn open(
     connector: Arc<Connector>,
     request: &CollectionRequest,
-    profile: Option<culprit_read::SourceProfileGuard>,
+    profile: Option<culprit_core::read_adapter::SourceProfileGuard>,
 ) -> Result<Box<dyn TelemetrySource>> {
     request.validate()?;
     request.subject.require_database()?;

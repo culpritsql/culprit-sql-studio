@@ -385,7 +385,7 @@ async fn real_native_heap_fetch_advice_keeps_its_evidence_but_no_executable_sql_
 
     // A separate full saved scan establishes the prerequisites that the two archive captures do not carry. Its
     // material, recurring query goes through the real pure pipeline and genuinely produces this executable SQL.
-    let mut scan: culprit_core::Snapshot =
+    let mut scan: culprit_core::SnapshotDraft =
         serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
     let mut current = scan
         .workload

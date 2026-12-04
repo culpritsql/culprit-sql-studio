@@ -7,8 +7,8 @@ use culprit_clickhouse_knowledge::reads::{
     self, Availability, DeclaredRead, HISTORY_MINUTES, IDENTITY_READS, Identity, QueryFamilies, Read, RecipeKind,
     Window, instant, scan_health_reads,
 };
+use culprit_core::read_adapter::{FrozenObservation, FrozenSource, ObservationReader};
 use culprit_core::{DatabaseIdentity, Error, ErrorCode, Result, message, telemetry::*};
-use culprit_read::{FrozenObservation, FrozenSource, ObservationReader};
 
 const COLLECTION: TelemetryCollection = TelemetryCollection::Snapshot(SnapshotDataset::Operational);
 

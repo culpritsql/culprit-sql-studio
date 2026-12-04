@@ -18,7 +18,7 @@
 
 use std::sync::Arc;
 
-use culprit_core::{Check, CollectorNote, Finding, LockedCheck, Report, Snapshot, t};
+use culprit_core::{Check, CollectorNote, Finding, LockedCheck, Report, SnapshotDraft as Snapshot, t};
 
 mod configured_log_rates;
 mod connection_outcomes;
@@ -204,7 +204,7 @@ fn measurement_context(snapshot: &mut Snapshot) {
         return;
     }
     if let Some(workload) = &mut snapshot.workload {
-        workload.window_hours = context.period.hours().unwrap_or(0.0);
+        workload.window_hours = context.period.hours();
     }
 }
 
@@ -890,7 +890,7 @@ mod tests {
                     mechanism: None,
                     category: "IO".into(),
                     wait_type: None,
-                    wait_ms: total * ratio,
+                    wait_ms: Some(total * ratio),
                     tasks: None,
                 }];
                 for step in preparation() {
@@ -899,7 +899,7 @@ mod tests {
                     step.prepare_in_roster(&mut s, culprit_core::EngineAccess::admitted(engine), &roster).unwrap();
                 }
                 assert_eq!(s.waits.len(), 1, "{engine:?}, ratio={ratio}");
-                assert_eq!(s.waits[0].wait_ms, total * ratio);
+                assert_eq!(s.waits[0].wait_ms, Some(total * ratio));
                 assert!(s.server.has(Capability::WaitStats));
                 assert!(s.waits.iter().all(|wait| wait.category != "Other"));
             }

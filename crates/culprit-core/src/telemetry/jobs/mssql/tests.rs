@@ -1,5 +1,5 @@
 use super::*;
-use crate::{ErrorCode, Snapshot, SourceState};
+use crate::{ErrorCode, SnapshotDraft as Snapshot, SourceState};
 fn read() -> MssqlAgentJobsSnapshot {
     let member = SharedResourceIdentity {
         engine: crate::engine_ids::MSSQL,

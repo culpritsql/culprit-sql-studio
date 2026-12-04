@@ -2,7 +2,7 @@
 //! across a clean restart and discards them in a crash recovery that keeps the server's start time, so only the age the
 //! scan measured counts there, never the time since the start.
 
-use culprit_core::Snapshot;
+use culprit_core::SnapshotDraft as Snapshot;
 use culprit_core::format::{epoch_seconds, iso_from_epoch};
 
 /// For a test that ages the usage counters by moving the server's start back: performance_schema's statement digests
@@ -16,7 +16,8 @@ pub(crate) fn digests_counted_since_the_start(s: &mut Snapshot) {
         return;
     };
     w.window_start = Some(started);
-    w.window_hours = w.window_hours.max((to - from) / 3600.0);
+    let elapsed = (to - from) / 3600.0;
+    w.window_hours = Some(w.measurement_hours().map_or(elapsed, |hours| hours.max(elapsed)));
 }
 
 /// The MySQL demo with an unread index on its largest table, a server started ten days before the scan, and statement
@@ -30,7 +31,7 @@ fn mysql_with_an_unread_index(digest_days: f64) -> Snapshot {
     s.pressure.get_or_insert_with(Default::default).uptime_hours = Some(240.0);
     let w = s.workload.as_mut().expect("a workload");
     w.window_start = Some(iso_from_epoch(taken - digest_days * 86_400.0));
-    w.window_hours = digest_days * 24.0;
+    w.window_hours = Some(digest_days * 24.0);
     let mut idle = s.indexes.iter().find(|i| i.table == "orders").expect("an index on orders").clone();
     idle.name = "ix_orders_idle".into();
     idle.columns = vec!["note".into()];

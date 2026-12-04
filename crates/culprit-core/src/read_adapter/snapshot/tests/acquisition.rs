@@ -1,5 +1,5 @@
 use super::*;
-use culprit_core::engine_ids;
+use crate::engine_ids;
 
 struct Acquired {
     inner: Reader,

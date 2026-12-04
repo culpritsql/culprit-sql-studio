@@ -9,7 +9,7 @@ fn snapshot(state: Option<MssqlTableFullText>) -> Snapshot {
         state.map(|full_text| culprit_core::MssqlTableExt { full_text: Some(full_text), ..Default::default() });
     snapshot.sources.retain(|source| source.source != source_id::TABLES);
     snapshot.sources.push(SourceOutcome {
-        source: source_id::TABLES.into(),
+        source: culprit_core::coverage::SourceId::parse(source_id::TABLES).expect("a valid source identifier"),
         state: SourceState::Collected,
         reason: None,
     });

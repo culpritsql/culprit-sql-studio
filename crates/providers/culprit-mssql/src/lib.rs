@@ -110,7 +110,7 @@ mod workload;
 use async_trait::async_trait;
 use culprit_core::{
     ConnectionSpec, Environment, ExplainMode, LiveState, Plan, Provider, Result, ResultSet, ServerInfo, SessionAction,
-    SessionActionOutcome, SessionActionTarget, Snapshot, SnapshotOptions,
+    SessionActionOutcome, SessionActionTarget, SnapshotDraft as Snapshot, SnapshotOptions,
 };
 
 pub use ado::parse_ado;

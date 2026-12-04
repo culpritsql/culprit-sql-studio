@@ -10,7 +10,7 @@ fn snapshot() -> Snapshot {
     workload.kind = Some(WorkloadKind::QueryStore);
     workload.window_start = Some("2026-10-08T00:00:00Z".into());
     workload.window_end = Some("2026-10-11T12:00:00Z".into());
-    workload.window_hours = 84.0;
+    workload.window_hours = Some(84.0);
     workload.timeline = None;
     workload.queries.truncate(1);
     let query = &mut workload.queries[0];
@@ -32,7 +32,8 @@ fn snapshot() -> Snapshot {
         }],
     });
     snapshot.sources = vec![SourceOutcome {
-        source: culprit_core::source_id::QUERY_STORE.into(),
+        source: culprit_core::coverage::SourceId::parse(culprit_core::source_id::QUERY_STORE)
+            .expect("a valid source identifier"),
         state: SourceState::Collected,
         reason: None,
     }];
@@ -75,7 +76,7 @@ fn observed_window_keeps_positive_runtime_but_cannot_mark_a_statement_quiet_or_s
     assert!(!observed_findings[0].inactive);
     assert!(observed_findings[0].caveats.is_empty(), "no unsupported silence wording survives");
     let evidence = {
-        let snapshot: &culprit_core::Snapshot = &observed;
+        let snapshot: &culprit_core::SnapshotDraft = &observed;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::evidence::assess_in(

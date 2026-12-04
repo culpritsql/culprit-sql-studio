@@ -1,8 +1,9 @@
 //! One paged snapshot lifecycle for every native provider. Drivers supply facts and completion evidence only.
 mod buffer;
-use crate::{ReadBatch, SourceProgress as Progress, invalid_source};
+use super::{SourceProgress as Progress, invalid_source};
+use crate::{ErrorCode, Result, telemetry::*};
 pub use buffer::SnapshotBuffer;
-use culprit_core::{ErrorCode, Result, telemetry::*};
+use culprit_read::ReadBatch;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[cfg(test)]

@@ -103,8 +103,8 @@ fn side_effect_family(policy: &ReadSafetyProfile, name: &str) -> bool {
 /// Classify a read using the grammar and policy of the admitted engine.
 ///
 /// ```
-/// use culprit_core::{EngineId, sql};
-/// let engine = culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::POSTGRES).unwrap();
+/// use culprit_core::{engine_ids, sql};
+/// let engine = culprit_portable_roster::builtin_roster().require(&engine_ids::POSTGRES).unwrap();
 /// assert!(sql::reads_only_for_grammar("SELECT 1", engine));
 /// assert_eq!(sql::read_only_statement_for_grammar("SELECT 1", engine).unwrap(), "SELECT 1");
 /// assert!(sql::check_for_grammar("SELECT 1", engine).reads_only);

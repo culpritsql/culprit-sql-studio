@@ -938,6 +938,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "culprit-admission"
+version = "0.6.5"
+dependencies = [
+ "culprit-model",
+ "culprit-protocol",
+ "ring",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "culprit-app"
 version = "0.6.5"
 dependencies = [
@@ -990,7 +1003,7 @@ name = "culprit-auth"
 version = "0.6.5"
 dependencies = [
  "async-trait",
- "culprit-core",
+ "culprit-model",
  "serde",
  "ts-rs",
 ]
@@ -1101,6 +1114,7 @@ dependencies = [
  "base64 0.23.1",
  "chrono",
  "clap",
+ "culprit-admission",
  "culprit-auth",
  "culprit-auth-azure",
  "culprit-checks",
@@ -1176,6 +1190,7 @@ version = "0.6.5"
 dependencies = [
  "async-trait",
  "chrono",
+ "culprit-admission",
  "culprit-auth",
  "culprit-core",
  "culprit-evidence",
@@ -1204,13 +1219,16 @@ dependencies = [
  "culprit-mysql-portable",
  "culprit-portable-roster",
  "culprit-postgres-portable",
+ "culprit-protocol",
+ "culprit-read",
  "culprit-sqlite-portable",
  "culprit-yugabyte-portable",
+ "futures-util",
  "serde",
  "serde_json",
  "sha2 0.11.1",
+ "tokio",
  "ts-rs",
- "zeroize",
 ]
 
 [[package]]
@@ -1228,6 +1246,7 @@ version = "0.6.5"
 dependencies = [
  "async-trait",
  "chrono",
+ "culprit-admission",
  "culprit-core",
  "culprit-portable-roster",
  "culprit-read",
@@ -1243,6 +1262,7 @@ version = "0.6.5"
 dependencies = [
  "async-trait",
  "chrono",
+ "culprit-admission",
  "culprit-checks",
  "culprit-cloud",
  "culprit-collector",
@@ -1273,6 +1293,7 @@ dependencies = [
  "stacker",
  "thiserror 2.0.21",
  "ts-rs",
+ "zeroize",
 ]
 
 [[package]]
@@ -1297,6 +1318,7 @@ version = "0.6.5"
 dependencies = [
  "async-trait",
  "chrono",
+ "culprit-admission",
  "culprit-checks",
  "culprit-collector",
  "culprit-core",
@@ -1330,6 +1352,7 @@ name = "culprit-mysql-provider"
 version = "0.6.5"
 dependencies = [
  "async-trait",
+ "culprit-admission",
  "culprit-collector",
  "culprit-core",
  "culprit-evidence",
@@ -1353,8 +1376,9 @@ version = "0.6.5"
 dependencies = [
  "async-trait",
  "chrono",
+ "culprit-admission",
  "culprit-auth",
- "culprit-core",
+ "culprit-model",
  "culprit-portable-roster",
  "culprit-read",
  "serde",
@@ -1370,7 +1394,7 @@ version = "0.6.5"
 dependencies = [
  "async-trait",
  "culprit-auth",
- "culprit-core",
+ "culprit-model",
  "culprit-notify",
  "culprit-portable-roster",
  "culprit-read",
@@ -1385,7 +1409,7 @@ version = "0.6.5"
 dependencies = [
  "async-trait",
  "culprit-auth",
- "culprit-core",
+ "culprit-model",
  "culprit-notify",
  "culprit-portable-roster",
  "culprit-read",
@@ -1400,7 +1424,7 @@ version = "0.6.5"
 dependencies = [
  "async-trait",
  "culprit-auth",
- "culprit-core",
+ "culprit-model",
  "culprit-notify",
  "culprit-portable-roster",
  "culprit-read",
@@ -1415,7 +1439,7 @@ version = "0.6.5"
 dependencies = [
  "async-trait",
  "culprit-auth",
- "culprit-core",
+ "culprit-model",
  "culprit-notify",
  "culprit-portable-roster",
  "culprit-read",
@@ -1430,7 +1454,7 @@ version = "0.6.5"
 dependencies = [
  "async-trait",
  "culprit-auth",
- "culprit-core",
+ "culprit-model",
  "culprit-notify",
  "culprit-portable-roster",
  "culprit-read",
@@ -1509,6 +1533,7 @@ name = "culprit-postgres-provider"
 version = "0.6.5"
 dependencies = [
  "async-trait",
+ "culprit-admission",
  "culprit-checks",
  "culprit-collector",
  "culprit-core",
@@ -1530,6 +1555,14 @@ dependencies = [
 [[package]]
 name = "culprit-protocol"
 version = "0.6.5"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "culprit-model",
+ "serde",
+ "serde_json",
+ "ts-rs",
+]
 
 [[package]]
 name = "culprit-querylog"
@@ -1545,12 +1578,9 @@ name = "culprit-read"
 version = "0.6.5"
 dependencies = [
  "async-trait",
- "culprit-core",
+ "culprit-model",
+ "culprit-protocol",
  "futures-util",
- "ring",
- "serde",
- "serde_json",
- "tempfile",
  "tokio",
 ]
 
@@ -1641,6 +1671,7 @@ version = "0.6.5"
 dependencies = [
  "async-trait",
  "chrono",
+ "culprit-admission",
  "culprit-auth",
  "culprit-auth-aws",
  "culprit-auth-azure",
@@ -1679,6 +1710,7 @@ dependencies = [
  "async-trait",
  "base64 0.23.1",
  "chrono",
+ "culprit-admission",
  "culprit-auth",
  "culprit-auth-aws",
  "culprit-auth-azure",

@@ -155,7 +155,7 @@ fn a_bucket_holding_a_lower_bound_is_left_out_of_the_comparison() {
         starts: (0..8).map(at).collect(),
         end: at(8),
         time_ms,
-        executions: vec![0.0; 8],
+        executions: vec![Some(0.0); 8],
         unknown: Some((0..8).map(|i| i == 2).collect()),
     });
     let t = trend(&w).expect("a trend");
@@ -271,7 +271,8 @@ fn refused_plan_dashboard_tile_matches_missing_plan() {
     *queries = vec![admitted, excluded];
     s.sources.retain(|s| s.source != culprit_core::source_id::INDEXES);
     s.sources.push(culprit_core::SourceOutcome {
-        source: culprit_core::source_id::INDEXES.into(),
+        source: culprit_core::coverage::SourceId::parse(culprit_core::source_id::INDEXES)
+            .expect("a valid source identifier"),
         state: culprit_core::SourceState::Unavailable,
         reason: Some(culprit_core::LocalizedText::raw("Catalog unavailable")),
     });

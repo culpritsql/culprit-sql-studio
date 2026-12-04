@@ -9,7 +9,7 @@ pub const MAX_CONNECTION_OUTCOME_REPORT_ENTRIES: usize = 256;
 
 /// An ordinary scan may display independently retained facts when its own namespace is unknown. It never gains
 /// attribution from that display; known contradictions are rejected by the same comparison used for findings.
-pub fn explain_snapshot(snapshot: &culprit_core::Snapshot) -> Result<Option<ConnectionOutcomeReport>> {
+pub fn explain_snapshot(snapshot: &culprit_core::SnapshotDraft) -> Result<Option<ConnectionOutcomeReport>> {
     let Some(read) = snapshot.pressure.as_ref().and_then(|pressure| pressure.connection_outcomes.as_deref()) else {
         return Ok(None);
     };

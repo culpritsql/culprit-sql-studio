@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 
 pub fn memory_grant_info() -> CheckInfo {
     CheckInfo {
-        id: "memory-grant".into(),
+        id: culprit_core::CheckId::parse("memory-grant").expect("declared check ID"),
         title: t!("check.memory_grant.info.title"),
         category: Category::Queries,
         engines: vec![culprit_core::engine_ids::MSSQL],
@@ -29,7 +29,7 @@ check!(
 #[cfg(test)]
 pub(crate) fn memory_grant(snapshot: &Snapshot) -> Vec<Finding> {
     {
-        let snapshot: &culprit_core::Snapshot = snapshot;
+        let snapshot: &culprit_core::SnapshotDraft = snapshot;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(

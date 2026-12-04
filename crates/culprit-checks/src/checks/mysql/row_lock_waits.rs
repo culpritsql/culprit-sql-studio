@@ -5,7 +5,7 @@ use crate::evidence::Requirement as Evidence;
 
 pub fn row_lock_waits_info() -> CheckInfo {
     CheckInfo {
-        id: "row-lock-waits".into(),
+        id: culprit_core::CheckId::parse("row-lock-waits").expect("declared check ID"),
         title: t!("check.row_lock_waits.info.title"),
         category: Category::Queries,
         engines: vec![culprit_core::engine_ids::MYSQL],
@@ -30,7 +30,7 @@ check!(
 #[cfg(test)]
 pub(crate) fn row_lock_waits(snapshot: &Snapshot) -> Vec<Finding> {
     {
-        let snapshot: &culprit_core::Snapshot = snapshot;
+        let snapshot: &culprit_core::SnapshotDraft = snapshot;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
@@ -78,8 +78,10 @@ fn row_lock_time(snapshot: &Snapshot, access: EngineAccess) -> Vec<RowLockWaits<
     let share = snapshot
         .workload
         .as_ref()
-        .filter(|w| w.measurement_hours() >= culprit_core::RATE_MIN_HOURS && w.total_time_ms > 0.0)
-        .map(|w| per_hour_ms / (w.total_time_ms / w.measurement_hours()));
+        .filter(|w| {
+            w.measurement_hours().is_some_and(|hours| hours >= culprit_core::RATE_MIN_HOURS) && w.total_time_ms > 0.0
+        })
+        .map(|w| per_hour_ms / (w.total_time_ms / w.measurement_hours().expect("a measured positive window")));
     // InnoDB reads a plain SELECT from a snapshot, taking no row locks (except under SERIALIZABLE, which makes it a
     // locking read): its lock time is table and metadata locks, never these waits.
     let serializable = ["transaction_isolation", "tx_isolation"]
@@ -94,7 +96,12 @@ fn row_lock_time(snapshot: &Snapshot, access: EngineAccess) -> Vec<RowLockWaits<
     let top = app_queries_in(snapshot, access)
         .filter(|q| takes_row_locks(q) && !crate::signals::lock_time_counts_the_run_in(snapshot, q, access))
         .filter_map(|q| {
-            let lock: f64 = q.waits.iter().filter(|w| category_key(&w.category) == "lock").map(|w| w.wait_ms).sum();
+            let lock: f64 = q
+                .waits
+                .iter()
+                .filter(|w| category_key(&w.category) == "lock")
+                .filter_map(|w| w.measured_wait_ms())
+                .sum();
             (lock > 0.0).then_some((q, lock))
         })
         .max_by(|a, b| a.1.total_cmp(&b.1));

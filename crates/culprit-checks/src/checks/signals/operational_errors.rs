@@ -5,7 +5,7 @@ use culprit_core::{Actionability, FileScope, t};
 
 pub fn operational_errors_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
-        id: "operational-errors".into(),
+        id: culprit_core::CheckId::parse("operational-errors").expect("declared check ID"),
         title: t!("check.operational_errors.info.title"),
         category: Category::Maintenance,
         engines: engines.where_supported(|s| s.operational_signals),

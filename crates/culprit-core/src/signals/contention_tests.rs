@@ -13,7 +13,7 @@ fn owner(member: &str) -> SharedResourceIdentity {
     }
 }
 
-fn scan(taken_at: &str, count: f64) -> Snapshot {
+fn scan(taken_at: &str, count: f64) -> SnapshotDraft {
     let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
     let mut index = snapshot.indexes[0].clone();
     index.schema = "shop".into();
@@ -32,19 +32,19 @@ fn scan(taken_at: &str, count: f64) -> Snapshot {
     snapshot
 }
 
-fn before() -> Snapshot {
+fn before() -> SnapshotDraft {
     scan("2026-11-14T10:00:00Z", 0.0)
 }
 
-fn after() -> Snapshot {
+fn after() -> SnapshotDraft {
     scan("2026-11-14T11:00:00Z", 100.0)
 }
 
-fn counters(snapshot: &mut Snapshot) -> &mut IndexContention {
+fn counters(snapshot: &mut SnapshotDraft) -> &mut IndexContention {
     snapshot.indexes[0].contention.as_mut().unwrap()
 }
 
-fn assert_uncomparable(previous: &Snapshot, current: &Snapshot) {
+fn assert_uncomparable(previous: &SnapshotDraft, current: &SnapshotDraft) {
     assert!(ContentionBaseline::from_scan(previous, current).is_none());
     assert!(EscalationBaseline::from_scan(previous, current).is_none());
 }

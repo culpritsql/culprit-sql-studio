@@ -77,7 +77,7 @@ fn query_stat(row: &crate::rows::Row) -> Result<QueryStat> {
             mechanism: None,
             category: "IO".into(),
             wait_type: Some(t!("provider.postgres.wait.data_files")),
-            wait_ms: ms,
+            wait_ms: Some(ms),
             tasks: None,
         });
     }
@@ -207,7 +207,10 @@ async fn collect_with_base(
 /// server that discards its statistics at shutdown (`pg_stat_statements.save = off`) bounds it: they started at the
 /// last start or later. With `save` on (the default) they outlive restarts, so the start time says nothing: the window
 /// is unknown (`window_start` empty, 0 hours) and Culprit's earlier scans of the database narrow it down.
-async fn window(client: &mut impl QueryRead, reset: Option<&str>) -> Result<(Option<String>, Option<String>, f64)> {
+async fn window(
+    client: &mut impl QueryRead,
+    reset: Option<&str>,
+) -> Result<(Option<String>, Option<String>, Option<f64>)> {
     let start = match reset {
         Some(reset) => format!("'{reset}'::timestamptz"),
         None => {
@@ -224,10 +227,10 @@ async fn window(client: &mut impl QueryRead, reset: Option<&str>) -> Result<(Opt
     Ok(window
         .map(|r| {
             let start = r.text("start");
-            let hours = if start.is_some() { r.number("hours").unwrap_or(0.0) } else { 0.0 };
+            let hours = start.as_ref().and_then(|_| r.number("hours")).filter(|hours| *hours >= 0.0);
             (start, r.text("end_at"), hours)
         })
-        .unwrap_or((None, None, 0.0)))
+        .unwrap_or((None, None, None)))
 }
 
 /// The pg_stat_statements relation a base query reads (`"public".pg_stat_statements`).

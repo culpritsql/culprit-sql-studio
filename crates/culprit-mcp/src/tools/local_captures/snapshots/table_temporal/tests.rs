@@ -1,5 +1,5 @@
 use super::*;
-use culprit_core::{Snapshot, telemetry::*};
+use culprit_core::{SnapshotDraft as Snapshot, telemetry::*};
 use culprit_evidence::analytical::test_support::TableTemporalCase;
 use culprit_evidence::analytical::test_support::table_temporal_evidence;
 #[test]

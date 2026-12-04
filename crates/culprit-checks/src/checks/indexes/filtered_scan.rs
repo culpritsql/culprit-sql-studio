@@ -6,7 +6,7 @@ use culprit_core::t;
 
 pub fn filtered_scan_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
-        id: "filtered-scan".into(),
+        id: culprit_core::CheckId::parse("filtered-scan").expect("declared check ID"),
         title: t!("check.filtered_scan.info.title"),
         category: Category::Indexes,
         engines: engines.where_supported(|s| s.index_usage_or_filtered),
@@ -50,7 +50,7 @@ impl ScanGroup<'_> {
 #[cfg(test)]
 pub(crate) fn filtered_scan(snapshot: &Snapshot) -> Vec<Finding> {
     {
-        let snapshot: &culprit_core::Snapshot = snapshot;
+        let snapshot: &culprit_core::SnapshotDraft = snapshot;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(

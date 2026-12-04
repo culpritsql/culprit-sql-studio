@@ -1,6 +1,6 @@
 use super::{SINK_KIND, receipt};
-use culprit_core::Secret;
-use culprit_core::{
+use culprit_model::Secret;
+use culprit_model::{
     Error, ErrorCode, Result,
     error::{FailureClass, HttpFailure},
     format, i18n, key, t,

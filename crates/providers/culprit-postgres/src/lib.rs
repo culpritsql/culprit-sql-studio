@@ -40,7 +40,7 @@ use async_trait::async_trait;
 use culprit_core::engine_ids;
 use culprit_core::{
     ConnectionSpec, Error, ExplainMode, LiveState, Plan, Provider, Result, ResultSet, ServerInfo, Session,
-    SessionAction, SessionActionOutcome, SessionActionTarget, Snapshot, SnapshotOptions, WaitStat,
+    SessionAction, SessionActionOutcome, SessionActionTarget, SnapshotDraft as Snapshot, SnapshotOptions, WaitStat,
     limits::OBSERVE_TIMEOUT, t,
 };
 use culprit_pgwire::{COLLECTOR, Connector, INTERACTIVE, SqlExecutor};
@@ -384,7 +384,7 @@ impl Provider for PostgresProvider {
                 match waits.iter_mut().find(|w| w.category == category && w.wait_type == wait_type) {
                     Some(existing) => existing.tasks = Some(existing.tasks.unwrap_or(0.0) + 1.0),
                     None => {
-                        waits.push(WaitStat { mechanism: None, category, wait_type, wait_ms: 0.0, tasks: Some(1.0) })
+                        waits.push(WaitStat { mechanism: None, category, wait_type, wait_ms: None, tasks: Some(1.0) })
                     }
                 }
             }

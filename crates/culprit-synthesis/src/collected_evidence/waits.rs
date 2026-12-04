@@ -89,12 +89,12 @@ impl<'a> Projection<'a> {
                     category: class.category().into(),
                     // A category is not an individual wait type. Exact native IDs and names remain in context.
                     wait_type: None,
-                    wait_ms,
+                    wait_ms: Some(wait_ms),
                     tasks: None,
                 })
             })
             .collect();
-        query.waits.sort_by(|a, b| b.wait_ms.total_cmp(&a.wait_ms).then_with(|| a.category.cmp(&b.category)));
+        query.waits.sort_by(|a, b| b.compare_duration(a).then_with(|| a.category.cmp(&b.category)));
         let classes = semantics
             .categories
             .values()

@@ -36,7 +36,7 @@ fn reader_budget(requested: &CollectionBudget) -> Result<CollectionBudget> {
     ReadSession::budget_after_setup(bounded_budget(requested))
 }
 pub(super) struct TableMemorySource<R: NativeRead = ReadSession> {
-    inner: culprit_read::FrozenSource<TableMemoryReader<R>>,
+    inner: culprit_core::read_adapter::FrozenSource<TableMemoryReader<R>>,
 }
 struct TableMemoryReader<R: NativeRead> {
     io: R,
@@ -73,7 +73,7 @@ impl<R: NativeRead> TableMemorySource<R> {
         bounded.budget = bounded_budget(&request.budget);
         bounded.budget.validate()?;
         let reader = TableMemoryReader { io, host, port, target: target.as_ref().clone(), original: None };
-        Ok(Self { inner: culprit_read::FrozenSource::new(reader, &bounded)? })
+        Ok(Self { inner: culprit_core::read_adapter::FrozenSource::new(reader, &bounded)? })
     }
 }
 fn require_owner(owner: &Context, target: &MssqlObjectIdentity) -> Result<()> {
@@ -108,8 +108,8 @@ fn coverage(metadata: &MssqlTableMemoryMetadata, records: u32) -> StateSourceCov
     StateSourceCoverage::unavailable(MSSQL_TABLE_MEMORY_SOURCE.into(), code, None)
 }
 #[async_trait::async_trait]
-impl<R: NativeRead> culprit_read::ObservationReader for TableMemoryReader<R> {
-    async fn observe(&mut self, request: &CollectionRequest) -> Result<culprit_read::FrozenObservation> {
+impl<R: NativeRead> culprit_core::read_adapter::ObservationReader for TableMemoryReader<R> {
+    async fn observe(&mut self, request: &CollectionRequest) -> Result<culprit_core::read_adapter::FrozenObservation> {
         let before = Context::read(&mut self.io, &self.host, self.port).await?;
         require_owner(&before, &self.target)?;
         let permission = native::permission(before.activity.major);
@@ -186,7 +186,7 @@ impl<R: NativeRead> culprit_read::ObservationReader for TableMemoryReader<R> {
             JsonSizeError::Serialization => invalid_data(),
         })?;
         self.original = Some((before, selected));
-        Ok(culprit_read::FrozenObservation { description, records })
+        Ok(culprit_core::read_adapter::FrozenObservation { description, records })
     }
     async fn verify(&mut self, description: &CollectionDescription) -> Result<bool> {
         let (before, selected) = self.original.as_ref().ok_or_else(invalid_data)?;

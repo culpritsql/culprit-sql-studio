@@ -1,10 +1,10 @@
 //! A historical maintenance phase and a later blocking closure keep distinct receipts and owner authority.
 use super::*;
+use culprit_admission::SourceGate;
 use culprit_collector::capture::SourceFactory;
 use culprit_collector::capture::collect;
 use culprit_collector::outbox::Outbox;
 use culprit_core::telemetry::ActivityPolicy;
-use culprit_read::admission::SourceGate;
 use culprit_read::cancellation::CollectionCancellation;
 
 const INDEX_SQL: &str = "CREATE INDEX CONCURRENTLY ix_orders ON orders(id)";

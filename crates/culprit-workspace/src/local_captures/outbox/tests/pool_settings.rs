@@ -106,7 +106,7 @@ async fn independent_saved_pool_original_is_idempotent_never_rebound_to_current_
     .unwrap();
     let original =
         analyze(&reader, "local-evidence", &fixture.manifest.capture.observation_id).await.unwrap().into_read();
-    let mut snapshot: culprit_core::Snapshot =
+    let mut snapshot: culprit_core::SnapshotDraft =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();
     let current_database = snapshot.server.database.clone();

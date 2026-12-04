@@ -4,8 +4,8 @@ use crate::{
     conn::Pool,
     read::{NativeRead, ReadSession, invalid_data},
 };
+use culprit_core::read_adapter::{FrozenObservation, FrozenSource, ObservationReader};
 use culprit_core::{Result, telemetry::*};
-use culprit_read::{FrozenObservation, FrozenSource, ObservationReader};
 use std::sync::Arc;
 const MAX_READER_QUERIES: u32 = 10;
 const MAX_QUERIES: u32 = MAX_READER_QUERIES + ReadSession::SESSION_SETUP_QUERIES;

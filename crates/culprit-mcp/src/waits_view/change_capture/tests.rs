@@ -54,7 +54,7 @@ fn compact_fields_remain_nullable_bounded_and_independent_of_private_observation
 
 #[test]
 fn the_explicit_family_group_preserves_absent_and_empty_children_without_legacy_aliases() {
-    let snapshot: culprit_core::Snapshot =
+    let snapshot: culprit_core::SnapshotDraft =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();
     let roster = culprit_portable_roster::builtin_roster();

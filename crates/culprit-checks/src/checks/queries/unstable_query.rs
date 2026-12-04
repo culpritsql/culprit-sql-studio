@@ -9,7 +9,7 @@ use recorded::Recorded;
 
 pub fn unstable_query_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
-        id: "unstable-query".into(),
+        id: culprit_core::CheckId::parse("unstable-query").expect("declared check ID"),
         title: t!("check.unstable_query.info.title"),
         category: Category::Queries,
         engines: engines.where_supported(|_| true),
@@ -79,7 +79,7 @@ pub struct UnstableQuery<'s> {
 #[cfg(test)]
 pub(crate) fn unstable_query(snapshot: &Snapshot) -> Vec<Finding> {
     {
-        let snapshot: &culprit_core::Snapshot = snapshot;
+        let snapshot: &culprit_core::SnapshotDraft = snapshot;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
@@ -373,7 +373,7 @@ impl<'a> WriteWaits<'a> {
             .waits
             .iter()
             .filter(|w| w.category == "IO")
-            .map(|w| w.wait_ms)
+            .filter_map(|w| w.measured_wait_ms())
             .reduce(|a, b| a + b)
             .filter(|io| *io < excess * SMALL_RECORDED_IO);
         let stopped = crate::query_stopped(snapshot, q).is_some();
@@ -795,7 +795,7 @@ mod tests {
         // The same runs over three and a half years of counters.
         let rare = |platform: Option<culprit_core::Platform>| {
             let mut s = unstable_insert(SKIPS_EXISTING);
-            s.workload.as_mut().unwrap().window_hours = 30_000.0;
+            s.workload.as_mut().unwrap().window_hours = Some(30_000.0);
             {
                 let server = &mut s.server;
                 let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&server.engine)).unwrap();
@@ -828,7 +828,7 @@ mod tests {
     fn historical_outliers_do_not_change_logging_for_a_fast_replacement() {
         let mut s = unstable_insert(SKIPS_EXISTING);
         let w = s.workload.as_mut().unwrap();
-        w.window_hours = 48.0;
+        w.window_hours = Some(48.0);
         let q = w.queries.iter_mut().find(|q| q.id == "3432126458605143571").unwrap();
         (q.first_seen, q.last_seen) = (Some("2026-10-09T12:00:00Z".into()), Some("2026-10-10T08:00:00Z".into()));
         let next = w.queries.iter_mut().find(|q| q.id == "2885972271926804069").unwrap();
@@ -882,7 +882,7 @@ mod tests {
             mechanism: None,
             category: category.into(),
             wait_type: Some(wait_type.into()),
-            wait_ms: ms,
+            wait_ms: Some(ms),
             tasks: None,
         };
         q.waits =
@@ -933,7 +933,7 @@ mod tests {
                 mechanism: None,
                 category: "IO".into(),
                 wait_type: Some("native read wait".into()),
-                wait_ms: 1000.0,
+                wait_ms: Some(1000.0),
                 tasks: None,
             }];
             let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
@@ -967,7 +967,7 @@ mod tests {
                 mechanism: None,
                 category: "Lock".into(),
                 wait_type: None,
-                wait_ms: 10_000.0,
+                wait_ms: Some(10_000.0),
                 tasks: None,
             }];
             let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();

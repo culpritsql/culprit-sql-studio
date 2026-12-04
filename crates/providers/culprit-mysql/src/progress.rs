@@ -4,8 +4,8 @@ use crate::{
     native::{self as source_native, local_context::Context},
     read::{OwnedRead, QueryRead, ReadSession, confirmed_result},
 };
+use culprit_core::read_adapter::{FrozenObservation, FrozenSource, ObservationReader};
 use culprit_core::{QueryProgress, Result, session_number, telemetry::*};
-use culprit_read::{FrozenObservation, FrozenSource, ObservationReader};
 use std::sync::Arc;
 
 #[cfg(test)]
@@ -50,13 +50,13 @@ pub(crate) fn profile_source(
     if bounded_budget(&request.budget) != request.budget {
         return Err(source_native::invalid());
     }
-    open(connector, request, Some(culprit_read::SourceProfileGuard::new(request, admission)?))
+    open(connector, request, Some(culprit_core::read_adapter::SourceProfileGuard::new(request, admission)?))
 }
 
 fn open(
     connector: Arc<Connector>,
     request: &CollectionRequest,
-    profile: Option<culprit_read::SourceProfileGuard>,
+    profile: Option<culprit_core::read_adapter::SourceProfileGuard>,
 ) -> Result<Box<dyn TelemetrySource>> {
     request.validate()?;
     request.subject.require_database()?;

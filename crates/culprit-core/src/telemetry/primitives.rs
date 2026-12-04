@@ -1,8 +1,7 @@
 //! Portable SHA-256 digests, canonical UTC bounds, and light plan/event primitives shared by portable and full builds.
 use crate::{DatabaseIdentity, EngineId, Result};
-use chrono::{DateTime, Utc};
+use chrono::DateTime;
 pub use culprit_model::error_detail::{CollectionStop, OutboxProblem};
-pub use culprit_model::time::canonical_time;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -13,7 +12,7 @@ pub use culprit_model::plan::digest;
 pub use culprit_model::valid_digest;
 
 pub(crate) fn exact_counter(value: &str) -> bool {
-    valid_counter(value) && value.parse::<u64>().is_ok_and(|number| number.to_string() == value)
+    culprit_model::Counter::parse(value).is_ok()
 }
 
 pub(crate) fn positive_id(value: &str) -> bool {
@@ -27,9 +26,7 @@ pub(crate) fn valid_counter(value: &str) -> bool {
         && value.parse::<u64>().is_ok()
 }
 
-pub(crate) fn valid_key(value: &str) -> bool {
-    !value.is_empty() && value.len() <= 512 && !value.chars().any(char::is_control)
-}
+pub(crate) use culprit_model::ids::valid_evidence_key as valid_key;
 
 pub(crate) fn valid_reset(reset: &crate::ResetMarker) -> bool {
     match reset {
@@ -53,7 +50,7 @@ pub(crate) fn position_key(native: &str, position: u32) -> Result<String> {
 }
 
 pub(crate) fn unsigned_decimal(value: &str) -> bool {
-    value.len() <= 20 && value.parse::<u64>().is_ok_and(|number| number.to_string() == value)
+    culprit_model::Counter::parse(value).is_ok()
 }
 
 pub(crate) fn scoped_id(
@@ -81,63 +78,33 @@ pub(crate) fn scoped_id(
     Ok(digest(&bytes))
 }
 
-impl DatabaseIdentity {
+/// Destination keys are derived in the telemetry owner.
+pub trait DatabaseIdentityExt {
+    fn telemetry_id(&self) -> Result<String>;
+}
+
+impl DatabaseIdentityExt for DatabaseIdentity {
     /// Stable resource identity for telemetry destinations; endpoints remain evidence when native identity is absent.
-    pub fn telemetry_id(&self) -> Result<String> {
+    fn telemetry_id(&self) -> Result<String> {
         scoped_id("database-resource-v1", self, "", &())
     }
 }
 
-/// Local acquisition bounds qualify observation clocks, never native event times or an atomic source snapshot.
-pub struct ObservationBounds {
-    from: DateTime<Utc>,
-    until: DateTime<Utc>,
-}
-
-impl ObservationBounds {
-    pub fn new(from: &str, until: &str) -> Option<Self> {
-        let from = parse_utc_instant(from).ok()?;
-        let until = parse_utc_instant(until).ok()?;
-        (from <= until).then_some(Self { from, until })
-    }
-
-    pub fn contains(&self, instant: &str) -> bool {
-        parse_utc_instant(instant).is_ok_and(|instant| self.from <= instant && instant <= self.until)
-    }
-
-    pub fn has_positive_duration(&self) -> bool {
-        self.from < self.until
-    }
-
-    /// Compare the already validated interval without rounding native instants to a floating-point epoch.
-    pub fn duration_at_most(&self, maximum: std::time::Duration) -> bool {
-        self.duration().is_some_and(|elapsed| elapsed <= maximum)
-    }
-
-    pub(crate) fn duration(&self) -> Option<std::time::Duration> {
-        self.until.signed_duration_since(self.from).to_std().ok()
-    }
-}
+pub use culprit_model::identity::ConfiguredConnectionIdentity;
+pub use culprit_model::parse_utc_instant;
+pub use culprit_model::time::{ObservationBounds, canonical_time};
 
 pub(crate) fn valid_utc_instant(value: &str) -> bool {
     parse_utc_instant(value).is_ok()
 }
 
-pub use culprit_model::parse_utc_instant;
-
-/// Frozen saved metadata only. This target establishes no database, replica, session or native member identity.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct ConfiguredConnectionIdentity {
-    pub id: String,
-    pub route_revision: String,
-    pub name: String,
-    pub engine: EngineId,
+/// Qualify a configured connection for the collector's namespace.
+pub trait ConfiguredConnectionIdentityExt: Sized {
+    fn new(namespace: &str, route_revision: &str, name: &str, engine: EngineId) -> Result<Self>;
 }
-impl ConfiguredConnectionIdentity {
-    pub fn new(namespace: &str, route_revision: &str, name: &str, engine: EngineId) -> Result<Self> {
+
+impl ConfiguredConnectionIdentityExt for ConfiguredConnectionIdentity {
+    fn new(namespace: &str, route_revision: &str, name: &str, engine: EngineId) -> Result<Self> {
         let id = digest(
             &serde_json::to_vec(&("configured-collector-connection-v1", namespace, name, &engine))
                 .map_err(|_| crate::locate_error!(CollectionStop::InvalidPage.error()))?,
@@ -147,13 +114,6 @@ impl ConfiguredConnectionIdentity {
             return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
         }
         Ok(target)
-    }
-    pub fn is_valid(&self) -> bool {
-        valid_digest(&self.id)
-            && valid_digest(&self.route_revision)
-            && !self.name.trim().is_empty()
-            && self.name.len() <= 256
-            && !self.name.chars().any(char::is_control)
     }
 }
 

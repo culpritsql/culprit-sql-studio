@@ -1,4 +1,4 @@
-use crate::{Snapshot, SnapshotOptions, source_id};
+use crate::{SnapshotDraft as Snapshot, SnapshotOptions, source_id};
 
 macro_rules! snapshot_opt_ins {
     ($($kind:ident => ($field:ident, $source:ident)),+ $(,)?) => {

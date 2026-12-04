@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use crate::read::QueryRead;
 use culprit_core::{
     ConstraintIssue, Coverage, FileIo, FileKind, Pressure, QueryStat, Setting, Signal, SignalScope, SignalUnit,
-    Snapshot, TableStorage,
+    SnapshotDraft as Snapshot, TableStorage,
 };
 
 use crate::probe::{Probe, StatementsAccess};
@@ -422,6 +422,7 @@ async fn files(client: &mut impl QueryRead, version_num: u32) -> culprit_core::R
             out.push(FileIo {
                 context: culprit_core::FileIoContext::STORAGE,
                 name: "Tables and indexes".into(),
+                name_token: None,
                 kind: FileKind::Data,
                 database: None,
                 reads,
@@ -447,6 +448,7 @@ async fn files(client: &mut impl QueryRead, version_num: u32) -> culprit_core::R
         out.push(FileIo {
             context: culprit_core::FileIoContext::STORAGE,
             name: "WAL".into(),
+            name_token: None,
             kind: FileKind::Log,
             database: None,
             reads: 0.0,

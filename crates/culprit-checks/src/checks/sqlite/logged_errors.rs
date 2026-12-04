@@ -7,7 +7,7 @@ use culprit_core::{Actionability, t};
 
 pub fn logged_errors_info() -> CheckInfo {
     CheckInfo {
-        id: "logged-errors".into(),
+        id: culprit_core::CheckId::parse("logged-errors").expect("declared check ID"),
         title: t!("check.logged_errors.info.title"),
         category: Category::Queries,
         engines: vec![culprit_core::engine_ids::SQLITE],

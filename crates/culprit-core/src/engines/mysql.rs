@@ -142,7 +142,7 @@ impl NativeEngineSpec for Mysql {
         }
     }
 
-    fn snapshot_opt_in_has_evidence(&self, opt_in: crate::SnapshotOptIn, snapshot: &crate::Snapshot) -> bool {
+    fn snapshot_opt_in_has_evidence(&self, opt_in: crate::SnapshotOptIn, snapshot: &crate::SnapshotDraft) -> bool {
         use crate::{SnapshotOptIn::*, facts::mysql};
         match opt_in {
             SessionMemory => mysql::session_memory(snapshot).is_some(),
@@ -255,7 +255,7 @@ impl NativeEngineSpec for Mysql {
 
     fn wait_report_notes(
         &self,
-        snapshot: &crate::Snapshot,
+        snapshot: &crate::SnapshotDraft,
         _scope: crate::WaitScope,
         _io_timing_change: Option<&SettingChange>,
     ) -> Vec<String> {

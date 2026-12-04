@@ -120,7 +120,7 @@ impl culprit_auth::DatabaseAuthentication for AuthenticationLifecycle {
     }
     async fn credential(
         &self,
-        _: culprit_core::ResolvedConnection<'_>,
+        _: culprit_auth::AuthenticationInput<'_>,
         _: &dyn culprit_auth::SecretStore,
     ) -> Result<DatabaseCredential> {
         self.0.lock().unwrap().push("credential");
@@ -135,10 +135,10 @@ impl culprit_auth::DatabaseAuthentication for AuthenticationLifecycle {
     }
     fn sign_out(
         &self,
-        connections: &[culprit_core::ConnectionSpec],
+        options: &[culprit_auth::AuthenticationOptions<'_>],
         _: &dyn culprit_auth::SecretStore,
     ) -> Result<usize> {
-        assert_eq!(connections.len(), 1);
+        assert_eq!(options.len(), 1);
         self.0.lock().unwrap().push("sign-out");
         Ok(3)
     }

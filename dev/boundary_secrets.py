@@ -199,10 +199,10 @@ def declares_wiping_drop(impl, trait, module):
 
 
 def secret_declaration(root, targets, libraries):
-    source = root / "crates/culprit-core/src/secret.rs"
+    source = root / "crates/culprit-model/src/secret.rs"
     declarations = []
     for target in targets:
-        if target.package != "culprit-core" or not target.is_library:
+        if target.package != "culprit-model" or not target.is_library:
             continue
         for module in target.modules:
             if module.path != source:
@@ -243,6 +243,7 @@ def secret_access_ceilings(root, rust, location):
         files[crate].update(m.path for m in modules)
     for crate, package in sorted(packages.items()):
         sites = {method: [] for method in ACCESS_METHODS}
+        workspace_redaction_key = []
         for path in sorted(files[crate]):
             body = rust.read(path).code
             if not any(method in body for method in ACCESS_METHODS):
@@ -250,7 +251,15 @@ def secret_access_ceilings(root, rust, location):
             for use in ACCESS_USE.finditer(mask_tokens(body, literals=True)):
                 method = use["call"] or use["item"]
                 if method:
-                    sites[method].append(location(path.relative_to(root), body, use.start(), method))
+                    relative = path.relative_to(root)
+                    site = location(relative, body, use.start(), method)
+                    if method == "expose_secret" and relative.as_posix() == "crates/culprit-workspace/src/redaction_ingress.rs":
+                        workspace_redaction_key.append(site)
+                    else:
+                        sites[method].append(site)
+        if package == "culprit-workspace":
+            # The ingress key owner decodes its stored secret once into the HMAC context.
+            yield "redaction key expose_secret", package, 1, workspace_redaction_key
         for method, ceiling in zip(ACCESS_METHODS, ACCESS_CEILINGS.get(package, (0, 0)), strict=True):
             yield method, package, ceiling, sites[method]
 
@@ -336,20 +345,20 @@ def secret_holders(root, rust, report):
         rust.load_crate(manifest.parent)
     targets = [Target(crate, path, modules) for (crate, path), modules in rust.target_modules.items()]
     libraries = {t.library: t for t in targets if t.is_library}
-    core = libraries.get("culprit_core")
-    if core is None:
-        raise RuntimeError(f"{root}/crates/culprit-core/Cargo.toml: missing Secret's defining library")
+    model = libraries.get("culprit_model")
+    if model is None:
+        raise RuntimeError(f"{root}/crates/culprit-model/Cargo.toml: missing Secret's defining library")
     # Include test-only implementations of traits on Secret itself without adding test holders or access sites.
-    core_crate = core.manifest.parent
+    model_crate = model.manifest.parent
     unit_sources = RustSources(root, strict=True, include_tests=True)
-    unit_sources.load_crate(core_crate)
-    all_core = Target(core_crate, core.path, unit_sources.target_modules[core_crate, core.path], include_tests=True)
-    compiler_seconds = expand_item_catalogs([*targets, all_core])
+    unit_sources.load_crate(model_crate)
+    all_model = Target(model_crate, model.path, unit_sources.target_modules[model_crate, model.path], include_tests=True)
+    compiler_seconds = expand_item_catalogs([*targets, all_model])
     for target in targets:
         target.load_names(libraries)
     secret = secret_declaration(root, targets, libraries)
-    all_core.load_names(libraries)
-    check_secret_trait_impls(all_core, secret)
+    all_model.load_names(libraries)
+    check_secret_trait_impls(all_model, secret)
     local_items = {(target.path, *item): (kind, target.path)
                    for target in targets for item, kind in target.names.items.items()}
     catalog = HolderCatalog(secret, local_items)
@@ -503,7 +512,7 @@ class HolderCatalog:
                     self.credential_slots.append((key, module.path, value))
 
     def verify(self):
-        storage = Storage(self.definitions, self.projections, self.local_items)
+        storage = Storage(self.definitions, self.projections, self.local_items, self.associated)
         for value, path in self.clone_impls:
             if storage.canonical(value).name == self.secret:
                 raise RuntimeError(f"{path}: secret holder Secret implements Clone")

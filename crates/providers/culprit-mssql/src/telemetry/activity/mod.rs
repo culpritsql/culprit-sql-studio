@@ -22,12 +22,12 @@ pub(crate) fn bounded_budget(budget: &CollectionBudget) -> CollectionBudget {
 }
 
 pub(super) struct ActivitySource {
-    inner: culprit_read::FrozenSource<NativeActivityReader>,
+    inner: culprit_core::read_adapter::FrozenSource<NativeActivityReader>,
 }
 struct NativeActivityReader<R: crate::read::NativeRead = crate::read::ReadSession> {
     reader: ActivityReader<R>,
     verified: Option<CollectionDescription>,
-    profile: Option<culprit_read::SourceProfileGuard>,
+    profile: Option<culprit_core::read_adapter::SourceProfileGuard>,
 }
 impl ActivitySource {
     pub(super) fn new(pool: Arc<Pool>, request: &CollectionRequest, host: String, port: u16) -> Result<Self> {
@@ -40,7 +40,7 @@ impl ActivitySource {
             verified: None,
             profile: None,
         };
-        Ok(Self { inner: culprit_read::FrozenSource::new(reader, &request)? })
+        Ok(Self { inner: culprit_core::read_adapter::FrozenSource::new(reader, &request)? })
     }
     pub(super) fn for_profile(
         pool: Arc<Pool>,
@@ -53,7 +53,7 @@ impl ActivitySource {
         if bounded_budget(&request.budget) != request.budget {
             return Err(culprit_core::Error::new(ErrorCode::Unsupported, culprit_core::t!("collection.unsupported")));
         }
-        let profile = culprit_read::SourceProfileGuard::new(request, admission)?;
+        let profile = culprit_core::read_adapter::SourceProfileGuard::new(request, admission)?;
         let options = ReadOptions { budget: request.budget.clone(), identity: IdentityDetail::Endpoint };
         let reader = NativeActivityReader {
             reader: ActivityReader::open_profiled_collection(pool, options, host, port, profile.clone())?
@@ -61,18 +61,18 @@ impl ActivitySource {
             verified: None,
             profile: Some(profile),
         };
-        Ok(Self { inner: culprit_read::FrozenSource::new(reader, request)? })
+        Ok(Self { inner: culprit_core::read_adapter::FrozenSource::new(reader, request)? })
     }
 }
 #[async_trait]
-impl<R: crate::read::NativeRead> culprit_read::ObservationReader for NativeActivityReader<R> {
-    async fn observe(&mut self, _: &CollectionRequest) -> Result<culprit_read::FrozenObservation> {
+impl<R: crate::read::NativeRead> culprit_core::read_adapter::ObservationReader for NativeActivityReader<R> {
+    async fn observe(&mut self, _: &CollectionRequest) -> Result<culprit_core::read_adapter::FrozenObservation> {
         let (description, observations) = match &self.profile {
             Some(profile) => capture_with_profile(&mut self.reader, Some(profile)).await?,
             None => capture(&mut self.reader).await?,
         };
         self.verified = Some(description.clone());
-        Ok(culprit_read::FrozenObservation {
+        Ok(culprit_core::read_adapter::FrozenObservation {
             description,
             records: observations.into_iter().map(TelemetryRecord::from).collect(),
         })
@@ -123,7 +123,7 @@ pub(crate) async fn capture<R: crate::read::NativeRead>(
 }
 async fn capture_with_profile<R: crate::read::NativeRead>(
     reader: &mut ActivityReader<R>,
-    profile: Option<&culprit_read::SourceProfileGuard>,
+    profile: Option<&culprit_core::read_adapter::SourceProfileGuard>,
 ) -> Result<(CollectionDescription, Vec<ActivityObservation>)> {
     let pending = match profile {
         Some(profile) => crate::activity::capture::PendingActivityFrame::begin_profiled_census(reader, profile).await?,

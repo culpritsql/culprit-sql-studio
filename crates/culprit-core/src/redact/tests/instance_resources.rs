@@ -34,7 +34,7 @@ fn private_instance_read() -> InstanceResourceRead {
     }
 }
 
-fn snapshot_with_instance_read(read: InstanceResourceRead) -> Snapshot {
+fn snapshot_with_instance_read(read: InstanceResourceRead) -> SnapshotDraft {
     let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
     snapshot.pressure.get_or_insert_with(crate::Pressure::default).instance_resources = Some(Box::new(read));
     snapshot

@@ -102,7 +102,7 @@ pub(crate) async fn focus() -> ActivityRequestFocus {
     }
 }
 fn facts(
-    observation: &culprit_read::FrozenObservation,
+    observation: &culprit_core::read_adapter::FrozenObservation,
 ) -> (&ActivitySnapshotDescription, &ActivityBlockingFocusResult) {
     observation.description.observation.focused_blocking_result().unwrap()
 }

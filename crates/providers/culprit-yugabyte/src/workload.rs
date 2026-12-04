@@ -166,11 +166,11 @@ async fn statement_rows(
         .iter()
         .map(|metric| {
             let column = metric.column;
+            let sql_type = if metric.exact_count { "numeric" } else { "float8" };
             if columns.contains(column) {
-                let kind = if metric.is_retry() { "numeric" } else { "float8" };
-                format!("CASE WHEN count({column})=count(*) THEN sum({column}::{kind}) END AS {column}")
+                format!("CASE WHEN count({column})=count(*) THEN sum({column}::{sql_type}) END AS {column}")
             } else {
-                format!("NULL::float8 AS {column}")
+                format!("NULL::{sql_type} AS {column}")
             }
         })
         .collect::<Vec<_>>()
@@ -307,11 +307,11 @@ pub(crate) async fn read(
         None
     };
     let hours = start
-        .as_deref()
-        .and_then(culprit_core::format::epoch_seconds)
+        .as_ref()
+        .and_then(|start| culprit_core::format::epoch_seconds(start.as_str()))
         .zip(culprit_core::format::epoch_seconds(&probe.now))
-        .map(|(a, b)| ((b - a) / 3600.0).max(0.0))
-        .unwrap_or(0.0);
+        .filter(|(start, end)| end >= start)
+        .map(|(start, end)| (end - start) / 3600.0);
     let head = rows.first();
     coverage.delivered(culprit_core::Capability::PgStatStatements);
     Some(Workload {
@@ -329,7 +329,7 @@ pub(crate) async fn read(
         kind: Some(WorkloadKind::StatementStats),
         windowed: false,
         log: None,
-        window_start: start,
+        window_start: start.map(String::from),
         window_end: Some(probe.now.clone()),
         window_hours: hours,
         total_time_ms: head.and_then(|r| r.number("all_ms")).unwrap_or(0.0),

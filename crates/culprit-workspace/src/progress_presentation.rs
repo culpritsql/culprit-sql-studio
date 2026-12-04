@@ -258,8 +258,8 @@ mod tests {
         NodeProgress {
             node_id: 0,
             state: NodeState::Running,
-            rows: 1.0,
-            est_rows: 10.0,
+            rows: Some(1.0),
+            est_rows: Some(10.0),
             elapsed_ms: None,
             cpu_ms: None,
             logical_reads: None,

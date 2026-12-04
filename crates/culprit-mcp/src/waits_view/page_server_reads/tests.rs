@@ -49,7 +49,8 @@ fn data(count: usize) -> Box<Report> {
         })
         .collect();
     data.snapshot.sources = vec![SourceOutcome {
-        source: culprit_core::source_id::QUERY_STORE.into(),
+        source: culprit_core::coverage::SourceId::parse(culprit_core::source_id::QUERY_STORE)
+            .expect("a valid source identifier"),
         state: SourceState::Partial,
         reason: Some(culprit_core::LocalizedText::raw("private-native-error-canary")),
     }];

@@ -1,0 +1,368 @@
+//! Findings, check declarations and the portable parts of a report.
+
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+use crate::{
+    Capability, CheckId, EngineId, FindingId, Fix, Metric, MetricKey, Severity, catalog::TableDdl, t,
+    workload::StatementCost,
+};
+
+mod facts;
+pub use facts::*;
+
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[serde(rename_all = "lowercase")]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub enum Category {
+    Indexes,
+    Queries,
+    Maintenance,
+    Configuration,
+    Posture,
+}
+
+impl Category {
+    pub fn label(self) -> String {
+        match self {
+            Category::Indexes => t!("core.finding.category.indexes"),
+            Category::Queries => t!("core.finding.category.queries"),
+            Category::Maintenance => t!("core.finding.category.maintenance"),
+            Category::Configuration => t!("core.finding.category.configuration"),
+            Category::Posture => t!("core.finding.category.posture"),
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[serde(rename_all = "lowercase")]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub enum Confidence {
+    Low,
+    Medium,
+    High,
+}
+
+/// What a person can do with a finding, independently of its severity. Historical and informational evidence stays
+/// available, but contributes neither an opportunity nor an alert.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "kebab-case")]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub enum Actionability {
+    NeedsAttention,
+    #[default]
+    OptionalImprovement,
+    Information,
+    History,
+}
+
+impl Actionability {
+    pub fn is_actionable(self) -> bool {
+        matches!(self, Self::NeedsAttention | Self::OptionalImprovement)
+    }
+
+    /// What it asks of a person, in the current language.
+    pub fn label(self) -> String {
+        match self {
+            Self::NeedsAttention => t!("core.finding.actionability.needs_attention"),
+            Self::OptionalImprovement => t!("core.finding.actionability.optional_improvement"),
+            Self::Information => t!("core.finding.actionability.information"),
+            Self::History => t!("core.finding.actionability.history"),
+        }
+    }
+}
+
+/// What a later scan can establish. A cumulative observation cannot disappear as proof of a fix: resetting or
+/// losing its counters can remove it too. Embedding checks can opt into the same verification contract.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub enum VerificationBasis {
+    #[default]
+    Rescan,
+    CounterChange,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub enum SubjectKind {
+    Query,
+    Table,
+    Index,
+    Database,
+    Setting,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct Subject {
+    pub kind: SubjectKind,
+    pub name: String,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct Impact {
+    /// 0–100, the ranking key across all findings.
+    pub score: f64,
+    /// Share of total database time spent in the affected queries, 0–1.
+    pub db_time_share: Option<f64>,
+    /// Database time per day spent in the affected queries.
+    pub time_ms_per_day: Option<f64>,
+    /// Short human label for the impact column, e.g. "31% of DB time" or "6.1 GB unused".
+    pub label: String,
+    // Stable identity for a label that refinement can update. Empty for a custom label.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub label_key: String,
+}
+
+impl Impact {
+    pub fn set_label(&mut self, label: impl Into<String>) {
+        self.label = label.into();
+        self.label_key.clear();
+    }
+
+    pub fn set_keyed_label(&mut self, key: &str, label: impl Into<String>) {
+        self.set_label(label);
+        self.label_key = key.into();
+    }
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct QueryRef {
+    pub id: String,
+    pub plan_node: Option<u32>,
+    pub note: Option<String>,
+}
+
+fn empty_facts<Facts: Default + PartialEq>(facts: &Facts) -> bool {
+    facts == &Facts::default()
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[serde(bound(
+    serialize = "Facts: Serialize + Default + PartialEq",
+    deserialize = "Facts: Deserialize<'de> + Default"
+))]
+#[ts(rename = "PortableFinding")]
+#[engine_owners(api = crate)]
+pub struct Finding<Facts = FindingFacts> {
+    pub id: FindingId,
+    pub check: CheckId,
+    pub category: Category,
+    pub severity: Severity,
+    pub actionability: Actionability,
+    pub confidence: Confidence,
+    pub title: String,
+    pub summary: String,
+    pub subject: Subject,
+    pub impact: Impact,
+    pub metrics: Vec<Metric>,
+    pub queries: Vec<QueryRef>,
+    pub fix: Option<Fix>,
+    pub verify: Vec<String>,
+    pub verification_basis: VerificationBasis,
+    pub caveats: Vec<String>,
+    /// When the affected queries last ran, for query findings.
+    pub last_seen: Option<String>,
+    /// The affected queries stopped running well before the end of the window: a deploy may have fixed or replaced them.
+    pub inactive: bool,
+    #[serde(default, skip_serializing_if = "empty_facts")]
+    pub facts: Facts,
+}
+
+impl<Facts> Finding<Facts> {
+    pub fn is_actionable(&self) -> bool {
+        !self.inactive && self.actionability.is_actionable()
+    }
+
+    /// A check's explicit decision that its evidence supplies context and no justified change.
+    pub fn informational(&mut self) {
+        self.actionability = Actionability::Information;
+    }
+
+    /// Select by a validated metric key, keeping the shared Metric wire declaration.
+    pub fn metric(&self, key: &MetricKey) -> Option<&Metric> {
+        self.metrics.iter().find(|metric| metric.is(key.as_str()))
+    }
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct CheckInfo {
+    pub id: CheckId,
+    pub title: String,
+    pub category: Category,
+    #[engine_owners(ignore = "check applicability is restricted by CheckEngines, not an evidence owner")]
+    pub engines: Vec<EngineId>,
+    pub requires: Vec<Capability>,
+    pub description: String,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct LockedCheck {
+    pub check: CheckInfo,
+    pub missing: Vec<Capability>,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct Summary {
+    pub opportunities: u32,
+    pub by_category: Vec<CategoryCount>,
+    pub by_severity: Vec<SeverityCount>,
+    /// Share of database time touched by the three highest-ranked query findings.
+    pub top_share: Option<f64>,
+    pub headline: String,
+    /// Why the scan has no statement statistics ("Query Store is OFF on this database."), `None` when it has them: one
+    /// sentence every surface shows instead of deciding for itself which capability explains it.
+    pub no_workload: Option<String>,
+    /// How the runs of the statements a rate a day would misstate are said ([`crate::workload::Workload::cadence`]): those that
+    /// came in bursts, and in a window of a day or more those that ran fewer times than it has days. Every surface
+    /// that lists statements says these instead of a rate a day ("750 runs on Oct 11, 15:51–15:55 UTC"); the others'
+    /// runs came a day at a time, or are counted in a window under a day.
+    pub runs_said: Vec<RunsSaid>,
+    /// What Culprit's own scans measured of the statements they did, on a source of running totals with a day or more
+    /// of them ([`crate::workload::Workload::scans_of`]): their share, runs a day and average as every surface states them
+    /// ([`crate::workload::Workload::cost_of`]). A surface that lists statements (the app) says these; the others' figures are
+    /// their totals over the window.
+    pub over_scans: Vec<StatementCost>,
+    /// What the schema view says under an index, from the evidence the index checks use: whether no reads makes it
+    /// unused (a week of counters, not too new, not needed for a key, uniqueness or a foreign key), and what covers it.
+    /// The app renders these instead of judging the counters itself.
+    pub index_notes: Vec<IndexNote>,
+    /// The period the index usage counters cover, as the notes say it ("in the 12 days since the server last
+    /// restarted"); empty when the scan has no index usage.
+    pub index_counting: String,
+    /// Whether an index can serve each foreign key, as the unindexed-foreign-key check decides it.
+    pub foreign_key_indexes: Vec<ForeignKeyIndex>,
+    /// Rebuilt or captured table DDL scripts, owned by the Rust dialect so the UI maintains no parallel SQL builder.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub table_ddls: Vec<TableDdl>,
+    /// Captured query-plan index usage keyed by lowercased `schema.table.index`, heaviest queries first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub index_usage: Vec<PlanIndexUse>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub no_workload_capability: Option<Capability>,
+    #[serde(default)]
+    pub takeaway: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub headline_message: Option<crate::i18n::Message>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub takeaway_message: Option<crate::i18n::Message>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub no_workload_message: Option<crate::i18n::Message>,
+}
+
+impl Summary {
+    pub fn render_recorded_messages(&mut self) {
+        if let Some(message) = &self.no_workload_message {
+            self.no_workload = Some(message.render());
+        }
+        if let Some(message) = &self.headline_message {
+            self.headline = message.render();
+        }
+        if let Some(message) = &self.takeaway_message {
+            self.takeaway = Some(message.render());
+        }
+        for ddl in &mut self.table_ddls {
+            ddl.render_recorded_messages();
+        }
+    }
+}
+
+/// One captured query plan's use of a catalog index, keyed by `schema.table.index` (lowercased, unquoted).
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct PlanIndexUse {
+    pub key: String,
+    pub query_id: String,
+    pub ops: Vec<String>,
+}
+
+/// One line under an index in the schema view ([`Summary::index_notes`]).
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct IndexNote {
+    pub schema: String,
+    pub table: String,
+    pub index: String,
+    /// How much it matters: high for an index the checks call unused, medium for one that is disabled or covered by
+    /// another, low for an explanation (it backs a foreign key, enforces uniqueness, may be new).
+    pub tone: Severity,
+    pub text: String,
+    /// The finding that says the same, to open from the note.
+    pub finding: Option<FindingId>,
+}
+
+/// Whether an index serves a foreign key ([`Summary::foreign_key_indexes`]).
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct ForeignKeyIndex {
+    pub schema: String,
+    pub table: String,
+    /// The foreign key's name.
+    pub name: String,
+    /// `None` where the index catalog can't establish it (a source failed, or native sharding metadata is missing).
+    pub indexed: Option<bool>,
+}
+
+/// How one statement's runs are said where a rate a day would misstate them ([`Summary::runs_said`]).
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct RunsSaid {
+    /// The statement's id in the workload.
+    pub query: String,
+    /// "750 runs on Oct 11, 15:51–15:55 UTC", "120K runs on Oct 11 and Oct 17", "3 runs in the last 6 days".
+    pub runs: String,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct CategoryCount {
+    pub category: Category,
+    pub count: u32,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct SeverityCount {
+    pub severity: Severity,
+    pub count: u32,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn check_applicability_does_not_claim_an_evidence_owner() {
+        let info = CheckInfo {
+            id: CheckId::parse("extended.check").unwrap(),
+            engines: vec![EngineId::from_static("test-engine")],
+            title: String::new(),
+            category: Category::Queries,
+            requires: Vec::new(),
+            description: String::new(),
+        };
+        let mut claims = Vec::new();
+        crate::OwnerVisitor::walk(&info, &mut |id: &EngineId| {
+            claims.push(id.clone());
+            false
+        })
+        .unwrap();
+        assert!(claims.is_empty());
+    }
+}

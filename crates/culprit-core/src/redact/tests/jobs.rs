@@ -174,7 +174,7 @@ fn read() -> Box<TimescaleJobsSnapshot> {
     assert!(read.is_valid(), "fixture must be authentic typed state and run evidence");
     Box::new(read)
 }
-fn snapshot(read: Box<TimescaleJobsSnapshot>) -> Snapshot {
+fn snapshot(read: Box<TimescaleJobsSnapshot>) -> SnapshotDraft {
     let mut snapshot: Snapshot =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/postgres-demo.json")))
             .unwrap();
@@ -183,13 +183,13 @@ fn snapshot(read: Box<TimescaleJobsSnapshot>) -> Snapshot {
         .sources
         .retain(|source| source.source != TIMESCALE_JOBS_SOURCE && source.source != TIMESCALE_JOB_RUNS_SOURCE);
     snapshot.sources.push(SourceOutcome {
-        source: TIMESCALE_JOBS_SOURCE.into(),
+        source: crate::coverage::SourceId::parse(TIMESCALE_JOBS_SOURCE).expect("a valid source identifier"),
         state: SourceState::Collected,
         reason: Some(crate::LocalizedText::raw("JOBS-REDACTION-PRIVATE-prior-source-detail")),
     });
     snapshot
 }
-fn assert_unavailable(snapshot: &Snapshot) -> SourceOutcome {
+fn assert_unavailable(snapshot: &SnapshotDraft) -> SourceOutcome {
     assert!(
         crate::facts::postgres::timescale_jobs(snapshot).is_none(),
         "invalid original rows must be withheld, not repaired or partially published"

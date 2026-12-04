@@ -5,8 +5,8 @@ use crate::{
     native::{instance, local_context},
     read::{OwnedRead, QueryRead, ReadSession},
 };
+use culprit_core::read_adapter::{FrozenObservation, FrozenSource, ObservationReader};
 use culprit_core::{ErrorCode, Result, telemetry::*};
-use culprit_read::{FrozenObservation, FrozenSource, ObservationReader};
 use std::{collections::BTreeMap, sync::Arc};
 
 const MAX_GROUPS: u32 = 128;

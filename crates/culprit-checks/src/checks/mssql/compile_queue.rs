@@ -13,7 +13,7 @@ const MAX_CANDIDATES: usize = 5;
 
 pub fn compile_queue_info() -> CheckInfo {
     CheckInfo {
-        id: "compile-queue".into(),
+        id: culprit_core::CheckId::parse("compile-queue").expect("declared check ID"),
         title: t!("check.compile_queue.info.title"),
         category: Category::Queries,
         engines: vec![culprit_core::engine_ids::MSSQL],

@@ -3,8 +3,8 @@
 //! plants one condition on a demo snapshot, with the case that must be flagged next to the ones that must not.
 
 use culprit_core::{
-    Finding, ForcedPlan, NodeKind, Plan, PlanVariant, PlanWarning, QueryFamily, QueryStat, Setting, Severity, Snapshot,
-    Spread, TuningAdvice, TuningRecommendation, Unit, WaitStat,
+    Finding, ForcedPlan, NodeKind, Plan, PlanVariant, PlanWarning, QueryFamily, QueryStat, Setting, Severity,
+    SnapshotDraft as Snapshot, Spread, TuningAdvice, TuningRecommendation, Unit, WaitStat,
 };
 
 fn snapshot(name: &str) -> Snapshot {
@@ -232,7 +232,7 @@ fn a_plan_change_on_a_sliver_of_the_workload_is_no_finding() {
 fn six_days_with_plans(plans: Vec<PlanVariant>) -> Snapshot {
     let mut s = with_plans(plans);
     let w = s.workload.as_mut().unwrap();
-    (w.window_start, w.window_hours) = (Some("2026-10-05T12:13:47Z".into()), 144.0);
+    (w.window_start, w.window_hours) = (Some("2026-10-05T12:13:47Z".into()), Some(144.0));
     s
 }
 
@@ -436,7 +436,7 @@ fn stretched(hours: f64) -> Snapshot {
     let n = t.starts.len();
     t.end = iso_from_epoch(at(n));
     (w.window_start, w.window_end, w.window_hours) =
-        (Some(iso_from_epoch(at(0))), Some(t.end.clone()), n as f64 * hours);
+        (Some(iso_from_epoch(at(0))), Some(t.end.clone()), Some(n as f64 * hours));
     let q = query(&mut s, "8");
     for p in &mut q.plans {
         (p.first_seen, p.last_seen) = match p.id.as_str() {
@@ -810,7 +810,7 @@ fn an_unstable_querys_share_is_its_slow_runs_time() {
     // db_time_pct) are what its label says: the slow runs', not the statement's 25% that the label calls "<1%".
     let (mean, sd, max, n) = spread_of(&[(2.0, 9_900.0), (5000.0, 100.0)]);
     let mut s = unstable(mean, sd, max, n);
-    s.workload.as_mut().unwrap().window_hours = 48.0;
+    s.workload.as_mut().unwrap().window_hours = Some(48.0);
     let report = {
         let snapshot = s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
@@ -968,7 +968,7 @@ fn a_stopped_unstable_insert_points_at_what_runs_now() {
         mechanism: None,
         category: "IO".into(),
         wait_type: Some("data file reads and writes".into()),
-        wait_ms: 86.0,
+        wait_ms: Some(86.0),
         tasks: None,
     }];
     let next = query(&mut s, "2885972271926804069");
@@ -1116,9 +1116,10 @@ fn unstable_queries_say_what_their_slow_runs_waited_for_in_english() {
     });
     let q = query(&mut keyed, PG);
     q.rows = Some(q.executions * 0.25);
-    q.waits = vec![WaitStat { mechanism: None, category: "IO".into(), wait_type: None, wait_ms: 86.0, tasks: None }];
+    q.waits =
+        vec![WaitStat { mechanism: None, category: "IO".into(), wait_type: None, wait_ms: Some(86.0), tasks: None }];
     let mut rare = keyed.clone();
-    rare.workload.as_mut().unwrap().window_hours = 30_000.0;
+    rare.workload.as_mut().unwrap().window_hours = Some(30_000.0);
     let events = || insert("INSERT INTO events (customer_id, kind) VALUES ($1, $2)", "public.events");
     let stopped_insert = |successor: &str| {
         let mut s = events();
@@ -1163,7 +1164,7 @@ fn unstable_queries_say_what_their_slow_runs_waited_for_in_english() {
         mechanism: None,
         category: category.into(),
         wait_type: Some(wait_type.into()),
-        wait_ms: ms,
+        wait_ms: Some(ms),
         tasks: None,
     };
     let mut plan_cache = mssql(Vec::new());
@@ -1178,7 +1179,7 @@ fn unstable_queries_say_what_their_slow_runs_waited_for_in_english() {
     });
     q.plan = Some(plan);
     let mut rare_commit = commit.clone();
-    rare_commit.workload.as_mut().unwrap().window_hours = 30_000.0;
+    rare_commit.workload.as_mut().unwrap().window_hours = Some(30_000.0);
     actual.extend([
         said(mssql(Vec::new()), "10"),
         said(mssql(vec![wait("Network", "Network IO", 3_406.0), wait("Memory", "Memory", 43.0)]), "10"),
@@ -1769,7 +1770,7 @@ fn measured_by_scans(name: &str, id: &str, runs: f64, time_ms: f64) -> Snapshot 
     let w = s.workload.as_mut().unwrap();
     let end = w.window_end.clone().expect("an end");
     let start = culprit_core::format::epoch_seconds(&end).unwrap() - 40.0 * 86_400.0;
-    (w.window_start, w.window_hours) = (Some(culprit_core::format::iso_from_epoch(start)), 40.0 * 24.0);
+    (w.window_start, w.window_hours) = (Some(culprit_core::format::iso_from_epoch(start)), Some(40.0 * 24.0));
     let at = |hours: f64| {
         culprit_core::format::iso_from_epoch(culprit_core::format::epoch_seconds(&end).unwrap() - hours * 3600.0)
     };
@@ -1777,8 +1778,8 @@ fn measured_by_scans(name: &str, id: &str, runs: f64, time_ms: f64) -> Snapshot 
         source: culprit_core::TimelineSource::Scans,
         starts: vec![at(36.0), at(24.0), at(12.0)],
         end: end.clone(),
-        time_ms: vec![10_000.0; 3],
-        executions: vec![5_000.0; 3],
+        time_ms: vec![Some(10_000.0); 3],
+        executions: vec![Some(5_000.0); 3],
         unknown: None,
     });
     query(&mut s, id).trend =
@@ -1873,7 +1874,7 @@ fn query_store_waits_name_what_a_statement_waited_for() {
         mechanism: None,
         category: "Latch".into(),
         wait_type: Some("Buffer Latch".into()),
-        wait_ms: q.total_time_ms * 0.9,
+        wait_ms: Some(q.total_time_ms * 0.9),
         tasks: None,
     }];
     let total: f64 = s.workload.as_ref().unwrap().queries.iter().map(|q| q.total_time_ms).sum();
@@ -1907,7 +1908,7 @@ fn query_store_waits_name_what_a_statement_waited_for() {
 fn a_heavy_query_says_when_a_burst_ran_and_counts_a_few_runs() {
     let mut s = point_lookup(1.0, 0.0066);
     let w = s.workload.as_mut().unwrap();
-    (w.window_start, w.window_hours) = (Some("2026-10-05T12:13:47Z".into()), 144.0);
+    (w.window_start, w.window_hours) = (Some("2026-10-05T12:13:47Z".into()), Some(144.0));
     let q = query(&mut s, "7");
     (q.first_seen, q.last_seen) = (Some("2026-10-11T07:44:33Z".into()), Some("2026-10-11T07:47:52Z".into()));
     let f = find(
@@ -1930,7 +1931,7 @@ fn a_heavy_query_says_when_a_burst_ran_and_counts_a_few_runs() {
 
     let mut s = snapshot("postgres-demo.json");
     let w = s.workload.as_mut().unwrap();
-    (w.window_start, w.window_hours) = (Some("2026-10-05T11:54:21Z".into()), 144.0);
+    (w.window_start, w.window_hours) = (Some("2026-10-05T11:54:21Z".into()), Some(144.0));
     let q = query(&mut s, "4911431806993420100");
     (q.executions, q.total_time_ms) = (3.0, 3.0 * q.mean_time_ms);
     let f = find(
@@ -1954,7 +1955,7 @@ fn a_heavy_query_says_when_a_burst_ran_and_counts_a_few_runs() {
 fn with_scans(id: &str, runs: f64, time_ms: f64) -> Snapshot {
     let mut s = snapshot("postgres-demo.json");
     let w = s.workload.as_mut().unwrap();
-    (w.window_start, w.window_hours) = (Some("2026-09-01T11:54:21Z".into()), 40.0 * 24.0);
+    (w.window_start, w.window_hours) = (Some("2026-09-01T11:54:21Z".into()), Some(40.0 * 24.0));
     w.timeline = Some(
         serde_json::from_value(serde_json::json!({
             "source": "scans",
@@ -2080,7 +2081,7 @@ fn figures_over_the_scans_and_over_the_totals_each_say_what_they_are_over() {
     let mut s = with_scans("3432126458605143571", 15_000.0, 7_500.0);
     let w = s.workload.as_mut().unwrap();
     let t = w.timeline.as_mut().unwrap();
-    (t.executions, t.time_ms) = (vec![50_000.0; 3], vec![30_000.0; 3]);
+    (t.executions, t.time_ms) = (vec![Some(50_000.0); 3], vec![Some(30_000.0); 3]);
     w.total_executions = 80_000_000.0;
     let q = query(&mut s, "3432126458605143571");
     (q.executions, q.total_time_ms, q.rows) = (4_000_000.0, 4_000_000.0 * q.mean_time_ms, Some(4_000_000.0));
@@ -2133,7 +2134,7 @@ fn figures_over_the_scans_and_over_the_totals_each_say_what_they_are_over() {
 fn a_stopped_heavy_query_keeps_its_measured_share_without_an_inferred_wait_cause() {
     let mut s = snapshot("postgres-demo.json");
     let w = s.workload.as_mut().unwrap();
-    (w.window_start, w.window_hours) = (Some("2026-10-05T11:54:21Z".into()), 144.0);
+    (w.window_start, w.window_hours) = (Some("2026-10-05T11:54:21Z".into()), Some(144.0));
     let q = query(&mut s, "4911431806993420100");
     (q.executions, q.total_time_ms, q.logical_reads) = (50.0, 50.0 * q.mean_time_ms, Some(50.0 * 15.0));
     (q.first_seen, q.last_seen) = (Some("2026-10-06T00:00:00Z".into()), Some("2026-10-08T00:00:00Z".into()));
@@ -2164,7 +2165,7 @@ fn a_stopped_heavy_query_keeps_its_measured_share_without_an_inferred_wait_cause
 fn heavy_queries(s: &Snapshot) -> Vec<culprit_core::Finding> {
     let check = culprit_checks::all().into_iter().find(|c| { let roster = culprit_portable_roster::builtin_roster(); c.info_in(culprit_core::CheckEngines::Admitted(&roster)) }.id == "heavy-query").expect("heavy-query");
     {
-        let snapshot: &culprit_core::Snapshot = s;
+        let snapshot: &culprit_core::SnapshotDraft = s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         check.run_in(
@@ -2183,7 +2184,7 @@ fn a_stopped_statement_never_takes_a_heavy_place_of_one_that_runs() {
     let mut s = with_scans("9065391607317686058", 10.0, 2_000.0);
     let w = s.workload.as_mut().unwrap();
     let t = w.timeline.as_mut().unwrap();
-    t.time_ms = vec![20_000.0; 3];
+    t.time_ms = vec![Some(20_000.0); 3];
     // Seven statements that run, at 10%, 9.5% … 7% of the scans' time.
     let running = [
         "9065391607317686058",
@@ -2537,7 +2538,7 @@ fn a_fix_that_cuts_runs_expects_fewer_runs_never_fewer_reads() {
 fn a_finding_whose_statements_stopped_has_nothing_to_check() {
     let mut s = heavy_insert("INSERT INTO products (sku, name) VALUES ($1, $2) ON CONFLICT DO NOTHING", 500.0);
     // Three days of statistics, and none of its runs in the last 28 hours.
-    s.workload.as_mut().unwrap().window_hours = 72.0;
+    s.workload.as_mut().unwrap().window_hours = Some(72.0);
     let q = query(&mut s, "3432126458605143571");
     (q.first_seen, q.last_seen, q.trend) = (None, Some("2026-10-10T08:00:00Z".into()), None);
     let report = {
@@ -2797,7 +2798,7 @@ fn a_material_native_wait_is_a_lower_bound_without_an_elapsed_share_or_cache_cau
         mechanism: None,
         category: "IO".into(),
         wait_type: Some("Buffer IO".into()),
-        wait_ms: q.total_time_ms * 0.85,
+        wait_ms: Some(q.total_time_ms * 0.85),
         tasks: None,
     }];
     let f = find(
@@ -2828,7 +2829,7 @@ fn a_material_native_wait_is_a_lower_bound_without_an_elapsed_share_or_cache_cau
         mechanism: None,
         category: "IO".into(),
         wait_type: Some("Buffer IO".into()),
-        wait_ms: q.total_time_ms * 0.3,
+        wait_ms: Some(q.total_time_ms * 0.3),
         tasks: None,
     }];
     let f = find(
@@ -2883,7 +2884,7 @@ fn a_check_for_a_row_names_the_unique_index_its_plan_seeks() {
         mechanism: None,
         category: "IO".into(),
         wait_type: Some("Buffer IO".into()),
-        wait_ms: q.total_time_ms * 0.86,
+        wait_ms: Some(q.total_time_ms * 0.86),
         tasks: None,
     }];
     s.indexes.iter_mut().find(|i| i.name == "ix_customers_email").unwrap().is_unique = true;
@@ -2973,7 +2974,7 @@ fn storage_wait_share_does_not_diagnose_eviction_or_insufficient_memory() {
         mechanism: None,
         category: "IO".into(),
         wait_type: Some("Buffer IO".into()),
-        wait_ms: q.total_time_ms * 0.86,
+        wait_ms: Some(q.total_time_ms * 0.86),
         tasks: None,
     }];
     let f = find(
@@ -3857,7 +3858,7 @@ fn heavy_counter_advice_preserves_compound_updates_on_all_engines_and_windows() 
             q.rows = Some(q.executions);
             q.logical_reads = Some(3.0 * q.executions);
             w.windowed = true;
-            w.window_hours = hours;
+            w.window_hours = Some(hours);
             w.hourly_time_ms = None;
             w.total_time_ms = q.total_time_ms;
             w.total_executions = q.executions;

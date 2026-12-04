@@ -1,22 +1,17 @@
 //! Bounded row delivery is independent of a native protocol. Every emitted page stays provisional until the driver
 //! has consumed its completion response. This crate owns no connections, schedules, secrets or destination state.
-use culprit_core::{Result, telemetry::CollectionStop};
+use culprit_model::{Result, error_detail::CollectionStop};
 use tokio::sync::{mpsc, watch};
 
 mod application;
-pub use application::application_budget;
+pub mod cancellation;
 mod fence;
-mod frozen;
-mod profile;
-mod progress;
 mod session;
-pub use frozen::{FrozenObservation, FrozenSource, ObservationReader};
-pub use profile::{GuardedTelemetrySource, SourceProfileGuard};
-pub use progress::{PagedProgress, SourceProgress};
-pub use session::{CursorStep, SettledSession, StreamingCursor, confirm_shutdown};
-mod snapshot;
+
+pub use application::application_budget;
+pub use culprit_protocol::{SettledSession, confirm_shutdown};
 pub use fence::{ReadFence, ReadWork};
-pub use snapshot::{SnapshotBuffer, SnapshotReader, SnapshotRecheck, SnapshotRecord, SnapshotScope, SnapshotSource};
+pub use session::{CursorStep, StreamingCursor};
 
 const BUFFERED_BATCHES: usize = 1;
 
@@ -267,11 +262,6 @@ impl ReadBudget {
     }
 }
 
-fn invalid_source() -> culprit_core::Error {
-    culprit_core::Error::new(culprit_core::ErrorCode::QueryFailed, culprit_core::t!("collection.invalid_source"))
-        .with_detail(culprit_core::ErrorDetail::CollectionStopped(CollectionStop::InvalidPage))
-}
-
 #[cfg(test)]
 mod budget_tests {
     use super::*;
@@ -296,8 +286,3 @@ mod budget_tests {
         );
     }
 }
-
-pub mod admission;
-pub mod cancellation;
-pub mod durable_fs;
-pub mod recovery_config;

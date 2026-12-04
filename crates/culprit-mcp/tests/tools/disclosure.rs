@@ -251,7 +251,7 @@ async fn live_and_blocking_disclose_only_the_permitted_session_and_tree_sql() {
 impl culprit_core::Check for ReadGate {
     fn info_in(&self, _engines: culprit_core::CheckEngines<'_>) -> culprit_core::CheckInfo {
         culprit_core::CheckInfo {
-            id: "paused-report-read".into(),
+            id: culprit_core::CheckId::parse("paused-report-read").expect("declared check ID"),
             title: "Paused report read".into(),
             category: culprit_core::Category::Configuration,
             engines: vec![culprit_core::engine_ids::MSSQL],

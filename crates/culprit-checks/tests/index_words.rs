@@ -1,7 +1,9 @@
 //! What the index checks say, word for word, in shapes the demo goldens don't reach. Their words come from the language
 //! catalog (locales/en.json); these tests hold the English to what the checks said when they wrote it in code.
 
-use culprit_core::{ColumnInfo, Finding, ForeignKey, IndexStat, MissingIndex, NodeKind, PlanNode, QueryStat, Snapshot};
+use culprit_core::{
+    ColumnInfo, Finding, ForeignKey, IndexStat, MissingIndex, NodeKind, PlanNode, QueryStat, SnapshotDraft as Snapshot,
+};
 
 fn snapshot(name: &str) -> Snapshot {
     let text =
@@ -27,7 +29,7 @@ fn ten_hours(mut s: Snapshot) -> Snapshot {
 /// One check's findings on a snapshot, as the check makes them (before the pipeline refines them).
 fn run(check: &str, s: &Snapshot) -> Vec<Finding> {
     {
-        let snapshot: &culprit_core::Snapshot = s;
+        let snapshot: &culprit_core::SnapshotDraft = s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_checks::all().into_iter().find(|c| { let roster = culprit_portable_roster::builtin_roster(); c.info_in(culprit_core::CheckEngines::Admitted(&roster)) }.id == check).expect("a check").run_in(snapshot, culprit_core::EngineAccess::admitted(owner), culprit_core::CheckEngines::Admitted(&roster).plans())
@@ -1272,7 +1274,7 @@ fn a_scan_on_yugabyte() {
     let workload = s.workload.as_mut().unwrap();
     // Display the native view name for the synthetic sample. The YSQL counter-set identity stays intact.
     workload.set_source_label("pg_stat_statements");
-    workload.window_hours = 4.87542468;
+    workload.window_hours = Some(4.87542468);
     workload.total_time_ms = 157151.39308999997;
     let mut query = workload.queries[0].clone();
     query.native_identity = None;
@@ -2824,7 +2826,7 @@ caveat: Counters accumulate since statistics were last reset; one nightly report
 #[test]
 fn a_request_beside_a_window_of_unknown_length() {
     let mut s = snapshot("mssql-demo.json");
-    s.workload.as_mut().unwrap().window_hours = 0.0;
+    s.workload.as_mut().unwrap().window_hours = Some(0.0);
     s.missing_indexes.iter_mut().find(|m| m.table == "order_items").unwrap().last_used =
         Some("2026-10-11T06:00:00Z".into());
     pin(
