@@ -188,10 +188,15 @@ fn scoped_type_schema_twin_renderers_keep_the_recorded_refusal_wording() {
     assert_eq!(words.summary, culprit_core::t!("view.plan_type_schema.restricted"));
     same_bytes(Some(words), view::plan_type_schema(&plan), "recorded type schema", plan.engine);
 
-    plan.engine = Engine::Postgres;
-    let foreign: Plan = serde_json::from_slice(&serde_json::to_vec(&plan).unwrap()).unwrap();
+    let mut foreign = scan_plan(Engine::Postgres, "public.orders", 1.0);
+    foreign.facts_mut().current_type_schema = plan.facts().current_type_schema.clone();
+    let foreign: Plan = serde_json::from_slice(&serde_json::to_vec(&foreign).unwrap()).unwrap();
     let postgres = Roster::new([Engine::Postgres]).unwrap();
-    let admitted = PlanView::resolve(&foreign, &postgres).unwrap();
+    assert_eq!(
+        PlanView::resolve(&foreign, &postgres).err(),
+        Some(culprit_core::EngineRefusal::UnknownEngine { tag: "mssql".into() })
+    );
+    let admitted = PlanView::resolve(&foreign, &roster).unwrap();
     assert_eq!(view::plan_type_schema(&foreign).unwrap().summary, culprit_core::t!("view.plan_type_schema.restricted"));
     assert!(view::plan_type_schema_in(admitted).is_none());
     assert!(view::plan_view_resolved(admitted).current_type_schema.is_none());
@@ -362,7 +367,7 @@ fn catalog_marking_uses_the_snapshot_roster_for_detached_and_workload_plans() {
     let elsewhere = builtin_roster();
     let foreign_fact = PlanView::resolve(&foreign_fact, &elsewhere).unwrap();
     let actual = insights::mark_plan_in(foreign_fact, excluded).unwrap_err();
-    let expected: culprit_core::Error = culprit_core::EngineRefusal::InvalidSource.into();
+    let expected: culprit_core::Error = culprit_core::EngineRefusal::UnknownEngine { tag: "mssql".into() }.into();
     assert_eq!(serde_json::to_value(actual).unwrap(), serde_json::to_value(expected).unwrap());
 
     let roster = builtin_roster();
@@ -529,6 +534,8 @@ fn timed_plan_shows_measured_work_and_owner_triggers_while_progress_shows_estima
     assert!(progress.nodes[0].own_ms.is_none());
     let mut unsupported = plan.clone();
     unsupported.engine = Engine::Mysql;
+    assert_eq!(PlanView::resolve(&unsupported, &roster).err(), Some(culprit_core::EngineRefusal::InvalidSource));
+    unsupported.facts_mut().trigger_timings.clear();
     let admitted = PlanView::resolve(&unsupported, &roster).unwrap();
     let displayed = view::plan_view_resolved(admitted);
     assert_eq!(displayed.hottest_time, Some(unsupported.root.id));

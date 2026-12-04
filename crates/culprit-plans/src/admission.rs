@@ -382,10 +382,13 @@ mod tests {
             let mut invalid = serde_json::to_value(&plan).unwrap();
             invalid["facts"]["current_type_schema"]["observed_at"] = "invalid-clock".into();
             let invalid = invalid.to_string();
-            for roster in [culprit_core::builtin_roster(), Roster::new([engine]).unwrap()] {
+            for (roster, expected_typed_refusal) in [
+                (culprit_core::builtin_roster(), EngineRefusal::InvalidSource),
+                (Roster::new([engine]).unwrap(), EngineRefusal::UnknownEngine { tag: "mssql".into() }),
+            ] {
                 let parser = PlanRoster::new(&roster, BUILTIN_PLAN_FORMATS);
                 let owner = roster.require(&engine).unwrap();
-                assert_eq!(parser.open(&plan).err(), Some(EngineRefusal::InvalidSource));
+                assert_eq!(parser.open(&plan).err(), Some(expected_typed_refusal));
                 for text in [&valid, &invalid] {
                     let error =
                         parser.parse_retained(text, owner, |step, _| panic!("unexpected {step:?}")).unwrap_err();
