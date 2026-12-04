@@ -313,7 +313,7 @@ fn finding_exports_never_name_the_connection_and_redact_query_text() {
 
 #[test]
 fn verification_reads_fixed_still_present_and_new_for_every_engine() {
-    for (file, engine) in [
+    for (file, _engine) in [
         ("mssql-demo.report.json", Engine::Mssql),
         ("pg-demo.report.json", Engine::Postgres),
         ("mysql-demo.report.json", Engine::Mysql),

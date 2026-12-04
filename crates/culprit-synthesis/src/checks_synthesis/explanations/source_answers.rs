@@ -193,7 +193,7 @@ mod tests {
             let reference = original.reference(0).unwrap();
             let TelemetryRecord::Activity(actor) = &original_row.record else { unreachable!() };
             let mut focus = fixture.focus;
-            focus.basis = Box::new(reference.clone());
+            *focus.basis = reference.clone();
             let SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedClientOutputWait { request }) =
                 &mut focus.prerequisite
             else {
@@ -264,7 +264,7 @@ mod tests {
         let original = original.verified_original().unwrap();
         let reference = original.reference(0).unwrap();
         let mut focus = fixture.focus;
-        focus.basis = Box::new(reference.clone());
+        *focus.basis = reference.clone();
         let SourceReadPrerequisite::Mysql(MysqlPrerequisite::ObservedMetadataLockWait { request }) =
             &mut focus.prerequisite
         else {
