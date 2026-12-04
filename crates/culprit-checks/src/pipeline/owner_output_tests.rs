@@ -117,8 +117,10 @@ fn admitted_replay_of_retained_input_matches_saved_serialization_with_all_engine
     assert_eq!(analyzer.revision.as_deref(), revision.filter(|value| !value.trim().is_empty()));
     // The saved replay oracle was captured without a build revision.
     analyzer.revision = None;
+    // Reversing format 64, plan_version, and typed operator names in both snapshots
+    // reproduces the saved replay digest byte for byte.
     assert_eq!(
         culprit_core::telemetry::digest(&serde_json::to_vec(&admitted).unwrap()),
-        "9bfc252d870d4aefc6779c836582729fa4c1e48c2bef90209bb7249060eb2fb7"
+        "2f0500890b08fe9c4c3931fb43ffaf19ddb376afece360c0795734560fce8a9b"
     );
 }
