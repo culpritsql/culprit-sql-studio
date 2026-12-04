@@ -4,35 +4,9 @@
 //! account with a [`Coverage`], so "what this login can see" means the same thing on every engine and checks that need
 //! a missing capability are listed as locked instead of running on missing data.
 
-use serde::{Deserialize, Serialize};
-use ts_rs::TS;
-
 use crate::error::{Error, ErrorCode};
-use crate::model::{Capability, CollectorNote, MissingCapability};
-
-/// What actually happened when a source was read. Notes are prose, never a success/failure protocol.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum SourceState {
-    Collected,
-    Empty,
-    Partial,
-    Unavailable,
-    NotApplicable,
-}
-
-/// Source names are open identifiers so an embedding provider can declare its own sources.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
-#[ts(export)]
-#[serde(deny_unknown_fields)]
-#[derive(crate::EngineOwners)]
-pub struct SourceOutcome {
-    pub source: String,
-    pub state: SourceState,
-    pub reason: Option<crate::LocalizedText>,
-}
+use culprit_model::SourceId;
+pub use culprit_model::coverage::{CollectorNote, Coverage, Source, SourceOutcome, SourceState, same_source};
 
 /// Canonical built-in source identifiers shared between engine collectors and check evidence contracts.
 /// External providers may still record custom source names.
@@ -88,7 +62,7 @@ pub mod source_id {
     pub const QUERY_STORE: &str = "query_store";
     pub const QUERY_WAITS: &str = "query_waits";
     pub const PLAN_CACHE: &str = "plan_cache";
-    pub const QUERY_LOG: &str = "query log";
+    pub const QUERY_LOG: &str = culprit_model::Source::QUERY_LOG.name;
     pub const QUERY_COSTS: &str = "query costs";
     pub const QUERY_COMPILATION: &str = "query compilation";
     pub const QUERY_ERRORS: &str = "query errors";
@@ -121,8 +95,8 @@ pub mod source_id {
     pub const NATIVE_FAILURES: &str = "native failures";
     pub const SCHEDULERS: &str = "schedulers";
     pub const SHARED_MEMORY_ALLOCATIONS: &str = "shared memory allocations";
-    pub const SHARED_RESOURCE_DETAILS: &str = "shared-resource-details";
-    pub const CURRENT_REQUEST_MEMORY: &str = "current request memory";
+    pub const SHARED_RESOURCE_DETAILS: &str = culprit_model::Source::SHARED_RESOURCE_DETAILS.name;
+    pub const CURRENT_REQUEST_MEMORY: &str = culprit_model::Source::CURRENT_REQUEST_MEMORY.name;
     pub const CURRENT_REQUEST_WORK: &str = "mysql-current-request-work";
     pub const MSSQL_CURRENT_REQUEST_WORK: &str = "mssql-current-request-work";
     pub const CURRENT_EXECUTION_PROFILE: &str = "current-execution-profile";
@@ -474,57 +448,17 @@ pub mod source_id {
     }
 }
 
-pub fn same_source(a: &str, b: &str) -> bool {
-    let normalize = |byte: u8| if byte == b' ' { b'_' } else { byte.to_ascii_lowercase() };
-    a.len() == b.len() && a.bytes().map(normalize).eq(b.bytes().map(normalize))
-}
-
-impl SourceOutcome {
-    pub fn reason_text(&self) -> Option<&str> {
-        self.reason.as_ref().map(crate::LocalizedText::text)
-    }
-
-    pub fn refresh_language(&mut self) {
-        if let Some(reason) = &mut self.reason {
-            reason.render();
-        }
-    }
-
-    /// Combine independently read parts conservatively. A successful part cannot erase a failed part.
-    fn merge(&mut self, other: Self) {
-        use SourceState::*;
-        self.state = match (self.state, other.state) {
-            (a, b) if a == b => a,
-            (Collected, Empty) | (Empty, Collected) => Collected,
-            _ => Partial,
-        };
-        if let Some(incoming) = other.reason {
-            use crate::i18n::Message;
-            let incoming = incoming.message();
-            let message = match self.reason.take() {
-                Some(existing) => {
-                    let existing = existing.message();
-                    if existing == incoming { existing } else { Message::paragraph(vec![existing, incoming]) }
-                }
-                None => incoming,
-            };
-            self.reason = Some(message.into());
-        }
-    }
-}
-
 impl crate::Snapshot {
     /// Withheld or uninterpretable evidence remains an explicit gap rather than an empty successful read.
     pub fn record_unavailable_evidence(&mut self, source_id: &str, message: crate::i18n::Message) {
-        let outcome = SourceOutcome {
-            source: source_id.into(),
-            state: SourceState::Unavailable,
-            reason: Some(message.clone().into()),
-        };
-        if let Some(source) = self.sources.iter_mut().find(|source| source.source == source_id) {
-            *source = outcome;
-        } else {
-            self.sources.push(outcome);
+        if let Ok(source) = SourceId::parse(source_id) {
+            let outcome =
+                SourceOutcome { source, state: SourceState::Unavailable, reason: Some(message.clone().into()) };
+            if let Some(existing) = self.sources.iter_mut().find(|existing| existing.source == source_id) {
+                *existing = outcome;
+            } else {
+                self.sources.push(outcome);
+            }
         }
         if !self.notes.iter().any(|note| note.collector == source_id && note.message.message() == message) {
             self.notes.push(CollectorNote::recorded(source_id, message));
@@ -532,64 +466,20 @@ impl crate::Snapshot {
     }
 }
 
-/// One source a provider reads from its engine: a statistics view, the catalog, a log. Each provider declares its
-/// sources in one list (`<provider>/src/sources.rs`), so what a scan reads on an engine is a table anyone can read, and
-/// reading one goes through [`Coverage::read`], so what a failing source means is said once for every engine.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Source {
-    /// Its name in the scan's notes: "tables", "query_store".
-    pub name: &'static str,
-    /// Catalog key describing what it reads, used in "Reading {reads} failed".
-    pub reads: crate::i18n::CatalogKey<'static>,
-    /// What the checks get from it: the capabilities a failure locks. Empty for a source that only adds detail.
-    pub delivers: &'static [Capability],
+/// Attach portable coverage to a Core snapshot and record unavailable native opt-ins.
+pub trait CoverageExt {
+    fn append_to(self, snapshot: &mut crate::Snapshot);
+    fn shared_resource_details_unavailable_in(&mut self, engine_label: &str);
+    fn request_memory_unavailable_in(&mut self, engine_label: &str);
 }
 
-impl Source {
-    /// An application's statement log can supply a workload independently of the database driver.
-    pub const QUERY_LOG: Self = Self {
-        name: source_id::QUERY_LOG,
-        reads: crate::catalog_key!("engine.query_log.source.reads"),
-        delivers: &[Capability::QueryLog],
-    };
-    pub const SHARED_RESOURCE_DETAILS: Self = Self {
-        name: source_id::SHARED_RESOURCE_DETAILS,
-        reads: crate::catalog_key!("provider.shared_resources.details"),
-        delivers: &[],
-    };
-    pub const CURRENT_REQUEST_MEMORY: Self = Self {
-        name: source_id::CURRENT_REQUEST_MEMORY,
-        reads: crate::catalog_key!("provider.request_memory.details"),
-        delivers: &[],
-    };
-    pub fn description(&self) -> String {
-        crate::i18n::t(self.reads, &[])
+impl CoverageExt for Coverage {
+    fn append_to(self, snapshot: &mut crate::Snapshot) {
+        self.apply_to(&mut snapshot.server, &mut snapshot.notes, &mut snapshot.sources);
     }
-}
 
-impl Serialize for Source {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        use serde::ser::SerializeStruct;
-        let mut source = serializer.serialize_struct("Source", 3)?;
-        source.serialize_field("name", self.name)?;
-        source.serialize_field("reads", &self.description())?;
-        source.serialize_field("delivers", self.delivers)?;
-        source.end()
-    }
-}
-
-/// The capabilities a scan's sources delivered, the ones they couldn't (with why and how to fix it), and notes.
-#[derive(Default, Debug, Clone)]
-pub struct Coverage {
-    have: Vec<Capability>,
-    missing: Vec<MissingCapability>,
-    notes: Vec<CollectorNote>,
-    sources: Vec<SourceOutcome>,
-}
-
-impl Coverage {
     /// A requested profile with no native implementation is unavailable, never healthy absence or a failed scan.
-    pub fn shared_resource_details_unavailable_in(&mut self, engine_label: &str) {
+    fn shared_resource_details_unavailable_in(&mut self, engine_label: &str) {
         self.source_failed(
             &Source::SHARED_RESOURCE_DETAILS,
             &Error::new(
@@ -599,7 +489,7 @@ impl Coverage {
         );
     }
     /// Native per-request memory is a capability; an unsupported explicit request never becomes a measured zero.
-    pub fn request_memory_unavailable_in(&mut self, engine_label: &str) {
+    fn request_memory_unavailable_in(&mut self, engine_label: &str) {
         self.source_failed(
             &Source::CURRENT_REQUEST_MEMORY,
             &Error::new(
@@ -608,272 +498,11 @@ impl Coverage {
             ),
         );
     }
-    /// Start from what a probe already found: the capabilities the login and server settings allow, and what they
-    /// don't. Sources then confirm them, or [`Coverage::lost`] one they couldn't read after all.
-    pub fn with(have: Vec<Capability>, missing: Vec<MissingCapability>) -> Self {
-        Coverage { have, missing, ..Self::default() }
-    }
-
-    pub fn recorded(&mut self, source: &Source, state: SourceState, reason: Option<String>) {
-        self.record(SourceOutcome { source: source.name.into(), state, reason: reason.map(crate::LocalizedText::raw) });
-    }
-
-    pub fn recorded_message(&mut self, source: &Source, state: SourceState, message: crate::i18n::Message) {
-        self.record(SourceOutcome { source: source.name.into(), state, reason: Some(message.into()) });
-    }
-
-    /// Finish decoding a successful read. A previous failure or partial result is never cleared by this update.
-    pub fn completed(&mut self, source: &Source, rows: usize) {
-        let state = if rows == 0 { SourceState::Empty } else { SourceState::Collected };
-        if let Some(existing) = self.sources.iter_mut().find(|s| same_source(&s.source, source.name))
-            && matches!(existing.state, SourceState::Collected | SourceState::Empty)
-        {
-            existing.state = state;
-        } else {
-            self.recorded(source, state, None);
-        }
-    }
-
-    fn record(&mut self, outcome: SourceOutcome) {
-        if let Some(existing) = self.sources.iter_mut().find(|s| same_source(&s.source, &outcome.source)) {
-            existing.merge(outcome);
-        } else {
-            self.sources.push(outcome);
-        }
-    }
-
-    /// Some objects or measurements could not be read, though the source delivered useful data.
-    pub fn partial(&mut self, source: &Source, reason: impl Into<crate::i18n::Message>) {
-        let reason = reason.into();
-        self.note(source.name, reason.clone());
-        self.recorded_message(source, SourceState::Partial, reason);
-    }
-
-    /// The engine or configuration does not have this source. This is different from an unreadable source.
-    pub fn not_applicable(&mut self, source: &Source, reason: impl Into<crate::i18n::Message>) {
-        let reason = reason.into();
-        if let Some(existing) = self.sources.iter_mut().find(|s| same_source(&s.source, source.name))
-            && matches!(existing.state, SourceState::Collected | SourceState::Empty)
-        {
-            // A successful configuration probe may establish that the source does not apply.
-            existing.state = SourceState::NotApplicable;
-            existing.reason = Some(reason.into());
-        } else {
-            self.recorded_message(source, SourceState::NotApplicable, reason);
-        }
-    }
-
-    /// Source outcomes, including successful reads. `finish` retains its original public tuple contract.
-    pub fn outcomes(&self) -> Vec<SourceOutcome> {
-        self.sources.clone()
-    }
-
-    /// Attach a later collector's evidence and capability changes without losing the main collector's account.
-    pub fn append_to(mut self, snapshot: &mut crate::Snapshot) {
-        for outcome in std::mem::take(&mut self.sources) {
-            if let Some(existing) = snapshot.sources.iter_mut().find(|s| same_source(&s.source, &outcome.source)) {
-                existing.merge(outcome);
-            } else {
-                snapshot.sources.push(outcome);
-            }
-        }
-        let (have, missing, notes) = self.finish();
-        for capability in have {
-            if !snapshot.server.has(capability) {
-                snapshot.server.capabilities.push(capability);
-            }
-            snapshot.server.missing.retain(|m| m.capability != capability);
-        }
-        for missing in missing {
-            snapshot.server.capabilities.retain(|c| *c != missing.capability);
-            snapshot.server.missing.retain(|m| m.capability != missing.capability);
-            snapshot.server.missing.push(missing);
-        }
-        snapshot.server.capabilities.sort();
-        snapshot.notes.extend(notes);
-    }
-
-    /// A source delivered `capability`.
-    pub fn delivered(&mut self, capability: Capability) {
-        if !self.have.contains(&capability) {
-            self.have.push(capability);
-        }
-    }
-
-    /// `capability` isn't available: the setting is off, the edition lacks it, the login can't read it. The first
-    /// reason given for a capability is kept.
-    pub fn lacking(&mut self, capability: Capability, reason: impl Into<crate::i18n::Message>, fix: Option<String>) {
-        let mut missing = MissingCapability::new(capability, reason);
-        if let Some(fix) = fix {
-            missing = missing.with_fix(fix);
-        }
-        self.missing_capability(missing);
-    }
-
-    /// Keep the provider's structured repair with its explanation. The first diagnosis owns the repair.
-    pub fn missing_capability(&mut self, missing: MissingCapability) {
-        if !self.missing.iter().any(|m| m.capability == missing.capability) {
-            self.missing.push(missing);
-        }
-    }
-
-    /// A capability the probe expected that a source then couldn't deliver: no longer available, and missing with why.
-    /// Unlike [`Coverage::lacking`], this overrides an earlier `delivered`, and its reason replaces one the probe gave:
-    /// the source knows more about why.
-    pub fn lost(&mut self, capability: Capability, reason: impl Into<crate::i18n::Message>, fix: Option<String>) {
-        let mut missing = MissingCapability::new(capability, reason);
-        if let Some(fix) = fix {
-            missing = missing.with_fix(fix);
-        }
-        self.lost_capability(missing);
-    }
-
-    pub fn lost_capability(&mut self, missing: MissingCapability) {
-        self.have.retain(|c| *c != missing.capability);
-        self.missing.retain(|m| m.capability != missing.capability);
-        self.missing_capability(missing);
-    }
-
-    /// A capability the probe expected that turned out to hold nothing (no statement could be planned, nothing was timed),
-    /// without a missing reason of its own: the scan's notes, or the views that read it, say why.
-    pub fn withdraw(&mut self, capability: Capability) {
-        self.have.retain(|c| *c != capability);
-    }
-
-    /// Something the reader of the report should know about what `source` read, without a capability at stake.
-    pub fn note(&mut self, source: &str, message: impl Into<crate::i18n::Message>) {
-        self.notes.push(CollectorNote::recorded(source, message.into()));
-    }
-
-    /// `source` read part of what it should about one table (`schema.table`): a note about that table, and the
-    /// source partial.
-    pub fn partial_table(&mut self, source: &Source, table: &str, reason: impl Into<crate::i18n::Message>) {
-        let reason = reason.into();
-        let mut note = CollectorNote::recorded(source.name, reason.clone());
-        note.table = Some(table.into());
-        self.notes.push(note);
-        self.recorded_message(source, SourceState::Partial, reason);
-    }
-
-    /// Reading `source` failed: a note with the error, and `capability` locked with why. A permission error says the
-    /// login lacks the permission, and `grant` (the statement that gives it) becomes the fix.
-    pub fn failed(&mut self, source: &str, capability: Capability, error: &Error, grant: Option<String>) {
-        self.record(SourceOutcome {
-            source: source.into(),
-            state: SourceState::Unavailable,
-            reason: Some(error.message_source().into()),
-        });
-        self.note(source, error.message_source());
-        let denied = error.code == ErrorCode::PermissionDenied;
-        let reason = if denied {
-            crate::message!("model.source.no_permission")
-        } else {
-            crate::message!("model.source.failed", error = error.message_source())
-        };
-        let fix = if denied {
-            grant.map(crate::i18n::Message::from).or_else(|| error.hint_source())
-        } else {
-            error.hint_source()
-        };
-        let mut missing = MissingCapability::new(capability, reason);
-        if let Some(fix) = fix {
-            missing = missing.with_fix(fix);
-        }
-        self.missing_capability(missing);
-    }
-
-    /// What reading `source` gave: its value, or `None` with the failure recorded. A failing source never fails the scan:
-    /// a note with the error, and each capability it delivers lost with the source's own reason (a permission error
-    /// says the login lacks the permission, and the error's hint, the statement that grants it, is the fix).
-    pub fn read<T>(&mut self, source: &Source, result: Result<T, Error>) -> Option<T> {
-        match result {
-            Ok(value) => {
-                self.recorded(source, SourceState::Collected, None);
-                Some(value)
-            }
-            Err(error) => {
-                self.source_failed(source, &error);
-                None
-            }
-        }
-    }
-
-    /// A successful empty catalog is evidence too; a failed catalog is never an empty one.
-    pub fn read_rows<T>(&mut self, source: &Source, result: Result<Vec<T>, Error>) -> Option<Vec<T>> {
-        match result {
-            Ok(rows) => {
-                self.recorded(source, if rows.is_empty() { SourceState::Empty } else { SourceState::Collected }, None);
-                Some(rows)
-            }
-            Err(error) => {
-                self.source_failed(source, &error);
-                None
-            }
-        }
-    }
-
-    /// Record that reading `source` failed with `error` (see [`Coverage::read`]), for a source read in parts.
-    pub fn source_failed(&mut self, source: &Source, error: &Error) {
-        self.recorded_message(source, SourceState::Unavailable, error.message_source());
-        self.note(source.name, error.message_source());
-        let reason = if error.code == ErrorCode::PermissionDenied {
-            crate::message!(
-                "model.source.no_permission_to_read",
-                reads = crate::i18n::Message::catalog(source.reads, &[])
-            )
-        } else {
-            crate::message!(
-                "model.source.reading_failed",
-                reads = crate::i18n::Message::catalog(source.reads, &[]),
-                error = error.message_source()
-            )
-        };
-        for capability in source.delivers {
-            let mut missing = MissingCapability::new(*capability, reason.clone());
-            if let Some(hint) = error.hint_source() {
-                missing = missing.with_fix(hint);
-            }
-            self.lost_capability(missing);
-        }
-    }
-
-    /// A failed shared connection prevents every source assigned to it from being read.
-    pub fn sources_failed(&mut self, sources: &[Source], error: &Error) {
-        for source in sources {
-            self.source_failed(source, error);
-        }
-    }
-
-    /// Take in what another part of the scan found (sources read on another connection, concurrently).
-    pub fn merge(&mut self, other: Coverage) {
-        for outcome in other.sources {
-            self.record(outcome);
-        }
-        for capability in other.have {
-            self.delivered(capability);
-        }
-        for m in other.missing {
-            self.missing_capability(m);
-        }
-        self.notes.extend(other.notes);
-    }
-
-    pub fn has(&self, capability: Capability) -> bool {
-        self.have.contains(&capability)
-    }
-
-    /// The account for the snapshot: what was delivered (sorted), what wasn't (a capability one source delivered isn't
-    /// missing because another couldn't), and the notes.
-    pub fn finish(mut self) -> (Vec<Capability>, Vec<MissingCapability>, Vec<CollectorNote>) {
-        self.missing.retain(|m| !self.have.contains(&m.capability));
-        self.have.sort();
-        (self.have, self.missing, self.notes)
-    }
 }
 
 impl crate::Snapshot {
     pub fn source_outcome(&self, name: &str) -> Option<&SourceOutcome> {
-        self.sources.iter().find(|s| same_source(&s.source, name))
+        culprit_model::coverage::source_outcome(&self.sources, name)
     }
 
     /// Positive statement measurements do not establish absence when their source or population coverage is partial.
@@ -892,21 +521,14 @@ impl crate::Snapshot {
     /// Why one of these sources didn't deliver in full: its recorded outcome, partial or unavailable. Notes are prose,
     /// never read as a failure; a source the scan didn't record has no problem to report (and no clean result either).
     pub fn source_problem(&self, names: &[&str]) -> Option<String> {
-        names.iter().find_map(|name| {
-            let outcome = self.source_outcome(name)?;
-            matches!(outcome.state, SourceState::Partial | SourceState::Unavailable).then(|| {
-                outcome
-                    .reason_text()
-                    .map(str::to_owned)
-                    .unwrap_or_else(|| format!("{name} was not completely collected."))
-            })
-        })
+        culprit_model::coverage::source_problem(&self.sources, names)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{Capability, MissingCapability};
 
     #[test]
     fn database_detail_is_absent_from_shared_shapes_and_dropped_on_clone() {

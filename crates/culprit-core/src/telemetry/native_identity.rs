@@ -1,38 +1,20 @@
 //! Native identifiers remain source-owned; common collection code interprets no provider-specific components.
 use super::*;
-use std::collections::BTreeMap;
+pub(crate) use culprit_model::identity::native_properties_valid;
+pub use culprit_model::identity::{MAX_NATIVE_QUALIFIERS, NativeIdentity};
 
-pub const MAX_NATIVE_QUALIFIERS: usize = 32;
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-#[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct NativeIdentity {
-    pub id: String,
-    pub qualifiers: BTreeMap<String, String>,
+/// Stable telemetry content keys for native identities.
+pub trait NativeIdentityExt {
+    fn key(&self) -> Result<String>;
 }
-impl NativeIdentity {
-    pub fn new(id: impl Into<String>) -> Self {
-        Self { id: id.into(), qualifiers: BTreeMap::new() }
-    }
-    pub fn qualified(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
-        self.qualifiers.insert(name.into(), value.into());
-        self
-    }
+
+impl NativeIdentityExt for NativeIdentity {
     /// A deterministic content key, independent of native authority or global namespace qualification.
-    pub fn key(&self) -> Result<String> {
+    fn key(&self) -> Result<String> {
         serde_json::to_vec(self)
             .map(|bytes| digest(&bytes))
             .map_err(|_| crate::locate_error!(CollectionStop::InvalidPage.error()))
     }
-    pub fn is_valid(&self) -> bool {
-        valid_key(&self.id) && native_properties_valid(&self.qualifiers)
-    }
-}
-pub(crate) fn native_properties_valid(properties: &BTreeMap<String, String>) -> bool {
-    properties.len() <= MAX_NATIVE_QUALIFIERS
-        && properties.iter().all(|(key, value)| valid_key(key) && valid_key(value))
 }
 
 /// A known native entity can remain unresolved when its definition was not retained or cannot be read.

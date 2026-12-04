@@ -5,7 +5,6 @@ use ts_rs::TS;
 
 #[cfg(feature = "telemetry")]
 use crate::{ChangeEvent, Snapshot};
-use crate::{DatabaseIdentity, MeasurementContext};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
@@ -80,55 +79,17 @@ pub struct CollectionProvenance {
     pub completed_at: Option<String>,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct ScanReference {
-    pub id: Option<String>,
-    pub taken_at: String,
-    pub database: Option<DatabaseIdentity>,
-}
+pub use culprit_model::identity::{BaselinePurpose, BaselineReference, ScanReference};
 
-impl ScanReference {
-    #[cfg(feature = "telemetry")]
-    pub fn of(snapshot: &Snapshot) -> Self {
+#[cfg(feature = "telemetry")]
+impl From<&Snapshot> for ScanReference {
+    fn from(snapshot: &Snapshot) -> Self {
         Self {
             id: (!snapshot.id.is_empty()).then(|| snapshot.id.clone()),
             taken_at: snapshot.taken_at.clone(),
             database: Some(snapshot.database_identity()),
         }
     }
-
-    pub fn dated(taken_at: &str) -> Self {
-        Self { id: None, taken_at: taken_at.into(), database: None }
-    }
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum BaselinePurpose {
-    Compilation,
-    WorkloadTrend,
-    QueryActivity,
-    WindowInference,
-    IndexAge,
-    Escalations,
-    Contention,
-    Evictions,
-    TableGrowth,
-    Operations,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct BaselineReference {
-    pub purpose: BaselinePurpose,
-    pub scan: ScanReference,
-    // Only the measurement actually used; index and operational counters never borrow a workload's clock.
-    pub measurement: Option<MeasurementContext>,
 }
 
 #[cfg(feature = "telemetry")]

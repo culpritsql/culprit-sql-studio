@@ -1,0 +1,158 @@
+//! Validated wire names. Provider and registry identifiers preserve their original spelling.
+
+use std::{borrow::Borrow, fmt, ops::Deref};
+
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+use crate::{Error, Result, t};
+
+/// Bounds an opaque evidence key without applying the saved alias grammar.
+pub fn valid_evidence_key(value: &str) -> bool {
+    !value.is_empty() && value.len() <= 512 && !value.chars().any(char::is_control)
+}
+
+fn validate_id(value: &str) -> Result<()> {
+    if valid_evidence_key(value) && !value.trim().is_empty() { Ok(()) } else { Err(crate::invalid_source()) }
+}
+
+fn validate_connection_name(name: &str) -> Result<()> {
+    const MAX_ALIAS_BYTES: usize = 64;
+    if !name.is_empty()
+        && name.len() <= MAX_ALIAS_BYTES
+        && !name.starts_with('.')
+        && name.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
+    {
+        return Ok(());
+    }
+    Err(Error::invalid(t!("engine.store.bad_name", name = name)).with_hint(t!("engine.store.bad_name_hint")))
+}
+
+macro_rules! string_id {
+    ($(#[$doc:meta])* $name:ident, $validate:ident) => {
+        $(#[$doc])*
+        #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, TS, crate::EngineOwners)]
+        #[serde(try_from = "String", into = "String")]
+        #[ts(type = "string")]
+        pub struct $name(String);
+
+        impl $name {
+            pub fn parse(value: &str) -> Result<Self> {
+                $validate(value)?;
+                Ok(Self(value.to_owned()))
+            }
+
+            pub fn as_str(&self) -> &str {
+                &self.0
+            }
+
+            pub fn into_string(self) -> String {
+                self.0
+            }
+        }
+
+        impl TryFrom<String> for $name {
+            type Error = Error;
+
+            fn try_from(value: String) -> Result<Self> {
+                $validate(&value)?;
+                Ok(Self(value))
+            }
+        }
+
+        impl From<$name> for String {
+            fn from(value: $name) -> Self {
+                value.into_string()
+            }
+        }
+
+        impl fmt::Display for $name {
+            fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str(self.as_str())
+            }
+        }
+
+        impl AsRef<str> for $name {
+            fn as_ref(&self) -> &str {
+                self.as_str()
+            }
+        }
+    };
+}
+
+string_id!(CheckId, validate_id);
+string_id!(
+    /// A provider-registered source identifier.
+    SourceId,
+    validate_id
+);
+string_id!(StoreKind, validate_id);
+string_id!(ConnectionName, validate_connection_name);
+string_id!(MetricKey, validate_id);
+string_id!(FindingId, validate_finding_id);
+
+fn validate_finding_id(value: &str) -> Result<()> {
+    let (check, subject) = value.split_once(':').ok_or_else(crate::invalid_source)?;
+    validate_id(check)?;
+    validate_id(subject)
+}
+
+impl FindingId {
+    pub fn new(check: &CheckId, subject_key: &str) -> Result<Self> {
+        validate_id(subject_key)?;
+        Self::parse(&format!("{check}:{subject_key}"))
+    }
+}
+
+impl Deref for SourceId {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl Borrow<str> for SourceId {
+    fn borrow(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl PartialEq<&str> for SourceId {
+    fn eq(&self, other: &&str) -> bool {
+        self.as_str() == *other
+    }
+}
+
+impl PartialEq<str> for SourceId {
+    fn eq(&self, other: &str) -> bool {
+        self.as_str() == other
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn provider_and_registry_ids_keep_their_wire_spelling() {
+        let source = SourceId::parse("Custom stats / primary").unwrap();
+        assert_eq!(source.as_str(), "Custom stats / primary");
+        assert_eq!(serde_json::to_string(&source).unwrap(), r#""Custom stats / primary""#);
+        assert_eq!(serde_json::from_str::<SourceId>(r#""Custom stats / primary""#).unwrap(), source);
+        assert!(serde_json::from_str::<SourceId>(r#""bad\nsource""#).is_err());
+        assert_eq!(StoreKind::parse("custom:archive").unwrap().as_str(), "custom:archive");
+        assert_eq!(MetricKey::parse("plugin/custom-reads").unwrap().as_str(), "plugin/custom-reads");
+    }
+
+    #[test]
+    fn finding_ids_keep_subject_delimiters_and_aliases_follow_the_store_grammar() {
+        let check = CheckId::parse("custom-check").unwrap();
+        assert_eq!(FindingId::new(&check, "schema:table").unwrap().as_str(), "custom-check:schema:table");
+        assert!(FindingId::new(&check, "").is_err());
+        assert!(ConnectionName::parse("my_db.replica-1").is_ok());
+        for name in ["", "..", ".hidden", "my/db", "my db"] {
+            assert!(ConnectionName::parse(name).is_err(), "{name}");
+        }
+    }
+}

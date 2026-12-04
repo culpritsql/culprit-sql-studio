@@ -3,6 +3,7 @@
 pub mod capability;
 pub mod cloud_provider;
 pub mod connection_security;
+pub mod coverage;
 pub mod dialect;
 pub mod engine;
 mod engine_facts;
@@ -13,6 +14,8 @@ pub mod file_kind;
 pub mod fix;
 pub mod format;
 pub mod i18n;
+pub mod identity;
+pub mod ids;
 pub mod index_state;
 pub mod limits;
 pub mod live_values;
@@ -33,6 +36,7 @@ pub mod session;
 pub mod span;
 pub mod sql;
 pub mod statement_metrics;
+pub mod time;
 pub mod ts_exports;
 pub mod waits;
 pub mod wire_leaves;
@@ -40,6 +44,7 @@ pub mod wire_leaves;
 pub use capability::*;
 pub use cloud_provider::CloudProvider;
 pub use connection_security::{ConnectionSecurityMode, ConnectionSecuritySpec};
+pub use coverage::{CollectorNote, Coverage, Source, SourceOutcome, SourceState, StateSourceCoverage};
 pub use dialect::*;
 pub use engine::{Engine, EngineId, ResolvedEngine};
 pub use engine_facts::EngineFacts;
@@ -49,6 +54,12 @@ pub use file_kind::FileKind;
 pub use fix::Fix;
 pub use format::span_when;
 pub use i18n::LocalizedText;
+pub use identity::{
+    ActivityKey, BaselinePurpose, BaselineReference, CaptureIdentity, CaptureRevision, ConfiguredConnectionIdentity,
+    DatabaseIdentity, DatabaseLocation, NativeActivityIdentity, NativeIdentity, NativePlanIdentity,
+    NativeQueryIdentity, ScanReference, SharedResourceIdentity, SharedResourceKind,
+};
+pub use ids::{CheckId, ConnectionName, FindingId, MetricKey, SourceId, StoreKind};
 pub use index_state::IndexState;
 pub use live_values::*;
 pub use measurement::MeasurementScope;
@@ -68,8 +79,12 @@ pub use session::{SessionAction, session_number};
 #[cfg(feature = "native-profile")]
 pub use span::*;
 pub use statement_metrics::*;
+pub use time::{
+    Comparison, ComparisonReason, CounterTransition, MeasurementContext, MeasurementPeriod, MeasurementSource,
+    ObservationBounds, ObservationWindow, ResetMarker, SourceContinuity, TelemetryInterval, WorkloadKind,
+};
 pub use waits::{SignalScope, WaitScope};
-pub use wire_leaves::{Digest, UtcInstant, parse_utc_instant, valid_digest};
+pub use wire_leaves::{Counter, Digest, UtcInstant, parse_utc_instant, valid_digest};
 
 /// The exact string used by a wire-tagged enum in saved data and generated facts.
 pub fn wire_name<T: serde::Serialize>(value: &T) -> String {

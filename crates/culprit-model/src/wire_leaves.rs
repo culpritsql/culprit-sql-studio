@@ -1,4 +1,4 @@
-//! Bounded wire leaves used by plan evidence.
+//! Bounded wire leaves used by saved evidence.
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -106,4 +106,61 @@ impl From<Digest> for String {
 
 pub fn valid_digest(value: &str) -> bool {
     value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+/// An exact unsigned count. Decimal string encoding preserves all 64 bits for every consumer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, TS, crate::EngineOwners)]
+#[serde(try_from = "String", into = "String")]
+#[ts(type = "string")]
+pub struct Counter(u64);
+
+impl Counter {
+    pub const fn new(value: u64) -> Self {
+        Self(value)
+    }
+
+    pub const fn get(self) -> u64 {
+        self.0
+    }
+
+    pub fn parse(value: &str) -> Result<Self> {
+        if value.len() > 20
+            || value.len() > 1 && value.starts_with('0')
+            || !value.bytes().all(|byte| byte.is_ascii_digit())
+        {
+            return Err(crate::invalid_source());
+        }
+        value.parse::<u64>().map(Self).map_err(|_| crate::invalid_source())
+    }
+}
+
+impl TryFrom<String> for Counter {
+    type Error = Error;
+
+    fn try_from(value: String) -> Result<Self> {
+        Self::parse(&value)
+    }
+}
+
+impl From<Counter> for String {
+    fn from(value: Counter) -> Self {
+        value.get().to_string()
+    }
+}
+
+#[cfg(test)]
+mod counter_tests {
+    use super::*;
+
+    #[test]
+    fn exact_counters_use_canonical_decimal_strings() {
+        for (value, json) in [(0, r#""0""#), (u64::MAX, r#""18446744073709551615""#)] {
+            let counter = Counter::new(value);
+            assert_eq!(serde_json::to_string(&counter).unwrap(), json);
+            assert_eq!(serde_json::from_str::<Counter>(json).unwrap(), counter);
+        }
+        for json in ["0", r#""""#, r#""01""#, r#""+1""#, r#""-1""#, r#""18446744073709551616""#] {
+            assert!(serde_json::from_str::<Counter>(json).is_err(), "{json}");
+        }
+    }
 }

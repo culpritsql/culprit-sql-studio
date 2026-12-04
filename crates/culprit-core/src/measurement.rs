@@ -2,12 +2,17 @@
 //! A scan that doesn't say where its database is compares with none; a known endpoint is never filled in from today's
 //! connection.
 
-use crate::WorkloadKind;
-use crate::{EngineId, Period, t};
 #[cfg(feature = "telemetry")]
-use crate::{Snapshot, Workload, format::epoch_seconds};
-use serde::{Deserialize, Serialize};
-use ts_rs::TS;
+use crate::{Period, Snapshot, Workload, WorkloadKind};
+#[cfg(feature = "telemetry")]
+use serde::Serialize;
+
+pub use culprit_model::MeasurementScope;
+pub use culprit_model::identity::{DatabaseIdentity, DatabaseLocation};
+pub use culprit_model::time::{
+    Comparison, ComparisonReason, CounterTransition, MeasurementContext, MeasurementPeriod, MeasurementSource,
+    ResetMarker,
+};
 
 #[cfg(feature = "telemetry")]
 fn counter_generation(value: &impl Serialize) -> Option<String> {
@@ -16,265 +21,22 @@ fn counter_generation(value: &impl Serialize) -> Option<String> {
     Some(Sha256::digest(encoded).iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(tag = "kind", rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum DatabaseLocation {
-    Server { host: String, port: u16, instance: Option<String> },
-    Socket { directory: String, port: u16 },
-    File { path: String },
-    Unknown,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct DatabaseIdentity {
-    pub engine: EngineId,
-    pub database: String,
-    pub location: DatabaseLocation,
-    // An engine-provided incarnation, when available. Never inferred from a database name or server start time.
-    pub incarnation: Option<String>,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-pub enum ComparisonReason {
-    DifferentEngine,
-    DifferentDatabase,
-    DifferentEndpoint,
-    UnknownIdentity,
-    DifferentSource,
-    DifferentScope,
-    DifferentPeriod,
-    Reset,
-    InvalidTime,
-}
-
-impl ComparisonReason {
-    pub fn explanation(&self) -> String {
-        match self {
-            Self::DifferentEngine => t!("model.comparison.different_engine"),
-            Self::DifferentDatabase => t!("model.comparison.different_database"),
-            Self::DifferentEndpoint => t!("model.comparison.different_endpoint"),
-            Self::UnknownIdentity => t!("model.comparison.unknown_identity"),
-            Self::DifferentSource => t!("model.comparison.different_source"),
-            Self::DifferentScope => t!("model.comparison.different_scope"),
-            Self::DifferentPeriod => t!("model.comparison.different_period"),
-            Self::Reset => t!("model.comparison.reset"),
-            Self::InvalidTime => t!("model.comparison.invalid_time"),
-        }
-    }
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(tag = "kind", content = "reason", rename_all = "kebab-case")]
-#[ts(export)]
-pub enum Comparison {
-    Compatible,
-    Incompatible(ComparisonReason),
-}
-
-impl Comparison {
-    pub fn allows_comparison(&self) -> bool {
-        !matches!(self, Self::Incompatible(_))
-    }
-    pub fn reason(&self) -> Option<&ComparisonReason> {
-        if let Self::Incompatible(reason) = self { Some(reason) } else { None }
-    }
-}
-
-impl DatabaseIdentity {
-    pub fn server(engine: EngineId, database: &str, host: &str, port: u16, instance: Option<String>) -> Self {
-        Self {
-            engine,
-            database: database.into(),
-            location: if host.trim().starts_with('/') {
-                DatabaseLocation::Socket { directory: host.trim().into(), port }
-            } else {
-                DatabaseLocation::Server {
-                    host: host.trim().trim_end_matches('.').to_ascii_lowercase(),
-                    port,
-                    instance,
-                }
-            },
-            incarnation: None,
-        }
-    }
-    pub fn file(engine: EngineId, database: impl Into<String>, path: String) -> Self {
-        Self { engine, database: database.into(), location: DatabaseLocation::File { path }, incarnation: None }
-    }
-    pub fn comparison(&self, other: &Self) -> Comparison {
-        use ComparisonReason::*;
-        let different = |reason| Comparison::Incompatible(reason);
-        if self.engine != other.engine {
-            return different(DifferentEngine);
-        }
-        if self.database.trim().is_empty() || other.database.trim().is_empty() {
-            return different(UnknownIdentity);
-        }
-        if matches!((&self.incarnation, &other.incarnation), (Some(a), Some(b)) if a != b) {
-            return different(DifferentDatabase);
-        }
-        if self.incarnation.is_some() != other.incarnation.is_some() {
-            return different(UnknownIdentity);
-        }
-        match (&self.location, &other.location) {
-            // A database's name alone says nothing about which server it is on.
-            (DatabaseLocation::Unknown, _) | (_, DatabaseLocation::Unknown) => different(UnknownIdentity),
-            (
-                DatabaseLocation::Server { host: a, port: ap, instance: ai },
-                DatabaseLocation::Server { host: b, port: bp, instance: bi },
-            ) => {
-                if a.trim().is_empty() || b.trim().is_empty() || *ap == 0 || *bp == 0 {
-                    return different(UnknownIdentity);
-                }
-                if !a.trim().trim_end_matches('.').eq_ignore_ascii_case(b.trim().trim_end_matches('.'))
-                    || ap != bp
-                    || ai != bi
-                {
-                    return different(DifferentEndpoint);
-                }
-                if self.database != other.database {
-                    return different(DifferentDatabase);
-                }
-                Comparison::Compatible
-            }
-            (DatabaseLocation::File { path: a }, DatabaseLocation::File { path: b }) => {
-                if a.is_empty() || b.is_empty() {
-                    different(UnknownIdentity)
-                } else if a != b {
-                    different(DifferentEndpoint)
-                } else {
-                    // A symlink can give the same canonical file a different display name.
-                    Comparison::Compatible
-                }
-            }
-            (
-                DatabaseLocation::Socket { directory: a, port: ap },
-                DatabaseLocation::Socket { directory: b, port: bp },
-            ) => {
-                if a.is_empty() || b.is_empty() || *ap == 0 || *bp == 0 {
-                    different(UnknownIdentity)
-                } else if a != b || ap != bp {
-                    different(DifferentEndpoint)
-                } else if self.database != other.database {
-                    different(DifferentDatabase)
-                } else {
-                    Comparison::Compatible
-                }
-            }
-            _ => different(DifferentEndpoint),
-        }
-    }
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(tag = "kind", content = "source", rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum MeasurementSource {
-    Workload(WorkloadKind),
-    Named(String),
-}
-
-pub use culprit_model::MeasurementScope;
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[serde(tag = "kind", rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum MeasurementPeriod {
-    Window { span: Option<Period>, hours: Option<f64>, requested_minutes: Option<u32> },
-    Cumulative { observed_at: String, hours: Option<f64> },
-    ObservedScans { span: Period },
-    Sample { span: Period },
-    Instant { at: String },
-    Unknown,
-}
-
-impl MeasurementPeriod {
-    pub fn hours(&self) -> Option<f64> {
-        let hours = match self {
-            Self::Window { span: Some(span), hours, .. } => {
-                let actual = span.hours();
-                if actual <= 0.0 || hours.is_some_and(|h| !h.is_finite() || ((h - actual) * 3600.0).abs() > 1.0) {
-                    return None;
-                }
-                Some(actual)
-            }
-            Self::ObservedScans { span } | Self::Sample { span } => Some(span.hours()),
-            Self::Window { hours, .. } | Self::Cumulative { hours, .. } => *hours,
-            _ => None,
-        };
-        hours.filter(|h| h.is_finite() && *h > 0.0)
-    }
-    pub fn is_cumulative(&self) -> bool {
-        matches!(self, Self::Cumulative { .. })
-    }
-    pub fn is_windowed(&self) -> bool {
-        matches!(self, Self::Window { .. } | Self::ObservedScans { .. } | Self::Sample { .. })
-    }
-    pub fn observed_at(&self) -> Option<&str> {
-        match self {
-            Self::Cumulative { observed_at, .. } => Some(observed_at),
-            Self::Window { span: Some(span), .. } | Self::ObservedScans { span } | Self::Sample { span } => {
-                Some(&span.end)
-            }
-            Self::Instant { at } => Some(at),
-            _ => None,
-        }
-    }
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, Eq)]
-#[serde(tag = "kind", content = "value", rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum ResetMarker {
-    At(String),
-    Generation(String),
-    #[default]
-    Unknown,
-}
-
-impl ResetMarker {
-    pub fn at(&self) -> Option<&str> {
-        if let Self::At(at) = self { Some(at) } else { None }
-    }
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct MeasurementContext {
-    pub database: DatabaseIdentity,
-    pub source: MeasurementSource,
-    /// The source-native execution population. It is independent of endpoints and display role names.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub population: Option<crate::telemetry::NativeIdentity>,
-    pub scope: MeasurementScope,
-    pub period: MeasurementPeriod,
-    pub reset: ResetMarker,
-}
-
 #[cfg(feature = "telemetry")]
 mod telemetry_measurement {
     use super::*;
 
-    #[derive(Clone, Debug, PartialEq, Eq)]
-    pub enum CounterTransition {
-        Continued,
-        Reset,
-        Unmarked,
-        Incompatible(ComparisonReason),
+    /// Construct a measurement from Core's workload and capture options.
+    pub trait MeasurementContextExt: Sized {
+        fn workload(
+            identity: DatabaseIdentity,
+            workload: &Workload,
+            taken_at: &str,
+            requested_minutes: Option<u32>,
+        ) -> Self;
     }
 
-    impl MeasurementContext {
-        pub fn workload(
+    impl MeasurementContextExt for MeasurementContext {
+        fn workload(
             identity: DatabaseIdentity,
             workload: &Workload,
             taken_at: &str,
@@ -343,123 +105,6 @@ mod telemetry_measurement {
                 }
             }
             Self { database: identity, source, population: workload.population.clone(), scope, period, reset }
-        }
-
-        pub fn series_comparison(&self, other: &Self) -> Comparison {
-            use ComparisonReason::*;
-            let identity = self.database.comparison(&other.database);
-            if !identity.allows_comparison() {
-                return identity;
-            }
-            if self.source != other.source {
-                return Comparison::Incompatible(DifferentSource);
-            }
-            if self.population.as_ref().is_some_and(|population| !population.is_valid())
-                || other.population.as_ref().is_some_and(|population| !population.is_valid())
-                || self.population != other.population
-            {
-                return Comparison::Incompatible(DifferentScope);
-            }
-            if self.scope != other.scope || self.scope == MeasurementScope::Unknown {
-                return Comparison::Incompatible(DifferentScope);
-            }
-            identity
-        }
-
-        /// A counter reset is an engine fact, never inferred merely because a number shrank.
-        pub fn counter_transition(&self, later: &Self) -> CounterTransition {
-            if let Comparison::Incompatible(reason) = self.series_comparison(later) {
-                return CounterTransition::Incompatible(reason);
-            }
-            if !self.period.is_cumulative() || !later.period.is_cumulative() {
-                return CounterTransition::Incompatible(ComparisonReason::DifferentPeriod);
-            }
-            let times = self
-                .period
-                .observed_at()
-                .and_then(epoch_seconds)
-                .zip(later.period.observed_at().and_then(epoch_seconds));
-            let Some((before, after)) = times.filter(|(a, b)| b > a) else {
-                return CounterTransition::Incompatible(ComparisonReason::InvalidTime);
-            };
-            for (reset, observed) in [(&self.reset, before), (&later.reset, after)] {
-                if let ResetMarker::At(value) = reset
-                    && epoch_seconds(value).is_none_or(|reset| reset > observed)
-                {
-                    return CounterTransition::Incompatible(ComparisonReason::InvalidTime);
-                }
-            }
-            match (&self.reset, &later.reset) {
-                (ResetMarker::At(a), ResetMarker::At(b)) => {
-                    let Some((a, b)) = epoch_seconds(a).zip(epoch_seconds(b)) else {
-                        return CounterTransition::Incompatible(ComparisonReason::InvalidTime);
-                    };
-                    if a > before || b > after {
-                        return CounterTransition::Incompatible(ComparisonReason::InvalidTime);
-                    }
-                    if (b - a).abs() <= 1.0 {
-                        CounterTransition::Continued
-                    } else if b > before {
-                        CounterTransition::Reset
-                    } else {
-                        CounterTransition::Incompatible(ComparisonReason::InvalidTime)
-                    }
-                }
-                (_, ResetMarker::At(b)) => match epoch_seconds(b) {
-                    Some(b) if b > before && b <= after => CounterTransition::Reset,
-                    Some(b) if b <= after => CounterTransition::Unmarked,
-                    _ => CounterTransition::Incompatible(ComparisonReason::InvalidTime),
-                },
-                (ResetMarker::Generation(a), ResetMarker::Generation(b)) => {
-                    if a == b {
-                        CounterTransition::Continued
-                    } else {
-                        CounterTransition::Reset
-                    }
-                }
-                _ => CounterTransition::Unmarked,
-            }
-        }
-
-        /// Findings from different selected windows cannot verify each other's absence.
-        pub fn report_comparison(&self, other: &Self) -> Comparison {
-            let series = self.series_comparison(other);
-            if !series.allows_comparison() {
-                return series;
-            }
-            let same_period = match (&self.period, &other.period) {
-                (MeasurementPeriod::Cumulative { .. }, MeasurementPeriod::Cumulative { .. }) => {
-                    match self.counter_transition(other) {
-                        CounterTransition::Reset => return Comparison::Incompatible(ComparisonReason::Reset),
-                        CounterTransition::Incompatible(reason) => return Comparison::Incompatible(reason),
-                        _ => true,
-                    }
-                }
-                (
-                    MeasurementPeriod::Window { requested_minutes: a, .. },
-                    MeasurementPeriod::Window { requested_minutes: b, .. },
-                ) => {
-                    a == b
-                        && self.period.hours().zip(other.period.hours()).is_some_and(|(before, after)| {
-                            // Query Store includes whole boundary intervals. Two reads of the same selected
-                            // window naturally differ by seconds or an interval boundary (up to an hour) as that
-                            // window rolls. When a database or Query Store is younger than the requested window
-                            // (for example, 1 day old yesterday and 2 days old today, or capped at 2 days of
-                            // retention under a 7-day request), the window grows or rolls across hour boundaries
-                            // without losing earlier history; only a shrinking partial window cannot verify
-                            // disappearance.
-                            let complete = a.is_some_and(|minutes| {
-                                let requested = f64::from(minutes) / 60.0;
-                                before + 1.0 >= requested * 0.9 && after + 1.0 >= requested * 0.9
-                            });
-                            let growing =
-                                before >= crate::RATE_MIN_HOURS && after + 1.0 >= before && after >= before * 0.8;
-                            complete || growing || ((before - after) * 3600.0).abs() <= 1.0
-                        })
-                }
-                _ => false,
-            };
-            if same_period { series } else { Comparison::Incompatible(ComparisonReason::DifferentPeriod) }
         }
     }
 

@@ -131,6 +131,42 @@ pub fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::plan::NativeLogLimits::export(&config)?;
     crate::plan::NativeLogIssue::export(&config)?;
     crate::plan::NativeLogProblem::export(&config)?;
+    crate::CollectorNote::export(&config)?;
+    crate::SourceOutcome::export(&config)?;
+    crate::SourceState::export(&config)?;
+    crate::StateSourceCoverage::export(&config)?;
+    crate::ActivityKey::export(&config)?;
+    crate::BaselinePurpose::export(&config)?;
+    crate::BaselineReference::export(&config)?;
+    crate::CaptureIdentity::export(&config)?;
+    crate::CaptureRevision::export(&config)?;
+    crate::ConfiguredConnectionIdentity::export(&config)?;
+    crate::DatabaseIdentity::export(&config)?;
+    crate::DatabaseLocation::export(&config)?;
+    crate::NativeActivityIdentity::export(&config)?;
+    crate::NativeIdentity::export(&config)?;
+    crate::NativePlanIdentity::export(&config)?;
+    crate::NativeQueryIdentity::export(&config)?;
+    crate::ScanReference::export(&config)?;
+    crate::SharedResourceIdentity::export(&config)?;
+    crate::SharedResourceKind::export(&config)?;
+    crate::CheckId::export(&config)?;
+    crate::ConnectionName::export(&config)?;
+    crate::FindingId::export(&config)?;
+    crate::MetricKey::export(&config)?;
+    crate::SourceId::export(&config)?;
+    crate::StoreKind::export(&config)?;
+    crate::Comparison::export(&config)?;
+    crate::ComparisonReason::export(&config)?;
+    crate::MeasurementContext::export(&config)?;
+    crate::MeasurementPeriod::export(&config)?;
+    crate::MeasurementSource::export(&config)?;
+    crate::ObservationWindow::export(&config)?;
+    crate::ResetMarker::export(&config)?;
+    crate::SourceContinuity::export(&config)?;
+    crate::TelemetryInterval::export(&config)?;
+    crate::WorkloadKind::export(&config)?;
+    crate::Counter::export(&config)?;
     Ok(())
 }
 

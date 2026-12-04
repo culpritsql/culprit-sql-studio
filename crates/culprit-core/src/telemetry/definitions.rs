@@ -21,58 +21,41 @@ pub use mssql::{
     query_store_database_namespace, query_store_query_identity_is_complete, query_store_query_incarnation_key,
 };
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct NativeQueryIdentity {
-    pub query_id: String,
-    pub qualifiers: std::collections::BTreeMap<String, String>,
+pub use culprit_model::identity::{NativePlanIdentity, NativeQueryIdentity};
+
+#[cfg(feature = "telemetry")]
+pub trait NativeQueryIdentityExt {
+    fn statement_counter_key(&self) -> Result<String>;
+    fn definition_id(&self, source: &CollectionDescription) -> Result<String>;
 }
-impl NativeQueryIdentity {
-    #[cfg(feature = "telemetry")]
-    pub(crate) fn statement_counter_key(&self) -> Result<String> {
+
+#[cfg(feature = "telemetry")]
+impl NativeQueryIdentityExt for NativeQueryIdentity {
+    fn statement_counter_key(&self) -> Result<String> {
         serde_json::to_vec(self)
             .map(|bytes| digest(&bytes))
             .map_err(|_| crate::locate_error!(CollectionStop::InvalidPage.error()))
     }
-    pub fn native(&self) -> super::NativeIdentity {
-        super::NativeIdentity { id: self.query_id.clone(), qualifiers: self.qualifiers.clone() }
-    }
-    #[cfg(feature = "telemetry")]
-    pub fn definition_id(&self, source: &CollectionDescription) -> Result<String> {
+    fn definition_id(&self, source: &CollectionDescription) -> Result<String> {
         if !source.is_partition_qualified() {
             return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
         }
         source.scoped_id("query-definition-v2", self)
     }
-    pub fn is_valid(&self) -> bool {
-        super::valid_key(&self.query_id) && super::native_identity::native_properties_valid(&self.qualifiers)
-    }
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct NativePlanIdentity {
-    pub plan_id: String,
-    pub query: NativeQueryIdentity,
-    pub qualifiers: std::collections::BTreeMap<String, String>,
+#[cfg(feature = "telemetry")]
+pub trait NativePlanIdentityExt {
+    fn definition_id(&self, source: &CollectionDescription) -> Result<String>;
 }
-impl NativePlanIdentity {
-    pub fn native(&self) -> super::NativeIdentity {
-        super::NativeIdentity { id: self.plan_id.clone(), qualifiers: self.qualifiers.clone() }
-    }
-    #[cfg(feature = "telemetry")]
-    pub fn definition_id(&self, source: &CollectionDescription) -> Result<String> {
+
+#[cfg(feature = "telemetry")]
+impl NativePlanIdentityExt for NativePlanIdentity {
+    fn definition_id(&self, source: &CollectionDescription) -> Result<String> {
         if !source.is_partition_qualified() {
             return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
         }
         source.scoped_id("plan-definition-v2", self)
-    }
-    pub fn is_valid(&self) -> bool {
-        super::valid_key(&self.plan_id)
-            && super::native_identity::native_properties_valid(&self.qualifiers)
-            && self.query.is_valid()
     }
 }
 

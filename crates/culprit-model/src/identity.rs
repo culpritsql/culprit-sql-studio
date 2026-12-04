@@ -1,0 +1,339 @@
+//! Recorded identities and their intrinsic validation and comparisons.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+use crate::{
+    EngineId,
+    ids::valid_evidence_key as valid_key,
+    time::{Comparison, ComparisonReason, MeasurementContext},
+    wire_leaves::{Counter, valid_digest},
+};
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+#[derive(crate::EngineOwners)]
+pub enum DatabaseLocation {
+    Server { host: String, port: u16, instance: Option<String> },
+    Socket { directory: String, port: u16 },
+    File { path: String },
+    Unknown,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
+pub struct DatabaseIdentity {
+    pub engine: EngineId,
+    pub database: String,
+    pub location: DatabaseLocation,
+    // An engine-provided incarnation, when available. Never inferred from a database name or server start time.
+    pub incarnation: Option<String>,
+}
+
+impl DatabaseIdentity {
+    pub fn server(engine: EngineId, database: &str, host: &str, port: u16, instance: Option<String>) -> Self {
+        Self {
+            engine,
+            database: database.into(),
+            location: if host.trim().starts_with('/') {
+                DatabaseLocation::Socket { directory: host.trim().into(), port }
+            } else {
+                DatabaseLocation::Server {
+                    host: host.trim().trim_end_matches('.').to_ascii_lowercase(),
+                    port,
+                    instance,
+                }
+            },
+            incarnation: None,
+        }
+    }
+    pub fn file(engine: EngineId, database: impl Into<String>, path: String) -> Self {
+        Self { engine, database: database.into(), location: DatabaseLocation::File { path }, incarnation: None }
+    }
+    pub fn comparison(&self, other: &Self) -> Comparison {
+        use ComparisonReason::*;
+        let different = |reason| Comparison::Incompatible(reason);
+        if self.engine != other.engine {
+            return different(DifferentEngine);
+        }
+        if self.database.trim().is_empty() || other.database.trim().is_empty() {
+            return different(UnknownIdentity);
+        }
+        if matches!((&self.incarnation, &other.incarnation), (Some(a), Some(b)) if a != b) {
+            return different(DifferentDatabase);
+        }
+        if self.incarnation.is_some() != other.incarnation.is_some() {
+            return different(UnknownIdentity);
+        }
+        match (&self.location, &other.location) {
+            // A database's name alone says nothing about which server it is on.
+            (DatabaseLocation::Unknown, _) | (_, DatabaseLocation::Unknown) => different(UnknownIdentity),
+            (
+                DatabaseLocation::Server { host: a, port: ap, instance: ai },
+                DatabaseLocation::Server { host: b, port: bp, instance: bi },
+            ) => {
+                if a.trim().is_empty() || b.trim().is_empty() || *ap == 0 || *bp == 0 {
+                    return different(UnknownIdentity);
+                }
+                if !a.trim().trim_end_matches('.').eq_ignore_ascii_case(b.trim().trim_end_matches('.'))
+                    || ap != bp
+                    || ai != bi
+                {
+                    return different(DifferentEndpoint);
+                }
+                if self.database != other.database {
+                    return different(DifferentDatabase);
+                }
+                Comparison::Compatible
+            }
+            (DatabaseLocation::File { path: a }, DatabaseLocation::File { path: b }) => {
+                if a.is_empty() || b.is_empty() {
+                    different(UnknownIdentity)
+                } else if a != b {
+                    different(DifferentEndpoint)
+                } else {
+                    // A symlink can give the same canonical file a different display name.
+                    Comparison::Compatible
+                }
+            }
+            (
+                DatabaseLocation::Socket { directory: a, port: ap },
+                DatabaseLocation::Socket { directory: b, port: bp },
+            ) => {
+                if a.is_empty() || b.is_empty() || *ap == 0 || *bp == 0 {
+                    different(UnknownIdentity)
+                } else if a != b || ap != bp {
+                    different(DifferentEndpoint)
+                } else if self.database != other.database {
+                    different(DifferentDatabase)
+                } else {
+                    Comparison::Compatible
+                }
+            }
+            _ => different(DifferentEndpoint),
+        }
+    }
+}
+
+pub const MAX_NATIVE_QUALIFIERS: usize = 32;
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[serde(deny_unknown_fields)]
+#[derive(crate::EngineOwners)]
+pub struct NativeIdentity {
+    pub id: String,
+    pub qualifiers: BTreeMap<String, String>,
+}
+impl NativeIdentity {
+    pub fn new(id: impl Into<String>) -> Self {
+        Self { id: id.into(), qualifiers: BTreeMap::new() }
+    }
+    pub fn qualified(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
+        self.qualifiers.insert(name.into(), value.into());
+        self
+    }
+    pub fn is_valid(&self) -> bool {
+        valid_key(&self.id) && native_properties_valid(&self.qualifiers)
+    }
+}
+pub fn native_properties_valid(properties: &BTreeMap<String, String>) -> bool {
+    properties.len() <= MAX_NATIVE_QUALIFIERS
+        && properties.iter().all(|(key, value)| valid_key(key) && valid_key(value))
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
+pub struct NativeQueryIdentity {
+    pub query_id: String,
+    pub qualifiers: BTreeMap<String, String>,
+}
+impl NativeQueryIdentity {
+    pub fn native(&self) -> NativeIdentity {
+        NativeIdentity { id: self.query_id.clone(), qualifiers: self.qualifiers.clone() }
+    }
+    pub fn is_valid(&self) -> bool {
+        valid_key(&self.query_id) && native_properties_valid(&self.qualifiers)
+    }
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
+pub struct NativePlanIdentity {
+    pub plan_id: String,
+    pub query: NativeQueryIdentity,
+    pub qualifiers: BTreeMap<String, String>,
+}
+impl NativePlanIdentity {
+    pub fn native(&self) -> NativeIdentity {
+        NativeIdentity { id: self.plan_id.clone(), qualifiers: self.qualifiers.clone() }
+    }
+    pub fn is_valid(&self) -> bool {
+        valid_key(&self.plan_id) && native_properties_valid(&self.qualifiers) && self.query.is_valid()
+    }
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[serde(rename_all = "kebab-case")]
+#[derive(crate::EngineOwners)]
+pub enum SharedResourceKind {
+    Instance,
+    Pool,
+    Cluster,
+    Node,
+}
+
+/// The adapter supplies both the resource's native identity and its namespace. A pool name, node number,
+/// or process-local identifier alone cannot establish identity across unrelated servers or clusters.
+/// Resource incarnation belongs here; counter resets and process/session lifetimes remain measurement evidence.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
+pub struct SharedResourceIdentity {
+    pub engine: EngineId,
+    pub kind: SharedResourceKind,
+    pub namespace: NativeIdentity,
+    pub native: NativeIdentity,
+}
+
+impl SharedResourceIdentity {
+    pub fn is_valid(&self) -> bool {
+        self.namespace.is_valid() && self.native.is_valid()
+    }
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, crate::EngineOwners)]
+pub struct NativeActivityIdentity {
+    pub id: String,
+    pub generation: String,
+}
+impl NativeActivityIdentity {
+    pub fn is_valid(&self) -> bool {
+        activity_identifier(&self.id) && activity_identifier(&self.generation)
+    }
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, crate::EngineOwners)]
+pub struct ActivityKey {
+    pub session: NativeActivityIdentity,
+    pub request: Option<NativeActivityIdentity>,
+    /// Idle transactions need their own generation; a session can begin another transaction between polls.
+    pub transaction: Option<String>,
+}
+impl ActivityKey {
+    pub fn is_valid(&self) -> bool {
+        self.session.is_valid()
+            && self.request.as_ref().is_none_or(NativeActivityIdentity::is_valid)
+            && self.transaction.as_deref().is_none_or(activity_identifier)
+            && (self.request.is_none() || self.transaction.is_none())
+    }
+}
+
+fn activity_identifier(value: &str) -> bool {
+    !value.is_empty() && value.len() <= 128 && value.chars().all(|ch| !ch.is_control())
+}
+
+/// Frozen saved metadata only. This target establishes no database, replica, session or native member identity.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[derive(crate::EngineOwners)]
+pub struct ConfiguredConnectionIdentity {
+    pub id: String,
+    pub route_revision: String,
+    pub name: String,
+    pub engine: EngineId,
+}
+impl ConfiguredConnectionIdentity {
+    pub fn is_valid(&self) -> bool {
+        valid_digest(&self.id)
+            && valid_digest(&self.route_revision)
+            && !self.name.trim().is_empty()
+            && self.name.len() <= 256
+            && !self.name.chars().any(char::is_control)
+    }
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
+pub struct CaptureRevision {
+    pub outbox_id: String,
+    pub owner_epoch: String,
+    pub sequence: String,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
+pub struct CaptureIdentity {
+    pub observation_id: String,
+    pub revision: Option<CaptureRevision>,
+}
+
+impl CaptureIdentity {
+    pub fn is_valid(&self) -> bool {
+        valid_key(&self.observation_id)
+            && self.revision.as_ref().is_some_and(|revision| {
+                valid_key(&revision.outbox_id)
+                    && Counter::parse(&revision.owner_epoch).is_ok_and(|value| value.get() > 0)
+                    && Counter::parse(&revision.sequence).is_ok_and(|value| value.get() > 0)
+            })
+    }
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
+pub struct ScanReference {
+    pub id: Option<String>,
+    pub taken_at: String,
+    pub database: Option<DatabaseIdentity>,
+}
+
+impl ScanReference {
+    pub fn of(source: impl Into<Self>) -> Self {
+        source.into()
+    }
+
+    pub fn dated(taken_at: &str) -> Self {
+        Self { id: None, taken_at: taken_at.into(), database: None }
+    }
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+#[derive(crate::EngineOwners)]
+pub enum BaselinePurpose {
+    Compilation,
+    WorkloadTrend,
+    QueryActivity,
+    WindowInference,
+    IndexAge,
+    Escalations,
+    Contention,
+    Evictions,
+    TableGrowth,
+    Operations,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+pub struct BaselineReference {
+    pub purpose: BaselinePurpose,
+    pub scan: ScanReference,
+    // Only the measurement actually used; index and operational counters never borrow a workload's clock.
+    pub measurement: Option<MeasurementContext>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn capture_identity_requires_positive_canonical_epoch_and_sequence() {
+        let mut capture = CaptureIdentity {
+            observation_id: "observation".into(),
+            revision: Some(CaptureRevision {
+                outbox_id: "outbox".into(),
+                owner_epoch: "1".into(),
+                sequence: u64::MAX.to_string(),
+            }),
+        };
+        assert!(capture.is_valid());
+        capture.revision.as_mut().unwrap().sequence = "01".into();
+        assert!(!capture.is_valid());
+        capture.revision.as_mut().unwrap().sequence = "0".into();
+        assert!(!capture.is_valid());
+        capture.revision = None;
+        assert!(!capture.is_valid());
+    }
+}
