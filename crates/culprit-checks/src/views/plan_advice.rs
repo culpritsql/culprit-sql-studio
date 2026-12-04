@@ -384,6 +384,8 @@ mod tests {
         p.warnings.clear();
         p.props.clear();
         p.insights = None;
+        // The synthetic statement borrows the fixture's shape, not its native observations.
+        *p.facts_mut() = Default::default();
         p.total_cost = 100_000.0;
         let n = &mut p.root;
         n.op = "Table Scan".into();
@@ -404,6 +406,7 @@ mod tests {
         n.children.clear();
         n.props.clear();
         n.warnings.clear();
+        *n.facts_mut() = Default::default();
         w.windowed = true;
         w.window_hours = hours;
         w.hourly_time_ms = None;
