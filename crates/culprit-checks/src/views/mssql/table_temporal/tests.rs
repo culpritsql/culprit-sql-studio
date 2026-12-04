@@ -36,7 +36,7 @@ fn configuration_renders_six_native_fields_and_retains_limits_without_changing_f
         serde_json::to_value(
             {
                 let snapshot = input;
-                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
                 crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
             }
@@ -46,7 +46,7 @@ fn configuration_renders_six_native_fields_and_retains_limits_without_changing_f
         serde_json::to_value(
             {
                 let snapshot = without;
-                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
                 crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
             }
@@ -82,7 +82,7 @@ fn partial_or_unknown_catalog_keeps_qualification_and_unavailable_or_foreign_sou
     input.sources.pop();
     let report = explain_snapshot(&input).unwrap().unwrap();
     assert!(report.limitations.contains(&t!("view.table_catalog.unknown_source")));
-    input.server.engine = Engine::Postgres;
+    input.server.engine = culprit_core::engine_ids::POSTGRES;
     assert!(explain_snapshot(&input).is_err());
     input = snapshot();
     input.sources.last_mut().unwrap().state = SourceState::Unavailable;

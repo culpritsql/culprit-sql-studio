@@ -12,7 +12,7 @@ pub fn memory_grant_info() -> CheckInfo {
         id: "memory-grant".into(),
         title: t!("check.memory_grant.info.title"),
         category: Category::Queries,
-        engines: vec![Engine::Mssql],
+        engines: vec![culprit_core::engine_ids::MSSQL],
         requires: vec![],
         description: t!("check.memory_grant.info.description"),
     }
@@ -30,7 +30,7 @@ check!(
 pub(crate) fn memory_grant(snapshot: &Snapshot) -> Vec<Finding> {
     {
         let snapshot: &culprit_core::Snapshot = snapshot;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
             &MemoryGrantCheck,

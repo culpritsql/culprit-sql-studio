@@ -1,6 +1,6 @@
 //! Three adjacent observations of one Performance Schema digest with recorded time and disk-table counts.
 use super::*;
-use culprit_core::{Engine, MeasurementScope, ResetMarker};
+use culprit_core::{MeasurementScope, ResetMarker};
 pub const MYSQL_DIGEST_FIXTURE_BIRTH: &str = "1577836800000000";
 pub const MYSQL_DIGEST_FIXTURE_ID: &str = "5428c3a7ac044ed5a14b3b5442f49a08";
 const PICOSECONDS_PER_MS: u64 = 1_000_000_000;
@@ -12,9 +12,9 @@ pub fn mysql_digest_sample(
     tables: u64,
     birth: &str,
 ) -> (CollectionDescription, Vec<TelemetryRecord>) {
-    let engine = Engine::Mysql;
+    let engine = culprit_core::engine_ids::MYSQL;
     let member = SharedResourceIdentity {
-        engine,
+        engine: engine.clone(),
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("database-instance"),
         native: NativeIdentity::new("original-member"),

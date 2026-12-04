@@ -1,6 +1,6 @@
 //! Controlled original SHOW/global settings facts; canonical readers still supply all original proof.
 use super::*;
-use culprit_core::{DatabaseIdentity, Engine, MeasurementScope};
+use culprit_core::{DatabaseIdentity, MeasurementScope};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GlobalSettingsFindingCase {
     Disabled,
@@ -39,7 +39,8 @@ pub fn global_settings_finding_evidence(
         NativeSettingsFormat::MysqlGlobalVariables | NativeSettingsFormat::MariaDbGlobalVariables
     ));
     let target: CollectionTarget =
-        DatabaseIdentity::server(Engine::Mysql, "native-settings", "fixture.invalid", 3306, None).into();
+        DatabaseIdentity::server(culprit_core::engine_ids::MYSQL, "native-settings", "fixture.invalid", 3306, None)
+            .into();
     let mut records = vec![];
     if case != GlobalSettingsFindingCase::Empty {
         let mut setting = format
@@ -80,14 +81,14 @@ pub fn global_settings_finding_evidence(
     }
     let member = match format {
         NativeSettingsFormat::MysqlGlobalVariables => SharedResourceIdentity {
-            engine: Engine::Mysql,
+            engine: culprit_core::engine_ids::MYSQL,
             kind: SharedResourceKind::Instance,
             namespace: NativeIdentity::new("mysql-server")
                 .qualified("server_uuid", "f54a461c-0001-4000-8000-000000000001"),
             native: NativeIdentity::new("f54a461c-0001-4000-8000-000000000001"),
         },
         NativeSettingsFormat::MariaDbGlobalVariables => SharedResourceIdentity {
-            engine: Engine::Mysql,
+            engine: culprit_core::engine_ids::MYSQL,
             kind: SharedResourceKind::Instance,
             namespace: NativeIdentity::new(MARIADB_SERVER_UID_NAMESPACE),
             native: NativeIdentity::new("q83hHHfky00d9QAi5bwmy+JVlfE="),

@@ -7,7 +7,7 @@ pub(crate) fn read() -> StorageRead {
     let file: MssqlDatabaseFile = serde_json::from_value(fixture["file"].clone()).unwrap();
     StorageRead {
         target: culprit_core::DatabaseIdentity::server(
-            culprit_core::Engine::Mssql,
+            culprit_core::engine_ids::MSSQL,
             "sample",
             "fixture.invalid",
             1433,
@@ -81,7 +81,7 @@ fn saved_storage_reanalysis_is_identical_and_sharing_withholds_private_originals
     assert_eq!(serde_json::to_value(original).unwrap(), serde_json::to_value(replay).unwrap());
     let shared = {
         let snapshot: &culprit_core::Snapshot = &snapshot;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         culprit_core::redact::redact_snapshot_in(&culprit_core::ResolvedSnapshot::resolve(snapshot, &roster).unwrap())
             .unwrap()
     };

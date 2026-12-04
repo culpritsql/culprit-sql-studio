@@ -29,7 +29,7 @@ check!(
 pub(crate) fn network_wait(snapshot: &Snapshot) -> Vec<Finding> {
     {
         let snapshot: &culprit_core::Snapshot = snapshot;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
             &NetworkWaitCheck,

@@ -40,7 +40,7 @@ check!(
 pub(crate) fn heavy_query(snapshot: &Snapshot) -> Vec<Finding> {
     {
         let snapshot: &culprit_core::Snapshot = snapshot;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
             &HeavyQueryCheck,
@@ -87,7 +87,7 @@ fn heavy_queries<'a>(
         .into_iter()
         .take(HEAVY_QUERIES)
         .chain(history.into_iter().take(HEAVY_QUERIES))
-        .map(|query| HeavyQuery { query, case: decide_in(snapshot, query, Some(engine), Some(plans)) })
+        .map(|query| HeavyQuery { query, case: decide_in(snapshot, query, engine, Some(plans)) })
         .collect()
 }
 
@@ -215,15 +215,15 @@ enum Verify {
 /// What a heavy statement's finding concludes, from the evidence alone: nothing here is worded.
 #[cfg(test)]
 fn decide<'a>(snapshot: &'a Snapshot, q: &'a QueryStat) -> HeavyCase<'a> {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let access = crate::test_engine_access(snapshot);
-    decide_in(snapshot, q, Some(access), Some(culprit_core::CheckEngines::Admitted(&roster).plans()))
+    decide_in(snapshot, q, access, Some(culprit_core::CheckEngines::Admitted(&roster).plans()))
 }
 
 fn decide_in<'a>(
     snapshot: &'a Snapshot,
     q: &'a QueryStat,
-    engine: Option<culprit_core::EngineAccess>,
+    engine: culprit_core::EngineAccess,
     plans: Option<culprit_core::CheckPlans<'_>>,
 ) -> HeavyCase<'a> {
     let impact = query_impact(snapshot, &[q]).expect("workload present");
@@ -247,7 +247,7 @@ fn decide_in<'a>(
         }
         _ => None,
     };
-    let profile = engine.unwrap_or_else(|| crate::compatibility_access(snapshot.server.engine)).profile();
+    let profile = engine.profile();
     let idle = idle_time(snapshot, q, profile.statement_metrics().reads);
     let hot = input.and_then(|p| Some((p, culprit_plans::insights::working_step_in(p)?))).filter(|_| idle.is_none());
     // A plan that does no real work (a point lookup), run cheaply as measured.
@@ -290,7 +290,7 @@ fn decide_in<'a>(
                     lookups.check.id,
                     Remedy::Measure { schema: lookups.schema.clone(), table: lookups.table.clone() },
                 )),
-                (None, Some((plan, node))) => scan_step(snapshot, engine, plans, plan, node, q, kind)
+                (None, Some((plan, node))) => scan_step(snapshot, Some(engine), plans, plan, node, q, kind)
                     .map(|step| (node.id, Remedy::ScanStep(step))),
                 _ => None,
             };
@@ -346,7 +346,7 @@ fn decide_in<'a>(
         },
     };
     HeavyCase {
-        access: engine,
+        access: Some(engine),
         profile,
         plan: input.map(|p| p.wire()),
         impact,
@@ -380,7 +380,7 @@ pub(crate) fn title_with_cost(
     engine: Option<culprit_core::EngineAccess>,
     plans: Option<culprit_core::CheckPlans<'_>>,
 ) -> Option<String> {
-    let case = decide_in(snapshot, q, engine, plans);
+    let case = decide_in(snapshot, q, engine?, plans);
     if case.title != TitleForm::Share || (case.impact.share - share).abs() >= 1e-9 {
         return None;
     }
@@ -697,8 +697,8 @@ fn verify_line(snapshot: &Snapshot, q: &QueryStat, expect: Expect) -> String {
         q,
         expect,
         {
-            let engine_id = snapshot.server.engine;
-            let roster = culprit_core::Roster::new([engine_id]).unwrap();
+            let engine_id = snapshot.server.engine.clone();
+            let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
             let owner = roster.require(&engine_id).unwrap();
             owner.spec()
         }

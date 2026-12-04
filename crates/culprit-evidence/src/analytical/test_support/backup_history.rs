@@ -1,7 +1,7 @@
 //! One synthetic original native-backup corpus for SDK and both offline destinations. No native cost proof.
 use super::*;
 use culprit_core::telemetry::MssqlDataset;
-use culprit_core::{DatabaseIdentity, Engine, ErrorCode};
+use culprit_core::{DatabaseIdentity, ErrorCode};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BackupHistoryCase {
@@ -60,7 +60,8 @@ pub fn backup_history_evidence(case: BackupHistoryCase) -> (CollectionDescriptio
             .qualified("recovery_fork_guid", RECOVERY_FORK)
             .qualified("instance_epoch", "original-native-process")
     };
-    let mut database = DatabaseIdentity::server(Engine::Mssql, "original-db", "original.invalid", 1433, None);
+    let mut database =
+        DatabaseIdentity::server(culprit_core::engine_ids::MSSQL, "original-db", "original.invalid", 1433, None);
     if azure {
         database.incarnation = Some(DATABASE_GUID.into());
     }
@@ -69,7 +70,7 @@ pub fn backup_history_evidence(case: BackupHistoryCase) -> (CollectionDescriptio
     } else {
         SourcePartition::InstanceLocal {
             member: Some(SharedResourceIdentity {
-                engine: Engine::Mssql,
+                engine: culprit_core::engine_ids::MSSQL,
                 kind: SharedResourceKind::Instance,
                 namespace: NativeIdentity::new("native-machine"),
                 native: NativeIdentity::new("native-instance"),

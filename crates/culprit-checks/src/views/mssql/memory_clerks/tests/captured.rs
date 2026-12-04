@@ -2,7 +2,7 @@ use super::*;
 
 fn captured() -> CapturedOperationalRead {
     let resource = SharedResourceIdentity {
-        engine: Engine::Mssql,
+        engine: culprit_core::engine_ids::MSSQL,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("original-private-clerk-namespace"),
         native: NativeIdentity::new("original-private-clerk-instance"),
@@ -46,7 +46,7 @@ fn captured() -> CapturedOperationalRead {
         .map(|(ordinal, row)| {
             let row = {
                 let source: &culprit_core::telemetry::CollectionDescription = &description;
-                let roster = culprit_core::Roster::new([source.target.engine()]).unwrap();
+                let roster = culprit_portable_roster::builtin_subset(&[source.target.engine()]).unwrap();
                 let owner = roster.require(&source.target.engine()).unwrap();
                 culprit_core::telemetry::ExportedRecord::new_in(
                     source,
@@ -112,7 +112,7 @@ fn captured_and_live_clerk_populations_conflict_instead_of_being_pooled_or_overw
     snapshot.pressure.get_or_insert_with(Default::default).resource_counters = Some(vec![sample(8)]);
     assert!(explain_snapshot(&snapshot).is_err());
     let report = {
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
@@ -148,7 +148,7 @@ fn changed_original_bytes_or_a_database_target_do_not_gain_captured_clerk_author
         .map(|(ordinal, row)| {
             let row = {
                 let source: &culprit_core::telemetry::CollectionDescription = &description;
-                let roster = culprit_core::Roster::new([source.target.engine()]).unwrap();
+                let roster = culprit_portable_roster::builtin_subset(&[source.target.engine()]).unwrap();
                 let owner = roster.require(&source.target.engine()).unwrap();
                 culprit_core::telemetry::ExportedRecord::new_in(
                     source,
@@ -175,7 +175,7 @@ fn sharing_original_capture_keeps_a_repeatable_unavailable_view_without_proof_in
     let before = serde_json::to_vec(&culprit_core::facts::mssql::memory_clerks(&snapshot)).unwrap();
     let shared = {
         let snapshot: &culprit_core::Snapshot = &snapshot;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         culprit_core::redact::redact_snapshot_in(&culprit_core::ResolvedSnapshot::resolve(snapshot, &roster).unwrap())
             .unwrap()
     };
@@ -186,7 +186,7 @@ fn sharing_original_capture_keeps_a_repeatable_unavailable_view_without_proof_in
     assert!(report.context.is_none());
     let repeated = {
         let snapshot: &culprit_core::Snapshot = &shared;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         culprit_core::redact::redact_snapshot_in(&culprit_core::ResolvedSnapshot::resolve(snapshot, &roster).unwrap())
             .unwrap()
     };

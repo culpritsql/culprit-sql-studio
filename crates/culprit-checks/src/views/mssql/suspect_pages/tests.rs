@@ -2,7 +2,7 @@ use super::*;
 fn read(active: &str, total: &str) -> SuspectPageHistoryRead {
     SuspectPageHistoryRead {
         target: culprit_core::DatabaseIdentity::server(
-            culprit_core::Engine::Mssql,
+            culprit_core::engine_ids::MSSQL,
             "sample",
             "fixture.invalid",
             1433,
@@ -73,7 +73,7 @@ fn foreign_scan_or_unavailable_original_source_never_reuses_a_positive_point() {
     scan.sources.clear();
     let mut original = read("0", "3");
     original.target = culprit_core::DatabaseIdentity::server(
-        culprit_core::Engine::Mssql,
+        culprit_core::engine_ids::MSSQL,
         &scan.server.database,
         "fixture.invalid",
         1433,
@@ -94,7 +94,7 @@ fn foreign_scan_or_unavailable_original_source_never_reuses_a_positive_point() {
     scan.server.database = "another-database".into();
     assert!(explain_snapshot(&scan).is_err());
     scan.server.database = database;
-    scan.server.engine = culprit_core::Engine::Postgres;
+    scan.server.engine = culprit_core::engine_ids::POSTGRES;
     assert!(explain_snapshot(&scan).is_err());
 }
 
@@ -118,8 +118,8 @@ fn coverage_only_suspect_pages_belong_to_sql_server() {
     assert_eq!(native.source_reason, Some(t!("engine.collected_analysis.not_captured")));
     assert!(native.metrics.is_empty());
 
-    let roster = culprit_core::builtin_roster();
-    let postgres_owner = roster.require(&culprit_core::Engine::Postgres).unwrap();
+    let roster = culprit_portable_roster::builtin_roster();
+    let postgres_owner = roster.require(&culprit_core::engine_ids::POSTGRES).unwrap();
     let report = crate::Pipeline::builtin().run_admitted(postgres, &roster, postgres_owner).unwrap();
     assert!(report.snapshot.sources.iter().any(|source| source.source == culprit_core::source_id::SUSPECT_PAGES));
     assert!(

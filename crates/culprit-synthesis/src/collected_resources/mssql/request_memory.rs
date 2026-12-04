@@ -5,20 +5,16 @@ use culprit_core::collected_resource_analysis::CollectedMemoryParticipantsAnalys
 use culprit_core::locate_error;
 use culprit_core::telemetry::MssqlDataset;
 
-pub fn request_memory(capture: &EvidenceCapture) -> Result<CollectedMemoryParticipantsAnalysis> {
-    request_memory_with(capture, None)
-}
-
 pub fn request_memory_in(
     capture: &EvidenceCapture,
     roster: &culprit_core::Roster,
 ) -> Result<CollectedMemoryParticipantsAnalysis> {
-    request_memory_with(capture, Some(roster))
+    request_memory_with(capture, roster)
 }
 
 fn request_memory_with(
     capture: &EvidenceCapture,
-    roster: Option<&culprit_core::Roster>,
+    roster: &culprit_core::Roster,
 ) -> Result<CollectedMemoryParticipantsAnalysis> {
     let input = CapturedState::new(capture, SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory))?;
     input.database()?;
@@ -40,10 +36,8 @@ fn request_memory_with(
     let source = input.outcome(observations.len())?;
     let evidence =
         culprit_checks::request_memory::RequestMemoryEvidence { context: &context, observations: &observations };
-    let report = match super::super::capture_access(capture, roster)? {
-        Some(engine) => culprit_checks::request_memory::explain_in(evidence, Some(&source), engine),
-        None => culprit_checks::request_memory::explain(evidence, Some(&source)),
-    }
-    .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
+    let engine = culprit_core::EngineAccess::admitted(roster.require(&capture.source().target.engine())?);
+    let report = culprit_checks::request_memory::explain_in(evidence, Some(&source), engine)
+        .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
     Ok(CollectedMemoryParticipantsAnalysis { context: crate::collected_context::from_capture(capture), report })
 }

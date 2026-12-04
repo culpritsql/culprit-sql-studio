@@ -23,7 +23,11 @@ pub fn database_performance_counter_evidence(
         .qualified("instance_epoch", "private-process-canary");
     let mut records = vec![];
     if case != DatabasePerformanceCounterCase::Denied {
-        let profile = culprit_core::native_spec(Engine::Mssql).performance_counters().unwrap();
+        let profile = culprit_core::native_spec(
+            culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
+        )
+        .performance_counters()
+        .unwrap();
         let mut counters = vec![];
         for (index, field) in profile.database_fields().enumerate() {
             if case == DatabasePerformanceCounterCase::Partial && index == 2 {
@@ -69,10 +73,17 @@ pub fn database_performance_counter_evidence(
     }
     let count = records.len() as u32;
     let source = CollectionDescription {
-        target: culprit_core::DatabaseIdentity::server(Engine::Mssql, "shop", "fixture.invalid", 1433, None).into(),
+        target: culprit_core::DatabaseIdentity::server(
+            culprit_core::engine_ids::MSSQL,
+            "shop",
+            "fixture.invalid",
+            1433,
+            None,
+        )
+        .into(),
         partition: SourcePartition::InstanceLocal {
             member: Some(SharedResourceIdentity {
-                engine: Engine::Mssql,
+                engine: culprit_core::engine_ids::MSSQL,
                 kind: SharedResourceKind::Instance,
                 namespace: NativeIdentity::new("private-machine-canary"),
                 native: NativeIdentity::new("private-member-canary"),

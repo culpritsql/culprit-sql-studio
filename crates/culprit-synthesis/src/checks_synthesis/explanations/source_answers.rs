@@ -43,7 +43,7 @@ pub fn append(
             let id = source.target.engine();
             let owner = match roster {
                 Some(roster) => roster.require(&id)?,
-                None => culprit_core::builtin_roster().require(&id)?,
+                None => return Err(EngineRefusal::InvalidSource.into()),
             };
             if !focus.matches_original_in(source, basis.records()[position].row(), owner) {
                 return Err(locate_error!(invalid()));
@@ -125,7 +125,7 @@ pub(in crate::checks_synthesis) fn matches_result(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_core::Engine;
+
     use culprit_evidence::{
         analytical::{
             evidence::{EvidenceCapture, EvidenceFamily, EvidenceReadBudget, EvidenceReader, RecoveryPayloadBudget},
@@ -240,7 +240,10 @@ mod tests {
                 &focus,
                 SourceReadAnswer::Mssql(MssqlAnswer::OutputGrantRetention(Box::new(answer))),
             );
-            for roster in [culprit_core::builtin_roster(), Roster::new([Engine::Mssql]).unwrap()] {
+            for roster in [
+                culprit_portable_roster::builtin_roster(),
+                culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap(),
+            ] {
                 let without_basis = IncidentExplanations::new(&[&later]).for_episode_in(&episode, &roster).unwrap();
                 assert!(without_basis.mechanism.is_none());
                 assert!(without_basis.context_evidence.is_empty());
@@ -296,11 +299,18 @@ mod tests {
         );
         let originals: [&dyn OriginalProjection; 2] = [&original, &result];
         let explanations = IncidentExplanations::new(&originals);
-        let roster = Roster::new([Engine::Mysql]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MYSQL]).unwrap();
         let output = explanations.for_episode_in(&episode, &roster).unwrap();
         assert!(output.mechanism.is_some() && output.action.is_some() && output.verify.is_some());
         assert!(!output.candidates.is_empty());
-        assert!(explanations.for_episode_in(&episode, &Roster::new([Engine::Sqlite]).unwrap()).is_err());
+        assert!(
+            explanations
+                .for_episode_in(
+                    &episode,
+                    &culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap()
+                )
+                .is_err()
+        );
     }
 
     #[tokio::test]
@@ -351,7 +361,7 @@ mod tests {
         let explanations = IncidentExplanations::new(&[]);
         let saved = explanations.for_episode(&episode).unwrap();
         assert!(saved.mechanism.is_none() && saved.action.is_none() && saved.verify.is_none());
-        let roster = Roster::new([Engine::Sqlite]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap();
         let explained = explanations.for_episode_in(&episode, &roster).unwrap();
         assert!(explained.mechanism.is_none());
         assert!(explained.context_evidence.is_empty());
@@ -359,7 +369,12 @@ mod tests {
         let originals: [&dyn OriginalProjection; 1] = [&original];
         let explanations = IncidentExplanations::new(&originals);
         let saved = explanations.for_episode(&episode).unwrap();
-        let admitted = explanations.for_episode_in(&episode, &Roster::new([Engine::Postgres]).unwrap()).unwrap();
+        let admitted = explanations
+            .for_episode_in(
+                &episode,
+                &culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::POSTGRES]).unwrap(),
+            )
+            .unwrap();
         assert!(saved.mechanism.is_some());
         assert_eq!(
             (admitted.mechanism, admitted.action, admitted.verify),

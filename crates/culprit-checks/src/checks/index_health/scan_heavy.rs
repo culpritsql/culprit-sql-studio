@@ -405,11 +405,11 @@ fn scan_heavy_finding(snapshot: &Snapshot, s: ScanHeavy<'_>) -> Finding {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_core::{CheckEngines, Engine, EngineAccess, NodeKind, Roster};
+    use culprit_core::{CheckEngines, EngineAccess, NodeKind};
 
     #[test]
     fn a_direct_admitted_check_treats_an_excluded_plan_as_absent() {
-        let mut snapshot = crate::waits::snapshot_with(Engine::Postgres);
+        let mut snapshot = crate::waits::snapshot_with(culprit_core::engine_ids::POSTGRES);
         snapshot.pressure.get_or_insert_with(Default::default).uptime_hours = Some(240.0);
         snapshot.tables.retain(|table| table.name == "orders");
         let table = &mut snapshot.tables[0];
@@ -420,21 +420,24 @@ mod tests {
         query.id = "orders-read".into();
         query.text = "SELECT * FROM public.orders JOIN pg_class ON true WHERE customer_id = $1".into();
         let plan = query.plan.as_mut().unwrap();
-        plan.engine = Engine::Yugabyte;
+        plan.engine = culprit_core::engine_ids::YUGABYTE;
         plan.root.kind = NodeKind::Scan;
         plan.root.object = Some("public.orders".into());
         plan.root.children.clear();
         // Using the excluded engine's policy would classify this query as monitoring.
         assert!({
             let query: &culprit_core::QueryStat = &query;
-            let roster = query.plan.as_ref().map(|plan| culprit_core::Roster::new([plan.engine]).unwrap());
+            let roster = query
+                .plan
+                .as_ref()
+                .map(|plan| culprit_portable_roster::builtin_subset(&[plan.engine.clone()]).unwrap());
             let plans = roster.as_ref().map(|r| culprit_core::CheckEngines::Admitted(r).plans());
             crate::support::check_monitoring_query(query, crate::support::check_query_plan(query, plans))
         });
         snapshot.workload.as_mut().unwrap().queries = vec![query];
 
-        let roster = Roster::new([Engine::Postgres]).unwrap();
-        let access = EngineAccess::admitted(roster.require(&Engine::Postgres).unwrap());
+        let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::POSTGRES]).unwrap();
+        let access = EngineAccess::admitted(roster.require(&culprit_core::engine_ids::POSTGRES).unwrap());
         let plans = CheckEngines::Admitted(&roster).plans();
         let with_excluded_plan = ScanHeavyCheck.run_in(&snapshot, access, plans);
         assert_eq!(with_excluded_plan.len(), 1);

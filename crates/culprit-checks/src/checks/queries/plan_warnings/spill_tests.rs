@@ -2,7 +2,7 @@ use super::*;
 use culprit_core::{NodeKind, PlanKind, actual::NodeRuntime, plan_facts::*};
 
 fn snapshot(kind: NodeKind, op: &str) -> Snapshot {
-    let mut snapshot = crate::waits::snapshot_with(Engine::Mssql);
+    let mut snapshot = crate::waits::snapshot_with(culprit_core::engine_ids::MSSQL);
     let mut plan = snapshot.queries().iter().find_map(|query| query.plan.clone()).unwrap();
     plan.kind = PlanKind::Actual;
     plan.warnings.clear();
@@ -36,7 +36,7 @@ fn snapshot(kind: NodeKind, op: &str) -> Snapshot {
 fn spill(snapshot: &Snapshot) -> Finding {
     {
         let snapshot: &culprit_core::Snapshot = snapshot;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
             &PlanWarningsCheck,
@@ -56,7 +56,7 @@ fn the_finding_reuses_qualified_native_spill_guidance_size_and_verification() {
     let plan = snapshot.queries()[0].plan.as_ref().unwrap();
     let native = {
         let plan: &culprit_core::Plan = plan;
-        let roster = culprit_core::Roster::new([plan.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[plan.engine.clone()]).unwrap();
         let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
         culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(view))
     }
@@ -108,11 +108,16 @@ fn hash_spills_above_native_tvp_and_local_inputs_cannot_get_statistics_or_sort_c
 
 #[test]
 fn a_plan_only_warning_preserves_the_symptom_without_inventing_operator_cause_or_a_mutation() {
-    for engine in [Engine::Mssql, Engine::Postgres, Engine::Yugabyte, Engine::Mysql] {
+    for engine in [
+        culprit_core::engine_ids::MSSQL,
+        culprit_core::engine_ids::POSTGRES,
+        culprit_core::engine_ids::YUGABYTE,
+        culprit_core::engine_ids::MYSQL,
+    ] {
         let mut snapshot = snapshot(NodeKind::Other, "Unresolved operator");
-        snapshot.server.engine = engine;
+        snapshot.server.engine = engine.clone();
         let plan = snapshot.workload.as_mut().unwrap().queries[0].plan.as_mut().unwrap();
-        plan.engine = engine;
+        plan.engine = engine.clone();
         plan.root.warnings.clear();
         plan.root.runtime = None;
         plan.warnings = vec![PlanWarning::Spill];

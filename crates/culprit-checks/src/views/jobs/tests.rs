@@ -8,7 +8,7 @@ fn explain_native(snapshot: &TimescaleJobsSnapshot, read_complete: bool) -> Resu
 fn input() -> TimescaleJobsSnapshot {
     let context = NativeReadContext {
         target: culprit_core::DatabaseIdentity::server(
-            culprit_core::Engine::Postgres,
+            culprit_core::engine_ids::POSTGRES,
             "db",
             "private-host",
             5432,

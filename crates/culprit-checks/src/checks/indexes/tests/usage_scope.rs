@@ -42,7 +42,7 @@ fn identical_zero_counts_and_a_week_require_explicit_all_read_member_coverage() 
         assert_eq!(unused_index(&snapshot).len(), usize::from(qualified));
         let evidence = {
             let snapshot: &culprit_core::Snapshot = &snapshot;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::evidence::assess_in(
                 &[crate::evidence::Requirement::IndexHistory],
@@ -76,7 +76,7 @@ fn local_or_unknown_usage_is_unassessed_and_cannot_authorize_advisor_disable_sql
         let mut snapshot = snapshot();
         snapshot.set_index_usage_scope(scope);
         let report = {
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
@@ -88,7 +88,7 @@ fn local_or_unknown_usage_is_unassessed_and_cannot_authorize_advisor_disable_sql
         );
         let advice = {
             let report: &culprit_core::Report = &report;
-            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&report.snapshot.server.engine).unwrap();
             crate::index_advice_in(
                 report,
@@ -125,11 +125,11 @@ fn local_zero_or_rare_usage_cannot_fall_through_to_overlapping_index_disable_adv
         let qualified = {
             let report: &culprit_core::Report = &{
                 let snapshot = snapshot.clone();
-                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
                 crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
             };
-            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&report.snapshot.server.engine).unwrap();
             crate::index_advice_in(
                 report,
@@ -150,14 +150,15 @@ fn local_zero_or_rare_usage_cannot_fall_through_to_overlapping_index_disable_adv
             );
             let report = {
                 let snapshot = snapshot.clone();
-                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
                 crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
             };
             assert!(
                 {
                     let report: &culprit_core::Report = &report;
-                    let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+                    let roster =
+                        culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
                     let owner = roster.require(&report.snapshot.server.engine).unwrap();
                     crate::index_advice_in(
                         report,
@@ -186,11 +187,11 @@ fn incomplete_usage_does_not_remove_catalog_proven_duplicate_cleanup() {
     snapshot.indexes.push(twin);
     let advice = {
         let report: &culprit_core::Report = &{
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
-        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
         crate::index_advice_in(
             report,
@@ -228,7 +229,7 @@ fn current_member_totals_with_old_epochs_do_not_authorize_global_cleanup_after_h
     assert!(watched_long_enough(&snapshot), "the current contributors' old epochs establish a week of counters");
     assert!(!is_unused(&snapshot, &snapshot.indexes[0]), "a departed member can hold unobserved reads");
     let report = {
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
@@ -239,7 +240,7 @@ fn current_member_totals_with_old_epochs_do_not_authorize_global_cleanup_after_h
     assert!(
         {
             let report: &culprit_core::Report = &report;
-            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&report.snapshot.server.engine).unwrap();
             crate::index_advice_in(
                 report,

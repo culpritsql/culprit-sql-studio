@@ -1,14 +1,15 @@
 use culprit_core::operations::*;
-use culprit_core::{Actionability, CheckStatus, CollectorNote, Engine, FileKind, FileScope, Snapshot};
+use culprit_core::{Actionability, CheckStatus, CollectorNote, EngineId, FileKind, FileScope, Snapshot};
 
-fn snapshot(engine: Engine) -> Snapshot {
-    let name = match engine {
-        Engine::Mssql => "mssql-demo",
-        Engine::Postgres => "postgres-demo",
-        Engine::Yugabyte => "yugabyte-demo",
-        Engine::Mysql => "mysql-demo",
-        Engine::Sqlite => "sqlite-demo",
-        Engine::Clickhouse => "clickhouse-demo",
+fn snapshot(engine: EngineId) -> Snapshot {
+    let name = match engine.as_str() {
+        "mssql" => "mssql-demo",
+        "postgres" => "postgres-demo",
+        "yugabyte" => "yugabyte-demo",
+        "mysql" => "mysql-demo",
+        "sqlite" => "sqlite-demo",
+        "clickhouse" => "clickhouse-demo",
+        _ => unreachable!("fixture requires a built-in engine"),
     };
     let mut s: Snapshot = serde_json::from_str(
         &std::fs::read_to_string(format!("{}/../../fixtures/{name}.json", env!("CARGO_MANIFEST_DIR"))).unwrap(),
@@ -21,7 +22,7 @@ fn snapshot(engine: Engine) -> Snapshot {
 
 #[test]
 fn ysql_foreign_keys_normalize_compatible_text_aliases() {
-    let mut s = snapshot(Engine::Yugabyte);
+    let mut s = snapshot(culprit_core::engine_ids::YUGABYTE);
     let fk = s.foreign_keys[0].clone();
     for (schema, table, name, data_type) in [
         (&fk.schema, &fk.table, &fk.columns[0], "character varying(64)"),
@@ -33,7 +34,7 @@ fn ysql_foreign_keys_normalize_compatible_text_aliases() {
     let id = format!("unindexed-fk:type-mismatch:{}.{}({})", fk.schema, fk.table, fk.columns[0]);
     let report = {
         let snapshot = s.clone();
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
@@ -46,7 +47,7 @@ fn ysql_foreign_keys_normalize_compatible_text_aliases() {
     assert!(
         {
             let snapshot = s;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         }
@@ -58,7 +59,7 @@ fn ysql_foreign_keys_normalize_compatible_text_aliases() {
 
 #[test]
 fn unavailable_indexes_do_not_prove_missing_foreign_key_indexes() {
-    let mut s = snapshot(Engine::Postgres);
+    let mut s = snapshot(culprit_core::engine_ids::POSTGRES);
     s.indexes.clear();
     crate::record(
         &mut s,
@@ -68,7 +69,7 @@ fn unavailable_indexes_do_not_prove_missing_foreign_key_indexes() {
     );
     let r = {
         let snapshot = s;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
@@ -77,7 +78,7 @@ fn unavailable_indexes_do_not_prove_missing_foreign_key_indexes() {
     assert!(
         {
             let report: &culprit_core::Report = &r;
-            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&report.snapshot.server.engine).unwrap();
             culprit_checks::index_advice_in(
                 report,
@@ -94,11 +95,11 @@ fn unavailable_indexes_do_not_prove_missing_foreign_key_indexes() {
 
 #[test]
 fn missing_query_data_is_not_assessed_healthy() {
-    let mut s = snapshot(Engine::Postgres);
+    let mut s = snapshot(culprit_core::engine_ids::POSTGRES);
     s.workload = None;
     let r = {
         let snapshot = s;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
@@ -108,14 +109,14 @@ fn missing_query_data_is_not_assessed_healthy() {
 #[test]
 fn native_deadlock_history_is_unavailable_without_promising_a_rescan_or_reporting_zero() {
     let report = {
-        let snapshot = snapshot(Engine::Yugabyte);
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let snapshot = snapshot(culprit_core::engine_ids::YUGABYTE);
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     let dashboard = {
         let report: &culprit_core::Report = &report;
-        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
         culprit_checks::dashboard_in(
             report,
@@ -132,16 +133,16 @@ fn native_deadlock_history_is_unavailable_without_promising_a_rescan_or_reportin
     assert!(!tile.detail.as_deref().unwrap().contains("Scan again"));
     assert!(tile.metrics.is_empty(), "unavailable history cannot establish a zero count");
 
-    let mut available_engine = snapshot(Engine::Postgres);
+    let mut available_engine = snapshot(culprit_core::engine_ids::POSTGRES);
     available_engine.deadlocks = None;
     let dashboard = {
         let report: &culprit_core::Report = &{
             let snapshot = available_engine;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
-        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
         culprit_checks::dashboard_in(
             report,
@@ -155,7 +156,7 @@ fn native_deadlock_history_is_unavailable_without_promising_a_rescan_or_reportin
 
 #[test]
 fn file_capacity_separates_growth_room_hard_limits_and_shared_context() {
-    let mut s = snapshot(Engine::Mssql);
+    let mut s = snapshot(culprit_core::engine_ids::MSSQL);
     let space = SpaceUsage {
         origin: None,
         parts: vec![],
@@ -171,7 +172,7 @@ fn file_capacity_separates_growth_room_hard_limits_and_shared_context() {
     s.push_space(space);
     let r = {
         let snapshot = s.clone();
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
@@ -182,7 +183,7 @@ fn file_capacity_separates_growth_room_hard_limits_and_shared_context() {
     s.spaces_mut().next().unwrap().growth_enabled = Some(false);
     let r = {
         let snapshot = s.clone();
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
@@ -193,7 +194,7 @@ fn file_capacity_separates_growth_room_hard_limits_and_shared_context() {
     s.spaces_mut().next().unwrap().scope = FileScope::Server;
     let r = {
         let snapshot = s;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
@@ -205,7 +206,7 @@ fn file_capacity_separates_growth_room_hard_limits_and_shared_context() {
 
 #[test]
 fn bigint_limits_are_exact_and_cycling_is_not_called_exhaustion() {
-    let mut s = snapshot(Engine::Mssql);
+    let mut s = snapshot(culprit_core::engine_ids::MSSQL);
     let mut seq = SequenceCapacity {
         name: "dbo.orders.id".into(),
         table: Some("dbo.orders".into()),
@@ -221,7 +222,7 @@ fn bigint_limits_are_exact_and_cycling_is_not_called_exhaustion() {
     assert!(
         {
             let snapshot = s.clone();
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         }
@@ -234,7 +235,7 @@ fn bigint_limits_are_exact_and_cycling_is_not_called_exhaustion() {
     assert!(
         !{
             let snapshot = s;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         }
@@ -246,14 +247,14 @@ fn bigint_limits_are_exact_and_cycling_is_not_called_exhaustion() {
 
 #[test]
 fn multixact_age_is_independent_of_ordinary_xid_age() {
-    let mut s = snapshot(Engine::Postgres);
+    let mut s = snapshot(culprit_core::engine_ids::POSTGRES);
     culprit_core::facts::postgres::push_multixact(
         &mut s,
         FreezeAge { subject: "public.events".into(), age: 1_500_000_000.0, freeze_max_age: Some(400_000_000.0) },
     );
     let r = {
         let snapshot = s;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
@@ -263,10 +264,10 @@ fn multixact_age_is_independent_of_ordinary_xid_age() {
 #[test]
 fn retained_errors_and_shared_redo_waits_are_information() {
     for (engine, kind, scope) in [
-        (Engine::Postgres, OperationalCounterKind::SubscriptionApplyErrors, FileScope::Database),
-        (Engine::Mysql, OperationalCounterKind::RedoLogWaits, FileScope::Server),
+        (culprit_core::engine_ids::POSTGRES, OperationalCounterKind::SubscriptionApplyErrors, FileScope::Database),
+        (culprit_core::engine_ids::MYSQL, OperationalCounterKind::RedoLogWaits, FileScope::Server),
     ] {
-        let mut s = snapshot(engine);
+        let mut s = snapshot(engine.clone());
         s.push_counter(OperationalCounter {
             kind,
             subject: "worker".into(),
@@ -278,7 +279,7 @@ fn retained_errors_and_shared_redo_waits_are_information() {
         });
         let r = {
             let snapshot = s;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
@@ -290,7 +291,7 @@ fn retained_errors_and_shared_redo_waits_are_information() {
 
 #[test]
 fn counter_comparisons_require_same_reset_and_increasing_counts() {
-    let mut a = snapshot(Engine::Postgres);
+    let mut a = snapshot(culprit_core::engine_ids::POSTGRES);
     a.taken_at = "2026-10-20T10:00:00Z".into();
     a.push_counter(OperationalCounter {
         kind: OperationalCounterKind::StandbyConflicts,
@@ -317,7 +318,7 @@ fn counter_comparisons_require_same_reset_and_increasing_counts() {
 
 #[test]
 fn galera_donor_and_historical_flow_control_do_not_become_outages() {
-    let mut s = snapshot(Engine::Mysql);
+    let mut s = snapshot(culprit_core::engine_ids::MYSQL);
     culprit_core::facts::mysql::set_cluster_health(
         &mut s,
         Some(ClusterHealth {
@@ -330,7 +331,7 @@ fn galera_donor_and_historical_flow_control_do_not_become_outages() {
     );
     let r = {
         let snapshot = s.clone();
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
@@ -341,7 +342,7 @@ fn galera_donor_and_historical_flow_control_do_not_become_outages() {
     culprit_core::facts::mysql::cluster_health_mut(&mut s).unwrap().ready = Some(false);
     let r = {
         let snapshot = s;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
@@ -353,14 +354,14 @@ fn galera_donor_and_historical_flow_control_do_not_become_outages() {
 
 #[test]
 fn a_large_wal_is_not_proof_of_a_blocked_checkpoint() {
-    let mut s = snapshot(Engine::Sqlite);
+    let mut s = snapshot(culprit_core::engine_ids::SQLITE);
     culprit_core::facts::sqlite::set_file_health(
         &mut s,
         Some(SqliteFileHealth { wal_bytes: Some(512.0 * 1024.0 * 1024.0), before: None }),
     );
     let r = {
         let snapshot = s;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
@@ -372,7 +373,7 @@ fn a_large_wal_is_not_proof_of_a_blocked_checkpoint() {
 
 #[test]
 fn a_young_small_integer_range_is_not_near_exhaustion() {
-    let mut s = snapshot(Engine::Mysql);
+    let mut s = snapshot(culprit_core::engine_ids::MYSQL);
     s.push_sequence(SequenceCapacity {
         name: "items.id".into(),
         table: Some("items".into()),
@@ -386,7 +387,7 @@ fn a_young_small_integer_range_is_not_near_exhaustion() {
     assert!(
         !{
             let snapshot = s.clone();
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         }
@@ -398,7 +399,7 @@ fn a_young_small_integer_range_is_not_near_exhaustion() {
     assert!(
         {
             let snapshot = s;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         }
@@ -410,7 +411,7 @@ fn a_young_small_integer_range_is_not_near_exhaustion() {
 
 #[test]
 fn dashboard_health_cannot_call_a_nearly_exhausted_identity_healthy() {
-    let mut s = snapshot(Engine::Mssql);
+    let mut s = snapshot(culprit_core::engine_ids::MSSQL);
     s.push_sequence(SequenceCapacity {
         name: "items.id".into(),
         table: Some("items".into()),
@@ -423,13 +424,13 @@ fn dashboard_health_cannot_call_a_nearly_exhausted_identity_healthy() {
     });
     let r = {
         let snapshot = s;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     let d = {
         let report: &culprit_core::Report = &r;
-        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
         culprit_checks::dashboard_in(
             report,
@@ -445,7 +446,7 @@ fn dashboard_health_cannot_call_a_nearly_exhausted_identity_healthy() {
 
 #[test]
 fn shared_node_cpu_and_memory_do_not_become_database_pressure() {
-    let mut s = snapshot(Engine::Yugabyte);
+    let mut s = snapshot(culprit_core::engine_ids::YUGABYTE);
     s.pressure = Some(culprit_core::Pressure::default());
     culprit_core::facts::yugabyte::set_node_resources(
         &mut s,
@@ -475,13 +476,13 @@ fn shared_node_cpu_and_memory_do_not_become_database_pressure() {
     );
     let report = {
         let snapshot = s.clone();
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     let dashboard = {
         let report: &culprit_core::Report = &report;
-        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
         culprit_checks::dashboard_in(
             report,
@@ -498,11 +499,11 @@ fn shared_node_cpu_and_memory_do_not_become_database_pressure() {
     let dashboard = {
         let report: &culprit_core::Report = &{
             let snapshot = s;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
-        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
         culprit_checks::dashboard_in(
             report,
@@ -519,7 +520,7 @@ fn shared_node_cpu_and_memory_do_not_become_database_pressure() {
 
 #[test]
 fn native_terminations_keep_their_own_dates_and_never_become_workload_failure_rates() {
-    let mut s = snapshot(Engine::Yugabyte);
+    let mut s = snapshot(culprit_core::engine_ids::YUGABYTE);
     let query_id = s.queries()[0].id.clone();
     culprit_core::facts::yugabyte::set_termination_history(
         &mut s,
@@ -543,13 +544,13 @@ fn native_terminations_keep_their_own_dates_and_never_become_workload_failure_ra
     );
     let report = {
         let snapshot = s.clone();
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     let dashboard = {
         let report: &culprit_core::Report = &report;
-        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
         culprit_checks::dashboard_in(
             report,
@@ -567,11 +568,11 @@ fn native_terminations_keep_their_own_dates_and_never_become_workload_failure_ra
     let dashboard = {
         let report: &culprit_core::Report = &{
             let snapshot = s.clone();
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
-        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
         culprit_checks::dashboard_in(
             report,
@@ -593,11 +594,11 @@ fn native_terminations_keep_their_own_dates_and_never_become_workload_failure_ra
     let dashboard = {
         let report: &culprit_core::Report = &{
             let snapshot = s;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
-        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
         culprit_checks::dashboard_in(
             report,
@@ -613,7 +614,7 @@ fn native_terminations_keep_their_own_dates_and_never_become_workload_failure_ra
 
 #[test]
 fn logs_with_observations_are_not_disabled_by_their_success_note() {
-    let mut s = snapshot(Engine::Sqlite);
+    let mut s = snapshot(culprit_core::engine_ids::SQLITE);
     s.server.capabilities.push(culprit_core::Capability::QueryLog);
     s.notes.push(CollectorNote {
         collector: "query log".into(),
@@ -630,7 +631,7 @@ fn logs_with_observations_are_not_disabled_by_their_success_note() {
     });
     let r = {
         let snapshot = s;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
@@ -641,9 +642,9 @@ fn logs_with_observations_are_not_disabled_by_their_success_note() {
 
 #[test]
 fn a_new_untimed_storage_error_cannot_inherit_an_old_successful_runs_history() {
-    let mut s = snapshot(Engine::Sqlite);
+    let mut s = snapshot(culprit_core::engine_ids::SQLITE);
     s.server.capabilities.push(culprit_core::Capability::QueryLog);
-    let mut w = snapshot(Engine::Postgres).workload.unwrap();
+    let mut w = snapshot(culprit_core::engine_ids::POSTGRES).workload.unwrap();
     w.queries.truncate(1);
     let q = &mut w.queries[0];
     q.id = "shape".into();
@@ -663,7 +664,7 @@ fn a_new_untimed_storage_error_cannot_inherit_an_old_successful_runs_history() {
     });
     let r = {
         let snapshot = s;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
@@ -673,7 +674,7 @@ fn a_new_untimed_storage_error_cannot_inherit_an_old_successful_runs_history() {
     assert_eq!(
         {
             let report: &culprit_core::Report = &r;
-            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&report.snapshot.server.engine).unwrap();
             culprit_checks::dashboard_in(
                 report,
@@ -699,7 +700,7 @@ fn logged_errors_say_what_each_code_means_in_english() {
         Recognized error codes in structured query logs, including errors with no duration. Counts describe log records, not failed business requests or zero-cost executions."
     );
     let said = |code: &str, last_at: Option<&str>| {
-        let mut s = snapshot(Engine::Sqlite);
+        let mut s = snapshot(culprit_core::engine_ids::SQLITE);
         s.server.capabilities.push(culprit_core::Capability::QueryLog);
         s.push_log_failure(LoggedFailure {
             query_id: "shape".into(),
@@ -711,7 +712,7 @@ fn logged_errors_say_what_each_code_means_in_english() {
         });
         let r = {
             let snapshot = s;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
@@ -810,7 +811,7 @@ fn logged_errors_say_what_each_code_means_in_english() {
 
 #[test]
 fn catalog_only_holds_do_not_explain_application_dead_rows() {
-    let mut s = snapshot(Engine::Postgres);
+    let mut s = snapshot(culprit_core::engine_ids::POSTGRES);
     crate::retention_fixture::install(
         &mut s,
         culprit_core::OpenTransaction {
@@ -828,7 +829,7 @@ fn catalog_only_holds_do_not_explain_application_dead_rows() {
     }
     let r = {
         let snapshot = s;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
@@ -842,7 +843,7 @@ fn catalog_only_holds_do_not_explain_application_dead_rows() {
 
 #[test]
 fn new_errors_need_a_comparison_within_the_selected_window() {
-    let mut s = snapshot(Engine::Postgres);
+    let mut s = snapshot(culprit_core::engine_ids::POSTGRES);
     s.options = Some(culprit_core::SnapshotOptions { window_minutes: 60, ..Default::default() });
     s.push_counter(OperationalCounter {
         kind: OperationalCounterKind::SubscriptionApplyErrors,
@@ -855,7 +856,7 @@ fn new_errors_need_a_comparison_within_the_selected_window() {
     });
     let r = {
         let snapshot = s.clone();
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
@@ -866,7 +867,7 @@ fn new_errors_need_a_comparison_within_the_selected_window() {
     s.counters_mut().next().unwrap().before.as_mut().unwrap().at = "2026-10-20T11:15:00Z".into();
     let r = {
         let snapshot = s;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };

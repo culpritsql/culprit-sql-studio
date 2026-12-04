@@ -22,20 +22,24 @@ pub mod statement_counters;
 mod validation;
 mod waits;
 pub use catalog_findings::{
-    CatalogProvenance, RetainedCatalogAnalysis, analyze_catalog_originals, analyze_catalog_originals_in,
-    record_provenance, supports_catalog_findings,
+    CatalogProvenance, RetainedCatalogAnalysis, analyze_catalog_originals_in, record_provenance,
+    supports_catalog_findings,
 };
-pub use operational::{
-    RetainedOperationalAnalysis, analyze_operational_original, analyze_operational_original_in, supports_operational,
-};
+pub use operational::{RetainedOperationalAnalysis, analyze_operational_original_in, supports_operational};
 pub(crate) use settings::analyze_settings_original_impl;
-pub use settings::{RetainedSettingsAnalysis, analyze_settings_original, settings_read};
+pub use settings::{RetainedSettingsAnalysis, settings_read};
+#[cfg(any(test, feature = "test-support"))]
+pub use {
+    catalog_findings::analyze_catalog_originals, operational::analyze_operational_original,
+    settings::analyze_settings_original,
+};
 #[cfg(test)]
 mod tests;
 mod window;
 use crate::retained_access::RetainedAccess;
-pub use window::analyze_window;
-pub use window::{analyze_window_with, analyze_window_with_in};
+pub use window::analyze_window_with_in;
+#[cfg(any(test, feature = "test-support"))]
+pub use window::{analyze_window, analyze_window_with};
 #[cfg(any(test, feature = "test-support"))]
 pub mod window_fixture;
 #[cfg(any(test, feature = "test-support"))]
@@ -44,6 +48,7 @@ pub use window_fixture::case as window_test_original;
 pub const MAX_RETAINED_ANALYSIS_BYTES: usize = 256 * 1024 * 1024;
 
 /// Analyze one explicitly selected capture. This cannot merge overlapping captures, source epochs or databases.
+#[cfg(any(test, feature = "test-support"))]
 pub fn analyze(
     capture: &EvidenceCapture,
     population: Option<&culprit_core::telemetry::NativeIdentity>,
@@ -60,12 +65,14 @@ pub fn analyze_in(
     analyze_with_limit_in(capture, population, MAX_RETAINED_ANALYSIS_BYTES, pipeline, roster)
 }
 
+#[cfg(any(test, feature = "test-support"))]
 pub fn analyze_with_limit(
     capture: &EvidenceCapture,
     population: Option<&culprit_core::telemetry::NativeIdentity>,
     limit: usize,
 ) -> Result<CollectedQueryAnalysis> {
-    analyze_with_limit_impl(capture, population, limit, None)
+    let roster = culprit_portable_roster::builtin_roster();
+    analyze_with_limit_in(capture, population, limit, &culprit_checks::Pipeline::builtin(), &roster)
 }
 
 pub fn analyze_with_limit_in(
@@ -116,13 +123,21 @@ fn analyze_with_limit_impl(
     Ok(analysis)
 }
 
+#[cfg(any(test, feature = "test-support"))]
 pub fn analyze_original_with_catalogs(
     capture: &dyn OriginalProjection,
     analysis_key: &str,
     pipeline: &culprit_checks::Pipeline,
     catalogs: &catalogs::CatalogContext,
 ) -> Result<Vec<CollectedQueryAnalysisResult>> {
-    analyze_original_with_catalogs_impl(capture, analysis_key, pipeline, catalogs, None, &mut |_| Ok(()))
+    analyze_original_with_catalogs_impl(
+        capture,
+        analysis_key,
+        pipeline,
+        catalogs,
+        Some(&culprit_portable_roster::builtin_roster()),
+        &mut |_| Ok(()),
+    )
 }
 
 pub fn analyze_original_with_catalogs_in(
@@ -165,13 +180,14 @@ fn analyze_original_with_catalogs_impl(
     )
 }
 /// Comparison uses the same empty historical Snapshot owner, with only the admitted settings populated.
+#[cfg(any(test, feature = "test-support"))]
 pub fn settings_snapshot(
     original: &dyn OriginalProjection,
     settings: Vec<culprit_core::Setting>,
     taken_at: &str,
     pipeline: &culprit_checks::Pipeline,
 ) -> Result<Snapshot> {
-    settings_snapshot_with(original, settings, taken_at, pipeline, None)
+    settings_snapshot_with(original, settings, taken_at, pipeline, Some(&culprit_portable_roster::builtin_roster()))
 }
 
 pub(crate) fn settings_snapshot_with(
@@ -190,7 +206,7 @@ pub(crate) fn settings_snapshot_with(
         origin: culprit_core::AnalysisOrigin::RetainedInput,
         catalogs: &catalogs,
     };
-    let engine = RetainedAccess::resolve(roster, database.engine)?;
+    let engine = RetainedAccess::resolve(roster, database.engine.clone())?;
     let mut snapshot = snapshot(original, database, None, false, &policy, engine)?;
     snapshot.taken_at = taken_at.into();
     snapshot.settings = settings;
@@ -416,7 +432,7 @@ fn snapshot(
         .flat_map(|check| check.info_in(CheckEngines::Admitted(roster)).requires)
         .collect::<std::collections::BTreeSet<_>>();
     let server = ServerInfo {
-        engine: database.engine,
+        engine: database.engine.clone(),
         database: database.database.clone(),
         product: String::new(),
         version: String::new(),

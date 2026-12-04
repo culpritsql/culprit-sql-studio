@@ -1,10 +1,15 @@
 use super::*;
-use culprit_core::Engine;
 
 fn original(count: usize) -> CapturedQueryHistoryRead {
     let source = CollectionDescription {
-        target: culprit_core::DatabaseIdentity::server(Engine::Postgres, "original-db", "original.invalid", 5432, None)
-            .into(),
+        target: culprit_core::DatabaseIdentity::server(
+            culprit_core::engine_ids::POSTGRES,
+            "original-db",
+            "original.invalid",
+            5432,
+            None,
+        )
+        .into(),
         partition: SourcePartition::Target,
         source: "native-query-history".into(),
         continuity: SourceContinuity::Unverified,
@@ -61,7 +66,7 @@ fn original(count: usize) -> CapturedQueryHistoryRead {
             (
                 {
                     let source: &culprit_core::telemetry::CollectionDescription = &source;
-                    let roster = culprit_core::Roster::new([source.target.engine()]).unwrap();
+                    let roster = culprit_portable_roster::builtin_subset(&[source.target.engine()]).unwrap();
                     let owner = roster.require(&source.target.engine()).unwrap();
                     culprit_core::telemetry::ExportedRecord::new_in(
                         source,
@@ -125,7 +130,7 @@ fn native_null_partial_and_empty_are_distinct_from_missing_or_withdrawn_original
     raw.outcome_description = None;
     let row = {
         let source: &culprit_core::telemetry::CollectionDescription = &read.description;
-        let roster = culprit_core::Roster::new([source.target.engine()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[source.target.engine()]).unwrap();
         let owner = roster.require(&source.target.engine()).unwrap();
         culprit_core::telemetry::ExportedRecord::new_in(
             source,

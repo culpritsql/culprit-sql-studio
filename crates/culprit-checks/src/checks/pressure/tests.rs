@@ -2,7 +2,7 @@ use super::*;
 use crate::waits::snapshot_with;
 use culprit_core::{Actionability, OpenTransaction, ResourceSample, Signal, SignalScope, SignalUnit, WaitStat};
 
-fn with_signals(engine: Engine, signals: Vec<Signal>) -> Snapshot {
+fn with_signals(engine: EngineId, signals: Vec<Signal>) -> Snapshot {
     let mut s = snapshot_with(engine);
     s.pressure = Some(Pressure {
         uptime_hours: Some(72.0),
@@ -37,7 +37,7 @@ fn fixture(name: &str) -> Snapshot {
 
 #[test]
 fn cached_entry_imbalance_is_named_without_claiming_the_cause_of_a_queue() {
-    let mut snapshot = with_signals(Engine::Mssql, vec![sig("memory-grants-pending", 6.0)]);
+    let mut snapshot = with_signals(culprit_core::engine_ids::MSSQL, vec![sig("memory-grants-pending", 6.0)]);
     crate::statement_grant_fixture::install(&mut snapshot);
     let findings = memory_grant(&snapshot);
     assert_eq!(findings.len(), 1);
@@ -62,7 +62,7 @@ fn cached_entry_imbalance_is_named_without_claiming_the_cause_of_a_queue() {
 
 #[test]
 fn network_and_memory_wait_totals_are_independent_of_retained_grant_counters() {
-    let mut snapshot = with_signals(Engine::Mssql, vec![]);
+    let mut snapshot = with_signals(culprit_core::engine_ids::MSSQL, vec![]);
     crate::statement_grant_fixture::install(&mut snapshot);
     let query = &mut snapshot.workload.as_mut().unwrap().queries[0];
     query.query_hash = Some("0x0123456789ABCDEF".into());
@@ -123,11 +123,11 @@ fn memory_waits_need_an_amount_not_only_a_share() {
 // tells the grant story, at most Medium.
 #[test]
 fn a_single_pending_grant_is_low_and_grant_history_is_at_most_medium() {
-    let s = with_signals(Engine::Mssql, vec![sig("memory-grants-pending", 1.0)]);
+    let s = with_signals(culprit_core::engine_ids::MSSQL, vec![sig("memory-grants-pending", 1.0)]);
     let f = memory_queue(&s);
     assert_eq!((f[0].severity, f[0].confidence), (Severity::Low, Confidence::Low));
     assert!(f[0].caveats[0].starts_with("Seen once"));
-    let mut s = with_signals(Engine::Mssql, vec![sig("grant-wait-ms", 72.0 * 30.0 * MINUTE_MS)]);
+    let mut s = with_signals(culprit_core::engine_ids::MSSQL, vec![sig("grant-wait-ms", 72.0 * 30.0 * MINUTE_MS)]);
     let f = memory_queue(&s);
     // The instance's totals, with nothing of this database's queueing: said, not graded on this database.
     assert!(f.is_empty());
@@ -141,12 +141,17 @@ fn a_single_pending_grant_is_low_and_grant_history_is_at_most_medium() {
         f[0].title
     );
     assert!(f[0].summary.contains("RESOURCE_SEMAPHORE"));
-    assert!(memory_queue(&with_signals(Engine::Mssql, vec![sig("grant-wait-ms", 30_000.0)])).is_empty());
+    assert!(
+        memory_queue(&with_signals(culprit_core::engine_ids::MSSQL, vec![sig("grant-wait-ms", 30_000.0)])).is_empty()
+    );
 }
 
 #[test]
 fn compile_pressure_needs_load_and_ratio() {
-    let mut s = with_signals(Engine::Mssql, vec![graded("compiles-per-batch", 31.0), sig("batch-requests", 120.0)]);
+    let mut s = with_signals(
+        culprit_core::engine_ids::MSSQL,
+        vec![graded("compiles-per-batch", 31.0), sig("batch-requests", 120.0)],
+    );
     // The server-wide ratio alone establishes no compilation problem in this database.
     assert!(compile_pressure(&s).is_empty());
     // This database sends one statement with different literal values: it's a likely source.
@@ -166,12 +171,15 @@ fn compile_pressure_needs_load_and_ratio() {
     assert!(f[0].fix.as_ref().unwrap().sql.is_none());
     assert!(
         compile_pressure(&with_signals(
-            Engine::Mssql,
+            culprit_core::engine_ids::MSSQL,
             vec![graded("compiles-per-batch", 31.0), sig("batch-requests", 1.0)]
         ))
         .is_empty()
     );
-    assert!(compile_pressure(&with_signals(Engine::Mssql, vec![graded("compiles-per-batch", 18.0)])).is_empty());
+    assert!(
+        compile_pressure(&with_signals(culprit_core::engine_ids::MSSQL, vec![graded("compiles-per-batch", 18.0)]))
+            .is_empty()
+    );
 }
 
 // C3: on Azure the counters cover the server behind the database (its elastic pool's too) and the collector
@@ -182,16 +190,19 @@ fn shared_compile_counters_raise_nothing() {
         healthy: Some("covers every database on the server behind this one, so it isn't graded here".into()),
         ..sig("compiles-per-batch", 45.0)
     };
-    let mut s = with_signals(Engine::Mssql, vec![shared, sig("batch-requests", 300.0)]);
+    let mut s = with_signals(culprit_core::engine_ids::MSSQL, vec![shared, sig("batch-requests", 300.0)]);
     {
         let server = &mut s.server;
-        let roster = culprit_core::Roster::new([server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[server.engine.clone()]).unwrap();
         let owner = roster.require(&server.engine).unwrap();
         server.set_platform_in(Some(culprit_core::Platform::AzureSqlDatabase), owner).unwrap()
     };
     assert!(compile_pressure(&s).is_empty());
     // Under an hour since the start there is no rate to judge.
-    let mut s = with_signals(Engine::Mssql, vec![graded("compiles-per-batch", 45.0), sig("batch-requests", 300.0)]);
+    let mut s = with_signals(
+        culprit_core::engine_ids::MSSQL,
+        vec![graded("compiles-per-batch", 45.0), sig("batch-requests", 300.0)],
+    );
     s.pressure.as_mut().unwrap().uptime_hours = Some(0.4);
     assert!(compile_pressure(&s).is_empty());
 }
@@ -210,13 +221,17 @@ fn transaction(session: &str, seconds: f64) -> OpenTransaction {
 #[test]
 fn open_transactions_are_explained_per_engine() {
     for (engine, held, needle) in [
-        (Engine::Mssql, Some(3.0 * 1024.0 * 1024.0 * 1024.0), "this database's version store holds 3.0 GB"),
-        (Engine::Postgres, None, "VACUUM can't clean up"),
-        (Engine::Mysql, None, "check its locks and read view"),
+        (
+            culprit_core::engine_ids::MSSQL,
+            Some(3.0 * 1024.0 * 1024.0 * 1024.0),
+            "this database's version store holds 3.0 GB",
+        ),
+        (culprit_core::engine_ids::POSTGRES, None, "VACUUM can't clean up"),
+        (culprit_core::engine_ids::MYSQL, None, "check its locks and read view"),
     ] {
-        let mut s = with_signals(engine, vec![]);
+        let mut s = with_signals(engine.clone(), vec![]);
         let transaction = OpenTransaction { held_bytes: held, ..transaction("92", 3.0 * 3600.0) };
-        if engine == Engine::Postgres {
+        if engine == culprit_core::engine_ids::POSTGRES {
             crate::retention_fixture::install(&mut s, transaction);
         } else {
             s.pressure.as_mut().unwrap().oldest_transaction = Some(transaction);
@@ -232,7 +247,7 @@ fn open_transactions_are_explained_per_engine() {
 // transaction the culprit, and it isn't called this transaction's row versions.
 #[test]
 fn a_young_mysql_transaction_is_not_blamed_for_the_servers_history() {
-    let mut s = with_signals(Engine::Mysql, vec![sig("history-length", 2_100_000.0)]);
+    let mut s = with_signals(culprit_core::engine_ids::MYSQL, vec![sig("history-length", 2_100_000.0)]);
     s.pressure.as_mut().unwrap().oldest_transaction = Some(transaction("104", 2.0));
     assert!(held_cleanup(&s).is_empty());
     s.pressure.as_mut().unwrap().oldest_transaction =
@@ -247,7 +262,7 @@ fn a_young_mysql_transaction_is_not_blamed_for_the_servers_history() {
 // Name the version store only for a transaction that reads or makes row versions.
 #[test]
 fn sql_server_says_what_the_transaction_holds() {
-    let mut s = with_signals(Engine::Mssql, vec![]);
+    let mut s = with_signals(culprit_core::engine_ids::MSSQL, vec![]);
     s.pressure.as_mut().unwrap().oldest_transaction = Some(OpenTransaction {
         wrote: Some(true),
         activity: TransactionActivity::Running,
@@ -263,7 +278,7 @@ fn sql_server_says_what_the_transaction_holds() {
 // C2: what holds PostgreSQL's horizon may be a replication slot or a prepared transaction, each with its own fix.
 #[test]
 fn postgres_slots_and_prepared_transactions_get_their_own_fix() {
-    let mut s = with_signals(Engine::Postgres, vec![]);
+    let mut s = with_signals(culprit_core::engine_ids::POSTGRES, vec![]);
     crate::retention_fixture::install(
         &mut s,
         OpenTransaction {
@@ -310,9 +325,9 @@ fn postgres_slots_and_prepared_transactions_get_their_own_fix() {
 
 #[test]
 fn connection_limits_for_postgres_and_mysql() {
-    let f = worker_pressure(&with_signals(Engine::Postgres, vec![sig("connections", 92.0)]));
+    let f = worker_pressure(&with_signals(culprit_core::engine_ids::POSTGRES, vec![sig("connections", 92.0)]));
     assert_eq!(f[0].title, "The whole server's connections were at 92% of max_connections when scanned");
-    assert!(worker_pressure(&with_signals(Engine::Mysql, vec![sig("connections", 40.0)])).is_empty());
+    assert!(worker_pressure(&with_signals(culprit_core::engine_ids::MYSQL, vec![sig("connections", 40.0)])).is_empty());
 }
 
 // C14: one peak since the start is a moment in the past: Low unless it was within the last day, and a peak above
@@ -321,7 +336,7 @@ fn connection_limits_for_postgres_and_mysql() {
 fn a_connection_peak_since_startup_is_not_a_current_emergency() {
     let peak = |pct: f64, ago: f64| {
         worker_pressure(&with_signals(
-            Engine::Mysql,
+            culprit_core::engine_ids::MYSQL,
             vec![sig("connections", 20.0), sig("max-used-connections", pct), sig("max-used-connections-ago", ago)],
         ))
     };
@@ -336,11 +351,11 @@ fn a_connection_peak_since_startup_is_not_a_current_emergency() {
 // requests seen once are Low.
 #[test]
 fn threadpool_waits_since_startup_are_totals_not_rates() {
-    let mut s = with_signals(Engine::Mssql, vec![sig("threadpool-wait-ms", 72.0 * 120_000.0)]);
+    let mut s = with_signals(culprit_core::engine_ids::MSSQL, vec![sig("threadpool-wait-ms", 72.0 * 120_000.0)]);
     assert!(worker_pressure(&s).is_empty(), "another database may account for the instance totals");
     {
         let server = &mut s.server;
-        let roster = culprit_core::Roster::new([server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[server.engine.clone()]).unwrap();
         let owner = roster.require(&server.engine).unwrap();
         server.set_platform_in(Some(culprit_core::Platform::AzureSqlDatabase), owner).unwrap()
     };
@@ -352,20 +367,20 @@ fn threadpool_waits_since_startup_are_totals_not_rates() {
         f[0].title
     );
     assert!(f[0].summary.contains("the counters don't say when"));
-    let f = worker_pressure(&with_signals(Engine::Mssql, vec![sig("threadpool-waiting", 2.0)]));
+    let f = worker_pressure(&with_signals(culprit_core::engine_ids::MSSQL, vec![sig("threadpool-waiting", 2.0)]));
     assert_eq!((f[0].severity, f[0].confidence), (Severity::Low, Confidence::Low));
-    let f = worker_pressure(&with_signals(Engine::Mssql, vec![sig("threadpool-waiting", 6.0)]));
+    let f = worker_pressure(&with_signals(culprit_core::engine_ids::MSSQL, vec![sig("threadpool-waiting", 6.0)]));
     assert_eq!(f[0].severity, Severity::Medium);
     assert!(f[0].title.contains("THREADPOOL"));
     // Under an hour since the start, a total is no rate: nothing to grade unless someone is waiting now.
-    let mut s = with_signals(Engine::Mssql, vec![sig("threadpool-wait-ms", 900_000.0)]);
+    let mut s = with_signals(culprit_core::engine_ids::MSSQL, vec![sig("threadpool-wait-ms", 900_000.0)]);
     s.pressure.as_mut().unwrap().uptime_hours = Some(0.5);
     assert!(worker_pressure(&s).is_empty());
 }
 
 #[test]
 fn network_waits_preserve_counted_rows_without_inferring_result_consumption() {
-    let mut s = snapshot_with(Engine::Mssql);
+    let mut s = snapshot_with(culprit_core::engine_ids::MSSQL);
     let q = &mut s.workload.as_mut().unwrap().queries[0];
     q.waits = vec![WaitStat {
         mechanism: None,
@@ -401,7 +416,7 @@ fn samples(pick: impl Fn(usize) -> (f64, f64)) -> Vec<ResourceSample> {
 
 #[test]
 fn tier_limits_from_resource_samples() {
-    let mut s = snapshot_with(Engine::Mssql);
+    let mut s = snapshot_with(culprit_core::engine_ids::MSSQL);
     s.resources = samples(|i| (if i % 5 < 2 { 99.0 } else { 40.0 }, 5.0));
     let f = tier_limit(&s);
     assert_eq!(f.len(), 1);
@@ -420,7 +435,7 @@ fn tier_limits_from_resource_samples() {
 // C18: at the worker limit Azure refuses requests (error 10928); the finding says so in its title and summary.
 #[test]
 fn the_worker_limit_refuses_requests() {
-    let mut s = snapshot_with(Engine::Mssql);
+    let mut s = snapshot_with(culprit_core::engine_ids::MSSQL);
     s.resources = samples(|i| (10.0, if i % 2 == 0 { 100.0 } else { 60.0 }));
     let f = tier_limit(&s);
     assert!(f[0].title.starts_with("Worker threads reached 95%"), "{}", f[0].title);
@@ -432,7 +447,7 @@ fn the_worker_limit_refuses_requests() {
 #[test]
 fn forced_checkpoints_name_every_cause() {
     let f = checkpoint_pressure(&with_signals(
-        Engine::Postgres,
+        culprit_core::engine_ids::POSTGRES,
         vec![sig("checkpoints-requested", 62.0), sig("checkpoints", 50.0)],
     ));
     assert!(f[0].title.starts_with("62% of the server's recorded checkpoints were requested rather than timed"));
@@ -444,10 +459,10 @@ fn forced_checkpoints_name_every_cause() {
 #[test]
 fn row_lock_waits_are_graded_on_time_and_said_to_be_server_wide() {
     let hourly = |n: f64| Signal { unit: SignalUnit::PerHour, ..sig("row-lock-waits", n) };
-    let quiet = with_signals(Engine::Mysql, vec![hourly(61.0), sig("row-lock-avg", 510.0)]);
+    let quiet = with_signals(culprit_core::engine_ids::MYSQL, vec![hourly(61.0), sig("row-lock-avg", 510.0)]);
     assert!(row_lock_waits(&quiet).is_empty());
     let mut s = with_signals(
-        Engine::Mysql,
+        culprit_core::engine_ids::MYSQL,
         vec![hourly(340.0), sig("row-lock-avg", 1200.0), sig("row-lock-time", 72.0 * 340.0 * 1200.0)],
     );
     let f = row_lock_waits(&s);
@@ -460,7 +475,7 @@ fn row_lock_waits_are_graded_on_time_and_said_to_be_server_wide() {
     assert!(
         {
             let snapshot: &culprit_core::Snapshot = &s;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::support::app_queries_in(snapshot, culprit_core::EngineAccess::admitted(owner))
         }
@@ -475,7 +490,7 @@ fn row_lock_waits_are_graded_on_time_and_said_to_be_server_wide() {
 
 #[test]
 fn measured_zero_query_waits_do_not_shorten_the_clock_of_server_memory_waits() {
-    let mut s = crate::waits::snapshot_with(Engine::Mssql);
+    let mut s = crate::waits::snapshot_with(culprit_core::engine_ids::MSSQL);
     s.pressure.get_or_insert_default().uptime_hours = Some(100.0);
     s.workload.as_mut().unwrap().window_hours = 1.0;
     s.workload.as_mut().unwrap().queries[0].waits = vec![culprit_core::WaitStat {
@@ -491,7 +506,7 @@ fn measured_zero_query_waits_do_not_shorten_the_clock_of_server_memory_waits() {
 #[test]
 fn mixed_retention_horizons_produce_separate_data_and_catalog_evidence() {
     use culprit_core::telemetry::*;
-    let mut snapshot = with_signals(Engine::Postgres, vec![]);
+    let mut snapshot = with_signals(culprit_core::engine_ids::POSTGRES, vec![]);
     crate::retention_fixture::install(
         &mut snapshot,
         OpenTransaction {
@@ -524,7 +539,7 @@ fn mixed_retention_horizons_produce_separate_data_and_catalog_evidence() {
 #[test]
 fn tied_and_partial_retainers_remain_explicit_without_pid_termination_sql() {
     use culprit_core::SourceState;
-    let mut snapshot = with_signals(Engine::Postgres, vec![]);
+    let mut snapshot = with_signals(culprit_core::engine_ids::POSTGRES, vec![]);
     let first = OpenTransaction { xid_age: Some(5_000_000.0), ..transaction("42", 3600.0) };
     crate::retention_fixture::install(&mut snapshot, first);
     let second = crate::retention_fixture::observation(
@@ -550,7 +565,7 @@ fn tied_and_partial_retainers_remain_explicit_without_pid_termination_sql() {
 
 #[test]
 fn a_partial_recovery_horizon_remains_observed_context_without_exclusive_cleanup_advice() {
-    let mut snapshot = with_signals(Engine::Postgres, vec![]);
+    let mut snapshot = with_signals(culprit_core::engine_ids::POSTGRES, vec![]);
     crate::retention_fixture::install(
         &mut snapshot,
         OpenTransaction { xid_age: Some(5_000_000.0), ..transaction("42", 7200.0) },

@@ -45,7 +45,7 @@ fn every_maintenance_check_describes_itself() {
         .iter()
         .map(|c| {
             let info = {
-                let roster = culprit_core::builtin_roster();
+                let roster = culprit_portable_roster::builtin_roster();
                 c.info_in(culprit_core::CheckEngines::Admitted(&roster))
             };
             format!("{}: {}: {}", info.id, info.title, info.description)
@@ -57,7 +57,7 @@ fn every_maintenance_check_describes_itself() {
 #[test]
 fn multixact_age_words() {
     let ages = |ages: &[(f64, Option<f64>)]| {
-        let mut s = snapshot_with(Engine::Postgres);
+        let mut s = snapshot_with(culprit_core::engine_ids::POSTGRES);
         culprit_core::facts::postgres::set_multixacts(
             &mut s,
             ages.iter()
@@ -83,7 +83,7 @@ fn multixact_age_words() {
 #[test]
 fn xid_age_words() {
     let aged = |age: f64, freeze_max: Option<&str>, t: Option<OpenTransaction>| {
-        let mut s = snapshot_with(Engine::Postgres);
+        let mut s = snapshot_with(culprit_core::engine_ids::POSTGRES);
         set(&mut s, "datfrozenxid_age", &format!("{age}"));
         if let Some(m) = freeze_max {
             set(&mut s, "autovacuum_freeze_max_age", m);
@@ -121,7 +121,7 @@ fn xid_age_words() {
 #[test]
 fn dead_rows_words() {
     let orders = |last_vacuum: Option<&str>, storage: &[&str]| {
-        let mut s = snapshot_with(Engine::Postgres);
+        let mut s = snapshot_with(culprit_core::engine_ids::POSTGRES);
         let t = table(&mut s, "orders");
         t.dead_rows = Some(1_000_000.0);
         t.last_vacuum = last_vacuum.map(str::to_string);
@@ -132,12 +132,12 @@ fn dead_rows_words() {
     };
     let mut held = orders(Some("2026-10-09T11:54:21Z"), &[]);
     holder(&mut held, session(5_000_000.0));
-    let mut scale = snapshot_with(Engine::Postgres);
+    let mut scale = snapshot_with(culprit_core::engine_ids::POSTGRES);
     let t = table(&mut scale, "events");
     (t.rows, t.dead_rows) = (Some(6_000_000.0), Some(200_000.0));
     let t = table(&mut scale, "customers");
     (t.rows, t.dead_rows, t.updates, t.deletes) = (Some(5_500_000.0), Some(0.0), Some(300_000.0), Some(0.0));
-    let mut disabled = snapshot_with(Engine::Postgres);
+    let mut disabled = snapshot_with(culprit_core::engine_ids::POSTGRES);
     options(table(&mut disabled, "products"), &["autovacuum_enabled=false"]);
     options(table(&mut disabled, "customers"), &["toast.autovacuum_enabled=off"]);
     pin(
@@ -174,7 +174,7 @@ fn stat(table: &str, name: &str, at: Option<&str>, rows: f64, modifications: f64
 #[test]
 fn stale_stats_words() {
     let mssql = |auto: bool, stats: Vec<StatisticsInfo>| {
-        let mut s = snapshot_with(Engine::Mssql);
+        let mut s = snapshot_with(culprit_core::engine_ids::MSSQL);
         s.statistics = stats;
         if !auto {
             set(&mut s, "is_auto_update_stats_on", "0");
@@ -182,7 +182,7 @@ fn stale_stats_words() {
         said(&StaleStatsCheck, &s)
     };
     let products = |name: &str, at: Option<&str>, mods: f64| stat("products", name, at, 20_000.0, mods);
-    let mut pg = snapshot_with(Engine::Postgres);
+    let mut pg = snapshot_with(culprit_core::engine_ids::POSTGRES);
     let t = table(&mut pg, "orders");
     (t.modifications_since_analyze, t.last_analyze) = (Some(1_500_000.0), Some("2026-10-01T00:00:00Z".into()));
     let t = table(&mut pg, "customers");

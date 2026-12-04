@@ -1,6 +1,6 @@
 use super::*;
 use culprit_core::{
-    Engine, NodeKind, Plan, PlanKind, PlanNode, Properties,
+    NodeKind, Plan, PlanKind, PlanNode, Properties,
     plan_facts::{
         PlanAccessRows, PlanScanCompletion, PlanScanThread, RelationalInput, RelationalInputKind,
         RelationalInputProvenance,
@@ -64,7 +64,7 @@ fn snapshot() -> Snapshot {
     let plan = Plan {
         facts: Default::default(),
         view: None,
-        engine: Engine::Mssql,
+        engine: culprit_core::engine_ids::MSSQL,
         kind: PlanKind::Actual,
         statement: Some("SELECT r.id FROM @Rows r JOIN shop.orders o ON r.id = o.id".into()),
         total_cost: 100.0,

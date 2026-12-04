@@ -22,14 +22,7 @@ pub fn append(
             _ => Err(locate_error!(invalid())),
         })
         .collect::<Result<Vec<_>>>()?;
-    let builtin;
-    let roster = match roster {
-        Some(roster) => roster,
-        None => {
-            builtin = culprit_core::builtin_roster();
-            &builtin
-        }
-    };
+    let roster = roster.ok_or(EngineRefusal::InvalidSource)?;
     let report = culprit_checks::focused_blocking::explain_in_roster(
         original.source(),
         &rows,

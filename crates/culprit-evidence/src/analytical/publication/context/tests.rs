@@ -11,13 +11,13 @@ use crate::{
     delivery::recovery::reopen,
 };
 use culprit_core::ObservedWaitResource;
-use culprit_core::{Engine, WaitResourceKind};
+use culprit_core::WaitResourceKind;
 
 fn focused_source() -> CollectionDescription {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let mut baseline = test_support::activity_evidence_cases().remove(0).0;
     baseline.target = culprit_core::DatabaseIdentity::server(
-        Engine::Mssql,
+        culprit_core::engine_ids::MSSQL,
         "private-target-db",
         "private-endpoint.invalid",
         1433,
@@ -26,7 +26,7 @@ fn focused_source() -> CollectionDescription {
     .into();
     let mut original = test_support::activity_observation(DefinitionPayload::sql_with_grammar(
         "SELECT private_original_query FROM dbo.orders WHERE id=9264",
-        roster.require(&Engine::Mssql).unwrap().grammar(),
+        roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
     ));
     original.database = Some("private-target-db".into());
     original.client = Some(ActivityClient {
@@ -187,7 +187,7 @@ fn diagnostic_analysis_time_remains_typed_context_and_never_becomes_a_native_obs
 
 #[test]
 fn automatic_lineage_preserves_approval_identity_without_its_private_scope_or_sql() {
-    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
     let mut source = focused_source();
     let SourceObservation::Snapshot {
         header: None,
@@ -210,7 +210,7 @@ fn automatic_lineage_preserves_approval_identity_without_its_private_scope_or_sq
     intent.qualification.measured_mut().unwrap().read_metrics.templates[0].statement =
         DefinitionPayload::sql_with_grammar(
             "SELECT private_qualification_query FROM private_cost_observer WHERE label='private-client'",
-            roster.require(&Engine::Mssql).unwrap().grammar(),
+            roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
         );
     intent.qualification.measured_mut().unwrap().read_metrics.native_session_work =
         test_support::native_source_overhead_read_metrics().native_session_work;

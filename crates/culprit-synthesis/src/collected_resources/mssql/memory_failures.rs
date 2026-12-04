@@ -14,7 +14,7 @@ fn memory_failures_target(
         return Err(DeliveryProblem::UnsupportedSchema.error());
     };
     if !matches!(resource.kind, SharedResourceKind::Instance | SharedResourceKind::Pool)
-        || resource.engine != Engine::Mssql
+        || resource.engine != culprit_core::engine_ids::MSSQL
     {
         return Err(DeliveryProblem::UnsupportedSchema.error());
     }

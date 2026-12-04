@@ -200,7 +200,7 @@ pub fn database_properties_evidence(case: DatabasePropertiesCase) -> (Collection
     };
     let source = CollectionDescription {
         target: culprit_core::DatabaseIdentity::server(
-            culprit_core::Engine::Mssql,
+            culprit_core::engine_ids::MSSQL,
             "sample",
             "fixture.invalid",
             1433,

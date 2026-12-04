@@ -22,7 +22,7 @@ fn set(s: &mut Snapshot, name: &str, value: &str) {
 #[test]
 fn findings_use_mariadb_words_and_syntax() {
     let mut s = snapshot();
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let admitted = culprit_core::ResolvedSnapshot::resolve(&s, &roster).unwrap();
     assert_eq!(admitted.server().name(), "MariaDB");
     // The demo's counters are an hour old; an index is only called unused after a week of them.
@@ -37,7 +37,7 @@ fn findings_use_mariadb_words_and_syntax() {
     assert!(
         !{
             let snapshot = s.clone();
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         }
@@ -51,7 +51,7 @@ fn findings_use_mariadb_words_and_syntax() {
     q.text = q.text.split(" ORDER BY").next().unwrap().to_string();
     let report = {
         let snapshot = s;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
@@ -61,7 +61,7 @@ fn findings_use_mariadb_words_and_syntax() {
     assert!(sql.contains("IGNORED") && !sql.contains("INVISIBLE"), "{sql}");
     let advice = {
         let report: &culprit_core::Report = &report;
-        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
         culprit_checks::index_advice_in(
             report,
@@ -80,7 +80,7 @@ fn findings_use_mariadb_words_and_syntax() {
 fn performance_schema_counters_reset_with_the_statements_are_named_so() {
     let report = {
         let snapshot = snapshot();
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
@@ -95,7 +95,7 @@ fn performance_schema_counters_reset_with_the_statements_are_named_so() {
     s.server.started_at = s.workload.as_ref().and_then(|w| w.window_start.clone());
     let report = {
         let snapshot = s;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
@@ -115,7 +115,7 @@ fn without_performance_schema_the_slow_log_is_offered_first() {
     s.workload = None;
     let report = {
         let snapshot = s;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
@@ -149,7 +149,7 @@ fn without_performance_schema_the_slow_log_is_offered_first() {
         set(&mut logged, "long_query_time", threshold);
         let report = {
             let snapshot = logged.clone();
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
@@ -195,7 +195,7 @@ fn as_scanned() -> Snapshot {
 fn lock_time_mariadb_makes_of_a_logged_run_is_not_waiting() {
     let report = {
         let snapshot = as_scanned();
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
@@ -221,7 +221,7 @@ fn lock_time_mariadb_makes_of_a_logged_run_is_not_waiting() {
     set(&mut file, "log_output", "FILE");
     let report = {
         let snapshot = file.clone();
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
@@ -233,7 +233,7 @@ fn lock_time_mariadb_makes_of_a_logged_run_is_not_waiting() {
     let waits = find(
         &{
             let snapshot = file;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         },
@@ -255,7 +255,7 @@ fn lock_time_mariadb_makes_of_a_logged_run_is_not_waiting() {
 fn a_statement_with_no_where_is_not_told_to_index_its_filter() {
     let report = {
         let snapshot = snapshot();
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
@@ -282,7 +282,7 @@ fn a_statement_with_no_where_is_not_told_to_index_its_filter() {
         find(
             &{
                 let snapshot = s;
-                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
                 culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
             },
@@ -303,7 +303,7 @@ fn rows_examined_say_which_statements_read_the_table_in_full() {
     }
     let report = {
         let snapshot = s;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
@@ -339,7 +339,7 @@ fn a_full_read_does_not_prove_that_an_index_would_help() {
         // statement's rows returned from proving otherwise. Without the plan, all we know is a full read too.
         let report = {
             let snapshot = s;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
@@ -382,7 +382,7 @@ fn shared_innodb_history_stays_inspectable_without_a_database_finding() {
     assert_eq!(original.deadlocks.len(), 1);
     assert!(!original.has_database_scope());
     let report = {
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
@@ -395,7 +395,7 @@ fn shared_innodb_history_stays_inspectable_without_a_database_finding() {
 fn innodbs_latest_deadlock_is_at_least_one() {
     let report = {
         let snapshot = database_scoped_deadlock_words();
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
@@ -412,7 +412,7 @@ fn innodbs_latest_deadlock_is_at_least_one() {
 fn a_deadlocks_brief_names_both_tables_and_its_victim_is_a_session() {
     let report = {
         let snapshot = database_scoped_deadlock_words();
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
@@ -421,7 +421,7 @@ fn a_deadlocks_brief_names_both_tables_and_its_victim_is_a_session() {
     assert_eq!(victim, Some("session 202 (login root)"));
     let brief = {
         let report: &culprit_core::Report = &report;
-        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
         culprit_checks::agent_brief_in(&admitted, f).unwrap()
     };

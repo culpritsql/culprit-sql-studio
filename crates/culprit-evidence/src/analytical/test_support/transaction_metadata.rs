@@ -2,7 +2,7 @@
 use super::*;
 use culprit_core::telemetry::PostgresDataset;
 use culprit_core::telemetry::PostgresQuestion;
-use culprit_core::{Engine, MeasurementScope, SourceState};
+use culprit_core::{MeasurementScope, SourceState};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TransactionMetadataCase {
     Overflow,
@@ -38,12 +38,12 @@ pub struct TransactionMetadataOriginal {
     pub execution: SourceReadExecutionScope,
 }
 fn actor(pid: &str, mechanism: Option<TransactionMetadataWait>) -> ActivityObservation {
-    let roster = culprit_core::Roster::new([culprit_core::Engine::Postgres]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::POSTGRES]).unwrap();
     let backend = format!("2020-01-01T11:00:{pid}Z");
     let query = "2020-01-01T11:59:00Z";
     let mut actor = activity_observation(DefinitionPayload::sql_with_grammar(
         "SELECT payload FROM orders WHERE tenant=9541 AND token='transaction-private-canary'",
-        roster.require(&Engine::Postgres).unwrap().grammar(),
+        roster.require(&culprit_core::engine_ids::POSTGRES).unwrap().grammar(),
     ));
     actor.key = ActivityKey {
         session: NativeActivityIdentity { id: pid.into(), generation: backend.clone() },
@@ -96,13 +96,20 @@ pub fn transaction_metadata_original_at(
     at: &str,
     analyzed_at: &str,
 ) -> TransactionMetadataOriginal {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let actor = actor("42", Some(mechanism));
     let source = CollectionDescription {
-        target: culprit_core::DatabaseIdentity::server(Engine::Postgres, "db", "fixture.invalid", 5432, None).into(),
+        target: culprit_core::DatabaseIdentity::server(
+            culprit_core::engine_ids::POSTGRES,
+            "db",
+            "fixture.invalid",
+            5432,
+            None,
+        )
+        .into(),
         partition: SourcePartition::InstanceLocal {
             member: Some(SharedResourceIdentity {
-                engine: Engine::Postgres,
+                engine: culprit_core::engine_ids::POSTGRES,
                 kind: SharedResourceKind::Instance,
                 namespace: NativeIdentity::new("transaction-metadata-cluster"),
                 native: NativeIdentity::new("transaction-metadata-member"),
@@ -374,7 +381,7 @@ pub fn transaction_metadata_evidence(case: TransactionMetadataCase) -> (Collecti
 pub fn transaction_metadata_answer(
     case: TransactionMetadataCase,
 ) -> (TransactionMetadataAnswer, Option<PostgresTransactionMetadata>) {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let mut original = transaction_metadata_original(if case == TransactionMetadataCase::MultiXact {
         TransactionMetadataWait::MultiXact
     } else {

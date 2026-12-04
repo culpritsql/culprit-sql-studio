@@ -7,7 +7,7 @@ pub fn parallel_worker_shortfall_info() -> CheckInfo {
         id: "parallel-worker-shortfall".into(),
         title: t!("check.worker_shortfall.info.title"),
         category: Category::Queries,
-        engines: vec![Engine::Postgres],
+        engines: vec![culprit_core::engine_ids::POSTGRES],
         requires: vec![],
         description: t!("check.worker_shortfall.info.description"),
     }

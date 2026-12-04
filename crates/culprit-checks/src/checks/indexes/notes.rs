@@ -168,7 +168,7 @@ mod tests {
     use super::*;
 
     fn access(snapshot: &Snapshot) -> culprit_core::EngineAccess {
-        let engine = culprit_core::builtin_roster().resolve(&snapshot.server.engine).unwrap();
+        let engine = culprit_portable_roster::builtin_roster().resolve(&snapshot.server.engine).unwrap();
         culprit_core::EngineAccess::admitted(engine)
     }
 
@@ -206,7 +206,7 @@ mod tests {
     fn notes_for(s: &Snapshot) -> Vec<(Severity, String, Option<String>)> {
         {
             let snapshot = s.clone();
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         }
@@ -267,8 +267,8 @@ mod tests {
         let notes = notes_for(&s);
         let text = |name: &str| {
             index_notes(&s, &[], {
-                let engine_id = s.server.engine;
-                let roster = culprit_core::Roster::new([engine_id]).unwrap();
+                let engine_id = s.server.engine.clone();
+                let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
                 let owner = roster.require(&engine_id).unwrap();
                 culprit_core::EngineAccess::admitted(owner)
             })
@@ -319,11 +319,11 @@ mod tests {
             "it also backs foreign key fk_orders_customer, so deletes and updates of customers rows rely on it"
         ));
 
-        s.server.engine = Engine::Mysql;
+        s.server.engine = culprit_core::engine_ids::MYSQL;
         assert!(
             index_notes(&s, &[], {
-                let engine_id = s.server.engine;
-                let roster = culprit_core::Roster::new([engine_id]).unwrap();
+                let engine_id = s.server.engine.clone();
+                let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
                 let owner = roster.require(&engine_id).unwrap();
                 culprit_core::EngineAccess::admitted(owner)
             })[0]
@@ -341,7 +341,7 @@ mod tests {
             off.mssql = None;
             s.indexes = vec![off];
             s.foreign_keys.clear();
-            let roster = culprit_core::Roster::new([engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine)).unwrap();
             let owner = roster.require(&engine).unwrap();
             crate::analyze_admitted(s, &[], &roster, owner)
                 .unwrap()
@@ -351,23 +351,26 @@ mod tests {
                 .map(|n| (n.tone, n.text))
                 .collect::<Vec<_>>()
         };
-        let disabled = disabled_on(Engine::Mssql, include_str!("../../../../../fixtures/mssql-demo.json"));
+        let disabled =
+            disabled_on(culprit_core::engine_ids::MSSQL, include_str!("../../../../../fixtures/mssql-demo.json"));
         assert_eq!(disabled, [(Severity::Medium, "Disabled: unavailable to the optimizer and not maintained".into())]);
-        let invisible = disabled_on(Engine::Mysql, include_str!("../../../../../fixtures/mysql-demo.json"));
+        let invisible =
+            disabled_on(culprit_core::engine_ids::MYSQL, include_str!("../../../../../fixtures/mysql-demo.json"));
         assert_eq!(invisible[0].1, "Invisible to the optimizer; still maintained by writes");
-        let invalid = disabled_on(Engine::Postgres, include_str!("../../../../../fixtures/postgres-demo.json"));
+        let invalid =
+            disabled_on(culprit_core::engine_ids::POSTGRES, include_str!("../../../../../fixtures/postgres-demo.json"));
         assert_eq!(invalid[0].1, "Invalid: unavailable to the optimizer; maintenance state was not recorded");
     }
 
     #[test]
     fn disabled_index_evidence_does_not_admit_a_relabelled_snapshot() {
-        for owner in [Engine::Mysql, Engine::Postgres] {
+        for owner in [culprit_core::engine_ids::MYSQL, culprit_core::engine_ids::POSTGRES] {
             let mut s = snapshot(10);
             s.server.engine = owner;
             let mut off = index("ix_off", &["channel"]);
             (off.is_disabled, off.reads) = (true, Some(4.0));
             s.indexes = vec![off];
-            let roster = culprit_core::Roster::new([owner]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[owner]).unwrap();
             assert_eq!(
                 culprit_core::ResolvedSnapshot::resolve(&s, &roster).err(),
                 Some(culprit_core::EngineRefusal::InvalidSource),
@@ -385,7 +388,7 @@ mod tests {
         s.indexes = vec![narrow, wide];
         let notes = {
             let snapshot = s;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         }
@@ -417,8 +420,8 @@ mod tests {
         let mut out = Vec::new();
         let mut say = |label: &str, s: &Snapshot| {
             for n in index_notes(s, &[], {
-                let engine_id = s.server.engine;
-                let roster = culprit_core::Roster::new([engine_id]).unwrap();
+                let engine_id = s.server.engine.clone();
+                let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
                 let owner = roster.require(&engine_id).unwrap();
                 culprit_core::EngineAccess::admitted(owner)
             }) {
@@ -456,7 +459,7 @@ mod tests {
         say("unused", &s);
         s.indexes = vec![small_fk];
         say("fk", &s);
-        s.server.engine = Engine::Mysql;
+        s.server.engine = culprit_core::engine_ids::MYSQL;
         say("fk mysql", &s);
 
         let mut s = snapshot(10);
@@ -481,7 +484,7 @@ mod tests {
         let mut s = snapshot(2);
         s.indexes = vec![index("ix_orders_status", &["status"])];
         say("short", &s);
-        s.server.engine = Engine::Yugabyte;
+        s.server.engine = culprit_core::engine_ids::YUGABYTE;
         s.pressure.as_mut().unwrap().uptime_hours = None;
         say("unknown", &s);
 
@@ -513,7 +516,7 @@ unknown ix_orders_status Low: No reads recorded over a period the counters don't
     #[test]
     fn yugabyte_counters_without_a_known_period_and_a_catalog_without_sharding_say_unknown() {
         let mut s = snapshot(10);
-        s.server.engine = Engine::Yugabyte;
+        s.server.engine = culprit_core::engine_ids::YUGABYTE;
         s.pressure.as_mut().unwrap().uptime_hours = None;
         s.foreign_keys = vec![culprit_core::ForeignKey {
             name: "fk_orders_customer".into(),
@@ -527,8 +530,8 @@ unknown ix_orders_status Low: No reads recorded over a period the counters don't
         }];
         s.indexes = vec![index("ix_orders_status", &["status"])];
         let notes = index_notes(&s, &[], {
-            let engine_id = s.server.engine;
-            let roster = culprit_core::Roster::new([engine_id]).unwrap();
+            let engine_id = s.server.engine.clone();
+            let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
             let owner = roster.require(&engine_id).unwrap();
             culprit_core::EngineAccess::admitted(owner)
         });
@@ -553,7 +556,7 @@ unknown ix_orders_status Low: No reads recorded over a period the counters don't
             Some(false),
             "another table's missing metadata says nothing here"
         );
-        s.server.engine = Engine::Postgres;
+        s.server.engine = culprit_core::engine_ids::POSTGRES;
         assert_eq!(foreign_key_indexes(&s, access(&s))[0].indexed, Some(false), "a complete catalog establishes it");
     }
 }

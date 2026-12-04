@@ -15,7 +15,7 @@ pub(super) fn explained_session_memory(snapshot: &mut Snapshot) -> Option<culpri
         Err(culprit_core::Error::invalid(culprit_core::t!("view.session_memory.invalid_capture")))
     };
     let source_id = captured.source.clone();
-    if result.is_err() && snapshot.server.engine != culprit_core::Engine::Mysql {
+    if result.is_err() && snapshot.server.engine != culprit_core::engine_ids::MYSQL {
         return None;
     }
     admit_explanation(snapshot, source_id, culprit_core::message!("view.session_memory.invalid_capture"), result)

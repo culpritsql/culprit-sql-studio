@@ -8,7 +8,7 @@ pub(super) fn explain(
     let source = captured.source.clone();
     let same_database = captured.context.as_deref().is_none_or(|context| {
         context.target.database().is_some_and(|database| {
-            database.engine == snapshot.server.engine
+            database.engine == snapshot.server.engine.clone()
                 && database.database == snapshot.server.database
                 && snapshot.identity.as_ref().is_none_or(|identity| identity.comparison(database).allows_comparison())
         })

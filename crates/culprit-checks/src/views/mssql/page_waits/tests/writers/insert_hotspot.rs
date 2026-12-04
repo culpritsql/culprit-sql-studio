@@ -20,7 +20,14 @@ fn report(
     row: &PageWaitWriterObservation,
 ) -> culprit_core::PageWaitWriterReport {
     assert!(focus.accepts_observation(context, row), "negative controls must remain valid native evidence");
-    explain_writers(focus, context, Some(row), Some(&source(SourceState::Partial))).unwrap()
+    explain_writers(
+        focus,
+        context,
+        Some(row),
+        Some(&source(SourceState::Partial)),
+        crate::test_access(&culprit_core::engine_ids::MSSQL).resolved().unwrap(),
+    )
+    .unwrap()
 }
 
 fn has_candidate(report: &culprit_core::PageWaitWriterReport) -> bool {
@@ -100,7 +107,14 @@ fn next_links_are_observed_position_only_and_unknown_or_nonterminal_links_keep_g
 #[test]
 fn source_visibility_and_checked_index_incarnation_are_required_without_treating_totals_as_a_rate() {
     let (focus, context, row) = end_of_leaf();
-    let unknown_source = explain_writers(&focus, &context, Some(&row), None).unwrap();
+    let unknown_source = explain_writers(
+        &focus,
+        &context,
+        Some(&row),
+        None,
+        crate::test_access(&culprit_core::engine_ids::MSSQL).resolved().unwrap(),
+    )
+    .unwrap();
     assert!(!has_candidate(&unknown_source));
     for point in [
         None,
@@ -211,7 +225,14 @@ fn lost_current_mapping_never_promotes_historical_end_links_to_a_current_insert_
         assert_eq!(report.original_target.header.next_page_id, Some(0));
     }
     let (focus, context, _) = end_of_leaf();
-    let missing = explain_writers(&focus, &context, None, Some(&source(SourceState::Collected))).unwrap();
+    let missing = explain_writers(
+        &focus,
+        &context,
+        None,
+        Some(&source(SourceState::Collected)),
+        crate::test_access(&culprit_core::engine_ids::MSSQL).resolved().unwrap(),
+    )
+    .unwrap();
     assert!(!has_candidate(&missing));
     assert_eq!(missing.source_state, Some(SourceState::Partial));
 }
@@ -255,7 +276,16 @@ fn allocation_columnstore_unknown_and_io_targets_are_refused_by_the_existing_wri
     for index_type in ["5", "6"] {
         let (mut focus, context, row) = end_of_leaf();
         focus.target.object.as_mut().unwrap().native.qualifiers.insert("index_type".into(), index_type.into());
-        assert!(explain_writers(&focus, &context, Some(&row), Some(&source(SourceState::Partial))).is_err());
+        assert!(
+            explain_writers(
+                &focus,
+                &context,
+                Some(&row),
+                Some(&source(SourceState::Partial)),
+                crate::test_access(&culprit_core::engine_ids::MSSQL).resolved().unwrap()
+            )
+            .is_err()
+        );
     }
     for (kind, native_type) in [
         (PageWaitTargetKind::Pfs, 11),
@@ -270,7 +300,16 @@ fn allocation_columnstore_unknown_and_io_targets_are_refused_by_the_existing_wri
         focus.target.header.index_id = Some("0".into());
         focus.target.object = None;
         assert!(focus.target.is_valid());
-        assert!(explain_writers(&focus, &context, Some(&row), Some(&source(SourceState::Partial))).is_err());
+        assert!(
+            explain_writers(
+                &focus,
+                &context,
+                Some(&row),
+                Some(&source(SourceState::Partial)),
+                crate::test_access(&culprit_core::engine_ids::MSSQL).resolved().unwrap()
+            )
+            .is_err()
+        );
     }
     let (mut focus, context, row) = end_of_leaf();
     focus.waiter.resource.kind = WaitResourceKind::PageIo;
@@ -278,7 +317,16 @@ fn allocation_columnstore_unknown_and_io_targets_are_refused_by_the_existing_wri
     let wait = original.wait.as_mut().unwrap();
     wait.native_type = Some("PAGEIOLATCH_SH".into());
     wait.identified_resources[0].kind = WaitResourceKind::PageIo;
-    assert!(explain_writers(&focus, &context, Some(&row), Some(&source(SourceState::Partial))).is_err());
+    assert!(
+        explain_writers(
+            &focus,
+            &context,
+            Some(&row),
+            Some(&source(SourceState::Partial)),
+            crate::test_access(&culprit_core::engine_ids::MSSQL).resolved().unwrap()
+        )
+        .is_err()
+    );
 }
 
 #[test]

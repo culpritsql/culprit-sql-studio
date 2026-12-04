@@ -4,18 +4,11 @@ use culprit_core::collected_resource_analysis::CollectedTaskSpaceAnalysis;
 use culprit_core::locate_error;
 use culprit_core::telemetry::MssqlDataset;
 
-pub fn task_space(capture: &EvidenceCapture) -> Result<CollectedTaskSpaceAnalysis> {
-    task_space_impl(capture, None)
-}
-
 pub fn task_space_in(capture: &EvidenceCapture, roster: &culprit_core::Roster) -> Result<CollectedTaskSpaceAnalysis> {
-    task_space_impl(capture, Some(roster))
+    task_space_impl(capture, roster)
 }
 
-fn task_space_impl(
-    capture: &EvidenceCapture,
-    roster: Option<&culprit_core::Roster>,
-) -> Result<CollectedTaskSpaceAnalysis> {
+fn task_space_impl(capture: &EvidenceCapture, roster: &culprit_core::Roster) -> Result<CollectedTaskSpaceAnalysis> {
     let input = CapturedState::new(capture, SnapshotDataset::Mssql(MssqlDataset::TaskSpace))?;
     let database = input.database()?;
     let bounds = input.bounds()?;
@@ -42,9 +35,10 @@ fn task_space_impl(
         })
         .collect::<Result<Vec<_>>>()?;
     let source = input.outcome(observations.len())?;
-    if let Some(roster) = roster {
+    {
         admit_selected(capture, roster)?;
     }
-    let report = culprit_checks::task_space::explain(&observations, Some(&source))?;
+    let engine = culprit_core::EngineAccess::admitted(roster.require(&capture.source().target.engine())?);
+    let report = culprit_checks::task_space::explain(&observations, Some(&source), engine)?;
     Ok(CollectedTaskSpaceAnalysis { context: crate::collected_context::from_capture(capture), report })
 }

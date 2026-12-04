@@ -8,3 +8,6 @@ publish.workspace = true
 
 [lib]
 doctest = false
+
+[dev-dependencies]
+culprit-portable-roster = { path = "../culprit-portable-roster", default-features = false, features = ["native-profile"] }

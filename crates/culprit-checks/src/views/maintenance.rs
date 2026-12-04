@@ -9,16 +9,6 @@ use culprit_core::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
-pub fn explain(
-    source: &CollectionDescription,
-    rows: &[ActivityFrameRow<'_>],
-    read_complete: bool,
-) -> Result<MaintenanceReport> {
-    let frame = ActivityFrameEvidence::new(source, rows, read_complete)?;
-    let owner = culprit_core::builtin_roster().require(&source.target.engine())?;
-    Ok(explain_frame(&frame, rows, owner))
-}
-
 pub fn explain_in(
     source: &CollectionDescription,
     rows: &[ActivityFrameRow<'_>],

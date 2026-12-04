@@ -15,7 +15,7 @@ pub fn log_reuse_blocked_info() -> CheckInfo {
         id: "log-reuse-blocked".into(),
         title: t!("check.log_reuse_blocked.info.title"),
         category: Category::Configuration,
-        engines: vec![Engine::Mssql],
+        engines: vec![culprit_core::engine_ids::MSSQL],
         requires: vec![],
         description: t!("check.log_reuse_blocked.info.description"),
     }
@@ -244,7 +244,7 @@ mod tests {
             let snap = log_snapshot(900.0, 1000.0, false, Some(reason));
             let findings = {
                 let snapshot: &culprit_core::Snapshot = &snap;
-                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
                 culprit_core::Check::run_in(
                     &LogReuseBlockedCheck,

@@ -1,5 +1,5 @@
 use super::*;
-use culprit_core::{DerivedContextIssue as Issue, Engine, MeasurementScope};
+use culprit_core::{DerivedContextIssue as Issue, EngineId, MeasurementScope};
 
 /// The same native-to-Setting mapping is used by scans, retained analysis and historical comparisons.
 pub fn project(original: &dyn OriginalProjection, value: &SettingObservation) -> std::result::Result<Setting, Issue> {
@@ -17,7 +17,7 @@ fn has_qualified_server_partition(source: &CollectionDescription) -> bool {
 pub(super) fn project_for_checks(
     original: &dyn OriginalProjection,
     value: &SettingObservation,
-    engine: Engine,
+    engine: EngineId,
 ) -> std::result::Result<Option<Setting>, Issue> {
     if original
         .source()
@@ -32,7 +32,7 @@ pub(super) fn project_for_checks(
             return Err(Issue::UnqualifiedCatalogScope);
         }
         let ctx = original.source().observation.snapshot_settings_context().ok_or(Issue::PartialCatalog)?;
-        if !ctx.is_valid_for(engine) {
+        if !ctx.is_valid_for(engine.clone()) {
             return Err(Issue::PartialCatalog);
         }
         if value.nature != SettingNature::Configuration {
@@ -45,7 +45,7 @@ pub(super) fn project_for_checks(
         }
         return Ok(value.to_postgres_setting_for_role(writable));
     }
-    if engine == Engine::Sqlite
+    if engine == culprit_core::engine_ids::SQLITE
         && value.is_valid()
         && value.namespace == "main.file"
         && value.scope == MeasurementScope::Database
@@ -59,7 +59,7 @@ pub(super) fn project_for_checks(
 pub(crate) fn project_with_owner(
     original: &dyn OriginalProjection,
     value: &SettingObservation,
-    engine: Engine,
+    engine: EngineId,
 ) -> std::result::Result<Setting, Issue> {
     if !value.is_valid() || value.nature == SettingNature::Unknown {
         return Err(Issue::PartialCatalog);
@@ -73,8 +73,8 @@ pub(crate) fn project_with_owner(
         }
         return context.project(value).ok_or(Issue::PartialCatalog);
     }
-    match engine {
-        Engine::Mssql => {
+    match engine.as_str() {
+        "mssql" => {
             if !matches!(
                 value.namespace.as_str(),
                 "sys.databases"
@@ -86,8 +86,8 @@ pub(crate) fn project_with_owner(
             }
             value.to_mssql_setting().ok_or(Issue::PartialCatalog)
         }
-        Engine::Yugabyte => value.to_yugabyte_setting().ok_or(Issue::PartialCatalog),
-        Engine::Sqlite => {
+        "yugabyte" => value.to_yugabyte_setting().ok_or(Issue::PartialCatalog),
+        "sqlite" => {
             if value.namespace != "main.file" || value.scope != MeasurementScope::Database {
                 return Err(Issue::PartialCatalog);
             }
@@ -102,6 +102,6 @@ pub(crate) fn project_with_owner(
                 scope: "database".into(),
             })
         }
-        Engine::Postgres | Engine::Mysql | Engine::Clickhouse => Err(Issue::UnqualifiedCatalogScope),
+        _ => Err(Issue::UnqualifiedCatalogScope),
     }
 }

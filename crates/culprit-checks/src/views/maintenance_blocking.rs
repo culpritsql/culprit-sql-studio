@@ -15,6 +15,7 @@ pub struct MaintenanceProgressEvidence<'a> {
 pub fn explain(
     progress: MaintenanceProgressEvidence<'_>,
     blocking: &ActivityFrameEvidence<'_>,
+    roster: &culprit_core::Roster,
 ) -> Result<MaintenanceBlockingReport> {
     let focus = maintenance_blocking_focus(progress.source, blocking.source())?;
     validate_progress(&progress)?;
@@ -23,7 +24,8 @@ pub fn explain(
     }
     let maintenance = super::maintenance_progress::explain(progress.snapshot, progress.read_complete)?;
     let rows = blocking.rows().collect::<Vec<_>>();
-    let closure = super::focused_blocking::explain(blocking.source(), &rows, blocking.read_complete())?;
+    let closure =
+        super::focused_blocking::explain_in_roster(blocking.source(), &rows, blocking.read_complete(), roster)?;
     let mut limitations = vec![
         t!("view.maintenance_blocking.limit.separate"),
         t!("view.maintenance_blocking.limit.owner"),

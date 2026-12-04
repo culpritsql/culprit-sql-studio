@@ -9,7 +9,7 @@ pub fn tier_limit_info() -> CheckInfo {
         id: "tier-limit".into(),
         title: t!("check.tier_limit.info.title"),
         category: Category::Configuration,
-        engines: vec![Engine::Mssql],
+        engines: vec![culprit_core::engine_ids::MSSQL],
         requires: vec![],
         description: t!("check.tier_limit.info.description"),
     }
@@ -28,7 +28,7 @@ check!(
 pub(crate) fn tier_limit(snapshot: &Snapshot) -> Vec<Finding> {
     {
         let snapshot: &culprit_core::Snapshot = snapshot;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
             &TierLimitCheck,

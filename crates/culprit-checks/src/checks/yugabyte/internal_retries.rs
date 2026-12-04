@@ -12,7 +12,7 @@ pub fn internal_retries_info() -> CheckInfo {
         id: "internal-retries".into(),
         title: t!("check.internal_retries.info.title"),
         category: Category::Queries,
-        engines: vec![Engine::Yugabyte],
+        engines: vec![culprit_core::engine_ids::YUGABYTE],
         requires: vec![],
         description: t!("check.internal_retries.info.description"),
     }
@@ -28,7 +28,7 @@ pub struct RetriedStatement<'a> {
 }
 
 fn frequent_retries(snapshot: &Snapshot, access: culprit_core::EngineAccess) -> Vec<RetriedStatement<'_>> {
-    let native = culprit_core::native_spec(access.id());
+    let native = culprit_core::native_spec(access.resolved().expect("check access is admitted"));
     app_queries_in(snapshot, access)
         .filter_map(|query| {
             let (member, reasons) = native.query_retries(query)?;
@@ -111,7 +111,7 @@ mod tests {
                 docdb: Some(DocdbMetrics { retries: total, ..Default::default() }),
                 ..Default::default()
             });
-            let mut snapshot = crate::waits::snapshot_with(Engine::Yugabyte);
+            let mut snapshot = crate::waits::snapshot_with(culprit_core::engine_ids::YUGABYTE);
             snapshot.workload.as_mut().unwrap().queries = vec![query.clone()];
             assert_eq!(
                 !frequent_retries(&snapshot, crate::signals::test_access(&snapshot)).is_empty(),
@@ -121,7 +121,7 @@ mod tests {
             snapshot.workload.as_mut().unwrap().queries[0].native_identity = None;
             assert!(frequent_retries(&snapshot, crate::signals::test_access(&snapshot)).is_empty());
             snapshot.workload.as_mut().unwrap().queries = vec![query.clone()];
-            snapshot.server.engine = Engine::Postgres;
+            snapshot.server.engine = culprit_core::engine_ids::POSTGRES;
             assert!(frequent_retries(&snapshot, crate::signals::test_access(&snapshot)).is_empty());
         }
     }

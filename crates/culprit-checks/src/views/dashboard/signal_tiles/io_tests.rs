@@ -24,10 +24,10 @@ fn file(name: &str, kind: FileKind) -> FileIo {
 }
 
 fn report(files: Vec<FileIo>) -> Report {
-    let mut snapshot = crate::waits::snapshot_with(Engine::Mssql);
+    let mut snapshot = crate::waits::snapshot_with(culprit_core::engine_ids::MSSQL);
     snapshot.server.database = "shop".into();
     snapshot.bind_identity(culprit_core::DatabaseIdentity::server(
-        Engine::Mssql,
+        culprit_core::engine_ids::MSSQL,
         "shop",
         "fixture.invalid",
         1433,
@@ -35,7 +35,7 @@ fn report(files: Vec<FileIo>) -> Report {
     ));
     snapshot.pressure.get_or_insert_default().files = files;
     let mut report = {
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
@@ -49,8 +49,8 @@ fn coherent_physical_read_and_log_populations_keep_their_native_operation_labels
     let mut log = file("log", FileKind::Log);
     log.write_operation = Some(FileWriteOperation::Flush);
     let tile = storage(&report(vec![data, log]), {
-        let engine_id = culprit_core::Engine::Mssql;
-        let roster = culprit_core::Roster::new([engine_id]).unwrap();
+        let engine_id = culprit_core::engine_ids::MSSQL;
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
         let owner = roster.require(&engine_id).unwrap();
         owner.spec()
     });
@@ -76,8 +76,8 @@ fn unlike_replica_accounting_reset_scope_and_file_kind_do_not_form_one_dashboard
         }
         assert!(coherent_latency(&[first.clone(), second.clone()], false).is_none(), "{changed}");
         let tile = storage(&report(vec![first.clone(), second]), {
-            let engine_id = culprit_core::Engine::Mssql;
-            let roster = culprit_core::Roster::new([engine_id]).unwrap();
+            let engine_id = culprit_core::engine_ids::MSSQL;
+            let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
             let owner = roster.require(&engine_id).unwrap();
             owner.spec()
         });
@@ -94,8 +94,8 @@ fn one_log_flush_does_not_relabel_other_log_writes_as_flushes() {
     let mut second = file("log-b", FileKind::Log);
     second.write_operation = Some(FileWriteOperation::Flush);
     let tile = storage(&report(vec![first, second]), {
-        let engine_id = culprit_core::Engine::Mssql;
-        let roster = culprit_core::Roster::new([engine_id]).unwrap();
+        let engine_id = culprit_core::engine_ids::MSSQL;
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
         let owner = roster.require(&engine_id).unwrap();
         owner.spec()
     });
@@ -120,8 +120,8 @@ fn non_storage_timings_are_visible_with_native_accounting_and_without_disk_speed
         let mut row = file("native", kind);
         row.context = FileIoContext { read, write, replica_id: Some("native-replica".into()) };
         let tile = storage(&report(vec![row]), {
-            let engine_id = culprit_core::Engine::Mssql;
-            let roster = culprit_core::Roster::new([engine_id]).unwrap();
+            let engine_id = culprit_core::engine_ids::MSSQL;
+            let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
             let owner = roster.require(&engine_id).unwrap();
             owner.spec()
         });
@@ -148,8 +148,8 @@ fn coherent_quiet_log_files_use_native_total_time_and_zero_operation_rows_do_not
     idle.writes = 0.0;
     idle.write_ms = None;
     let tile = storage(&report(vec![first, second, idle]), {
-        let engine_id = culprit_core::Engine::Mssql;
-        let roster = culprit_core::Roster::new([engine_id]).unwrap();
+        let engine_id = culprit_core::engine_ids::MSSQL;
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
         let owner = roster.require(&engine_id).unwrap();
         owner.spec()
     });
@@ -164,8 +164,8 @@ fn governance_and_file_gauges_keep_the_dashboard_summary_concise_and_native_acco
     use culprit_core::telemetry::{FileSize, FileSizeLimit};
     let native = file("native-data", FileKind::Data);
     let before = storage(&report(vec![native.clone()]), {
-        let engine_id = culprit_core::Engine::Mssql;
-        let roster = culprit_core::Roster::new([engine_id]).unwrap();
+        let engine_id = culprit_core::engine_ids::MSSQL;
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
         let owner = roster.require(&engine_id).unwrap();
         owner.spec()
     });
@@ -175,8 +175,8 @@ fn governance_and_file_gauges_keep_the_dashboard_summary_concise_and_native_acco
     with_context.logical_size = Some(FileSize::Bytes { bytes: "0".into() });
     with_context.maximum_size = Some(FileSizeLimit::Unlimited);
     let after = storage(&report(vec![with_context.clone()]), {
-        let engine_id = culprit_core::Engine::Mssql;
-        let roster = culprit_core::Roster::new([engine_id]).unwrap();
+        let engine_id = culprit_core::engine_ids::MSSQL;
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
         let owner = roster.require(&engine_id).unwrap();
         owner.spec()
     });
@@ -193,8 +193,8 @@ fn governance_and_file_gauges_keep_the_dashboard_summary_concise_and_native_acco
     with_context.context.read = IoAccounting::PageServerResponse;
     with_context.context.write = IoAccounting::Simulated;
     let remote = storage(&report(vec![with_context]), {
-        let engine_id = culprit_core::Engine::Mssql;
-        let roster = culprit_core::Roster::new([engine_id]).unwrap();
+        let engine_id = culprit_core::engine_ids::MSSQL;
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
         let owner = roster.require(&engine_id).unwrap();
         owner.spec()
     });
@@ -205,10 +205,10 @@ fn governance_and_file_gauges_keep_the_dashboard_summary_concise_and_native_acco
 
 #[test]
 fn the_previous_io_fixture_is_refused_when_the_snapshot_keeps_its_old_database_identity() {
-    let mut snapshot = crate::waits::snapshot_with(Engine::Mssql);
+    let mut snapshot = crate::waits::snapshot_with(culprit_core::engine_ids::MSSQL);
     snapshot.server.database = "shop".into();
     snapshot.pressure.get_or_insert_default().files = vec![file("data", FileKind::Data)];
-    let roster = culprit_core::Roster::new([Engine::Mssql]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
     assert_eq!(
         culprit_core::ResolvedSnapshot::resolve(&snapshot, &roster).err(),
         Some(culprit_core::EngineRefusal::InvalidSource),

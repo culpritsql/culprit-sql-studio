@@ -27,7 +27,7 @@ fn rows<'a>(fixture: &'a Fixture, read: &CapturedReadRef) -> Vec<QueryStoreDefin
             let record = TelemetryRecord::QueryDefinition(definition.clone());
             let exported = {
                 let source: &culprit_core::telemetry::CollectionDescription = &fixture.definition_source;
-                let roster = culprit_core::Roster::new([source.target.engine()]).unwrap();
+                let roster = culprit_portable_roster::builtin_subset(&[source.target.engine()]).unwrap();
                 let owner = roster.require(&source.target.engine()).unwrap();
                 culprit_core::telemetry::ExportedRecord::new_in(source, &read.capture, record.clone(), owner)
             }
@@ -228,8 +228,8 @@ fn captured_origin_and_unicode_preview_use_the_existing_payload_and_character_li
         definition.monitoring_template_id =
             (origin == StatementOrigin::CulpritMonitoring).then(|| digest(b"original-capture-monitoring-template"));
         definition.sql = {
-            let engine_id = Engine::Mssql;
-            let roster = culprit_core::Roster::new([engine_id]).unwrap();
+            let engine_id = culprit_core::engine_ids::MSSQL;
+            let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
             let owner = roster.require(&engine_id).unwrap();
             culprit_core::telemetry::DefinitionPayload::sql_with_grammar(
                 &format!(

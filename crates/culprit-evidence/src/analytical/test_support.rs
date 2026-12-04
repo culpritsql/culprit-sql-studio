@@ -343,7 +343,7 @@ pub fn assert_operational_capture(
     source: &CollectionDescription,
     records: &[TelemetryRecord],
 ) {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     assert!(capture.is_read_complete(), "{:?}", capture.gaps());
     assert_eq!(capture.source(), source);
     assert_eq!(capture.records().len(), records.len());
@@ -371,11 +371,11 @@ fn assert_redacted_definition_payloads(record: &TelemetryRecord) {
 }
 
 pub fn fixture() -> (RangeManifest, ExportedRecord) {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let source = CollectionDescription {
         partition: culprit_core::telemetry::SourcePartition::Target,
         target: culprit_core::DatabaseIdentity::server(
-            culprit_core::Engine::Mssql,
+            culprit_core::engine_ids::MSSQL,
             "db",
             "fixture.invalid",
             1433,
@@ -454,7 +454,7 @@ pub fn fixture() -> (RangeManifest, ExportedRecord) {
 pub fn shared_resource(kind: SharedResourceKind, namespace: &str) -> (CollectionDescription, TelemetryRecord) {
     let (mut manifest, mut row) = fixture();
     manifest.source.target = CollectionTarget::Shared(SharedResourceIdentity {
-        engine: culprit_core::Engine::Postgres,
+        engine: culprit_core::engine_ids::POSTGRES,
         kind,
         namespace: NativeIdentity::new(namespace),
         native: NativeIdentity::new("resource"),
@@ -469,7 +469,7 @@ pub fn shared_resource(kind: SharedResourceKind, namespace: &str) -> (Collection
 pub fn pool_history() -> (CollectionDescription, TelemetryRecord) {
     let (mut source, mut record) = shared_resource(SharedResourceKind::Pool, "fixture-server");
     let CollectionTarget::Shared(resource) = &mut source.target else { unreachable!() };
-    resource.engine = culprit_core::Engine::Mssql;
+    resource.engine = culprit_core::engine_ids::MSSQL;
     source.source = culprit_core::source_id::POOL_RESOURCES.into();
     let SourceObservation::SampleHistory { header: SampleHistoryHeader::Retained(history), .. } =
         &mut source.observation
@@ -596,7 +596,7 @@ impl Recovery {
         sequence: u64,
     ) -> Result<Self> {
         let id = source.target.engine();
-        let roster = culprit_core::Roster::new([id]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&id)).unwrap();
         let owner = roster.require(&id).unwrap();
         Self::try_capture_in(destination, schema, source, records, sequence, owner)
     }
@@ -822,7 +822,7 @@ pub fn interval_queries(destination: &str, schema: &str) -> Recovery {
 pub fn cumulative_queries(destination: &str, schema: &str) -> Recovery {
     let (mut manifest, _) = fixture();
     let CollectionTarget::Database(database) = &mut manifest.source.target else { panic!("database fixture") };
-    database.engine = culprit_core::Engine::Postgres;
+    database.engine = culprit_core::engine_ids::POSTGRES;
     manifest.source.source = "statement-counters-fixture".into();
     manifest.source.observation = SourceObservation::plain_snapshot(StateSnapshotDescription {
         dataset: SnapshotDataset::StatementCounters,
@@ -929,7 +929,7 @@ pub fn query_compilation_evidence() -> (CollectionDescription, Vec<TelemetryReco
 
 /// Models a scan retaining its already-acquired exact definition, not a standalone counter reader fetching SQL.
 pub fn query_compilation_policy_evidence() -> (CollectionDescription, Vec<TelemetryRecord>) {
-    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
     let (source, mut records) = query_compilation_evidence();
     let TelemetryRecord::Operational(culprit_core::Observation {
         body:
@@ -946,7 +946,7 @@ pub fn query_compilation_policy_evidence() -> (CollectionDescription, Vec<Teleme
             "SELECT {} FROM dbo.orders WHERE token='private-compilation-value' OPTION (RECOMPILE)",
             vec!["[field]"; 300].join(", ")
         ),
-        roster.require(&culprit_core::Engine::Mssql).unwrap().grammar(),
+        roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
     );
     native.origin = StatementOrigin::Application;
     native.compilations = "12".into();
@@ -957,7 +957,7 @@ pub fn query_compilation_policy_evidence() -> (CollectionDescription, Vec<Teleme
 pub fn native_counter_sets() -> (CollectionDescription, Vec<TelemetryRecord>) {
     let (mut manifest, _) = fixture();
     manifest.source.target = CollectionTarget::Shared(SharedResourceIdentity {
-        engine: culprit_core::Engine::Mssql,
+        engine: culprit_core::engine_ids::MSSQL,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("fixture-lineage"),
         native: NativeIdentity::new("fixture-instance"),

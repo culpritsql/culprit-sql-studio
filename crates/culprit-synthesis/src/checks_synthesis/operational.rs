@@ -20,9 +20,6 @@ pub(super) fn findings(
         RetainedAccess::Admitted { roster, owner } => {
             crate::collected_evidence::analyze_operational_original_in(primary, catalogs, pipeline, roster, owner)?
         }
-        RetainedAccess::Legacy(_) => {
-            crate::collected_evidence::analyze_operational_original(primary, catalogs, pipeline)?
-        }
     };
     let mut evaluations = evaluation::Evaluations::new();
     evaluations.add_operational(&analysis, 0, catalogs.inputs(), engine.admitted_owner()?)?;

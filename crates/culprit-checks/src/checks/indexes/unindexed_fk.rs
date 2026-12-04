@@ -29,7 +29,7 @@ check!(
 pub(crate) fn unindexed_fk(snapshot: &Snapshot) -> Vec<Finding> {
     {
         let snapshot: &culprit_core::Snapshot = snapshot;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
             &UnindexedFkCheck,
@@ -1139,7 +1139,7 @@ fn pattern_finding(snapshot: &Snapshot, p: UnindexedPattern<'_>) -> Finding {
         ));
     }
     let mut fix = vec![t!("check.unindexed_fk.fix.pattern")];
-    if p.access.profile().online_index_ddl() == culprit_core::engines::OnlineIndexDdlKind::PostgresConcurrently {
+    if p.access.profile().online_index_ddl() == culprit_core::engines::OnlineIndexDdlKind::Concurrently {
         fix.push(t!("check.unindexed_fk.fix.pattern_postgres"));
     }
     let scripts: Vec<String> = p
@@ -1162,23 +1162,23 @@ fn pattern_finding(snapshot: &Snapshot, p: UnindexedPattern<'_>) -> Finding {
 #[cfg(test)]
 mod admitted_policy_tests {
     use super::*;
-    use culprit_core::{EngineAccess, builtin_roster};
+    use culprit_core::EngineAccess;
 
-    fn access(engine: Engine) -> EngineAccess {
-        EngineAccess::admitted(builtin_roster().require(&engine).unwrap())
+    fn access(engine: EngineId) -> EngineAccess {
+        EngineAccess::admitted(culprit_portable_roster::builtin_roster().require(&engine).unwrap())
     }
 
     #[test]
     fn large_key_checks_connection_and_hot_update_policy_from_admission() {
-        let mut snapshot = crate::waits::snapshot_with(Engine::Postgres);
+        let mut snapshot = crate::waits::snapshot_with(culprit_core::engine_ids::POSTGRES);
         let fk = snapshot.foreign_keys.iter().find(|fk| fk.ref_table == "orders").unwrap().clone();
         let parent = snapshot.tables.iter_mut().find(|table| table.name == "orders").unwrap();
         parent.updates = Some(100_000.0);
         parent.storage = Some(culprit_core::TableStorage { hot_updates: Some(5_000.0), ..Default::default() });
-        let roster = builtin_roster();
+        let roster = culprit_portable_roster::builtin_roster();
         let plans = culprit_core::CheckEngines::Admitted(&roster).plans();
-        let postgres = unindexed_key(&snapshot, &fk, 100_000.0, access(Engine::Postgres), plans);
-        let sqlite = unindexed_key(&snapshot, &fk, 100_000.0, access(Engine::Sqlite), plans);
+        let postgres = unindexed_key(&snapshot, &fk, 100_000.0, access(culprit_core::engine_ids::POSTGRES), plans);
+        let sqlite = unindexed_key(&snapshot, &fk, 100_000.0, access(culprit_core::engine_ids::SQLITE), plans);
         assert_eq!(postgres.parent_cold, Some((95_000.0, 0.05)));
         assert_eq!(sqlite.parent_cold, None);
         assert!(!postgres.sqlite);
@@ -1187,31 +1187,31 @@ mod admitted_policy_tests {
 
     #[test]
     fn large_key_query_lookup_uses_the_admitted_grammar() {
-        let mut snapshot = crate::waits::snapshot_with(Engine::Mssql);
-        let mut fk = crate::waits::snapshot_with(Engine::Postgres).foreign_keys.remove(0);
+        let mut snapshot = crate::waits::snapshot_with(culprit_core::engine_ids::MSSQL);
+        let mut fk = crate::waits::snapshot_with(culprit_core::engine_ids::POSTGRES).foreign_keys.remove(0);
         fk.table = "orders".into();
         fk.columns = vec!["customer_id".into()];
         let query = &mut snapshot.workload.as_mut().unwrap().queries[0];
         query.text = "SELECT * FROM “orders” WHERE customer_id = 1".into();
         query.plan = None;
         snapshot.workload.as_mut().unwrap().queries.truncate(1);
-        let roster = builtin_roster();
+        let roster = culprit_portable_roster::builtin_roster();
         let plans = culprit_core::CheckEngines::Admitted(&roster).plans();
-        assert_eq!(through_foreign_key_in(&snapshot, &fk, access(Engine::Mssql), plans).len(), 1);
-        assert!(through_foreign_key_in(&snapshot, &fk, access(Engine::Clickhouse), plans).is_empty());
+        assert_eq!(through_foreign_key_in(&snapshot, &fk, access(culprit_core::engine_ids::MSSQL), plans).len(), 1);
+        assert!(through_foreign_key_in(&snapshot, &fk, access(culprit_core::engine_ids::CLICKHOUSE), plans).is_empty());
     }
 
     #[test]
     fn large_key_verification_uses_the_admitted_index_name_and_explain_style() {
-        let snapshot = crate::waits::snapshot_with(Engine::Mssql);
-        let mut fk = crate::waits::snapshot_with(Engine::Postgres).foreign_keys.remove(0);
+        let snapshot = crate::waits::snapshot_with(culprit_core::engine_ids::MSSQL);
+        let mut fk = crate::waits::snapshot_with(culprit_core::engine_ids::POSTGRES).foreign_keys.remove(0);
         fk.table = "Orders".into();
         fk.columns = vec!["CustomerId".into()];
         let slowed = [&snapshot.queries()[0]];
         let (mssql, sqlite) = culprit_core::i18n::scope("en", || {
             (
-                fk_verify(&snapshot, &fk, &slowed, access(Engine::Mssql).profile()),
-                fk_verify(&snapshot, &fk, &slowed, access(Engine::Sqlite).profile()),
+                fk_verify(&snapshot, &fk, &slowed, access(culprit_core::engine_ids::MSSQL).profile()),
+                fk_verify(&snapshot, &fk, &slowed, access(culprit_core::engine_ids::SQLITE).profile()),
             )
         });
         assert!(mssql[0].contains("IX_Orders_CustomerId"), "{}", mssql[0]);
@@ -1221,12 +1221,12 @@ mod admitted_policy_tests {
 
     #[test]
     fn small_key_pattern_uses_the_admitted_caveat_and_online_build_advice() {
-        let snapshot = crate::waits::snapshot_with(Engine::Postgres);
+        let snapshot = crate::waits::snapshot_with(culprit_core::engine_ids::POSTGRES);
         let small: Vec<_> = snapshot.foreign_keys.iter().map(|fk| (fk, Some(100.0))).collect();
         let (postgres, sqlite) = culprit_core::i18n::scope("en", || {
             let finding =
                 |engine| pattern_finding(&snapshot, unindexed_fk_pattern(&snapshot, &small, access(engine)).unwrap());
-            (finding(Engine::Postgres), finding(Engine::Sqlite))
+            (finding(culprit_core::engine_ids::POSTGRES), finding(culprit_core::engine_ids::SQLITE))
         });
         let caveat = t!("check.unindexed_fk.caveat.sqlite_keys");
         assert!(!postgres.caveats.contains(&caveat));

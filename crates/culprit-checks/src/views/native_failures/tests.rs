@@ -203,8 +203,8 @@ fn native_attention_and_intercepted_informational_errors_never_turn_into_timeout
         database: None,
         client: None,
         statement: {
-            let engine_id = culprit_core::Engine::Mssql;
-            let roster = culprit_core::Roster::new([engine_id]).unwrap();
+            let engine_id = culprit_core::engine_ids::MSSQL;
+            let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
             let owner = roster.require(&engine_id).unwrap();
             culprit_core::telemetry::DefinitionPayload::sql_with_grammar(
                 "SELECT 'message-says-timeout'",

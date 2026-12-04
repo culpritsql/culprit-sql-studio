@@ -98,7 +98,7 @@ fn from_history(
     records: Vec<TelemetryRecord>,
     partial: bool,
 ) -> (CollectionDescription, DerivedDiagnosis) {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let record = records.into_iter().find(|row| matches!(row, TelemetryRecord::Operational(_))).unwrap();
     let TelemetryRecord::Operational(original) = &record else { unreachable!() };
     let culprit_core::ObservationBody::DiagnosticRevision(revision) = &original.body else { unreachable!() };
@@ -346,7 +346,7 @@ pub fn assert_derived_capture(
     source: &CollectionDescription,
     records: &[TelemetryRecord],
 ) {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let SourceObservation::DerivedDiagnosis(expected) = &source.observation else { panic!("Gold source only") };
     assert!(capture.is_read_complete(), "{:?}", capture.gaps());
     assert_eq!(capture.source(), source);

@@ -1,11 +1,17 @@
 use super::*;
-use culprit_core::{DatabaseIdentity, Engine, ErrorCode, MeasurementScope, ResetMarker, SourceState, telemetry::*};
+use culprit_core::{DatabaseIdentity, ErrorCode, MeasurementScope, ResetMarker, SourceState, telemetry::*};
 
 fn snapshot() -> Box<Snapshot> {
     let mut snapshot: Box<Snapshot> =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mysql-demo.json")))
             .unwrap();
-    let database = DatabaseIdentity::server(Engine::Mysql, &snapshot.server.database, "fixture.invalid", 3306, None);
+    let database = DatabaseIdentity::server(
+        culprit_core::engine_ids::MYSQL,
+        &snapshot.server.database,
+        "fixture.invalid",
+        3306,
+        None,
+    );
     snapshot.bind_identity(database.clone());
     let sample = StatementCounterSample {
         member: None,
@@ -53,8 +59,8 @@ fn snapshot() -> Box<Snapshot> {
 #[test]
 fn the_scan_report_reuses_the_exact_shared_counter_view_without_adding_an_error_diagnosis() {
     let snapshot = snapshot();
-    let roster = culprit_core::Roster::new([Engine::Mysql]).unwrap();
-    let owner = roster.require(&Engine::Mysql).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MYSQL]).unwrap();
+    let owner = roster.require(&culprit_core::engine_ids::MYSQL).unwrap();
     let expected = crate::statement_work::explain_in(
         snapshot.statement_work().unwrap(),
         true,
@@ -88,10 +94,16 @@ fn another_engine_database_or_endpoint_cannot_supply_this_scans_counter_report()
         let context = snapshot.statement_work_mut().unwrap().context.as_mut().unwrap();
         let CollectionTarget::Database(database) = &mut context.target else { panic!() };
         match change {
-            "engine" => database.engine = Engine::Postgres,
+            "engine" => database.engine = culprit_core::engine_ids::POSTGRES,
             "database" => database.database = "another_database".into(),
             "endpoint" => {
-                *database = DatabaseIdentity::server(Engine::Mysql, &database_name, "another.invalid", 3306, None)
+                *database = DatabaseIdentity::server(
+                    culprit_core::engine_ids::MYSQL,
+                    &database_name,
+                    "another.invalid",
+                    3306,
+                    None,
+                )
             }
             _ => database.incarnation = Some("another-incarnation".into()),
         }

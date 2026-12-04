@@ -2,7 +2,7 @@ use super::*;
 
 #[tokio::test]
 async fn tuning_fact_decoder_restores_exact_scopes_definitions_counts_and_unavailable_bodies() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let catalog = LogicalCatalog::new().unwrap();
     for (_, source, records) in test_support::tuning_evidence_cases() {
         let recovery =
@@ -43,7 +43,7 @@ async fn tuning_fact_decoder_restores_exact_scopes_definitions_counts_and_unavai
 
 #[tokio::test]
 async fn tuning_payload_previews_require_recovery_and_conflicting_payload_pointers_are_rejected() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let catalog = LogicalCatalog::new().unwrap();
     let (source, records) = test_support::tuning_evidence(test_support::TuningCase::LargeDefinition);
     let recovery = test_support::Recovery::capture("fixture:test", catalog.digest(), source, records.clone(), 180_001);

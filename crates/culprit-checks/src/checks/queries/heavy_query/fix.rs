@@ -92,7 +92,7 @@ pub(super) enum KindAdvice {
 /// ([`verify_line`]).
 pub(super) fn heavy_remedy<'a>(
     snapshot: &Snapshot,
-    (engine, plans): (Option<culprit_core::EngineAccess>, Option<culprit_core::CheckPlans<'_>>),
+    (engine, plans): (culprit_core::EngineAccess, Option<culprit_core::CheckPlans<'_>>),
     hot: Option<(PlanInput<'a>, &'a PlanNode)>,
     per_day_runs: Option<f64>,
     q: &QueryStat,
@@ -105,13 +105,13 @@ pub(super) fn heavy_remedy<'a>(
     }
     if let Some((input, node)) = hot {
         let plan = input.wire();
-        if let Some(step) = scan_step(snapshot, engine, plans, plan, node, q, kind) {
+        if let Some(step) = scan_step(snapshot, Some(engine), plans, plan, node, q, kind) {
             return (Remedy::ScanStep(step), Shows::CheaperRuns);
         }
         // A covering index or a sorted index only where the plan's own rule says the step is worth it: covering a
         // seek that finds a row or two copies the selected columns into the index for nothing.
         if culprit_plans::insights::has_insight_in(input, "key-lookups", node)
-            && let Some(i) = crate::views::plan_advice::catalog_insights_in(snapshot, q, input, engine)
+            && let Some(i) = crate::views::plan_advice::catalog_insights_in(snapshot, q, input, Some(engine))
                 .into_iter()
                 .find(|i| i.rule == "key-lookups" && i.nodes.contains(&node.id))
         {
@@ -147,7 +147,7 @@ pub(super) fn heavy_remedy<'a>(
         return (fewer_runs(snapshot, q, kind, engine, plan, false), Shows::FewerRuns);
     }
     let remedy = match kind {
-        StatementKind::Write => match super::super::chatty_query::counter_advice(snapshot, q, engine) {
+        StatementKind::Write => match super::super::chatty_query::counter_advice(snapshot, q, Some(engine)) {
             Some(advice) => Remedy::Counter(advice),
             None => Remedy::PerKind(KindAdvice::Write),
         },
@@ -307,12 +307,12 @@ fn fewer_runs<'a>(
     snapshot: &Snapshot,
     q: &QueryStat,
     kind: StatementKind,
-    engine: Option<culprit_core::EngineAccess>,
+    engine: culprit_core::EngineAccess,
     plan: Option<&Plan>,
     cheap_plan: bool,
 ) -> Remedy<'a> {
     let lever = match kind {
-        StatementKind::Write => match super::super::chatty_query::counter_advice(snapshot, q, engine) {
+        StatementKind::Write => match super::super::chatty_query::counter_advice(snapshot, q, Some(engine)) {
             Some(advice) => return Remedy::Counter(advice),
             None => RunsLever::Write(write_lever(snapshot, q, engine, plan)),
         },
@@ -550,11 +550,10 @@ fn rows_a_run_shown(rows: f64) -> f64 {
 fn write_lever(
     snapshot: &Snapshot,
     q: &QueryStat,
-    access: Option<culprit_core::EngineAccess>,
+    access: culprit_core::EngineAccess,
     plan: Option<&Plan>,
 ) -> WriteLever {
     let verb = WriteVerb::of(q);
-    let access = access.unwrap_or_else(|| crate::compatibility_access(snapshot.server.engine));
     let grammar = || access.grammar();
     let targets = crate::support::write_targets_with(q, plan, grammar);
     let table = targets.into_iter().find_map(|o| snapshot.tables.iter().find(|t| names_table(&o, &t.schema, &t.name)));

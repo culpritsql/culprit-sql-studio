@@ -2,7 +2,7 @@ use super::*;
 
 #[tokio::test]
 async fn managed_instance_interval_projection_keeps_exact_totals_and_authenticated_original_clock() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let catalog = LogicalCatalog::new().unwrap();
     let (source, records) = test_support::managed_instance_resource_evidence();
     let recovery =

@@ -105,7 +105,7 @@ pub(super) fn check_alter_table(
         check_alter_table_action(&scope, clause_tokens, clause_upper, findings);
     }
     let adds_fk = upper.windows(2).any(|w| w == ["FOREIGN", "KEY"]);
-    if ctx.profile.online_index_ddl() == OnlineIndexDdlKind::MysqlInplaceLockNone
+    if ctx.profile.online_index_ddl() == OnlineIndexDdlKind::InplaceLockNone
         && is_large_table(table)
         && !has_mysql_online_ddl(&upper)
         && !adds_fk
@@ -740,7 +740,7 @@ fn check_foreign_key_addition(
             name = &child_table.name
         );
         let spec = scope.ctx.profile;
-        let pg_in_tx = ctx.in_transaction && spec.online_index_ddl() == OnlineIndexDdlKind::PostgresConcurrently;
+        let pg_in_tx = ctx.in_transaction && spec.online_index_ddl() == OnlineIndexDdlKind::Concurrently;
         f.fix = Some(Fix {
             summary: t!("view.sql_lint.unindexed_fk.fix", table = &child_qual, columns = &cols_label),
             sql: scope.edit.filter(|_| !pg_in_tx).and_then(|edit| {

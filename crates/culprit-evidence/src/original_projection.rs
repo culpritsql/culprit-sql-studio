@@ -16,7 +16,7 @@ struct OriginalRowOwners<'a> {
 
 impl OriginalRowOwners<'_> {
     fn admission_owner(&self) -> Option<EngineId> {
-        Some(self.engine)
+        Some(self.engine.clone())
     }
 }
 
@@ -44,7 +44,7 @@ impl OriginalOwners {
         self.inspect(source)?;
         let engine = source.target.engine();
         for row in rows {
-            self.inspect(&OriginalRowOwners { engine, record: &row.record })?;
+            self.inspect(&OriginalRowOwners { engine: engine.clone(), record: &row.record })?;
         }
         Ok(())
     }
@@ -52,7 +52,7 @@ impl OriginalOwners {
     fn inspect(&mut self, value: &impl EngineOwners<EngineId>) -> Result<()> {
         OwnerVisitor::walk(value, &mut |id| {
             if !self.0.contains(id) {
-                self.0.push(*id);
+                self.0.push(id.clone());
             }
             true
         })
@@ -84,7 +84,7 @@ pub fn validate_native_records<'a>(
     let mut foreign = false;
     for row in rows {
         row.record.validate_retained_native_row(source).map_err(|_| locate_error!(invalid()))?;
-        let value = OriginalRowOwners { engine, record: &row.record };
+        let value = OriginalRowOwners { engine: engine.clone(), record: &row.record };
         OwnerVisitor::walk(&value, &mut |id| {
             foreign |= *id != engine;
             true
@@ -261,14 +261,14 @@ fn invalid() -> culprit_core::Error {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_core::{Engine, OwnerWalkResult};
+    use culprit_core::OwnerWalkResult;
 
     struct NestedRow(u16);
 
     impl EngineOwners<EngineId> for NestedRow {
         fn visit_engine_owners(&self, visitor: &mut OwnerVisitor<'_, EngineId>) -> OwnerWalkResult {
             if self.0 == 0 {
-                visitor.claim(&Engine::Mssql)
+                visitor.claim(&culprit_core::engine_ids::MSSQL)
             } else {
                 visitor.descend(|visitor| Self(self.0 - 1).visit_engine_owners(visitor))
             }
@@ -277,7 +277,10 @@ mod tests {
 
     #[test]
     fn a_later_structural_owner_walk_failure_precedes_roster_membership() {
-        for roster in [culprit_core::builtin_roster(), Roster::new([Engine::Sqlite]).unwrap()] {
+        for roster in [
+            culprit_portable_roster::builtin_roster(),
+            culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap(),
+        ] {
             let mut owners = OriginalOwners::default();
             let result = owners
                 .inspect(&NestedRow(0))

@@ -13,7 +13,13 @@ fn snapshot(total: u64, used: u64) -> Snapshot {
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();
     snapshot.server.database = "sample".into();
-    let identity = culprit_core::DatabaseIdentity::server(Engine::Mssql, "sample", "fixture.invalid", 1433, None);
+    let identity = culprit_core::DatabaseIdentity::server(
+        culprit_core::engine_ids::MSSQL,
+        "sample",
+        "fixture.invalid",
+        1433,
+        None,
+    );
     snapshot.bind_identity(identity.clone());
     snapshot.sources.clear();
     snapshot.observations.clear();
@@ -100,7 +106,7 @@ fn missing_foreign_or_conflicting_originals_are_explicit_gaps_and_cannot_reuse_c
         }
         assert!(full_spaces(&snapshot).is_empty(), "{change}");
         let report = {
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
@@ -122,7 +128,7 @@ fn the_previous_storage_fixture_is_refused_when_the_snapshot_keeps_its_old_datab
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();
     snapshot.identity = original.identity;
-    let roster = culprit_core::Roster::new([Engine::Mssql]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
     assert_eq!(
         culprit_core::ResolvedSnapshot::resolve(&snapshot, &roster).err(),
         Some(culprit_core::EngineRefusal::InvalidSource),

@@ -28,7 +28,7 @@ pub fn postgres_copy_evidence_cases() -> Vec<(CollectionDescription, Vec<Telemet
 }
 
 fn evidence(case: CopyCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let sql = if matches!(case, CopyCase::LongSql) {
         format!(
             "COPY (SELECT {} FROM orders) TO STDOUT",
@@ -39,9 +39,10 @@ fn evidence(case: CopyCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
     };
     let (mut source, mut original) = super::original(Case::Matched, &sql);
     source.target =
-        culprit_core::DatabaseIdentity::server(Engine::Postgres, "db", "fixture.invalid", 5432, None).into();
+        culprit_core::DatabaseIdentity::server(culprit_core::engine_ids::POSTGRES, "db", "fixture.invalid", 5432, None)
+            .into();
     let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut source.partition else { panic!() };
-    member.engine = Engine::Postgres;
+    member.engine = culprit_core::engine_ids::POSTGRES;
     member.namespace = NativeIdentity::new("pg-native-test-namespace");
     member.native = NativeIdentity::new("pg-native-test-member");
     if matches!(case, CopyCase::LogicalOriginal) {
@@ -67,8 +68,10 @@ fn evidence(case: CopyCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
         &original.key.session.generation,
         &original.key.request.as_ref().unwrap().generation,
     ));
-    original.statement =
-        DefinitionPayload::sql_with_grammar(&sql, roster.require(&Engine::Postgres).unwrap().grammar());
+    original.statement = DefinitionPayload::sql_with_grammar(
+        &sql,
+        roster.require(&culprit_core::engine_ids::POSTGRES).unwrap().grammar(),
+    );
     let focus = focus_from_original(source, original);
     let binding = match case {
         CopyCase::LogicalOriginal => FocusedRequestBinding::UnverifiedOriginalScope,
@@ -88,7 +91,10 @@ fn evidence(case: CopyCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
             database: "db".into(),
             scope: ActivityScopeBasis::SessionDatabase,
             statement_identity: focus.statement_identity.clone(),
-            statement: DefinitionPayload::sql_with_grammar(&sql, roster.require(&Engine::Postgres).unwrap().grammar()),
+            statement: DefinitionPayload::sql_with_grammar(
+                &sql,
+                roster.require(&culprit_core::engine_ids::POSTGRES).unwrap().grammar(),
+            ),
             progress: Box::new(PostgresCopyProgress {
                 database_oid: "16384".into(),
                 relation_oid: "0".into(),
@@ -120,7 +126,7 @@ fn evidence(case: CopyCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
         let (actual, _) = super::original(Case::Matched, &sql);
         partition = actual.partition;
         let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut partition else { panic!() };
-        member.engine = Engine::Postgres;
+        member.engine = culprit_core::engine_ids::POSTGRES;
         member.namespace = NativeIdentity::new("pg-native-test-namespace");
         member.native = NativeIdentity::new("pg-native-test-member");
     }

@@ -10,7 +10,7 @@ pub fn compilation_policy_info() -> CheckInfo {
         id: "compilation-policy".into(),
         title: t!("check.compilation_policy.info.title"),
         category: Category::Queries,
-        engines: vec![Engine::Mssql],
+        engines: vec![culprit_core::engine_ids::MSSQL],
         requires: vec![],
         description: t!("check.compilation_policy.info.description"),
     }
@@ -18,7 +18,7 @@ pub fn compilation_policy_info() -> CheckInfo {
 
 check!(
     CompilationPolicyCheck: compilation_policy_info,
-    decide = recorded_recompilations,
+    decide = recorded_recompilations, policy = admitted,
     render = compilation_policy_finding,
     case<'s> = RecordedRecompilation<'s>,
     evidence = &[Evidence::Source(source_id::QUERY_COMPILATION), Evidence::Incomplete(key!("evidence.compilation_policy_historical"))],
@@ -32,9 +32,9 @@ pub struct RecordedRecompilation<'s> {
     query: Option<&'s QueryStat>,
 }
 
-fn recorded_recompilations(snapshot: &Snapshot) -> Vec<RecordedRecompilation<'_>> {
+fn recorded_recompilations(snapshot: &Snapshot, access: culprit_core::EngineAccess) -> Vec<RecordedRecompilation<'_>> {
     let Some(compilation::CapturedCompilations { read, source, cases }) =
-        compilation::CapturedCompilations::from_snapshot(snapshot)
+        compilation::CapturedCompilations::from_snapshot(snapshot, access)
     else {
         return Vec::new();
     };

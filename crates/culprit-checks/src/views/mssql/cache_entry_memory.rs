@@ -69,7 +69,7 @@ fn validate<'a>(
 ) -> Result<Vec<Entry<'a>>> {
     if !context.is_valid()
         || !matches!(context.target, CollectionTarget::Database(_))
-        || context.target.engine() != culprit_core::Engine::Mssql
+        || context.target.engine() != culprit_core::engine_ids::MSSQL
         || !matches!(context.partition, SourcePartition::InstanceLocal { .. })
         || observations.len() > MAX_CACHE_ENTRY_STATEMENTS
         || !source_coverage::consistent_source(source, observations.iter().map(|row| row.source.as_str()))

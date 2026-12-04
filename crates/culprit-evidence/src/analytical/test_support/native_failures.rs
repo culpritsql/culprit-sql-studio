@@ -27,14 +27,14 @@ fn mysql() -> (CollectionDescription, Vec<TelemetryRecord>) {
             )
         })
         .collect();
-    capture(culprit_core::Engine::Mysql, "native-error-buffer", rows, true)
+    capture(culprit_core::engine_ids::MYSQL, "native-error-buffer", rows, true)
 }
 
 fn postgres() -> (CollectionDescription, Vec<TelemetryRecord>) {
-    let roster = culprit_core::Roster::new([culprit_core::Engine::Postgres]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::POSTGRES]).unwrap();
     let statement = DefinitionPayload::sql_with_grammar(
         "UPDATE app.items SET payload='private-pg-log-canary' WHERE item_id=9264",
-        roster.require(&culprit_core::Engine::Postgres).unwrap().grammar(),
+        roster.require(&culprit_core::engine_ids::POSTGRES).unwrap().grammar(),
     );
     let allocation = PostgresLogFailureObservation {
         position: 0,
@@ -97,7 +97,7 @@ fn postgres() -> (CollectionDescription, Vec<TelemetryRecord>) {
     });
     assert!(deadlock.is_valid());
     capture(
-        culprit_core::Engine::Postgres,
+        culprit_core::engine_ids::POSTGRES,
         "native-structured-feed",
         vec![
             (
@@ -118,7 +118,7 @@ fn postgres() -> (CollectionDescription, Vec<TelemetryRecord>) {
 }
 
 fn capture(
-    engine: culprit_core::Engine,
+    engine: culprit_core::EngineId,
     native_source: &str,
     native: Vec<(String, culprit_core::ObservationBody)>,
     complete_scope: bool,
@@ -146,7 +146,7 @@ fn capture(
 }
 
 fn mssql() -> (CollectionDescription, Vec<TelemetryRecord>) {
-    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
     let mut attention = MssqlExtendedEventObservation {
         position: 0,
         kind: MssqlExtendedEventKind::Attention { native_duration: Some("9007199254740993".into()) },
@@ -161,7 +161,7 @@ fn mssql() -> (CollectionDescription, Vec<TelemetryRecord>) {
         client: Some(ActivityClient { application: Some("native-client-label".into()), user: None, host: None }),
         statement: DefinitionPayload::sql_with_grammar(
             "SELECT 'private-xe-canary' WHERE 1=42",
-            roster.require(&culprit_core::Engine::Mssql).unwrap().grammar(),
+            roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
         ),
     };
     assert!(attention.is_valid());
@@ -188,5 +188,5 @@ fn mssql() -> (CollectionDescription, Vec<TelemetryRecord>) {
     attention.position = 2;
     attention.kind = MssqlExtendedEventKind::DeadlockReport { graphs: 1 };
     rows.push(wrap(attention));
-    capture(culprit_core::Engine::Mssql, "retained-event-format-corpus", rows, false)
+    capture(culprit_core::engine_ids::MSSQL, "retained-event-format-corpus", rows, false)
 }

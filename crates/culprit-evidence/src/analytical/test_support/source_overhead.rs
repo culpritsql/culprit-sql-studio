@@ -1,15 +1,15 @@
 //! Synthetic source-task accounting for metadata replay; no SQL is sent or native cost qualified.
-use culprit_core::{
-    Engine,
-    telemetry::{CollectionStop, ReadMetricsRecorder, ReadProgress, ReadTaskOutcome, ReadWorkMetrics, digest},
+use culprit_core::telemetry::{
+    CollectionStop, ReadMetricsRecorder, ReadProgress, ReadTaskOutcome, ReadWorkMetrics, digest,
 };
 use std::{sync::atomic::Ordering, time::Duration};
 
 pub const SOURCE_OVERHEAD_QUERY_COUNT: u32 = 100;
 
 pub fn source_overhead_read_metrics() -> ReadWorkMetrics {
-    let recorder =
-        ReadMetricsRecorder::with_grammar(culprit_core::builtin_roster().require(&Engine::Postgres).unwrap().grammar());
+    let recorder = ReadMetricsRecorder::with_grammar(
+        culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::POSTGRES).unwrap().grammar(),
+    );
     let progress = ReadProgress::default();
     progress.rows.store(u64::MAX, Ordering::Relaxed);
     progress.bytes.store(9_007_199_254_740_993, Ordering::Relaxed);
@@ -31,7 +31,7 @@ pub fn native_source_overhead_read_metrics() -> ReadWorkMetrics {
     let mut metrics = source_overhead_read_metrics();
     let context = NativeReadContext {
         target: DatabaseIdentity::server(
-            Engine::Mssql,
+            culprit_core::engine_ids::MSSQL,
             "native-cost-reader-db-canary",
             "native-cost-reader-host-canary.invalid",
             1433,
@@ -40,7 +40,7 @@ pub fn native_source_overhead_read_metrics() -> ReadWorkMetrics {
         .into(),
         partition: SourcePartition::InstanceLocal {
             member: Some(SharedResourceIdentity {
-                engine: Engine::Mssql,
+                engine: culprit_core::engine_ids::MSSQL,
                 kind: SharedResourceKind::Instance,
                 namespace: NativeIdentity::new("native-cost-reader-machine-canary"),
                 native: NativeIdentity::new("native-cost-reader-instance-canary"),

@@ -1,6 +1,6 @@
 use super::*;
 use crate::views::maintenance::tests as native;
-use culprit_core::{Engine, MaintenanceDirection, MeasurementScope};
+use culprit_core::{MaintenanceDirection, MeasurementScope};
 
 pub(crate) fn evidence(qualified_original: bool) -> (CollectionDescription, Vec<ActivityObservation>) {
     let mut owner = native::current("43", "VACUUM orders");
@@ -9,8 +9,8 @@ pub(crate) fn evidence(qualified_original: bool) -> (CollectionDescription, Vec<
         row.scope = ActivityScopeBasis::SessionDatabase;
         row.statement = match &row.statement {
             DefinitionPayload::Available { text, .. } => {
-                let engine_id = Engine::Postgres;
-                let roster = culprit_core::Roster::new([engine_id]).unwrap();
+                let engine_id = culprit_core::engine_ids::POSTGRES;
+                let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
                 let owner = roster.require(&engine_id).unwrap();
                 culprit_core::telemetry::DefinitionPayload::sql_with_grammar(text, owner.grammar())
             }
@@ -19,10 +19,11 @@ pub(crate) fn evidence(qualified_original: bool) -> (CollectionDescription, Vec<
     }
     let mut source = native::frame(1);
     source.target =
-        culprit_core::DatabaseIdentity::server(Engine::Postgres, "db", "fixture.invalid", 5432, None).into();
+        culprit_core::DatabaseIdentity::server(culprit_core::engine_ids::POSTGRES, "db", "fixture.invalid", 5432, None)
+            .into();
     let partition = SourcePartition::InstanceLocal {
         member: Some(SharedResourceIdentity {
-            engine: Engine::Postgres,
+            engine: culprit_core::engine_ids::POSTGRES,
             kind: SharedResourceKind::Instance,
             namespace: NativeIdentity::new("observed-instance-lineage"),
             native: NativeIdentity::new("observed-native-member"),
@@ -44,7 +45,7 @@ pub(crate) fn evidence(qualified_original: bool) -> (CollectionDescription, Vec<
     assert!(waiter.is_valid(), "original fixture request: {waiter:?}");
     let exported = {
         let source: &culprit_core::telemetry::CollectionDescription = &source;
-        let roster = culprit_core::Roster::new([source.target.engine()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[source.target.engine()]).unwrap();
         let owner = roster.require(&source.target.engine()).unwrap();
         culprit_core::telemetry::ExportedRecord::new_in(source, &capture, waiter.clone().into(), owner)
     }
@@ -53,7 +54,7 @@ pub(crate) fn evidence(qualified_original: bool) -> (CollectionDescription, Vec<
     assert_eq!(
         {
             let source: &culprit_core::telemetry::CollectionDescription = &source;
-            let roster = culprit_core::Roster::new([source.target.engine()]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[source.target.engine()]).unwrap();
             let owner = roster.require(&source.target.engine()).unwrap();
             culprit_core::telemetry::ExportedRecord::new_in(source, &capture, exported.record.clone(), owner)
         }
@@ -111,10 +112,11 @@ pub(crate) fn evidence(qualified_original: bool) -> (CollectionDescription, Vec<
 }
 
 fn report(source: &CollectionDescription, rows: &[ActivityObservation], complete: bool) -> BlockingReport {
-    explain(
+    explain_in_roster(
         source,
         &rows.iter().map(|observation| ActivityFrameRow { observation, reference: None }).collect::<Vec<_>>(),
         complete,
+        &culprit_portable_roster::builtin_roster(),
     )
     .unwrap()
 }
@@ -261,8 +263,8 @@ mod mysql_metadata_context;
 fn a_wrong_owner_refuses_before_relationship_projection() {
     let (source, rows) = evidence(true);
     let rows = rows.iter().map(|observation| ActivityFrameRow { observation, reference: None }).collect::<Vec<_>>();
-    let roster = Roster::new([Engine::Sqlite]).unwrap();
-    let wrong = roster.require(&Engine::Sqlite).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap();
+    let wrong = roster.require(&culprit_core::engine_ids::SQLITE).unwrap();
     let result = explain_with(
         &source,
         &rows,
@@ -281,18 +283,18 @@ fn a_wrong_owner_refuses_before_relationship_projection() {
 #[test]
 fn malformed_focused_membership_refuses_before_an_excluded_owner() {
     let (source, mut rows) = evidence(true);
-    let roster = Roster::new([Engine::Sqlite]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap();
     let valid = rows.iter().map(|observation| ActivityFrameRow { observation, reference: None }).collect::<Vec<_>>();
     let excluded = explain_in_roster(&source, &valid, true, &roster).unwrap_err();
     assert_eq!(
         serde_json::to_value(excluded).unwrap(),
-        serde_json::to_value(roster.require(&Engine::Postgres).unwrap_err()).unwrap()
+        serde_json::to_value(roster.require(&culprit_core::engine_ids::POSTGRES).unwrap_err()).unwrap()
     );
 
     rows[0].statement_identity = Some(NativeIdentity::new("different-statement"));
     let malformed =
         rows.iter().map(|observation| ActivityFrameRow { observation, reference: None }).collect::<Vec<_>>();
-    let saved = explain(&source, &malformed, true).unwrap_err();
+    let saved = explain_in_roster(&source, &malformed, true, &culprit_portable_roster::builtin_roster()).unwrap_err();
     let admitted = explain_in_roster(&source, &malformed, true, &roster).unwrap_err();
     assert_eq!(saved.message, CollectionStop::InvalidPage.error().message);
     assert_eq!(serde_json::to_value(admitted).unwrap(), serde_json::to_value(saved).unwrap());

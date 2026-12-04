@@ -17,7 +17,7 @@ fn finish(
     source: CollectionDescription,
     mut rows: Vec<TelemetryRecord>,
 ) -> ExecutionProfileFixture {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let retained = SourceReadFocus::from_followup_input(
         SourceReadQuestion::Mssql(MssqlQuestion::RelationalInputContext),
         &fixture.episode,

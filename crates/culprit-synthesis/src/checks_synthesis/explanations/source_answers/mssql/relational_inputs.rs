@@ -31,19 +31,13 @@ pub fn append(
     if native.relational_input_proof.as_ref() != input_proof.as_deref() {
         return Err(locate_error!(invalid()));
     }
-    let entry = match roster {
-        Some(roster) => crate::collected_resources::explain_cached_plan_original_in(
-            original.source(),
-            SnapshotDataset::RetainedPlans,
-            definition,
-            roster,
-        )?,
-        None => crate::collected_resources::explain_cached_plan_original(
-            original.source(),
-            SnapshotDataset::RetainedPlans,
-            definition,
-        )?,
-    };
+    let roster = roster.ok_or(EngineRefusal::InvalidSource)?;
+    let entry = crate::collected_resources::explain_cached_plan_original_in(
+        original.source(),
+        SnapshotDataset::RetainedPlans,
+        definition,
+        roster,
+    )?;
     for limitation in entry.limitations {
         push_once(&mut explanation.limitations, limitation.explanation);
     }

@@ -24,15 +24,13 @@ impl<'a> FindingRows<'a> {
 
     pub fn admit_from_snapshot(
         &mut self,
-        original: &'a Finding,
+        _original: &'a Finding,
         mut projected: DerivedFinding,
         snapshot: &Snapshot,
         engine: RetainedAccess<'_>,
         budget: &mut OutputBudget,
     ) -> Result<()> {
-        let RetainedAccess::Admitted { roster, owner } = engine else {
-            return self.admit(original, projected, engine.admitted_owner()?, budget);
-        };
+        let RetainedAccess::Admitted { roster, owner } = engine;
         let snapshot = ResolvedSnapshot::open(snapshot, roster, owner)?;
         projected.finding = culprit_core::redact::redact_finding_in(&projected.finding, &snapshot)?;
         redact_links(&mut projected, owner.grammar());
@@ -100,8 +98,14 @@ mod tests {
         ];
         row.finding.facts.histogram_columns = vec![name.into()];
         row.finding.facts.index_keys = vec![name.into()];
-        for roster in [Roster::new([Engine::Mysql]).unwrap(), builtin_roster()] {
-            let access = RetainedAccess::Admitted { roster: &roster, owner: roster.require(&Engine::Mysql).unwrap() };
+        for roster in [
+            culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MYSQL]).unwrap(),
+            culprit_portable_roster::builtin_roster(),
+        ] {
+            let access = RetainedAccess::Admitted {
+                roster: &roster,
+                owner: roster.require(&culprit_core::engine_ids::MYSQL).unwrap(),
+            };
             let mut rows = FindingRows::new();
             let mut budget = OutputBudget::new(&envelope).unwrap();
             rows.admit_from_snapshot(&row.finding, row.clone(), &snapshot, access, &mut budget).unwrap();

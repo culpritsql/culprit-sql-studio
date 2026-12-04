@@ -324,7 +324,7 @@ fn counted_finding(snapshot: &Snapshot, c: Counted<'_>) -> Finding {
 fn deadlocks(snapshot: &Snapshot) -> Vec<Finding> {
     {
         let snapshot: &culprit_core::Snapshot = snapshot;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
             &DeadlocksCheck,
@@ -376,7 +376,7 @@ fn serde_key(pattern: DeadlockPattern) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_core::Engine;
+
     use culprit_core::{
         DeadlockProcess, DeadlockReport, DeadlockResource, LockHolder, MeasurementScope, TileKey, TileStatus,
     };
@@ -409,8 +409,8 @@ mod tests {
             ],
         );
         {
-            let engine_id = Engine::Mssql;
-            let roster = culprit_core::Roster::new([engine_id]).unwrap();
+            let engine_id = culprit_core::engine_ids::MSSQL;
+            let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
             let owner = roster.require(&engine_id).unwrap();
             culprit_core::deadlock::classify_in(owner.spec(), &mut d)
         };
@@ -467,7 +467,9 @@ mod tests {
 
     #[test]
     fn shared_or_unknown_deadlocks_keep_history_without_database_findings_or_counts() {
-        for engine in [Engine::Mssql, Engine::Mysql, Engine::Postgres] {
+        for engine in
+            [culprit_core::engine_ids::MSSQL, culprit_core::engine_ids::MYSQL, culprit_core::engine_ids::POSTGRES]
+        {
             for scope in [None, Some(MeasurementScope::Server), Some(MeasurementScope::Unknown)] {
                 for database_label in [None, Some("culprit_demo"), Some("billing")] {
                     let mut snapshot = crate::waits::snapshot_with(engine);
@@ -487,7 +489,8 @@ mod tests {
                     assert!(deadlocks(&snapshot).is_empty());
                     let original = snapshot.deadlocks.as_ref().unwrap().deadlocks.clone();
                     let report = {
-                        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                        let roster =
+                            culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
                         let owner = roster.require(&snapshot.server.engine).unwrap();
                         crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
                     };
@@ -500,7 +503,8 @@ mod tests {
                     assert_eq!(assessment.status, culprit_core::CheckStatus::InsufficientEvidence);
                     let dashboard = {
                         let report: &culprit_core::Report = &report;
-                        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+                        let roster =
+                            culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
                         let owner = roster.require(&report.snapshot.server.engine).unwrap();
                         crate::dashboard_in(
                             report,
@@ -515,7 +519,8 @@ mod tests {
                     assert!(tile.items.is_empty());
                     let digest = {
                         let report: &culprit_core::Report = &report;
-                        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+                        let roster =
+                            culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
                         let owner = roster.require(&report.snapshot.server.engine).unwrap();
                         crate::digest_in(
                             report,
@@ -556,14 +561,15 @@ mod tests {
             });
             assert_eq!(deadlocks(&snapshot).len(), 1);
             let report = {
-                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
                 crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
             };
             assert_eq!(
                 {
                     let report: &culprit_core::Report = &report;
-                    let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+                    let roster =
+                        culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
                     let owner = roster.require(&report.snapshot.server.engine).unwrap();
                     crate::digest_in(
                         report,
@@ -582,7 +588,7 @@ mod tests {
             );
             let dashboard = {
                 let report: &culprit_core::Report = &report;
-                let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+                let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
                 let owner = roster.require(&report.snapshot.server.engine).unwrap();
                 crate::dashboard_in(
                     report,
@@ -605,13 +611,14 @@ mod tests {
                     serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
                 snapshot.deadlocks = Some(DeadlockReport { scope, counted, ..Default::default() });
                 let report = {
-                    let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                    let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
                     let owner = roster.require(&snapshot.server.engine).unwrap();
                     crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
                 };
                 let dashboard = {
                     let report: &culprit_core::Report = &report;
-                    let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+                    let roster =
+                        culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
                     let owner = roster.require(&report.snapshot.server.engine).unwrap();
                     crate::dashboard_in(
                         report,
@@ -625,7 +632,8 @@ mod tests {
                 assert!(tile.metrics.is_empty());
                 let digest = {
                     let report: &culprit_core::Report = &report;
-                    let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+                    let roster =
+                        culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
                     let owner = roster.require(&report.snapshot.server.engine).unwrap();
                     crate::digest_in(
                         report,
@@ -647,14 +655,14 @@ mod tests {
         snapshot.deadlocks =
             Some(DeadlockReport { scope: Some(MeasurementScope::Database), since_hours: 24.0, ..Default::default() });
         let report = {
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
         assert!(report.findings.iter().all(|finding| finding.check != "deadlocks"));
         let dashboard = {
             let report: &culprit_core::Report = &report;
-            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&report.snapshot.server.engine).unwrap();
             crate::dashboard_in(
                 report,
@@ -669,7 +677,7 @@ mod tests {
         assert_eq!(
             {
                 let report: &culprit_core::Report = &report;
-                let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+                let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
                 let owner = roster.require(&report.snapshot.server.engine).unwrap();
                 crate::digest_in(
                     report,
@@ -725,8 +733,13 @@ mod tests {
             recent_only: true,
             ..Default::default()
         });
-        for engine in [Engine::Mssql, Engine::Mysql, Engine::Postgres, Engine::Yugabyte] {
-            snapshot.server.engine = engine;
+        for engine in [
+            culprit_core::engine_ids::MSSQL,
+            culprit_core::engine_ids::MYSQL,
+            culprit_core::engine_ids::POSTGRES,
+            culprit_core::engine_ids::YUGABYTE,
+        ] {
+            snapshot.server.engine = engine.clone();
             snapshot.deadlocks.as_mut().unwrap().recent_only = true;
             assert!(caveats(&snapshot).iter().any(|c| c == note));
             snapshot.deadlocks.as_mut().unwrap().recent_only = false;

@@ -29,7 +29,7 @@ pub fn collector_connection_evidence(case: CollectorConnectionCase) -> (Collecti
         "collector-fixture",
         &digest(b"saved-route-revision"),
         "approved-route",
-        culprit_core::Engine::Mssql,
+        culprit_core::engine_ids::MSSQL,
     )
     .unwrap();
     let capture = CaptureIdentity {

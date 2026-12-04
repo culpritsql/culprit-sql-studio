@@ -5,8 +5,8 @@
 pub(crate) use crate::support::*;
 pub(crate) use culprit_core::waits::category_key;
 pub(crate) use culprit_core::{
-    Category, Check, CheckInfo, CleanupHolder, Confidence, Engine, EngineAccess, Finding, Fix, Metric, Pressure,
-    QueryStat, Severity, SignalStatus, SignalUnit, Snapshot, SubjectKind, TransactionActivity, Unit, format, key, t,
+    Category, Check, CheckInfo, CleanupHolder, Confidence, EngineAccess, Finding, Fix, Metric, Pressure, QueryStat,
+    Severity, SignalStatus, SignalUnit, Snapshot, SubjectKind, TransactionActivity, Unit, format, key, t,
 };
 
 pub(crate) mod health;

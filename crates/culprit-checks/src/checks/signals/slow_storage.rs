@@ -146,16 +146,16 @@ pub(super) fn file_label(access: EngineAccess, g: &FileGroup) -> FileLabel {
     use culprit_core::engines::StorageFileGrouping;
     let one = (g.files.len() == 1).then(|| g.files[0].name.clone());
     match (access.profile().storage_file_grouping(), g.kind, g.database.as_deref()) {
-        (StorageFileGrouping::MssqlDatabaseFiles, _, Some("tempdb")) => FileLabel::Tempdb,
-        (StorageFileGrouping::MssqlDatabaseFiles, FileKind::Log, Some(db)) => FileLabel::Log(db.into()),
-        (StorageFileGrouping::MssqlDatabaseFiles, _, Some(db)) => match one {
+        (StorageFileGrouping::DatabaseFiles, _, Some("tempdb")) => FileLabel::Tempdb,
+        (StorageFileGrouping::DatabaseFiles, FileKind::Log, Some(db)) => FileLabel::Log(db.into()),
+        (StorageFileGrouping::DatabaseFiles, _, Some(db)) => match one {
             Some(name) => FileLabel::DataFile(db.into(), name),
             None => FileLabel::DataFiles(db.into()),
         },
-        (StorageFileGrouping::PostgresClusterFiles, FileKind::Log, _) => FileLabel::Wal,
-        (StorageFileGrouping::PostgresClusterFiles, FileKind::Temp, _) => FileLabel::TempTables,
-        (StorageFileGrouping::PostgresClusterFiles, _, _) => FileLabel::TableFiles,
-        (StorageFileGrouping::MssqlDatabaseFiles | StorageFileGrouping::NamedFiles, kind, _) => match one {
+        (StorageFileGrouping::ClusterFiles, FileKind::Log, _) => FileLabel::Wal,
+        (StorageFileGrouping::ClusterFiles, FileKind::Temp, _) => FileLabel::TempTables,
+        (StorageFileGrouping::ClusterFiles, _, _) => FileLabel::TableFiles,
+        (StorageFileGrouping::DatabaseFiles | StorageFileGrouping::NamedFiles, kind, _) => match one {
             Some(name) => FileLabel::File(name),
             None => FileLabel::Files(kind),
         },

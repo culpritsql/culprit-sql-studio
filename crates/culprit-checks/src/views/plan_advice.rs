@@ -180,11 +180,7 @@ fn qualify_catalog_insight(
         i.scan_context = Some(true);
     }
     if i.area == culprit_plans::insights::InsightArea::Index
-        && crate::evidence::index_catalog_in(
-            snapshot,
-            engine.unwrap_or_else(|| crate::compatibility_access(snapshot.server.engine)),
-        )
-        .is_some()
+        && engine.is_some_and(|access| crate::evidence::index_catalog_in(snapshot, access).is_some())
     {
         i.severity = Severity::Low;
         i.fix_sql = None;
@@ -254,10 +250,8 @@ fn qualify_catalog_insight(
         i.fix = t!("view.plan_advice.index.table_gone");
         return;
     }
-    let fixed = engine.map_or_else(
-        || candidate_fix(snapshot, &candidate, &[query]),
-        |access| crate::indexes::candidate_fix_in(snapshot, &candidate, &[query], access),
-    );
+    let Some(access) = engine else { return };
+    let fixed = crate::indexes::candidate_fix_in(snapshot, &candidate, &[query], access);
     if fixed.fix.sql.is_none() && fixed.widens.is_some() {
         i.severity = Severity::Low;
         let object = format!("{schema}.{table}");
@@ -346,10 +340,8 @@ fn lookup_advice(
                 })
             });
         if let Some(index) = index
-            && let Widening::Applicable(widened) = engine.map_or_else(
-                || widen_index(snapshot, index, &include),
-                |access| crate::indexes::widen_index_in(snapshot, access.id(), index, &include),
-            )
+            && let Some(access) = engine
+            && let Widening::Applicable(widened) = crate::indexes::widen_index_in(snapshot, access, index, &include)
         {
             fix.push(widened.summary);
             i.fix_sql = widened.sql;
@@ -362,11 +354,11 @@ fn lookup_advice(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_core::{Engine, NodeKind, PlanIndexHint};
+    use culprit_core::{EngineId, NodeKind, PlanIndexHint};
 
-    fn workload(engine: Engine, hours: f64, mean: f64) -> Snapshot {
+    fn workload(engine: EngineId, hours: f64, mean: f64) -> Snapshot {
         let mut s: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
-        s.server.engine = engine;
+        s.server.engine = engine.clone();
         s.indexes.clear();
         s.missing_indexes.clear();
         let w = s.workload.as_mut().unwrap();
@@ -379,7 +371,7 @@ mod tests {
         q.total_time_ms = mean * q.executions;
         q.text = "SELECT id FROM shop.orders WHERE status = 1".into();
         let p = q.plan.as_mut().unwrap();
-        p.engine = engine;
+        p.engine = engine.clone();
         p.statement = Some(q.text.clone());
         p.index_hints.clear();
         p.warnings.clear();
@@ -419,15 +411,17 @@ mod tests {
 
     #[test]
     fn cheap_plans_keep_the_scaling_concern_without_current_incident_urgency() {
-        for engine in [Engine::Mssql, Engine::Postgres, Engine::Mysql] {
+        for engine in
+            [culprit_core::engine_ids::MSSQL, culprit_core::engine_ids::POSTGRES, culprit_core::engine_ids::MYSQL]
+        {
             for hours in [1.0, 24.0, 168.0, 720.0] {
-                let s = workload(engine, hours, 0.1);
+                let s = workload(engine.clone(), hours, 0.1);
                 let q = &s.queries()[0];
                 let p = q.plan.as_ref().unwrap();
                 assert!(
                     !{
                         let plan: &culprit_core::Plan = p;
-                        let roster = culprit_core::Roster::new([plan.engine]).unwrap();
+                        let roster = culprit_portable_roster::builtin_subset(&[plan.engine.clone()]).unwrap();
                         let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
                         culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(view))
                     }
@@ -438,7 +432,7 @@ mod tests {
                     let snapshot: &culprit_core::Snapshot = &s;
                     let plan: &culprit_core::Plan = p;
                     assert_eq!(snapshot.server.engine, plan.engine);
-                    let roster = culprit_core::Roster::new([plan.engine]).unwrap();
+                    let roster = culprit_portable_roster::builtin_subset(&[plan.engine.clone()]).unwrap();
                     let owner = roster.require(&snapshot.server.engine).unwrap();
                     let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
                     crate::query_plan_insights_in(
@@ -458,14 +452,14 @@ mod tests {
 
     #[test]
     fn current_cost_can_justify_advice_and_once_only_work_remains_history() {
-        let mut s = workload(Engine::Mssql, 24.0, 500.0);
+        let mut s = workload(culprit_core::engine_ids::MSSQL, 24.0, 500.0);
         let read = |s: &Snapshot| {
             let q = &s.queries()[0];
             {
                 let snapshot: &culprit_core::Snapshot = s;
                 let plan: &culprit_core::Plan = q.plan.as_ref().unwrap();
                 assert_eq!(snapshot.server.engine, plan.engine);
-                let roster = culprit_core::Roster::new([plan.engine]).unwrap();
+                let roster = culprit_portable_roster::builtin_subset(&[plan.engine.clone()]).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
                 let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
                 crate::query_plan_insights_in(
@@ -485,7 +479,7 @@ mod tests {
 
     #[test]
     fn a_small_table_scan_keeps_growth_guidance_before_it_becomes_expensive() {
-        let mut s = workload(Engine::Mssql, 24.0, 0.1);
+        let mut s = workload(culprit_core::engine_ids::MSSQL, 24.0, 0.1);
         let n = &mut s.workload.as_mut().unwrap().queries[0].plan.as_mut().unwrap().root;
         n.table_rows = Some(200.0);
         n.rows_read = Some(200.0);
@@ -495,7 +489,7 @@ mod tests {
             let snapshot: &culprit_core::Snapshot = &s;
             let plan: &culprit_core::Plan = q.plan.as_ref().unwrap();
             assert_eq!(snapshot.server.engine, plan.engine);
-            let roster = culprit_core::Roster::new([plan.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[plan.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
             crate::query_plan_insights_in(
@@ -519,7 +513,7 @@ mod tests {
                 let snapshot: &culprit_core::Snapshot = &s;
                 let plan: &culprit_core::Plan = q.plan.as_ref().unwrap();
                 assert_eq!(snapshot.server.engine, plan.engine);
-                let roster = culprit_core::Roster::new([plan.engine]).unwrap();
+                let roster = culprit_portable_roster::builtin_subset(&[plan.engine.clone()]).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
                 let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
                 crate::query_plan_insights_in(
@@ -537,7 +531,7 @@ mod tests {
 
     #[test]
     fn current_index_coverage_and_large_payloads_override_an_old_hint() {
-        let mut s = workload(Engine::Mssql, 24.0, 500.0);
+        let mut s = workload(culprit_core::engine_ids::MSSQL, 24.0, 500.0);
         let fixture: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
         let mut index = fixture.indexes[0].clone();
         index.schema = "shop".into();
@@ -567,7 +561,7 @@ mod tests {
             let snapshot: &culprit_core::Snapshot = &s;
             let plan: &culprit_core::Plan = q.plan.as_ref().unwrap();
             assert_eq!(snapshot.server.engine, plan.engine);
-            let roster = culprit_core::Roster::new([plan.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[plan.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
             crate::query_plan_insights_in(
@@ -587,7 +581,7 @@ mod tests {
             let snapshot: &culprit_core::Snapshot = &s;
             let plan: &culprit_core::Plan = q.plan.as_ref().unwrap();
             assert_eq!(snapshot.server.engine, plan.engine);
-            let roster = culprit_core::Roster::new([plan.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[plan.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
             crate::query_plan_insights_in(
@@ -604,7 +598,7 @@ mod tests {
 
     #[test]
     fn multiple_requests_for_one_operator_keep_the_selected_requests_keys() {
-        let mut s = workload(Engine::Mssql, 24.0, 500.0);
+        let mut s = workload(culprit_core::engine_ids::MSSQL, 24.0, 500.0);
         let p = s.workload.as_mut().unwrap().queries[0].plan.as_mut().unwrap();
         for (key, impact_pct) in [("customer_id", 55.0), ("status", 95.0)] {
             p.index_hints.push(PlanIndexHint {
@@ -620,7 +614,7 @@ mod tests {
             let snapshot: &culprit_core::Snapshot = &s;
             let plan: &culprit_core::Plan = q.plan.as_ref().unwrap();
             assert_eq!(snapshot.server.engine, plan.engine);
-            let roster = culprit_core::Roster::new([plan.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[plan.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
             crate::query_plan_insights_in(
@@ -643,14 +637,14 @@ mod tests {
 
     #[test]
     fn redaction_preserves_workload_priority_and_withheld_index_sql() {
-        let s = workload(Engine::Mssql, 24.0, 0.1);
+        let s = workload(culprit_core::engine_ids::MSSQL, 24.0, 0.1);
         let q = &s.queries()[0];
         let mut p = q.plan.clone().unwrap();
         p.insights = Some({
             let snapshot: &culprit_core::Snapshot = &s;
             let plan: &culprit_core::Plan = &p;
             assert_eq!(snapshot.server.engine, plan.engine);
-            let roster = culprit_core::Roster::new([plan.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[plan.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
             crate::query_plan_insights_in(
@@ -662,7 +656,7 @@ mod tests {
         });
         let redacted = {
             let plan: &culprit_core::Plan = &p;
-            let roster = culprit_core::Roster::new([plan.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[plan.engine.clone()]).unwrap();
             let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
             culprit_plans::redact_plan_in(view)
         };
@@ -674,7 +668,7 @@ mod tests {
 
     #[test]
     fn a_failed_index_source_is_unknown_not_evidence_that_no_index_exists() {
-        let mut s = workload(Engine::Mssql, 24.0, 500.0);
+        let mut s = workload(culprit_core::engine_ids::MSSQL, 24.0, 500.0);
         s.server.capabilities.retain(|c| *c != culprit_core::Capability::IndexUsage);
         s.sources.retain(|o| o.source != "indexes");
         s.sources.push(culprit_core::SourceOutcome {
@@ -687,7 +681,7 @@ mod tests {
             let snapshot: &culprit_core::Snapshot = &s;
             let plan: &culprit_core::Plan = q.plan.as_ref().unwrap();
             assert_eq!(snapshot.server.engine, plan.engine);
-            let roster = culprit_core::Roster::new([plan.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[plan.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
             crate::query_plan_insights_in(
@@ -704,18 +698,18 @@ mod tests {
 
     #[test]
     fn advisor_catalog_rows_are_distinct_from_captured_cardinality() {
-        let mut s = workload(Engine::Mssql, 24.0, 500.0);
+        let mut s = workload(culprit_core::engine_ids::MSSQL, 24.0, 500.0);
         let t = s.tables.iter_mut().find(|t| t.schema == "shop" && t.name == "orders").unwrap();
         t.rows = Some(2_000_000.0);
         let report = {
             let snapshot = s;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
         let advice = {
             let report: &culprit_core::Report = &report;
-            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&report.snapshot.server.engine).unwrap();
             crate::index_advice_in(
                 report,
@@ -733,7 +727,7 @@ mod tests {
     #[test]
     fn lookup_projection_uses_typed_columns_never_the_display_list() {
         let original: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
-        let mut s = workload(Engine::Mssql, 24.0, 500.0);
+        let mut s = workload(culprit_core::engine_ids::MSSQL, 24.0, 500.0);
         let mut index = original.indexes.iter().find(|i| i.table == "orders" && !i.is_clustered).unwrap().clone();
         index.columns = vec!["status".into()];
         index.include.clear();
@@ -748,7 +742,7 @@ mod tests {
             let snapshot: &culprit_core::Snapshot = &s;
             let plan: &culprit_core::Plan = &plan;
             assert_eq!(snapshot.server.engine, plan.engine);
-            let roster = culprit_core::Roster::new([plan.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[plan.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
             crate::query_plan_insights_in(
@@ -813,7 +807,7 @@ mod tests {
             let snapshot: &culprit_core::Snapshot = s;
             let plan: &culprit_core::Plan = q.plan.as_ref().unwrap();
             assert_eq!(snapshot.server.engine, plan.engine);
-            let roster = culprit_core::Roster::new([plan.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[plan.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
             crate::query_plan_insights_in(
@@ -842,7 +836,7 @@ mod tests {
 
     /// `shop.orders` with an index on `status` and a `payload` column too large to copy into one.
     fn indexed_with_payload() -> Snapshot {
-        let mut s = workload(Engine::Mssql, 24.0, 500.0);
+        let mut s = workload(culprit_core::engine_ids::MSSQL, 24.0, 500.0);
         let fixture: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
         let mut index = fixture.indexes.iter().find(|i| i.table == "orders" && !i.is_clustered).unwrap().clone();
         index.name = "ix_orders_status".into();
@@ -861,11 +855,11 @@ mod tests {
     // What a plan reading says of a cheap statement, one that ran once, and a scan of a small table, word for word.
     #[test]
     fn plan_readings_say_what_the_workload_establishes_in_english() {
-        let mut out = vec![said(&read(&workload(Engine::Mssql, 24.0, 0.1)))];
-        let mut s = workload(Engine::Mssql, 24.0, 500.0);
+        let mut out = vec![said(&read(&workload(culprit_core::engine_ids::MSSQL, 24.0, 0.1)))];
+        let mut s = workload(culprit_core::engine_ids::MSSQL, 24.0, 500.0);
         s.workload.as_mut().unwrap().queries[0].executions = 1.0;
         out.push(said(&read(&s)));
-        let mut s = workload(Engine::Mssql, 24.0, 0.1);
+        let mut s = workload(culprit_core::engine_ids::MSSQL, 24.0, 0.1);
         let n = root(&mut s);
         (n.table_rows, n.rows_read, n.est_rows) = (Some(200.0), Some(200.0), 1.0);
         out.push(said(&read(&s)));
@@ -891,7 +885,7 @@ note: Estimated plan: misestimates, spills, unused memory grants and uneven thre
     #[test]
     fn plan_index_advice_says_what_the_catalog_allows_in_english() {
         let mut out = Vec::new();
-        let mut s = workload(Engine::Mssql, 24.0, 500.0);
+        let mut s = workload(culprit_core::engine_ids::MSSQL, 24.0, 500.0);
         s.server.capabilities.retain(|c| *c != culprit_core::Capability::IndexUsage);
         s.sources.retain(|o| o.source != "indexes");
         s.sources.push(culprit_core::SourceOutcome {
@@ -901,17 +895,17 @@ note: Estimated plan: misestimates, spills, unused memory grants and uneven thre
         });
         out.push(said(&read(&s)));
         // MySQL's filter above the scan: the scan itself carries no predicate to take keys from.
-        let mut s = workload(Engine::Mysql, 24.0, 500.0);
+        let mut s = workload(culprit_core::engine_ids::MYSQL, 24.0, 500.0);
         let n = root(&mut s);
         let mut scan = n.clone();
         (scan.id, scan.predicate) = (2, None);
         (n.op, n.kind, n.object, n.table_rows, n.rows_read) = ("Filter".into(), NodeKind::Other, None, None, None);
         n.children.push(scan);
         out.push(said(&read(&s)));
-        let mut s = workload(Engine::Mssql, 24.0, 500.0);
+        let mut s = workload(culprit_core::engine_ids::MSSQL, 24.0, 500.0);
         hint(&mut s, "shop.orders", &[], &[]);
         out.push(said(&read(&s)));
-        let mut s = workload(Engine::Mssql, 24.0, 500.0);
+        let mut s = workload(culprit_core::engine_ids::MSSQL, 24.0, 500.0);
         s.workload.as_mut().unwrap().queries[0].executions = 1.0;
         hint(&mut s, "shop.gone_table", &["status"], &[]);
         out.push(said(&read(&s)));
@@ -919,7 +913,7 @@ note: Estimated plan: misestimates, spills, unused memory grants and uneven thre
         hint(&mut s, "shop.orders", &["status"], &["payload"]);
         out.push(said(&read(&s)));
         out.push(said(&read(&indexed_with_payload())));
-        let mut s = workload(Engine::Mssql, 24.0, 500.0);
+        let mut s = workload(culprit_core::engine_ids::MSSQL, 24.0, 500.0);
         hint(&mut s, "shop.orders", &["customer_id"], &["c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8"]);
         out.push(said(&read(&s)));
         same(
@@ -984,7 +978,7 @@ note: Estimated plan: misestimates, spills, unused memory grants and uneven thre
             let snapshot: &culprit_core::Snapshot = &s;
             let plan: &culprit_core::Plan = &plan;
             assert_eq!(snapshot.server.engine, plan.engine);
-            let roster = culprit_core::Roster::new([plan.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[plan.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
             crate::query_plan_insights_in(
@@ -1035,7 +1029,7 @@ verify: Compare a newly compiled plan, lookup counts, reads and time under equiv
     // An actual plan with untimed steps says their share isn't measured, word for word.
     #[test]
     fn untimed_steps_are_said_to_have_no_measured_share() {
-        let s = workload(Engine::Mssql, 24.0, 500.0);
+        let s = workload(culprit_core::engine_ids::MSSQL, 24.0, 500.0);
         let mut plan = s.queries()[0].plan.clone().unwrap();
         plan.kind = culprit_core::PlanKind::Actual;
         plan.root.act_time_ms = Some(10.0);
@@ -1047,7 +1041,7 @@ verify: Compare a newly compiled plan, lookup counts, reads and time under equiv
         same(
             {
                 let plan: &culprit_core::Plan = &plan;
-                let roster = culprit_core::Roster::new([plan.engine]).unwrap();
+                let roster = culprit_portable_roster::builtin_subset(&[plan.engine.clone()]).unwrap();
                 let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
                 culprit_plans::view::plan_view_resolved(view)
             }

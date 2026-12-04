@@ -9,7 +9,7 @@ pub fn xid_age_info() -> CheckInfo {
         id: "xid-age".into(),
         title: t!("check.xid_age.info.title"),
         category: Category::Maintenance,
-        engines: vec![Engine::Postgres],
+        engines: vec![culprit_core::engine_ids::POSTGRES],
         requires: vec![Capability::TableStats],
         description: t!("check.xid_age.info.description"),
     }
@@ -41,7 +41,7 @@ pub struct XidAge<'s> {
 }
 
 fn xid_ages(snapshot: &Snapshot, access: EngineAccess) -> Vec<XidAge<'_>> {
-    if access.id() != Engine::Postgres {
+    if access.id() != culprit_core::engine_ids::POSTGRES {
         return Vec::new();
     }
     let db_age = snapshot.setting("datfrozenxid_age").and_then(|s| s.value.parse::<f64>().ok());

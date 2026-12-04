@@ -3,10 +3,10 @@ use super::*;
 /// Current reservations and waiters share a bounded read, not an inferred causal edge. Unknown request ownership
 /// remains present in the partial case; zero-row cases retain native empty and unavailable qualification.
 pub fn request_memory_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryRecord>)> {
-    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
     let sql = DefinitionPayload::sql_with_grammar(
         "SELECT payload FROM dbo.orders WHERE customer_id=9264",
-        roster.require(&culprit_core::Engine::Mssql).unwrap().grammar(),
+        roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
     );
     let (source, rows) = request_memory_evidence(sql, true);
     let TelemetryRecord::Operational(culprit_core::Observation {
@@ -206,7 +206,7 @@ fn record(grant: ExecutionGrantObservation) -> TelemetryRecord {
 /// The same original native resource roster distinguishes a rebuild's reservation from an affected rebuild.
 /// Partial visibility retains the positive participants without claiming that they caused the queue.
 pub fn maintenance_memory_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryRecord>)> {
-    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
     let (source, rows) = reservation_demand_evidence_cases().remove(0);
     [(ExecutionGrantState::Granted, true), (ExecutionGrantState::Waiting, true), (ExecutionGrantState::Granted, false)]
         .into_iter()
@@ -226,7 +226,7 @@ pub fn maintenance_memory_evidence_cases() -> Vec<(CollectionDescription, Vec<Te
                 if grant.state == maintenance_state {
                     grant.request.as_mut().unwrap().statement = DefinitionPayload::sql_with_grammar(
                         "ALTER INDEX ix_orders_customer ON dbo.orders REBUILD",
-                        roster.require(&culprit_core::Engine::Mssql).unwrap().grammar(),
+                        roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
                     );
                 }
             }

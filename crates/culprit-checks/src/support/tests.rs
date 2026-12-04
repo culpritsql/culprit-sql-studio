@@ -1,12 +1,11 @@
 use super::predicates::is_value;
 use super::*;
 use culprit_core::Capability;
-use culprit_core::Engine;
 
 #[test]
 fn a_counter_rate_requires_its_own_valid_epoch_and_enough_observation_time() {
     use culprit_core::ResetMarker;
-    let mut snapshot = crate::waits::snapshot_with(Engine::Mssql);
+    let mut snapshot = crate::waits::snapshot_with(culprit_core::engine_ids::MSSQL);
     snapshot.taken_at = "2026-10-11T12:00:00Z".into();
     snapshot.server.started_at = Some("2026-10-01T00:00:00Z".into());
     for reset in [
@@ -28,11 +27,11 @@ fn a_counter_rate_requires_its_own_valid_epoch_and_enough_observation_time() {
 
 #[test]
 fn metadata_startup_never_supplies_a_missing_counter_age_on_any_engine() {
-    let mut snapshot = crate::waits::snapshot_with(Engine::Mssql);
+    let mut snapshot = crate::waits::snapshot_with(culprit_core::engine_ids::MSSQL);
     snapshot.taken_at = "2026-10-11T12:00:00Z".into();
     snapshot.server.started_at = Some("2026-01-01T00:00:00Z".into());
-    for engine in culprit_core::builtin_roster().engines().map(culprit_core::ResolvedEngine::id) {
-        snapshot.server.engine = engine;
+    for engine in culprit_portable_roster::builtin_roster().engines().map(|owner| owner.id()) {
+        snapshot.server.engine = engine.clone();
         snapshot.pressure = None;
         assert_eq!(counter_days(&snapshot), None, "{engine:?}: no counter source");
         snapshot.pressure = Some(culprit_core::Pressure::default());
@@ -43,10 +42,10 @@ fn metadata_startup_never_supplies_a_missing_counter_age_on_any_engine() {
 
 #[test]
 fn only_explicit_finite_nonnegative_counter_ages_can_supply_a_lifetime() {
-    let mut snapshot = crate::waits::snapshot_with(Engine::Mssql);
+    let mut snapshot = crate::waits::snapshot_with(culprit_core::engine_ids::MSSQL);
     snapshot.server.started_at = Some("2026-01-01T00:00:00Z".into());
-    for engine in culprit_core::builtin_roster().engines().map(culprit_core::ResolvedEngine::id) {
-        snapshot.server.engine = engine;
+    for engine in culprit_portable_roster::builtin_roster().engines().map(|owner| owner.id()) {
+        snapshot.server.engine = engine.clone();
         for hours in [0.0, 0.5, 1.0, 24.0, 240.0] {
             snapshot.pressure.get_or_insert_with(Default::default).uptime_hours = Some(hours);
             assert_eq!(counter_days(&snapshot), Some(hours / 24.0), "{engine:?}: {hours}");
@@ -62,7 +61,7 @@ fn only_explicit_finite_nonnegative_counter_ages_can_supply_a_lifetime() {
 
 #[test]
 fn old_server_metadata_cannot_authorize_a_counter_rate_or_a_week_of_absence() {
-    let mut snapshot = crate::waits::snapshot_with(Engine::Mssql);
+    let mut snapshot = crate::waits::snapshot_with(culprit_core::engine_ids::MSSQL);
     snapshot.taken_at = "2026-10-11T12:00:00Z".into();
     snapshot.server.started_at = Some("2026-01-01T00:00:00Z".into());
     snapshot.set_index_usage_scope(Some(culprit_core::operations::IndexUsageScope::AllReadMembers));
@@ -72,7 +71,7 @@ fn old_server_metadata_cannot_authorize_a_counter_rate_or_a_week_of_absence() {
     assert!(matches!(
         {
             let snapshot: &culprit_core::Snapshot = &snapshot;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::evidence::assess_in(
                 &[crate::evidence::Requirement::IndexHistory],
@@ -89,7 +88,7 @@ fn old_server_metadata_cannot_authorize_a_counter_rate_or_a_week_of_absence() {
     assert_eq!(
         {
             let snapshot: &culprit_core::Snapshot = &snapshot;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::support::since_phrase_in(snapshot, culprit_core::EngineAccess::admitted(owner))
         },
@@ -98,7 +97,7 @@ fn old_server_metadata_cannot_authorize_a_counter_rate_or_a_week_of_absence() {
     assert_ne!(
         {
             let snapshot: &culprit_core::Snapshot = &snapshot;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::support::since_phrase_in(snapshot, culprit_core::EngineAccess::admitted(owner))
         },
@@ -107,7 +106,7 @@ fn old_server_metadata_cannot_authorize_a_counter_rate_or_a_week_of_absence() {
     assert_ne!(
         {
             let snapshot: &culprit_core::Snapshot = &snapshot;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::support::since_phrase_in(snapshot, culprit_core::EngineAccess::admitted(owner))
         },
@@ -117,7 +116,7 @@ fn old_server_metadata_cannot_authorize_a_counter_rate_or_a_week_of_absence() {
     assert!(matches!(
         {
             let snapshot: &culprit_core::Snapshot = &snapshot;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::evidence::assess_in(
                 &[crate::evidence::Requirement::IndexHistory],
@@ -152,11 +151,11 @@ fn text_helpers_never_panic_on_non_ascii() {
         assert_eq!(parse_epoch_seconds("2026-9223372036854775807-01T00:00:00Z"), None);
         assert_eq!(parse_epoch_seconds("2026-10-14Tinf:00:00Z"), None);
         assert!(parse_epoch_seconds("2026-10-14T08:54:29Z").is_some());
-        let mut q = crate::waits::snapshot_with(Engine::Mssql).queries()[0].clone();
+        let mut q = crate::waits::snapshot_with(culprit_core::engine_ids::MSSQL).queries()[0].clone();
         q.text = text.into();
         let _ = query_handle(&q);
     }
-    let server = crate::waits::snapshot_with(Engine::Postgres).server;
+    let server = crate::waits::snapshot_with(culprit_core::engine_ids::POSTGRES).server;
     let _ = setting_change(&server, "work_mem", "64MB ünï");
 }
 
@@ -166,10 +165,10 @@ fn text_helpers_never_panic_on_non_ascii() {
 // platform's.
 #[test]
 fn a_per_database_setting_is_set_for_this_database_first_on_a_managed_server() {
-    let mut server = crate::waits::snapshot_with(Engine::Postgres).server;
+    let mut server = crate::waits::snapshot_with(culprit_core::engine_ids::POSTGRES).server;
     {
         let server = &mut server;
-        let roster = culprit_core::Roster::new([server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[server.engine.clone()]).unwrap();
         let owner = roster.require(&server.engine).unwrap();
         server.set_platform_in(Some(culprit_core::Platform::AmazonRds), owner).unwrap()
     };
@@ -189,16 +188,16 @@ fn a_per_database_setting_is_set_for_this_database_first_on_a_managed_server() {
     // A server you run takes ALTER SYSTEM, as before; MySQL keeps no settings per database.
     {
         let server = &mut server;
-        let roster = culprit_core::Roster::new([server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[server.engine.clone()]).unwrap();
         let owner = roster.require(&server.engine).unwrap();
         server.set_platform_in(None, owner).unwrap()
     };
     let change = setting_change(&server, "random_page_cost", "1.1");
     assert!(change.sql.unwrap().starts_with("ALTER SYSTEM SET random_page_cost = 1.1;"));
-    let mut mysql = crate::waits::snapshot_with(Engine::Mysql).server;
+    let mut mysql = crate::waits::snapshot_with(culprit_core::engine_ids::MYSQL).server;
     {
         let server = &mut mysql;
-        let roster = culprit_core::Roster::new([server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[server.engine.clone()]).unwrap();
         let owner = roster.require(&server.engine).unwrap();
         server.set_platform_in(Some(culprit_core::Platform::AmazonRds), owner).unwrap()
     };
@@ -273,7 +272,7 @@ fn no_writes_on_counters_that_may_be_reset_waits_a_week_of_their_own() {
 
 #[test]
 fn usage_windows_say_how_long_the_server_has_been_up() {
-    let mut s = crate::waits::snapshot_with(Engine::Mssql);
+    let mut s = crate::waits::snapshot_with(culprit_core::engine_ids::MSSQL);
     s.taken_at = "2026-10-11T17:05:00Z".into();
     let mut at = |started: &str| {
         s.server.started_at = Some(started.into());
@@ -281,7 +280,7 @@ fn usage_windows_say_how_long_the_server_has_been_up() {
             Some(days_between(started, &s.taken_at).expect("controlled counter lifetime") * 24.0);
         {
             let snapshot: &culprit_core::Snapshot = &s;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::support::since_phrase_in(snapshot, culprit_core::EngineAccess::admitted(owner))
         }
@@ -300,14 +299,14 @@ fn usage_windows_say_how_long_the_server_has_been_up() {
 #[test]
 fn postgres_counters_that_outlived_a_restart_say_so() {
     // The server restarted 5 hours ago, but its statistics were last reset 10.9 hours ago and survived.
-    let mut s = crate::waits::snapshot_with(Engine::Postgres);
+    let mut s = crate::waits::snapshot_with(culprit_core::engine_ids::POSTGRES);
     s.taken_at = "2026-10-11T17:00:00Z".into();
     s.server.started_at = Some("2026-10-11T12:00:00Z".into());
     s.pressure = Some(culprit_core::Pressure { uptime_hours: Some(10.9), ..Default::default() });
     assert_eq!(
         {
             let snapshot: &culprit_core::Snapshot = &s;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::support::since_phrase_in(snapshot, culprit_core::EngineAccess::admitted(owner))
         },
@@ -319,7 +318,7 @@ fn postgres_counters_that_outlived_a_restart_say_so() {
     assert_eq!(
         {
             let snapshot: &culprit_core::Snapshot = &s;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::support::since_phrase_in(snapshot, culprit_core::EngineAccess::admitted(owner))
         },
@@ -329,7 +328,7 @@ fn postgres_counters_that_outlived_a_restart_say_so() {
 
 #[test]
 fn counts_are_per_day_only_over_a_day_of_counters() {
-    let mut s = crate::waits::snapshot_with(Engine::Mssql);
+    let mut s = crate::waits::snapshot_with(culprit_core::engine_ids::MSSQL);
     s.taken_at = "2026-10-11T17:05:00Z".into();
     s.pressure = Some(culprit_core::Pressure { uptime_hours: Some(5.0), ..Default::default() });
     s.server.started_at = Some("2026-10-11T12:05:00Z".into());
@@ -338,7 +337,7 @@ fn counts_are_per_day_only_over_a_day_of_counters() {
     assert_eq!(
         {
             let snapshot: &culprit_core::Snapshot = &s;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::support::how_many_in(
                 snapshot,
@@ -356,7 +355,7 @@ fn counts_are_per_day_only_over_a_day_of_counters() {
     assert_eq!(
         {
             let snapshot: &culprit_core::Snapshot = &s;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::support::how_many_in(
                 snapshot,
@@ -394,7 +393,7 @@ fn native_internal_catalog_reads_are_not_application_queries() {
     assert_eq!(
         {
             let snapshot: &culprit_core::Snapshot = &s;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::support::app_queries_in(snapshot, culprit_core::EngineAccess::admitted(owner))
         }
@@ -405,7 +404,7 @@ fn native_internal_catalog_reads_are_not_application_queries() {
     assert_eq!(
         {
             let snapshot: &culprit_core::Snapshot = &s;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::support::app_queries_in(snapshot, culprit_core::EngineAccess::admitted(owner))
         }
@@ -416,7 +415,7 @@ fn native_internal_catalog_reads_are_not_application_queries() {
     assert_eq!(
         {
             let snapshot: &culprit_core::Snapshot = &s;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::support::app_queries_in(snapshot, culprit_core::EngineAccess::admitted(owner))
         }
@@ -427,19 +426,19 @@ fn native_internal_catalog_reads_are_not_application_queries() {
     assert_eq!(
         {
             let snapshot: &culprit_core::Snapshot = &s;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::support::app_queries_in(snapshot, culprit_core::EngineAccess::admitted(owner))
         }
         .count(),
         1
     );
-    s.server.engine = Engine::Mssql;
+    s.server.engine = culprit_core::engine_ids::MSSQL;
     s.workload.as_mut().unwrap().queries[0].text = "SELECT * FROM pg_class".into();
     assert_eq!(
         {
             let snapshot: &culprit_core::Snapshot = &s;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::support::app_queries_in(snapshot, culprit_core::EngineAccess::admitted(owner))
         }
@@ -557,8 +556,8 @@ fn mysql_online_ddl_options_are_space_separated() {
     // take commas (only ALTER TABLE's clauses do).
     // MariaDB's DROP INDEX has no such options at all, so the drop goes through ALTER TABLE (whose clauses do).
     let drop = {
-        let engine_id = Engine::Mysql;
-        let roster = culprit_core::Roster::new([engine_id]).unwrap();
+        let engine_id = culprit_core::engine_ids::MYSQL;
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
         let owner = roster.require(&engine_id).unwrap();
         owner.spec().dialect()
     }
@@ -704,7 +703,7 @@ fn support_phrases_read_as_english_writes_them() {
     let mut said: Vec<(String, String)> = Vec::new();
     let mut pin = |label: &str, text: String| said.push((label.to_string(), text));
     // How often, in each window.
-    let s = crate::waits::snapshot_with(Engine::Mssql);
+    let s = crate::waits::snapshot_with(culprit_core::engine_ids::MSSQL);
     let w = s.workload.as_ref().unwrap();
     pin("window", w.window_phrase());
     pin("runs 1", runs_phrase(&s, 1.0));
@@ -732,15 +731,20 @@ fn support_phrases_read_as_english_writes_them() {
     pin("runs_of scans", runs_of(&s, &q));
     pin("cost scans", query_cost_context(&s, &[&q]).unwrap_or_default());
     // Finding who holds a lock, on each engine.
-    for engine in [Engine::Mssql, Engine::Postgres, Engine::Mysql, Engine::Yugabyte] {
-        let mut s = crate::waits::snapshot_with(engine);
+    for engine in [
+        culprit_core::engine_ids::MSSQL,
+        culprit_core::engine_ids::POSTGRES,
+        culprit_core::engine_ids::MYSQL,
+        culprit_core::engine_ids::YUGABYTE,
+    ] {
+        let mut s = crate::waits::snapshot_with(engine.clone());
         let mut q = s.queries()[0].clone();
         q.executions = 50.0;
         pin(
             &format!("{engine:?} live"),
             find_lock_holder_in(&s, &q, Some(1_000.0), {
-                let engine_id = s.server.engine;
-                let roster = culprit_core::Roster::new([engine_id]).unwrap();
+                let engine_id = s.server.engine.clone();
+                let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
                 let owner = roster.require(&engine_id).unwrap();
                 owner.spec()
             })
@@ -749,8 +753,8 @@ fn support_phrases_read_as_english_writes_them() {
         pin(
             &format!("{engine:?} rare"),
             find_lock_holder_in(&s, &q, Some(1.0), {
-                let engine_id = s.server.engine;
-                let roster = culprit_core::Roster::new([engine_id]).unwrap();
+                let engine_id = s.server.engine.clone();
+                let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
                 let owner = roster.require(&engine_id).unwrap();
                 owner.spec()
             })
@@ -759,8 +763,8 @@ fn support_phrases_read_as_english_writes_them() {
         pin(
             &format!("{engine:?} rare runs"),
             find_lock_holder_in(&s, &q, None, {
-                let engine_id = s.server.engine;
-                let roster = culprit_core::Roster::new([engine_id]).unwrap();
+                let engine_id = s.server.engine.clone();
+                let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
                 let owner = roster.require(&engine_id).unwrap();
                 owner.spec()
             })
@@ -772,8 +776,8 @@ fn support_phrases_read_as_english_writes_them() {
         pin(
             &format!("{engine:?} once"),
             find_lock_holder_in(&s, &q, None, {
-                let engine_id = s.server.engine;
-                let roster = culprit_core::Roster::new([engine_id]).unwrap();
+                let engine_id = s.server.engine.clone();
+                let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
                 let owner = roster.require(&engine_id).unwrap();
                 owner.spec()
             })
@@ -781,24 +785,24 @@ fn support_phrases_read_as_english_writes_them() {
         );
         {
             let server = &mut s.server;
-            let roster = culprit_core::Roster::new([server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[server.engine.clone()]).unwrap();
             let owner = roster.require(&server.engine).unwrap();
             server.set_platform_in(Some(culprit_core::Platform::AmazonRds), owner).unwrap()
         };
         pin(&format!("{engine:?} rds"), setting_change(&s.server, "max_connections", "200").how);
     }
-    let mut azure = crate::waits::snapshot_with(Engine::Mssql);
+    let mut azure = crate::waits::snapshot_with(culprit_core::engine_ids::MSSQL);
     {
         let server = &mut azure.server;
-        let roster = culprit_core::Roster::new([server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[server.engine.clone()]).unwrap();
         let owner = roster.require(&server.engine).unwrap();
         server.set_platform_in(Some(culprit_core::Platform::AzureSqlDatabase), owner).unwrap()
     };
     pin("azure", log_next_waits(&azure, None).lead);
-    let mut sqlite = crate::waits::snapshot_with(Engine::Mysql);
-    sqlite.server.engine = Engine::Sqlite;
+    let mut sqlite = crate::waits::snapshot_with(culprit_core::engine_ids::MYSQL);
+    sqlite.server.engine = culprit_core::engine_ids::SQLITE;
     pin("sqlite", log_next_waits(&sqlite, None).lead);
-    let mut pg = crate::waits::snapshot_with(Engine::Postgres);
+    let mut pg = crate::waits::snapshot_with(culprit_core::engine_ids::POSTGRES);
     pg.settings.retain(|s| s.name != "deadlock_timeout");
     pg.settings.retain(|s| s.name != "log_lock_waits");
     let setting = |name: &str, value: &str| culprit_core::Setting {
@@ -816,7 +820,7 @@ fn support_phrases_read_as_english_writes_them() {
     pg.settings.push(setting("deadlock_timeout", "2s"));
     pin("pg deadlock 2s", log_next_waits(&pg, None).lead);
     // A day or more of window: a rate a day, and rare waits on MySQL.
-    let mut day = crate::waits::snapshot_with(Engine::Mysql);
+    let mut day = crate::waits::snapshot_with(culprit_core::engine_ids::MYSQL);
     day.workload.as_mut().unwrap().window_hours = 48.0;
     pin("runs a day", runs_phrase(&day, 48_000.0));
     pin("runs few", runs_phrase(&day, 1.0));
@@ -825,8 +829,8 @@ fn support_phrases_read_as_english_writes_them() {
     pin(
         "mysql rare",
         find_lock_holder_in(&day, &q, Some(1.0), {
-            let engine_id = day.server.engine;
-            let roster = culprit_core::Roster::new([engine_id]).unwrap();
+            let engine_id = day.server.engine.clone();
+            let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
             let owner = roster.require(&engine_id).unwrap();
             owner.spec()
         })
@@ -835,8 +839,8 @@ fn support_phrases_read_as_english_writes_them() {
     pin(
         "mysql rare runs",
         find_lock_holder_in(&day, &q, None, {
-            let engine_id = day.server.engine;
-            let roster = culprit_core::Roster::new([engine_id]).unwrap();
+            let engine_id = day.server.engine.clone();
+            let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
             let owner = roster.require(&engine_id).unwrap();
             owner.spec()
         })
@@ -850,7 +854,7 @@ fn support_phrases_read_as_english_writes_them() {
     slow.settings.push(setting("long_query_time", "0.5"));
     pin("mysql logging", log_next_waits(&slow, Some(2_000.0)).lead);
     // A statement that stopped: nothing to catch now.
-    let mut s = crate::waits::snapshot_with(Engine::Postgres);
+    let mut s = crate::waits::snapshot_with(culprit_core::engine_ids::POSTGRES);
     let w = s.workload.as_mut().unwrap();
     (w.windowed, w.window_hours, w.window_start, w.window_end) =
         (true, 144.0, Some("2026-10-05T12:00:00Z".into()), Some("2026-10-11T12:00:00Z".into()));
@@ -860,8 +864,8 @@ fn support_phrases_read_as_english_writes_them() {
     pin(
         "stopped rare",
         find_lock_holder_in(&s, &q, Some(1.0), {
-            let engine_id = s.server.engine;
-            let roster = culprit_core::Roster::new([engine_id]).unwrap();
+            let engine_id = s.server.engine.clone();
+            let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
             let owner = roster.require(&engine_id).unwrap();
             owner.spec()
         })
@@ -870,8 +874,8 @@ fn support_phrases_read_as_english_writes_them() {
     pin(
         "stopped",
         find_lock_holder_in(&s, &q, Some(10_000.0), {
-            let engine_id = s.server.engine;
-            let roster = culprit_core::Roster::new([engine_id]).unwrap();
+            let engine_id = s.server.engine.clone();
+            let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
             let owner = roster.require(&engine_id).unwrap();
             owner.spec()
         })
@@ -879,28 +883,28 @@ fn support_phrases_read_as_english_writes_them() {
     );
     pin("stopped runs_of", runs_of(&s, &q));
     pin("stopped statement_runs", format!("{:?}", statement_runs(&s, &q)));
-    let mut maria = crate::waits::snapshot_with(Engine::Mysql);
+    let mut maria = crate::waits::snapshot_with(culprit_core::engine_ids::MYSQL);
     maria.server.product = "MariaDB 11.8.9".into();
     pin("mariadb", log_next_waits(&maria, Some(500.0)).lead);
     // Since when counters count.
-    let mut yb = crate::waits::snapshot_with(Engine::Yugabyte);
+    let mut yb = crate::waits::snapshot_with(culprit_core::engine_ids::YUGABYTE);
     yb.pressure = None;
     pin("since yugabyte", {
         let snapshot: &culprit_core::Snapshot = &yb;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::support::since_phrase_in(snapshot, culprit_core::EngineAccess::admitted(owner))
     });
-    let mut userstat = crate::waits::snapshot_with(Engine::Mysql);
+    let mut userstat = crate::waits::snapshot_with(culprit_core::engine_ids::MYSQL);
     userstat.server.capabilities.retain(|c| *c != Capability::PerformanceSchema);
     userstat.server.capabilities.push(Capability::IndexUsage);
     pin("since userstat", {
         let snapshot: &culprit_core::Snapshot = &userstat;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::support::since_phrase_in(snapshot, culprit_core::EngineAccess::admitted(owner))
     });
-    let mut reset = crate::waits::snapshot_with(Engine::Mysql);
+    let mut reset = crate::waits::snapshot_with(culprit_core::engine_ids::MYSQL);
     let w = reset.workload.as_mut().unwrap();
     w.kind = Some(culprit_core::WorkloadKind::PerformanceSchema);
     reset.server.started_at = Some("2026-01-01T00:00:00Z".into());
@@ -908,7 +912,7 @@ fn support_phrases_read_as_english_writes_them() {
         "since reset",
         format!("{} | {}", counters_may_be_reset(&reset), {
             let snapshot: &culprit_core::Snapshot = &reset;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::support::since_phrase_in(snapshot, culprit_core::EngineAccess::admitted(owner))
         }),
@@ -1159,10 +1163,10 @@ fn sentence_initial_handles_preserve_native_session_text() {
 
 #[test]
 fn unqualified_catalog_reads_require_the_engine_and_relation_to_agree() {
-    let mut snapshot = crate::waits::snapshot_with(Engine::Postgres);
+    let mut snapshot = crate::waits::snapshot_with(culprit_core::engine_ids::POSTGRES);
     snapshot.workload.as_mut().unwrap().queries.truncate(1);
-    for engine in culprit_core::builtin_roster().engines().map(culprit_core::ResolvedEngine::id) {
-        snapshot.server.engine = engine;
+    for engine in culprit_portable_roster::builtin_roster().engines().map(|owner| owner.id()) {
+        snapshot.server.engine = engine.clone();
         for (text, catalog) in [
             ("SELECT * FROM PG_CLASS", true),
             ("SELECT * FROM pg_namespace", true),
@@ -1174,33 +1178,30 @@ fn unqualified_catalog_reads_require_the_engine_and_relation_to_agree() {
             snapshot.workload.as_mut().unwrap().queries[0].text = text.into();
             let excluded = {
                 let snapshot: &culprit_core::Snapshot = &snapshot;
-                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
                 crate::support::app_queries_in(snapshot, culprit_core::EngineAccess::admitted(owner))
             }
             .next()
             .is_none();
-            assert_eq!(
-                excluded,
-                catalog && matches!(engine, Engine::Postgres | Engine::Yugabyte),
-                "{engine:?} · {text}"
-            );
+            assert_eq!(excluded, catalog && matches!(engine.as_str(), "postgres" | "yugabyte"), "{engine:?} · {text}");
         }
     }
 }
 
 #[test]
 fn detached_plan_can_classify_an_unqualified_monitoring_relation() {
-    let snapshot = crate::waits::snapshot_with(Engine::Postgres);
+    let snapshot = crate::waits::snapshot_with(culprit_core::engine_ids::POSTGRES);
     let mut q = snapshot.queries().iter().find(|q| q.plan.is_some()).unwrap().clone();
     let plan = q.plan.take().unwrap();
     q.text = "SELECT * FROM pg_class".into();
-    let roster = culprit_core::Roster::new([Engine::Postgres]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::POSTGRES]).unwrap();
     let plans = culprit_core::CheckEngines::Admitted(&roster).plans();
     let view = plans.plan_view(&plan).unwrap().unwrap();
     assert!(!{
         let query: &culprit_core::QueryStat = &q;
-        let roster = query.plan.as_ref().map(|plan| culprit_core::Roster::new([plan.engine]).unwrap());
+        let roster =
+            query.plan.as_ref().map(|plan| culprit_portable_roster::builtin_subset(&[plan.engine.clone()]).unwrap());
         let plans = roster.as_ref().map(|r| culprit_core::CheckEngines::Admitted(r).plans());
         crate::support::check_monitoring_query(query, crate::support::check_query_plan(query, plans))
     });

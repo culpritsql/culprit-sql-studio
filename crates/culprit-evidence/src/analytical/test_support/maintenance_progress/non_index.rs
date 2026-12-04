@@ -93,8 +93,8 @@ fn evidence(
     phase: &str,
     partial: bool,
 ) -> (CollectionDescription, Vec<TelemetryRecord>) {
-    let roster = culprit_core::builtin_roster();
-    let original = original_source(Engine::Postgres);
+    let roster = culprit_portable_roster::builtin_roster();
+    let original = original_source(culprit_core::engine_ids::POSTGRES);
     let focus = original_focus(&original, name, command);
     let native_source = match command {
         MaintenanceCommand::Vacuum => "pg_stat_progress_vacuum",
@@ -162,10 +162,10 @@ fn evidence(
 }
 
 fn original_focus(source: &CollectionDescription, name: &str, command: MaintenanceCommand) -> ActivityRequestFocus {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let mut actor = activity_observation(DefinitionPayload::sql_with_grammar(
         &format!("{} private_maintenance_table", command.as_native()),
-        roster.require(&Engine::Postgres).unwrap().grammar(),
+        roster.require(&culprit_core::engine_ids::POSTGRES).unwrap().grammar(),
     ));
     actor.key = ActivityKey {
         session: NativeActivityIdentity { id: "61".into(), generation: "2020-01-01T11:00:00Z".into() },
@@ -219,7 +219,7 @@ mod tests {
 
     #[test]
     fn original_scope_header_and_command_work_contradictions_cannot_be_exported_as_valid_points() {
-        let roster = culprit_core::builtin_roster();
+        let roster = culprit_portable_roster::builtin_roster();
         let (source, rows) = evidence_cases().remove(0);
         for change in ["member", "epoch", "role", "database", "header", "command", "statement"] {
             let mut source = source.clone();

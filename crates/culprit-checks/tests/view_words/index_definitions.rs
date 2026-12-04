@@ -66,18 +66,20 @@ fn index_changes(before: &Snapshot, after: &Snapshot) -> (Vec<DriftItem>, Vec<Ch
     let drift = {
         let previous: &culprit_core::Report = &{
             let snapshot = before.clone();
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
         let current: &culprit_core::Report = &{
             let snapshot = after.clone();
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
-        let previous_roster = culprit_core::Roster::new([previous.snapshot.server.engine]).unwrap();
-        let current_roster = culprit_core::Roster::new([current.snapshot.server.engine]).unwrap();
+        let previous_roster =
+            culprit_portable_roster::builtin_subset(&[previous.snapshot.server.engine.clone()]).unwrap();
+        let current_roster =
+            culprit_portable_roster::builtin_subset(&[current.snapshot.server.engine.clone()]).unwrap();
         let previous_owner = previous_roster.require(&previous.snapshot.server.engine).unwrap();
         let current_owner = current_roster.require(&current.snapshot.server.engine).unwrap();
         culprit_checks::drift_in(
@@ -89,7 +91,7 @@ fn index_changes(before: &Snapshot, after: &Snapshot) -> (Vec<DriftItem>, Vec<Ch
     };
     let history = {
         let snapshot: &culprit_core::Snapshot = after;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_checks::history_diff::diff_in(
             Some(before),
@@ -264,7 +266,7 @@ fn redacted_predicates_keep_each_views_legacy_display_comparison() {
     after.taken_at = "2026-10-12T12:00:00Z".into();
     before.indexes[0].filter = Some("amount>1".into());
     after.indexes[0].filter = Some(" (( AMOUNT > 1 )) ".into());
-    let roster = culprit_core::Roster::new([before.server.engine]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[before.server.engine.clone()]).unwrap();
     let [shared_before, shared_after] = [&before, &after].map(|snapshot| {
         let admitted = culprit_core::ResolvedSnapshot::resolve(snapshot, &roster).unwrap();
         culprit_core::redact::redact_snapshot_in(&admitted).unwrap()
@@ -278,7 +280,7 @@ fn redacted_predicates_keep_each_views_legacy_display_comparison() {
     after.indexes[0].filter = Some("amount < 1".into());
     let mut shared_after = {
         let snapshot: &culprit_core::Snapshot = &after;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         culprit_core::redact::redact_snapshot_in(&culprit_core::ResolvedSnapshot::resolve(snapshot, &roster).unwrap())
             .unwrap()
     };

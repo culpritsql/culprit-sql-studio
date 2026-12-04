@@ -23,7 +23,7 @@ pub struct InvestigationFixture {
 }
 
 pub fn investigation_fixture() -> InvestigationFixture {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let (mut baseline_source, mut records) = activity_evidence_cases().remove(0);
     let TelemetryRecord::Activity(mut observation) = records.remove(0) else { unreachable!() };
     observation.waiting_on_lock = None;

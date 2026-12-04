@@ -315,7 +315,7 @@ fn built_in_refinement_treats_finding_ids_as_opaque() {
             .iter()
             .filter(|check| {
                 let info = {
-                    let roster = culprit_core::builtin_roster();
+                    let roster = culprit_portable_roster::builtin_roster();
                     check.info_in(culprit_core::CheckEngines::Admitted(&roster))
                 };
                 info.engines.contains(&s.server.engine)
@@ -323,7 +323,7 @@ fn built_in_refinement_treats_finding_ids_as_opaque() {
             })
             .flat_map(|check| {
                 let snapshot: &culprit_core::Snapshot = &s;
-                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
                 check.run_in(
                     snapshot,
@@ -354,7 +354,7 @@ fn built_in_refinement_treats_finding_ids_as_opaque() {
             serde_json::to_value(expected).unwrap(),
             serde_json::to_value(actual).unwrap(),
             "{:?}",
-            s.server.engine
+            s.server.engine.clone()
         );
     }
 }

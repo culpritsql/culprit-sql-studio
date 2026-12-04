@@ -7,28 +7,20 @@ use culprit_core::collected_resource_analysis::CollectedCompilationAnalysis;
 use culprit_core::locate_error;
 use culprit_core::telemetry::MssqlDataset;
 
-pub fn compilation(
-    capture: &EvidenceCapture,
-    baseline: Option<&EvidenceCapture>,
-    definitions: Option<&EvidenceCapture>,
-) -> Result<CollectedCompilationAnalysis> {
-    compilation_impl(capture, baseline, definitions, None)
-}
-
 pub fn compilation_in(
     capture: &EvidenceCapture,
     baseline: Option<&EvidenceCapture>,
     definitions: Option<&EvidenceCapture>,
     roster: &culprit_core::Roster,
 ) -> Result<CollectedCompilationAnalysis> {
-    compilation_impl(capture, baseline, definitions, Some(roster))
+    compilation_impl(capture, baseline, definitions, roster)
 }
 
 fn compilation_impl(
     capture: &EvidenceCapture,
     baseline: Option<&EvidenceCapture>,
     definitions: Option<&EvidenceCapture>,
-    roster: Option<&culprit_core::Roster>,
+    roster: &culprit_core::Roster,
 ) -> Result<CollectedCompilationAnalysis> {
     if baseline.is_some_and(|baseline| baseline.range_id() == capture.range_id())
         || definitions.is_some_and(|definitions| {
@@ -39,7 +31,7 @@ fn compilation_impl(
         return Err(DeliveryProblem::InvalidContract.error());
     }
     let input = CapturedState::new(capture, SnapshotDataset::Mssql(MssqlDataset::QueryCompilation))?;
-    if input.database()?.engine != Engine::Mssql {
+    if input.database()?.engine != culprit_core::engine_ids::MSSQL {
         return Err(DeliveryProblem::UnsupportedSchema.error());
     }
     input.bounds()?;
@@ -47,7 +39,9 @@ fn compilation_impl(
     let source = input.outcome(rows.len())?;
     let context = NativeReadContext::from_snapshot(capture.source())?;
     let definition_capture = definitions.map(QueryStoreDefinitionCapture::new).transpose()?;
+    let engine = culprit_core::EngineAccess::admitted(roster.require(&context.target.engine())?);
     let evidence = CompilationEvidence {
+        engine,
         context: Some(&context),
         observations: &rows,
         source: Some(&source),
@@ -56,7 +50,7 @@ fn compilation_impl(
     let qualified = culprit_checks::compilation::qualify(evidence)
         .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
     let selected_baseline = baseline.map(select_baseline).transpose()?;
-    if let Some(roster) = roster {
+    {
         for selected in std::iter::once(capture).chain(baseline).chain(definitions) {
             admit_selected(selected, roster)?;
         }
@@ -78,7 +72,7 @@ fn compilation_impl(
 
 fn select_baseline(baseline: &EvidenceCapture) -> Result<CompilationBaseline> {
     let before = CapturedState::new(baseline, SnapshotDataset::Mssql(MssqlDataset::QueryCompilation))?;
-    if before.database()?.engine != Engine::Mssql {
+    if before.database()?.engine != culprit_core::engine_ids::MSSQL {
         return Err(DeliveryProblem::UnsupportedSchema.error());
     }
     before.bounds()?;

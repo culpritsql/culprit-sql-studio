@@ -2,7 +2,7 @@
 pub(super) mod interval;
 mod profile;
 use culprit_core::{
-    Engine, InstanceResourceField, ProcessCpuReport, Result, Snapshot, SourceState, locate_error, t, telemetry::*,
+    InstanceResourceField, ProcessCpuReport, Result, Snapshot, SourceState, locate_error, t, telemetry::*,
 };
 pub(super) use interval::explain as compare_originals;
 pub(super) use profile::explain as explain_profile;
@@ -14,7 +14,7 @@ pub fn explain_source(
     read_complete: bool,
 ) -> Result<ProcessCpuReport> {
     let context = NativeReadContext::from_snapshot(source)?;
-    if context.target.engine() != Engine::Mssql
+    if context.target.engine() != culprit_core::engine_ids::MSSQL
         || source.observation.snapshot().is_none_or(|snapshot| {
             snapshot.dataset != SnapshotDataset::Operational || !snapshot.sources.iter().any(|value| value == coverage)
         })
@@ -65,7 +65,7 @@ pub(super) fn explain_snapshot(snapshot: &Snapshot) -> Result<Option<ProcessCpuR
     if samples.is_empty() && source.is_none() {
         return Ok(None);
     }
-    if snapshot.server.engine != Engine::Mssql {
+    if snapshot.server.engine != culprit_core::engine_ids::MSSQL {
         return if samples.is_empty() { Ok(None) } else { Err(locate_error!(invalid())) };
     }
     if !samples.is_empty()

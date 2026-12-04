@@ -1,30 +1,29 @@
 use super::*;
-use culprit_core::{DerivedContextIssue as Issue, Engine, locate_error};
+use culprit_core::{DerivedContextIssue as Issue, EngineId, locate_error};
 
 impl CatalogContext {
-    pub(super) fn project(&mut self, input: u16, original: &dyn OriginalProjection, engine: Engine) -> Result<()> {
+    pub(super) fn project(&mut self, input: u16, original: &dyn OriginalProjection, engine: EngineId) -> Result<()> {
         let native = original.source().observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
         if !complete(original) {
             self.issue(Issue::PartialCatalog);
             return Ok(());
         }
-        if native.dataset != SnapshotDataset::Settings && engine != Engine::Mssql {
-            return match engine {
-                Engine::Postgres => self.project_postgres_dataset(native.dataset, input, original),
-                Engine::Yugabyte => self.project_yugabyte_dataset(native.dataset, input, original),
-                Engine::Mysql => self.project_mysql_dataset(native.dataset, input, original),
-                Engine::Sqlite | Engine::Clickhouse => {
+        if native.dataset != SnapshotDataset::Settings && engine != culprit_core::engine_ids::MSSQL {
+            return match engine.as_str() {
+                "postgres" => self.project_postgres_dataset(native.dataset, input, original),
+                "yugabyte" => self.project_yugabyte_dataset(native.dataset, input, original),
+                "mysql" => self.project_mysql_dataset(native.dataset, input, original),
+                _ => {
                     self.issue(Issue::PartialCatalog);
                     Ok(())
                 }
-                Engine::Mssql => unreachable!(),
             };
         }
         let mut projected = true;
         for (position, row) in original.records().iter().enumerate() {
             match (native.dataset, &row.row().record) {
                 (SnapshotDataset::Settings, TelemetryRecord::Setting(setting)) => {
-                    match settings::project_for_checks(original, setting, engine) {
+                    match settings::project_for_checks(original, setting, engine.clone()) {
                         Ok(Some(setting)) => self.settings.push(setting),
                         Ok(None) => {}
                         Err(issue) => {

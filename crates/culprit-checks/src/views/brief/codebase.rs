@@ -41,7 +41,6 @@ pub(super) fn codebase(
             s.connection
         );
     }
-    let owner = owner.or_else(|| culprit_core::builtin_roster().require(&s.server.engine).ok());
     let reads_only =
         |statement: &str| owner.is_some_and(|owner| culprit_core::sql::reads_only_for_grammar(statement, owner));
     let sql = FixSql::read(finding, reads_only);
@@ -867,12 +866,12 @@ fn written_tables(app: &[&QueryStat], profile: &Profile, plans: Option<culprit_c
 #[cfg(test)]
 mod fallback_tests {
     use super::*;
-    use culprit_core::{Fix, ResolvedReport, Roster};
+    use culprit_core::{Fix, ResolvedReport};
 
     #[test]
     fn the_brief_only_mentions_a_fallback_when_the_advice_includes_sql() {
         let report: Report = serde_json::from_str(include_str!("../../../../../fixtures/pg-demo.report.json")).unwrap();
-        let roster = Roster::new([culprit_core::Engine::Postgres]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::POSTGRES]).unwrap();
         let admitted = ResolvedReport::resolve(&report, &roster).unwrap();
         let mut finding = report.findings[0].clone();
         finding.queries.clear();

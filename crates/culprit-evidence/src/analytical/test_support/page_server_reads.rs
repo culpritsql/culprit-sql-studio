@@ -90,7 +90,7 @@ pub fn page_server_read_evidence_cases() -> Vec<PageServerReadCase> {
 fn source(availability: PageServerReadAvailability) -> CollectionDescription {
     let mut source = super::queries::source();
     let CollectionTarget::Database(database) = &mut source.target else { unreachable!() };
-    database.engine = culprit_core::Engine::Mssql;
+    database.engine = culprit_core::engine_ids::MSSQL;
     database.incarnation = Some("query-store-logical-database".into());
     source.source = "mssql-query-history-fixture".into();
     let SourceObservation::QueryHistory(history) = &mut source.observation else { unreachable!() };
@@ -152,7 +152,7 @@ fn native_plan(plan: &str) -> NativePlanIdentity {
     }
 }
 fn definitions(source: &CollectionDescription) -> Vec<TelemetryRecord> {
-    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
     let query = native_query();
     let query_id = query.definition_id(source).unwrap();
     let plan = native_plan("4");
@@ -168,7 +168,7 @@ fn definitions(source: &CollectionDescription) -> Vec<TelemetryRecord> {
             source_text_bytes: None,
             sql: DefinitionPayload::sql_with_grammar(
                 "SELECT 1 AS fixture_value",
-                roster.require(&culprit_core::Engine::Mssql).unwrap().grammar(),
+                roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
             ),
         }),
         TelemetryRecord::PlanDefinition(PlanDefinition {

@@ -133,10 +133,8 @@ pub(super) fn project(
         };
         let episode = &revision.episode;
         let mut affected_queries = affected(originals, episode)?;
-        let mut explanation = match engine.roster() {
-            Some(roster) => explanations.for_episode_in(episode, roster)?,
-            None => explanations.for_episode(episode)?,
-        };
+        let roster = engine.roster().ok_or(EngineRefusal::InvalidSource)?;
+        let mut explanation = explanations.for_episode_in(episode, roster)?;
         affected_queries.extend(explanation.affected.iter().cloned());
         let mut affected_queries = distinct(affected_queries)?;
         let original_interval = match (&episode.signal, &episode.scope.population) {
@@ -266,7 +264,7 @@ pub(super) fn distinct(queries: Vec<DerivedIncidentQuery>) -> Result<Vec<Derived
 #[cfg(test)]
 mod redaction_tests {
     use super::*;
-    use culprit_core::Engine;
+
     use culprit_evidence::analytical::test_support;
 
     #[test]
@@ -274,11 +272,14 @@ mod redaction_tests {
         let mut incident = test_support::derived_diagnosis_output(false, false).1.incidents.remove(0);
         let query = incident.affected_queries.first_mut().unwrap();
         let canary = "orders-grammar-canary";
-        let owner = culprit_core::Roster::new([Engine::Mssql]).unwrap().require(&Engine::Mssql).unwrap();
+        let owner = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL])
+            .unwrap()
+            .require(&culprit_core::engine_ids::MSSQL)
+            .unwrap();
         query.sql = DefinitionPayload::sql_with_grammar(&format!("SELECT $token${canary}$token$"), owner.grammar());
         assert!(serde_json::to_string(&query.sql).unwrap().contains(canary));
-        let roster = Roster::new([Engine::Postgres]).unwrap();
-        incident.redact_for_grammar(roster.require(&Engine::Postgres).unwrap().grammar());
+        let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::POSTGRES]).unwrap();
+        incident.redact_for_grammar(roster.require(&culprit_core::engine_ids::POSTGRES).unwrap().grammar());
         assert!(!serde_json::to_string(&incident.affected_queries[0].sql).unwrap().contains(canary));
     }
 }

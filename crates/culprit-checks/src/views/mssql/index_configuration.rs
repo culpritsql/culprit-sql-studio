@@ -1,8 +1,8 @@
 //! One pure interpretation of persisted catalog values. Each native partition retains its own state and owner.
 use super::table_catalog::MssqlCatalogEvidence;
 use culprit_core::{
-    Engine, IndexConfigurationEntry, IndexConfigurationField, IndexConfigurationReport, PartitionConfigurationEntry,
-    Result, Snapshot, SourceOutcome, SourceState, format, key, locate_error, source_id, t, telemetry::*,
+    IndexConfigurationEntry, IndexConfigurationField, IndexConfigurationReport, PartitionConfigurationEntry, Result,
+    Snapshot, SourceOutcome, SourceState, format, key, locate_error, source_id, t, telemetry::*,
 };
 const MAX_ENTRIES: usize = 64;
 const MAX_PARTITIONS: usize = 16;
@@ -37,7 +37,7 @@ pub fn explain_snapshot(snapshot: &Snapshot, dataset: SnapshotDataset) -> Result
     if configurations.is_empty() {
         return Ok(None);
     }
-    if snapshot.server.engine != Engine::Mssql
+    if snapshot.server.engine != culprit_core::engine_ids::MSSQL
         || !super::source_coverage::consistent_source(source, configurations.iter().map(|_| expected_source))
     {
         return Err(locate_error!(invalid()));
@@ -70,7 +70,9 @@ fn selected(
 ) -> Result<IndexConfigurationReport> {
     let source_id = source_name(dataset)?;
     let source = snapshot.sources.iter().find(|source| source.source == source_id);
-    if snapshot.server.engine != Engine::Mssql || !super::source_coverage::consistent_source(source, [source_id]) {
+    if snapshot.server.engine != culprit_core::engine_ids::MSSQL
+        || !super::source_coverage::consistent_source(source, [source_id])
+    {
         return Err(locate_error!(invalid()));
     }
     render(dataset, &[(configuration, None)], source, None)

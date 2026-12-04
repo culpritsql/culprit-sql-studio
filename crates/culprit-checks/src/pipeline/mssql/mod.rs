@@ -3,7 +3,7 @@
 pub(super) use super::{Snapshot, recorded_operational};
 
 fn owns_snapshot(snapshot: &Snapshot) -> bool {
-    snapshot.server.engine == culprit_core::Engine::Mssql
+    snapshot.server.engine == culprit_core::engine_ids::MSSQL
 }
 
 pub(super) fn admit_explanation<R>(
@@ -52,14 +52,17 @@ pub(super) fn explained_memory_failures(snapshot: &mut Snapshot) -> Option<culpr
     admit_explanation(snapshot, source_id, culprit_core::message!("view.memory_failures.invalid_capture"), result)
 }
 
-pub(super) fn explained_page_waits(snapshot: &mut Snapshot) -> Option<culprit_core::PageWaitReport> {
+pub(super) fn explained_page_waits(
+    snapshot: &mut Snapshot,
+    access: culprit_core::EngineAccess,
+) -> Option<culprit_core::PageWaitReport> {
     let captured = culprit_core::facts::mssql::page_waits(snapshot)?;
     let source = snapshot.sources.iter().find(|source| source.source == captured.source);
     let result = if captured.is_valid()
         && captured.observations.iter().all(|row| row.fits_database_capture(&snapshot.server.database))
     {
         let rows: Vec<_> = captured.observations.iter().collect();
-        crate::page_waits::explain(&rows, source, None)
+        crate::page_waits::explain(&rows, source, None, access)
     } else {
         Err(culprit_core::Error::invalid(culprit_core::t!("view.page_waits.invalid_capture")))
     };
@@ -67,14 +70,17 @@ pub(super) fn explained_page_waits(snapshot: &mut Snapshot) -> Option<culprit_co
     admit_explanation(snapshot, source_id, culprit_core::message!("view.page_waits.invalid_capture"), result)
 }
 
-pub(super) fn explained_task_space(snapshot: &mut Snapshot) -> Option<culprit_core::TaskSpaceReport> {
+pub(super) fn explained_task_space(
+    snapshot: &mut Snapshot,
+    access: culprit_core::EngineAccess,
+) -> Option<culprit_core::TaskSpaceReport> {
     let captured = culprit_core::facts::mssql::task_space(snapshot)?;
     let source = snapshot.sources.iter().find(|source| source.source == captured.source);
     let result = if captured.is_valid()
         && captured.observations.iter().all(|row| row.fits_database_capture(&snapshot.server.database))
     {
         let rows: Vec<_> = captured.observations.iter().collect();
-        crate::task_space::explain(&rows, source)
+        crate::task_space::explain(&rows, source, access)
     } else {
         Err(culprit_core::Error::invalid(culprit_core::t!("view.task_space.invalid_capture")))
     };

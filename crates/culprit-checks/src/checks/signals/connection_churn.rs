@@ -141,17 +141,17 @@ fn connection_churn_finding(snapshot: &Snapshot, churn: ConnectionChurn) -> Find
     match spec.map(|s| s.detail).unwrap_or(ConnectionChurnDetail::None) {
         ConnectionChurnDetail::None => {}
         ConnectionChurnDetail::Static(key) => summary.push(culprit_core::i18n::t(key, &[])),
-        ConnectionChurnDetail::PostgresSessionLength => {
+        ConnectionChurnDetail::SessionLength => {
             summary.push(t!("check.connection_churn.detail.postgres"));
             if let Some(s) = churn.session_length {
                 summary.push(t!("check.connection_churn.detail.session_length", length = format::duration(s * 1000.0)));
             }
         }
-        ConnectionChurnDetail::MssqlPooledReuse => summary.push(match churn.pooled_reuse {
+        ConnectionChurnDetail::PooledReuse => summary.push(match churn.pooled_reuse {
             Some(pct) => t!("check.connection_churn.detail.pooled_reuse", percent = format!("{pct:.0}")),
             None => t!("check.connection_churn.detail.mssql"),
         }),
-        ConnectionChurnDetail::MysqlThreadCacheMisses => summary.push(match churn.thread_cache_misses {
+        ConnectionChurnDetail::ThreadCacheMisses => summary.push(match churn.thread_cache_misses {
             Some(pct) => t!("check.connection_churn.detail.thread_cache_misses", percent = format!("{pct:.0}")),
             None => t!("check.connection_churn.detail.mysql"),
         }),
@@ -173,7 +173,7 @@ fn connection_churn_finding(snapshot: &Snapshot, churn: ConnectionChurn) -> Find
         Some(ConnectionChurnFix::Static(key)) => {
             Fix { summary: culprit_core::i18n::t(key, &[]), sql: None, cost: None }
         }
-        Some(ConnectionChurnFix::MysqlThreadCache) => Fix {
+        Some(ConnectionChurnFix::ThreadCache) => Fix {
             summary: match (&cache_change, churn.thread_cache) {
                 (Some(change), _) => t!("check.connection_churn.fix.mysql_thread_cache", how = &change.how),
                 (None, Some(n)) => t!("check.connection_churn.fix.mysql_cache_kept", threads = format::count(n)),
@@ -200,7 +200,7 @@ mod native_period_tests {
 
     fn snapshot() -> Snapshot {
         let read = crate::connection_outcomes::tests::snapshot(180000);
-        let mut snapshot = crate::waits::snapshot_with(Engine::Postgres);
+        let mut snapshot = crate::waits::snapshot_with(culprit_core::engine_ids::POSTGRES);
         snapshot.server.database = "fixture".into();
         snapshot.bind_identity(read.target.database().unwrap().clone());
         snapshot.pressure = Some(Pressure {
@@ -256,7 +256,7 @@ mod native_period_tests {
                 "header" => read.sources[0].records = 0,
                 "identity" => snapshot.identity = None,
                 "database" => snapshot.server.database = "other".into(),
-                "engine" => snapshot.server.engine = Engine::Mysql,
+                "engine" => snapshot.server.engine = culprit_core::engine_ids::MYSQL,
                 "incarnation" => {
                     let culprit_core::telemetry::CollectionTarget::Database(database) = &mut read.target else {
                         unreachable!()

@@ -183,7 +183,7 @@ fn curated_profile_keeps_exact_counters_and_payload_locations_without_exposing_n
 
 #[test]
 fn later_authenticated_request_parent_enrolls_without_rebinding_first_or_recursing_stage_validation() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let fixture = current_execution_profile_fixture(ExecutionProfileCase::Observed);
     let mut earlier_source = fixture.basis_source.clone();
     let SourceObservation::Activity { snapshot: header, .. } = &mut earlier_source.observation else { panic!() };

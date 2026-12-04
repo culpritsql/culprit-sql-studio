@@ -27,7 +27,7 @@ pub(crate) fn config_cases<'s>(
     access: culprit_core::EngineAccess,
     plans: culprit_core::CheckPlans<'_>,
 ) -> Vec<crate::checks::config::ConfigCase<'s>> {
-    if access.id() == culprit_core::Engine::Mssql {
+    if access.id() == culprit_core::engine_ids::MSSQL {
         config::decide(s, access, plans).into_iter().map(crate::checks::config::ConfigCase::Mssql).collect()
     } else {
         Vec::new()

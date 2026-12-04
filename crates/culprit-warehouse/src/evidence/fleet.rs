@@ -337,7 +337,7 @@ fn project_derived(
     Ok(WarehouseFleetRow {
         resource_id: hint.position.resource_id.clone(),
         selector,
-        engine: database.engine,
+        engine: database.engine.clone(),
         database_name: description.display.database_name.clone().unwrap_or_else(|| database.database.clone()),
         connection_alias: Some(description.display.connection_alias.clone()),
         environment: description.display.environment.clone(),
@@ -381,7 +381,7 @@ fn project_raw(
     Ok(WarehouseFleetRow {
         resource_id: hint.position.resource_id.clone(),
         selector,
-        engine: database.engine,
+        engine: database.engine.clone(),
         database_name: database.database.clone(),
         connection_alias: None,
         environment: None,
@@ -592,7 +592,7 @@ mod tests {
         earlier.target = (0..256)
             .map(|index| {
                 CollectionTarget::Database(DatabaseIdentity::server(
-                    Engine::Mssql,
+                    culprit_core::engine_ids::MSSQL,
                     &format!("orders-{index}"),
                     "orders.example.test",
                     1433,
@@ -607,16 +607,17 @@ mod tests {
         let request = WarehouseFleetRequest { as_of: "2020-01-01T12:10:00Z".into(), ..Default::default() };
         let cancellation = CollectionCancellation::default();
         let budget = EvidenceService::fleet_budget();
-        let full = culprit_core::builtin_roster();
-        let narrow = Roster::new([Engine::Sqlite]).unwrap();
-        let owner_error = serde_json::to_vec(&narrow.require(&Engine::Mssql).unwrap_err()).unwrap();
+        let full = culprit_portable_roster::builtin_roster();
+        let narrow = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap();
+        let owner_error = serde_json::to_vec(&narrow.require(&culprit_core::engine_ids::MSSQL).unwrap_err()).unwrap();
 
         assert_eq!(service(&both, full).fleet(&request, budget, &cancellation).await.unwrap().rows.len(), 2);
         for fixture in [&raw, &both] {
-            let refusal = service(fixture, Roster::new([Engine::Sqlite]).unwrap())
-                .fleet(&request, budget, &cancellation)
-                .await
-                .unwrap_err();
+            let refusal =
+                service(fixture, culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap())
+                    .fleet(&request, budget, &cancellation)
+                    .await
+                    .unwrap_err();
             assert_eq!(serde_json::to_vec(&refusal).unwrap(), owner_error);
         }
         let batch =
@@ -628,8 +629,10 @@ mod tests {
             let (_, proof) = blobs.iter_mut().find(|(path, _)| path.starts_with(&proof_path)).unwrap();
             proof[0] ^= 1;
         }
-        let full =
-            service(&both, culprit_core::builtin_roster()).fleet(&request, budget, &cancellation).await.unwrap_err();
+        let full = service(&both, culprit_portable_roster::builtin_roster())
+            .fleet(&request, budget, &cancellation)
+            .await
+            .unwrap_err();
         let narrow = service(&both, narrow).fleet(&request, budget, &cancellation).await.unwrap_err();
         assert_eq!(full.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Integrity)));
         assert_eq!(serde_json::to_vec(&narrow).unwrap(), serde_json::to_vec(&full).unwrap());
@@ -638,7 +641,7 @@ mod tests {
     #[tokio::test]
     async fn fleet_admits_the_typed_claims_of_an_admitted_derived_header() {
         let (source, mut records) = derived_diagnosis_evidence_cases().remove(0);
-        assert_eq!(source.target.engine(), Engine::Mssql);
+        assert_eq!(source.target.engine(), culprit_core::engine_ids::MSSQL);
         let incident = records
             .iter_mut()
             .find_map(|record| match record {
@@ -674,8 +677,8 @@ mod tests {
         let request = WarehouseFleetRequest { as_of: "2020-01-01T12:10:00Z".into(), ..Default::default() };
         let cancellation = CollectionCancellation::default();
         let budget = EvidenceService::fleet_budget();
-        let narrow = Roster::new([Engine::Mssql]).unwrap();
-        let expected = narrow.require(&Engine::Mysql).unwrap_err();
+        let narrow = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
+        let expected = narrow.require(&culprit_core::engine_ids::MYSQL).unwrap_err();
         let error = service(&fixture, narrow).fleet(&request, budget, &cancellation).await.unwrap_err();
         assert_eq!(serde_json::to_value(error).unwrap(), serde_json::to_value(expected).unwrap());
     }
@@ -687,7 +690,7 @@ mod tests {
             ReadOnlyFixture::capture_at(source, records, 880_001, "2020-01-01T12:05:00Z", "2020-01-01T12:05:05Z").await;
         let service = EvidenceService {
             pipeline: Arc::new(culprit_checks::Pipeline::builtin()),
-            roster: Arc::new(culprit_core::builtin_roster()),
+            roster: Arc::new(culprit_portable_roster::builtin_roster()),
             recovery: fixture.transport(),
             contract: fixture.contract.clone(),
             reader: EvidenceReader::new(fixture.store.clone(), Arc::new(ProjectionIndexes::new(fixture.transport()))),
@@ -713,16 +716,16 @@ mod tests {
         assert!(fresh.summary.evaluated_resources == 1);
 
         let mut reply = fresh;
-        let owner = reply.rows[0].engine;
-        let excluded = if owner == culprit_core::Engine::Sqlite {
-            culprit_core::Engine::Postgres
+        let owner = &reply.rows[0].engine.clone();
+        let excluded = if *owner == culprit_core::engine_ids::SQLITE {
+            culprit_core::engine_ids::POSTGRES
         } else {
-            culprit_core::Engine::Sqlite
+            culprit_core::engine_ids::SQLITE
         };
-        let roster = culprit_core::Roster::new([owner]).unwrap();
-        reply.request.filter.engine = Some(excluded);
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(owner)).unwrap();
+        reply.request.filter.engine = Some(excluded.clone());
         assert_eq!(roster.admit_value(&reply), Ok(()));
-        reply.rows[0].engine = excluded;
+        reply.rows[0].engine = excluded.clone();
         assert_eq!(
             roster.admit_value(&reply),
             Err(culprit_core::engines::ValueAdmissionError::Refused(roster.resolve(&excluded).unwrap_err()))
@@ -743,10 +746,10 @@ mod tests {
         assert_eq!(stale.rows[0].freshness, WarehouseFleetFreshness::Stale);
         assert!(stale.rows[0].needs_attention());
 
-        let roster = Arc::new(culprit_core::Roster::new([excluded]).unwrap());
-        let expected = roster.require(&owner).unwrap_err();
+        let roster = Arc::new(culprit_portable_roster::builtin_subset(std::slice::from_ref(&excluded)).unwrap());
+        let expected = roster.require(owner).unwrap_err();
         let selection = WarehouseFleetRequest {
-            filter: WarehouseFleetFilter { engine: Some(excluded), ..Default::default() },
+            filter: WarehouseFleetFilter { engine: Some(excluded.clone()), ..Default::default() },
             as_of: "2020-01-01T12:10:00Z".into(),
             ..Default::default()
         };
@@ -771,7 +774,7 @@ mod tests {
         .await;
         let service = EvidenceService {
             pipeline: Arc::new(culprit_checks::Pipeline::builtin()),
-            roster: Arc::new(culprit_core::builtin_roster()),
+            roster: Arc::new(culprit_portable_roster::builtin_roster()),
             recovery: fixture.transport(),
             contract: fixture.contract.clone(),
             reader: EvidenceReader::new(fixture.store.clone(), Arc::new(ProjectionIndexes::new(fixture.transport()))),

@@ -514,8 +514,8 @@ const PS_RESET_MINUTES: f64 = 10.0;
 #[cfg(test)]
 pub fn counters_may_be_reset(snapshot: &Snapshot) -> bool {
     counters_may_be_reset_in(snapshot, {
-        let engine_id = snapshot.server.engine;
-        let roster = culprit_core::Roster::new([engine_id]).unwrap();
+        let engine_id = snapshot.server.engine.clone();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
         let owner = roster.require(&engine_id).unwrap();
         owner.spec()
     })
@@ -540,8 +540,8 @@ pub fn counters_may_be_reset_in(snapshot: &Snapshot, profile: &culprit_core::Pro
 #[cfg(test)]
 fn watched_days(snapshot: &Snapshot) -> Option<f64> {
     watched_days_in(snapshot, {
-        let engine_id = snapshot.server.engine;
-        let roster = culprit_core::Roster::new([engine_id]).unwrap();
+        let engine_id = snapshot.server.engine.clone();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
         let owner = roster.require(&engine_id).unwrap();
         owner.spec()
     })
@@ -1021,8 +1021,8 @@ pub use culprit_core::SettingChange;
 #[cfg(test)]
 fn setting_change(server: &culprit_core::ServerInfo, name: &str, value: &str) -> SettingChange {
     setting_change_in(server, name, value, {
-        let engine_id = server.engine;
-        let roster = culprit_core::Roster::new([engine_id]).unwrap();
+        let engine_id = server.engine.clone();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
         let owner = roster.require(&engine_id).unwrap();
         owner.spec()
     })
@@ -1070,8 +1070,8 @@ pub struct LockHolder {
 #[cfg(test)]
 fn log_next_waits(snapshot: &Snapshot, slow_ms: Option<f64>) -> LockHolder {
     log_next_waits_in(snapshot, slow_ms, {
-        let engine_id = snapshot.server.engine;
-        let roster = culprit_core::Roster::new([engine_id]).unwrap();
+        let engine_id = snapshot.server.engine.clone();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
         let owner = roster.require(&engine_id).unwrap();
         owner.spec()
     })

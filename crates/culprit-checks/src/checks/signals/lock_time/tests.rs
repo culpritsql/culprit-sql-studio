@@ -2,7 +2,7 @@ use super::*;
 use culprit_core::{QueryWaitCoverage, Spread, Timeline, TimelineSource, WaitStat};
 
 fn capture(recorded_ms: f64) -> Snapshot {
-    let mut snapshot = crate::waits::snapshot_with(Engine::Mssql);
+    let mut snapshot = crate::waits::snapshot_with(culprit_core::engine_ids::MSSQL);
     let mut query = crate::support::tests::sample();
     query.text = "UPDATE inventory SET quantity = quantity - 1 WHERE id = @id".into();
     query.executions = 2.0;
@@ -33,7 +33,7 @@ fn parallel_lock_totals_do_not_establish_elapsed_shares_or_a_longest_run() {
     let snapshot = capture(40_000.0);
     let findings = {
         let snapshot: &culprit_core::Snapshot = &snapshot;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
             &LockTimeCheck,
@@ -60,8 +60,8 @@ fn parallel_lock_totals_do_not_establish_elapsed_shares_or_a_longest_run() {
 
 #[test]
 fn partial_positive_lock_evidence_never_becomes_a_measured_absence() {
-    let roster = culprit_core::Roster::new([Engine::Mssql]).unwrap();
-    let access = culprit_core::EngineAccess::admitted(roster.require(&Engine::Mssql).unwrap());
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
+    let access = culprit_core::EngineAccess::admitted(roster.require(&culprit_core::engine_ids::MSSQL).unwrap());
     let plans = culprit_core::CheckEngines::Admitted(&roster).plans();
     for complete in [false, true] {
         let mut snapshot = capture(40_000.0);
@@ -87,8 +87,8 @@ fn query_mut(snapshot: &mut Snapshot) -> &mut QueryStat {
 
 #[test]
 fn invalid_and_overflowing_lock_totals_are_not_reported() {
-    let roster = culprit_core::Roster::new([Engine::Mssql]).unwrap();
-    let access = culprit_core::EngineAccess::admitted(roster.require(&Engine::Mssql).unwrap());
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
+    let access = culprit_core::EngineAccess::admitted(roster.require(&culprit_core::engine_ids::MSSQL).unwrap());
     let plans = culprit_core::CheckEngines::Admitted(&roster).plans();
     for invalid in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -1.0, 0.0] {
         let snapshot = capture(invalid);
@@ -102,14 +102,14 @@ fn invalid_and_overflowing_lock_totals_are_not_reported() {
 
 #[test]
 fn native_scalar_lock_evidence_is_not_selected_by_engine_identity_or_counted_twice() {
-    let builtins = culprit_core::builtin_roster();
+    let builtins = culprit_portable_roster::builtin_roster();
     for owner in builtins.engines() {
         let engine = owner.id();
-        let roster = culprit_core::Roster::new([engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine)).unwrap();
         let access = culprit_core::EngineAccess::admitted(roster.require(&engine).unwrap());
         let plans = culprit_core::CheckEngines::Admitted(&roster).plans();
         let mut snapshot = capture(40_000.0);
-        snapshot.server.engine = engine;
+        snapshot.server.engine = engine.clone();
         query_mut(&mut snapshot).spread = Some(Spread { lock_ms: Some(80_000.0), ..Default::default() });
         assert_eq!(
             lock_waits_in(&snapshot, access, plans)[0].recorded_ms,
@@ -127,8 +127,8 @@ fn native_scalar_lock_evidence_is_not_selected_by_engine_identity_or_counted_twi
 
 #[test]
 fn invalid_execution_counts_do_not_invent_a_mean_or_erase_the_recorded_total() {
-    let roster = culprit_core::Roster::new([Engine::Mssql]).unwrap();
-    let access = culprit_core::EngineAccess::admitted(roster.require(&Engine::Mssql).unwrap());
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
+    let access = culprit_core::EngineAccess::admitted(roster.require(&culprit_core::engine_ids::MSSQL).unwrap());
     let plans = culprit_core::CheckEngines::Admitted(&roster).plans();
     for executions in [0.0, -1.0, f64::NAN, f64::INFINITY] {
         let mut snapshot = capture(40_000.0);
@@ -142,8 +142,8 @@ fn invalid_execution_counts_do_not_invent_a_mean_or_erase_the_recorded_total() {
 
 #[test]
 fn unknown_or_short_native_period_cannot_promote_a_large_wait_total() {
-    let roster = culprit_core::Roster::new([Engine::Mssql]).unwrap();
-    let access = culprit_core::EngineAccess::admitted(roster.require(&Engine::Mssql).unwrap());
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
+    let access = culprit_core::EngineAccess::admitted(roster.require(&culprit_core::engine_ids::MSSQL).unwrap());
     let plans = culprit_core::CheckEngines::Admitted(&roster).plans();
     for hours in [0.0, 0.5] {
         let mut snapshot = capture(3_600_000.0);
@@ -158,8 +158,8 @@ fn unknown_or_short_native_period_cannot_promote_a_large_wait_total() {
 
 #[test]
 fn recent_execution_cadence_cannot_turn_lifetime_lock_totals_into_current_wait_rates() {
-    let roster = culprit_core::Roster::new([Engine::Mssql]).unwrap();
-    let access = culprit_core::EngineAccess::admitted(roster.require(&Engine::Mssql).unwrap());
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
+    let access = culprit_core::EngineAccess::admitted(roster.require(&culprit_core::engine_ids::MSSQL).unwrap());
     let plans = culprit_core::CheckEngines::Admitted(&roster).plans();
     let mut snapshot = capture(600_000.0);
     let workload = snapshot.workload.as_mut().unwrap();
@@ -191,7 +191,7 @@ fn recent_execution_cadence_cannot_turn_lifetime_lock_totals_into_current_wait_r
     assert_eq!(cases[0].severity, Severity::Low, "ten native minutes over ten days are one minute a day");
     let finding = {
         let snapshot: &culprit_core::Snapshot = &snapshot;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
             &LockTimeCheck,

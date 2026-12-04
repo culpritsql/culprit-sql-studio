@@ -1,22 +1,27 @@
 use super::grade_on_evidence;
-use culprit_core::{Engine, MeasurementScope, Pressure, Signal, SignalScope, SignalStatus, SignalUnit};
+use culprit_core::{MeasurementScope, Pressure, Signal, SignalScope, SignalStatus, SignalUnit};
 
 #[test]
 fn scoped_pressure_labels_keep_sampled_native_labels_and_qualified_source_labels() {
     culprit_core::i18n::scope("en", || {
         for (engine, key, sampled, historical) in [
-            (Engine::Mssql, "compiles-per-batch", "Plans compiled (whole instance)", "Plans compiled (whole server)"),
             (
-                Engine::Mysql,
+                culprit_core::engine_ids::MSSQL,
+                "compiles-per-batch",
+                "Plans compiled (whole instance)",
+                "Plans compiled (whole server)",
+            ),
+            (
+                culprit_core::engine_ids::MYSQL,
                 "row-lock-waits",
                 "Row-lock waits during sample (whole server)",
                 "Original counter (whole server)",
             ),
         ] {
-            let mut snapshot = crate::waits::snapshot_with(engine);
+            let mut snapshot = crate::waits::snapshot_with(engine.clone());
             {
                 let server = &mut snapshot.server;
-                let roster = culprit_core::Roster::new([server.engine]).unwrap();
+                let roster = culprit_portable_roster::builtin_subset(&[server.engine.clone()]).unwrap();
                 let owner = roster.require(&server.engine).unwrap();
                 server.set_platform_in(None, owner).unwrap()
             };

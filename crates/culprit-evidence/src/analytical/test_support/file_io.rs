@@ -145,7 +145,7 @@ fn capture(files: Vec<FileIoCounters>, state: SourceState) -> (CollectionDescrip
     assert_eq!(coverage.state, state);
     let source = CollectionDescription {
         target: culprit_core::DatabaseIdentity::server(
-            culprit_core::Engine::Mssql,
+            culprit_core::engine_ids::MSSQL,
             "app",
             "fixture.invalid",
             1433,

@@ -1,6 +1,6 @@
 //! Synthetic installed-view points exercise existing archive protocols, never native work qualification.
 use super::*;
-use culprit_core::{DatabaseIdentity, Engine, ErrorCode};
+use culprit_core::{DatabaseIdentity, ErrorCode};
 #[derive(Clone, Copy, Debug)]
 pub enum JobsCase {
     Failed,
@@ -166,7 +166,14 @@ pub fn jobs_evidence(case: JobsCase) -> (CollectionDescription, Vec<TelemetryRec
         })
         .collect();
     let source = CollectionDescription {
-        target: DatabaseIdentity::server(Engine::Postgres, "jobs-db", "private-jobs-host.invalid", 5432, None).into(),
+        target: DatabaseIdentity::server(
+            culprit_core::engine_ids::POSTGRES,
+            "jobs-db",
+            "private-jobs-host.invalid",
+            5432,
+            None,
+        )
+        .into(),
         partition: SourcePartition::Target,
         source: TIMESCALE_JOBS_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
@@ -295,7 +302,7 @@ pub fn assert_jobs_capture(
     source: &CollectionDescription,
     records: &[TelemetryRecord],
 ) {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     assert!(capture.is_read_complete());
     assert_eq!(capture.source(), source);
     assert_eq!(capture.records().len(), records.len());

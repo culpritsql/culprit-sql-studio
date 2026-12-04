@@ -30,7 +30,7 @@ fn resource_projection_distinguishes_subject_usage_from_shared_context_without_c
 
 #[test]
 fn admission_resource_details_keep_exact_native_counters_and_the_original_receipt_refuses_changed_values() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     use crate::{analytical::test_support, delivery::evidence::RowReceipt};
 
     let (source, records) = test_support::request_memory_evidence_cases()
@@ -157,10 +157,10 @@ fn every_analytical_stream_has_one_complete_bounded_schema_and_checkpoints_stay_
 }
 #[test]
 fn native_activity_keeps_owner_generations_separate_counters_and_bounded_utf8_sql_references() {
-    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
     let mut activity = crate::analytical::test_support::activity_observation(DefinitionPayload::sql_with_grammar(
         &format!("SELECT {} FROM dbo.orders WHERE token='private-activity-value';", "字段".repeat(1000)),
-        roster.require(&culprit_core::Engine::Mssql).unwrap().grammar(),
+        roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
     ));
     activity
         .wait
@@ -230,7 +230,7 @@ fn activity_lock_wait_verdict_projects_unknown_and_native_negative_separately() 
 
 #[test]
 fn catalog_expressions_and_tuning_bodies_are_references_with_their_native_metadata_intact() {
-    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
     let column =
         serde_json::from_str::<MssqlColumnDefinition>(include_str!("../../../../../fixtures/telemetry-column.json"))
             .unwrap();
@@ -249,7 +249,7 @@ fn catalog_expressions_and_tuning_bodies_are_references_with_their_native_metada
         scope: culprit_core::QueryStoreScope::Local,
         hint: DefinitionPayload::sql_with_grammar(
             &"x".repeat(200_000),
-            roster.require(&culprit_core::Engine::Mssql).unwrap().grammar(),
+            roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
         ),
         failures: "9007199254740993".into(),
         last_failure_reason: None,

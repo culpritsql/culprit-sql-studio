@@ -1,6 +1,6 @@
 use super::*;
 use culprit_core::telemetry::MssqlDataset;
-use culprit_core::{DatabaseIdentity, Engine, ErrorCode};
+use culprit_core::{DatabaseIdentity, ErrorCode};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FullTextPopulationCase {
@@ -16,10 +16,17 @@ pub enum FullTextPopulationCase {
 }
 pub fn full_text_population_evidence(case: FullTextPopulationCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let context = NativeReadContext {
-        target: DatabaseIdentity::server(Engine::Mssql, "original-search-db", "original.invalid", 1433, None).into(),
+        target: DatabaseIdentity::server(
+            culprit_core::engine_ids::MSSQL,
+            "original-search-db",
+            "original.invalid",
+            1433,
+            None,
+        )
+        .into(),
         partition: SourcePartition::InstanceLocal {
             member: Some(SharedResourceIdentity {
-                engine: Engine::Mssql,
+                engine: culprit_core::engine_ids::MSSQL,
                 kind: SharedResourceKind::Instance,
                 namespace: NativeIdentity::new("native-machine"),
                 native: NativeIdentity::new("native-member"),

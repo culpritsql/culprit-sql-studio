@@ -47,7 +47,7 @@ pub fn recent_client_evidence(case: RecentClientCase) -> (CollectionDescription,
     let epoch = digest(b"controlled-recent-client-native-process-and-database-epoch");
     source.partition = SourcePartition::InstanceLocal {
         member: Some(SharedResourceIdentity {
-            engine: culprit_core::Engine::Mssql,
+            engine: culprit_core::engine_ids::MSSQL,
             kind: SharedResourceKind::Instance,
             namespace: NativeIdentity::new("controlled-recent-client-native-machine"),
             native: NativeIdentity::new("controlled-recent-client-native-instance"),

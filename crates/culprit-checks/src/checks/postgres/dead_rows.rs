@@ -9,7 +9,7 @@ pub fn dead_rows_info() -> CheckInfo {
         id: "dead-rows".into(),
         title: t!("check.dead_rows.info.title"),
         category: Category::Maintenance,
-        engines: vec![Engine::Postgres],
+        engines: vec![culprit_core::engine_ids::POSTGRES],
         requires: vec![Capability::TableStats],
         description: t!("check.dead_rows.info.description"),
     }
@@ -28,7 +28,7 @@ check!(
 pub(crate) fn dead_rows(snapshot: &Snapshot) -> Vec<Finding> {
     {
         let snapshot: &culprit_core::Snapshot = snapshot;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
             &DeadRowsCheck,
@@ -114,7 +114,7 @@ pub struct Disabled<'s> {
 }
 
 fn dead_rows_cases(snapshot: &Snapshot, access: EngineAccess) -> Vec<(EngineAccess, DeadRows<'_>)> {
-    if access.id() != Engine::Postgres {
+    if access.id() != culprit_core::engine_ids::POSTGRES {
         return Vec::new();
     }
     let backlogs: Vec<Backlog<'_>> = snapshot.tables.iter().filter_map(|t| backlog(snapshot, t)).collect();

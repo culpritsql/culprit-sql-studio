@@ -1,7 +1,7 @@
 use super::*;
 fn native(status: i32) -> MssqlAgentJobsSnapshot {
     let member = SharedResourceIdentity {
-        engine: culprit_core::Engine::Mssql,
+        engine: culprit_core::engine_ids::MSSQL,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("agent-machine"),
         native: NativeIdentity::new("agent-instance"),

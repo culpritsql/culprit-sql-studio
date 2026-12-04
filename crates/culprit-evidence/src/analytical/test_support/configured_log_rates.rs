@@ -65,7 +65,7 @@ fn capture(point: Option<ConfiguredLogRateLimits>) -> (CollectionDescription, Ve
     .unwrap();
     records.push(TelemetryRecord::Operational(unrelated));
     let mut database =
-        culprit_core::DatabaseIdentity::server(culprit_core::Engine::Mssql, "app", "fixture.invalid", 1433, None);
+        culprit_core::DatabaseIdentity::server(culprit_core::engine_ids::MSSQL, "app", "fixture.invalid", 1433, None);
     database.incarnation = Some("native-logical-database-guid".into());
     let source = CollectionDescription {
         target: database.into(),

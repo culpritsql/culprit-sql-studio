@@ -6,20 +6,16 @@ use culprit_core::{
 
 mod origin;
 
-pub fn explain_snapshot(snapshot: &Snapshot) -> Result<Option<DatabasePropertiesReport>> {
-    explain_snapshot_with(snapshot, None)
-}
-
 pub fn explain_snapshot_in(
     snapshot: &Snapshot,
     engine: culprit_core::EngineAccess,
 ) -> Result<Option<DatabasePropertiesReport>> {
-    explain_snapshot_with(snapshot, Some(engine))
+    explain_snapshot_with(snapshot, engine)
 }
 
 fn explain_snapshot_with(
     snapshot: &Snapshot,
-    engine: Option<culprit_core::EngineAccess>,
+    engine: culprit_core::EngineAccess,
 ) -> Result<Option<DatabasePropertiesReport>> {
     if let Some(read) = culprit_core::facts::mssql::database_properties(snapshot) {
         return explain_with(read, engine).map(Some);
@@ -35,27 +31,18 @@ fn explain_snapshot_with(
     Ok(None)
 }
 
-pub fn explain(read: &DatabasePropertiesRead) -> Result<DatabasePropertiesReport> {
-    explain_with(read, None)
-}
-
 pub fn explain_in(
     read: &DatabasePropertiesRead,
     engine: culprit_core::EngineAccess,
 ) -> Result<DatabasePropertiesReport> {
-    explain_with(read, Some(engine))
+    explain_with(read, engine)
 }
 
-fn explain_with(
-    read: &DatabasePropertiesRead,
-    engine: Option<culprit_core::EngineAccess>,
-) -> Result<DatabasePropertiesReport> {
+fn explain_with(read: &DatabasePropertiesRead, engine: culprit_core::EngineAccess) -> Result<DatabasePropertiesReport> {
     if !read.is_valid() {
         return Err(locate_error!(CollectionStop::InvalidPage.error()));
     }
-    if let Some(engine) = engine {
-        engine.require_owner(read.target.engine())?;
-    }
+    engine.require_owner(read.target.engine())?;
     let mut report = unavailable();
     report.target = Some(read.target.clone());
     report.context = Some(read.context.clone());
@@ -77,13 +64,7 @@ fn explain_with(
     report.summary = t!("view.database_properties.summary.recorded");
     report.fields = fields(point);
     report.limitations.extend(origin::limitations(point));
-    let profile = match engine {
-        Some(engine) => engine.profile(),
-        None => {
-            let id = read.target.engine();
-            culprit_core::builtin_roster().require(&id)?.spec()
-        }
-    };
+    let profile = engine.profile();
     if let Some(note) = profile.integrity_history_note() {
         report.limitations.push(culprit_core::i18n::t(note, &[]));
     }

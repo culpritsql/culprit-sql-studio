@@ -79,7 +79,7 @@ fn original_input_survives_preparation_and_serialization() {
     let expected = serde_json::to_value(&original).unwrap();
     let report = {
         let snapshot = original;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         Pipeline::builtin().with_prepare(Arc::new(CatalogRemoved)).run_admitted(snapshot, &roster, owner).unwrap()
     };
@@ -99,7 +99,7 @@ fn original_input_survives_preparation_and_serialization() {
 #[test]
 fn only_registered_extensions_keep_their_own_versions_and_order() {
     let snapshot = snapshot();
-    let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
     let owner = roster.require(&snapshot.server.engine).unwrap();
     let engines = culprit_core::CheckEngines::Admitted(&roster);
     let builtin = crate::all()[0].info_in(engines).id;
@@ -144,13 +144,13 @@ fn pure_analysis_is_deterministic_and_shared_evidence_is_redacted() {
     let original = snapshot();
     let first = {
         let snapshot = original.clone();
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     let second = {
         let snapshot = original.clone();
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
@@ -160,13 +160,13 @@ fn pure_analysis_is_deterministic_and_shared_evidence_is_redacted() {
     let shared = {
         let snapshot = {
             let snapshot: &culprit_core::Snapshot = &planted;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             culprit_core::redact::redact_snapshot_in(
                 &culprit_core::ResolvedSnapshot::resolve(snapshot, &roster).unwrap(),
             )
             .unwrap()
         };
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
@@ -179,7 +179,7 @@ fn report_evidence_deduplicates_collected_snapshot_when_identical_to_input() {
     let original = snapshot();
     let mut report = {
         let snapshot = original.clone();
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
@@ -215,11 +215,11 @@ fn wrong_snapshot_owner_is_refused_before_any_plugin_callback() {
     }
 
     let snapshot = snapshot();
-    let roster = culprit_core::builtin_roster();
-    let foreign_id = if snapshot.server.engine == culprit_core::Engine::Sqlite {
-        culprit_core::Engine::Postgres
+    let roster = culprit_portable_roster::builtin_roster();
+    let foreign_id = if snapshot.server.engine == culprit_core::engine_ids::SQLITE {
+        culprit_core::engine_ids::POSTGRES
     } else {
-        culprit_core::Engine::Sqlite
+        culprit_core::engine_ids::SQLITE
     };
     let engine = roster.resolve(&foreign_id).unwrap();
     let expected = culprit_core::ResolvedSnapshot::open(&snapshot, &roster, engine).err().unwrap();
@@ -229,7 +229,7 @@ fn wrong_snapshot_owner_is_refused_before_any_plugin_callback() {
 
 #[test]
 fn plans_inserted_by_preparation_are_admitted_before_check_callbacks() {
-    use culprit_core::{CheckEngines, CheckEvidence, CheckPlans, Engine, EngineAccess, Plan, Roster};
+    use culprit_core::{CheckEngines, CheckEvidence, CheckPlans, EngineAccess, Plan, Roster};
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 
     struct InsertPlan {
@@ -282,7 +282,7 @@ fn plans_inserted_by_preparation_are_admitted_before_check_callbacks() {
                 id: "nested-plan-witness".into(),
                 title: "Nested plan witness".into(),
                 category: culprit_core::Category::Queries,
-                engines: vec![Engine::Mssql],
+                engines: vec![culprit_core::engine_ids::MSSQL],
                 requires: vec![],
                 description: "Checks the prepared plan policy".into(),
             }
@@ -302,7 +302,7 @@ fn plans_inserted_by_preparation_are_admitted_before_check_callbacks() {
             self.callback();
             let query = &snapshot.queries()[0];
             let plan = query.plan.as_ref().or_else(|| query.plan_history.as_ref()?.captured_plan.as_ref()).unwrap();
-            assert_eq!(plans.plan_view(plan).unwrap().unwrap().id(), Engine::Postgres);
+            assert_eq!(plans.plan_view(plan).unwrap().unwrap().id(), culprit_core::engine_ids::POSTGRES);
             self.runs.fetch_add(1, Relaxed);
             Vec::new()
         }
@@ -316,8 +316,10 @@ fn plans_inserted_by_preparation_are_admitted_before_check_callbacks() {
     queries[0].plan = None;
     queries[0].plan_history = None;
 
-    let restricted = Roster::new([Engine::Mssql]).unwrap();
-    let shared = Roster::new([Engine::Mssql, Engine::Postgres]).unwrap();
+    let restricted = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
+    let shared =
+        culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL, culprit_core::engine_ids::POSTGRES])
+            .unwrap();
     for retained in [false, true] {
         let prepare = Arc::new(InsertPlan { plan: plan.clone(), retained });
         let witness = Arc::new(CheckWitness::default());
@@ -325,14 +327,14 @@ fn plans_inserted_by_preparation_are_admitted_before_check_callbacks() {
             Pipeline::builtin().with_prepare(prepare).with_check_in(witness.clone(), CheckEngines::Admitted(&shared));
 
         witness.refuse_callbacks.store(true, Relaxed);
-        let engine = restricted.require(&Engine::Mssql).unwrap();
-        let expected = restricted.require(&Engine::Postgres).unwrap_err();
+        let engine = restricted.require(&culprit_core::engine_ids::MSSQL).unwrap();
+        let expected = restricted.require(&culprit_core::engine_ids::POSTGRES).unwrap_err();
         let error = pipeline.run_admitted(snapshot.clone(), &restricted, engine).unwrap_err();
         assert_eq!((error.code, error.message, error.hint), (expected.code, expected.message, expected.hint));
         assert_eq!(witness.runs.load(Relaxed), 0);
 
         witness.refuse_callbacks.store(false, Relaxed);
-        let engine = shared.require(&Engine::Mssql).unwrap();
+        let engine = shared.require(&culprit_core::engine_ids::MSSQL).unwrap();
         pipeline.run_admitted(snapshot.clone(), &shared, engine).unwrap();
         assert_eq!(witness.runs.load(Relaxed), 1);
     }

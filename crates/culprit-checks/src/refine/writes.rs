@@ -135,7 +135,7 @@ impl Refine for Rule {
         engine: culprit_core::EngineAccess,
         engines: culprit_core::CheckEngines<'_>,
     ) -> Vec<RefinementDecision> {
-        self.apply(s, findings, Some(engine), Some(engines.plans()))
+        self.apply(s, findings, engine, Some(engines.plans()))
     }
 }
 
@@ -144,13 +144,10 @@ impl Rule {
         &self,
         s: &Snapshot,
         findings: &mut Vec<Finding>,
-        access: Option<culprit_core::EngineAccess>,
+        access: culprit_core::EngineAccess,
         plans: Option<culprit_core::CheckPlans<'_>>,
     ) -> Vec<RefinementDecision> {
-        let profile = access.map_or_else(
-            || crate::compatibility_access(s.server.engine).profile(),
-            culprit_core::EngineAccess::profile,
-        );
+        let profile = access.profile();
         let grammar = profile.grammar();
         let mut trace = Vec::new();
         let mut joined = BTreeSet::new();
@@ -208,12 +205,7 @@ impl Rule {
         }
         for f in findings.iter_mut().filter(|f| joined.contains(&f.id)) {
             let listed = merge::complete_queries(s, f).expect("complete merged query evidence");
-            f.summary = access
-                .map_or_else(
-                    || signals::restate_large_rows(s, f, &listed),
-                    |access| signals::restate_large_rows_in(s, f, &listed, access.profile()),
-                )
-                .expect("retained table evidence");
+            f.summary = signals::restate_large_rows_in(s, f, &listed, profile).expect("retained table evidence");
             let table = finding_table(f);
             let writers: Vec<_> = listed
                 .iter()

@@ -495,10 +495,7 @@ pub(super) fn counter_advice(
     q: &QueryStat,
     access: Option<culprit_core::EngineAccess>,
 ) -> Option<String> {
-    let profile = match access {
-        Some(access) => access.profile(),
-        None => culprit_core::builtin_roster().require(&snapshot.server.engine).ok()?.spec(),
-    };
+    let profile = access?.profile();
     match WriteKind::of(&q.text, profile.grammar()) {
         WriteKind::Counter { isolated, .. } => Some(counter_fix(snapshot, isolated, profile)),
         _ => None,

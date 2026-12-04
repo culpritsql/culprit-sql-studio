@@ -12,7 +12,7 @@ pub fn last_page_insert_info() -> CheckInfo {
         id: "last-page-insert".into(),
         title: t!("check.last_page_insert.info.title"),
         category: Category::Indexes,
-        engines: vec![Engine::Mssql],
+        engines: vec![culprit_core::engine_ids::MSSQL],
         requires: vec![],
         description: t!("check.last_page_insert.info.description"),
     }

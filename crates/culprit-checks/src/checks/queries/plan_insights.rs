@@ -67,7 +67,7 @@ pub struct PlanInsightCase<'s> {
 pub(crate) fn plan_insights(snapshot: &Snapshot) -> Vec<Finding> {
     {
         let snapshot: &culprit_core::Snapshot = snapshot;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
             &PlanInsightsCheck,
@@ -263,7 +263,6 @@ fn rule_label(i: &PlanInsight) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_core::Engine;
 
     fn report(name: &str) -> culprit_core::Report {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures").join(name);
@@ -312,7 +311,7 @@ mod tests {
         };
         use culprit_core::{NodeKind, PlanFacts, PlanNode, PlanNodeFacts, Properties};
 
-        let mut snapshot = crate::waits::snapshot_with(Engine::Mssql);
+        let mut snapshot = crate::waits::snapshot_with(culprit_core::engine_ids::MSSQL);
         let mut query = crate::support::tests::sample();
         query.text = "SELECT value FROM @input WHERE value > 0".into();
         query.executions = 100_000.0;
@@ -321,7 +320,7 @@ mod tests {
         query.plan = Some(Plan {
             facts: PlanFacts { elapsed_ms: Some(400.0), ..Default::default() },
             view: None,
-            engine: Engine::Mssql,
+            engine: culprit_core::engine_ids::MSSQL,
             kind: PlanKind::Actual,
             statement: Some(query.text.clone()),
             total_cost: 100.0,
@@ -368,7 +367,7 @@ mod tests {
 
         let found = {
             let snapshot: &culprit_core::Snapshot = &snapshot;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             culprit_core::Check::run_in(
                 &PlanInsightsCheck,

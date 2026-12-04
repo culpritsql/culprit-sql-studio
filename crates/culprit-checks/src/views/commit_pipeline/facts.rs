@@ -1,7 +1,11 @@
 //! Keep original scope/clock/coverage per fact. Independent points never establish the current wait's cause.
 use super::*;
 use culprit_core::locate_error;
-pub(super) fn append(originals: &[Original<'_>], report: &mut CommitPipelineReport, id: EngineId) -> Result<()> {
+pub(super) fn append(
+    originals: &[Original<'_>],
+    report: &mut CommitPipelineReport,
+    id: culprit_core::ResolvedEngine,
+) -> Result<()> {
     for original in originals {
         if !relevant_target(&original.source.target, &report.context) {
             continue;
@@ -126,7 +130,11 @@ fn admit(report: &mut CommitPipelineReport, fact: CommitPipelineFact) {
 }
 
 // One semantic selector serves original points and the interval companion.
-pub(super) fn counter_values(engine: Engine, source: &str, set: &NativeCounterSet) -> Vec<CommitPipelineCounter> {
+pub(super) fn counter_values(
+    engine: culprit_core::ResolvedEngine,
+    source: &str,
+    set: &NativeCounterSet,
+) -> Vec<CommitPipelineCounter> {
     set.counters
         .iter()
         .filter_map(|sample| {

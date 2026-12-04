@@ -35,7 +35,6 @@ pub(super) fn project(
         RetainedAccess::Admitted { roster, .. } => {
             analyze_statement_counters_in(primary, originals, pipeline, catalogs, roster)?
         }
-        RetainedAccess::Legacy(_) => analyze_statement_counters(primary, originals, pipeline, catalogs)?,
     };
     match outcome {
         StatementCounterOutcome::CounterOnly { limitations } => {

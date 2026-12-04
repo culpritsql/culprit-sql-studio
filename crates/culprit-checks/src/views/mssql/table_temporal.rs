@@ -1,7 +1,7 @@
 //! The same original configuration interpreter serves retained table rows and saved scan details.
 use super::table_catalog::MssqlCatalogEvidence;
 use culprit_core::{
-    Engine, Result, Snapshot, SourceOutcome, SourceState, TableStat, TableTemporalEntry, TableTemporalField,
+    EngineId, Result, Snapshot, SourceOutcome, SourceState, TableStat, TableTemporalEntry, TableTemporalField,
     TableTemporalReport, format, key, locate_error, source_id, t, telemetry::*,
 };
 
@@ -10,7 +10,7 @@ pub fn explain_snapshot(snapshot: &Snapshot) -> Result<Option<TableTemporalRepor
     let entries = snapshot
         .tables
         .iter()
-        .filter_map(|table| qualified_table(snapshot.server.engine, source, table).transpose())
+        .filter_map(|table| qualified_table(snapshot.server.engine.clone(), source, table).transpose())
         .collect::<Result<Vec<_>>>()?;
     if entries.is_empty() {
         return Ok(None);
@@ -19,18 +19,20 @@ pub fn explain_snapshot(snapshot: &Snapshot) -> Result<Option<TableTemporalRepor
 }
 pub fn explain_table(snapshot: &Snapshot, table: &TableStat) -> Result<Option<TableTemporalReport>> {
     let source = snapshot.sources.iter().find(|source| source.source == source_id::TABLES);
-    let Some(entry) = qualified_table(snapshot.server.engine, source, table)? else { return Ok(None) };
+    let Some(entry) = qualified_table(snapshot.server.engine.clone(), source, table)? else { return Ok(None) };
     Ok(Some(report(vec![entry], source, None)))
 }
 fn qualified_table(
-    engine: Engine,
+    engine: EngineId,
     source: Option<&SourceOutcome>,
     table: &TableStat,
 ) -> Result<Option<TableTemporalEntry>> {
     let Some(configuration) = table.mssql.as_ref().and_then(|m| m.temporal_configuration.as_ref()) else {
         return Ok(None);
     };
-    if engine != Engine::Mssql || !super::source_coverage::consistent_source(source, [source_id::TABLES]) {
+    if engine != culprit_core::engine_ids::MSSQL
+        || !super::source_coverage::consistent_source(source, [source_id::TABLES])
+    {
         return Err(locate_error!(invalid()));
     }
     entry(&table.schema, &table.name, None, configuration).map(Some)

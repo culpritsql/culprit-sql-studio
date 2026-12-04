@@ -354,7 +354,7 @@ pub(super) fn create_index_finding(snapshot: &Snapshot, c: CreateIndex<'_>) -> F
                 lacking = format::list(lacking),
                 n = lacking.len()
             ));
-            match crate::indexes::widen_index_in(snapshot, c.access.id(), existing, lacking) {
+            match crate::indexes::widen_index_in(snapshot, c.access, existing, lacking) {
                 crate::indexes::Widening::Applicable(fix) => Fix { summary: with_rated(fix.summary), ..fix },
                 crate::indexes::Widening::Refused(why) => create(Some(why)),
             }

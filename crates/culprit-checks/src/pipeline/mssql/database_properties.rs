@@ -1,7 +1,10 @@
 use super::*;
 
-pub(crate) fn explain(snapshot: &mut Snapshot) -> Option<Box<culprit_core::DatabasePropertiesReport>> {
-    match crate::database_properties::explain_snapshot(snapshot) {
+pub(crate) fn explain(
+    snapshot: &mut Snapshot,
+    access: culprit_core::EngineAccess,
+) -> Option<Box<culprit_core::DatabasePropertiesReport>> {
+    match crate::database_properties::explain_snapshot_in(snapshot, access) {
         Ok(report) => report.map(Box::new),
         Err(error) => admit_explanation(
             snapshot,

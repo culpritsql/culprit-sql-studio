@@ -1,5 +1,5 @@
 use super::*;
-use culprit_core::{ComparisonReason, DatabaseIdentity, Engine, SourceState};
+use culprit_core::{ComparisonReason, DatabaseIdentity, SourceState};
 
 fn snapshot() -> Box<culprit_core::Snapshot> {
     let mut snapshot: Box<culprit_core::Snapshot> =
@@ -7,7 +7,7 @@ fn snapshot() -> Box<culprit_core::Snapshot> {
             .unwrap();
     let read = input();
     let database = read.context.target.database().unwrap().clone();
-    snapshot.server.engine = database.engine;
+    snapshot.server.engine = database.engine.clone();
     snapshot.server.database = database.database.clone();
     snapshot.bind_identity(database);
     snapshot.set_jobs_fact(Some(culprit_core::facts::EngineFact::Postgres(
@@ -28,11 +28,22 @@ fn replace_target(snapshot: &mut culprit_core::Snapshot, change: &str) {
     match change {
         "database" => database.database = "another-database".into(),
         "endpoint" => {
-            *database =
-                DatabaseIdentity::server(Engine::Postgres, &database.database, "another-host.invalid", 5432, None)
+            *database = DatabaseIdentity::server(
+                culprit_core::engine_ids::POSTGRES,
+                &database.database,
+                "another-host.invalid",
+                5432,
+                None,
+            )
         }
         "port" => {
-            *database = DatabaseIdentity::server(Engine::Postgres, &database.database, "private-host", 55432, None)
+            *database = DatabaseIdentity::server(
+                culprit_core::engine_ids::POSTGRES,
+                &database.database,
+                "private-host",
+                55432,
+                None,
+            )
         }
         "incarnation" => {
             database.incarnation = Some("captured-native-db".into());
@@ -56,7 +67,7 @@ fn valid_foreign_job_namespaces_are_rejected_without_invalidating_independent_ar
     for change in ["database", "endpoint", "port", "incarnation", "outer-engine"] {
         let mut snapshot = snapshot();
         if change == "outer-engine" {
-            snapshot.server.engine = Engine::Mysql;
+            snapshot.server.engine = culprit_core::engine_ids::MYSQL;
         } else {
             replace_target(&mut snapshot, change);
         }
@@ -103,7 +114,7 @@ fn the_scan_pipeline_retains_conflicting_raw_facts_but_emits_an_unavailable_sour
     let original = serde_json::to_value(snapshot.jobs_fact()).unwrap();
     let report = {
         let snapshot = *snapshot;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };

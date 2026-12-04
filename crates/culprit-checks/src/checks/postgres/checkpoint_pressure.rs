@@ -9,7 +9,7 @@ pub fn checkpoint_pressure_info() -> CheckInfo {
         id: "checkpoint-pressure".into(),
         title: t!("check.checkpoint_pressure.info.title"),
         category: Category::Configuration,
-        engines: vec![Engine::Postgres],
+        engines: vec![culprit_core::engine_ids::POSTGRES],
         requires: vec![],
         description: t!("check.checkpoint_pressure.info.description"),
     }
@@ -32,7 +32,7 @@ check!(
 pub(crate) fn checkpoint_pressure(snapshot: &Snapshot) -> Vec<Finding> {
     {
         let snapshot: &culprit_core::Snapshot = snapshot;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
             &CheckpointPressureCheck,

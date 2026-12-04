@@ -9,15 +9,18 @@ use culprit_core::{
     telemetry::{NativePlanIdentity, NativeQueryIdentity},
 };
 
-fn measured(engine: Engine, events: Option<f64>, text: &str) -> Snapshot {
-    let mut snapshot = snapshot_with(engine);
+fn measured(engine: EngineId, events: Option<f64>, text: &str) -> Snapshot {
+    let mut snapshot = snapshot_with(engine.clone());
     let workload = snapshot.workload.as_mut().unwrap();
     let mut query = workload
         .queries
         .iter()
         .find(|query| !{
             let query: &culprit_core::QueryStat = query;
-            let roster = query.plan.as_ref().map(|plan| culprit_core::Roster::new([plan.engine]).unwrap());
+            let roster = query
+                .plan
+                .as_ref()
+                .map(|plan| culprit_portable_roster::builtin_subset(&[plan.engine.clone()]).unwrap());
             let plans = roster.as_ref().map(|r| culprit_core::CheckEngines::Admitted(r).plans());
             crate::support::check_monitoring_query(query, crate::support::check_query_plan(query, plans))
         })
@@ -35,7 +38,7 @@ fn measured(engine: Engine, events: Option<f64>, text: &str) -> Snapshot {
 fn diagnose(snapshot: &Snapshot) -> Finding {
     let mut findings = {
         let snapshot: &culprit_core::Snapshot = snapshot;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
             &PlanningTimeCheck,
@@ -51,7 +54,8 @@ fn diagnose(snapshot: &Snapshot) -> Finding {
 #[test]
 fn equal_more_or_fewer_compiles_than_runs_never_establish_reuse_or_authorize_a_database_change() {
     for events in [1.0, 10.0, 100.0, 300.0] {
-        let snapshot = measured(Engine::Mssql, Some(events), "SELECT id FROM dbo.orders WHERE status = @status");
+        let snapshot =
+            measured(culprit_core::engine_ids::MSSQL, Some(events), "SELECT id FROM dbo.orders WHERE status = @status");
         let case = planning_times(&snapshot).remove(0);
         assert!(matches!(case.investigation, PlanningInvestigation::CompilationCauseUnknown));
         assert_eq!(case.events, Some(events));
@@ -70,8 +74,11 @@ fn equal_more_or_fewer_compiles_than_runs_never_establish_reuse_or_authorize_a_d
 
 #[test]
 fn only_an_observed_statement_recompile_directive_selects_the_conditional_hint_investigation() {
-    let snapshot =
-        measured(Engine::Mssql, Some(10.0), "SELECT id FROM dbo.orders WHERE status = @status OPTION (RECOMPILE)");
+    let snapshot = measured(
+        culprit_core::engine_ids::MSSQL,
+        Some(10.0),
+        "SELECT id FROM dbo.orders WHERE status = @status OPTION (RECOMPILE)",
+    );
     let case = planning_times(&snapshot).remove(0);
     assert!(matches!(case.investigation, PlanningInvestigation::StatementRecompileDirective));
     let finding = diagnose(&snapshot);
@@ -84,7 +91,7 @@ fn only_an_observed_statement_recompile_directive_selects_the_conditional_hint_i
         "SELECT id FROM dbo.orders WHERE status = @status /* OPTION (RECOMPILE) */",
         "SELECT id FROM dbo.orders WHERE note = N'OPTION (RECOMPILE)'",
     ] {
-        let snapshot = measured(Engine::Mssql, Some(100.0), text);
+        let snapshot = measured(culprit_core::engine_ids::MSSQL, Some(100.0), text);
         let case = planning_times(&snapshot).remove(0);
         assert!(matches!(case.investigation, PlanningInvestigation::CompilationCauseUnknown));
         assert!(diagnose(&snapshot).fix.unwrap().sql.is_none());
@@ -94,7 +101,7 @@ fn only_an_observed_statement_recompile_directive_selects_the_conditional_hint_i
 #[test]
 fn missing_zero_or_invalid_event_counts_do_not_become_a_synthetic_one_compile_average() {
     for events in [None, Some(0.0), Some(-1.0), Some(f64::NAN), Some(f64::INFINITY)] {
-        let snapshot = measured(Engine::Mssql, events, "SELECT id FROM dbo.orders");
+        let snapshot = measured(culprit_core::engine_ids::MSSQL, events, "SELECT id FROM dbo.orders");
         let case = planning_times(&snapshot).remove(0);
         assert_eq!(case.average_ms, None);
         let finding = diagnose(&snapshot);
@@ -106,7 +113,8 @@ fn missing_zero_or_invalid_event_counts_do_not_become_a_synthetic_one_compile_av
 
 #[test]
 fn a_native_variant_family_does_not_turn_compilation_work_into_a_fragmented_cache_diagnosis() {
-    let mut snapshot = measured(Engine::Mssql, Some(100.0), "SELECT id FROM dbo.orders WHERE status = @status");
+    let mut snapshot =
+        measured(culprit_core::engine_ids::MSSQL, Some(100.0), "SELECT id FROM dbo.orders WHERE status = @status");
     let query = &mut snapshot.workload.as_mut().unwrap().queries[0];
     let variant = NativeQueryIdentity { query_id: "21".into(), qualifiers: Default::default() };
     let parent = NativeQueryIdentity { query_id: "10".into(), qualifiers: Default::default() };
@@ -125,7 +133,7 @@ fn a_native_variant_family_does_not_turn_compilation_work_into_a_fragmented_cach
 
 #[test]
 fn measured_postgres_planning_does_not_assert_missing_preparation_or_reuse() {
-    let snapshot = measured(Engine::Postgres, Some(100.0), "SELECT id FROM orders WHERE status = $1");
+    let snapshot = measured(culprit_core::engine_ids::POSTGRES, Some(100.0), "SELECT id FROM orders WHERE status = $1");
     let case = planning_times(&snapshot).remove(0);
     assert!(matches!(case.investigation, PlanningInvestigation::PreparationAndPlanChoice));
     let finding = diagnose(&snapshot);
@@ -136,12 +144,12 @@ fn measured_postgres_planning_does_not_assert_missing_preparation_or_reuse() {
 
 #[test]
 fn a_compile_count_without_measured_planning_work_does_not_create_a_compilation_finding() {
-    let mut snapshot = measured(Engine::Mssql, Some(100.0), "SELECT id FROM dbo.orders");
+    let mut snapshot = measured(culprit_core::engine_ids::MSSQL, Some(100.0), "SELECT id FROM dbo.orders");
     snapshot.workload.as_mut().unwrap().queries[0].costs.as_mut().unwrap().plan_ms = None;
     assert!(
         {
             let snapshot: &culprit_core::Snapshot = &snapshot;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             culprit_core::Check::run_in(
                 &PlanningTimeCheck,
@@ -158,10 +166,14 @@ fn a_compile_count_without_measured_planning_work_does_not_create_a_compilation_
 fn compilation_directive_requires_compiling_history_and_visible_sql() {
     let text = "SELECT id FROM orders OPTION (RECOMPILE)";
     for (engine, text, expected) in [
-        (Engine::Mssql, text, PlanningInvestigation::StatementRecompileDirective),
-        (Engine::Mssql, "SELECT 'OPTION (RECOMPILE)' FROM orders", PlanningInvestigation::CompilationCauseUnknown),
-        (Engine::Postgres, text, PlanningInvestigation::PreparationAndPlanChoice),
-        (Engine::Yugabyte, text, PlanningInvestigation::PreparationAndPlanChoice),
+        (culprit_core::engine_ids::MSSQL, text, PlanningInvestigation::StatementRecompileDirective),
+        (
+            culprit_core::engine_ids::MSSQL,
+            "SELECT 'OPTION (RECOMPILE)' FROM orders",
+            PlanningInvestigation::CompilationCauseUnknown,
+        ),
+        (culprit_core::engine_ids::POSTGRES, text, PlanningInvestigation::PreparationAndPlanChoice),
+        (culprit_core::engine_ids::YUGABYTE, text, PlanningInvestigation::PreparationAndPlanChoice),
     ] {
         let cases = planning_times(&measured(engine, Some(10.0), text))
             .into_iter()

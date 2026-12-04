@@ -64,11 +64,12 @@ pub(crate) fn try_explain(
     fact: &EngineFact,
     max_entries: usize,
     executions: &JobExecutionProjection,
+    engine: culprit_core::EngineAccess,
 ) -> Option<Result<JobsReport>> {
     let EngineFact::Postgres(PostgresFact::TimescaleJobs { snapshot, read_complete }) = fact else {
         return None;
     };
-    Some(explain_bounded(snapshot, *read_complete, max_entries, executions.clone()))
+    Some(explain_bounded(snapshot, *read_complete, max_entries, executions.clone(), engine))
 }
 
 pub(crate) fn explain_bounded(
@@ -76,7 +77,9 @@ pub(crate) fn explain_bounded(
     read_complete: bool,
     max_entries: usize,
     executions: JobExecutionProjection,
+    engine: culprit_core::EngineAccess,
 ) -> Result<JobsReport> {
+    engine.require_owner(snapshot.context.target.engine())?;
     if !snapshot.is_valid_read(read_complete) {
         return Err(locate_error!(Error::invalid(t!("view.jobs.invalid"))));
     }
@@ -111,7 +114,7 @@ pub(crate) fn explain_bounded(
             )) => Ok(points::run(row, point)),
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
                 culprit_core::facts::PostgresFact::TimescaleContinuousAggregate(point),
-            )) => Ok(continuous_aggregates::entry(row, point)),
+            )) => Ok(continuous_aggregates::entry(row, point, engine.profile().dialect())),
             _ => Err(locate_error!(Error::invalid(t!("view.jobs.invalid")))),
         })
         .collect::<Result<Vec<_>>>()?;

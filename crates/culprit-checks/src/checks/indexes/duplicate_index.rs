@@ -28,7 +28,7 @@ check!(
 pub(crate) fn duplicate_index(snapshot: &Snapshot) -> Vec<Finding> {
     {
         let snapshot: &culprit_core::Snapshot = snapshot;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
             &DuplicateIndexCheck,
@@ -162,7 +162,7 @@ mod tests {
     fn docdb_hash_groups_are_not_equivalent_to_ranges_or_longer_hash_groups() {
         let mut snapshot: Snapshot =
             serde_json::from_str(include_str!("../../../../../fixtures/postgres-demo.json")).unwrap();
-        snapshot.server.engine = Engine::Yugabyte;
+        snapshot.server.engine = culprit_core::engine_ids::YUGABYTE;
         let mut a = snapshot.indexes[0].clone();
         a.kind = "lsm".into();
         a.columns = vec!["tenant_id".into()];
@@ -178,7 +178,7 @@ mod tests {
         assert!(
             {
                 let snapshot: &culprit_core::Snapshot = &snapshot;
-                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
                 crate::checks::indexes::redundant_indexes_in(snapshot, culprit_core::EngineAccess::admitted(owner))
             }
@@ -190,7 +190,7 @@ mod tests {
         assert!(
             {
                 let snapshot: &culprit_core::Snapshot = &snapshot;
-                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
                 crate::checks::indexes::redundant_indexes_in(snapshot, culprit_core::EngineAccess::admitted(owner))
             }
@@ -203,7 +203,7 @@ mod tests {
         assert_eq!(
             {
                 let snapshot: &culprit_core::Snapshot = &snapshot;
-                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
                 crate::checks::indexes::redundant_indexes_in(snapshot, culprit_core::EngineAccess::admitted(owner))
             }
@@ -215,7 +215,7 @@ mod tests {
         assert!(
             {
                 let snapshot: &culprit_core::Snapshot = &snapshot;
-                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
                 crate::checks::indexes::redundant_indexes_in(snapshot, culprit_core::EngineAccess::admitted(owner))
             }

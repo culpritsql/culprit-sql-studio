@@ -12,12 +12,12 @@ pub(crate) struct CapturedCompilations<'s> {
 }
 
 impl<'s> CapturedCompilations<'s> {
-    pub fn from_snapshot(snapshot: &'s Snapshot) -> Option<Self> {
+    pub fn from_snapshot(snapshot: &'s Snapshot, access: culprit_core::EngineAccess) -> Option<Self> {
         let read = culprit_core::facts::mssql::query_compilation(snapshot)
             .filter(|read| read.is_valid() && read.fits_database(&snapshot.database_identity()))?;
         let rows = read.observations.iter().collect::<Vec<_>>();
         let source = snapshot.source_outcome(&read.source);
-        let cases = cases(&rows, source).ok()?;
+        let cases = cases(&rows, source, access.grammar()).ok()?;
         Some(Self { read, source, cases })
     }
 }

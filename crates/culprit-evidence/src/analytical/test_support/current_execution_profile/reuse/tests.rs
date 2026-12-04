@@ -51,7 +51,7 @@ fn unavailable_profiling_does_not_discard_independently_acquired_input_context_o
 }
 #[test]
 fn missing_changed_or_truncated_selected_context_cannot_suppress_the_retained_question() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     for case in [ExecutionProfileCase::NoPlanContext, ExecutionProfileCase::ChangedRequest] {
         let fixture = current_execution_profile_context_reuse_fixture(case);
         assert!(fixture.episode.is_valid() && fixture.answer.is_valid());

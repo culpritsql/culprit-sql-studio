@@ -134,9 +134,12 @@ fn missing_request_binding_or_native_scope_withholds_the_mechanism_without_inven
             _ => unreachable!(),
         }
         let rows = [&holder];
-        let report =
-            super::super::explain(RequestMemoryEvidence { context: &native_context, observations: &rows }, None)
-                .unwrap();
+        let report = super::super::explain_in(
+            RequestMemoryEvidence { context: &native_context, observations: &rows },
+            None,
+            crate::test_access(&culprit_core::engine_ids::MSSQL),
+        )
+        .unwrap();
         assert_eq!(report.entries[0].mechanism, None, "{missing}");
         assert_eq!(report.entries[0].qualified_request, None, "{missing}");
         assert!(report.entries[0].explanation.contains(&t!("view.request_memory.request.unqualified")));
@@ -234,23 +237,26 @@ fn another_native_resource_cannot_become_a_waiting_peer_of_the_output_wait_holde
 
 #[test]
 fn the_same_native_spelling_cannot_borrow_another_engines_wait_meaning() {
-    for engine in culprit_core::builtin_roster()
+    for engine in culprit_portable_roster::builtin_roster()
         .engines()
-        .map(culprit_core::ResolvedEngine::id)
-        .filter(|engine| *engine != culprit_core::Engine::Mssql)
+        .map(|owner| owner.id())
+        .filter(|engine| *engine != culprit_core::engine_ids::MSSQL)
     {
         let mut native_context = context();
         let CollectionTarget::Database(database) = &mut native_context.target else { panic!() };
-        database.engine = engine;
+        database.engine = engine.clone();
         let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut native_context.partition else {
             panic!()
         };
-        member.engine = engine;
+        member.engine = engine.clone();
         let holder = output_wait_holder("holder");
         let rows = [&holder];
-        let report =
-            super::super::explain(RequestMemoryEvidence { context: &native_context, observations: &rows }, None)
-                .unwrap();
+        let report = super::super::explain_in(
+            RequestMemoryEvidence { context: &native_context, observations: &rows },
+            None,
+            crate::test_access(&culprit_core::engine_ids::MSSQL),
+        )
+        .unwrap();
         assert_eq!(report.entries[0].mechanism, None, "{engine:?}");
     }
 }

@@ -15,16 +15,16 @@ use super::{
 };
 use culprit_core::{EngineId, EngineOwners, OperationalReports, Snapshot};
 
-fn compose<R: EngineOwners<EngineId> + Default>(engine: EngineId, explain: impl FnOnce() -> R) -> R {
-    if R::FIXED_OWNER.is_none_or(|owner| owner == engine) { explain() } else { R::default() }
+fn compose<R: EngineOwners<EngineId> + Default>(engine: &EngineId, explain: impl FnOnce() -> R) -> R {
+    if R::FIXED_OWNER.is_none_or(|owner| &owner == engine) { explain() } else { R::default() }
 }
 
 pub(super) fn explain(snapshot: &mut Snapshot, access: culprit_core::EngineAccess) -> OperationalReports {
-    let engine = snapshot.server.engine;
+    let engine = snapshot.server.engine.clone();
     macro_rules! reports {
         ($($field:ident: $explain:expr),+ $(,)?) => {
             OperationalReports {
-                $($field: compose(engine, || $explain)),+,
+                $($field: compose(&engine, || $explain)),+,
                 // These reports describe independently scoped recorded originals. The snapshot
                 // walk admits those owners before composition, separately from the scan root.
                 group_replication: group_replication::explain(snapshot),
@@ -36,15 +36,15 @@ pub(super) fn explain(snapshot: &mut Snapshot, access: culprit_core::EngineAcces
     reports! {
         memory_failures: explained_memory_failures(snapshot),
         native_failures: explained_native_failures(snapshot),
-        request_memory: explained_request_memory(snapshot),
+        request_memory: explained_request_memory(snapshot, access),
         session_memory: explained_session_memory(snapshot),
-        page_waits: explained_page_waits(snapshot),
-        task_space: explained_task_space(snapshot),
-        query_compilation: compilation::explain(snapshot),
+        page_waits: explained_page_waits(snapshot, access),
+        task_space: explained_task_space(snapshot, access),
+        query_compilation: compilation::explain(snapshot, access),
         compiler_admission: compiler_admission::explain(snapshot),
         source_acquisitions: crate::source_overhead::explain_snapshot(snapshot),
         provider_acquisition: crate::provider_acquisition::explain_snapshot(snapshot),
-        performance_counters: performance_counters::explain(snapshot, engine),
+        performance_counters: performance_counters::explain(snapshot, access),
         counter_ratios: counter_ratios::explain(snapshot),
         wait_counters: wait_counters::explain(snapshot),
         maintenance_progress: maintenance_progress::explain(snapshot),
@@ -58,7 +58,7 @@ pub(super) fn explain(snapshot: &mut Snapshot, access: culprit_core::EngineAcces
         table_memory: table_memory::explain(snapshot),
         full_text_populations: full_text_populations::explain(snapshot),
         change_capture: change_capture::explain(snapshot),
-        database_properties: database_properties::explain(snapshot),
+        database_properties: database_properties::explain(snapshot, access),
         pool_settings: pool_settings::explain(snapshot),
         suspect_pages: suspect_pages::explain(snapshot),
         table_full_text: table_full_text::explain(snapshot),
@@ -68,7 +68,7 @@ pub(super) fn explain(snapshot: &mut Snapshot, access: culprit_core::EngineAcces
         storage: storage::explain(snapshot),
         instance_resources: instance_resources::explain(snapshot),
         numa_nodes: numa_nodes::explain(snapshot),
-        jobs: jobs::explain(snapshot),
+        jobs: jobs::explain(snapshot, access),
         statement_work: statement_work::explain(snapshot, access),
         page_server_reads: page_server_reads::explain(snapshot),
         query_wait_fragments: query_wait_fragments::explain(snapshot),
@@ -81,9 +81,9 @@ pub(super) fn explain(snapshot: &mut Snapshot, access: culprit_core::EngineAcces
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_core::{Engine, Roster, SourceOutcome, SourceState, builtin_roster, source_id, telemetry};
+    use culprit_core::{EngineId, SourceOutcome, SourceState, source_id, telemetry};
 
-    fn snapshot_with_placeholders(engine: Engine) -> Snapshot {
+    fn snapshot_with_placeholders(engine: EngineId) -> Snapshot {
         let mut snapshot = crate::waits::snapshot_with(engine);
         snapshot.sources.extend(
             [
@@ -105,12 +105,12 @@ mod tests {
 
     #[test]
     fn foreign_source_placeholders_do_not_compose_owned_reports() {
-        let full = builtin_roster();
-        let owner = full.require(&Engine::Postgres).unwrap();
-        let narrow = Roster::new([owner.id()]).unwrap();
-        let snapshot = snapshot_with_placeholders(Engine::Postgres);
+        let full = culprit_portable_roster::builtin_roster();
+        let owner = full.require(&culprit_core::engine_ids::POSTGRES).unwrap();
+        let narrow = culprit_portable_roster::builtin_subset(&[owner.id()]).unwrap();
+        let snapshot = snapshot_with_placeholders(culprit_core::engine_ids::POSTGRES);
         for roster in [&full, &narrow] {
-            let owner = roster.require(&Engine::Postgres).unwrap();
+            let owner = roster.require(&culprit_core::engine_ids::POSTGRES).unwrap();
             let report = super::super::Pipeline::builtin().run_admitted(snapshot.clone(), roster, owner).unwrap();
             let reports = report.operational;
             assert!(reports.instance_resources.is_none());
@@ -125,7 +125,7 @@ mod tests {
     fn independent_replication_originals_use_their_own_owner() {
         use telemetry::RecordedOperationalRead;
 
-        let mut snapshot = crate::waits::snapshot_with(Engine::Postgres);
+        let mut snapshot = crate::waits::snapshot_with(culprit_core::engine_ids::POSTGRES);
         culprit_core::facts::mysql::set_galera(
             &mut snapshot,
             vec![RecordedOperationalRead::Unavailable {
@@ -138,31 +138,40 @@ mod tests {
                 reason: culprit_core::message!("view.group_replication.sharing_withheld"),
             }],
         );
-        let both = Roster::new([Engine::Postgres, Engine::Mysql]).unwrap();
+        let both = culprit_portable_roster::builtin_subset(&[
+            culprit_core::engine_ids::POSTGRES,
+            culprit_core::engine_ids::MYSQL,
+        ])
+        .unwrap();
         let pipeline = super::super::Pipeline::builtin();
-        let report = pipeline.run_admitted(snapshot.clone(), &both, both.require(&Engine::Postgres).unwrap()).unwrap();
+        let report = pipeline
+            .run_admitted(snapshot.clone(), &both, both.require(&culprit_core::engine_ids::POSTGRES).unwrap())
+            .unwrap();
         assert_eq!(report.galera.as_ref().unwrap()[0].sources[0].state, SourceState::Unavailable);
         assert_eq!(report.group_replication.as_ref().unwrap()[0].sources[0].state, SourceState::Unavailable);
 
-        let narrow = Roster::new([Engine::Postgres]).unwrap();
-        let error = pipeline.run_admitted(snapshot, &narrow, narrow.require(&Engine::Postgres).unwrap()).unwrap_err();
-        let excluded = narrow.require(&Engine::Mysql).unwrap_err();
+        let narrow = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::POSTGRES]).unwrap();
+        let error = pipeline
+            .run_admitted(snapshot, &narrow, narrow.require(&culprit_core::engine_ids::POSTGRES).unwrap())
+            .unwrap_err();
+        let excluded = narrow.require(&culprit_core::engine_ids::MYSQL).unwrap_err();
         assert_eq!(serde_json::to_value(error).unwrap(), serde_json::to_value(excluded).unwrap());
     }
 
     #[test]
     fn owned_source_placeholders_keep_their_unavailable_reports_byte_for_byte() {
-        let full = builtin_roster();
-        let owner = full.require(&Engine::Mssql).unwrap();
-        let narrow = Roster::new([owner.id()]).unwrap();
+        let full = culprit_portable_roster::builtin_roster();
+        let owner = full.require(&culprit_core::engine_ids::MSSQL).unwrap();
+        let narrow = culprit_portable_roster::builtin_subset(&[owner.id()]).unwrap();
         let engine = owner.id();
-        let snapshot = snapshot_with_placeholders(engine);
+        let snapshot = snapshot_with_placeholders(engine.clone());
         let mut raw = snapshot.clone();
+        let access = culprit_core::EngineAccess::admitted(owner);
         let unavailable = (
             instance_resources::explain(&mut raw).unwrap(),
-            performance_counters::explain(&mut raw, engine),
+            performance_counters::explain(&mut raw, access),
             memory_clerks::explain(&mut raw).unwrap(),
-            database_properties::explain(&mut raw).unwrap(),
+            database_properties::explain(&mut raw, access).unwrap(),
             suspect_pages::explain(&mut raw).unwrap(),
         );
         assert_eq!(unavailable.0.source_state, SourceState::Unavailable);

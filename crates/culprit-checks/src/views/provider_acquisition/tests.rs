@@ -1,18 +1,19 @@
 use super::*;
-use culprit_core::{Engine, ProviderReadKind, ProviderReadObservation, telemetry::*};
+use culprit_core::{ProviderReadKind, ProviderReadObservation, telemetry::*};
 fn summary(separate: bool, complete: bool) -> ProviderAcquisitionSummary {
     let owner =
         ProviderReadObservation::begin("0123456789abcdef0123456789abcdef".into(), ProviderReadKind::Scan).unwrap();
     let operation = owner.operation().unwrap();
     operation.bind_route(SourceAdmissionRoute::SavedConnection { name: "pg-demo".into() });
-    operation.bind_engine(Engine::Postgres);
+    operation.bind_engine(culprit_core::engine_ids::POSTGRES);
     let context = operation.context();
     if complete {
         context.complete_reader_coverage();
     }
-    let reader = context.reader(Engine::Postgres);
-    let metrics =
-        ReadMetricsRecorder::with_grammar(culprit_core::builtin_roster().require(&Engine::Postgres).unwrap().grammar());
+    let reader = context.reader(culprit_core::engine_ids::POSTGRES);
+    let metrics = ReadMetricsRecorder::with_grammar(
+        culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::POSTGRES).unwrap().grammar(),
+    );
     let id = metrics.begin("SELECT 'private-source-canary'");
     metrics.finish(
         id.as_deref(),
@@ -25,7 +26,10 @@ fn summary(separate: bool, complete: bool) -> ProviderAcquisitionSummary {
         reader.setup_checkpoint(
             1,
             ReadMetricsRecorder::with_grammar(
-                culprit_core::builtin_roster().require(&Engine::Postgres).unwrap().grammar(),
+                culprit_portable_roster::builtin_roster()
+                    .require(&culprit_core::engine_ids::POSTGRES)
+                    .unwrap()
+                    .grammar(),
             )
             .snapshot(),
         );
@@ -69,8 +73,8 @@ fn malformed_or_edited_reader_metadata_is_unavailable_instead_of_a_healthy_empty
     assert!(matches!(explain(&raw), ProviderAcquisitionReport::Unavailable { .. }));
     let mut raw = summary(false, true);
     raw.readers[0].work.as_mut().unwrap().templates[0].statement = {
-        let engine_id = Engine::Postgres;
-        let roster = culprit_core::Roster::new([engine_id]).unwrap();
+        let engine_id = culprit_core::engine_ids::POSTGRES;
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
         let owner = roster.require(&engine_id).unwrap();
         culprit_core::telemetry::DefinitionPayload::sql_with_grammar("SELECT private_edit", owner.grammar())
     };
@@ -90,7 +94,7 @@ fn saved_current_observation_rereads_without_credentials_and_sharing_withdraws_i
     assert!(matches!(*report, ProviderAcquisitionReport::Available { .. }));
     let shared = {
         let snapshot: &culprit_core::Snapshot = &decoded;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         culprit_core::redact::redact_snapshot_in(&culprit_core::ResolvedSnapshot::resolve(snapshot, &roster).unwrap())
             .unwrap()
     };
@@ -110,7 +114,7 @@ fn saved_current_acquisition_rejects_a_foreign_logical_route_kind_or_provider_wi
         match change {
             0 => edited.route = Some(SourceAdmissionRoute::SavedConnection { name: "another-route".into() }),
             1 => edited.kind = ProviderReadKind::Probe,
-            _ => edited.engine = Some(Engine::Mssql),
+            _ => edited.engine = Some(culprit_core::engine_ids::MSSQL),
         };
         assert!(edited.is_valid());
         snapshot.set_provider_acquisition(Some(Box::new(RecordedProviderAcquisition::Available {

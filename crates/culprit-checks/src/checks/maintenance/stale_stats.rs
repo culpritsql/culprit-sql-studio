@@ -28,7 +28,7 @@ check!(
 pub(crate) fn stale_stats(snapshot: &Snapshot) -> Vec<Finding> {
     {
         let snapshot: &culprit_core::Snapshot = snapshot;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
             &StaleStatsCheck,
@@ -307,7 +307,7 @@ mod tests {
     use culprit_core::{Setting, StatisticsInfo};
 
     fn stale_products(settings: &[(&str, &str)]) -> Finding {
-        let mut s = crate::waits::snapshot_with(Engine::Mssql);
+        let mut s = crate::waits::snapshot_with(culprit_core::engine_ids::MSSQL);
         s.statistics = vec![StatisticsInfo {
             schema: "shop".into(),
             table: "products".into(),
@@ -354,7 +354,7 @@ mod tests {
     // statistic as it was; "No update is needed" was wrong for it.
     #[test]
     fn a_saved_statistics_reference_does_not_prove_current_use() {
-        let mut s = crate::waits::snapshot_with(Engine::Mssql);
+        let mut s = crate::waits::snapshot_with(culprit_core::engine_ids::MSSQL);
         s.statistics = vec![StatisticsInfo {
             schema: "shop".into(),
             table: "products".into(),
@@ -397,7 +397,7 @@ mod tests {
     // them, and the other updated on Oct 13 with 3.9K changes.
     #[test]
     fn the_count_and_the_date_are_one_statistics() {
-        let mut s = crate::waits::snapshot_with(Engine::Mssql);
+        let mut s = crate::waits::snapshot_with(culprit_core::engine_ids::MSSQL);
         let stat = |name: &str, at: &str, mods: f64| StatisticsInfo {
             schema: "shop".into(),
             table: "products".into(),

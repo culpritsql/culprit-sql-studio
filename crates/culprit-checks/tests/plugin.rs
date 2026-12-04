@@ -3,8 +3,8 @@
 use std::sync::Arc;
 
 use culprit_core::{
-    Capability, Category, Check, CheckInfo, Confidence, Engine, Finding, Fix, Impact, Metric, Severity, Snapshot,
-    Subject, SubjectKind, Unit,
+    Capability, Category, Check, CheckInfo, Confidence, Finding, Fix, Impact, Metric, Severity, Snapshot, Subject,
+    SubjectKind, Unit,
 };
 
 struct BigTables;
@@ -15,7 +15,7 @@ impl Check for BigTables {
             id: "acme.big-table".into(),
             title: "Tables over a million rows".into(),
             category: Category::Maintenance,
-            engines: vec![Engine::Postgres, Engine::Mssql],
+            engines: vec![culprit_core::engine_ids::POSTGRES, culprit_core::engine_ids::MSSQL],
             requires: vec![Capability::TableStats],
             description: "Team policy: tables this big need a retention plan.".into(),
         }
@@ -64,7 +64,7 @@ impl Check for NeedsQueryStore {
             id: "acme.qs-only".into(),
             title: "Something only Query Store can answer".into(),
             category: Category::Queries,
-            engines: vec![Engine::Postgres],
+            engines: vec![culprit_core::engine_ids::POSTGRES],
             requires: vec![Capability::QueryStore],
             description: String::new(),
         }
@@ -89,7 +89,7 @@ fn plugged_in_checks_run_rank_and_lock_like_built_ins() {
     let extra: Vec<Arc<dyn Check>> = vec![Arc::new(BigTables), Arc::new(NeedsQueryStore)];
     let report = {
         let snapshot = demo_snapshot();
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_checks::analyze_admitted(snapshot, &extra, &roster, owner).unwrap()
     };
@@ -112,7 +112,7 @@ fn a_plugged_in_check_cannot_replace_a_built_in_id() {
                 id: "unused-index".into(),
                 title: "Impostor".into(),
                 category: Category::Indexes,
-                engines: vec![Engine::Postgres],
+                engines: vec![culprit_core::engine_ids::POSTGRES],
                 requires: Vec::new(),
                 description: String::new(),
             }
@@ -129,7 +129,7 @@ fn a_plugged_in_check_cannot_replace_a_built_in_id() {
     let extra: Vec<Arc<dyn Check>> = vec![Arc::new(Impostor)];
     let report = {
         let snapshot = demo_snapshot();
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_checks::analyze_admitted(snapshot, &extra, &roster, owner).unwrap()
     };
@@ -172,7 +172,7 @@ fn existing_refinement_extensions_keep_their_behavior_and_record_their_boundary(
     let calls = Arc::new(AtomicUsize::new(0));
     let report = {
         let snapshot = demo_snapshot();
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         Pipeline::builtin()
             .with_refine(Arc::new(TeamRule(calls.clone())))
@@ -201,7 +201,7 @@ fn plugin_checks_preserve_version_and_do_not_suppress_heavy_query_without_explic
                 id: "acme.query-tag-audit".into(),
                 title: "Queries missing caller tags".into(),
                 category: Category::Queries,
-                engines: vec![Engine::Postgres],
+                engines: vec![culprit_core::engine_ids::POSTGRES],
                 requires: vec![Capability::TableStats],
                 description: "Flags queries lacking caller metadata.".into(),
             }
@@ -255,7 +255,7 @@ fn plugin_checks_preserve_version_and_do_not_suppress_heavy_query_without_explic
     }
     let baseline = {
         let snapshot = s.clone();
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
@@ -266,7 +266,7 @@ fn plugin_checks_preserve_version_and_do_not_suppress_heavy_query_without_explic
     let extra: Vec<Arc<dyn Check>> = vec![Arc::new(ObservationalQueryPolicy)];
     let with_plugin = {
         let snapshot = s;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_checks::analyze_admitted(snapshot, &extra, &roster, owner).unwrap()
     };

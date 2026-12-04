@@ -28,7 +28,7 @@ fn file(name: &str) -> FileIo {
 }
 
 fn snapshot(files: Vec<FileIo>) -> Snapshot {
-    let mut snapshot = crate::waits::snapshot_with(Engine::Mssql);
+    let mut snapshot = crate::waits::snapshot_with(culprit_core::engine_ids::MSSQL);
     snapshot.server.database = "shop".into();
     snapshot.taken_at = "2026-11-13T10:00:00Z".into();
     snapshot.pressure.get_or_insert_default().files = files;
@@ -43,7 +43,7 @@ fn snapshot(files: Vec<FileIo>) -> Snapshot {
 
 #[test]
 fn physical_storage_advice_requires_native_operation_meaning_on_every_engine() {
-    for engine in culprit_core::builtin_roster().engines().map(culprit_core::ResolvedEngine::id) {
+    for engine in culprit_portable_roster::builtin_roster().engines().map(|owner| owner.id()) {
         for accounting in [
             IoAccounting::StorageOperation,
             IoAccounting::CachePage,
@@ -54,7 +54,7 @@ fn physical_storage_advice_requires_native_operation_meaning_on_every_engine() {
             let mut row = file("native-data");
             row.context.read = accounting;
             let mut snapshot = snapshot(vec![row.clone()]);
-            snapshot.server.engine = engine;
+            snapshot.server.engine = engine.clone();
             let cases = slow_files(&snapshot);
             assert_eq!(cases.len(), usize::from(accounting == IoAccounting::StorageOperation));
             assert_eq!(snapshot.pressure.as_ref().unwrap().files, [row]);
@@ -72,7 +72,7 @@ fn physical_storage_advice_requires_native_operation_meaning_on_every_engine() {
             row.kind = FileKind::Log;
             row.context.write = accounting;
             let mut snapshot = snapshot(vec![row]);
-            snapshot.server.engine = engine;
+            snapshot.server.engine = engine.clone();
             assert_eq!(slow_files(&snapshot).len(), usize::from(accounting == IoAccounting::StorageOperation));
         }
     }
@@ -155,7 +155,7 @@ fn invalid_native_values_and_aggregate_overflow_do_not_authorize_storage_advice(
     assert!(matches!(
         {
             let snapshot: &culprit_core::Snapshot = &snapshot(vec![first, second]);
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             culprit_core::Check::evidence_in(&SlowStorageCheck, snapshot, culprit_core::EngineAccess::admitted(owner))
         },
@@ -170,7 +170,7 @@ fn invalid_native_values_and_aggregate_overflow_do_not_authorize_storage_advice(
     assert!(matches!(
         {
             let snapshot: &culprit_core::Snapshot = &observed;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             culprit_core::Check::evidence_in(&SlowStorageCheck, snapshot, culprit_core::EngineAccess::admitted(owner))
         },
@@ -190,7 +190,7 @@ fn native_log_grouping_keeps_each_reference_once_and_zero_operation_unknown_timi
     assert!(matches!(
         {
             let snapshot: &culprit_core::Snapshot = &observed;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             culprit_core::Check::evidence_in(&SlowStorageCheck, snapshot, culprit_core::EngineAccess::admitted(owner))
         },
@@ -222,7 +222,7 @@ fn complete_storage_assessment_accepts_native_zeroes_and_explicitly_nondurable_l
     assert!(matches!(
         {
             let snapshot: &culprit_core::Snapshot = &observed;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             culprit_core::Check::evidence_in(&SlowStorageCheck, snapshot, culprit_core::EngineAccess::admitted(owner))
         },
@@ -237,7 +237,7 @@ fn complete_storage_assessment_accepts_native_zeroes_and_explicitly_nondurable_l
     assert!(matches!(
         {
             let snapshot: &culprit_core::Snapshot = &combined;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             culprit_core::Check::evidence_in(&SlowStorageCheck, snapshot, culprit_core::EngineAccess::admitted(owner))
         },
@@ -256,7 +256,7 @@ fn mixed_unqualified_population_retains_physical_positives_but_cannot_look_healt
         assert!(matches!(
             {
                 let snapshot: &culprit_core::Snapshot = &snapshot;
-                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
                 culprit_core::Check::evidence_in(
                     &SlowStorageCheck,
@@ -273,7 +273,7 @@ fn mixed_unqualified_population_retains_physical_positives_but_cannot_look_healt
     assert!(matches!(
         {
             let snapshot: &culprit_core::Snapshot = &snapshot(vec![no_reads]);
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             culprit_core::Check::evidence_in(&SlowStorageCheck, snapshot, culprit_core::EngineAccess::admitted(owner))
         },
@@ -284,7 +284,7 @@ fn mixed_unqualified_population_retains_physical_positives_but_cannot_look_healt
     assert!(matches!(
         {
             let snapshot: &culprit_core::Snapshot = &snapshot(vec![too_few]);
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             culprit_core::Check::evidence_in(&SlowStorageCheck, snapshot, culprit_core::EngineAccess::admitted(owner))
         },
@@ -303,7 +303,7 @@ fn native_file_source_failure_partial_and_missing_outcome_prevent_complete_stora
             !matches!(
                 {
                     let snapshot: &culprit_core::Snapshot = &snapshot;
-                    let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                    let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
                     let owner = roster.require(&snapshot.server.engine).unwrap();
                     culprit_core::Check::evidence_in(
                         &SlowStorageCheck,
@@ -321,7 +321,7 @@ fn native_file_source_failure_partial_and_missing_outcome_prevent_complete_stora
     assert!(matches!(
         {
             let snapshot: &culprit_core::Snapshot = &snapshot;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             culprit_core::Check::evidence_in(&SlowStorageCheck, snapshot, culprit_core::EngineAccess::admitted(owner))
         },

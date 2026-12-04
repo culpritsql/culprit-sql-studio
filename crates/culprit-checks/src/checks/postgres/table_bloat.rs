@@ -8,7 +8,7 @@ pub fn table_bloat_info() -> CheckInfo {
         id: "table-bloat".into(),
         title: t!("check.table_bloat.info.title"),
         category: Category::Maintenance,
-        engines: vec![Engine::Postgres],
+        engines: vec![culprit_core::engine_ids::POSTGRES],
         requires: vec![],
         description: t!("check.table_bloat.info.description"),
     }
@@ -403,7 +403,7 @@ fn default_partition_finding(d: DefaultPartition<'_>) -> Finding {
 }
 
 fn brin_opportunities(snapshot: &Snapshot, access: EngineAccess) -> Vec<BrinCandidate<'_>> {
-    if access.id() != Engine::Postgres {
+    if access.id() != culprit_core::engine_ids::POSTGRES {
         return Vec::new();
     }
     let mut out = Vec::new();

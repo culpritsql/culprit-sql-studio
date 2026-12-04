@@ -33,7 +33,7 @@ fn original() -> (CollectionDescription, culprit_core::Observation) {
     );
     let source = CollectionDescription {
         target: culprit_core::DatabaseIdentity::server(
-            culprit_core::Engine::Mssql,
+            culprit_core::engine_ids::MSSQL,
             "db",
             "original.invalid",
             1433,
@@ -42,7 +42,7 @@ fn original() -> (CollectionDescription, culprit_core::Observation) {
         .into(),
         partition: SourcePartition::InstanceLocal {
             member: Some(SharedResourceIdentity {
-                engine: culprit_core::Engine::Mssql,
+                engine: culprit_core::engine_ids::MSSQL,
                 kind: SharedResourceKind::Instance,
                 namespace: NativeIdentity::new("machine"),
                 native: NativeIdentity::new("member"),

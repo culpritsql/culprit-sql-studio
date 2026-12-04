@@ -1,8 +1,5 @@
 //! An explicit statement policy explains repeated compilation; it does not establish harmful reuse or pressure.
-use culprit_core::{
-    Engine,
-    telemetry::{DefinitionPayload, MssqlQueryCompilation, StatementOrigin},
-};
+use culprit_core::telemetry::{DefinitionPayload, MssqlQueryCompilation, StatementOrigin};
 
 const MIN_RECORDED_COMPILATIONS: u64 = 2;
 const MIN_AVERAGE_COMPILE_MICROSECONDS: f64 = 500_000.0;
@@ -14,16 +11,20 @@ pub(crate) struct RepeatedRecompile<'a> {
     pub statement: &'a str,
 }
 
-pub(crate) fn repeated_recompile(native: &MssqlQueryCompilation) -> Option<RepeatedRecompile<'_>> {
-    with_statement(native, &native.statement, native.origin)
+pub(crate) fn repeated_recompile(
+    native: &MssqlQueryCompilation,
+    grammar: &culprit_core::dialect::GrammarProfile,
+) -> Option<RepeatedRecompile<'_>> {
+    with_statement(native, &native.statement, native.origin, grammar)
 }
 
 pub(super) fn with_statement<'a>(
     native: &MssqlQueryCompilation,
     statement: &'a DefinitionPayload,
     origin: StatementOrigin,
+    grammar: &culprit_core::dialect::GrammarProfile,
 ) -> Option<RepeatedRecompile<'a>> {
-    let statement = recompile_statement(native, statement, origin)?;
+    let statement = recompile_statement(native, statement, origin, grammar)?;
     let count = native.compilations.parse::<u64>().ok()?;
     let total_milliseconds = native.average_duration_us / 1_000.0 * count as f64;
     has_material_compile_cost(count, native.average_duration_us, total_milliseconds)
@@ -41,14 +42,13 @@ pub(super) fn recompile_statement<'a>(
     native: &MssqlQueryCompilation,
     statement: &'a DefinitionPayload,
     origin: StatementOrigin,
+    grammar: &culprit_core::dialect::GrammarProfile,
 ) -> Option<&'a str> {
     if !native.is_valid() || origin != StatementOrigin::Application {
         return None;
     }
     let DefinitionPayload::Available { text, .. } = statement else { return None };
-    let roster = culprit_core::Roster::new([Engine::Mssql]).ok()?;
-    let owner = roster.require(&Engine::Mssql).ok()?;
-    if culprit_core::sql::single_statement_for_grammar(culprit_core::sql::without_parameter_list(text), owner.grammar())
+    if culprit_core::sql::single_statement_for_grammar(culprit_core::sql::without_parameter_list(text), grammar)
         .is_err()
         || !culprit_core::sql::has_mssql_recompile_hint(text)
     {

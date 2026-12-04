@@ -10,6 +10,7 @@ pub fn explain(
     answer: &OutputGrantRetentionAnswer,
     read: &CapturedOperationalRead,
     source: Option<&SourceOutcome>,
+    engine: culprit_core::EngineAccess,
 ) -> Result<OutputGrantRetentionReport> {
     if !answer.is_valid()
         || !read.is_valid()
@@ -44,9 +45,10 @@ pub fn explain(
         return Err(locate_error!(invalid()));
     }
     let source = source.or(Some(&fallback));
-    let memory = super::request_memory::explain(
+    let memory = super::request_memory::explain_in(
         super::request_memory::RequestMemoryEvidence { context: &answer.result_context, observations: &grants },
         source,
+        engine,
     )?;
     let subject_key = answer.subject.as_ref().and_then(|subject| {
         let NativeRecordIdentity::Operational { key, .. } = &subject.native_key else { return None };

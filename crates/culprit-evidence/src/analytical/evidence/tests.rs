@@ -17,7 +17,7 @@ mod tuning;
 
 #[tokio::test]
 async fn query_reconstruction_keeps_native_closure_outcomes_units_and_redacted_payloads_exact() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let catalog = LogicalCatalog::new().unwrap();
     let (source, records) = test_support::query_evidence();
     let recovery = test_support::Recovery::capture("fixture:test", catalog.digest(), source, records.clone(), 90_000);
@@ -58,12 +58,12 @@ fn supported_families_declare_distinct_native_streams() {
 
 #[tokio::test]
 async fn inline_grant_payloads_follow_the_typed_inventory_and_conflicting_copied_references_are_rejected() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let catalog = LogicalCatalog::new().unwrap();
     let (source, records) = test_support::request_memory_evidence(
         DefinitionPayload::sql_with_grammar(
             "SELECT payload FROM dbo.orders WHERE customer_id=9264",
-            roster.require(&culprit_core::Engine::Mssql).unwrap().grammar(),
+            roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
         ),
         true,
     );
@@ -106,7 +106,7 @@ async fn inline_grant_payloads_follow_the_typed_inventory_and_conflicting_copied
 
 #[tokio::test]
 async fn typed_operational_reconstruction_preserves_counter_space_scope_epochs_and_unknown_fields() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let catalog = LogicalCatalog::new().unwrap();
     let recovery = test_support::shared_operational_capture("fixture:test", catalog.digest());
     let range = reopen(&recovery, &recovery.manifest.range_id).await.unwrap();

@@ -10,10 +10,10 @@ fn fixture(name: &str) -> Snapshot {
 
 /// What one check finds on `s`, on its own.
 fn run(check: &str, s: &Snapshot) -> Vec<Finding> {
-    let c = culprit_checks::all().into_iter().find(|c| { let roster = culprit_core::builtin_roster(); c.info_in(culprit_core::CheckEngines::Admitted(&roster)) }.id == check).expect("a check");
+    let c = culprit_checks::all().into_iter().find(|c| { let roster = culprit_portable_roster::builtin_roster(); c.info_in(culprit_core::CheckEngines::Admitted(&roster)) }.id == check).expect("a check");
     {
         let snapshot: &culprit_core::Snapshot = s;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         c.run_in(
             snapshot,
@@ -96,7 +96,7 @@ fn every_signal_check_describes_itself() {
         "replica-lag",
     ];
     let infos = {
-        let roster = culprit_core::builtin_roster();
+        let roster = culprit_portable_roster::builtin_roster();
         culprit_checks::all()
             .into_iter()
             .map(|check| check.info_in(culprit_core::CheckEngines::Admitted(&roster)))
@@ -549,7 +549,7 @@ fn jit_that_stopped_on_a_managed_server() {
     set(&mut s, "jit_above_cost", "500000");
     {
         let server = &mut s.server;
-        let roster = culprit_core::Roster::new([server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[server.engine.clone()]).unwrap();
         let owner = roster.require(&server.engine).unwrap();
         server.set_platform_in(Some(culprit_core::Platform::AmazonRds), owner).unwrap()
     };
@@ -811,7 +811,7 @@ fn constraint(table: &str, name: &str, kind: culprit_core::ConstraintKind) -> cu
 
 #[test]
 fn sharing_keeps_a_builtin_findings_quoted_catalog_identifier() {
-    use culprit_core::{CatalogObjectRef, ConstraintKind::Check, Engine, ResolvedSnapshot, Roster};
+    use culprit_core::{CatalogObjectRef, ConstraintKind::Check, EngineId, ResolvedSnapshot, Roster};
     let mut snapshot = fixture("mssql-demo");
     let name = r#"orders "quoted-identifier""#;
     let table = snapshot.tables.iter_mut().find(|table| table.schema == "shop" && table.name == "orders").unwrap();
@@ -824,7 +824,9 @@ fn sharing_keeps_a_builtin_findings_quoted_catalog_identifier() {
     assert!(finding.facts.catalog_refs.contains(&catalog_link));
     let CatalogObjectRef::Table { schema, table } = &catalog_link else { unreachable!() };
     assert_eq!(snapshot.table(schema, table).unwrap().name, name);
-    let roster = Roster::new([Engine::Mssql, Engine::Mysql]).unwrap();
+    let roster =
+        culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL, culprit_core::engine_ids::MYSQL])
+            .unwrap();
     let checked = ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
 
     let shared = culprit_core::redact::redact_finding_in(finding, &checked).unwrap();
@@ -1453,7 +1455,7 @@ fn failing_runs_on_sql_server() {
     let mut s = failing("mssql-demo", read, 200.0, QueryCosts { failed: Some(50.0), ..Default::default() });
     {
         let server = &mut s.server;
-        let roster = culprit_core::Roster::new([server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[server.engine.clone()]).unwrap();
         let owner = roster.require(&server.engine).unwrap();
         server.set_platform_in(Some(culprit_core::Platform::AzureSqlDatabase), owner).unwrap()
     };
@@ -2025,14 +2027,14 @@ fn slow_storage_on_sql_server() {
     );
     {
         let server = &mut s.server;
-        let roster = culprit_core::Roster::new([server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[server.engine.clone()]).unwrap();
         let owner = roster.require(&server.engine).unwrap();
         server.set_platform_in(Some(culprit_core::Platform::AzureSqlDatabase), owner).unwrap()
     };
     findings.extend(run("slow-storage", &s));
     {
         let server = &mut s.server;
-        let roster = culprit_core::Roster::new([server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[server.engine.clone()]).unwrap();
         let owner = roster.require(&server.engine).unwrap();
         server.set_platform_in(Some(culprit_core::Platform::AzureSqlManagedInstance), owner).unwrap()
     };
@@ -3142,7 +3144,9 @@ verify: Re-scan after building `ix_customers_created_at_brin`: verify time-range
 
 #[test]
 fn sharing_keeps_a_builtin_findings_recorded_sequence_name() {
-    use culprit_core::{CatalogObjectRef, Engine, ResolvedSnapshot, Roster, SubjectKind, operations::SequenceCapacity};
+    use culprit_core::{
+        CatalogObjectRef, EngineId, ResolvedSnapshot, Roster, SubjectKind, operations::SequenceCapacity,
+    };
 
     let mut snapshot = fixture("postgres-demo");
     let name = r#"public.order_numbers "quoted-identifier""#;
@@ -3163,7 +3167,11 @@ fn sharing_keeps_a_builtin_findings_recorded_sequence_name() {
     assert_eq!(finding.subject.kind, SubjectKind::Database);
     assert_eq!(finding.facts.catalog_refs.as_slice(), std::slice::from_ref(&link));
     assert!(snapshot.tables.iter().all(|table| table.qualified() != name));
-    for roster in [Roster::new([Engine::Postgres]).unwrap(), Roster::new([Engine::Postgres, Engine::Mysql]).unwrap()] {
+    for roster in [
+        culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::POSTGRES]).unwrap(),
+        culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::POSTGRES, culprit_core::engine_ids::MYSQL])
+            .unwrap(),
+    ] {
         let checked = ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
         let shared = culprit_core::redact::redact_finding_in(finding, &checked).unwrap();
         assert_eq!(shared.subject.name, name);
@@ -3174,7 +3182,9 @@ fn sharing_keeps_a_builtin_findings_recorded_sequence_name() {
     let mut forged = finding.clone();
     forged.subject.kind = SubjectKind::Table;
     forged.facts.table = Some(name.into());
-    let roster = Roster::new([Engine::Postgres, Engine::Mysql]).unwrap();
+    let roster =
+        culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::POSTGRES, culprit_core::engine_ids::MYSQL])
+            .unwrap();
     let checked = ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
     let shared = culprit_core::redact::redact_finding_in(&forged, &checked).unwrap();
     assert_eq!(shared.subject.name, "…");
@@ -3323,7 +3333,7 @@ verify: Re-scan after creating future partitions: shop.products's highest partit
 fn contention_owner() -> culprit_core::telemetry::SharedResourceIdentity {
     use culprit_core::telemetry::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
     SharedResourceIdentity {
-        engine: culprit_core::Engine::Mssql,
+        engine: culprit_core::engine_ids::MSSQL,
         kind: SharedResourceKind::Node,
         namespace: NativeIdentity::new("controlled-native-cluster"),
         native: NativeIdentity::new("controlled-native-member"),

@@ -1,9 +1,9 @@
 use super::*;
-use culprit_core::{Engine, MeasurementScope, Snapshot};
+use culprit_core::{MeasurementScope, Snapshot};
 fn evidence() -> (CollectionDescription, Vec<SettingObservation>) {
     let source = CollectionDescription {
         target: CollectionTarget::Shared(SharedResourceIdentity {
-            engine: Engine::Mssql,
+            engine: culprit_core::engine_ids::MSSQL,
             kind: SharedResourceKind::Pool,
             namespace: NativeIdentity::new("recorded-server").qualified("kind", "azure-sql-logical-server"),
             native: NativeIdentity::new("recorded-pool"),
@@ -29,7 +29,7 @@ fn evidence() -> (CollectionDescription, Vec<SettingObservation>) {
                             database
                         },
                         elastic_pool: Some(SharedResourceIdentity {
-                            engine: Engine::Mssql,
+                            engine: culprit_core::engine_ids::MSSQL,
                             kind: SharedResourceKind::Pool,
                             namespace: NativeIdentity::new("recorded-server")
                                 .qualified("kind", "azure-sql-logical-server"),
@@ -94,7 +94,7 @@ fn captured() -> CapturedPoolSettingsRead {
             CapturedSnapshotPosition::from_export(
                 &{
                     let source: &culprit_core::telemetry::CollectionDescription = &source;
-                    let roster = culprit_core::Roster::new([source.target.engine()]).unwrap();
+                    let roster = culprit_portable_roster::builtin_subset(&[source.target.engine()]).unwrap();
                     let owner = roster.require(&source.target.engine()).unwrap();
                     culprit_core::telemetry::ExportedRecord::new_in(
                         source,
@@ -148,7 +148,7 @@ fn foreign_engine_missing_header_database_scopes_and_unknown_column_substitutes_
         match mutation {
             "engine" => {
                 let CollectionTarget::Shared(target) = &mut source.target else { panic!() };
-                target.engine = Engine::Postgres;
+                target.engine = culprit_core::engine_ids::POSTGRES;
             }
             "header" => {
                 source.observation = SourceObservation::plain_snapshot(source.observation.snapshot().unwrap().clone());
@@ -180,7 +180,7 @@ fn original_receipts_reject_tampering_and_sharing_withdraws_membership_without_a
     );
     let shared = {
         let snapshot: &culprit_core::Snapshot = &snapshot;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         culprit_core::redact::redact_snapshot_in(&culprit_core::ResolvedSnapshot::resolve(snapshot, &roster).unwrap())
             .unwrap()
     };
@@ -190,7 +190,7 @@ fn original_receipts_reject_tampering_and_sharing_withdraws_membership_without_a
     ));
     let rendered = {
         let snapshot = shared;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     }
@@ -204,7 +204,7 @@ fn original_receipts_reject_tampering_and_sharing_withdraws_membership_without_a
 }
 
 fn member_database(server: &str) -> culprit_core::DatabaseIdentity {
-    culprit_core::DatabaseIdentity::server(Engine::Mssql, "recorded-member", server, 1433, None)
+    culprit_core::DatabaseIdentity::server(culprit_core::engine_ids::MSSQL, "recorded-member", server, 1433, None)
 }
 
 #[test]

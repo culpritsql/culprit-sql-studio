@@ -10,13 +10,13 @@ pub fn explain_in(
     read_complete: bool,
     engine: culprit_core::EngineAccess,
 ) -> Result<StatementWorkReport> {
-    explain_with(snapshot, read_complete, Some(engine))
+    explain_with(snapshot, read_complete, engine)
 }
 
 fn explain_with(
     snapshot: &StatementCounterSnapshot,
     read_complete: bool,
-    engine: Option<culprit_core::EngineAccess>,
+    engine: culprit_core::EngineAccess,
 ) -> Result<StatementWorkReport> {
     if !snapshot.is_valid_read(read_complete) {
         return Err(locate_error!(invalid()));
@@ -26,12 +26,11 @@ fn explain_with(
         .as_ref()
         .map(|context| {
             let id = context.target.engine();
-            if let Some(engine) = engine {
-                engine.require_owner(id)?;
-            }
-            Ok::<_, culprit_core::Error>(engine.map_or(id, culprit_core::EngineAccess::id))
+            engine.require_owner(id)?;
+            Ok::<_, culprit_core::Error>(engine.resolved())
         })
-        .transpose()?;
+        .transpose()?
+        .flatten();
     let mut entries = Vec::with_capacity(snapshot.observations.len());
     for observation in &snapshot.observations {
         let culprit_core::ObservationBody::StatementCounters(sample) = &observation.body else {

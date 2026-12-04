@@ -17,7 +17,7 @@ impl MssqlCatalogEvidence<'_> {
         let context = NativeReadContext::from_snapshot(self.description)?;
         let [coverage] = native.sources.as_slice() else { return Err(locate_error!(invalid())) };
         if native.dataset != expected
-            || context.target.engine() != culprit_core::Engine::Mssql
+            || context.target.engine() != culprit_core::engine_ids::MSSQL
             || context.target.database().is_none()
             || !matches!(context.partition, SourcePartition::Target)
             || coverage.source != expected_source

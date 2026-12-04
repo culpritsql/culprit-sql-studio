@@ -13,8 +13,8 @@ fn material(s: &Snapshot, scope: WaitScope, ms: f64) -> bool {
     hours.filter(|h| *h >= culprit_core::RATE_MIN_HOURS).is_some_and(|h| ms / h * 24.0 >= 60_000.0)
 }
 
-pub(super) fn waits(s: &Snapshot, id: culprit_core::Engine, profile: &Profile) -> Tile {
-    let report = crate::waits::explain_with(s, id, profile);
+pub(super) fn waits(s: &Snapshot, owner: culprit_core::ResolvedEngine, profile: &Profile) -> Tile {
+    let report = crate::waits::explain_with(s, owner, profile);
     if let Some(activity) = report.as_ref().and_then(|r| r.activity.as_ref()) {
         let p = &activity.period;
         let takeaway = activity.categories.first().map_or_else(
@@ -63,7 +63,7 @@ pub(super) fn waits(s: &Snapshot, id: culprit_core::Engine, profile: &Profile) -
         return tile;
     }
     let report = report.filter(|r| !r.categories.is_empty());
-    let Some(r) = report else { return waits_missing(s, id, profile) };
+    let Some(r) = report else { return waits_missing(s, owner, profile) };
     let top = &r.categories[0];
     let named = r.categories.iter().find(|c| c.key != "other");
     // The slow log's native lock timer is a recorded total, not a measured portion of query elapsed time.
@@ -189,10 +189,10 @@ pub(super) fn in_sentence(key: &str) -> String {
     }
 }
 
-pub(super) fn waits_missing(s: &Snapshot, id: culprit_core::Engine, profile: &Profile) -> Tile {
+pub(super) fn waits_missing(s: &Snapshot, owner: culprit_core::ResolvedEngine, profile: &Profile) -> Tile {
     let family = family_in(&s.server, profile);
     use culprit_core::engines::MissingWaitEvidence;
-    let mut tile = match culprit_core::native_spec(id).missing_wait_evidence() {
+    let mut tile = match culprit_core::native_spec(owner).missing_wait_evidence() {
         MissingWaitEvidence::Unavailable { explanation, source } => {
             let mut tile = Tile::new(TileKey::Waits, TileStatus::Unavailable, culprit_core::i18n::t(explanation, &[]));
             tile.detail = source.and_then(|name| s.source_problem(&[name]));
@@ -254,7 +254,7 @@ mod tests {
     #[test]
     fn slow_log_native_lock_totals_do_not_become_elapsed_shares_or_pressure_grades() {
         for product in ["MySQL 8.0.28", "MariaDB 11.8.9"] {
-            let mut snapshot = crate::waits::snapshot_with(Engine::Mysql);
+            let mut snapshot = crate::waits::snapshot_with(culprit_core::engine_ids::MYSQL);
             snapshot.server.product = product.into();
             snapshot.server.capabilities.retain(|capability| *capability != Capability::PerformanceSchema);
             let workload = snapshot.workload.as_mut().unwrap();
@@ -267,9 +267,9 @@ mod tests {
                 wait_ms: 6_000.0,
                 tasks: None,
             }];
-            let tile = waits(&snapshot, snapshot.server.engine, {
-                let engine_id = snapshot.server.engine;
-                let roster = culprit_core::Roster::new([engine_id]).unwrap();
+            let tile = waits(&snapshot, crate::test_engine_access(&snapshot).resolved().unwrap(), {
+                let engine_id = snapshot.server.engine.clone();
+                let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
                 let owner = roster.require(&engine_id).unwrap();
                 owner.spec()
             });
@@ -282,9 +282,9 @@ mod tests {
 
     #[test]
     fn native_category_totals_never_become_statement_elapsed_or_cpu_time() {
-        for engine in culprit_core::builtin_roster().engines().map(culprit_core::ResolvedEngine::id) {
-            let mut snapshot = crate::waits::snapshot_with(Engine::Mssql);
-            snapshot.server.engine = engine;
+        for engine in culprit_portable_roster::builtin_roster().engines().map(|owner| owner.id()) {
+            let mut snapshot = crate::waits::snapshot_with(culprit_core::engine_ids::MSSQL);
+            snapshot.server.engine = engine.clone();
             snapshot.waits = vec![culprit_core::WaitStat {
                 mechanism: None,
                 category: "IO".into(),
@@ -292,9 +292,9 @@ mod tests {
                 wait_ms: 6_000.0,
                 tasks: None,
             }];
-            let tile = waits(&snapshot, snapshot.server.engine, {
-                let engine_id = snapshot.server.engine;
-                let roster = culprit_core::Roster::new([engine_id]).unwrap();
+            let tile = waits(&snapshot, crate::test_engine_access(&snapshot).resolved().unwrap(), {
+                let engine_id = snapshot.server.engine.clone();
+                let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
                 let owner = roster.require(&engine_id).unwrap();
                 owner.spec()
             });

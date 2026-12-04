@@ -214,7 +214,7 @@ impl StatementEvidence<'_> {
 }
 
 fn namespace(target: &CollectionTarget, partition: &SourcePartition) -> Result<Option<String>> {
-    if target.engine() != culprit_core::Engine::Mssql
+    if target.engine() != culprit_core::engine_ids::MSSQL
         || target.database().is_none()
         || *partition != SourcePartition::Target
     {

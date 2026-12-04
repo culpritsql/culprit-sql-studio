@@ -1,19 +1,19 @@
 use super::snapshot_with;
-use culprit_core::{Capability, Engine, Platform, Pressure, WaitScope, WaitStat};
+use culprit_core::{Capability, Platform, Pressure, WaitScope, WaitStat};
 
 #[test]
 fn wait_periods_keep_recorded_clocks_and_each_engines_missing_data_policy() {
     culprit_core::i18n::scope("en", || {
-        for engine in culprit_core::builtin_roster().engines().map(culprit_core::ResolvedEngine::id) {
-            let fixture = match engine {
-                Engine::Sqlite | Engine::Clickhouse => Engine::Mssql,
-                engine => engine,
+        for engine in culprit_portable_roster::builtin_roster().engines().map(|owner| owner.id()) {
+            let fixture = match engine.as_str() {
+                "sqlite" | "clickhouse" => culprit_core::engine_ids::MSSQL,
+                _ => engine.clone(),
             };
             let mut snapshot = snapshot_with(fixture);
-            snapshot.server.engine = engine;
+            snapshot.server.engine = engine.clone();
             {
                 let server = &mut snapshot.server;
-                let roster = culprit_core::Roster::new([server.engine]).unwrap();
+                let roster = culprit_portable_roster::builtin_subset(&[server.engine.clone()]).unwrap();
                 let owner = roster.require(&server.engine).unwrap();
                 server.set_platform_in(None, owner).unwrap()
             };
@@ -26,7 +26,7 @@ fn wait_periods_keep_recorded_clocks_and_each_engines_missing_data_policy() {
             let assert_source = |snapshot: &_, scope, source: &str| {
                 let report = {
                     let snapshot: &culprit_core::Snapshot = snapshot;
-                    let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                    let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
                     let owner = roster.require(&snapshot.server.engine).unwrap();
                     crate::views::waits::explain_in(snapshot, culprit_core::EngineAccess::admitted(owner))
                 }
@@ -34,14 +34,14 @@ fn wait_periods_keep_recorded_clocks_and_each_engines_missing_data_policy() {
                 assert_eq!((report.scope, report.source.as_str()), (scope, source), "{engine:?}");
             };
 
-            match engine {
-                Engine::Mssql => {
+            match engine.as_str() {
+                "mssql" => {
                     let server = "Server totals since SQL Server started";
                     let database = "Database totals from sys.dm_db_wait_stats";
                     assert_source(&snapshot, WaitScope::SinceStartup, server);
                     {
                         let server = &mut snapshot.server;
-                        let roster = culprit_core::Roster::new([server.engine]).unwrap();
+                        let roster = culprit_portable_roster::builtin_subset(&[server.engine.clone()]).unwrap();
                         let owner = roster.require(&server.engine).unwrap();
                         server.set_platform_in(Some(Platform::AzureSqlManagedInstance), owner).unwrap()
                     };
@@ -49,7 +49,7 @@ fn wait_periods_keep_recorded_clocks_and_each_engines_missing_data_policy() {
                     assert_source(&snapshot, WaitScope::SinceStartup, &format!("{server} 30 minutes ago"));
                     {
                         let server = &mut snapshot.server;
-                        let roster = culprit_core::Roster::new([server.engine]).unwrap();
+                        let roster = culprit_portable_roster::builtin_subset(&[server.engine.clone()]).unwrap();
                         let owner = roster.require(&server.engine).unwrap();
                         server.set_platform_in(Some(Platform::AzureSqlDatabase), owner).unwrap()
                     };
@@ -61,7 +61,7 @@ fn wait_periods_keep_recorded_clocks_and_each_engines_missing_data_policy() {
                     snapshot.workload = Some(workload);
                     assert_source(&snapshot, WaitScope::Window, "Query Store, last 2 days");
                 }
-                Engine::Postgres => {
+                "postgres" => {
                     let source = "Statement timing from pg_stat_statements";
                     assert_source(&snapshot, WaitScope::Statements, source);
                     workload.window_hours = f64::NAN;
@@ -72,7 +72,7 @@ fn wait_periods_keep_recorded_clocks_and_each_engines_missing_data_policy() {
                         &format!("{source}, the 1 minute since statistics were reset"),
                     );
                 }
-                Engine::Mysql => {
+                "mysql" => {
                     snapshot.server.product = "MariaDB 11.8.9".into();
                     workload.window_hours = 2.0;
                     snapshot.workload = Some(workload);
@@ -89,16 +89,16 @@ fn wait_periods_keep_recorded_clocks_and_each_engines_missing_data_policy() {
                         "performance_schema totals since MariaDB started 30 minutes ago",
                     );
                 }
-                Engine::Yugabyte | Engine::Sqlite | Engine::Clickhouse => {
+                "yugabyte" | "sqlite" | "clickhouse" => {
                     workload.window_hours = 48.0;
                     workload.queries[0].waits = vec![wait];
                     snapshot.workload = Some(workload);
-                    let (scope, source) = match engine {
-                        Engine::Yugabyte => {
+                    let (scope, source) = match engine.as_str() {
+                        "yugabyte" => {
                             (WaitScope::Statements, "YSQL native metrics in their recorded node/cluster scope")
                         }
-                        Engine::Sqlite => (WaitScope::SinceStartup, "SQLite keeps no waits"),
-                        Engine::Clickhouse => (
+                        "sqlite" => (WaitScope::SinceStartup, "SQLite keeps no waits"),
+                        "clickhouse" => (
                             WaitScope::Statements,
                             "ClickHouse reports query duration and work counters without an exclusive wait-time breakdown.",
                         ),

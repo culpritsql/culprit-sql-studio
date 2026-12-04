@@ -83,7 +83,7 @@ struct Fixture {
 }
 impl Fixture {
     async fn new(source: CollectionDescription, records: Vec<TelemetryRecord>) -> Self {
-        let roster = culprit_core::builtin_roster();
+        let roster = culprit_portable_roster::builtin_roster();
         let catalog = Arc::new(PhysicalCatalog::<JsonProjection>::new().unwrap());
         let recovery = Recovery::capture("fixture:hydration", catalog.digest(), source, records.clone(), 201_001);
         let range = reopen(&recovery, &recovery.manifest.range_id).await.unwrap();
@@ -187,7 +187,7 @@ fn gaps(range: &CommittedRange) -> EvidenceCapture {
 }
 
 fn two_streams() -> (CollectionDescription, Vec<TelemetryRecord>) {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let (source, records) = test_support::query_evidence();
     let mut records = records[..2].to_vec();
     let TelemetryRecord::QueryDefinition(query) = &mut records[0] else { panic!() };

@@ -34,7 +34,7 @@ fn hiding_filter_literals_preserves_equality_and_statement_coverage() {
         .collect();
     let shared = {
         let snapshot: &culprit_core::Snapshot = &s;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         culprit_core::redact::redact_snapshot_in(&culprit_core::ResolvedSnapshot::resolve(snapshot, &roster).unwrap())
             .unwrap()
     };
@@ -52,14 +52,14 @@ fn hiding_filter_literals_preserves_equality_and_statement_coverage() {
     assert_eq!(
         {
             let snapshot: &culprit_core::Snapshot = &s;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::checks::indexes::redundant_indexes_in(snapshot, culprit_core::EngineAccess::admitted(owner))
         }
         .len(),
         {
             let snapshot: &culprit_core::Snapshot = &shared;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::checks::indexes::redundant_indexes_in(snapshot, culprit_core::EngineAccess::admitted(owner))
         }
@@ -324,12 +324,18 @@ fn widening_bringing_back_and_write_costs_say_what_they_said() {
     };
     let mut out = Vec::new();
     let mut clickhouse = base.clone();
-    clickhouse.server.engine = Engine::Clickhouse;
+    clickhouse.server.engine = culprit_core::engine_ids::CLICKHOUSE;
     assert!(matches!(widen_index(&clickhouse, &plain, &cols(&["created_at"])), Widening::Refused(_)));
-    for engine in [Engine::Mssql, Engine::Postgres, Engine::Yugabyte, Engine::Mysql, Engine::Sqlite] {
+    for engine in [
+        culprit_core::engine_ids::MSSQL,
+        culprit_core::engine_ids::POSTGRES,
+        culprit_core::engine_ids::YUGABYTE,
+        culprit_core::engine_ids::MYSQL,
+        culprit_core::engine_ids::SQLITE,
+    ] {
         for version in ["16.0", "11.4", "MariaDB"] {
             let mut s = base.clone();
-            s.server.engine = engine;
+            s.server.engine = engine.clone();
             s.server.version = version.into();
             if version == "MariaDB" {
                 s.server.product = "MariaDB".into();
@@ -562,7 +568,7 @@ reset none: Some("shop.orders had no writes in what its counters cover, which ma
 
 #[test]
 fn foreign_key_text_aliases_keep_their_engine_specific_compatibility() {
-    let mut snapshot = crate::waits::snapshot_with(Engine::Postgres);
+    let mut snapshot = crate::waits::snapshot_with(culprit_core::engine_ids::POSTGRES);
     let fk = snapshot.foreign_keys[0].clone();
     let child_column = snapshot
         .columns
@@ -578,8 +584,12 @@ fn foreign_key_text_aliases_keep_their_engine_specific_compatibility() {
         })
         .unwrap();
     parent_column.data_type = "varchar(80)".into();
-    for (engine, mismatched) in [(Engine::Postgres, false), (Engine::Yugabyte, false), (Engine::Mssql, true)] {
-        snapshot.server.engine = engine;
+    for (engine, mismatched) in [
+        (culprit_core::engine_ids::POSTGRES, false),
+        (culprit_core::engine_ids::YUGABYTE, false),
+        (culprit_core::engine_ids::MSSQL, true),
+    ] {
+        snapshot.server.engine = engine.clone();
         let finding = unindexed_fk(&snapshot)
             .into_iter()
             .find(|finding| finding.id.starts_with("unindexed-fk:type-mismatch:") && finding.title.contains("citext"));

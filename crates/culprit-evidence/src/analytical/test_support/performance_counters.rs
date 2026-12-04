@@ -1,6 +1,6 @@
 //! Native-shaped fixed counters use the existing authentic Operational capture and shared Details codec.
 use super::*;
-use culprit_core::{Engine, MeasurementScope, ResetMarker};
+use culprit_core::{MeasurementScope, ResetMarker};
 mod common;
 mod database;
 mod resource_governor;
@@ -63,7 +63,7 @@ pub fn performance_counter_evidence(case: PerformanceCounterCase) -> (Collection
         .unwrap(),
     ));
     let member = SharedResourceIdentity {
-        engine: Engine::Mssql,
+        engine: culprit_core::engine_ids::MSSQL,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("native-instance-namespace"),
         native: NativeIdentity::new("native-instance-a"),
@@ -103,7 +103,11 @@ pub fn performance_counter_evidence(case: PerformanceCounterCase) -> (Collection
 fn sample(case: PerformanceCounterCase) -> NativeCounterSet {
     let mut counters = Vec::new();
     let mut add = |object: &str, name: &str, instance: Option<&str>, code: i32, value: u64| {
-        let profile = culprit_core::native_spec(Engine::Mssql).performance_counters().unwrap();
+        let profile = culprit_core::native_spec(
+            culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
+        )
+        .performance_counters()
+        .unwrap();
         let spec = profile.field(object, name, instance).unwrap();
         let native_type =
             if case == PerformanceCounterCase::UnknownNativeType && name == "Granted Workspace Memory (KB)" {
@@ -179,6 +183,12 @@ fn sample(case: PerformanceCounterCase) -> NativeCounterSet {
         ratio_gaps: vec![],
         properties,
     };
-    culprit_core::native_spec(Engine::Mssql).performance_counters().unwrap().validate(&set).unwrap();
+    culprit_core::native_spec(
+        culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
+    )
+    .performance_counters()
+    .unwrap()
+    .validate(&set)
+    .unwrap();
     set
 }

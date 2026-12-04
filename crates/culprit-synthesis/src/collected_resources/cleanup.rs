@@ -47,7 +47,7 @@ pub fn from_original(original: &dyn OriginalProjection) -> Result<CleanupReport>
         native.dataset == SnapshotDataset::Cleanup && matches!(source.partition, SourcePartition::InstanceLocal { .. });
     if local_cleanup {
         let context = NativeReadContext::from_snapshot(source)?;
-        if context.target.engine() != Engine::Mssql
+        if context.target.engine() != culprit_core::engine_ids::MSSQL
             || !context.has_qualified_local_owner()
             || !matches!(context.partition, SourcePartition::InstanceLocal { member: Some(ref member), .. }
                 if member.kind == SharedResourceKind::Instance)

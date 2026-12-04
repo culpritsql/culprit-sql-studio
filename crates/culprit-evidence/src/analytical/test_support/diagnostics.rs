@@ -1,12 +1,12 @@
 //! Synthetic diagnostic captures preserve private target authority only in recovery, not warehouse Details.
 use super::*;
-use culprit_core::{DatabaseIdentity, Engine, MeasurementScope};
+use culprit_core::{DatabaseIdentity, MeasurementScope};
 #[cfg(test)]
 mod tests;
 
 pub fn diagnostic_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryRecord>)> {
     let mut server = DatabaseIdentity::server(
-        Engine::Mssql,
+        culprit_core::engine_ids::MSSQL,
         "private-diagnostic-database",
         "private-diagnostic-host.internal",
         54339,
@@ -16,10 +16,14 @@ pub fn diagnostic_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryR
     let target = CollectionTarget::Database(server.clone());
     let mut cases = [
         server.into(),
-        DatabaseIdentity::file(Engine::Sqlite, "private-diagnostic-file", "/private/diagnostics/fixture.sqlite".into())
-            .into(),
+        DatabaseIdentity::file(
+            culprit_core::engine_ids::SQLITE,
+            "private-diagnostic-file",
+            "/private/diagnostics/fixture.sqlite".into(),
+        )
+        .into(),
         CollectionTarget::Shared(SharedResourceIdentity {
-            engine: Engine::Mssql,
+            engine: culprit_core::engine_ids::MSSQL,
             kind: SharedResourceKind::Instance,
             namespace: NativeIdentity::new("private-diagnostic-namespace"),
             native: NativeIdentity::new("private-diagnostic-native-id")
@@ -31,7 +35,7 @@ pub fn diagnostic_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryR
     .collect::<Vec<_>>();
     let local = |epoch: &str| SourcePartition::InstanceLocal {
         member: Some(SharedResourceIdentity {
-            engine: Engine::Mssql,
+            engine: culprit_core::engine_ids::MSSQL,
             kind: SharedResourceKind::Node,
             namespace: NativeIdentity::new("private-diagnostic-compute-namespace"),
             native: NativeIdentity::new("private-diagnostic-member"),
@@ -79,7 +83,7 @@ fn diagnostic_evidence_partition(
     target: CollectionTarget,
     partition: SourcePartition,
 ) -> (CollectionDescription, Vec<TelemetryRecord>) {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let (baseline, observation) = activity_original(target, partition);
     let observed_at = baseline.observation.activity().unwrap().at.clone();
     let mut native_capture = fixture().0.capture;
@@ -178,7 +182,7 @@ pub fn assert_diagnostic_capture(
     source: &CollectionDescription,
     records: &[TelemetryRecord],
 ) {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     assert!(capture.is_read_complete(), "{:?}", capture.gaps());
     assert_eq!(capture.source(), source);
     let expected = records

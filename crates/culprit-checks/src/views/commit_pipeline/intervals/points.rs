@@ -4,7 +4,7 @@ use culprit_core::locate_error;
 pub(super) fn collect<'a>(
     originals: &'a [Original<'a>],
     report: &mut CommitPipelineReport,
-    id: EngineId,
+    owner: culprit_core::ResolvedEngine,
 ) -> Result<Vec<Frame<'a>>> {
     let mut frames = Vec::new();
     for original in originals {
@@ -34,7 +34,7 @@ pub(super) fn collect<'a>(
                     culprit_core::ObservationBody::CounterSet(set) => points.push(Point {
                         reference: &row.reference,
                         set,
-                        values: facts::counter_values(id, &observation.source, set),
+                        values: facts::counter_values(owner, &observation.source, set),
                     }),
                     other => {
                         if let Some(file) = crate::views::mssql::commit_pipeline::log_file_io(other) {

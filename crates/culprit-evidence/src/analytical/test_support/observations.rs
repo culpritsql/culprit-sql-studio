@@ -38,7 +38,7 @@ pub fn memory_failure_evidence() -> (CollectionDescription, Vec<TelemetryRecord>
     let (mut manifest, _) = fixture();
     let source = culprit_core::source_id::MEMORY_FAILURES;
     manifest.source.target = CollectionTarget::Shared(SharedResourceIdentity {
-        engine: culprit_core::Engine::Mssql,
+        engine: culprit_core::engine_ids::MSSQL,
         kind: SharedResourceKind::Pool,
         namespace: NativeIdentity::new("fixture-native-server"),
         native: NativeIdentity::new("fixture-native-pool"),
@@ -218,7 +218,7 @@ fn retention_capture(
 ) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let (mut manifest, _) = fixture();
     let CollectionTarget::Database(database) = &mut manifest.source.target else { panic!() };
-    database.engine = culprit_core::Engine::Postgres;
+    database.engine = culprit_core::engine_ids::POSTGRES;
     let source = "pg_replication_slots";
     let coverage = RetentionCoverage { native_sources: vec![source.into()], qualified_horizons };
     assert!(coverage.is_valid());

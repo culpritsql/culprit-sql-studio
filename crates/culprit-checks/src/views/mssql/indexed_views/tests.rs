@@ -51,7 +51,14 @@ fn original() -> (CollectionDescription, culprit_core::Observation) {
         )),
     );
     let description = CollectionDescription {
-        target: DatabaseIdentity::server(Engine::Mssql, "original-db", "original.invalid", 1433, None).into(),
+        target: DatabaseIdentity::server(
+            culprit_core::engine_ids::MSSQL,
+            "original-db",
+            "original.invalid",
+            1433,
+            None,
+        )
+        .into(),
         source: "index-state".into(),
         partition: SourcePartition::Target,
         continuity: SourceContinuity::Unverified,
@@ -103,18 +110,18 @@ fn foreign_indexed_views_leave_the_root_coverage_unchanged() {
         }
     }
 
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let native = current();
     let catalog = culprit_core::facts::mssql::indexed_views(&native).unwrap().clone();
     let pipeline = crate::pipeline::Pipeline::builtin();
-    let owner = roster.require(&Engine::Mssql).unwrap();
+    let owner = roster.require(&culprit_core::engine_ids::MSSQL).unwrap();
     let report = pipeline.run_admitted(native, &roster, owner).unwrap();
     assert_eq!(report.operational.indexed_views[0].observed_view_indexes, 1);
 
-    let mut foreign = crate::waits::snapshot_with(Engine::Postgres);
+    let mut foreign = crate::waits::snapshot_with(culprit_core::engine_ids::POSTGRES);
     foreign.sources.retain(|source| source.source != source_id::INDEXES);
     foreign.sources.push(outcome(SourceState::Collected));
-    let owner = roster.require(&Engine::Postgres).unwrap();
+    let owner = roster.require(&culprit_core::engine_ids::POSTGRES).unwrap();
     let expected = pipeline.run_admitted(foreign.clone(), &roster, owner).unwrap();
     let callback = pipeline.clone().with_prepare(Arc::new(AttachCatalog(catalog.clone())));
     let from_prepare = callback.run_admitted(foreign.clone(), &roster, owner).unwrap();
@@ -186,7 +193,7 @@ fn current_table_candidate_admission_is_exact_schema_and_never_uses_saved_origin
     let duplicate = snapshot.tables[0].clone();
     snapshot.tables.push(duplicate);
     assert!(!crate::indexes::permits_table_index_advice(&snapshot, "dbo", "Revenue"));
-    snapshot.server.engine = Engine::Postgres;
+    snapshot.server.engine = culprit_core::engine_ids::POSTGRES;
     assert!(
         crate::indexes::permits_table_index_advice(&snapshot, "missing", "Revenue"),
         "other-provider policy is unchanged"
@@ -262,7 +269,7 @@ fn original_mixed_population_refuses_duplicate_foreign_generation_key_and_wrong_
             }
             "engine" => {
                 let CollectionTarget::Database(db) = &mut changed_source.target else { panic!() };
-                db.engine = Engine::Postgres;
+                db.engine = culprit_core::engine_ids::POSTGRES;
             }
             "dataset" => {
                 let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } =

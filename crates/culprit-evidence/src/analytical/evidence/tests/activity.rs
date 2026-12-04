@@ -3,7 +3,7 @@ use serde_json::{Map, Value, json};
 
 #[tokio::test]
 async fn original_activity_metadata_reconstructs_exactly_with_independent_coverage_and_payload_references() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let catalog = LogicalCatalog::new().unwrap();
     for (source, records) in test_support::activity_evidence_cases() {
         let recovery =
@@ -43,7 +43,7 @@ async fn original_activity_metadata_reconstructs_exactly_with_independent_covera
 
 #[tokio::test]
 async fn activity_payload_inventory_rejects_duplicate_mislocated_and_conflicting_references() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let catalog = LogicalCatalog::new().unwrap();
     let (source, records) = test_support::activity_evidence_cases().remove(0);
     let recovery =
@@ -86,13 +86,13 @@ async fn activity_payload_inventory_rejects_duplicate_mislocated_and_conflicting
 
 #[tokio::test]
 async fn a_truncated_activity_statement_stays_recovery_required_instead_of_becoming_a_complete_original() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let catalog = LogicalCatalog::new().unwrap();
     let (mut source, mut records) = test_support::activity_evidence_cases().remove(0);
     let TelemetryRecord::Activity(row) = &mut records[0] else { panic!() };
     row.statement = DefinitionPayload::sql_with_grammar(
         &format!("SELECT {} FROM dbo.orders", "字段".repeat(1000)),
-        roster.require(&culprit_core::Engine::Mssql).unwrap().grammar(),
+        roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
     );
     records.truncate(1);
     let SourceObservation::Activity { snapshot, .. } = &mut source.observation else { panic!() };

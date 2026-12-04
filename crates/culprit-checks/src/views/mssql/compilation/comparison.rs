@@ -7,6 +7,9 @@ mod elapsed_work;
 
 pub fn compare(input: CompilationEvidence<'_>, previous: &CompilationBaseline) -> Result<CompilationComparisonReport> {
     validate_context(input.context)?;
+    if let Some(context) = input.context {
+        input.engine.require_owner(context.target.engine())?;
+    }
     if !previous.is_valid() {
         return Err(locate_error!(invalid()));
     }
@@ -48,7 +51,7 @@ pub fn compare(input: CompilationEvidence<'_>, previous: &CompilationBaseline) -
     let current_keys: BTreeSet<_> = cases.iter().map(|case| case.observation.key.as_str()).collect();
     report.missing_after = previous.keys().filter(|key| !current_keys.contains(**key)).count() as u32;
     let mut estimated_work = false;
-    for case in cases.into_iter().map(BoundCompilation::interpret) {
+    for case in cases.into_iter().map(|case| case.interpret(input.engine.grammar())) {
         let Some(before_point) = previous.get(case.observation.key.as_str()) else {
             report.missing_before += 1;
             continue;
@@ -73,7 +76,7 @@ pub fn compare(input: CompilationEvidence<'_>, previous: &CompilationBaseline) -
         }
         let work = elapsed_work::from_endpoints(before, after, before_point, case.native, delta);
         estimated_work |= work.is_some();
-        report.entries.push(render_change(case, before_point, delta, work));
+        report.entries.push(render_change(case, before_point, delta, work, input.engine.grammar()));
     }
     if estimated_work {
         report.limitations.push(t!("view.compilation.comparison.limit.estimated"));
@@ -146,6 +149,7 @@ fn render_change(
     previous: &culprit_core::telemetry::CompilationCounterPoint,
     delta: u64,
     work: Option<elapsed_work::CompileWork>,
+    grammar: &culprit_core::dialect::GrammarProfile,
 ) -> CompilationChange {
     let count = format::digits(delta.to_string());
     let mut explanation = if delta == 0 {
@@ -154,7 +158,8 @@ fn render_change(
         t!("view.compilation.comparison.entry.changed", count = count)
     };
     let policy = delta > 0
-        && super::policy::recompile_statement(case.native, case.statement.payload, case.statement.origin).is_some();
+        && super::policy::recompile_statement(case.native, case.statement.payload, case.statement.origin, grammar)
+            .is_some();
     if policy {
         explanation.push(' ');
         explanation.push_str(&t!("view.compilation.comparison.entry.policy"));

@@ -118,7 +118,7 @@ pub fn storage_evidence(case: StorageCase) -> (CollectionDescription, Vec<Teleme
     };
     let source = CollectionDescription {
         target: culprit_core::DatabaseIdentity::server(
-            culprit_core::Engine::Mssql,
+            culprit_core::engine_ids::MSSQL,
             "sample",
             "fixture.invalid",
             1433,
@@ -187,7 +187,7 @@ fn shared_tempdb_log(case: StorageCase) -> (CollectionDescription, Vec<Telemetry
         )));
     }
     let owner = SharedResourceIdentity {
-        engine: culprit_core::Engine::Mssql,
+        engine: culprit_core::engine_ids::MSSQL,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("original-native-tempdb-machine")
             .qualified("kind", "sql-server-network-machine"),

@@ -20,7 +20,7 @@ pub fn tuning_advice_info() -> CheckInfo {
         id: "tuning-advice".into(),
         title: t!("check.tuning_advice.info.title"),
         category: Category::Queries,
-        engines: vec![Engine::Mssql],
+        engines: vec![culprit_core::engine_ids::MSSQL],
         requires: vec![Capability::QueryStore],
         description: t!("check.tuning_advice.info.description"),
     }

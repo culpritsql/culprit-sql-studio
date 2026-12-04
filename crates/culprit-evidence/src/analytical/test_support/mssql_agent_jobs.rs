@@ -1,6 +1,6 @@
 //! Controlled native-shaped Agent facts exercise transport, not native cost or production availability.
 use super::*;
-use culprit_core::{DatabaseIdentity, Engine, ErrorCode};
+use culprit_core::{DatabaseIdentity, ErrorCode};
 #[derive(Clone, Copy, Debug)]
 pub enum MssqlAgentJobsCase {
     Failed,
@@ -40,7 +40,7 @@ pub fn mssql_agent_jobs_evidence_cases() -> Vec<(CollectionDescription, Vec<Tele
 pub fn mssql_agent_jobs_evidence(case: MssqlAgentJobsCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let mut metadata = metadata();
     let member = SharedResourceIdentity {
-        engine: Engine::Mssql,
+        engine: culprit_core::engine_ids::MSSQL,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("private-agent-machine").qualified("kind", "sql-server-network-machine"),
         native: NativeIdentity::new("private-agent-instance").qualified("kind", "sql-server-instance"),
@@ -59,8 +59,14 @@ pub fn mssql_agent_jobs_evidence(case: MssqlAgentJobsCase) -> (CollectionDescrip
             }
         }
         MssqlAgentJobsCase::AzureNotApplicable => {
-            target =
-                DatabaseIdentity::server(Engine::Mssql, "azure-agent-unavailable", "owned.invalid", 1433, None).into();
+            target = DatabaseIdentity::server(
+                culprit_core::engine_ids::MSSQL,
+                "azure-agent-unavailable",
+                "owned.invalid",
+                1433,
+                None,
+            )
+            .into();
             partition = SourcePartition::Target;
             metadata.engine_edition = 5;
             metadata.availability = MssqlAgentAvailability::NotApplicable;

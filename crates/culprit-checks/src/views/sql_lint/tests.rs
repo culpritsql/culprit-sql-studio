@@ -1,4 +1,4 @@
-use culprit_core::{Engine, Snapshot};
+use culprit_core::Snapshot;
 
 use super::alter_table::normalized_base_type;
 
@@ -16,7 +16,7 @@ fn statement_locations_are_exact_and_locale_independent_in_unicode_scripts() {
     let script = format!("{prefix}{statement}\n{statement}");
     let reference = {
         let snapshot: &culprit_core::Snapshot = &snapshot;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::lint_sql_in(
             snapshot,
@@ -30,7 +30,7 @@ fn statement_locations_are_exact_and_locale_independent_in_unicode_scripts() {
     for language in culprit_core::i18n::languages() {
         let findings = culprit_core::i18n::scope(&language.code, || {
             let snapshot: &culprit_core::Snapshot = &snapshot;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::lint_sql_in(
                 snapshot,
@@ -61,7 +61,7 @@ fn flags_blocking_create_index_unless_concurrent() {
     let sql = format!("CREATE INDEX idx_test ON {table} (created_at);");
     let out = {
         let snapshot: &culprit_core::Snapshot = &s;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::lint_sql_in(
             snapshot,
@@ -79,7 +79,7 @@ fn flags_blocking_create_index_unless_concurrent() {
     assert!(
         {
             let snapshot: &culprit_core::Snapshot = &s;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::lint_sql_in(
                 snapshot,
@@ -110,7 +110,7 @@ fn timescale_hypertables_do_not_require_concurrent_index_ddl() {
     assert!(
         {
             let snapshot: &culprit_core::Snapshot = &s;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::lint_sql_in(
                 snapshot,
@@ -155,7 +155,7 @@ fn flags_unindexed_and_mismatched_foreign_key_additions() {
         format!("ALTER TABLE {child} ADD CONSTRAINT fk_parent FOREIGN KEY (parent_ref_id) REFERENCES {parent} (id);");
     let out = {
         let snapshot: &culprit_core::Snapshot = &s;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::lint_sql_in(
             snapshot,
@@ -172,7 +172,7 @@ fn flags_unindexed_and_mismatched_foreign_key_additions() {
     let with_index = format!("CREATE INDEX CONCURRENTLY idx_child_parent ON {child} (parent_ref_id);\n{sql}");
     let out2 = {
         let snapshot: &culprit_core::Snapshot = &s;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::lint_sql_in(
             snapshot,
@@ -196,7 +196,7 @@ fn flags_table_rewrite_and_set_not_null_on_large_tables() {
     );
     let out = {
         let snapshot: &culprit_core::Snapshot = &s;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::lint_sql_in(
             snapshot,
@@ -224,7 +224,7 @@ fn flags_concurrent_index_in_transaction_and_multi_action_alter_table() {
     );
     let out = {
         let snapshot: &culprit_core::Snapshot = &s;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::lint_sql_in(
             snapshot,
@@ -247,7 +247,7 @@ fn flags_concurrent_index_in_transaction_and_multi_action_alter_table() {
     assert!(
         {
             let snapshot: &culprit_core::Snapshot = &s;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::lint_sql_in(
                 snapshot,
@@ -282,7 +282,7 @@ fn flags_blocking_drop_index_truncate_and_workload_breaking_ddl() {
     );
     let out = {
         let snapshot: &culprit_core::Snapshot = &s;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::lint_sql_in(
             snapshot,
@@ -309,7 +309,7 @@ fn flags_not_null_without_default_blocking_unique_and_recognizes_validated_not_n
     );
     let out = {
         let snapshot: &culprit_core::Snapshot = &s;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::lint_sql_in(
             snapshot,
@@ -332,7 +332,7 @@ fn flags_not_null_without_default_blocking_unique_and_recognizes_validated_not_n
     assert!(
         {
             let snapshot: &culprit_core::Snapshot = &s;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::lint_sql_in(
                 snapshot,
@@ -383,7 +383,7 @@ fn skips_metadata_only_type_widenings_and_flags_rewriting_type_changes() {
     assert!(
         {
             let snapshot: &culprit_core::Snapshot = &s;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::lint_sql_in(
                 snapshot,
@@ -401,7 +401,7 @@ fn skips_metadata_only_type_widenings_and_flags_rewriting_type_changes() {
     assert!(
         {
             let snapshot: &culprit_core::Snapshot = &s;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::lint_sql_in(
                 snapshot,
@@ -419,7 +419,7 @@ fn skips_metadata_only_type_widenings_and_flags_rewriting_type_changes() {
     assert!(
         {
             let snapshot: &culprit_core::Snapshot = &s;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::lint_sql_in(
                 snapshot,
@@ -437,7 +437,7 @@ fn skips_metadata_only_type_widenings_and_flags_rewriting_type_changes() {
     assert!(
         {
             let snapshot: &culprit_core::Snapshot = &s;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::lint_sql_in(
                 snapshot,
@@ -468,7 +468,7 @@ fn flags_vacuum_full_cluster_blocking_reindex_and_suppresses_concurrent_quick_fi
     );
     let out = {
         let snapshot: &culprit_core::Snapshot = &s;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::lint_sql_in(
             snapshot,
@@ -487,7 +487,7 @@ fn flags_vacuum_full_cluster_blocking_reindex_and_suppresses_concurrent_quick_fi
     let tx_sql = format!("BEGIN;\ncreate  unique\n  index idx_new on {table} (id);\nCOMMIT;");
     let tx_out = {
         let snapshot: &culprit_core::Snapshot = &s;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::lint_sql_in(
             snapshot,
@@ -504,7 +504,7 @@ fn flags_vacuum_full_cluster_blocking_reindex_and_suppresses_concurrent_quick_fi
     let non_tx_sql = format!("create  unique\n  index idx_new on {table} (id);");
     let non_tx_out = {
         let snapshot: &culprit_core::Snapshot = &s;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::lint_sql_in(
             snapshot,
@@ -521,7 +521,7 @@ fn flags_vacuum_full_cluster_blocking_reindex_and_suppresses_concurrent_quick_fi
 
     // MySQL online DDL: CREATE INDEX, DROP INDEX, and ALTER TABLE without LOCK=NONE or ALGORITHM=INSTANT are flagged.
     let mut mysql_s = s.clone();
-    mysql_s.server.engine = Engine::Mysql;
+    mysql_s.server.engine = culprit_core::engine_ids::MYSQL;
     let mysql_sql = format!(
         "CREATE INDEX idx_mysql_test ON {table} (created_at);\n\
          DROP INDEX {idx_name} ON {table};\n\
@@ -529,7 +529,7 @@ fn flags_vacuum_full_cluster_blocking_reindex_and_suppresses_concurrent_quick_fi
     );
     let mysql_out = {
         let snapshot: &culprit_core::Snapshot = &mysql_s;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::lint_sql_in(
             snapshot,
@@ -551,7 +551,7 @@ fn flags_vacuum_full_cluster_blocking_reindex_and_suppresses_concurrent_quick_fi
     assert!(
         {
             let snapshot: &culprit_core::Snapshot = &mysql_s;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::lint_sql_in(
                 snapshot,
@@ -572,7 +572,7 @@ fn flags_vacuum_full_cluster_blocking_reindex_and_suppresses_concurrent_quick_fi
     );
     let (rewritten, count) = {
         let snapshot: &culprit_core::Snapshot = &s;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::apply_sql_fixes_in(
             snapshot,
@@ -589,7 +589,7 @@ fn flags_vacuum_full_cluster_blocking_reindex_and_suppresses_concurrent_quick_fi
     assert!(
         {
             let snapshot: &culprit_core::Snapshot = &s;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::lint_sql_in(
                 snapshot,
@@ -603,7 +603,7 @@ fn flags_vacuum_full_cluster_blocking_reindex_and_suppresses_concurrent_quick_fi
         "{:?}",
         {
             let snapshot: &culprit_core::Snapshot = &s;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::lint_sql_in(
                 snapshot,
@@ -628,7 +628,7 @@ fn flags_vacuum_full_cluster_blocking_reindex_and_suppresses_concurrent_quick_fi
     assert!(
         {
             let snapshot: &culprit_core::Snapshot = &s;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::lint_sql_in(
                 snapshot,
@@ -650,7 +650,7 @@ fn flags_vacuum_full_cluster_blocking_reindex_and_suppresses_concurrent_quick_fi
     assert!(
         {
             let snapshot: &culprit_core::Snapshot = &s;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::lint_sql_in(
                 snapshot,
@@ -671,7 +671,7 @@ fn flags_vacuum_full_cluster_blocking_reindex_and_suppresses_concurrent_quick_fi
     );
     let multi_alter_out = {
         let snapshot: &culprit_core::Snapshot = &s;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::lint_sql_in(
             snapshot,
@@ -693,7 +693,7 @@ fn flags_vacuum_full_cluster_blocking_reindex_and_suppresses_concurrent_quick_fi
     );
     let (rewritten_nested, nested_count) = {
         let snapshot: &culprit_core::Snapshot = &s;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::apply_sql_fixes_in(
             snapshot,
@@ -708,7 +708,7 @@ fn flags_vacuum_full_cluster_blocking_reindex_and_suppresses_concurrent_quick_fi
     assert!(
         {
             let snapshot: &culprit_core::Snapshot = &s;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::lint_sql_in(
                 snapshot,
@@ -729,7 +729,7 @@ fn flags_vacuum_full_cluster_blocking_reindex_and_suppresses_concurrent_quick_fi
     assert!(
         {
             let snapshot: &culprit_core::Snapshot = &s;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::lint_sql_in(
                 snapshot,
@@ -743,7 +743,7 @@ fn flags_vacuum_full_cluster_blocking_reindex_and_suppresses_concurrent_quick_fi
         "{:?}",
         {
             let snapshot: &culprit_core::Snapshot = &s;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::lint_sql_in(
                 snapshot,
@@ -763,7 +763,7 @@ fn flags_vacuum_full_cluster_blocking_reindex_and_suppresses_concurrent_quick_fi
     assert!(
         {
             let snapshot: &culprit_core::Snapshot = &dotted_snap;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::lint_sql_in(
                 snapshot,
@@ -777,7 +777,7 @@ fn flags_vacuum_full_cluster_blocking_reindex_and_suppresses_concurrent_quick_fi
         "{:?}",
         {
             let snapshot: &culprit_core::Snapshot = &dotted_snap;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::lint_sql_in(
                 snapshot,
@@ -792,7 +792,7 @@ fn flags_vacuum_full_cluster_blocking_reindex_and_suppresses_concurrent_quick_fi
     // `CREATE INDEX CONCURRENTLY IF NOT EXISTS` inside a transaction extracts the index name (`idx_orders`), not `EXISTS`.
     let conc_if_not_exists = {
         let snapshot: &culprit_core::Snapshot = &s;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::lint_sql_in(
             snapshot,
@@ -820,7 +820,7 @@ fn flags_vacuum_full_cluster_blocking_reindex_and_suppresses_concurrent_quick_fi
     assert!(
         {
             let snapshot: &culprit_core::Snapshot = &s;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::lint_sql_in(
                 snapshot,
@@ -834,7 +834,7 @@ fn flags_vacuum_full_cluster_blocking_reindex_and_suppresses_concurrent_quick_fi
         "{:?}",
         {
             let snapshot: &culprit_core::Snapshot = &s;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::lint_sql_in(
                 snapshot,
@@ -858,7 +858,7 @@ fn flags_vacuum_full_cluster_blocking_reindex_and_suppresses_concurrent_quick_fi
     }
     let rename_short = {
         let snapshot: &culprit_core::Snapshot = &snap_with_query;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::lint_sql_in(
             snapshot,
@@ -898,7 +898,7 @@ fn lint_target_snapshot(schema: &str, name: &str) -> Snapshot {
 fn assert_lint_rewrite(snapshot: &Snapshot, sql: &str, expected: Option<&str>) {
     let findings = {
         let snapshot: &culprit_core::Snapshot = snapshot;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::lint_sql_in(
             snapshot,
@@ -915,7 +915,7 @@ fn assert_lint_rewrite(snapshot: &Snapshot, sql: &str, expected: Option<&str>) {
         assert_eq!(
             {
                 let snapshot: &culprit_core::Snapshot = snapshot;
-                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
                 crate::apply_sql_fixes_in(
                     snapshot,
@@ -967,7 +967,7 @@ fn postgres_index_edits_require_the_diagnostic_index_and_keep_its_source_spellin
             assert_eq!(
                 {
                     let snapshot: &culprit_core::Snapshot = &snapshot;
-                    let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                    let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
                     let owner = roster.require(&snapshot.server.engine).unwrap();
                     crate::lint_sql_in(
                         snapshot,
@@ -990,7 +990,8 @@ fn postgres_index_edits_require_the_diagnostic_index_and_keep_its_source_spellin
                 assert_eq!(
                     {
                         let snapshot: &culprit_core::Snapshot = &snapshot;
-                        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                        let roster =
+                            culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
                         let owner = roster.require(&snapshot.server.engine).unwrap();
                         crate::apply_sql_fixes_in(
                             snapshot,
@@ -1029,7 +1030,8 @@ fn maintenance_edits_require_the_diagnostic_table_and_keep_its_source_spelling()
                 assert_eq!(
                     {
                         let snapshot: &culprit_core::Snapshot = &snapshot;
-                        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                        let roster =
+                            culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
                         let owner = roster.require(&snapshot.server.engine).unwrap();
                         crate::lint_sql_in(
                             snapshot,
@@ -1050,7 +1052,8 @@ fn maintenance_edits_require_the_diagnostic_table_and_keep_its_source_spelling()
                 assert_eq!(
                     {
                         let snapshot: &culprit_core::Snapshot = &snapshot;
-                        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                        let roster =
+                            culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
                         let owner = roster.require(&snapshot.server.engine).unwrap();
                         crate::apply_sql_fixes_in(
                             snapshot,
@@ -1070,7 +1073,8 @@ fn maintenance_edits_require_the_diagnostic_table_and_keep_its_source_spelling()
                 assert_eq!(
                     {
                         let snapshot: &culprit_core::Snapshot = &lower_first;
-                        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                        let roster =
+                            culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
                         let owner = roster.require(&snapshot.server.engine).unwrap();
                         crate::apply_sql_fixes_in(
                             snapshot,
@@ -1094,7 +1098,7 @@ fn maintenance_edits_require_the_diagnostic_table_and_keep_its_source_spelling()
         assert_eq!(
             {
                 let snapshot: &culprit_core::Snapshot = &reserved;
-                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
                 crate::apply_sql_fixes_in(
                     snapshot,
@@ -1116,7 +1120,7 @@ fn foreign_key_index_renders_statement_keys_without_repairing_them() {
         let sql = format!("ALTER TABLE public.orders ADD CONSTRAINT fk FOREIGN KEY ({token}) REFERENCES parent (id);");
         let (output, count) = {
             let snapshot: &culprit_core::Snapshot = &snapshot;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::apply_sql_fixes_in(
                 snapshot,
@@ -1129,15 +1133,15 @@ fn foreign_key_index_renders_statement_keys_without_repairing_them() {
         assert_eq!(count, 1, "{sql}");
         assert!(output.contains(&format!("ON public.orders ({token});")), "{output}");
     }
-    for engine in [Engine::Postgres, Engine::Yugabyte] {
+    for engine in [culprit_core::engine_ids::POSTGRES, culprit_core::engine_ids::YUGABYTE] {
         let mut snapshot = snapshot.clone();
-        snapshot.server.engine = engine;
+        snapshot.server.engine = engine.clone();
         let sql = "ALTER TABLE public.orders ADD CONSTRAINT fk FOREIGN KEY (GrOuP) REFERENCES parent (id);";
         assert_lint_rewrite(&snapshot, sql, None);
         assert!(
             {
                 let snapshot: &culprit_core::Snapshot = &snapshot;
-                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
                 crate::lint_sql_in(
                     snapshot,
@@ -1162,7 +1166,7 @@ fn anonymous_constraint_examples_use_a_placeholder() {
     ] {
         let findings = {
             let snapshot: &culprit_core::Snapshot = &snapshot;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::lint_sql_in(
                 snapshot,
@@ -1180,25 +1184,34 @@ fn anonymous_constraint_examples_use_a_placeholder() {
 #[test]
 fn statement_spans_follow_the_dialect_backslash_default() {
     for (engine, first) in [
-        (Engine::Postgres, r"ALTER TABLE orders ADD COLUMN path text DEFAULT 'C:\';"),
-        (Engine::Mysql, r"ALTER TABLE orders ADD COLUMN path text DEFAULT 'C:\\';"),
-        (Engine::Postgres, r"ALTER TABLE orders ADD COLUMN path text DEFAULT E'C:\\';"),
-        (Engine::Postgres, r"ALTER TABLE orders ADD COLUMN path text DEFAULT E'C:\';still inside';"),
-        (Engine::Postgres, r"ALTER TABLE orders ADD COLUMN path text DEFAULT e'C:\';still inside';"),
-        (Engine::Postgres, r"ALTER TABLE orders ADD COLUMN path text DEFAULT 1#E'C:\';still inside';"),
-        (Engine::Postgres, r"ALTER TABLE orders ADD COLUMN path text DEFAULT 1+E'C:\';still inside';"),
-        (Engine::Postgres, r"ALTER TABLE orders ADD COLUMN path text DEFAULT ends_in_e'C:\';"),
-        (Engine::Postgres, r"ALTER TABLE orders ADD COLUMN path text DEFAULT E'it''s C:\';still inside';"),
-        (Engine::Mysql, r"ALTER TABLE orders ADD COLUMN path text DEFAULT 'C:\';still inside';"),
+        (culprit_core::engine_ids::POSTGRES, r"ALTER TABLE orders ADD COLUMN path text DEFAULT 'C:\';"),
+        (culprit_core::engine_ids::MYSQL, r"ALTER TABLE orders ADD COLUMN path text DEFAULT 'C:\\';"),
+        (culprit_core::engine_ids::POSTGRES, r"ALTER TABLE orders ADD COLUMN path text DEFAULT E'C:\\';"),
+        (culprit_core::engine_ids::POSTGRES, r"ALTER TABLE orders ADD COLUMN path text DEFAULT E'C:\';still inside';"),
+        (culprit_core::engine_ids::POSTGRES, r"ALTER TABLE orders ADD COLUMN path text DEFAULT e'C:\';still inside';"),
+        (
+            culprit_core::engine_ids::POSTGRES,
+            r"ALTER TABLE orders ADD COLUMN path text DEFAULT 1#E'C:\';still inside';",
+        ),
+        (
+            culprit_core::engine_ids::POSTGRES,
+            r"ALTER TABLE orders ADD COLUMN path text DEFAULT 1+E'C:\';still inside';",
+        ),
+        (culprit_core::engine_ids::POSTGRES, r"ALTER TABLE orders ADD COLUMN path text DEFAULT ends_in_e'C:\';"),
+        (
+            culprit_core::engine_ids::POSTGRES,
+            r"ALTER TABLE orders ADD COLUMN path text DEFAULT E'it''s C:\';still inside';",
+        ),
+        (culprit_core::engine_ids::MYSQL, r"ALTER TABLE orders ADD COLUMN path text DEFAULT 'C:\';still inside';"),
     ] {
         let mut snapshot = lint_target_snapshot("public", "orders");
-        snapshot.server.engine = engine;
+        snapshot.server.engine = engine.clone();
         let first = first.replacen("ADD COLUMN path", "ADD COLUMN stamp timestamp DEFAULT uuid(), ADD COLUMN path", 1);
         let second = "CREATE INDEX idx_path ON orders (path);";
         let script = format!("{first}\n{second}");
         let findings = {
             let snapshot: &culprit_core::Snapshot = &snapshot;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::lint_sql_in(
                 snapshot,
@@ -1233,7 +1246,7 @@ fn postgres_create_and_fk_edits_require_the_named_table() {
         assert_eq!(
             {
                 let snapshot: &culprit_core::Snapshot = &snapshot;
-                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
                 crate::apply_sql_fixes_in(
                     snapshot,
@@ -1248,7 +1261,7 @@ fn postgres_create_and_fk_edits_require_the_named_table() {
         let fk = format!("ALTER TABLE {input} ADD FOREIGN KEY (parent_id) REFERENCES parent (id);");
         let (output, count) = {
             let snapshot: &culprit_core::Snapshot = &snapshot;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::apply_sql_fixes_in(
                 snapshot,
@@ -1279,7 +1292,7 @@ fn postgres_create_and_fk_edits_require_the_named_table() {
     ] {
         let expected = {
             let snapshot: &culprit_core::Snapshot = &unresolved;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::lint_sql_in(
                 snapshot,
@@ -1291,7 +1304,7 @@ fn postgres_create_and_fk_edits_require_the_named_table() {
         };
         let actual = {
             let snapshot: &culprit_core::Snapshot = &unresolved;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::lint_sql_in(
                 snapshot,
@@ -1311,14 +1324,14 @@ fn postgres_create_and_fk_edits_require_the_named_table() {
 #[test]
 fn mysql_edits_resolve_exact_table_and_index_within_the_on_clause() {
     let mut snapshot = index_targets();
-    snapshot.server.engine = Engine::Mysql;
+    snapshot.server.engine = culprit_core::engine_ids::MYSQL;
     let drop = "DROP INDEX `order` ON west.orders;";
     let replacement = "ALTER TABLE west.orders DROP INDEX `order`, ALGORITHM=INPLACE, LOCK=NONE;";
     assert_lint_rewrite(&snapshot, drop, Some(replacement));
     assert_eq!(
         {
             let snapshot: &culprit_core::Snapshot = &snapshot;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::apply_sql_fixes_in(
                 snapshot,
@@ -1353,7 +1366,7 @@ fn mysql_edits_resolve_exact_table_and_index_within_the_on_clause() {
         assert_eq!(
             {
                 let snapshot: &culprit_core::Snapshot = &snapshot;
-                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
                 crate::apply_sql_fixes_in(
                     snapshot,
@@ -1411,7 +1424,7 @@ fn alter_examples_preserve_statement_tokens_independently_of_the_diagnostic_matc
     ] {
         let findings = {
             let snapshot: &culprit_core::Snapshot = &snapshot;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::lint_sql_in(
                 snapshot,
@@ -1430,7 +1443,7 @@ fn alter_examples_preserve_statement_tokens_independently_of_the_diagnostic_matc
     let sql = "ALTER TABLE public.orders ADD CONSTRAINT Positive CHECK (id > 0);";
     let findings = {
         let snapshot: &culprit_core::Snapshot = &missing;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::lint_sql_in(
             snapshot,
@@ -1453,7 +1466,7 @@ fn scripts_keep_unqualified_vacuum_and_mysql_drop_bound_at_runtime() {
     assert_eq!(
         {
             let snapshot: &culprit_core::Snapshot = &snapshot;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::apply_sql_fixes_in(
                 snapshot,
@@ -1468,7 +1481,7 @@ fn scripts_keep_unqualified_vacuum_and_mysql_drop_bound_at_runtime() {
     let fk = "ALTER TABLE orders ADD FOREIGN KEY (\"MixedName\") REFERENCES parent (id);";
     let (output, count) = {
         let snapshot: &culprit_core::Snapshot = &snapshot;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::apply_sql_fixes_in(
             snapshot,
@@ -1485,14 +1498,14 @@ fn scripts_keep_unqualified_vacuum_and_mysql_drop_bound_at_runtime() {
     snapshot.tables.truncate(1);
     snapshot.indexes.truncate(1);
     snapshot.indexes[0].name = "idx".into();
-    snapshot.server.engine = Engine::Mysql;
+    snapshot.server.engine = culprit_core::engine_ids::MYSQL;
     let sql = "USE east; DROP INDEX idx ON orders;";
     let replacement = "ALTER TABLE orders DROP INDEX idx, ALGORITHM=INPLACE, LOCK=NONE;";
     assert_lint_rewrite(&snapshot, sql, Some(replacement));
     assert_eq!(
         {
             let snapshot: &culprit_core::Snapshot = &snapshot;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::apply_sql_fixes_in(
                 snapshot,
@@ -1543,7 +1556,7 @@ fn mssql_index_with_storage_placement_has_no_edit() {
 #[test]
 fn sqlite_fk_index_preserves_the_authors_schema_and_table_tokens() {
     let mut snapshot = lint_target_snapshot("main", "Orders");
-    snapshot.server.engine = Engine::Sqlite;
+    snapshot.server.engine = culprit_core::engine_ids::SQLITE;
     for (source, prefix) in [
         ("main.[Orders]", "main."),
         ("[Orders]", ""),
@@ -1553,7 +1566,7 @@ fn sqlite_fk_index_preserves_the_authors_schema_and_table_tokens() {
         let sql = format!("ALTER TABLE {source} ADD FOREIGN KEY ([ParentID]) REFERENCES parent (id);");
         let (output, count) = {
             let snapshot: &culprit_core::Snapshot = &snapshot;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::apply_sql_fixes_in(
                 snapshot,
@@ -1577,7 +1590,7 @@ fn sqlite_fk_index_preserves_the_authors_schema_and_table_tokens() {
 fn rewrites_require_the_complete_supported_shape() {
     let postgres = index_targets();
     let mut mysql = postgres.clone();
-    mysql.server.engine = Engine::Mysql;
+    mysql.server.engine = culprit_core::engine_ids::MYSQL;
 
     for (snapshot, plain, expected, extra) in [
         (&postgres, "VACUUM FULL west.orders;", "VACUUM (ANALYZE) west.orders;", "VACUUM (FULL, VERBOSE) west.orders;"),
@@ -1628,7 +1641,7 @@ fn rewrites_require_the_complete_supported_shape() {
         assert_eq!(
             {
                 let snapshot: &culprit_core::Snapshot = snapshot;
-                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
                 crate::apply_sql_fixes_in(
                     snapshot,
@@ -1664,7 +1677,7 @@ fn executable_mysql_comments_cannot_authorize_an_edit() {
     snapshot.tables.truncate(1);
     snapshot.indexes.truncate(1);
     snapshot.indexes[0].name = "idx".into();
-    snapshot.server.engine = Engine::Mysql;
+    snapshot.server.engine = culprit_core::engine_ids::MYSQL;
     for statement in [
         "ALTER TABLE {comment} orders ADD FOREIGN KEY (parent_id) REFERENCES parent (id);",
         "DROP INDEX idx ON {comment} orders;",
@@ -1691,7 +1704,7 @@ fn executable_mysql_comments_cannot_authorize_an_edit() {
     assert_eq!(
         {
             let snapshot: &culprit_core::Snapshot = &snapshot;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::apply_sql_fixes_in(
                 snapshot,
@@ -1709,7 +1722,7 @@ fn executable_mysql_comments_cannot_authorize_an_edit() {
     assert_eq!(
         {
             let snapshot: &culprit_core::Snapshot = &snapshot;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::apply_sql_fixes_in(
                 snapshot,
@@ -1727,7 +1740,7 @@ fn executable_mysql_comments_cannot_authorize_an_edit() {
     assert_eq!(
         {
             let snapshot: &culprit_core::Snapshot = &snapshot;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::apply_sql_fixes_in(
                 snapshot,
@@ -1752,7 +1765,7 @@ fn alter_examples_share_the_full_source_target_span() {
         for (target, expected) in [("west . orders", "west . orders"), ("west .. orders", "<table>")] {
             let findings = {
                 let snapshot: &culprit_core::Snapshot = &snapshot;
-                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
                 crate::lint_sql_in(
                     snapshot,
@@ -1773,7 +1786,7 @@ fn alter_examples_share_the_full_source_target_span() {
     assert_eq!(
         {
             let snapshot: &culprit_core::Snapshot = &snapshot;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::lint_sql_in(
                 snapshot,
@@ -1792,13 +1805,13 @@ fn alter_examples_share_the_full_source_target_span() {
 #[test]
 fn sqlite_unqualified_fk_index_requires_the_main_schema() {
     let mut snapshot = lint_target_snapshot("east", "orders");
-    snapshot.server.engine = Engine::Sqlite;
+    snapshot.server.engine = culprit_core::engine_ids::SQLITE;
     let bare = "ALTER TABLE orders ADD FOREIGN KEY (CustomerId) REFERENCES parent (id);";
     assert_lint_rewrite(&snapshot, bare, None);
     let qualified = "ALTER TABLE east.orders ADD FOREIGN KEY (CustomerId) REFERENCES parent (id);";
     let (output, edits) = {
         let snapshot: &culprit_core::Snapshot = &snapshot;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::apply_sql_fixes_in(
             snapshot,
@@ -1825,7 +1838,7 @@ fn corrected_literal_boundaries_keep_the_vacuum_finding_without_an_edit() {
         assert_lint_rewrite(&snapshot, sql, None);
         let findings = {
             let snapshot: &culprit_core::Snapshot = &snapshot;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::lint_sql_in(
                 snapshot,
@@ -1845,7 +1858,7 @@ fn corrected_literal_boundaries_keep_the_vacuum_finding_without_an_edit() {
     assert_eq!(
         {
             let snapshot: &culprit_core::Snapshot = &snapshot;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::apply_sql_fixes_in(
                 snapshot,
@@ -1862,7 +1875,7 @@ fn corrected_literal_boundaries_keep_the_vacuum_finding_without_an_edit() {
 #[test]
 fn mysql_lint_edits_require_agreement_in_every_quoting_mode() {
     let mut snapshot = lint_target_snapshot("public", "orders");
-    snapshot.server.engine = Engine::Mysql;
+    snapshot.server.engine = culprit_core::engine_ids::MYSQL;
     let foreign_key = "ALTER TABLE orders ADD FOREIGN KEY (ParentId) REFERENCES parent (id);";
     for sql in [
         format!(r"SET sql_mode='NO_BACKSLASH_ESCAPES'; SELECT 'C:\' # ignored'; {foreign_key}"),
@@ -1871,7 +1884,7 @@ fn mysql_lint_edits_require_agreement_in_every_quoting_mode() {
         assert_lint_rewrite(&snapshot, &sql, None);
         let findings = {
             let snapshot: &culprit_core::Snapshot = &snapshot;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::lint_sql_in(
                 snapshot,
@@ -1888,14 +1901,14 @@ fn mysql_lint_edits_require_agreement_in_every_quoting_mode() {
 #[test]
 fn literal_carriage_returns_withhold_edits_and_crlf_does_not() {
     let mut mysql = lint_target_snapshot("public", "orders");
-    mysql.server.engine = Engine::Mysql;
+    mysql.server.engine = culprit_core::engine_ids::MYSQL;
     let foreign_key = "ALTER TABLE orders ADD FOREIGN KEY (ParentId) REFERENCES parent (id);";
     for comment in ["# hold;", "-- hold;"] {
         let bare = format!("{comment}\r{foreign_key}");
         assert!(
             {
                 let snapshot: &culprit_core::Snapshot = &mysql;
-                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
                 crate::lint_sql_in(
                     snapshot,
@@ -1910,7 +1923,7 @@ fn literal_carriage_returns_withhold_edits_and_crlf_does_not() {
         assert_eq!(
             {
                 let snapshot: &culprit_core::Snapshot = &mysql;
-                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
                 crate::apply_sql_fixes_in(
                     snapshot,
@@ -1925,7 +1938,7 @@ fn literal_carriage_returns_withhold_edits_and_crlf_does_not() {
         let crlf = format!("{comment}\r\n{foreign_key}");
         let findings = {
             let snapshot: &culprit_core::Snapshot = &mysql;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::lint_sql_in(
                 snapshot,
@@ -1939,7 +1952,7 @@ fn literal_carriage_returns_withhold_edits_and_crlf_does_not() {
         assert!(findings[0].fix.as_ref().unwrap().sql.is_some());
         let (output, edits) = {
             let snapshot: &culprit_core::Snapshot = &mysql;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::apply_sql_fixes_in(
                 snapshot,
@@ -1959,7 +1972,7 @@ fn literal_carriage_returns_withhold_edits_and_crlf_does_not() {
     assert_lint_rewrite(&postgres, bare, None);
     let findings = {
         let snapshot: &culprit_core::Snapshot = &postgres;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::lint_sql_in(
             snapshot,
@@ -1975,7 +1988,7 @@ fn literal_carriage_returns_withhold_edits_and_crlf_does_not() {
 #[test]
 fn trailing_mysql_hash_comment_keeps_its_semicolon() {
     let mut snapshot = index_targets();
-    snapshot.server.engine = Engine::Mysql;
+    snapshot.server.engine = culprit_core::engine_ids::MYSQL;
     snapshot.tables.truncate(1);
     snapshot.indexes.truncate(1);
     snapshot.indexes[0].name = "idx#1".into();
@@ -1985,7 +1998,7 @@ fn trailing_mysql_hash_comment_keeps_its_semicolon() {
     assert_eq!(
         {
             let snapshot: &culprit_core::Snapshot = &snapshot;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::apply_sql_fixes_in(
                 snapshot,
@@ -2002,7 +2015,7 @@ fn trailing_mysql_hash_comment_keeps_its_semicolon() {
 #[test]
 fn mysql_hash_comments_cannot_supply_lint_statements() {
     let mut snapshot = index_targets();
-    snapshot.server.engine = Engine::Mysql;
+    snapshot.server.engine = culprit_core::engine_ids::MYSQL;
     snapshot.tables.truncate(1);
     snapshot.indexes.truncate(1);
     snapshot.indexes[0].name = "idx".into();
@@ -2013,7 +2026,7 @@ fn mysql_hash_comments_cannot_supply_lint_statements() {
         assert!(
             {
                 let snapshot: &culprit_core::Snapshot = &snapshot;
-                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
                 crate::lint_sql_in(
                     snapshot,
@@ -2029,7 +2042,7 @@ fn mysql_hash_comments_cannot_supply_lint_statements() {
         assert_eq!(
             {
                 let snapshot: &culprit_core::Snapshot = &snapshot;
-                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
                 crate::apply_sql_fixes_in(
                     snapshot,
@@ -2045,7 +2058,7 @@ fn mysql_hash_comments_cannot_supply_lint_statements() {
     let active = format!("{hidden_fk}\n{foreign_key}");
     let findings = {
         let snapshot: &culprit_core::Snapshot = &snapshot;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::lint_sql_in(
             snapshot,
@@ -2068,7 +2081,7 @@ fn mysql_hash_comments_cannot_supply_lint_statements() {
         assert_eq!(
             {
                 let snapshot: &culprit_core::Snapshot = &snapshot;
-                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
                 crate::apply_sql_fixes_in(
                     snapshot,
@@ -2082,12 +2095,12 @@ fn mysql_hash_comments_cannot_supply_lint_statements() {
         );
     }
     let mut clickhouse = snapshot.clone();
-    clickhouse.server.engine = Engine::Clickhouse;
+    clickhouse.server.engine = culprit_core::engine_ids::CLICKHOUSE;
     let invalid_hash = "DROP INDEX idx ON orders#keep this text";
     assert_eq!(
         {
             let snapshot: &culprit_core::Snapshot = &clickhouse;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::apply_sql_fixes_in(
                 snapshot,
@@ -2103,7 +2116,7 @@ fn mysql_hash_comments_cannot_supply_lint_statements() {
     assert_eq!(
         {
             let snapshot: &culprit_core::Snapshot = &snapshot;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::apply_sql_fixes_in(
                 snapshot,
@@ -2121,7 +2134,7 @@ fn mysql_hash_comments_cannot_supply_lint_statements() {
     assert!(
         {
             let snapshot: &culprit_core::Snapshot = &snapshot;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::lint_sql_in(
                 snapshot,
@@ -2136,7 +2149,7 @@ fn mysql_hash_comments_cannot_supply_lint_statements() {
     assert_eq!(
         {
             let snapshot: &culprit_core::Snapshot = &snapshot;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::apply_sql_fixes_in(
                 snapshot,
@@ -2151,7 +2164,7 @@ fn mysql_hash_comments_cannot_supply_lint_statements() {
     let active = format!("{hidden}\n{advice}");
     let findings = {
         let snapshot: &culprit_core::Snapshot = &snapshot;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::lint_sql_in(
             snapshot,
@@ -2172,7 +2185,7 @@ fn mysql_hash_comments_cannot_supply_lint_statements() {
         assert_eq!(
             {
                 let snapshot: &culprit_core::Snapshot = &snapshot;
-                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
                 crate::apply_sql_fixes_in(
                     snapshot,
@@ -2190,7 +2203,7 @@ fn mysql_hash_comments_cannot_supply_lint_statements() {
     assert_eq!(
         {
             let snapshot: &culprit_core::Snapshot = &snapshot;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::apply_sql_fixes_in(
                 snapshot,
@@ -2211,7 +2224,7 @@ fn postgres_array_boundaries_cannot_supply_editable_statements() {
     assert!(
         {
             let snapshot: &culprit_core::Snapshot = &snapshot;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::lint_sql_in(
                 snapshot,
@@ -2227,7 +2240,7 @@ fn postgres_array_boundaries_cannot_supply_editable_statements() {
     assert_eq!(
         {
             let snapshot: &culprit_core::Snapshot = &snapshot;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::apply_sql_fixes_in(
                 snapshot,
@@ -2245,7 +2258,7 @@ fn postgres_array_boundaries_cannot_supply_editable_statements() {
     assert_eq!(
         {
             let snapshot: &culprit_core::Snapshot = &snapshot;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::lint_sql_in(
                 snapshot,
@@ -2264,11 +2277,11 @@ fn postgres_array_boundaries_cannot_supply_editable_statements() {
 fn core_boundaries_allow_edits_for_ordinary_scripts() {
     let postgres = lint_target_snapshot("main", "orders");
     let mut yugabyte = postgres.clone();
-    yugabyte.server.engine = Engine::Yugabyte;
+    yugabyte.server.engine = culprit_core::engine_ids::YUGABYTE;
     let mut mysql = postgres.clone();
-    mysql.server.engine = Engine::Mysql;
+    mysql.server.engine = culprit_core::engine_ids::MYSQL;
     let mut sqlite = postgres.clone();
-    sqlite.server.engine = Engine::Sqlite;
+    sqlite.server.engine = culprit_core::engine_ids::SQLITE;
     let mut mssql: Snapshot = serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
     mssql.tables = postgres.tables.clone();
 
@@ -2283,7 +2296,7 @@ fn core_boundaries_allow_edits_for_ordinary_scripts() {
         let sql = format!("SELECT 1; /* leading */ {statement} -- trailing");
         let findings = {
             let snapshot: &culprit_core::Snapshot = snapshot;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::lint_sql_in(
                 snapshot,
@@ -2298,7 +2311,7 @@ fn core_boundaries_allow_edits_for_ordinary_scripts() {
         assert!(fix.starts_with(replacement_or_prefix), "{fix}");
         let (output, edits) = {
             let snapshot: &culprit_core::Snapshot = snapshot;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::apply_sql_fixes_in(
                 snapshot,
@@ -2316,12 +2329,12 @@ fn core_boundaries_allow_edits_for_ordinary_scripts() {
 
     // ClickHouse has no automatic SQL for these rules. Its advice still names the established table.
     let mut clickhouse = postgres;
-    clickhouse.server.engine = Engine::Clickhouse;
+    clickhouse.server.engine = culprit_core::engine_ids::CLICKHOUSE;
     let sql = "SELECT 1; /* leading */ ALTER TABLE orders ADD COLUMN stamp UInt32 DEFAULT rand(); -- trailing";
     assert_lint_rewrite(&clickhouse, sql, None);
     let findings = {
         let snapshot: &culprit_core::Snapshot = &clickhouse;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::lint_sql_in(
             snapshot,
@@ -2348,7 +2361,7 @@ fn alter_examples_reject_a_partial_unicode_delimited_target() {
         assert_lint_rewrite(&snapshot, &sql, None);
         let findings = {
             let snapshot: &culprit_core::Snapshot = &snapshot;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::lint_sql_in(
                 snapshot,
@@ -2368,7 +2381,7 @@ fn alter_examples_reject_a_partial_unicode_delimited_target() {
 #[test]
 fn lint_declines_opaque_table_names() {
     let mut snapshot = lint_target_snapshot("sample", "“a//b”");
-    snapshot.server.engine = Engine::Clickhouse;
+    snapshot.server.engine = culprit_core::engine_ids::CLICKHOUSE;
     let mut table = snapshot.tables[0].clone();
     table.name = "a//b".into();
     snapshot.tables.push(table.clone());
@@ -2379,7 +2392,7 @@ fn lint_declines_opaque_table_names() {
     let subjects = opaque.map(|sql| {
         {
             let snapshot: &culprit_core::Snapshot = &snapshot;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::lint_sql_in(
                 snapshot,
@@ -2399,7 +2412,7 @@ fn lint_declines_opaque_table_names() {
     let script = format!("{}; {ascii}", opaque[0]);
     let findings = {
         let snapshot: &culprit_core::Snapshot = &snapshot;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::lint_sql_in(
             snapshot,
@@ -2415,7 +2428,7 @@ fn lint_declines_opaque_table_names() {
     assert_eq!(
         {
             let snapshot: &culprit_core::Snapshot = &snapshot;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::apply_sql_fixes_in(
                 snapshot,
@@ -2432,7 +2445,7 @@ fn lint_declines_opaque_table_names() {
 #[test]
 fn lint_workload_matching_ignores_opaque_names() {
     let mut snapshot = lint_target_snapshot("sample", "records");
-    snapshot.server.engine = Engine::Clickhouse;
+    snapshot.server.engine = culprit_core::engine_ids::CLICKHOUSE;
     let queries = &mut snapshot.workload.as_mut().unwrap().queries;
     queries.truncate(1);
     queries[0].plan = None;
@@ -2442,7 +2455,7 @@ fn lint_workload_matching_ignores_opaque_names() {
     let script = r#"ALTER TABLE records DROP COLUMN "“a//b”"; ALTER TABLE records DROP COLUMN shadow; ALTER TABLE records DROP COLUMN ordinary"#;
     let targets: Vec<_> = {
         let snapshot: &culprit_core::Snapshot = &snapshot;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::lint_sql_in(
             snapshot,
@@ -2464,7 +2477,7 @@ fn lint_workload_matching_ignores_opaque_names() {
     assert!(
         {
             let snapshot: &culprit_core::Snapshot = &snapshot;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::lint_sql_in(
                 snapshot,
@@ -2479,8 +2492,8 @@ fn lint_workload_matching_ignores_opaque_names() {
     for sql in ["INSERT INTO sample.“a//b” VALUES (1)", "INSERT INTO sample . “a//b” VALUES (1)"] {
         assert_eq!(
             {
-                let engine_id = Engine::Clickhouse;
-                let roster = culprit_core::Roster::new([engine_id]).unwrap();
+                let engine_id = culprit_core::engine_ids::CLICKHOUSE;
+                let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
                 let owner = roster.require(&engine_id).unwrap();
                 crate::support::write_target_in(sql, owner.grammar())
             },
@@ -2490,8 +2503,8 @@ fn lint_workload_matching_ignores_opaque_names() {
     }
     assert_eq!(
         {
-            let engine_id = Engine::Clickhouse;
-            let roster = culprit_core::Roster::new([engine_id]).unwrap();
+            let engine_id = culprit_core::engine_ids::CLICKHOUSE;
+            let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
             let owner = roster.require(&engine_id).unwrap();
             crate::support::write_target_in("INSERT INTO sample.records SELECT “a//b” FROM other", owner.grammar())
         },
@@ -2502,15 +2515,14 @@ fn lint_workload_matching_ignores_opaque_names() {
 #[test]
 fn native_quote_forms_do_not_truncate_diagnostic_spans() {
     for (engine, sql) in [
-        (Engine::Clickhouse, "SELECT 1 AS “a//b”, 2; SELECT 3"),
-        (Engine::Clickhouse, "SELECT $1$a# b$1$, 2; SELECT 3"),
-        (Engine::Sqlite, "SELECT $arg(--note), 2; SELECT 3"),
-        (Engine::Postgres, "SELECT E'a' -- note\n'b\\' -- sample', 2; SELECT 3"),
+        (culprit_core::engine_ids::CLICKHOUSE, "SELECT 1 AS “a//b”, 2; SELECT 3"),
+        (culprit_core::engine_ids::CLICKHOUSE, "SELECT $1$a# b$1$, 2; SELECT 3"),
+        (culprit_core::engine_ids::SQLITE, "SELECT $arg(--note), 2; SELECT 3"),
+        (culprit_core::engine_ids::POSTGRES, "SELECT E'a' -- note\n'b\\' -- sample', 2; SELECT 3"),
     ] {
         let spans = super::lex::split_statement_spans(sql, {
-            let engine_id = engine;
-            let roster = culprit_core::Roster::new([engine_id]).unwrap();
-            let owner = roster.require(&engine_id).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine)).unwrap();
+            let owner = roster.require(&engine).unwrap();
             owner.grammar()
         });
         let (first, second) = sql.split_once(';').unwrap();
@@ -2523,8 +2535,8 @@ fn native_quote_forms_do_not_truncate_diagnostic_spans() {
     let sql = format!("{routine}; SELECT 3");
     assert_eq!(
         super::lex::split_statements(&sql, {
-            let engine_id = Engine::Mysql;
-            let roster = culprit_core::Roster::new([engine_id]).unwrap();
+            let engine_id = culprit_core::engine_ids::MYSQL;
+            let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
             let owner = roster.require(&engine_id).unwrap();
             owner.grammar()
         }),
@@ -2539,8 +2551,8 @@ fn slash_comments_keep_quotes_out_of_diagnostic_spans() {
     let sql = "SELECT 1 // note 'sample\n+ 2;\nSELECT 3";
     assert_eq!(
         split_statements(sql, {
-            let engine_id = Engine::Clickhouse;
-            let roster = culprit_core::Roster::new([engine_id]).unwrap();
+            let engine_id = culprit_core::engine_ids::CLICKHOUSE;
+            let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
             let owner = roster.require(&engine_id).unwrap();
             owner.grammar()
         }),
@@ -2548,8 +2560,8 @@ fn slash_comments_keep_quotes_out_of_diagnostic_spans() {
     );
     assert_eq!(
         split_statements(sql, {
-            let engine_id = Engine::Postgres;
-            let roster = culprit_core::Roster::new([engine_id]).unwrap();
+            let engine_id = culprit_core::engine_ids::POSTGRES;
+            let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
             let owner = roster.require(&engine_id).unwrap();
             owner.grammar()
         }),
@@ -2562,12 +2574,13 @@ fn bare_cr_does_not_end_lf_only_comments() {
     use super::lex::split_statements;
 
     let sql = "SELECT 1 -- note\r'sample\n+ 2;\nSELECT 3";
-    for engine in [Engine::Clickhouse, Engine::Mysql, Engine::Sqlite] {
+    for engine in
+        [culprit_core::engine_ids::CLICKHOUSE, culprit_core::engine_ids::MYSQL, culprit_core::engine_ids::SQLITE]
+    {
         assert_eq!(
             split_statements(sql, {
-                let engine_id = engine;
-                let roster = culprit_core::Roster::new([engine_id]).unwrap();
-                let owner = roster.require(&engine_id).unwrap();
+                let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine)).unwrap();
+                let owner = roster.require(&engine).unwrap();
                 owner.grammar()
             }),
             ["SELECT 1 \n+ 2", "SELECT 3"],
@@ -2576,8 +2589,8 @@ fn bare_cr_does_not_end_lf_only_comments() {
     }
     assert_eq!(
         split_statements(sql, {
-            let engine_id = Engine::Postgres;
-            let roster = culprit_core::Roster::new([engine_id]).unwrap();
+            let engine_id = culprit_core::engine_ids::POSTGRES;
+            let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
             let owner = roster.require(&engine_id).unwrap();
             owner.grammar()
         }),
@@ -2590,12 +2603,11 @@ fn hash_comments_keep_quotes_out_of_diagnostic_spans() {
     use super::lex::split_statements;
 
     let sql = "SELECT sample# note 'sample\n+ 2;\nSELECT 3";
-    for engine in [Engine::Clickhouse, Engine::Mysql] {
+    for engine in [culprit_core::engine_ids::CLICKHOUSE, culprit_core::engine_ids::MYSQL] {
         assert_eq!(
             split_statements(sql, {
-                let engine_id = engine;
-                let roster = culprit_core::Roster::new([engine_id]).unwrap();
-                let owner = roster.require(&engine_id).unwrap();
+                let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine)).unwrap();
+                let owner = roster.require(&engine).unwrap();
                 owner.grammar()
             }),
             ["SELECT sample\n+ 2", "SELECT 3"],
@@ -2604,8 +2616,8 @@ fn hash_comments_keep_quotes_out_of_diagnostic_spans() {
     }
     assert_eq!(
         split_statements(sql, {
-            let engine_id = Engine::Postgres;
-            let roster = culprit_core::Roster::new([engine_id]).unwrap();
+            let engine_id = culprit_core::engine_ids::POSTGRES;
+            let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
             let owner = roster.require(&engine_id).unwrap();
             owner.grammar()
         }),
@@ -2614,8 +2626,8 @@ fn hash_comments_keep_quotes_out_of_diagnostic_spans() {
     let invalid = "SELECT 1 #sample; SELECT 2";
     assert_eq!(
         split_statements(invalid, {
-            let engine_id = Engine::Clickhouse;
-            let roster = culprit_core::Roster::new([engine_id]).unwrap();
+            let engine_id = culprit_core::engine_ids::CLICKHOUSE;
+            let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
             let owner = roster.require(&engine_id).unwrap();
             owner.grammar()
         }),
@@ -2623,8 +2635,8 @@ fn hash_comments_keep_quotes_out_of_diagnostic_spans() {
     );
     assert_eq!(
         split_statements(invalid, {
-            let engine_id = Engine::Mysql;
-            let roster = culprit_core::Roster::new([engine_id]).unwrap();
+            let engine_id = culprit_core::engine_ids::MYSQL;
+            let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
             let owner = roster.require(&engine_id).unwrap();
             owner.grammar()
         }),
@@ -2634,12 +2646,12 @@ fn hash_comments_keep_quotes_out_of_diagnostic_spans() {
     let sql = "CREATE INDEX idx ON orders#batch\n (id);";
     let expected = "CREATE INDEX idx ON orders#batch\n (id) ALGORITHM=INPLACE LOCK=NONE;";
     let mut snapshot = lint_target_snapshot("public", "orders");
-    snapshot.server.engine = Engine::Mysql;
+    snapshot.server.engine = culprit_core::engine_ids::MYSQL;
     assert_lint_rewrite(&snapshot, sql, Some(expected));
     assert_eq!(
         {
             let snapshot: &culprit_core::Snapshot = &snapshot;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::apply_sql_fixes_in(
                 snapshot,
@@ -2651,11 +2663,11 @@ fn hash_comments_keep_quotes_out_of_diagnostic_spans() {
         },
         (expected.into(), 1)
     );
-    snapshot.server.engine = Engine::Clickhouse;
+    snapshot.server.engine = culprit_core::engine_ids::CLICKHOUSE;
     assert_eq!(
         {
             let snapshot: &culprit_core::Snapshot = &snapshot;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::apply_sql_fixes_in(
                 snapshot,
@@ -2675,8 +2687,8 @@ fn non_nesting_comment_keeps_following_diagnostic_spans() {
 
     let sql = "SELECT 1 /* note ' /* inner */ + 2;\nSELECT 3 -- */\n";
     let statements = split_statements(sql, {
-        let engine_id = Engine::Sqlite;
-        let roster = culprit_core::Roster::new([engine_id]).unwrap();
+        let engine_id = culprit_core::engine_ids::SQLITE;
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
         let owner = roster.require(&engine_id).unwrap();
         owner.grammar()
     });
@@ -2686,8 +2698,8 @@ fn non_nesting_comment_keeps_following_diagnostic_spans() {
     );
     assert_eq!(
         split_statements(sql, {
-            let engine_id = Engine::Postgres;
-            let roster = culprit_core::Roster::new([engine_id]).unwrap();
+            let engine_id = culprit_core::engine_ids::POSTGRES;
+            let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
             let owner = roster.require(&engine_id).unwrap();
             owner.grammar()
         }),
@@ -2698,22 +2710,20 @@ fn non_nesting_comment_keeps_following_diagnostic_spans() {
 #[test]
 fn lint_keeps_literal_boundaries_and_disagrees_on_ambiguous_rewrites() {
     use super::{lex::split_statements, rewrite::confirmed_statement_spans};
-    for engine in [Engine::Postgres, Engine::Yugabyte] {
+    for engine in [culprit_core::engine_ids::POSTGRES, culprit_core::engine_ids::YUGABYTE] {
         let sql = r"SELECT E'a\';still a literal'; SELECT $note$from orders;$note$;";
         let statements = [r"SELECT E'a\';still a literal'", "SELECT $note$from orders;$note$"];
         assert_eq!(
             split_statements(sql, {
-                let engine_id = engine;
-                let roster = culprit_core::Roster::new([engine_id]).unwrap();
-                let owner = roster.require(&engine_id).unwrap();
+                let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine)).unwrap();
+                let owner = roster.require(&engine).unwrap();
                 owner.grammar()
             }),
             statements
         );
         let confirmed = confirmed_statement_spans(sql, {
-            let engine_id = engine;
-            let roster = culprit_core::Roster::new([engine_id]).unwrap();
-            let owner = roster.require(&engine_id).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine)).unwrap();
+            let owner = roster.require(&engine).unwrap();
             owner.grammar()
         });
         assert_eq!(
@@ -2725,8 +2735,8 @@ fn lint_keeps_literal_boundaries_and_disagrees_on_ambiguous_rewrites() {
     let sql = r#"SELECT "a\"; SELECT 2; rest";"#;
     assert!(
         confirmed_statement_spans(sql, {
-            let engine_id = Engine::Mysql;
-            let roster = culprit_core::Roster::new([engine_id]).unwrap();
+            let engine_id = culprit_core::engine_ids::MYSQL;
+            let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
             let owner = roster.require(&engine_id).unwrap();
             owner.grammar()
         })
@@ -2739,8 +2749,8 @@ fn admitted_lint_and_rewrite_match_saved_entry_output() {
     let mut snapshot = postgres_snapshot();
     snapshot.tables[0].rows = Some(500_000.0);
     let sql = format!("CREATE INDEX idx_example ON {} (created_at);", snapshot.tables[0].qualified());
-    let roster = culprit_core::Roster::new([Engine::Postgres]).unwrap();
-    let engine = culprit_core::EngineAccess::admitted(roster.resolve(&Engine::Postgres).unwrap());
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::POSTGRES]).unwrap();
+    let engine = culprit_core::EngineAccess::admitted(roster.resolve(&culprit_core::engine_ids::POSTGRES).unwrap());
     let plans = culprit_core::CheckEngines::Admitted(&roster).plans();
     let admitted = super::lint_sql_in(&snapshot, &sql, engine, plans).unwrap();
     assert!(!admitted.is_empty());
@@ -2762,11 +2772,11 @@ fn refused_plan_lint_references_match_missing_plan() {
     q.last_seen = None;
     q.executions = q.executions.max(2.0);
     let mut plan = q.plan.take().unwrap();
-    plan.engine = Engine::Mysql;
+    plan.engine = culprit_core::engine_ids::MYSQL;
     plan.root.children.clear();
     *queries = vec![q];
-    let roster = culprit_core::Roster::new([Engine::Postgres]).unwrap();
-    let access = culprit_core::EngineAccess::admitted(roster.require(&Engine::Postgres).unwrap());
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::POSTGRES]).unwrap();
+    let access = culprit_core::EngineAccess::admitted(roster.require(&culprit_core::engine_ids::POSTGRES).unwrap());
     let plans = culprit_core::CheckEngines::Admitted(&roster).plans();
     let sql = "DROP TABLE shop.orders";
     let expected = super::lint_sql_in(&snapshot, sql, access, plans).unwrap();

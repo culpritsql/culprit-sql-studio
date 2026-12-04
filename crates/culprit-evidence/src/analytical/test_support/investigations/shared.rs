@@ -1,6 +1,5 @@
 //! The original database generation and the shared execution generation deliberately differ.
 use super::*;
-use culprit_core::Engine;
 
 pub struct SharedInvestigationFixture {
     pub investigation: InvestigationFixture,
@@ -56,10 +55,10 @@ pub fn shared_investigation_evidence() -> (CollectionDescription, Vec<TelemetryR
 }
 
 pub fn shared_investigation_fixture() -> SharedInvestigationFixture {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let mut fixture = investigation_fixture();
     let resource = SharedResourceIdentity {
-        engine: Engine::Mssql,
+        engine: culprit_core::engine_ids::MSSQL,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("private-diagnostic-shared-namespace"),
         native: NativeIdentity::new("private-diagnostic-shared-instance"),
@@ -153,7 +152,7 @@ fn owner_source(resource: SharedResourceIdentity) -> CollectionDescription {
 }
 
 fn counter_record(source: &CollectionDescription, observation_id: &str, native: &str) -> ExportedRecord {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let counter = NativeCounterSet {
         ratios: Vec::new(),
         ratio_gaps: Vec::new(),

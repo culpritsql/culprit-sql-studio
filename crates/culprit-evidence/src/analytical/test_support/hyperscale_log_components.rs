@@ -26,8 +26,13 @@ pub fn hyperscale_log_component_evidence_cases() -> Vec<(CollectionDescription, 
     ]
     .into_iter()
     .map(|(points, state)| {
-        let mut database =
-            culprit_core::DatabaseIdentity::server(culprit_core::Engine::Mssql, "app", "fixture.invalid", 1433, None);
+        let mut database = culprit_core::DatabaseIdentity::server(
+            culprit_core::engine_ids::MSSQL,
+            "app",
+            "fixture.invalid",
+            1433,
+            None,
+        );
         database.incarnation = Some("native-hs-logical-database".into());
         let records = points
             .into_iter()
@@ -56,7 +61,7 @@ pub fn hyperscale_log_component_evidence_cases() -> Vec<(CollectionDescription, 
             target: database.into(),
             partition: SourcePartition::InstanceLocal {
                 member: Some(SharedResourceIdentity {
-                    engine: culprit_core::Engine::Mssql,
+                    engine: culprit_core::engine_ids::MSSQL,
                     kind: SharedResourceKind::Node,
                     namespace: NativeIdentity::new("native-hs-logical-database")
                         .qualified("kind", "azure-sql-logical-database"),

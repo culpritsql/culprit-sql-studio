@@ -5,13 +5,17 @@ use culprit_core::locate_error;
 use culprit_core::telemetry::MssqlDataset;
 pub(super) mod agent_steps;
 
-pub fn request_memory(original: &dyn OriginalProjection, position: usize) -> Result<Explanation> {
+pub fn request_memory(
+    original: &dyn OriginalProjection,
+    position: usize,
+    owner: ResolvedEngine,
+) -> Result<Explanation> {
     let read = native_rows(original)?;
     let TelemetryRecord::Operational(point) = &original.records()[position].row().record else {
         return Err(locate_error!(invalid()));
     };
     let LocalSnapshotReport::Mssql(MssqlSnapshotReport::RequestMemory(report)) =
-        crate::operational_reports::explain(Kind::Mssql(MssqlCaptureAnalysis::RequestMemory), &read)?
+        crate::operational_reports::explain(Kind::Mssql(MssqlCaptureAnalysis::RequestMemory), &read, owner)?
     else {
         return Err(locate_error!(invalid()));
     };
@@ -87,7 +91,7 @@ pub fn compilation(original: &dyn OriginalProjection, position: usize) -> Result
     Ok(explanation)
 }
 
-pub(super) fn page(original: &dyn OriginalProjection, position: usize) -> Result<Explanation> {
+pub(super) fn page(original: &dyn OriginalProjection, position: usize, owner: ResolvedEngine) -> Result<Explanation> {
     let read = native_rows(original)?;
     let point = match &original.records()[position].row().record {
         TelemetryRecord::Operational(point) => point,
@@ -104,7 +108,7 @@ pub(super) fn page(original: &dyn OriginalProjection, position: usize) -> Result
         })
         .collect::<Result<Vec<_>>>()?;
     let outcome = source(&read, &point.source)?;
-    let report = culprit_checks::page_waits::explain(&rows, Some(&outcome), None)?;
+    let report = culprit_checks::page_waits::explain(&rows, Some(&outcome), None, EngineAccess::admitted(owner))?;
     let mut explanation = report
         .entries
         .iter()
@@ -115,7 +119,7 @@ pub(super) fn page(original: &dyn OriginalProjection, position: usize) -> Result
     Ok(explanation)
 }
 
-pub fn writers(original: &dyn OriginalProjection, position: usize) -> Result<Explanation> {
+pub fn writers(original: &dyn OriginalProjection, position: usize, owner: ResolvedEngine) -> Result<Explanation> {
     let SourceObservation::Snapshot {
         header: None,
         scope:
@@ -140,7 +144,8 @@ pub fn writers(original: &dyn OriginalProjection, position: usize) -> Result<Exp
         return Err(locate_error!(invalid()));
     };
     let outcome = source(&read, &point.source)?;
-    let report = culprit_checks::page_waits::explain_writers(focus, &context, Some(observation), Some(&outcome))?;
+    let report =
+        culprit_checks::page_waits::explain_writers(focus, &context, Some(observation), Some(&outcome), owner)?;
     let mut mechanisms = vec![report.summary.clone(), mapped_target_detail(&report.original_target)];
     for entry in report.entries.iter().take(8) {
         push_unique(&mut mechanisms, entry.explanation.clone());
@@ -311,8 +316,12 @@ pub(super) fn memory_failure_observation(original: &dyn OriginalProjection, posi
     Ok(explanation)
 }
 
-pub(super) fn task_space_observation(original: &dyn OriginalProjection, position: usize) -> Result<Explanation> {
-    let report = task_space_report(original)?;
+pub(super) fn task_space_observation(
+    original: &dyn OriginalProjection,
+    position: usize,
+    owner: ResolvedEngine,
+) -> Result<Explanation> {
+    let report = task_space_report(original, owner)?;
     let point = match &original.records().get(position).ok_or_else(|| locate_error!(invalid()))?.row().record {
         TelemetryRecord::Operational(point) => point,
         _ => return Err(locate_error!(invalid())),
@@ -387,10 +396,13 @@ pub(super) fn cleanup_observation(original: &dyn OriginalProjection, position: u
     Ok(explanation)
 }
 
-pub(super) fn task_space_report(original: &dyn OriginalProjection) -> Result<Box<TaskSpaceReport>> {
+pub(super) fn task_space_report(
+    original: &dyn OriginalProjection,
+    owner: ResolvedEngine,
+) -> Result<Box<TaskSpaceReport>> {
     let read = native_rows(original)?;
     let LocalSnapshotReport::Mssql(MssqlSnapshotReport::TaskSpace(report)) =
-        crate::operational_reports::explain(Kind::Mssql(MssqlCaptureAnalysis::TaskSpace), &read)?
+        crate::operational_reports::explain(Kind::Mssql(MssqlCaptureAnalysis::TaskSpace), &read, owner)?
     else {
         return Err(locate_error!(invalid()));
     };
@@ -439,18 +451,19 @@ pub(super) fn focused_report(
     report: &DiagnosticReport,
     original: &dyn OriginalProjection,
     position: usize,
+    owner: ResolvedEngine,
 ) -> Result<Explanation> {
     use culprit_core::facts::MssqlFact;
     match (fact, report) {
         (MssqlFact::FocusedRequestMemoryScope { .. }, DiagnosticReport::RequestMemory { .. }) => {
-            request_memory(original, position)
+            request_memory(original, position, owner)
         }
         (MssqlFact::FocusedCompilationAdmissionScope { .. }, DiagnosticReport::CompilationAdmission { .. }) => {
             compilation(original, position)
         }
-        (MssqlFact::FocusedPageWaitScope { .. }, DiagnosticReport::PageWait { .. }) => page(original, position),
+        (MssqlFact::FocusedPageWaitScope { .. }, DiagnosticReport::PageWait { .. }) => page(original, position, owner),
         (MssqlFact::PageWaitWritersScope { .. }, DiagnosticReport::PageWaitWriters { .. }) => {
-            writers(original, position)
+            writers(original, position, owner)
         }
         (MssqlFact::PageTaskHoldersScope { .. }, DiagnosticReport::PageTaskHolders { .. }) => {
             holders(original, position)
@@ -462,16 +475,17 @@ pub(super) fn dataset_observation(
     dataset: MssqlDataset,
     original: &dyn OriginalProjection,
     position: usize,
+    owner: ResolvedEngine,
 ) -> Result<Explanation> {
     match dataset_observer(dataset) {
-        Some(observer) => (observer.explain)(original, position),
+        Some(observer) => (observer.explain)(original, position, owner),
         None => Ok(Explanation::default()),
     }
 }
 
 struct DatasetObserver {
     accepts: fn(&culprit_core::facts::MssqlFact) -> bool,
-    explain: fn(&dyn OriginalProjection, usize) -> Result<Explanation>,
+    explain: fn(&dyn OriginalProjection, usize, ResolvedEngine) -> Result<Explanation>,
 }
 
 pub(super) fn accepts_dataset_observation(dataset: SnapshotDataset, fact: Option<&EngineFact>) -> bool {
@@ -488,7 +502,7 @@ fn dataset_observer(dataset: MssqlDataset) -> Option<DatasetObserver> {
         }),
         MssqlDataset::MemoryFailures => Some(DatasetObserver {
             accepts: |value| matches!(value, culprit_core::facts::MssqlFact::MssqlOutOfMemory(_)),
-            explain: memory_failure_observation,
+            explain: |original, position, _| memory_failure_observation(original, position),
         }),
         _ => None,
     }

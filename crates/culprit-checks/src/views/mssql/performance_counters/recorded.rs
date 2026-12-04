@@ -3,7 +3,10 @@ use super::*;
 use culprit_core::locate_error;
 use culprit_core::telemetry::MssqlDataset;
 
-pub fn explain_database_captured(read: &CapturedOperationalRead) -> Result<PerformanceCounterReport> {
+pub fn explain_database_captured(
+    read: &CapturedOperationalRead,
+    engine: culprit_core::EngineAccess,
+) -> Result<PerformanceCounterReport> {
     if !read.is_valid()
         || read
             .description
@@ -16,14 +19,17 @@ pub fn explain_database_captured(read: &CapturedOperationalRead) -> Result<Perfo
     let coverage =
         read.source_coverage(culprit_core::source_id::PERFORMANCE_COUNTERS).ok_or_else(|| locate_error!(invalid()))?;
     let rows = read.observations.iter().collect::<Vec<_>>();
-    let mut report = explain_source(&read.description, coverage, &rows, read.read_complete)?;
+    let mut report = explain_source_in(&read.description, coverage, &rows, read.read_complete, engine)?;
     report.limitations.push(t!("view.performance_counters.limit.historical"));
     Ok(report)
 }
 
-pub fn explain_recorded(recorded: &RecordedPerformanceCounters) -> Result<PerformanceCounterReport> {
+pub fn explain_recorded(
+    recorded: &RecordedPerformanceCounters,
+    engine: culprit_core::EngineAccess,
+) -> Result<PerformanceCounterReport> {
     match recorded {
-        RecordedPerformanceCounters::Captured { read } => explain_database_captured(read),
+        RecordedPerformanceCounters::Captured { read } => explain_database_captured(read, engine),
         RecordedPerformanceCounters::Unavailable { reason } => {
             Ok(unavailable(PerformanceCounterPopulation::SelectedDatabase, reason))
         }

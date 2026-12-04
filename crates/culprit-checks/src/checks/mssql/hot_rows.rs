@@ -10,7 +10,7 @@ pub fn hot_rows_info() -> CheckInfo {
         id: "hot-rows".into(),
         title: t!("check.hot_rows.info.title"),
         category: Category::Indexes,
-        engines: vec![Engine::Mssql],
+        engines: vec![culprit_core::engine_ids::MSSQL],
         requires: vec![],
         description: t!("check.hot_rows.info.description"),
     }
@@ -292,7 +292,7 @@ fn hot_rows_finding(_: &Snapshot, hot: ContendedTable<'_>) -> Finding {
 #[cfg(test)]
 #[test]
 fn refused_plan_table_links_match_missing_plan() {
-    let mut snapshot = crate::waits::snapshot_with(Engine::Mssql);
+    let mut snapshot = crate::waits::snapshot_with(culprit_core::engine_ids::MSSQL);
     snapshot.indexes.iter_mut().for_each(|i| i.contention = None);
     let index = &mut snapshot.indexes[0];
     index.contention =
@@ -309,7 +309,7 @@ fn refused_plan_table_links_match_missing_plan() {
         wait_type: None,
     }];
     let plan = query.plan.as_mut().unwrap();
-    plan.engine = Engine::Postgres;
+    plan.engine = culprit_core::engine_ids::POSTGRES;
     plan.root.object = Some("shop.unrelated".into());
     plan.root.children.clear();
     let id = query.id.clone();

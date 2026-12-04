@@ -9,7 +9,7 @@ pub(crate) fn config_cases(
     s: &culprit_core::Snapshot,
     access: culprit_core::EngineAccess,
 ) -> Vec<crate::checks::config::ConfigCase<'_>> {
-    if access.id() == culprit_core::Engine::Mysql {
+    if access.id() == culprit_core::engine_ids::MYSQL {
         config::decide(s).into_iter().map(crate::checks::config::ConfigCase::Mysql).collect()
     } else {
         Vec::new()

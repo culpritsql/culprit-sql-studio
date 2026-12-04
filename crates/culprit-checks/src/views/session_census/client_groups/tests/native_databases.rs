@@ -1,9 +1,9 @@
 use super::*;
-use culprit_core::{Engine, SessionClientDatabase};
+use culprit_core::{EngineId, SessionClientDatabase};
 
-fn source(mut read: ActivityCensusRead, engine: Engine, population: ActivityPopulation) -> ActivityCensusRead {
+fn source(mut read: ActivityCensusRead, engine: EngineId, population: ActivityPopulation) -> ActivityCensusRead {
     let CollectionTarget::Database(target) = &mut read.source.target else { panic!() };
-    target.engine = engine;
+    target.engine = engine.clone();
     let SourceObservation::Activity { snapshot: header, header: None, scope: None } = &mut read.source.observation
     else {
         panic!()
@@ -12,7 +12,7 @@ fn source(mut read: ActivityCensusRead, engine: Engine, population: ActivityPopu
     read
 }
 fn postgres_read() -> ActivityCensusRead {
-    let mut read = source(read(), Engine::Postgres, ActivityPopulation::ClientBackends);
+    let mut read = source(read(), culprit_core::engine_ids::POSTGRES, ActivityPopulation::ClientBackends);
     let row = &mut read.observations[0];
     row.key.session.generation = "2020-01-01T11:50:00.000001Z".into();
     row.session_counters = ActivityCounters::default();
@@ -31,7 +31,7 @@ fn postgres_read() -> ActivityCensusRead {
     read
 }
 fn mysql_read() -> ActivityCensusRead {
-    let mut read = source(read(), Engine::Mysql, ActivityPopulation::DefaultDatabaseConnections);
+    let mut read = source(read(), culprit_core::engine_ids::MYSQL, ActivityPopulation::DefaultDatabaseConnections);
     let row = &mut read.observations[0];
     row.key.session.generation = "1001".into();
     row.key.request = Some(NativeActivityIdentity { id: "3".into(), generation: "4".into() });

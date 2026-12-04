@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 
 #[test]
 fn every_derived_row_rejects_labels_that_differ_from_the_authenticated_analysis_header() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let (source, output) = test_support::derived_diagnosis_output(false, false);
     let capture = test_support::fixture().0.capture;
     for mut record in output.into_records() {
@@ -29,7 +29,7 @@ fn every_derived_row_rejects_labels_that_differ_from_the_authenticated_analysis_
 
 #[tokio::test]
 async fn derived_projection_is_dispatched_by_the_same_catalog_and_keeps_partial_and_shared_scope_explicit() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let catalog = LogicalCatalog::new().unwrap();
     let cases = test_support::derived_diagnosis_evidence_cases();
     assert_eq!(cases.len(), 3);
@@ -122,7 +122,7 @@ fn every_derived_table_requires_the_common_developer_contract_and_does_not_modif
 
 #[test]
 fn authenticated_unresolved_revision_exposes_unopened_ancestry_without_claiming_analyzed_query_evidence() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let (mut source, mut output) = test_support::unresolved_derived_diagnosis_output();
     assert_eq!(output.incidents[0].entry.analysis, culprit_core::telemetry::DiagnosticAnalysisStatus::Unresolved);
     let original = output.incidents[0].entry.evidence[0].reference.clone().unwrap();

@@ -1,6 +1,6 @@
 use super::*;
 use culprit_core::{
-    DatabaseIdentity, Engine, SourceState,
+    DatabaseIdentity, SourceState,
     facts::{EngineFact, PostgresFact},
 };
 
@@ -48,10 +48,11 @@ fn snapshot() -> MaintenanceProgressSnapshot {
     MaintenanceProgressSnapshot {
         source: source.into(),
         context: NativeReadContext {
-            target: DatabaseIdentity::server(Engine::Postgres, "shop", "fixture.invalid", 5432, None).into(),
+            target: DatabaseIdentity::server(culprit_core::engine_ids::POSTGRES, "shop", "fixture.invalid", 5432, None)
+                .into(),
             partition: SourcePartition::InstanceLocal {
                 member: Some(SharedResourceIdentity {
-                    engine: Engine::Postgres,
+                    engine: culprit_core::engine_ids::POSTGRES,
                     kind: SharedResourceKind::Instance,
                     namespace: NativeIdentity::new("native-cluster"),
                     native: NativeIdentity::new("native-member"),
@@ -90,9 +91,10 @@ fn exact_phase_counts_and_unqualified_locker_pid_do_not_become_resource_or_owner
 #[test]
 fn ysql_table_backfill_estimate_is_not_a_postgresql_heap_fraction() {
     let mut input = snapshot();
-    input.context.target = DatabaseIdentity::server(Engine::Yugabyte, "shop", "fixture.invalid", 5433, None).into();
+    input.context.target =
+        DatabaseIdentity::server(culprit_core::engine_ids::YUGABYTE, "shop", "fixture.invalid", 5433, None).into();
     let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut input.context.partition else { panic!() };
-    member.engine = Engine::Yugabyte;
+    member.engine = culprit_core::engine_ids::YUGABYTE;
     member.kind = SharedResourceKind::Node;
     input.context.database_writable = None;
     input.result.database_writable = None;

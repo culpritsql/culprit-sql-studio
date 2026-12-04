@@ -15,7 +15,7 @@ pub fn multixact_age_info() -> CheckInfo {
         id: "multixact-age".into(),
         title: t!("check.multixact_age.info.title"),
         category: Category::Maintenance,
-        engines: vec![Engine::Postgres],
+        engines: vec![culprit_core::engine_ids::POSTGRES],
         requires: vec![],
         description: t!("check.multixact_age.info.description"),
     }

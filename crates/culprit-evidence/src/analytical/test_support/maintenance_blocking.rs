@@ -23,7 +23,7 @@ pub struct MaintenanceBlockingFixture {
 }
 
 pub fn maintenance_blocking_evidence(case: MaintenanceBlockingCase) -> MaintenanceBlockingFixture {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let base = match case {
         MaintenanceBlockingCase::UnverifiedOriginal | MaintenanceBlockingCase::ChangedCurrentEpoch => {
             BlockingCase::UnverifiedOriginal
@@ -144,12 +144,12 @@ pub fn maintenance_blocking_evidence(case: MaintenanceBlockingCase) -> Maintenan
 /// One original Activity frame carries each independent maintenance blocking direction.
 /// Current statement context never establishes which statement acquired a session's locks.
 pub fn maintenance_activity_evidence(direction: MaintenanceDirection) -> (CollectionDescription, Vec<TelemetryRecord>) {
-    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
     let (mut source, _) = activity_evidence_cases().remove(0);
     let current = |session: &str, sql: &str| {
         let mut row = activity_observation(DefinitionPayload::sql_with_grammar(
             sql,
-            roster.require(&culprit_core::Engine::Mssql).unwrap().grammar(),
+            roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
         ));
         row.key.session.id = session.into();
         row.key.session.generation = format!("native-login-{session}");

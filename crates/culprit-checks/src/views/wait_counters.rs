@@ -1,6 +1,6 @@
 //! Exact native wait inputs remain independent of category summaries, current pressure and query attribution.
 use culprit_core::{
-    Comparison, ComparisonReason, Engine, Error, MeasurementScope, Metric, ResetMarker, Result, Snapshot,
+    Comparison, ComparisonReason, EngineId, Error, MeasurementScope, Metric, ResetMarker, Result, Snapshot,
     SourceOutcome, SourceState, WaitCounterEntry, WaitCounterIssue, WaitCounterReport, format, locate_error, t,
     telemetry::{ObservationReadContext, StateSourceCoverage, WaitCounterObservation, WaitCounterSnapshot},
 };
@@ -25,14 +25,14 @@ pub fn explain_snapshot(snapshot: &Snapshot) -> Result<Option<WaitCounterReport>
         Some(Comparison::Incompatible(ComparisonReason::UnknownIdentity)) => true,
         _ => return Err(locate_error!(invalid())),
     };
-    let mut report = explain(read, snapshot.server.engine)?;
+    let mut report = explain(read, snapshot.server.engine.clone())?;
     if unknown {
         report.limitations.push(t!("view.observations.limit.namespace"));
     }
     Ok(Some(report))
 }
 
-pub fn explain(read: &WaitCounterSnapshot, engine: Engine) -> Result<WaitCounterReport> {
+pub fn explain(read: &WaitCounterSnapshot, engine: EngineId) -> Result<WaitCounterReport> {
     if !read.is_valid_for(engine) {
         return Err(locate_error!(invalid()));
     }

@@ -9,7 +9,7 @@ pub(super) fn capture(input: &CompletedSpillEvidence<'_>, dataset: SnapshotDatas
     let context = NativeReadContext::from_snapshot(input.source).map_err(|_| locate_error!(invalid()))?;
     if !valid_digest(input.read_id)
         || snapshot.dataset != dataset
-        || input.source.target.engine() != Engine::Mssql
+        || input.source.target.engine() != culprit_core::engine_ids::MSSQL
         || input.source.target.database().is_none()
         || input.rows.len() > snapshot.records as usize
         || input.sources.len() != snapshot.sources.len()

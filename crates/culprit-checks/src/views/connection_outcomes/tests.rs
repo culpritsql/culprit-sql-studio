@@ -1,10 +1,11 @@
 use super::*;
-use culprit_core::{ConnectionOutcomeObservation, DatabaseIdentity, Engine, telemetry::*};
+use culprit_core::{ConnectionOutcomeObservation, DatabaseIdentity, telemetry::*};
 use std::collections::BTreeMap;
 
 pub(crate) fn snapshot(version: u32) -> ConnectionOutcomeSnapshot {
     ConnectionOutcomeSnapshot {
-        target: DatabaseIdentity::server(Engine::Postgres, "fixture", "fixture.invalid", 5432, None).into(),
+        target: DatabaseIdentity::server(culprit_core::engine_ids::POSTGRES, "fixture", "fixture.invalid", 5432, None)
+            .into(),
         context: ObservationReadContext::Collector {
             observed_from: "2026-01-01T00:00:00Z".into(),
             observed_until: "2026-01-01T00:00:01Z".into(),

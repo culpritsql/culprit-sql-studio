@@ -16,7 +16,7 @@ pub(super) fn explain(snapshot: &mut Snapshot) -> Option<Box<culprit_core::WaitC
                         read.context.as_ref()?.native().map(|context| context.target.engine())
                     }
                 })
-                .is_some_and(|owner| owner != snapshot.server.engine);
+                .is_some_and(|owner| owner != snapshot.server.engine.clone());
             if !foreign {
                 snapshot.record_unavailable_evidence(
                     culprit_core::source_id::WAITS,

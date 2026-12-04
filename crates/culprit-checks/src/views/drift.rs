@@ -33,14 +33,14 @@ fn drift_with(a: &Report, b: &Report, profiles: (&culprit_core::Profile, &culpri
     let side = |s: &Snapshot| DriftSide {
         connection: s.connection.clone(),
         environment: s.environment,
-        engine: s.server.engine,
+        engine: s.server.engine.clone(),
         product: s.server.product.clone(),
         version: s.server.version.clone(),
         database: s.server.database.clone(),
         taken_at: s.taken_at.clone(),
     };
     let names = Names { a: &sa.connection, b: &sb.connection };
-    if sa.server.engine != sb.server.engine {
+    if sa.server.engine != sb.server.engine.clone() {
         let title = t!(
             "view.drift.engines_differ",
             a = names.a,
@@ -800,7 +800,6 @@ fn summarize(items: &[DriftItem]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_core::Engine;
 
     #[test]
     fn unique_hypertable_index_requires_every_target_dimension() {
@@ -822,8 +821,8 @@ mod tests {
         index.columns = vec!["device_id".into()];
         assert!(
             create_sql(&snapshot, &index, {
-                let engine_id = snapshot.server.engine;
-                let roster = culprit_core::Roster::new([engine_id]).unwrap();
+                let engine_id = snapshot.server.engine.clone();
+                let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
                 let owner = roster.require(&engine_id).unwrap();
                 owner.spec()
             })
@@ -831,8 +830,8 @@ mod tests {
         );
         index.columns.push("observed_at DESC".into());
         let sql = create_sql(&snapshot, &index, {
-            let engine_id = snapshot.server.engine;
-            let roster = culprit_core::Roster::new([engine_id]).unwrap();
+            let engine_id = snapshot.server.engine.clone();
+            let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
             let owner = roster.require(&engine_id).unwrap();
             owner.spec()
         })
@@ -865,8 +864,10 @@ mod tests {
         let d = {
             let previous: &culprit_core::Report = &report("alpha");
             let current: &culprit_core::Report = &report("prod");
-            let previous_roster = culprit_core::Roster::new([previous.snapshot.server.engine]).unwrap();
-            let current_roster = culprit_core::Roster::new([current.snapshot.server.engine]).unwrap();
+            let previous_roster =
+                culprit_portable_roster::builtin_subset(&[previous.snapshot.server.engine.clone()]).unwrap();
+            let current_roster =
+                culprit_portable_roster::builtin_subset(&[current.snapshot.server.engine.clone()]).unwrap();
             let previous_owner = previous_roster.require(&previous.snapshot.server.engine).unwrap();
             let current_owner = current_roster.require(&current.snapshot.server.engine).unwrap();
             crate::drift_in(
@@ -903,8 +904,10 @@ mod tests {
         let d = {
             let previous: &culprit_core::Report = &a;
             let current: &culprit_core::Report = &b;
-            let previous_roster = culprit_core::Roster::new([previous.snapshot.server.engine]).unwrap();
-            let current_roster = culprit_core::Roster::new([current.snapshot.server.engine]).unwrap();
+            let previous_roster =
+                culprit_portable_roster::builtin_subset(&[previous.snapshot.server.engine.clone()]).unwrap();
+            let current_roster =
+                culprit_portable_roster::builtin_subset(&[current.snapshot.server.engine.clone()]).unwrap();
             let previous_owner = previous_roster.require(&previous.snapshot.server.engine).unwrap();
             let current_owner = current_roster.require(&current.snapshot.server.engine).unwrap();
             crate::drift_in(
@@ -933,12 +936,14 @@ mod tests {
     fn different_engines_are_not_compared() {
         let a = report("alpha");
         let mut b = report("prod");
-        b.snapshot.server.engine = Engine::Postgres;
+        b.snapshot.server.engine = culprit_core::engine_ids::POSTGRES;
         let d = {
             let previous: &culprit_core::Report = &a;
             let current: &culprit_core::Report = &b;
-            let previous_roster = culprit_core::Roster::new([previous.snapshot.server.engine]).unwrap();
-            let current_roster = culprit_core::Roster::new([current.snapshot.server.engine]).unwrap();
+            let previous_roster =
+                culprit_portable_roster::builtin_subset(&[previous.snapshot.server.engine.clone()]).unwrap();
+            let current_roster =
+                culprit_portable_roster::builtin_subset(&[current.snapshot.server.engine.clone()]).unwrap();
             let previous_owner = previous_roster.require(&previous.snapshot.server.engine).unwrap();
             let current_owner = current_roster.require(&current.snapshot.server.engine).unwrap();
             crate::drift_in(
@@ -974,8 +979,10 @@ mod tests {
         let d = {
             let previous: &culprit_core::Report = &a;
             let current: &culprit_core::Report = &b;
-            let previous_roster = culprit_core::Roster::new([previous.snapshot.server.engine]).unwrap();
-            let current_roster = culprit_core::Roster::new([current.snapshot.server.engine]).unwrap();
+            let previous_roster =
+                culprit_portable_roster::builtin_subset(&[previous.snapshot.server.engine.clone()]).unwrap();
+            let current_roster =
+                culprit_portable_roster::builtin_subset(&[current.snapshot.server.engine.clone()]).unwrap();
             let previous_owner = previous_roster.require(&previous.snapshot.server.engine).unwrap();
             let current_owner = current_roster.require(&current.snapshot.server.engine).unwrap();
             crate::drift_in(

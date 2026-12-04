@@ -1,10 +1,10 @@
 //! Controlled native maintenance points exercise archive semantics, never production work authority.
 use super::*;
-use culprit_core::{Engine, MeasurementScope};
+use culprit_core::{EngineId, MeasurementScope};
 mod non_index;
 
 pub fn maintenance_progress_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryRecord>)> {
-    let mut cases = [Engine::Postgres, Engine::Yugabyte]
+    let mut cases = [culprit_core::engine_ids::POSTGRES, culprit_core::engine_ids::YUGABYTE]
         .into_iter()
         .flat_map(|engine| {
             [
@@ -22,11 +22,11 @@ pub fn maintenance_progress_evidence_cases() -> Vec<(CollectionDescription, Vec<
 }
 
 fn evidence(
-    engine: Engine,
+    engine: EngineId,
     binding: FocusedRequestBinding,
     membership: FocusedRequestMembership,
 ) -> (CollectionDescription, Vec<TelemetryRecord>) {
-    let original = original_source(engine);
+    let original = original_source(engine.clone());
     let mut focus = original_focus(&original);
     if binding == FocusedRequestBinding::UnverifiedOriginalScope {
         // The original Activity reader did not establish a compute member. This read cannot supply it retroactively.
@@ -37,8 +37,8 @@ fn evidence(
     let at = "2020-01-01T12:00:01Z";
     let mut records = Vec::new();
     if membership == FocusedRequestMembership::Observed {
-        let obs = match engine {
-            Engine::Postgres => PostgresMaintenanceProgressObservation {
+        let obs = match engine.as_str() {
+            "postgres" => PostgresMaintenanceProgressObservation {
                 observed_at: at.into(),
                 actor: focus.original.key.clone(),
                 statement: Some(focus.statement_identity.clone()),
@@ -58,7 +58,7 @@ fn evidence(
             }
             .into_observation("pg_stat_progress_create_index")
             .unwrap(),
-            Engine::Yugabyte => YsqlMaintenanceProgressObservation {
+            "yugabyte" => YsqlMaintenanceProgressObservation {
                 observed_at: at.into(),
                 actor: focus.original.key.clone(),
                 statement: Some(focus.statement_identity.clone()),
@@ -123,13 +123,17 @@ fn evidence(
     (source, records)
 }
 
-fn original_source(engine: Engine) -> CollectionDescription {
+fn original_source(engine: EngineId) -> CollectionDescription {
     CollectionDescription {
-        target: culprit_core::DatabaseIdentity::server(engine, "db", "fixture.invalid", 5432, None).into(),
+        target: culprit_core::DatabaseIdentity::server(engine.clone(), "db", "fixture.invalid", 5432, None).into(),
         partition: SourcePartition::InstanceLocal {
             member: Some(SharedResourceIdentity {
-                engine,
-                kind: if engine == Engine::Postgres { SharedResourceKind::Instance } else { SharedResourceKind::Node },
+                engine: engine.clone(),
+                kind: if engine == culprit_core::engine_ids::POSTGRES {
+                    SharedResourceKind::Instance
+                } else {
+                    SharedResourceKind::Node
+                },
                 namespace: NativeIdentity::new("private-maintenance-namespace"),
                 native: NativeIdentity::new("private-maintenance-member"),
             }),
@@ -153,7 +157,7 @@ fn original_source(engine: Engine) -> CollectionDescription {
 }
 
 fn original_focus(source: &CollectionDescription) -> ActivityRequestFocus {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let mut actor = activity_observation(DefinitionPayload::sql_with_grammar(
         "CREATE INDEX CONCURRENTLY private_maintenance_index ON private_maintenance_table (id)",
         roster.require(&source.target.engine()).unwrap().grammar(),
@@ -188,10 +192,10 @@ fn original_focus(source: &CollectionDescription) -> ActivityRequestFocus {
     }
 }
 
-fn role(engine: Engine) -> Option<bool> {
-    match engine {
-        Engine::Postgres => Some(true),
-        Engine::Yugabyte => None,
+fn role(engine: EngineId) -> Option<bool> {
+    match engine.as_str() {
+        "postgres" => Some(true),
+        "yugabyte" => None,
         _ => unreachable!("fixture engines are explicit"),
     }
 }

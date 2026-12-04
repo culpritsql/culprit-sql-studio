@@ -9,7 +9,7 @@ pub fn missing_histogram_info() -> CheckInfo {
         id: "missing-histogram".into(),
         title: t!("check.missing_histogram.info.title"),
         category: Category::Maintenance,
-        engines: vec![Engine::Mysql],
+        engines: vec![culprit_core::engine_ids::MYSQL],
         requires: vec![],
         description: t!("check.missing_histogram.info.description"),
     }
@@ -245,7 +245,7 @@ fn missing_histogram_finding(snapshot: &Snapshot, guessed: GuessedFilter<'_>) ->
 #[cfg(test)]
 #[test]
 fn refused_plan_neither_supplies_histogram_evidence_nor_takes_a_slot() {
-    let mut snapshot = crate::waits::snapshot_with(Engine::Mysql);
+    let mut snapshot = crate::waits::snapshot_with(culprit_core::engine_ids::MYSQL);
     snapshot.histograms = Some(Vec::new());
     let table = snapshot.tables.iter().find(|t| t.rows.unwrap_or_default() >= 1_000.0).unwrap().qualified();
     let queries = &mut snapshot.workload.as_mut().unwrap().queries;
@@ -262,7 +262,7 @@ fn refused_plan_neither_supplies_histogram_evidence_nor_takes_a_slot() {
     excluded.id = "excluded".into();
     excluded.total_time_ms = 100_000.0;
     let foreign = excluded.plan.as_mut().unwrap();
-    foreign.engine = Engine::Postgres;
+    foreign.engine = culprit_core::engine_ids::POSTGRES;
     foreign.root.predicate = Some("refunded = 1".into());
 
     let mut filler = query.clone();

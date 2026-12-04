@@ -45,8 +45,8 @@ impl Evidence {
                 source_utf16_bytes: Some((raw.encode_utf16().count() * 2).to_string()),
                 native_sha256: Some(digest(raw.as_bytes())),
                 payload: {
-                    let engine_id = Engine::Mssql;
-                    let roster = culprit_core::Roster::new([engine_id]).unwrap();
+                    let engine_id = culprit_core::engine_ids::MSSQL;
+                    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
                     let owner = roster.require(&engine_id).unwrap();
                     culprit_core::telemetry::DefinitionPayload::sql_with_grammar(raw, owner.grammar())
                 },
@@ -74,7 +74,13 @@ impl Evidence {
         )
     }
     fn new(dataset: SnapshotDataset, records: Vec<TelemetryRecord>) -> Self {
-        let mut database = culprit_core::DatabaseIdentity::server(Engine::Mssql, "db", "fixture.invalid", 1433, None);
+        let mut database = culprit_core::DatabaseIdentity::server(
+            culprit_core::engine_ids::MSSQL,
+            "db",
+            "fixture.invalid",
+            1433,
+            None,
+        );
         database.incarnation = Some("native-database-incarnation".into());
         let source = CollectionDescription {
             target: database.into(),
@@ -82,7 +88,7 @@ impl Evidence {
             continuity: SourceContinuity::Unverified,
             partition: SourcePartition::InstanceLocal {
                 member: Some(SharedResourceIdentity {
-                    engine: Engine::Mssql,
+                    engine: culprit_core::engine_ids::MSSQL,
                     kind: SharedResourceKind::Instance,
                     namespace: NativeIdentity::new("native-namespace"),
                     native: NativeIdentity::new("native-member"),
@@ -121,7 +127,7 @@ impl Evidence {
             .map(|(index, record)| {
                 let row = {
                     let source: &culprit_core::telemetry::CollectionDescription = &self.source;
-                    let roster = culprit_core::Roster::new([source.target.engine()]).unwrap();
+                    let roster = culprit_portable_roster::builtin_subset(&[source.target.engine()]).unwrap();
                     let owner = roster.require(&source.target.engine()).unwrap();
                     culprit_core::telemetry::ExportedRecord::new_in(source, &capture, record.clone(), owner)
                 }

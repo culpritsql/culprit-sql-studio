@@ -12,7 +12,7 @@ pub fn sqlite_wal_info() -> CheckInfo {
         id: "sqlite-wal".into(),
         title: t!("check.sqlite_wal.info.title"),
         category: Category::Maintenance,
-        engines: vec![Engine::Sqlite],
+        engines: vec![culprit_core::engine_ids::SQLITE],
         requires: vec![],
         description: t!("check.sqlite_wal.info.description"),
     }

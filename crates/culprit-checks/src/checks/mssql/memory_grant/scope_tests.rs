@@ -7,7 +7,7 @@ use culprit_core::{
 };
 
 fn snapshot() -> Snapshot {
-    let mut snapshot = crate::waits::snapshot_with(Engine::Mssql);
+    let mut snapshot = crate::waits::snapshot_with(culprit_core::engine_ids::MSSQL);
     snapshot.options = Some(SnapshotOptions::default());
     statement_grant_fixture::install(&mut snapshot);
     let query = &mut snapshot.workload.as_mut().unwrap().queries[0];
@@ -159,7 +159,7 @@ fn a_later_balanced_execution_or_quiet_matching_query_does_not_erase_recorded_im
     assert_eq!(finding.last_seen, None);
     snapshot.workload = None;
     let report = {
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
@@ -205,7 +205,7 @@ fn no_current_pressure_assessment_is_inferred_from_complete_or_failed_cache_read
     assert!(matches!(
         {
             let snapshot: &culprit_core::Snapshot = &snapshot;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             culprit_core::Check::evidence_in(&MemoryGrantCheck, snapshot, culprit_core::EngineAccess::admitted(owner))
         },
@@ -215,7 +215,7 @@ fn no_current_pressure_assessment_is_inferred_from_complete_or_failed_cache_read
     assert!(matches!(
         {
             let snapshot: &culprit_core::Snapshot = &snapshot;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             culprit_core::Check::evidence_in(&MemoryGrantCheck, snapshot, culprit_core::EngineAccess::admitted(owner))
         },
@@ -225,6 +225,6 @@ fn no_current_pressure_assessment_is_inferred_from_complete_or_failed_cache_read
     source.state = culprit_core::SourceState::Unavailable;
     source.reason = Some("Original cache source was denied".into());
     assert!(
-        matches!({ let snapshot: &culprit_core::Snapshot = &snapshot; let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap(); let owner = roster.require(&snapshot.server.engine).unwrap(); culprit_core::Check::evidence_in(&MemoryGrantCheck, snapshot, culprit_core::EngineAccess::admitted(owner)) }, culprit_core::CheckEvidence::Unavailable(reason) if reason == "Original cache source was denied")
+        matches!({ let snapshot: &culprit_core::Snapshot = &snapshot; let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap(); let owner = roster.require(&snapshot.server.engine).unwrap(); culprit_core::Check::evidence_in(&MemoryGrantCheck, snapshot, culprit_core::EngineAccess::admitted(owner)) }, culprit_core::CheckEvidence::Unavailable(reason) if reason == "Original cache source was denied")
     );
 }

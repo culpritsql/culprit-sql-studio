@@ -2,7 +2,7 @@ use super::*;
 use culprit_core::local_capture_analysis::MssqlSnapshotReport;
 use culprit_core::locate_error;
 
-pub(super) fn task_space(read: &CapturedOperationalRead) -> Result<LocalSnapshotReport> {
+pub(super) fn task_space(read: &CapturedOperationalRead, access: EngineAccess) -> Result<LocalSnapshotReport> {
     let (coverage, rows) = single_source(read)?;
     let context = read.context()?;
     let database = context.target.database().ok_or_else(|| locate_error!(invalid()))?;
@@ -33,10 +33,11 @@ pub(super) fn task_space(read: &CapturedOperationalRead) -> Result<LocalSnapshot
     Ok(LocalSnapshotReport::Mssql(MssqlSnapshotReport::TaskSpace(Box::new(culprit_checks::task_space::explain(
         &observations,
         Some(&source),
+        access,
     )?))))
 }
 
-pub(super) fn request_memory(read: &CapturedOperationalRead) -> Result<LocalSnapshotReport> {
+pub(super) fn request_memory(read: &CapturedOperationalRead, access: EngineAccess) -> Result<LocalSnapshotReport> {
     let context = RequestMemorySnapshot::acquisition_context(&read.description)?;
     let owner = read.description.target.engine();
     if context.target.engine() != owner {
@@ -59,9 +60,10 @@ pub(super) fn request_memory(read: &CapturedOperationalRead) -> Result<LocalSnap
         })
         .collect::<Result<Vec<_>>>()?;
     let source = crate::collected_resources::read_outcome(coverage, observations.len(), read.read_complete)?;
-    let report = culprit_checks::request_memory::explain(
+    let report = culprit_checks::request_memory::explain_in(
         culprit_checks::request_memory::RequestMemoryEvidence { context: &context, observations: &observations },
         Some(&source),
+        access,
     )?;
     Ok(LocalSnapshotReport::Mssql(MssqlSnapshotReport::RequestMemory(Box::new(report))))
 }
@@ -89,6 +91,7 @@ pub(super) fn explain(
     kind: MssqlCaptureAnalysis,
     read: &CapturedOperationalRead,
     context: NativeReadContext,
+    access: EngineAccess,
 ) -> Result<LocalSnapshotReport> {
     let source = &read.description;
     match kind {
@@ -96,7 +99,13 @@ pub(super) fn explain(
             let coverage = required_source(read, culprit_core::source_id::PERFORMANCE_COUNTERS)?;
             let rows = rows_for(read, coverage);
             Ok(LocalSnapshotReport::Mssql(MssqlSnapshotReport::PerformanceCounters(Box::new(
-                culprit_checks::performance_counters::explain_source(source, coverage, &rows, read.read_complete)?,
+                culprit_checks::performance_counters::explain_source_in(
+                    source,
+                    coverage,
+                    &rows,
+                    read.read_complete,
+                    access,
+                )?,
             ))))
         }
         MssqlCaptureAnalysis::TempdbMetadataMemory => {
@@ -130,7 +139,7 @@ pub(super) fn explain(
             required_source(read, DATABASE_PROPERTIES_SOURCE)?;
             let native = DatabasePropertiesRead::from_source(source, read.observations.clone(), read.read_complete)?;
             Ok(LocalSnapshotReport::Mssql(MssqlSnapshotReport::DatabaseProperties(Box::new(
-                culprit_checks::database_properties::explain(&native)?,
+                culprit_checks::database_properties::explain_in(&native, access)?,
             ))))
         }
         MssqlCaptureAnalysis::Compilation => {
@@ -138,6 +147,7 @@ pub(super) fn explain(
             let outcome = crate::collected_resources::read_outcome(coverage, rows.len(), read.read_complete)?;
             Ok(LocalSnapshotReport::Mssql(MssqlSnapshotReport::Compilation(Box::new(
                 culprit_checks::compilation::explain(CompilationEvidence {
+                    engine: access,
                     context: Some(&context),
                     observations: &rows,
                     source: Some(&outcome),
@@ -168,8 +178,8 @@ pub(super) fn explain(
         MssqlCaptureAnalysis::Cdc => Ok(LocalSnapshotReport::Mssql(MssqlSnapshotReport::Cdc(Box::new(
             culprit_checks::cdc::explain_captured(read)?,
         )))),
-        MssqlCaptureAnalysis::RequestMemory => request_memory(read),
-        MssqlCaptureAnalysis::TaskSpace => task_space(read),
+        MssqlCaptureAnalysis::RequestMemory => request_memory(read, access),
+        MssqlCaptureAnalysis::TaskSpace => task_space(read, access),
         MssqlCaptureAnalysis::CompletedSpills => {
             let native = CachedRuntimeRead {
                 origin: CachedRuntimeReadOrigin::Captured {

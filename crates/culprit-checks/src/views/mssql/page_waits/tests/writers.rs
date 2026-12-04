@@ -36,7 +36,7 @@ pub(super) fn fixture() -> (PageWaitWriterFocus, NativeReadContext, PageWaitWrit
         .qualified("index_id", "1");
     let partition = SourcePartition::InstanceLocal {
         member: Some(SharedResourceIdentity {
-            engine: Engine::Mssql,
+            engine: culprit_core::engine_ids::MSSQL,
             kind: SharedResourceKind::Instance,
             namespace: NativeIdentity::new("native-machine"),
             native: NativeIdentity::new("native-member"),
@@ -49,7 +49,14 @@ pub(super) fn fixture() -> (PageWaitWriterFocus, NativeReadContext, PageWaitWrit
             TelemetryStream::ActivityObservations,
             0,
         ),
-        target: culprit_core::DatabaseIdentity::server(Engine::Mssql, "shop", "fixture.invalid", 1433, None).into(),
+        target: culprit_core::DatabaseIdentity::server(
+            culprit_core::engine_ids::MSSQL,
+            "shop",
+            "fixture.invalid",
+            1433,
+            None,
+        )
+        .into(),
         partition: partition.clone(),
         database_writable: Some(true),
         source: culprit_core::source_id::SESSIONS.into(),
@@ -63,8 +70,8 @@ pub(super) fn fixture() -> (PageWaitWriterFocus, NativeReadContext, PageWaitWrit
     request.wait = None;
     request.command = Some("INSERT".into());
     request.statement = {
-        let engine_id = Engine::Mssql;
-        let roster = culprit_core::Roster::new([engine_id]).unwrap();
+        let engine_id = culprit_core::engine_ids::MSSQL;
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
         let owner = roster.require(&engine_id).unwrap();
         culprit_core::telemetry::DefinitionPayload::sql_with_grammar(
             "INSERT INTO app.orders(payload) VALUES ('private-writer-value')",
@@ -104,8 +111,8 @@ pub(super) fn fixture() -> (PageWaitWriterFocus, NativeReadContext, PageWaitWrit
         request: Some(request),
         plan_identity: Some(NativeIdentity::new("selected-plan")),
         plan: {
-            let engine_id = Engine::Mssql;
-            let roster = culprit_core::Roster::new([engine_id]).unwrap();
+            let engine_id = culprit_core::engine_ids::MSSQL;
+            let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
             let owner = roster.require(&engine_id).unwrap();
             culprit_core::telemetry::DefinitionPayload::plan_in("<ShowPlanXML/>", owner.plan_policy())
         },
@@ -158,8 +165,8 @@ fn add_candidate(
     request.key = original.key.clone();
     request.statement_identity = Some(original.statement_identity.clone());
     request.statement = {
-        let engine_id = Engine::Mssql;
-        let roster = culprit_core::Roster::new([engine_id]).unwrap();
+        let engine_id = culprit_core::engine_ids::MSSQL;
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
         let owner = roster.require(&engine_id).unwrap();
         culprit_core::telemetry::DefinitionPayload::sql_with_grammar(sql, owner.grammar())
     };
@@ -195,7 +202,14 @@ fn withdraw_generation(candidate: &mut PageWaitWriterCandidate) {
 #[test]
 fn target_writing_plan_is_actionable_context_without_latch_owner_or_cost_attribution() {
     let (focus, context, row) = fixture();
-    let report = explain_writers(&focus, &context, Some(&row), Some(&source(SourceState::Partial))).unwrap();
+    let report = explain_writers(
+        &focus,
+        &context,
+        Some(&row),
+        Some(&source(SourceState::Partial)),
+        crate::test_access(&culprit_core::engine_ids::MSSQL).resolved().unwrap(),
+    )
+    .unwrap();
     assert_eq!(report.entries[0].relation, PageWriterRelation::TargetObjectWrite);
     assert_eq!(report.entries[0].parent, focus.candidates[0].parent);
     assert_eq!(report.entries[0].request, focus.candidates[0].key);
@@ -223,7 +237,14 @@ fn target_writing_plan_is_actionable_context_without_latch_owner_or_cost_attribu
 #[test]
 fn archived_missing_row_retains_question_and_partial_coverage_without_a_native_zero() {
     let (focus, context, _) = fixture();
-    let report = explain_writers(&focus, &context, None, Some(&source(SourceState::Collected))).unwrap();
+    let report = explain_writers(
+        &focus,
+        &context,
+        None,
+        Some(&source(SourceState::Collected)),
+        crate::test_access(&culprit_core::engine_ids::MSSQL).resolved().unwrap(),
+    )
+    .unwrap();
     assert!(report.entries.is_empty());
     assert_eq!(report.source_state, Some(SourceState::Partial));
     assert!(report.target_state.is_none());
@@ -244,15 +265,22 @@ fn unavailable_plan_or_contemporary_maintenance_does_not_become_a_proven_writer(
     let request = candidate.request.as_mut().unwrap();
     request.command = Some("ALTER INDEX".into());
     request.statement = {
-        let engine_id = Engine::Mssql;
-        let roster = culprit_core::Roster::new([engine_id]).unwrap();
+        let engine_id = culprit_core::engine_ids::MSSQL;
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
         let owner = roster.require(&engine_id).unwrap();
         culprit_core::telemetry::DefinitionPayload::sql_with_grammar(
             "ALTER INDEX ix_orders ON app.orders REBUILD",
             owner.grammar(),
         )
     };
-    let report = explain_writers(&focus, &context, Some(&row), Some(&source(SourceState::Partial))).unwrap();
+    let report = explain_writers(
+        &focus,
+        &context,
+        Some(&row),
+        Some(&source(SourceState::Partial)),
+        crate::test_access(&culprit_core::engine_ids::MSSQL).resolved().unwrap(),
+    )
+    .unwrap();
     assert_eq!(report.entries[0].relation, PageWriterRelation::Unavailable);
     assert!(matches!(report.entries[0].maintenance, culprit_core::MaintenanceClassification::Maintenance { .. }));
     assert!(report.entries[0].explanation.contains(&t!("view.page_writers.maintenance")));
@@ -264,18 +292,45 @@ fn wrong_source_changed_request_and_injected_payload_are_rejected() {
     let (focus, context, row) = fixture();
     let mut wrong = source(SourceState::Partial);
     wrong.source = "unrelated native source".into();
-    assert!(explain_writers(&focus, &context, Some(&row), Some(&wrong)).is_err());
+    assert!(
+        explain_writers(
+            &focus,
+            &context,
+            Some(&row),
+            Some(&wrong),
+            crate::test_access(&culprit_core::engine_ids::MSSQL).resolved().unwrap()
+        )
+        .is_err()
+    );
     let mut changed = row.clone();
     changed.candidates[0].request.as_mut().unwrap().key.request.as_mut().unwrap().generation = "next-request".into();
-    assert!(explain_writers(&focus, &context, Some(&changed), Some(&source(SourceState::Partial))).is_err());
+    assert!(
+        explain_writers(
+            &focus,
+            &context,
+            Some(&changed),
+            Some(&source(SourceState::Partial)),
+            crate::test_access(&culprit_core::engine_ids::MSSQL).resolved().unwrap()
+        )
+        .is_err()
+    );
     let mut changed = row;
     changed.candidates[0].plan = {
-        let engine_id = Engine::Mssql;
-        let roster = culprit_core::Roster::new([engine_id]).unwrap();
+        let engine_id = culprit_core::engine_ids::MSSQL;
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
         let owner = roster.require(&engine_id).unwrap();
         culprit_core::telemetry::DefinitionPayload::plan_in("<different/>", owner.plan_policy())
     };
-    assert!(explain_writers(&focus, &context, Some(&changed), Some(&source(SourceState::Partial))).is_err());
+    assert!(
+        explain_writers(
+            &focus,
+            &context,
+            Some(&changed),
+            Some(&source(SourceState::Partial)),
+            crate::test_access(&culprit_core::engine_ids::MSSQL).resolved().unwrap()
+        )
+        .is_err()
+    );
 }
 
 #[test]
@@ -298,7 +353,14 @@ fn distinct_write_patterns_and_an_unrelated_reader_keep_their_own_qualified_quer
         PageWriterRelation::ReadOnlyPlan,
     );
     let before = row.clone();
-    let report = explain_writers(&focus, &context, Some(&row), Some(&source(SourceState::Partial))).unwrap();
+    let report = explain_writers(
+        &focus,
+        &context,
+        Some(&row),
+        Some(&source(SourceState::Partial)),
+        crate::test_access(&culprit_core::engine_ids::MSSQL).resolved().unwrap(),
+    )
+    .unwrap();
     assert_eq!(report.entries.len(), 3);
     assert_eq!(report.original_target, focus.target);
     assert_eq!(report.original_target.header.page_id, 4144);
@@ -340,7 +402,14 @@ fn a_negative_mars_peer_withdraws_query_and_operator_links_for_only_its_exact_se
         );
         withdraw_generation(&mut row.candidates[1]);
         let original = row.clone();
-        let report = explain_writers(&focus, &context, Some(&row), Some(&source(SourceState::Partial))).unwrap();
+        let report = explain_writers(
+            &focus,
+            &context,
+            Some(&row),
+            Some(&source(SourceState::Partial)),
+            crate::test_access(&culprit_core::engine_ids::MSSQL).resolved().unwrap(),
+        )
+        .unwrap();
         assert!(report.entries[1].sql.is_none());
         assert!(report.entries[1].client.is_none());
         let entry = &report.entries[0];
@@ -371,13 +440,27 @@ fn missing_requests_and_native_sql_unavailability_remain_distinct_for_partial_ca
         candidate.plan = DefinitionPayload::Unavailable { reason };
         candidate.relation = PageWriterRelation::Unavailable;
         candidate.request.as_mut().unwrap().statement = DefinitionPayload::Unavailable { reason };
-        let report = explain_writers(&focus, &context, Some(&row), Some(&source(SourceState::Partial))).unwrap();
+        let report = explain_writers(
+            &focus,
+            &context,
+            Some(&row),
+            Some(&source(SourceState::Partial)),
+            crate::test_access(&culprit_core::engine_ids::MSSQL).resolved().unwrap(),
+        )
+        .unwrap();
         assert_eq!(report.entries[0].sql, Some(DefinitionPayload::Unavailable { reason }));
         assert!(report.entries[0].client.is_some());
         assert!(report.limitations.contains(&t!("view.page_writers.limit.partial")));
         row.candidates[0].request_state = PageWaitRequestState::Missing;
         row.candidates[0].request = None;
-        let missing = explain_writers(&focus, &context, Some(&row), Some(&source(SourceState::Partial))).unwrap();
+        let missing = explain_writers(
+            &focus,
+            &context,
+            Some(&row),
+            Some(&source(SourceState::Partial)),
+            crate::test_access(&culprit_core::engine_ids::MSSQL).resolved().unwrap(),
+        )
+        .unwrap();
         assert!(missing.entries[0].sql.is_none() && missing.entries[0].client.is_none());
         assert_eq!(missing.entries[0].request_state, PageWaitRequestState::Missing);
         assert_eq!(missing.original_target, focus.target);
@@ -401,12 +484,28 @@ fn changed_page_mapping_keeps_the_original_target_without_attaching_current_writ
         .native
         .qualifiers
         .insert("modified_without_offset".into(), "2020-01-02T00:00:00.0000000".into());
-    assert!(explain_writers(&focus, &context, Some(&reused), Some(&source(SourceState::Partial))).is_err());
+    assert!(
+        explain_writers(
+            &focus,
+            &context,
+            Some(&reused),
+            Some(&source(SourceState::Partial)),
+            crate::test_access(&culprit_core::engine_ids::MSSQL).resolved().unwrap()
+        )
+        .is_err()
+    );
     row.target_state = PageWriterTargetState::ChangedTarget;
     row.page = None;
     row.candidates[0].relation = PageWriterRelation::Unavailable;
     row.candidates[0].binding = None;
-    let report = explain_writers(&focus, &context, Some(&row), Some(&source(SourceState::Partial))).unwrap();
+    let report = explain_writers(
+        &focus,
+        &context,
+        Some(&row),
+        Some(&source(SourceState::Partial)),
+        crate::test_access(&culprit_core::engine_ids::MSSQL).resolved().unwrap(),
+    )
+    .unwrap();
     assert_eq!(report.original_target, focus.target);
     assert_eq!(report.target_state, Some(PageWriterTargetState::ChangedTarget));
     assert_eq!(report.entries[0].relation, PageWriterRelation::Unavailable);
@@ -436,12 +535,19 @@ fn guarded_sql_is_redacted_for_presentation_without_rewriting_its_native_proof()
         .unwrap(),
     );
     let original = row.clone();
-    let report = explain_writers(&focus, &context, Some(&row), Some(&source(SourceState::Partial))).unwrap();
+    let report = explain_writers(
+        &focus,
+        &context,
+        Some(&row),
+        Some(&source(SourceState::Partial)),
+        crate::test_access(&culprit_core::engine_ids::MSSQL).resolved().unwrap(),
+    )
+    .unwrap();
     assert_eq!(
         report.entries[0].sql,
         Some({
-            let engine_id = Engine::Mssql;
-            let roster = culprit_core::Roster::new([engine_id]).unwrap();
+            let engine_id = culprit_core::engine_ids::MSSQL;
+            let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
             let owner = roster.require(&engine_id).unwrap();
             culprit_core::telemetry::DefinitionPayload::sql_with_grammar(text, owner.grammar())
         })

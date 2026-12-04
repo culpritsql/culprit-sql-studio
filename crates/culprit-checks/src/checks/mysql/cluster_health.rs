@@ -12,7 +12,7 @@ pub fn cluster_health_info() -> CheckInfo {
         id: "cluster-health".into(),
         title: t!("check.cluster_health.info.title"),
         category: Category::Configuration,
-        engines: vec![Engine::Mysql],
+        engines: vec![culprit_core::engine_ids::MYSQL],
         requires: vec![],
         description: t!("check.cluster_health.info.description"),
     }

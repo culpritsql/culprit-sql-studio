@@ -266,7 +266,7 @@ pub(super) fn project(
                 }
             }
             let mut waits = Vec::new();
-            let native = culprit_core::native_spec(curr.4.id());
+            let native = culprit_core::native_spec(curr.4);
             for row in &curr.6 {
                 if row.reset == ResetMarker::Unknown {
                     continue;
@@ -420,7 +420,7 @@ mod tests {
         let reader = EvidenceReader::new(fixture.store.clone(), Arc::new(ProjectionIndexes::new(fixture.transport())));
         let service = EvidenceService {
             pipeline: Arc::new(culprit_checks::Pipeline::builtin()),
-            roster: Arc::new(culprit_core::builtin_roster()),
+            roster: Arc::new(culprit_portable_roster::builtin_roster()),
             recovery: fixture.transport(),
             contract: fixture.contract.clone(),
             reader,
@@ -441,11 +441,11 @@ mod tests {
         let (source, rows) = test_support::blocking_evidence(test_support::BlockingCase::Matched);
         let id = source.target.engine();
         let capture = read_capture(source, rows, 970_009, &[EvidenceFamily::ActivityObservations]).await;
-        let full = culprit_core::builtin_roster();
+        let full = culprit_portable_roster::builtin_roster();
         let projected = project(&[&capture], &full, &|| Ok(())).unwrap().unwrap();
         let blocking = projected.activity[0].blocking.as_ref().unwrap();
         assert_eq!(blocking.context.target.engine(), id);
-        let roster = culprit_core::Roster::new([culprit_core::Engine::Sqlite]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap();
         let expected = roster.require(&id).unwrap_err();
         let error = project(&[&capture], &roster, &|| Ok(())).unwrap_err();
         assert_eq!((error.code, error.message, error.hint), (expected.code, expected.message, expected.hint));
@@ -495,7 +495,12 @@ mod tests {
                         source: culprit_core::source_id::WAITS.into(),
                         scope: MeasurementScope::Database,
                         wait_type: name.into(),
-                        mechanism: culprit_core::native_spec(Engine::Mssql).native_wait_mechanism(name),
+                        mechanism: culprit_core::native_spec(
+                            culprit_portable_roster::builtin_roster()
+                                .require(&culprit_core::engine_ids::MSSQL)
+                                .unwrap(),
+                        )
+                        .native_wait_mechanism(name),
                         reset: ResetMarker::Generation("shared-generation".into()),
                         wait_time_ms: total_ms.into(),
                         waiting_tasks_count: "2".into(),
@@ -506,9 +511,10 @@ mod tests {
                 .collect();
             captures.push(read_capture(source, rows, sequence, &[EvidenceFamily::WaitCounterSamples]).await);
         }
-        let telemetry = project(&captures.iter().collect::<Vec<_>>(), &culprit_core::builtin_roster(), &|| Ok(()))
-            .unwrap()
-            .unwrap();
+        let telemetry =
+            project(&captures.iter().collect::<Vec<_>>(), &culprit_portable_roster::builtin_roster(), &|| Ok(()))
+                .unwrap()
+                .unwrap();
         let [interval] = telemetry.wait_intervals.as_slice() else { panic!("expected one wait interval") };
         assert_eq!(interval.waits.len(), expected.len());
         let actual: BTreeMap<_, _> = interval
@@ -548,7 +554,7 @@ mod tests {
         let jobs_cap = read_capture(jobs_src, jobs_rows, 970_006, &[EvidenceFamily::OperationalSamples]).await;
 
         let refs = [&storage_cap, &clerk_cap, &grant_cap, &spill_cap, &defs_cap, &jobs_cap];
-        let projected = project(&refs, &culprit_core::builtin_roster(), &|| Ok(()))
+        let projected = project(&refs, &culprit_portable_roster::builtin_roster(), &|| Ok(()))
             .expect("projection ok")
             .expect("non-empty telemetry");
 

@@ -293,8 +293,9 @@ fn large_table<'s>(
 }
 
 /// Render the original table evidence with the complete list retained after refinement. No sentence matching.
+#[cfg(test)]
 pub(crate) fn restate_large_rows(snapshot: &Snapshot, f: &Finding, listed: &[&QueryStat]) -> Option<String> {
-    restate_large_rows_in(snapshot, f, listed, crate::compatibility_access(snapshot.server.engine).profile())
+    restate_large_rows_in(snapshot, f, listed, crate::test_engine_access(snapshot).profile())
 }
 
 pub(crate) fn restate_large_rows_in(
@@ -318,7 +319,7 @@ fn large_rows_finding(snapshot: &Snapshot, case: LargeRows<'_>) -> Finding {
 
 fn large_table_finding(snapshot: &Snapshot, large: LargeTable<'_>) -> Finding {
     let LargeTable { table: t, rows, size, large: large_bytes, .. } = large;
-    let engine = snapshot.server.engine;
+    let engine = snapshot.server.engine.clone();
     let name = t.qualified();
     let average = size / rows;
     let share = large_bytes / size;

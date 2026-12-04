@@ -1,5 +1,5 @@
 use super::*;
-use culprit_core::{Engine, QueryWaitCoverage, WaitStat};
+use culprit_core::{QueryWaitCoverage, WaitStat};
 
 fn wait(class: WaitClass, ms: f64) -> WaitStat {
     WaitStat { mechanism: None, category: class.category().into(), wait_type: None, wait_ms: ms, tasks: None }
@@ -7,9 +7,9 @@ fn wait(class: WaitClass, ms: f64) -> WaitStat {
 
 #[test]
 fn qualified_zero_depends_on_the_declared_class_instead_of_engine_identity() {
-    let mut snapshot = crate::waits::snapshot_with(Engine::Mssql);
-    for engine in culprit_core::builtin_roster().engines().map(culprit_core::ResolvedEngine::id) {
-        snapshot.server.engine = engine;
+    let mut snapshot = crate::waits::snapshot_with(culprit_core::engine_ids::MSSQL);
+    for engine in culprit_portable_roster::builtin_roster().engines().map(|owner| owner.id()) {
+        snapshot.server.engine = engine.clone();
         let mut query = crate::support::tests::sample();
         query.waits = vec![wait(WaitClass::Io, 1000.0)];
         assert_eq!(RecordedLocks::read(&snapshot, &query), None);
@@ -24,7 +24,7 @@ fn qualified_zero_depends_on_the_declared_class_instead_of_engine_identity() {
 
 #[test]
 fn partial_or_malformed_coverage_keeps_observed_positive_lock_subtotals() {
-    let snapshot = crate::waits::snapshot_with(Engine::Mssql);
+    let snapshot = crate::waits::snapshot_with(culprit_core::engine_ids::MSSQL);
     for coverage in [
         None,
         Some(QueryWaitCoverage { classes: vec![WaitClass::Lock], complete: false }),
@@ -40,7 +40,7 @@ fn partial_or_malformed_coverage_keeps_observed_positive_lock_subtotals() {
 
 #[test]
 fn a_native_timer_does_not_establish_whole_class_absence_without_qualification() {
-    let snapshot = crate::waits::snapshot_with(Engine::Mysql);
+    let snapshot = crate::waits::snapshot_with(culprit_core::engine_ids::MYSQL);
     let mut query = crate::support::tests::sample();
     query.spread = Some(culprit_core::Spread { lock_ms: Some(0.0), ..Default::default() });
     assert_eq!(RecordedLocks::read(&snapshot, &query), None);
@@ -59,11 +59,11 @@ fn a_native_timer_does_not_establish_whole_class_absence_without_qualification()
 
 #[test]
 fn source_wording_requires_the_declared_workload_kind() {
-    let mut snapshot = crate::waits::snapshot_with(Engine::Mssql);
+    let mut snapshot = crate::waits::snapshot_with(culprit_core::engine_ids::MSSQL);
     snapshot.workload.as_mut().unwrap().kind = None;
     assert_eq!(WaitSource::of(&snapshot), WaitSource::Engine);
     snapshot.workload.as_mut().unwrap().kind = Some(WorkloadKind::QueryStore);
     assert_eq!(WaitSource::of(&snapshot), WaitSource::QueryStore);
-    snapshot.server.engine = Engine::Postgres;
+    snapshot.server.engine = culprit_core::engine_ids::POSTGRES;
     assert_eq!(WaitSource::of(&snapshot), WaitSource::QueryStore);
 }

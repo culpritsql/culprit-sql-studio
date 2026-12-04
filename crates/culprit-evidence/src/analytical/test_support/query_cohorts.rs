@@ -46,7 +46,7 @@ pub fn query_cohort_evidence_cases() -> Vec<(QueryCohortCase, CollectionDescript
 }
 
 pub fn query_cohort_evidence(case: QueryCohortCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let mut source = super::queries::source();
     source.source = "qualified-runtime-populations".into();
     let SourceObservation::QueryHistory(history) = &mut source.observation else { unreachable!() };
@@ -144,7 +144,7 @@ pub fn query_cohort_evidence(case: QueryCohortCase) -> (CollectionDescription, V
 }
 
 fn plan(source: &CollectionDescription, query: &QueryDefinition, id: &str) -> PlanDefinition {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let identity = NativePlanIdentity {
         plan_id: id.into(),
         query: query.identity.clone(),
@@ -265,7 +265,7 @@ pub fn assert_query_cohort_capture(
     source: &CollectionDescription,
     records: &[TelemetryRecord],
 ) {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     assert!(capture.is_read_complete(), "{:?}", capture.gaps());
     assert_eq!(capture.source(), source);
     let expected = records

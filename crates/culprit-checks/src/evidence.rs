@@ -489,9 +489,11 @@ fn query(measure: QueryMeasure, s: &Snapshot, engine: culprit_core::EngineAccess
                 QueryMeasure::ParallelWorkers => {
                     costs(|c| c.parallel_workers.as_ref().and_then(|w| w.counts()).is_some())
                 }
-                QueryMeasure::InternalRetries => culprit_core::native_spec(engine.id())
-                    .query_retries(q)
-                    .is_some_and(|(_, retries)| retries.total.is_some()),
+                QueryMeasure::InternalRetries => {
+                    culprit_core::native_spec(engine.resolved().expect("check access is admitted"))
+                        .query_retries(q)
+                        .is_some_and(|(_, retries)| retries.total.is_some())
+                }
                 QueryMeasure::TemporaryWork => q.temporary_work.as_ref().is_some_and(|work| work.has_measurements()),
                 QueryMeasure::Waits(class) => q.measured_wait_ms(class).is_some(),
                 QueryMeasure::Plans => q.plan.is_some(),

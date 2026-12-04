@@ -1,7 +1,7 @@
 //! One source-owned definition population shared by warehouse and SDK tests, without native work.
 use super::*;
 use culprit_core::telemetry::MssqlDataset;
-use culprit_core::{Engine, MeasurementScope, SourceState};
+use culprit_core::{EngineId, MeasurementScope, SourceState};
 
 mod bound_joins;
 pub use bound_joins::object_definition_bound_join_evidence;
@@ -36,7 +36,7 @@ pub fn object_definition_evidence_cases() -> Vec<(CollectionDescription, Vec<Tel
     oversized.statement = missing_payload(PayloadUnavailable::Oversized);
     oversized.statement.source_utf16_bytes = Some("1000000".into());
     let mut cases = vec![case(
-        Engine::Mssql,
+        culprit_core::engine_ids::MSSQL,
         SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions),
         vec![
             ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
@@ -64,20 +64,20 @@ pub fn object_definition_evidence_cases() -> Vec<(CollectionDescription, Vec<Tel
         batch_plan: cached_payload_plan(RETAINED_PLAN),
     };
     cases.push(case(
-        Engine::Mssql,
+        culprit_core::engine_ids::MSSQL,
         SnapshotDataset::RetainedPlans,
         vec![ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
             culprit_core::facts::MssqlFact::MssqlRetainedPlan(Box::new(retained)),
         ))],
         SourceState::Collected,
     ));
-    for engine in [Engine::Postgres, Engine::Mysql] {
+    for engine in [culprit_core::engine_ids::POSTGRES, culprit_core::engine_ids::MYSQL] {
         cases.push(generic_case(engine));
     }
     let mut changed = cached.clone();
     changed.module_parameters = None;
     cases.push(case(
-        Engine::Mssql,
+        culprit_core::engine_ids::MSSQL,
         SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions),
         vec![ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
             culprit_core::facts::MssqlFact::MssqlCachedDefinition(Box::new(changed)),
@@ -85,7 +85,7 @@ pub fn object_definition_evidence_cases() -> Vec<(CollectionDescription, Vec<Tel
         SourceState::Collected,
     ));
     cases.push(case(
-        Engine::Mssql,
+        culprit_core::engine_ids::MSSQL,
         SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions),
         vec![ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
             culprit_core::facts::MssqlFact::MssqlCachedDefinition(Box::new(cached)),
@@ -93,15 +93,20 @@ pub fn object_definition_evidence_cases() -> Vec<(CollectionDescription, Vec<Tel
         SourceState::Partial,
     ));
     for state in [SourceState::Empty, SourceState::Unavailable] {
-        cases.push(case(Engine::Mssql, SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions), vec![], state));
+        cases.push(case(
+            culprit_core::engine_ids::MSSQL,
+            SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions),
+            vec![],
+            state,
+        ));
     }
-    for engine in [Engine::Postgres, Engine::Mysql] {
+    for engine in [culprit_core::engine_ids::POSTGRES, culprit_core::engine_ids::MYSQL] {
         for (state, reason) in [
             (SourceState::Collected, None),
             (SourceState::Partial, Some(PayloadUnavailable::Missing)),
             (SourceState::Partial, Some(PayloadUnavailable::Oversized)),
         ] {
-            cases.push(statement_definition_case(engine, state, reason));
+            cases.push(statement_definition_case(engine.clone(), state, reason));
         }
     }
     cases
@@ -117,7 +122,7 @@ pub fn object_definition_recovery_only_evidence() -> (CollectionDescription, Vec
     definition.context.source_text_bytes = definition.statement.source_utf16_bytes.clone();
     definition.estimated_plan = missing_payload(PayloadUnavailable::NotCollected);
     case(
-        Engine::Mssql,
+        culprit_core::engine_ids::MSSQL,
         SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions),
         vec![ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
             culprit_core::facts::MssqlFact::MssqlCachedDefinition(Box::new(definition)),
@@ -187,7 +192,7 @@ pub fn object_definition_hydration_evidence() -> (CollectionDescription, Vec<Tel
         assert!(text.len() > 1024 && text.len() < 32 * 1024);
     }
     case(
-        Engine::Mssql,
+        culprit_core::engine_ids::MSSQL,
         SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions),
         vec![
             ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
@@ -254,7 +259,7 @@ pub fn object_definition_retained_input_evidence() -> (CollectionDescription, Ve
         batch_plan: cached_payload_plan(&xml),
     };
     case(
-        Engine::Mssql,
+        culprit_core::engine_ids::MSSQL,
         SnapshotDataset::RetainedPlans,
         vec![ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
             culprit_core::facts::MssqlFact::MssqlRetainedPlan(Box::new(retained)),
@@ -299,14 +304,14 @@ fn cached_definition() -> MssqlCachedDefinition {
 }
 
 fn cached_payload_sql(raw: &str) -> MssqlCachedPayload {
-    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
-    let owner = roster.require(&culprit_core::Engine::Mssql).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
+    let owner = roster.require(&culprit_core::engine_ids::MSSQL).unwrap();
     cached_payload(raw, DefinitionPayload::sql_with_grammar(raw, owner.grammar()))
 }
 
 fn cached_payload_plan(raw: &str) -> MssqlCachedPayload {
-    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
-    let owner = roster.require(&culprit_core::Engine::Mssql).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
+    let owner = roster.require(&culprit_core::engine_ids::MSSQL).unwrap();
     cached_payload(raw, DefinitionPayload::plan_in(raw, owner.plan_policy()))
 }
 
@@ -326,10 +331,10 @@ fn missing_payload(reason: PayloadUnavailable) -> MssqlCachedPayload {
     }
 }
 
-fn source(engine: Engine, dataset: SnapshotDataset, count: usize, state: SourceState) -> CollectionDescription {
+fn source(engine: EngineId, dataset: SnapshotDataset, count: usize, state: SourceState) -> CollectionDescription {
     let mut target = fixture().0.source.target;
     let CollectionTarget::Database(database) = &mut target else { unreachable!() };
-    database.engine = engine;
+    database.engine = engine.clone();
     let name = "native-object-definitions".to_owned();
     CollectionDescription {
         partition: culprit_core::telemetry::SourcePartition::Target,
@@ -351,10 +356,10 @@ fn source(engine: Engine, dataset: SnapshotDataset, count: usize, state: SourceS
 }
 
 pub(super) fn qualified_source(dataset: SnapshotDataset, count: usize, state: SourceState) -> CollectionDescription {
-    let mut source = source(Engine::Mssql, dataset, count, state);
+    let mut source = source(culprit_core::engine_ids::MSSQL, dataset, count, state);
     source.partition = SourcePartition::InstanceLocal {
         member: Some(SharedResourceIdentity {
-            engine: Engine::Mssql,
+            engine: culprit_core::engine_ids::MSSQL,
             kind: SharedResourceKind::Instance,
             namespace: NativeIdentity::new("private-cache-machine-canary"),
             native: NativeIdentity::new("private-cache-instance-canary"),
@@ -365,7 +370,7 @@ pub(super) fn qualified_source(dataset: SnapshotDataset, count: usize, state: So
 }
 
 fn case(
-    engine: Engine,
+    engine: EngineId,
     dataset: SnapshotDataset,
     facts: Vec<ObjectDefinitionFact>,
     state: SourceState,
@@ -383,11 +388,11 @@ fn case(
 }
 
 fn statement_definition_case(
-    engine: Engine,
+    engine: EngineId,
     state: SourceState,
     unavailable: Option<PayloadUnavailable>,
 ) -> (CollectionDescription, Vec<TelemetryRecord>) {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let source = source(engine, SnapshotDataset::StatementDefinitions, 1, state);
     let identity = NativeQueryIdentity {
         query_id: "native-statement-42".into(),
@@ -420,9 +425,9 @@ fn statement_definition_case(
     (source, vec![record])
 }
 
-fn generic_case(engine: Engine) -> (CollectionDescription, Vec<TelemetryRecord>) {
-    let roster = culprit_core::builtin_roster();
-    let source = source(engine, SnapshotDataset::RetainedPlans, 3, SourceState::Collected);
+fn generic_case(engine: EngineId) -> (CollectionDescription, Vec<TelemetryRecord>) {
+    let roster = culprit_portable_roster::builtin_roster();
+    let source = source(engine.clone(), SnapshotDataset::RetainedPlans, 3, SourceState::Collected);
     let query = NativeQueryIdentity {
         query_id: "42".into(),
         qualifiers: [("generation".into(), "native-entry-1".into())].into(),
@@ -456,7 +461,7 @@ fn generic_case(engine: Engine) -> (CollectionDescription, Vec<TelemetryRecord>)
             engine_version: Some("fixture-native-version".into()),
             native_properties: Default::default(),
             source_text_bytes: None,
-            plan: if engine == Engine::Postgres {
+            plan: if engine == culprit_core::engine_ids::POSTGRES {
                 DefinitionPayload::plan_in(
                     "[{\"Plan\":{\"Node Type\":\"Seq Scan\",\"Relation Name\":\"items\"}}]",
                     roster.require(&engine).unwrap().plan_policy(),

@@ -1,6 +1,6 @@
 //! Exact native cache-entry fixtures; these are not a query-hash aggregate or native cost qualification.
 use culprit_core::telemetry::MssqlDataset;
-use culprit_core::{Engine, ResetMarker, Snapshot, SourceState, source_id, telemetry::*};
+use culprit_core::{ResetMarker, Snapshot, SourceState, source_id, telemetry::*};
 
 pub(crate) fn read(snapshot: &Snapshot) -> StatementGrantSnapshot {
     let statement = "SELECT value FROM dbo.grant_input";
@@ -22,8 +22,8 @@ pub(crate) fn read(snapshot: &Snapshot) -> StatementGrantSnapshot {
             source_text_complete: true,
         },
         statement: {
-            let engine_id = Engine::Mssql;
-            let roster = culprit_core::Roster::new([engine_id]).unwrap();
+            let engine_id = culprit_core::engine_ids::MSSQL;
+            let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
             let owner = roster.require(&engine_id).unwrap();
             culprit_core::telemetry::DefinitionPayload::sql_with_grammar(statement, owner.grammar())
         },
@@ -60,7 +60,7 @@ pub(crate) fn read(snapshot: &Snapshot) -> StatementGrantSnapshot {
             target: CollectionTarget::Database(snapshot.database_identity()),
             partition: SourcePartition::InstanceLocal {
                 member: Some(SharedResourceIdentity {
-                    engine: Engine::Mssql,
+                    engine: culprit_core::engine_ids::MSSQL,
                     kind: SharedResourceKind::Instance,
                     namespace: NativeIdentity::new("test-instance-namespace"),
                     native: NativeIdentity::new("native-member-a"),

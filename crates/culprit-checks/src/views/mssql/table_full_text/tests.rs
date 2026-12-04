@@ -98,7 +98,7 @@ fn all_tracking_modes_and_partial_source_are_context_without_changing_findings()
             serde_json::to_value(
                 {
                     let snapshot = input;
-                    let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                    let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
                     let owner = roster.require(&snapshot.server.engine).unwrap();
                     crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
                 }
@@ -108,7 +108,7 @@ fn all_tracking_modes_and_partial_source_are_context_without_changing_findings()
             serde_json::to_value(
                 {
                     let snapshot = without;
-                    let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                    let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
                     let owner = roster.require(&snapshot.server.engine).unwrap();
                     crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
                 }
@@ -125,7 +125,7 @@ fn invalid_payload_or_foreign_vendor_and_unavailable_source_cannot_supply_positi
     invalid.availability = MssqlCatalogAvailability::PermissionDenied;
     assert!(explain_snapshot(&snapshot(Some(invalid))).is_err());
     let mut foreign = snapshot(Some(present()));
-    foreign.server.engine = Engine::Postgres;
+    foreign.server.engine = culprit_core::engine_ids::POSTGRES;
     assert!(explain_snapshot(&foreign).is_err());
     let mut unavailable = snapshot(Some(present()));
     unavailable.sources.last_mut().unwrap().state = SourceState::Unavailable;

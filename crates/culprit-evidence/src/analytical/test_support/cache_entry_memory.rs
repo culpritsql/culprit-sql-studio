@@ -1,7 +1,7 @@
 //! Synthetic, exactly selected native cache objects; no live ownership or cost qualification is claimed.
 use super::*;
 use culprit_core::telemetry::MssqlDataset;
-use culprit_core::{Engine, ErrorCode, source_id};
+use culprit_core::{ErrorCode, source_id};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CacheEntryMemoryCase {
@@ -243,7 +243,7 @@ fn user_key(value: &str) -> CacheKeyAttribute {
 }
 
 fn statements(original: &CachedStatementContext, case: CacheEntryMemoryCase) -> Vec<CacheEntryStatement> {
-    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
     let count = if case == CacheEntryMemoryCase::EightStatements { MAX_CACHE_ENTRY_STATEMENTS } else { 2 };
     let texts = (0..count)
         .map(|statement| {
@@ -275,7 +275,10 @@ fn statements(original: &CachedStatementContext, case: CacheEntryMemoryCase) -> 
                     reason: if index == 0 { PayloadUnavailable::Restricted } else { PayloadUnavailable::NotCollected },
                 }
             } else {
-                DefinitionPayload::sql_with_grammar(&text, roster.require(&Engine::Mssql).unwrap().grammar())
+                DefinitionPayload::sql_with_grammar(
+                    &text,
+                    roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
+                )
             };
             CacheEntryStatement { context, statement }
         })

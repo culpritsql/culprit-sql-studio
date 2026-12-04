@@ -9,7 +9,7 @@ pub fn heap_table_info() -> CheckInfo {
         id: "heap-table".into(),
         title: t!("check.heap_table.info.title"),
         category: Category::Maintenance,
-        engines: vec![Engine::Mssql],
+        engines: vec![culprit_core::engine_ids::MSSQL],
         requires: vec![Capability::TableStats],
         description: t!("check.heap_table.info.description"),
     }
@@ -39,7 +39,7 @@ pub struct HeapTable<'s> {
 
 /// The heaps worth a finding: 100K rows or more.
 fn heap_tables(snapshot: &Snapshot, access: EngineAccess) -> Vec<HeapTable<'_>> {
-    if access.id() != Engine::Mssql {
+    if access.id() != culprit_core::engine_ids::MSSQL {
         return Vec::new();
     }
     snapshot

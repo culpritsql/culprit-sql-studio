@@ -1,7 +1,7 @@
 //! Shared controlled canonical facts. No source/native workload or cost qualification is manufactured.
 use super::*;
 mod intervals;
-use culprit_core::{Engine, FileKind, MeasurementScope, ResetMarker};
+use culprit_core::{FileKind, MeasurementScope, ResetMarker};
 pub use intervals::{CommitPipelineIntervalCase, commit_pipeline_interval_fixture};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CommitPipelineCase {
@@ -34,7 +34,7 @@ pub struct CommitPipelineFixture {
 }
 
 pub fn commit_pipeline_fixture(case: CommitPipelineCase) -> CommitPipelineFixture {
-    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
     if matches!(case, CommitPipelineCase::Postgres17 | CommitPipelineCase::Postgres18 | CommitPipelineCase::MysqlTotals)
     {
         return other_provider(case);
@@ -94,7 +94,7 @@ pub fn commit_pipeline_fixture(case: CommitPipelineCase) -> CommitPipelineFixtur
     // Deliberately readable prior text is not proof of a log-generating/acquiring statement.
     producer.statement = DefinitionPayload::sql_with_grammar(
         "UPDATE previous_operation SET value='commit-private-canary'",
-        roster.require(&Engine::Mssql).unwrap().grammar(),
+        roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
     );
     let transaction = MssqlCleanupTransaction {
         session: producer.key.session.clone(),
@@ -339,7 +339,7 @@ fn other_provider(case: CommitPipelineCase) -> CommitPipelineFixture {
     if case == CommitPipelineCase::MysqlTotals {
         let database = source.target.database().unwrap();
         source.target = culprit_core::DatabaseIdentity::server(
-            Engine::Mysql,
+            culprit_core::engine_ids::MYSQL,
             &database.database,
             "fixture.invalid",
             3306,
@@ -347,7 +347,7 @@ fn other_provider(case: CommitPipelineCase) -> CommitPipelineFixture {
         )
         .into();
         if let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut source.partition {
-            member.engine = Engine::Mysql;
+            member.engine = culprit_core::engine_ids::MYSQL;
         }
         actor.wait.as_mut().unwrap().native_type = Some("Waiting for handler commit".into());
         actor.session_context = None;

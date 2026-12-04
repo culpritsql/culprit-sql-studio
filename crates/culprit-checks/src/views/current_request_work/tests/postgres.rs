@@ -6,9 +6,10 @@ fn copy() -> CurrentRequestWorkSnapshot {
     input.profile = CurrentRequestWorkProfile::PostgresCopy;
     input.source = "pg_stat_progress_copy".into();
     input.coverage.source = input.source.clone();
-    input.context.target = DatabaseIdentity::server(Engine::Postgres, "shop", "fixture.invalid", 5432, None).into();
+    input.context.target =
+        DatabaseIdentity::server(culprit_core::engine_ids::POSTGRES, "shop", "fixture.invalid", 5432, None).into();
     let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut input.context.partition else { panic!() };
-    member.engine = Engine::Postgres;
+    member.engine = culprit_core::engine_ids::POSTGRES;
     let actor = ActivityKey {
         session: NativeActivityIdentity { id: "42".into(), generation: "2026-11-15T08:00:00.000001Z".into() },
         request: Some(NativeActivityIdentity {

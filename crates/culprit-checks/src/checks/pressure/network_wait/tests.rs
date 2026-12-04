@@ -2,7 +2,7 @@ use super::*;
 use culprit_core::{QueryWaitCoverage, WaitStat};
 
 fn capture(recorded_ms: f64) -> Snapshot {
-    let mut snapshot = crate::waits::snapshot_with(Engine::Mssql);
+    let mut snapshot = crate::waits::snapshot_with(culprit_core::engine_ids::MSSQL);
     let mut query = crate::support::tests::sample();
     query.text = "SELECT id, payload FROM application_events WHERE id > @id".into();
     query.executions = 2.0;
@@ -51,10 +51,10 @@ fn parallel_network_totals_are_not_elapsed_shares_or_proof_of_a_slow_client() {
 
 #[test]
 fn positive_network_classes_do_not_depend_on_an_engine_name_or_full_capture() {
-    for engine in culprit_core::builtin_roster().engines().map(culprit_core::ResolvedEngine::id) {
+    for engine in culprit_portable_roster::builtin_roster().engines().map(|owner| owner.id()) {
         for complete in [false, true] {
             let mut snapshot = capture(40_000.0);
-            snapshot.server.engine = engine;
+            snapshot.server.engine = engine.clone();
             snapshot.workload.as_mut().unwrap().queries[0].waits_coverage =
                 Some(QueryWaitCoverage { classes: vec![WaitClass::Network], complete });
             let cases = network_waits_in(&snapshot, crate::test_engine_access(&snapshot));

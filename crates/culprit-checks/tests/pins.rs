@@ -28,16 +28,16 @@ pub fn set(s: &mut Snapshot, name: &str, value: &str) {
 pub fn run(check: &str, s: &Snapshot) -> Vec<Finding> {
     {
         let snapshot: &culprit_core::Snapshot = s;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
-        culprit_checks::all().into_iter().find(|c| { let roster = culprit_core::builtin_roster(); c.info_in(culprit_core::CheckEngines::Admitted(&roster)) }.id == check).expect("a built-in check").run_in(snapshot, culprit_core::EngineAccess::admitted(owner), culprit_core::CheckEngines::Admitted(&roster).plans())
+        culprit_checks::all().into_iter().find(|c| { let roster = culprit_portable_roster::builtin_roster(); c.info_in(culprit_core::CheckEngines::Admitted(&roster)) }.id == check).expect("a built-in check").run_in(snapshot, culprit_core::EngineAccess::admitted(owner), culprit_core::CheckEngines::Admitted(&roster).plans())
     }
 }
 
 /// A built-in check's title and description.
 pub fn info(check: &str) -> String {
     let info = {
-        let roster = culprit_core::builtin_roster();
+        let roster = culprit_portable_roster::builtin_roster();
         culprit_checks::all()
             .into_iter()
             .map(|check| check.info_in(culprit_core::CheckEngines::Admitted(&roster)))

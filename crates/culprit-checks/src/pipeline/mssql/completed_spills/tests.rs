@@ -1,5 +1,5 @@
 use crate::completed_spills::tests::fixture;
-use culprit_core::{Engine, Snapshot, SourceState, telemetry::*};
+use culprit_core::{Snapshot, SourceState, telemetry::*};
 
 fn snapshot() -> Snapshot {
     let mut snapshot: Snapshot =
@@ -17,7 +17,7 @@ fn pipeline_explains_exact_entries_without_replacing_or_lending_the_aggregate_po
     let expected = crate::completed_spills::explain_snapshot(&original).unwrap().unwrap();
     let report = {
         let snapshot = original;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
@@ -39,7 +39,7 @@ fn ordinary_aggregate_snapshots_do_not_manufacture_entry_evidence() {
     assert!(
         {
             let snapshot = snapshot;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         }
@@ -55,7 +55,7 @@ fn known_foreign_namespaces_are_withheld_while_unknown_scan_identity_remains_exp
         let read = culprit_core::facts::mssql::cached_runtime_mut(&mut snapshot).unwrap();
         let CollectionTarget::Database(database) = &mut read.description.target else { panic!() };
         match change {
-            "engine" => database.engine = Engine::Postgres,
+            "engine" => database.engine = culprit_core::engine_ids::POSTGRES,
             "database" => database.database = "another-database".into(),
             "endpoint" => {
                 database.incarnation = None;

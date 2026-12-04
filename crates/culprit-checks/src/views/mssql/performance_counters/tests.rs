@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 #[test]
 fn original_governor_rows_and_request_marker_refuse_another_member_process_or_clock() {
     let member = SharedResourceIdentity {
-        engine: Engine::Mssql,
+        engine: crate::test_access(&culprit_core::engine_ids::MSSQL).resolved().unwrap(),
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("native-network"),
         native: NativeIdentity::new("native-instance"),
@@ -50,12 +50,15 @@ fn original_governor_rows_and_request_marker_refuse_another_member_process_or_cl
     for set in [marked, governed] {
         let row = culprit_core::Observation::from_counters(culprit_core::source_id::PERFORMANCE_COUNTERS, set).unwrap();
         let interpret = |owner: &NativeReadContext| {
-            explain(PerformanceCounterEvidence::Captured {
-                context: owner,
-                coverage: &coverage,
-                observations: &[&row],
-                read_complete: true,
-            })
+            explain_in(
+                PerformanceCounterEvidence::Captured {
+                    context: owner,
+                    coverage: &coverage,
+                    observations: &[&row],
+                    read_complete: true,
+                },
+                crate::test_access(&culprit_core::engine_ids::MSSQL),
+            )
         };
         let report = interpret(&context).unwrap();
         assert!(report.database.is_none() && report.native_database_id.is_none());
@@ -75,9 +78,14 @@ fn original_governor_rows_and_request_marker_refuse_another_member_process_or_cl
                 }
                 "clock" => other.observed_until = "2020-01-01T12:00:00Z".into(),
                 _ => {
-                    other.target =
-                        culprit_core::DatabaseIdentity::server(Engine::Mssql, name, "fixture.invalid", 1433, None)
-                            .into();
+                    other.target = culprit_core::DatabaseIdentity::server(
+                        culprit_core::engine_ids::MSSQL,
+                        name,
+                        "fixture.invalid",
+                        1433,
+                        None,
+                    )
+                    .into();
                     other.partition = SourcePartition::Target;
                 }
             }
@@ -120,11 +128,14 @@ fn outcome(state: SourceState) -> SourceOutcome {
     SourceOutcome { source: culprit_core::source_id::PERFORMANCE_COUNTERS.into(), state, reason: None }
 }
 fn explain_sample(set: &NativeCounterSet) -> Result<PerformanceCounterReport> {
-    explain(PerformanceCounterEvidence::Snapshot {
-        engine: Engine::Mssql,
-        samples: &[set],
-        source: Some(&outcome(SourceState::Collected)),
-    })
+    explain_in(
+        PerformanceCounterEvidence::Snapshot {
+            engine: crate::test_access(&culprit_core::engine_ids::MSSQL).resolved().unwrap(),
+            samples: &[set],
+            source: Some(&outcome(SourceState::Collected)),
+        },
+        crate::test_access(&culprit_core::engine_ids::MSSQL),
+    )
 }
 
 #[test]
@@ -163,7 +174,14 @@ fn unknown_native_type_retains_integer_but_never_inherits_unit_or_lifetime_from_
 #[test]
 fn native_partial_source_and_missing_warehouse_body_keep_original_counts_and_no_healthy_empty() {
     let context = NativeReadContext {
-        target: culprit_core::DatabaseIdentity::server(Engine::Mssql, "app", "fixture.invalid", 1433, None).into(),
+        target: culprit_core::DatabaseIdentity::server(
+            culprit_core::engine_ids::MSSQL,
+            "app",
+            "fixture.invalid",
+            1433,
+            None,
+        )
+        .into(),
         partition: SourcePartition::Target,
         observed_from: "2020-01-01T12:00:00Z".into(),
         observed_until: "2020-01-01T12:00:01Z".into(),
@@ -172,24 +190,30 @@ fn native_partial_source_and_missing_warehouse_body_keep_original_counts_and_no_
     let set = sample();
     let row = culprit_core::Observation::from_counters(culprit_core::source_id::PERFORMANCE_COUNTERS, set).unwrap();
     let partial = StateSourceCoverage::observed(culprit_core::source_id::PERFORMANCE_COUNTERS.into(), 1, false);
-    let report = explain(PerformanceCounterEvidence::Captured {
-        context: &context,
-        coverage: &partial,
-        observations: &[&row],
-        read_complete: true,
-    })
+    let report = explain_in(
+        PerformanceCounterEvidence::Captured {
+            context: &context,
+            coverage: &partial,
+            observations: &[&row],
+            read_complete: true,
+        },
+        crate::test_access(&culprit_core::engine_ids::MSSQL),
+    )
     .unwrap();
     assert_eq!(report.native_observations, Some(1));
     assert_eq!(report.observed_counter_rows, 2);
     assert_eq!(report.source_state, Some(SourceState::Partial));
     assert_eq!(report.read_complete, Some(true));
     let coverage = StateSourceCoverage::collected(culprit_core::source_id::PERFORMANCE_COUNTERS.into(), 1);
-    let missing = explain(PerformanceCounterEvidence::Captured {
-        context: &context,
-        coverage: &coverage,
-        observations: &[],
-        read_complete: false,
-    })
+    let missing = explain_in(
+        PerformanceCounterEvidence::Captured {
+            context: &context,
+            coverage: &coverage,
+            observations: &[],
+            read_complete: false,
+        },
+        crate::test_access(&culprit_core::engine_ids::MSSQL),
+    )
     .unwrap();
     assert_eq!(missing.native_observations, Some(1));
     assert_eq!(missing.native_counter_rows, None);
@@ -200,12 +224,15 @@ fn native_partial_source_and_missing_warehouse_body_keep_original_counts_and_no_
     let culprit_core::ObservationBody::CounterSet(set) = &mut future.body else { panic!() };
     set.properties.insert(PERFORMANCE_COUNTER_CLOCK_PROPERTY.into(), "2020-01-01T12:00:02.000000000Z".into());
     assert!(
-        explain(PerformanceCounterEvidence::Captured {
-            context: &context,
-            coverage: &coverage,
-            observations: &[&future],
-            read_complete: true
-        })
+        explain_in(
+            PerformanceCounterEvidence::Captured {
+                context: &context,
+                coverage: &coverage,
+                observations: &[&future],
+                read_complete: true
+            },
+            crate::test_access(&culprit_core::engine_ids::MSSQL)
+        )
         .is_err()
     );
 }
@@ -265,33 +292,33 @@ fn snapshot_sharing_keeps_a_repeatable_withheld_explanation_without_repairing_in
     snapshot.pressure.get_or_insert_with(Default::default).resource_counters = Some(vec![set]);
     let shared = {
         let snapshot: &culprit_core::Snapshot = &snapshot;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         culprit_core::redact::redact_snapshot_in(&culprit_core::ResolvedSnapshot::resolve(snapshot, &roster).unwrap())
             .unwrap()
     };
-    let report = explain_snapshot(&shared).unwrap().unwrap();
+    let report = explain_snapshot_in(&shared, crate::test_engine_access(&shared)).unwrap().unwrap();
     assert!(report.fields_withheld);
     assert!(report.entries.is_empty());
     assert_eq!(report.observed_counter_rows, 2);
     assert!(!serde_json::to_string(&shared).unwrap().contains("canary"));
     let again = {
         let snapshot: &culprit_core::Snapshot = &shared;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         culprit_core::redact::redact_snapshot_in(&culprit_core::ResolvedSnapshot::resolve(snapshot, &roster).unwrap())
             .unwrap()
     };
-    assert!(explain_snapshot(&again).unwrap().unwrap().fields_withheld);
+    assert!(explain_snapshot_in(&again, crate::test_engine_access(&again)).unwrap().unwrap().fields_withheld);
     let set = &mut snapshot.pressure.as_mut().unwrap().resource_counters.as_mut().unwrap()[0];
     set.counters[0].unit = CounterUnit::Bytes;
     let refused = {
         let snapshot: &culprit_core::Snapshot = &snapshot;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         culprit_core::redact::redact_snapshot_in(&culprit_core::ResolvedSnapshot::resolve(snapshot, &roster).unwrap())
             .unwrap()
     };
     assert!(refused.sources.iter().any(|source| source.source == culprit_core::source_id::PERFORMANCE_COUNTERS
         && source.state == SourceState::Unavailable));
-    assert!(explain_snapshot(&refused).unwrap().unwrap().entries.is_empty());
+    assert!(explain_snapshot_in(&refused, crate::test_engine_access(&refused)).unwrap().unwrap().entries.is_empty());
 }
 
 #[test]
@@ -326,14 +353,14 @@ fn scalar_descriptor_withholding_preserves_existing_same_read_fraction_relations
         serde_json::from_str(include_str!("../../../../../../fixtures/mssql-demo.json")).unwrap();
     snapshot.sources = vec![outcome(SourceState::Collected)];
     snapshot.pressure.get_or_insert_with(Default::default).resource_counters = Some(vec![set]);
-    let original = explain_snapshot(&snapshot).unwrap().unwrap();
+    let original = explain_snapshot_in(&snapshot, crate::test_engine_access(&snapshot)).unwrap().unwrap();
     let shared = {
         let snapshot: &culprit_core::Snapshot = &snapshot;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         culprit_core::redact::redact_snapshot_in(&culprit_core::ResolvedSnapshot::resolve(snapshot, &roster).unwrap())
             .unwrap()
     };
-    let report = explain_snapshot(&shared).unwrap().unwrap();
+    let report = explain_snapshot_in(&shared, crate::test_engine_access(&shared)).unwrap().unwrap();
     assert!(report.fields_withheld);
     assert!(report.entries.is_empty());
     let expected = &original.ratios.as_ref().unwrap().entries[0].metrics;
@@ -342,13 +369,17 @@ fn scalar_descriptor_withholding_preserves_existing_same_read_fraction_relations
     assert!(actual.iter().any(|metric| metric.key == "view.counter_ratios.metric.percent"));
     let again = {
         let snapshot: &culprit_core::Snapshot = &shared;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         culprit_core::redact::redact_snapshot_in(&culprit_core::ResolvedSnapshot::resolve(snapshot, &roster).unwrap())
             .unwrap()
     };
     assert_eq!(
-        serde_json::to_value(explain_snapshot(&again).unwrap().unwrap().ratios.unwrap().entries[0].metrics.clone())
-            .unwrap(),
+        serde_json::to_value(
+            explain_snapshot_in(&again, crate::test_engine_access(&again)).unwrap().unwrap().ratios.unwrap().entries[0]
+                .metrics
+                .clone()
+        )
+        .unwrap(),
         serde_json::to_value(actual).unwrap()
     );
 }
@@ -394,10 +425,17 @@ fn database_evidence() -> (CollectionDescription, culprit_core::Observation) {
     set.properties.insert("catalog_visibility".into(), "complete".into());
     set.properties.insert("catalog_name_matches".into(), "1".into());
     let source = CollectionDescription {
-        target: culprit_core::DatabaseIdentity::server(Engine::Mssql, "app", "fixture.invalid", 1433, None).into(),
+        target: culprit_core::DatabaseIdentity::server(
+            culprit_core::engine_ids::MSSQL,
+            "app",
+            "fixture.invalid",
+            1433,
+            None,
+        )
+        .into(),
         partition: SourcePartition::InstanceLocal {
             member: Some(SharedResourceIdentity {
-                engine: Engine::Mssql,
+                engine: crate::test_access(&culprit_core::engine_ids::MSSQL).resolved().unwrap(),
                 kind: SharedResourceKind::Instance,
                 namespace: NativeIdentity::new("host"),
                 native: NativeIdentity::new("instance"),
@@ -434,12 +472,10 @@ fn database_evidence() -> (CollectionDescription, culprit_core::Observation) {
 fn selected_database_report_keeps_only_its_three_fields_and_never_infers_a_rate_or_shared_population() {
     let (source, row) = database_evidence();
     let coverage = &source.observation.snapshot().unwrap().sources[0];
-    let report = explain(PerformanceCounterEvidence::Database {
-        source: &source,
-        coverage,
-        observations: &[&row],
-        read_complete: true,
-    })
+    let report = explain_in(
+        PerformanceCounterEvidence::Database { source: &source, coverage, observations: &[&row], read_complete: true },
+        crate::test_access(&culprit_core::engine_ids::MSSQL),
+    )
     .unwrap();
     assert_eq!(report.database.as_deref(), Some("app"));
     assert_eq!(report.native_database_id.as_deref(), Some("7"));
@@ -480,12 +516,15 @@ fn selected_report_refuses_foreign_source_counter_clock_or_native_database_befor
         }
         let coverage = &source.observation.snapshot().unwrap().sources[0];
         assert!(
-            explain(PerformanceCounterEvidence::Database {
-                source: &source,
-                coverage,
-                observations: &[&row],
-                read_complete: true
-            })
+            explain_in(
+                PerformanceCounterEvidence::Database {
+                    source: &source,
+                    coverage,
+                    observations: &[&row],
+                    read_complete: true
+                },
+                crate::test_access(&culprit_core::engine_ids::MSSQL)
+            )
             .is_err(),
             "{cause}"
         );

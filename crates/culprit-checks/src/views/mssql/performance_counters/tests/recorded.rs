@@ -13,7 +13,7 @@ fn original() -> CapturedOperationalRead {
     };
     let exported = {
         let source: &culprit_core::telemetry::CollectionDescription = &description;
-        let roster = culprit_core::Roster::new([source.target.engine()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[source.target.engine()]).unwrap();
         let owner = roster.require(&source.target.engine()).unwrap();
         culprit_core::telemetry::ExportedRecord::new_in(
             source,
@@ -41,13 +41,13 @@ fn captured(read: CapturedOperationalRead) -> RecordedPerformanceCounters {
 #[test]
 fn saved_counter_populations_keep_distinct_original_counts_scope_and_clocks() {
     let original = original();
-    let expected = explain_database_captured(&original).unwrap();
+    let expected = explain_database_captured(&original, crate::test_access(&culprit_core::engine_ids::MSSQL)).unwrap();
     let mut scan = snapshot(captured(original.clone()));
     scan.server.database = "a-new-current-database".into();
     scan.identity = None;
     let report = {
         let snapshot = scan;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
@@ -117,12 +117,15 @@ fn edited_original_scope_member_epoch_clock_body_and_receipt_withdraw_only_the_s
                 snapshot.dataset = SnapshotDataset::Operational;
             }
         }
-        assert!(explain_database_captured(&read).is_err(), "{cause}");
+        assert!(
+            explain_database_captured(&read, crate::test_access(&culprit_core::engine_ids::MSSQL)).is_err(),
+            "{cause}"
+        );
         let scan = snapshot(captured(read));
         let original_source = scan.sources[0].clone();
         let report = {
             let snapshot = scan;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
@@ -151,7 +154,7 @@ fn missing_original_body_preserves_native_counts_without_zero_or_a_counter_lifet
     read.origin.positions.clear();
     read.read_complete = false;
     assert!(read.is_valid());
-    let report = explain_database_captured(&read).unwrap();
+    let report = explain_database_captured(&read, crate::test_access(&culprit_core::engine_ids::MSSQL)).unwrap();
     assert_eq!(report.population, PerformanceCounterPopulation::SelectedDatabase);
     assert_eq!(report.source_state, Some(SourceState::Partial));
     assert_eq!(report.native_observations, Some(1));
@@ -166,7 +169,7 @@ fn sharing_withdraws_the_indivisible_original_with_a_typed_selected_gap_and_no_s
     let scan = snapshot(captured(original()));
     let shared = {
         let snapshot: &culprit_core::Snapshot = &scan;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         culprit_core::redact::redact_snapshot_in(&culprit_core::ResolvedSnapshot::resolve(snapshot, &roster).unwrap())
             .unwrap()
     };
@@ -189,7 +192,7 @@ fn sharing_withdraws_the_indivisible_original_with_a_typed_selected_gap_and_no_s
     let restored: Snapshot = serde_json::from_value(serde_json::to_value(&shared).unwrap()).unwrap();
     let report = {
         let snapshot = restored;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
@@ -201,7 +204,7 @@ fn sharing_withdraws_the_indivisible_original_with_a_typed_selected_gap_and_no_s
     assert!(selected.entries.is_empty());
     let again = {
         let snapshot: &culprit_core::Snapshot = &shared;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         culprit_core::redact::redact_snapshot_in(&culprit_core::ResolvedSnapshot::resolve(snapshot, &roster).unwrap())
             .unwrap()
     };
@@ -223,7 +226,7 @@ fn unavailable_marker_roundtrips_without_acquiring_original_identity_or_shared_s
         reason: culprit_core::message!("view.performance_counters.sharing_withheld"),
     };
     let decoded = serde_json::from_slice(&serde_json::to_vec(&recorded).unwrap()).unwrap();
-    let report = explain_recorded(&decoded).unwrap();
+    let report = explain_recorded(&decoded, crate::test_access(&culprit_core::engine_ids::MSSQL)).unwrap();
     assert_eq!(report.population, PerformanceCounterPopulation::SelectedDatabase);
     assert_eq!(report.source_state, Some(SourceState::Unavailable));
     assert_eq!(report.native_counter_rows, None);
@@ -236,7 +239,7 @@ fn malformed_shared_counter_rows_cannot_withdraw_or_relabel_an_authenticated_sel
     scan.pressure.as_mut().unwrap().resource_counters.as_mut().unwrap()[0].scope = MeasurementScope::Database;
     let report = {
         let snapshot = scan;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };

@@ -8,7 +8,7 @@ pub fn row_lock_waits_info() -> CheckInfo {
         id: "row-lock-waits".into(),
         title: t!("check.row_lock_waits.info.title"),
         category: Category::Queries,
-        engines: vec![Engine::Mysql],
+        engines: vec![culprit_core::engine_ids::MYSQL],
         requires: vec![],
         description: t!("check.row_lock_waits.info.description"),
     }
@@ -31,7 +31,7 @@ check!(
 pub(crate) fn row_lock_waits(snapshot: &Snapshot) -> Vec<Finding> {
     {
         let snapshot: &culprit_core::Snapshot = snapshot;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
             &RowLockWaitsCheck,
@@ -85,7 +85,7 @@ fn row_lock_time(snapshot: &Snapshot, access: EngineAccess) -> Vec<RowLockWaits<
     let serializable = ["transaction_isolation", "tx_isolation"]
         .iter()
         .any(|n| snapshot.setting(n).is_some_and(|s| s.value.to_ascii_uppercase().contains("SERIALIZABLE")));
-    let owner = access.resolved().or_else(|| culprit_core::builtin_roster().require(&access.id()).ok());
+    let owner = access.resolved();
     let takes_row_locks = |q: &QueryStat| {
         serializable || owner.is_some_and(|owner| !culprit_core::sql::reads_only_for_grammar(&q.text, owner))
     };

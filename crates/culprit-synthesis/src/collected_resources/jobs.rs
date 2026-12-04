@@ -3,10 +3,6 @@ use super::*;
 use crate::remap_integrity;
 use culprit_core::{collected_resource_analysis::CollectedJobsAnalysis, facts::EngineFact, locate_error};
 use culprit_evidence::original_projection::OriginalProjection;
-pub fn jobs(capture: &EvidenceCapture) -> Result<CollectedJobsAnalysis> {
-    jobs_impl(capture, None)
-}
-
 pub fn jobs_in(capture: &EvidenceCapture, roster: &culprit_core::Roster) -> Result<CollectedJobsAnalysis> {
     jobs_impl(capture, Some(roster))
 }
@@ -16,7 +12,9 @@ fn jobs_impl(capture: &EvidenceCapture, roster: Option<&culprit_core::Roster>) -
     CapturedState::sources(capture, SnapshotDataset::Jobs)?;
     let original = capture.verified_original()?;
     let snapshot = from_original_impl(&original, roster)?;
-    let report = culprit_checks::jobs::explain(&snapshot)
+    let roster = roster.ok_or(culprit_core::EngineRefusal::InvalidSource)?;
+    let engine = culprit_core::EngineAccess::admitted(roster.require(&capture.source().target.engine())?);
+    let report = culprit_checks::jobs::explain(&snapshot, engine)
         .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
     Ok(CollectedJobsAnalysis { context: crate::collected_context::from_capture(capture), report })
 }

@@ -1,6 +1,6 @@
 use super::*;
 use crate::views::compilation::tests::{native, observation};
-use culprit_core::{DatabaseIdentity, Engine, telemetry::*};
+use culprit_core::{DatabaseIdentity, telemetry::*};
 
 mod elapsed_work;
 
@@ -14,7 +14,8 @@ fn compare(
 }
 
 fn context(start: &str, end: &str) -> NativeReadContext {
-    let mut database = DatabaseIdentity::server(Engine::Mssql, "db", "private-host.invalid", 1433, None);
+    let mut database =
+        DatabaseIdentity::server(culprit_core::engine_ids::MSSQL, "db", "private-host.invalid", 1433, None);
     database.incarnation = Some("native-logical-database".into());
     NativeReadContext {
         target: database.into(),
@@ -68,8 +69,8 @@ fn exact_counter_changes_above_double_precision_are_not_lifetime_count_or_memory
 fn a_native_statement_directive_is_independent_of_the_lifetime_average_cost() {
     let mut row = current("12");
     native(&mut row).statement = {
-        let engine_id = Engine::Mssql;
-        let roster = culprit_core::Roster::new([engine_id]).unwrap();
+        let engine_id = culprit_core::engine_ids::MSSQL;
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
         let owner = roster.require(&engine_id).unwrap();
         culprit_core::telemetry::DefinitionPayload::sql_with_grammar(
             "SELECT id FROM dbo.orders OPTION (RECOMPILE)",
@@ -132,7 +133,9 @@ fn missing_native_namespace_or_changed_database_cannot_be_repaired_by_endpoints_
     }
     let mut alias = after();
     if let CollectionTarget::Database(db) = &mut alias.target {
-        db.location = DatabaseIdentity::server(Engine::Mssql, "db", "another-native-alias", 1433, None).location;
+        db.location =
+            DatabaseIdentity::server(culprit_core::engine_ids::MSSQL, "db", "another-native-alias", 1433, None)
+                .location;
     }
     alias.database_writable = Some(false);
     let report = compare(Some(&alias), &[&row], Some(&source(SourceState::Collected)), &previous).unwrap();
@@ -284,7 +287,7 @@ fn sharing_preserves_exact_counts_and_native_equality_without_exposing_read_name
     snapshot.compilations_before = Some(previous);
     let shared = {
         let snapshot: &culprit_core::Snapshot = &snapshot;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         culprit_core::redact::redact_snapshot_in(&culprit_core::ResolvedSnapshot::resolve(snapshot, &roster).unwrap())
             .unwrap()
     };
@@ -302,7 +305,7 @@ fn sharing_preserves_exact_counts_and_native_equality_without_exposing_read_name
         serde_json::to_value(&shared).unwrap(),
         serde_json::to_value({
             let snapshot: &culprit_core::Snapshot = &shared;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             culprit_core::redact::redact_snapshot_in(
                 &culprit_core::ResolvedSnapshot::resolve(snapshot, &roster).unwrap(),
             )

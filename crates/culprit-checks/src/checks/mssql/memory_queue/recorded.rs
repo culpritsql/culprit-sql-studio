@@ -1,6 +1,6 @@
 //! A recorded native queue point is independent of the scan's unclocked aggregate signals.
 use super::*;
-use crate::support::request_memory::{Participant, qualified_participants};
+use crate::support::request_memory::{Participant, qualified_participants_in};
 use culprit_core::{Actionability, MemoryParticipantMechanism, SourceState, WorkloadDependency, telemetry::*};
 
 const MAX_AFFECTED_REQUESTS: usize = 3;
@@ -18,7 +18,7 @@ pub(super) struct RecordedQueue<'s> {
     key: String,
 }
 
-pub(super) fn decide(snapshot: &Snapshot) -> Option<RecordedQueue<'_>> {
+pub(super) fn decide(snapshot: &Snapshot, access: culprit_core::EngineAccess) -> Option<RecordedQueue<'_>> {
     let captured = snapshot.pressure.as_ref()?.request_memory.as_ref()?;
     let database = captured.context.target.database()?;
     if !captured.is_valid()
@@ -33,7 +33,7 @@ pub(super) fn decide(snapshot: &Snapshot) -> Option<RecordedQueue<'_>> {
         return None;
     }
     let observations: Vec<_> = captured.observations.iter().collect();
-    let mut participants = qualified_participants(&captured.context, &observations, Some(source)).ok()?;
+    let mut participants = qualified_participants_in(&captured.context, &observations, Some(source), access).ok()?;
     participants.sort_by(|left, right| left.key().cmp(right.key()));
     let waiting: Vec<_> = participants
         .iter()

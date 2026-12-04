@@ -16,7 +16,7 @@ fn read() -> StorageRead {
     space.reuse_wait = Some("ACTIVE_TRANSACTION".into());
     space.parts.clear();
     let owner = SharedResourceIdentity {
-        engine: culprit_core::Engine::Mssql,
+        engine: culprit_core::engine_ids::MSSQL,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("original-native-machine"),
         native: NativeIdentity::new("original-native-instance"),

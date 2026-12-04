@@ -1,6 +1,6 @@
 //! Current execution reservations identify participants, never the statement that acquired them or a causal owner.
 use crate::support::request_memory::{
-    AdmissionShortfall, Participant, has_shared_admission_scope, qualified_participants, qualified_participants_in,
+    AdmissionShortfall, Participant, has_shared_admission_scope, qualified_participants_in,
 };
 use crate::views::memory_participants;
 use culprit_core::{
@@ -23,16 +23,6 @@ pub struct RequestMemoryEvidence<'a> {
 
 /// Scan and archived evidence use the same bounded native observations. Unknown request ownership remains unknown;
 /// reserved, used and peak memory are never interchangeable or summed into an inferred database demand.
-pub fn explain(
-    evidence: RequestMemoryEvidence<'_>,
-    source: Option<&SourceOutcome>,
-) -> Result<MemoryParticipantsReport> {
-    let id = evidence.context.target.engine();
-    let cases = qualified_participants(evidence.context, evidence.observations, source)?;
-    let owner = culprit_core::builtin_roster().require(&id)?;
-    Ok(render_report(evidence, source, owner.grammar(), cases))
-}
-
 pub fn explain_in(
     evidence: RequestMemoryEvidence<'_>,
     source: Option<&SourceOutcome>,

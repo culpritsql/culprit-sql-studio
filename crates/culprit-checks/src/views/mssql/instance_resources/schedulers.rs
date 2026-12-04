@@ -1,6 +1,6 @@
 //! Per-scheduler context is independent of the aggregate resource point and identifies no database cause.
 use culprit_core::{
-    Engine, ResetMarker, Result, SchedulerEntry, SchedulerField, SchedulerFieldAvailability, SchedulerReport,
+    ResetMarker, Result, SchedulerEntry, SchedulerField, SchedulerFieldAvailability, SchedulerReport,
     SchedulerUnqualifiedValue, Snapshot, SourceState, format, locate_error, t, telemetry::*,
 };
 use std::collections::BTreeSet;
@@ -73,7 +73,7 @@ pub(super) fn explain_snapshot(snapshot: &Snapshot) -> Result<Option<SchedulerRe
     if samples.is_empty() && source.is_none() {
         return Ok(None);
     }
-    if snapshot.server.engine != Engine::Mssql {
+    if snapshot.server.engine != culprit_core::engine_ids::MSSQL {
         return Err(locate_error!(invalid()));
     }
     if !super::super::source_coverage::consistent_source(
@@ -96,7 +96,7 @@ pub(super) fn explain_snapshot(snapshot: &Snapshot) -> Result<Option<SchedulerRe
 fn valid_owner(context: &NativeReadContext) -> bool {
     context.is_valid()
         && matches!(&context.target, CollectionTarget::Shared(resource)
-        if resource.engine == Engine::Mssql && resource.kind == SharedResourceKind::Instance)
+        if resource.engine == culprit_core::engine_ids::MSSQL && resource.kind == SharedResourceKind::Instance)
 }
 fn render(samples: &[&NativeCounterSet], state: SourceState) -> Result<SchedulerReport> {
     if samples.len() > MAX_MSSQL_SCHEDULERS {

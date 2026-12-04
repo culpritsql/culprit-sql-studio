@@ -2,7 +2,7 @@ use super::*;
 
 #[tokio::test]
 async fn cached_grant_facts_use_the_shared_payload_inventory_decoder_and_original_native_receipts() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let catalog = LogicalCatalog::new().unwrap();
     for (_, source, records) in test_support::statement_grant_evidence_cases() {
         let recovery =
@@ -42,7 +42,7 @@ async fn cached_grant_facts_use_the_shared_payload_inventory_decoder_and_origina
 
 #[tokio::test]
 async fn cached_grant_text_is_redacted_at_export_and_utf8_previews_cannot_masquerade_as_complete_native_sql() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let catalog = LogicalCatalog::new().unwrap();
     let (source, mut records) = test_support::statement_grant_evidence(test_support::StatementGrantCase::Complete);
     let TelemetryRecord::Operational(observation) = &mut records[0] else { panic!() };

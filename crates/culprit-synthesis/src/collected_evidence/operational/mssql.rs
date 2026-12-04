@@ -60,7 +60,7 @@ pub(super) fn populate_backup_history(
 }
 
 pub(super) fn apply_cleanup_facts(observations: &[culprit_core::Observation], snapshot: &mut Snapshot) {
-    if snapshot.server.engine != culprit_core::Engine::Mssql {
+    if snapshot.server.engine != culprit_core::engine_ids::MSSQL {
         return;
     }
     let version_store_bytes = observations.iter().find_map(|row| match &row.body {
@@ -191,13 +191,13 @@ fn populate_wait_counters(
         rows.push(obs.clone());
     }
     let read = WaitCounterSnapshot::from_source(original.source(), rows, original.is_read_complete())?;
-    if !read.is_valid_for(snapshot.server.engine) {
+    if !read.is_valid_for(snapshot.server.engine.clone()) {
         return Err(locate_error!(invalid()));
     }
     for coverage in &read.sources {
         set_source_state(snapshot, &coverage.source, coverage.state, original.is_read_complete());
     }
-    let native = culprit_core::native_spec(engine.id());
+    let native = culprit_core::native_spec(engine);
     let mut waits = Vec::new();
     for obs in &read.observations {
         if obs.scope != MeasurementScope::Database || obs.wait_type.starts_with("SLEEP_") {

@@ -3,7 +3,7 @@ use super::*;
 use culprit_core::telemetry::MssqlDataset;
 
 pub fn compiler_admission_investigation_fixture() -> InvestigationFixture {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let mut fixture = request_memory_investigation_fixture();
     let TelemetryRecord::Activity(mut original) = fixture.baseline_record.record.clone() else {
         panic!("activity fixture")

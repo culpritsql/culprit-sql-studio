@@ -28,9 +28,9 @@ fn ten_hours(mut s: Snapshot) -> Snapshot {
 fn run(check: &str, s: &Snapshot) -> Vec<Finding> {
     {
         let snapshot: &culprit_core::Snapshot = s;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
-        culprit_checks::all().into_iter().find(|c| { let roster = culprit_core::builtin_roster(); c.info_in(culprit_core::CheckEngines::Admitted(&roster)) }.id == check).expect("a check").run_in(snapshot, culprit_core::EngineAccess::admitted(owner), culprit_core::CheckEngines::Admitted(&roster).plans())
+        culprit_checks::all().into_iter().find(|c| { let roster = culprit_portable_roster::builtin_roster(); c.info_in(culprit_core::CheckEngines::Admitted(&roster)) }.id == check).expect("a check").run_in(snapshot, culprit_core::EngineAccess::admitted(owner), culprit_core::CheckEngines::Admitted(&roster).plans())
     }
 }
 
@@ -147,7 +147,7 @@ fn scan_node(q: &mut QueryStat) -> Option<&mut PlanNode> {
 #[test]
 fn every_index_check_describes_itself() {
     let infos: Vec<String> = {
-        let roster = culprit_core::builtin_roster();
+        let roster = culprit_portable_roster::builtin_roster();
         culprit_checks::all()
             .into_iter()
             .map(|check| check.info_in(culprit_core::CheckEngines::Admitted(&roster)))
@@ -1239,28 +1239,32 @@ verify: Re-scan after representative runs and compare reads and time per run wit
 // YSQL: a new ordered index may start on one tablet.
 #[test]
 fn a_scan_on_yugabyte() {
-    use culprit_core::{CheckEngines, DatabaseIdentity, Engine, EngineAccess, EngineRefusal, ResolvedSnapshot, Roster};
+    use culprit_core::{CheckEngines, DatabaseIdentity, EngineAccess, EngineRefusal, ResolvedSnapshot};
     use culprit_plans::admission::{BUILTIN_PLAN_FORMATS, PlanRoster};
 
     let mut relabelled = snapshot("postgres-demo.json");
-    relabelled.server.engine = Engine::Yugabyte;
-    let mixed = Roster::new([Engine::Postgres, Engine::Yugabyte]).unwrap();
+    relabelled.server.engine = culprit_core::engine_ids::YUGABYTE;
+    let mixed = culprit_portable_roster::builtin_subset(&[
+        culprit_core::engine_ids::POSTGRES,
+        culprit_core::engine_ids::YUGABYTE,
+    ])
+    .unwrap();
     assert_eq!(ResolvedSnapshot::resolve(&relabelled, &mixed).err(), Some(EngineRefusal::InvalidSource));
     relabelled.bind_identity(DatabaseIdentity::server(
-        Engine::Yugabyte,
+        culprit_core::engine_ids::YUGABYTE,
         &relabelled.server.database,
         "fixture.invalid",
         5433,
         None,
     ));
-    let roster = Roster::new([Engine::Yugabyte]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::YUGABYTE]).unwrap();
     assert_eq!(
         ResolvedSnapshot::resolve(&relabelled, &roster).err(),
         Some(EngineRefusal::UnknownEngine { tag: "postgres".into() }),
     );
 
     let mut s = snapshot("yugabyte-demo.json");
-    let owner = roster.require(&Engine::Yugabyte).unwrap();
+    let owner = roster.require(&culprit_core::engine_ids::YUGABYTE).unwrap();
     // Keep the earlier wording's measured share and catalog size in a synthetic YSQL scan.
     // No PostgreSQL payload supplies the plan or the retained workload.
     let order_table = s.tables.iter_mut().find(|table| table.schema == "public" && table.name == "orders").unwrap();
@@ -1291,7 +1295,7 @@ fn a_scan_on_yugabyte() {
             |_, _| {},
         )
         .unwrap();
-    assert_eq!(plan.engine, Engine::Yugabyte);
+    assert_eq!(plan.engine, culprit_core::engine_ids::YUGABYTE);
     query.plan = Some(plan);
     workload.queries = vec![query];
     let admitted = ResolvedSnapshot::resolve(&s, &roster).unwrap();
@@ -1710,7 +1714,7 @@ verify: Re-scan after migrating shop.ticket_events.event_guid to `uniqueidentifi
     );
     let natively = [
         (
-            culprit_core::Engine::Postgres,
+            culprit_core::engine_ids::POSTGRES,
             r#"unindexed-fk:uuid-text:shop.ticket_events(event_guid) · Low · High · OptionalImprovement
 title: ticket_events.event_guid stores UUIDs as char(36) instead of uuid (800K rows)
 summary: Indexed column shop.ticket_events.event_guid (800K rows) is declared as `char(36)`. Storing 36-character hex-plus-hyphen UUID strings uses more than twice the key space of PostgreSQL's native 16-byte `uuid` type, enlarging every B-tree index and foreign-key reference on it and reducing buffer-pool density.
@@ -1723,7 +1727,7 @@ cost: Changing an indexed column's type rewrites the table and its indexes.
 verify: Re-scan after migrating shop.ticket_events.event_guid to `uuid`: the column type is `uuid` and index size drops."#,
         ),
         (
-            culprit_core::Engine::Yugabyte,
+            culprit_core::engine_ids::YUGABYTE,
             r#"unindexed-fk:uuid-text:shop.ticket_events(event_guid) · Low · High · OptionalImprovement
 title: ticket_events.event_guid stores UUIDs as char(36) instead of uuid (800K rows)
 summary: Indexed column shop.ticket_events.event_guid (800K rows) is declared as `char(36)`. Storing 36-character hex-plus-hyphen UUID strings uses more than twice the key space of YSQL's native 16-byte `uuid` type, enlarging every B-tree index and foreign-key reference on it and reducing buffer-pool density.
@@ -1736,7 +1740,7 @@ cost: Changing an indexed column's type rewrites the table and its indexes.
 verify: Re-scan after migrating shop.ticket_events.event_guid to `uuid`: the column type is `uuid` and index size drops."#,
         ),
         (
-            culprit_core::Engine::Mysql,
+            culprit_core::engine_ids::MYSQL,
             r#"unindexed-fk:uuid-text:shop.ticket_events(event_guid) · Low · High · OptionalImprovement
 title: ticket_events.event_guid stores UUIDs as char(36) instead of binary(16) (800K rows)
 summary: Indexed column shop.ticket_events.event_guid (800K rows) is declared as `char(36)`. Storing 36-character hex-plus-hyphen UUID strings uses more than twice the key space of MySQL's 16-byte `binary(16)` (with `UUID_TO_BIN` / `BIN_TO_UUID`), enlarging every B-tree index and foreign-key reference on it and reducing buffer-pool density.
@@ -1750,10 +1754,10 @@ verify: Re-scan after migrating shop.ticket_events.event_guid to `binary(16)`: t
         ),
     ];
     for (engine, expected) in natively {
-        s.server.engine = engine;
+        s.server.engine = engine.clone();
         // YSQL's indexes say how DocDB shards them, or nothing is judged.
         for i in &mut s.indexes {
-            i.docdb = (engine == culprit_core::Engine::Yugabyte)
+            i.docdb = (engine == culprit_core::engine_ids::YUGABYTE)
                 .then(|| culprit_core::signals::DocdbIndex { hash_columns: Vec::new(), tablets: Some(1) });
         }
         pin("unindexed-fk", &s, "unindexed-fk:uuid-text:shop.ticket_events(event_guid)", expected);

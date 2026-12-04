@@ -26,7 +26,7 @@ fn read() -> MysqlEventsSnapshot {
     MysqlEventsSnapshot {
         context: NativeReadContext {
             target: culprit_core::DatabaseIdentity::server(
-                culprit_core::Engine::Mysql,
+                culprit_core::engine_ids::MYSQL,
                 "shop",
                 "fixture.invalid",
                 3306,
@@ -35,7 +35,7 @@ fn read() -> MysqlEventsSnapshot {
             .into(),
             partition: SourcePartition::InstanceLocal {
                 member: Some(SharedResourceIdentity {
-                    engine: culprit_core::Engine::Mysql,
+                    engine: culprit_core::engine_ids::MYSQL,
                     kind: SharedResourceKind::Instance,
                     namespace: NativeIdentity::new("mysql-server")
                         .qualified("server_uuid", "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"),
@@ -61,9 +61,13 @@ fn read() -> MysqlEventsSnapshot {
 }
 
 fn report(snapshot: MysqlEventsSnapshot) -> JobsReport {
-    crate::views::jobs::explain(&culprit_core::facts::EngineFact::Mysql(
-        culprit_core::facts::MysqlFact::ScheduledEvents { snapshot: Box::new(snapshot), read_complete: true },
-    ))
+    crate::views::jobs::explain(
+        &culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::ScheduledEvents {
+            snapshot: Box::new(snapshot),
+            read_complete: true,
+        }),
+        crate::test_access(&culprit_core::engine_ids::MYSQL),
+    )
     .unwrap()
 }
 
@@ -91,9 +95,13 @@ fn partial_visibility_and_missing_original_body_never_become_empty_success() {
     assert!(partial.limitations.contains(&t!("view.mysql_events.limit.visibility")));
     assert_eq!(partial.sources[0].state, SourceState::Partial);
     read.observations.clear();
-    let missing = crate::views::jobs::explain(&culprit_core::facts::EngineFact::Mysql(
-        culprit_core::facts::MysqlFact::ScheduledEvents { snapshot: Box::new(read), read_complete: false },
-    ))
+    let missing = crate::views::jobs::explain(
+        &culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::ScheduledEvents {
+            snapshot: Box::new(read),
+            read_complete: false,
+        }),
+        crate::test_access(&culprit_core::engine_ids::MYSQL),
+    )
     .unwrap();
     assert_eq!(missing.native_rows, 1);
     assert_eq!(missing.observed_rows, 0);

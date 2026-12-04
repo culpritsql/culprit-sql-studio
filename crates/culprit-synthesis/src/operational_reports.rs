@@ -5,7 +5,11 @@ mod mysql;
 use culprit_checks::compilation::CompilationEvidence;
 use culprit_core::{locate_error, telemetry::*, *};
 
-pub fn explain(kind: LocalCaptureAnalysisKind, read: &CapturedOperationalRead) -> Result<LocalSnapshotReport> {
+pub fn explain(
+    kind: LocalCaptureAnalysisKind,
+    read: &CapturedOperationalRead,
+    owner: ResolvedEngine,
+) -> Result<LocalSnapshotReport> {
     if !read.is_valid() {
         return Err(locate_error!(invalid()));
     }
@@ -15,6 +19,8 @@ pub fn explain(kind: LocalCaptureAnalysisKind, read: &CapturedOperationalRead) -
         return Err(DeliveryProblem::UnsupportedSchema.error());
     }
     let context = read.context()?;
+    let access = EngineAccess::admitted(owner);
+    access.require_owner(source.target.engine())?;
     match kind {
         LocalCaptureAnalysisKind::ConnectionOutcomes => {
             let native = ConnectionOutcomeSnapshot::from_source(source, read.observations.clone())?;
@@ -29,16 +35,14 @@ pub fn explain(kind: LocalCaptureAnalysisKind, read: &CapturedOperationalRead) -
                 read.observations.clone(),
                 read.read_complete,
             )?;
-            Ok(LocalSnapshotReport::Jobs(Box::new(culprit_checks::jobs::explain(&native)?)))
+            Ok(LocalSnapshotReport::Jobs(Box::new(culprit_checks::jobs::explain(&native, access)?)))
         }
         LocalCaptureAnalysisKind::StatementWork => {
             let native = StatementCounterSnapshot::from_source(source, read.observations.clone())?;
-            let roster = builtin_roster();
-            let owner = roster.require(&source.target.engine())?;
             Ok(LocalSnapshotReport::StatementWork(Box::new(culprit_checks::statement_work::explain_in(
                 &native,
                 read.read_complete,
-                EngineAccess::admitted(owner),
+                access,
             )?)))
         }
         LocalCaptureAnalysisKind::CurrentRequestWork => current_request_work(read),
@@ -53,7 +57,7 @@ pub fn explain(kind: LocalCaptureAnalysisKind, read: &CapturedOperationalRead) -
         | LocalCaptureAnalysisKind::QueryWaitFragments
         | LocalCaptureAnalysisKind::SessionCensus
         | LocalCaptureAnalysisKind::Blocking => Err(DeliveryProblem::UnsupportedSchema.error()),
-        LocalCaptureAnalysisKind::Mssql(kind) => mssql::explain(kind, read, context),
+        LocalCaptureAnalysisKind::Mssql(kind) => mssql::explain(kind, read, context, access),
         LocalCaptureAnalysisKind::Mysql(kind) => mysql::explain(kind, read),
     }
 }

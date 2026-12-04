@@ -10,7 +10,7 @@ fn inspect(case: Case, complete: bool) -> BlockingReport {
             _ => panic!(),
         })
         .collect::<Vec<_>>();
-    explain(&source, &rows, complete).unwrap()
+    explain_in_roster(&source, &rows, complete, &culprit_portable_roster::builtin_roster()).unwrap()
 }
 #[test]
 fn same_object_native_tickets_remain_candidates_and_never_manufacture_a_pending_blocker_edge() {
@@ -95,7 +95,7 @@ fn a_candidate_cohort_cannot_be_laundered_into_the_existing_reachable_blocking_f
     assert!(
         {
             let source: &culprit_core::telemetry::CollectionDescription = &source;
-            let roster = culprit_core::Roster::new([source.target.engine()]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[source.target.engine()]).unwrap();
             let owner = roster.require(&source.target.engine()).unwrap();
             culprit_core::telemetry::ExportedRecord::new_in(source, &capture, records[0].clone(), owner)
         }

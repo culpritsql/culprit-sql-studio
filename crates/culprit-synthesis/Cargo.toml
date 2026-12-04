@@ -11,9 +11,10 @@ autotests = false
 doctest = false
 
 [features]
-test-support = ["culprit-evidence/test-support"]
+test-support = ["culprit-evidence/test-support", "dep:culprit-portable-roster"]
 
 [dependencies]
+culprit-portable-roster = { path = "../culprit-portable-roster", default-features = false, features = ["native-profile"], optional = true }
 culprit-core.workspace = true
 culprit-plans.workspace = true
 culprit-checks.workspace = true
@@ -23,5 +24,6 @@ serde.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
+culprit-portable-roster = { path = "../culprit-portable-roster", default-features = false, features = ["native-profile"] }
 culprit-evidence = { workspace = true, features = ["test-support"] }
 tokio = { workspace = true, features = ["macros", "rt"] }

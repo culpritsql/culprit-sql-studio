@@ -1,5 +1,5 @@
 use super::*;
-use culprit_core::{Engine, Snapshot, telemetry::*};
+use culprit_core::{Snapshot, telemetry::*};
 
 fn statistics() -> PageServerReadStatistics {
     PageServerReadStatistics {
@@ -22,7 +22,14 @@ struct Evidence {
 impl Evidence {
     fn new(count: usize) -> Self {
         let source = CollectionDescription {
-            target: culprit_core::DatabaseIdentity::server(Engine::Mssql, "app", "fixture.invalid", 1433, None).into(),
+            target: culprit_core::DatabaseIdentity::server(
+                culprit_core::engine_ids::MSSQL,
+                "app",
+                "fixture.invalid",
+                1433,
+                None,
+            )
+            .into(),
             partition: SourcePartition::Target,
             source: "original-query-store".into(),
             continuity: SourceContinuity::Unverified,
@@ -95,7 +102,7 @@ impl Evidence {
             .map(|runtime| {
                 let TelemetryRecord::QueryRuntime(runtime) = {
                     let source: &culprit_core::telemetry::CollectionDescription = &source;
-                    let roster = culprit_core::Roster::new([source.target.engine()]).unwrap();
+                    let roster = culprit_portable_roster::builtin_subset(&[source.target.engine()]).unwrap();
                     let owner = roster.require(&source.target.engine()).unwrap();
                     culprit_core::telemetry::ExportedRecord::new_in(
                         source,
@@ -125,7 +132,7 @@ impl Evidence {
             .map(|(index, row)| {
                 let exported = {
                     let source: &culprit_core::telemetry::CollectionDescription = &source;
-                    let roster = culprit_core::Roster::new([source.target.engine()]).unwrap();
+                    let roster = culprit_portable_roster::builtin_subset(&[source.target.engine()]).unwrap();
                     let owner = roster.require(&source.target.engine()).unwrap();
                     culprit_core::telemetry::ExportedRecord::new_in(
                         source,

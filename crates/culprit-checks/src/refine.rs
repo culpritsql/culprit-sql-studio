@@ -41,7 +41,7 @@ trait RefineFixture: Refine {
         snapshot: &Snapshot,
         findings: &mut Vec<Finding>,
     ) -> Vec<culprit_core::RefinementDecision> {
-        let roster = culprit_core::builtin_roster();
+        let roster = culprit_portable_roster::builtin_roster();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         self.refine_traced_in(
             snapshot,
@@ -420,7 +420,7 @@ mod tests {
     fn temporary_resource_totals_preserve_the_independent_large_result_finding() {
         let report = {
             let snapshot = fixture("postgres-demo.json");
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
@@ -451,7 +451,7 @@ mod tests {
         plan.root.facts.disk_usage_kb = Some(65_536.0);
         let native = {
             let snapshot: &culprit_core::Snapshot = &snapshot;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             culprit_core::Check::run_in(
                 &crate::queries::PlanWarningsCheck,
@@ -467,7 +467,7 @@ mod tests {
         assert_eq!(warning.queries[0].id, id);
         assert!(warning.queries[0].plan_node.is_some());
         let report = {
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };

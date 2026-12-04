@@ -1,7 +1,7 @@
 //! Native scalar inputs describe one shared population; they establish neither a recent rate nor a query cause.
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{
-    Engine, Error, Metric, PerformanceCounterPopulation, PerformanceCounterReport, Result, Snapshot, SourceOutcome,
+    Error, Metric, PerformanceCounterPopulation, PerformanceCounterReport, Result, Snapshot, SourceOutcome,
     SourceState, format, locate_error, t, telemetry::*,
 };
 use std::collections::BTreeSet;
@@ -31,27 +31,23 @@ pub enum PerformanceCounterEvidence<'a> {
         read_complete: bool,
     },
     Snapshot {
-        engine: Engine,
+        engine: culprit_core::ResolvedEngine,
         samples: &'a [&'a NativeCounterSet],
         source: Option<&'a SourceOutcome>,
     },
-}
-
-pub fn explain_snapshot(snapshot: &Snapshot) -> Result<Option<PerformanceCounterReport>> {
-    explain_snapshot_for(snapshot, snapshot.server.engine)
 }
 
 pub fn explain_snapshot_in(
     snapshot: &Snapshot,
     engine: culprit_core::EngineAccess,
 ) -> Result<Option<PerformanceCounterReport>> {
-    engine.require_owner(snapshot.server.engine)?;
-    explain_snapshot_for(snapshot, engine.id())
+    engine.require_owner(snapshot.server.engine.clone())?;
+    explain_snapshot_for(snapshot, engine.resolved().expect("counter access is admitted"))
 }
 
 pub(crate) fn explain_snapshot_for(
     snapshot: &Snapshot,
-    engine: culprit_core::EngineId,
+    engine: culprit_core::ResolvedEngine,
 ) -> Result<Option<PerformanceCounterReport>> {
     let profile = culprit_core::native_spec(engine).performance_counters();
     let samples =
@@ -62,19 +58,10 @@ pub(crate) fn explain_snapshot_for(
     if samples.is_empty() && source.is_none() {
         return Ok(None);
     }
-    explain(PerformanceCounterEvidence::Snapshot { engine, samples: &samples, source }).map(Some)
+    render(engine, &samples, source, None, PerformanceCounterPopulation::SharedServer).map(Some)
 }
 
 /// Both local originals and warehouse adapters supply the same original source and native rows.
-pub fn explain_source(
-    source: &CollectionDescription,
-    coverage: &StateSourceCoverage,
-    observations: &[&culprit_core::Observation],
-    read_complete: bool,
-) -> Result<PerformanceCounterReport> {
-    explain_source_with(source, coverage, observations, read_complete, None)
-}
-
 pub fn explain_source_in(
     source: &CollectionDescription,
     coverage: &StateSourceCoverage,
@@ -82,7 +69,7 @@ pub fn explain_source_in(
     read_complete: bool,
     engine: culprit_core::EngineAccess,
 ) -> Result<PerformanceCounterReport> {
-    explain_source_with(source, coverage, observations, read_complete, Some(engine))
+    explain_source_with(source, coverage, observations, read_complete, engine)
 }
 
 fn explain_source_with(
@@ -90,7 +77,7 @@ fn explain_source_with(
     coverage: &StateSourceCoverage,
     observations: &[&culprit_core::Observation],
     read_complete: bool,
-    engine: Option<culprit_core::EngineAccess>,
+    engine: culprit_core::EngineAccess,
 ) -> Result<PerformanceCounterReport> {
     let context = NativeReadContext::from_snapshot(source).map_err(|_| locate_error!(invalid()))?;
     let evidence = match source.observation.snapshot().ok_or_else(|| locate_error!(invalid()))?.dataset {
@@ -110,32 +97,26 @@ fn explain_source_with(
     explain_with(evidence, engine)
 }
 
-pub fn explain(evidence: PerformanceCounterEvidence<'_>) -> Result<PerformanceCounterReport> {
-    explain_with(evidence, None)
-}
-
 pub fn explain_in(
     evidence: PerformanceCounterEvidence<'_>,
     engine: culprit_core::EngineAccess,
 ) -> Result<PerformanceCounterReport> {
-    explain_with(evidence, Some(engine))
+    explain_with(evidence, engine)
 }
 
 fn explain_with(
     evidence: PerformanceCounterEvidence<'_>,
-    engine: Option<culprit_core::EngineAccess>,
+    engine: culprit_core::EngineAccess,
 ) -> Result<PerformanceCounterReport> {
     let owner = match &evidence {
         PerformanceCounterEvidence::Pool { source, .. } | PerformanceCounterEvidence::Database { source, .. } => {
             source.target.engine()
         }
         PerformanceCounterEvidence::Captured { context, .. } => context.target.engine(),
-        PerformanceCounterEvidence::Snapshot { engine, .. } => *engine,
+        PerformanceCounterEvidence::Snapshot { engine, .. } => engine.id(),
     };
-    if let Some(engine) = engine {
-        engine.require_owner(owner)?;
-    }
-    let id = engine.map_or(owner, culprit_core::EngineAccess::id);
+    engine.require_owner(owner)?;
+    let id = engine.resolved().expect("counter access is admitted");
     match evidence {
         PerformanceCounterEvidence::Pool { source, coverage, observations, read_complete } => {
             let Some(authority) = mssql_pool_current_authority(source)? else {
@@ -209,7 +190,7 @@ fn explain_with(
 
 fn captured(
     context: &NativeReadContext,
-    id: culprit_core::EngineId,
+    id: culprit_core::ResolvedEngine,
     coverage: &StateSourceCoverage,
     observations: &[&culprit_core::Observation],
     read_complete: bool,
@@ -274,7 +255,7 @@ fn captured(
 }
 
 fn render(
-    engine: Engine,
+    engine: culprit_core::ResolvedEngine,
     samples: &[&NativeCounterSet],
     source: Option<&SourceOutcome>,
     read_complete: Option<bool>,

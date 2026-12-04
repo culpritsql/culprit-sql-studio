@@ -1,6 +1,6 @@
 use super::*;
 use culprit_core::{
-    Engine, ErrorDetail,
+    ErrorDetail,
     telemetry::{
         CaptureIdentity, CollectionStop, DefinitionPayload, MAX_READ_TEMPLATES, PayloadUnavailable, REDACTION_VERSION,
         ReadQueryMetrics, ReadWorkMetrics, digest,
@@ -11,8 +11,8 @@ fn metric(seed: &str, elapsed: f64) -> ReadQueryMetrics {
     ReadQueryMetrics {
         template_id: digest(seed.as_bytes()),
         statement: {
-            let engine_id = Engine::Postgres;
-            let roster = culprit_core::Roster::new([engine_id]).unwrap();
+            let engine_id = culprit_core::engine_ids::POSTGRES;
+            let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
             let owner = roster.require(&engine_id).unwrap();
             culprit_core::telemetry::DefinitionPayload::sql_with_grammar(
                 "SELECT value FROM native_catalog WHERE id=9561",
@@ -33,7 +33,7 @@ fn metric(seed: &str, elapsed: f64) -> ReadQueryMetrics {
 fn evidence() -> SourceOverheadEvidence {
     SourceOverheadEvidence {
         capture: CaptureIdentity { observation_id: "capture".into(), revision: None },
-        engine: Some(Engine::Postgres),
+        engine: Some(culprit_core::engine_ids::POSTGRES),
         source: None,
         status: CollectionStatus::Complete,
         started_at: "2026-11-17T12:00:00.000000001Z".into(),
@@ -243,11 +243,17 @@ fn native_evidence() -> SourceOverheadEvidence {
     let mut input = evidence();
     input.engine = None;
     let context = NativeReadContext {
-        target: DatabaseIdentity::server(Engine::Mssql, "private-reader-db", "private-reader-host.invalid", 1433, None)
-            .into(),
+        target: DatabaseIdentity::server(
+            culprit_core::engine_ids::MSSQL,
+            "private-reader-db",
+            "private-reader-host.invalid",
+            1433,
+            None,
+        )
+        .into(),
         partition: SourcePartition::InstanceLocal {
             member: Some(SharedResourceIdentity {
-                engine: Engine::Mssql,
+                engine: culprit_core::engine_ids::MSSQL,
                 kind: SharedResourceKind::Instance,
                 namespace: NativeIdentity::new("private-reader-machine"),
                 native: NativeIdentity::new("private-reader-instance"),

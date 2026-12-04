@@ -26,7 +26,7 @@ fn point() -> MariadbGaleraPoint {
 }
 fn source() -> CollectionDescription {
     let instance = SharedResourceIdentity {
-        engine: culprit_core::Engine::Mysql,
+        engine: culprit_core::engine_ids::MYSQL,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("mariadb-server-uid"),
         native: NativeIdentity::new("iFL88RG7XPipmQ5HOnA9iLqJw6w="),

@@ -8,6 +8,7 @@ use std::collections::BTreeSet;
 pub(super) fn qualified(
     row: &TaskSpaceObservation,
     refused: &BTreeSet<NativeActivityIdentity>,
+    grammar: &culprit_core::dialect::GrammarProfile,
 ) -> Option<TaskSpaceCurrentRequest> {
     if row.request_context() != TaskRequestContext::CheckedAtBounds {
         return None;
@@ -24,9 +25,7 @@ pub(super) fn qualified(
             if row.statement_identity.as_ref() != Some(original) {
                 return None;
             }
-            let id = culprit_core::Engine::Mssql;
-            let roster = culprit_core::Roster::new([id]).ok()?;
-            DefinitionPayload::sql_with_grammar(text, roster.require(&id).ok()?.grammar())
+            DefinitionPayload::sql_with_grammar(text, grammar)
         }
         unavailable @ DefinitionPayload::Unavailable { .. } => unavailable.clone(),
     };

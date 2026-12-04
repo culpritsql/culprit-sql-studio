@@ -1,13 +1,13 @@
 //! Controlled native-shaped corpus shared by controller and canonical EOF consumer controls. No cost proof.
 use super::*;
 use crate::original_projection::OriginalProjection;
+use culprit_core::MeasurementScope;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::telemetry::MssqlQuestion;
-use culprit_core::{Engine, MeasurementScope};
 use std::collections::BTreeMap;
 
 pub fn worker_starvation_basis(shared: bool) -> (CollectionDescription, Vec<TelemetryRecord>) {
-    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
     // These are separate controlled native owners before any row/receipt is created. The generic Activity
     // corpus deliberately has unknown role/Target scope and cannot authorize a native source question.
     let mut source = if shared {
@@ -17,7 +17,7 @@ pub fn worker_starvation_basis(shared: bool) -> (CollectionDescription, Vec<Tele
     };
     let mut actor = activity_observation(DefinitionPayload::sql_with_grammar(
         "SELECT value FROM dbo.worker_victim WHERE id=4728",
-        roster.require(&Engine::Mssql).unwrap().grammar(),
+        roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
     ));
     actor.waiting_on_lock = None;
     actor.wait = Some(ActivityWait {
@@ -78,10 +78,10 @@ pub fn worker_starvation_basis(shared: bool) -> (CollectionDescription, Vec<Tele
     (source, vec![TelemetryRecord::Operational(row)])
 }
 fn actor(id: &str) -> MssqlWorkerRequest {
-    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
     let mut row = activity_observation(DefinitionPayload::sql_with_grammar(
         &format!("SELECT value FROM dbo.worker_context WHERE id={id}"),
-        roster.require(&Engine::Mssql).unwrap().grammar(),
+        roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
     ));
     row.key.session.id = id.into();
     row.key.session.generation = format!("native-login-{id}");
@@ -257,7 +257,7 @@ pub fn worker_starvation_result(
 }
 
 pub fn worker_starvation_evidence(shared: bool) -> (CollectionDescription, Vec<TelemetryRecord>) {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let (source, rows) = worker_starvation_basis(shared);
     let capture = CaptureIdentity {
         observation_id: "controlled-worker-native-basis".into(),
@@ -315,7 +315,7 @@ mod tests {
     use super::*;
     #[test]
     fn worker_basis_declares_its_actual_controlled_native_owner_before_canonical_receipts_and_refuses_unknowns() {
-        let roster = culprit_core::builtin_roster();
+        let roster = culprit_portable_roster::builtin_roster();
         for shared in [false, true] {
             let (source, rows) = worker_starvation_basis(shared);
             let context = SourceReadExecutionScope::context_from_source(&source).unwrap();

@@ -1,7 +1,7 @@
 //! Synthetic original cache-entry facts exercise transport fidelity; no production cost or ownership is inferred.
 use super::*;
 use culprit_core::telemetry::MssqlDataset;
-use culprit_core::{DatabaseIdentity, Engine, ErrorCode, ResetMarker, source_id};
+use culprit_core::{DatabaseIdentity, ErrorCode, ResetMarker, source_id};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StatementGrantCase {
@@ -32,7 +32,7 @@ pub fn statement_grant_evidence_cases() -> Vec<(StatementGrantCase, CollectionDe
 }
 
 pub fn statement_grant_evidence(case: StatementGrantCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
-    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
     let mut first = native_grant();
     let mut second = first.clone();
     second.context.identity.plan_handle = "0xAABB".into();
@@ -59,7 +59,10 @@ pub fn statement_grant_evidence(case: StatementGrantCase) -> (CollectionDescript
         assert!(text.encode_utf16().count() <= 1024, "within the native reader's statement prefix bound");
         assert!(text.len() > 1024, "the warehouse preview is bounded in UTF-8 bytes");
         first.context.source_text_bytes = Some((text.encode_utf16().count() * 2).to_string());
-        first.statement = DefinitionPayload::sql_with_grammar(&text, roster.require(&Engine::Mssql).unwrap().grammar());
+        first.statement = DefinitionPayload::sql_with_grammar(
+            &text,
+            roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
+        );
     }
     let records = if matches!(case, StatementGrantCase::Empty | StatementGrantCase::UnavailableSource) {
         Vec::new()
@@ -90,7 +93,7 @@ pub fn statement_grant_evidence(case: StatementGrantCase) -> (CollectionDescript
     };
     let source = CollectionDescription {
         target: CollectionTarget::Database(DatabaseIdentity::server(
-            Engine::Mssql,
+            culprit_core::engine_ids::MSSQL,
             "fixture",
             "fixture.invalid",
             1433,
@@ -98,7 +101,7 @@ pub fn statement_grant_evidence(case: StatementGrantCase) -> (CollectionDescript
         )),
         partition: SourcePartition::InstanceLocal {
             member: qualified.then(|| SharedResourceIdentity {
-                engine: Engine::Mssql,
+                engine: culprit_core::engine_ids::MSSQL,
                 kind: SharedResourceKind::Instance,
                 namespace: NativeIdentity::new("synthetic-instance-namespace"),
                 native: NativeIdentity::new("native-member-a"),
@@ -119,7 +122,7 @@ pub fn statement_grant_evidence(case: StatementGrantCase) -> (CollectionDescript
 }
 
 fn native_grant() -> StatementGrantStatistics {
-    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
     let text = "SELECT value FROM dbo.grant_input WHERE id=9264";
     StatementGrantStatistics {
         context: CachedStatementContext {
@@ -138,7 +141,10 @@ fn native_grant() -> StatementGrantStatistics {
             source_text_bytes: Some((text.encode_utf16().count() * 2).to_string()),
             source_text_complete: true,
         },
-        statement: DefinitionPayload::sql_with_grammar(text, roster.require(&Engine::Mssql).unwrap().grammar()),
+        statement: DefinitionPayload::sql_with_grammar(
+            text,
+            roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
+        ),
         available_columns: [
             "execution_count",
             "total_grant_kb",

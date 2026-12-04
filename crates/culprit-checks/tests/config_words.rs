@@ -215,7 +215,7 @@ verify: Re-scan once the change has taken effect: this finding is gone."#,
     let mut s = fixture("mssql-demo.json");
     {
         let server = &mut s.server;
-        let roster = culprit_core::Roster::new([server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[server.engine.clone()]).unwrap();
         let owner = roster.require(&server.engine).unwrap();
         server.set_platform_in(Some(Platform::AzureSqlDatabase), owner).unwrap()
     };
@@ -259,7 +259,7 @@ verify: Re-scan once the change has taken effect: this finding is gone."#,
     let mut s = fixture("mssql-demo.json");
     {
         let server = &mut s.server;
-        let roster = culprit_core::Roster::new([server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[server.engine.clone()]).unwrap();
         let owner = roster.require(&server.engine).unwrap();
         server.set_platform_in(Some(Platform::AmazonRds), owner).unwrap()
     };
@@ -269,7 +269,7 @@ verify: Re-scan once the change has taken effect: this finding is gone."#,
     all.extend(only(&s, "config:maxdop"));
     {
         let server = &mut s.server;
-        let roster = culprit_core::Roster::new([server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[server.engine.clone()]).unwrap();
         let owner = roster.require(&server.engine).unwrap();
         server.set_platform_in(None, owner).unwrap()
     };
@@ -658,7 +658,7 @@ verify: Re-scan once the change has taken effect: this finding is gone."#,
     // The same on a managed service.
     {
         let server = &mut s.server;
-        let roster = culprit_core::Roster::new([server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[server.engine.clone()]).unwrap();
         let owner = roster.require(&server.engine).unwrap();
         server.set_platform_in(Some(Platform::AzureDatabase), owner).unwrap()
     };
@@ -763,7 +763,7 @@ fn postgres_memory_settings_say_what_they_hold() {
     set(&mut s, "wal_buffers", "16MB");
     {
         let server = &mut s.server;
-        let roster = culprit_core::Roster::new([server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[server.engine.clone()]).unwrap();
         let owner = roster.require(&server.engine).unwrap();
         server.set_platform_in(Some(Platform::AmazonRds), owner).unwrap()
     };
@@ -1079,7 +1079,7 @@ fn buffer_pool(hit: f64, reads: Option<f64>, platform: Option<Platform>) -> Snap
     let mut s = fixture("mysql-demo.json");
     {
         let server = &mut s.server;
-        let roster = culprit_core::Roster::new([server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[server.engine.clone()]).unwrap();
         let owner = roster.require(&server.engine).unwrap();
         server.set_platform_in(platform, owner).unwrap()
     };
@@ -1132,7 +1132,7 @@ verify: Re-scan once the change has taken effect: this finding is gone."#,
     s.server.product = "MySQL".into();
     {
         let server = &mut s.server;
-        let roster = culprit_core::Roster::new([server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[server.engine.clone()]).unwrap();
         let owner = roster.require(&server.engine).unwrap();
         server.set_platform_in(Some(Platform::GoogleCloudSql), owner).unwrap()
     };
@@ -1199,14 +1199,14 @@ fn mysql_performance_schema_says_what_is_missing() {
     all.extend(only(&s, "config:performance_schema"));
     {
         let server = &mut s.server;
-        let roster = culprit_core::Roster::new([server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[server.engine.clone()]).unwrap();
         let owner = roster.require(&server.engine).unwrap();
         server.set_platform_in(Some(Platform::AmazonRds), owner).unwrap()
     };
     all.extend(only(&s, "config:performance_schema"));
     {
         let server = &mut s.server;
-        let roster = culprit_core::Roster::new([server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[server.engine.clone()]).unwrap();
         let owner = roster.require(&server.engine).unwrap();
         server.set_platform_in(None, owner).unwrap()
     };
@@ -1298,7 +1298,7 @@ fn mysql_digests_say_what_they_lose() {
     set(&mut s, "performance_schema_digests_size", "-1");
     {
         let server = &mut s.server;
-        let roster = culprit_core::Roster::new([server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[server.engine.clone()]).unwrap();
         let owner = roster.require(&server.engine).unwrap();
         server.set_platform_in(Some(Platform::AmazonRds), owner).unwrap()
     };

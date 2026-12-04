@@ -1,5 +1,5 @@
 use super::*;
-use culprit_core::{DatabaseIdentity, Engine, MeasurementScope, SourceState, telemetry::*};
+use culprit_core::{DatabaseIdentity, MeasurementScope, SourceState, telemetry::*};
 
 fn gateway(pool: &str, waiting: u64) -> culprit_core::Observation {
     let object = "sys.dm_exec_query_optimizer_memory_gateways";
@@ -81,7 +81,8 @@ fn raw_shared_counts_remain_exact_independent_gate_context_without_a_memory_tota
 fn an_exact_affected_request_is_retained_with_partial_source_coverage_and_never_assigned_a_pool() {
     let mut raw = snapshot();
     raw.context = Some(NativeReadContext {
-        target: DatabaseIdentity::server(Engine::Mssql, "app", "synthetic.invalid", 1433, None).into(),
+        target: DatabaseIdentity::server(culprit_core::engine_ids::MSSQL, "app", "synthetic.invalid", 1433, None)
+            .into(),
         partition: SourcePartition::InstanceLocal { member: None, epoch: None },
         observed_from: "2020-01-01T00:00:00Z".into(),
         observed_until: "2020-01-01T00:00:01Z".into(),

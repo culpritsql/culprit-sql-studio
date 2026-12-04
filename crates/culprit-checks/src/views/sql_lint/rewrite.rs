@@ -299,17 +299,17 @@ impl<'a> Cursor<'a> {
     fn create_index(&mut self) -> Option<Shape<'a>> {
         let online = self.profile.online_index_ddl();
         self.keyword("UNIQUE");
-        if online == OnlineIndexDdlKind::MssqlOnlineOn && !self.keyword("CLUSTERED") {
+        if online == OnlineIndexDdlKind::OnlineOn && !self.keyword("CLUSTERED") {
             self.keyword("NONCLUSTERED");
         }
         self.keyword("INDEX").then_some(())?;
         let index_keyword_end = self.pos;
-        if online == OnlineIndexDdlKind::PostgresConcurrently {
+        if online == OnlineIndexDdlKind::Concurrently {
             self.keywords(&["IF", "NOT", "EXISTS"]);
         }
         self.identifier_name()?;
         self.keyword("ON").then_some(())?;
-        if online == OnlineIndexDdlKind::PostgresConcurrently {
+        if online == OnlineIndexDdlKind::Concurrently {
             self.keyword("ONLY");
         }
         let table = self.name()?;
@@ -320,11 +320,11 @@ impl<'a> Cursor<'a> {
     fn drop_index(&mut self) -> Option<Shape<'a>> {
         self.keyword("INDEX").then_some(())?;
         match self.profile.online_index_ddl() {
-            OnlineIndexDdlKind::PostgresConcurrently => {
+            OnlineIndexDdlKind::Concurrently => {
                 self.keywords(&["IF", "EXISTS"]);
                 self.name().map(Shape::DropIndex)
             }
-            OnlineIndexDdlKind::MysqlInplaceLockNone => {
+            OnlineIndexDdlKind::InplaceLockNone => {
                 let token = self.identifier_name()?.text;
                 self.keyword("ON").then_some(())?;
                 let index = SourceName { text: token, schema: None, leaf: token };
@@ -378,7 +378,7 @@ impl<'a> Cursor<'a> {
             return Some(Shape::AddForeignKey { table, keys });
         }
 
-        if self.profile.online_index_ddl() != OnlineIndexDdlKind::MysqlInplaceLockNone {
+        if self.profile.online_index_ddl() != OnlineIndexDdlKind::InplaceLockNone {
             return None;
         }
         self.keyword("COLUMN");

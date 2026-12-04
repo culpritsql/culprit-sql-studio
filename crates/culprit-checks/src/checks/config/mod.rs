@@ -5,8 +5,8 @@ use crate::evidence::Requirement as Evidence;
 pub(crate) use crate::support::*;
 pub(crate) use culprit_core::waits::category_key;
 pub(crate) use culprit_core::{
-    Capability, Category, Check, CheckInfo, Confidence, Engine, EngineAccess, Finding, Fix, Metric, ServerInfo,
-    Severity, Snapshot, SubjectKind, Unit, format, t,
+    Capability, Category, Check, CheckInfo, Confidence, EngineAccess, Finding, Fix, Metric, ServerInfo, Severity,
+    Snapshot, SubjectKind, Unit, format, t,
 };
 
 #[cfg(test)]

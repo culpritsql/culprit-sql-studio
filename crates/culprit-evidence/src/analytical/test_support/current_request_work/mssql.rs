@@ -12,7 +12,7 @@ pub enum MssqlWorkCase {
     NegativeTime,
 }
 pub fn mssql_current_work_evidence(case: MssqlWorkCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let fixture = compiler_admission_investigation_fixture();
     let mut focus = fixture.intent.focus.activity_participant().unwrap().clone();
     focus.original.session_context = None;
@@ -26,7 +26,7 @@ pub fn mssql_current_work_evidence(case: MssqlWorkCase) -> (CollectionDescriptio
     focus.original.statement_identity = Some(focus.statement_identity.clone());
     focus.original.statement = DefinitionPayload::sql_with_grammar(
         "SELECT id FROM dbo.items WHERE secret='private-current-request-secret'",
-        roster.require(&Engine::Mssql).unwrap().grammar(),
+        roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
     );
     focus.original.database = Some(focus.target.database().unwrap().database.clone());
     focus.original.scope = ActivityScopeBasis::RequestDatabase;
@@ -84,7 +84,7 @@ pub fn mssql_current_work_evidence(case: MssqlWorkCase) -> (CollectionDescriptio
             context: Box::new(cache),
             plan: DefinitionPayload::plan_in(
                 r#"<ShowPlanXML><BatchSequence><Batch><Statements><StmtSimple StatementText="SELECT id FROM dbo.items WHERE secret='private-current-request-secret'" /></Statements></Batch></BatchSequence></ShowPlanXML>"#,
-                roster.require(&Engine::Mssql).unwrap().plan_policy(),
+                roster.require(&culprit_core::engine_ids::MSSQL).unwrap().plan_policy(),
             ),
         },
     };

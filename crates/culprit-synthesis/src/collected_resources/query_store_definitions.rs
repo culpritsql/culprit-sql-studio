@@ -29,7 +29,7 @@ impl<'a> QueryStoreDefinitionCapture<'a> {
 fn rows(capture: &EvidenceCapture) -> Result<Vec<QueryStoreDefinitionRecord<'_>>> {
     if capture.families() != [EvidenceFamily::QueryDefinitions]
         || capture.source().query_history().is_none()
-        || capture.source().target.engine() != Engine::Mssql
+        || capture.source().target.engine() != culprit_core::engine_ids::MSSQL
     {
         return Err(DeliveryProblem::UnsupportedSchema.error());
     }

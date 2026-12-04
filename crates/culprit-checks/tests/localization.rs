@@ -40,7 +40,7 @@ fn changing_language_preserves_rank_evidence_and_executable_actions_for_every_pr
         let snapshot: Snapshot = serde_json::from_value(value).unwrap();
         let en = i18n::scope("en", || {
             let snapshot = snapshot.clone();
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         });
@@ -48,7 +48,7 @@ fn changing_language_preserves_rank_evidence_and_executable_actions_for_every_pr
         for language in ["es", "fr", "de"] {
             let translated = i18n::scope(language, || {
                 let snapshot = snapshot.clone();
-                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
                 culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
             });

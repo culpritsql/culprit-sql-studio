@@ -1,7 +1,7 @@
 use super::*;
 use culprit_core::telemetry::MysqlDataset;
 use culprit_core::{
-    DistributionPopulation, Engine, MeasurementScope, ResetMarker, RuntimeDistribution, RuntimeDistributionOrigin,
+    DistributionPopulation, EngineId, MeasurementScope, ResetMarker, RuntimeDistribution, RuntimeDistributionOrigin,
     RuntimeDuration, RuntimeHistogramBucket, RuntimeQuantile,
 };
 
@@ -50,7 +50,7 @@ pub fn runtime_distribution_evidence_cases() -> Vec<(CollectionDescription, Vec<
     };
     vec![
         frame(
-            Engine::Mysql,
+            culprit_core::engine_ids::MYSQL,
             vec![point(summary, "2020-01-01T12:00:00.100000000Z"), point(histogram, "2020-01-01T12:00:00.200000000Z")],
             vec![
                 StateSourceCoverage::observed("native-summary".into(), 1, false),
@@ -58,7 +58,7 @@ pub fn runtime_distribution_evidence_cases() -> Vec<(CollectionDescription, Vec<
             ],
         ),
         frame(
-            Engine::Mysql,
+            culprit_core::engine_ids::MYSQL,
             vec![point(retained, "2020-01-01T12:00:00.300000000Z")],
             vec![
                 StateSourceCoverage::collected("retained-native-runs".into(), 1),
@@ -69,9 +69,13 @@ pub fn runtime_distribution_evidence_cases() -> Vec<(CollectionDescription, Vec<
                 ),
             ],
         ),
-        frame(Engine::Mysql, vec![], vec![StateSourceCoverage::collected("native-histogram".into(), 0)]),
         frame(
-            Engine::Mysql,
+            culprit_core::engine_ids::MYSQL,
+            vec![],
+            vec![StateSourceCoverage::collected("native-histogram".into(), 0)],
+        ),
+        frame(
+            culprit_core::engine_ids::MYSQL,
             vec![],
             vec![StateSourceCoverage::unavailable(
                 "native-histogram".into(),
@@ -99,7 +103,7 @@ fn point(distribution: RuntimeDistribution, observed_at: &str) -> TelemetryRecor
 }
 
 fn frame(
-    engine: Engine,
+    engine: EngineId,
     rows: Vec<TelemetryRecord>,
     sources: Vec<StateSourceCoverage>,
 ) -> (CollectionDescription, Vec<TelemetryRecord>) {
@@ -131,13 +135,13 @@ mod tests {
         assert_eq!(cases[1].1.len(), 1);
         assert!(cases[2].1.is_empty());
         let schema = digest(b"schema");
-        let mysql = culprit_core::Roster::new([Engine::Mysql]).unwrap();
-        let postgres = culprit_core::Roster::new([Engine::Postgres]).unwrap();
-        let full = culprit_core::builtin_roster();
+        let mysql = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MYSQL]).unwrap();
+        let postgres = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::POSTGRES]).unwrap();
+        let full = culprit_portable_roster::builtin_roster();
         for (source, records) in &cases[1..3] {
             let mut foreign = source.clone();
             let CollectionTarget::Database(database) = &mut foreign.target else { unreachable!() };
-            database.engine = Engine::Postgres;
+            database.engine = culprit_core::engine_ids::POSTGRES;
             for (owned, other) in [(&mysql, &postgres), (&full, &full)] {
                 Recovery::try_capture_in(
                     "fixture:distributions",
@@ -145,7 +149,7 @@ mod tests {
                     source.clone(),
                     records.clone(),
                     7,
-                    owned.require(&Engine::Mysql).unwrap(),
+                    owned.require(&culprit_core::engine_ids::MYSQL).unwrap(),
                 )
                 .unwrap();
                 let refusal = Recovery::try_capture_in(
@@ -154,7 +158,7 @@ mod tests {
                     foreign.clone(),
                     records.clone(),
                     7,
-                    other.require(&Engine::Postgres).unwrap(),
+                    other.require(&culprit_core::engine_ids::POSTGRES).unwrap(),
                 )
                 .err()
                 .expect("the MySQL dataset cannot belong to a PostgreSQL capture");

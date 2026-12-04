@@ -51,7 +51,7 @@ impl ScanGroup<'_> {
 pub(crate) fn filtered_scan(snapshot: &Snapshot) -> Vec<Finding> {
     {
         let snapshot: &culprit_core::Snapshot = snapshot;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
             &FilteredScanCheck,
@@ -65,7 +65,7 @@ pub(crate) fn filtered_scan(snapshot: &Snapshot) -> Vec<Finding> {
 /// Full scans of large tables that keep only rows matching a filter no index leads with, grouped by table and keys.
 #[cfg(test)]
 pub(crate) fn scan_groups(snapshot: &Snapshot) -> Vec<ScanGroup<'_>> {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let access = culprit_core::EngineAccess::admitted(roster.require(&snapshot.server.engine).unwrap());
     scan_groups_in(snapshot, access, Some(culprit_core::CheckEngines::Admitted(&roster).plans()))
 }
@@ -80,7 +80,7 @@ pub(crate) fn scan_groups_in<'s>(
 
 fn scan_groups_for<'s>(
     snapshot: &'s Snapshot,
-    id: Engine,
+    id: EngineId,
     profile: &culprit_core::Profile,
     queries: impl Iterator<Item = &'s QueryStat>,
     plans: Option<culprit_core::CheckPlans<'_>>,
@@ -92,7 +92,7 @@ fn scan_groups_for<'s>(
             continue;
         }
         for node in plan.nodes() {
-            if culprit_plans::insights::original_indexed_view_input(plan.engine, node) {
+            if culprit_plans::insights::original_indexed_view_input(plan.engine.clone(), node) {
                 continue;
             }
             if !matches!(node.kind, culprit_core::NodeKind::Scan | culprit_core::NodeKind::Seek) {
@@ -643,7 +643,7 @@ fn filtered_scan_finding(snapshot: &Snapshot, s: FilteredScan<'_>) -> Finding {
         f.caveats.push(large.note(&g.schema, &g.table));
     }
     f.fix = Some(match s.disabled {
-        Some(i) => widen_fix_in(snapshot, s.access.id(), i, &s.include),
+        Some(i) => widen_fix_in(snapshot, s.access, i, &s.include),
         None => new_index_fix_in(
             snapshot,
             s.access,

@@ -7,7 +7,7 @@ pub fn session_memory_evidence_cases() -> Vec<(CollectionDescription, Vec<Teleme
     let (mut manifest, _) = fixture();
     let source_id = culprit_core::source_id::SESSION_MEMORY;
     manifest.source.target = CollectionTarget::Shared(SharedResourceIdentity {
-        engine: culprit_core::Engine::Mysql,
+        engine: culprit_core::engine_ids::MYSQL,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("native-mysql-instance").qualified("network", "fixture-network"),
         native: NativeIdentity::new("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"),

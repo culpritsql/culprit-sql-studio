@@ -26,19 +26,24 @@ pub fn explain(
     observations: &[&PageWaitObservation],
     source: Option<&SourceOutcome>,
     activity: Option<PageWaitActivityEvidence<'_>>,
+    engine: culprit_core::EngineAccess,
 ) -> Result<PageWaitReport> {
     if let Some(activity) = activity {
         activity.validate()?;
+        engine.require_owner(activity.frame().source().target.engine())?;
     }
     let cases = validate(observations, source)?;
-    let recorded_incident = activity.map(recorded_incident).transpose()?.flatten();
+    let recorded_incident =
+        activity.map(|activity| recorded_incident(activity, engine.grammar())).transpose()?.flatten();
     let refused_generations = if matches!(activity, Some(PageWaitActivityEvidence::Tasks { .. })) {
         ActivityEvidence::observed_session_generation_refusals(observations.iter().map(|page| &page.request))?
     } else {
         BTreeSet::new()
     };
-    let entries =
-        cases.into_iter().map(|case| render(case, activity, &refused_generations)).collect::<Result<Vec<_>>>()?;
+    let entries = cases
+        .into_iter()
+        .map(|case| render(case, activity, &refused_generations, engine.grammar()))
+        .collect::<Result<Vec<_>>>()?;
     Ok(PageWaitReport {
         source_state: source.map(|source| source.state),
         source_reason: source.and_then(|source| source.reason_text().map(str::to_owned)),
@@ -58,7 +63,10 @@ pub fn explain(
     })
 }
 
-fn recorded_incident(activity: PageWaitActivityEvidence<'_>) -> Result<Option<PageWaitRecordedIncident>> {
+fn recorded_incident(
+    activity: PageWaitActivityEvidence<'_>,
+    grammar: &culprit_core::dialect::GrammarProfile,
+) -> Result<Option<PageWaitRecordedIncident>> {
     let PageWaitActivityEvidence::Focused { source, .. } = activity else { return Ok(None) };
     let SourceObservation::Snapshot {
         header: None,
@@ -74,7 +82,7 @@ fn recorded_incident(activity: PageWaitActivityEvidence<'_>) -> Result<Option<Pa
     };
     let Some(row) = activity.recorded_original()? else { return Ok(None) };
     let PageWaitRecordedRequest { original, observed_at, request, sql, client } =
-        recorded_request(activity.frame(), row)?;
+        recorded_request(activity.frame(), row, grammar)?;
     Ok(Some(PageWaitRecordedIncident {
         original,
         observed_at,
@@ -85,15 +93,15 @@ fn recorded_incident(activity: PageWaitActivityEvidence<'_>) -> Result<Option<Pa
     }))
 }
 
-fn recorded_request(frame: &ActivityFrameEvidence<'_>, row: ActivityFrameRow<'_>) -> Result<PageWaitRecordedRequest> {
+fn recorded_request(
+    frame: &ActivityFrameEvidence<'_>,
+    row: ActivityFrameRow<'_>,
+    grammar: &culprit_core::dialect::GrammarProfile,
+) -> Result<PageWaitRecordedRequest> {
     // The evidence owner selected this actual canonical row. Neither a focus copy nor a later requester lends SQL.
     let original = row.reference.ok_or_else(|| locate_error!(invalid()))?.clone();
     let sql = match &row.observation.statement {
-        DefinitionPayload::Available { text, .. } => {
-            let id = frame.source().target.engine();
-            let roster = culprit_core::builtin_roster();
-            DefinitionPayload::sql_with_grammar(text, roster.require(&id)?.grammar())
-        }
+        DefinitionPayload::Available { text, .. } => DefinitionPayload::sql_with_grammar(text, grammar),
         unavailable @ DefinitionPayload::Unavailable { .. } => unavailable.clone(),
     };
     Ok(PageWaitRecordedRequest {
@@ -220,6 +228,7 @@ fn render(
     case: ObservedPage<'_>,
     activity: Option<PageWaitActivityEvidence<'_>>,
     refused_generations: &BTreeSet<NativeActivityIdentity>,
+    grammar: &culprit_core::dialect::GrammarProfile,
 ) -> Result<PageWaitExplanation> {
     let observation = case.observation;
     let (title, base) = match (case.wait, observation.task_wait.is_some()) {
@@ -293,7 +302,7 @@ fn render(
             .map(|activity| {
                 activity
                     .recorded_task_request(observation)?
-                    .map(|row| recorded_request(activity.frame(), row))
+                    .map(|row| recorded_request(activity.frame(), row, grammar))
                     .transpose()
             })
             .transpose()?

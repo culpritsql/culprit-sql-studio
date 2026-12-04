@@ -1,9 +1,9 @@
 use crate::checks::maintenance::{Stale, stale_stats};
-use culprit_core::{Engine, Snapshot};
+use culprit_core::{EngineId, Snapshot};
 
 /// Whether the database says AUTO_UPDATE_STATISTICS is off (unknown counts as on, SQL Server's default).
-pub(crate) fn auto_update_enabled(snapshot: &Snapshot, engine: Engine) -> bool {
-    engine == Engine::Mssql
+pub(crate) fn auto_update_enabled(snapshot: &Snapshot, engine: EngineId) -> bool {
+    engine == culprit_core::engine_ids::MSSQL
         && !snapshot
             .setting("is_auto_update_stats_on")
             .is_some_and(|s| matches!(s.value.trim(), "0" | "false" | "False"))
@@ -18,8 +18,8 @@ pub(crate) fn update_threshold(snapshot: &Snapshot, rows: f64) -> f64 {
 }
 
 /// SQL Server statistics past SQL Server's own update threshold, and changed by a fifth of the table.
-pub(crate) fn stale_tables(snapshot: &Snapshot, engine: Engine) -> Vec<Stale> {
-    if engine != Engine::Mssql {
+pub(crate) fn stale_tables(snapshot: &Snapshot, engine: EngineId) -> Vec<Stale> {
+    if engine != culprit_core::engine_ids::MSSQL {
         return Vec::new();
     }
     let mut out: Vec<Stale> = Vec::new();

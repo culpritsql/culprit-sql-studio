@@ -1,10 +1,10 @@
 use super::*;
-use culprit_core::{Engine, MeasurementScope};
+use culprit_core::MeasurementScope;
 use std::collections::BTreeMap;
 
 fn context() -> NativeReadContext {
     let owner = SharedResourceIdentity {
-        engine: Engine::Mssql,
+        engine: culprit_core::engine_ids::MSSQL,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("native-machine"),
         native: NativeIdentity::new("native-instance"),
@@ -293,8 +293,14 @@ fn database_routes_foreign_members_and_unknown_epochs_cannot_acquire_shared_temp
         let mut context = context();
         match missing {
             "target" => {
-                context.target =
-                    culprit_core::DatabaseIdentity::server(Engine::Mssql, "tempdb", "native.invalid", 1433, None).into()
+                context.target = culprit_core::DatabaseIdentity::server(
+                    culprit_core::engine_ids::MSSQL,
+                    "tempdb",
+                    "native.invalid",
+                    1433,
+                    None,
+                )
+                .into()
             }
             "member" => {
                 context.partition =
@@ -309,7 +315,7 @@ fn database_routes_foreign_members_and_unknown_epochs_cannot_acquire_shared_temp
             }
             "engine" => {
                 let CollectionTarget::Shared(owner) = &mut context.target else { panic!() };
-                owner.engine = Engine::Mysql;
+                owner.engine = culprit_core::engine_ids::MYSQL;
             }
             _ => unreachable!(),
         }

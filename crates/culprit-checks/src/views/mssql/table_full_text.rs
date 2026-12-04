@@ -1,6 +1,6 @@
 //! One catalog explanation serves scan tables and original retained table rows. It never diagnoses search health.
 use culprit_core::{
-    Engine, Metric, Result, Snapshot, SourceOutcome, SourceState, TableFullTextEntry, TableFullTextReport, TableStat,
+    EngineId, Metric, Result, Snapshot, SourceOutcome, SourceState, TableFullTextEntry, TableFullTextReport, TableStat,
     format, locate_error, source_id, t, telemetry::*,
 };
 
@@ -9,7 +9,7 @@ pub fn explain_snapshot(snapshot: &Snapshot) -> Result<Option<TableFullTextRepor
     let entries = snapshot
         .tables
         .iter()
-        .filter_map(|table| qualified_table(snapshot.server.engine, source, table).transpose())
+        .filter_map(|table| qualified_table(snapshot.server.engine.clone(), source, table).transpose())
         .collect::<Result<Vec<_>>>()?;
     if entries.is_empty() {
         return Ok(None);
@@ -20,17 +20,19 @@ pub fn explain_snapshot(snapshot: &Snapshot) -> Result<Option<TableFullTextRepor
 /// The source's original qualification accompanies one already selected table; labels never join captures.
 pub fn explain_table(snapshot: &Snapshot, table: &TableStat) -> Result<Option<TableFullTextReport>> {
     let source = snapshot.sources.iter().find(|source| source.source == source_id::TABLES);
-    let Some(entry) = qualified_table(snapshot.server.engine, source, table)? else { return Ok(None) };
+    let Some(entry) = qualified_table(snapshot.server.engine.clone(), source, table)? else { return Ok(None) };
     Ok(Some(report(vec![entry], source, None)))
 }
 
 fn qualified_table(
-    engine: Engine,
+    engine: EngineId,
     source: Option<&SourceOutcome>,
     table: &TableStat,
 ) -> Result<Option<TableFullTextEntry>> {
     let Some(state) = table.mssql.as_ref().and_then(|m| m.full_text.as_ref()) else { return Ok(None) };
-    if engine != Engine::Mssql || !super::source_coverage::consistent_source(source, [source_id::TABLES]) {
+    if engine != culprit_core::engine_ids::MSSQL
+        || !super::source_coverage::consistent_source(source, [source_id::TABLES])
+    {
         return Err(locate_error!(invalid()));
     }
     entry(&table.schema, &table.name, None, state).map(Some)

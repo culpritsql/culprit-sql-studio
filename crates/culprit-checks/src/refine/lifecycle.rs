@@ -482,8 +482,8 @@ mod tests {
             &s,
             &findings,
             || {
-                let engine_id = s.server.engine;
-                let roster = culprit_core::Roster::new([engine_id]).unwrap();
+                let engine_id = s.server.engine.clone();
+                let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
                 let owner = roster.require(&engine_id).unwrap();
                 owner.spec()
             },
@@ -518,8 +518,8 @@ mod tests {
                 &s,
                 &[f.clone()],
                 || {
-                    let engine_id = s.server.engine;
-                    let roster = culprit_core::Roster::new([engine_id]).unwrap();
+                    let engine_id = s.server.engine.clone();
+                    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
                     let owner = roster.require(&engine_id).unwrap();
                     owner.spec()
                 },
@@ -538,8 +538,8 @@ mod tests {
                     &s,
                     &[rewritten],
                     || {
-                        let engine_id = s.server.engine;
-                        let roster = culprit_core::Roster::new([engine_id]).unwrap();
+                        let engine_id = s.server.engine.clone();
+                        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
                         let owner = roster.require(&engine_id).unwrap();
                         owner.spec()
                     },
@@ -641,8 +641,8 @@ mod tests {
                 &s,
                 &findings,
                 || {
-                    let engine_id = s.server.engine;
-                    let roster = culprit_core::Roster::new([engine_id]).unwrap();
+                    let engine_id = s.server.engine.clone();
+                    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
                     let owner = roster.require(&engine_id).unwrap();
                     owner.spec()
                 },

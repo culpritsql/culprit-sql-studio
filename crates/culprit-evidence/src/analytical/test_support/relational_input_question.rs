@@ -34,7 +34,7 @@ pub fn relational_input_question_fixture_for_owner(
     fixture(case, Some(owner))
 }
 fn fixture(case: TvpLoopCase, owner: Option<&NativeReadContext>) -> RelationalInputQuestionFixture {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let (mut native_source, mut native_rows) = tvp_loop_evidence(case);
     if let Some(owner) = owner {
         native_source.target = owner.target.clone();

@@ -1,7 +1,7 @@
 //! One completed cache population and an independent original definition; receipts are created by real capture helpers.
 use super::*;
 use culprit_core::telemetry::MssqlDataset;
-use culprit_core::{CompletedSpillState, CompletedSpillStatementBinding, Engine};
+use culprit_core::{CompletedSpillState, CompletedSpillStatementBinding};
 
 pub struct CompletedSpillCase {
     pub name: &'static str,
@@ -12,7 +12,7 @@ pub struct CompletedSpillCase {
 }
 
 pub fn completed_spill_evidence_cases() -> Vec<CompletedSpillCase> {
-    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
     let mut result = Vec::new();
     for (index, name) in ["unavailable_metric", "native_zero", "recorded_spills"].into_iter().enumerate() {
         let mut runtime = super::cached_runtime_evidence_cases().remove(index);
@@ -110,7 +110,7 @@ pub fn completed_spill_evidence_cases() -> Vec<CompletedSpillCase> {
                     native_sha256: Some(digest(raw.as_bytes())),
                     payload: DefinitionPayload::sql_with_grammar(
                         &raw,
-                        roster.require(&Engine::Mssql).unwrap().grammar(),
+                        roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
                     ),
                 };
                 definitions.1[0] = TelemetryRecord::ObjectDefinition(
@@ -228,7 +228,7 @@ pub fn completed_spill_evidence_cases() -> Vec<CompletedSpillCase> {
 fn qualify(source: &mut CollectionDescription) {
     source.partition = SourcePartition::InstanceLocal {
         member: Some(SharedResourceIdentity {
-            engine: Engine::Mssql,
+            engine: culprit_core::engine_ids::MSSQL,
             kind: SharedResourceKind::Instance,
             namespace: NativeIdentity::new("native-test-namespace"),
             native: NativeIdentity::new("native-test-instance"),
@@ -240,7 +240,7 @@ fn qualify(source: &mut CollectionDescription) {
 fn definition(
     runtime: &(CollectionDescription, Vec<TelemetryRecord>),
 ) -> (CollectionDescription, Vec<TelemetryRecord>) {
-    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
     let TelemetryRecord::Operational(culprit_core::Observation {
         body:
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
@@ -258,7 +258,10 @@ fn definition(
         statement: MssqlCachedPayload {
             source_utf16_bytes: Some((raw.encode_utf16().count() * 2).to_string()),
             native_sha256: Some(digest(raw.as_bytes())),
-            payload: DefinitionPayload::sql_with_grammar(raw, roster.require(&Engine::Mssql).unwrap().grammar()),
+            payload: DefinitionPayload::sql_with_grammar(
+                raw,
+                roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
+            ),
         },
         estimated_plan: MssqlCachedPayload {
             source_utf16_bytes: None,

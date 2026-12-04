@@ -1,14 +1,15 @@
 //! Native-shaped PostgreSQL caller labels and generations, shared by canonical SDK/Outbox/store consumers.
 use super::*;
-use culprit_core::{DatabaseIdentity, Engine, MeasurementScope};
+use culprit_core::{DatabaseIdentity, MeasurementScope};
 
 pub(super) fn shared_labels() -> (CollectionDescription, Vec<TelemetryRecord>) {
     let epoch = digest(b"postgres-database-process-native-generation");
     let source = CollectionDescription {
-        target: DatabaseIdentity::server(Engine::Postgres, "db", "fixture.invalid", 5432, None).into(),
+        target: DatabaseIdentity::server(culprit_core::engine_ids::POSTGRES, "db", "fixture.invalid", 5432, None)
+            .into(),
         partition: SourcePartition::InstanceLocal {
             member: Some(SharedResourceIdentity {
-                engine: Engine::Postgres,
+                engine: culprit_core::engine_ids::POSTGRES,
                 kind: SharedResourceKind::Instance,
                 namespace: NativeIdentity::new("123456789").qualified("kind", "postgres-system-identifier"),
                 native: NativeIdentity::new("127.0.0.1").qualified("port", "5432"),

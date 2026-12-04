@@ -1,5 +1,5 @@
 use super::*;
-use culprit_core::{Engine, MeasurementScope, ObservedWaitResource, WaitResourceKind};
+use culprit_core::{MeasurementScope, ObservedWaitResource, WaitResourceKind};
 
 pub fn activity_observation(statement: DefinitionPayload) -> ActivityObservation {
     ActivityObservation {
@@ -57,10 +57,10 @@ pub fn activity_observation(statement: DefinitionPayload) -> ActivityObservation
 
 /// Complete metadata, incomplete native coverage and genuinely empty/unavailable sources stay distinct.
 pub fn activity_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryRecord>)> {
-    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
     let mut first = activity_observation(DefinitionPayload::sql_with_grammar(
         "SELECT payload FROM dbo.orders WHERE tenant_id=9264 AND token='private-activity-canary'",
-        roster.require(&Engine::Mssql).unwrap().grammar(),
+        roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
     ));
     first.request_counters.as_mut().unwrap().page_server_reads = Some("9007199254740993".into());
     first.waiting_on_lock = Some(true);
@@ -206,7 +206,14 @@ pub fn scalar_blocking_activity_evidence() -> (CollectionDescription, Vec<Teleme
 fn frame(native_rows: u32, epoch: Option<String>, coverage: StateSourceCoverage) -> CollectionDescription {
     let description = CollectionDescription {
         partition: culprit_core::telemetry::SourcePartition::Target,
-        target: culprit_core::DatabaseIdentity::server(Engine::Mssql, "db", "fixture.invalid", 1433, None).into(),
+        target: culprit_core::DatabaseIdentity::server(
+            culprit_core::engine_ids::MSSQL,
+            "db",
+            "fixture.invalid",
+            1433,
+            None,
+        )
+        .into(),
         source: culprit_core::source_id::SESSIONS.into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::plain_activity(ActivitySnapshotDescription {
@@ -231,7 +238,7 @@ pub fn assert_activity_capture(
     source: &CollectionDescription,
     rows: &[TelemetryRecord],
 ) {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     assert!(capture.is_read_complete(), "{:?}", capture.gaps());
     assert_eq!(capture.source(), source);
     assert_eq!(capture.records().len(), rows.len());

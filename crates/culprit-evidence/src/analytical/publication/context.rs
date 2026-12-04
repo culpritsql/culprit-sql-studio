@@ -433,8 +433,13 @@ mod readable_resource_tests {
     use super::*;
     #[test]
     fn readable_history_public_context_keeps_role_and_unknowns_without_native_reader_authority() {
-        let mut database =
-            culprit_core::DatabaseIdentity::server(culprit_core::Engine::Mssql, "shop", "fixture.invalid", 1433, None);
+        let mut database = culprit_core::DatabaseIdentity::server(
+            culprit_core::engine_ids::MSSQL,
+            "shop",
+            "fixture.invalid",
+            1433,
+            None,
+        );
         database.incarnation = Some("11111111-1111-1111-1111-111111111111".into());
         let history = SampleHistoryDescription {
             from: "2020-01-01T06:00:00Z".into(),

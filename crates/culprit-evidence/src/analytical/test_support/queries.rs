@@ -4,7 +4,7 @@ use super::*;
 pub(super) fn source() -> CollectionDescription {
     let (mut manifest, _) = fixture();
     let CollectionTarget::Database(database) = &mut manifest.source.target else { panic!("database fixture") };
-    database.engine = culprit_core::Engine::Postgres;
+    database.engine = culprit_core::engine_ids::POSTGRES;
     manifest.source.source = "native-history-fixture".into();
     manifest.source.observation = SourceObservation::QueryHistory(QueryHistoryDescription {
         acquisition_owner: None,
@@ -29,7 +29,7 @@ pub(super) fn source() -> CollectionDescription {
 }
 
 pub fn query_evidence() -> (CollectionDescription, Vec<TelemetryRecord>) {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let mut source = source();
     let SourceObservation::QueryHistory(history) = &mut source.observation else { panic!() };
     history.dimensions.insert("execution_type".into(), vec!["0".into(), "3".into(), "4".into()]);

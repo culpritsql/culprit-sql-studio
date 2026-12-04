@@ -1,7 +1,7 @@
 use super::*;
 #[tokio::test]
 async fn curated_wait_context_cannot_replace_the_original_pool_authority_and_all_native_rows_reconstruct_exactly() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let catalog = LogicalCatalog::new().unwrap();
     for case in test_support::PoolWaitCounterCase::ALL {
         let (source, records) = test_support::pool_wait_counter_evidence(case);

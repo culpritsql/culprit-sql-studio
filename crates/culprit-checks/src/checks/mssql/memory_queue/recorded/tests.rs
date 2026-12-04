@@ -4,7 +4,7 @@ use culprit_core::{CheckStatus, OpenTransaction, SourceOutcome, TransactionActiv
 use serde_json::json;
 
 fn render_recorded(case: RecordedQueue<'_>) -> Finding {
-    let owner = culprit_core::builtin_roster().require(&culprit_core::Engine::Mssql).unwrap();
+    let owner = culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap();
     super::render(case, owner.grammar())
 }
 
@@ -18,8 +18,8 @@ fn grant(id: &str, state: ExecutionGrantState) -> ExecutionGrantObservation {
     }
     let request = row.request.as_mut().unwrap();
     request.statement = {
-        let engine_id = culprit_core::Engine::Mssql;
-        let roster = culprit_core::Roster::new([engine_id]).unwrap();
+        let engine_id = culprit_core::engine_ids::MSSQL;
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
         let owner = roster.require(&engine_id).unwrap();
         culprit_core::telemetry::DefinitionPayload::sql_with_grammar(
             if state == ExecutionGrantState::Waiting {
@@ -85,7 +85,7 @@ fn captured(snapshot: &mut Snapshot) -> &mut RequestMemorySnapshot {
     snapshot.pressure.as_mut().unwrap().request_memory.as_mut().unwrap()
 }
 fn finding_at_point(snapshot: &Snapshot) -> Option<Finding> {
-    decide(snapshot).map(render_recorded)
+    decide(snapshot, crate::test_engine_access(snapshot)).map(render_recorded)
 }
 fn observed_text(finding: &Finding) -> String {
     serde_json::to_string(&finding.metrics).unwrap()
@@ -120,7 +120,8 @@ fn partial_native_reads_preserve_positive_requests_as_a_lower_bound_without_coun
         }
         let collected = finding_at_point(&snapshot(rows.clone())).unwrap();
         let snapshot = partial_snapshot(rows);
-        let case = decide(&snapshot).expect("partial visibility does not erase independently qualified requests");
+        let case = decide(&snapshot, crate::test_engine_access(&snapshot))
+            .expect("partial visibility does not erase independently qualified requests");
         assert_eq!(case.source_state, SourceState::Partial);
         assert_eq!(case.waiting.len(), count);
         assert_eq!(case.reservations.len(), 1);
@@ -168,7 +169,7 @@ fn partial_native_reads_never_establish_a_healthy_queue_from_missing_or_unowned_
         assert!(matches!(
             {
                 let snapshot: &culprit_core::Snapshot = &snapshot;
-                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
                 culprit_core::Check::evidence_in(
                     &super::super::MemoryQueueCheck,
@@ -179,7 +180,7 @@ fn partial_native_reads_never_establish_a_healthy_queue_from_missing_or_unowned_
             culprit_core::CheckEvidence::Insufficient(_)
         ));
         let report = {
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
@@ -238,8 +239,8 @@ fn partial_mars_context_never_borrows_sql_from_a_peer_or_negative_session_genera
     peer.request.as_mut().unwrap().key.request =
         Some(NativeActivityIdentity { id: "1".into(), generation: "request-2".into() });
     peer.request.as_mut().unwrap().statement = {
-        let engine_id = Engine::Mssql;
-        let roster = culprit_core::Roster::new([engine_id]).unwrap();
+        let engine_id = culprit_core::engine_ids::MSSQL;
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
         let owner = roster.require(&engine_id).unwrap();
         culprit_core::telemetry::DefinitionPayload::sql_with_grammar(
             "SELECT mars_peer_canary FROM dbo.other_rows",
@@ -277,7 +278,7 @@ fn the_pipeline_keeps_native_positive_evidence_without_an_unrelated_aggregate_si
         assert!(matches!(
             {
                 let snapshot: &culprit_core::Snapshot = &snapshot;
-                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
                 culprit_core::Check::evidence_in(
                     &super::super::MemoryQueueCheck,
@@ -288,7 +289,7 @@ fn the_pipeline_keeps_native_positive_evidence_without_an_unrelated_aggregate_si
             culprit_core::CheckEvidence::Insufficient(_)
         ));
         let report = {
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
@@ -374,7 +375,7 @@ fn missing_foreign_recycled_or_unknown_scope_and_native_clocks_cannot_authorize_
                 "foreign-endpoint" => {
                     snapshot.identity.as_mut().unwrap().location = culprit_core::DatabaseLocation::Unknown
                 }
-                "native-engine" => snapshot.server.engine = culprit_core::Engine::Postgres,
+                "native-engine" => snapshot.server.engine = culprit_core::engine_ids::POSTGRES,
                 "scan-database" => snapshot.server.database = "foreign".into(),
                 "native-epoch" => {
                     let SourcePartition::InstanceLocal { epoch, .. } = &mut captured(&mut snapshot).context.partition
@@ -488,8 +489,8 @@ fn request_count_and_unicode_statement_previews_are_bounded_and_order_independen
     }
     for row in &mut rows {
         row.request.as_mut().unwrap().statement = {
-            let engine_id = culprit_core::Engine::Mssql;
-            let roster = culprit_core::Roster::new([engine_id]).unwrap();
+            let engine_id = culprit_core::engine_ids::MSSQL;
+            let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
             let owner = roster.require(&engine_id).unwrap();
             culprit_core::telemetry::DefinitionPayload::sql_with_grammar(
                 &format!("SELECT {} FROM dbo.long_statement", "列".repeat(1000)),
@@ -536,8 +537,8 @@ fn ordinary_reservation(id: &str, granted: Option<&str>) -> ExecutionGrantObserv
     let request = row.request.as_mut().unwrap();
     request.wait = None;
     request.statement = {
-        let engine_id = culprit_core::Engine::Mssql;
-        let roster = culprit_core::Roster::new([engine_id]).unwrap();
+        let engine_id = culprit_core::engine_ids::MSSQL;
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
         let owner = roster.require(&engine_id).unwrap();
         culprit_core::telemetry::DefinitionPayload::sql_with_grammar(
             &format!("SELECT reservation_{id} FROM dbo.inputs"),
@@ -557,7 +558,7 @@ fn concurrent_reservations_identify_original_same_resource_participants_in_both_
     ];
     let mut snapshot = snapshot(rows);
     let original = serde_json::to_value(&snapshot).unwrap();
-    let case = decide(&snapshot).unwrap();
+    let case = decide(&snapshot, crate::test_engine_access(&snapshot)).unwrap();
     assert!(matches!(case.investigation, QueueInvestigation::Concurrency));
     assert_eq!(case.reservations.len(), 2);
     let finding = render_recorded(case);
@@ -584,7 +585,7 @@ fn concurrency_requires_distinct_granted_requests_on_one_waiting_resource_withou
     for grant_size in ["1024", "1073741824"] {
         let one =
             snapshot(vec![grant("41", ExecutionGrantState::Waiting), ordinary_reservation("42", Some(grant_size))]);
-        let case = decide(&one).unwrap();
+        let case = decide(&one, crate::test_engine_access(&one)).unwrap();
         assert!(matches!(case.investigation, QueueInvestigation::Waiting));
         let finding = render_recorded(case);
         assert!(observed_text(&finding).contains("reservation_42"));
@@ -601,7 +602,7 @@ fn concurrency_requires_distinct_granted_requests_on_one_waiting_resource_withou
         other_waiter,
         other_grant,
     ]);
-    let case = decide(&snapshot).unwrap();
+    let case = decide(&snapshot, crate::test_engine_access(&snapshot)).unwrap();
     assert_eq!(case.reservations.len(), 2);
     assert!(matches!(case.investigation, QueueInvestigation::Waiting), "different semaphores cannot be pooled");
     let finding = render_recorded(case);
@@ -620,7 +621,7 @@ fn ordinary_reservations_require_positive_current_grants_without_borrowing_waiti
             ordinary_reservation("42", Some("1024")),
             unknown,
         ]);
-        let case = decide(&snapshot).unwrap();
+        let case = decide(&snapshot, crate::test_engine_access(&snapshot)).unwrap();
         assert_eq!(case.reservations.len(), 1);
         assert!(matches!(case.investigation, QueueInvestigation::Waiting));
         let finding = render_recorded(case);
@@ -683,7 +684,7 @@ fn ordinary_reservation_context_keeps_existing_clock_scope_generation_and_duplic
             _ => unreachable!(),
         }
         if change == "different-semaphore" {
-            let case = decide(&snapshot).unwrap();
+            let case = decide(&snapshot, crate::test_engine_access(&snapshot)).unwrap();
             assert_eq!(case.reservations.len(), 1);
             assert!(matches!(case.investigation, QueueInvestigation::Waiting));
             assert!(!observed_text(&render_recorded(case)).contains("reservation_43"));
@@ -707,8 +708,8 @@ fn partial_concurrent_reservations_preserve_positive_context_with_bounded_redact
     let mut later_sql = ordinary_reservation("43", Some("2048"));
     later_sql.statement_relationship = GrantStatementRelationship::Unresolved;
     later_sql.request.as_mut().unwrap().statement = {
-        let engine_id = culprit_core::Engine::Mssql;
-        let roster = culprit_core::Roster::new([engine_id]).unwrap();
+        let engine_id = culprit_core::engine_ids::MSSQL;
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
         let owner = roster.require(&engine_id).unwrap();
         culprit_core::telemetry::DefinitionPayload::sql_with_grammar(
             "SELECT later_statement_must_not_be_borrowed",

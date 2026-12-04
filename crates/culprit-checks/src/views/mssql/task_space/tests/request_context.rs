@@ -11,7 +11,9 @@ fn current() -> TaskSpaceObservation {
 fn original_current_request_keeps_its_check_interval_separate_from_task_counters() {
     let row = current();
     let original = row.clone();
-    let report = explain(&[&row], Some(&source(SourceState::Partial))).unwrap();
+    let report =
+        explain(&[&row], Some(&source(SourceState::Partial)), crate::test_access(&culprit_core::engine_ids::MSSQL))
+            .unwrap();
     let context = report.entries[0].current_request.as_ref().unwrap();
     assert_eq!(context.request, row.request.as_ref().unwrap().key);
     assert_eq!(context.observed_from, row.before_check.as_ref().unwrap().observed_at);
@@ -60,7 +62,10 @@ fn available_sql_requires_the_same_original_and_checked_native_statement_token()
     assert!(entry(&row).current_request.is_none());
     let mut row = current();
     row.request.as_mut().unwrap().key.request.as_mut().unwrap().id = "another-request".into();
-    assert!(explain(&[&row], None).is_err(), "a current context cannot reattach by session alone");
+    assert!(
+        explain(&[&row], None, crate::test_access(&culprit_core::engine_ids::MSSQL)).is_err(),
+        "a current context cannot reattach by session alone"
+    );
 }
 
 fn peer(row: &TaskSpaceObservation, lifecycle: SessionLifecycle) -> TaskSpaceObservation {
@@ -87,23 +92,35 @@ fn explicit_negative_generation_peers_withdraw_context_in_both_orders_without_be
     for lifecycle in [SessionLifecycle::Connecting, SessionLifecycle::PoolResetPrelogin] {
         let peer = peer(&row, lifecycle);
         for observations in [[&row, &peer], [&peer, &row]] {
-            let report = explain(&observations, Some(&source(SourceState::Partial))).unwrap();
+            let report = explain(
+                &observations,
+                Some(&source(SourceState::Partial)),
+                crate::test_access(&culprit_core::engine_ids::MSSQL),
+            )
+            .unwrap();
             assert!(report.entries.iter().all(|entry| entry.current_request.is_none()));
             assert!(report.entries.iter().all(|entry| entry.activity == TaskAllocationActivity::InternalObjects));
         }
     }
     for lifecycle in [SessionLifecycle::Running, SessionLifecycle::Unknown] {
         let peer = peer(&row, lifecycle);
-        assert!(explain(&[&row, &peer], None).unwrap().entries.iter().all(|entry| entry.current_request.is_some()));
+        assert!(
+            explain(&[&row, &peer], None, crate::test_access(&culprit_core::engine_ids::MSSQL))
+                .unwrap()
+                .entries
+                .iter()
+                .all(|entry| entry.current_request.is_some())
+        );
     }
     let mut foreign_generation = peer(&row, SessionLifecycle::Connecting);
     foreign_generation.request.as_mut().unwrap().key.session.generation = "another-login".into();
-    let report = explain(&[&row, &foreign_generation], None).unwrap();
+    let report =
+        explain(&[&row, &foreign_generation], None, crate::test_access(&culprit_core::engine_ids::MSSQL)).unwrap();
     assert!(report.entries[0].current_request.is_some());
     assert!(report.entries[1].current_request.is_none());
     let mut worker = row.clone();
     worker.task.execution_context_id = "3".into();
-    let report = explain(&[&row, &worker], None).unwrap();
+    let report = explain(&[&row, &worker], None, crate::test_access(&culprit_core::engine_ids::MSSQL)).unwrap();
     assert!(
         report.entries.iter().all(|entry| entry.current_request.is_some()),
         "parallel workers may repeat a request key"
@@ -141,14 +158,14 @@ fn sql_is_redacted_again_without_mutating_the_original_point_or_choosing_a_cause
     };
     assert!(row.is_valid());
     let original = row.clone();
-    let report = explain(&[&row], None).unwrap();
+    let report = explain(&[&row], None, crate::test_access(&culprit_core::engine_ids::MSSQL)).unwrap();
     let encoded = serde_json::to_string(&report).unwrap();
     assert!(encoded.contains("current_task_context"));
     assert!(!encoded.contains("current-secret-canary") && !encoded.contains("9264"));
     let mut other = row.clone();
     other.request.as_mut().unwrap().statement = {
-        let engine_id = culprit_core::Engine::Mssql;
-        let roster = culprit_core::Roster::new([engine_id]).unwrap();
+        let engine_id = culprit_core::engine_ids::MSSQL;
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
         let owner = roster.require(&engine_id).unwrap();
         culprit_core::telemetry::DefinitionPayload::sql_with_grammar(
             "ALTER INDEX ix_orders ON dbo.orders REBUILD",

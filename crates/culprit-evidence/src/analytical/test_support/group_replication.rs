@@ -1,7 +1,7 @@
 //! One exact original group/member corpus drives SDK, stores and local consumers without a provider.
 use super::*;
 use culprit_core::telemetry::MysqlDataset;
-use culprit_core::{Engine, ErrorCode, SourceState};
+use culprit_core::{ErrorCode, SourceState};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GroupReplicationCase {
     Queued,
@@ -34,11 +34,11 @@ impl GroupReplicationCase {
     ];
 }
 pub fn group_replication_evidence(case: GroupReplicationCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let group = "aaaaaaaa-0000-4000-8000-000000000001";
     let member = "bbbbbbbb-0000-4000-8000-000000000002";
     let instance = SharedResourceIdentity {
-        engine: Engine::Mysql,
+        engine: culprit_core::engine_ids::MYSQL,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("mysql-server").qualified("server_uuid", member),
         native: NativeIdentity::new(member),

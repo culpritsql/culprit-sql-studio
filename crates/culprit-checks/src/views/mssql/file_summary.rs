@@ -1,7 +1,7 @@
 //! Only disjoint native file rows from one complete original census contribute; overlapping groups do not.
 use super::*;
 use crate::views::storage::{field, number};
-use culprit_core::{Engine, FileKind, SourceState, StorageField, StorageFileSummary, t};
+use culprit_core::{FileKind, SourceState, StorageField, StorageFileSummary, t};
 
 struct Census<'a> {
     files: Vec<&'a MssqlDatabaseFile>,
@@ -9,7 +9,7 @@ struct Census<'a> {
     database_id: &'a str,
 }
 pub(crate) fn explain(read: &StorageRead) -> Option<Box<StorageFileSummary>> {
-    if read.target.engine() != Engine::Mssql || read.target.database().is_none() {
+    if read.target.engine() != culprit_core::engine_ids::MSSQL || read.target.database().is_none() {
         return None;
     }
     let database = read.target.database()?;

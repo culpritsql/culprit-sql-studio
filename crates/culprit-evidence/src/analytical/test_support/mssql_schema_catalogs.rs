@@ -223,7 +223,7 @@ fn foreign_key(table: &MssqlTableSnapshot) -> MssqlForeignKey {
 }
 
 fn check_constraint(table: &MssqlTableSnapshot) -> MssqlCheckConstraint {
-    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
     MssqlCheckConstraint {
         identity: identity(102, "2020-01-01T09:00:00.030"),
         schema: "dbo".into(),
@@ -235,7 +235,7 @@ fn check_constraint(table: &MssqlTableSnapshot) -> MssqlCheckConstraint {
         parent_column_id: 0,
         definition: CatalogExpression::sql_for_grammar(
             "CONVERT(nvarchar(20),[status]) <> N'private-schema-canary'",
-            roster.require(&culprit_core::Engine::Mssql).unwrap().grammar(),
+            roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
             MAX_CATALOG_EXPRESSION_BYTES,
         ),
         disabled: false,
@@ -267,7 +267,7 @@ fn trigger(table: &MssqlTableSnapshot) -> MssqlDmlTrigger {
 }
 
 fn partition_boundary(table: &MssqlTableSnapshot) -> MssqlPartitionBoundary {
-    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
     MssqlPartitionBoundary {
         table: table.identity.clone(),
         schema: table.schema.clone(),
@@ -299,7 +299,7 @@ fn partition_boundary(table: &MssqlTableSnapshot) -> MssqlPartitionBoundary {
         native_value_sha256: Some(digest(b"manufactured-native-partition-binary")),
         display_value: Some(CatalogExpression::partition_bound_for_grammar(
             "N'2020-02-01'",
-            roster.require(&culprit_core::Engine::Mssql).unwrap().grammar(),
+            roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
             MAX_CATALOG_EXPRESSION_BYTES,
         )),
     }

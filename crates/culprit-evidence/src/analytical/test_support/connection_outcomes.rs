@@ -1,6 +1,6 @@
 //! One provider-free native-counter corpus serves warehouse and SDK conformance without another reader/parser.
 use super::*;
-use culprit_core::{ConnectionOutcomeSnapshot, Engine, MeasurementScope, ResetMarker, SourceState};
+use culprit_core::{ConnectionOutcomeSnapshot, EngineId, MeasurementScope, ResetMarker, SourceState};
 use std::collections::BTreeMap;
 
 pub fn connection_outcome_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryRecord>)> {
@@ -26,19 +26,27 @@ pub fn connection_outcome_evidence_cases() -> Vec<(CollectionDescription, Vec<Te
     );
     let mysql = mysql_rows();
     vec![
-        capture(Engine::Postgres, vec![postgres.clone(), unrelated], SourceState::Collected),
-        capture(Engine::Postgres, vec![unknown], SourceState::Collected),
-        capture(Engine::Postgres, vec![postgres_row(false, 130000, ResetMarker::Unknown)], SourceState::Collected),
-        // Actual field presence wins over a supporting version label, including compatible/backported layouts.
-        capture(Engine::Postgres, vec![postgres_row(true, 130000, ResetMarker::Unknown)], SourceState::Collected),
-        capture(Engine::Postgres, vec![postgres], SourceState::Partial),
-        capture(Engine::Postgres, vec![], SourceState::Unavailable),
-        capture(Engine::Mysql, mysql.clone(), SourceState::Collected),
-        capture(Engine::Mysql, mysql, SourceState::Partial),
-        capture(Engine::Mysql, vec![], SourceState::Empty),
-        capture(Engine::Mysql, vec![], SourceState::Unavailable),
+        capture(culprit_core::engine_ids::POSTGRES, vec![postgres.clone(), unrelated], SourceState::Collected),
+        capture(culprit_core::engine_ids::POSTGRES, vec![unknown], SourceState::Collected),
         capture(
-            Engine::Postgres,
+            culprit_core::engine_ids::POSTGRES,
+            vec![postgres_row(false, 130000, ResetMarker::Unknown)],
+            SourceState::Collected,
+        ),
+        // Actual field presence wins over a supporting version label, including compatible/backported layouts.
+        capture(
+            culprit_core::engine_ids::POSTGRES,
+            vec![postgres_row(true, 130000, ResetMarker::Unknown)],
+            SourceState::Collected,
+        ),
+        capture(culprit_core::engine_ids::POSTGRES, vec![postgres], SourceState::Partial),
+        capture(culprit_core::engine_ids::POSTGRES, vec![], SourceState::Unavailable),
+        capture(culprit_core::engine_ids::MYSQL, mysql.clone(), SourceState::Collected),
+        capture(culprit_core::engine_ids::MYSQL, mysql, SourceState::Partial),
+        capture(culprit_core::engine_ids::MYSQL, vec![], SourceState::Empty),
+        capture(culprit_core::engine_ids::MYSQL, vec![], SourceState::Unavailable),
+        capture(
+            culprit_core::engine_ids::POSTGRES,
             vec![point(
                 "pg_stat_archiver",
                 NativeCounterSet {
@@ -200,7 +208,7 @@ fn point(source: &str, counters: NativeCounterSet) -> TelemetryRecord {
 }
 
 fn capture(
-    engine: Engine,
+    engine: EngineId,
     records: Vec<TelemetryRecord>,
     state: SourceState,
 ) -> (CollectionDescription, Vec<TelemetryRecord>) {
@@ -210,7 +218,10 @@ fn capture(
         *counts.entry(row.source.to_string()).or_default() += 1;
     }
     if counts.is_empty() {
-        counts.insert(if engine == Engine::Postgres { "pg_stat_database" } else { "global-status" }.into(), 0);
+        counts.insert(
+            if engine == culprit_core::engine_ids::POSTGRES { "pg_stat_database" } else { "global-status" }.into(),
+            0,
+        );
     }
     let sources = counts
         .into_iter()
@@ -227,7 +238,7 @@ fn capture(
             engine,
             "application",
             "fixture.invalid",
-            if engine == Engine::Postgres { 5432 } else { 3306 },
+            if engine == culprit_core::engine_ids::POSTGRES { 5432 } else { 3306 },
             None,
         )
         .into(),

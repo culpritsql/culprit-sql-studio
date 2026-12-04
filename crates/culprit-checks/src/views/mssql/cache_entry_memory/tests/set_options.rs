@@ -206,8 +206,8 @@ fn missing_changed_or_ambiguous_original_bodies_never_acquire_named_options() {
                 "restricted" => DefinitionPayload::Unavailable { reason: PayloadUnavailable::Restricted },
                 "not-collected" => DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
                 "changed" | "ambiguous" => {
-                    let engine_id = Engine::Mssql;
-                    let roster = culprit_core::Roster::new([engine_id]).unwrap();
+                    let engine_id = culprit_core::engine_ids::MSSQL;
+                    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
                     let owner = roster.require(&engine_id).unwrap();
                     culprit_core::telemetry::DefinitionPayload::sql_with_grammar("SELECT other_column", owner.grammar())
                 }
@@ -220,8 +220,8 @@ fn missing_changed_or_ambiguous_original_bodies_never_acquire_named_options() {
         if case == "ambiguous" {
             entry.statements.truncate(1);
             entry.statements[0].statement = {
-                let engine_id = Engine::Mssql;
-                let roster = culprit_core::Roster::new([engine_id]).unwrap();
+                let engine_id = culprit_core::engine_ids::MSSQL;
+                let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
                 let owner = roster.require(&engine_id).unwrap();
                 culprit_core::telemetry::DefinitionPayload::sql_with_grammar("SELECT 1", owner.grammar())
             };

@@ -1,12 +1,12 @@
 use super::*;
 use crate::statement_grant_fixture;
 use culprit_core::{
-    Engine, ErrorCode, source_id,
+    ErrorCode, source_id,
     telemetry::{PayloadUnavailable, SourcePartition, StateSourceCoverage},
 };
 
 fn read() -> StatementGrantSnapshot {
-    statement_grant_fixture::read(&crate::waits::snapshot_with(Engine::Mssql))
+    statement_grant_fixture::read(&crate::waits::snapshot_with(culprit_core::engine_ids::MSSQL))
 }
 
 #[test]
@@ -164,8 +164,8 @@ fn statement_titles_are_bounded_without_changing_the_original_complete_payload()
     let text = "SELECT ".to_string() + &"é".repeat(500);
     read.observations[0].context.source_text_bytes = Some((text.encode_utf16().count() * 2).to_string());
     read.observations[0].statement = {
-        let engine_id = Engine::Mssql;
-        let roster = culprit_core::Roster::new([engine_id]).unwrap();
+        let engine_id = culprit_core::engine_ids::MSSQL;
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
         let owner = roster.require(&engine_id).unwrap();
         culprit_core::telemetry::DefinitionPayload::sql_with_grammar(&text, owner.grammar())
     };

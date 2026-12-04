@@ -10,7 +10,7 @@ pub fn logged_errors_info() -> CheckInfo {
         id: "logged-errors".into(),
         title: t!("check.logged_errors.info.title"),
         category: Category::Queries,
-        engines: vec![Engine::Sqlite],
+        engines: vec![culprit_core::engine_ids::SQLITE],
         requires: vec![Capability::QueryLog],
         description: t!("check.logged_errors.info.description"),
     }

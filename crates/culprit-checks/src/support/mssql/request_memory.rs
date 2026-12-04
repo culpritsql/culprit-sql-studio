@@ -1,7 +1,7 @@
 //! One native read qualifies execution-reservation participants and their observed memory mechanisms.
 use crate::support::source_coverage;
 use culprit_core::{
-    Engine, Error, MemoryParticipantMechanism, Result, SourceOutcome, t,
+    Error, MemoryParticipantMechanism, Result, SourceOutcome, t,
     telemetry::{
         ActivityEvidence, ActivityKey, ExecutionGrantObservation, ExecutionGrantState, GrantStatementRelationship,
         MAX_REQUEST_MEMORY_OBSERVATIONS, NativeIdentity, NativeReadContext, ObservationBounds, SharedResourceKind,
@@ -108,14 +108,6 @@ pub(crate) fn has_shared_admission_scope(context: &NativeReadContext) -> bool {
             if member.kind == SharedResourceKind::Instance)
 }
 
-pub(crate) fn qualified_participants<'a>(
-    context: &NativeReadContext,
-    observations: &[&'a ExecutionGrantObservation],
-    source: Option<&SourceOutcome>,
-) -> Result<Vec<Participant<'a>>> {
-    qualified_participants_with_id(context, observations, source, context.target.engine())
-}
-
 pub(crate) fn qualified_participants_in<'a>(
     context: &NativeReadContext,
     observations: &[&'a ExecutionGrantObservation],
@@ -123,14 +115,19 @@ pub(crate) fn qualified_participants_in<'a>(
     engine: culprit_core::EngineAccess,
 ) -> Result<Vec<Participant<'a>>> {
     engine.require_owner(context.target.engine())?;
-    qualified_participants_with_id(context, observations, source, engine.id())
+    qualified_participants_with_id(
+        context,
+        observations,
+        source,
+        engine.resolved().expect("request memory access is admitted"),
+    )
 }
 
 fn qualified_participants_with_id<'a>(
     context: &NativeReadContext,
     observations: &[&'a ExecutionGrantObservation],
     source: Option<&SourceOutcome>,
-    id: Engine,
+    owner: culprit_core::ResolvedEngine,
 ) -> Result<Vec<Participant<'a>>> {
     let Some(database) = context.target.database() else { return Err(invalid()) };
     if !context.is_valid()
@@ -173,13 +170,16 @@ fn qualified_participants_with_id<'a>(
                 })
                 .map(|request| &request.key);
             let resource = qualified_request.and(observation.resource.as_ref());
-            let mechanism = qualified_request.and_then(|_| observed_mechanism(observation, id));
+            let mechanism = qualified_request.and_then(|_| observed_mechanism(observation, owner));
             Ok(Participant { observation, key, resource, mechanism, qualified_request, shared_admission_scope })
         })
         .collect()
 }
 
-fn observed_mechanism(observation: &ExecutionGrantObservation, engine: Engine) -> Option<MemoryParticipantMechanism> {
+fn observed_mechanism(
+    observation: &ExecutionGrantObservation,
+    engine: culprit_core::ResolvedEngine,
+) -> Option<MemoryParticipantMechanism> {
     if observation.state != ExecutionGrantState::Granted
         || !observation
             .granted_kibibytes

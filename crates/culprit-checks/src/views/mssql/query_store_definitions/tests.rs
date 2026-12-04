@@ -1,5 +1,5 @@
 use super::*;
-use culprit_core::{DatabaseIdentity, DatabaseLocation, Engine, SourceOutcome, SourceState};
+use culprit_core::{DatabaseIdentity, DatabaseLocation, SourceOutcome, SourceState};
 
 struct Fixture {
     runtime_source: CollectionDescription,
@@ -11,7 +11,8 @@ struct Fixture {
 }
 impl Fixture {
     fn new() -> Self {
-        let mut database = DatabaseIdentity::server(Engine::Mssql, "db", "fixture.invalid", 1433, None);
+        let mut database =
+            DatabaseIdentity::server(culprit_core::engine_ids::MSSQL, "db", "fixture.invalid", 1433, None);
         database.incarnation = Some("original-query-store-database".into());
         let source = CollectionDescription {
             target: database.into(),
@@ -101,7 +102,7 @@ impl Fixture {
         };
         let TelemetryRecord::QueryRuntime(runtime) = {
             let source: &culprit_core::telemetry::CollectionDescription = &source;
-            let roster = culprit_core::Roster::new([source.target.engine()]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[source.target.engine()]).unwrap();
             let owner = roster.require(&source.target.engine()).unwrap();
             culprit_core::telemetry::ExportedRecord::new_in(
                 source,
@@ -140,8 +141,8 @@ impl Fixture {
             context_available: false,
             source_text_bytes: None,
             sql: {
-                let engine_id = Engine::Mssql;
-                let roster = culprit_core::Roster::new([engine_id]).unwrap();
+                let engine_id = culprit_core::engine_ids::MSSQL;
+                let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
                 let owner = roster.require(&engine_id).unwrap();
                 culprit_core::telemetry::DefinitionPayload::sql_with_grammar(
                     "SELECT id FROM dbo.orders WHERE tenant_id=81724",
@@ -174,7 +175,7 @@ impl Fixture {
         };
         let exported = {
             let source: &culprit_core::telemetry::CollectionDescription = source;
-            let roster = culprit_core::Roster::new([source.target.engine()]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[source.target.engine()]).unwrap();
             let owner = roster.require(&source.target.engine()).unwrap();
             culprit_core::telemetry::ExportedRecord::new_in(source, &capture, record.clone(), owner)
         }
@@ -259,7 +260,7 @@ impl Fixture {
     ) -> Result<culprit_core::page_server_read_report::PageServerReadReport> {
         let exported = {
             let source: &culprit_core::telemetry::CollectionDescription = &self.runtime_source;
-            let roster = culprit_core::Roster::new([source.target.engine()]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[source.target.engine()]).unwrap();
             let owner = roster.require(&source.target.engine()).unwrap();
             culprit_core::telemetry::ExportedRecord::new_in(
                 source,
@@ -302,6 +303,7 @@ impl Fixture {
             SourceOutcome { source: self.compilation.source.to_string(), state: SourceState::Collected, reason: None };
         let read = self.definition_read(selected)?;
         crate::compilation::explain(crate::compilation::CompilationEvidence {
+            engine: crate::test_access(&culprit_core::engine_ids::MSSQL),
             context: Some(&self.compiler_context),
             observations: &[&self.compilation],
             source: Some(&outcome),
@@ -428,7 +430,7 @@ fn runtime_identity_absence_retains_page_facts_but_contradictory_present_referen
     };
     let exported = {
         let source: &culprit_core::telemetry::CollectionDescription = &missing.runtime_source;
-        let roster = culprit_core::Roster::new([source.target.engine()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[source.target.engine()]).unwrap();
         let owner = roster.require(&source.target.engine()).unwrap();
         culprit_core::telemetry::ExportedRecord::new_in(
             source,
@@ -532,8 +534,8 @@ fn origin_and_shortened_verified_sql_remain_separate_from_runtime_causation() {
     fixture.definitions[0].origin = StatementOrigin::EngineInternal;
     let columns = (0..96).map(|index| format!("retained_context_{index}")).collect::<Vec<_>>().join(", ");
     fixture.definitions[0].sql = {
-        let engine_id = Engine::Mssql;
-        let roster = culprit_core::Roster::new([engine_id]).unwrap();
+        let engine_id = culprit_core::engine_ids::MSSQL;
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
         let owner = roster.require(&engine_id).unwrap();
         culprit_core::telemetry::DefinitionPayload::sql_with_grammar(
             &format!("SELECT id,{columns} FROM dbo.orders"),
@@ -557,7 +559,7 @@ fn an_empty_companion_still_rejects_foreign_engine_partition_and_malformed_nativ
         match case {
             "engine" => {
                 let CollectionTarget::Database(database) = &mut fixture.definition_source.target else { panic!() };
-                database.engine = Engine::Postgres;
+                database.engine = culprit_core::engine_ids::POSTGRES;
             }
             "partition" => {
                 fixture.definition_source.partition = SourcePartition::InstanceLocal { member: None, epoch: None }

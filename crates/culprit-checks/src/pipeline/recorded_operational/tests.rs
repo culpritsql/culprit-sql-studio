@@ -1,8 +1,8 @@
 use super::*;
-use culprit_core::{DatabaseIdentity, Engine, telemetry::*};
+use culprit_core::{DatabaseIdentity, telemetry::*};
 fn read(id: &str) -> CapturedOperationalRead {
     let source = CollectionDescription {
-        target: DatabaseIdentity::server(Engine::Mssql, "db", "original.invalid", 1433, None).into(),
+        target: DatabaseIdentity::server(culprit_core::engine_ids::MSSQL, "db", "original.invalid", 1433, None).into(),
         partition: SourcePartition::Target,
         source: "unit-original".into(),
         continuity: SourceContinuity::Unverified,

@@ -1,6 +1,6 @@
 //! One native event corpus drives the SDK and both offline stores, without a second decoder.
 use super::*;
-use culprit_core::Engine;
+
 #[derive(Clone, Copy)]
 pub enum MysqlEventsCase {
     Disabled,
@@ -78,13 +78,20 @@ pub fn mysql_events_evidence(case: MysqlEventsCase) -> (CollectionDescription, V
         coverage.stopped = Some(CollectionStop::RowLimit);
     }
     let member = SharedResourceIdentity {
-        engine: Engine::Mysql,
+        engine: culprit_core::engine_ids::MYSQL,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("mysql-server").qualified("server_uuid", "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"),
         native: NativeIdentity::new("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"),
     };
     let source = CollectionDescription {
-        target: culprit_core::DatabaseIdentity::server(Engine::Mysql, "shop", "fixture.invalid", 3306, None).into(),
+        target: culprit_core::DatabaseIdentity::server(
+            culprit_core::engine_ids::MYSQL,
+            "shop",
+            "fixture.invalid",
+            3306,
+            None,
+        )
+        .into(),
         partition: SourcePartition::InstanceLocal {
             member: Some(member),
             epoch: Some("original-native-process".into()),

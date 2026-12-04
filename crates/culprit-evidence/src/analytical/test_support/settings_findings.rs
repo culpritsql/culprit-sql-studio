@@ -1,6 +1,6 @@
 //! Controlled native Settings originals, shared across pure/Gold and physical canonical reader controls.
 use super::*;
-use culprit_core::{DatabaseIdentity, Engine, MeasurementScope};
+use culprit_core::{DatabaseIdentity, MeasurementScope};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SettingsFindingCase {
@@ -27,7 +27,8 @@ impl SettingsFindingCase {
 }
 pub fn settings_finding_evidence(case: SettingsFindingCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let target: CollectionTarget =
-        DatabaseIdentity::server(Engine::Postgres, "native-settings", "fixture.invalid", 5432, None).into();
+        DatabaseIdentity::server(culprit_core::engine_ids::POSTGRES, "native-settings", "fixture.invalid", 5432, None)
+            .into();
     let from = "2020-01-01T12:00:00Z";
     let until = "2020-01-01T12:00:01Z";
     let mut records = Vec::new();
@@ -89,7 +90,7 @@ pub fn settings_finding_evidence(case: SettingsFindingCase) -> (CollectionDescri
                 target,
                 partition: SourcePartition::InstanceLocal {
                     member: Some(SharedResourceIdentity {
-                        engine: Engine::Postgres,
+                        engine: culprit_core::engine_ids::POSTGRES,
                         kind: SharedResourceKind::Instance,
                         namespace: NativeIdentity::new("native-pg-system"),
                         native: NativeIdentity::new("native-pg-member"),

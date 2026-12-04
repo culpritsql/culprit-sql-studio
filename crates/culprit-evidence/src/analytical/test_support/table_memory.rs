@@ -1,7 +1,7 @@
 //! Exact selected-object memory gauges, reused unchanged by SDK and both offline destinations.
 use super::*;
 use culprit_core::telemetry::MssqlDataset;
-use culprit_core::{DatabaseIdentity, Engine, ErrorCode};
+use culprit_core::{DatabaseIdentity, ErrorCode};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TableMemoryCase {
     Exact,
@@ -28,7 +28,7 @@ impl TableMemoryCase {
     ];
 }
 pub fn table_memory_evidence(case: TableMemoryCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let target = MssqlObjectIdentity {
         database_id: 7,
         object_id: 100,
@@ -102,10 +102,10 @@ pub fn table_memory_evidence(case: TableMemoryCase) -> (CollectionDescription, V
         }
     };
     let source = CollectionDescription {
-        target: DatabaseIdentity::server(Engine::Mssql, "db", "original.invalid", 1433, None).into(),
+        target: DatabaseIdentity::server(culprit_core::engine_ids::MSSQL, "db", "original.invalid", 1433, None).into(),
         partition: SourcePartition::InstanceLocal {
             member: Some(SharedResourceIdentity {
-                engine: Engine::Mssql,
+                engine: culprit_core::engine_ids::MSSQL,
                 kind: SharedResourceKind::Instance,
                 namespace: NativeIdentity::new("private-machine-canary"),
                 native: NativeIdentity::new("private-instance-canary"),

@@ -85,8 +85,9 @@ impl<'a> IncidentExplanations<'a> {
         Self { originals, jobs: std::sync::OnceLock::new() }
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn for_episode(&self, episode: &DiagnosticEpisode) -> Result<Explanation> {
-        self.for_episode_impl(episode, None)
+        self.for_episode_impl(episode, Some(&culprit_portable_roster::builtin_roster()))
     }
 
     pub fn for_episode_in(&self, episode: &DiagnosticEpisode, roster: &Roster) -> Result<Explanation> {
@@ -153,7 +154,7 @@ impl<'a> IncidentExplanations<'a> {
                     commit_pipeline::append_in(self.originals, episode, owner, &mut explanation)?;
                 }
             }
-            None => commit_pipeline::append(self.originals, episode, &mut explanation)?,
+            None => return Err(EngineRefusal::InvalidSource.into()),
         }
         explanation.candidates = super::incidents::distinct(explanation.candidates)?;
         Ok(explanation)
@@ -175,7 +176,7 @@ fn from_report(
     }
     match report {
         DiagnosticReport::Blocking { .. } => blocking_impl(original, engine),
-        DiagnosticReport::CurrentRequestWork { .. } => current_work(original, position),
+        DiagnosticReport::CurrentRequestWork { .. } => current_work(original, position, engine.admitted_owner()?),
         DiagnosticReport::OriginalObservation { .. } => {
             if let DiagnosticSignal::OriginalObservation {
                 condition: DiagnosticOriginalCondition::Provider { incident },
@@ -203,7 +204,9 @@ fn from_report(
             original_observation_impl(original, position, engine)
         }
         _ => match original.source().observation.engine_scope() {
-            Some(EngineFact::Mssql(fact)) => mssql::focused_report(fact, report, original, position),
+            Some(EngineFact::Mssql(fact)) => {
+                mssql::focused_report(fact, report, original, position, engine.admitted_owner()?)
+            }
             Some(EngineFact::Postgres(fact)) => postgres::focused_report(fact, report, original, position),
             Some(EngineFact::Mysql(fact)) => mysql::focused_report(fact, report, original, position),
             Some(EngineFact::Yugabyte(fact)) => yugabyte::focused_report(fact, report, original, position),
@@ -221,13 +224,13 @@ fn source(read: &CapturedOperationalRead, name: &str) -> Result<SourceOutcome> {
     let rows = read.observations.iter().filter(|row| row.source == name).count();
     crate::collected_resources::read_outcome(coverage, rows, read.read_complete)
 }
-pub fn current_work(original: &dyn OriginalProjection, position: usize) -> Result<Explanation> {
+pub fn current_work(original: &dyn OriginalProjection, position: usize, owner: ResolvedEngine) -> Result<Explanation> {
     let read = native_rows(original)?;
     let TelemetryRecord::Operational(point) = &original.records()[position].row().record else {
         return Err(locate_error!(invalid()));
     };
     let LocalSnapshotReport::CurrentRequestWork(report) =
-        crate::operational_reports::explain(Kind::CurrentRequestWork, &read)?
+        crate::operational_reports::explain(Kind::CurrentRequestWork, &read, owner)?
     else {
         return Err(locate_error!(invalid()));
     };
@@ -246,8 +249,10 @@ fn push_unique(values: &mut Vec<String>, value: String) {
         values.push(value);
     }
 }
+#[cfg(any(test, feature = "test-support"))]
 pub fn blocking(original: &dyn OriginalProjection) -> Result<Explanation> {
-    blocking_impl(original, RetainedAccess::Legacy(original.source().target.engine()))
+    let fixture_roster = culprit_portable_roster::builtin_roster();
+    blocking_impl(original, RetainedAccess::resolve(Some(&fixture_roster), original.source().target.engine())?)
 }
 
 fn blocking_rows(original: &dyn OriginalProjection) -> Vec<ActivityFrameRow<'_>> {
@@ -267,7 +272,7 @@ fn blocking_impl(original: &dyn OriginalProjection, engine: RetainedAccess<'_>) 
     let complete = original.is_read_complete();
     let report = match engine.roster() {
         Some(roster) => culprit_checks::focused_blocking::explain_in_roster(source, &rows, complete, roster)?,
-        None => culprit_checks::focused_blocking::explain(source, &rows, complete)?,
+        None => return Err(EngineRefusal::InvalidSource.into()),
     };
     let actors = super::causal_actors::blocking(original, &report)?;
     let mut explanation = Explanation::words(&report.summary, &report.investigation, &report.verify);
@@ -383,7 +388,7 @@ fn enrich_blocking_root_cause(
         );
     }
 
-    let is_object_data_lock = engine == Engine::Mssql
+    let is_object_data_lock = engine == culprit_core::engine_ids::MSSQL
         && chain
             .lock
             .as_ref()
@@ -409,8 +414,14 @@ fn enrich_blocking_root_cause(
 fn chain_contains_session(node: &culprit_core::blocking::BlockNode, session_id: &str) -> bool {
     node.session == session_id || node.children.iter().any(|child| chain_contains_session(child, session_id))
 }
+#[cfg(any(test, feature = "test-support"))]
 pub fn original_observation(original: &dyn OriginalProjection, position: usize) -> Result<Explanation> {
-    original_observation_impl(original, position, RetainedAccess::Legacy(original.source().target.engine()))
+    let fixture_roster = culprit_portable_roster::builtin_roster();
+    original_observation_impl(
+        original,
+        position,
+        RetainedAccess::resolve(Some(&fixture_roster), original.source().target.engine())?,
+    )
 }
 
 pub fn original_observation_in(
@@ -466,7 +477,9 @@ fn original_observation_impl(
     }
     let Some(header) = original.source().observation.snapshot() else { return Ok(Explanation::default()) };
     match header.dataset {
-        SnapshotDataset::Mssql(dataset) => mssql::dataset_observation(dataset, original, position),
+        SnapshotDataset::Mssql(dataset) => {
+            mssql::dataset_observation(dataset, original, position, engine.admitted_owner()?)
+        }
         SnapshotDataset::Cleanup => match original
             .records()
             .get(position)

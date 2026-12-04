@@ -1,6 +1,6 @@
 //! Source-owned selected writer facts built from canonical original Activity and mapped-page receipts.
 use super::*;
-use culprit_core::Engine;
+
 use culprit_core::telemetry::MssqlDataset;
 
 const PARENT_SEQUENCE: u64 = 820_001;
@@ -226,12 +226,12 @@ fn original_activity(
     page: &PageWaitObservation,
     case: PageWriterCase,
 ) -> (CollectionDescription, Vec<TelemetryRecord>) {
-    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
     let (mut source, _) = activity_evidence_cases().remove(0);
     source.target = page_source.target.clone();
     source.partition = SourcePartition::InstanceLocal {
         member: Some(SharedResourceIdentity {
-            engine: Engine::Mssql,
+            engine: culprit_core::engine_ids::MSSQL,
             kind: SharedResourceKind::Instance,
             namespace: NativeIdentity::new("private-writer-machine-canary"),
             native: NativeIdentity::new("private-writer-instance-canary"),
@@ -242,7 +242,7 @@ fn original_activity(
         let sql = original_sql(case, index);
         let mut row = activity_observation(DefinitionPayload::sql_with_grammar(
             sql,
-            roster.require(&Engine::Mssql).unwrap().grammar(),
+            roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
         ));
         row.key.session = NativeActivityIdentity { id: "73".into(), generation: "original-writer-login".into() };
         row.key.request = Some(NativeActivityIdentity {
@@ -292,7 +292,7 @@ fn candidate(
     selected: &PageWaitWriterRequest,
     target: &MappedPageTarget,
 ) -> PageWaitWriterCandidate {
-    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
     let missing = match case {
         PageWriterCase::MissingRequest => Some((PageWaitRequestState::Missing, PayloadUnavailable::Missing)),
         PageWriterCase::ChangedRequest => Some((PageWaitRequestState::Changed, PayloadUnavailable::Missing)),
@@ -324,7 +324,10 @@ fn candidate(
     let plan = if relation == PageWriterRelation::Unavailable {
         DefinitionPayload::Unavailable { reason: PayloadUnavailable::Restricted }
     } else {
-        let payload = DefinitionPayload::plan_in(&native_plan, roster.require(&Engine::Mssql).unwrap().plan_policy());
+        let payload = DefinitionPayload::plan_in(
+            &native_plan,
+            roster.require(&culprit_core::engine_ids::MSSQL).unwrap().plan_policy(),
+        );
         let DefinitionPayload::Available { text, .. } = &payload else { panic!("valid selected native XML") };
         assert!(text.len() > 1024, "the native body requires explicit recovery hydration");
         payload
@@ -422,7 +425,7 @@ pub(super) fn retained(source: &CollectionDescription, rows: &[TelemetryRecord],
 }
 
 pub(super) fn reference(recovery: &Recovery, record: &TelemetryRecord, ordinal: usize) -> DiagnosticEvidenceRef {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let source = &recovery.manifest.source;
     let row = ExportedRecord::new_in(
         source,

@@ -10,7 +10,7 @@ pub fn explain_snapshot(snapshot: &culprit_core::Snapshot) -> Option<Box<Provide
         Box::new(match recorded {
             RecordedProviderAcquisition::Available { summary } => {
                 let route_matches = matches!(summary.route.as_ref(), Some(SourceAdmissionRoute::SavedConnection { name }) if name == &snapshot.connection);
-                if summary.kind != ProviderReadKind::Scan || summary.engine != Some(snapshot.server.engine) || !route_matches {
+                if summary.kind != ProviderReadKind::Scan || summary.engine != Some(snapshot.server.engine.clone()) || !route_matches {
                     ProviderAcquisitionReport::Unavailable { reason: t!("view.provider_acquisition.invalid") }
                 } else {
                     explain(summary)

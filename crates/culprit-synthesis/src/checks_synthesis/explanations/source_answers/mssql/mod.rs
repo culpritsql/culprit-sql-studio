@@ -14,18 +14,19 @@ pub(super) fn append(
     followup: &mut Explanation,
 ) -> Result<()> {
     match value {
-        MssqlAnswer::TemporaryResources(answer) => temporary(originals, answer, followup),
-        MssqlAnswer::QueryCompilation(answer) => query_compilation::append(originals, answer, followup),
+        MssqlAnswer::TemporaryResources(answer) => temporary(originals, answer, roster, followup),
+        MssqlAnswer::QueryCompilation(answer) => query_compilation::append(originals, answer, roster, followup),
         MssqlAnswer::WorkerStarvation(answer) => workers::append(originals, answer, followup),
         MssqlAnswer::RelationalInputs(answer) => relational_inputs::append(originals, answer, roster, followup),
         MssqlAnswer::CurrentExecutionProfile(answer) => execution_profiles::append(originals, answer, followup),
-        MssqlAnswer::OutputGrantRetention(answer) => output_grant::append(originals, answer, followup),
+        MssqlAnswer::OutputGrantRetention(answer) => output_grant::append(originals, answer, roster, followup),
     }
 }
 
 fn temporary(
     originals: &[&dyn OriginalProjection],
     answer: &TemporaryResourceAnswer,
+    roster: Option<&Roster>,
     explanation: &mut Explanation,
 ) -> Result<()> {
     if !answer.is_valid() {
@@ -40,7 +41,10 @@ fn temporary(
     {
         return Err(locate_error!(invalid()));
     }
-    let report = task_space_report(original)?;
+    let report = task_space_report(
+        original,
+        roster.ok_or(EngineRefusal::InvalidSource)?.require(&original.source().target.engine())?,
+    )?;
     for reference in &answer.checked_task_contexts {
         let Some((selected, position)) = resolve(originals, reference)? else { continue };
         if selected.original() != original.original() {

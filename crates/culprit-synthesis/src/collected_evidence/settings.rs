@@ -8,11 +8,17 @@ pub struct RetainedSettingsAnalysis {
     pub limitations: Vec<CollectedAnalysisLimitation>,
 }
 
+#[cfg(any(test, feature = "test-support"))]
 pub fn analyze_settings_original(
     original: &dyn OriginalProjection,
     pipeline: &culprit_checks::Pipeline,
 ) -> Result<RetainedSettingsAnalysis> {
-    analyze_settings_original_impl(original, pipeline, RetainedAccess::Legacy(original.source().target.engine()))
+    let fixture_roster = culprit_portable_roster::builtin_roster();
+    analyze_settings_original_impl(
+        original,
+        pipeline,
+        RetainedAccess::resolve(Some(&fixture_roster), original.source().target.engine())?,
+    )
 }
 
 pub(crate) fn analyze_settings_original_impl(

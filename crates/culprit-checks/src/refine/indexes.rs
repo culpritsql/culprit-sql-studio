@@ -308,7 +308,7 @@ impl Rule {
                 findings[*into].summary.push(' ');
                 findings[*into].summary.push_str(&t!(
                     "refine.indexes.built_on_every_run",
-                    engine = s.server.engine.to_string(),
+                    engine = engine.map_or(s.server.engine.as_str(), |access| access.profile().label()),
                     n = queries.len(),
                     count = queries.len().to_string()
                 ));

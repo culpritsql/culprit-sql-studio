@@ -141,8 +141,8 @@ fn a_valid_unredacted_definition_cannot_borrow_its_redacted_receipt_and_expose_o
             source_utf16_bytes: Some((raw.encode_utf16().count() * 2).to_string()),
             native_sha256: Some(digest(raw.as_bytes())),
             payload: {
-                let engine_id = Engine::Mssql;
-                let roster = culprit_core::Roster::new([engine_id]).unwrap();
+                let engine_id = culprit_core::engine_ids::MSSQL;
+                let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
                 let owner = roster.require(&engine_id).unwrap();
                 culprit_core::telemetry::DefinitionPayload::sql_with_grammar(raw, owner.grammar())
             },
@@ -162,7 +162,7 @@ fn a_valid_unredacted_definition_cannot_borrow_its_redacted_receipt_and_expose_o
     let reference = &definition.references[0];
     let canonical = {
         let source: &culprit_core::telemetry::CollectionDescription = &definition.source;
-        let roster = culprit_core::Roster::new([source.target.engine()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[source.target.engine()]).unwrap();
         let owner = roster.require(&source.target.engine()).unwrap();
         culprit_core::telemetry::ExportedRecord::new_in(
             source,

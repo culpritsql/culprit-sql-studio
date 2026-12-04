@@ -5,7 +5,10 @@ use culprit_core::collected_resource_analysis::CollectedPageWaitWriterAnalysis;
 use culprit_core::locate_error;
 use culprit_core::telemetry::MssqlDataset;
 
-pub fn page_wait_writers(capture: &EvidenceCapture) -> Result<CollectedPageWaitWriterAnalysis> {
+pub fn page_wait_writers(
+    capture: &EvidenceCapture,
+    roster: &culprit_core::Roster,
+) -> Result<CollectedPageWaitWriterAnalysis> {
     let input = CapturedState::new(capture, SnapshotDataset::Mssql(MssqlDataset::PageWaitWriters))?;
     let SourceObservation::Snapshot {
         header: None,
@@ -39,6 +42,7 @@ pub fn page_wait_writers(capture: &EvidenceCapture) -> Result<CollectedPageWaitW
         })
         .transpose()?;
     let source = input.outcome(usize::from(row.is_some()))?;
-    let report = culprit_checks::page_waits::explain_writers(focus, &context, observation, Some(&source))?;
+    let owner = roster.require(&context.target.engine())?;
+    let report = culprit_checks::page_waits::explain_writers(focus, &context, observation, Some(&source), owner)?;
     Ok(CollectedPageWaitWriterAnalysis { context: crate::collected_context::from_capture(capture), report })
 }

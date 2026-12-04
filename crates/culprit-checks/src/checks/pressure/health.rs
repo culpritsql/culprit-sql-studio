@@ -264,7 +264,7 @@ mod tests {
 
     #[test]
     fn cumulative_counters_cannot_borrow_an_unrelated_age_or_a_current_queue_verdict() {
-        let mut snapshot = crate::waits::snapshot_with(Engine::Postgres);
+        let mut snapshot = crate::waits::snapshot_with(culprit_core::engine_ids::POSTGRES);
         let signal = |key, scope| Signal {
             measurement_scope: Some(culprit_core::MeasurementScope::Database),
             ..Signal::new(key, key, 5.0, SignalUnit::Count, scope).graded("test threshold", 1.0, 2.0, true)
@@ -333,10 +333,10 @@ mod tests {
     use culprit_core::SnapshotOptions;
 
     fn azure(cpu: impl Fn(usize) -> f64) -> Snapshot {
-        let mut s = crate::waits::snapshot_with(Engine::Mssql);
+        let mut s = crate::waits::snapshot_with(culprit_core::engine_ids::MSSQL);
         {
             let server = &mut s.server;
-            let roster = culprit_core::Roster::new([server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[server.engine.clone()]).unwrap();
             let owner = roster.require(&server.engine).unwrap();
             server.set_platform_in(Some(culprit_core::Platform::AzureSqlDatabase), owner).unwrap()
         };
@@ -370,7 +370,7 @@ mod tests {
         ];
         let r = {
             let snapshot = s;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
@@ -395,7 +395,7 @@ mod tests {
         });
         let r = {
             let snapshot = s;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
@@ -412,7 +412,7 @@ mod tests {
         let s = azure(|i| if i < 180 { 100.0 } else { 3.0 });
         let whole = {
             let snapshot = s.clone();
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
@@ -421,13 +421,13 @@ mod tests {
         let mut unlabeled = s.clone();
         {
             let server = &mut unlabeled.server;
-            let roster = culprit_core::Roster::new([server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[server.engine.clone()]).unwrap();
             let owner = roster.require(&server.engine).unwrap();
             server.set_platform_in(None, owner).unwrap()
         };
         let unlabeled = {
             let snapshot = unlabeled;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
@@ -440,7 +440,7 @@ mod tests {
         recent.options = Some(SnapshotOptions::default().with_window_minutes(15));
         let recent = {
             let snapshot = recent;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
@@ -483,7 +483,9 @@ mod tests {
 
     #[test]
     fn historical_ratios_sizes_and_peaks_are_context_even_after_a_long_uptime() {
-        for engine in [Engine::Mssql, Engine::Postgres, Engine::Mysql] {
+        for engine in
+            [culprit_core::engine_ids::MSSQL, culprit_core::engine_ids::POSTGRES, culprit_core::engine_ids::MYSQL]
+        {
             let mut s = crate::waits::snapshot_with(engine);
             let keys = [
                 "signal-wait",
@@ -565,7 +567,12 @@ mod tests {
             "oldest-transaction",
         ];
         let mut out = Vec::new();
-        for engine in [Engine::Mssql, Engine::Postgres, Engine::Mysql, Engine::Yugabyte] {
+        for engine in [
+            culprit_core::engine_ids::MSSQL,
+            culprit_core::engine_ids::POSTGRES,
+            culprit_core::engine_ids::MYSQL,
+            culprit_core::engine_ids::YUGABYTE,
+        ] {
             let mut s = crate::waits::snapshot_with(engine);
             s.options = None;
             s.resources.clear();

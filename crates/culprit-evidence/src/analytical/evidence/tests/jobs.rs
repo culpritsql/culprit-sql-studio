@@ -2,7 +2,7 @@ use super::*;
 use crate::analytical::test_support::jobs_evidence_cases;
 #[tokio::test]
 async fn jobs_reconstruct_from_the_existing_operational_projection_with_original_view_metadata_and_exact_facts() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let catalog = LogicalCatalog::new().unwrap();
     for (index, (source, records)) in jobs_evidence_cases()
         .into_iter()

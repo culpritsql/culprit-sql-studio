@@ -4,6 +4,7 @@ use culprit_core::locate_error;
 pub fn append(
     originals: &[&dyn OriginalProjection],
     answer: &OutputGrantRetentionAnswer,
+    roster: Option<&Roster>,
     explanation: &mut Explanation,
 ) -> Result<()> {
     let mut matching = originals.iter().copied().filter(|original| original.original() == &answer.result);
@@ -16,7 +17,9 @@ pub fn append(
     }
     let read = original.operational_read()?;
     let coverage = source(&read, &read.description.source)?;
-    let report = culprit_checks::output_grant_retention::explain(answer, &read, Some(&coverage))?;
+    let engine =
+        EngineAccess::admitted(roster.ok_or(EngineRefusal::InvalidSource)?.require(&read.description.target.engine())?);
+    let report = culprit_checks::output_grant_retention::explain(answer, &read, Some(&coverage), engine)?;
     explanation.mechanism = Some(report.summary);
     explanation.action = Some(report.investigation);
     explanation.verify = Some(report.verify);

@@ -153,13 +153,13 @@ fn malformed_scope_generation_clock_or_source_cannot_be_rendered_as_qualified_ev
 #[test]
 fn public_pipeline_preserves_the_captured_custom_sources_partial_qualification() {
     let captured = evidence(vec![observation(0, 11)]);
-    let mut snapshot = crate::waits::snapshot_with(culprit_core::Engine::Mssql);
+    let mut snapshot = crate::waits::snapshot_with(culprit_core::engine_ids::MSSQL);
     culprit_core::facts::mssql::set_memory_failures(&mut snapshot, Some(captured.clone()));
     let mut custom = source(&captured, SourceState::Partial);
     custom.reason = Some("bounded native read was partial".into());
     snapshot.sources = vec![custom.clone()];
     let report = {
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
@@ -174,7 +174,7 @@ fn public_pipeline_preserves_the_captured_custom_sources_partial_qualification()
 fn malformed_native_capture_withholds_only_its_derived_view_and_retains_raw_evidence_with_a_localized_note() {
     let mut captured = evidence(vec![observation(0, 11)]);
     captured.observed_until = "2020-01-01T00:00:00Z".into();
-    let mut snapshot = crate::waits::snapshot_with(culprit_core::Engine::Mssql);
+    let mut snapshot = crate::waits::snapshot_with(culprit_core::engine_ids::MSSQL);
     culprit_core::facts::mssql::set_memory_failures(&mut snapshot, Some(captured.clone()));
     let canonical = SourceOutcome {
         source: culprit_core::source_id::MEMORY_FAILURES.into(),
@@ -183,7 +183,7 @@ fn malformed_native_capture_withholds_only_its_derived_view_and_retains_raw_evid
     };
     snapshot.sources = vec![source(&captured, SourceState::Collected), canonical.clone()];
     let report = {
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };

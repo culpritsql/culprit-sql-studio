@@ -59,6 +59,7 @@ pub fn explain_writers(
     context: &NativeReadContext,
     observation: Option<&PageWaitWriterObservation>,
     source: Option<&SourceOutcome>,
+    owner: culprit_core::ResolvedEngine,
 ) -> Result<PageWaitWriterReport> {
     if !focus.is_valid()
         || !context.has_qualified_local_owner()
@@ -89,9 +90,7 @@ pub fn explain_writers(
     } else if source.is_some_and(|source| source.state == SourceState::Partial) {
         limitations.push(t!("view.page_writers.limit.partial"));
     }
-    let id = context.target.engine();
-    let roster = culprit_core::builtin_roster();
-    let owner = roster.require(&id)?;
+    culprit_core::EngineAccess::admitted(owner).require_owner(context.target.engine())?;
     let disqualified = ActivityEvidence::disqualified_session_generations(
         observation
             .into_iter()

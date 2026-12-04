@@ -37,8 +37,14 @@ pub struct CatalogContext {
     provenance: super::CatalogProvenance,
 }
 impl CatalogContext {
+    #[cfg(any(test, feature = "test-support"))]
     pub fn from_originals(primary: &dyn OriginalProjection, originals: &[&dyn OriginalProjection]) -> Result<Self> {
-        Self::from_originals_with(primary, originals, RetainedAccess::Legacy(primary.source().target.engine()))
+        let fixture_roster = culprit_portable_roster::builtin_roster();
+        Self::from_originals_with(
+            primary,
+            originals,
+            RetainedAccess::resolve(Some(&fixture_roster), primary.source().target.engine())?,
+        )
     }
 
     pub(crate) fn from_originals_with(
@@ -54,11 +60,17 @@ impl CatalogContext {
         Ok(context)
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn from_catalog_primary(
         primary: &dyn OriginalProjection,
         originals: &[&dyn OriginalProjection],
     ) -> Result<Self> {
-        Self::from_catalog_primary_with(primary, originals, RetainedAccess::Legacy(primary.source().target.engine()))
+        let fixture_roster = culprit_portable_roster::builtin_roster();
+        Self::from_catalog_primary_with(
+            primary,
+            originals,
+            RetainedAccess::resolve(Some(&fixture_roster), primary.source().target.engine())?,
+        )
     }
 
     pub fn from_catalog_primary_in(

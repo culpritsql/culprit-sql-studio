@@ -1,5 +1,5 @@
 use super::*;
-use culprit_core::Engine;
+
 use culprit_core::ResetMarker;
 use culprit_core::telemetry::MssqlDataset;
 
@@ -237,11 +237,11 @@ fn wrong_engine_owner_scope_clock_database_and_invented_reset_are_refused() {
         match change {
             "engine" => {
                 let CollectionTarget::Database(database) = &mut source.target else { unreachable!() };
-                database.engine = Engine::Postgres;
+                database.engine = culprit_core::engine_ids::POSTGRES;
                 let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut source.partition else {
                     unreachable!()
                 };
-                member.engine = Engine::Postgres;
+                member.engine = culprit_core::engine_ids::POSTGRES;
             }
             "member" => {
                 let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut point.context.partition else {

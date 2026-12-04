@@ -3,8 +3,8 @@ use crate::{
     analytical::{catalog::PhysicalCatalog, publication},
     delivery::recovery::CommittedRange,
 };
+use culprit_core::DatabaseIdentity;
 use culprit_core::telemetry::MssqlDataset;
-use culprit_core::{DatabaseIdentity, Engine};
 use serde_json::{Map, Value, json};
 
 fn project(
@@ -13,7 +13,7 @@ fn project(
     ordinal: usize,
     record: TelemetryRecord,
 ) -> (ExportedRecord, Map<String, Value>) {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let batch = &range.manifest().batches[0];
     let row = ExportedRecord::new_in(
         &range.manifest().source,
@@ -145,7 +145,7 @@ async fn eight_long_sql_payloads_require_recovery_and_copied_or_missing_indexed_
 
 #[tokio::test]
 async fn valid_but_different_focus_and_generic_snapshot_cannot_authorize_native_entries_or_empty_ranges() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let catalog = LogicalCatalog::new().unwrap();
     let (source, records) = test_support::cache_entry_memory_evidence(test_support::CacheEntryMemoryCase::Complete);
     let capture = test_support::fixture().0.capture;
@@ -230,11 +230,11 @@ async fn valid_but_different_focus_and_generic_snapshot_cannot_authorize_native_
 
 #[tokio::test]
 async fn published_and_row_metadata_keep_only_the_focus_key_without_private_selection_context() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let catalog = PhysicalCatalog::<test_support::JsonProjection>::new().unwrap();
     let (mut source, records) = test_support::cache_entry_memory_evidence(test_support::CacheEntryMemoryCase::Complete);
     source.target = DatabaseIdentity::server(
-        Engine::Mssql,
+        culprit_core::engine_ids::MSSQL,
         "private-cache-database",
         "private-cache-endpoint.invalid",
         1433,

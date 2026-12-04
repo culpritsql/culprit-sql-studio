@@ -2,7 +2,7 @@ use super::*;
 fn original() -> CapturedQueryHistoryRead {
     let source = CollectionDescription {
         target: culprit_core::DatabaseIdentity::server(
-            culprit_core::Engine::Mssql,
+            culprit_core::engine_ids::MSSQL,
             "original",
             "original.invalid",
             1433,
@@ -83,7 +83,7 @@ fn original() -> CapturedQueryHistoryRead {
             (
                 {
                     let source: &culprit_core::telemetry::CollectionDescription = &source;
-                    let roster = culprit_core::Roster::new([source.target.engine()]).unwrap();
+                    let roster = culprit_portable_roster::builtin_subset(&[source.target.engine()]).unwrap();
                     let owner = roster.require(&source.target.engine()).unwrap();
                     culprit_core::telemetry::ExportedRecord::new_in(
                         source,

@@ -1,8 +1,8 @@
 use super::*;
 use culprit_core::{PerformanceCounterPopulation, PerformanceCounterReport, telemetry::RecordedPerformanceCounters};
 
-pub(crate) fn explain(snapshot: &mut Snapshot, engine: culprit_core::EngineId) -> Vec<PerformanceCounterReport> {
-    let shared = match crate::performance_counters::explain_snapshot_for(snapshot, engine) {
+pub(crate) fn explain(snapshot: &mut Snapshot, engine: culprit_core::EngineAccess) -> Vec<PerformanceCounterReport> {
+    let shared = match crate::performance_counters::explain_snapshot_in(snapshot, engine) {
         Ok(report) => report,
         Err(_) => {
             let reason = culprit_core::message!("view.performance_counters.invalid");
@@ -12,7 +12,7 @@ pub(crate) fn explain(snapshot: &mut Snapshot, engine: culprit_core::EngineId) -
     };
     let mut reports = shared.into_iter().collect::<Vec<_>>();
     if let Some(recorded) = culprit_core::facts::mssql::database_performance_counters_mut(snapshot) {
-        let report = match crate::performance_counters::explain_recorded(recorded) {
+        let report = match crate::performance_counters::explain_recorded(recorded, engine) {
             Ok(report) => report,
             Err(_) => {
                 // A foreign/edited original cannot change the separate shared source outcome.

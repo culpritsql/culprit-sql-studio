@@ -6,20 +6,6 @@ use culprit_core::{
     telemetry::*,
 };
 
-pub fn explain(
-    source: &CollectionDescription,
-    rows: &[ActivityFrameRow<'_>],
-    read_complete: bool,
-) -> Result<BlockingReport> {
-    explain_with(
-        source,
-        rows,
-        read_complete,
-        |id| culprit_core::builtin_roster().require(&id),
-        ActivityEvidence::blocking_observations,
-    )
-}
-
 pub fn explain_in(
     source: &CollectionDescription,
     rows: &[ActivityFrameRow<'_>],
@@ -93,13 +79,13 @@ struct FocusedActivityOwner<'a> {
 
 impl FocusedActivityOwner<'_> {
     fn engine(&self) -> Option<EngineId> {
-        Some(self.engine)
+        Some(self.engine.clone())
     }
 }
 
 fn validate_activity_owners(engine: EngineId, frame: &ActivityFrameEvidence<'_>) -> Result<()> {
     for row in frame.rows() {
-        let bound = FocusedActivityOwner { engine, observation: row.observation };
+        let bound = FocusedActivityOwner { engine: engine.clone(), observation: row.observation };
         culprit_core::OwnerVisitor::walk(&bound, &mut |id| *id == engine)
             .map_err(|_| locate_error!(CollectionStop::InvalidPage.error()))?;
     }

@@ -1,8 +1,8 @@
 use crate::checks::pressure::*;
-use culprit_core::{Confidence, Engine, Severity, Snapshot};
+use culprit_core::{Confidence, Severity, Snapshot};
 
 pub(crate) fn threadpool_pressure(snapshot: &Snapshot, access: EngineAccess) -> Vec<WorkerPressure> {
-    if access.id() != Engine::Mssql {
+    if access.id() != culprit_core::engine_ids::MSSQL {
         return Vec::new();
     }
     let waiting = pressure(snapshot)

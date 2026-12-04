@@ -40,7 +40,7 @@ pub(crate) fn words(f: &Finding) -> String {
 pub(crate) fn said(check: &dyn Check, s: &Snapshot) -> String {
     let findings = {
         let snapshot: &culprit_core::Snapshot = s;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         check.run_in(
             snapshot,
@@ -52,7 +52,7 @@ pub(crate) fn said(check: &dyn Check, s: &Snapshot) -> String {
         !findings.is_empty(),
         "{} found nothing",
         {
-            let roster = culprit_core::builtin_roster();
+            let roster = culprit_portable_roster::builtin_roster();
             check.info_in(culprit_core::CheckEngines::Admitted(&roster))
         }
         .id
@@ -69,7 +69,7 @@ pub(crate) fn pin(scenarios: Vec<(&str, String)>, expected: &[(&str, &str)]) {
     }
 }
 
-fn with_signals(engine: Engine, signals: Vec<Signal>) -> Snapshot {
+fn with_signals(engine: EngineId, signals: Vec<Signal>) -> Snapshot {
     let mut s = snapshot_with(engine);
     s.pressure = Some(Pressure { uptime_hours: Some(72.0), signals, ..Pressure::default() });
     s
@@ -92,7 +92,7 @@ fn uptime(mut s: Snapshot, hours: f64) -> Snapshot {
 fn azure(mut s: Snapshot) -> Snapshot {
     {
         let server = &mut s.server;
-        let roster = culprit_core::Roster::new([server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[server.engine.clone()]).unwrap();
         let owner = roster.require(&server.engine).unwrap();
         server.set_platform_in(Some(culprit_core::Platform::AzureSqlDatabase), owner).unwrap()
     };
@@ -122,7 +122,7 @@ fn every_pressure_check_describes_itself() {
         .iter()
         .map(|c| {
             let info = {
-                let roster = culprit_core::builtin_roster();
+                let roster = culprit_portable_roster::builtin_roster();
                 c.info_in(culprit_core::CheckEngines::Admitted(&roster))
             };
             format!("{}: {}: {}", info.id, info.title, info.description)
@@ -134,11 +134,14 @@ fn every_pressure_check_describes_itself() {
 #[test]
 fn checkpoint_pressure_words() {
     let signals = || vec![sig("checkpoints-requested", 62.0), sig("checkpoints", 50.0)];
-    let mut gb = with_signals(Engine::Postgres, signals());
+    let mut gb = with_signals(culprit_core::engine_ids::POSTGRES, signals());
     set(&mut gb, "max_wal_size", "1GB");
-    let mut mb = with_signals(Engine::Postgres, signals());
+    let mut mb = with_signals(culprit_core::engine_ids::POSTGRES, signals());
     set(&mut mb, "max_wal_size", "5000MB");
-    let none = with_signals(Engine::Postgres, vec![sig("checkpoints-requested", 45.0), sig("checkpoints", 200.0)]);
+    let none = with_signals(
+        culprit_core::engine_ids::POSTGRES,
+        vec![sig("checkpoints-requested", 45.0), sig("checkpoints", 200.0)],
+    );
     pin(
         vec![
             ("1gb", said(&CheckpointPressureCheck, &gb)),
@@ -156,7 +159,7 @@ fn compile_pressure_words() {
         if recompiles {
             signals.push(sig("recompiles-per-batch", 4.0));
         }
-        let mut s = with_signals(Engine::Mssql, signals);
+        let mut s = with_signals(culprit_core::engine_ids::MSSQL, signals);
         s.query_families = vec![culprit_core::QueryFamily {
             key: "0xAB".into(),
             sample: "SELECT * FROM orders WHERE id = 42".into(),
@@ -200,7 +203,7 @@ fn samples(pick: impl Fn(usize) -> f64, dim: usize) -> Vec<ResourceSample> {
 #[test]
 fn tier_limit_words() {
     let at = |dim: usize| {
-        let mut s = snapshot_with(Engine::Mssql);
+        let mut s = snapshot_with(culprit_core::engine_ids::MSSQL);
         s.resources = samples(|i| if i % 5 < 2 { 99.0 } else { 40.0 }, dim);
         said(&TierLimitCheck, &s)
     };
@@ -209,7 +212,7 @@ fn tier_limit_words() {
 
 #[test]
 fn memory_grant_words() {
-    let mut named = with_signals(Engine::Mssql, vec![sig("memory-grants-pending", 6.0)]);
+    let mut named = with_signals(culprit_core::engine_ids::MSSQL, vec![sig("memory-grants-pending", 6.0)]);
     crate::statement_grant_fixture::install(&mut named);
     let mut last_balanced = named.clone();
     let row = &mut last_balanced.pressure.as_mut().unwrap().grants[0].observations[0];
@@ -236,7 +239,7 @@ fn memory_grant_words() {
 #[test]
 fn network_wait_words() {
     let network = |rows: Option<f64>, stop: bool| {
-        let mut s = snapshot_with(Engine::Mssql);
+        let mut s = snapshot_with(culprit_core::engine_ids::MSSQL);
         if stop {
             stopped(&mut s);
         }
@@ -267,7 +270,7 @@ fn network_wait_words() {
 fn row_lock_waits_words() {
     let hourly = |n: f64| Signal { unit: SignalUnit::PerHour, ..sig("row-lock-waits", n) };
     let mut here = with_signals(
-        Engine::Mysql,
+        culprit_core::engine_ids::MYSQL,
         vec![hourly(340.0), sig("row-lock-avg", 1200.0), sig("row-lock-time", 72.0 * 340.0 * 1200.0)],
     );
     set(&mut here, "transaction_isolation", "SERIALIZABLE");
@@ -282,7 +285,7 @@ fn row_lock_waits_words() {
     }];
     let server = uptime(
         with_signals(
-            Engine::Mysql,
+            culprit_core::engine_ids::MYSQL,
             vec![sig("row-lock-waits", 90.0), sig("row-lock-avg", 1500.0), sig("row-lock-time", 135_000.0)],
         ),
         1.2,
@@ -305,10 +308,11 @@ fn memory_waits(mut s: Snapshot, ms: f64) -> Snapshot {
 
 #[test]
 fn memory_queue_words() {
-    let pending = |n: f64| with_signals(Engine::Mssql, vec![sig("memory-grants-pending", n)]);
-    let grants = azure(with_signals(Engine::Mssql, vec![sig("grant-wait-ms", 72.0 * 30.0 * MINUTE_MS)]));
+    let pending = |n: f64| with_signals(culprit_core::engine_ids::MSSQL, vec![sig("memory-grants-pending", n)]);
+    let grants =
+        azure(with_signals(culprit_core::engine_ids::MSSQL, vec![sig("grant-wait-ms", 72.0 * 30.0 * MINUTE_MS)]));
     // Query Store's window: the waits are this database's.
-    let mut windowed = snapshot_with(Engine::Mssql);
+    let mut windowed = snapshot_with(culprit_core::engine_ids::MSSQL);
     windowed.workload.as_mut().unwrap().queries[0].waits =
         vec![WaitStat { mechanism: None, category: "Memory".into(), wait_type: None, wait_ms: 1_000.0, tasks: None }];
     let hours = windowed.workload.as_ref().unwrap().window_hours;
@@ -316,7 +320,8 @@ fn memory_queue_words() {
     // The instance's totals since it started, with queries queueing now.
     let shared = memory_waits(pending(2.0), 72.0 * 30.0 * MINUTE_MS * 10.0);
     // On Azure SQL Database the totals since the start are the database's.
-    let mut database = memory_waits(azure(with_signals(Engine::Mssql, vec![])), 72.0 * 30.0 * MINUTE_MS * 10.0);
+    let mut database =
+        memory_waits(azure(with_signals(culprit_core::engine_ids::MSSQL, vec![])), 72.0 * 30.0 * MINUTE_MS * 10.0);
     database.pressure.as_mut().unwrap().signals.clear();
     pin(
         vec![
@@ -333,12 +338,12 @@ fn memory_queue_words() {
 
 #[test]
 fn worker_pressure_words() {
-    let threadpool = |signals: Vec<Signal>| with_signals(Engine::Mssql, signals);
+    let threadpool = |signals: Vec<Signal>| with_signals(culprit_core::engine_ids::MSSQL, signals);
     let history = || sig("threadpool-wait-ms", 72.0 * 120_000.0);
     let peak = |used: f64, pct: f64, ago: Option<f64>| {
         let mut signals = vec![sig("connections", used), sig("max-used-connections", pct)];
         signals.extend(ago.map(|a| sig("max-used-connections-ago", a)));
-        with_signals(Engine::Mysql, signals)
+        with_signals(culprit_core::engine_ids::MYSQL, signals)
     };
     pin(
         vec![
@@ -349,7 +354,13 @@ fn worker_pressure_words() {
                 "history-and-queue",
                 said(&WorkerPressureCheck, &azure(threadpool(vec![history(), sig("threadpool-waiting", 6.0)]))),
             ),
-            ("postgres", said(&WorkerPressureCheck, &with_signals(Engine::Postgres, vec![sig("connections", 92.0)]))),
+            (
+                "postgres",
+                said(
+                    &WorkerPressureCheck,
+                    &with_signals(culprit_core::engine_ids::POSTGRES, vec![sig("connections", 92.0)]),
+                ),
+            ),
             ("mysql-now", said(&WorkerPressureCheck, &peak(90.0, 100.0, None))),
             ("lowered", said(&WorkerPressureCheck, &peak(20.0, 104.0, Some(9.0 * 86_400.0)))),
             ("peak", said(&WorkerPressureCheck, &peak(20.0, 100.0, None))),
@@ -358,9 +369,9 @@ fn worker_pressure_words() {
     );
 }
 
-fn holding(engine: Engine, t: OpenTransaction) -> Snapshot {
-    let mut s = with_signals(engine, vec![]);
-    if engine == Engine::Postgres {
+fn holding(engine: EngineId, t: OpenTransaction) -> Snapshot {
+    let mut s = with_signals(engine.clone(), vec![]);
+    if engine == culprit_core::engine_ids::POSTGRES {
         crate::retention_fixture::install(&mut s, t);
     } else {
         s.pressure.as_mut().unwrap().oldest_transaction = Some(t);
@@ -399,7 +410,7 @@ fn held_cleanup_words() {
         xid_age: behind,
         ..OpenTransaction::default()
     };
-    let mut history = with_signals(Engine::Mysql, vec![sig("history-length", 2_100_000.0)]);
+    let mut history = with_signals(culprit_core::engine_ids::MYSQL, vec![sig("history-length", 2_100_000.0)]);
     history.pressure.as_mut().unwrap().oldest_transaction =
         Some(OpenTransaction { database: Some("billing".into()), ..session("104", 2.0 * 3600.0) });
     let mut sqlite: Snapshot = serde_json::from_str(include_str!("../../../../../fixtures/sqlite-demo.json")).unwrap();
@@ -414,7 +425,7 @@ fn held_cleanup_words() {
                 said(
                     &HeldCleanupCheck,
                     &holding(
-                        Engine::Mssql,
+                        culprit_core::engine_ids::MSSQL,
                         OpenTransaction { held_bytes: Some(3.0 * gb), ..session("92", 3.0 * 3600.0) },
                     ),
                 ),
@@ -423,7 +434,10 @@ fn held_cleanup_words() {
                 "mssql-big",
                 said(
                     &HeldCleanupCheck,
-                    &holding(Engine::Mssql, OpenTransaction { held_bytes: Some(1.5 * gb), ..session("93", 600.0) }),
+                    &holding(
+                        culprit_core::engine_ids::MSSQL,
+                        OpenTransaction { held_bytes: Some(1.5 * gb), ..session("93", 600.0) },
+                    ),
                 ),
             ),
             (
@@ -431,7 +445,7 @@ fn held_cleanup_words() {
                 said(
                     &HeldCleanupCheck,
                     &holding(
-                        Engine::Mssql,
+                        culprit_core::engine_ids::MSSQL,
                         OpenTransaction {
                             wrote: Some(true),
                             activity: TransactionActivity::Running,
@@ -445,7 +459,7 @@ fn held_cleanup_words() {
                 said(
                     &HeldCleanupCheck,
                     &holding(
-                        Engine::Mssql,
+                        culprit_core::engine_ids::MSSQL,
                         OpenTransaction {
                             wrote: Some(true),
                             activity: TransactionActivity::Snapshot,
@@ -459,34 +473,49 @@ fn held_cleanup_words() {
                 said(
                     &HeldCleanupCheck,
                     &holding(
-                        Engine::Mssql,
+                        culprit_core::engine_ids::MSSQL,
                         OpenTransaction { program: None, state: Some("sleeping".into()), ..session("73", 2400.0) },
                     ),
                 ),
             ),
             (
                 "pg-slot",
-                said(&HeldCleanupCheck, &holding(Engine::Postgres, slot(false, TransactionActivity::SlotInactive))),
+                said(
+                    &HeldCleanupCheck,
+                    &holding(culprit_core::engine_ids::POSTGRES, slot(false, TransactionActivity::SlotInactive)),
+                ),
             ),
             (
                 "pg-active-slot",
-                said(&HeldCleanupCheck, &holding(Engine::Postgres, slot(false, TransactionActivity::SlotActive))),
+                said(
+                    &HeldCleanupCheck,
+                    &holding(culprit_core::engine_ids::POSTGRES, slot(false, TransactionActivity::SlotActive)),
+                ),
             ),
             (
                 "pg-catalog-slot",
-                said(&HeldCleanupCheck, &holding(Engine::Postgres, slot(true, TransactionActivity::SlotActive))),
+                said(
+                    &HeldCleanupCheck,
+                    &holding(culprit_core::engine_ids::POSTGRES, slot(true, TransactionActivity::SlotActive)),
+                ),
             ),
             (
                 "pg-prepared",
-                said(&HeldCleanupCheck, &holding(Engine::Postgres, prepared(Some("tm-coordinator"), Some(40_000.0)))),
+                said(
+                    &HeldCleanupCheck,
+                    &holding(culprit_core::engine_ids::POSTGRES, prepared(Some("tm-coordinator"), Some(40_000.0))),
+                ),
             ),
-            ("pg-prepared-bare", said(&HeldCleanupCheck, &holding(Engine::Postgres, prepared(None, None)))),
+            (
+                "pg-prepared-bare",
+                said(&HeldCleanupCheck, &holding(culprit_core::engine_ids::POSTGRES, prepared(None, None))),
+            ),
             (
                 "pg-idle",
                 said(
                     &HeldCleanupCheck,
                     &holding(
-                        Engine::Postgres,
+                        culprit_core::engine_ids::POSTGRES,
                         OpenTransaction { xid_age: Some(25_000.0), ..session("4242", 5.0 * 3600.0) },
                     ),
                 ),
@@ -496,7 +525,7 @@ fn held_cleanup_words() {
                 said(
                     &HeldCleanupCheck,
                     &holding(
-                        Engine::Postgres,
+                        culprit_core::engine_ids::POSTGRES,
                         OpenTransaction {
                             program: None,
                             activity: TransactionActivity::Reported,
@@ -512,7 +541,7 @@ fn held_cleanup_words() {
                 said(
                     &HeldCleanupCheck,
                     &holding(
-                        Engine::Mysql,
+                        culprit_core::engine_ids::MYSQL,
                         OpenTransaction { program: None, database: Some("shop".into()), ..session("105", 2400.0) },
                     ),
                 ),

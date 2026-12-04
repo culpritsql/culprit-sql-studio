@@ -4,7 +4,7 @@ use serde_json::json;
 
 #[tokio::test]
 async fn all_replication_fact_families_reconstruct_exact_original_records_from_shared_inline_projection() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let catalog = LogicalCatalog::new().unwrap();
     for (index, (source, records)) in replication_evidence_cases().into_iter().enumerate() {
         let recovery = test_support::Recovery::capture(
@@ -45,7 +45,7 @@ async fn all_replication_fact_families_reconstruct_exact_original_records_from_s
 
 #[tokio::test]
 async fn fact_keys_are_derived_from_native_replication_identity_and_unknown_native_kinds_remain_gaps() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let catalog = LogicalCatalog::new().unwrap();
     for case in [ReplicationCase::PostgresSlots, ReplicationCase::MssqlAvailabilityGroup, ReplicationCase::MssqlGeoLink]
     {

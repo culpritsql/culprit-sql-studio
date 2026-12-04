@@ -46,8 +46,14 @@ fn row(configuration: MssqlIndexConfiguration) -> culprit_core::Observation {
 }
 fn source(count: u32) -> CollectionDescription {
     CollectionDescription {
-        target: DatabaseIdentity::server(Engine::Mssql, "original-database", "original-route.invalid", 1433, None)
-            .into(),
+        target: DatabaseIdentity::server(
+            culprit_core::engine_ids::MSSQL,
+            "original-database",
+            "original-route.invalid",
+            1433,
+            None,
+        )
+        .into(),
         source: "index-state".into(),
         partition: SourcePartition::Target,
         continuity: SourceContinuity::Unverified,
@@ -115,7 +121,7 @@ fn current_families_keep_independent_scope_and_no_configuration_finding() {
         serde_json::to_value(
             {
                 let snapshot = input;
-                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
                 crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
             }
@@ -125,7 +131,7 @@ fn current_families_keep_independent_scope_and_no_configuration_finding() {
         serde_json::to_value(
             {
                 let snapshot = without;
-                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
                 crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
             }
@@ -190,7 +196,7 @@ fn original_scope_count_and_native_generation_admission_precede_any_configuratio
             }
             "engine" => {
                 let CollectionTarget::Database(database) = &mut changed_source.target else { panic!() };
-                database.engine = Engine::Postgres;
+                database.engine = culprit_core::engine_ids::POSTGRES;
             }
             "source" => changed.source = source_id::TABLES.into(),
             "generation" => {

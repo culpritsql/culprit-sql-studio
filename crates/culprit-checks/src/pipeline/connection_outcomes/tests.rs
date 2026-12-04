@@ -1,9 +1,9 @@
 use super::*;
-use culprit_core::{Engine, SourceState};
+use culprit_core::SourceState;
 
 fn snapshot() -> Snapshot {
     let read = crate::connection_outcomes::tests::snapshot(180000);
-    let mut snapshot = crate::waits::snapshot_with(Engine::Postgres);
+    let mut snapshot = crate::waits::snapshot_with(culprit_core::engine_ids::POSTGRES);
     snapshot.server.database = "fixture".into();
     snapshot.bind_identity(read.target.database().unwrap().clone());
     snapshot.pressure.get_or_insert_default().connection_outcomes = Some(Box::new(read));
@@ -42,7 +42,7 @@ fn conflicting_database_engine_or_known_incarnation_cannot_be_explained_as_this_
         let mut snapshot = snapshot();
         match change {
             "database" => snapshot.server.database = "another".into(),
-            "engine" => snapshot.server.engine = Engine::Mysql,
+            "engine" => snapshot.server.engine = culprit_core::engine_ids::MYSQL,
             "incarnation" => {
                 let read = snapshot.pressure.as_mut().unwrap().connection_outcomes.as_mut().unwrap();
                 let culprit_core::telemetry::CollectionTarget::Database(database) = &mut read.target else {

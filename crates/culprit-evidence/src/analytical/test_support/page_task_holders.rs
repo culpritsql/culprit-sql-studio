@@ -295,7 +295,7 @@ fn point(
     mut request: ActivityObservation,
     final_point: bool,
 ) -> (MssqlPageTaskWait, MssqlPageTaskHolderPoint) {
-    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
     if case == PageTaskHolderCase::DifferentHolders && final_point {
         task.blocking_task_address = Some("00000000BBAA0074".into());
         task.blocking_session_id = Some(74);
@@ -304,7 +304,7 @@ fn point(
         request.statement_identity = Some(NativeIdentity::new("native-current-statement-74"));
         request.statement = DefinitionPayload::sql_with_grammar(
             "SELECT customer_id FROM dbo.orders",
-            roster.require(&culprit_core::Engine::Mssql).unwrap().grammar(),
+            roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
         );
     }
     match case {
@@ -320,7 +320,7 @@ fn point(
             request.statement_identity = Some(NativeIdentity::new("current-long-holder-statement"));
             request.statement = DefinitionPayload::sql_with_grammar(
                 &format!("SELECT customer_id FROM dbo.orders WHERE customer_id IN ({values})"),
-                roster.require(&culprit_core::Engine::Mssql).unwrap().grammar(),
+                roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
             );
             let DefinitionPayload::Available { text, .. } = &request.statement else { unreachable!() };
             assert!(text.len() > 1024, "long exact SQL must require authenticated payload recovery after preview");

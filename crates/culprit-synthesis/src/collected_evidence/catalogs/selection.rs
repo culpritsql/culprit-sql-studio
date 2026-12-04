@@ -21,8 +21,14 @@ pub fn dataset(original: &dyn OriginalProjection) -> Option<SnapshotDataset> {
     .then_some(dataset)
 }
 
+#[cfg(test)]
 pub fn same_scope(primary: &dyn OriginalProjection, original: &dyn OriginalProjection) -> bool {
-    same_scope_with(primary, original, RetainedAccess::Legacy(primary.source().target.engine()))
+    let fixture_roster = culprit_portable_roster::builtin_roster();
+    same_scope_with(
+        primary,
+        original,
+        RetainedAccess::resolve(Some(&fixture_roster), primary.source().target.engine()).expect("fixture owner"),
+    )
 }
 
 pub(crate) fn same_scope_with(
@@ -40,8 +46,9 @@ pub(crate) fn same_scope_with(
         return false;
     }
     let requires_local_owner = match engine {
-        RetainedAccess::Admitted { owner, .. } => owner.requires_local_catalog_owner_without_incarnation(),
-        RetainedAccess::Legacy(id) => culprit_core::native_spec(id).requires_local_catalog_owner_without_incarnation(),
+        RetainedAccess::Admitted { owner, .. } => {
+            culprit_core::native_spec(owner).requires_local_catalog_owner_without_incarnation()
+        }
     };
     let has_local_owner = requires_local_owner
         || matches!(primary.source().partition, SourcePartition::InstanceLocal { .. })
@@ -61,8 +68,9 @@ pub(crate) fn same_scope_with(
     }
     if database.incarnation.is_some()
         && match engine {
-            RetainedAccess::Admitted { owner, .. } => owner.shares_cluster_catalog_across_nodes(),
-            RetainedAccess::Legacy(id) => culprit_core::native_spec(id).shares_cluster_catalog_across_nodes(),
+            RetainedAccess::Admitted { owner, .. } => {
+                culprit_core::native_spec(owner).shares_cluster_catalog_across_nodes()
+            }
         }
         && original.source().partition == SourcePartition::Target
         && dataset(original) != Some(SnapshotDataset::Settings)

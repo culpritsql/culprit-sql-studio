@@ -1,6 +1,6 @@
 //! Source-owned replication points for the common codec, warehouse and SDK paths. No provider or database I/O.
 use super::*;
-use culprit_core::{DatabaseIdentity, Engine, ErrorCode, MeasurementScope};
+use culprit_core::{DatabaseIdentity, ErrorCode, MeasurementScope};
 
 #[derive(Clone, Copy, Debug)]
 pub enum ReplicationCase {
@@ -65,27 +65,35 @@ pub fn replication_evidence(case: ReplicationCase) -> (CollectionDescription, Ve
     use ReplicationCase::*;
     let (engine, rows, source_names) = match case {
         PostgresSender | Partial | UnqualifiedOwner => {
-            (Engine::Postgres, senders(), vec!["pg_stat_replication", "pg_replication_slots"])
+            (culprit_core::engine_ids::POSTGRES, senders(), vec!["pg_stat_replication", "pg_replication_slots"])
         }
         PostgresStandbyPaused | PostgresStandbyRequested => (
-            Engine::Postgres,
+            culprit_core::engine_ids::POSTGRES,
             vec![standby(matches!(case, PostgresStandbyPaused))],
             vec!["pg_recovery", "pg_replication_slots"],
         ),
-        PostgresSlots => (Engine::Postgres, slots(), vec!["pg_stat_replication", "pg_replication_slots"]),
-        PostgresLegacySlot => {
-            (Engine::Postgres, vec![legacy_slot()], vec!["pg_stat_replication", "pg_replication_slots"])
+        PostgresSlots => {
+            (culprit_core::engine_ids::POSTGRES, slots(), vec!["pg_stat_replication", "pg_replication_slots"])
         }
-        MySqlPurgedGtids => (Engine::Mysql, vec![purged_channel()], vec!["replication-channels"]),
+        PostgresLegacySlot => (
+            culprit_core::engine_ids::POSTGRES,
+            vec![legacy_slot()],
+            vec!["pg_stat_replication", "pg_replication_slots"],
+        ),
+        MySqlPurgedGtids => (culprit_core::engine_ids::MYSQL, vec![purged_channel()], vec!["replication-channels"]),
         MySqlChannel | MariaDbChannel => {
-            (Engine::Mysql, channels(matches!(case, MariaDbChannel)), vec!["replication-channels"])
+            (culprit_core::engine_ids::MYSQL, channels(matches!(case, MariaDbChannel)), vec!["replication-channels"])
         }
-        MssqlAvailabilityGroup => {
-            (Engine::Mssql, availability_group(), vec!["availability-group-state", "geo-replication-links"])
+        MssqlAvailabilityGroup => (
+            culprit_core::engine_ids::MSSQL,
+            availability_group(),
+            vec!["availability-group-state", "geo-replication-links"],
+        ),
+        MssqlGeoLink => {
+            (culprit_core::engine_ids::MSSQL, geo_links(), vec!["availability-group-state", "geo-replication-links"])
         }
-        MssqlGeoLink => (Engine::Mssql, geo_links(), vec!["availability-group-state", "geo-replication-links"]),
         MssqlHyperscale | MssqlHyperscaleNulls | MssqlHyperscalePartial | MssqlHyperscaleUnavailable => (
-            Engine::Mssql,
+            culprit_core::engine_ids::MSSQL,
             if matches!(case, MssqlHyperscaleUnavailable) {
                 vec![]
             } else {
@@ -94,7 +102,7 @@ pub fn replication_evidence(case: ReplicationCase) -> (CollectionDescription, Ve
             vec![MSSQL_HYPERSCALE_REPLICAS_SOURCE],
         ),
         MssqlAzureLocalState | MssqlAzureLocalNulls | MssqlAzureLocalUnavailable => (
-            Engine::Mssql,
+            culprit_core::engine_ids::MSSQL,
             if matches!(case, MssqlAzureLocalUnavailable) {
                 vec![]
             } else {
@@ -105,10 +113,14 @@ pub fn replication_evidence(case: ReplicationCase) -> (CollectionDescription, Ve
         MssqlAzureLocalAndTopology => {
             let mut rows = hyperscale(false);
             rows.push(azure_local(false));
-            (Engine::Mssql, rows, vec![MSSQL_HYPERSCALE_REPLICAS_SOURCE, MSSQL_AZURE_REPLICA_STATE_SOURCE])
+            (
+                culprit_core::engine_ids::MSSQL,
+                rows,
+                vec![MSSQL_HYPERSCALE_REPLICAS_SOURCE, MSSQL_AZURE_REPLICA_STATE_SOURCE],
+            )
         }
         Empty | Unavailable | NotApplicable => {
-            (Engine::Postgres, vec![], vec!["pg_stat_replication", "pg_replication_slots"])
+            (culprit_core::engine_ids::POSTGRES, vec![], vec!["pg_stat_replication", "pg_replication_slots"])
         }
     };
     let sources = source_names
@@ -151,9 +163,9 @@ pub fn replication_evidence(case: ReplicationCase) -> (CollectionDescription, Ve
             engine,
             "app",
             "replication.fixture.invalid",
-            if engine == Engine::Postgres {
+            if engine == culprit_core::engine_ids::POSTGRES {
                 5432
-            } else if engine == Engine::Mysql {
+            } else if engine == culprit_core::engine_ids::MYSQL {
                 3306
             } else {
                 1433
@@ -166,9 +178,9 @@ pub fn replication_evidence(case: ReplicationCase) -> (CollectionDescription, Ve
         } else {
             SourcePartition::Target
         },
-        source: match engine {
-            Engine::Postgres => "postgres-replication",
-            Engine::Mysql => "mysql-replication",
+        source: match engine.as_str() {
+            "postgres" => "postgres-replication",
+            "mysql" => "mysql-replication",
             _ => "mssql-replication",
         }
         .into(),
@@ -213,12 +225,13 @@ pub fn replication_evidence(case: ReplicationCase) -> (CollectionDescription, Ve
             | MssqlAzureLocalUnavailable
             | MssqlAzureLocalAndTopology
     ) {
-        let mut database = DatabaseIdentity::server(Engine::Mssql, "app", "replication.fixture.invalid", 1433, None);
+        let mut database =
+            DatabaseIdentity::server(culprit_core::engine_ids::MSSQL, "app", "replication.fixture.invalid", 1433, None);
         database.incarnation = Some("original-logical-database".into());
         source.target = database.into();
         source.partition = SourcePartition::InstanceLocal {
             member: Some(SharedResourceIdentity {
-                engine: Engine::Mssql,
+                engine: culprit_core::engine_ids::MSSQL,
                 kind: SharedResourceKind::Node,
                 namespace: NativeIdentity::new("original-logical-database")
                     .qualified("kind", "azure-sql-logical-database"),

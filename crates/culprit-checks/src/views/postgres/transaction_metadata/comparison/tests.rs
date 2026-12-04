@@ -16,7 +16,7 @@ fn original(source: CollectionDescription, records: Vec<TelemetryRecord>, id: &s
     };
     let row = {
         let source: &culprit_core::telemetry::CollectionDescription = &source;
-        let roster = culprit_core::Roster::new([source.target.engine()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[source.target.engine()]).unwrap();
         let owner = roster.require(&source.target.engine()).unwrap();
         culprit_core::telemetry::ExportedRecord::new_in(source, &capture, records[0].clone(), owner)
     }

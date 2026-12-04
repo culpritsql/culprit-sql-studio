@@ -73,7 +73,7 @@ pub fn replica_workload_evidence_cases() -> Vec<(CollectionDescription, Vec<Tele
     for (member, writable, count) in [("native-primary", true, 1), ("native-secondary", false, 2)] {
         let partition = SourcePartition::InstanceLocal {
             member: Some(SharedResourceIdentity {
-                engine: culprit_core::Engine::Mssql,
+                engine: culprit_core::engine_ids::MSSQL,
                 kind: SharedResourceKind::Instance,
                 namespace: NativeIdentity::new(format!("{member}-machine"))
                     .qualified("kind", "sql-server-network-machine"),
@@ -84,7 +84,7 @@ pub fn replica_workload_evidence_cases() -> Vec<(CollectionDescription, Vec<Tele
         let (mut activity, _) = replica_activity_evidence_cases().remove(0);
         activity.partition = partition.clone();
         activity.target = culprit_core::DatabaseIdentity::server(
-            culprit_core::Engine::Mssql,
+            culprit_core::engine_ids::MSSQL,
             "db",
             "ag-listener.invalid",
             1433,
@@ -132,7 +132,7 @@ pub fn replica_workload_evidence_cases() -> Vec<(CollectionDescription, Vec<Tele
             source.partition = partition.clone();
             // A caller's stable endpoint alias is deliberately identical: only native member/epoch facts isolate it.
             source.target = culprit_core::DatabaseIdentity::server(
-                culprit_core::Engine::Mssql,
+                culprit_core::engine_ids::MSSQL,
                 "db",
                 "ag-listener.invalid",
                 1433,
@@ -237,14 +237,14 @@ fn workload_record(original: &TelemetryRecord, index: u32) -> TelemetryRecord {
 }
 
 fn workload_payload_sql(raw: &str) -> MssqlCachedPayload {
-    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
-    let owner = roster.require(&culprit_core::Engine::Mssql).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
+    let owner = roster.require(&culprit_core::engine_ids::MSSQL).unwrap();
     workload_payload(raw, DefinitionPayload::sql_with_grammar(raw, owner.grammar()))
 }
 
 fn workload_payload_plan(raw: &str) -> MssqlCachedPayload {
-    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
-    let owner = roster.require(&culprit_core::Engine::Mssql).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
+    let owner = roster.require(&culprit_core::engine_ids::MSSQL).unwrap();
     workload_payload(raw, DefinitionPayload::plan_in(raw, owner.plan_policy()))
 }
 
@@ -282,7 +282,7 @@ pub fn instance_activity_evidence_cases() -> Vec<(CollectionDescription, Vec<Tel
         .map(|(rows, complete)| {
             let mut source = baseline.clone();
             let member = SharedResourceIdentity {
-                engine: culprit_core::Engine::Mssql,
+                engine: culprit_core::engine_ids::MSSQL,
                 kind: SharedResourceKind::Instance,
                 namespace: NativeIdentity::new("controlled-native-instance-namespace"),
                 native: NativeIdentity::new("controlled-native-instance-member"),

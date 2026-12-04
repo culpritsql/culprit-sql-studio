@@ -48,7 +48,7 @@ pub fn lint_sql_in(
     engine: EngineAccess,
     plans: CheckPlans<'_>,
 ) -> culprit_core::Result<Vec<Finding>> {
-    engine.require_owner(snapshot.server.engine)?;
+    engine.require_owner(snapshot.server.engine.clone())?;
     Ok(lint_sql_with(snapshot, sql, engine.profile(), Some(plans)))
 }
 
@@ -93,7 +93,7 @@ pub fn apply_sql_fixes_in(
     engine: EngineAccess,
     plans: CheckPlans<'_>,
 ) -> culprit_core::Result<(String, usize)> {
-    engine.require_owner(snapshot.server.engine)?;
+    engine.require_owner(snapshot.server.engine.clone())?;
     Ok(apply_sql_fixes_with(snapshot, sql, engine.profile(), Some(plans)))
 }
 
@@ -138,7 +138,7 @@ fn apply_sql_fixes_with(
         for f in &stmt_findings {
             if f.facts.cause == Some(FindingCause::ForeignKeyIndex)
                 && !(in_transaction
-                    && profile.online_index_ddl() == culprit_core::engines::OnlineIndexDdlKind::PostgresConcurrently)
+                    && profile.online_index_ddl() == culprit_core::engines::OnlineIndexDdlKind::Concurrently)
                 && let Some(fix_sql) = f.fix.as_ref().and_then(|fix| fix.sql.as_deref())
             {
                 let trimmed = fix_sql.trim();

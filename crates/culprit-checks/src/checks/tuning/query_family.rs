@@ -475,8 +475,11 @@ mod tests {
         };
         let retained = "After a deploy, no new copies should appear: pg_stat_statements keeps an entry for each copy until it evicts it or its statistics are reset, so compare the family's copies in a scan taken when the change ships and one a day or more later (12 in this scan): the count should stay as it is, or fall.";
         let shrinks = "Re-scan after a deploy: this family shrinks to one or a few statements.";
-        for (engine, expected) in [(Engine::Postgres, retained), (Engine::Yugabyte, retained), (Engine::Mssql, shrinks)]
-        {
+        for (engine, expected) in [
+            (culprit_core::engine_ids::POSTGRES, retained),
+            (culprit_core::engine_ids::YUGABYTE, retained),
+            (culprit_core::engine_ids::MSSQL, shrinks),
+        ] {
             let snapshot = crate::waits::snapshot_with(engine);
             let case = Copies {
                 access: crate::test_engine_access(&snapshot),

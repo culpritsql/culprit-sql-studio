@@ -1,7 +1,7 @@
 //! Standalone database catalog, index, constraint, sequence, and statistics captures feed pure schema/maintenance
 //! checks without requiring a QueryHistory or StatementCounters capture.
 use super::*;
-use culprit_core::{Capability, CatalogObjectRef, DerivedContextIssue, Engine, Report, locate_error, telemetry::*};
+use culprit_core::{Capability, CatalogObjectRef, DerivedContextIssue, Report, locate_error, telemetry::*};
 use std::collections::BTreeMap;
 
 pub type CatalogProvenance = BTreeMap<CatalogObjectRef, Vec<(u16, usize)>>;
@@ -39,12 +39,15 @@ pub fn supports_catalog_findings(original: &dyn OriginalProjection) -> bool {
         })
 }
 
+#[cfg(any(test, feature = "test-support"))]
 pub fn analyze_catalog_originals(
     primary: &dyn OriginalProjection,
     originals: &[&dyn OriginalProjection],
     pipeline: &culprit_checks::Pipeline,
 ) -> Result<RetainedCatalogAnalysis> {
-    analyze_catalog_originals_impl(primary, originals, pipeline, None)
+    let roster = culprit_portable_roster::builtin_roster();
+    let owner = roster.require(&primary.source().target.engine())?;
+    analyze_catalog_originals_in(primary, originals, pipeline, &roster, owner)
 }
 
 pub fn analyze_catalog_originals_in(
@@ -78,8 +81,8 @@ fn analyze_catalog_originals_impl(
 
     let (context, engine) =
         catalogs::CatalogContext::select_catalog_primary(primary, originals, admitted.is_some(), || match admitted {
-            Some((roster, owner)) => RetainedAccess::bind(roster, owner, database.engine),
-            None => Ok(RetainedAccess::Legacy(database.engine)),
+            Some((roster, owner)) => RetainedAccess::bind(roster, owner, database.engine.clone()),
+            None => Err(culprit_core::EngineRefusal::InvalidSource.into()),
         })?;
 
     let mut limitations = vec![
@@ -114,10 +117,7 @@ fn analyze_catalog_originals_impl(
     if projected_datasets.iter().any(|ds| matches!(ds, SnapshotDataset::Tables | SnapshotDataset::Indexes)) {
         grant_capability(&mut snapshot, Capability::TableStats);
     }
-    let tables_prove_statistics = engine.owner().map_or_else(
-        || matches!(engine.id(), Engine::Postgres | Engine::Yugabyte),
-        culprit_core::ResolvedEngine::tables_dataset_proves_statistics_coverage,
-    );
+    let tables_prove_statistics = engine.admitted_owner()?.tables_dataset_proves_statistics_coverage();
     if projected_datasets.contains(&SnapshotDataset::Statistics)
         || (tables_prove_statistics && projected_datasets.contains(&SnapshotDataset::Tables))
     {

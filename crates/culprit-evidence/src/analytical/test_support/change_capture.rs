@@ -3,10 +3,10 @@ use super::*;
 use culprit_core::DatabaseIdentity;
 pub(super) fn context(writable: bool) -> NativeReadContext {
     NativeReadContext {
-        target: DatabaseIdentity::server(culprit_core::Engine::Mssql, "db", "original.invalid", 1433, None).into(),
+        target: DatabaseIdentity::server(culprit_core::engine_ids::MSSQL, "db", "original.invalid", 1433, None).into(),
         partition: SourcePartition::InstanceLocal {
             member: Some(SharedResourceIdentity {
-                engine: culprit_core::Engine::Mssql,
+                engine: culprit_core::engine_ids::MSSQL,
                 kind: SharedResourceKind::Instance,
                 namespace: NativeIdentity::new("machine"),
                 native: NativeIdentity::new("original-instance"),

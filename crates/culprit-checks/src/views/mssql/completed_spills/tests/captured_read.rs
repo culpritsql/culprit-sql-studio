@@ -9,7 +9,7 @@ fn read(input: &Evidence) -> CachedRuntimeRead {
         .map(|(record, reference)| {
             let exported = {
                 let source: &culprit_core::telemetry::CollectionDescription = &input.source;
-                let roster = culprit_core::Roster::new([source.target.engine()]).unwrap();
+                let roster = culprit_portable_roster::builtin_subset(&[source.target.engine()]).unwrap();
                 let owner = roster.require(&source.target.engine()).unwrap();
                 culprit_core::telemetry::ExportedRecord::new_in(source, &reference.capture, record.clone(), owner)
             }
@@ -82,7 +82,7 @@ fn a_valid_independent_captured_read_cannot_borrow_an_enclosing_scans_known_name
     let CollectionTarget::Database(database) = &input.source.target else { panic!() };
     let mut snapshot: culprit_core::Snapshot =
         serde_json::from_str(include_str!("../../../../../../../fixtures/mssql-demo.json")).unwrap();
-    snapshot.server.engine = database.engine;
+    snapshot.server.engine = database.engine.clone();
     snapshot.server.database = database.database.clone();
     snapshot.identity = Some(database.clone());
     culprit_core::facts::mssql::set_cached_runtime(&mut snapshot, Some(Box::new(read(&input))));
@@ -104,7 +104,7 @@ fn a_valid_independent_captured_read_cannot_borrow_an_enclosing_scans_known_name
     assert!(explain_snapshot(&snapshot).is_err(), "a captured population cannot borrow an unknown scan identity");
     let unavailable = {
         let snapshot = snapshot.clone();
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };

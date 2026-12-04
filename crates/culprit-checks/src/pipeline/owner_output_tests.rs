@@ -1,6 +1,6 @@
 use super::*;
 use culprit_core::{
-    Category, CheckEngines, CheckInfo, CheckPlans, Engine, EngineAccess, Roster, StatementGrantReference,
+    Category, CheckEngines, CheckInfo, CheckPlans, EngineAccess, StatementGrantReference,
     telemetry::{CachedStatementIdentity, CaptureIdentity},
 };
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -12,7 +12,7 @@ impl Check for FixedFinding {
             id: "fixture-check".into(),
             title: String::new(),
             category: Category::Queries,
-            engines: vec![Engine::Sqlite],
+            engines: vec![culprit_core::engine_ids::SQLITE],
             requires: vec![],
             description: String::new(),
         })
@@ -78,9 +78,9 @@ fn grant_reference() -> StatementGrantReference {
 #[test]
 fn excluded_check_and_refine_output_stop_before_the_next_consumer() {
     let report: Report = serde_json::from_str(include_str!("../../../../fixtures/sqlite-demo.report.json")).unwrap();
-    let roster = Roster::new([Engine::Sqlite]).unwrap();
-    let owner = roster.require(&Engine::Sqlite).unwrap();
-    let expected = serde_json::to_value(roster.require(&Engine::Mssql).unwrap_err()).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap();
+    let owner = roster.require(&culprit_core::engine_ids::SQLITE).unwrap();
+    let expected = serde_json::to_value(roster.require(&culprit_core::engine_ids::MSSQL).unwrap_err()).unwrap();
     let engines = CheckEngines::Admitted(&roster);
 
     for from_check in [true, false] {
@@ -106,7 +106,7 @@ fn excluded_check_and_refine_output_stop_before_the_next_consumer() {
 fn admitted_replay_of_retained_input_matches_saved_serialization_with_all_engines() {
     let report: Report = serde_json::from_str(include_str!("../../../../fixtures/pg-demo.report.json")).unwrap();
     let input = report.analysis_input();
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let owner = roster.require(&input.server.engine).unwrap();
     let pipeline = Pipeline::builtin();
     let mut admitted = pipeline.run_admitted(input.clone(), &roster, owner).unwrap();

@@ -45,9 +45,10 @@ fn outcome(state: SourceState) -> SourceOutcome {
 }
 
 fn report(rows: &[ExecutionGrantObservation], state: SourceState) -> MemoryParticipantsReport {
-    explain(
+    explain_in(
         RequestMemoryEvidence { context: &native_context(), observations: &rows.iter().collect::<Vec<_>>() },
         Some(&outcome(state)),
+        crate::test_access(&culprit_core::engine_ids::MSSQL),
     )
     .unwrap()
 }
@@ -207,9 +208,10 @@ fn unknown_owner_other_resource_or_unqualified_request_cannot_supply_size_contex
             "statement" => rows[1].request.as_mut().unwrap().statement_identity = None,
             _ => unreachable!(),
         }
-        let report = explain(
+        let report = explain_in(
             RequestMemoryEvidence { context: &native, observations: &rows.iter().collect::<Vec<_>>() },
             Some(&outcome(SourceState::Partial)),
+            crate::test_access(&culprit_core::engine_ids::MSSQL),
         )
         .unwrap();
         assert!(!has_demand(&report), "{missing}");
@@ -230,9 +232,10 @@ fn foreign_source_database_and_native_point_cannot_be_borrowed_for_a_reservation
             _ => unreachable!(),
         }
         assert!(
-            explain(
+            explain_in(
                 RequestMemoryEvidence { context: &native_context(), observations: &rows.iter().collect::<Vec<_>>() },
                 Some(&source),
+                crate::test_access(&culprit_core::engine_ids::MSSQL)
             )
             .is_err(),
             "{changed}"
@@ -243,9 +246,10 @@ fn foreign_source_database_and_native_point_cannot_be_borrowed_for_a_reservation
 #[test]
 fn unreported_population_and_no_waiter_do_not_create_a_healthy_or_complete_resource_conclusion() {
     let mut rows = rows(&[12288], 16384, 4);
-    let report = explain(
+    let report = explain_in(
         RequestMemoryEvidence { context: &native_context(), observations: &rows.iter().collect::<Vec<_>>() },
         None,
+        crate::test_access(&culprit_core::engine_ids::MSSQL),
     )
     .unwrap();
     assert!(!has_demand(&report));

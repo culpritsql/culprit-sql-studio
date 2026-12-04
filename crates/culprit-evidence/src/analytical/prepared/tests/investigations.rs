@@ -1,7 +1,7 @@
 use super::*;
 use crate::analytical::{envelope, test_support};
+use culprit_core::DatabaseIdentity;
 use culprit_core::telemetry::MssqlDataset;
-use culprit_core::{DatabaseIdentity, Engine};
 
 const PRIVATE_VALUES: &[&str] = &[
     "private-investigation-database",
@@ -20,10 +20,10 @@ const PRIVATE_VALUES: &[&str] = &[
 ];
 
 fn private_investigation() -> (DiagnosticInvestigationIntent, DiagnosticEpisode) {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let mut fixture = test_support::investigation_fixture();
     let mut database = DatabaseIdentity::server(
-        Engine::Mssql,
+        culprit_core::engine_ids::MSSQL,
         PRIVATE_VALUES[0],
         PRIVATE_VALUES[1],
         54339,
@@ -36,7 +36,7 @@ fn private_investigation() -> (DiagnosticInvestigationIntent, DiagnosticEpisode)
     observation.client = Some(ActivityClient { application: Some(PRIVATE_VALUES[4].into()), user: None, host: None });
     observation.statement = DefinitionPayload::sql_with_grammar(
         "SELECT private_original_investigation_sql FROM dbo.orders WHERE id=9264",
-        roster.require(&Engine::Mssql).unwrap().grammar(),
+        roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
     );
     let row = ExportedRecord::new_in(
         &fixture.baseline_source,
@@ -69,7 +69,7 @@ fn private_investigation() -> (DiagnosticInvestigationIntent, DiagnosticEpisode)
     fixture.intent.qualification.measured_mut().unwrap().read_metrics.templates[0].statement =
         DefinitionPayload::sql_with_grammar(
             "SELECT private_observer_cost_sql FROM sys.dm_exec_requests WHERE session_id=9264",
-            roster.require(&Engine::Mssql).unwrap().grammar(),
+            roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
         );
     fixture.intent.qualification.measured_mut().unwrap().read_metrics.native_session_work =
         test_support::native_source_overhead_read_metrics().native_session_work;

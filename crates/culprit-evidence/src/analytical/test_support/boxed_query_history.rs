@@ -3,13 +3,13 @@
 use super::*;
 
 pub fn boxed_query_history_evidence() -> (CollectionDescription, Vec<TelemetryRecord>) {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let mut case = super::page_server_reads::page_server_read_evidence_cases()
         .into_iter()
         .find(|case| case.name == "single_fragment_with_definitions")
         .unwrap();
     case.source.target = culprit_core::DatabaseIdentity::server(
-        culprit_core::Engine::Mssql,
+        culprit_core::engine_ids::MSSQL,
         "owned-history",
         "native-instance.invalid",
         1433,
@@ -21,7 +21,7 @@ pub fn boxed_query_history_evidence() -> (CollectionDescription, Vec<TelemetryRe
         target: case.source.target.clone(),
         partition: SourcePartition::InstanceLocal {
             member: Some(SharedResourceIdentity {
-                engine: culprit_core::Engine::Mssql,
+                engine: culprit_core::engine_ids::MSSQL,
                 kind: SharedResourceKind::Instance,
                 namespace: NativeIdentity::new("native-machine").qualified("kind", "sql-server-network-machine"),
                 native: NativeIdentity::new("native-machine\\NATIVE").qualified("kind", "sql-server-instance"),

@@ -21,7 +21,7 @@ pub(super) fn check_concurrent_in_tx(
     in_transaction: bool,
     findings: &mut Vec<Finding>,
 ) {
-    if !in_transaction || profile.online_index_ddl() != OnlineIndexDdlKind::PostgresConcurrently {
+    if !in_transaction || profile.online_index_ddl() != OnlineIndexDdlKind::Concurrently {
         return;
     }
     let Some(conc_pos) = upper.iter().position(|t| t == "CONCURRENTLY") else {
@@ -109,11 +109,11 @@ pub(super) fn check_drop_or_truncate(
             };
             let online_ddl = ctx.profile.online_index_ddl();
             let is_blocking = match online_ddl {
-                OnlineIndexDdlKind::PostgresConcurrently => {
+                OnlineIndexDdlKind::Concurrently => {
                     supports_concurrent_index(ctx.profile, Some(table)) && !upper.iter().any(|t| t == "CONCURRENTLY")
                 }
-                OnlineIndexDdlKind::MysqlInplaceLockNone => !has_mysql_online_ddl(upper),
-                OnlineIndexDdlKind::MssqlOnlineOn | OnlineIndexDdlKind::None => false,
+                OnlineIndexDdlKind::InplaceLockNone => !has_mysql_online_ddl(upper),
+                OnlineIndexDdlKind::OnlineOn | OnlineIndexDdlKind::None => false,
             };
             if !is_blocking {
                 return;
@@ -134,7 +134,7 @@ pub(super) fn check_drop_or_truncate(
             let size = table_size_label(rows, bytes);
             f.impact.set_label(size.clone());
             let sql = compact_sql(stmt);
-            if online_ddl == OnlineIndexDdlKind::MysqlInplaceLockNone {
+            if online_ddl == OnlineIndexDdlKind::InplaceLockNone {
                 f.title =
                     t!("view.sql_lint.drop_index.mysql.title", index = &ix.name, table = &table.name, size = &size);
                 f.summary = t!(
@@ -559,13 +559,11 @@ pub(super) fn check_create_index(
     }
     let online_ddl = ctx.profile.online_index_ddl();
     let is_blocking = match online_ddl {
-        OnlineIndexDdlKind::PostgresConcurrently => {
-            supports_concurrent_index(ctx.profile, Some(table)) && !has_concurrently
-        }
-        OnlineIndexDdlKind::MssqlOnlineOn => {
+        OnlineIndexDdlKind::Concurrently => supports_concurrent_index(ctx.profile, Some(table)) && !has_concurrently,
+        OnlineIndexDdlKind::OnlineOn => {
             crate::support::supports_online_index_in(snapshot, ctx.profile) && !has_mssql_online_on(&upper)
         }
-        OnlineIndexDdlKind::MysqlInplaceLockNone => !has_mysql_online_ddl(&upper),
+        OnlineIndexDdlKind::InplaceLockNone => !has_mysql_online_ddl(&upper),
         OnlineIndexDdlKind::None => false,
     };
     if !is_blocking {
@@ -588,7 +586,7 @@ pub(super) fn check_create_index(
         established_table(ctx.profile.grammar(), snapshot, name, table).then_some((edit, index_keyword_end))
     });
     match online_ddl {
-        OnlineIndexDdlKind::PostgresConcurrently => {
+        OnlineIndexDdlKind::Concurrently => {
             f.title = t!("view.sql_lint.create_index.postgres.title", table = &table.name, size = &size);
             f.summary = t!("view.sql_lint.create_index.postgres.summary", sql = sql, table = &qual, size = size);
             f.fix = Some(Fix {
@@ -597,7 +595,7 @@ pub(super) fn check_create_index(
                 cost: Some(t!("view.sql_lint.create_index.postgres.cost")),
             });
         }
-        OnlineIndexDdlKind::MssqlOnlineOn => {
+        OnlineIndexDdlKind::OnlineOn => {
             f.title = t!("view.sql_lint.create_index.mssql.title", table = &table.name, size = &size);
             f.summary = t!("view.sql_lint.create_index.mssql.summary", sql = sql, table = &qual, size = size);
             f.fix = Some(Fix {
@@ -606,7 +604,7 @@ pub(super) fn check_create_index(
                 cost: Some(t!("view.sql_lint.create_index.mssql.cost")),
             });
         }
-        OnlineIndexDdlKind::MysqlInplaceLockNone => {
+        OnlineIndexDdlKind::InplaceLockNone => {
             f.title = t!("view.sql_lint.create_index.mysql.title", table = &table.name, size = &size);
             f.summary = t!("view.sql_lint.create_index.mysql.summary", sql = sql, table = &qual, size = size);
             f.fix = Some(Fix {

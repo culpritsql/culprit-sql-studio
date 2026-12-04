@@ -11,7 +11,7 @@ pub fn storage_capacity_info() -> CheckInfo {
         id: "storage-capacity".into(),
         title: t!("check.storage_capacity.info.title"),
         category: Category::Configuration,
-        engines: vec![Engine::Mssql],
+        engines: vec![culprit_core::engine_ids::MSSQL],
         requires: vec![],
         description: t!("check.storage_capacity.info.description"),
     }

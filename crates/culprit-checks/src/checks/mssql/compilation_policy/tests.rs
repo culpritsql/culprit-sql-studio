@@ -3,7 +3,7 @@ use crate::views::compilation::{policy::tests::measured_recompile, tests::native
 use culprit_core::{QueryCosts, SourceOutcome, SourceState, telemetry::*};
 
 fn recorded() -> Snapshot {
-    let mut snapshot = crate::waits::snapshot_with(Engine::Mssql);
+    let mut snapshot = crate::waits::snapshot_with(culprit_core::engine_ids::MSSQL);
     snapshot.workload = None;
     let mut database = snapshot.database_identity();
     database.incarnation = Some("synthetic-query-store-namespace".into());
@@ -39,7 +39,7 @@ fn recorded_policy_needs_no_runtime_denominator_and_cannot_borrow_live_waits_or_
     let snapshot = recorded();
     let finding = {
         let snapshot: &culprit_core::Snapshot = &snapshot;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
             &CompilationPolicyCheck,
@@ -65,7 +65,7 @@ fn comparable_material_compilation_keeps_its_supported_severity_and_impact_inste
     let raw = culprit_core::facts::mssql::query_compilation_mut(&mut snapshot).unwrap();
     native(&mut raw.observations[0]).average_duration_us = 10_000_000.0;
     let identity = native(&mut raw.observations[0]).identity.clone();
-    let template = crate::waits::snapshot_with(Engine::Mssql).workload.unwrap();
+    let template = crate::waits::snapshot_with(culprit_core::engine_ids::MSSQL).workload.unwrap();
     let mut workload = template;
     workload.window_start = Some("2020-01-01T06:00:00Z".into());
     workload.window_end = Some("2020-01-01T12:00:00Z".into());
@@ -75,7 +75,10 @@ fn comparable_material_compilation_keeps_its_supported_severity_and_impact_inste
         .iter()
         .find(|q| !{
             let query: &culprit_core::QueryStat = q;
-            let roster = query.plan.as_ref().map(|plan| culprit_core::Roster::new([plan.engine]).unwrap());
+            let roster = query
+                .plan
+                .as_ref()
+                .map(|plan| culprit_portable_roster::builtin_subset(&[plan.engine.clone()]).unwrap());
             let plans = roster.as_ref().map(|r| culprit_core::CheckEngines::Admitted(r).plans());
             crate::support::check_monitoring_query(query, crate::support::check_query_plan(query, plans))
         })
@@ -92,7 +95,7 @@ fn comparable_material_compilation_keeps_its_supported_severity_and_impact_inste
     assert!(
         {
             let snapshot: &culprit_core::Snapshot = &snapshot;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             culprit_core::Check::run_in(
                 &CompilationPolicyCheck,
@@ -105,7 +108,7 @@ fn comparable_material_compilation_keeps_its_supported_severity_and_impact_inste
     );
     let finding = {
         let snapshot: &culprit_core::Snapshot = &snapshot;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
             &crate::signals::PlanningTimeCheck,
@@ -121,7 +124,7 @@ fn comparable_material_compilation_keeps_its_supported_severity_and_impact_inste
     snapshot.workload.as_mut().unwrap().queries[0].costs.as_mut().unwrap().plan_ms = None;
     let historical = {
         let snapshot: &culprit_core::Snapshot = &snapshot;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
             &CompilationPolicyCheck,
@@ -142,7 +145,7 @@ fn comparable_material_compilation_keeps_its_supported_severity_and_impact_inste
     assert!(
         {
             let snapshot: &culprit_core::Snapshot = &snapshot;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             culprit_core::Check::run_in(
                 &CompilationPolicyCheck,
@@ -166,7 +169,7 @@ fn incomplete_optional_policy_and_conflicting_native_rows_do_not_become_a_findin
     assert!(
         {
             let snapshot: &culprit_core::Snapshot = &snapshot;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             culprit_core::Check::run_in(
                 &CompilationPolicyCheck,
@@ -183,7 +186,7 @@ fn incomplete_optional_policy_and_conflicting_native_rows_do_not_become_a_findin
     assert!(
         {
             let snapshot: &culprit_core::Snapshot = &snapshot;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             culprit_core::Check::run_in(
                 &CompilationPolicyCheck,
@@ -206,7 +209,7 @@ fn unknown_or_foreign_database_namespace_cannot_lend_a_query_link_or_comparable_
         )) => row.identity.clone(),
         _ => panic!(),
     };
-    let mut workload = crate::waits::snapshot_with(Engine::Mssql).workload.unwrap();
+    let mut workload = crate::waits::snapshot_with(culprit_core::engine_ids::MSSQL).workload.unwrap();
     workload.queries.truncate(1);
     let query = &mut workload.queries[0];
     query.native_identity = Some(identity);
@@ -215,7 +218,7 @@ fn unknown_or_foreign_database_namespace_cannot_lend_a_query_link_or_comparable_
     culprit_core::facts::mssql::query_compilation_mut(&mut snapshot).unwrap().context = None;
     let finding = {
         let snapshot: &culprit_core::Snapshot = &snapshot;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
             &CompilationPolicyCheck,
@@ -234,7 +237,7 @@ fn unknown_or_foreign_database_namespace_cannot_lend_a_query_link_or_comparable_
     assert!(
         {
             let snapshot: &culprit_core::Snapshot = &foreign;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             culprit_core::Check::run_in(
                 &CompilationPolicyCheck,

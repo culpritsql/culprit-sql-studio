@@ -1,16 +1,16 @@
 use super::*;
-use culprit_core::{Engine, telemetry::*};
+use culprit_core::telemetry::*;
 
 mod comparison;
 mod set_options;
 
 fn context() -> NativeReadContext {
-    let read = crate::statement_grant_fixture::read(&crate::waits::snapshot_with(Engine::Mssql));
+    let read = crate::statement_grant_fixture::read(&crate::waits::snapshot_with(culprit_core::engine_ids::MSSQL));
     NativeReadContext::from_snapshot(&read.description).unwrap()
 }
 
 fn observation(plan: &str, options: Option<&str>) -> culprit_core::Observation {
-    let read = crate::statement_grant_fixture::read(&crate::waits::snapshot_with(Engine::Mssql));
+    let read = crate::statement_grant_fixture::read(&crate::waits::snapshot_with(culprit_core::engine_ids::MSSQL));
     let mut statement = read.observations[0].context.clone();
     statement.identity.plan_handle = plan.into();
     statement.identity.sql_handle = "0x0304".into();
@@ -39,8 +39,8 @@ fn observation(plan: &str, options: Option<&str>) -> culprit_core::Observation {
             CacheEntryStatement {
                 context: statement,
                 statement: {
-                    let engine_id = Engine::Mssql;
-                    let roster = culprit_core::Roster::new([engine_id]).unwrap();
+                    let engine_id = culprit_core::engine_ids::MSSQL;
+                    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
                     let owner = roster.require(&engine_id).unwrap();
                     culprit_core::telemetry::DefinitionPayload::sql_with_grammar("SELECT 1", owner.grammar())
                 },
@@ -48,8 +48,8 @@ fn observation(plan: &str, options: Option<&str>) -> culprit_core::Observation {
             CacheEntryStatement {
                 context: second,
                 statement: {
-                    let engine_id = Engine::Mssql;
-                    let roster = culprit_core::Roster::new([engine_id]).unwrap();
+                    let engine_id = culprit_core::engine_ids::MSSQL;
+                    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
                     let owner = roster.require(&engine_id).unwrap();
                     culprit_core::telemetry::DefinitionPayload::sql_with_grammar("SELECT 2", owner.grammar())
                 },

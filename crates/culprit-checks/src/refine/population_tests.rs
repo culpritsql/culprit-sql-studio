@@ -76,7 +76,7 @@ fn observed_window_keeps_positive_runtime_but_cannot_mark_a_statement_quiet_or_s
     assert!(observed_findings[0].caveats.is_empty(), "no unsupported silence wording survives");
     let evidence = {
         let snapshot: &culprit_core::Snapshot = &observed;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::evidence::assess_in(
             &[crate::evidence::Requirement::Query(crate::evidence::QueryMeasure::Work)],

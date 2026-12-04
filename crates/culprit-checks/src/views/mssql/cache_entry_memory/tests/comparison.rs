@@ -198,8 +198,8 @@ fn healthy_same_context_native_variants_unsupported_flags_and_other_contexts_kee
             }
             "body" => {
                 row.statements[0].statement = {
-                    let engine_id = Engine::Mssql;
-                    let roster = culprit_core::Roster::new([engine_id]).unwrap();
+                    let engine_id = culprit_core::engine_ids::MSSQL;
+                    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
                     let owner = roster.require(&engine_id).unwrap();
                     culprit_core::telemetry::DefinitionPayload::sql_with_grammar("SELECT other", owner.grammar())
                 }

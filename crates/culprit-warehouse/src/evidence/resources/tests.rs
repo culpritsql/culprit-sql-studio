@@ -237,7 +237,7 @@ impl Archive {
         });
         let service = EvidenceService {
             pipeline: Arc::new(culprit_checks::Pipeline::builtin()),
-            roster: Arc::new(culprit_core::builtin_roster()),
+            roster: Arc::new(culprit_portable_roster::builtin_roster()),
             recovery: objects.clone(),
             contract,
             reader: culprit_evidence::analytical::evidence::EvidenceReader::new(

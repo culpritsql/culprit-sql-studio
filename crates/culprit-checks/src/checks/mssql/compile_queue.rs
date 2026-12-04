@@ -16,7 +16,7 @@ pub fn compile_queue_info() -> CheckInfo {
         id: "compile-queue".into(),
         title: t!("check.compile_queue.info.title"),
         category: Category::Queries,
-        engines: vec![Engine::Mssql],
+        engines: vec![culprit_core::engine_ids::MSSQL],
         requires: vec![],
         description: t!("check.compile_queue.info.description"),
     }
@@ -45,7 +45,7 @@ struct RecentCompiler<'s> {
 
 fn compilation_queues<'s>(
     snapshot: &'s Snapshot,
-    _access: culprit_core::EngineAccess,
+    access: culprit_core::EngineAccess,
     plans: culprit_core::CheckPlans<'_>,
 ) -> Vec<CompilationQueue<'s>> {
     let Some(signal) = pressure(snapshot).and_then(|pressure| pressure.signal(signal_id::COMPILATION_WAITING)) else {
@@ -58,12 +58,16 @@ fn compilation_queues<'s>(
     {
         return vec![];
     }
-    vec![CompilationQueue { waiting: signal.value, candidates: recent_compilers(snapshot, plans) }]
+    vec![CompilationQueue { waiting: signal.value, candidates: recent_compilers(snapshot, plans, access) }]
 }
 
-fn recent_compilers<'s>(snapshot: &'s Snapshot, plans: culprit_core::CheckPlans<'_>) -> Vec<RecentCompiler<'s>> {
+fn recent_compilers<'s>(
+    snapshot: &'s Snapshot,
+    plans: culprit_core::CheckPlans<'_>,
+    access: culprit_core::EngineAccess,
+) -> Vec<RecentCompiler<'s>> {
     let Some(compilation::CapturedCompilations { read, source, cases }) =
-        compilation::CapturedCompilations::from_snapshot(snapshot)
+        compilation::CapturedCompilations::from_snapshot(snapshot, access)
     else {
         return Vec::new();
     };

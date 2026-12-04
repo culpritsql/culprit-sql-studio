@@ -11,6 +11,7 @@ const WINDOW_RULES_VERSION: &str = "native-window-2";
 
 /// No source or archive I/O. The caller authenticates every capture using its one cumulative EvidenceSession.
 /// This entry point never constructs a native capture/header or repairs a missing native identity.
+#[cfg(any(test, feature = "test-support"))]
 pub fn analyze_window(
     captures: &[&EvidenceCapture],
     window: &PublishedResourceWindow,
@@ -18,13 +19,14 @@ pub fn analyze_window(
     analyze_window_with(captures, window, &culprit_checks::Pipeline::builtin(), &|| Ok(()))
 }
 
+#[cfg(any(test, feature = "test-support"))]
 pub fn analyze_window_with(
     captures: &[&EvidenceCapture],
     window: &PublishedResourceWindow,
     pipeline: &culprit_checks::Pipeline,
     check: &dyn Fn() -> Result<()>,
 ) -> Result<CollectedQueryWindowAnalysis> {
-    analyze_window_impl(captures, window, pipeline, None, check)
+    analyze_window_impl(captures, window, pipeline, Some(&culprit_portable_roster::builtin_roster()), check)
 }
 
 pub fn analyze_window_with_in(

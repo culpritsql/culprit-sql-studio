@@ -1,6 +1,6 @@
 //! Native-shaped grouped allocations use the existing sealed CounterSet capture; no source or cost is qualified.
 use super::*;
-use culprit_core::{Engine, MeasurementScope};
+use culprit_core::MeasurementScope;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MemoryClerkCase {
@@ -88,7 +88,7 @@ fn clerk_evidence(case: MemoryClerkCase, target: ClerkTarget) -> (CollectionDesc
         StateSourceCoverage::observed(culprit_core::source_id::MEMORY_CLERKS.into(), native_rows, complete_scope)
     };
     let member = SharedResourceIdentity {
-        engine: Engine::Mssql,
+        engine: culprit_core::engine_ids::MSSQL,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("native-instance-namespace"),
         native: NativeIdentity::new("native-instance-a"),
@@ -98,7 +98,7 @@ fn clerk_evidence(case: MemoryClerkCase, target: ClerkTarget) -> (CollectionDesc
         CollectionTarget::Shared(member.clone())
     } else {
         culprit_core::DatabaseIdentity::server(
-            Engine::Mssql,
+            culprit_core::engine_ids::MSSQL,
             "app",
             "fixture.invalid",
             1433,

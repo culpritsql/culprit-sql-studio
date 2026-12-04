@@ -27,15 +27,15 @@ pub fn statement_work_evidence_cases() -> Vec<(CollectionDescription, Vec<Teleme
         vec![metric(RuntimeMetricKey::Native("opaque-native-counter".into()), RuntimeMetricUnit::Count, "99")];
     [
         (
-            culprit_core::Engine::Mysql,
+            culprit_core::engine_ids::MYSQL,
             vec![tables, vec![metric(RuntimeMetricKey::TemporaryDiskTables, RuntimeMetricUnit::Count, "0")]],
             true,
             false,
         ),
-        (culprit_core::Engine::Postgres, vec![blocks, unknown.clone()], true, false),
-        (culprit_core::Engine::Yugabyte, vec![mixed, unknown], false, false),
-        (culprit_core::Engine::Mysql, vec![], true, false),
-        (culprit_core::Engine::Mysql, vec![], false, true),
+        (culprit_core::engine_ids::POSTGRES, vec![blocks, unknown.clone()], true, false),
+        (culprit_core::engine_ids::YUGABYTE, vec![mixed, unknown], false, false),
+        (culprit_core::engine_ids::MYSQL, vec![], true, false),
+        (culprit_core::engine_ids::MYSQL, vec![], false, true),
     ]
     .into_iter()
     .map(|(engine, samples, complete, unavailable)| {
@@ -104,7 +104,7 @@ pub fn statement_outcome_evidence_cases() -> Vec<(CollectionDescription, Vec<Tel
         ))];
         let description = CollectionDescription {
             target: culprit_core::DatabaseIdentity::server(
-                culprit_core::Engine::Mysql,
+                culprit_core::engine_ids::MYSQL,
                 database,
                 "fixture.invalid",
                 3306,
@@ -194,7 +194,7 @@ pub fn node_statement_work_evidence_cases() -> Vec<(CollectionDescription, Vec<T
             .collect::<Vec<_>>();
         let source = CollectionDescription {
             target: culprit_core::DatabaseIdentity::server(
-                culprit_core::Engine::Yugabyte,
+                culprit_core::engine_ids::YUGABYTE,
                 "db",
                 "fixture.invalid",
                 5433,

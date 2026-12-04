@@ -19,7 +19,6 @@ pub(super) fn analyze(
         RetainedAccess::Admitted { roster, owner } => {
             crate::collected_evidence::analyze_catalog_originals_in(primary, originals, pipeline, roster, owner)
         }
-        RetainedAccess::Legacy(_) => crate::collected_evidence::analyze_catalog_originals(primary, originals, pipeline),
     }
 }
 

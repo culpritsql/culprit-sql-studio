@@ -1,9 +1,6 @@
 use super::*;
 use crate::views::focused_blocking::tests::evidence;
-use culprit_core::{
-    Engine,
-    facts::{EngineFact, PostgresFact},
-};
+use culprit_core::facts::{EngineFact, PostgresFact};
 
 struct Pair {
     source: CollectionDescription,
@@ -84,7 +81,7 @@ impl Pair {
         };
         let exported = {
             let source: &culprit_core::telemetry::CollectionDescription = &source;
-            let roster = culprit_core::Roster::new([source.target.engine()]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[source.target.engine()]).unwrap();
             let owner = roster.require(&source.target.engine()).unwrap();
             culprit_core::telemetry::ExportedRecord::new_in(
                 source,
@@ -102,7 +99,7 @@ impl Pair {
             .map(|(index, row)| {
                 let exported = {
                     let source: &culprit_core::telemetry::CollectionDescription = &later;
-                    let roster = culprit_core::Roster::new([source.target.engine()]).unwrap();
+                    let roster = culprit_portable_roster::builtin_subset(&[source.target.engine()]).unwrap();
                     let owner = roster.require(&source.target.engine()).unwrap();
                     culprit_core::telemetry::ExportedRecord::new_in(
                         source,
@@ -144,7 +141,7 @@ impl Pair {
 fn canonical_explanations_keep_distinct_native_receipts_and_do_not_assign_the_later_owner_to_the_old_phase() {
     let pair = Pair::new(true);
     let frame = pair.frame(&[0, 1], true);
-    let report = explain(pair.progress(true), &frame).unwrap();
+    let report = explain(pair.progress(true), &frame, &culprit_portable_roster::builtin_roster()).unwrap();
     assert_eq!(report.maintenance_observation.as_ref(), Some(&pair.receipt));
     assert_eq!(report.original, report.blocking.original);
     assert_ne!(report.maintenance_observation.as_ref().unwrap().capture, report.original.capture);
@@ -152,12 +149,26 @@ fn canonical_explanations_keep_distinct_native_receipts_and_do_not_assign_the_la
     assert_eq!(report.blocking.blocking.as_ref().unwrap().chains[0].tree.session, "44");
     assert_eq!(
         serde_json::to_value(report.maintenance).unwrap(),
-        serde_json::to_value(super::super::maintenance_progress::explain(&pair.snapshot, true).unwrap()).unwrap()
+        serde_json::to_value(
+            super::super::maintenance_progress::explain(
+                &pair.snapshot,
+                true,
+                &culprit_portable_roster::builtin_roster()
+            )
+            .unwrap()
+        )
+        .unwrap()
     );
     assert_eq!(
         serde_json::to_value(report.blocking).unwrap(),
         serde_json::to_value(
-            super::super::focused_blocking::explain(frame.source(), &frame.rows().collect::<Vec<_>>(), true).unwrap(),
+            super::super::focused_blocking::explain_in_roster(
+                frame.source(),
+                &frame.rows().collect::<Vec<_>>(),
+                true,
+                &culprit_portable_roster::builtin_roster()
+            )
+            .unwrap(),
         )
         .unwrap()
     );
@@ -167,7 +178,8 @@ fn canonical_explanations_keep_distinct_native_receipts_and_do_not_assign_the_la
 fn missing_either_body_keeps_the_other_read_and_original_membership_without_a_completion_verdict() {
     let mut pair = Pair::new(true);
     pair.snapshot.observations.clear();
-    let report = explain(pair.progress(false), &pair.frame(&[0, 1], true)).unwrap();
+    let report =
+        explain(pair.progress(false), &pair.frame(&[0, 1], true), &culprit_portable_roster::builtin_roster()).unwrap();
     assert!(report.maintenance_observation.is_none());
     assert_eq!(report.maintenance.native_rows, 1);
     assert_eq!(report.maintenance.observed_rows, 0);
@@ -176,7 +188,8 @@ fn missing_either_body_keeps_the_other_read_and_original_membership_without_a_co
     assert!(report.blocking.blocking.is_some());
 
     let pair = Pair::new(true);
-    let report = explain(pair.progress(true), &pair.frame(&[1], false)).unwrap();
+    let report =
+        explain(pair.progress(true), &pair.frame(&[1], false), &culprit_portable_roster::builtin_roster()).unwrap();
     assert!(report.maintenance.read_complete && !report.blocking.read_complete);
     assert_eq!(report.blocking.native_rows, 2);
     assert_eq!(report.blocking.observed_rows, 1);
@@ -186,7 +199,8 @@ fn missing_either_body_keeps_the_other_read_and_original_membership_without_a_co
 #[test]
 fn current_member_proof_cannot_upgrade_the_original_target_scope() {
     let pair = Pair::new(false);
-    let report = explain(pair.progress(true), &pair.frame(&[0, 1], true)).unwrap();
+    let report =
+        explain(pair.progress(true), &pair.frame(&[0, 1], true), &culprit_portable_roster::builtin_roster()).unwrap();
     assert_eq!(report.maintenance.binding, FocusedRequestBinding::UnverifiedOriginalScope);
     assert_eq!(report.blocking.binding, FocusedRequestBinding::UnverifiedOriginalScope);
     assert!(report.limitations.contains(&t!("view.blocking.limit.original_scope")));
@@ -196,7 +210,9 @@ fn current_member_proof_cannot_upgrade_the_original_target_scope() {
 fn an_altered_progress_payload_or_receipt_and_a_blocking_frame_without_receipts_are_rejected() {
     let mut pair = Pair::new(true);
     pair.receipt.payload_sha256 = digest(b"other native body");
-    assert!(explain(pair.progress(true), &pair.frame(&[0, 1], true)).is_err());
+    assert!(
+        explain(pair.progress(true), &pair.frame(&[0, 1], true), &culprit_portable_roster::builtin_roster()).is_err()
+    );
     let mut pair = Pair::new(true);
     let culprit_core::ObservationBody::Engine(EngineFact::Postgres(PostgresFact::MaintenanceProgress(obs))) =
         &mut pair.snapshot.observations[0].body
@@ -204,11 +220,13 @@ fn an_altered_progress_payload_or_receipt_and_a_blocking_frame_without_receipts_
         panic!()
     };
     obs.phase = "waiting for old snapshots".into();
-    assert!(explain(pair.progress(true), &pair.frame(&[0, 1], true)).is_err());
+    assert!(
+        explain(pair.progress(true), &pair.frame(&[0, 1], true), &culprit_portable_roster::builtin_roster()).is_err()
+    );
     let pair = Pair::new(true);
     let rows =
         pair.rows.iter().map(|observation| ActivityFrameRow { observation, reference: None }).collect::<Vec<_>>();
     let frame = ActivityFrameEvidence::new(&pair.later, &rows, true).unwrap();
-    assert!(explain(pair.progress(true), &frame).is_err());
-    assert_eq!(pair.source.target.engine(), Engine::Postgres);
+    assert!(explain(pair.progress(true), &frame, &culprit_portable_roster::builtin_roster()).is_err());
+    assert_eq!(pair.source.target.engine(), culprit_core::engine_ids::POSTGRES);
 }

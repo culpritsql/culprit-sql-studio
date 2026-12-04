@@ -4,7 +4,7 @@ use super::*;
 pub(super) fn explain(snapshot: &mut Snapshot) -> Option<culprit_core::MaintenanceProgressReport> {
     let captured = snapshot.maintenance_progress()?;
     let source_id = captured.source.clone();
-    let result = if captured.context.target.engine() == snapshot.server.engine
+    let result = if captured.context.target.engine() == snapshot.server.engine.clone()
         && captured.context.target.database().is_some_and(|database| database.database == snapshot.server.database)
     {
         crate::maintenance_progress::explain(captured, true)

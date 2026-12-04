@@ -1,15 +1,16 @@
 //! Native-shaped current-default-schema metadata; synthetic contract controls, not native acceptance.
 use super::*;
-use culprit_core::{DatabaseIdentity, Engine, MeasurementScope};
+use culprit_core::{DatabaseIdentity, MeasurementScope};
 
 pub(super) fn evidence(case: SessionCensusCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let switched = matches!(case, SessionCensusCase::MysqlSwitched);
     let database = if switched { "other" } else { "db" };
     let mut source = CollectionDescription {
-        target: DatabaseIdentity::server(Engine::Mysql, database, "fixture.invalid", 3306, None).into(),
+        target: DatabaseIdentity::server(culprit_core::engine_ids::MYSQL, database, "fixture.invalid", 3306, None)
+            .into(),
         partition: SourcePartition::InstanceLocal {
             member: Some(SharedResourceIdentity {
-                engine: Engine::Mysql,
+                engine: culprit_core::engine_ids::MYSQL,
                 kind: SharedResourceKind::Instance,
                 namespace: NativeIdentity::new("mysql-server-uuid").qualified("kind", "mysql-server-uuid"),
                 native: NativeIdentity::new("f54a461c-0001-4000-8000-000000000001"),

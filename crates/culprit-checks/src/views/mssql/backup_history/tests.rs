@@ -1,11 +1,12 @@
 use super::*;
+use culprit_core::DatabaseIdentity;
 use culprit_core::telemetry::MssqlDataset;
-use culprit_core::{DatabaseIdentity, Engine};
 fn original() -> (CollectionDescription, Vec<culprit_core::Observation>) {
     let native = NativeIdentity::new("logical-guid")
         .qualified("kind", "azure-sql-logical-database")
         .qualified("physical_database_guid", "physical-guid");
-    let mut database = DatabaseIdentity::server(Engine::Mssql, "original", "original.invalid", 1433, None);
+    let mut database =
+        DatabaseIdentity::server(culprit_core::engine_ids::MSSQL, "original", "original.invalid", 1433, None);
     database.incarnation = Some(native.id.clone());
     let context = NativeReadContext {
         target: database.into(),

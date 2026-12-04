@@ -80,7 +80,7 @@ pub struct UnstableQuery<'s> {
 pub(crate) fn unstable_query(snapshot: &Snapshot) -> Vec<Finding> {
     {
         let snapshot: &culprit_core::Snapshot = snapshot;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
             &UnstableQueryCheck,
@@ -593,7 +593,6 @@ fn writes_without_reading(plan: &Plan) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_core::Engine;
 
     fn fixture(name: &str) -> Snapshot {
         let text =
@@ -606,7 +605,7 @@ mod tests {
         let mut snapshot = unstable_insert("INSERT INTO public.order_items VALUES ($1, $2)");
         let queries = &mut snapshot.workload.as_mut().unwrap().queries;
         queries.retain(|q| q.id == "3432126458605143571");
-        queries[0].plan.as_mut().unwrap().engine = Engine::Mysql;
+        queries[0].plan.as_mut().unwrap().engine = culprit_core::engine_ids::MYSQL;
         let findings = crate::assert_refused_plan_is_absent(&mut snapshot, &UnstableQueryCheck, 0);
         assert_eq!(findings.len(), 1);
     }
@@ -661,7 +660,7 @@ mod tests {
     fn unstable(s: Snapshot) -> Finding {
         {
             let snapshot = s;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         }
@@ -677,12 +676,12 @@ mod tests {
     #[test]
     fn run_variation_caveat_and_referenced_key_wording_follow_the_original_engine() {
         for (engine, file, key_share, label) in [
-            (Engine::Postgres, "postgres-demo.json", true, "PostgreSQL"),
-            (Engine::Yugabyte, "yugabyte-demo.json", true, "YugabyteDB"),
-            (Engine::Mssql, "mssql-demo.json", false, "SQL Server"),
+            (culprit_core::engine_ids::POSTGRES, "postgres-demo.json", true, "PostgreSQL"),
+            (culprit_core::engine_ids::YUGABYTE, "yugabyte-demo.json", true, "YugabyteDB"),
+            (culprit_core::engine_ids::MSSQL, "mssql-demo.json", false, "SQL Server"),
         ] {
             let snapshot = fixture(file);
-            let roster = culprit_core::Roster::new([engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine)).unwrap();
             let admitted = culprit_core::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
             assert_eq!(admitted.engine().id(), engine);
             let query = &snapshot.queries()[0];
@@ -732,12 +731,15 @@ mod tests {
     #[test]
     fn a_postgres_values_insert_cannot_supply_another_engines_run_variation_evidence() {
         for (id, engines) in [
-            (Engine::Mssql, [Engine::Mssql, Engine::Postgres]),
-            (Engine::Yugabyte, [Engine::Postgres, Engine::Yugabyte]),
+            (culprit_core::engine_ids::MSSQL, [culprit_core::engine_ids::MSSQL, culprit_core::engine_ids::POSTGRES]),
+            (
+                culprit_core::engine_ids::YUGABYTE,
+                [culprit_core::engine_ids::POSTGRES, culprit_core::engine_ids::YUGABYTE],
+            ),
         ] {
             let mut relabelled = unstable_insert(SKIPS_EXISTING);
-            relabelled.server.engine = id;
-            let roster = culprit_core::Roster::new(engines).unwrap();
+            relabelled.server.engine = id.clone();
+            let roster = culprit_portable_roster::builtin_subset(&engines).unwrap();
             assert_eq!(
                 culprit_core::ResolvedSnapshot::resolve(&relabelled, &roster).err(),
                 Some(culprit_core::EngineRefusal::InvalidSource),
@@ -793,7 +795,7 @@ mod tests {
             s.workload.as_mut().unwrap().window_hours = 30_000.0;
             {
                 let server = &mut s.server;
-                let roster = culprit_core::Roster::new([server.engine]).unwrap();
+                let roster = culprit_portable_roster::builtin_subset(&[server.engine.clone()]).unwrap();
                 let owner = roster.require(&server.engine).unwrap();
                 server.set_platform_in(platform, owner).unwrap()
             };
@@ -843,7 +845,7 @@ mod tests {
     }
 
     fn unstable_read() -> Snapshot {
-        let mut s = crate::waits::snapshot_with(Engine::Mssql);
+        let mut s = crate::waits::snapshot_with(culprit_core::engine_ids::MSSQL);
         let w = s.workload.as_mut().unwrap();
         let q = w.queries.iter_mut().find(|q| q.id == "10").expect("the demo's read of support_tickets");
         let (runs, slow) = (8_000.0, 10.0);
@@ -931,7 +933,7 @@ mod tests {
                 wait_ms: 1000.0,
                 tasks: None,
             }];
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let access = culprit_core::EngineAccess::admitted(roster.require(&snapshot.server.engine).unwrap());
             let case = unstable_queries_in(&snapshot, access, culprit_core::CheckEngines::Admitted(&roster).plans())
                 .into_iter()
@@ -965,7 +967,7 @@ mod tests {
                 wait_ms: 10_000.0,
                 tasks: None,
             }];
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let access = culprit_core::EngineAccess::admitted(roster.require(&snapshot.server.engine).unwrap());
             let case = unstable_queries_in(&snapshot, access, culprit_core::CheckEngines::Admitted(&roster).plans())
                 .into_iter()

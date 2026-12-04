@@ -1,6 +1,5 @@
 //! One persisted index-configuration corpus for SDK and both offline destinations, with no native reads.
 use super::*;
-use culprit_core::Engine;
 
 pub fn columnstore_configuration_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryRecord>)> {
     [
@@ -82,7 +81,14 @@ pub fn columnstore_configuration_evidence_cases() -> Vec<(CollectionDescription,
         ));
         let source = CollectionDescription {
             partition: SourcePartition::Target,
-            target: culprit_core::DatabaseIdentity::server(Engine::Mssql, "db", "fixture.invalid", 1433, None).into(),
+            target: culprit_core::DatabaseIdentity::server(
+                culprit_core::engine_ids::MSSQL,
+                "db",
+                "fixture.invalid",
+                1433,
+                None,
+            )
+            .into(),
             source: "index-state".into(),
             continuity: SourceContinuity::Unverified,
             observation: SourceObservation::plain_snapshot(StateSnapshotDescription {

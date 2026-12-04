@@ -130,11 +130,11 @@ fn changed_family_vendor_owner_point_or_duplicate_position_refuses_the_whole_ori
             }
             "vendor" => {
                 let CollectionTarget::Database(db) = &mut source.target else { unreachable!() };
-                db.engine = culprit_core::Engine::Postgres;
+                db.engine = culprit_core::engine_ids::POSTGRES;
                 let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut source.partition else {
                     unreachable!()
                 };
-                member.engine = culprit_core::Engine::Postgres;
+                member.engine = culprit_core::engine_ids::POSTGRES;
             }
             "owner" => {
                 let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(

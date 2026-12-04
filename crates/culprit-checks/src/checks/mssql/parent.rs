@@ -3,11 +3,11 @@ use crate::checks::indexes::*;
 
 #[cfg(test)]
 pub(crate) fn permits_table_index_advice(snapshot: &Snapshot, schema: &str, name: &str) -> bool {
-    permits_table_index_advice_in(snapshot, snapshot.server.engine, schema, name)
+    permits_table_index_advice_in(snapshot, snapshot.server.engine.clone(), schema, name)
 }
 
-pub(crate) fn permits_table_index_advice_in(snapshot: &Snapshot, engine: Engine, schema: &str, name: &str) -> bool {
-    if engine != Engine::Mssql {
+pub(crate) fn permits_table_index_advice_in(snapshot: &Snapshot, engine: EngineId, schema: &str, name: &str) -> bool {
+    if engine != culprit_core::engine_ids::MSSQL {
         return true;
     }
     if snapshot.sources.iter().any(|source| {

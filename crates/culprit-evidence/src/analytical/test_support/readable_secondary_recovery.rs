@@ -1,6 +1,6 @@
 //! Controlled native facts for the one canonical EOF/receipt reader; these are not live native qualification.
 use super::*;
-use culprit_core::{Engine, MeasurementScope, ResetMarker};
+use culprit_core::{EngineId, MeasurementScope, ResetMarker};
 use std::collections::BTreeMap;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReadableSecondaryCase {
@@ -46,7 +46,7 @@ impl ReadableSecondaryCase {
         Self::MssqlNoRedo,
         Self::Unavailable,
     ];
-    pub fn engine(self) -> Engine {
+    pub fn engine(self) -> EngineId {
         if matches!(
             self,
             Self::MssqlRedo
@@ -56,9 +56,9 @@ impl ReadableSecondaryCase {
                 | Self::MssqlLimited
                 | Self::MssqlNoRedo
         ) {
-            Engine::Mssql
+            culprit_core::engine_ids::MSSQL
         } else {
-            Engine::Postgres
+            culprit_core::engine_ids::POSTGRES
         }
     }
 }
@@ -70,13 +70,13 @@ pub struct ReadableSecondaryOriginal {
     pub execution: SourceReadExecutionScope,
 }
 const STARTED: &str = "2020-01-01T00:00:00.000000Z";
-pub fn readable_secondary_original(engine: Engine) -> ReadableSecondaryOriginal {
-    let roster = culprit_core::builtin_roster();
+pub fn readable_secondary_original(engine: EngineId) -> ReadableSecondaryOriginal {
+    let roster = culprit_portable_roster::builtin_roster();
     assert!(
-        matches!(engine, Engine::Postgres | Engine::Mssql),
+        matches!(engine.as_str(), "postgres" | "mssql"),
         "this controlled corpus declares exactly two native source profiles"
     );
-    let (mut source, mut actor) = if engine == Engine::Postgres {
+    let (mut source, mut actor) = if engine == culprit_core::engine_ids::POSTGRES {
         let old = transaction_metadata_original(TransactionMetadataWait::Subtransaction);
         let TelemetryRecord::Activity(actor) = old.original.record else { panic!() };
         (old.source, *actor)
@@ -106,7 +106,7 @@ pub fn readable_secondary_original(engine: Engine) -> ReadableSecondaryOriginal 
     };
     let SourceObservation::Activity { snapshot: native, .. } = &mut source.observation else { panic!() };
     native.database_writable = Some(false);
-    if engine == Engine::Postgres {
+    if engine == culprit_core::engine_ids::POSTGRES {
         let epoch = postgres_activity_epoch("16384", STARTED, 180000);
         native.epoch = Some(epoch.clone());
         let SourcePartition::InstanceLocal { epoch: actual, .. } = &mut source.partition else { panic!() };
@@ -330,7 +330,7 @@ pub fn readable_secondary_result(
     } else {
         BlockingRequestState::SameStatement
     };
-    let (mut source, record) = if case.engine() == Engine::Postgres {
+    let (mut source, record) = if case.engine() == culprit_core::engine_ids::POSTGRES {
         PostgresReadableSecondaryRecoveryPoint {
             context,
             focus: Box::new(original.clone()),
@@ -385,7 +385,7 @@ pub fn readable_secondary_evidence(case: ReadableSecondaryCase) -> (CollectionDe
 pub fn readable_secondary_answer(
     case: ReadableSecondaryCase,
 ) -> (ReadableSecondaryRecoveryAnswer, Option<culprit_core::Observation>) {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let original = readable_secondary_original(case.engine());
     let (source, rows) = readable_secondary_result(&original.focus, &original.execution, case);
     let capture = CaptureIdentity {

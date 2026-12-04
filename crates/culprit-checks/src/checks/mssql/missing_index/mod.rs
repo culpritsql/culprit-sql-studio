@@ -32,7 +32,7 @@ pub fn missing_index_info() -> CheckInfo {
         id: "missing-index".into(),
         title: t!("check.missing_index.info.title"),
         category: Category::Indexes,
-        engines: vec![Engine::Mssql],
+        engines: vec![culprit_core::engine_ids::MSSQL],
         requires: vec![Capability::MissingIndexes],
         description: t!("check.missing_index.info.description"),
     }
@@ -186,7 +186,7 @@ fn decide<'s>(
         if wide.is_some() {
             c.include.clear();
         }
-        let remedy = candidate_remedy(snapshot, &c, &linked, access.id());
+        let remedy = candidate_remedy(snapshot, &c, &linked, access);
         Shape::Advice { large, wide, remedy }
     };
     IndexRequest::Request(Request {
@@ -375,7 +375,7 @@ fn request_finding(snapshot: &Snapshot, r: Request<'_>) -> Finding {
             if let Some(more) = wide {
                 f.caveats.push(t!("check.missing_index.caveat.wide_include", count = more.to_string()));
             }
-            let CandidateFix { fix, widens } = candidate_remedy_fix(snapshot, c, linked, remedy, Some(r.access));
+            let CandidateFix { fix, widens } = candidate_remedy_fix(snapshot, c, linked, remedy, r.access);
             // A widen rebuilds an existing index under its own name: the queries seek that one, not a new one.
             f.verify = vec![match (&widens, fix.sql.is_some()) {
                 (Some(name), true) => t!("check.missing_index.verify.rebuilt", index = name),

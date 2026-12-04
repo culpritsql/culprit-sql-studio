@@ -32,13 +32,14 @@ fn context() -> NativeReadContext {
     context
 }
 fn report(rows: &[&ExecutionGrantObservation]) -> MemoryParticipantsReport {
-    super::super::explain(
+    super::super::explain_in(
         RequestMemoryEvidence { context: &context(), observations: rows },
         Some(&SourceOutcome {
             source: culprit_core::source_id::CURRENT_REQUEST_MEMORY.into(),
             state: SourceState::Partial,
             reason: None,
         }),
+        crate::test_access(&culprit_core::engine_ids::MSSQL),
     )
     .unwrap()
 }

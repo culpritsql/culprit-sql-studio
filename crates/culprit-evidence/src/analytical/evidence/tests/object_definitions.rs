@@ -3,7 +3,7 @@ use crate::delivery::recovery::RecoveryRecords;
 
 #[tokio::test]
 async fn object_definitions_reconstruct_exact_native_versions_contexts_and_payload_availability() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let catalog = LogicalCatalog::new().unwrap();
     for (source, records) in test_support::object_definition_evidence_cases() {
         let recovery =
@@ -56,13 +56,13 @@ async fn object_definitions_reconstruct_exact_native_versions_contexts_and_paylo
 
 #[test]
 fn generic_object_definitions_refuse_the_old_foreign_dataset() {
+    use culprit_core::ErrorDetail;
     use culprit_core::telemetry::CollectionStop;
-    use culprit_core::{Engine, ErrorDetail};
 
     let capture = CaptureIdentity { observation_id: "generic-definitions".into(), revision: None };
-    let full = culprit_core::builtin_roster();
-    for id in [Engine::Postgres, Engine::Mysql] {
-        let roster = culprit_core::Roster::new([id]).unwrap();
+    let full = culprit_portable_roster::builtin_roster();
+    for id in [culprit_core::engine_ids::POSTGRES, culprit_core::engine_ids::MYSQL] {
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&id)).unwrap();
         let (source, records) = test_support::object_definition_evidence_cases()
             .into_iter()
             .find(|(source, _)| {
@@ -88,7 +88,7 @@ fn generic_object_definitions_refuse_the_old_foreign_dataset() {
 
 #[tokio::test]
 async fn current_table_type_context_survives_shared_projection_and_recovery_without_rebinding_original_kind() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let catalog = LogicalCatalog::new().unwrap();
     for (source, records) in test_support::object_definition_bound_join_evidence() {
         let recovery =

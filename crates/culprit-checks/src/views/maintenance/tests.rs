@@ -1,5 +1,5 @@
 use super::*;
-use culprit_core::{Engine, MeasurementScope, SourceState};
+use culprit_core::{MeasurementScope, SourceState};
 
 pub(in crate::views) fn current(session: &str, sql: &str) -> ActivityObservation {
     ActivityObservation {
@@ -27,8 +27,8 @@ pub(in crate::views) fn current(session: &str, sql: &str) -> ActivityObservation
         statement_identity: Some(NativeIdentity::new(format!("statement-{session}"))),
         client: None,
         statement: {
-            let engine_id = Engine::Mssql;
-            let roster = culprit_core::Roster::new([engine_id]).unwrap();
+            let engine_id = culprit_core::engine_ids::MSSQL;
+            let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
             let owner = roster.require(&engine_id).unwrap();
             culprit_core::telemetry::DefinitionPayload::sql_with_grammar(sql, owner.grammar())
         },
@@ -53,7 +53,14 @@ pub(in crate::views) fn waiting(mut row: ActivityObservation, owner: &ActivityOb
 
 pub(in crate::views) fn frame(rows: usize) -> CollectionDescription {
     CollectionDescription {
-        target: culprit_core::DatabaseIdentity::server(Engine::Mssql, "db", "fixture.invalid", 1433, None).into(),
+        target: culprit_core::DatabaseIdentity::server(
+            culprit_core::engine_ids::MSSQL,
+            "db",
+            "fixture.invalid",
+            1433,
+            None,
+        )
+        .into(),
         partition: SourcePartition::Target,
         source: "captured-activity".into(),
         continuity: SourceContinuity::Unverified,
@@ -77,10 +84,11 @@ fn report(
     observations: &[ActivityObservation],
     complete: bool,
 ) -> Result<MaintenanceReport> {
-    explain(
+    explain_in(
         source,
         &observations.iter().map(|observation| ActivityFrameRow { observation, reference: None }).collect::<Vec<_>>(),
         complete,
+        culprit_portable_roster::builtin_roster().require(&(source).target.engine()).unwrap(),
     )
 }
 
@@ -89,13 +97,21 @@ fn scoped_maintenance_requires_the_activity_source_owner() {
     let maintenance = current("57", "ALTER INDEX ix ON dbo.orders REBUILD");
     let rows = [ActivityFrameRow { observation: &maintenance, reference: None }];
     let source = frame(1);
-    let roster = culprit_core::Roster::new([Engine::Mssql, Engine::Postgres]).unwrap();
-    let owner = roster.require(&Engine::Mssql).unwrap();
+    let roster =
+        culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL, culprit_core::engine_ids::POSTGRES])
+            .unwrap();
+    let owner = roster.require(&culprit_core::engine_ids::MSSQL).unwrap();
     let scoped = explain_in(&source, &rows, true, owner).unwrap();
-    let standalone = explain(&source, &rows, true).unwrap();
+    let standalone = explain_in(
+        &source,
+        &rows,
+        true,
+        culprit_portable_roster::builtin_roster().require(&(source).target.engine()).unwrap(),
+    )
+    .unwrap();
     assert_eq!(scoped.entries.len(), 1);
     assert_eq!(serde_json::to_value(scoped).unwrap(), serde_json::to_value(standalone).unwrap());
-    let foreign = roster.require(&Engine::Postgres).unwrap();
+    let foreign = roster.require(&culprit_core::engine_ids::POSTGRES).unwrap();
     assert!(explain_in(&source, &rows, true, foreign).is_err());
 }
 
@@ -401,23 +417,23 @@ fn bounded_related_references_keep_exact_totals_and_do_not_choose_one_waiter() {
 
 #[test]
 fn all_source_grammars_use_the_same_directional_report_without_native_command_guessing() {
-    for engine in culprit_core::builtin_roster().engines().map(culprit_core::ResolvedEngine::id) {
-        let sql = match engine {
-            Engine::Mssql => "ALTER INDEX ix ON orders REBUILD",
-            Engine::Postgres | Engine::Yugabyte => "REINDEX INDEX ix",
-            Engine::Mysql | Engine::Clickhouse => "OPTIMIZE TABLE orders",
-            Engine::Sqlite => "REINDEX ix",
+    for engine in culprit_portable_roster::builtin_roster().engines().map(|owner| owner.id()) {
+        let sql = match engine.as_str() {
+            "mssql" => "ALTER INDEX ix ON orders REBUILD",
+            "postgres" | "yugabyte" => "REINDEX INDEX ix",
+            "mysql" | "clickhouse" => "OPTIMIZE TABLE orders",
+            "sqlite" => "REINDEX ix",
+            _ => unreachable!("fixture requires a built-in engine"),
         };
         let mut row = current("57", sql);
         row.statement = {
-            let engine_id = engine;
-            let roster = culprit_core::Roster::new([engine_id]).unwrap();
-            let owner = roster.require(&engine_id).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine)).unwrap();
+            let owner = roster.require(&engine).unwrap();
             culprit_core::telemetry::DefinitionPayload::sql_with_grammar(sql, owner.grammar())
         };
         let mut source = frame(1);
         let CollectionTarget::Database(database) = &mut source.target else { unreachable!() };
-        database.engine = engine;
+        database.engine = engine.clone();
         let result = report(&source, &[row], true).unwrap();
         assert_eq!(result.entries.len(), 1, "{engine:?}");
         assert_eq!(result.entries[0].direction, MaintenanceDirection::Unlinked);
@@ -447,7 +463,7 @@ fn receipt(source: &CollectionDescription, row: &ActivityObservation, ordinal: u
     };
     let exported = {
         let source: &culprit_core::telemetry::CollectionDescription = source;
-        let roster = culprit_core::Roster::new([source.target.engine()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[source.target.engine()]).unwrap();
         let owner = roster.require(&source.target.engine()).unwrap();
         culprit_core::telemetry::ExportedRecord::new_in(source, &capture, TelemetryRecord::from(row.clone()), owner)
     }
@@ -467,11 +483,25 @@ fn original_source_capture_and_payload_receipts_cannot_be_reassigned_to_differen
     let row = current("57", "ALTER INDEX ix ON dbo.orders REBUILD");
     let source = frame(1);
     let original = receipt(&source, &row, 0);
-    let result = explain(&source, &[with_receipt(&row, &original)], true).unwrap();
+    let result = explain_in(
+        &source,
+        &[with_receipt(&row, &original)],
+        true,
+        culprit_portable_roster::builtin_roster().require(&(source).target.engine()).unwrap(),
+    )
+    .unwrap();
     assert_eq!(result.entries[0].reference.evidence.as_ref(), Some(&original));
     let mut outside_frame = original.clone();
     outside_frame.row_ordinal = 1;
-    assert!(explain(&source, &[with_receipt(&row, &outside_frame)], true).is_err());
+    assert!(
+        explain_in(
+            &source,
+            &[with_receipt(&row, &outside_frame)],
+            true,
+            culprit_portable_roster::builtin_roster().require(&(source).target.engine()).unwrap()
+        )
+        .is_err()
+    );
     for field in ["source", "capture", "payload", "native-key"] {
         let mut changed = original.clone();
         match field {
@@ -484,12 +514,27 @@ fn original_source_capture_and_payload_receipts_cannot_be_reassigned_to_differen
             }
             _ => unreachable!(),
         }
-        assert!(explain(&source, &[with_receipt(&row, &changed)], true).is_err(), "{field}");
+        assert!(
+            explain_in(
+                &source,
+                &[with_receipt(&row, &changed)],
+                true,
+                culprit_portable_roster::builtin_roster().require(&(source).target.engine()).unwrap()
+            )
+            .is_err(),
+            "{field}"
+        );
     }
     let mut changed_row = row.clone();
     changed_row.key.request.as_mut().unwrap().generation = "reused-request".into();
     assert!(
-        explain(&source, &[ActivityFrameRow { observation: &changed_row, reference: Some(&original) }], true).is_err()
+        explain_in(
+            &source,
+            &[ActivityFrameRow { observation: &changed_row, reference: Some(&original) }],
+            true,
+            culprit_portable_roster::builtin_roster().require(&(source).target.engine()).unwrap()
+        )
+        .is_err()
     );
 }
 
@@ -504,7 +549,13 @@ fn mixed_maintenance_roles_preserve_exact_original_incoming_and_outgoing_referen
     let receipts =
         observations.iter().enumerate().map(|(index, row)| receipt(&source, row, index as u32)).collect::<Vec<_>>();
     let rows = observations.iter().zip(&receipts).map(|(row, receipt)| with_receipt(row, receipt)).collect::<Vec<_>>();
-    let result = explain(&source, &rows, true).unwrap();
+    let result = explain_in(
+        &source,
+        &rows,
+        true,
+        culprit_portable_roster::builtin_roster().require(&(source).target.engine()).unwrap(),
+    )
+    .unwrap();
     let entry = &result.entries[0];
     assert_eq!(entry.direction, MaintenanceDirection::Both);
     assert_eq!(entry.reference.activity, observations[0].key);
@@ -594,10 +645,11 @@ fn archive_references_must_share_one_capture_and_unique_original_positions() {
     let owner_reference = receipt(&source, &maintenance, 0);
     let waiter_reference = receipt(&source, &waiter, 1);
     assert_eq!(
-        explain(
+        explain_in(
             &source,
             &[with_receipt(&maintenance, &owner_reference), with_receipt(&waiter, &waiter_reference)],
-            true
+            true,
+            culprit_portable_roster::builtin_roster().require(&(source).target.engine()).unwrap()
         )
         .unwrap()
         .entries[0]
@@ -606,27 +658,34 @@ fn archive_references_must_share_one_capture_and_unique_original_positions() {
     );
     let duplicate_position = receipt(&source, &waiter, 0);
     assert!(
-        explain(
+        explain_in(
             &source,
             &[with_receipt(&maintenance, &owner_reference), with_receipt(&waiter, &duplicate_position)],
-            true
+            true,
+            culprit_portable_roster::builtin_roster().require(&(source).target.engine()).unwrap()
         )
         .is_err()
     );
     let mut other_capture = waiter_reference.clone();
     other_capture.manifest_sha256 = digest(b"other manifest");
     assert!(
-        explain(&source, &[with_receipt(&maintenance, &owner_reference), with_receipt(&waiter, &other_capture)], true)
-            .is_err()
+        explain_in(
+            &source,
+            &[with_receipt(&maintenance, &owner_reference), with_receipt(&waiter, &other_capture)],
+            true,
+            culprit_portable_roster::builtin_roster().require(&(source).target.engine()).unwrap()
+        )
+        .is_err()
     );
     assert!(
-        explain(
+        explain_in(
             &source,
             &[
                 ActivityFrameRow { observation: &maintenance, reference: Some(&owner_reference) },
                 ActivityFrameRow { observation: &waiter, reference: None }
             ],
-            true
+            true,
+            culprit_portable_roster::builtin_roster().require(&(source).target.engine()).unwrap()
         )
         .is_err()
     );

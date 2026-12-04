@@ -11,7 +11,7 @@ pub fn clickhouse_health_info() -> CheckInfo {
         id: "clickhouse-health".into(),
         title: t!("provider.clickhouse.check"),
         category: Category::Maintenance,
-        engines: vec![Engine::Clickhouse],
+        engines: vec![culprit_core::engine_ids::CLICKHOUSE],
         requires: vec![],
         description: t!("provider.clickhouse.check_description"),
     }

@@ -270,8 +270,8 @@ pub fn process_cpu_interval_originals(case: ProcessCpuIntervalCase) -> [Captured
                     sequence: (index + 1).to_string(),
                 }),
             };
-            let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
-            let owner = roster.require(&culprit_core::Engine::Mssql).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
+            let owner = roster.require(&culprit_core::engine_ids::MSSQL).unwrap();
             let positions = records
                 .iter()
                 .enumerate()

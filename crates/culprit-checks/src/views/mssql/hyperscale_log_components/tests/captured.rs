@@ -22,7 +22,7 @@ fn captured() -> CapturedOperationalRead {
         .map(|(ordinal, row)| {
             let exported = {
                 let source: &culprit_core::telemetry::CollectionDescription = &read.description;
-                let roster = culprit_core::Roster::new([source.target.engine()]).unwrap();
+                let roster = culprit_portable_roster::builtin_subset(&[source.target.engine()]).unwrap();
                 let owner = roster.require(&source.target.engine()).unwrap();
                 culprit_core::telemetry::ExportedRecord::new_in(
                     source,
@@ -89,7 +89,7 @@ fn attaching_historical_components_requires_known_native_database_incarnation_no
             "unknown" => snapshot.identity.as_mut().unwrap().incarnation = None,
             "foreign" => snapshot.identity.as_mut().unwrap().incarnation = Some("foreign-database".into()),
             "missing" => snapshot.identity = None,
-            "engine" => snapshot.identity.as_mut().unwrap().engine = culprit_core::Engine::Postgres,
+            "engine" => snapshot.identity.as_mut().unwrap().engine = culprit_core::engine_ids::POSTGRES,
             "identity-label" => snapshot.identity.as_mut().unwrap().database = "wrong".into(),
             "body" => {
                 let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(

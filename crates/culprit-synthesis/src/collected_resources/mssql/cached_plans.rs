@@ -10,8 +10,9 @@ use culprit_core::{Roster, engines::PlanView};
 use culprit_plans::insights::PlanInput;
 use std::collections::BTreeSet;
 
+#[cfg(any(test, feature = "test-support"))]
 pub fn cached_plans(capture: &EvidenceCapture) -> Result<CollectedCachedPlanAnalysis> {
-    cached_plans_impl(capture, None)
+    cached_plans_impl(capture, Some(&culprit_portable_roster::builtin_roster()))
 }
 
 pub fn cached_plans_in(capture: &EvidenceCapture, roster: &Roster) -> Result<CollectedCachedPlanAnalysis> {
@@ -70,12 +71,13 @@ fn cached_plans_impl(capture: &EvidenceCapture, roster: Option<&Roster>) -> Resu
 
 /// Same pure native parser and insight owner for authenticated warehouse/local synthesis inputs.
 /// This input is not a proof token; public warehouse entry points still require EvidenceCapture.
+#[cfg(any(test, feature = "test-support"))]
 pub fn explain_cached_plan_original(
     source: &CollectionDescription,
     dataset: SnapshotDataset,
     definition: &ObjectDefinitionRecord,
 ) -> Result<CachedPlanEntry> {
-    explain_cached_plan_original_impl(source, dataset, definition, None)
+    explain_cached_plan_original_impl(source, dataset, definition, Some(&culprit_portable_roster::builtin_roster()))
 }
 
 pub fn explain_cached_plan_original_in(
@@ -203,7 +205,7 @@ fn explain_definition(
 }
 
 fn require_mssql(source: &CollectionDescription) -> Result<()> {
-    if source.target.engine() != Engine::Mssql {
+    if source.target.engine() != culprit_core::engine_ids::MSSQL {
         return Err(locate_error!(invalid()));
     }
     Ok(())

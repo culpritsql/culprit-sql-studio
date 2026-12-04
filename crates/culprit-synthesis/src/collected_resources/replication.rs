@@ -56,12 +56,13 @@ fn explain_read_impl(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_core::{DatabaseIdentity, Engine};
+    use culprit_core::DatabaseIdentity;
 
     #[test]
     fn a_rejected_view_keeps_its_rule_when_synthesis_returns_integrity() {
         let source = CollectionDescription {
-            target: DatabaseIdentity::server(Engine::Postgres, "shop", "fixture.invalid", 5432, None).into(),
+            target: DatabaseIdentity::server(culprit_core::engine_ids::POSTGRES, "shop", "fixture.invalid", 5432, None)
+                .into(),
             partition: SourcePartition::Target,
             source: "replication-state".into(),
             continuity: SourceContinuity::Unverified,

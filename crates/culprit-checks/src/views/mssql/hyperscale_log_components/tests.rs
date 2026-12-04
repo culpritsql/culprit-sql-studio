@@ -7,7 +7,7 @@ fn read() -> HyperscaleLogComponentRead {
     ))
     .unwrap();
     let mut database =
-        culprit_core::DatabaseIdentity::server(culprit_core::Engine::Mssql, "app", "fixture.invalid", 1433, None);
+        culprit_core::DatabaseIdentity::server(culprit_core::engine_ids::MSSQL, "app", "fixture.invalid", 1433, None);
     database.incarnation = Some(point.database_incarnation.clone());
     let row = culprit_core::Observation::sample(
         HYPERSCALE_LOG_COMPONENTS_SOURCE,

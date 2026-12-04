@@ -28,7 +28,7 @@ fn estimated_desired_memory_stays_informational_even_for_an_expensive_high_share
     plan.root.warnings.clear();
     plan.root.self_cost = 100.0;
     plan.root.subtree_cost = 100.0;
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
     let input = culprit_plans::insights::PlanInput::Resolved(view);
     assert!(input.does_real_work());

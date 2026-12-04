@@ -2,7 +2,7 @@
 //! Counter-only captures and unqualified scopes remain explicitly limited without inventing intervals or origins.
 use super::*;
 use culprit_core::{
-    DatabaseIdentity, Engine, QueryStat, ResetMarker, WaitStat, Workload, WorkloadKind, locate_error, t, telemetry::*,
+    DatabaseIdentity, QueryStat, ResetMarker, WaitStat, Workload, WorkloadKind, locate_error, t, telemetry::*,
 };
 use culprit_evidence::original_projection::OriginalProjection;
 use std::collections::{BTreeMap, BTreeSet};
@@ -26,13 +26,20 @@ pub struct StatementFindingEvidence {
     pub inputs: Vec<DiagnosticEvidenceRef>,
 }
 
+#[cfg(any(test, feature = "test-support"))]
 pub fn analyze_statement_counters(
     primary: &dyn OriginalProjection,
     originals: &[&dyn OriginalProjection],
     pipeline: &culprit_checks::Pipeline,
     catalogs: &catalogs::CatalogContext,
 ) -> Result<StatementCounterOutcome> {
-    analyze_statement_counters_impl(primary, originals, pipeline, catalogs, None)
+    analyze_statement_counters_impl(
+        primary,
+        originals,
+        pipeline,
+        catalogs,
+        Some(&culprit_portable_roster::builtin_roster()),
+    )
 }
 
 pub fn analyze_statement_counters_in(
@@ -73,7 +80,7 @@ fn analyze_statement_counters_impl(
     let Some(primary_ctx) = primary.source().observation.snapshot_acquisition_context() else {
         return Ok(StatementCounterOutcome::CounterOnly { limitations: counter_only });
     };
-    if engine.id() != Engine::Postgres
+    if engine.id() != culprit_core::engine_ids::POSTGRES
         || !primary_ctx.has_qualified_local_owner()
         || primary_ctx.database_writable.is_none()
         || !primary.is_read_complete()

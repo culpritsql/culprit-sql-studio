@@ -2,7 +2,7 @@ use super::*;
 use culprit_core::{ResourceSample, telemetry::DataIoAccounting};
 
 fn observed(accounting: DataIoAccounting) -> Snapshot {
-    let mut snapshot = crate::waits::snapshot_with(Engine::Mssql);
+    let mut snapshot = crate::waits::snapshot_with(culprit_core::engine_ids::MSSQL);
     snapshot.options = None;
     let start = format::epoch_seconds("2026-10-11T10:00:15Z").unwrap();
     snapshot.resources = (0..240)

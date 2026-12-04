@@ -74,13 +74,13 @@ pub fn explain_in(
     primary: &DiagnosticEvidenceRef,
     engine: EngineAccess,
 ) -> Result<CommitPipelineReport> {
-    explain_with(originals, primary, Some(engine))
+    explain_with(originals, primary, engine)
 }
 
 fn explain_with(
     originals: &[Original<'_>],
     primary: &DiagnosticEvidenceRef,
-    engine: Option<EngineAccess>,
+    engine: EngineAccess,
 ) -> Result<CommitPipelineReport> {
     if originals.len() > MAX_DERIVED_CAPTURES || !primary.is_valid() {
         return Err(locate_error!(invalid()));
@@ -109,10 +109,8 @@ fn explain_with(
     let frame = ActivityFrameEvidence::new(original.source, &rows, original.read_complete)?;
     let context = frame.context();
     let owner = original.source.target.engine();
-    if let Some(engine) = engine {
-        engine.require_owner(owner)?;
-    }
-    let id = engine.map_or(owner, EngineAccess::id);
+    engine.require_owner(owner)?;
+    let owner = engine.resolved().expect("commit pipeline access is admitted");
     let native_wait = actor.wait.as_ref().and_then(|wait| wait.native_type.clone());
     let qualified = original.read_complete
         && frame.is_qualified()
@@ -126,15 +124,16 @@ fn explain_with(
         && frame.native().coverage.error_code != Some(ErrorCode::PermissionDenied);
     let stage = qualified
         .then(|| {
-            native_wait.as_deref().and_then(|native| culprit_core::native_spec(id).commit_wait_stage(native)).or_else(
-                || {
+            native_wait
+                .as_deref()
+                .and_then(|native| culprit_core::native_spec(owner).commit_wait_stage(native))
+                .or_else(|| {
                     actor
                         .wait
                         .as_ref()
                         .filter(|wait| wait.class == Some(ActivityWaitClass::LogRateGovernance))
                         .map(|_| CommitPipelineStage::RateGovernance { component: None })
-                },
-            )
+                })
         })
         .flatten();
     let mut report = CommitPipelineReport {
@@ -165,9 +164,9 @@ fn explain_with(
         verify: t!("view.commit_pipeline.verify"),
         limitations: vec![],
     };
-    facts::append(originals, &mut report, id)?;
+    facts::append(originals, &mut report, owner)?;
     increases::append(originals, &mut report)?;
-    intervals::append(originals, &mut report, id)?;
+    intervals::append(originals, &mut report, owner)?;
     words::render(&mut report, qualified);
     Ok(report)
 }

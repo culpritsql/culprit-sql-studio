@@ -2,7 +2,7 @@ use super::*;
 
 #[tokio::test]
 async fn clickhouse_failure_round_trips_through_the_warehouse_with_its_original_identity() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let catalog = LogicalCatalog::new().unwrap();
     let (source, record) = test_support::clickhouse_failure();
     assert!(matches!(

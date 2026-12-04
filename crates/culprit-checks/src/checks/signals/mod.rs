@@ -7,8 +7,8 @@ pub(crate) use std::collections::BTreeMap;
 
 pub(crate) use crate::support::*;
 pub(crate) use culprit_core::{
-    Category, Check, CheckInfo, Confidence, ConstraintIssue, ConstraintKind, Engine, EngineAccess, FileIo, FileKind,
-    Finding, Fix, IndexStat, Metric, QueryRef, QueryStat, Replica, ReplicaCondition, ReplicaRole, Severity, Snapshot,
+    Category, Check, CheckInfo, Confidence, ConstraintIssue, ConstraintKind, EngineAccess, FileIo, FileKind, Finding,
+    Fix, IndexStat, Metric, QueryRef, QueryStat, Replica, ReplicaCondition, ReplicaRole, Severity, Snapshot,
     SubjectKind, TableStat, Unit, format, key, signals::plan_row_bytes, t,
 };
 
@@ -113,7 +113,7 @@ pub(crate) fn engine_name(snapshot: &Snapshot, access: EngineAccess) -> &'static
 
 #[cfg(test)]
 pub(crate) fn test_access(snapshot: &Snapshot) -> EngineAccess {
-    EngineAccess::admitted(culprit_core::builtin_roster().require(&snapshot.server.engine).unwrap())
+    EngineAccess::admitted(culprit_portable_roster::builtin_roster().require(&snapshot.server.engine).unwrap())
 }
 
 /// "in the last 7 days" for windowed sources, "since its statistics began 1277 days ago" otherwise: spans in the words

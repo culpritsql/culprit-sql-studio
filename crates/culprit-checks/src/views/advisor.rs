@@ -126,7 +126,7 @@ pub fn index_advice_in(
     engine: EngineAccess,
     plans: culprit_core::CheckPlans<'_>,
 ) -> culprit_core::Result<IndexAdvice> {
-    engine.require_owner(report.snapshot.server.engine)?;
+    engine.require_owner(report.snapshot.server.engine.clone())?;
     Ok(index_advice_with(report, engine.profile(), engine, plans))
 }
 
@@ -142,7 +142,7 @@ fn index_advice_with(
     if let Some(reason) = catalog {
         return IndexAdvice {
             connection: s.connection.clone(),
-            engine: Some(s.server.engine),
+            engine: Some(s.server.engine.clone()),
             taken_at: s.taken_at.clone(),
             counters: String::new(),
             candidates: vec![],
@@ -164,7 +164,7 @@ fn index_advice_with(
 
     IndexAdvice {
         connection: s.connection.clone(),
-        engine: Some(s.server.engine),
+        engine: Some(s.server.engine.clone()),
         taken_at: s.taken_at.clone(),
         counters: if s.server.has(Capability::IndexUsage) { scope.since() } else { String::new() },
         candidates,
@@ -400,7 +400,7 @@ fn collect_plan_scan_candidates(
             )
             .replace("  ", " "),
             sql: match disabled {
-                Some(i) => crate::indexes::widen_fix_in(s, scope.engine.id(), i, &[]).sql,
+                Some(i) => crate::indexes::widen_fix_in(s, scope.engine, i, &[]).sql,
                 None => create_index_sql_in(s, &g.schema, &g.table, &g.keys, &[], scope.profile),
             },
             filter: disabled.and_then(|i| i.filter.clone()),
@@ -1009,12 +1009,11 @@ fn collect_advisor_notes(
 /// FROM order_items)` uses no key. Utility statements (DDL, EXPLAIN, maintenance) never count, even when they mention
 /// them.
 #[cfg(test)]
-fn uses_foreign_key(engine: culprit_core::Engine, text: &str, fk: &culprit_core::ForeignKey) -> bool {
+fn uses_foreign_key(engine: culprit_core::EngineId, text: &str, fk: &culprit_core::ForeignKey) -> bool {
     uses_foreign_key_in(
         {
-            let engine_id = engine;
-            let roster = culprit_core::Roster::new([engine_id]).unwrap();
-            let owner = roster.require(&engine_id).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine)).unwrap();
+            let owner = roster.require(&engine).unwrap();
             owner.grammar()
         },
         text,
@@ -1092,7 +1091,7 @@ fn has_word(text: &str, word: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use culprit_core::Engine;
+    use culprit_core::EngineId;
 
     #[test]
     fn refused_plan_advisor_matches_missing_plan() {
@@ -1102,11 +1101,11 @@ mod tests {
         let mut q = queries.iter().find(|q| q.plan.is_some()).unwrap().clone();
         q.last_seen = None;
         q.executions = q.executions.max(2.0);
-        q.plan.as_mut().unwrap().engine = Engine::Sqlite;
+        q.plan.as_mut().unwrap().engine = culprit_core::engine_ids::SQLITE;
         *queries = vec![q];
 
-        let roster = culprit_core::Roster::new([Engine::Mssql]).unwrap();
-        let access = EngineAccess::admitted(roster.require(&Engine::Mssql).unwrap());
+        let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
+        let access = EngineAccess::admitted(roster.require(&culprit_core::engine_ids::MSSQL).unwrap());
         let plans = culprit_core::CheckEngines::Admitted(&roster).plans();
         assert!(crate::evidence::index_catalog_in(s, access).is_none());
         let refused = index_advice_in(&r, access, plans).unwrap();
@@ -1128,7 +1127,7 @@ mod tests {
             ref_columns: vec!["id".into()],
             delete_rule: None,
         };
-        let uses = |text: &str| super::uses_foreign_key(culprit_core::Engine::Postgres, text, &fk);
+        let uses = |text: &str| super::uses_foreign_key(culprit_core::engine_ids::POSTGRES, text, &fk);
         assert!(uses("SELECT * FROM order_items WHERE order_id = $1"));
         // A character of more than one byte just before a comparison (a statement's text is anyone's) reads, not panics.
         assert!(!uses("SELECT * FROM orders o, order_items i WHERE «i.x»= o.id AND note\u{a0}= 'é'"));
@@ -1162,7 +1161,7 @@ mod tests {
             let r = report(name);
             let advice = {
                 let report: &culprit_core::Report = &r;
-                let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+                let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
                 let owner = roster.require(&report.snapshot.server.engine).unwrap();
                 crate::index_advice_in(
                     report,
@@ -1196,7 +1195,7 @@ mod tests {
         let mut r = report("mssql-demo.report.json");
         let before = {
             let report: &culprit_core::Report = &r;
-            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&report.snapshot.server.engine).unwrap();
             crate::index_advice_in(
                 report,
@@ -1212,7 +1211,7 @@ mod tests {
             .retain(|t| !(t.schema.eq_ignore_ascii_case(&first.schema) && t.name.eq_ignore_ascii_case(&first.table)));
         let after = {
             let report: &culprit_core::Report = &r;
-            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&report.snapshot.server.engine).unwrap();
             crate::index_advice_in(
                 report,
@@ -1228,7 +1227,7 @@ mod tests {
         let mut r = report("mssql-demo.report.json");
         let advice = {
             let report: &culprit_core::Report = &r;
-            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&report.snapshot.server.engine).unwrap();
             crate::index_advice_in(
                 report,
@@ -1245,7 +1244,7 @@ mod tests {
         }
         let after = {
             let report: &culprit_core::Report = &r;
-            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&report.snapshot.server.engine).unwrap();
             crate::index_advice_in(
                 report,
@@ -1261,7 +1260,7 @@ mod tests {
     fn sql_server_candidates_carry_their_queries_and_requests() {
         let advice = {
             let report: &culprit_core::Report = &report("mssql-demo.report.json");
-            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&report.snapshot.server.engine).unwrap();
             crate::index_advice_in(
                 report,
@@ -1280,7 +1279,7 @@ mod tests {
     #[test]
     fn advisor_resolves_qualified_engine_built_tables_structured_filters_and_yugabyte_invalid_indexes() {
         let mut r = report("pg-demo.report.json");
-        r.snapshot.server.engine = Engine::Yugabyte;
+        r.snapshot.server.engine = culprit_core::engine_ids::YUGABYTE;
         r.snapshot.server.product = "YugabyteDB 2.20.1.0".into();
         r.snapshot.taken_at = "2026-10-25T12:00:00Z".into();
         r.snapshot.sources.push(culprit_core::SourceOutcome {
@@ -1305,7 +1304,7 @@ mod tests {
         }
         let advice = {
             let report: &culprit_core::Report = &r;
-            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&report.snapshot.server.engine).unwrap();
             crate::index_advice_in(
                 report,
@@ -1326,7 +1325,7 @@ mod tests {
         ambiguous.tables.push(duplicate);
         let q = &mut ambiguous.workload.as_mut().unwrap().queries[0];
         let mut plan = q.plan.clone().unwrap();
-        plan.engine = Engine::Sqlite;
+        plan.engine = culprit_core::engine_ids::SQLITE;
         plan.root.facts.automatic_index =
             Some(culprit_core::PlanAutomaticIndex { table: "orders".into(), columns: vec!["customer_id".into()] });
         q.plan = Some(plan.clone());
@@ -1334,8 +1333,8 @@ mod tests {
             engine_built(
                 &ambiguous,
                 {
-                    let engine_id = ambiguous.server.engine;
-                    let roster = culprit_core::Roster::new([engine_id]).unwrap();
+                    let engine_id = ambiguous.server.engine.clone();
+                    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
                     let owner = roster.require(&engine_id).unwrap();
                     owner.spec()
                 },
@@ -1354,8 +1353,8 @@ mod tests {
         let resolved = engine_built(
             &ambiguous,
             {
-                let engine_id = ambiguous.server.engine;
-                let roster = culprit_core::Roster::new([engine_id]).unwrap();
+                let engine_id = ambiguous.server.engine.clone();
+                let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
                 let owner = roster.require(&engine_id).unwrap();
                 owner.spec()
             },

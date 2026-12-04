@@ -43,7 +43,7 @@ fn sample(id: u32) -> NativeCounterSet {
 }
 fn source(rows: u32) -> CollectionDescription {
     let owner = SharedResourceIdentity {
-        engine: Engine::Mssql,
+        engine: culprit_core::engine_ids::MSSQL,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("private-scheduler-namespace"),
         native: NativeIdentity::new("private-scheduler-instance"),
@@ -155,11 +155,11 @@ fn foreign_engine_scope_source_and_unordered_bounds_refuse_measured_scheduler_co
         match mutation {
             "engine" => {
                 let CollectionTarget::Shared(target) = &mut source.target else { panic!() };
-                target.engine = Engine::Postgres;
+                target.engine = culprit_core::engine_ids::POSTGRES;
                 let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut source.partition else {
                     panic!()
                 };
-                member.engine = Engine::Postgres;
+                member.engine = culprit_core::engine_ids::POSTGRES;
             }
             "scope" => {
                 let CollectionTarget::Shared(target) = &mut source.target else { panic!() };
@@ -223,7 +223,7 @@ fn ordinary_snapshot_rows_have_no_invented_native_read_interval_and_sharing_with
     let original = serde_json::to_value(&snapshot).unwrap();
     let shared = {
         let snapshot: &culprit_core::Snapshot = &snapshot;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         culprit_core::redact::redact_snapshot_in(&culprit_core::ResolvedSnapshot::resolve(snapshot, &roster).unwrap())
             .unwrap()
     };

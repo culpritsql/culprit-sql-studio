@@ -1,7 +1,7 @@
 use super::*;
 mod mssql;
 use culprit_core::{
-    DatabaseIdentity, Engine, ErrorCode, SourceState, Unit,
+    DatabaseIdentity, ErrorCode, SourceState, Unit,
     facts::{EngineFact, MysqlFact},
 };
 
@@ -40,8 +40,8 @@ fn snapshot() -> CurrentRequestWorkSnapshot {
         scope: ActivityScopeBasis::RequestDatabase,
         statement_identity,
         statement: {
-            let engine_id = Engine::Mysql;
-            let roster = culprit_core::Roster::new([engine_id]).unwrap();
+            let engine_id = culprit_core::engine_ids::MYSQL;
+            let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
             let owner = roster.require(&engine_id).unwrap();
             culprit_core::telemetry::DefinitionPayload::sql_with_grammar(
                 "SELECT id FROM orders WHERE id=9264",
@@ -77,10 +77,11 @@ fn snapshot() -> CurrentRequestWorkSnapshot {
         profile: CurrentRequestWorkProfile::MysqlStatementEvent,
         source: "mysql-current-request-work".into(),
         context: NativeReadContext {
-            target: DatabaseIdentity::server(Engine::Mysql, "shop", "fixture.invalid", 3306, None).into(),
+            target: DatabaseIdentity::server(culprit_core::engine_ids::MYSQL, "shop", "fixture.invalid", 3306, None)
+                .into(),
             partition: SourcePartition::InstanceLocal {
                 member: Some(SharedResourceIdentity {
-                    engine: Engine::Mysql,
+                    engine: culprit_core::engine_ids::MYSQL,
                     kind: SharedResourceKind::Instance,
                     namespace: NativeIdentity::new("native-instance-namespace"),
                     native: NativeIdentity::new("native-instance"),

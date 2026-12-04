@@ -109,7 +109,7 @@ fn union_sides(
     plan: &Plan,
     condition: &str,
 ) -> Option<Vec<String>> {
-    let access = engine.unwrap_or_else(|| crate::compatibility_access(snapshot.server.engine));
+    let access = engine?;
     let catalog = crate::evidence::index_catalog_in(snapshot, access);
     if catalog.is_some() {
         return None;

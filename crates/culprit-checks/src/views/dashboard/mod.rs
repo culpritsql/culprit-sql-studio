@@ -7,7 +7,6 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 #[cfg(test)]
-use culprit_core::Engine;
 use culprit_core::signals::{FileIo, FileKind, Replica, ReplicaRole};
 use culprit_core::{
     Capability, Dashboard, DashboardSignalSlot, Finding, ItemKind, LiveState, Profile, QueryStat, Report, ServerInfo,
@@ -63,9 +62,9 @@ const PRIORITY: [TileKey; 14] = [
 ];
 
 /// Choose the native evidence projection once, including the meaning of an empty replica list.
-fn operational_tiles(report: &Report, id: culprit_core::Engine, profile: &Profile) -> (Tile, Tile) {
+fn operational_tiles(report: &Report, owner: culprit_core::ResolvedEngine, profile: &Profile) -> (Tile, Tile) {
     use culprit_core::engines::OperationalDashboard;
-    match culprit_core::native_spec(id).operational_dashboard() {
+    match culprit_core::native_spec(owner).operational_dashboard() {
         OperationalDashboard::ClickHouseSystemTables => (
             crate::views::clickhouse::dashboard::health(report),
             crate::views::clickhouse::dashboard::replication(&report.snapshot, profile),
@@ -82,26 +81,31 @@ pub fn dashboard_in(
     plans: culprit_core::CheckPlans<'_>,
 ) -> culprit_core::Result<Dashboard> {
     let advice = crate::advisor::index_advice_in(report, engine, plans)?;
-    Ok(dashboard_with(report, engine.id(), engine.profile(), &advice, Some((engine, plans)), |ability| {
-        engine.refused(ability)
-    }))
+    Ok(dashboard_with(
+        report,
+        engine.resolved().expect("dashboard access is admitted"),
+        engine.profile(),
+        &advice,
+        Some((engine, plans)),
+        |ability| engine.refused(ability),
+    ))
 }
 
 fn dashboard_with(
     report: &Report,
-    id: culprit_core::Engine,
+    owner: culprit_core::ResolvedEngine,
     profile: &Profile,
     advice: &culprit_core::IndexAdvice,
     admitted: Option<(culprit_core::EngineAccess, culprit_core::CheckPlans<'_>)>,
     refusal: impl Fn(culprit_core::Ability) -> culprit_core::Error,
 ) -> Dashboard {
     let s = &report.snapshot;
-    let (health, replication) = operational_tiles(report, id, profile);
+    let (health, replication) = operational_tiles(report, owner, profile);
     let tiles = vec![
         db_time(s, profile),
         findings(report),
         top_queries(s, profile),
-        waits(s, id, profile),
+        waits(s, owner, profile),
         not_read(profile),
         health,
         deadlocks(report, profile, &refusal),
@@ -115,7 +119,7 @@ fn dashboard_with(
     ];
     let mut d = Dashboard {
         connection: s.connection.clone(),
-        engine: s.server.engine,
+        engine: s.server.engine.clone(),
         product: s.server.product.clone(),
         database: s.server.database.clone(),
         environment: s.environment,

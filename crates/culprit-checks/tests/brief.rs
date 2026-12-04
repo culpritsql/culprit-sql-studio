@@ -14,7 +14,7 @@ fn snapshot(name: &str) -> Snapshot {
 fn report(name: &str) -> Report {
     {
         let snapshot = snapshot(name);
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     }
@@ -37,7 +37,7 @@ fn postgres_with_jit_role_advice() -> Report {
     costs.jit_ms = Some(40_000.0);
     costs.jit_functions = Some(800.0);
     {
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     }
@@ -89,7 +89,7 @@ fn no_brief_promises_that_its_finding_disappears() {
         for f in &report.findings {
             let section = codebase(&{
                 let report: &culprit_core::Report = &report;
-                let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+                let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
                 let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
                 culprit_checks::agent_brief_in(&admitted, f).unwrap()
             });
@@ -115,7 +115,7 @@ fn a_setting_is_changed_where_the_server_is_managed_not_found_in_the_code() {
         let f = with_fix(setting, "Raise it.", sql);
         let section = codebase(&{
             let report: &culprit_core::Report = &report;
-            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
             let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
             culprit_checks::agent_brief_in(&admitted, &f).unwrap()
         });
@@ -140,14 +140,14 @@ fn a_log_throughput_brief_keeps_batching_before_capacity_changes() {
     let saved: Report = serde_json::from_str(&std::fs::read_to_string(path).expect("fixture")).expect("report");
     let report = {
         let snapshot = saved.snapshot;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     let finding = finding(&report, "tier-limit:log-write");
     let section = codebase(&{
         let report: &culprit_core::Report = &report;
-        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
         culprit_checks::agent_brief_in(&admitted, finding).unwrap()
     });
@@ -170,7 +170,7 @@ fn a_measurement_only_fix_gathers_evidence_before_prescribing_code_changes() {
         f.facts.advice.disposition = culprit_core::AdviceDisposition::GatherRuntimeEvidence;
         let section = codebase(&{
             let report: &culprit_core::Report = &report;
-            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
             let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
             culprit_checks::agent_brief_in(&admitted, &f).unwrap()
         });
@@ -183,11 +183,11 @@ fn a_measurement_only_fix_gathers_evidence_before_prescribing_code_changes() {
 
 #[test]
 fn a_scan_heavy_diagnostic_gathers_measurements_before_choosing_a_change() {
-    use culprit_core::{Engine, EngineRefusal, ResolvedSnapshot, Roster};
+    use culprit_core::{EngineRefusal, ResolvedSnapshot};
     let saved: Report = serde_json::from_str(include_str!("../../../fixtures/mariadb-demo.report.json")).unwrap();
     let mut relabelled = saved.snapshot.clone();
-    relabelled.server.engine = Engine::Postgres;
-    let postgres = Roster::new([Engine::Postgres]).unwrap();
+    relabelled.server.engine = culprit_core::engine_ids::POSTGRES;
+    let postgres = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::POSTGRES]).unwrap();
     assert_eq!(ResolvedSnapshot::resolve(&relabelled, &postgres).err(), Some(EngineRefusal::InvalidSource));
 
     let mut pg = snapshot("postgres-demo.json");
@@ -197,19 +197,21 @@ fn a_scan_heavy_diagnostic_gathers_measurements_before_choosing_a_change() {
         query.plan = None;
         query.plans.clear();
     }
-    for (engine, snapshot) in [(Engine::Mysql, saved.snapshot), (Engine::Postgres, pg)] {
-        let roster = Roster::new([engine]).unwrap();
+    for (engine, snapshot) in
+        [(culprit_core::engine_ids::MYSQL, saved.snapshot), (culprit_core::engine_ids::POSTGRES, pg)]
+    {
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine)).unwrap();
         let owner = roster.require(&engine).unwrap();
         let report = culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap();
         let diagnostic = finding(&report, "scan-heavy:");
         let fix = diagnostic.fix.as_ref().unwrap();
         assert!(fix.sql.is_none() && fix.summary.contains("capture an actual plan with representative values"));
-        if engine == culprit_core::Engine::Postgres {
+        if engine == culprit_core::engine_ids::POSTGRES {
             assert!(fix.summary.contains("Culprit can show a generic plan, which does not measure actual rows"));
         }
         let section = codebase(&{
             let report: &culprit_core::Report = &report;
-            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
             let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
             culprit_checks::agent_brief_in(&admitted, diagnostic).unwrap()
         });
@@ -228,7 +230,7 @@ fn a_role_only_query_fix_leaves_calling_code_alone_but_keeps_local_options() {
     assert!(query.fix.as_ref().unwrap().sql.as_ref().unwrap().contains("ALTER ROLE <app_role> SET jit = off"));
     let section = codebase(&{
         let report: &culprit_core::Report = &postgres;
-        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
         culprit_checks::agent_brief_in(&admitted, query).unwrap()
     });
@@ -242,7 +244,7 @@ fn a_role_only_query_fix_leaves_calling_code_alone_but_keeps_local_options() {
     );
     let section = codebase(&{
         let report: &culprit_core::Report = &postgres;
-        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
         culprit_checks::agent_brief_in(&admitted, &local).unwrap()
     });
@@ -259,7 +261,7 @@ fn temporary_resource_observations_request_no_setting_or_guessed_operator_change
     let saved: Report = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     let mariadb = {
         let snapshot = saved.snapshot;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
@@ -272,7 +274,7 @@ fn temporary_resource_observations_request_no_setting_or_guessed_operator_change
         assert!(spill.metrics.iter().any(|metric| metric.key == "view.temporary_work.disk_tables"));
         let section = codebase(&{
             let report: &culprit_core::Report = report;
-            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
             let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
             culprit_checks::agent_brief_in(&admitted, spill).unwrap()
         });
@@ -284,7 +286,7 @@ fn temporary_resource_observations_request_no_setting_or_guessed_operator_change
         assert!(
             !{
                 let report: &culprit_core::Report = report;
-                let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+                let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
                 let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
                 culprit_checks::agent_brief_in(&admitted, spill).unwrap()
             }
@@ -306,7 +308,7 @@ fn explicit_query_and_index_alternatives_keep_their_separate_ownership() {
     alternative.facts.advice.application = culprit_core::ApplicationAdvice::Alternative;
     let section = codebase(&{
         let report: &culprit_core::Report = &postgres;
-        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
         culprit_checks::agent_brief_in(&admitted, &alternative).unwrap()
     });
@@ -336,7 +338,7 @@ fn a_database_or_role_setting_is_sql_run_against_the_database() {
         let f = with_fix(setting, "Set it for this database only.", Some(sql));
         let section = codebase(&{
             let report: &culprit_core::Report = &report;
-            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
             let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
             culprit_checks::agent_brief_in(&admitted, &f).unwrap()
         });
@@ -357,7 +359,7 @@ fn a_database_or_role_setting_is_sql_run_against_the_database() {
     );
     let section = codebase(&{
         let report: &culprit_core::Report = &postgres;
-        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
         culprit_checks::agent_brief_in(&admitted, &local).unwrap()
     });
@@ -384,7 +386,7 @@ fn a_setting_the_fix_calls_a_fallback_comes_after_the_application_change() {
     f.queries.clear();
     let section = codebase(&{
         let report: &culprit_core::Report = &mssql;
-        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
         culprit_checks::agent_brief_in(&admitted, &f).unwrap()
     });
@@ -411,7 +413,7 @@ fn upkeep_the_fix_calls_optional_or_follows_with_a_code_change_is_briefed_as_suc
     optional.queries.clear();
     let section = codebase(&{
         let report: &culprit_core::Report = &mssql;
-        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
         culprit_checks::agent_brief_in(&admitted, &optional).unwrap()
     });
@@ -427,7 +429,7 @@ fn upkeep_the_fix_calls_optional_or_follows_with_a_code_change_is_briefed_as_suc
     hinted.facts.advice.application = culprit_core::ApplicationAdvice::Alternative;
     let section = codebase(&{
         let report: &culprit_core::Report = &mssql;
-        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
         culprit_checks::agent_brief_in(&admitted, &hinted).unwrap()
     });
@@ -452,7 +454,7 @@ fn statements_a_pool_sends_are_not_looked_for_in_the_code() {
     f.actionability = culprit_core::Actionability::OptionalImprovement;
     let section = codebase(&{
         let report: &culprit_core::Report = &report;
-        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
         culprit_checks::agent_brief_in(&admitted, &f).unwrap()
     });
@@ -466,7 +468,7 @@ fn statements_that_stopped_running_may_need_nothing() {
     let mut f = finding(&report, "chatty-query:").clone();
     let running = codebase(&{
         let report: &culprit_core::Report = &report;
-        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
         culprit_checks::agent_brief_in(&admitted, &f).unwrap()
     });
@@ -474,7 +476,7 @@ fn statements_that_stopped_running_may_need_nothing() {
     assert!(
         !{
             let report: &culprit_core::Report = &report;
-            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
             let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
             culprit_checks::agent_brief_in(&admitted, &f).unwrap()
         }
@@ -484,7 +486,7 @@ fn statements_that_stopped_running_may_need_nothing() {
     // Its rates are what it ran before it stopped, not what it runs now.
     let brief = {
         let report: &culprit_core::Report = &report;
-        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
         culprit_checks::agent_brief_in(&admitted, &f).unwrap()
     };
@@ -511,7 +513,7 @@ fn statements_that_stopped_running_may_need_nothing() {
     f.facts.nothing_to_check = Some(culprit_core::NothingToCheck::UntilItReturns);
     let stopped = codebase(&{
         let report: &culprit_core::Report = &report;
-        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
         culprit_checks::agent_brief_in(&admitted, &f).unwrap()
     });
@@ -540,7 +542,7 @@ fn statements_unchanged_since_the_first_scan_may_have_stopped_long_before_it() {
     (f.inactive, f.last_seen) = (true, Some(first.into()));
     let section = codebase(&{
         let report: &culprit_core::Report = &report;
-        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
         culprit_checks::agent_brief_in(&admitted, &f).unwrap()
     });
@@ -555,7 +557,7 @@ fn statements_unchanged_since_the_first_scan_may_have_stopped_long_before_it() {
     f.last_seen = Some("2026-10-12T14:31:51Z".into());
     let section = codebase(&{
         let report: &culprit_core::Report = &report;
-        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
         culprit_checks::agent_brief_in(&admitted, &f).unwrap()
     });
@@ -565,7 +567,7 @@ fn statements_unchanged_since_the_first_scan_may_have_stopped_long_before_it() {
     let detail = |report: &Report| {
         let d = {
             let report: &culprit_core::Report = report;
-            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&report.snapshot.server.engine).unwrap();
             culprit_checks::dashboard_in(
                 report,
@@ -595,7 +597,7 @@ fn an_index_ships_as_a_migration_and_upkeep_runs_on_the_database() {
     let mssql = report("mssql-demo.json");
     let section = codebase(&{
         let report: &culprit_core::Report = &mssql;
-        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
         culprit_checks::agent_brief_in(&admitted, finding(&mssql, "duplicate-index:")).unwrap()
     });
@@ -615,7 +617,7 @@ fn an_index_ships_as_a_migration_and_upkeep_runs_on_the_database() {
         .expect("upkeep to run");
     let section = codebase(&{
         let report: &culprit_core::Report = &sqlite;
-        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
         culprit_checks::agent_brief_in(&admitted, upkeep).unwrap()
     });
@@ -630,7 +632,7 @@ fn a_step_the_plan_puts_no_cost_on_leaves_the_share_out() {
     let mysql = report("mysql-demo.json");
     let grouped = plan_line(&{
         let report: &culprit_core::Report = &mysql;
-        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
         culprit_checks::agent_brief_in(&admitted, &about(&mysql, "04cd7be9c366fadc", Some(2))).unwrap()
     });
@@ -644,14 +646,14 @@ fn a_step_the_plan_puts_no_cost_on_leaves_the_share_out() {
     unnamed.facts.focuses_plan_view = true;
     let brief = {
         let report: &culprit_core::Report = &mysql;
-        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
         culprit_checks::agent_brief_in(&admitted, &unnamed).unwrap()
     };
     assert!(!brief.lines().any(|l| l.starts_with("Plan:")), "{brief}");
     let scan = plan_line(&{
         let report: &culprit_core::Report = &mysql;
-        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
         culprit_checks::agent_brief_in(&admitted, &about(&mysql, "19bd4ff468839ea3", Some(2))).unwrap()
     });
@@ -663,7 +665,7 @@ fn a_step_the_plan_puts_no_cost_on_leaves_the_share_out() {
     let postgres = report("postgres-demo.json");
     let costed = plan_line(&{
         let report: &culprit_core::Report = &postgres;
-        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
         culprit_checks::agent_brief_in(&admitted, &about(&postgres, "5308963031944094559", Some(3))).unwrap()
     });
@@ -678,7 +680,7 @@ fn a_sqlite_step_says_what_it_does() {
     let sqlite = report("sqlite-demo.json");
     let line = plan_line(&{
         let report: &culprit_core::Report = &sqlite;
-        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
         culprit_checks::agent_brief_in(&admitted, &about(&sqlite, "500217f7b40055be", Some(22))).unwrap()
     });
@@ -697,7 +699,7 @@ fn a_share_resting_on_a_default_guess_is_left_out() {
     let sort = about(&postgres, "9065391607317686058", Some(1));
     let guessed = plan_line(&{
         let report: &culprit_core::Report = &postgres;
-        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
         culprit_checks::agent_brief_in(&admitted, &sort).unwrap()
     });
@@ -712,7 +714,7 @@ fn a_share_resting_on_a_default_guess_is_left_out() {
     scan.props.remove(culprit_core::GUESSED_SELECTIVITY);
     let measured = plan_line(&{
         let report: &culprit_core::Report = &postgres;
-        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
         culprit_checks::agent_brief_in(&admitted, &sort).unwrap()
     });
@@ -729,7 +731,7 @@ fn a_finding_about_no_step_names_none() {
     result.facts.focuses_plan_view = false;
     let big = {
         let report: &culprit_core::Report = &postgres;
-        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
         culprit_checks::agent_brief_in(&admitted, &result).unwrap()
     };
@@ -747,7 +749,7 @@ fn a_finding_about_no_step_names_none() {
     whole.facts.focuses_plan_view = false;
     let brief = {
         let report: &culprit_core::Report = &mssql;
-        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
         culprit_checks::agent_brief_in(&admitted, &whole).unwrap()
     };
@@ -764,7 +766,7 @@ fn a_cheap_plan_puts_no_share_on_its_step() {
     cheap.facts.focuses_plan_view = true;
     let line = plan_line(&{
         let report: &culprit_core::Report = &postgres;
-        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
         culprit_checks::agent_brief_in(&admitted, &cheap).unwrap()
     });
@@ -791,7 +793,7 @@ fn a_findings_whole_table_read_is_said_whatever_the_tables_size() {
     let scan = node(&mut plan.root, 2).expect("step 2");
     (scan.kind, scan.op, scan.table_rows) = (culprit_core::NodeKind::Scan, "Seq Scan".into(), Some(3_900.0));
     let postgres = {
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
@@ -799,7 +801,7 @@ fn a_findings_whole_table_read_is_said_whatever_the_tables_size() {
     f.check = "heavy-query".into();
     let line = plan_line(&{
         let report: &culprit_core::Report = &postgres;
-        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
         culprit_checks::agent_brief_in(&admitted, &f).unwrap()
     });
@@ -821,7 +823,7 @@ fn recurring_upkeep_runs_where_it_fits() {
     );
     let section = codebase(&{
         let report: &culprit_core::Report = &mysql;
-        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
         culprit_checks::agent_brief_in(&admitted, &histogram).unwrap()
     });
@@ -838,7 +840,7 @@ fn recurring_upkeep_runs_where_it_fits() {
         .expect("the statistics finding");
     let section = codebase(&{
         let report: &culprit_core::Report = &sqlite;
-        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
         culprit_checks::agent_brief_in(&admitted, f).unwrap()
     });
@@ -854,7 +856,7 @@ fn upkeep_is_said_only_for_a_fix_that_runs_it() {
     (rows.subject.kind, rows.subject.name) = (SubjectKind::Table, "public.orders".into());
     let section = codebase(&{
         let report: &culprit_core::Report = &postgres;
-        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
         culprit_checks::agent_brief_in(&admitted, &rows).unwrap()
     });
@@ -864,7 +866,7 @@ fn upkeep_is_said_only_for_a_fix_that_runs_it() {
     (rows.subject.kind, rows.subject.name) = (SubjectKind::Index, "app.job_runs.pk_job_runs".into());
     let section = codebase(&{
         let report: &culprit_core::Report = &postgres;
-        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
         culprit_checks::agent_brief_in(&admitted, &rows).unwrap()
     });
@@ -879,7 +881,7 @@ fn upkeep_is_said_only_for_a_fix_that_runs_it() {
     );
     let section = codebase(&{
         let report: &culprit_core::Report = &postgres;
-        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
         culprit_checks::agent_brief_in(&admitted, &stats).unwrap()
     });
@@ -895,7 +897,7 @@ fn upkeep_is_said_only_for_a_fix_that_runs_it() {
     );
     let section = codebase(&{
         let report: &culprit_core::Report = &mssql;
-        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
         culprit_checks::agent_brief_in(&admitted, &stats).unwrap()
     });
@@ -917,7 +919,7 @@ fn a_fix_that_advises_against_itself_ships_nothing() {
     low.facts.advice.disposition = culprit_core::AdviceDisposition::NoChange;
     let section = codebase(&{
         let report: &culprit_core::Report = &mssql;
-        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
         culprit_checks::agent_brief_in(&admitted, &low).unwrap()
     });
@@ -932,7 +934,7 @@ fn a_fix_that_advises_against_itself_ships_nothing() {
     nothing.facts.advice.disposition = culprit_core::AdviceDisposition::NoChange;
     let section = codebase(&{
         let report: &culprit_core::Report = &mssql;
-        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
         culprit_checks::agent_brief_in(&admitted, &nothing).unwrap()
     });
@@ -942,7 +944,7 @@ fn a_fix_that_advises_against_itself_ships_nothing() {
     nothing.facts.advice.disposition = culprit_core::AdviceDisposition::NoChange;
     let section = codebase(&{
         let report: &culprit_core::Report = &mssql;
-        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
         culprit_checks::agent_brief_in(&admitted, &nothing).unwrap()
     });
@@ -960,7 +962,7 @@ fn a_setting_in_a_statement_fix_is_applied_where_the_server_is_managed() {
     setting.queries = finding(&mysql, "heavy-query:04cd7be9c366fadc").queries.clone();
     let section = codebase(&{
         let report: &culprit_core::Report = &mysql;
-        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
         culprit_checks::agent_brief_in(&admitted, &setting).unwrap()
     });
@@ -981,7 +983,7 @@ fn an_index_change_keeps_what_its_engine_needs() {
     let postgres = report("postgres-demo.json");
     let section = codebase(&{
         let report: &culprit_core::Report = &postgres;
-        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
         culprit_checks::agent_brief_in(&admitted, finding(&postgres, "duplicate-index:")).unwrap()
     });
@@ -994,7 +996,7 @@ fn an_index_change_keeps_what_its_engine_needs() {
     let sqlite = report("sqlite-demo.json");
     let section = codebase(&{
         let report: &culprit_core::Report = &sqlite;
-        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
         culprit_checks::agent_brief_in(&admitted, finding(&sqlite, "unindexed-fk:")).unwrap()
     });
@@ -1012,7 +1014,7 @@ fn a_statement_that_ran_once_is_scanned_again_only_if_it_runs_again() {
     }
     let section = codebase(&{
         let report: &culprit_core::Report = &postgres;
-        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
         culprit_checks::agent_brief_in(&admitted, &f).unwrap()
     });
@@ -1029,7 +1031,7 @@ fn without_a_verify_step_the_brief_says_what_a_later_scan_shows() {
     dropped.verify.clear();
     let section = codebase(&{
         let report: &culprit_core::Report = &mssql;
-        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
         culprit_checks::agent_brief_in(&admitted, &dropped).unwrap()
     });
@@ -1044,7 +1046,7 @@ fn without_a_verify_step_the_brief_says_what_a_later_scan_shows() {
     chatty.facts.advice.running_totals_explained = false;
     let section = codebase(&{
         let report: &culprit_core::Report = &postgres;
-        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
         culprit_checks::agent_brief_in(&admitted, &chatty).unwrap()
     });
@@ -1068,7 +1070,7 @@ fn a_verify_step_on_totals_since_a_reset_says_they_keep_the_old_runs() {
     assert!(chatty.verify.iter().any(|v| v.contains("performance_schema keeps running totals")), "{:?}", chatty.verify);
     let brief = {
         let report: &culprit_core::Report = &mysql;
-        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
         culprit_checks::agent_brief_in(&admitted, chatty).unwrap()
     };
@@ -1081,7 +1083,7 @@ fn a_verify_step_on_totals_since_a_reset_says_they_keep_the_old_runs() {
     quiet.verify = vec!["Re-scan: it should run fewer times.".into()];
     let section = codebase(&{
         let report: &culprit_core::Report = &mysql;
-        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
         culprit_checks::agent_brief_in(&admitted, &quiet).unwrap()
     });
@@ -1095,7 +1097,7 @@ fn a_verify_step_on_totals_since_a_reset_says_they_keep_the_old_runs() {
     let heavy = finding(&mssql, "heavy-query:");
     let section = codebase(&{
         let report: &culprit_core::Report = &mssql;
-        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
         culprit_checks::agent_brief_in(&admitted, heavy).unwrap()
     });
@@ -1123,7 +1125,7 @@ fn slow_runs_that_waited_change_no_statement() {
     waited.queries = vec![QueryRef { id: "insert".into(), plan_node: None, note: None }];
     let section = codebase(&{
         let report: &culprit_core::Report = &postgres;
-        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
         culprit_checks::agent_brief_in(&admitted, &waited).unwrap()
     });
@@ -1149,7 +1151,7 @@ fn slow_runs_that_waited_change_no_statement() {
     waited.inactive = true;
     let section = codebase(&{
         let report: &culprit_core::Report = &postgres;
-        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
         culprit_checks::agent_brief_in(&admitted, &waited).unwrap()
     });
@@ -1164,7 +1166,7 @@ fn slow_runs_that_waited_change_no_statement() {
     waited.facts.nothing_to_check = Some(culprit_core::NothingToCheck::UntilItReturns);
     let section = codebase(&{
         let report: &culprit_core::Report = &postgres;
-        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
         culprit_checks::agent_brief_in(&admitted, &waited).unwrap()
     });
@@ -1191,7 +1193,7 @@ fn a_statement_that_waited_is_not_rewritten() {
     };
     let section = codebase(&{
         let report: &culprit_core::Report = &postgres;
-        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
         culprit_checks::agent_brief_in(&admitted, &about_query(&postgres, "sleep")).unwrap()
     });
@@ -1199,7 +1201,7 @@ fn a_statement_that_waited_is_not_rewritten() {
     assert!(!section.contains("Find where the application sends the statements above"), "{section}");
     let section = codebase(&{
         let report: &culprit_core::Report = &postgres;
-        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
         culprit_checks::agent_brief_in(&admitted, &about_query(&postgres, "lock")).unwrap()
     });
@@ -1225,7 +1227,7 @@ fn a_statement_that_waited_is_not_rewritten() {
     workload.queries.push(update);
     let section = codebase(&{
         let report: &culprit_core::Report = &mysql;
-        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
         culprit_checks::agent_brief_in(&admitted, &about_query(&mysql, "update")).unwrap()
     });
@@ -1238,7 +1240,7 @@ fn a_statement_that_waited_is_not_rewritten() {
     update.spread = Some(culprit_core::Spread { lock_ms: Some(4500.0), ..Default::default() });
     let section = codebase(&{
         let report: &culprit_core::Report = &mysql;
-        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
         culprit_checks::agent_brief_in(&admitted, &about_query(&mysql, "update")).unwrap()
     });
@@ -1249,7 +1251,7 @@ fn a_statement_that_waited_is_not_rewritten() {
     // The same statement doing work is changed in the application.
     let section = codebase(&{
         let report: &culprit_core::Report = &mysql;
-        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
         culprit_checks::agent_brief_in(&admitted, &with_fix(finding(&mysql, "heavy-query:"), "Read less.", None))
             .unwrap()
@@ -1262,14 +1264,14 @@ fn a_statement_that_waited_is_not_rewritten() {
             .expect("fixture");
     let demo = {
         let snapshot = serde_json::from_str::<Report>(&saved).expect("report").snapshot;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     for f in demo.findings.iter().filter(|f| f.check == "lock-time") {
         let section = codebase(&{
             let report: &culprit_core::Report = &demo;
-            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
             let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
             culprit_checks::agent_brief_in(&admitted, f).unwrap()
         });
@@ -1284,7 +1286,7 @@ fn a_statement_that_waited_is_not_rewritten() {
         f.fix.as_mut().unwrap().sql = Some(sql.into());
         let section = codebase(&{
             let report: &culprit_core::Report = &demo;
-            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
             let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
             culprit_checks::agent_brief_in(&admitted, &f).unwrap()
         });
@@ -1328,7 +1330,7 @@ fn a_plan_note_does_not_invent_a_row_misestimate_from_large_reads_or_hide_a_few_
 }
 
 fn workload_share_note(snapshot: &Snapshot, query: &culprit_core::model::QueryStat) -> String {
-    let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
     let snapshot = culprit_core::ResolvedSnapshot::resolve(snapshot, &roster).unwrap();
     let view = culprit_core::engines::PlanView::resolve(query.plan.as_ref().unwrap(), &roster).unwrap();
     let row = culprit_plans::insights::WorkloadPlan::open(view, snapshot, query).unwrap();
@@ -1354,7 +1356,7 @@ fn statements_listed_for_reference_or_caught_by_a_diagnostic_are_not_rewritten()
     );
     let section = codebase(&{
         let report: &culprit_core::Report = &mssql;
-        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
         culprit_checks::agent_brief_in(&admitted, &f).unwrap()
     });
@@ -1371,7 +1373,7 @@ fn statements_listed_for_reference_or_caught_by_a_diagnostic_are_not_rewritten()
     f.facts.advice.diagnostic_cleanup = true;
     let section = codebase(&{
         let report: &culprit_core::Report = &mssql;
-        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
         culprit_checks::agent_brief_in(&admitted, &f).unwrap()
     });
@@ -1388,7 +1390,7 @@ fn statements_listed_for_reference_or_caught_by_a_diagnostic_are_not_rewritten()
     index.category = Category::Indexes;
     let section = codebase(&{
         let report: &culprit_core::Report = &mssql;
-        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
         culprit_checks::agent_brief_in(&admitted, &index).unwrap()
     });
@@ -1414,7 +1416,7 @@ fn an_option_in_the_application_is_kept_beside_the_query_store_one() {
     f.facts.advice.application = culprit_core::ApplicationAdvice::Alternative;
     let section = codebase(&{
         let report: &culprit_core::Report = &mssql;
-        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
         culprit_checks::agent_brief_in(&admitted, &f).unwrap()
     });
@@ -1430,7 +1432,7 @@ fn the_brief_preserves_advice_text_verbatim() {
     assert!(
         {
             let report: &culprit_core::Report = &report;
-            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
             let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
             culprit_checks::agent_brief_in(&admitted, &f).unwrap()
         }
@@ -1450,7 +1452,7 @@ fn a_total_wait_in_the_evidence_reads_as_its_title_says_it() {
     ];
     let brief = {
         let report: &culprit_core::Report = &postgres;
-        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
         culprit_checks::agent_brief_in(&admitted, &f).unwrap()
     };
@@ -1476,7 +1478,7 @@ fn a_statement_quoted_in_a_caveat_is_the_one_to_look_for() {
     family.caveats = vec!["One of them, as recorded:\nSELECT count(*) FROM (VALUES ($1),($2)) v(x)".into()];
     let section = codebase(&{
         let report: &culprit_core::Report = &postgres;
-        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
         culprit_checks::agent_brief_in(&admitted, &family).unwrap()
     });
@@ -1494,7 +1496,7 @@ fn a_statement_quoted_in_a_caveat_is_the_one_to_look_for() {
     fallback.facts.advice.application = culprit_core::ApplicationAdvice::Preferred;
     let section = codebase(&{
         let report: &culprit_core::Report = &postgres;
-        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
         culprit_checks::agent_brief_in(&admitted, &fallback).unwrap()
     });
@@ -1523,7 +1525,7 @@ fn a_heavy_query_line_states_the_share_its_finding_states() {
         heavy.check = check.into();
         let brief = {
             let report: &culprit_core::Report = &postgres;
-            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
             let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
             culprit_checks::agent_brief_in(&admitted, &heavy).unwrap()
         };
@@ -1546,7 +1548,7 @@ fn codebase_routing_is_independent_of_translated_words_and_sql_comments() {
         f.facts.advice.disposition = intent;
         let expected = codebase(&{
             let report: &culprit_core::Report = &report;
-            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
             let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
             culprit_checks::agent_brief_in(&admitted, &f).unwrap()
         });
@@ -1555,7 +1557,7 @@ fn codebase_routing_is_independent_of_translated_words_and_sql_comments() {
         assert_eq!(
             codebase(&{
                 let report: &culprit_core::Report = &report;
-                let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+                let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
                 let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
                 culprit_checks::agent_brief_in(&admitted, &f).unwrap()
             }),
@@ -1573,7 +1575,7 @@ ALTER DATABASE [shop] SET PARAMETERIZATION FORCED;",
     f.facts.advice.application = culprit_core::ApplicationAdvice::Preferred;
     let expected = codebase(&{
         let report: &culprit_core::Report = &report;
-        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
         culprit_checks::agent_brief_in(&admitted, &f).unwrap()
     });
@@ -1585,7 +1587,7 @@ ALTER DATABASE [shop] SET PARAMETERIZATION FORCED;"
     assert_eq!(
         codebase(&{
             let report: &culprit_core::Report = &report;
-            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
             let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
             culprit_checks::agent_brief_in(&admitted, &f).unwrap()
         }),

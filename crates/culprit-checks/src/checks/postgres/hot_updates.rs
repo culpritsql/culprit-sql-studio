@@ -8,7 +8,7 @@ pub fn hot_updates_info() -> CheckInfo {
         id: "hot-updates".into(),
         title: t!("check.hot_updates.info.title"),
         category: Category::Maintenance,
-        engines: vec![Engine::Postgres],
+        engines: vec![culprit_core::engine_ids::POSTGRES],
         requires: vec![],
         description: t!("check.hot_updates.info.description"),
     }

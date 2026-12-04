@@ -35,7 +35,7 @@ pub struct OutputGrantOriginal {
     pub execution: SourceReadExecutionScope,
 }
 pub fn output_grant_original() -> OutputGrantOriginal {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let old = request_memory_investigation_fixture();
     let mut source = old.baseline_source;
     source.source = culprit_core::source_id::SESSIONS.into();
@@ -92,7 +92,7 @@ pub fn output_grant_result(
     execution: &SourceReadExecutionScope,
     case: OutputGrantCase,
 ) -> (CollectionDescription, Vec<TelemetryRecord>) {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let request = focus.output_request().unwrap();
     let (_, mut rows) = request_memory_evidence(
         DefinitionPayload::sql_with_grammar(

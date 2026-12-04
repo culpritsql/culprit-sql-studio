@@ -7,7 +7,7 @@ pub fn request_memory_investigation_fixture() -> InvestigationFixture {
 }
 
 pub fn request_memory_investigation_fixture_with_peers(peers: usize) -> InvestigationFixture {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     assert!(peers < MAX_REQUEST_MEMORY_OBSERVATIONS);
     let mut fixture = investigation_fixture();
     let (native, _) =

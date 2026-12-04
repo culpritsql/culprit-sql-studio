@@ -151,21 +151,20 @@ impl Stopped {
 
 #[cfg(test)]
 mod window_tests {
-    use culprit_core::Engine;
 
     use crate::waits::snapshot_with;
 
     /// A scan with `--window 6h` reads about six hours of Query Store intervals, and the headline says so.
     #[test]
     fn the_headline_names_an_hours_window() {
-        let mut snapshot = snapshot_with(Engine::Mssql);
+        let mut snapshot = snapshot_with(culprit_core::engine_ids::MSSQL);
         let workload = snapshot.workload.as_mut().expect("fixture has a workload");
         workload.windowed = true;
         workload.window_hours = 6.0;
         assert_eq!(
             {
                 let snapshot: &culprit_core::Snapshot = &snapshot;
-                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
                 crate::summarize_in(snapshot, &[], culprit_core::EngineAccess::admitted(owner))
             }
@@ -178,7 +177,7 @@ mod window_tests {
     /// the window asked for, and the rounding.
     #[test]
     fn the_headline_names_the_window_asked_for_and_the_rounding() {
-        let mut snapshot = snapshot_with(Engine::Mssql);
+        let mut snapshot = snapshot_with(culprit_core::engine_ids::MSSQL);
         snapshot.options = Some(culprit_core::SnapshotOptions::default().with_window_minutes(360));
         let workload = snapshot.workload.as_mut().expect("fixture has a workload");
         workload.windowed = true;
@@ -186,7 +185,7 @@ mod window_tests {
         assert_eq!(
             {
                 let snapshot: &culprit_core::Snapshot = &snapshot;
-                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
                 crate::summarize_in(snapshot, &[], culprit_core::EngineAccess::admitted(owner))
             }
@@ -198,7 +197,7 @@ mod window_tests {
         assert_eq!(
             {
                 let snapshot: &culprit_core::Snapshot = &snapshot;
-                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
                 crate::summarize_in(snapshot, &[], culprit_core::EngineAccess::admitted(owner))
             }
@@ -210,7 +209,7 @@ mod window_tests {
         assert_eq!(
             {
                 let snapshot: &culprit_core::Snapshot = &snapshot;
-                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
                 crate::summarize_in(snapshot, &[], culprit_core::EngineAccess::admitted(owner))
             }
@@ -223,7 +222,7 @@ mod window_tests {
     /// and the findings on statements that stopped running.
     #[test]
     fn every_headline_reads_as_english_writes_it() {
-        let snapshot = snapshot_with(Engine::Mssql);
+        let snapshot = snapshot_with(culprit_core::engine_ids::MSSQL);
         let q = |i: usize| snapshot.queries()[i].id.clone();
         let on = |id: &str, queries: &[String], inactive: bool| {
             let mut f = crate::support::finding(
@@ -237,7 +236,7 @@ mod window_tests {
             f.inactive = inactive;
             f
         };
-        let said = |findings: &[culprit_core::Finding]| { let snapshot: &culprit_core::Snapshot = &snapshot; let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap(); let owner = roster.require(&snapshot.server.engine).unwrap(); crate::summarize_in(snapshot, findings, culprit_core::EngineAccess::admitted(owner)) }.headline;
+        let said = |findings: &[culprit_core::Finding]| { let snapshot: &culprit_core::Snapshot = &snapshot; let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap(); let owner = roster.require(&snapshot.server.engine).unwrap(); crate::summarize_in(snapshot, findings, culprit_core::EngineAccess::admitted(owner)) }.headline;
         let active = on("a", &[q(0)], false);
         let other = on("b", &[q(1)], false);
         let stopped = on("c", &[q(2)], true);
@@ -295,7 +294,7 @@ mod window_tests {
         assert_eq!(
             {
                 let snapshot: &culprit_core::Snapshot = &cached;
-                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
                 crate::summarize_in(
                     snapshot,
@@ -311,7 +310,7 @@ mod window_tests {
         assert_eq!(
             {
                 let snapshot: &culprit_core::Snapshot = &none;
-                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
                 crate::summarize_in(snapshot, &[], culprit_core::EngineAccess::admitted(owner))
             }
@@ -321,7 +320,7 @@ mod window_tests {
         assert_eq!(
             {
                 let snapshot: &culprit_core::Snapshot = &none;
-                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
                 crate::summarize_in(
                     snapshot,
@@ -351,7 +350,7 @@ mod window_tests {
 
         let summary = {
             let snapshot: &culprit_core::Snapshot = &s;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::summarize_in(snapshot, &[], culprit_core::EngineAccess::admitted(owner))
         };

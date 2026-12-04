@@ -1,6 +1,6 @@
 //! One canonical retained lock closure for warehouse, offline-consumer and privacy conformance.
 use super::*;
-use culprit_core::{Engine, MeasurementScope};
+use culprit_core::MeasurementScope;
 
 const SOURCE: &str = "postgres-blocking";
 const EPOCH: &str = "private-blocking-native-process";
@@ -62,7 +62,7 @@ pub fn blocking_evidence_with_backend_context() -> (CollectionDescription, Vec<T
 }
 
 pub fn blocking_evidence(case: BlockingCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let mut waiter = participant("42", "SELECT id FROM orders WHERE tenant_id=9264");
     waiter.waiting_on_lock = Some(true);
     waiter.wait = Some(ActivityWait {
@@ -211,7 +211,14 @@ pub fn blocking_evidence(case: BlockingCase) -> (CollectionDescription, Vec<Tele
 
 fn original_source() -> CollectionDescription {
     CollectionDescription {
-        target: culprit_core::DatabaseIdentity::server(Engine::Postgres, "db", "fixture.invalid", 5432, None).into(),
+        target: culprit_core::DatabaseIdentity::server(
+            culprit_core::engine_ids::POSTGRES,
+            "db",
+            "fixture.invalid",
+            5432,
+            None,
+        )
+        .into(),
         partition: partition(),
         source: "pg_stat_activity".into(),
         continuity: SourceContinuity::Unverified,
@@ -232,7 +239,7 @@ fn original_source() -> CollectionDescription {
 fn partition() -> SourcePartition {
     SourcePartition::InstanceLocal {
         member: Some(SharedResourceIdentity {
-            engine: Engine::Postgres,
+            engine: culprit_core::engine_ids::POSTGRES,
             kind: SharedResourceKind::Instance,
             namespace: NativeIdentity::new("private-blocking-native-lineage"),
             native: NativeIdentity::new("private-blocking-native-member"),
@@ -241,10 +248,10 @@ fn partition() -> SourcePartition {
     }
 }
 fn participant(id: &str, sql: &str) -> ActivityObservation {
-    let roster = culprit_core::Roster::new([culprit_core::Engine::Postgres]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::POSTGRES]).unwrap();
     let mut row = activity_observation(DefinitionPayload::sql_with_grammar(
         sql,
-        roster.require(&Engine::Postgres).unwrap().grammar(),
+        roster.require(&culprit_core::engine_ids::POSTGRES).unwrap().grammar(),
     ));
     row.key = ActivityKey {
         session: NativeActivityIdentity { id: id.into(), generation: format!("2020-01-01T11:00:{id}Z") },

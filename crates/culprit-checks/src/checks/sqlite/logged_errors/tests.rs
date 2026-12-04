@@ -43,7 +43,7 @@ fn native_allocation_failure_codes_identify_an_affected_operation_without_naming
         assert!(finding.summary.contains("does not identify the memory consumer"));
         assert!(finding.fix.expect("bounded next investigation").sql.is_none());
         let report = {
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };

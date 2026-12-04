@@ -38,9 +38,6 @@ pub(super) fn findings(
                 Ok(())
             },
         )?,
-        RetainedAccess::Legacy(_) => {
-            crate::collected_evidence::analyze_original_with_catalogs(original, &key, pipeline, catalogs)?
-        }
     };
     let database = original.source().target.database().map(IncidentDatabaseSelector::from_route).transpose()?;
     let mut findings = finding_rows::FindingRows::new();

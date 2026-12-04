@@ -38,11 +38,11 @@ fn every_check_written_is_registered_once() {
         written.len(),
         "a check under src/checks isn't in its area's CHECKS list (or is listed twice): written {written:?}"
     );
-    let ids: BTreeSet<String> = checks.iter().map(|c| { let roster = culprit_core::builtin_roster(); c.info_in(culprit_core::CheckEngines::Admitted(&roster)) }.id).collect();
+    let ids: BTreeSet<String> = checks.iter().map(|c| { let roster = culprit_portable_roster::builtin_roster(); c.info_in(culprit_core::CheckEngines::Admitted(&roster)) }.id).collect();
     assert_eq!(ids.len(), checks.len(), "two checks share an id");
     for c in &checks {
         let info = {
-            let roster = culprit_core::builtin_roster();
+            let roster = culprit_portable_roster::builtin_roster();
             c.info_in(culprit_core::CheckEngines::Admitted(&roster))
         };
         assert!(!info.engines.is_empty(), "{} applies to no engine", info.id);

@@ -8,8 +8,8 @@ pub(crate) fn measured_recompile() -> culprit_core::Observation {
     fact.average_duration_us = 1_000_000.0;
     fact.origin = StatementOrigin::Application;
     fact.statement = {
-        let engine_id = Engine::Mssql;
-        let roster = culprit_core::Roster::new([engine_id]).unwrap();
+        let engine_id = culprit_core::engine_ids::MSSQL;
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
         let owner = roster.require(&engine_id).unwrap();
         culprit_core::telemetry::DefinitionPayload::sql_with_grammar(
             "SELECT id FROM dbo.orders WHERE customer_id = 91234 OPTION (RECOMPILE)",
@@ -23,7 +23,8 @@ pub(crate) fn measured_recompile() -> culprit_core::Observation {
 fn expensive_explicit_statement_policy_uses_its_own_lifetime_and_keeps_cause_limits() {
     let mut row = measured_recompile();
     native(&mut row).seconds_since_first_compile = 90 * 24 * 60 * 60;
-    let case = repeated_recompile(native(&mut row)).unwrap();
+    let case =
+        repeated_recompile(native(&mut row), crate::test_access(&culprit_core::engine_ids::MSSQL).grammar()).unwrap();
     assert_eq!(case.total_milliseconds, 12_000.0);
     assert!(case.statement.contains("OPTION (RECOMPILE)"));
     assert!(!case.statement.contains("91234"));
@@ -52,7 +53,10 @@ fn single_cheap_or_unbounded_measurements_do_not_become_expensive_repeated_polic
         let fact = native(&mut row);
         fact.compilations = count.into();
         fact.average_duration_us = mean;
-        assert!(repeated_recompile(fact).is_none(), "{count}/{mean}");
+        assert!(
+            repeated_recompile(fact, crate::test_access(&culprit_core::engine_ids::MSSQL).grammar()).is_none(),
+            "{count}/{mean}"
+        );
     }
 }
 
@@ -67,12 +71,16 @@ fn comments_literals_another_statement_and_module_directives_cannot_supply_this_
     ] {
         let mut row = measured_recompile();
         native(&mut row).statement = {
-            let engine_id = Engine::Mssql;
-            let roster = culprit_core::Roster::new([engine_id]).unwrap();
+            let engine_id = culprit_core::engine_ids::MSSQL;
+            let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
             let owner = roster.require(&engine_id).unwrap();
             culprit_core::telemetry::DefinitionPayload::sql_with_grammar(sql, owner.grammar())
         };
-        assert!(repeated_recompile(native(&mut row)).is_none(), "{sql}");
+        assert!(
+            repeated_recompile(native(&mut row), crate::test_access(&culprit_core::engine_ids::MSSQL).grammar())
+                .is_none(),
+            "{sql}"
+        );
     }
 }
 
@@ -87,7 +95,10 @@ fn missing_protected_or_non_application_sql_preserves_measurements_without_polic
     ] {
         let mut row = measured_recompile();
         native(&mut row).statement = DefinitionPayload::Unavailable { reason };
-        assert!(repeated_recompile(native(&mut row)).is_none());
+        assert!(
+            repeated_recompile(native(&mut row), crate::test_access(&culprit_core::engine_ids::MSSQL).grammar())
+                .is_none()
+        );
         let report = explain(&[&row], None).unwrap();
         assert_eq!(report.entries[0].identity, native(&mut row).identity);
         assert!(report.entries[0].metrics.iter().any(|metric| metric.is("view.compilation.metric.count")));
@@ -100,6 +111,9 @@ fn missing_protected_or_non_application_sql_preserves_measurements_without_polic
     ] {
         let mut row = measured_recompile();
         native(&mut row).origin = origin;
-        assert!(repeated_recompile(native(&mut row)).is_none());
+        assert!(
+            repeated_recompile(native(&mut row), crate::test_access(&culprit_core::engine_ids::MSSQL).grammar())
+                .is_none()
+        );
     }
 }

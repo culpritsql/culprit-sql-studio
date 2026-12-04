@@ -5,22 +5,18 @@ use culprit_core::collected_resource_analysis::CollectedPageWaitAnalysis;
 use culprit_core::locate_error;
 use culprit_core::telemetry::MssqlDataset;
 
-pub fn page_waits(capture: &EvidenceCapture, activity: Option<&EvidenceCapture>) -> Result<CollectedPageWaitAnalysis> {
-    page_waits_impl(capture, activity, None)
-}
-
 pub fn page_waits_in(
     capture: &EvidenceCapture,
     activity: Option<&EvidenceCapture>,
     roster: &culprit_core::Roster,
 ) -> Result<CollectedPageWaitAnalysis> {
-    page_waits_impl(capture, activity, Some(roster))
+    page_waits_impl(capture, activity, roster)
 }
 
 fn page_waits_impl(
     capture: &EvidenceCapture,
     activity: Option<&EvidenceCapture>,
-    roster: Option<&culprit_core::Roster>,
+    roster: &culprit_core::Roster,
 ) -> Result<CollectedPageWaitAnalysis> {
     let input = CapturedState::new(capture, SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets))?;
     if let SourceObservation::Snapshot {
@@ -93,13 +89,14 @@ fn page_waits_impl(
         }
         _ => PageWaitActivityEvidence::Tasks { source: capture.source(), frame },
     });
-    if let Some(roster) = roster {
+    {
         if let Some(evidence) = participation {
             evidence.validate()?;
         }
         super::super::admit_captures_in(std::iter::once(capture).chain(activity), roster)?;
     }
-    let report = culprit_checks::page_waits::explain(&observations, Some(&source), participation)?;
+    let engine = culprit_core::EngineAccess::admitted(roster.require(&capture.source().target.engine())?);
+    let report = culprit_checks::page_waits::explain(&observations, Some(&source), participation, engine)?;
     Ok(CollectedPageWaitAnalysis {
         context: crate::collected_context::from_capture(capture),
         activity_context: activity.map(crate::collected_context::from_capture),

@@ -5,7 +5,7 @@ pub fn readable_resource_history_case(member: Option<&str>) -> (CollectionDescri
     let CollectionTarget::Database(database) = &mut source.target else { panic!() };
     database.incarnation = Some("11111111-1111-1111-1111-111111111111".into());
     let member = member.map(|id| SharedResourceIdentity {
-        engine: culprit_core::Engine::Mssql,
+        engine: culprit_core::engine_ids::MSSQL,
         kind: SharedResourceKind::Node,
         namespace: NativeIdentity::new(database.incarnation.as_ref().unwrap())
             .qualified("kind", "azure-sql-logical-database"),

@@ -128,16 +128,15 @@ pub fn analyze_admitted(
     Pipeline::analyze_admitted(snapshot, extra, roster, engine)
 }
 
-// Only compatibility entries that have no caller-owned roster use this adapter.
-fn compatibility_access(id: culprit_core::Engine) -> culprit_core::EngineAccess {
-    let owner = culprit_core::builtin_roster().require(&id).expect("a built-in roster admits its declared engines");
-    culprit_core::EngineAccess::admitted(owner)
+#[cfg(test)]
+fn test_engine_access(snapshot: &Snapshot) -> culprit_core::EngineAccess {
+    test_access(&snapshot.server.engine)
 }
 
 #[cfg(test)]
-fn test_engine_access(snapshot: &Snapshot) -> culprit_core::EngineAccess {
-    let engine = culprit_core::builtin_roster().resolve(&snapshot.server.engine).unwrap();
-    culprit_core::EngineAccess::admitted(engine)
+fn test_access(id: &culprit_core::EngineId) -> culprit_core::EngineAccess {
+    let owner = culprit_portable_roster::builtin_roster().resolve(id).unwrap();
+    culprit_core::EngineAccess::admitted(owner)
 }
 
 pub use views::group_replication;
@@ -166,8 +165,8 @@ fn assert_refused_plan_is_absent(
     check: &dyn culprit_core::Check,
     query: usize,
 ) -> Vec<culprit_core::Finding> {
-    let owner = snapshot.server.engine;
-    let roster = culprit_core::Roster::new([owner]).unwrap();
+    let owner = snapshot.server.engine.clone();
+    let roster = culprit_portable_roster::builtin_subset(&[owner]).unwrap();
     let access = culprit_core::EngineAccess::admitted(roster.require(&owner).unwrap());
     let plans = culprit_core::CheckEngines::Admitted(&roster).plans();
     assert!(plans.plan_view(snapshot.queries()[query].plan.as_ref().unwrap()).is_err());
@@ -181,26 +180,26 @@ fn assert_refused_plan_is_absent(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_core::{CheckEngines, Engine, EngineAccess, EngineRefusal, ResolvedReport, ResolvedSnapshot, Roster};
+    use culprit_core::{CheckEngines, EngineAccess, EngineId, EngineRefusal, ResolvedReport, ResolvedSnapshot, Roster};
 
     #[test]
     fn pipeline_and_views_execute_across_all_engines() {
         let fixtures = [
-            (Engine::Mssql, include_str!("../../../fixtures/mssql-demo.json")),
-            (Engine::Postgres, include_str!("../../../fixtures/postgres-demo.json")),
-            (Engine::Yugabyte, include_str!("../../../fixtures/yugabyte-demo.json")),
-            (Engine::Mysql, include_str!("../../../fixtures/mysql-demo.json")),
-            (Engine::Sqlite, include_str!("../../../fixtures/sqlite-demo.json")),
-            (Engine::Clickhouse, include_str!("../../../fixtures/clickhouse-demo.json")),
+            (culprit_core::engine_ids::MSSQL, include_str!("../../../fixtures/mssql-demo.json")),
+            (culprit_core::engine_ids::POSTGRES, include_str!("../../../fixtures/postgres-demo.json")),
+            (culprit_core::engine_ids::YUGABYTE, include_str!("../../../fixtures/yugabyte-demo.json")),
+            (culprit_core::engine_ids::MYSQL, include_str!("../../../fixtures/mysql-demo.json")),
+            (culprit_core::engine_ids::SQLITE, include_str!("../../../fixtures/sqlite-demo.json")),
+            (culprit_core::engine_ids::CLICKHOUSE, include_str!("../../../fixtures/clickhouse-demo.json")),
         ];
-        let builtins = culprit_core::builtin_roster();
+        let builtins = culprit_portable_roster::builtin_roster();
         assert_eq!(
-            fixtures.map(|(engine, _)| engine).as_slice(),
-            builtins.engines().map(culprit_core::ResolvedEngine::id).collect::<Vec<_>>(),
+            fixtures.each_ref().map(|(engine, _)| engine.clone()).as_slice(),
+            builtins.engines().map(|owner| owner.id()).collect::<Vec<_>>(),
         );
         for (engine, fixture) in fixtures {
             let snapshot: Snapshot = serde_json::from_str(fixture).expect("fixture is a snapshot");
-            let roster = Roster::new([engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine)).unwrap();
             let owner = roster.require(&engine).unwrap();
             let access = EngineAccess::admitted(owner);
             let plans = CheckEngines::Admitted(&roster).plans();
@@ -227,11 +226,17 @@ mod tests {
     #[test]
     fn a_relabelled_postgres_snapshot_is_not_valid_under_any_other_owner() {
         let snapshot: Snapshot = serde_json::from_str(include_str!("../../../fixtures/postgres-demo.json")).unwrap();
-        for id in [Engine::Mssql, Engine::Yugabyte, Engine::Mysql, Engine::Sqlite, Engine::Clickhouse] {
+        for id in [
+            culprit_core::engine_ids::MSSQL,
+            culprit_core::engine_ids::YUGABYTE,
+            culprit_core::engine_ids::MYSQL,
+            culprit_core::engine_ids::SQLITE,
+            culprit_core::engine_ids::CLICKHOUSE,
+        ] {
             let mut relabelled = snapshot.clone();
-            let roster = Roster::new([id]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&id)).unwrap();
             let owner = roster.require(&id).unwrap();
-            relabelled.server.engine = id;
+            relabelled.server.engine = id.clone();
             relabelled.server.product = owner.label().into();
             assert_eq!(
                 ResolvedSnapshot::resolve(&relabelled, &roster).err(),

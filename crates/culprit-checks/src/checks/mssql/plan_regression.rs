@@ -9,7 +9,7 @@ pub fn plan_regression_info() -> CheckInfo {
         id: "plan-regression".into(),
         title: t!("check.plan_regression.info.title"),
         category: Category::Queries,
-        engines: vec![Engine::Mssql],
+        engines: vec![culprit_core::engine_ids::MSSQL],
         requires: vec![Capability::QueryStore],
         description: t!("check.plan_regression.info.description"),
     }
@@ -308,7 +308,7 @@ fn plan_change_sentence(regression: &PlanRegression<'_>, told_elsewhere: Option<
 /// several (`named`), where this scan shows one.
 #[cfg(test)]
 fn plan_regression_timeline(snapshot: &Snapshot, query: &str, named: bool) -> Option<String> {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let access = culprit_core::EngineAccess::admitted(roster.require(&snapshot.server.engine).unwrap());
     plan_regression_timeline_in(snapshot, query, named, access, culprit_core::CheckEngines::Admitted(&roster).plans())
 }
@@ -404,7 +404,7 @@ mod tests {
     fn another_finding_tells_the_plan_change_from_its_facts() {
         let report = {
             let snapshot = replaced();
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };

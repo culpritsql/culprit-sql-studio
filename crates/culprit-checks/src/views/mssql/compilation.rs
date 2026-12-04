@@ -21,6 +21,7 @@ pub(crate) use snapshot::{CapturedCompilations, workload_query};
 /// remain runtime history; only the original compiler context supplies native compiler read bounds.
 #[derive(Clone, Copy)]
 pub struct CompilationEvidence<'a> {
+    pub engine: culprit_core::EngineAccess,
     pub context: Option<&'a culprit_core::telemetry::NativeReadContext>,
     pub observations: &'a [&'a culprit_core::Observation],
     pub source: Option<&'a SourceOutcome>,
@@ -40,6 +41,9 @@ pub struct QualifiedCompilation<'a> {
 
 pub fn qualify(input: CompilationEvidence<'_>) -> Result<QualifiedCompilation<'_>> {
     validate_context(input.context)?;
+    if let Some(context) = input.context {
+        input.engine.require_owner(context.target.engine())?;
+    }
     let definitions =
         input.definitions.map(|definitions| definitions::Definitions::new(input.context, definitions)).transpose()?;
     let cases = bind_cases(input.observations, input.source, definitions.as_ref())?;
@@ -49,7 +53,7 @@ pub fn qualify(input: CompilationEvidence<'_>) -> Result<QualifiedCompilation<'_
 impl QualifiedCompilation<'_> {
     pub fn explain(self) -> CompilationReport {
         let Self { input, definitions, cases } = self;
-        let mut cases = cases.into_iter().map(BoundCompilation::interpret).collect::<Vec<_>>();
+        let mut cases = cases.into_iter().map(|case| case.interpret(input.engine.grammar())).collect::<Vec<_>>();
         cases.sort_by(|left, right| left.observation.key.cmp(&right.observation.key));
         let mut limitations = limitations(
             input.observations,
@@ -126,8 +130,9 @@ pub(crate) struct QueryCompilation<'a> {
 pub(crate) fn cases<'a>(
     observations: &[&'a culprit_core::Observation],
     source: Option<&SourceOutcome>,
+    grammar: &culprit_core::dialect::GrammarProfile,
 ) -> Result<Vec<QueryCompilation<'a>>> {
-    Ok(bind_cases(observations, source, None)?.into_iter().map(BoundCompilation::interpret).collect())
+    Ok(bind_cases(observations, source, None)?.into_iter().map(|case| case.interpret(grammar)).collect())
 }
 
 struct BoundCompilation<'a> {
@@ -139,15 +144,15 @@ struct BoundCompilation<'a> {
 }
 
 impl<'a> BoundCompilation<'a> {
-    fn interpret(self) -> QueryCompilation<'a> {
+    fn interpret(self, grammar: &culprit_core::dialect::GrammarProfile) -> QueryCompilation<'a> {
         let Self { observation, native, binding, count, first_compile_at } = self;
         let (statement, recompile) = match binding {
             Some(binding) => {
                 let statement = definitions::Statement::from_binding(native, binding);
-                let recompile = policy::with_statement(native, statement.payload, statement.origin);
+                let recompile = policy::with_statement(native, statement.payload, statement.origin, grammar);
                 (statement, recompile)
             }
-            None => (definitions::Statement::captured(native), repeated_recompile(native)),
+            None => (definitions::Statement::captured(native), repeated_recompile(native, grammar)),
         };
         QueryCompilation { observation, native, count, first_compile_at, recompile, statement }
     }
@@ -265,7 +270,7 @@ fn invalid() -> Error {
 fn validate_context(context: Option<&culprit_core::telemetry::NativeReadContext>) -> Result<()> {
     if context.is_some_and(|context| {
         !context.is_valid()
-            || context.target.engine() != culprit_core::Engine::Mssql
+            || context.target.engine() != culprit_core::engine_ids::MSSQL
             || context.target.database().is_none()
             || context.partition != culprit_core::telemetry::SourcePartition::Target
     }) {

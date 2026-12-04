@@ -70,11 +70,11 @@ impl AnalyticalReadStore for PublishedFixture {
     }
 }
 
-async fn archive(engine: Engine, plan_text: Option<&str>) -> (EvidenceService, RangeManifest) {
+async fn archive(engine: EngineId, plan_text: Option<&str>) -> (EvidenceService, RangeManifest) {
     use culprit_synthesis::collected_evidence::window_fixture;
     let (mut source, mut records) = window_fixture::case(6, Some("orders-generation"));
     let CollectionTarget::Database(database) = &mut source.target else { panic!("expected database target") };
-    database.engine = engine;
+    database.engine = engine.clone();
     if let Some(text) = plan_text {
         for row in &mut records {
             if let TelemetryRecord::PlanDefinition(plan) = row {
@@ -98,7 +98,7 @@ async fn service_for(fixture: ReadOnlyFixture) -> (EvidenceService, RangeManifes
     let transport = fixture.transport();
     let service = EvidenceService {
         pipeline: Arc::new(culprit_checks::Pipeline::builtin()),
-        roster: Arc::new(builtin_roster()),
+        roster: Arc::new(culprit_portable_roster::builtin_roster()),
         recovery: transport.clone(),
         contract: fixture.contract,
         reader: EvidenceReader::new(store, Arc::new(ProjectionIndexes::new(transport))),
@@ -155,7 +155,7 @@ async fn queries(
 }
 
 async fn assert_sqlite_refuses(text: &str, unavailable: bool) {
-    let (mut service, manifest) = archive(Engine::Mssql, Some(text)).await;
+    let (mut service, manifest) = archive(culprit_core::engine_ids::MSSQL, Some(text)).await;
     let (artifact, window, _) = queries(&service, &manifest).await;
     window.validate().unwrap();
     let cancellation = CollectionCancellation::default();
@@ -182,8 +182,8 @@ async fn assert_sqlite_refuses(text: &str, unavailable: bool) {
         unavailable
     );
 
-    service.roster = Arc::new(Roster::new([Engine::Sqlite]).unwrap());
-    let expected = service.roster.require(&Engine::Mssql).unwrap_err();
+    service.roster = Arc::new(culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap());
+    let expected = service.roster.require(&culprit_core::engine_ids::MSSQL).unwrap_err();
     let artifact =
         service.artifacts(&artifact, EvidenceService::artifact_budget(&artifact), &cancellation).await.unwrap_err();
     let window = service.window(&window, EvidenceReadBudget::default(), &cancellation).await.unwrap_err();
@@ -202,7 +202,7 @@ async fn excluded_sql_server_plan_is_refused_by_both_readers() {
 #[tokio::test]
 async fn malformed_excluded_plan_is_refused_before_it_can_become_a_limitation() {
     assert_eq!(culprit_plans::detect(MALFORMED_SHOWPLAN), Some(culprit_plans::PlanFormat::ShowplanXml));
-    assert!(fixture_native_plan(MALFORMED_SHOWPLAN, Engine::Mssql).is_err());
+    assert!(fixture_native_plan(MALFORMED_SHOWPLAN, culprit_core::engine_ids::MSSQL).is_err());
     assert_sqlite_refuses(MALFORMED_SHOWPLAN, true).await;
 }
 
@@ -211,10 +211,13 @@ async fn foreign_plan_format_is_unavailable_without_admitting_the_format_owner()
     let mysql = r#"{"query_block":{"select_id":1,"table":{"table_name":"orders","access_type":"ALL","rows_examined_per_scan":10}}}"#;
     let malformed = r#"{"query_block":null}"#;
     for text in [mysql, malformed] {
-        let (mut service, manifest) = archive(Engine::Postgres, Some(text)).await;
+        let (mut service, manifest) = archive(culprit_core::engine_ids::POSTGRES, Some(text)).await;
         let (artifact, window, _) = queries(&service, &manifest).await;
         let cancellation = CollectionCancellation::default();
-        for roster in [builtin_roster(), Roster::new([Engine::Postgres]).unwrap()] {
+        for roster in [
+            culprit_portable_roster::builtin_roster(),
+            culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::POSTGRES]).unwrap(),
+        ] {
             service.roster = Arc::new(roster);
             let report =
                 service.artifacts(&artifact, EvidenceService::artifact_budget(&artifact), &cancellation).await.unwrap();
@@ -240,7 +243,7 @@ async fn foreign_plan_format_is_unavailable_without_admitting_the_format_owner()
 
 #[tokio::test]
 async fn selected_sql_artifacts_require_the_original_owner_in_all_views() {
-    let (mut service, manifest) = archive(Engine::Mssql, Some(SHOWPLAN)).await;
+    let (mut service, manifest) = archive(culprit_core::engine_ids::MSSQL, Some(SHOWPLAN)).await;
     let (mut artifact, _, capture) = queries(&service, &manifest).await;
     let query =
         capture.records().iter().find(|row| matches!(row.row().record, TelemetryRecord::QueryDefinition(_))).unwrap();
@@ -256,8 +259,8 @@ async fn selected_sql_artifacts_require_the_original_owner_in_all_views() {
     let chunk = WarehouseArtifactTextRead::Chunk { cursor: cursor.clone() };
     let mut invalid_cursor = cursor.clone();
     invalid_cursor.binding = digest(b"mismatched cursor");
-    service.roster = Arc::new(Roster::new([Engine::Sqlite]).unwrap());
-    let expected = service.roster.require(&Engine::Mssql).unwrap_err();
+    service.roster = Arc::new(culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap());
+    let expected = service.roster.require(&culprit_core::engine_ids::MSSQL).unwrap_err();
     for text in [artifact.text.clone(), chunk, WarehouseArtifactTextRead::Complete] {
         artifact.text = text;
         let error = service.artifacts(&artifact, budget, &token).await.unwrap_err();
@@ -274,7 +277,7 @@ async fn unavailable_plan_still_requires_the_authenticated_owner_of_its_record()
     use culprit_synthesis::collected_evidence::window_fixture;
     let (mut source, mut records) = window_fixture::case(6, Some("orders-generation"));
     let CollectionTarget::Database(database) = &mut source.target else { panic!("expected database target") };
-    database.engine = Engine::Mssql;
+    database.engine = culprit_core::engine_ids::MSSQL;
     for row in &mut records {
         if let TelemetryRecord::PlanDefinition(plan) = row {
             plan.plan = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
@@ -295,8 +298,8 @@ async fn unavailable_plan_still_requires_the_authenticated_owner_of_its_record()
     ));
     assert!(field.plan.is_none());
     assert!(field.limitations.is_empty());
-    service.roster = Arc::new(Roster::new([Engine::Sqlite]).unwrap());
-    let expected = service.roster.require(&Engine::Mssql).unwrap_err();
+    service.roster = Arc::new(culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap());
+    let expected = service.roster.require(&culprit_core::engine_ids::MSSQL).unwrap_err();
     let refusal = service.artifacts(&artifact, budget, &token).await.unwrap_err();
     assert_eq!(refusal.message, expected.message);
     assert_eq!(refusal.hint, expected.hint);
@@ -321,7 +324,7 @@ async fn published_only_window_admits_the_authenticated_analysis_owner() {
     let report = service.window(&query, budget, &token).await.unwrap();
     assert!(!report.published[0].findings.is_empty());
     assert!(matches!(report.workload, WindowWorkload::NotRequested));
-    service.roster = Arc::new(Roster::new([]).unwrap());
+    service.roster = Arc::new(culprit_portable_roster::builtin_subset(&[]).unwrap());
     let expected = service.roster.require(&engine).unwrap_err();
     let error = service.window(&query, budget, &token).await.unwrap_err();
     assert_eq!(error.message, expected.message);
@@ -366,8 +369,8 @@ async fn compatible_window_refuses_a_foreign_blocker_before_reporting_activity_c
             })
             .collect::<Vec<_>>();
         if foreign {
-            let full = builtin_roster();
-            let narrow = Roster::new([Engine::Postgres]).unwrap();
+            let full = culprit_portable_roster::builtin_roster();
+            let narrow = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::POSTGRES]).unwrap();
             for roster in [&full, &narrow] {
                 let error =
                     culprit_checks::focused_blocking::explain_in_roster(&source, &frame, true, roster).unwrap_err();
@@ -375,12 +378,12 @@ async fn compatible_window_refuses_a_foreign_blocker_before_reporting_activity_c
                 assert_eq!(error.detail, CollectionStop::InvalidPage.error().detail);
             }
         } else {
-            let roster = Roster::new([Engine::Sqlite]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap();
             let error =
                 culprit_checks::focused_blocking::explain_in_roster(&source, &frame, true, &roster).unwrap_err();
             assert_eq!(
                 serde_json::to_value(error).unwrap(),
-                serde_json::to_value(roster.require(&Engine::Postgres).unwrap_err()).unwrap()
+                serde_json::to_value(roster.require(&culprit_core::engine_ids::POSTGRES).unwrap_err()).unwrap()
             );
         }
         let fixture = if foreign {
@@ -429,7 +432,8 @@ async fn compatible_window_refuses_a_foreign_blocker_before_reporting_activity_c
             Some(serde_json::to_vec(saved.report.as_ref()).unwrap())
         };
         let full = service.window(&request, budget, &token).await;
-        service.roster = Arc::new(Roster::new([Engine::Postgres]).unwrap());
+        service.roster =
+            Arc::new(culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::POSTGRES]).unwrap());
         let result = service.window(&request, budget, &token).await;
         if foreign {
             let narrow_error = result.unwrap_err();
@@ -480,7 +484,7 @@ async fn publication_ancestry_is_admitted_before_native_clock_placement() {
     let token = CollectionCancellation::default();
     let budget = EvidenceReadBudget::default();
     for view in [WarehouseWindowView::PublishedAnswers, WarehouseWindowView::CompatibleWorkload] {
-        service.roster = Arc::new(builtin_roster());
+        service.roster = Arc::new(culprit_portable_roster::builtin_roster());
         let query = |resource| WarehouseWindowQuery {
             resource,
             window: PublishedResourceWindow {
@@ -502,8 +506,8 @@ async fn publication_ancestry_is_admitted_before_native_clock_placement() {
         drop(selection);
         let report = service.window(&request, budget, &token).await.unwrap();
         assert!(!matches!(report.published[0].native_clock, WindowNativeClock::Unknown));
-        service.roster = Arc::new(Roster::new([Engine::Mssql]).unwrap());
-        let expected = service.roster.require(&Engine::Postgres).unwrap_err();
+        service.roster = Arc::new(culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap());
+        let expected = service.roster.require(&culprit_core::engine_ids::POSTGRES).unwrap_err();
         let refusal = service.window(&request, budget, &token).await.unwrap_err();
         assert_eq!(serde_json::to_value(refusal).unwrap(), serde_json::to_value(expected).unwrap());
 
@@ -516,7 +520,7 @@ async fn publication_ancestry_is_admitted_before_native_clock_placement() {
 
 #[tokio::test]
 async fn missing_positive_detail_is_refused_before_compatible_workload_admission() {
-    let (mut service, _) = archive(Engine::Mssql, Some(MALFORMED_SHOWPLAN)).await;
+    let (mut service, _) = archive(culprit_core::engine_ids::MSSQL, Some(MALFORMED_SHOWPLAN)).await;
     let token = CollectionCancellation::default();
     let budget = EvidenceReadBudget { recovery_payloads: Some(Default::default()), ..Default::default() };
     let material = service.resources(&PublishedResourceRequest::default(), budget, &token).await.unwrap();
@@ -528,7 +532,10 @@ async fn missing_positive_detail_is_refused_before_compatible_workload_admission
         page_rows: DEFAULT_WAREHOUSE_WINDOW_PAGE_ROWS,
         after: None,
     };
-    for roster in [builtin_roster(), Roster::new([Engine::Sqlite]).unwrap()] {
+    for roster in [
+        culprit_portable_roster::builtin_roster(),
+        culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap(),
+    ] {
         service.roster = Arc::new(roster);
         let error = service.window_artifact_named(&request, 1, budget, &token).await.unwrap_err();
         assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::InvalidContract)));
@@ -537,7 +544,7 @@ async fn missing_positive_detail_is_refused_before_compatible_workload_admission
 
 #[tokio::test]
 async fn canonical_demo_artifact_and_window_serialize_identically_to_saved_interpretation() {
-    let (service, manifest) = archive(Engine::Postgres, None).await;
+    let (service, manifest) = archive(culprit_core::engine_ids::POSTGRES, None).await;
     let (artifact, window, capture) = queries(&service, &manifest).await;
     window.validate().unwrap();
     let cancellation = CollectionCancellation::default();
@@ -548,7 +555,7 @@ async fn canonical_demo_artifact_and_window_serialize_identically_to_saved_inter
     let WarehouseArtifactText::Complete { payload: DefinitionPayload::Available { text, .. } } = &field.payload else {
         panic!("expected complete plan")
     };
-    let mut old_plan = fixture_native_plan(text, Engine::Postgres).unwrap();
+    let mut old_plan = fixture_native_plan(text, culprit_core::engine_ids::POSTGRES).unwrap();
     old_plan.raw = None;
     old_plan.facts_mut().constants_redacted = true;
     field.plan = Some(Box::new(old_plan));
@@ -568,9 +575,9 @@ async fn canonical_demo_artifact_and_window_serialize_identically_to_saved_inter
     assert_eq!(serde_json::to_vec(&report).unwrap(), serde_json::to_vec(&legacy).unwrap());
 }
 
-fn fixture_native_plan(text: &str, engine: culprit_core::Engine) -> culprit_core::Result<culprit_core::Plan> {
+fn fixture_native_plan(text: &str, engine: culprit_core::EngineId) -> culprit_core::Result<culprit_core::Plan> {
     use culprit_plans::admission::{BUILTIN_PLAN_FORMATS, PlanReadError, PlanRoster};
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     PlanRoster::new(&roster, BUILTIN_PLAN_FORMATS)
         .parse_retained(text, roster.require(&engine)?, |_, _| {})
         .map_err(PlanReadError::into_error)

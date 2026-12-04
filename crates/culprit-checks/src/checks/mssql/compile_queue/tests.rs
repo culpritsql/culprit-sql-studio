@@ -6,7 +6,7 @@ use culprit_core::{
 };
 
 fn observed_queue() -> Snapshot {
-    let mut snapshot = snapshot_with(Engine::Mssql);
+    let mut snapshot = snapshot_with(culprit_core::engine_ids::MSSQL);
     snapshot.taken_at = "2026-11-13T10:00:00Z".into();
     let mut signal = Signal::new(signal_id::COMPILATION_WAITING, "fixture", 2.0, SignalUnit::Count, SignalScope::Now);
     signal.measurement_scope = Some(MeasurementScope::Database);
@@ -71,7 +71,10 @@ fn application_query(snapshot: &mut Snapshot) -> &mut QueryStat {
         .iter_mut()
         .find(|query| !{
             let query: &culprit_core::QueryStat = query;
-            let roster = query.plan.as_ref().map(|plan| culprit_core::Roster::new([plan.engine]).unwrap());
+            let roster = query
+                .plan
+                .as_ref()
+                .map(|plan| culprit_portable_roster::builtin_subset(&[plan.engine.clone()]).unwrap());
             let plans = roster.as_ref().map(|r| culprit_core::CheckEngines::Admitted(r).plans());
             crate::support::check_monitoring_query(query, crate::support::check_query_plan(query, plans))
         })
@@ -89,7 +92,7 @@ fn compilation(snapshot: &mut Snapshot) -> &mut MssqlQueryCompilation {
 fn queue_without_candidates(snapshot: &Snapshot) {
     let findings = {
         let snapshot: &culprit_core::Snapshot = snapshot;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
             &CompileQueueCheck,
@@ -109,7 +112,7 @@ fn a_database_compiler_queue_links_recent_memory_heavy_compiles_as_candidates_wi
     let snapshot = observed_queue();
     let findings = {
         let snapshot: &culprit_core::Snapshot = &snapshot;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
             &CompileQueueCheck,
@@ -148,7 +151,7 @@ fn shared_unknown_execution_or_empty_queues_do_not_establish_database_compiler_p
         assert!(
             {
                 let snapshot: &culprit_core::Snapshot = &snapshot;
-                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
                 culprit_core::Check::run_in(
                     &CompileQueueCheck,
@@ -165,7 +168,7 @@ fn shared_unknown_execution_or_empty_queues_do_not_establish_database_compiler_p
     assert!(
         {
             let snapshot: &culprit_core::Snapshot = &snapshot;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             culprit_core::Check::run_in(
                 &CompileQueueCheck,
@@ -182,7 +185,7 @@ fn shared_unknown_execution_or_empty_queues_do_not_establish_database_compiler_p
     assert!(
         {
             let snapshot: &culprit_core::Snapshot = &snapshot;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             culprit_core::Check::run_in(
                 &CompileQueueCheck,
@@ -209,7 +212,7 @@ fn old_future_unmeasured_or_peak_only_memory_never_identifies_a_recent_candidate
         native.memory.as_mut().unwrap().last_kb = last_kb;
         let finding = {
             let snapshot: &culprit_core::Snapshot = &snapshot;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             culprit_core::Check::run_in(
                 &CompileQueueCheck,
@@ -236,7 +239,7 @@ fn original_native_clock_and_memory_survive_client_clock_skew_and_projected_hist
         application_query(&mut snapshot).costs = None;
         let finding = {
             let snapshot: &culprit_core::Snapshot = &snapshot;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             culprit_core::Check::run_in(
                 &CompileQueueCheck,
@@ -260,7 +263,7 @@ fn original_native_clock_and_memory_survive_client_clock_skew_and_projected_hist
         });
         let finding = {
             let snapshot: &culprit_core::Snapshot = &snapshot;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             culprit_core::Check::run_in(
                 &CompileQueueCheck,
@@ -322,7 +325,7 @@ fn exact_recent_interval_rejects_future_compilations_and_native_clock_regression
         compilation(&mut snapshot).last_compile_at = last_at.into();
         let finding = {
             let snapshot: &culprit_core::Snapshot = &snapshot;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             culprit_core::Check::run_in(
                 &CompileQueueCheck,
@@ -400,7 +403,7 @@ fn partial_native_reads_keep_exact_present_candidates_and_source_loss_does_not_z
     assert_eq!(
         {
             let snapshot: &culprit_core::Snapshot = &snapshot;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             culprit_core::Check::run_in(
                 &CompileQueueCheck,

@@ -2,7 +2,7 @@
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{
     CompletedSpillEntry, CompletedSpillReference, CompletedSpillReport, CompletedSpillState,
-    CompletedSpillStatementBinding, Engine, Metric, Result, SourceOutcome, SourceState, format, key, locate_error, t,
+    CompletedSpillStatementBinding, Metric, Result, SourceOutcome, SourceState, format, key, locate_error, t,
     telemetry::*,
 };
 use std::collections::{BTreeMap, BTreeSet};

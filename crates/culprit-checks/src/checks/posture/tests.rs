@@ -10,7 +10,7 @@ fn unobserved_posture_marks_checks_insufficient_without_false_clean_verdicts() {
     snap.set_posture(None);
     let report = {
         let snapshot = snap;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
@@ -54,7 +54,7 @@ fn posture_checks_emit_actionable_posture_findings_with_zero_db_time_share() {
 
     let report = {
         let snapshot = snap;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };

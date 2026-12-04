@@ -67,21 +67,21 @@ impl ParameterizedFilter<'_> {
         remainder: &Remainder,
         access: EngineAccess,
     ) -> Option<(String, Option<String>)> {
-        self.remainder_sql_for(snapshot, remainder, access.id(), access.profile())
+        self.remainder_sql_for(snapshot, remainder, access, access.profile())
     }
 
     fn remainder_sql_for(
         &self,
         snapshot: &Snapshot,
         remainder: &Remainder,
-        id: Engine,
+        access: EngineAccess,
         profile: &culprit_core::Profile,
     ) -> Option<(String, Option<String>)> {
         let index = self.index;
         match remainder {
             Remainder::Nothing => None,
             Remainder::Include(columns) => {
-                widen_fix_in(snapshot, id, index, columns).sql.map(|sql| (sql, Some(index.name.clone())))
+                widen_fix_in(snapshot, access, index, columns).sql.map(|sql| (sql, Some(index.name.clone())))
             }
             Remainder::Index { keys, include } => Some((
                 create_filtered_index_sql_in(

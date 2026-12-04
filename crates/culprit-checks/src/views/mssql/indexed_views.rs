@@ -1,8 +1,8 @@
 //! One informational interpretation of current and independently authenticated original indexed-view catalogs.
 use super::table_catalog::MssqlCatalogEvidence;
 use culprit_core::{
-    Engine, IndexedViewIndexEntry, IndexedViewsReport, Result, Snapshot, SourceOutcome, SourceState, locate_error,
-    source_id, t, telemetry::*,
+    IndexedViewIndexEntry, IndexedViewsReport, Result, Snapshot, SourceOutcome, SourceState, locate_error, source_id,
+    t, telemetry::*,
 };
 const MAX_ENTRIES: usize = 64;
 const MAX_COLUMNS: usize = 32;
@@ -10,7 +10,7 @@ const MAX_COLUMNS: usize = 32;
 pub fn explain_snapshot(snapshot: &Snapshot) -> Result<Option<IndexedViewsReport>> {
     let Some(catalog) = culprit_core::facts::mssql::indexed_views(snapshot) else { return Ok(None) };
     let mut sources = snapshot.sources.iter().filter(|source| source.source == source_id::INDEXES);
-    if snapshot.server.engine != Engine::Mssql
+    if snapshot.server.engine != culprit_core::engine_ids::MSSQL
         || !catalog.is_valid()
         || sources.next() != Some(&catalog.source)
         || sources.next().is_some()

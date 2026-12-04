@@ -60,7 +60,7 @@ pub fn temporary_resource_result(
 
 /// A typed imported history corpus. Its synthetic receipts exercise canonical behavior, never native authority.
 pub fn temporary_resource_history(partial: bool) -> (CollectionDescription, Vec<TelemetryRecord>) {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let (basis_source, basis_records) = temporary_resource_basis();
     let mut basis_capture = fixture().0.capture;
     basis_capture.observation_id = "temporary-cleanup-original".into();
@@ -212,7 +212,7 @@ mod tests {
 
     #[test]
     fn full_and_partial_final_canonical_revisions_preserve_settled_original_analysis_and_typed_answer_on_replay() {
-        let roster = culprit_core::builtin_roster();
+        let roster = culprit_portable_roster::builtin_roster();
         for partial in [false, true] {
             let (source, records) = temporary_resource_history(partial);
             let record = records.iter().find(|record| original_revision(record).is_some()).unwrap();

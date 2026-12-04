@@ -73,7 +73,7 @@ fn references(
             matches!(&row.row().record, TelemetryRecord::Setting(setting)
             if (setting.name == finding.subject.name
                 && matches!(setting.scope, MeasurementScope::Server | MeasurementScope::Node | MeasurementScope::Database))
-                || (engine.id() == Engine::Mssql
+                || (engine.id() == culprit_core::engine_ids::MSSQL
                     && mssql_setting_matches(&finding.subject.name, setting)))
         })
         .map(|(position, _)| original.reference(position))

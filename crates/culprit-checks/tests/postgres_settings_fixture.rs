@@ -1,17 +1,22 @@
 //! Explicit controlled Settings facts shared by pure rule and wording tests.
-use culprit_core::{Engine, Snapshot};
+use culprit_core::Snapshot;
 
 /// These are explicit controlled native facts for the existing pure rule tests, never provider admission.
 pub(crate) fn record_settings_acquisition(snapshot: &mut Snapshot, writable: bool) {
     use culprit_core::{DatabaseIdentity, MeasurementScope, telemetry::*};
-    assert_eq!(snapshot.server.engine, Engine::Postgres);
-    let database =
-        DatabaseIdentity::server(Engine::Postgres, &snapshot.server.database, "settings-fixture.invalid", 5432, None);
+    assert_eq!(snapshot.server.engine, culprit_core::engine_ids::POSTGRES);
+    let database = DatabaseIdentity::server(
+        culprit_core::engine_ids::POSTGRES,
+        &snapshot.server.database,
+        "settings-fixture.invalid",
+        5432,
+        None,
+    );
     let context = NativeReadContext {
         target: database.clone().into(),
         partition: SourcePartition::InstanceLocal {
             member: Some(SharedResourceIdentity {
-                engine: Engine::Postgres,
+                engine: culprit_core::engine_ids::POSTGRES,
                 kind: SharedResourceKind::Instance,
                 namespace: NativeIdentity::new("config-settings-system"),
                 native: NativeIdentity::new("config-settings-member"),

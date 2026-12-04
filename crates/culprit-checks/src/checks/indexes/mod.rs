@@ -1,6 +1,6 @@
 pub(crate) use crate::support::*;
 pub(crate) use culprit_core::{
-    Capability, Category, Check, CheckInfo, Confidence, Engine, Finding, Fix, IndexStat, Metric, MissingIndex,
+    Capability, Category, Check, CheckInfo, Confidence, EngineId, Finding, Fix, IndexStat, Metric, MissingIndex,
     NodeKind, QueryStat, Severity, Snapshot, SubjectKind, Unit, format, t,
 };
 
@@ -43,23 +43,34 @@ pub(crate) use culprit_core::engines::ExistingIndexAdvice as Widening;
 /// MariaDB ignored one) is brought back by a rebuild, or made visible again; on SQL Server the rebuild includes
 /// `include` when it can. Used by the missing-index finding, the index advisor and the filtered-scan finding; a plan
 /// insight that wants an index to cover a lookup can use it too.
+#[cfg(test)]
 pub(crate) fn widen_index(snapshot: &Snapshot, existing: &IndexStat, include: &[String]) -> Widening {
-    widen_index_in(snapshot, snapshot.server.engine, existing, include)
+    widen_index_in(snapshot, crate::test_engine_access(snapshot), existing, include)
 }
 
-pub(crate) fn widen_index_in(snapshot: &Snapshot, id: Engine, existing: &IndexStat, include: &[String]) -> Widening {
+pub(crate) fn widen_index_in(
+    snapshot: &Snapshot,
+    access: culprit_core::EngineAccess,
+    existing: &IndexStat,
+    include: &[String],
+) -> Widening {
     let change = culprit_core::engines::ExistingIndexChange::new(&snapshot.server, existing, include);
-    culprit_core::native_spec(id).modify_existing_index(&change)
+    culprit_core::native_spec(access.resolved().expect("check access is admitted")).modify_existing_index(&change)
 }
 
 /// [`widen_index`] as a fix: the statement, or, where none is safe, the sentence that says why and no SQL.
 #[cfg(test)]
 pub(crate) fn widen_fix(snapshot: &Snapshot, existing: &IndexStat, include: &[String]) -> Fix {
-    widen_fix_in(snapshot, snapshot.server.engine, existing, include)
+    widen_fix_in(snapshot, crate::test_engine_access(snapshot), existing, include)
 }
 
-pub(crate) fn widen_fix_in(snapshot: &Snapshot, id: Engine, existing: &IndexStat, include: &[String]) -> Fix {
-    match widen_index_in(snapshot, id, existing, include) {
+pub(crate) fn widen_fix_in(
+    snapshot: &Snapshot,
+    access: culprit_core::EngineAccess,
+    existing: &IndexStat,
+    include: &[String],
+) -> Fix {
+    match widen_index_in(snapshot, access, existing, include) {
         Widening::Applicable(fix) => fix,
         Widening::Refused(why) => Fix { summary: why, sql: None, cost: None },
     }
@@ -79,18 +90,6 @@ pub(crate) fn table_gone(snapshot: &Snapshot, table: &str, statements: &[&QueryS
 /// The fix that creates an index on `keys` (including `include`) of a table for `statements`, with `summary`: the one
 /// place an index to add is written. A table that is gone ([`table_gone`]) gets no SQL, which would fail: the fix says
 /// so.
-pub(crate) fn new_index_fix(
-    snapshot: &Snapshot,
-    schema: &str,
-    table: &str,
-    keys: &[String],
-    include: &[String],
-    statements: &[&QueryStat],
-    summary: String,
-) -> Fix {
-    new_index_fix_with(snapshot, (schema, table), keys, include, statements, summary, None)
-}
-
 pub(crate) fn new_index_fix_in(
     snapshot: &Snapshot,
     access: culprit_core::EngineAccess,
@@ -100,18 +99,7 @@ pub(crate) fn new_index_fix_in(
     statements: &[&QueryStat],
     summary: String,
 ) -> Fix {
-    new_index_fix_with(snapshot, target, keys, include, statements, summary, Some(access))
-}
-
-fn new_index_fix_with(
-    snapshot: &Snapshot,
-    (schema, table): (&str, &str),
-    keys: &[String],
-    include: &[String],
-    statements: &[&QueryStat],
-    summary: String,
-    access: Option<culprit_core::EngineAccess>,
-) -> Fix {
+    let (schema, table) = target;
     if table_gone(snapshot, table, statements) {
         return Fix {
             summary: culprit_core::t!("common.new_index.table_gone", table = format!("{schema}.{table}")),
@@ -119,7 +107,6 @@ fn new_index_fix_with(
             cost: None,
         };
     }
-    let access = access.unwrap_or_else(|| crate::compatibility_access(snapshot.server.engine));
     let mut cost = write_cost_in(snapshot, access, schema, table);
     let profile = access.profile();
     if profile.requires_docdb_sharding_for_index_catalog() {
@@ -143,7 +130,7 @@ pub(crate) fn write_cost(snapshot: &Snapshot, schema: &str, table: &str) -> Opti
 /// add" for a fix that only says to add one.
 #[cfg(test)]
 pub(crate) fn write_cost_of(snapshot: &Snapshot, schema: &str, table: &str, index: &str) -> Option<String> {
-    write_cost_of_with(snapshot, schema, table, index, None)
+    write_cost_of_in(snapshot, crate::test_engine_access(snapshot), schema, table, index)
 }
 
 pub(crate) fn write_cost_in(
@@ -162,20 +149,9 @@ pub(crate) fn write_cost_of_in(
     table: &str,
     index: &str,
 ) -> Option<String> {
-    write_cost_of_with(snapshot, schema, table, index, Some(access))
-}
-
-fn write_cost_of_with(
-    snapshot: &Snapshot,
-    schema: &str,
-    table: &str,
-    index: &str,
-    access: Option<culprit_core::EngineAccess>,
-) -> Option<String> {
     let (writes, days) = measured_writes(snapshot, schema, table)?;
     // Counters that may have been reset since the server started (performance_schema's, with its statements) cover a
     // span nobody knows: no length is said, and no absence claimed before a week of the statements' own counting.
-    let access = access.unwrap_or_else(|| crate::compatibility_access(snapshot.server.engine));
     let profile = access.profile();
     let reset = counters_may_be_reset_in(snapshot, profile);
     // No writes says the table gets none only after a week of counters (`watched_long_enough`: on counters that may
@@ -223,8 +199,8 @@ pub(crate) fn measured_writes(snapshot: &Snapshot, schema: &str, table: &str) ->
 #[cfg(test)]
 fn is_unused(snapshot: &Snapshot, i: &IndexStat) -> bool {
     is_unused_in(snapshot, i, {
-        let engine_id = snapshot.server.engine;
-        let roster = culprit_core::Roster::new([engine_id]).unwrap();
+        let engine_id = snapshot.server.engine.clone();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
         let owner = roster.require(&engine_id).unwrap();
         owner.spec()
     })
@@ -254,8 +230,8 @@ pub(crate) const MIN_INDEX_DAYS: f64 = 7.0;
 #[cfg(test)]
 pub(crate) fn watched_long_enough(snapshot: &Snapshot) -> bool {
     watched_long_enough_in(snapshot, {
-        let engine_id = snapshot.server.engine;
-        let roster = culprit_core::Roster::new([engine_id]).unwrap();
+        let engine_id = snapshot.server.engine.clone();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
         let owner = roster.require(&engine_id).unwrap();
         owner.spec()
     })

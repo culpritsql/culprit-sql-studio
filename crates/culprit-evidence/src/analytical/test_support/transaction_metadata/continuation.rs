@@ -110,7 +110,7 @@ fn original(
     rows: &[TelemetryRecord],
     sequence: u64,
 ) -> (DiagnosticCaptureRef, Vec<ExportedRecord>, Vec<DiagnosticEvidenceRef>) {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let capture = CaptureIdentity {
         observation_id: format!("metadata-continuation-{sequence}"),
         revision: Some(CaptureRevision {

@@ -11,9 +11,10 @@ doctest = false
 
 [features]
 default = []
-test-support = []
+test-support = ["dep:culprit-portable-roster"]
 
 [dependencies]
+culprit-portable-roster = { path = "../culprit-portable-roster", default-features = false, features = ["native-profile"], optional = true }
 culprit-core.workspace = true
 culprit-read.workspace = true
 async-trait.workspace = true
@@ -24,4 +25,5 @@ sha2.workspace = true
 tokio = { workspace = true, features = ["io-util"] }
 
 [dev-dependencies]
+culprit-portable-roster = { path = "../culprit-portable-roster", default-features = false, features = ["native-profile"] }
 tokio = { workspace = true, features = ["test-util"] }

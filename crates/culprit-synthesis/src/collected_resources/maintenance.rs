@@ -2,8 +2,14 @@
 use super::*;
 use culprit_core::collected_resource_analysis::CollectedMaintenanceAnalysis;
 
-pub fn maintenance(capture: &EvidenceCapture) -> Result<CollectedMaintenanceAnalysis> {
+pub fn maintenance(capture: &EvidenceCapture, roster: &culprit_core::Roster) -> Result<CollectedMaintenanceAnalysis> {
     let activity = super::activity::CapturedActivity::new(capture)?;
-    let report = culprit_checks::maintenance::explain(capture.source(), &activity.rows()?, capture.is_read_complete())?;
+    let owner = roster.require(&capture.source().target.engine())?;
+    let report = culprit_checks::maintenance::explain_in(
+        capture.source(),
+        &activity.rows()?,
+        capture.is_read_complete(),
+        owner,
+    )?;
     Ok(CollectedMaintenanceAnalysis { context: crate::collected_context::from_capture(capture), report })
 }

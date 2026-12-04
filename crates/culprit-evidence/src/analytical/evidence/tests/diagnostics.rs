@@ -5,7 +5,7 @@ use serde_json::{Map, Value, json};
 
 #[tokio::test]
 async fn diagnostic_warehouse_details_restore_only_authenticated_scopes_and_match_exact_native_receipts() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let catalog = LogicalCatalog::new().unwrap();
     for (source, records) in test_support::diagnostic_evidence_cases() {
         let recovery =
@@ -50,7 +50,7 @@ async fn diagnostic_warehouse_details_restore_only_authenticated_scopes_and_matc
 
 #[test]
 fn missing_unrelated_or_wrong_private_scope_bindings_reject_revisions_and_checkpoint_admission() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let capture = test_support::fixture().0.capture;
     for (source, records) in test_support::diagnostic_evidence_cases() {
         for shape in ["missing", "unrelated", "wrong-value"] {
@@ -85,7 +85,7 @@ fn missing_unrelated_or_wrong_private_scope_bindings_reject_revisions_and_checkp
 
 #[tokio::test]
 async fn source_read_answers_publish_only_closed_consistency_metadata_and_require_the_original_payload() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let catalog = LogicalCatalog::new().unwrap();
     for case in [
         test_support::IncidentHistoryCase::TemporaryResources,
@@ -164,7 +164,7 @@ async fn source_read_answers_publish_only_closed_consistency_metadata_and_requir
 
 #[test]
 fn every_existing_pointer_stage_is_curated_without_publishing_its_original_target_or_scope() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let fixture = test_support::compiler_admission_investigation_fixture();
     let source = fixture.baseline_source;
     let mut record = fixture.baseline_record.record;

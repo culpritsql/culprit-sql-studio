@@ -3,7 +3,7 @@ use crate::views::request_memory::{
     RequestMemoryEvidence, explain,
     tests::{associated, context, observation},
 };
-use culprit_core::Engine;
+
 use culprit_core::{
     MemoryParticipantExplanation, MemoryParticipantMechanism, MemoryParticipantsReport, SourceOutcome, SourceState,
     telemetry::*,
@@ -29,8 +29,8 @@ fn rows() -> Vec<ExecutionGrantObservation> {
     let mut rebuild = observation("rebuild", ExecutionGrantState::Granted);
     associated(&mut rebuild);
     rebuild.request.as_mut().unwrap().statement = {
-        let engine_id = Engine::Mssql;
-        let roster = culprit_core::Roster::new([engine_id]).unwrap();
+        let engine_id = culprit_core::engine_ids::MSSQL;
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
         let owner = roster.require(&engine_id).unwrap();
         culprit_core::telemetry::DefinitionPayload::sql_with_grammar(REBUILD, owner.grammar())
     };
@@ -49,9 +49,10 @@ fn rows() -> Vec<ExecutionGrantObservation> {
 }
 
 fn report(rows: &[ExecutionGrantObservation], state: SourceState) -> MemoryParticipantsReport {
-    explain(
+    explain_in(
         RequestMemoryEvidence { context: &native_context(), observations: &rows.iter().collect::<Vec<_>>() },
         Some(&SourceOutcome { source: "current request memory".into(), state, reason: None }),
+        crate::test_access(&culprit_core::engine_ids::MSSQL),
     )
     .unwrap()
 }
@@ -93,14 +94,14 @@ fn a_rebuild_reservation_is_original_same_resource_context_without_a_cause_or_al
 fn a_rebuild_waiting_for_memory_is_affected_and_never_supplies_a_reserved_peer() {
     let mut rows = rows();
     rows[0].request.as_mut().unwrap().statement = {
-        let engine_id = Engine::Mssql;
-        let roster = culprit_core::Roster::new([engine_id]).unwrap();
+        let engine_id = culprit_core::engine_ids::MSSQL;
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
         let owner = roster.require(&engine_id).unwrap();
         culprit_core::telemetry::DefinitionPayload::sql_with_grammar(REBUILD, owner.grammar())
     };
     rows[1].request.as_mut().unwrap().statement = {
-        let engine_id = Engine::Mssql;
-        let roster = culprit_core::Roster::new([engine_id]).unwrap();
+        let engine_id = culprit_core::engine_ids::MSSQL;
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
         let owner = roster.require(&engine_id).unwrap();
         culprit_core::telemetry::DefinitionPayload::sql_with_grammar("SELECT 1", owner.grammar())
     };
@@ -179,9 +180,12 @@ fn another_resource_or_missing_shared_owner_cannot_lend_maintenance_context_to_a
             }
             _ => unreachable!(),
         }
-        let report =
-            explain(RequestMemoryEvidence { context: &native, observations: &rows.iter().collect::<Vec<_>>() }, None)
-                .unwrap();
+        let report = explain_in(
+            RequestMemoryEvidence { context: &native, observations: &rows.iter().collect::<Vec<_>>() },
+            None,
+            crate::test_access(&culprit_core::engine_ids::MSSQL),
+        )
+        .unwrap();
         assert!(
             report
                 .entries
@@ -218,16 +222,16 @@ fn unavailable_changed_or_command_only_statements_cannot_classify_a_reserved_reb
                 let request = rebuild.request.as_mut().unwrap();
                 request.command = Some("ALTER INDEX".into());
                 request.statement = {
-                    let engine_id = Engine::Mssql;
-                    let roster = culprit_core::Roster::new([engine_id]).unwrap();
+                    let engine_id = culprit_core::engine_ids::MSSQL;
+                    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
                     let owner = roster.require(&engine_id).unwrap();
                     culprit_core::telemetry::DefinitionPayload::sql_with_grammar("SELECT 1", owner.grammar())
                 };
             }
             "multiple" => {
                 rebuild.request.as_mut().unwrap().statement = {
-                    let engine_id = Engine::Mssql;
-                    let roster = culprit_core::Roster::new([engine_id]).unwrap();
+                    let engine_id = culprit_core::engine_ids::MSSQL;
+                    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
                     let owner = roster.require(&engine_id).unwrap();
                     culprit_core::telemetry::DefinitionPayload::sql_with_grammar(
                         &format!("{REBUILD}; SELECT 1"),
@@ -237,8 +241,8 @@ fn unavailable_changed_or_command_only_statements_cannot_classify_a_reserved_reb
             }
             "other-maintenance" => {
                 rebuild.request.as_mut().unwrap().statement = {
-                    let engine_id = Engine::Mssql;
-                    let roster = culprit_core::Roster::new([engine_id]).unwrap();
+                    let engine_id = culprit_core::engine_ids::MSSQL;
+                    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
                     let owner = roster.require(&engine_id).unwrap();
                     culprit_core::telemetry::DefinitionPayload::sql_with_grammar(
                         "UPDATE STATISTICS dbo.orders",
@@ -271,9 +275,10 @@ fn native_scope_clock_and_negative_generation_evidence_cannot_be_repaired_by_mai
             _ => unreachable!(),
         }
         assert!(
-            explain(
+            explain_in(
                 RequestMemoryEvidence { context: &native_context(), observations: &rows.iter().collect::<Vec<_>>() },
-                None
+                None,
+                crate::test_access(&culprit_core::engine_ids::MSSQL)
             )
             .is_err(),
             "{changed}"

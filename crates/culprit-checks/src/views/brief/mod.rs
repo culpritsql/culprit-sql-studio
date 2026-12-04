@@ -246,9 +246,10 @@ mod tests {
         let (brief, _) = brief.split_once("\n\n=== finding ").unwrap();
         let expected =
             brief.lines().map(|line| line.strip_prefix("    ").unwrap_or(line)).collect::<Vec<_>>().join("\n") + "\n";
-        for roster in
-            [culprit_core::Roster::new([culprit_core::Engine::Postgres]).unwrap(), culprit_core::builtin_roster()]
-        {
+        for roster in [
+            culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::POSTGRES]).unwrap(),
+            culprit_portable_roster::builtin_roster(),
+        ] {
             let report = ResolvedReport::resolve(&wire, &roster).unwrap();
             assert_eq!(agent_brief_in(&report, finding).unwrap(), expected);
         }
@@ -256,7 +257,7 @@ mod tests {
 
     #[test]
     fn a_brief_renders_a_foreign_plan_only_under_a_roster_admitting_its_owner() {
-        use culprit_core::{Engine, EngineRefusal, Roster};
+        use culprit_core::EngineRefusal;
 
         let mut wire: Report =
             serde_json::from_str(include_str!("../../../../../fixtures/pg-demo.report.json")).unwrap();
@@ -268,17 +269,21 @@ mod tests {
         finding.queries = vec![QueryRef { id: query.id.clone(), plan_node: Some(plan.root.id), note: None }];
         query.plan = Some(plan);
 
-        let both = Roster::new([Engine::Postgres, Engine::Mysql]).unwrap();
+        let both = culprit_portable_roster::builtin_subset(&[
+            culprit_core::engine_ids::POSTGRES,
+            culprit_core::engine_ids::MYSQL,
+        ])
+        .unwrap();
         let report = ResolvedReport::resolve(&wire, &both).unwrap();
         let brief = agent_brief_in(&report, &finding).unwrap();
         assert!(brief.contains("`Fixture foreign plan step`"));
 
-        let excluded = Roster::new([Engine::Postgres]).unwrap();
+        let excluded = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::POSTGRES]).unwrap();
         assert_eq!(
             ResolvedReport::resolve(&wire, &excluded).err(),
             Some(EngineRefusal::UnknownEngine { tag: "mysql".into() })
         );
-        let wrong = Roster::new([Engine::Sqlite]).unwrap();
+        let wrong = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap();
         assert_eq!(
             ResolvedReport::resolve(&wire, &wrong).err(),
             Some(EngineRefusal::UnknownEngine { tag: "postgres".into() })

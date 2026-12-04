@@ -8,7 +8,7 @@ use culprit_core::telemetry::MssqlDataset;
 pub fn tuning(capture: &EvidenceCapture) -> Result<CollectedTuningAnalysis> {
     if matches!(capture.source().partition, SourcePartition::InstanceLocal { .. }) {
         let original = NativeReadContext::from_snapshot(capture.source())?;
-        if original.target.engine() != Engine::Mssql
+        if original.target.engine() != culprit_core::engine_ids::MSSQL
             || !original.has_qualified_local_owner()
             || !matches!(original.partition,SourcePartition::InstanceLocal{member:Some(ref member),..} if member.kind==SharedResourceKind::Instance)
         {

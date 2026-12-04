@@ -2,9 +2,7 @@
 //! live per-operator progress.
 
 use crate::evidence::Requirement as Evidence;
-use culprit_core::{
-    Category, CheckInfo, Confidence, Engine, EngineAccess, Finding, Fix, Severity, Snapshot, SubjectKind, t,
-};
+use culprit_core::{Category, CheckInfo, Confidence, EngineAccess, Finding, Fix, Severity, Snapshot, SubjectKind, t};
 
 use culprit_core::Check;
 
@@ -18,7 +16,7 @@ pub fn last_actual_plans_info() -> CheckInfo {
         id: "last-actual-plans".into(),
         title: t!("check.last_actual_plans.info.title"),
         category: Category::Configuration,
-        engines: vec![Engine::Mssql],
+        engines: vec![culprit_core::engine_ids::MSSQL],
         requires: vec![],
         description: t!("check.last_actual_plans.info.description"),
     }
@@ -48,7 +46,8 @@ fn off(snapshot: &Snapshot, name: &str) -> bool {
 /// Only reported when the server has the setting (2019+ and Azure SQL list it in sys.database_scoped_configurations)
 /// and there is a workload worth looking at.
 fn settings_off(snapshot: &Snapshot, access: EngineAccess) -> Vec<SettingOff> {
-    if access.id() != Engine::Mssql || snapshot.workload.as_ref().is_none_or(|w| w.queries.is_empty()) {
+    if access.id() != culprit_core::engine_ids::MSSQL || snapshot.workload.as_ref().is_none_or(|w| w.queries.is_empty())
+    {
         return Vec::new();
     }
     let mut out = Vec::new();
@@ -115,7 +114,7 @@ fn setting_off_finding(_snapshot: &Snapshot, off: SettingOff) -> Finding {
 fn last_actual_plans(snapshot: &Snapshot) -> Vec<Finding> {
     {
         let snapshot: &culprit_core::Snapshot = snapshot;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
             &LastActualPlansCheck,

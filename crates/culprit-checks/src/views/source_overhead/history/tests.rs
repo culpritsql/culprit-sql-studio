@@ -103,7 +103,7 @@ fn sharing_withdraws_each_indivisible_input_and_reanalysis_keeps_no_hash_body_or
     snapshot.set_source_acquisitions(vec![RecordedSourceAcquisition::Captured { original }]);
     let shared = {
         let snapshot: &culprit_core::Snapshot = &snapshot;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         culprit_core::redact::redact_snapshot_in(&culprit_core::ResolvedSnapshot::resolve(snapshot, &roster).unwrap())
             .unwrap()
     };
@@ -117,7 +117,7 @@ fn sharing_withdraws_each_indivisible_input_and_reanalysis_keeps_no_hash_body_or
     assert_eq!(
         {
             let snapshot: &culprit_core::Snapshot = &shared;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             culprit_core::redact::redact_snapshot_in(
                 &culprit_core::ResolvedSnapshot::resolve(snapshot, &roster).unwrap(),
             )

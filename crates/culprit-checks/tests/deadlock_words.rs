@@ -2,7 +2,7 @@
 //! from locales/en.json.
 
 use crate::pins::{fixture, info, pin, pin_text, run};
-use culprit_core::{Deadlock, DeadlockProcess, DeadlockReport, DeadlockResource, Engine, LockHolder, Snapshot};
+use culprit_core::{Deadlock, DeadlockProcess, DeadlockReport, DeadlockResource, EngineId, LockHolder, Snapshot};
 
 fn process(id: &str, victim: bool, statement: &str) -> DeadlockProcess {
     DeadlockProcess {
@@ -48,8 +48,8 @@ fn key_lookup(at: Option<&str>) -> Deadlock {
         ],
     );
     {
-        let engine_id = Engine::Mssql;
-        let roster = culprit_core::Roster::new([engine_id]).unwrap();
+        let engine_id = culprit_core::engine_ids::MSSQL;
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
         let owner = roster.require(&engine_id).unwrap();
         culprit_core::deadlock::classify_in(owner.spec(), &mut d)
     };
@@ -57,7 +57,7 @@ fn key_lookup(at: Option<&str>) -> Deadlock {
 }
 
 /// `processes` transactions, each holding a row of its table and waiting for the next one's.
-fn cycle(engine: Engine, at: Option<&str>, tables: &[Option<&str>], processes: usize) -> Deadlock {
+fn cycle(engine: EngineId, at: Option<&str>, tables: &[Option<&str>], processes: usize) -> Deadlock {
     let ids: Vec<String> = (0..processes).map(|i| format!("{}", 70 + i)).collect();
     let mut d = Deadlock::new(
         "system_health",
@@ -72,9 +72,8 @@ fn cycle(engine: Engine, at: Option<&str>, tables: &[Option<&str>], processes: u
             .collect(),
     );
     {
-        let engine_id = engine;
-        let roster = culprit_core::Roster::new([engine_id]).unwrap();
-        let owner = roster.require(&engine_id).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine)).unwrap();
+        let owner = roster.require(&engine).unwrap();
         culprit_core::deadlock::classify_in(owner.spec(), &mut d)
     };
     d
@@ -121,7 +120,12 @@ verify: Live › Deadlocks shows the graph of each one, with both statements."#,
     );
 
     // Once in three days, across two tables; the victim known only by its login.
-    let mut d = cycle(Engine::Mssql, Some("2026-10-10T09:30:00Z"), &[Some("shop.orders"), Some("shop.customers")], 2);
+    let mut d = cycle(
+        culprit_core::engine_ids::MSSQL,
+        Some("2026-10-10T09:30:00Z"),
+        &[Some("shop.orders"), Some("shop.customers")],
+        2,
+    );
     for p in &mut d.processes {
         (p.session, p.application, p.login) = (None, None, Some("app_user".into()));
     }
@@ -143,23 +147,23 @@ verify: Live › Deadlocks shows the graph of each one, with both statements."#,
 
     // Three transactions over three tables, four over rows of no named table; victims by session alone, or unnamed.
     let three = cycle(
-        Engine::Mssql,
+        culprit_core::engine_ids::MSSQL,
         Some("2026-10-11T10:00:00Z"),
         &[Some("shop.orders"), Some("shop.customers"), Some("shop.products")],
         3,
     );
-    let mut four = cycle(Engine::Mssql, Some("2026-10-11T11:00:00Z"), &[None], 4);
+    let mut four = cycle(culprit_core::engine_ids::MSSQL, Some("2026-10-11T11:00:00Z"), &[None], 4);
     for p in &mut four.processes {
         p.application = None;
     }
-    let mut unnamed = cycle(Engine::Mssql, Some("2026-10-11T11:30:00Z"), &[Some("shop.payments")], 2);
+    let mut unnamed = cycle(culprit_core::engine_ids::MSSQL, Some("2026-10-11T11:30:00Z"), &[Some("shop.payments")], 2);
     for p in &mut unnamed.processes {
         (p.session, p.application) = (None, None);
     }
     // Two of the same pattern whose statements differ: two transactions, not two queries.
     let tables = [Some("shop.invoices"), Some("shop.payments")];
-    let first = cycle(Engine::Mssql, Some("2026-10-11T08:00:00Z"), &tables, 2);
-    let mut second = cycle(Engine::Mssql, Some("2026-10-11T09:00:00Z"), &tables, 2);
+    let first = cycle(culprit_core::engine_ids::MSSQL, Some("2026-10-11T08:00:00Z"), &tables, 2);
+    let mut second = cycle(culprit_core::engine_ids::MSSQL, Some("2026-10-11T09:00:00Z"), &tables, 2);
     for p in &mut second.processes {
         p.statement = p.statement.as_ref().map(|s| format!("{s} AND v > 0"));
     }
@@ -236,7 +240,7 @@ caveat: When it happened is unknown, so it may be from long ago: InnoDB keeps it
 fn innodb_says_its_latest_deadlock_is_a_floor() {
     let mysql = fixture("mysql-demo.json");
     let table = format!("{}.orders", mysql.server.database);
-    let mut d = cycle(Engine::Mysql, Some("2026-10-11T08:00:00Z"), &[Some(table.as_str())], 2);
+    let mut d = cycle(culprit_core::engine_ids::MYSQL, Some("2026-10-11T08:00:00Z"), &[Some(table.as_str())], 2);
     for p in &mut d.processes {
         p.database = None;
     }

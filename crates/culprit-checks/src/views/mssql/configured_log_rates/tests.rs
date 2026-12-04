@@ -1,8 +1,8 @@
 use super::*;
-use culprit_core::{DatabaseIdentity, Engine, telemetry::*};
+use culprit_core::{DatabaseIdentity, telemetry::*};
 
 fn read() -> ConfiguredLogRateRead {
-    let mut target = DatabaseIdentity::server(Engine::Mssql, "app", "fixture.invalid", 1433, None);
+    let mut target = DatabaseIdentity::server(culprit_core::engine_ids::MSSQL, "app", "fixture.invalid", 1433, None);
     target.incarnation = Some("logical-guid".into());
     ConfiguredLogRateRead {
         context: NativeReadContext {
@@ -88,12 +88,12 @@ fn outer_namespace_uses_shared_incarnation_comparison_and_keeps_unknown_display_
     snapshot.bind_identity(original.context.target.database().unwrap().clone());
     snapshot.pressure.get_or_insert_with(Default::default).configured_log_rates = Some(Box::new(original.clone()));
     assert!(explain_snapshot(&snapshot).unwrap().is_some());
-    let mut alias = DatabaseIdentity::server(Engine::Mssql, "app", "FIXTURE.INVALID.", 1433, None);
+    let mut alias = DatabaseIdentity::server(culprit_core::engine_ids::MSSQL, "app", "FIXTURE.INVALID.", 1433, None);
     alias.incarnation = original.context.target.database().unwrap().incarnation.clone();
     snapshot.bind_identity(alias);
     assert!(explain_snapshot(&snapshot).unwrap().is_some(), "the shared identity policy normalizes endpoint spelling");
     let mut another_endpoint =
-        DatabaseIdentity::server(Engine::Mssql, "app", "another-native-route.invalid", 1433, None);
+        DatabaseIdentity::server(culprit_core::engine_ids::MSSQL, "app", "another-native-route.invalid", 1433, None);
     another_endpoint.incarnation = original.context.target.database().unwrap().incarnation.clone();
     snapshot.bind_identity(another_endpoint);
     assert!(explain_snapshot(&snapshot).is_err(), "a matching incarnation does not override a foreign endpoint");

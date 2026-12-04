@@ -9,7 +9,7 @@ pub fn memory_queue_info() -> CheckInfo {
         id: "memory-queue".into(),
         title: t!("check.memory_queue.info.title"),
         category: Category::Configuration,
-        engines: vec![Engine::Mssql],
+        engines: vec![culprit_core::engine_ids::MSSQL],
         requires: vec![],
         description: t!("check.memory_queue.info.description"),
     }
@@ -32,7 +32,7 @@ check!(
 pub(crate) fn memory_queue(snapshot: &Snapshot) -> Vec<Finding> {
     {
         let snapshot: &culprit_core::Snapshot = snapshot;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
             &MemoryQueueCheck,
@@ -84,7 +84,7 @@ fn memory_queues(snapshot: &Snapshot, access: EngineAccess) -> Vec<MemoryQueue<'
         .into_iter()
         .map(|case| MemoryQueue { access, basis: QueueBasis::Aggregate(case) })
         .collect();
-    if let Some(case) = recorded::decide(snapshot) {
+    if let Some(case) = recorded::decide(snapshot, access) {
         cases.push(MemoryQueue { access, basis: QueueBasis::Recorded(case) });
     }
     cases

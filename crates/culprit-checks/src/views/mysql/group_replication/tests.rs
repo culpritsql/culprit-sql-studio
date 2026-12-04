@@ -19,7 +19,7 @@ fn point() -> MysqlGroupReplicationPoint {
 }
 fn source_with_statistics() -> CollectionDescription {
     let member = SharedResourceIdentity {
-        engine: culprit_core::Engine::Mysql,
+        engine: culprit_core::engine_ids::MYSQL,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("mysql-server"),
         native: NativeIdentity::new("original-member"),

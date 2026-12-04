@@ -1,11 +1,9 @@
 use crate::checks::signals::*;
-use culprit_core::{
-    Category, Confidence, Engine, Finding, Fix, Metric, Severity, Snapshot, SubjectKind, Unit, format, t,
-};
+use culprit_core::{Category, Confidence, Finding, Fix, Metric, Severity, Snapshot, SubjectKind, Unit, format, t};
 
 /// Large PostgreSQL tables (`>= 100k` rows) that use the legacy text-backed `json` type instead of binary `jsonb`.
 pub(crate) fn json_columns(snapshot: &Snapshot, access: EngineAccess) -> Vec<JsonColumns<'_>> {
-    if access.id() != Engine::Postgres || snapshot.columns.is_empty() {
+    if access.id() != culprit_core::engine_ids::POSTGRES || snapshot.columns.is_empty() {
         return Vec::new();
     }
     snapshot

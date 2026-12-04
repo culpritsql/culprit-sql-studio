@@ -3,41 +3,32 @@ use super::*;
 use culprit_checks::commit_pipeline::{Original, OriginalRow};
 use culprit_core::locate_error;
 
-pub fn append(
-    originals: &[&dyn OriginalProjection],
-    episode: &DiagnosticEpisode,
-    explanation: &mut Explanation,
-) -> Result<()> {
-    append_impl(originals, episode, explanation, None)
-}
-
 pub fn append_in(
     originals: &[&dyn OriginalProjection],
     episode: &DiagnosticEpisode,
     owner: ResolvedEngine,
     explanation: &mut Explanation,
 ) -> Result<()> {
-    append_impl(originals, episode, explanation, Some(owner))
+    append_impl(originals, episode, explanation, owner)
 }
 
 fn append_impl(
     originals: &[&dyn OriginalProjection],
     episode: &DiagnosticEpisode,
     explanation: &mut Explanation,
-    owner: Option<ResolvedEngine>,
+    owner: ResolvedEngine,
 ) -> Result<()> {
     let Some((basis, position)) = resolve(originals, &episode.first)? else { return Ok(()) };
     let TelemetryRecord::Activity(actor) = &basis.records()[position].row().record else { return Ok(()) };
     let saved_id = basis.source().target.engine();
-    let owner = match owner {
-        Some(owner) => owner,
-        None => culprit_core::builtin_roster().require(&saved_id)?,
-    };
     let access = EngineAccess::admitted(owner);
     access.require_owner(saved_id)?;
     let supported = actor.wait.as_ref().is_some_and(|wait| {
         wait.class == Some(ActivityWaitClass::LogRateGovernance)
-            || wait.native_type.as_deref().is_some_and(|native| owner.commit_wait_stage(native).is_some())
+            || wait
+                .native_type
+                .as_deref()
+                .is_some_and(|native| culprit_core::native_spec(owner).commit_wait_stage(native).is_some())
     });
     if !supported {
         return Ok(());

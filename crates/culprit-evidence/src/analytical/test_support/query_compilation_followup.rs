@@ -23,7 +23,7 @@ pub fn query_compilation_followup_result(
     execution: &SourceReadExecutionScope,
     case: QueryCompilationFollowupCase,
 ) -> (CollectionDescription, Vec<TelemetryRecord>) {
-    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
     let query = original_records
         .iter()
         .find_map(|row| match DiagnosticOriginalCondition::from_record(original_source, row) {
@@ -66,7 +66,7 @@ pub fn query_compilation_followup_result(
             point.identity.query_id = query.to_string();
             point.statement = DefinitionPayload::sql_with_grammar(
                 &sql,
-                roster.require(&culprit_core::Engine::Mssql).unwrap().grammar(),
+                roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
             );
             native.key = point.key().unwrap();
             unrelated.push(record);
@@ -122,7 +122,7 @@ pub struct QueryCompilationOriginal {
 }
 
 pub fn query_compilation_followup_original() -> QueryCompilationOriginal {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let (source, records) = diagnostic_original_evidence(DiagnosticOriginalCase::HistoryException);
     let capture = CaptureIdentity {
         observation_id: "query-history-compilation-basis".into(),
@@ -158,7 +158,7 @@ pub fn query_compilation_followup_original() -> QueryCompilationOriginal {
 pub fn query_compilation_followup_evidence(
     case: QueryCompilationFollowupCase,
 ) -> (CollectionDescription, Vec<TelemetryRecord>) {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let QueryCompilationOriginal { source, original, episode, focus, execution, .. } =
         query_compilation_followup_original();
     let capture = original.capture.clone();
@@ -316,7 +316,7 @@ pub fn assert_query_compilation_followup_capture(
 
 #[test]
 fn a_focused_compilation_page_stages_its_native_row_and_revalidates_it_at_completion() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let original = query_compilation_followup_original();
     let (closed, rows) = query_compilation_followup_result(
         &original.source,

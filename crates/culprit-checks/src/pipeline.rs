@@ -369,7 +369,7 @@ impl Pipeline {
         };
         for step in &self.prepare {
             step.prepare_in_roster(&mut snapshot, engine, roster)?;
-            engine.after_prepare(snapshot.server.engine)?;
+            engine.after_prepare(snapshot.server.engine.clone())?;
             roster.admit_value(&snapshot)?;
         }
         provenance.pipeline.checks = check_ids();
@@ -483,22 +483,26 @@ fn explained_native_failures(snapshot: &mut Snapshot) -> Option<culprit_core::Re
     let source_id = crate::views::native_failures::primary_source(captured)?.to_string();
     let source = snapshot.sources.iter().find(|source| source.source == source_id);
     let result = crate::native_failures::explain(captured, source);
-    if result.is_err() && captured.engine() != snapshot.server.engine {
+    if result.is_err() && captured.engine() != snapshot.server.engine.clone() {
         return None;
     }
     admit_explanation(snapshot, source_id, culprit_core::message!("view.native_failures.invalid_capture"), result)
 }
 
-fn explained_request_memory(snapshot: &mut Snapshot) -> Option<culprit_core::MemoryParticipantsReport> {
+fn explained_request_memory(
+    snapshot: &mut Snapshot,
+    access: culprit_core::EngineAccess,
+) -> Option<culprit_core::MemoryParticipantsReport> {
     let captured = snapshot.pressure.as_ref()?.request_memory.as_ref()?;
     let source = snapshot.sources.iter().find(|source| source.source == captured.source);
     let result = if captured.is_valid()
         && captured.observations.iter().all(|row| row.fits_database_capture(&snapshot.server.database))
     {
         let rows: Vec<_> = captured.observations.iter().collect();
-        crate::request_memory::explain(
+        crate::request_memory::explain_in(
             crate::request_memory::RequestMemoryEvidence { context: &captured.context, observations: &rows },
             source,
+            access,
         )
     } else {
         Err(culprit_core::Error::invalid(culprit_core::t!("view.request_memory.invalid_capture")))
@@ -610,6 +614,7 @@ mod tests {
         assert!(!point.contains(&compilation.last_compile_at));
         let rows = native.observations.iter().collect::<Vec<_>>();
         let expected = crate::compilation::explain(crate::compilation::CompilationEvidence {
+            engine: crate::test_access(&culprit_core::engine_ids::MSSQL),
             context: native.context.as_ref(),
             observations: &rows,
             source: Some(source),
@@ -618,7 +623,7 @@ mod tests {
         .unwrap();
         let original = native.clone();
         let report = {
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
@@ -644,7 +649,7 @@ mod tests {
         let original_source = snapshot.sources.iter().find(|source| source.source == native.source).cloned().unwrap();
         let report = {
             let snapshot = snapshot;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
@@ -682,7 +687,7 @@ mod tests {
             let original = culprit_core::facts::mssql::query_compilation(&snapshot).cloned();
             let report = {
                 let snapshot = snapshot;
-                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
                 crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
             };
@@ -699,11 +704,11 @@ mod tests {
 
     #[test]
     fn admitted_prepare_checks_the_root_and_new_evidence_before_the_next_step() {
-        use culprit_core::{Engine, ErrorCode, Roster};
+        use culprit_core::{EngineId, ErrorCode, Roster};
         use std::sync::atomic::{AtomicBool, Ordering};
 
         struct SetPlanOwner {
-            plan_owner: Engine,
+            plan_owner: EngineId,
             replace_root: bool,
         }
 
@@ -719,7 +724,7 @@ mod tests {
                 _: &culprit_core::Roster,
             ) -> culprit_core::Result<()> {
                 if self.replace_root {
-                    snapshot.server.engine = Engine::Postgres;
+                    snapshot.server.engine = culprit_core::engine_ids::POSTGRES;
                 }
                 snapshot.workload.as_mut().unwrap().queries[0].plan.as_mut().unwrap().engine = self.plan_owner;
                 Ok(())
@@ -745,9 +750,13 @@ mod tests {
         }
 
         let snapshot: Snapshot = serde_json::from_str(include_str!("../../../fixtures/sqlite-demo.json")).unwrap();
-        let roster = Roster::new([Engine::Sqlite]).unwrap();
-        let owner = roster.require(&Engine::Sqlite).unwrap();
-        for (plan_owner, replace_root) in [(Engine::Mysql, false), (Engine::Mysql, true), (Engine::Sqlite, false)] {
+        let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap();
+        let owner = roster.require(&culprit_core::engine_ids::SQLITE).unwrap();
+        for (plan_owner, replace_root) in [
+            (culprit_core::engine_ids::MYSQL, false),
+            (culprit_core::engine_ids::MYSQL, true),
+            (culprit_core::engine_ids::SQLITE, false),
+        ] {
             let ran = Arc::new(AtomicBool::new(false));
             let mut pipeline = Pipeline::builtin().without_checks();
             pipeline.prepare.clear();
@@ -755,7 +764,7 @@ mod tests {
                 .with_prepare(Arc::new(SetPlanOwner { plan_owner, replace_root }))
                 .with_prepare(Arc::new(Observe(ran.clone())));
             let result = pipeline.run_admitted(snapshot.clone(), &roster, owner);
-            if plan_owner == Engine::Sqlite {
+            if plan_owner == culprit_core::engine_ids::SQLITE {
                 assert!(result.is_ok());
                 assert!(ran.load(Ordering::Relaxed));
             } else {
@@ -793,7 +802,7 @@ mod tests {
             let original = native.clone();
             let report = {
                 let snapshot = snapshot;
-                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
                 crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
             };
@@ -825,7 +834,7 @@ mod tests {
         });
         let report = {
             let snapshot = snapshot.clone();
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
@@ -839,7 +848,7 @@ mod tests {
             "2026-11-13T09:59:59Z".into();
         let report = {
             let snapshot = snapshot;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
@@ -857,10 +866,10 @@ mod tests {
     #[test]
     fn preparation_preserves_worker_io_totals_above_or_below_statement_elapsed_time() {
         let original: Snapshot = serde_json::from_str(include_str!("../../../fixtures/postgres-demo.json")).unwrap();
-        for engine in culprit_core::builtin_roster().engines().map(culprit_core::ResolvedEngine::id) {
+        for engine in culprit_portable_roster::builtin_roster().engines().map(|owner| owner.id()) {
             for ratio in [0.5, 2.0] {
                 let mut s = original.clone();
-                s.server.engine = engine;
+                s.server.engine = engine.clone();
                 s.server.capabilities.push(Capability::WaitStats);
                 s.notes.clear();
                 let total = s.workload.as_ref().unwrap().total_time_ms;
@@ -872,7 +881,7 @@ mod tests {
                     tasks: None,
                 }];
                 for step in preparation() {
-                    let roster = culprit_core::builtin_roster();
+                    let roster = culprit_portable_roster::builtin_roster();
                     let engine = roster.require(&s.server.engine).unwrap();
                     step.prepare_in_roster(&mut s, culprit_core::EngineAccess::admitted(engine), &roster).unwrap();
                 }
@@ -903,7 +912,7 @@ mod tests {
         });
         let report = {
             let snapshot = snapshot.clone();
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
@@ -917,7 +926,7 @@ mod tests {
             "2026-11-13T09:59:59Z".into();
         let report = {
             let snapshot = snapshot;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
@@ -942,7 +951,7 @@ mod tests {
         snapshot.pressure.get_or_insert_default().request_memory = Some(RequestMemorySnapshot {
             context: NativeReadContext {
                 target: culprit_core::DatabaseIdentity::server(
-                    snapshot.server.engine,
+                    snapshot.server.engine.clone(),
                     &snapshot.server.database,
                     "fixture.invalid",
                     1433,
@@ -974,7 +983,7 @@ mod tests {
         }
         let valid = {
             let snapshot = snapshot.clone();
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
@@ -990,7 +999,7 @@ mod tests {
             Some("foreign-database-canary".into());
         let rejected = {
             let snapshot = foreign;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
@@ -1023,7 +1032,7 @@ mod tests {
         page.resolution = PageWaitResolution::OutsideDatabase;
         let unowned = {
             let snapshot = snapshot;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };

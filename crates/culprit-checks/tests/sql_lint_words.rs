@@ -2,7 +2,7 @@
 //! the language catalog (locales/en.json); these tests hold the English to what the linter said when it wrote it in
 //! code.
 
-use culprit_core::{ColumnInfo, Engine, Finding, Snapshot};
+use culprit_core::{ColumnInfo, Finding, Snapshot};
 
 fn snapshot(name: &str) -> Snapshot {
     let text =
@@ -78,7 +78,7 @@ fn postgres_migrations_say_what_they_block_in_english() {
     same(
         &words(&{
             let snapshot: &culprit_core::Snapshot = &s;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             culprit_checks::lint_sql_in(
                 snapshot,
@@ -272,7 +272,7 @@ fn postgres_concurrent_statements_in_a_transaction_say_so_in_english() {
     same(
         &words(&{
             let snapshot: &culprit_core::Snapshot = &s;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             culprit_checks::lint_sql_in(
                 snapshot,
@@ -352,7 +352,7 @@ fn table_sizes_are_said_with_what_the_snapshot_knows() {
     same(
         &words(&{
             let snapshot: &culprit_core::Snapshot = &s;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             culprit_checks::lint_sql_in(
                 snapshot,
@@ -393,7 +393,7 @@ fn mysql_migrations_say_what_they_block_in_english() {
     same(
         &words(&{
             let snapshot: &culprit_core::Snapshot = &s;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             culprit_checks::lint_sql_in(
                 snapshot,
@@ -461,13 +461,13 @@ verify: Re-run `culprit lint-sql` after adding a `DEFAULT` or making the initial
 #[test]
 fn sql_server_migrations_say_what_they_block_in_english() {
     let s = snapshot("mssql-demo.json");
-    assert_eq!(s.server.engine, Engine::Mssql);
+    assert_eq!(s.server.engine, culprit_core::engine_ids::MSSQL);
     let sql = "CREATE INDEX ix_orders_created ON shop.orders (created_at);\n\
                ALTER TABLE shop.orders ALTER COLUMN status varchar(40);";
     same(
         &words(&{
             let snapshot: &culprit_core::Snapshot = &s;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             culprit_checks::lint_sql_in(
                 snapshot,

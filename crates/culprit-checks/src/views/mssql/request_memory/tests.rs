@@ -24,8 +24,8 @@ pub(crate) fn associated(row: &mut ExecutionGrantObservation) {
     row.request_association = RequestGrantAssociation::GenerationChecked;
     row.statement_relationship = GrantStatementRelationship::ObservedCurrentStatement;
     row.scope = Some(MeasurementScope::Database);
-    let engine_id = culprit_core::Engine::Mssql;
-    let roster = culprit_core::Roster::new([engine_id]).unwrap();
+    let engine_id = culprit_core::engine_ids::MSSQL;
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
     let owner = roster.require(&engine_id).unwrap();
     let statement = culprit_core::telemetry::DefinitionPayload::sql_with_grammar(
         "SELECT payload FROM dbo.orders WHERE customer_id=9264",
@@ -44,7 +44,7 @@ pub(crate) fn associated(row: &mut ExecutionGrantObservation) {
 pub(crate) fn context() -> NativeReadContext {
     NativeReadContext {
         target: culprit_core::DatabaseIdentity::server(
-            culprit_core::Engine::Mssql,
+            culprit_core::engine_ids::MSSQL,
             "db",
             "fixture.invalid",
             1433,
@@ -53,7 +53,7 @@ pub(crate) fn context() -> NativeReadContext {
         .into(),
         partition: SourcePartition::InstanceLocal {
             member: Some(SharedResourceIdentity {
-                engine: culprit_core::Engine::Mssql,
+                engine: culprit_core::engine_ids::MSSQL,
                 kind: SharedResourceKind::Node,
                 namespace: NativeIdentity::new("synthetic-logical-db"),
                 native: NativeIdentity::new("synthetic-native-member"),
@@ -69,7 +69,11 @@ fn explain_read(
     rows: &[&ExecutionGrantObservation],
     source: Option<&SourceOutcome>,
 ) -> Result<MemoryParticipantsReport> {
-    super::explain(RequestMemoryEvidence { context: &context(), observations: rows }, source)
+    super::explain_in(
+        RequestMemoryEvidence { context: &context(), observations: rows },
+        source,
+        crate::test_access(&culprit_core::engine_ids::MSSQL),
+    )
 }
 
 fn coverage(state: SourceState) -> SourceOutcome {
@@ -236,7 +240,12 @@ fn missing_owner_resource_or_request_proof_keeps_native_positives_but_cannot_lin
             _ => unreachable!(),
         }
         let rows = [&row];
-        let explained = super::explain(RequestMemoryEvidence { context: &native, observations: &rows }, None).unwrap();
+        let explained = super::explain_in(
+            RequestMemoryEvidence { context: &native, observations: &rows },
+            None,
+            crate::test_access(&culprit_core::engine_ids::MSSQL),
+        )
+        .unwrap();
         assert!(explained.admission_resources.is_empty(), "{missing}");
         assert!(explained.entries[0].grant_admission.is_none());
         assert!(explained.entries[0].title.contains("9007199254740993"));
@@ -259,7 +268,12 @@ fn admission_context_rejects_cross_database_cross_point_or_nonlocal_reads() {
         }
         let rows = [&changed];
         assert!(
-            super::explain(RequestMemoryEvidence { context: &native, observations: &rows }, None).is_err(),
+            super::explain_in(
+                RequestMemoryEvidence { context: &native, observations: &rows },
+                None,
+                crate::test_access(&culprit_core::engine_ids::MSSQL)
+            )
+            .is_err(),
             "{mutation}"
         );
     }

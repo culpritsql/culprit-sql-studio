@@ -19,7 +19,7 @@ pub fn lock_escalations_info() -> CheckInfo {
         id: "lock-escalations".into(),
         title: t!("check.lock_escalations.info.title"),
         category: Category::Indexes,
-        engines: vec![Engine::Mssql],
+        engines: vec![culprit_core::engine_ids::MSSQL],
         requires: vec![],
         description: t!("check.lock_escalations.info.description"),
     }
@@ -680,7 +680,7 @@ mod unindexed_fk_escalation_tests {
         }
         let findings = {
             let snapshot: &culprit_core::Snapshot = &s;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             culprit_core::Check::run_in(
                 &LockEscalationsCheck,

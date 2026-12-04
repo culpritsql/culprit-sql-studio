@@ -1,6 +1,6 @@
 //! One native-shaped Settings corpus for projection/recovery/SDK/CLI; fixture facts are not native qualification.
 use super::*;
-use culprit_core::{Engine, ErrorCode, MeasurementScope};
+use culprit_core::{ErrorCode, MeasurementScope};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PoolSettingsCase {
     Exact,
@@ -73,7 +73,7 @@ pub fn pool_settings_evidence(case: PoolSettingsCase) -> (CollectionDescription,
     };
     let mut source = CollectionDescription {
         target: CollectionTarget::Shared(SharedResourceIdentity {
-            engine: Engine::Mssql,
+            engine: culprit_core::engine_ids::MSSQL,
             kind: SharedResourceKind::Pool,
             namespace: NativeIdentity::new("pool-logical-server").qualified("kind", "azure-sql-logical-server"),
             native: NativeIdentity::new("recorded-elastic-pool"),
@@ -97,7 +97,7 @@ pub fn pool_settings_evidence(case: PoolSettingsCase) -> (CollectionDescription,
                         database
                     },
                     elastic_pool: Some(SharedResourceIdentity {
-                        engine: Engine::Mssql,
+                        engine: culprit_core::engine_ids::MSSQL,
                         kind: SharedResourceKind::Pool,
                         namespace: NativeIdentity::new("pool-logical-server")
                             .qualified("kind", "azure-sql-logical-server"),
@@ -168,5 +168,5 @@ pub fn assert_pool_settings_capture(
 }
 
 fn member_database(server: &str) -> culprit_core::DatabaseIdentity {
-    culprit_core::DatabaseIdentity::server(Engine::Mssql, "recorded-member", server, 1433, None)
+    culprit_core::DatabaseIdentity::server(culprit_core::engine_ids::MSSQL, "recorded-member", server, 1433, None)
 }

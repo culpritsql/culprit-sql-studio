@@ -22,12 +22,15 @@ pub fn supports_operational(original: &dyn OriginalProjection) -> bool {
             }))
 }
 
+#[cfg(any(test, feature = "test-support"))]
 pub fn analyze_operational_original(
     original: &dyn OriginalProjection,
     catalogs: &catalogs::CatalogContext,
     pipeline: &culprit_checks::Pipeline,
 ) -> Result<RetainedOperationalAnalysis> {
-    analyze_operational_original_impl(original, catalogs, pipeline, None)
+    let roster = culprit_portable_roster::builtin_roster();
+    let owner = roster.require(&original.source().target.engine())?;
+    analyze_operational_original_in(original, catalogs, pipeline, &roster, owner)
 }
 
 pub fn analyze_operational_original_in(
@@ -66,7 +69,7 @@ fn analyze_operational_original_impl(
     }
     let engine = match scoped {
         Some((roster, owner)) => RetainedAccess::bind(roster, owner, source.target.engine())?,
-        None => RetainedAccess::Legacy(source.target.engine()),
+        None => return Err(culprit_core::EngineRefusal::InvalidSource.into()),
     };
     let mut limitations = vec![
         limit(None, CollectedAnalysisLimit::MissingCurrentServerMetadata),

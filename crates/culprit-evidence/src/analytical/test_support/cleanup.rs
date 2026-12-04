@@ -1,6 +1,6 @@
 //! Source-qualified cleanup points shared by both warehouse readers and offline analysis tests.
 use super::*;
-use culprit_core::{Engine, ErrorCode, MeasurementScope, source_id};
+use culprit_core::{ErrorCode, MeasurementScope, source_id};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CleanupCase {
@@ -123,7 +123,7 @@ pub fn cleanup_evidence(case: CleanupCase) -> (CollectionDescription, Vec<Teleme
 fn native(case: CleanupCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let (mut manifest, _) = fixture();
     let CollectionTarget::Database(database) = &mut manifest.source.target else { unreachable!() };
-    database.engine = Engine::Mssql;
+    database.engine = culprit_core::engine_ids::MSSQL;
     let mut persistent = persistent_versions();
     if matches!(case, CleanupCase::NativeNulls | CleanupCase::UnavailableColumns) {
         persistent.pages_skipped_for_oldest_active_transaction = None;
@@ -443,7 +443,7 @@ pub fn assert_cleanup_capture(
     source: &CollectionDescription,
     records: &[TelemetryRecord],
 ) {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     assert!(capture.is_read_complete(), "{:?}", capture.gaps());
     assert_eq!(capture.source(), source);
     assert_eq!(capture.records().len(), records.len());

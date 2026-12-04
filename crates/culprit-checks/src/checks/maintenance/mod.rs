@@ -3,8 +3,8 @@
 
 pub(crate) use crate::support::*;
 pub(crate) use culprit_core::{
-    Capability, Category, Check, CheckInfo, Confidence, Engine, Finding, Fix, Metric, Severity, Snapshot, SubjectKind,
-    Unit, format, t,
+    Capability, Category, Check, CheckInfo, Confidence, Finding, Fix, Metric, Severity, Snapshot, SubjectKind, Unit,
+    format, t,
 };
 
 pub(crate) mod stale_stats;

@@ -5,8 +5,8 @@
 pub(crate) use crate::indexes::scan_groups_in;
 pub(crate) use crate::support::*;
 pub(crate) use culprit_core::{
-    Capability, Category, Check, CheckInfo, Confidence, Engine, Finding, Fix, Metric, NodeKind, Plan, PlanNode,
-    PlanVariant, PlanWarning, QueryRef, QueryStat, Severity, Snapshot, SubjectKind, Unit, format, t,
+    Capability, Category, Check, CheckInfo, Confidence, Finding, Fix, Metric, NodeKind, Plan, PlanNode, PlanVariant,
+    PlanWarning, QueryRef, QueryStat, Severity, Snapshot, SubjectKind, Unit, format, t,
 };
 
 mod chatty_query;

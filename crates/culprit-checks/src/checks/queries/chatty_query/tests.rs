@@ -2,7 +2,7 @@ use super::*;
 use culprit_core::{QueryWaitCoverage, WaitStat, telemetry::WaitClass};
 
 fn counter() -> Snapshot {
-    let mut snapshot = crate::waits::snapshot_with(Engine::Mssql);
+    let mut snapshot = crate::waits::snapshot_with(culprit_core::engine_ids::MSSQL);
     let workload = snapshot.workload.as_mut().unwrap();
     workload.queries.truncate(1);
     let query = &mut workload.queries[0];
@@ -29,7 +29,7 @@ fn case(snapshot: &Snapshot) -> ChattyQuery<'_> {
     let mut cases = chatty_queries(
         snapshot,
         crate::test_engine_access(snapshot),
-        culprit_core::CheckEngines::Admitted(&culprit_core::builtin_roster()).plans(),
+        culprit_core::CheckEngines::Admitted(&culprit_portable_roster::builtin_roster()).plans(),
     );
     assert_eq!(cases.len(), 1);
     cases.pop().unwrap()

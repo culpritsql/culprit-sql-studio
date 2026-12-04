@@ -27,7 +27,7 @@ pub struct OutputBlockingFixture {
     pub records: Vec<TelemetryRecord>,
 }
 pub fn output_blocking_fixture(case: OutputBlockingCaseFixture) -> OutputBlockingFixture {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let pg = matches!(
         case,
         OutputBlockingCaseFixture::PgRelation

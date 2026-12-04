@@ -1,6 +1,6 @@
 use super::*;
 use crate::views::compilation::tests::{native, observation};
-use culprit_core::{DatabaseIdentity, DatabaseLocation, Engine, SourceOutcome, SourceState};
+use culprit_core::{DatabaseIdentity, DatabaseLocation, SourceOutcome, SourceState};
 
 struct Fixture {
     context: NativeReadContext,
@@ -10,7 +10,8 @@ struct Fixture {
 
 impl Fixture {
     fn new(row: &culprit_core::Observation) -> Self {
-        let mut database = DatabaseIdentity::server(Engine::Mssql, "db", "fixture.invalid", 1433, None);
+        let mut database =
+            DatabaseIdentity::server(culprit_core::engine_ids::MSSQL, "db", "fixture.invalid", 1433, None);
         database.incarnation = Some("native-query-store-database".into());
         let context = NativeReadContext {
             target: database.into(),
@@ -59,8 +60,8 @@ impl Fixture {
                 context_available: true,
                 source_text_bytes: Some((sql.encode_utf16().count() * 2).to_string()),
                 sql: {
-                    let engine_id = Engine::Mssql;
-                    let roster = culprit_core::Roster::new([engine_id]).unwrap();
+                    let engine_id = culprit_core::engine_ids::MSSQL;
+                    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
                     let owner = roster.require(&engine_id).unwrap();
                     culprit_core::telemetry::DefinitionPayload::sql_with_grammar(sql, owner.grammar())
                 },
@@ -92,7 +93,7 @@ impl Fixture {
                 let record = TelemetryRecord::QueryDefinition(definition.clone());
                 let exported = {
                     let source: &culprit_core::telemetry::CollectionDescription = &self.source;
-                    let roster = culprit_core::Roster::new([source.target.engine()]).unwrap();
+                    let roster = culprit_portable_roster::builtin_subset(&[source.target.engine()]).unwrap();
                     let owner = roster.require(&source.target.engine()).unwrap();
                     culprit_core::telemetry::ExportedRecord::new_in(source, &capture, record.clone(), owner)
                 }
@@ -309,8 +310,8 @@ fn receipt_body_tampering_and_conflicting_original_complete_sql_are_integrity_fa
     let rows = fixture.rows();
     let mut changed = fixture.definitions[0].clone();
     changed.sql = {
-        let engine_id = Engine::Mssql;
-        let roster = culprit_core::Roster::new([engine_id]).unwrap();
+        let engine_id = culprit_core::engine_ids::MSSQL;
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
         let owner = roster.require(&engine_id).unwrap();
         culprit_core::telemetry::DefinitionPayload::sql_with_grammar(
             "SELECT unrelated FROM dbo.other_table OPTION(RECOMPILE)",
@@ -341,7 +342,7 @@ fn a_valid_noncanonical_body_cannot_be_repaired_into_a_redacted_receipt_then_ren
     let record = TelemetryRecord::QueryDefinition(noncanonical.clone());
     let canonical = {
         let source: &culprit_core::telemetry::CollectionDescription = &fixture.source;
-        let roster = culprit_core::Roster::new([source.target.engine()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[source.target.engine()]).unwrap();
         let owner = roster.require(&source.target.engine()).unwrap();
         culprit_core::telemetry::ExportedRecord::new_in(source, &rows[0].reference.capture, record.clone(), owner)
     }
@@ -374,7 +375,7 @@ fn one_definition_selection_cannot_merge_different_original_captures_or_reuse_a_
     another.revision.as_mut().unwrap().sequence = "4".into();
     let exported = {
         let source: &culprit_core::telemetry::CollectionDescription = &fixture.source;
-        let roster = culprit_core::Roster::new([source.target.engine()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[source.target.engine()]).unwrap();
         let owner = roster.require(&source.target.engine()).unwrap();
         culprit_core::telemetry::ExportedRecord::new_in(
             source,

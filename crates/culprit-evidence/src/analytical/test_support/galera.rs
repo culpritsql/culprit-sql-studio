@@ -1,7 +1,7 @@
 //! One original MariaDB node corpus for all offline consumers, without a provider/native qualification claim.
 use super::*;
 use culprit_core::telemetry::MysqlDataset;
-use culprit_core::{Engine, ErrorCode, SourceState};
+use culprit_core::{ErrorCode, SourceState};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GaleraCase {
     Queued,
@@ -32,9 +32,9 @@ impl GaleraCase {
     ];
 }
 pub fn galera_evidence(case: GaleraCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let instance = SharedResourceIdentity {
-        engine: Engine::Mysql,
+        engine: culprit_core::engine_ids::MYSQL,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("mariadb-server-uid"),
         native: NativeIdentity::new("iFL88RG7XPipmQ5HOnA9iLqJw6w="),

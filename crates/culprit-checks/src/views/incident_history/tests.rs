@@ -27,7 +27,7 @@ pub(super) fn first() -> DiagnosticRevision {
     let episode = DiagnosticEpisode::start(
         DiagnosticScope {
             target: culprit_core::DatabaseIdentity::server(
-                culprit_core::Engine::Mssql,
+                culprit_core::engine_ids::MSSQL,
                 "private-db",
                 "private-host",
                 1433,

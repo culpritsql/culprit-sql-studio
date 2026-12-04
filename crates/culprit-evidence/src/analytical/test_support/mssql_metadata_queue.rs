@@ -1,6 +1,6 @@
 //! Controlled SQL Server native originals for transport/pure/Gold conformance. No runtime or cost qualification.
 use super::*;
-use culprit_core::{Engine, LockWait, MeasurementScope, blocking::*};
+use culprit_core::{LockWait, MeasurementScope, blocking::*};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MssqlMetadataQueueCase {
     Observed,
@@ -59,7 +59,7 @@ pub fn mssql_metadata_queue_evidence_cases() -> Vec<(CollectionDescription, Vec<
     .collect()
 }
 pub fn mssql_metadata_queue_evidence(case: MssqlMetadataQueueCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let mut victim = actor(42, "SELECT id FROM dbo.orders WHERE tenant_id=9264");
     let mut gate = actor(43, "ALTER TABLE dbo.orders ADD pending_column int NULL");
     let mut holder = actor(44, "SELECT id FROM unrelated_current_work WHERE token='queue-holder-private'");
@@ -243,10 +243,17 @@ pub fn mssql_metadata_queue_evidence(case: MssqlMetadataQueueCase) -> (Collectio
 }
 fn parent_source() -> CollectionDescription {
     CollectionDescription {
-        target: culprit_core::DatabaseIdentity::server(Engine::Mssql, "db", "fixture.invalid", 1433, None).into(),
+        target: culprit_core::DatabaseIdentity::server(
+            culprit_core::engine_ids::MSSQL,
+            "db",
+            "fixture.invalid",
+            1433,
+            None,
+        )
+        .into(),
         partition: SourcePartition::InstanceLocal {
             member: Some(SharedResourceIdentity {
-                engine: Engine::Mssql,
+                engine: culprit_core::engine_ids::MSSQL,
                 kind: SharedResourceKind::Instance,
                 namespace: NativeIdentity::new("controlled-native-instance-lineage"),
                 native: NativeIdentity::new("controlled-native-instance-member"),
@@ -270,10 +277,10 @@ fn parent_source() -> CollectionDescription {
     }
 }
 fn actor(id: u32, sql: &str) -> ActivityObservation {
-    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
     let mut actor = activity_observation(DefinitionPayload::sql_with_grammar(
         sql,
-        roster.require(&Engine::Mssql).unwrap().grammar(),
+        roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
     ));
     actor.key = ActivityKey {
         session: NativeActivityIdentity { id: id.to_string(), generation: format!("2020-01-01T11:00:{id}.0030000") },

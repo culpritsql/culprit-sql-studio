@@ -1,12 +1,10 @@
 use super::*;
 use crate::waits::snapshot_with;
-use culprit_core::{
-    CleanupHolder, CleanupMechanism, Engine, MeasurementScope, TransactionActivity, source_id, telemetry::*,
-};
+use culprit_core::{CleanupHolder, CleanupMechanism, MeasurementScope, TransactionActivity, source_id, telemetry::*};
 use serde_json::json;
 
 fn snapshot() -> Snapshot {
-    let mut snapshot = snapshot_with(Engine::Mysql);
+    let mut snapshot = snapshot_with(culprit_core::engine_ids::MYSQL);
     snapshot.sources.clear();
     snapshot.pressure = None;
     culprit_core::facts::mssql::clear_cleanups(&mut snapshot);
@@ -147,14 +145,18 @@ fn scan_pipeline_reuses_the_pure_view_for_independent_native_points_and_tied_ret
     snapshot.sources.push(unrelated.clone());
     let raw: Vec<_> = culprit_core::facts::mssql::cleanups(&snapshot).cloned().collect();
     let retained = snapshot.pressure.as_ref().unwrap().retention.clone();
-    let mysql_only = culprit_core::Roster::new([Engine::Mysql]).unwrap();
+    let mysql_only = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MYSQL]).unwrap();
     assert_eq!(
         culprit_core::ResolvedSnapshot::resolve(&snapshot, &mysql_only).err(),
         Some(culprit_core::EngineRefusal::UnknownEngine { tag: "mssql".into() }),
     );
     let report = {
         let snapshot = snapshot;
-        let roster = culprit_core::Roster::new([Engine::Mssql, Engine::Mysql]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[
+            culprit_core::engine_ids::MSSQL,
+            culprit_core::engine_ids::MYSQL,
+        ])
+        .unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
@@ -181,7 +183,11 @@ fn semantic_empty_native_horizon_and_failed_canonical_sources_keep_their_origina
         let original = snapshot.sources.clone();
         let report = {
             let snapshot = snapshot;
-            let roster = culprit_core::Roster::new([Engine::Mssql, Engine::Mysql]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[
+                culprit_core::engine_ids::MSSQL,
+                culprit_core::engine_ids::MYSQL,
+            ])
+            .unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
@@ -225,7 +231,11 @@ fn invalid_native_wrappers_withhold_only_their_explanation_and_preserve_raw_fact
         let raw: Vec<_> = culprit_core::facts::mssql::cleanups(&snapshot).cloned().collect();
         let report = {
             let snapshot = snapshot;
-            let roster = culprit_core::Roster::new([Engine::Mssql, Engine::Mysql]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[
+                culprit_core::engine_ids::MSSQL,
+                culprit_core::engine_ids::MYSQL,
+            ])
+            .unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
@@ -255,7 +265,7 @@ fn unknown_retention_qualification_preserves_native_holders_without_claiming_a_c
     let raw = snapshot.pressure.as_ref().unwrap().retention.clone();
     let report = {
         let snapshot = snapshot;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
@@ -292,7 +302,11 @@ fn invalid_retention_rows_do_not_erase_other_positive_holders_or_independent_pvs
         let original = snapshot.pressure.as_ref().unwrap().retention.clone();
         let report = {
             let snapshot = snapshot;
-            let roster = culprit_core::Roster::new([Engine::Mssql, Engine::Mysql]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[
+                culprit_core::engine_ids::MSSQL,
+                culprit_core::engine_ids::MYSQL,
+            ])
+            .unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
@@ -321,7 +335,7 @@ fn server_scoped_slot_or_walsender_context_can_name_another_database_without_bec
         install_retention(&mut snapshot, vec![global.clone()]);
         let report = {
             let snapshot = snapshot;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
@@ -344,7 +358,11 @@ fn contradictory_unavailable_native_rows_keep_the_original_failure_and_other_pos
     snapshot.sources = vec![unavailable.clone(), outcome(source_id::OPEN_TRANSACTIONS, SourceState::Collected)];
     let report = {
         let snapshot = snapshot;
-        let roster = culprit_core::Roster::new([Engine::Mssql, Engine::Mysql]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[
+            culprit_core::engine_ids::MSSQL,
+            culprit_core::engine_ids::MYSQL,
+        ])
+        .unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
@@ -372,7 +390,11 @@ fn explicit_zero_row_custom_source_keeps_its_failure_but_unrelated_sources_do_no
     snapshot.sources = vec![source.clone(), outcome("unrelated-native-cpu", SourceState::Unavailable)];
     let report = {
         let snapshot = snapshot.clone();
-        let roster = culprit_core::Roster::new([Engine::Mssql, Engine::Mysql]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[
+            culprit_core::engine_ids::MSSQL,
+            culprit_core::engine_ids::MYSQL,
+        ])
+        .unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
@@ -382,7 +404,7 @@ fn explicit_zero_row_custom_source_keeps_its_failure_but_unrelated_sources_do_no
     assert!(
         {
             let snapshot = snapshot;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         }
@@ -404,7 +426,7 @@ fn source_outcomes_and_legacy_display_values_alone_never_become_a_typed_empty_cl
         assert!(
             {
                 let snapshot = snapshot;
-                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
                 crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
             }

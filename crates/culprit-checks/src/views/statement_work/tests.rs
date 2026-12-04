@@ -4,7 +4,7 @@ use culprit_core::{MeasurementScope, ResetMarker, SourceOutcome, telemetry::*};
 fn context() -> NativeReadContext {
     NativeReadContext {
         target: culprit_core::DatabaseIdentity::server(
-            culprit_core::Engine::Mysql,
+            culprit_core::engine_ids::MYSQL,
             "db",
             "fixture.invalid",
             3306,
@@ -99,8 +99,8 @@ fn original_counter_roster_survives_partial_read_without_fabricated_zero_or_heal
         coverage: StateSourceCoverage::collected(original.source.to_string(), 1),
         observations: vec![],
     };
-    let roster = culprit_core::Roster::new([culprit_core::Engine::Mysql]).unwrap();
-    let access = culprit_core::EngineAccess::admitted(roster.require(&culprit_core::Engine::Mysql).unwrap());
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MYSQL]).unwrap();
+    let access = culprit_core::EngineAccess::admitted(roster.require(&culprit_core::engine_ids::MYSQL).unwrap());
     let report = super::explain_in(&snapshot, false, access).unwrap();
     assert!(report.entries.is_empty());
     assert_eq!(report.source_state, Some(SourceState::Partial));
@@ -144,7 +144,7 @@ fn unavailable_empty_and_partial_native_reads_stay_explicit_without_manufacturin
 fn node_context() -> NativeReadContext {
     let mut context = context();
     context.target =
-        culprit_core::DatabaseIdentity::server(culprit_core::Engine::Yugabyte, "db", "fixture.invalid", 5433, None)
+        culprit_core::DatabaseIdentity::server(culprit_core::engine_ids::YUGABYTE, "db", "fixture.invalid", 5433, None)
             .into();
     context.partition = SourcePartition::InstanceLocal {
         member: culprit_core::engines::ysql_node_member("0123456789abcdef0123456789abcdef"),
@@ -264,7 +264,7 @@ fn report_for(
         observations: observations.iter().map(|row| (*row).clone()).collect(),
     };
     let id = context.target.engine();
-    let roster = culprit_core::Roster::new([id]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&id)).unwrap();
     let access = culprit_core::EngineAccess::admitted(roster.require(&id).unwrap());
     super::explain_in(&snapshot, true, access)
 }

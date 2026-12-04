@@ -4,8 +4,7 @@
 
 use culprit_checks::dashboard::{refresh, with_now};
 use culprit_core::{
-    Dashboard, DeadlockReport, Engine, LiveState, Report, Session, Signal, SignalStatus, Snapshot, Tile, TileKey,
-    Timeline,
+    Dashboard, DeadlockReport, LiveState, Report, Session, Signal, SignalStatus, Snapshot, Tile, TileKey, Timeline,
 };
 use serde_json::json;
 
@@ -45,11 +44,11 @@ fn said(s: Snapshot, key: TileKey) -> String {
         &{
             let report: &culprit_core::Report = &{
                 let snapshot = s;
-                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
                 culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
             };
-            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&report.snapshot.server.engine).unwrap();
             culprit_checks::dashboard_in(
                 report,
@@ -70,7 +69,7 @@ fn as_saved(name: &str, s: Snapshot, key: TileKey) -> String {
     tile(
         &{
             let report: &culprit_core::Report = &r;
-            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&report.snapshot.server.engine).unwrap();
             culprit_checks::dashboard_in(
                 report,
@@ -343,7 +342,7 @@ fn findings_say_what_they_said() {
         tile(
             &{
                 let report: &culprit_core::Report = r;
-                let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+                let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
                 let owner = roster.require(&report.snapshot.server.engine).unwrap();
                 culprit_checks::dashboard_in(
                     report,
@@ -653,13 +652,13 @@ fn indexes_and_plans_say_what_they_said() {
         // One candidate left: the others' findings stopped.
         let r = {
             let snapshot = base.clone();
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
         let advice = {
             let report: &culprit_core::Report = &r;
-            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&report.snapshot.server.engine).unwrap();
             culprit_checks::index_advice_in(
                 report,
@@ -680,7 +679,7 @@ fn indexes_and_plans_say_what_they_said() {
         out.push(tile(
             &{
                 let report: &culprit_core::Report = &r;
-                let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+                let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
                 let owner = roster.require(&report.snapshot.server.engine).unwrap();
                 culprit_checks::dashboard_in(
                     report,
@@ -985,8 +984,8 @@ fn session(id: &str, state: &str) -> Session {
 fn live(sessions: Vec<Session>, chains: bool) -> LiveState {
     let blocking = chains
         .then(|| {
-            let engine_id = Engine::Postgres;
-            let roster = culprit_core::Roster::new([engine_id]).unwrap();
+            let engine_id = culprit_core::engine_ids::POSTGRES;
+            let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
             let owner = roster.require(&engine_id).unwrap();
             culprit_core::blocking::analyze_in(owner.spec(), &sessions, &[], &[])
         })
@@ -1010,7 +1009,7 @@ fn sessions_and_the_headline_say_what_they_said() {
     let mut out = Vec::new();
     let board = {
         let report: &culprit_core::Report = &report("pg-demo.report.json");
-        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
         culprit_checks::dashboard_in(
             report,
@@ -1252,7 +1251,7 @@ fn storage_connections_replication_failures_and_statistics_say_what_they_said() 
         out.push(tile(
             &{
                 let report: &culprit_core::Report = &r;
-                let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+                let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
                 let owner = roster.require(&report.snapshot.server.engine).unwrap();
                 culprit_checks::dashboard_in(
                     report,
@@ -1325,7 +1324,7 @@ fn storage_connections_replication_failures_and_statistics_say_what_they_said() 
         out.push(tile(
             &{
                 let report: &culprit_core::Report = &report(name);
-                let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+                let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
                 let owner = roster.require(&report.snapshot.server.engine).unwrap();
                 culprit_checks::dashboard_in(
                     report,
@@ -1643,17 +1642,23 @@ Waits Unavailable Where time goes: MariaDB recorded no waits in this scan.
 /// One tile that names its engine for every engine, with what that engine lacks.
 #[test]
 fn every_engine_says_what_it_lacks() {
-    use culprit_core::{CheckEngines, EngineAccess, EngineRefusal, ResolvedSnapshot, Roster};
+    use culprit_core::{CheckEngines, EngineAccess, EngineRefusal, ResolvedSnapshot};
     let mut out = Vec::new();
     let base = snapshot("pg-demo.report.json");
-    for engine in [Engine::Mssql, Engine::Yugabyte, Engine::Mysql, Engine::Sqlite, Engine::Clickhouse] {
+    for engine in [
+        culprit_core::engine_ids::MSSQL,
+        culprit_core::engine_ids::YUGABYTE,
+        culprit_core::engine_ids::MYSQL,
+        culprit_core::engine_ids::SQLITE,
+        culprit_core::engine_ids::CLICKHOUSE,
+    ] {
         let mut relabelled = base.clone();
-        relabelled.server.engine = engine;
+        relabelled.server.engine = engine.clone();
         relabelled.server.version = "13.4".into();
         relabelled.pressure = None;
         relabelled.deadlocks = None;
         relabelled.notes.clear();
-        let roster = Roster::new([engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine)).unwrap();
         assert_eq!(
             ResolvedSnapshot::resolve(&relabelled, &roster).err(),
             Some(EngineRefusal::InvalidSource),
@@ -1661,9 +1666,9 @@ fn every_engine_says_what_it_lacks() {
         );
     }
 
-    for engine in culprit_core::builtin_roster().engines().map(culprit_core::ResolvedEngine::id) {
+    for engine in culprit_portable_roster::builtin_roster().engines().map(|owner| owner.id()) {
         let mut s = base.clone();
-        s.server.engine = engine;
+        s.server.engine = engine.clone();
         s.server.version = "13.4".into();
         s.identity = None;
         s.workload = None;
@@ -1671,7 +1676,7 @@ fn every_engine_says_what_it_lacks() {
         s.pressure = None;
         s.deadlocks = None;
         s.notes.clear();
-        let roster = Roster::new([engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine)).unwrap();
         let owner = roster.require(&engine).unwrap();
         assert_eq!(ResolvedSnapshot::resolve(&s, &roster).unwrap().engine(), owner);
         let report = culprit_checks::analyze_admitted(s, &[], &roster, owner).unwrap();

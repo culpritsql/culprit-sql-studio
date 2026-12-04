@@ -295,8 +295,8 @@ mod tests {
         let (s, mut findings) = slot();
         findings[0].title = "A translated observation without the original prefix".into();
         let decisions = decide(Policy::Slot, &s, &findings, {
-            let engine_id = s.server.engine;
-            let roster = culprit_core::Roster::new([engine_id]).unwrap();
+            let engine_id = s.server.engine.clone();
+            let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
             let owner = roster.require(&engine_id).unwrap();
             owner.spec().dialect()
         });
@@ -314,8 +314,8 @@ mod tests {
         findings[0].title = "Replication slot consumer_a holds VACUUM back".into();
         assert!(
             decide(Policy::Slot, &s, &findings, {
-                let engine_id = s.server.engine;
-                let roster = culprit_core::Roster::new([engine_id]).unwrap();
+                let engine_id = s.server.engine.clone();
+                let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
                 let owner = roster.require(&engine_id).unwrap();
                 owner.spec().dialect()
             })
@@ -345,8 +345,8 @@ mod tests {
             culprit_core::SourceState::Partial;
         assert!(
             decide(Policy::Slot, &snapshot, &findings, {
-                let engine_id = snapshot.server.engine;
-                let roster = culprit_core::Roster::new([engine_id]).unwrap();
+                let engine_id = snapshot.server.engine.clone();
+                let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
                 let owner = roster.require(&engine_id).unwrap();
                 owner.spec().dialect()
             })
@@ -360,8 +360,8 @@ mod tests {
         snapshot.pressure.as_mut().unwrap().retention.as_mut().unwrap().holders.push(tied);
         assert!(
             decide(Policy::Slot, &snapshot, &findings, {
-                let engine_id = snapshot.server.engine;
-                let roster = culprit_core::Roster::new([engine_id]).unwrap();
+                let engine_id = snapshot.server.engine.clone();
+                let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
                 let owner = roster.require(&engine_id).unwrap();
                 owner.spec().dialect()
             })
@@ -415,8 +415,8 @@ mod tests {
             let mut dead = support::finding("dead-rows", "public.orders", Category::Maintenance, table);
             dead.facts.cause = Some(FindingCause::DeadRows);
             let decided = decide(Policy::Statistics, &s, &[stats, dead], {
-                let engine_id = s.server.engine;
-                let roster = culprit_core::Roster::new([engine_id]).unwrap();
+                let engine_id = s.server.engine.clone();
+                let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
                 let owner = roster.require(&engine_id).unwrap();
                 owner.spec().dialect()
             });
@@ -491,7 +491,6 @@ mod tests {
 
     #[test]
     fn absorbed_statistics_append_only_the_refresh_supported_by_the_dialect() {
-        use culprit_core::Engine;
         let mut s: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
         let table = support::subject(SubjectKind::Table, "public.orders");
         let mut stats = support::finding("custom-statistics", "orders", Category::Maintenance, table.clone());
@@ -499,17 +498,18 @@ mod tests {
         let mut cleanup = support::finding("cleanup", "orders", Category::Maintenance, table);
         cleanup.facts.cause = Some(FindingCause::DeadRows);
         cleanup.fix = Some(culprit_core::Fix { summary: String::new(), sql: Some("SELECT 1;".into()), cost: None });
-        for engine in culprit_core::builtin_roster().engines().map(culprit_core::ResolvedEngine::id) {
-            s.server.engine = engine;
+        for engine in culprit_portable_roster::builtin_roster().engines().map(|owner| owner.id()) {
+            s.server.engine = engine.clone();
             let mut findings = vec![stats.clone(), cleanup.clone()];
             Rule(Policy::Statistics).refine_fixture(&s, &mut findings);
             let [cleanup] = findings.as_slice() else { panic!("expected statistics to be absorbed") };
-            let expected = match engine {
-                Engine::Mssql => "SELECT 1;\nUPDATE STATISTICS [public].[orders];",
-                Engine::Mysql => "SELECT 1;\nANALYZE TABLE `public`.`orders`;",
-                Engine::Sqlite => "SELECT 1;\nANALYZE \"public\".\"orders\";",
-                Engine::Yugabyte | Engine::Postgres => "SELECT 1;\nANALYZE public.orders;",
-                Engine::Clickhouse => "SELECT 1;",
+            let expected = match engine.as_str() {
+                "mssql" => "SELECT 1;\nUPDATE STATISTICS [public].[orders];",
+                "mysql" => "SELECT 1;\nANALYZE TABLE `public`.`orders`;",
+                "sqlite" => "SELECT 1;\nANALYZE \"public\".\"orders\";",
+                "yugabyte" | "postgres" => "SELECT 1;\nANALYZE public.orders;",
+                "clickhouse" => "SELECT 1;",
+                _ => unreachable!("fixture requires a built-in engine"),
             };
             assert_eq!(cleanup.fix.as_ref().unwrap().sql.as_deref(), Some(expected), "{engine:?}");
         }
@@ -538,8 +538,8 @@ mod tests {
         // Sub-findings (correlated stats, scale-factor tuning) are never absorbed into or by each other.
         assert!(
             decide(Policy::Statistics, &s, &[correlated.clone(), base_dead.clone()], {
-                let engine_id = s.server.engine;
-                let roster = culprit_core::Roster::new([engine_id]).unwrap();
+                let engine_id = s.server.engine.clone();
+                let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
                 let owner = roster.require(&engine_id).unwrap();
                 owner.spec().dialect()
             })
@@ -547,8 +547,8 @@ mod tests {
         );
         assert!(
             decide(Policy::Statistics, &s, &[base_stats.clone(), scale_factor], {
-                let engine_id = s.server.engine;
-                let roster = culprit_core::Roster::new([engine_id]).unwrap();
+                let engine_id = s.server.engine.clone();
+                let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
                 let owner = roster.require(&engine_id).unwrap();
                 owner.spec().dialect()
             })
@@ -587,7 +587,7 @@ mod tests {
         events.updates = Some(500_000.0);
         let report = {
             let snapshot = s;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };

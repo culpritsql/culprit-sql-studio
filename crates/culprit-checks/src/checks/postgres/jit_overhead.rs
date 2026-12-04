@@ -8,7 +8,7 @@ pub fn jit_overhead_info() -> CheckInfo {
         id: "jit-overhead".into(),
         title: t!("check.jit_overhead.info.title"),
         category: Category::Queries,
-        engines: vec![Engine::Postgres],
+        engines: vec![culprit_core::engine_ids::POSTGRES],
         requires: vec![],
         description: t!("check.jit_overhead.info.description"),
     }

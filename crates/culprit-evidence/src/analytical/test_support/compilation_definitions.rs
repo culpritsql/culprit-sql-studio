@@ -36,7 +36,7 @@ pub fn compilation_definition_evidence_cases() -> Vec<CompilationDefinitionCase>
 }
 
 fn case(name: &'static str) -> CompilationDefinitionCase {
-    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
     let [mut baseline, mut current] = super::compilation_interval_evidence();
     native(&mut baseline.1[0]).compilations = "10".into();
     native(&mut current.1[0]).compilations = "12".into();
@@ -56,7 +56,7 @@ fn case(name: &'static str) -> CompilationDefinitionCase {
             value.source_text_bytes = Some((sql.encode_utf16().count() * 2).to_string());
             value.sql = DefinitionPayload::sql_with_grammar(
                 sql,
-                roster.require(&culprit_core::Engine::Mssql).unwrap().grammar(),
+                roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
             );
             expensive_directive = false;
         }
@@ -131,7 +131,7 @@ fn case(name: &'static str) -> CompilationDefinitionCase {
             value.source_text_bytes = Some((sql.encode_utf16().count() * 2).to_string());
             value.sql = DefinitionPayload::sql_with_grammar(
                 &sql,
-                roster.require(&culprit_core::Engine::Mssql).unwrap().grammar(),
+                roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
             );
         }
         _ => unreachable!(),
@@ -153,7 +153,7 @@ fn case(name: &'static str) -> CompilationDefinitionCase {
 fn definitions(
     current: &(CollectionDescription, Vec<TelemetryRecord>),
 ) -> (CollectionDescription, Vec<TelemetryRecord>) {
-    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
     let mut source = current.0.clone();
     source.source = "original-query-store-definitions".into();
     source.observation = SourceObservation::QueryHistory(QueryHistoryDescription {
@@ -185,7 +185,10 @@ fn definitions(
         context: [("set_options".into(), "00000000000000FB".into())].into(),
         context_available: true,
         source_text_bytes: Some((sql.encode_utf16().count() * 2).to_string()),
-        sql: DefinitionPayload::sql_with_grammar(sql, roster.require(&culprit_core::Engine::Mssql).unwrap().grammar()),
+        sql: DefinitionPayload::sql_with_grammar(
+            sql,
+            roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
+        ),
     });
     (source, vec![record])
 }

@@ -46,7 +46,7 @@ mod tests {
     use super::*;
     #[test]
     fn canonical_input_context_remains_independent_of_type_and_profile_availability() {
-        let roster = culprit_core::builtin_roster();
+        let roster = culprit_portable_roster::builtin_roster();
         for (case, available) in [
             (ExecutionProfileCase::Observed, true),
             (ExecutionProfileCase::Unavailable, true),

@@ -27,7 +27,9 @@ fn source(state: SourceState) -> SourceOutcome {
 #[test]
 fn task_explanation_references_original_rows_without_net_footprint_timing_or_allocator_claims() {
     let row = observation();
-    let report = explain(&[&row], Some(&source(SourceState::Partial))).unwrap();
+    let report =
+        explain(&[&row], Some(&source(SourceState::Partial)), crate::test_access(&culprit_core::engine_ids::MSSQL))
+            .unwrap();
     assert_eq!(report.entries[0].task, row.task);
     assert_eq!(report.entries[0].observation_key, row.key().unwrap());
     assert_eq!(report.entries[0].activity, TaskAllocationActivity::Mixed);
@@ -51,7 +53,10 @@ fn measured_zero() -> TaskSpaceObservation {
 }
 
 fn entry(row: &TaskSpaceObservation) -> TaskSpaceExplanation {
-    explain(&[row], Some(&source(SourceState::Partial))).unwrap().entries.remove(0)
+    explain(&[row], Some(&source(SourceState::Partial)), crate::test_access(&culprit_core::engine_ids::MSSQL))
+        .unwrap()
+        .entries
+        .remove(0)
 }
 
 #[test]
@@ -99,13 +104,17 @@ fn measured_zero_missing_and_positive_partial_counters_never_invent_a_healthy_or
     assert_eq!(zero.activity, TaskAllocationActivity::NoRecordedActivity);
     assert!(zero.explanation.starts_with(&t!("view.task_space.activity.zero")));
     row.internal_deallocated_pages = None;
-    let partial = explain(&[&row], Some(&source(SourceState::Partial))).unwrap();
+    let partial =
+        explain(&[&row], Some(&source(SourceState::Partial)), crate::test_access(&culprit_core::engine_ids::MSSQL))
+            .unwrap();
     assert_eq!(partial.entries[0].activity, TaskAllocationActivity::Unknown);
     assert_eq!(partial.source_state, Some(SourceState::Partial));
     assert!(partial.limitations.contains(&t!("view.task_space.limit.incomplete_counters")));
 
     row.user_allocated_pages = Some("1".into());
-    let positive = explain(&[&row], Some(&source(SourceState::Partial))).unwrap();
+    let positive =
+        explain(&[&row], Some(&source(SourceState::Partial)), crate::test_access(&culprit_core::engine_ids::MSSQL))
+            .unwrap();
     assert_eq!(positive.entries[0].activity, TaskAllocationActivity::UserObjects);
     assert!(positive.limitations.contains(&t!("view.task_space.limit.incomplete_counters")));
     row.user_allocated_pages = None;
@@ -119,8 +128,8 @@ fn checked_context(row: &mut TaskSpaceObservation) {
     crate::views::request_memory::tests::associated(&mut grant);
     let mut request = grant.request.unwrap();
     request.statement = {
-        let engine_id = culprit_core::Engine::Mssql;
-        let roster = culprit_core::Roster::new([engine_id]).unwrap();
+        let engine_id = culprit_core::engine_ids::MSSQL;
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
         let owner = roster.require(&engine_id).unwrap();
         culprit_core::telemetry::DefinitionPayload::sql_with_grammar(
             "SELECT unrelated_context FROM dbo.orders",
@@ -150,8 +159,8 @@ fn checked_or_changed_current_sql_never_selects_the_allocating_mechanism_or_a_ma
     );
 
     row.request.as_mut().unwrap().statement = {
-        let engine_id = culprit_core::Engine::Mssql;
-        let roster = culprit_core::Roster::new([engine_id]).unwrap();
+        let engine_id = culprit_core::engine_ids::MSSQL;
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
         let owner = roster.require(&engine_id).unwrap();
         culprit_core::telemetry::DefinitionPayload::sql_with_grammar(
             "ALTER INDEX ix_orders ON dbo.orders REBUILD",
@@ -183,32 +192,65 @@ fn reused_task_tuple_cannot_borrow_request_generation_or_become_two_independent_
     assert!(reused.is_valid());
     assert_eq!(entry(&first).activity, entry(&reused).activity);
     assert_eq!(first.key().unwrap(), reused.key().unwrap());
-    assert!(explain(&[&first, &reused], Some(&source(SourceState::Partial))).is_err());
+    assert!(
+        explain(
+            &[&first, &reused],
+            Some(&source(SourceState::Partial)),
+            crate::test_access(&culprit_core::engine_ids::MSSQL)
+        )
+        .is_err()
+    );
 }
 
 #[test]
 fn empty_unknown_and_unavailable_reads_remain_distinct_from_absent_tempdb_work() {
-    let empty = explain(&[], Some(&source(SourceState::Empty))).unwrap();
+    let empty =
+        explain(&[], Some(&source(SourceState::Empty)), crate::test_access(&culprit_core::engine_ids::MSSQL)).unwrap();
     assert!(empty.summary.contains("bounded read"));
-    let unavailable = explain(&[], Some(&source(SourceState::Unavailable))).unwrap();
+    let unavailable =
+        explain(&[], Some(&source(SourceState::Unavailable)), crate::test_access(&culprit_core::engine_ids::MSSQL))
+            .unwrap();
     assert_eq!(unavailable.source_state, Some(SourceState::Unavailable));
     assert!(unavailable.limitations.iter().any(|text| text.contains("does not establish absent")));
-    let unknown = explain(&[], None).unwrap();
+    let unknown = explain(&[], None, crate::test_access(&culprit_core::engine_ids::MSSQL)).unwrap();
     assert!(unknown.limitations.iter().any(|text| text.contains("coverage was not established")));
-    assert!(explain(&[], Some(&source(SourceState::Collected))).is_err());
+    assert!(
+        explain(&[], Some(&source(SourceState::Collected)), crate::test_access(&culprit_core::engine_ids::MSSQL))
+            .is_err()
+    );
 }
 
 #[test]
 fn duplicate_identity_conflicting_source_or_invalid_native_counter_is_rejected() {
     let row = observation();
-    assert!(explain(&[&row, &row], Some(&source(SourceState::Partial))).is_err());
-    assert!(explain(&[&row], Some(&source(SourceState::Unavailable))).is_err());
+    assert!(
+        explain(
+            &[&row, &row],
+            Some(&source(SourceState::Partial)),
+            crate::test_access(&culprit_core::engine_ids::MSSQL)
+        )
+        .is_err()
+    );
+    assert!(
+        explain(&[&row], Some(&source(SourceState::Unavailable)), crate::test_access(&culprit_core::engine_ids::MSSQL))
+            .is_err()
+    );
     let mut wrong = row.clone();
     wrong.source = "other-source".into();
-    assert!(explain(&[&wrong], Some(&source(SourceState::Collected))).is_err());
+    assert!(
+        explain(&[&wrong], Some(&source(SourceState::Collected)), crate::test_access(&culprit_core::engine_ids::MSSQL))
+            .is_err()
+    );
     for invalid in ["-1", "1.5", "18446744073709551616", "NaN"] {
         let mut wrong = row.clone();
         wrong.internal_allocated_pages = Some(invalid.into());
-        assert!(explain(&[&wrong], Some(&source(SourceState::Partial))).is_err());
+        assert!(
+            explain(
+                &[&wrong],
+                Some(&source(SourceState::Partial)),
+                crate::test_access(&culprit_core::engine_ids::MSSQL)
+            )
+            .is_err()
+        );
     }
 }

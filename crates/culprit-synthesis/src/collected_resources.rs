@@ -1,8 +1,8 @@
 //! Authenticated resource observations need neither a live provider nor invented query ownership.
 use crate::remap_integrity;
 use culprit_core::{
-    Engine, Result, SourceOutcome, SourceState, collected_resource_analysis::CollectedRetainedFailureAnalysis,
-    locate_error, operations::MemoryFailureSnapshot, telemetry::*,
+    Result, SourceOutcome, SourceState, collected_resource_analysis::CollectedRetainedFailureAnalysis, locate_error,
+    operations::MemoryFailureSnapshot, telemetry::*,
 };
 use culprit_evidence::analytical::evidence::{EvidenceCapture, EvidenceFamily};
 mod incident_history;
@@ -18,9 +18,11 @@ mod activity;
 mod blocking;
 pub mod references;
 pub use backup_history::backup_history;
-pub use blocking::{blocking, blocking_in};
+pub use blocking::blocking_in;
 pub use cache_entry_memory::cache_entry_memory;
-pub use cached_plans::{cached_plans, cached_plans_in, explain_cached_plan_original, explain_cached_plan_original_in};
+#[cfg(any(test, feature = "test-support"))]
+pub use cached_plans::{cached_plans, explain_cached_plan_original};
+pub use cached_plans::{cached_plans_in, explain_cached_plan_original_in};
 pub use change_feed::change_feed;
 pub use columnstore_rowgroups::columnstore_rowgroups;
 pub use full_text_populations::full_text_populations;
@@ -38,7 +40,7 @@ pub use cdc::cdc;
 pub use cleanup::cleanup;
 pub use completed_spills::completed_spills;
 pub use instance_resources::{instance_resources, process_cpu_interval};
-pub use mssql::compilation::{compilation, compilation_in};
+pub use mssql::compilation::compilation_in;
 use mssql::compiler_admission;
 use mssql::completed_spills;
 use mssql::database_properties;
@@ -51,7 +53,7 @@ pub use suspect_pages::suspect_pages;
 pub use table_full_text::table_full_text;
 pub use table_temporal::table_temporal;
 mod memory_clerks;
-pub use database_properties::{database_properties, database_properties_in};
+pub use database_properties::database_properties_in;
 pub use memory_clerks::memory_clerks;
 use mssql::tempdb_metadata_memory;
 pub use tempdb_metadata_memory::tempdb_metadata_memory;
@@ -60,15 +62,15 @@ pub use compiler_admission::compiler_admission;
 pub use counter_ratios::counter_ratios;
 use mssql::performance_counters;
 pub use mssql::wait_counters::{wait_counters, wait_counters_in};
-pub use performance_counters::{performance_counters, performance_counters_in};
+pub use performance_counters::performance_counters_in;
 mod maintenance_progress;
 pub use maintenance_progress::maintenance_progress;
 mod maintenance_blocking;
-pub use maintenance_blocking::{maintenance_blocking, maintenance_blocking_in};
+pub use maintenance_blocking::maintenance_blocking_in;
 mod current_request_work;
 pub use current_request_work::current_request_work;
 pub mod jobs;
-pub use jobs::{jobs, jobs_in};
+pub use jobs::jobs_in;
 mod replication;
 use mssql::configured_log_rates;
 pub use replication::explain_read as explain_replication_read;
@@ -83,8 +85,8 @@ pub use maintenance::maintenance;
 use mssql::page_waits;
 use mssql::request_memory;
 use mysql::session_memory;
-pub use page_waits::{page_waits, page_waits_in};
-pub use request_memory::{request_memory, request_memory_in};
+pub use page_waits::page_waits_in;
+pub use request_memory::request_memory_in;
 pub use session_memory::{session_memory, session_memory_in};
 pub mod page_server_reads;
 pub use page_server_reads::page_server_reads;
@@ -103,7 +105,7 @@ use mssql::task_space;
 pub use mysql::runtime_distributions::runtime_distributions;
 pub use statement_grants::statement_grants;
 pub use statement_work::statement_work_in;
-pub use task_space::{task_space, task_space_in};
+pub use task_space::task_space_in;
 
 pub use mssql::memory_failures::{memory_failures, memory_failures_from_original, memory_failures_in};
 fn native_failures_target(
@@ -118,7 +120,7 @@ fn native_failures_target(
     let resource = match &source.target {
         CollectionTarget::Shared(resource) if resource.kind == SharedResourceKind::Instance => Some(resource.clone()),
         CollectionTarget::Database(database)
-            if database.engine == Engine::Mssql && source.source == MSSQL_DATABASE_EVENTS_SOURCE =>
+            if database.engine == culprit_core::engine_ids::MSSQL && source.source == MSSQL_DATABASE_EVENTS_SOURCE =>
         {
             None
         }

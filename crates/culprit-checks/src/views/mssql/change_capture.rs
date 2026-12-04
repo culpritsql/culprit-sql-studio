@@ -15,7 +15,7 @@ pub(super) fn qualify<'a>(
     let header = source.observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
     let fallback = NativeReadContext::from_snapshot(source)?;
     if !family.valid_header(header)
-        || source.target.engine() != culprit_core::Engine::Mssql
+        || source.target.engine() != culprit_core::engine_ids::MSSQL
         || !fallback.has_qualified_local_owner()
         || source.continuity != SourceContinuity::Unverified
     {
@@ -57,12 +57,12 @@ fn invalid() -> culprit_core::Error {
 
 #[cfg(test)]
 pub(super) fn test_context() -> NativeReadContext {
-    use culprit_core::{DatabaseIdentity, Engine};
+    use culprit_core::DatabaseIdentity;
     NativeReadContext {
-        target: DatabaseIdentity::server(Engine::Mssql, "db", "original.invalid", 1433, None).into(),
+        target: DatabaseIdentity::server(culprit_core::engine_ids::MSSQL, "db", "original.invalid", 1433, None).into(),
         partition: SourcePartition::InstanceLocal {
             member: Some(SharedResourceIdentity {
-                engine: Engine::Mssql,
+                engine: culprit_core::engine_ids::MSSQL,
                 kind: SharedResourceKind::Instance,
                 namespace: NativeIdentity::new("machine"),
                 native: NativeIdentity::new("member"),

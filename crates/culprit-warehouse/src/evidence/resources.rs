@@ -180,7 +180,7 @@ fn project(
             namespace_id: namespace_id.into(),
             database: IncidentDatabaseSelector::from_route(database)?,
         },
-        engine: database.engine,
+        engine: database.engine.clone(),
         database_name: database.database.clone(),
         connection_alias: None,
         source_name: source.source.clone(),

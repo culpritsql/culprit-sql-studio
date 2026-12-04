@@ -2,10 +2,10 @@
 use super::*;
 
 pub fn managed_instance_resource_evidence() -> (CollectionDescription, Vec<TelemetryRecord>) {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let available = MssqlCatalogAvailability::Available;
     let owner = SharedResourceIdentity {
-        engine: culprit_core::Engine::Mssql,
+        engine: culprit_core::engine_ids::MSSQL,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("private-current-machine"),
         native: NativeIdentity::new("private-current-instance"),
@@ -121,7 +121,7 @@ impl ManagedInstanceResourceCase {
 pub fn managed_instance_resource_case(
     case: ManagedInstanceResourceCase,
 ) -> (CollectionDescription, Vec<TelemetryRecord>) {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let (mut source, mut rows) = managed_instance_resource_evidence();
     let SourceObservation::SampleHistory {
         scope:

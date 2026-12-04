@@ -2,7 +2,7 @@ use super::*;
 
 fn instance() -> SharedResourceIdentity {
     SharedResourceIdentity {
-        engine: Engine::Mssql,
+        engine: culprit_core::engine_ids::MSSQL,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("private-diagnostic-instance-namespace"),
         native: NativeIdentity::new("private-diagnostic-instance-member"),
@@ -21,7 +21,7 @@ fn native_original() -> (CollectionDescription, ActivityObservation) {
 
 #[test]
 fn shared_diagnostic_parent_declares_one_exact_instance_frame_without_database_ownership_or_full_coverage() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let (source, actor) = native_original();
     let frame = source.observation.activity().unwrap();
     assert!(source.has_qualified_instance_activity());
@@ -42,7 +42,7 @@ fn shared_diagnostic_parent_declares_one_exact_instance_frame_without_database_o
 
 #[test]
 fn missing_foreign_changed_epoch_role_and_database_row_cannot_borrow_the_instance_header() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let (source, actor) = native_original();
     let mut variants = Vec::new();
     let mut missing = source.clone();
@@ -91,7 +91,7 @@ fn missing_foreign_changed_epoch_role_and_database_row_cannot_borrow_the_instanc
 
 #[test]
 fn database_file_shared_and_independent_epoch_privacy_captures_stay_canonical() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let cases = diagnostic_evidence_cases();
     assert_eq!(cases.len(), 4);
     for (source, records) in cases {

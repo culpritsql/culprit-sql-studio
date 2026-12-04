@@ -1,6 +1,6 @@
 use super::*;
 use crate::support::tests::sample;
-use culprit_core::Engine;
+
 use culprit_core::{
     DistributionPopulation, RuntimeDistribution, RuntimeDistributionOrigin, RuntimeDuration, RuntimeHistogramBucket,
     RuntimeQuantile, Spread,
@@ -24,7 +24,7 @@ fn query() -> QueryStat {
     query
 }
 fn snapshot(query: QueryStat) -> Snapshot {
-    let mut snapshot = crate::waits::snapshot_with(Engine::Mssql);
+    let mut snapshot = crate::waits::snapshot_with(culprit_core::engine_ids::MSSQL);
     let workload = snapshot.workload.as_mut().unwrap();
     workload.total_time_ms = query.total_time_ms;
     workload.queries = vec![query];
@@ -34,7 +34,7 @@ fn observation(query: QueryStat) -> Finding {
     let snapshot = snapshot(query);
     let mut findings = {
         let snapshot: &culprit_core::Snapshot = &snapshot;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
             &ParameterSensitiveCheck,
@@ -274,13 +274,13 @@ fn recorded_compilation_context_preserves_null_values_without_pretending_they_we
 
 #[test]
 fn the_same_typed_distribution_remains_an_observation_on_every_engine() {
-    for engine in culprit_core::builtin_roster().engines().map(culprit_core::ResolvedEngine::id) {
+    for engine in culprit_portable_roster::builtin_roster().engines().map(|owner| owner.id()) {
         let mut snapshot = snapshot(histogram());
-        snapshot.server.engine = engine;
+        snapshot.server.engine = engine.clone();
         snapshot.pressure.get_or_insert_default().uptime_hours = Some(0.5);
         let findings = {
             let snapshot: &culprit_core::Snapshot = &snapshot;
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             culprit_core::Check::run_in(
                 &ParameterSensitiveCheck,

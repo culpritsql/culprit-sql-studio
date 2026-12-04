@@ -16,15 +16,18 @@ pub(crate) fn primary_source(fact: &EngineFact) -> Option<&'static str> {
 
 /// Ordinary scans may display independent native positives under unknown identity only with an explicit limit.
 /// A known namespace conflict cannot borrow the scan's database; archive explanation remains source-owned.
-pub fn explain_snapshot(snapshot: &culprit_core::Snapshot) -> Result<Option<JobsReport>> {
+pub fn explain_snapshot(
+    snapshot: &culprit_core::Snapshot,
+    engine: culprit_core::EngineAccess,
+) -> Result<Option<JobsReport>> {
     let Some(read) = snapshot.jobs_fact() else {
         return Ok(None);
     };
     let desc = executions::descriptor(read).ok_or_else(|| locate_error!(invalid()))?;
     match desc.context.target.snapshot_namespace_comparison(snapshot) {
-        culprit_core::Comparison::Compatible => explain(read).map(Some),
+        culprit_core::Comparison::Compatible => explain(read, engine).map(Some),
         culprit_core::Comparison::Incompatible(culprit_core::ComparisonReason::UnknownIdentity) => {
-            explain(read).map(|mut report| {
+            explain(read, engine).map(|mut report| {
                 report.limitations.push(t!("view.observations.limit.namespace"));
                 Some(report)
             })
@@ -33,16 +36,20 @@ pub fn explain_snapshot(snapshot: &culprit_core::Snapshot) -> Result<Option<Jobs
     }
 }
 
-pub fn explain(fact: &EngineFact) -> Result<JobsReport> {
-    explain_bounded(fact, MAX_JOB_EXECUTION_ENTRIES)
+pub fn explain(fact: &EngineFact, engine: culprit_core::EngineAccess) -> Result<JobsReport> {
+    explain_bounded(fact, MAX_JOB_EXECUTION_ENTRIES, engine)
 }
-pub fn explain_bounded(fact: &EngineFact, max_entries: usize) -> Result<JobsReport> {
+pub fn explain_bounded(
+    fact: &EngineFact,
+    max_entries: usize,
+    engine: culprit_core::EngineAccess,
+) -> Result<JobsReport> {
     if !fact.is_valid_jobs_read() {
         return Err(locate_error!(Error::invalid(t!("view.jobs.invalid"))));
     }
     let executions = executions::project(fact, max_entries)?;
     let mut report = crate::views::mysql::event_jobs::try_explain(fact, max_entries, &executions)
-        .or_else(|| crate::views::postgres::timescale_jobs::try_explain(fact, max_entries, &executions))
+        .or_else(|| crate::views::postgres::timescale_jobs::try_explain(fact, max_entries, &executions, engine))
         .or_else(|| crate::views::mssql::agent_jobs::try_explain(fact, max_entries, &executions))
         .ok_or_else(|| locate_error!(invalid()))??;
     report.limitations.push(t!("view.jobs.execution.limit.records"));

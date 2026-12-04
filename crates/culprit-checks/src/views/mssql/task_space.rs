@@ -7,7 +7,11 @@ use culprit_core::{
 use std::collections::BTreeSet;
 mod request_context;
 
-pub fn explain(observations: &[&TaskSpaceObservation], source: Option<&SourceOutcome>) -> Result<TaskSpaceReport> {
+pub fn explain(
+    observations: &[&TaskSpaceObservation],
+    source: Option<&SourceOutcome>,
+    engine: culprit_core::EngineAccess,
+) -> Result<TaskSpaceReport> {
     let expected =
         source.map(|source| source.source.as_str()).or_else(|| observations.first().map(|row| row.source.as_str()));
     let inconsistent = source.is_some_and(|source| {
@@ -39,7 +43,7 @@ pub fn explain(observations: &[&TaskSpaceObservation], source: Option<&SourceOut
                 observation_key: key,
                 task: row.task.clone(),
                 activity,
-                current_request: request_context::qualified(row, &refused),
+                current_request: request_context::qualified(row, &refused, engine.grammar()),
                 title: t!(
                     "view.task_space.entry.title",
                     session = row.task.session_id.as_str(),
