@@ -267,43 +267,6 @@ impl CollectionSelection {
     }
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-pub enum TelemetrySemantics {
-    Interval,
-    Sample,
-    /// Native events need a source position; polling samples cannot establish event completeness.
-    Event,
-    /// Running totals require reset/epoch evidence before calculating a delta.
-    CumulativeCounter,
-    Definition,
-    Checkpoint,
-    /// Collector control observation; no native database availability, execution or counter semantics.
-    Control,
-    /// Persisted interpretation of exact original inputs, separate from native events or samples.
-    Derived,
-}
-impl TelemetryStream {
-    pub fn semantics(self) -> TelemetrySemantics {
-        match self {
-            Self::QueryRuntime | Self::QueryWaits => TelemetrySemantics::Interval,
-            Self::ResourceSamples => TelemetrySemantics::Sample,
-            Self::QueryDefinitions | Self::PlanDefinitions | Self::ObjectDefinitions => TelemetrySemantics::Definition,
-            Self::ActivityObservations => TelemetrySemantics::Sample,
-            Self::DeadlockEvents => TelemetrySemantics::Event,
-            Self::DiagnosticCheckpoints => TelemetrySemantics::Checkpoint,
-            Self::OperationalSamples => TelemetrySemantics::Sample,
-            Self::WaitCounterSamples => TelemetrySemantics::CumulativeCounter,
-            Self::ReplicationSamples => TelemetrySemantics::Sample,
-            Self::SettingObservations => TelemetrySemantics::Sample,
-            Self::TuningObservations => TelemetrySemantics::Sample,
-            Self::DerivedIncidents | Self::DerivedFindings | Self::DerivedChanges => TelemetrySemantics::Derived,
-            Self::CollectorConnections => TelemetrySemantics::Control,
-        }
-    }
-}
-
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 #[ts(export)]

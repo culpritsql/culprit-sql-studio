@@ -305,65 +305,8 @@ mod paging_tests {
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct StateSourceCoverage {
-    pub source: String,
-    pub state: SourceState,
-    pub records: u32,
-    pub complete_scope: bool,
-    pub error_code: Option<ErrorCode>,
-    pub stopped: Option<CollectionStop>,
-}
-impl StateSourceCoverage {
-    pub fn collected(source: String, records: u32) -> Self {
-        Self::observed(source, records, true)
-    }
-    pub fn observed(source: String, records: u32, complete_scope: bool) -> Self {
-        Self {
-            source,
-            state: if !complete_scope {
-                SourceState::Partial
-            } else if records == 0 {
-                SourceState::Empty
-            } else {
-                SourceState::Collected
-            },
-            records,
-            complete_scope,
-            error_code: None,
-            stopped: None,
-        }
-    }
-    pub fn unavailable(source: String, error_code: ErrorCode, stopped: Option<CollectionStop>) -> Self {
-        Self {
-            source,
-            state: SourceState::Unavailable,
-            records: 0,
-            complete_scope: false,
-            error_code: Some(error_code),
-            stopped,
-        }
-    }
-    pub fn not_applicable(source: String) -> Self {
-        Self {
-            source,
-            state: SourceState::NotApplicable,
-            records: 0,
-            complete_scope: false,
-            error_code: None,
-            stopped: None,
-        }
-    }
-    pub(crate) fn is_valid(&self) -> bool {
-        let observed = match self.state {
-            SourceState::Collected => self.records > 0 && self.complete_scope,
-            SourceState::Empty => self.records == 0 && self.complete_scope,
-            SourceState::Partial => !self.complete_scope,
-            SourceState::Unavailable | SourceState::NotApplicable => self.records == 0 && !self.complete_scope,
-        };
-        valid_key(&self.source) && observed && self.records <= 100_000
-    }
-}
+pub use culprit_model::coverage::StateSourceCoverage;
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
 #[derive(crate::EngineOwners)]

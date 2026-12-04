@@ -6,8 +6,17 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 pub use crate::derived_diagnosis::*;
+// Concrete legacy read types remain below their existing names in this module.
 pub use crate::observation::{Observation, ObservationBody, ObservationWindow, SourceId};
 use crate::{DatabaseIdentity, Error, ErrorCode, Result, t};
+pub use culprit_model::time::{SourceContinuity, TelemetryInterval};
+pub use culprit_protocol as protocol;
+pub use culprit_protocol::{
+    CapturedRead, CapturedReadFields, CollectionBudget, CollectionDescriptionFields, CollectionReadFields,
+    CollectionRequestFields, DatasetFields, EngineTypes, MAX_CURSOR_BYTES, MAX_HISTORY_WINDOW_SECONDS,
+    ObservationFrame, Sample, SelectionFields, SettledSession, SourceCompletionFields, SourceShutdown,
+    TelemetrySemantics, TelemetryStream, confirm_shutdown,
+};
 pub(crate) use storage::{storage_name, storage_time};
 
 mod primitives;
@@ -178,80 +187,6 @@ pub use tuning::*;
 pub use wait_semantics::*;
 pub use yugabyte::*;
 
-pub const MAX_CURSOR_BYTES: usize = 16 * 1024;
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct CollectionBudget {
-    pub page_rows: u32,
-    pub max_snapshot_rows: u32,
-    pub page_bytes: u32,
-    pub total_bytes: u32,
-    pub max_sql_bytes: u32,
-    pub max_plan_bytes: u32,
-    pub max_pages: u32,
-    pub max_queries: u32,
-    pub statement_timeout_ms: u32,
-    pub total_timeout_ms: u32,
-}
-
-impl Default for CollectionBudget {
-    fn default() -> Self {
-        Self {
-            page_rows: 500,
-            max_snapshot_rows: 500,
-            page_bytes: 4 * 1024 * 1024,
-            total_bytes: 64 * 1024 * 1024,
-            max_sql_bytes: 256 * 1024,
-            max_plan_bytes: 2 * 1024 * 1024,
-            max_pages: 32,
-            max_queries: 128,
-            statement_timeout_ms: 5_000,
-            total_timeout_ms: 60_000,
-        }
-    }
-}
-
-impl CollectionBudget {
-    /// The validated protocol ceiling, not a suggested collection profile or a production cost qualification.
-    /// Provider-owned limits clamp this envelope; an actual read still intersects its caller's budget.
-    pub const fn upper_limits() -> Self {
-        Self {
-            page_rows: 10_000,
-            max_snapshot_rows: 100_000,
-            page_bytes: 8 * 1024 * 1024,
-            total_bytes: 1024 * 1024 * 1024,
-            max_sql_bytes: 4 * 1024 * 1024,
-            max_plan_bytes: 4 * 1024 * 1024,
-            max_pages: 10_000,
-            max_queries: 100_000,
-            statement_timeout_ms: 60_000,
-            total_timeout_ms: 900_000,
-        }
-    }
-    pub fn validate(&self) -> Result<()> {
-        let upper = Self::upper_limits();
-        if !(1..=upper.max_snapshot_rows).contains(&self.max_snapshot_rows)
-            || !(1..=upper.page_rows).contains(&self.page_rows)
-            || !(1024..=upper.page_bytes).contains(&self.page_bytes)
-            || self.total_bytes < self.page_bytes
-            || self.total_bytes > upper.total_bytes
-            || !(1024..=upper.max_sql_bytes).contains(&self.max_sql_bytes)
-            || !(1024..=upper.max_plan_bytes).contains(&self.max_plan_bytes)
-            || !(1..=upper.max_pages).contains(&self.max_pages)
-            || !(1..=upper.max_queries).contains(&self.max_queries)
-            || !(1..=upper.statement_timeout_ms).contains(&self.statement_timeout_ms)
-            || self.total_timeout_ms < self.statement_timeout_ms
-            || self.total_timeout_ms > upper.total_timeout_ms
-        {
-            return Err(Error::invalid(t!("collection.invalid_budget")));
-        }
-        Ok(())
-    }
-}
-
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
 pub struct CollectionRequest {
@@ -410,7 +345,6 @@ impl CollectionRequest {
     }
 }
 
-pub const MAX_HISTORY_WINDOW_SECONDS: u32 = 86_400;
 fn history_bounds(from: &str, until: &str) -> Result<(DateTime<Utc>, DateTime<Utc>)> {
     bounded_history_bounds(from, until, MAX_HISTORY_WINDOW_SECONDS, || {
         Error::invalid(t!("collection.invalid_interval"))
@@ -438,96 +372,6 @@ fn bounded_history_bounds(
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum TelemetryStream {
-    QueryRuntime,
-    QueryWaits,
-    QueryDefinitions,
-    PlanDefinitions,
-    ResourceSamples,
-    ActivityObservations,
-    DiagnosticCheckpoints,
-    DeadlockEvents,
-    OperationalSamples,
-    WaitCounterSamples,
-    ReplicationSamples,
-    SettingObservations,
-    TuningObservations,
-    ObjectDefinitions,
-    DerivedIncidents,
-    DerivedFindings,
-    DerivedChanges,
-    CollectorConnections,
-}
-
-impl TelemetryStream {
-    /// Checkpoints travel through exact private recovery; warehouse publication contains analytical records.
-    pub fn delivery_required(self) -> bool {
-        self != Self::DiagnosticCheckpoints
-    }
-
-    pub const ALL: [Self; 18] = [
-        Self::QueryRuntime,
-        Self::QueryWaits,
-        Self::QueryDefinitions,
-        Self::PlanDefinitions,
-        Self::ResourceSamples,
-        Self::ActivityObservations,
-        Self::DiagnosticCheckpoints,
-        Self::DeadlockEvents,
-        Self::OperationalSamples,
-        Self::WaitCounterSamples,
-        Self::ReplicationSamples,
-        Self::SettingObservations,
-        Self::TuningObservations,
-        Self::ObjectDefinitions,
-        Self::DerivedIncidents,
-        Self::DerivedFindings,
-        Self::DerivedChanges,
-        Self::CollectorConnections,
-    ];
-
-    pub fn file_name(self) -> &'static str {
-        match self {
-            Self::QueryRuntime => "runtime.ndjson",
-            Self::QueryWaits => "waits.ndjson",
-            Self::QueryDefinitions => "queries.ndjson",
-            Self::PlanDefinitions => "plans.ndjson",
-            Self::ResourceSamples => "resources.ndjson",
-            Self::ActivityObservations => "activity.ndjson",
-            Self::DiagnosticCheckpoints => "diagnostic-state.ndjson",
-            Self::DeadlockEvents => "deadlocks.ndjson",
-            Self::OperationalSamples => "operations.ndjson",
-            Self::WaitCounterSamples => "wait-counters.ndjson",
-            Self::ReplicationSamples => "replication.ndjson",
-            Self::SettingObservations => "settings.ndjson",
-            Self::TuningObservations => "tuning.ndjson",
-            Self::ObjectDefinitions => "objects.ndjson",
-            Self::DerivedIncidents => "derived-incidents.ndjson",
-            Self::DerivedFindings => "derived-findings.ndjson",
-            Self::DerivedChanges => "derived-changes.ndjson",
-            Self::CollectorConnections => "collector-connections.ndjson",
-        }
-    }
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct TelemetryInterval {
-    pub native_id: String,
-    pub from: String,
-    pub until: String,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum SourceContinuity {
-    Unverified,
-}
-
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "stream", content = "data", rename_all = "kebab-case")]
 #[ts(export)]
@@ -773,13 +617,6 @@ impl TelemetryRecord {
 pub enum CollectionRead {
     Page { records: Vec<TelemetryRecord>, next_cursor: Option<String> },
     Stopped(CollectionStop),
-}
-
-#[must_use = "SourceShutdown must be verified before returning provisional database evidence"]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SourceShutdown {
-    Quiescent,
-    Unconfirmed,
 }
 
 fn unscoped_operational_row_fits(row: &crate::Observation, source: &CollectionDescription) -> Result<bool> {

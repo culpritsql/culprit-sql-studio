@@ -1,0 +1,92 @@
+use culprit_model::{Error, Result, t};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub struct CollectionBudget {
+    pub page_rows: u32,
+    pub max_snapshot_rows: u32,
+    pub page_bytes: u32,
+    pub total_bytes: u32,
+    pub max_sql_bytes: u32,
+    pub max_plan_bytes: u32,
+    pub max_pages: u32,
+    pub max_queries: u32,
+    pub statement_timeout_ms: u32,
+    pub total_timeout_ms: u32,
+}
+
+impl Default for CollectionBudget {
+    fn default() -> Self {
+        Self {
+            page_rows: 500,
+            max_snapshot_rows: 500,
+            page_bytes: 4 * 1024 * 1024,
+            total_bytes: 64 * 1024 * 1024,
+            max_sql_bytes: 256 * 1024,
+            max_plan_bytes: 2 * 1024 * 1024,
+            max_pages: 32,
+            max_queries: 128,
+            statement_timeout_ms: 5_000,
+            total_timeout_ms: 60_000,
+        }
+    }
+}
+
+impl CollectionBudget {
+    /// The validated protocol ceiling, not a suggested collection profile or a production cost qualification.
+    /// Provider-owned limits clamp this envelope; an actual read still intersects its caller's budget.
+    pub const fn upper_limits() -> Self {
+        Self {
+            page_rows: 10_000,
+            max_snapshot_rows: 100_000,
+            page_bytes: 8 * 1024 * 1024,
+            total_bytes: 1024 * 1024 * 1024,
+            max_sql_bytes: 4 * 1024 * 1024,
+            max_plan_bytes: 4 * 1024 * 1024,
+            max_pages: 10_000,
+            max_queries: 100_000,
+            statement_timeout_ms: 60_000,
+            total_timeout_ms: 900_000,
+        }
+    }
+    pub fn validate(&self) -> Result<()> {
+        let upper = Self::upper_limits();
+        if !(1..=upper.max_snapshot_rows).contains(&self.max_snapshot_rows)
+            || !(1..=upper.page_rows).contains(&self.page_rows)
+            || !(1024..=upper.page_bytes).contains(&self.page_bytes)
+            || self.total_bytes < self.page_bytes
+            || self.total_bytes > upper.total_bytes
+            || !(1024..=upper.max_sql_bytes).contains(&self.max_sql_bytes)
+            || !(1024..=upper.max_plan_bytes).contains(&self.max_plan_bytes)
+            || !(1..=upper.max_pages).contains(&self.max_pages)
+            || !(1..=upper.max_queries).contains(&self.max_queries)
+            || !(1..=upper.statement_timeout_ms).contains(&self.statement_timeout_ms)
+            || self.total_timeout_ms < self.statement_timeout_ms
+            || self.total_timeout_ms > upper.total_timeout_ms
+        {
+            return Err(Error::invalid(t!("collection.invalid_budget")));
+        }
+        Ok(())
+    }
+}
+impl CollectionBudget {
+    /// Native profile envelopes and caller limits both apply; intersect every independently enforced dimension.
+    pub fn intersection(&self, other: &Self) -> Self {
+        Self {
+            page_rows: self.page_rows.min(other.page_rows),
+            max_snapshot_rows: self.max_snapshot_rows.min(other.max_snapshot_rows),
+            page_bytes: self.page_bytes.min(other.page_bytes),
+            total_bytes: self.total_bytes.min(other.total_bytes),
+            max_sql_bytes: self.max_sql_bytes.min(other.max_sql_bytes),
+            max_plan_bytes: self.max_plan_bytes.min(other.max_plan_bytes),
+            max_pages: self.max_pages.min(other.max_pages),
+            max_queries: self.max_queries.min(other.max_queries),
+            statement_timeout_ms: self.statement_timeout_ms.min(other.statement_timeout_ms),
+            total_timeout_ms: self.total_timeout_ms.min(other.total_timeout_ms),
+        }
+    }
+}
