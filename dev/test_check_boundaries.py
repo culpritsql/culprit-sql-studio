@@ -11,7 +11,7 @@ from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
-from generated_bindings import CORE_PLAN, MODEL, ROSTER, staged_bindings
+from generated_bindings import MODEL, NATIVE_PLAN, PLANS, ROSTER, staged_bindings
 
 from test_signature_probes import SignatureProbeTests  # Run external signature probes in the standing gate.
 
@@ -273,43 +273,33 @@ class GeneratedBindingsTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             reference = root / "reference"
-            stages = {owner: root / owner for owner in ("core", "model", "roster")}
+            stages = {owner: root / owner for owner in ("core", "model", "plans", "roster", *NATIVE_PLAN)}
             for path in (reference, *stages.values()):
                 path.mkdir()
-            groups = {"core": {"source-ids.json"} | CORE_PLAN, "model": MODEL, "roster": ROSTER}
+            groups = {"core": {"source-ids.json"}, "model": MODEL, "plans": PLANS, "roster": ROSTER, **NATIVE_PLAN}
             for owner, names in groups.items():
                 for name in names:
                     (reference / name).write_text(owner)
                     (stages[owner] / name).write_text(owner)
             (stages["core"] / "Engine.ts").write_text("recursive shadow")
-            (stages["core"] / "Plan.ts").write_text("recursive shadow")
             (stages["core"] / "ServerInfo.ts").write_text("recursive shadow")
             assembled = staged_bindings(reference, stages)
             self.assertEqual(assembled, {path.name: path.read_bytes() for path in reference.iterdir()})
+            (stages["core"] / "PortablePlan.ts").write_text("recursive shadow")
+            (stages["core"] / "MssqlPlanFacts.ts").write_text("recursive shadow")
+            self.assertEqual(staged_bindings(reference, stages)["PortablePlan.ts"], b"model")
+            self.assertEqual(staged_bindings(reference, stages)["MssqlPlanFacts.ts"], b"mssql")
+            (stages["yugabyte"] / "MssqlPlanFacts.ts").write_text("foreign output")
+            with self.assertRaisesRegex(ValueError, "yugabyte: unexpected bindings: MssqlPlanFacts.ts"):
+                staged_bindings(reference, stages)
+            (stages["yugabyte"] / "MssqlPlanFacts.ts").unlink()
             (stages["roster"] / "Engine.ts").unlink()
             with self.assertRaisesRegex(ValueError, "roster: missing owned bindings: Engine.ts"):
                 staged_bindings(reference, stages)
             (stages["roster"] / "Engine.ts").write_text("canonical")
-            (reference / "AnyNativePlan.ts").unlink()
-            self.assertEqual(staged_bindings(reference, stages)["AnyNativePlan.ts"], b"roster")
             (stages["model"] / "Engine.ts").write_text("unowned output")
             with self.assertRaisesRegex(ValueError, "model: unexpected bindings: Engine.ts"):
                 staged_bindings(reference, stages)
-
-
-    def test_plan_companion_arms_are_checked_against_the_manifest(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            path = root / "crates/culprit-core/src/plan/native.rs"
-            source = (BOUNDARIES.ROOT / path.relative_to(root)).read_text()
-            path.parent.mkdir(parents=True)
-            path.write_text(source)
-            BOUNDARIES.verify_plan_companion_schema(root, BOUNDARIES.BUILTIN_MANIFEST)
-            for broken in (source.replace("Mssql(MssqlPlanFacts)", "Sqlite(MssqlPlanFacts)"),
-                           source.replace("Mssql(MssqlPlanFacts)", "Mssql(ClickHousePlanFacts)")):
-                path.write_text(broken)
-                with self.assertRaisesRegex(RuntimeError, "arms must match engines.toml"):
-                    BOUNDARIES.verify_plan_companion_schema(root, BOUNDARIES.BUILTIN_MANIFEST)
 
 
 class BrowserWorkflowInputTests(unittest.TestCase):
@@ -370,7 +360,7 @@ class BrowserWorkflowInputTests(unittest.TestCase):
 
     def test_relocated_packaged_stack_policy_is_read_and_required_in_both_filters(self):
         spec = self.root / "dev/browser-inputs.toml"
-        old = "crates/culprit-core/src/plan/decode_stack_mib.txt"
+        old = "crates/culprit-model/src/plan/decode_stack_mib.txt"
         moved = "policy/decoder-stack.txt"
         self.write(old, "9")
         (self.root / moved).parent.mkdir()
@@ -661,6 +651,8 @@ class DependencyBoundaryTests(unittest.TestCase):
                 patch.object(BOUNDARIES, "verify_browser_filters") as filters, \
                 patch.object(BOUNDARIES, "verify_browser_catalog_sources") as catalogs, \
                 patch.object(BOUNDARIES, "verify_portable_owner_dependencies") as portable_owners, \
+                patch.object(BOUNDARIES, "verify_plan_manifests") as plan_manifests, \
+                patch.object(BOUNDARIES, "verify_narrow_browser_plan_surface") as narrow_surface, \
                 patch.object(BOUNDARIES, "tree_output", return_value=[]), \
                 patch.object(BOUNDARIES.subprocess, "run") as run, redirect_stdout(StringIO()):
             BOUNDARIES.main()
@@ -668,6 +660,10 @@ class DependencyBoundaryTests(unittest.TestCase):
         owner_derive.assert_called_once_with()
         catalogs.assert_called_once_with()
         portable_owners.assert_called_once_with()
+        plan_manifests.assert_called_once_with()
+        narrow_surface.assert_called_once_with()
+        for package in BOUNDARIES.PLAN_DIRECT:
+            self.assertIn((package, BOUNDARIES.ALL_FEATURES), calls)
         read_features.assert_any_call("culprit-app")
         for package in BOUNDARIES.STORES | BOUNDARIES.RECOVERY:
             self.assertIn((package, None), calls)
@@ -717,7 +713,7 @@ class DependencyBoundaryTests(unittest.TestCase):
                                           target=BOUNDARIES.WASM_TARGET, allowed_workspace=allowed)
 
     def test_standalone_wasm_refuses_catalog_feature_unification(self):
-        for package in ["culprit-core", "culprit-model", "culprit-plans", "culprit-wasm"]:
+        for package in ["culprit-model", "culprit-plans", "culprit-wasm", BOUNDARIES.ROSTER_PACKAGE]:
             for enabled in ["default,locales", "default,locales\n", "default, locales \n"]:
                 reply = [f"culprit-wasm v0.5.6|\n", f"{package} v0.5.6|{enabled}"]
                 with self.subTest(package=package, enabled=enabled), patch.object(BOUNDARIES, "tree_output", return_value=reply):
@@ -747,6 +743,83 @@ class DependencyBoundaryTests(unittest.TestCase):
                 (root / "dev/build-wasm.py").write_text(actual.replace(previous, replacement, 1))
                 with self.assertRaisesRegex(RuntimeError, "package/target/features"):
                     BOUNDARIES.verify_wasm_build_selection(root)
+
+
+class PlanManifestBoundaryTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        (self.root / "Cargo.toml").write_text(
+            '[workspace.dependencies]\nbridge = { package = "culprit-core", path = "crates/culprit-core" }\n'
+            'serde = "1"\nserde_json = "1"\n'
+        )
+        for package in BOUNDARIES.PLAN_DIRECT:
+            path = self.root / "crates" / package / "Cargo.toml"
+            path.parent.mkdir(parents=True)
+            original = (BOUNDARIES.ROOT / "crates/culprit-wasm/Cargo.toml").read_text() if package == "culprit-wasm" else (
+                '[package]\nname = "culprit-plans"\n[dependencies]\n'
+                'culprit-model = { path = "../culprit-model", default-features = false }\n'
+            )
+            path.write_text(original)
+
+    def test_portable_graph_rejects_any_workspace_edge_except_model_even_in_target_dev_or_build(self):
+        path = self.root / "crates/culprit-plans/Cargo.toml"
+        original = path.read_text()
+        BOUNDARIES.verify_plan_manifests(self.root)
+        for section in ("dev-dependencies", "target.'cfg(unix)'.build-dependencies", "target.'cfg(windows)'.dependencies"):
+            with self.subTest(section=section):
+                path.write_text(f"{original}\n[{section}]\nbridge = {{ workspace = true, optional = true }}\n")
+                with self.assertRaisesRegex(RuntimeError, r"culprit-plans: .*forbidden workspace dependency culprit-core"):
+                    BOUNDARIES.verify_plan_manifests(self.root)
+        path.write_text(original + '\n[dev-dependencies]\nculprit-postgres-portable = "0.1"\n')
+        with self.assertRaisesRegex(RuntimeError, r"culprit-plans: .*forbidden workspace dependency culprit-postgres-portable"):
+            BOUNDARIES.verify_plan_manifests(self.root)
+
+    def test_wasm_refuses_core_and_guard_checks_codecs_and_target_only_catalog(self):
+        path = self.root / "crates/culprit-wasm/Cargo.toml"
+        original = path.read_text()
+        for amended, error in (
+            (original + '\n[dev-dependencies]\nbridge.workspace = true\n', "forbidden workspace dependency culprit-core"),
+            (original.replace('features = ["plan-codecs"]', 'features = ["native-profile"]'), "standalone dependency/feature"),
+            (original.replace('features = ["browser-catalog"]', 'features = ["locales"]'), "standalone dependency/feature"),
+        ):
+            with self.subTest(error=error):
+                path.write_text(amended)
+                with self.assertRaisesRegex(RuntimeError, error):
+                    BOUNDARIES.verify_plan_manifests(self.root)
+
+    def test_both_browser_filters_name_the_model_stack_and_portable_inputs(self):
+        root = BOUNDARIES.ROOT
+        stack = BOUNDARIES.BrowserInputs(root).groups["wasm"]["stack_policy"]
+        self.assertEqual(stack, "crates/culprit-model/src/plan/decode_stack_mib.txt")
+        required = BOUNDARIES.browser_crate_paths(root) | {stack}
+        for workflow in ("wasm-sync.yml", "plan-viewer-sync.yml"):
+            source = (root / ".github/workflows" / workflow).read_text()
+            push_paths = source.split("    paths:\n", 1)[1].split("\n  workflow_dispatch:", 1)[0]
+            for path in required:
+                self.assertIn(f'"{path}"', push_paths, workflow)
+            self.assertNotIn('"crates/culprit-core/**"', push_paths)
+
+    def test_narrow_plan_surface_never_opens_wide_engine_profiles(self):
+        paths = (BOUNDARIES.ROSTER_PATH / "src/plan_entries.rs", BOUNDARIES.ROSTER_PATH / "src/plan_edit.rs",
+                 BOUNDARIES.ROSTER_PATH / "src/plan_lift.rs", Path("crates/culprit-wasm/src/lib.rs"))
+        for path in paths:
+            dest = self.root / path
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_text((BOUNDARIES.ROOT / path).read_text())
+        BOUNDARIES.verify_narrow_browser_plan_surface(self.root)
+        generated = self.root / paths[0]
+        generated.write_text(generated.read_text().replace("&owner_mssql::PLAN_POLICY", "&owner_mssql::PROFILE"))
+        with self.assertRaisesRegex(RuntimeError, r"plan_entries.rs: narrow browser plan surface references PROFILE"):
+            BOUNDARIES.verify_narrow_browser_plan_surface(self.root)
+
+    def test_resolved_graph_forbids_core_via_transitive_edges(self):
+        for package, allowed in BOUNDARIES.PORTABLE_OWNERS.items():
+            with self.subTest(package=package), patch.object(BOUNDARIES, "dependencies", return_value={"culprit-core"}):
+                with self.assertRaisesRegex(RuntimeError, "forbidden build dependencies: culprit-core"):
+                    BOUNDARIES.verify(package, BOUNDARIES.ALL_FEATURES, BOUNDARIES.PORTABLE_FORBIDDEN,
+                                      target="all", allowed_workspace=allowed)
 
 
 class EngineOwnerBoundaryTests(unittest.TestCase):
@@ -2599,12 +2672,11 @@ class SemanticBoundaryTests(unittest.TestCase):
     def test_rust_source_include_inventory_rejects_new_and_duplicate_sites(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            core = root / "crates/culprit-core/src"
-            generated = root / "crates/culprit-model/src/i18n/mod.rs"
+            model = root / "crates/culprit-model/src"
+            generated = model / "i18n/mod.rs"
             generated.parent.mkdir(parents=True)
             generated.write_text('include!(concat!(env!("OUT_DIR"), "/catalogs.rs"));\n')
-            core.mkdir(parents=True)
-            (core / "plan.rs").write_text('const STACK: usize = include!("plan/decode_stack_mib.txt");\n')
+            (model / "plan.rs").write_text('const STACK: usize = include!("plan/decode_stack_mib.txt");\n')
             consumer = root / "crates/consumer/src/lib.rs"
             consumer.parent.mkdir(parents=True)
             consumer.write_text(

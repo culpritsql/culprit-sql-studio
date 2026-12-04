@@ -52,6 +52,10 @@ DatabaseProduct = "The database product a provider identified. Product branding 
 package = "culprit-mssql-portable"
 path = "crates/engines/mssql/portable"
 tag = "mssql"
+plan_codecs = [{ tag = "showplan-xml", priority = 1 }]
+deadlock_codecs = [{ tag = "deadlock-xml", priority = 0 }]
+event_formats = ["xel", "xml"]
+event_batch = "ExtendedEventsBatch"
 native_plan_facts = "MssqlPlanFacts"
 presentation_rank = 0
 comparison_rank = 1
@@ -62,6 +66,9 @@ products = ["mssql"]
 package = "culprit-postgres-portable"
 path = "crates/engines/postgres/portable"
 tag = "postgres"
+plan_codecs = [{ tag = "postgres-json", priority = 2 }, { tag = "postgres-text", priority = 4 }]
+deadlock_codecs = [{ tag = "postgres-log", priority = 2 }]
+event_formats = []
 presentation_rank = 1
 comparison_rank = 2
 sql_syntax = "postgres"
@@ -71,6 +78,9 @@ products = ["postgres", "timescale"]
 package = "culprit-yugabyte-portable"
 path = "crates/engines/yugabyte/portable"
 tag = "yugabyte"
+plan_codecs = [{ tag = "yugabyte-json", priority = 3 }]
+deadlock_codecs = []
+event_formats = []
 native_plan_facts = "YugabytePlanFacts"
 presentation_rank = 2
 comparison_rank = 3
@@ -81,6 +91,9 @@ products = ["yugabyte"]
 package = "culprit-mysql-portable"
 path = "crates/engines/mysql/portable"
 tag = "mysql"
+plan_codecs = [{ tag = "mysql-json", priority = 5 }, { tag = "mysql-tree", priority = 6 }]
+deadlock_codecs = [{ tag = "innodb-status", priority = 1 }]
+event_formats = []
 presentation_rank = 3
 comparison_rank = 4
 sql_syntax = "mysql"
@@ -90,6 +103,9 @@ products = ["mysql", "mariadb"]
 package = "culprit-sqlite-portable"
 path = "crates/engines/sqlite/portable"
 tag = "sqlite"
+plan_codecs = [{ tag = "sqlite-text", priority = 7 }]
+deadlock_codecs = []
+event_formats = []
 presentation_rank = 4
 comparison_rank = 5
 sql_syntax = "sqlite"
@@ -99,6 +115,9 @@ products = ["sqlite"]
 package = "culprit-clickhouse-portable"
 path = "crates/engines/clickhouse/portable"
 tag = "clickhouse"
+plan_codecs = [{ tag = "click-house-json", priority = 0 }]
+deadlock_codecs = []
+event_formats = []
 native_plan_facts = "ClickHousePlanFacts"
 presentation_rank = 5
 comparison_rank = 0

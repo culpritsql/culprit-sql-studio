@@ -85,6 +85,7 @@ class EngineRosterTests(unittest.TestCase):
             self.assertEqual(missing.returncode, 1)
             self.assertIn("Cargo.toml", missing.stderr)
             self.assertIn("src/entries.rs", missing.stderr)
+            self.assertIn("src/plan_entries.rs", missing.stderr)
             self.assertFalse((root / roster.CRATE / "Cargo.toml").exists())
             result = command("--write")
             self.assertEqual(result.returncode, 0, result.stderr)
@@ -98,6 +99,12 @@ class EngineRosterTests(unittest.TestCase):
             self.assertEqual(entries.read_bytes(), b"stale")
             self.assertEqual(command("--write").returncode, 0)
             self.assertEqual(command("--check").returncode, 0)
+            plan_entries = root / roster.CRATE / "src/plan_entries.rs"
+            plan_entries.write_bytes(b"stale plan registrations")
+            drift = command("--check")
+            self.assertEqual(drift.returncode, 1)
+            self.assertIn("src/plan_entries.rs", drift.stderr)
+            self.assertEqual(command("--write").returncode, 0)
             self.assertEqual(app_binding.read_bytes(), b"untouched")
 
     def test_preview_is_byte_identical_to_g74_unions(self):
@@ -128,6 +135,42 @@ class EngineRosterTests(unittest.TestCase):
         self.data["engines"][0]["native_plan_facts"] = "../WrongPlanFacts"
         with self.assertRaisesRegex(ValueError, "must name a TypeScript plan facts type"):
             roster.parse_manifest(self.data)
+
+    def test_plan_formats_match_the_tracked_priority_order(self):
+        preview = roster.typescript_preview(self.manifest)
+        self.assertEqual(preview["PlanFormat.ts"], (roster.ROOT / "app/src/gen/PlanFormat.ts").read_bytes())
+        for name in ("Plan.ts", "AnyNativePlan.ts", "PlanRule.ts", "PlanFormat.ts"):
+            self.assertIn(f'"{name}"', roster.render_entries(self.manifest))
+
+    def test_manifest_rejects_bad_codec_declarations(self):
+        cases = (
+            ("plan_codecs", [{"tag": "sqlite-text", "priority": 99}], "duplicate plan_codecs tag"),
+            ("plan_codecs", [{"tag": "different-codec", "priority": 7}], "duplicate plan_codecs priority"),
+            ("plan_codecs", [{"tag": "culprit", "priority": 1}], "reserved for the portable"),
+            ("plan_codecs", [{"tag": "custom", "priority": True}], "16-bit integer"),
+            ("deadlock_codecs", [{"tag": "custom", "priority": 1}], "duplicate deadlock_codecs priority"),
+            ("event_formats", [], "declared together"),
+            ("event_formats", ["xel", "xel"], "duplicate event format"),
+        )
+        for field, value, message in cases:
+            with self.subTest(field=field, value=value):
+                modified = deepcopy(self.data)
+                modified["engines"][0][field] = value
+                with self.assertRaisesRegex(ValueError, message):
+                    roster.parse_manifest(modified)
+
+    def test_narrow_plan_entries_and_separate_feature_forwarders(self):
+        emitted = roster.render_plan_entries(self.manifest)
+        self.assertIn("PlanRegistration<AnyNativePlan, ExtendedEventsBatch>", emitted)
+        self.assertNotRegex(emitted, r"\b(?:PROFILE|Profile|builtin_roster)\b")
+        for owner in self.manifest.owners:
+            self.assertIn(f"&{owner.alias}::PLAN_POLICY", emitted)
+            for row in owner.plan_codecs:
+                self.assertIn(f"::{roster.codec_name('CODEC', row.tag)}", emitted)
+        features = tomllib.loads(roster.render_cargo(self.manifest))["features"]
+        self.assertEqual(features["default"], [])
+        self.assertEqual(features["plan-codecs"], sorted(f"{owner.package}/plan-codecs" for owner in self.manifest.owners))
+        self.assertTrue(all(entry.endswith("/native-profile") for entry in features["native-profile"]))
 
 
 if __name__ == "__main__":

@@ -22,7 +22,7 @@ BINDINGS = INPUTS.path("ui", "bindings")
 THIRD_PARTY_NOTICES = ROOT / "target/licenses/THIRD-PARTY-LICENSES.txt"
 PACKAGED_WASM_STACK_BYTES = 32 * 1024 * 1024
 SAVED_PLAN_STACK_BYTES = int((INPUTS.path("wasm", "stack_policy")).read_text()) * 1024 * 1024
-MODEL_ROOTS = ("Plan", "PlanDiff", "Deadlock", "Engine", "CompareContext", "ExportFile", "ExportFormat", "ExportOptions", "ExtendedEventsBatch", "ExtendedEventsFormat", "NativeLogLimits", "Error")
+MODEL_ROOTS = ("Plan", "PlanDiff", "Deadlock", "Engine", "CompareContext", "ExportFile", "ExportFormat", "ExportOptions", "PlanFormat", "PlanRule", "ExtendedEventsBatch", "ExtendedEventsFormat", "NativeLogLimits", "Error")
 IMPORT = re.compile(r'(from\s+["\'])(\./[^"\']+)(["\'])')
 
 

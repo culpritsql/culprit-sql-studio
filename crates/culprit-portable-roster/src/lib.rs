@@ -1,19 +1,18 @@
 //! Compose the shipped portable owners without depending on Core or any driver.
 
-use culprit_model::{EngineId, EngineRefusal, PlanPolicy, Roster, RosterBuildError};
+use culprit_model::{EngineId, EngineRefusal, Roster, RosterBuildError};
 
 mod entries;
-pub use entries::PLAN_REGISTRATIONS;
 use entries::{BUILTIN_PROFILES, COMPARISON_ORDER};
 
 #[cfg(test)]
 mod schema;
 
-/// The independent plan facet of a built-in engine. Codecs are installed separately.
-pub struct PlanRegistration {
-    pub id: &'static EngineId,
-    pub policy: &'static PlanPolicy,
-}
+mod plan_edit;
+mod plan_entries;
+mod plan_lift;
+pub use culprit_model::plan::PlanRegistration;
+pub use plan_entries::{AnyNativePlan, BuiltinPlan, BuiltinPlanExt, ExtendedEventsBatch, PLAN_REGISTRATIONS};
 
 /// All shipped portable profiles in presentation order, regardless of installed drivers.
 pub fn builtin_roster() -> Roster {

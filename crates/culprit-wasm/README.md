@@ -8,7 +8,7 @@ Lets browser projects parse plans and deadlocks, compare plans and export a plan
 
 ## Ownership
 
-`culprit-plans` owns the behavior. `culprit-core` owns the models. This crate converts the existing JSON representation at the WebAssembly boundary; it contains no duplicate parsers or models.
+`culprit-model` owns portable plan values, `culprit-plans` dispatches pure operations, and `culprit-portable-roster` provides the built-in codec registrations. This crate adapts those operations to the browser JSON API.
 
 ## Browser package
 

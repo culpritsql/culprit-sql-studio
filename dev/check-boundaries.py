@@ -75,8 +75,8 @@ WASM_STACK_BYTES = 32 * 1024 * 1024
 # The browser catalog package has about 25,000 bytes of headroom.
 WASM_MAX_BYTES = 3_718_000
 PORTABLE_OWNERS = {
-    "culprit-plans": {"culprit-core", "culprit-model"} | PORTABLE_ENGINE_PACKAGES,
-    "culprit-wasm": {"culprit-core", "culprit-model", "culprit-plans", ROSTER_PACKAGE} | PORTABLE_ENGINE_PACKAGES,
+    "culprit-plans": {MODEL_PACKAGE},
+    "culprit-wasm": {MODEL_PACKAGE, "culprit-plans", ROSTER_PACKAGE} | PORTABLE_ENGINE_PACKAGES,
 }
 DATABASE_DRIVERS = {"tiberius", "tokio-postgres", "postgres-protocol", "postgres-types", "mysql_async",
                     "mysql_common", "sqlx", "sqlx-core", "sqlx-mysql", "sqlx-postgres", "sqlx-sqlite",
@@ -85,9 +85,10 @@ NATIVE_IO = {"tokio", "tokio-util", "reqwest", "hyper", "object_store", "azure_c
              "aws-sdk-s3", "ssh2", "openssh", "libssh2-sys"}
 PORTABLE_FORBIDDEN = (FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | NOTIFICATIONS | LOCAL_DATABASE_FILES |
                       DATABASE_DRIVERS | NATIVE_IO |
-                      {"culprit-auth", "culprit-read", "culprit-evidence", "culprit-synthesis", "culprit-warehouse", "culprit-workspace", "culprit-checks"})
+                      {"culprit-core", "culprit-auth", "culprit-read", "culprit-evidence", "culprit-synthesis", "culprit-warehouse", "culprit-workspace", "culprit-checks"})
 WASM_MODEL_ROOTS = {"Plan", "PlanDiff", "Deadlock", "Engine", "CompareContext", "ExportFile", "ExportFormat",
-                    "ExportOptions", "ExtendedEventsBatch", "ExtendedEventsFormat", "NativeLogLimits", "Error"}
+                    "ExportOptions", "ExtendedEventsBatch", "ExtendedEventsFormat", "NativeLogLimits", "Error",
+                    "PlanFormat", "PlanRule", "PortablePlan", "AnyNativePlan"}
 FOUNDATION_LAYERS = {
     "culprit-model": {"culprit-engine-owners-derive"},
     "culprit-protocol": {"culprit-model", "culprit-plans"},
@@ -217,8 +218,6 @@ def verify_foundation_dependencies():
     verify("culprit-engine-owners-derive", ALL_FEATURES, set(), target="all", allowed_workspace=set())
     for package, allowed in FOUNDATION_LAYERS.items():
         forbidden = KNOWLEDGE_IO if package in {"culprit-mssql", MODEL_PACKAGE} else set()
-        if "culprit-plans" in allowed:
-            allowed = allowed | PORTABLE_ENGINE_PACKAGES
         verify(package, ALL_FEATURES, forbidden, target="all", allowed_workspace=allowed)
 
     # Check direct consumers. A front door may reach knowledge through Core or its provider.
@@ -407,10 +406,13 @@ def verify_browser_filters(root=ROOT, *, compiled=False):
 
 
 def verify_portable_graphs():
+    verify_plan_manifests()
+    verify_narrow_browser_plan_surface()
     verify_portable_owner_dependencies()
     verify_browser_filters()
     verify_browser_catalog_sources()
     for package, allowed in PORTABLE_OWNERS.items():
+        verify(package, ALL_FEATURES, PORTABLE_FORBIDDEN, target="all", allowed_workspace=allowed)
         verify(package, None, PORTABLE_FORBIDDEN, allowed_workspace=allowed)
         verify(package, "", PORTABLE_FORBIDDEN, target=WASM_TARGET, allowed_workspace=allowed)
     verify_no_telemetry_feature("culprit-plans", "", WASM_TARGET)
@@ -2070,21 +2072,48 @@ def resolved_dependency_entries(root, manifest):
         yield location, kind, alias, spec.get("package", alias), spec, dependency_path
 
 
-def verify_plan_companion_schema(root, manifest):
-    path = root / "crates/culprit-core/src/plan/native.rs"
-    if not path.is_file():
-        raise RuntimeError("plan companion schema has no Core wire declaration")
-    source = path.read_text(encoding="utf-8")
-    declaration = re.search(r"pub enum AnyNativePlan\s*\{([^}]*)\}", source)
-    if not declaration:
-        raise RuntimeError("plan companion schema has no AnyNativePlan union")
-    if 'tag = "engine", content = "facts", rename_all = "lowercase"' not in source:
-        raise RuntimeError("AnyNativePlan must use its adjacent engine and facts wire tags")
-    arms = re.findall(r"^\s*(\w+)\((\w+)\),\s*$", declaration[1], re.M)
-    expected = [(owner.tag, owner.native_plan_facts) for owner in manifest.in_presentation_order()
-                if owner.native_plan_facts]
-    if [(variant.lower(), payload) for variant, payload in arms] != expected:
-        raise RuntimeError("AnyNativePlan arms must match engines.toml in roster order")
+def verify_narrow_browser_plan_surface(root=ROOT):
+    paths = (ROSTER_PATH / "src/plan_entries.rs", ROSTER_PATH / "src/plan_edit.rs", ROSTER_PATH / "src/plan_lift.rs",
+             Path("crates/culprit-wasm/src/lib.rs"))
+    for path in paths:
+        source = mask_tokens((root / path).read_text(), literals=True)
+        forbidden = re.search(r"\b(?:culprit_core|builtin_roster|builtin_subset|ResolvedEngine|Roster|Engine|Profile|PROFILE)\b", source)
+        if forbidden:
+            raise RuntimeError(f"{path}: narrow browser plan surface references {forbidden[0]}")
+
+
+PLAN_DIRECT = {
+    "culprit-plans": {MODEL_PACKAGE},
+    "culprit-wasm": {MODEL_PACKAGE, "culprit-plans", ROSTER_PACKAGE},
+}
+
+
+def verify_plan_manifests(root=ROOT):
+    for package, allowed in PLAN_DIRECT.items():
+        path = root / "crates" / package / "Cargo.toml"
+        actual = set()
+        browser_catalog = False
+        for location, kind, _, dependency, spec, dependency_path in resolved_dependency_entries(root, path):
+            if not (dependency.startswith("culprit-") or (dependency_path and dependency_path.is_relative_to(root.resolve()))):
+                continue
+            if dependency not in allowed:
+                raise RuntimeError(f"{package}: {location} admits forbidden workspace dependency {dependency}")
+            if dependency_path != (root / "crates" / dependency).resolve():
+                raise RuntimeError(f"{package}: {location} must point to the workspace {dependency}")
+            if spec.get("default-features") is not False:
+                raise RuntimeError(f"{package}: {location} must disable default features")
+            if kind == "dependencies" and not location.startswith("target.") and not spec.get("optional"):
+                actual.add(dependency)
+            if package != "culprit-wasm":
+                continue
+            target_model = dependency == MODEL_PACKAGE and location.startswith('target.cfg(target_arch = "wasm32").')
+            expected = {"browser-catalog"} if target_model else {"plan-codecs"} if dependency == ROSTER_PACKAGE else set()
+            if (kind != "dependencies" or spec.get("optional") or (location.startswith("target.") and not target_model)
+                    or set(spec.get("features", ())) != expected):
+                raise RuntimeError(f"{package}: {location} changed standalone dependency/feature selection")
+            browser_catalog |= target_model
+        if actual != allowed or (package == "culprit-wasm" and not browser_catalog):
+            raise RuntimeError(f"{package}: required direct workspace dependencies are {sorted(allowed)} with the declared target features")
 
 
 def verify_roster_sources(root, manifest):
@@ -2109,8 +2138,6 @@ def portables_with_workspace_edges(manifest):
 
 def verify_portable_manifests(root, manifest):
     verify_roster_sources(root, manifest)
-    if (root / "crates/culprit-core/src/plan.rs").is_file():
-        verify_plan_companion_schema(root, manifest)
     paths = portable_package_manifests(manifest)
     paths["culprit-engine-owners-derive"] = paths[MODEL_PACKAGE] / "engine-owners-derive"
     actual_owners = {path.parent.relative_to(root) for path in (root / "crates/engines").glob("*/portable/Cargo.toml")}
@@ -2332,7 +2359,7 @@ RUST_SOURCE_INCLUDES = {
     ("crates/culprit-model/src/i18n/mod.rs", 'concat!(env!("OUT_DIR"), "/catalogs.rs")'),
     ("crates/culprit-model/src/i18n/mod.rs", 'concat!(env!("OUT_DIR"), "/catalog_policy.rs")'),
     # The plan decoder shares a hand-maintained integer expression with the WASM builder.
-    ("crates/culprit-core/src/plan.rs", '"plan/decode_stack_mib.txt"'),
+    ("crates/culprit-model/src/plan.rs", '"plan/decode_stack_mib.txt"'),
 }
 
 

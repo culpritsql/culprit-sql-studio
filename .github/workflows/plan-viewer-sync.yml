@@ -29,7 +29,7 @@ on:
       - "app/package.json"
       - "app/src-tauri/Cargo.toml"
       - "crates/**/Cargo.toml"
-      - "crates/culprit-core/**"
+      - "crates/culprit-model/src/plan/decode_stack_mib.txt"
       - "crates/culprit-model/**"
       - "crates/culprit-portable-roster/**"
       - "crates/culprit-collector/schema/storage-code.rs"

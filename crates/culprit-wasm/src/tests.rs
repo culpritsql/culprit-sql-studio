@@ -1,4 +1,6 @@
-use culprit_core::engines::ids;
+use culprit_model::engine_owners::MAX_OWNER_DEPTH;
+use culprit_model::plan::{CodecRegistration, ExportFile, ExportFormat, ExportOptions, MAX_PLAN_DEPTH, PlanKind};
+use culprit_model::{EngineRefusal, ErrorCode};
 
 use super::*;
 use serde_json::{Value, json};
@@ -6,32 +8,46 @@ use serde_json::{Value, json};
 const POSTGRES: &str = r#"[{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders","Schema":"public","Startup Cost":0.0,"Total Cost":12.5,"Plan Rows":100,"Plan Width":8}}]"#;
 const POSTGRES_REPLY: &str = r###"{"Ok":{"plan_version":1,"engine":"postgres","kind":"estimated","statement":null,"total_cost":12.5,"root":{"id":0,"names":{"relation":{"schema":"public","relation":"orders"}},"op":"Seq Scan","kind":"scan","detail":null,"object":"public.orders","index":null,"seek_predicate":null,"predicate":null,"est_rows":100.0,"est_executions":1.0,"act_rows":null,"act_executions":null,"rows_read":null,"table_rows":null,"subtree_cost":12.5,"self_cost":12.5,"act_time_ms":null,"runtime":null,"warnings":[],"props":{"Plan Width":"8","Startup Cost":"0.0"},"facts":{"expression_cache":false,"conditions":[],"conversions":[],"user_functions":[],"columns_without_statistics":[],"possible_index_names":[],"estimated_row_bytes":8.0},"children":[]},"warnings":[],"index_hints":[],"props":{},"facts":{"trigger_timings":[],"conversions":[],"changed_columns":[]},"raw":"[{\"Plan\":{\"Node Type\":\"Seq Scan\",\"Relation Name\":\"orders\",\"Schema\":\"public\",\"Startup Cost\":0.0,\"Total Cost\":12.5,\"Plan Rows\":100,\"Plan Width\":8}}]","insights":{"items":[],"note":"Without EXPLAIN ANALYZE there are no actual rows, spills or timings to check. PostgreSQL plans never carry index suggestions; Culprit reads filters instead.","scan_context":false},"view":{"kind":"estimated","query":null,"focus_checks":["heavy-query","regression","plan-regression","parameter-sensitive","plan-warnings","memory-grant","missing-index","filtered-scan","scan-heavy","missing-histogram","tuning-advice"],"cost_basis":12.5,"weighed":true,"states_shares":false,"real_work":false,"hottest_cost":null,"hottest_time":null,"timed_total_ms":null,"cost_note":"The plan as a whole is cheap, so no share of its cost is put on one step.","time_note":null,"actual":null,"nodes":[{"id":0,"runs":1.0,"estimated_rows":100.0,"estimated_rows_for_runs":100.0,"rows_out":100.0,"rows_read":null,"misestimate":null,"guess":null,"uncosted":false,"layout_own_share":1.0,"layout_subtree_share":1.0,"cost_share":null,"subtree_cost_share":null,"own_ms":null,"time_share":null,"subtree_time_share":null,"no_share_reason":"The plan as a whole is cheap, so no share of its cost is put on one step.","finding_no_share_reason":"Its estimated cost (12) is too small for a share of it to say where the time goes, but `Seq Scan` reads all of public.orders on every run."}],"insights":[]}}}"###;
 const DEADLOCK: &str = include_str!("../tests/data/postgres-deadlock.log");
-const SAMPLE_XEL: &[u8] = include_bytes!("../../culprit-plans/src/mssql/test_support/mssql-events.sample.xel");
+const SAMPLE_XEL: &[u8] = include_bytes!("../../engines/mssql/portable/src/plan/test_support/mssql-events.sample.xel");
 fn response(value: std::result::Result<String, String>) -> Value {
     serde_json::from_str(&value.unwrap()).unwrap()
 }
-fn plan() -> Plan {
-    PlanRoster::new(&culprit_portable_roster::builtin_roster(), BUILTIN_PLAN_FORMATS)
-        .parse(POSTGRES, None, |_, _| {})
-        .unwrap()
+fn registration(tag: &str) -> &'static PlanRegistration<AnyNativePlan, ExtendedEventsBatch> {
+    PLAN_REGISTRATIONS.iter().find(|registration| registration.id.as_str() == tag).unwrap()
 }
 
-fn compare_fixture(a: &Plan, name_a: &str, b: &Plan, name_b: &str) -> culprit_plans::PlanDiff {
-    let roster = culprit_portable_roster::builtin_roster();
-    let [a, b] = PlanRoster::new(&roster, &[]).open_pair(a, b).unwrap();
-    culprit_plans::compare_plans_in(a, name_a, b, name_b, Default::default(), &roster).unwrap()
+fn subset(tag: &str) -> &'static Registrations {
+    std::slice::from_ref(registration(tag))
+}
+
+fn plan() -> BuiltinPlan {
+    culprit_plans::read_plan_in(POSTGRES, PlanSource::Detect, true, plan_scope(PLAN_REGISTRATIONS), |_, _| {}).unwrap()
+}
+
+fn compare_fixture(a: &BuiltinPlan, name_a: &str, b: &BuiltinPlan, name_b: &str) -> culprit_plans::PlanDiff {
+    culprit_plans::compare_in((a, name_a), (b, name_b), Default::default(), plan_scope(PLAN_REGISTRATIONS)).unwrap()
 }
 
 fn export_fixture(
-    plan: &Plan,
+    plan: &BuiltinPlan,
     title: &str,
-    format: culprit_plans::export::ExportFormat,
-    options: &culprit_plans::export::ExportOptions,
+    format: ExportFormat,
+    options: &ExportOptions,
     clock: &str,
-) -> culprit_plans::export::ExportFile {
-    let roster = culprit_portable_roster::builtin_roster();
-    let view = PlanRoster::new(&roster, &[]).open(plan).unwrap();
-    culprit_plans::export::export_plan_in(view, title, format, options, clock).unwrap()
+) -> ExportFile {
+    culprit_plans::export_plan_in(plan, title, format, options, clock, plan_scope(PLAN_REGISTRATIONS)).unwrap()
+}
+
+fn saved_at_depth(depth: usize) -> BuiltinPlan {
+    let source = plan();
+    let mut portable = source.portable().clone();
+    for id in 1..depth {
+        let mut parent = source.root.clone();
+        parent.id = id as u32;
+        parent.children.push(portable.root);
+        portable.root = parent;
+    }
+    BuiltinPlan::new(portable).unwrap()
 }
 
 #[test]
@@ -49,50 +65,60 @@ fn json_abi_preserves_the_existing_plan_and_rejects_a_conflicting_engine_hint() 
 
 #[test]
 fn postgres_plan_uses_one_admitted_policy_at_codec_insights_and_presentation() {
-    use culprit_core::EngineRefusal;
-    use culprit_plans::PlanFormat;
-
-    let postgres = culprit_portable_roster::builtin_subset(&[ids::POSTGRES]).unwrap();
-    let sqlite = culprit_portable_roster::builtin_subset(&[ids::SQLITE]).unwrap();
-    let plans = PlanRoster::new(&postgres, BUILTIN_PLAN_FORMATS);
-    let unavailable = PlanRoster::new(&postgres, &[]);
-    let excluding = PlanRoster::new(&sqlite, BUILTIN_PLAN_FORMATS);
+    let postgres = registration("postgres");
+    let missing = Box::leak(
+        postgres
+            .codecs
+            .iter()
+            .map(|codec| CodecRegistration { codec: None, ..*codec })
+            .collect::<Vec<_>>()
+            .into_boxed_slice(),
+    );
+    let unavailable = PlanRegistration {
+        id: postgres.id,
+        policy: postgres.policy,
+        codecs: missing,
+        deadlocks: &[],
+        events: &[],
+        hooks: None,
+    };
     for hint in ["null", "\"postgres\""] {
         let mut stages = Vec::new();
-        let plan = parse_with_roster(POSTGRES, hint, &plans, |step, policy| {
-            assert_eq!(policy.id(), ids::POSTGRES);
-            assert!(std::ptr::eq(policy.grammar(), postgres.resolve(&ids::POSTGRES).unwrap().grammar()));
+        let plan = parse_with_registrations(POSTGRES, hint, subset("postgres"), |step, policy| {
+            assert!(std::ptr::eq(policy, postgres.policy));
             stages.push(step);
         })
         .unwrap();
         assert_eq!(stages, [PlanReadStep::Codec, PlanReadStep::Insights, PlanReadStep::Presentation]);
         assert_eq!(encode(Ok(plan)).unwrap(), POSTGRES_REPLY);
         assert!(matches!(
-            parse_with_roster(POSTGRES, hint, &excluding, |_, _| panic!("excluded engine reached a codec")),
+            parse_with_registrations(POSTGRES, hint, subset("sqlite"), |_, _| panic!("excluded engine reached a codec")),
             Err(PlanReadError::Refused(EngineRefusal::UnknownEngine { tag })) if tag.as_ref() == "postgres"
         ));
         assert!(matches!(
-            parse_with_roster(POSTGRES, hint, &unavailable, |_, _| panic!("missing codec ran")),
-            Err(PlanReadError::Refused(EngineRefusal::ParserNotInstalled { id })) if id == ids::POSTGRES
+            parse_with_registrations(POSTGRES, hint, std::slice::from_ref(&unavailable), |_, _| panic!("missing codec ran")),
+            Err(PlanReadError::Refused(EngineRefusal::ParserNotInstalled { id })) if &id == postgres.id
         ));
     }
     assert!(matches!(
-        parse_with_roster("[", "\"postgres\"", &excluding, |_, _| panic!("malformed input reached a codec")),
+        parse_with_registrations("[", "\"postgres\"", subset("sqlite"), |_, _| panic!(
+            "malformed input reached a codec"
+        )),
         Err(PlanReadError::Invalid(_))
-    ));
-    assert!(matches!(
-        parse_with_roster(POSTGRES, "null", &PlanRoster::new(&postgres, &[PlanFormat::PostgresText]), |_, _| {}),
-        Err(PlanReadError::Refused(EngineRefusal::ParserNotInstalled { .. }))
     ));
 }
 
 #[test]
-fn diff_abi_keeps_names_explicit_statistics_and_core_unknown_cost_semantics() {
+fn diff_abi_keeps_names_explicit_statistics_and_unknown_cost_semantics() {
     let a = plan();
     let mut b = a.clone();
-    crate::plan_fixture::edit(&mut b, |b| b.total_cost = 0.0);
-    b.facts_mut().estimated_cost_unavailable = true;
-    crate::plan_fixture::edit(&mut b, |b| b.root.facts_mut().estimated_rows_unavailable = true);
+    b.edit_portable(|plan| {
+        plan.total_cost = 0.0;
+        plan.facts.estimated_cost_unavailable = true;
+        plan.root.facts_mut().estimated_rows_unavailable = true;
+        Ok(())
+    })
+    .unwrap();
     let context = CompareContext::default();
     let expected = compare_fixture(&a, "earlier", &b, "later");
     let actual = response(diff_plans(
@@ -109,19 +135,9 @@ fn diff_abi_keeps_names_explicit_statistics_and_core_unknown_cost_semantics() {
 }
 
 #[test]
-fn native_companions_keep_the_comparison_and_export_output() {
-    use culprit_core::{AnyNativePlan, YugabytePlanFacts, signals::DocdbMetrics};
-    use culprit_plans::export::{ExportFormat, ExportOptions};
-
-    let mut a = plan();
-    let b = a.clone();
-    crate::plan_fixture::edit(&mut a, |plan| plan.engine = ids::YUGABYTE);
-    let node = a.root.id;
-    a.set_native(Some(AnyNativePlan::Yugabyte(YugabytePlanFacts {
-        nodes: [(node, DocdbMetrics { read_requests: Some(0.0), ..Default::default() })].into(),
-        ..Default::default()
-    })))
-    .unwrap();
+fn mixed_portable_facts_keep_the_comparison_and_export_output() {
+    let a = yugabyte_plan();
+    let b = plan();
     let a_json = serde_json::to_string(&a).unwrap();
     let b_json = serde_json::to_string(&b).unwrap();
     let expected = compare_fixture(&a, "earlier", &b, "later");
@@ -135,8 +151,6 @@ fn native_companions_keep_the_comparison_and_export_output() {
 
 #[test]
 fn portable_compare_and_export_keep_deep_wire_plans_while_import_stays_bounded() {
-    use culprit_plans::export::{ExportFormat, ExportOptions};
-
     let other = plan();
     let other_json = serde_json::to_string(&other).unwrap();
     let clock = "2026-11-22 13:00 UTC";
@@ -145,7 +159,7 @@ fn portable_compare_and_export_keep_deep_wire_plans_while_import_stays_bounded()
         let leaf = r#"{"Node Type":"Seq Scan","Relation Name":"orders","Total Cost":12,"Plan Rows":100}"#;
         let end = "]}".repeat(depth - 1);
         let wire = format!(r#"[{{"Plan":{branch}{leaf}{end}}}]"#);
-        let deep = culprit_plans::postgres::parse(&wire, culprit_core::PlanKind::Estimated, None).unwrap();
+        let deep = saved_at_depth(depth);
         assert_eq!(deep.depth(), depth);
         let encoded = serde_json::to_string(&deep).unwrap();
         let compared = response(diff_plans(&encoded, "earlier", &other_json, "later", "{}"));
@@ -160,14 +174,14 @@ fn portable_compare_and_export_keep_deep_wire_plans_while_import_stays_bounded()
             assert!(imported.get("Ok").is_some());
         } else {
             assert_eq!(imported["Err"]["code"], "invalid_input");
-            assert!(imported["Err"]["message"].as_str().unwrap().ends_with(&culprit_core::plan::too_deep().message));
+            assert!(imported["Err"]["message"].as_str().unwrap().ends_with(&culprit_model::plan::too_deep().message));
         }
     }
 }
 
 #[test]
-fn deadlock_abi_is_the_same_core_observation_vector_with_native_clock_and_error_hint() {
-    let expected = culprit_plans::parse_deadlocks(DEADLOCK).unwrap();
+fn deadlock_abi_preserves_observations_with_native_clock_and_error_hint() {
+    let expected = culprit_plans::deadlocks::parse_in(DEADLOCK, None, plan_scope(PLAN_REGISTRATIONS)).unwrap();
     let actual = response(parse_deadlock(DEADLOCK));
     assert_eq!(actual["Ok"], serde_json::to_value(expected).unwrap());
     assert_eq!(actual["Ok"].as_array().unwrap().len(), 1);
@@ -181,12 +195,12 @@ fn deadlock_abi_is_the_same_core_observation_vector_with_native_clock_and_error_
 #[test]
 fn export_abi_keeps_existing_redaction_html_escaping_and_native_text_refusal() {
     let mut plan = plan();
-    crate::plan_fixture::edit(&mut plan, |plan| {
-        {
-            plan.statement = Some("SELECT * FROM orders WHERE token='wasm-private-literal'".into())
-        };
+    plan.edit_portable(|plan| {
+        plan.statement = Some("SELECT * FROM orders WHERE token='wasm-private-literal'".into());
         plan.raw = None;
-    });
+        Ok(())
+    })
+    .unwrap();
     let encoded = serde_json::to_string(&plan).unwrap();
     for format in ["markdown", "html"] {
         let output = response(export_plan(
@@ -229,12 +243,12 @@ fn json_model_and_context_decode_admit_the_existing_byte_bound_and_refuse_one_ov
     at_limit.push(' ');
     // Invalid syntax at the first byte still yields the byte-limit error, proving refusal precedes serde.
     at_limit.replace_range(..1, "!");
-    let expected = culprit_core::t!("engine.plans.too_large", size = ((limit + 1) / (1024 * 1024)).to_string());
+    let expected = t!("engine.plans.too_large", size = ((limit + 1) / (1024 * 1024)).to_string());
     let context = decode::<CompareContext>(&at_limit).unwrap_err();
-    assert_eq!(context.code, culprit_core::ErrorCode::InvalidInput);
+    assert_eq!(context.code, ErrorCode::InvalidInput);
     assert_eq!(context.message, expected);
-    let plan = decode::<Plan>(&at_limit).unwrap_err();
-    assert_eq!(plan.code, culprit_core::ErrorCode::InvalidInput);
+    let plan = decode::<BuiltinPlan>(&at_limit).unwrap_err();
+    assert_eq!(plan.code, ErrorCode::InvalidInput);
     assert_eq!(plan.message, expected);
 }
 
@@ -290,16 +304,10 @@ fn xel_and_extended_events_xml_abis_keep_routes_distinct_redact_literals_and_hon
 
 #[test]
 fn parser_error_abi_reports_category_and_position_without_document_text() {
-    let saved = r#"{"root":{"id":"marker-plan"},"engine":"mysql","total_cost":1}"#;
     let xml = "\n<marker-plan value='marker-plan'></wrong>";
     let plan = format!("<ShowPlanXML>{xml}</ShowPlanXML>");
     let deadlock = format!("<deadlock>{xml}</deadlock>");
     for (result, expected) in [
-        (
-            parse_plan(saved, "null"),
-            "This looks like Culprit plan JSON but Culprit couldn't read it: the saved plan does not match the expected shape (invalid data at line 1, column 27)",
-        ),
-        (diff_plans(saved, "a", saved, "b", "{}"), "invalid data"),
         (
             parse_plan(&plan, "\"mssql\""),
             "This looks like SQL Server showplan XML but Culprit couldn't read it: Could not read the SQL Server plan XML: mismatched XML tags at line 2, column 34",
@@ -321,9 +329,10 @@ fn parser_error_abi_reports_category_and_position_without_document_text() {
 fn browser_diff_and_export_refuse_foreign_type_schema_before_deserialization_can_drop_it() {
     let source = serde_json::to_value(plan()).unwrap();
     let mut foreign = source.clone();
-    foreign["native"] = serde_json::json!({"engine": "mssql", "facts": {"current_type_schema": {
-        "observed_at": "not-a-clock", "status": "restricted", "types": []
-    }}});
+    foreign["native"] = json!({
+        "engine": "mssql",
+        "facts": { "current_type_schema": { "observed_at": "not-a-clock", "status": "restricted", "types": [] } }
+    });
     let wire = foreign.to_string();
     let original = source.to_string();
     for result in [
@@ -332,7 +341,7 @@ fn browser_diff_and_export_refuse_foreign_type_schema_before_deserialization_can
         response(export_plan(&wire, "Plan", r#""markdown""#, "{}", "2026-10-11T12:00:00Z")),
     ] {
         assert_eq!(result["Err"]["code"], "invalid_input", "{result}");
-        assert_eq!(result["Err"]["message"], culprit_core::t!("collection.invalid_source"));
+        assert_eq!(result["Err"]["message"], t!("collection.invalid_source"));
     }
 }
 
@@ -351,9 +360,7 @@ fn browser_import_preserves_repeated_mariadb_table_members() {
             tables(child, out);
         }
     }
-    let roster = culprit_portable_roster::builtin_subset(&[ids::MYSQL]).unwrap();
-    let scoped = PlanRoster::new(&roster, BUILTIN_PLAN_FORMATS);
-    let plan = scoped.parse(input, None, |_, _| {}).unwrap();
+    let plan = parse_with_registrations(input, "null", subset("mysql"), |_, _| {}).unwrap();
     for root in [serde_json::to_value(&plan.root).unwrap(), response(parse_plan(input, "null"))["Ok"]["root"].clone()] {
         let mut objects = Vec::new();
         tables(&root, &mut objects);
@@ -363,14 +370,17 @@ fn browser_import_preserves_repeated_mariadb_table_members() {
 
 #[test]
 fn diff_abi_does_not_lend_unowned_statistics_to_either_plan() {
-    culprit_core::i18n::scope("en", || {
+    culprit_model::i18n::scope("en", || {
         let mut actual = plan();
-        crate::plan_fixture::edit(&mut actual, |actual| {
-            actual.kind = culprit_core::PlanKind::Actual;
-            actual.root.est_rows = 1.0;
-            actual.root.act_rows = Some(2_000.0);
-            actual.root.act_executions = Some(1.0);
-        });
+        actual
+            .edit_portable(|plan| {
+                plan.kind = PlanKind::Actual;
+                plan.root.est_rows = 1.0;
+                plan.root.act_rows = Some(2_000.0);
+                plan.root.act_executions = Some(1.0);
+                Ok(())
+            })
+            .unwrap();
         let fixture = serde_json::to_string(&actual).unwrap();
         let context = r#"{"statistics":[{"schema":"public","table":"orders","name":"orders_idx","last_updated":null,"rows":1000,"rows_sampled":null,"modifications":500,"auto_created":false}],"taken_at":null}"#;
         let result = response(diff_plans(&fixture, "before", &fixture, "after", context));
@@ -383,120 +393,87 @@ fn diff_abi_does_not_lend_unowned_statistics_to_either_plan() {
 
 #[test]
 fn browser_import_keeps_the_56_operator_limit() {
-    let full = culprit_portable_roster::builtin_roster();
-    let excluding = culprit_portable_roster::builtin_subset(&[ids::SQLITE]).unwrap();
-    let base = plan();
-    let mut deep = base.clone();
-    for _ in 0..culprit_core::MAX_PLAN_DEPTH {
-        crate::plan_fixture::edit(&mut deep, |plan| {
-            let child = std::mem::replace(&mut plan.root, base.root.clone());
-            plan.root.id = child.id + 1;
-            plan.root.children.push(child);
-        });
-    }
-    let saved = serde_json::to_string(&deep).unwrap();
-    let mut at_limit = base.clone();
-    crate::plan_fixture::edit(&mut at_limit, |at_limit| at_limit.root = deep.root.children[0].clone());
-    let at_limit = serde_json::to_string(&at_limit).unwrap();
-    let native = (0..culprit_core::MAX_PLAN_DEPTH).fold(r#"{"Node Type":"Result"}"#.to_owned(), |node, _| {
+    let at_limit = serde_json::to_string(&saved_at_depth(MAX_PLAN_DEPTH)).unwrap();
+    let saved = serde_json::to_string(&saved_at_depth(MAX_PLAN_DEPTH + 1)).unwrap();
+    let native = (0..MAX_PLAN_DEPTH).fold(r#"{"Node Type":"Result"}"#.to_owned(), |node, _| {
         format!(r#"{{"Node Type":"Result","Plans":[{node}]}}"#)
     });
     let native = format!(r#"{{"Plan":{native}}}"#);
-    for roster in [&full, &excluding] {
-        let plans = PlanRoster::new(roster, BUILTIN_PLAN_FORMATS);
+    for registrations in [PLAN_REGISTRATIONS, subset("sqlite")] {
         for hint in ["null", r#""postgres""#] {
             for text in [&native, &saved] {
                 let expected =
-                    PlanRoster::new(&full, BUILTIN_PLAN_FORMATS).parse(text, None, |_, _| {}).unwrap_err().into_error();
-                let error = parse_with_roster(text, hint, &plans, |step, _| panic!("entered {step:?}"))
+                    parse_with_registrations(text, "null", PLAN_REGISTRATIONS, |_, _| {}).unwrap_err().into_error();
+                let error = parse_with_registrations(text, hint, registrations, |step, _| panic!("entered {step:?}"))
                     .unwrap_err()
                     .into_error();
                 assert_eq!(serde_json::to_value(error).unwrap(), serde_json::to_value(expected).unwrap());
             }
         }
     }
-    let admitted: Plan = serde_json::from_value(response(parse_plan(&at_limit, "null"))["Ok"].clone()).unwrap();
-    assert_eq!(admitted.depth(), culprit_core::MAX_PLAN_DEPTH);
+    let admitted: BuiltinPlan = serde_json::from_value(response(parse_plan(&at_limit, "null"))["Ok"].clone()).unwrap();
+    assert_eq!(admitted.depth(), MAX_PLAN_DEPTH);
+}
+
+fn yugabyte_plan() -> BuiltinPlan {
+    let samples: Vec<Value> = serde_json::from_str(include_str!("../../../fixtures/plan-samples.json")).unwrap();
+    let sample = samples.iter().find(|sample| sample["product"] == "yugabyte").unwrap();
+    serde_json::from_value(sample["plans"][0].clone()).unwrap()
 }
 
 #[test]
-fn browser_compare_and_export_accept_live_plan_depth() {
-    let excluding = culprit_portable_roster::builtin_subset(&[ids::SQLITE]).unwrap();
-    let kind = culprit_core::PlanKind::Estimated;
-    let mysql_policy = culprit_portable_roster::builtin_roster().require(&ids::MYSQL).unwrap().plan_policy();
-    let format = r#""markdown""#;
+fn browser_rendering_admits_each_plan_and_its_own_companion() {
+    let postgres = serde_json::to_string(&plan()).unwrap();
+    let yugabyte = serde_json::to_string(&yugabyte_plan()).unwrap();
     let clock = "2026-11-22T12:30:00Z";
-    for depth in culprit_core::MAX_PLAN_DEPTH..=culprit_core::MAX_PLAN_DEPTH + 1 {
-        let pg = (1..depth).fold(r#"{"Node Type":"Result","Total Cost":1}"#.to_owned(), |node, _| {
-            format!(r#"{{"Node Type":"Result","Total Cost":1,"Plans":[{node}]}}"#)
-        });
-        let mysql = (2..depth)
-            .fold(r#"{"table":{"table_name":"orders","access_type":"ALL"}}"#.to_owned(), |node, _| {
-                format!(r#"{{"grouping_operation":{node}}}"#)
-            });
-        // These are the direct native decoders used by providers, outside standalone import.
-        for plan in [
-            culprit_plans::postgres::parse(&format!(r#"{{"Plan":{pg}}}"#), kind, None).unwrap(),
-            culprit_plans::mysql::parse_in(&format!(r#"{{"query_block":{mysql}}}"#), kind, None, None, mysql_policy)
-                .unwrap(),
-        ] {
-            assert_eq!(plan.depth(), depth);
-            let wire = serde_json::to_string(&plan).unwrap();
-            assert!(response(diff_plans(&wire, "A", &wire, "B", "{}"))["Ok"].is_object());
-            assert!(response(export_plan(&wire, "Plan", format, "{}", clock))["Ok"].is_object());
-            let expected: Error =
-                culprit_core::EngineRefusal::UnknownEngine { tag: plan.engine.as_str().into() }.into();
-            for error in [
-                diff_with_roster(&wire, "A", &wire, "B", "{}", &excluding).unwrap_err(),
-                export_with_roster(&wire, "Plan", format, "{}", clock, &excluding).unwrap_err(),
-            ] {
-                assert_eq!(serde_json::to_value(error).unwrap(), serde_json::to_value(&expected).unwrap());
-            }
-        }
+    let compare = |registrations| diff_with_registrations(&yugabyte, "Before", &postgres, "After", "{}", registrations);
+    let export =
+        |registrations| export_with_registrations(&yugabyte, "Plan", r#""markdown""#, "{}", clock, registrations);
+    assert!(compare(PLAN_REGISTRATIONS).is_ok());
+    assert!(export(PLAN_REGISTRATIONS).is_ok());
+    let expected: Error = EngineRefusal::UnknownEngine { tag: "yugabyte".into() }.into();
+    for error in [compare(subset("postgres")).unwrap_err(), export(subset("postgres")).unwrap_err()] {
+        assert_eq!(serde_json::to_value(error).unwrap(), serde_json::to_value(&expected).unwrap());
     }
 }
 
 #[test]
-fn browser_rendering_refuses_a_companion_of_another_owner() {
-    let full = culprit_portable_roster::builtin_roster();
-    let root_only = culprit_portable_roster::builtin_subset(&[ids::POSTGRES]).unwrap();
-    let ordinary = serde_json::to_string(&plan()).unwrap();
-    let mut invalid = serde_json::to_value(plan()).unwrap();
-    invalid["native"] = serde_json::json!({"engine": "yugabyte", "facts": {"docdb": {"read_requests": 12}}});
-    let invalid = invalid.to_string();
-    let export = |wire, roster| export_with_roster(wire, "Plan", r#""markdown""#, "{}", "2026-11-22T12:30:00Z", roster);
-    let compare = |wire, roster| diff_with_roster(wire, "Before", &ordinary, "After", "{}", roster);
-    let expected: Error = culprit_core::EngineRefusal::InvalidSource.into();
-    for roster in [&full, &root_only] {
-        assert!(export(&ordinary, roster).is_ok());
-        assert!(compare(&ordinary, roster).is_ok());
-        for error in [export(&invalid, roster).unwrap_err(), compare(&invalid, roster).unwrap_err()] {
-            assert_eq!(serde_json::to_value(error).unwrap(), serde_json::to_value(&expected).unwrap());
+fn saved_transport_refuses_plans_without_the_current_version() {
+    let good = serde_json::to_value(plan()).unwrap();
+    let mut unversioned = good.clone();
+    unversioned.as_object_mut().unwrap().remove("plan_version");
+    let mut stale = good.clone();
+    stale["plan_version"] = json!(0);
+    for input in [unversioned.to_string(), stale.to_string()] {
+        assert_eq!(response(parse_plan(&input, "null"))["Err"]["code"], "invalid_input");
+        let error = saved_shape(&input).err().unwrap();
+        for reply in [
+            response(diff_plans(&input, "A", &good.to_string(), "B", "{}")),
+            response(export_plan(&input, "Plan", r#""markdown""#, "{}", "2026-10-11T12:00:00Z")),
+        ] {
+            assert_eq!(reply["Err"], serde_json::to_value(&error).unwrap());
         }
     }
 }
 
 #[test]
 fn browser_validates_the_whole_request_before_opening_a_plan_owner() {
-    let full = culprit_portable_roster::builtin_roster();
-    let excluded = culprit_portable_roster::builtin_subset(&[ids::SQLITE]).unwrap();
+    let full = PLAN_REGISTRATIONS;
+    let excluded = subset("sqlite");
     let mut foreign = serde_json::to_value(plan()).unwrap();
-    foreign["native"] =
-        serde_json::json!({"engine": "mssql", "facts": {"current_type_schema": {"observed_at": "bad-clock"}}});
+    foreign["native"] = json!({"engine": "mssql", "facts": {"current_type_schema": {"observed_at": "bad-clock"}}});
     let foreign = foreign.to_string();
     let good = serde_json::to_string(&plan()).unwrap();
     let clock = "2026-11-22T12:30:00Z";
-    let reply = |error: culprit_core::Error| serde_json::to_value(error).unwrap();
-    for roster in [&full, &excluded] {
-        let syntax = reply(decode::<Value>("{").unwrap_err());
-        let bad_format = reply(decode::<culprit_core::export::ExportFormat>("17").unwrap_err());
-        let bad_options = reply(decode::<culprit_core::export::ExportOptions>("false").unwrap_err());
-        for got in [
-            diff_with_roster(&foreign, "A", "{", "B", "{}", roster).unwrap_err(),
-            diff_with_roster(&foreign, "A", &good, "B", "{", roster).unwrap_err(),
-        ] {
-            assert_eq!(reply(got), syntax);
-        }
+    let reply = |error: Error| serde_json::to_value(error).unwrap();
+    for registrations in [full, excluded] {
+        let syntax = reply(saved_shape("{").err().unwrap());
+        let bad_format = reply(decode::<ExportFormat>("17").unwrap_err());
+        let bad_options = reply(decode::<ExportOptions>("false").unwrap_err());
+        let malformed = diff_with_registrations(&foreign, "A", "{", "B", "{}", registrations).unwrap_err();
+        assert_eq!(reply(malformed), syntax);
+        let context = diff_with_registrations(&foreign, "A", &good, "B", "{", registrations).unwrap_err();
+        assert_eq!(reply(context), reply(decode::<CompareContext>("{").unwrap_err()));
         for (field, invalid) in [
             ("op", serde_json::json!(17)),
             ("children", serde_json::json!({})),
@@ -505,43 +482,45 @@ fn browser_validates_the_whole_request_before_opening_a_plan_owner() {
             let mut malformed = serde_json::to_value(plan()).unwrap();
             malformed["root"][field] = invalid;
             let malformed = malformed.to_string();
-            let shape = reply(PortablePlan::from_wire(&malformed).err().unwrap().into_error());
+            let shape = reply(saved_shape(&malformed).err().unwrap());
             for (before, after) in [(&foreign, &malformed), (&malformed, &foreign)] {
-                let result = diff_with_roster(before, "A", after, "B", "{}", roster).unwrap_err();
+                let result = diff_with_registrations(before, "A", after, "B", "{}", registrations).unwrap_err();
                 assert_eq!(reply(result), shape);
             }
         }
-        let format = export_with_roster(&foreign, "Plan", "17", "{}", clock, roster).unwrap_err();
-        let options = export_with_roster(&foreign, "Plan", r#""html""#, "false", clock, roster).unwrap_err();
+        let format = export_with_registrations(&foreign, "Plan", "17", "{}", clock, registrations).unwrap_err();
+        let options =
+            export_with_registrations(&foreign, "Plan", r#""html""#, "false", clock, registrations).unwrap_err();
         assert_eq!(reply(format), bad_format);
         assert_eq!(reply(options), bad_options);
-        assert!(diff_with_roster(&foreign, "A", &good, "B", "{}", roster).is_err());
+        assert!(diff_with_registrations(&foreign, "A", &good, "B", "{}", registrations).is_err());
     }
-    assert!(diff_with_roster(&good, "A", &good, "B", "{}", &full).is_ok());
+    assert!(diff_with_registrations(&good, "A", &good, "B", "{}", full).is_ok());
 }
 
 #[test]
 fn browser_rejects_an_overdeep_portable_operand_before_either_owner() {
-    let full = culprit_portable_roster::builtin_roster();
-    let excluded = culprit_portable_roster::builtin_subset(&[ids::SQLITE]).unwrap();
+    let full = PLAN_REGISTRATIONS;
+    let excluded = subset("sqlite");
     let shallow = serde_json::to_value(plan()).unwrap();
     let leaf = shallow["root"].to_string();
-    let excessive = (0..culprit_core::MAX_OWNER_DEPTH)
+    let excessive = (0..MAX_OWNER_DEPTH)
         .fold(leaf.clone(), |child, _| leaf.replace(r#""children":[]"#, &format!(r#""children":[{child}]"#)));
     let shallow = shallow.to_string();
     let deep = shallow.replacen(&leaf, &excessive, 1);
     assert_ne!(deep, shallow);
-    let shape = PortablePlan::from_wire(&deep).err().unwrap().into_error();
-    assert_eq!(shape.code, culprit_core::ErrorCode::InvalidInput);
+    let shape = saved_shape(&deep).err().unwrap();
+    assert_eq!(shape.code, ErrorCode::InvalidInput);
     assert!(shape.hint.is_none());
     let expected = serde_json::to_value(shape).unwrap();
-    for roster in [&full, &excluded] {
+    for registrations in [full, excluded] {
         for (a, b) in [(&shallow, &deep), (&deep, &shallow)] {
-            let error = diff_with_roster(a, "A", b, "B", "{}", roster).unwrap_err();
+            let error = diff_with_registrations(a, "A", b, "B", "{}", registrations).unwrap_err();
             assert_eq!(serde_json::to_value(error).unwrap(), expected);
         }
         let error =
-            export_with_roster(&deep, "Plan", r#""markdown""#, "{}", "2026-11-22T12:30:00Z", roster).unwrap_err();
+            export_with_registrations(&deep, "Plan", r#""markdown""#, "{}", "2026-11-22T12:30:00Z", registrations)
+                .unwrap_err();
         assert_eq!(serde_json::to_value(error).unwrap(), expected);
     }
 }

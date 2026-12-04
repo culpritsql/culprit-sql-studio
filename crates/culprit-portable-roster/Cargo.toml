@@ -21,6 +21,14 @@ native-profile = [
     "culprit-sqlite-portable/native-profile",
     "culprit-yugabyte-portable/native-profile",
 ]
+plan-codecs = [
+    "culprit-clickhouse-portable/plan-codecs",
+    "culprit-mssql-portable/plan-codecs",
+    "culprit-mysql-portable/plan-codecs",
+    "culprit-postgres-portable/plan-codecs",
+    "culprit-sqlite-portable/plan-codecs",
+    "culprit-yugabyte-portable/plan-codecs",
+]
 
 [dependencies]
 culprit-clickhouse-portable = { path = "../engines/clickhouse/portable", default-features = false }
@@ -30,7 +38,7 @@ culprit-mysql-portable = { path = "../engines/mysql/portable", default-features 
 culprit-postgres-portable = { path = "../engines/postgres/portable", default-features = false }
 culprit-sqlite-portable = { path = "../engines/sqlite/portable", default-features = false }
 culprit-yugabyte-portable = { path = "../engines/yugabyte/portable", default-features = false }
+serde.workspace = true
 
 [dev-dependencies]
-serde.workspace = true
 serde_json.workspace = true

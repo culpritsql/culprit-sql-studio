@@ -21,6 +21,12 @@ TS_HEADER = (
 
 
 @dataclass(frozen=True)
+class Codec:
+    tag: str
+    priority: int
+
+
+@dataclass(frozen=True)
 class Owner:
     package: str
     path: str
@@ -30,6 +36,23 @@ class Owner:
     sql_syntax: str
     products: tuple[str, ...]
     native_plan_facts: str | None
+    plan_codecs: tuple[Codec, ...]
+    deadlock_codecs: tuple[Codec, ...]
+    event_formats: tuple[str, ...]
+    event_batch: str | None
+
+    @property
+    def native_variant(self) -> str:
+        return self.native_plan_facts.removesuffix("PlanFacts")
+
+    @property
+    def marker(self) -> str:
+        return self.alias.upper()
+
+    @property
+    def lift(self) -> str:
+        name = self.native_variant if self.native_plan_facts else self.tag.title().replace("-", "")
+        return name + "Lift"
 
     @property
     def alias(self) -> str:
@@ -55,9 +78,24 @@ def wire_tag(field: str, value: object) -> str:
     return value
 
 
+def parse_codecs(field: str, rows: object) -> tuple[Codec, ...]:
+    if not isinstance(rows, list):
+        raise ValueError(f"{field} must be an array of codec rows")
+    codecs = []
+    for row in rows:
+        if not isinstance(row, dict) or row.keys() != {"tag", "priority"}:
+            raise ValueError(f"{field} rows must declare tag and priority")
+        priority = row["priority"]
+        if type(priority) is not int or not 0 <= priority <= 65535:
+            raise ValueError(f"{field} priority must be an unsigned 16-bit integer")
+        codecs.append(Codec(wire_tag(field, row["tag"]), priority))
+    return tuple(sorted(codecs, key=lambda codec: codec.priority))
+
+
 def parse_owner(row: object) -> Owner:
-    fields = ("package", "path", "tag", "presentation_rank", "comparison_rank", "sql_syntax", "products")
-    if not isinstance(row, dict) or not set(fields) <= row.keys() <= set(fields) | {"native_plan_facts"}:
+    fields = ("package", "path", "tag", "presentation_rank", "comparison_rank", "sql_syntax", "products",
+              "plan_codecs", "deadlock_codecs", "event_formats")
+    if not isinstance(row, dict) or not set(fields) <= row.keys() <= set(fields) | {"native_plan_facts", "event_batch"}:
         raise ValueError(f"each engine must declare {', '.join(fields)}")
     tag = wire_tag("engine tag", row["tag"])
     if row["package"] != f"culprit-{tag}-portable" or row["path"] != f"crates/engines/{tag}/portable":
@@ -71,6 +109,14 @@ def parse_owner(row: object) -> Owner:
     native = row.get("native_plan_facts")
     if native is not None and (not isinstance(native, str) or not re.fullmatch(r"[A-Z][A-Za-z0-9]*PlanFacts", native)):
         raise ValueError(f"{tag}: native_plan_facts must name a TypeScript plan facts type")
+    event_batch = row.get("event_batch")
+    event_formats = row["event_formats"]
+    if not isinstance(event_formats, list):
+        raise ValueError(f"{tag}: event_formats must be an array")
+    if bool(event_formats) != (event_batch is not None):
+        raise ValueError(f"{tag}: event formats and a batch must be declared together")
+    if event_batch is not None and (not isinstance(event_batch, str) or not re.fullmatch(r"[A-Z][A-Za-z0-9]*", event_batch)):
+        raise ValueError(f"{tag}: event_batch must name a Rust batch type")
     return Owner(
         package=row["package"],
         path=row["path"],
@@ -80,6 +126,10 @@ def parse_owner(row: object) -> Owner:
         sql_syntax=wire_tag("SQL syntax", row["sql_syntax"]),
         products=tuple(wire_tag("product tag", product) for product in products),
         native_plan_facts=native,
+        plan_codecs=parse_codecs("plan codec", row["plan_codecs"]),
+        deadlock_codecs=parse_codecs("deadlock codec", row["deadlock_codecs"]),
+        event_formats=tuple(wire_tag("event format", value) for value in event_formats),
+        event_batch=event_batch,
     )
 
 
@@ -120,6 +170,15 @@ def parse_manifest(data: dict) -> Manifest:
         raise ValueError("plan rule IDs have a 64-byte limit")
     require_unique("plan rule ID", rules)
     require_unique("native plan facts type", (owner.native_plan_facts for owner in owners if owner.native_plan_facts))
+    for field in ("plan_codecs", "deadlock_codecs"):
+        codecs = [codec for owner in owners for codec in getattr(owner, field)]
+        require_unique(f"{field} tag", (codec.tag for codec in codecs))
+        require_unique(f"{field} priority", (codec.priority for codec in codecs))
+    if any(codec.tag == "culprit" for owner in owners for codec in owner.plan_codecs):
+        raise ValueError("culprit is reserved for the portable plan wire format")
+    require_unique("event format", (tag for owner in owners for tag in owner.event_formats))
+    if sum(owner.event_batch is not None for owner in owners) != 1:
+        raise ValueError("the built-in registration table requires one event batch owner")
     return Manifest(owners, docs.copy(), rules)
 
 
@@ -151,6 +210,9 @@ def typescript_preview(manifest: Manifest) -> dict[str, bytes]:
     ).encode("utf-8")
     union = " | ".join(json.dumps(rule) for rule in manifest.plan_rules)
     preview["PlanRule.ts"] = f"{TS_HEADER}export type PlanRule = {union};\n".encode("utf-8")
+    codecs = sorted((codec for owner in manifest.owners for codec in owner.plan_codecs), key=lambda codec: codec.priority)
+    formats = " | ".join(json.dumps(tag) for tag in [*(codec.tag for codec in codecs), "culprit"])
+    preview["PlanFormat.ts"] = f"{TS_HEADER}export type PlanFormat = {formats};\n".encode("utf-8")
     return preview
 
 
@@ -177,12 +239,15 @@ def render_cargo(manifest: Manifest) -> str:
         "native-profile = [",
         *(f'    "{package}/native-profile",' for package in packages),
         "]",
+        "plan-codecs = [",
+        *(f'    "{owner.package}/plan-codecs",' for owner in owners),
+        "]",
         "",
         "[dependencies]",
         *(f'{package} = {{ path = "{paths[package]}", default-features = false }}' for package in packages),
+        "serde.workspace = true",
         "",
         "[dev-dependencies]",
-        "serde.workspace = true",
         "serde_json.workspace = true",
         "",
     ]
@@ -196,7 +261,6 @@ def render_entries(manifest: Manifest) -> str:
     lines = [
         "//! Generated by dev/engine-roster.py from engines.toml.",
         "",
-        "use super::PlanRegistration;",
         *(imports[key] for key in sorted(imports)),
         "",
         "pub(super) static BUILTIN_PROFILES: &[&Profile] = &[",
@@ -205,11 +269,6 @@ def render_entries(manifest: Manifest) -> str:
         "",
         "pub(super) static COMPARISON_ORDER: &[&EngineId] = &[",
         *(f"    &{owner.alias}::ID," for owner in manifest.in_comparison_order()),
-        "];",
-        "",
-        "/// Plan policy is linked directly from each owner.",
-        "pub static PLAN_REGISTRATIONS: &[PlanRegistration] = &[",
-        *(f"    PlanRegistration {{ id: &{owner.alias}::ID, policy: &{owner.alias}::PLAN_POLICY }}," for owner in presentation),
         "];",
         "",
         "#[cfg(test)]",
@@ -226,10 +285,136 @@ def render_entries(manifest: Manifest) -> str:
     return "\n".join(lines)
 
 
+def codec_name(prefix: str, tag: str) -> str:
+    return f"{prefix}_{tag.replace('-', '_').upper()}"
+
+
+def render_plan_union(manifest: Manifest) -> list[str]:
+    arms = [owner for owner in manifest.in_presentation_order() if owner.native_plan_facts]
+    lines = [
+        "#[derive(Clone, Debug, Serialize, Deserialize, culprit_model::EngineOwners)]",
+        '#[serde(tag = "engine", content = "facts", rename_all = "lowercase", deny_unknown_fields)]',
+        "#[engine_owners(api = culprit_model, owner = Self::claimed_owner)]",
+        "pub enum AnyNativePlan {",
+    ]
+    for owner in arms:
+        if owner.native_variant.lower() != owner.tag:
+            lines.append(f'    #[serde(rename = "{owner.tag}")]')
+        lines.append(f"    {owner.native_variant}({owner.alias}::plan::{owner.native_plan_facts}),")
+    lines.extend([
+        "}", "", "pub type BuiltinPlan = PlanWire<AnyNativePlan>;", "", "impl AnyNativePlan {",
+        "    fn claimed_owner(&self) -> Option<EngineId> {", "        Some(self.owner().clone())", "    }", "",
+        "    pub fn owner(&self) -> &'static EngineId {", "        match self {",
+    ])
+    lines.extend(f"            Self::{owner.native_variant}(_) => &{owner.alias}::ID," for owner in arms)
+    lines.extend(["        }", "    }", "}", "", "impl NativePlanFacts for AnyNativePlan {",
+                  "    fn owner(&self) -> &'static EngineId {", "        self.owner()", "    }"])
+    for name, signature, args in (
+        ("is_empty", "&self) -> bool", ""),
+        ("validate", "&self, plan: &PortablePlan) -> Result<()>", "plan"),
+        ("rekey_nodes", "&mut self, old_to_new: &BTreeMap<u32, u32>) -> Result<()>", "old_to_new"),
+        ("redact", "&mut self, plan: &PortablePlan, policy: &PlanPolicy) -> Result<()>", "plan, policy"),
+    ):
+        lines.extend(["", f"    fn {name}({signature} {{", "        match self {"])
+        lines.extend(f"            Self::{owner.native_variant}(facts) => facts.{name}({args})," for owner in arms)
+        lines.extend(["        }", "    }"])
+    return [*lines, "}", ""]
+
+
+def render_plan_owner(owner: Owner) -> list[str]:
+    variant = owner.native_variant if owner.native_plan_facts else None
+    marker = owner.lift
+    lines = [f"struct {marker};", f"impl Lift for {marker} {{",
+             f"    type Facts = {owner.alias}::plan::OwnerFacts;",
+             f"    const HOOKS: Option<&'static PlanContributions<Self::Facts>> = {owner.alias}::plan::PLAN_HOOKS;", ""]
+    lines.extend([
+        "    fn wrap(facts: Self::Facts) -> AnyNativePlan {",
+        f"        AnyNativePlan::{variant}(facts)" if variant else "        match facts {}",
+        "    }", "", "    fn project(facts: &AnyNativePlan) -> Option<&Self::Facts> {" if variant else
+        "    fn project(_: &AnyNativePlan) -> Option<&Self::Facts> {",
+    ])
+    if variant:
+        lines.extend([
+            f"        if let AnyNativePlan::{variant}(facts) = facts {{ Some(facts) }} else {{ None }}",
+        ])
+    else:
+        lines.append("        None")
+    declaration = f"const {owner.marker}_CODECS: &[CodecRegistration<AnyNativePlan>] ="
+    entries = [f"lift_codec(&LiftedCodec::<{marker}>(&{owner.alias}::plan::{codec_name('CODEC', row.tag)}))"
+               for row in owner.plan_codecs]
+    lines.extend(["    }", "}", ""])
+    if len(entries) == 1:
+        lines.extend([declaration, f"    &[{entries[0]}];"])
+    elif entries:
+        lines.extend([declaration + " &[", *(f"    {entry}," for entry in entries), "];"])
+    else:
+        lines.append(declaration + " &[];")
+    return [*lines, ""]
+
+
+def render_plan_entries(manifest: Manifest) -> str:
+    presentation = manifest.in_presentation_order()
+    event_owner = next(owner for owner in presentation if owner.event_batch)
+    imports = {owner.package: f'use {owner.package.replace("-", "_")} as {owner.alias};' for owner in manifest.owners}
+    imports["culprit-model"] = (
+        "use culprit_model::plan::{\n"
+        "    CodecRegistration, NativePlanFacts, PlanContributions, PlanRegistration, PlanWire, PortablePlan,\n"
+        "};\n"
+        "use culprit_model::{EngineId, PlanPolicy, Result};"
+    )
+    lines = [
+        "//! Generated by dev/engine-roster.py from engines.toml.", "",
+        "use super::plan_lift::{Lift, LiftedCodec, lift_codec, lift_hooks};",
+        *(imports[key] for key in sorted(imports)),
+        "use serde::{Deserialize, Serialize};", "use std::collections::BTreeMap;", "",
+        "pub use super::plan_edit::BuiltinPlanExt;",
+        f"pub use {event_owner.alias}::plan::{event_owner.event_batch};", "",
+        *render_plan_union(manifest),
+    ]
+    for owner in presentation:
+        lines.extend(render_plan_owner(owner))
+    lines.append("pub static PLAN_REGISTRATIONS: &[PlanRegistration<AnyNativePlan, ExtendedEventsBatch>] = &[")
+    for owner in presentation:
+        marker = owner.lift
+        deadlocks = ", ".join(f"{owner.alias}::plan::{codec_name('DEADLOCK', row.tag)}" for row in owner.deadlock_codecs)
+        events = ", ".join(f"{owner.alias}::plan::{codec_name('EVENT', tag)}" for tag in owner.event_formats)
+        lines.extend([
+            "    PlanRegistration {", f"        id: &{owner.alias}::ID,", f"        policy: &{owner.alias}::PLAN_POLICY,",
+            f"        codecs: {owner.marker}_CODECS,", f"        deadlocks: &[{deadlocks}],", f"        events: &[{events}],",
+            f"        hooks: lift_hooks::<{marker}>(),", "    },",
+        ])
+    lines.extend([
+        "];", "", "#[test]", "fn registered_tags_and_priorities_match_the_manifest() {",
+        "    let mut registrations = PLAN_REGISTRATIONS.iter();",
+    ])
+    for owner in presentation:
+        lines.extend([
+            "    let registration = registrations.next().unwrap();",
+            f"    assert_eq!(registration.id, &{owner.alias}::ID);",
+        ])
+        for field in ("codecs", "deadlocks"):
+            codecs = owner.plan_codecs if field == "codecs" else owner.deadlock_codecs
+            pairs = ", ".join(f'("{codec.tag}", {codec.priority})' for codec in codecs)
+            if pairs:
+                lines.extend([
+                    f"    let expected = [{pairs}];",
+                    f"    assert!(registration.{field}.iter().map(|codec| (codec.tag, codec.priority)).eq(expected));",
+                ])
+            else:
+                lines.append(f"    assert!(registration.{field}.is_empty());")
+        fields = ", ".join(json.dumps(tag) for tag in owner.event_formats)
+        if fields:
+            lines.append(f"    assert!(registration.events.iter().map(|event| event.tag).eq([{fields}]));")
+        else:
+            lines.append("    assert!(registration.events.is_empty());")
+    return "\n".join([*lines, "    assert!(registrations.next().is_none());", "}", ""])
+
+
 def generated_files(manifest: Manifest) -> dict[Path, bytes]:
     return {
         CRATE / "Cargo.toml": render_cargo(manifest).encode("utf-8"),
         CRATE / "src/entries.rs": render_entries(manifest).encode("utf-8"),
+        CRATE / "src/plan_entries.rs": render_plan_entries(manifest).encode("utf-8"),
     }
 
 

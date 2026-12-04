@@ -12,12 +12,12 @@ doctest = false
 
 [features]
 default = []
-locales = ["culprit-core/locales", "culprit-plans/locales"]
+locales = ["culprit-plans/locales"]
 
 [dependencies]
-culprit-portable-roster = { path = "../culprit-portable-roster", default-features = false }
+culprit-portable-roster = { path = "../culprit-portable-roster", default-features = false, features = ["plan-codecs"] }
 # Direct local paths keep workspace-default locale features out of the portable build.
-culprit-core = { path = "../culprit-core", default-features = false }
+culprit-model = { path = "../culprit-model", default-features = false }
 culprit-plans = { path = "../culprit-plans", default-features = false }
 serde.workspace = true
 serde_json.workspace = true

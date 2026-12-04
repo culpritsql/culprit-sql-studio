@@ -1,28 +1,34 @@
 //! Pure operations over the existing models. JSON is the transport, never a second parser or DTO.
-use culprit_core::{EngineId, Error, NativeLogLimits, Plan, Result};
-use culprit_plans::{
-    CompareContext, PortablePlan,
-    admission::{BUILTIN_PLAN_FORMATS, PlanReadError, PlanReadStep, PlanRoster},
-};
+use culprit_model::plan::{NativeLogLimits, PlanReadError, PlanReadStep, PlanRegistration, WireDepth, WireShape};
+use culprit_model::{EngineId, Error, PlanPolicy, Result, t};
+use culprit_plans::{CompareCatalogs, CompareContext, PlanScope, PlanSource};
+use culprit_portable_roster::{AnyNativePlan, BuiltinPlan, ExtendedEventsBatch, PLAN_REGISTRATIONS};
 use serde::{Serialize, de::DeserializeOwned};
 use wasm_bindgen::prelude::*;
 
-/// The optional supplied engine selects the existing strict native parser; it is not source authority.
-#[wasm_bindgen(js_name = parsePlanJson)]
-pub fn parse_plan(input: &str, engine_json: &str) -> std::result::Result<String, String> {
-    let roster = culprit_portable_roster::builtin_roster();
-    let plans = PlanRoster::new(&roster, BUILTIN_PLAN_FORMATS);
-    encode(parse_with_roster(input, engine_json, &plans, |_, _| {}).map_err(PlanReadError::into_error))
+type Registrations = [PlanRegistration<AnyNativePlan, ExtendedEventsBatch>];
+
+fn plan_scope(registrations: &Registrations) -> PlanScope<'_, AnyNativePlan, ExtendedEventsBatch> {
+    PlanScope { registrations, admission: None }
 }
 
-fn parse_with_roster(
+/// The optional hint selects the strict native parser; it is not source authority.
+#[wasm_bindgen(js_name = parsePlanJson)]
+pub fn parse_plan(input: &str, engine_json: &str) -> std::result::Result<String, String> {
+    encode(
+        parse_with_registrations(input, engine_json, PLAN_REGISTRATIONS, |_, _| {}).map_err(PlanReadError::into_error),
+    )
+}
+
+fn parse_with_registrations(
     input: &str,
     engine_json: &str,
-    plans: &PlanRoster<'_>,
-    observe: impl FnMut(PlanReadStep, culprit_core::PlanPolicy),
-) -> std::result::Result<Plan, PlanReadError> {
+    registrations: &Registrations,
+    observe: impl FnMut(PlanReadStep, &'static PlanPolicy),
+) -> std::result::Result<BuiltinPlan, PlanReadError> {
     let hint = decode::<Option<EngineId>>(engine_json)?;
-    plans.parse(input, hint, observe)
+    let source = hint.as_ref().map_or(PlanSource::Detect, PlanSource::Hint);
+    culprit_plans::read_plan_in(input, source, true, plan_scope(registrations), observe)
 }
 
 #[wasm_bindgen(js_name = diffPlansJson)]
@@ -33,34 +39,29 @@ pub fn diff_plans(
     name_b: &str,
     context_json: &str,
 ) -> std::result::Result<String, String> {
-    encode(diff_with_roster(a_json, name_a, b_json, name_b, context_json, &culprit_portable_roster::builtin_roster()))
+    encode(diff_with_registrations(a_json, name_a, b_json, name_b, context_json, PLAN_REGISTRATIONS))
 }
 
-fn diff_with_roster(
+fn diff_with_registrations(
     a_json: &str,
     name_a: &str,
     b_json: &str,
     name_b: &str,
     context_json: &str,
-    roster: &culprit_core::Roster,
+    registrations: &Registrations,
 ) -> Result<culprit_plans::PlanDiff> {
-    let plans = PlanRoster::new(roster, BUILTIN_PLAN_FORMATS);
-    let a = PortablePlan::from_wire(a_json).map_err(PlanReadError::into_error)?;
-    let b = PortablePlan::from_wire(b_json).map_err(PlanReadError::into_error)?;
-    // This legacy transport field carries no source association. Validate its shape without borrowing
-    // its statistics for either plan.
+    let a = saved_shape(a_json)?;
+    let b = saved_shape(b_json)?;
+    // Validate the legacy transport field without lending its unassociated statistics to either plan.
     let _: CompareContext = decode(context_json)?;
-    a.require_header()?;
-    b.require_header()?;
-    let a = decode_browser_plan(a, &plans)?;
-    let b = decode_browser_plan(b, &plans)?;
-    let [view_a, view_b] = plans.open_pair(&a, &b)?;
-    culprit_plans::compare_plans_in(view_a, name_a, view_b, name_b, culprit_plans::CompareCatalogs::default(), roster)
+    let a: BuiltinPlan = a.decode_in(&plan_scope(registrations), None)?;
+    let b: BuiltinPlan = b.decode_in(&plan_scope(registrations), None)?;
+    culprit_plans::compare_in((&a, name_a), (&b, name_b), CompareCatalogs::default(), plan_scope(registrations))
 }
 
 #[wasm_bindgen(js_name = parseDeadlockJson)]
 pub fn parse_deadlock(input: &str) -> std::result::Result<String, String> {
-    encode(culprit_plans::parse_deadlocks(input))
+    encode(culprit_plans::deadlocks::parse_in(input, None, plan_scope(PLAN_REGISTRATIONS)))
 }
 
 /// Decode a binary SQL Server Extended Events (.xel) buffer within explicit or default bounds.
@@ -69,7 +70,7 @@ pub fn parse_deadlock(input: &str) -> std::result::Result<String, String> {
 pub fn parse_xel(input: &[u8], limits_json: &str) -> std::result::Result<String, String> {
     let run = || {
         let limits = decode::<Option<NativeLogLimits>>(limits_json)?.unwrap_or_else(NativeLogLimits::portable_events);
-        culprit_plans::parse_xel_events(input, limits)
+        culprit_plans::events::parse_in("xel", input, &limits, plan_scope(PLAN_REGISTRATIONS))
     };
     encode(run())
 }
@@ -80,7 +81,7 @@ pub fn parse_xel(input: &[u8], limits_json: &str) -> std::result::Result<String,
 pub fn parse_extended_events_xml(input: &[u8], limits_json: &str) -> std::result::Result<String, String> {
     let run = || {
         let limits = decode::<Option<NativeLogLimits>>(limits_json)?.unwrap_or_else(NativeLogLimits::portable_events);
-        culprit_plans::parse_extended_events_xml(input, limits)
+        culprit_plans::events::parse_in("xml", input, &limits, plan_scope(PLAN_REGISTRATIONS))
     };
     encode(run())
 }
@@ -93,56 +94,41 @@ pub fn export_plan(
     options_json: &str,
     exported_at: &str,
 ) -> std::result::Result<String, String> {
-    encode(export_with_roster(
-        plan_json,
-        title,
-        format_json,
-        options_json,
-        exported_at,
-        &culprit_portable_roster::builtin_roster(),
-    ))
+    encode(export_with_registrations(plan_json, title, format_json, options_json, exported_at, PLAN_REGISTRATIONS))
 }
 
-fn export_with_roster(
+fn export_with_registrations(
     plan_json: &str,
     title: &str,
     format_json: &str,
     options_json: &str,
     exported_at: &str,
-    roster: &culprit_core::Roster,
-) -> Result<culprit_core::export::ExportFile> {
-    let plans = PlanRoster::new(roster, BUILTIN_PLAN_FORMATS);
-    let plan = PortablePlan::from_wire(plan_json).map_err(PlanReadError::into_error)?;
+    registrations: &Registrations,
+) -> Result<culprit_model::plan::ExportFile> {
+    let plan = saved_shape(plan_json)?;
     let format = decode(format_json)?;
     let options = decode(options_json)?;
-    let plan = decode_browser_plan(plan, &plans)?;
-    let view = plans.open(&plan)?;
-    culprit_plans::export::export_plan_in(view, title, format, &options, exported_at)
+    let plan: BuiltinPlan = plan.decode_in(&plan_scope(registrations), None)?;
+    culprit_plans::export_plan_in(&plan, title, format, &options, exported_at, plan_scope(registrations))
 }
 
-fn decode_browser_plan(input: PortablePlan<'_>, plans: &PlanRoster<'_>) -> Result<Plan> {
-    plans.decode_preflighted(input, |_, _| {}).map_err(PlanReadError::into_error)
+fn saved_shape(input: &str) -> Result<WireShape<'_>> {
+    WireShape::new(input.as_bytes(), WireDepth::Saved)
 }
 
 fn decode<T: DeserializeOwned>(input: &str) -> Result<T> {
     if input.len() > culprit_plans::MAX_PLAN_BYTES {
-        return Err(Error::invalid(culprit_core::t!(
-            "engine.plans.too_large",
-            size = (input.len() / (1024 * 1024)).to_string()
-        )));
+        return Err(Error::invalid(t!("engine.plans.too_large", size = (input.len() / (1024 * 1024)).to_string())));
     }
     // The browser wrapper serializes typed arguments. Those coordinates describe generated JSON.
     serde_json::from_str(input).map_err(|error| Error::invalid(culprit_plans::json_parse_message(&error, None)))
 }
 
-// Serde's existing Result representation preserves the complete Core Error, including code/hint/detail.
+// Serde's existing Result representation preserves the complete model Error, including code/hint/detail.
 // A genuine transport-serialization failure is a bindgen exception, never a fabricated successful result.
 fn encode<T: Serialize>(result: Result<T>) -> std::result::Result<String, String> {
-    serde_json::to_string(&result).map_err(|_| culprit_core::t!("plans.parse.encode_wasm"))
+    serde_json::to_string(&result).map_err(|_| t!("plans.parse.encode_wasm"))
 }
 
 #[cfg(test)]
 mod tests;
-
-#[cfg(test)]
-mod plan_fixture;
