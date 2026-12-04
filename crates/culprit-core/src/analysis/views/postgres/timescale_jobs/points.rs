@@ -117,8 +117,7 @@ pub(super) fn run(row: &crate::Observation, point: &TimescaleJobRun) -> JobEntry
         crate::JobExecutionStatus::Failed => {
             let mut explanation = t!("view.jobs.run.failed");
             if let Some(kind) = point.failure_kind() {
-                let (_, native, _) =
-                    crate::analysis::views::postgres::native_failures::postgres_explanation(kind, None);
+                let (_, native, _) = crate::analysis::views::native_failures::postgres_explanation(kind, None);
                 explanation.push(' ');
                 explanation.push_str(&native);
             }

@@ -36,23 +36,24 @@ pub(super) fn collect<'a>(
                         set,
                         values: facts::counter_values(owner, &observation.source, set),
                     }),
-                    other => {
-                        if let Some(file) = crate::analysis::views::mssql::commit_pipeline::log_file_io(other) {
-                            // The current file DTO has no independently qualified file-incarnation/reset companion.
-                            // Original cumulative points survive without substituting catalog/name/process guesses.
-                            gap(
-                                report,
-                                None,
-                                Some(&row.reference),
-                                None,
-                                if file.reset == ResetMarker::Unknown {
-                                    CommitPipelineIntervalIssue::UnknownReset
-                                } else {
-                                    CommitPipelineIntervalIssue::FileCounterIdentityUnavailable
-                                },
-                            );
-                        }
+                    crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+                        crate::facts::MssqlFact::FileIo(file),
+                    )) if culprit_mssql::commit_evidence::is_log_io(file.kind) => {
+                        // The current file DTO has no independently qualified file-incarnation/reset companion.
+                        // Original cumulative points survive without substituting catalog/name/process guesses.
+                        gap(
+                            report,
+                            None,
+                            Some(&row.reference),
+                            None,
+                            if file.reset == ResetMarker::Unknown {
+                                CommitPipelineIntervalIssue::UnknownReset
+                            } else {
+                                CommitPipelineIntervalIssue::FileCounterIdentityUnavailable
+                            },
+                        );
                     }
+                    _ => {}
                 }
             }
             let key = digest(

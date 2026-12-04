@@ -15,6 +15,30 @@ pub trait NativeEngineSpec: Send + Sync {
         None
     }
 
+    /// Statistics age rules supplied by the native owner for a selected catalog.
+    #[cfg(feature = "telemetry")]
+    fn stale_statistics(
+        &self,
+        _snapshot: &crate::SnapshotDraft,
+    ) -> Vec<culprit_check_kit::statistics::StaleStatistics> {
+        Vec::new()
+    }
+
+    #[cfg(feature = "telemetry")]
+    fn automatic_statistics_updates(&self, _snapshot: &crate::SnapshotDraft) -> bool {
+        false
+    }
+
+    /// Native worker queue and source-qualified accumulated waits.
+    #[cfg(feature = "telemetry")]
+    fn worker_queue(
+        &self,
+        _snapshot: &crate::SnapshotDraft,
+        _access: crate::EngineAccess,
+    ) -> Option<culprit_check_kit::worker_queue::WorkerQueue> {
+        None
+    }
+
     /// Ordered archive coverage placeholders contributed by this native owner.
     #[cfg(feature = "telemetry")]
     fn archive_placeholder_sources(&self) -> &'static [&'static str] {

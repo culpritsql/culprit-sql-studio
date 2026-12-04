@@ -1,5 +1,9 @@
 //! Pure interpretation of authenticated native recovery context. Long-running reads and aggregate deltas are not causes.
-use crate::telemetry::*;
+use crate::{
+    ObservationBody,
+    facts::{EngineFact, MssqlFact, PostgresFact},
+    telemetry::*,
+};
 use culprit_model::{Result, locate_error};
 
 pub fn explain(
@@ -29,16 +33,33 @@ pub fn explain(
     if !observation.is_valid() || !answer.matches_observation(observation) {
         return Err(locate_error!(CollectionStop::InvalidPage.error()));
     }
-    let request_end = if let Some(result) =
-        crate::analysis::views::postgres::readable_secondary_recovery::try_apply(answer, &observation.body, &mut report)
-    {
-        result?
-    } else if let Some(result) =
-        crate::analysis::views::mssql::readable_secondary_recovery::try_apply(answer, &observation.body, &mut report)
-    {
-        result?
-    } else {
-        return Err(locate_error!(CollectionStop::InvalidPage.error()));
+    let request_end = match &observation.body {
+        ObservationBody::Engine(EngineFact::Postgres(PostgresFact::ReadableSecondaryRecovery(point))) => {
+            if !point.matches_answer(answer) {
+                return Err(locate_error!(CollectionStop::InvalidPage.error()));
+            }
+            report.readers = point.native_blocking_readers();
+            report.conflict_changes = point.conflict_changes()?;
+            if point.before.is_some() && point.after.is_some() {
+                use culprit_postgres_knowledge::secondary_recovery as view;
+                report.summary = view::summary();
+                report.investigation = view::investigation();
+                report.limitations.extend(view::limitations(&report.conflict_changes));
+            }
+            point.request_end
+        }
+        ObservationBody::Engine(EngineFact::Mssql(MssqlFact::ReadableSecondaryRecovery(point))) => {
+            if !point.matches_answer(answer) {
+                return Err(locate_error!(CollectionStop::InvalidPage.error()));
+            }
+            report.readers = point.native_blocking_readers();
+            if point.before.is_some() && point.after.is_some() {
+                report.summary = culprit_mssql::secondary_recovery::summary();
+                report.investigation = culprit_mssql::secondary_recovery::investigation();
+            }
+            point.request_end
+        }
+        _ => return Err(locate_error!(CollectionStop::InvalidPage.error())),
     };
     if request_end != BlockingRequestState::SameStatement {
         report.limitations.push(crate::t!("view.secondary_recovery.limit.request"));

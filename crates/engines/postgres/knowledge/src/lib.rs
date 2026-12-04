@@ -2,9 +2,15 @@
 
 pub mod checks;
 pub mod hypopg;
+pub mod json_columns;
 pub mod maintenance;
+pub mod maintenance_progress;
 pub mod multixact;
+pub mod native_failures;
 pub mod replication;
+pub mod request_work;
+pub mod secondary_recovery;
+pub mod stale_statistics;
 pub mod timescale;
 
 use culprit_model::Source;

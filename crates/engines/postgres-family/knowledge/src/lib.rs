@@ -2,6 +2,8 @@
 
 pub mod activity;
 pub mod catalog;
+pub mod maintenance_command;
+pub mod replica_view;
 pub mod session;
 pub mod settings;
 pub mod statements;
@@ -116,4 +118,9 @@ mod tests {
             assert!(names.contains(&read.source().name));
         }
     }
+}
+
+/// A maintenance point is context for the commit read. It does not identify a producer.
+pub fn maintenance_commit_context() -> String {
+    culprit_model::t!("view.commit_pipeline.context.maintenance")
 }

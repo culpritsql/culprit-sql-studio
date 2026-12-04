@@ -123,6 +123,40 @@ const ARCHIVE_PLACEHOLDERS: &[&str] = crate::source_id::archive_sources![
 ];
 
 impl NativeEngineSpec for Mssql {
+    #[cfg(feature = "telemetry")]
+    fn worker_queue(
+        &self,
+        snapshot: &crate::SnapshotDraft,
+        access: crate::EngineAccess,
+    ) -> Option<culprit_check_kit::worker_queue::WorkerQueue> {
+        use crate::analysis::pressure::{app_queries_in, counter_hours, signal};
+        use culprit_mssql::worker_queue::{QUALIFYING_WAIT_MS, assess};
+        let waiting = signal(snapshot, crate::signal_id::THREADPOOL_WAITING).unwrap_or(0.0);
+        let total = signal(snapshot, crate::signal_id::THREADPOOL_WAIT_MS);
+        let database_history = snapshot.server.on(crate::Platform::AzureSqlDatabase)
+            || app_queries_in(snapshot, access).any(|query| {
+                query
+                    .observed_wait_ms(crate::telemetry::WaitClass::Workers)
+                    .is_some_and(|wait_ms| wait_ms >= QUALIFYING_WAIT_MS)
+            });
+        assess(waiting, total, counter_hours(snapshot), database_history)
+    }
+
+    #[cfg(feature = "telemetry")]
+    fn stale_statistics(&self, snapshot: &crate::SnapshotDraft) -> Vec<culprit_check_kit::statistics::StaleStatistics> {
+        let level = snapshot.setting("compatibility_level").and_then(|setting| setting.value.trim().parse().ok());
+        culprit_mssql::stale_statistics::assess(&snapshot.statistics, level, |schema, table| {
+            snapshot.table(schema, table).and_then(|table| table.rows)
+        })
+    }
+
+    #[cfg(feature = "telemetry")]
+    fn automatic_statistics_updates(&self, snapshot: &crate::SnapshotDraft) -> bool {
+        culprit_mssql::stale_statistics::automatic_updates(
+            snapshot.setting("is_auto_update_stats_on").map(|setting| setting.value.as_str()),
+        )
+    }
+
     fn record_profile(&self) -> Option<&'static super::Profile> {
         Some(&culprit_mssql_portable::PROFILE)
     }

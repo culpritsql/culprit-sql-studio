@@ -16,12 +16,10 @@ pub(crate) mod memory_queue;
 pub(crate) mod missing_index;
 pub(crate) mod parent;
 pub(crate) mod plan_regression;
-pub(crate) mod stale_stats;
 pub(crate) mod storage_capacity;
 pub(crate) mod sync_stats_refresh;
 pub(crate) mod tier_limit;
 pub(crate) mod tuning_advice;
-pub(crate) mod worker_pressure;
 
 pub(crate) fn config_cases<'s>(
     s: &'s crate::SnapshotDraft,

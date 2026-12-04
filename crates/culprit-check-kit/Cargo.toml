@@ -10,6 +10,8 @@ publish.workspace = true
 doctest = true
 
 [dependencies]
+serde.workspace = true
+ts-rs.workspace = true
 culprit-model = { path = "../culprit-model", default-features = false }
 
 [dev-dependencies]

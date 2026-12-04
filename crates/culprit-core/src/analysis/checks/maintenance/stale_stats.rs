@@ -86,31 +86,7 @@ pub(crate) fn stale_stats(snapshot: &Snapshot) -> Vec<Finding> {
 /// PostgreSQL's n_mod_since_analyze count changes: a row updated twice is two), as refine finds it.
 pub(crate) const CHANGES_SINCE_UPDATE: &str = key!("check.stale_stats.metric.changes");
 
-#[derive(Clone)]
-pub struct Stale {
-    pub(crate) schema: String,
-    pub(crate) table: String,
-    pub(crate) rows: f64,
-    /// The most changes counted since any of its statistics was updated, and when that one was.
-    pub(crate) modifications: f64,
-    pub(crate) last_updated: Option<String>,
-    pub(crate) names: Vec<String>,
-    /// Each statistic past its threshold (SQL Server): its name, its changes and when it was last updated, the most
-    /// changed first. Empty where the engine counts per table (PostgreSQL).
-    pub(crate) each: Vec<(String, f64, Option<String>)>,
-}
-
-pub(crate) fn new_stale(
-    schema: String,
-    table: String,
-    rows: f64,
-    modifications: f64,
-    last_updated: Option<String>,
-    names: Vec<String>,
-    each: Vec<(String, f64, Option<String>)>,
-) -> Stale {
-    Stale { schema, table, rows, modifications, last_updated, names, each }
-}
+pub use culprit_check_kit::statistics::StaleStatistics as Stale;
 
 /// A table whose statistics are far behind its data, and what the scan establishes about it.
 #[derive(Clone)]
@@ -159,16 +135,16 @@ fn stale_tables<'s>(
     access: crate::EngineAccess,
     plans: crate::CheckPlans<'_>,
 ) -> Vec<StaleTable<'s>> {
-    let mut stale = Vec::new();
-    stale.extend(crate::analysis::checks::mssql::stale_stats::stale_tables(snapshot, access.id()));
-    stale.extend(crate::analysis::checks::postgres::stale_stats::stale_tables(snapshot, access.id()));
+    let owner = access.resolved().expect("check access is admitted");
+    let native = crate::native_spec(owner);
+    let mut stale = native.stale_statistics(snapshot);
+    let auto_update = native.automatic_statistics_updates(snapshot);
     stale.sort_by(|a, b| (b.modifications / b.rows.max(1.0)).total_cmp(&(a.modifications / a.rows.max(1.0))));
     stale
         .into_iter()
         .take(8)
         .map(|s| {
             let ratio = s.modifications / s.rows.max(1.0);
-            let auto_update = crate::analysis::checks::mssql::stale_stats::auto_update_enabled(snapshot, access.id());
             let in_use = if auto_update {
                 saved_plans_referencing(snapshot, access, plans, &s.schema, &s.table, &s.names)
             } else {

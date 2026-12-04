@@ -98,6 +98,25 @@ const ARCHIVE_PLACEHOLDERS: &[&str] = crate::source_id::archive_sources![
 ];
 
 impl NativeEngineSpec for Postgres {
+    #[cfg(feature = "telemetry")]
+    fn stale_statistics(&self, snapshot: &crate::SnapshotDraft) -> Vec<culprit_check_kit::statistics::StaleStatistics> {
+        snapshot
+            .tables
+            .iter()
+            .filter_map(|table| {
+                let rows = table.rows?;
+                culprit_postgres_knowledge::stale_statistics::assess(
+                    &table.schema,
+                    &table.name,
+                    rows,
+                    table.modifications_since_analyze?,
+                    table.last_analyze.as_deref(),
+                    crate::analysis::autovacuum_trigger(snapshot, table, rows, "analyze"),
+                )
+            })
+            .collect()
+    }
+
     fn record_profile(&self) -> Option<&'static super::Profile> {
         Some(&culprit_postgres_portable::PROFILE)
     }

@@ -9,9 +9,12 @@ pub mod catalog;
 pub mod checks;
 pub mod galera;
 pub mod jobs;
+pub mod native_failures;
 pub mod operations;
 pub mod reads;
+pub mod replica_view;
 pub mod replication;
+pub mod request_work;
 pub mod workload;
 
 fn invalid() -> culprit_model::Error {

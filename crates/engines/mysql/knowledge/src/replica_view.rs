@@ -1,35 +1,20 @@
-//! Recorded SHOW channel facts. Receiver state, applier state and historical errors remain independent.
-#[cfg(test)]
-mod tests;
+//! Independent receiver and applier states from the recorded channel.
 
-use crate::analysis::views::replication::support::{counter, entry, measurement, native, property};
-use crate::{ReplicationCondition, ReplicationEntry, ReplicationFieldGroup, telemetry::*};
+use culprit_check_kit::replication::{
+    Details, NativeSample, ReplicationCondition, ReplicationFieldGroup, counter, measurement, native, property,
+};
 use culprit_model::{MeasurementScope, t};
 
 const SOURCE: &str = "replication-channels";
 
-pub(crate) fn try_conditions(row: &ReplicationObservation) -> Option<Vec<ReplicationCondition>> {
-    let ReplicationFact::Native(sample) = &row.fact else { return None };
-    conditions(row, sample)
-}
-
-pub(crate) fn try_render(row: &ReplicationObservation) -> Option<ReplicationEntry> {
-    let ReplicationFact::Native(sample) = &row.fact else { return None };
-    explain(row, sample)
-}
-
-pub(super) fn explain(row: &ReplicationObservation, sample: &NativeReplicationSample) -> Option<ReplicationEntry> {
-    let conditions = conditions(row, sample)?;
-    if !matches!(&row.fact, ReplicationFact::Native(original) if original.as_ref() == sample) {
-        return None;
-    }
+pub fn explain(sample: &NativeSample, purged_history: impl FnOnce() -> Option<(String, String)>) -> Option<Details> {
+    let conditions = conditions(sample)?;
     let channel = match property(sample, "channel") {
         Some("") => t!("view.replication.mysql.default_channel"),
         Some(channel) => channel.into(),
         None => t!("view.replication.mysql.unknown_channel"),
     };
-    let mut report = entry(
-        row,
+    let mut report = Details::new(
         MeasurementScope::Server,
         t!("view.replication.mysql.title", channel = channel),
         t!("view.replication.mysql.explanation"),
@@ -55,9 +40,9 @@ pub(super) fn explain(row: &ReplicationObservation, sample: &NativeReplicationSa
         parallel(sample),
         filters(sample),
     ];
-    if let Some(failure) = MysqlPurgedGtids::from_observation(row) {
-        report.explanation = failure.explanation();
-        report.investigation = failure.investigation();
+    if let Some((explanation, investigation)) = purged_history() {
+        report.explanation = explanation;
+        report.investigation = investigation;
     } else {
         report.investigation = t!("view.replication.mysql.investigate");
     }
@@ -65,14 +50,8 @@ pub(super) fn explain(row: &ReplicationObservation, sample: &NativeReplicationSa
     Some(report)
 }
 
-pub(super) fn conditions(
-    row: &ReplicationObservation,
-    sample: &NativeReplicationSample,
-) -> Option<Vec<ReplicationCondition>> {
-    if row.source != SOURCE
-        || sample.measurements.scope != MeasurementScope::Server
-        || !matches!(&row.fact, ReplicationFact::Native(_))
-    {
+pub fn conditions(sample: &NativeSample) -> Option<Vec<ReplicationCondition>> {
+    if sample.source != SOURCE || sample.scope != MeasurementScope::Server {
         return None;
     }
     use ReplicationCondition::{ApplyingStopped, Connecting, ReceiverStopped, ThreadsStopped};
@@ -93,7 +72,7 @@ pub(super) fn conditions(
     Some(conditions)
 }
 
-fn positions(sample: &NativeReplicationSample) -> ReplicationFieldGroup {
+fn positions(sample: &NativeSample) -> ReplicationFieldGroup {
     ReplicationFieldGroup {
         title: t!("view.replication.mysql.group.positions"),
         fields: vec![
@@ -146,7 +125,7 @@ fn positions(sample: &NativeReplicationSample) -> ReplicationFieldGroup {
     }
 }
 
-fn delay(sample: &NativeReplicationSample) -> ReplicationFieldGroup {
+fn delay(sample: &NativeSample) -> ReplicationFieldGroup {
     ReplicationFieldGroup {
         title: t!("view.replication.mysql.group.delay"),
         fields: vec![
@@ -185,7 +164,7 @@ fn delay(sample: &NativeReplicationSample) -> ReplicationFieldGroup {
     }
 }
 
-fn errors(sample: &NativeReplicationSample) -> ReplicationFieldGroup {
+fn errors(sample: &NativeSample) -> ReplicationFieldGroup {
     ReplicationFieldGroup {
         title: t!("view.replication.mysql.group.errors"),
         fields: vec![
@@ -205,7 +184,7 @@ fn errors(sample: &NativeReplicationSample) -> ReplicationFieldGroup {
     }
 }
 
-fn configuration(sample: &NativeReplicationSample) -> ReplicationFieldGroup {
+fn configuration(sample: &NativeSample) -> ReplicationFieldGroup {
     ReplicationFieldGroup {
         title: t!("view.replication.mysql.group.configuration"),
         fields: vec![
@@ -242,7 +221,7 @@ fn configuration(sample: &NativeReplicationSample) -> ReplicationFieldGroup {
     }
 }
 
-fn parallel(sample: &NativeReplicationSample) -> ReplicationFieldGroup {
+fn parallel(sample: &NativeSample) -> ReplicationFieldGroup {
     ReplicationFieldGroup {
         title: t!("view.replication.mysql.group.parallel"),
         fields: vec![
@@ -276,7 +255,7 @@ fn parallel(sample: &NativeReplicationSample) -> ReplicationFieldGroup {
     }
 }
 
-fn filters(sample: &NativeReplicationSample) -> ReplicationFieldGroup {
+fn filters(sample: &NativeSample) -> ReplicationFieldGroup {
     let mut fields = vec![
         native("replicate_do_db", t!("view.replication.mysql.field.do_db"), property(sample, "replicate_do_db")),
         native(
@@ -331,6 +310,6 @@ fn filters(sample: &NativeReplicationSample) -> ReplicationFieldGroup {
     ReplicationFieldGroup { title: t!("view.replication.mysql.group.filters"), fields }
 }
 
-fn integer(sample: &NativeReplicationSample, key: &str) -> Option<u64> {
-    measurement(sample, key)?.value.integer()
+fn integer(sample: &NativeSample, key: &str) -> Option<u64> {
+    measurement(sample, key)?.integer()
 }

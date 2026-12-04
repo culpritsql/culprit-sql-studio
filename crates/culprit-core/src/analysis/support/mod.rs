@@ -10,12 +10,12 @@ use crate::i18n::{Message, MessageValue};
 pub use handles::*;
 pub use predicates::*;
 
-use crate::{Finding, FindingFacts, QueryStat, SnapshotDraft as Snapshot};
+use crate::{Finding, FindingFacts, IndexStat, QueryStat, SnapshotDraft as Snapshot};
 use culprit_model::finding::{
     Category, Confidence, DashboardSignalSlot, ElapsedTimeExplanation, FindingRole, Impact, QueryRef, Subject,
     SubjectKind,
 };
-use culprit_model::{Severity, format, key, t};
+use culprit_model::{EngineId, Severity, format, key, t};
 
 pub fn finding(check: &str, key: &str, category: Category, subject: Subject) -> Finding {
     let refine_role = match check {
@@ -334,6 +334,70 @@ pub fn share_label(share: f64) -> String {
 
 pub fn query_refs(queries: &[&QueryStat]) -> Vec<QueryRef> {
     queries.iter().map(|q| QueryRef { id: q.id.clone(), plan_node: None, note: None }).collect()
+}
+
+/// Coverage established before redaction stays attached to the statement that supplied it.
+pub(crate) fn fits_index_filter(index: &IndexStat, asking: &[&QueryStat]) -> bool {
+    let Some(filter) = index.filter.as_deref() else {
+        return true;
+    };
+    if let Some(facts) = &index.filter_facts {
+        return !asking.is_empty() && asking.iter().all(|q| facts.matching_queries.contains(&q.id));
+    }
+    !asking.is_empty() && asking.iter().all(|q| crate::index_filter::matches(&index.table, filter, &q.text))
+}
+
+/// Inserts, updates and deletes a day on a table, from the clustered index's update counter (SQL Server) or the
+/// table's row counters (Postgres, MySQL), over the days the counters have been accumulating.
+pub(crate) fn writes_per_day(snapshot: &Snapshot, schema: &str, table: &str) -> Option<f64> {
+    let base = snapshot.indexes_on(schema, table).find(|i| i.is_clustered || i.is_primary_key).and_then(|i| i.writes);
+    let row_writes = snapshot
+        .table(schema, table)
+        .and_then(|t| Some(t.inserts? + t.updates.unwrap_or(0.0) + t.deletes.unwrap_or(0.0)));
+    let writes = base.or(row_writes)?;
+    // A rate a day only over 20 hours of counters: under that it would be an extrapolation.
+    let days = counter_days(snapshot).filter(|d| per_day_is_measured(*d))?;
+    Some(writes / days)
+}
+
+pub(crate) use culprit_mssql::included_columns::LargeIncludes;
+
+/// Keep the existing observation and its table's stored allocation together.
+pub(crate) fn large_includes_in(
+    snapshot: &Snapshot,
+    engine: EngineId,
+    schema: &str,
+    table: &str,
+    include: &mut Vec<String>,
+) -> Option<LargeIncludes> {
+    if engine != crate::engine_ids::MSSQL {
+        return None;
+    }
+    let apart = snapshot.table(schema, table).and_then(|table| match (table.lob_bytes, table.overflow_bytes) {
+        (None, None) => None,
+        (lob, overflow) => Some(lob.unwrap_or(0.0) + overflow.unwrap_or(0.0)),
+    });
+    culprit_mssql::included_columns::assess(&snapshot.columns, schema, table, include, apart)
+}
+
+/// [`large_includes_in`], and the sentence that says what was left out.
+pub(crate) fn drop_large_includes(
+    snapshot: &Snapshot,
+    schema: &str,
+    table: &str,
+    include: &mut Vec<String>,
+) -> Option<String> {
+    drop_large_includes_in(snapshot, snapshot.server.engine.clone(), schema, table, include)
+}
+
+pub(crate) fn drop_large_includes_in(
+    snapshot: &Snapshot,
+    id: EngineId,
+    schema: &str,
+    table: &str,
+    include: &mut Vec<String>,
+) -> Option<String> {
+    large_includes_in(snapshot, id, schema, table, include).map(|l| l.note(schema, table))
 }
 
 pub fn quote_in(dialect: &dyn crate::dialect::Dialect, ident: &str) -> String {

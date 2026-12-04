@@ -222,3 +222,39 @@ mod tests {
         }
     }
 }
+
+/// Source coverage determines which independent replica limitations apply.
+pub fn coverage_limitations(hyperscale: bool, local_azure: bool) -> Vec<String> {
+    let mut limitations = Vec::new();
+    if hyperscale {
+        limitations.push(culprit_model::t!("view.replication.mssql.hyperscale.limit"));
+    }
+    if local_azure {
+        limitations.push(culprit_model::t!("view.replication.mssql.azure_local.limit"));
+    }
+    limitations
+}
+
+pub fn database_conditions(
+    suspended: Option<bool>,
+    state: Option<u8>,
+    connected: Option<u8>,
+) -> Vec<culprit_check_kit::replication::ReplicationCondition> {
+    use culprit_check_kit::replication::ReplicationCondition;
+    let mut conditions = Vec::new();
+    if suspended == Some(true) {
+        conditions.push(ReplicationCondition::MovementSuspended);
+    }
+    if state == Some(0) {
+        conditions.push(ReplicationCondition::NotSynchronizing);
+    }
+    if connected == Some(0) {
+        conditions.push(ReplicationCondition::Disconnected);
+    }
+    conditions
+}
+
+pub fn geo_conditions(state: Option<u8>) -> Vec<culprit_check_kit::replication::ReplicationCondition> {
+    use culprit_check_kit::replication::ReplicationCondition;
+    if state == Some(4) { vec![ReplicationCondition::MovementSuspended] } else { Vec::new() }
+}

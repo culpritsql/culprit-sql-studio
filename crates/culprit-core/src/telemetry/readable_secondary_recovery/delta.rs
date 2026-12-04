@@ -1,37 +1,8 @@
 //! Compare only native cancellation counters under one qualified readonly process and known reset.
 use super::*;
 use crate::ResetMarker;
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-pub enum RecoveryConflictDeltaGap {
-    MissingPoints,
-    UnorderedClocks,
-    IncompatibleNativeIdentity,
-    SnapshotModeUnknown,
-    MissingCounter,
-    UnknownReset,
-    ResetChanged,
-    CounterDecreased,
-}
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(tag = "state", rename_all = "kebab-case", deny_unknown_fields)]
-#[ts(export)]
-pub enum RecoveryConflictChange {
-    Observed {
-        kind: PostgresRecoveryConflictKind,
-        from: String,
-        until: String,
-        reset_at: String,
-        before: String,
-        after: String,
-        change: String,
-    },
-    Unavailable {
-        kind: PostgresRecoveryConflictKind,
-        reason: RecoveryConflictDeltaGap,
-    },
-}
+pub use culprit_postgres_knowledge::secondary_recovery::{RecoveryConflictChange, RecoveryConflictDeltaGap};
+
 impl PostgresReadableSecondaryRecoveryPoint {
     pub fn conflict_changes(&self) -> Result<Vec<RecoveryConflictChange>> {
         if !self.is_valid() {

@@ -141,7 +141,7 @@ fn explain_with(
         limitations.push(t!("view.blocking.limit.request_end"));
     }
     let maintenance_progress = if frame.row(&result.focus.original.key).is_some() {
-        crate::analysis::views::postgres::maintenance_progress::blocking_entry(source)?.map(Box::new)
+        crate::analysis::views::maintenance_progress::blocking_entry(source)?.map(Box::new)
     } else {
         None
     };

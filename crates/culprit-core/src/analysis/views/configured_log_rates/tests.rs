@@ -1,5 +1,6 @@
 use super::*;
 use crate::telemetry::*;
+use crate::{ConfiguredLogRateScope, SourceState};
 use culprit_model::DatabaseIdentity;
 
 fn read() -> ConfiguredLogRateRead {

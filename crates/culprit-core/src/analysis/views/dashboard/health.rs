@@ -5,7 +5,30 @@ use super::*;
 pub(super) fn health(report: &Report, profile: &Profile) -> Tile {
     let s = &report.snapshot;
     if s.pressure.as_ref().is_none_or(|p| p.signals.is_empty()) {
-        if let Some(tile) = crate::analysis::views::yugabyte::node_resources_health_tile(report) {
+        if let Some(resources) = crate::facts::yugabyte::node_resources(s) {
+            let view = culprit_yugabyte_knowledge::dashboard::nodes(
+                resources.nodes.iter().map(|node| node.available),
+                resources.nodes_expected,
+                &resources.source,
+                &resources.observed_from,
+                &resources.observed_until,
+                resources.partial,
+            );
+            let status = if view.available > 0 { TileStatus::Info } else { TileStatus::Unavailable };
+            let mut tile = Tile::new(TileKey::Health, status, view.headline);
+            tile.detail = Some(view.detail);
+            tile.metrics.push(TileMetric::new(
+                "available-nodes",
+                &view.available_label,
+                Some(view.available as f64),
+                view.available.to_string(),
+            ));
+            tile.metrics.push(TileMetric::new(
+                "expected-nodes",
+                &view.expected_label,
+                resources.nodes_expected.map(|n| n as f64),
+                view.expected_display,
+            ));
             return operational(report, tile);
         }
         if let Some(reason) = s.source_problem(&[crate::source_id::DOCDB_NODE_RESOURCES]) {

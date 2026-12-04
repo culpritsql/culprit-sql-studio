@@ -9,29 +9,6 @@ use crate::{
 use culprit_model::{MeasurementScope, t};
 use fields::{clock_fields, database_fields, group_fields, movement_fields, position_fields, replica_fields};
 
-pub(crate) fn source_limitations(sources: &[StateSourceCoverage], limitations: &mut Vec<String>) {
-    if sources.iter().any(|source| source.source == MSSQL_HYPERSCALE_REPLICAS_SOURCE) {
-        limitations.push(t!("view.replication.mssql.hyperscale.limit"));
-    }
-    if sources.iter().any(|source| source.source == MSSQL_AZURE_REPLICA_STATE_SOURCE) {
-        limitations.push(t!("view.replication.mssql.azure_local.limit"));
-    }
-}
-
-pub(crate) fn try_conditions(row: &ReplicationObservation) -> Option<Vec<ReplicationCondition>> {
-    match &row.fact {
-        ReplicationFact::Engine(EngineFact::Mssql(MssqlFact::HyperscaleReplica(_))) => Some(vec![]),
-        ReplicationFact::Engine(EngineFact::Mssql(MssqlFact::AzureReplicaState(point))) => {
-            Some(database_conditions(&point.progress))
-        }
-        ReplicationFact::Engine(EngineFact::Mssql(MssqlFact::AvailabilityGroup(sample))) => {
-            Some(availability_conditions(sample))
-        }
-        ReplicationFact::Engine(EngineFact::Mssql(MssqlFact::GeoLink(sample))) => Some(geo_conditions(sample)),
-        _ => None,
-    }
-}
-
 pub(crate) fn try_render(row: &ReplicationObservation) -> Option<ReplicationEntry> {
     match &row.fact {
         ReplicationFact::Engine(EngineFact::Mssql(MssqlFact::HyperscaleReplica(sample))) => {
@@ -49,26 +26,19 @@ pub(crate) fn try_render(row: &ReplicationObservation) -> Option<ReplicationEntr
 }
 
 pub(super) fn availability_conditions(sample: &AvailabilityReplicaSample) -> Vec<ReplicationCondition> {
-    let mut conditions = database_conditions(&sample.progress);
-    if sample.replica.as_ref().and_then(|replica| replica.connected_state) == Some(0) {
-        conditions.push(ReplicationCondition::Disconnected);
-    }
-    conditions
+    culprit_mssql::replication::database_conditions(
+        sample.progress.is_suspended,
+        sample.progress.state,
+        sample.replica.as_ref().and_then(|replica| replica.connected_state),
+    )
 }
 
 pub(super) fn database_conditions(progress: &MssqlReplicaDatabaseProgress) -> Vec<ReplicationCondition> {
-    let mut conditions = Vec::new();
-    if progress.is_suspended == Some(true) {
-        conditions.push(ReplicationCondition::MovementSuspended)
-    }
-    if progress.state == Some(0) {
-        conditions.push(ReplicationCondition::NotSynchronizing)
-    }
-    conditions
+    culprit_mssql::replication::database_conditions(progress.is_suspended, progress.state, None)
 }
 
 pub(super) fn geo_conditions(sample: &GeoReplicationSample) -> Vec<ReplicationCondition> {
-    if sample.state == Some(4) { vec![ReplicationCondition::MovementSuspended] } else { vec![] }
+    culprit_mssql::replication::geo_conditions(sample.state)
 }
 
 pub(super) fn availability(row: &ReplicationObservation, sample: &AvailabilityReplicaSample) -> ReplicationEntry {

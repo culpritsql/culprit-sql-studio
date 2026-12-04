@@ -29,6 +29,7 @@ pub(crate) mod support;
 mod views;
 
 // Expose check areas and concrete report views from a single module.
+pub(crate) use checks::maintenance::autovacuum_trigger;
 pub use checks::tuning;
 pub(crate) use checks::{config, deadlocks, index_health, indexes, pressure, queries, signals};
 pub(crate) use views::{advisor, brief};

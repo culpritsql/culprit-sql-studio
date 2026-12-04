@@ -1,0 +1,90 @@
+//! Native conflict evidence preserves exact counters, clocks and uncertainty during recovery.
+
+use culprit_model::{format, t};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "kebab-case")]
+#[ts(export)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub enum PostgresRecoveryConflictKind {
+    Tablespace,
+    Lock,
+    Snapshot,
+    BufferPin,
+    Deadlock,
+    LogicalSlot,
+}
+impl PostgresRecoveryConflictKind {
+    pub const ALL: &'static [Self] =
+        &[Self::Tablespace, Self::Lock, Self::Snapshot, Self::BufferPin, Self::Deadlock, Self::LogicalSlot];
+    pub fn native_name(self) -> &'static str {
+        match self {
+            Self::Tablespace => "confl_tablespace",
+            Self::Lock => "confl_lock",
+            Self::Snapshot => "confl_snapshot",
+            Self::BufferPin => "confl_bufferpin",
+            Self::Deadlock => "confl_deadlock",
+            Self::LogicalSlot => "confl_active_logicalslot",
+        }
+    }
+}
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+#[ts(export)]
+pub enum RecoveryConflictDeltaGap {
+    MissingPoints,
+    UnorderedClocks,
+    IncompatibleNativeIdentity,
+    SnapshotModeUnknown,
+    MissingCounter,
+    UnknownReset,
+    ResetChanged,
+    CounterDecreased,
+}
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(tag = "state", rename_all = "kebab-case", deny_unknown_fields)]
+#[ts(export)]
+pub enum RecoveryConflictChange {
+    Observed {
+        kind: PostgresRecoveryConflictKind,
+        from: String,
+        until: String,
+        reset_at: String,
+        before: String,
+        after: String,
+        change: String,
+    },
+    Unavailable {
+        kind: PostgresRecoveryConflictKind,
+        reason: RecoveryConflictDeltaGap,
+    },
+}
+
+pub fn summary() -> String {
+    t!("view.secondary_recovery.postgres.summary")
+}
+
+pub fn investigation() -> String {
+    t!("view.secondary_recovery.postgres.action")
+}
+
+pub fn limitations(changes: &[RecoveryConflictChange]) -> Vec<String> {
+    let mut limitations = vec![t!("view.secondary_recovery.postgres.limit")];
+    limitations.extend(changes.iter().map(|change| match change {
+        RecoveryConflictChange::Observed { kind, from, until, reset_at, change, .. } => t!(
+            "view.secondary_recovery.delta",
+            counter = kind.native_name(),
+            count = format::digits(change.clone()),
+            from = from.as_str(),
+            until = until.as_str(),
+            reset = reset_at.as_str()
+        ),
+        RecoveryConflictChange::Unavailable { kind, .. } => {
+            t!("view.secondary_recovery.delta_unavailable", counter = kind.native_name())
+        }
+    }));
+    limitations
+}

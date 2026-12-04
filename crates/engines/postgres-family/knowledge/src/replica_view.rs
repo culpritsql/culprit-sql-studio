@@ -1,17 +1,10 @@
-//! PostgreSQL positions, acknowledgement intervals and slot states retain their separate native meanings.
-use crate::analysis::views::replication::support::{counter, entry, measurement, native, property};
-use crate::{ReplicationCondition, ReplicationEntry, ReplicationField, ReplicationFieldGroup, telemetry::*};
+//! Preserve native replication measurements and slot state without inferring a catch-up time.
+
+use culprit_check_kit::replication::{
+    Details, NativeSample, ReplicationCondition, ReplicationField, ReplicationFieldGroup, counter, measurement, native,
+    property,
+};
 use culprit_model::{MeasurementScope, t};
-
-pub(crate) fn try_conditions(row: &ReplicationObservation) -> Option<Vec<ReplicationCondition>> {
-    let ReplicationFact::Native(sample) = &row.fact else { return None };
-    conditions(row, sample)
-}
-
-pub(crate) fn try_render(row: &ReplicationObservation) -> Option<ReplicationEntry> {
-    let ReplicationFact::Native(sample) = &row.fact else { return None };
-    explain(row, sample)
-}
 
 #[derive(Clone, Copy)]
 enum Family {
@@ -21,11 +14,11 @@ enum Family {
 }
 
 impl Family {
-    fn of(row: &ReplicationObservation, sample: &NativeReplicationSample) -> Option<Self> {
-        if sample.measurements.scope != MeasurementScope::Server || !matches!(&row.fact, ReplicationFact::Native(_)) {
+    fn of(sample: &NativeSample) -> Option<Self> {
+        if sample.scope != MeasurementScope::Server {
             return None;
         }
-        match (row.source.as_str(), property(sample, "kind")?) {
+        match (sample.source, property(sample, "kind")?) {
             ("pg_stat_replication", "sender") => Some(Self::Sender),
             ("pg_recovery", "standby") => Some(Self::Standby),
             ("pg_replication_slots", "slot") => Some(Self::Slot),
@@ -35,12 +28,9 @@ impl Family {
 }
 
 /// Native state classification is cheap enough to inspect every retained point before limiting presentation.
-pub(super) fn conditions(
-    row: &ReplicationObservation,
-    sample: &NativeReplicationSample,
-) -> Option<Vec<ReplicationCondition>> {
+pub fn conditions(sample: &NativeSample) -> Option<Vec<ReplicationCondition>> {
     let mut conditions = Vec::new();
-    match Family::of(row, sample)? {
+    match Family::of(sample)? {
         Family::Sender => {}
         Family::Standby => {
             if property(sample, "receiver") == Some("stopped") {
@@ -65,27 +55,21 @@ pub(super) fn conditions(
     Some(conditions)
 }
 
-pub(super) fn explain(row: &ReplicationObservation, sample: &NativeReplicationSample) -> Option<ReplicationEntry> {
-    if !matches!(&row.fact, ReplicationFact::Native(original) if original.as_ref() == sample) {
-        return None;
-    }
-    let family = Family::of(row, sample)?;
+pub fn explain(sample: &NativeSample) -> Option<Details> {
+    let family = Family::of(sample)?;
     let mut result = match family {
-        Family::Sender => sender(row, sample),
-        Family::Standby => standby(row, sample),
-        Family::Slot => slot(row, sample),
+        Family::Sender => sender(sample),
+        Family::Standby => standby(sample),
+        Family::Slot => slot(sample),
     };
-    result.conditions = conditions(row, sample)?;
-    result.session = sample.session.clone();
-    result.unresolved_session_id = sample.unresolved_session_id.clone();
+    result.conditions = conditions(sample)?;
     result.groups.push(observation_context(sample));
     Some(result)
 }
 
-fn sender(row: &ReplicationObservation, sample: &NativeReplicationSample) -> ReplicationEntry {
-    let mut result = entry(
-        row,
-        sample.measurements.scope,
+fn sender(sample: &NativeSample) -> Details {
+    let mut result = Details::new(
+        sample.scope,
         t!("view.replication.postgres.sender.title"),
         t!("view.replication.postgres.sender.explanation"),
     );
@@ -125,10 +109,9 @@ fn sender(row: &ReplicationObservation, sample: &NativeReplicationSample) -> Rep
     result
 }
 
-fn standby(row: &ReplicationObservation, sample: &NativeReplicationSample) -> ReplicationEntry {
-    let mut result = entry(
-        row,
-        sample.measurements.scope,
+fn standby(sample: &NativeSample) -> Details {
+    let mut result = Details::new(
+        sample.scope,
         t!("view.replication.postgres.standby.title"),
         t!("view.replication.postgres.standby.explanation"),
     );
@@ -177,11 +160,10 @@ fn standby(row: &ReplicationObservation, sample: &NativeReplicationSample) -> Re
     result
 }
 
-fn slot(row: &ReplicationObservation, sample: &NativeReplicationSample) -> ReplicationEntry {
+fn slot(sample: &NativeSample) -> Details {
     let synced = property(sample, "synced") == Some("true");
-    let mut result = entry(
-        row,
-        sample.measurements.scope,
+    let mut result = Details::new(
+        sample.scope,
         t!("view.replication.postgres.slot.title"),
         if synced {
             t!("view.replication.postgres.slot.synced_explanation")
@@ -250,7 +232,7 @@ fn slot(row: &ReplicationObservation, sample: &NativeReplicationSample) -> Repli
     result
 }
 
-fn observation_context(sample: &NativeReplicationSample) -> ReplicationFieldGroup {
+fn observation_context(sample: &NativeSample) -> ReplicationFieldGroup {
     let mut fields = vec![
         field(sample, "active_pid", t!("view.replication.postgres.active_pid")),
         field(sample, "backend_start", t!("view.replication.postgres.backend_start")),
@@ -288,11 +270,11 @@ fn observation_context(sample: &NativeReplicationSample) -> ReplicationFieldGrou
     group(t!("view.replication.postgres.observation_context"), fields)
 }
 
-fn field(sample: &NativeReplicationSample, key: &str, label: String) -> ReplicationField {
+fn field(sample: &NativeSample, key: &str, label: String) -> ReplicationField {
     native(key, label, property(sample, key))
 }
 
-fn distance(sample: &NativeReplicationSample, key: &str, label: String) -> ReplicationField {
+fn distance(sample: &NativeSample, key: &str, label: String) -> ReplicationField {
     match measurement(sample, key) {
         Some(value) => counter(key, label, Some(value)),
         None => native(key, label, property(sample, &format!("{key}_native"))),
@@ -303,7 +285,7 @@ fn group(title: String, fields: Vec<ReplicationField>) -> ReplicationFieldGroup 
     ReplicationFieldGroup { title, fields }
 }
 
-fn column(sample: &NativeReplicationSample, key: &str, label: String) -> ReplicationField {
+fn column(sample: &NativeSample, key: &str, label: String) -> ReplicationField {
     native(
         &format!("column:{key}"),
         label,
@@ -317,7 +299,7 @@ fn column(sample: &NativeReplicationSample, key: &str, label: String) -> Replica
     )
 }
 
-fn access(sample: &NativeReplicationSample, key: &str, label: String) -> ReplicationField {
+fn access(sample: &NativeSample, key: &str, label: String) -> ReplicationField {
     native(
         &format!("access:{key}"),
         label,
@@ -327,211 +309,14 @@ fn access(sample: &NativeReplicationSample, key: &str, label: String) -> Replica
     )
 }
 
-fn object_flag(sample: &NativeReplicationSample, object: &str, field: &str) -> Option<bool> {
+fn object_flag(sample: &NativeSample, object: &str, field: &str) -> Option<bool> {
     serde_json::from_str::<serde_json::Value>(property(sample, object)?).ok()?.get(field)?.as_bool()
 }
 
-fn replay_is_paused(sample: &NativeReplicationSample) -> bool {
+fn replay_is_paused(sample: &NativeSample) -> bool {
     property(sample, "replay_pause_state") == Some("paused")
         || (property(sample, "server_version_num")
             .and_then(|value| value.parse::<u32>().ok())
             .is_some_and(|version| (100_000..140_000).contains(&version))
             && property(sample, "replay_paused") == Some("true"))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::collections::BTreeMap;
-
-    fn row(
-        source: &str,
-        kind: &str,
-        properties: &[(&str, &str)],
-        counters: Vec<NativeCounterSample>,
-    ) -> ReplicationObservation {
-        let mut values = BTreeMap::from([("kind".into(), kind.into())]);
-        values.extend(properties.iter().map(|(key, value)| (key.to_string(), value.to_string())));
-        let sample = NativeReplicationSample::new(NativeCounterSet {
-            ratios: Vec::new(),
-            ratio_gaps: Vec::new(),
-            identity: NativeIdentity::new(source).qualified("native_id", "original"),
-            scope: MeasurementScope::Server,
-            counters,
-            properties: values,
-        })
-        .unwrap();
-        ReplicationObservation { source: source.into(), fact: ReplicationFact::Native(Box::new(sample)) }
-    }
-
-    fn report(row: &ReplicationObservation) -> ReplicationEntry {
-        let ReplicationFact::Native(sample) = &row.fact else { panic!() };
-        explain(row, sample).unwrap()
-    }
-
-    fn fields(report: &ReplicationEntry) -> BTreeMap<&str, &ReplicationField> {
-        report
-            .fields
-            .iter()
-            .chain(report.groups.iter().flat_map(|group| &group.fields))
-            .map(|field| (field.key.as_str(), field))
-            .collect()
-    }
-
-    fn bytes(key: &str, value: u64) -> NativeCounterSample {
-        NativeCounterSample::gauge(
-            key,
-            value,
-            CounterUnit::Bytes,
-            MeasurementScope::Server,
-            "pg_replication_slots",
-            key,
-        )
-    }
-
-    #[test]
-    fn only_original_known_native_source_and_row_kind_select_postgresql_meaning() {
-        for (source, kind) in [("other_source", "slot"), ("pg_recovery", "sender"), ("pg_stat_replication", "unknown")]
-        {
-            let point = row(source, kind, &[], vec![]);
-            let ReplicationFact::Native(sample) = &point.fact else { panic!() };
-            assert!(explain(&point, sample).is_none());
-            assert!(conditions(&point, sample).is_none());
-        }
-        let mut point = row("pg_recovery", "standby", &[], vec![]);
-        let ReplicationFact::Native(sample) = &mut point.fact else { panic!() };
-        sample.measurements.scope = MeasurementScope::Database;
-        let ReplicationFact::Native(sample) = &point.fact else { panic!() };
-        assert!(conditions(&point, sample).is_none());
-        let original = row("pg_recovery", "standby", &[("receiver", "streaming")], vec![]);
-        let different = row("pg_recovery", "standby", &[("receiver", "stopped")], vec![]);
-        let ReplicationFact::Native(sample) = &different.fact else { panic!() };
-        assert!(explain(&original, sample).is_none());
-    }
-
-    #[test]
-    fn exact_slot_bytes_native_zero_and_missing_margin_do_not_infer_loss_or_healthy_storage() {
-        let point = row(
-            "pg_replication_slots",
-            "slot",
-            &[("restart_lsn", "FFFFFFFF/FFFFFFFE")],
-            vec![bytes("kept", 9_007_199_254_740_993), bytes("safe_wal_size", 0)],
-        );
-        let result = report(&point);
-        let values = fields(&result);
-        assert_eq!(values["kept"].value.as_deref(), Some(crate::format::digits("9007199254740993".into()).as_str()));
-        assert_eq!(values["safe_wal_size"].value.as_deref(), Some("0"));
-        assert_eq!(values["restart_lsn"].value.as_deref(), Some("FFFFFFFF/FFFFFFFE"));
-        assert!(result.conditions.is_empty());
-        let missing = report(&row("pg_replication_slots", "slot", &[], vec![bytes("kept", 0)]));
-        assert!(fields(&missing)["safe_wal_size"].value.is_none());
-        assert_eq!(missing.conditions, result.conditions);
-        let negative = report(&row("pg_replication_slots", "slot", &[("kept_native", "-1")], vec![]));
-        assert_eq!(fields(&negative)["kept"].value.as_deref(), Some("-1"));
-        assert!(negative.conditions.is_empty());
-    }
-
-    #[test]
-    fn only_native_slot_loss_and_unreserved_states_qualify_conditions() {
-        for (properties, expected) in [
-            (vec![("wal_status", "lost")], vec![ReplicationCondition::SlotInvalid]),
-            (vec![("invalidation_reason", "idle_timeout")], vec![ReplicationCondition::SlotInvalid]),
-            (vec![("conflicting", "true")], vec![ReplicationCondition::SlotInvalid]),
-            (vec![("wal_status", "unreserved")], vec![ReplicationCondition::WalUnreserved]),
-            (vec![("wal_status", "extended")], vec![]),
-            (vec![("active", "false"), ("synced", "true")], vec![]),
-        ] {
-            assert_eq!(report(&row("pg_replication_slots", "slot", &properties, vec![])).conditions, expected);
-        }
-    }
-
-    #[test]
-    fn synchronized_slot_timestamp_is_sync_interruption_without_a_consumer_abandonment_claim() {
-        let point = row(
-            "pg_replication_slots",
-            "slot",
-            &[("synced", "true"), ("active", "false"), ("inactive_since", "2026-11-13T06:00:00.123456Z")],
-            vec![],
-        );
-        let result = report(&point);
-        assert_eq!(fields(&result)["inactive_since"].label, t!("view.replication.postgres.sync_stopped_at"));
-        assert_eq!(result.explanation, t!("view.replication.postgres.slot.synced_explanation"));
-        assert!(result.conditions.is_empty());
-        let unknown =
-            report(&row("pg_replication_slots", "slot", &[("inactive_since", "2026-11-13T06:00:00.123456Z")], vec![]));
-        assert_eq!(fields(&unknown)["inactive_since"].label, t!("view.replication.postgres.inactive_since"));
-    }
-
-    #[test]
-    fn pause_request_is_not_paused_and_legacy_boolean_requires_original_version_semantics() {
-        for (properties, paused) in [
-            (vec![("replay_pause_requested", "true"), ("replay_pause_state", "pause requested")], false),
-            (vec![("replay_pause_state", "paused")], true),
-            (vec![("server_version_num", "130000"), ("replay_paused", "true")], true),
-            (vec![("server_version_num", "170000"), ("replay_paused", "true")], false),
-            (vec![("replay_paused", "true")], false),
-        ] {
-            assert_eq!(
-                report(&row("pg_recovery", "standby", &properties, vec![]))
-                    .conditions
-                    .contains(&ReplicationCondition::ReplayPaused),
-                paused
-            );
-        }
-    }
-
-    #[test]
-    fn unsupported_columns_native_null_and_denied_pause_access_remain_distinct() {
-        let point = row(
-            "pg_recovery",
-            "standby",
-            &[
-                (
-                    "column_availability",
-                    r#"{"written_lsn":true,"receiver_received_lsn":false,"replay_pause_state":true}"#,
-                ),
-                ("replay_pause_access", r#"{"requested":true,"state":false}"#),
-            ],
-            vec![],
-        );
-        let result = report(&point);
-        let values = fields(&result);
-        assert!(values["written_lsn"].value.is_none());
-        assert_eq!(values["column:written_lsn"].value, Some(t!("view.replication.postgres.supported")));
-        assert_eq!(values["column:receiver_received_lsn"].value, Some(t!("view.replication.postgres.unsupported")));
-        assert_eq!(values["access:state"].value, Some(t!("view.replication.postgres.denied")));
-        assert_eq!(values["access:requested"].value, Some(t!("view.replication.postgres.allowed")));
-        assert!(values["access:paused"].value.is_none());
-        assert!(result.conditions.is_empty());
-    }
-
-    #[test]
-    fn sender_intervals_and_native_clocks_retain_exact_spelling_without_query_attribution() {
-        let mut point = row(
-            "pg_stat_replication",
-            "sender",
-            &[
-                ("write_lag", "00:00:00.123456"),
-                ("reply_time", "2030-01-01T00:00:00.654321Z"),
-                ("sent_lsn", "FFFFFFFF/FFFFFFFF"),
-            ],
-            vec![],
-        );
-        let ReplicationFact::Native(sample) = &mut point.fact else { panic!() };
-        sample.unresolved_session_id = Some("42".into());
-        let result = report(&point);
-        let values = fields(&result);
-        assert_eq!(values["write_lag"].value.as_deref(), Some("00:00:00.123456"));
-        assert_eq!(values["reply_time"].value.as_deref(), Some("2030-01-01T00:00:00.654321Z"));
-        assert_eq!(values["sent_lsn"].value.as_deref(), Some("FFFFFFFF/FFFFFFFF"));
-        assert!(result.session.is_none());
-        assert_eq!(result.unresolved_session_id.as_deref(), Some("42"));
-        assert!(result.conditions.is_empty());
-        let ReplicationFact::Native(sample) = &mut point.fact else { panic!() };
-        sample.unresolved_session_id = None;
-        sample.session =
-            Some(NativeActivityIdentity { id: "42".into(), generation: "2026-11-13T06:00:00.123456Z".into() });
-        let expected = sample.session.clone();
-        assert_eq!(report(&point).session, expected);
-    }
 }

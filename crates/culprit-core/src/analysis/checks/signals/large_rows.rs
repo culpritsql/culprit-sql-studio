@@ -154,7 +154,7 @@ fn statements_below(snapshot: &Snapshot, statements: &[&QueryStat]) -> Option<St
 /// A table of large rows, or a large table's columns of legacy json.
 pub enum LargeRows<'s> {
     Table(LargeTable<'s>),
-    Json(JsonColumns<'s>),
+    Json(EngineAccess, culprit_postgres_knowledge::json_columns::JsonColumns<'s>),
 }
 
 /// A table whose rows average many kilobytes, most of it in large values.
@@ -183,14 +183,6 @@ pub struct Growth {
     days: f64,
 }
 
-/// A large PostgreSQL table with columns of the legacy text-backed `json` type.
-pub struct JsonColumns<'s> {
-    pub(crate) access: EngineAccess,
-    pub(crate) table: &'s TableStat,
-    pub(crate) rows: f64,
-    pub(crate) columns: Vec<&'s str>,
-}
-
 fn large_rows<'s>(snapshot: &'s Snapshot, access: EngineAccess, plans: crate::CheckPlans<'_>) -> Vec<LargeRows<'s>> {
     let mut cases: Vec<(LargeRows<'_>, Severity)> = snapshot
         .tables
@@ -212,11 +204,14 @@ fn large_rows<'s>(snapshot: &'s Snapshot, access: EngineAccess, plans: crate::Ch
             (LargeRows::Table(table), severity)
         })
         .collect();
-    cases.extend(
-        crate::analysis::checks::postgres::json_columns::json_columns(snapshot, access)
-            .into_iter()
-            .map(|json| (LargeRows::Json(json), Severity::Low)),
-    );
+    if access.id() == crate::engine_ids::POSTGRES && !snapshot.columns.is_empty() {
+        cases.extend(snapshot.tables.iter().filter(|table| table.partition_of.is_none()).filter_map(|table| {
+            let rows = table_rows(table)?;
+            let json =
+                culprit_postgres_knowledge::json_columns::assess(&table.schema, &table.name, rows, &snapshot.columns)?;
+            Some((LargeRows::Json(access, json), Severity::Low))
+        }));
+    }
     // Ranked by severity alone, keeping their order within one.
     cases.sort_by(|a, b| base_score(b.1).total_cmp(&base_score(a.1)));
     cases.truncate(5);
@@ -309,7 +304,24 @@ pub(crate) fn restate_large_rows_in(
 fn large_rows_finding(snapshot: &Snapshot, case: LargeRows<'_>) -> Finding {
     match case {
         LargeRows::Table(table) => large_table_finding(snapshot, table),
-        LargeRows::Json(json) => crate::analysis::checks::postgres::json_columns::json_finding(json),
+        LargeRows::Json(access, json) => {
+            let dialect = access.profile().dialect();
+            let words =
+                json.explain(|schema, table| qualified_in(dialect, schema, table), |column| quote_in(dialect, column));
+            let mut finding =
+                finding("large-rows", &words.key, Category::Maintenance, subject(SubjectKind::Table, &words.table));
+            finding.actionability = crate::Actionability::OptionalImprovement;
+            finding.severity = Severity::Low;
+            finding.impact.score = base_score(Severity::Low);
+            finding.impact.set_label(words.impact);
+            finding.confidence = Confidence::High;
+            finding.title = words.title;
+            finding.summary = words.summary;
+            finding.metrics = words.metrics;
+            finding.fix = Some(words.fix);
+            finding.verify = vec![words.verify];
+            finding
+        }
     }
 }
 

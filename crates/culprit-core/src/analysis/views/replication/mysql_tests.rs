@@ -1,4 +1,20 @@
 use super::*;
+use culprit_model::MeasurementScope;
+
+fn conditions(row: &ReplicationObservation, sample: &NativeReplicationSample) -> Option<Vec<ReplicationCondition>> {
+    with_sample(row, sample, culprit_mysql_knowledge::replica_view::conditions)
+}
+
+fn explain(row: &ReplicationObservation, sample: &NativeReplicationSample) -> Option<ReplicationEntry> {
+    with_sample(row, sample, |native| {
+        culprit_mysql_knowledge::replica_view::explain(native, || {
+            let condition = MysqlPurgedGtids::from_observation(row)?;
+            Some((condition.explanation(), condition.investigation()))
+        })
+    })
+    .map(|details| native_entry(row, details, None))
+}
+
 use crate::{ReplicationField, ResetMarker};
 use std::collections::BTreeMap;
 

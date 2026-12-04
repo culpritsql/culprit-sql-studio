@@ -19,6 +19,7 @@ telemetry = [
     "dep:culprit-mssql",
     "dep:culprit-mysql-knowledge",
     "dep:culprit-postgres-knowledge",
+    "dep:culprit-postgres-family-knowledge",
     "dep:culprit-sqlite-knowledge",
     "dep:culprit-yugabyte-knowledge",
     "culprit-model/native-profile",
@@ -44,6 +45,7 @@ culprit-mssql = { path = "../engines/mssql/knowledge", optional = true }
 culprit-clickhouse-knowledge.workspace = true
 culprit-mysql-knowledge = { workspace = true, optional = true }
 culprit-postgres-knowledge = { workspace = true, optional = true }
+culprit-postgres-family-knowledge = { workspace = true, optional = true }
 culprit-sqlite-knowledge = { workspace = true, optional = true }
 culprit-yugabyte-knowledge = { workspace = true, optional = true }
 culprit-portable-roster = { path = "../culprit-portable-roster", default-features = false }

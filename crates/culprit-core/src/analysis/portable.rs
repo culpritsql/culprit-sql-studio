@@ -84,7 +84,7 @@ fn analyze_with_native_signals(
     scan: &Scan<'_>,
     extra: &[&dyn Check],
 ) -> Result<Vec<Finding>> {
-    use checks::{clickhouse, mssql, pressure, signals, yugabyte};
+    use checks::{clickhouse, pressure, signals, yugabyte};
     use pressure::kit::ScanEvidence;
 
     let snapshot = source.wire();
@@ -125,7 +125,7 @@ fn analyze_with_native_signals(
         .as_ref()
         .and_then(|pressure| pressure.retention.clone())
         .map(|value| ScanEvidence::new(origin.clone(), value));
-    let threadpool = ScanEvidence::new(origin.clone(), mssql::worker_pressure::threadpool_pressure(snapshot, access));
+    let threadpool = ScanEvidence::new(origin.clone(), pressure::worker_pressure::worker_queue(snapshot, access));
     let clickhouse = clickhouse::clickhouse_health::scan_evidence(snapshot, origin.clone());
     let retries = ScanEvidence::new(
         origin,

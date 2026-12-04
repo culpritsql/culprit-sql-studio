@@ -1,6 +1,12 @@
 //! A native maintenance point retains its actor and phase, without becoming completion or lock-owner history.
 use crate::{MaintenanceProgressEntry, MaintenanceProgressReport, telemetry::*};
-use culprit_model::{Error, Metric, Result, format, locate_error, t};
+use crate::{
+    ObservationBody,
+    facts::{EngineFact, PostgresFact, YugabyteFact},
+};
+use culprit_model::{Error, Metric, Result, locate_error, t};
+use culprit_postgres_knowledge::maintenance_progress as postgres;
+use culprit_yugabyte_knowledge::maintenance_progress as yugabyte;
 
 pub fn explain(snapshot: &MaintenanceProgressSnapshot, read_complete: bool) -> Result<MaintenanceProgressReport> {
     if !snapshot.is_valid_read(read_complete) {
@@ -22,12 +28,16 @@ pub fn explain(snapshot: &MaintenanceProgressSnapshot, read_complete: bool) -> R
     if !snapshot.coverage.complete_scope {
         limitations.push(t!("view.maintenance_progress.limit.sampled"));
     }
-    crate::analysis::views::yugabyte::maintenance_progress::snapshot_limitations(
-        &snapshot.observations,
-        &mut limitations,
-    );
-    crate::analysis::views::postgres::maintenance_progress::snapshot_limitations(
-        &snapshot.observations,
+    if snapshot.observations.iter().any(|row| {
+        matches!(&row.body, ObservationBody::Engine(EngineFact::Yugabyte(YugabyteFact::MaintenanceProgress(_))))
+    }) {
+        limitations.push(yugabyte::limitation());
+    }
+    postgres::limitations(
+        snapshot.observations.iter().filter_map(|row| match &row.body {
+            ObservationBody::Engine(EngineFact::Postgres(PostgresFact::MaintenanceProgress(row))) => Some(&row.work),
+            _ => None,
+        }),
         &mut limitations,
     );
     Ok(MaintenanceProgressReport {
@@ -67,16 +77,66 @@ pub(crate) fn entry(row: &crate::Observation) -> Result<MaintenanceProgressEntry
     if !row.is_valid() {
         return Err(locate_error!(Error::invalid(t!("view.maintenance_progress.invalid"))));
     }
-    crate::analysis::views::postgres::maintenance_progress::try_entry(&row.body)
-        .or_else(|| crate::analysis::views::yugabyte::maintenance_progress::try_entry(&row.body))
-        .ok_or_else(|| locate_error!(Error::invalid(t!("view.maintenance_progress.invalid"))))?
+    match &row.body {
+        ObservationBody::Engine(EngineFact::Postgres(PostgresFact::MaintenanceProgress(row))) => {
+            entry_from_postgres(row)
+        }
+        ObservationBody::Engine(EngineFact::Yugabyte(YugabyteFact::MaintenanceProgress(row))) => {
+            let key = row.key()?;
+            let (explanation, metrics) = yugabyte::explain_work(&row.progress);
+            Ok(build_entry(
+                key,
+                row.actor.clone(),
+                row.database_oid.clone(),
+                row.relation_reference(),
+                row.index_reference(),
+                row.command,
+                row.phase.clone(),
+                None,
+                None,
+                explanation,
+                metrics,
+            ))
+        }
+        _ => Err(locate_error!(Error::invalid(t!("view.maintenance_progress.invalid")))),
+    }
 }
 
 pub(crate) fn fits_source_scope(row: &crate::Observation, source: &CollectionDescription) -> bool {
     row.is_valid()
-        && crate::analysis::views::postgres::maintenance_progress::fits_source_scope(&row.body, source)
-            .or_else(|| crate::analysis::views::yugabyte::maintenance_progress::fits_source_scope(&row.body, source))
-            .unwrap_or(false)
+        && match &row.body {
+            ObservationBody::Engine(EngineFact::Postgres(PostgresFact::MaintenanceProgress(row))) => {
+                row.fits_source_scope(source)
+            }
+            ObservationBody::Engine(EngineFact::Yugabyte(YugabyteFact::MaintenanceProgress(row))) => {
+                row.fits_source_scope(source)
+            }
+            _ => false,
+        }
+}
+
+pub(crate) fn blocking_entry(source: &CollectionDescription) -> Result<Option<MaintenanceProgressEntry>> {
+    crate::facts::postgres::blocking_maintenance_progress(&source.observation).map(entry_from_postgres).transpose()
+}
+
+fn entry_from_postgres(row: &PostgresMaintenanceProgressObservation) -> Result<MaintenanceProgressEntry> {
+    let observation_key = row.key()?;
+    let (native_explanation, metrics) = postgres::explain_work(&row.work);
+    let wait = row.postgres_index_wait();
+    let wait_texts = wait.as_ref().map(|w| postgres::explain_wait(w.phase));
+    Ok(build_entry(
+        observation_key,
+        row.actor.clone(),
+        row.database_oid.clone(),
+        row.relation_reference(),
+        row.index_reference(),
+        row.command,
+        row.phase.clone(),
+        wait,
+        wait_texts,
+        native_explanation,
+        metrics,
+    ))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -115,15 +175,6 @@ pub(crate) fn build_entry(
         investigation,
         verify,
     }
-}
-
-pub(crate) fn phase_metrics<'a>(fields: impl IntoIterator<Item = (&'a str, &'a Option<String>)>) -> Vec<Metric> {
-    fields
-        .into_iter()
-        .filter_map(|(label, value)| {
-            value.as_ref().map(|value| Metric::said_text(label, format::digits(value.clone())))
-        })
-        .collect()
 }
 
 #[cfg(test)]

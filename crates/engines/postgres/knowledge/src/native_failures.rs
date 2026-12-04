@@ -1,44 +1,21 @@
-//! PostgreSQL structured log retained failure interpretation.
-use crate::analysis::views::native_failures::{NativeFailureDescriptor, explanation_entry, unclassified_texts};
-use crate::{
-    DeadlockPattern,
-    facts::{EngineFact, PostgresFact},
-    telemetry::{PostgresFailureKind, PostgresLogFailureObservation},
-};
-use culprit_model::t;
+//! Retained native server conditions and their diagnostic wording.
 
-pub(crate) fn descriptor(fact: &EngineFact) -> Option<NativeFailureDescriptor<'_>> {
-    let EngineFact::Postgres(PostgresFact::LogFailures(evidence)) = fact else {
-        return None;
-    };
-    let mut engine_limitations = Vec::new();
-    if !evidence.observations.is_empty() {
-        engine_limitations.push(t!("view.native_failures.postgres.limit.identity"));
+use culprit_model::{plan::deadlock::DeadlockPattern, t};
+pub use culprit_postgres_portable::failure_kind::PostgresFailureKind;
+
+pub fn limitations(has_rows: bool, missing_qualified_time: bool) -> Vec<String> {
+    let mut limitations = Vec::new();
+    if has_rows {
+        limitations.push(t!("view.native_failures.postgres.limit.identity"));
     }
-    if evidence.observations.iter().any(|row| row.timestamp_utc.is_none()) {
-        engine_limitations.push(t!("view.native_failures.postgres.limit.clock"));
+    if missing_qualified_time {
+        limitations.push(t!("view.native_failures.postgres.limit.clock"));
     }
-    let entries = evidence.observations.iter().map(render_row).collect();
-    Some(NativeFailureDescriptor {
-        source: &evidence.source,
-        has_resource: evidence.resource.is_some(),
-        is_valid: evidence.is_valid(),
-        engine_limitations,
-        entries,
-    })
+    limitations
 }
 
-fn render_row(row: &PostgresLogFailureObservation) -> crate::RetainedFailureExplanation {
-    let (title, explanation, investigation) =
-        postgres_explanation(row.kind(), row.deadlock.as_ref().map(|graph| graph.pattern));
-    explanation_entry(row.position, title, explanation, investigation)
-}
-
-pub(crate) fn postgres_explanation(
-    kind: PostgresFailureKind,
-    pattern: Option<DeadlockPattern>,
-) -> (String, String, String) {
-    match kind {
+pub fn explanation(kind: PostgresFailureKind, pattern: Option<DeadlockPattern>) -> Option<(String, String, String)> {
+    Some(match kind {
         PostgresFailureKind::SequenceLimit => (
             t!("view.native_failures.postgres.sequence.title"),
             t!("view.native_failures.postgres.sequence.explanation"),
@@ -142,6 +119,6 @@ pub(crate) fn postgres_explanation(
             t!("view.native_failures.postgres.transaction_timeout.explanation"),
             t!("view.native_failures.postgres.transaction_timeout.investigation"),
         ),
-        PostgresFailureKind::Unclassified => unclassified_texts(),
-    }
+        PostgresFailureKind::Unclassified => return None,
+    })
 }

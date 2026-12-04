@@ -5,10 +5,8 @@ pub(crate) mod config;
 pub(crate) mod dead_rows;
 pub(crate) mod hot_updates;
 pub(crate) mod jit_overhead;
-pub(crate) mod json_columns;
 pub(crate) mod multixact_age;
 pub(crate) mod parallel_worker_shortfall;
-pub(crate) mod stale_stats;
 pub(crate) mod table_bloat;
 pub(crate) mod xid_age;
 

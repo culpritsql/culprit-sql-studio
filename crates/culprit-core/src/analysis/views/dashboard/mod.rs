@@ -62,14 +62,38 @@ const PRIORITY: [TileKey; 14] = [
     TileKey::TopQueries,
 ];
 
+fn columnar_tile(key: TileKey, contribution: culprit_clickhouse_knowledge::health::DashboardTile) -> Tile {
+    use culprit_clickhouse_knowledge::health::DashboardStatus;
+    let status = match contribution.status {
+        DashboardStatus::Bad => TileStatus::Bad,
+        DashboardStatus::Watch => TileStatus::Watch,
+        DashboardStatus::Info => TileStatus::Info,
+        DashboardStatus::Unavailable => TileStatus::Unavailable,
+    };
+    let mut tile = Tile::new(key, status, contribution.headline);
+    tile.detail = contribution.detail;
+    tile
+}
+
 /// Choose the native evidence projection once, including the meaning of an empty replica list.
 fn operational_tiles(report: &Report, owner: crate::ResolvedEngine, profile: &Profile) -> (Tile, Tile) {
     use crate::engines::OperationalDashboard;
     match crate::native_spec(owner).operational_dashboard() {
-        OperationalDashboard::ClickHouseSystemTables => (
-            crate::analysis::views::clickhouse::dashboard::health(report),
-            crate::analysis::views::clickhouse::dashboard::replication(&report.snapshot, profile),
-        ),
+        OperationalDashboard::ClickHouseSystemTables => {
+            use culprit_clickhouse_knowledge::{health, reads::source_id::CLICKHOUSE_REPLICAS};
+            let snapshot = &report.snapshot;
+            let worst = worst_finding(report, DashboardSignalSlot::ColumnarHealth)
+                .map(|finding| (finding.severity, finding.title.as_str()));
+            let health =
+                health::dashboard_health(worst, |source| snapshot.source_outcome(source).map(|state| state.state));
+            let points: Vec<_> = crate::facts::clickhouse::observations(snapshot).cloned().collect();
+            let replication = health::dashboard_replication(
+                &points,
+                snapshot.source_outcome(CLICKHOUSE_REPLICAS),
+                family_in(&snapshot.server, profile),
+            );
+            (columnar_tile(TileKey::Health, health), columnar_tile(TileKey::Replication, replication))
+        }
         OperationalDashboard::ReplicaLag { empty_status, empty_message } => {
             (health(report, profile), replication(report, empty_status, empty_message, profile))
         }

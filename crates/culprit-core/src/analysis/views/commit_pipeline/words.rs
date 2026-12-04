@@ -1,5 +1,21 @@
 //! Render typed stages/observations once. Advice stays conditional; values do not drive logic through prose.
 use super::*;
+fn native_summary(fact: &crate::facts::EngineFact) -> Option<String> {
+    use crate::facts::{EngineFact, MssqlFact, PostgresFact, YugabyteFact};
+    use culprit_mssql::commit_evidence::LogContext;
+    let context = match fact {
+        EngineFact::Mssql(MssqlFact::MssqlCleanupTransaction(_)) => LogContext::Transaction,
+        EngineFact::Mssql(MssqlFact::MssqlDatabaseFile(_)) => LogContext::Allocation,
+        EngineFact::Mssql(MssqlFact::HyperscaleLogComponent(_)) => LogContext::RateComponent,
+        EngineFact::Postgres(PostgresFact::MaintenanceProgress(_))
+        | EngineFact::Yugabyte(YugabyteFact::MaintenanceProgress(_)) => {
+            return Some(culprit_postgres_family_knowledge::maintenance_commit_context());
+        }
+        _ => return None,
+    };
+    Some(context.summary())
+}
+
 pub(super) fn render(report: &mut CommitPipelineReport, qualified: bool) {
     report.summary = if report.stage.is_some() {
         t!("view.commit_pipeline.summary.observed")
@@ -75,10 +91,7 @@ pub(super) fn render(report: &mut CommitPipelineReport, qualified: bool) {
                 append(&mut summaries, &mut limited, t!("view.commit_pipeline.context.configuration"))
             }
             CommitPipelineFact::Engine { fact, .. } => {
-                if let Some(summary) = crate::analysis::views::mssql::commit_pipeline::fact_summary(fact)
-                    .or_else(|| crate::analysis::views::postgres::commit_pipeline::fact_summary(fact))
-                    .or_else(|| crate::analysis::views::yugabyte::commit_pipeline::fact_summary(fact))
-                {
+                if let Some(summary) = native_summary(fact) {
                     append(&mut summaries, &mut limited, summary);
                 }
             }

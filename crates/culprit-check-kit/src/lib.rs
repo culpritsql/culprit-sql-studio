@@ -24,7 +24,11 @@ extern crate self as culprit_check_kit;
 pub use culprit_model::{Result, finding::Finding};
 
 pub mod evidence;
+pub mod replication;
+pub mod request_work;
 pub mod sections;
+pub mod statistics;
+pub mod worker_queue;
 
 mod check;
 mod scan;

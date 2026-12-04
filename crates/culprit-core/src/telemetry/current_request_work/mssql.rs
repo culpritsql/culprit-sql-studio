@@ -5,18 +5,7 @@ pub(super) const ENGINE: EngineId = crate::engine_ids::MSSQL;
 
 pub const MAX_CURRENT_REQUEST_WORK_PLAN_BYTES: usize = 64 * 1024;
 
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum MssqlCurrentPlanUnavailable {
-    NotObserved,
-    ChangedDuringRead,
-    Ambiguous,
-    PermissionDenied,
-    Unsupported,
-    NotCollected,
-}
+pub use culprit_mssql::request_work::MssqlCurrentPlanUnavailable;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]

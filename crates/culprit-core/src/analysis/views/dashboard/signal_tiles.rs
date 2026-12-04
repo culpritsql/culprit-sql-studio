@@ -390,7 +390,29 @@ pub(super) fn replication(report: &Report, empty_status: TileStatus, empty_messa
 /// Statements whose runs fail or are cancelled (timeouts), from the counts the engine keeps per statement.
 pub(super) fn failures(report: &Report, profile: &Profile) -> Tile {
     let s = &report.snapshot;
-    if let Some(tile) = crate::analysis::views::yugabyte::termination_history_tile(s) {
+    if let Some(history) = crate::facts::yugabyte::termination_history(s) {
+        use culprit_yugabyte_knowledge::dashboard::{Terminations, visible_terminations};
+        let count = history.events.len();
+        let view = Terminations {
+            source: &history.source,
+            start: &history.requested_start,
+            end: &history.requested_end,
+            visibility: &history.visibility,
+            partial: history.partial,
+        }
+        .summary(count);
+        let mut tile = Tile::new(TileKey::Failures, TileStatus::Info, view.headline);
+        tile.title = view.title;
+        tile.detail = Some(view.detail);
+        tile.metrics.push(TileMetric::new("records", &view.counter_label, Some(count as f64), count.to_string()));
+        tile.items = visible_terminations(&history.events)
+            .enumerate()
+            .map(|(i, event)| {
+                let mut item = TileItem::new(ItemKind::Signal, i.to_string(), event.reason.label());
+                item.value = Some(event.ended_at.clone());
+                item
+            })
+            .collect();
         return tile;
     }
     if let Some(reason) = s.source_problem(&[crate::source_id::DOCDB_TERMINATIONS]) {

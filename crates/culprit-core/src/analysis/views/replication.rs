@@ -1,6 +1,9 @@
 //! Native replication states are interpreted once, without inventing application ownership or catch-up time.
 use crate::{ReplicationCondition, ReplicationEntry, ReplicationReport, SourceOutcome, SourceState, telemetry::*};
+use culprit_check_kit::replication::{Details, NativeSample, NativeScalar};
 use culprit_model::{Error, Result, format, locate_error, t};
+use culprit_mysql_knowledge::replica_view as channel;
+use culprit_postgres_family_knowledge::replica_view as streaming;
 
 pub(crate) mod support;
 
@@ -52,7 +55,10 @@ pub fn explain_bounded(
         t!("view.replication.limit.timing"),
         t!("view.replication.limit.topology"),
     ];
-    crate::analysis::views::mssql::replication::source_limitations(&snapshot.sources, &mut limitations);
+    limitations.extend(culprit_mssql::replication::coverage_limitations(
+        snapshot.sources.iter().any(|source| source.source == MSSQL_HYPERSCALE_REPLICAS_SOURCE),
+        snapshot.sources.iter().any(|source| source.source == MSSQL_AZURE_REPLICA_STATE_SOURCE),
+    ));
     if snapshot.context.native().is_none() {
         limitations.push(t!("view.replication.limit.collector_clock"));
     } else if snapshot.context.native().is_some_and(|context| !context.has_qualified_local_owner()) {
@@ -88,24 +94,91 @@ pub fn explain_bounded(
     })
 }
 
+fn with_sample<T>(
+    row: &ReplicationObservation,
+    sample: &NativeReplicationSample,
+    project: impl FnOnce(&NativeSample<'_>) -> Option<T>,
+) -> Option<T> {
+    if !matches!(&row.fact, ReplicationFact::Native(original) if original.as_ref() == sample) {
+        return None;
+    }
+    let counter = |key: &str| {
+        let value = sample.measurements.counters.iter().find(|counter| counter.key == key)?;
+        Some(match &value.value {
+            MeasurementValue::Integer(value) => NativeScalar::Integer(value.as_str()),
+            MeasurementValue::Real(value) => NativeScalar::Real(*value),
+        })
+    };
+    project(&NativeSample {
+        source: &row.source,
+        scope: sample.measurements.scope,
+        properties: &sample.measurements.properties,
+        counter: &counter,
+    })
+}
+
+fn native_entry(
+    row: &ReplicationObservation,
+    details: Details,
+    session: Option<&NativeReplicationSample>,
+) -> ReplicationEntry {
+    let mut entry = support::entry(row, details.scope, details.title, details.explanation);
+    entry.conditions = details.conditions;
+    entry.fields = details.fields;
+    entry.groups = details.groups;
+    entry.investigation = details.investigation;
+    entry.verify = details.verify;
+    entry.session = session.and_then(|sample| sample.session.clone());
+    entry.unresolved_session_id = session.and_then(|sample| sample.unresolved_session_id.clone());
+    entry
+}
+
 fn conditions(row: &ReplicationObservation) -> Vec<ReplicationCondition> {
-    crate::analysis::views::mssql::replication::try_conditions(row)
-        .or_else(|| crate::analysis::views::postgres::replication::try_conditions(row))
-        .or_else(|| crate::analysis::views::mysql::replication::try_conditions(row))
-        .unwrap_or_default()
+    match &row.fact {
+        ReplicationFact::Engine(fact) => {
+            use crate::facts::{EngineFact, MssqlFact};
+            use culprit_mssql::replication::{database_conditions, geo_conditions};
+            match fact {
+                EngineFact::Mssql(MssqlFact::AzureReplicaState(point)) => {
+                    Some(database_conditions(point.progress.is_suspended, point.progress.state, None))
+                }
+                EngineFact::Mssql(MssqlFact::AvailabilityGroup(point)) => Some(database_conditions(
+                    point.progress.is_suspended,
+                    point.progress.state,
+                    point.replica.as_ref().and_then(|replica| replica.connected_state),
+                )),
+                EngineFact::Mssql(MssqlFact::GeoLink(point)) => Some(geo_conditions(point.state)),
+                _ => None,
+            }
+        }
+        ReplicationFact::Native(sample) => {
+            with_sample(row, sample, |sample| streaming::conditions(sample).or_else(|| channel::conditions(sample)))
+        }
+    }
+    .unwrap_or_default()
 }
 
 fn render(row: &ReplicationObservation) -> ReplicationEntry {
-    crate::analysis::views::mssql::replication::try_render(row)
-        .or_else(|| crate::analysis::views::postgres::replication::try_render(row))
-        .or_else(|| crate::analysis::views::mysql::replication::try_render(row))
-        .unwrap_or_else(|| {
-            let scope = match &row.fact {
-                ReplicationFact::Native(sample) => sample.measurements.scope,
-                ReplicationFact::Engine(_) => crate::MeasurementScope::Database,
-            };
-            support::entry(row, scope, t!("view.replication.unknown.title"), t!("view.replication.unknown.detail"))
-        })
+    let entry = match &row.fact {
+        ReplicationFact::Engine(_) => crate::analysis::views::mssql::replication::try_render(row),
+        ReplicationFact::Native(sample) => with_sample(row, sample, |native| {
+            if let Some(details) = streaming::explain(native) {
+                return Some(native_entry(row, details, Some(sample)));
+            }
+            channel::explain(native, || {
+                let condition = MysqlPurgedGtids::from_observation(row)?;
+                Some((condition.explanation(), condition.investigation()))
+            })
+            .map(|details| native_entry(row, details, None))
+        }),
+    };
+    entry.unwrap_or_else(|| {
+        let scope = match &row.fact {
+            ReplicationFact::Native(sample) => sample.measurements.scope,
+            ReplicationFact::Engine(_) => crate::MeasurementScope::Database,
+        };
+        support::entry(row, scope, t!("view.replication.unknown.title"), t!("view.replication.unknown.detail"))
+    })
 }
 
 fn outcome(source: &StateSourceCoverage, rows: usize, read_complete: bool) -> SourceOutcome {
@@ -127,3 +200,8 @@ fn outcome(source: &StateSourceCoverage, rows: usize, read_complete: bool) -> So
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod mysql_tests;
+#[cfg(test)]
+mod postgres_tests;

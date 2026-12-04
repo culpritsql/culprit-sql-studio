@@ -184,7 +184,13 @@ fn mechanisms(
 }
 
 fn activity(snapshot: &Snapshot, profile: &crate::Profile) -> Option<ActivityReport> {
-    crate::analysis::views::yugabyte::activity(snapshot, profile)
+    let history = crate::facts::yugabyte::activity_history(snapshot)?;
+    Some(culprit_yugabyte_knowledge::activity_report::activity(
+        history,
+        snapshot.queries().iter().map(|query| (query.id.as_str(), query.text.as_str())),
+        category_key,
+        |key| category_info_in(key, profile).0,
+    ))
 }
 
 /// Independent category totals and statement evidence, with the admitted owner for the window policy.

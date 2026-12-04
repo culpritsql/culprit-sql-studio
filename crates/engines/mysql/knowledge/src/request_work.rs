@@ -1,71 +1,158 @@
-//! Interpret the counters and parent-linked stage of a Performance Schema statement event.
-use crate::analysis::views::current_request_work::{Details, build_entry, counter_metrics};
-use crate::{
-    CurrentRequestWorkEntry, Observation, ObservationBody,
-    facts::{EngineFact, MysqlFact},
-    telemetry::*,
-};
-use culprit_model::{Metric, Result, format, key, t};
+//! Native request-work counters and presentation over a qualified point.
 
+use culprit_check_kit::request_work::{RequestWorkDetails, counter_metrics};
+use culprit_model::{Metric, format, key, t};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+const MAX_NATIVE_STAGE_NAME_BYTES: usize = 512;
+
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+#[ts(export)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub enum MysqlStageUnavailable {
+    InstrumentationDisabled,
+    PermissionDenied,
+    Unsupported,
+    NotCollected,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[ts(export)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub struct MysqlStageEvent {
+    pub thread_id: String,
+    pub event_id: String,
+    pub nesting_event_id: String,
+    pub nesting_event_type: String,
+    pub event_name: String,
+    /// Native picosecond timers have a native origin and may be unavailable for an untimed stage.
+    pub timer_start_ps: Option<String>,
+    pub timer_wait_ps: Option<String>,
+    /// Native stage work units, not bytes or a fraction of the whole statement's completion.
+    pub work_completed: Option<String>,
+    pub work_estimated: Option<String>,
+}
+
+impl MysqlStageEvent {
+    fn belongs_to(&self, request: &MysqlCurrentRequestWork) -> bool {
+        self.thread_id == request.thread_id
+            && self.nesting_event_id == request.statement_event_id
+            && self.nesting_event_type == "STATEMENT"
+            && positive_id(&self.event_id)
+            && self.event_id != self.nesting_event_id
+            && !self.event_name.is_empty()
+            && self.event_name.len() <= MAX_NATIVE_STAGE_NAME_BYTES
+            && !self.event_name.chars().any(char::is_control)
+            && [&self.timer_start_ps, &self.timer_wait_ps, &self.work_completed, &self.work_estimated]
+                .into_iter()
+                .flatten()
+                .all(|value| exact_counter(value))
+    }
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(tag = "state", rename_all = "kebab-case", deny_unknown_fields)]
+#[ts(export)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub enum MysqlStageObservation {
+    Observed {
+        event: Box<MysqlStageEvent>,
+    },
+    NotObserved,
+    Unavailable {
+        reason: MysqlStageUnavailable,
+    },
+    /// A current thread's stage did not establish parentage to the selected statement event.
+    Unlinked,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[ts(export)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub struct MysqlCurrentRequestWork {
+    pub thread_id: String,
+    pub statement_event_id: String,
+    pub timer_start_ps: String,
+    pub timer_wait_ps: Option<String>,
+    pub rows_examined: Option<String>,
+    pub rows_sent: Option<String>,
+    pub created_tmp_tables: Option<String>,
+    pub created_tmp_disk_tables: Option<String>,
+    pub sort_merge_passes: Option<String>,
+    pub stage: MysqlStageObservation,
+}
+
+impl MysqlCurrentRequestWork {
+    pub fn is_valid(&self) -> bool {
+        positive_id(&self.thread_id)
+            && positive_id(&self.statement_event_id)
+            && exact_counter(&self.timer_start_ps)
+            && [
+                &self.timer_wait_ps,
+                &self.rows_examined,
+                &self.rows_sent,
+                &self.created_tmp_tables,
+                &self.created_tmp_disk_tables,
+                &self.sort_merge_passes,
+            ]
+            .into_iter()
+            .flatten()
+            .all(|value| exact_counter(value))
+            && match &self.stage {
+                MysqlStageObservation::Observed { event } => event.belongs_to(self),
+                _ => true,
+            }
+    }
+}
+
+fn exact_counter(value: &str) -> bool {
+    culprit_model::Counter::parse(value).is_ok()
+}
+
+fn positive_id(value: &str) -> bool {
+    culprit_model::Counter::parse(value).is_ok_and(|number| number.get() > 0)
+}
 const PICOSECONDS_PER_MILLISECOND: f64 = 1_000_000_000.0;
 
-pub(crate) fn profile_limitations(profile: CurrentRequestWorkProfile, out: &mut Vec<String>) {
-    if profile == CurrentRequestWorkProfile::MysqlStatementEvent {
-        out.extend([t!("view.current_request_work.limit.temporary"), t!("view.current_request_work.limit.timers")]);
-    }
+pub fn limitations() -> [String; 2] {
+    [t!("view.current_request_work.limit.temporary"), t!("view.current_request_work.limit.timers")]
 }
 
-fn mysql_row(row: &Observation) -> Option<&MysqlCurrentRequestWorkObservation> {
-    match &row.body {
-        ObservationBody::Engine(EngineFact::Mysql(MysqlFact::CurrentRequestWork(obs))) => Some(obs.as_ref()),
-        _ => None,
-    }
-}
-
-pub(crate) fn observation_limitations_before_statement(observations: &[Observation], out: &mut Vec<String>) {
-    if observations.iter().filter_map(mysql_row).any(|row| row.scope == ActivityScopeBasis::SessionDatabase) {
+pub fn limitations_before_statement<'a>(
+    rows: impl Iterator<Item = (bool, &'a MysqlCurrentRequestWork)> + Clone,
+    out: &mut Vec<String>,
+) {
+    if rows.clone().any(|(session_database, _)| session_database) {
         out.push(t!("view.current_request_work.limit.session_database"));
     }
-    if observations.iter().filter_map(mysql_row).any(|row| row.work.rows_examined.as_deref() == Some("0")) {
+    if rows.into_iter().any(|(_, work)| work.rows_examined.as_deref() == Some("0")) {
         out.push(t!("view.current_request_work.limit.rows_examined"));
     }
 }
 
-pub(crate) fn observation_limitations_after_statement(observations: &[Observation], out: &mut Vec<String>) {
-    if observations
-        .iter()
-        .filter_map(mysql_row)
-        .any(|row| matches!(row.work.stage, MysqlStageObservation::Observed { .. }))
-    {
+pub fn limitations_after_statement<'a>(
+    mut rows: impl Iterator<Item = &'a MysqlCurrentRequestWork>,
+    out: &mut Vec<String>,
+) {
+    if rows.any(|work| matches!(work.stage, MysqlStageObservation::Observed { .. })) {
         out.push(t!("view.current_request_work.limit.stage"));
     }
 }
 
-pub(crate) fn try_entry(body: &ObservationBody) -> Option<Result<CurrentRequestWorkEntry>> {
-    let ObservationBody::Engine(EngineFact::Mysql(MysqlFact::CurrentRequestWork(row))) = body else {
-        return None;
-    };
-    Some(row.key().map(|observation_key| {
-        build_entry(
-            observation_key,
-            row.observed_at.clone(),
-            row.actor.clone(),
-            row.database.clone(),
-            row.scope,
-            row.statement_identity.clone(),
-            row.statement.clone(),
-            None,
-            details(&row.work),
-        )
-    }))
-}
-
-fn details(native: &MysqlCurrentRequestWork) -> Details {
+pub fn details(native: &MysqlCurrentRequestWork) -> RequestWorkDetails {
     let mut explanation = vec![explain_counters(native), explain_stage(&native.stage)];
     if matches!(&native.stage, MysqlStageObservation::Observed { event } if event.timer_wait_ps.is_none()) {
         explanation.push(t!("view.current_request_work.stage.untimed"));
     }
-    Details {
+    RequestWorkDetails {
         explanation: explanation.join(" "),
         metrics: metrics(native),
         investigation: t!("view.current_request_work.investigate"),

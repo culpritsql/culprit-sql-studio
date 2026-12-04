@@ -1,10 +1,13 @@
-//! Native progress populations retain their own units and command semantics.
-use super::*;
+//! The closed vocabulary of maintenance commands in the shared SQL family.
+
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
 pub enum MaintenanceCommand {
     CreateIndex,
     CreateIndexConcurrently,
@@ -45,13 +48,7 @@ impl MaintenanceCommand {
         }
     }
 
-    pub(super) fn is_index_build(self) -> bool {
+    pub fn is_index_build(self) -> bool {
         matches!(self, Self::CreateIndex | Self::CreateIndexConcurrently | Self::Reindex | Self::ReindexConcurrently)
     }
-}
-
-pub(super) fn native_milliseconds(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= 128
-        && value.parse::<f64>().is_ok_and(|number| number.is_finite() && number >= 0.0)
 }

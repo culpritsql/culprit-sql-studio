@@ -1,7 +1,7 @@
 //! Filtered-index parameter mismatch detection (`ParameterizedFilter`): when an existing filtered index would serve an
 //! optimizer request if its queries wrote the filter's literal instead of passing a parameter.
 
-use super::candidates::{LargeIncludes, index_filter_equalities, large_includes_in};
+use super::candidates::index_filter_equalities;
 use super::*;
 
 /// An existing filtered index that would serve a request if its queries wrote the filter as the index does. SQL Server

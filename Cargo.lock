@@ -1091,6 +1091,8 @@ version = "0.6.5"
 dependencies = [
  "culprit-model",
  "culprit-portable-roster",
+ "serde",
+ "ts-rs",
 ]
 
 [[package]]
@@ -1233,6 +1235,7 @@ dependencies = [
  "culprit-mysql-portable",
  "culprit-plans",
  "culprit-portable-roster",
+ "culprit-postgres-family-knowledge",
  "culprit-postgres-knowledge",
  "culprit-postgres-portable",
  "culprit-protocol",
@@ -1554,10 +1557,12 @@ dependencies = [
 name = "culprit-postgres-family-knowledge"
 version = "0.6.5"
 dependencies = [
+ "culprit-check-kit",
  "culprit-model",
  "culprit-postgres-family-portable",
  "culprit-protocol",
  "serde",
+ "serde_json",
  "ts-rs",
 ]
 
@@ -1575,6 +1580,7 @@ version = "0.6.5"
 dependencies = [
  "culprit-check-kit",
  "culprit-model",
+ "culprit-postgres-family-knowledge",
  "culprit-postgres-portable",
  "culprit-protocol",
  "serde",
@@ -1587,7 +1593,9 @@ version = "0.6.5"
 dependencies = [
  "culprit-model",
  "culprit-postgres-family-portable",
+ "serde",
  "serde_json",
+ "ts-rs",
 ]
 
 [[package]]
@@ -1846,6 +1854,7 @@ dependencies = [
 name = "culprit-yugabyte-knowledge"
 version = "0.6.5"
 dependencies = [
+ "culprit-check-kit",
  "culprit-model",
  "culprit-protocol",
  "culprit-yugabyte-portable",
