@@ -328,19 +328,18 @@ pub(super) fn preflight_history_plans(
     Ok(())
 }
 
+const QUERY_PLANS: [&str; 2] = ["/plan", "/plan_history/captured_plan"];
+
 fn preflight_plans(snapshot: &Value, roster: Option<&culprit_core::Roster>) -> Result<(), SavedInputError> {
     use culprit_model::plan::{WireDepth, WireShape};
 
     for query in snapshot["workload"]["queries"].as_array().into_iter().flatten() {
-        for plan in [&query["plan"], &query["plan_history"]["captured_plan"]] {
-            if !plan.is_null() {
-                let bytes = serde_json::to_vec(plan).map_err(|_| message!("engine.reports.bad_evidence"))?;
-                let wire =
-                    WireShape::structure(&bytes, WireDepth::Saved, false).map_err(SavedInputError::wire_shape)?;
-                if let Some(roster) = roster {
-                    wire.check_companion().map_err(SavedInputError::Plan)?;
-                    roster.require(wire.engine_id()).map_err(SavedInputError::Plan)?;
-                }
+        for plan in QUERY_PLANS.into_iter().filter_map(|path| query.pointer(path)).filter(|plan| !plan.is_null()) {
+            let bytes = serde_json::to_vec(plan).map_err(|_| message!("engine.reports.bad_evidence"))?;
+            let wire = WireShape::structure(&bytes, WireDepth::Saved, false).map_err(SavedInputError::wire_shape)?;
+            if let Some(roster) = roster {
+                wire.check_companion().map_err(SavedInputError::Plan)?;
+                roster.require(wire.engine_id()).map_err(SavedInputError::Plan)?;
             }
         }
     }
@@ -384,7 +383,7 @@ struct AcquisitionHeader<'a> {
     #[serde(borrow)]
     server: ServerIdentity<'a>,
     identity: Option<culprit_core::DatabaseIdentity>,
-    options: Option<RequestedPopulation>,
+    native_workload_selector: Option<culprit_core::telemetry::NativeIdentity>,
     workload: Option<ObservedPopulation>,
 }
 
@@ -392,11 +391,6 @@ struct AcquisitionHeader<'a> {
 struct ServerIdentity<'a> {
     engine: culprit_core::EngineId,
     database: &'a str,
-}
-
-#[derive(Deserialize)]
-struct RequestedPopulation {
-    workload_population: Option<culprit_core::telemetry::NativeIdentity>,
 }
 
 #[derive(Deserialize)]
@@ -412,7 +406,7 @@ impl AcquisitionHeader<'_> {
             engine: &self.server.engine,
             database: self.server.database,
             identity: self.identity.as_ref(),
-            requested_population: self.options.as_ref().and_then(|options| options.workload_population.as_ref()),
+            requested_population: self.native_workload_selector.as_ref(),
             observed_population: self.workload.as_ref().and_then(|workload| workload.population.as_ref()),
         }
     }
@@ -433,10 +427,14 @@ pub(crate) enum ReplayPurpose {
 pub(crate) struct DeferredCollection(Value);
 
 impl DeferredCollection {
-    fn check(value: Value) -> Result<Self, SavedInputError> {
+    fn check(input: &Value, mut value: Value) -> Result<Self, SavedInputError> {
+        check_snapshot_format(input)?;
         check_snapshot_format(&value)?;
-        acquisition_header(&value)?;
+        if !acquisition_header(input)?.acquisition().matches(&acquisition_header(&value)?.acquisition()) {
+            return Err(SavedInputError::Plan(culprit_core::EngineRefusal::InvalidSource.into()));
+        }
         preflight_plans(&value, None)?;
+        check_collected_snapshot_shape(&mut value)?;
         Ok(Self(value))
     }
 
@@ -453,6 +451,30 @@ impl DeferredCollection {
         culprit_core::ResolvedSnapshot::open(&collected, roster, owner).map_err(SavedInputError::Plan)?;
         Ok(collected)
     }
+}
+
+fn check_collected_snapshot_shape(snapshot: &mut Value) -> ReadResult<()> {
+    // WireShape already checked the plan envelopes and nodes. Read the other snapshot fields with
+    // the plan payloads set aside, so their native decoders run only if the collection is selected.
+    let mut plans = Vec::new();
+    if let Some(queries) = snapshot.pointer_mut("/workload/queries").and_then(Value::as_array_mut) {
+        for (index, query) in queries.iter_mut().enumerate() {
+            for path in QUERY_PLANS {
+                if let Some(plan) = query.pointer_mut(path).filter(|plan| !plan.is_null()) {
+                    plans.push((index, path, plan.take()));
+                }
+            }
+        }
+    }
+    // The remote derive reads the flat DTO. The Deserialize trait also validates the checked pair.
+    culprit_core::SnapshotDraft::deserialize(&*snapshot)
+        .map_err(|error| culprit_plans::json_parse_message(&error, None))?;
+    if let Some(queries) = snapshot.pointer_mut("/workload/queries").and_then(Value::as_array_mut) {
+        for (index, path, plan) in plans {
+            *queries[index].pointer_mut(path).expect("the plan slot was only cleared") = plan;
+        }
+    }
+    Ok(())
 }
 
 fn refuse_mismatched_acquisition(
@@ -564,7 +586,7 @@ pub(super) fn replay_input(
                     None
                 };
                 let collected = if purpose == ReplayPurpose::SelectRoute {
-                    deferred = collected.map(DeferredCollection::check).transpose()?;
+                    deferred = collected.map(|value| DeferredCollection::check(&snapshot, value)).transpose()?;
                     None
                 } else {
                     rejected_binding = refuse_mismatched_acquisition(&snapshot, collected.as_ref(), roster, purpose)?;
@@ -589,7 +611,7 @@ pub(super) fn replay_input(
                     .get_mut("collected")
                     .map(Value::take)
                     .filter(|value| !value.is_null())
-                    .map(DeferredCollection::check)
+                    .map(|value| DeferredCollection::check(&evidence["input"], value))
                     .transpose()?;
             } else {
                 rejected_binding = refuse_mismatched_acquisition(
@@ -659,6 +681,58 @@ fn share_snapshots<'a>(snapshots: impl IntoIterator<Item = &'a mut culprit_core:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn selection_checks_unused_collection_fields_before_roster_admission() {
+        let full = culprit_portable_roster::builtin_roster();
+        let restricted = culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap();
+        let input: Value = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
+        for (path, malformed) in
+            [("/tables", serde_json::json!({})), ("/workload/queries/0/plan/root/op", serde_json::json!(false))]
+        {
+            let mut collected = input.clone();
+            *collected.pointer_mut(path).unwrap() = malformed;
+            let mut compact = serde_json::json!({ "snapshot": &input });
+            compact[KEY] = serde_json::to_value(Stored {
+                version: STORAGE_VERSION,
+                input: difference(&input, &input),
+                collected: Some(difference(&input, &collected)),
+                recorded_changes: vec![],
+            })
+            .unwrap();
+            let inline = serde_json::json!({
+                "snapshot": &input,
+                "evidence": { "input": &input, "collected": collected, "recorded_changes": [] },
+            });
+            for value in [compact, inline] {
+                for roster in [&full, &restricted] {
+                    assert!(
+                        matches!(
+                            replay_input(value.clone(), Some(roster), ReplayPurpose::SelectRoute),
+                            Err(SavedInputError::Decode(_))
+                        ),
+                        "{path}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn selection_checks_the_format_65_workload_selector_binding() {
+        let mut input: Value = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
+        input["scan_request"]["population"] = serde_json::json!("explicit");
+        input["native_workload_selector"] =
+            serde_json::to_value(culprit_core::telemetry::NativeIdentity::new("first")).unwrap();
+        let mut collected = input.clone();
+        collected["native_workload_selector"] =
+            serde_json::to_value(culprit_core::telemetry::NativeIdentity::new("second")).unwrap();
+        let expected = culprit_core::Error::from(culprit_core::EngineRefusal::InvalidSource);
+        assert!(matches!(
+            DeferredCollection::check(&input, collected),
+            Err(SavedInputError::Plan(error)) if error.code == expected.code && error.message == expected.message
+        ));
+    }
 
     #[test]
     fn recorded_notes_keep_raw_arguments_and_render_after_loading_or_replay() {
