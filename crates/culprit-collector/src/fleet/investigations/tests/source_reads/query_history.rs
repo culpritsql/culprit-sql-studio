@@ -73,7 +73,7 @@ async fn working_episode(runtime: &Runtime) -> DiagnosticEpisode {
 async fn replay_episode(outbox: &crate::outbox::Outbox, reference: &DiagnosticEvidenceRef) -> DiagnosticEpisode {
     let (source, original) = outbox.diagnostic_evidence(reference).await.unwrap();
     reference.validate_canonical_record(&source, &original.record).unwrap();
-    let revision = culprit_evidence::delivery::originals::original_revision(&original.record).unwrap();
+    let revision = culprit_core::telemetry::original_revision(&original.record).unwrap();
     assert_eq!(revision.controller_version, DIAGNOSTIC_CONTROLLER_VERSION);
     revision.episode.clone()
 }

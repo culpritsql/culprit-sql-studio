@@ -15,7 +15,7 @@ mod source_reads;
 mod staged;
 use culprit_evidence::delivery::{
     heads::{DiagnosticHead, capture_reference},
-    originals::{OriginalHistoryPointer, original_revision, validate_original_group_keys},
+    originals::{OriginalHistoryPointer, validate_original_group_keys},
 };
 pub(crate) use originals::authenticate_original_capture;
 pub use originals::authenticate_original_history;

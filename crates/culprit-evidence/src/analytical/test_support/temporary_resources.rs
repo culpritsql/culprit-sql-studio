@@ -208,7 +208,7 @@ pub fn temporary_resource_history(partial: bool) -> (CollectionDescription, Vec<
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::delivery::originals::original_revision;
+    use culprit_core::telemetry::original_revision;
 
     #[test]
     fn full_and_partial_final_canonical_revisions_preserve_settled_original_analysis_and_typed_answer_on_replay() {
