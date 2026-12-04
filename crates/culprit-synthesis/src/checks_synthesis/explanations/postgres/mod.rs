@@ -1,5 +1,5 @@
 use super::*;
-use culprit_core::locate_error;
+use culprit_model::locate_error;
 pub(super) mod timescale;
 
 pub(super) fn failure_context(

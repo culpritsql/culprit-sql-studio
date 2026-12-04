@@ -1,6 +1,6 @@
 //! Attach the retained failed step to its own job outcome and cite that exact history row.
 use super::super::*;
-use culprit_core::locate_error;
+use culprit_model::locate_error;
 use std::collections::BTreeMap;
 
 pub struct FailedSteps<'a>(BTreeMap<(&'a str, usize), usize>);

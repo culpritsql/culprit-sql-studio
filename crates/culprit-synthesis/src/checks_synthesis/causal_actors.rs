@@ -1,6 +1,6 @@
 //! Project existing native causal roles. A relationship proves neither exclusive cause nor acquiring SQL.
 use super::*;
-use culprit_core::locate_error;
+use culprit_model::locate_error;
 mod metadata_queue;
 mod mssql;
 use culprit_core::page_wait_report::{PageTaskHolderExplanation, PageTaskHolderReport};

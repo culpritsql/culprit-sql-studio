@@ -2,8 +2,8 @@
 use super::super::*;
 use culprit_checks::cache_entry_memory::CacheEntryMemoryEvidence;
 use culprit_core::collected_resource_analysis::CollectedCacheEntryMemoryAnalysis;
-use culprit_core::locate_error;
 use culprit_core::telemetry::MssqlDataset;
+use culprit_model::locate_error;
 
 pub fn cache_entry_memory(
     capture: &EvidenceCapture,

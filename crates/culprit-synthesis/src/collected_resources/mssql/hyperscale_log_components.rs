@@ -2,8 +2,8 @@
 use super::super::*;
 use crate::remap_integrity;
 use culprit_core::collected_resource_analysis::CollectedHyperscaleLogComponentAnalysis;
-use culprit_core::locate_error;
 use culprit_core::telemetry::MssqlDataset;
+use culprit_model::locate_error;
 pub fn hyperscale_log_components(capture: &EvidenceCapture) -> Result<CollectedHyperscaleLogComponentAnalysis> {
     let input = CapturedState::new(capture, SnapshotDataset::Mssql(MssqlDataset::HyperscaleLogComponents))?;
     let observations = input.rows()?.into_iter().cloned().collect();

@@ -2,8 +2,8 @@
 use crate::collected_resources::*;
 use crate::remap_integrity;
 use culprit_core::collected_resource_analysis::CollectedRuntimeDistributionAnalysis;
-use culprit_core::locate_error;
 use culprit_core::telemetry::MysqlDataset;
+use culprit_model::locate_error;
 
 pub fn runtime_distributions(capture: &EvidenceCapture) -> Result<CollectedRuntimeDistributionAnalysis> {
     let inputs = CapturedState::sources(capture, SnapshotDataset::Mysql(MysqlDataset::RuntimeDistributions))?;

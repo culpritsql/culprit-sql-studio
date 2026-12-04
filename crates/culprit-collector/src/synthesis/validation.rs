@@ -1,6 +1,6 @@
 //! The existing canonical worker authenticates inputs; this binds every emitted row reference to those inputs.
 use super::*;
-use culprit_core::EngineRefusal;
+use culprit_model::EngineRefusal;
 use culprit_model::{EngineId, Roster, locate_error};
 use std::collections::BTreeMap;
 

@@ -3,7 +3,7 @@
 use super::super::*;
 use crate::remap_integrity;
 use culprit_checks::compilation::CompilationEvidence;
-use culprit_core::locate_error;
+use culprit_model::locate_error;
 
 pub fn append(
     originals: &[&dyn OriginalProjection],

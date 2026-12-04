@@ -6,7 +6,7 @@ mod workers;
 
 use super::super::mssql::{task_space_report, task_space_request};
 use super::*;
-use culprit_core::locate_error;
+use culprit_model::locate_error;
 pub(super) fn append(
     originals: &[&dyn OriginalProjection],
     value: &MssqlAnswer,

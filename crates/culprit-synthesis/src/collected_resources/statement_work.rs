@@ -2,7 +2,7 @@
 use super::*;
 use crate::remap_integrity;
 use culprit_core::collected_resource_analysis::CollectedStatementWorkAnalysis;
-use culprit_core::locate_error;
+use culprit_model::locate_error;
 
 pub fn statement_work_in(
     capture: &EvidenceCapture,

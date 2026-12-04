@@ -2,7 +2,7 @@
 use super::*;
 use crate::remap_integrity;
 use culprit_core::collected_resource_analysis::CollectedCounterRatioAnalysis;
-use culprit_core::locate_error;
+use culprit_model::locate_error;
 
 pub fn counter_ratios(capture: &EvidenceCapture) -> Result<CollectedCounterRatioAnalysis> {
     let sources = CapturedState::sources(capture, SnapshotDataset::Operational)?;

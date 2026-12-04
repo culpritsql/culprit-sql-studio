@@ -1,6 +1,6 @@
 //! A native overflow state is a transaction candidate, never proof that its current SQL caused the wait.
-use culprit_core::locate_error;
 use culprit_core::telemetry::PostgresQuestion;
+use culprit_model::locate_error;
 mod postgres;
 use super::*;
 use postgres::{resolved_point, slru_inputs};

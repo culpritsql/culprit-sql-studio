@@ -1,7 +1,7 @@
 use super::*;
 use culprit_core::collected_analysis::CollectedQueryAnalysisResult;
-use culprit_core::locate_error;
 use culprit_evidence::original_projection::OriginalProjection;
+use culprit_model::locate_error;
 use std::collections::BTreeSet;
 
 pub(super) struct FindingProjection {

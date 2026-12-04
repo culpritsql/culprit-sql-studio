@@ -2,8 +2,8 @@
 use super::super::*;
 use crate::remap_integrity;
 use culprit_core::collected_resource_analysis::CollectedPerformanceCounterAnalysis;
-use culprit_core::locate_error;
 use culprit_core::telemetry::MssqlDataset;
+use culprit_model::locate_error;
 
 pub fn performance_counters_in(
     capture: &EvidenceCapture,

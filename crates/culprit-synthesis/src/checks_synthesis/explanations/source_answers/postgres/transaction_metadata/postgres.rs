@@ -1,6 +1,6 @@
 use super::*;
-use culprit_core::locate_error;
 use culprit_core::telemetry::PostgresDataset;
+use culprit_model::locate_error;
 
 pub(super) fn slru_inputs<'a>(
     originals: &[&'a dyn OriginalProjection],

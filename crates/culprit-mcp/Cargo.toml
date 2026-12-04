@@ -16,7 +16,6 @@ culprit-read.workspace = true
 culprit-admission = { path = "../culprit-admission" }
 culprit-core.workspace = true
 culprit-model = { path = "../culprit-model", default-features = false }
-culprit-checks.workspace = true
 culprit-portable-roster = { path = "../culprit-portable-roster", default-features = false, features = ["native-profile"] }
 culprit-plans.workspace = true
 culprit-workspace.workspace = true

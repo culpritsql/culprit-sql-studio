@@ -1,8 +1,8 @@
 //! One compact inventory retains assessment/lock coverage even when the pipeline emits no Finding row.
 use super::*;
 use culprit_core::collected_analysis::CollectedQueryAnalysisResult;
-use culprit_core::locate_error;
 use culprit_core::serialization::json_size;
+use culprit_model::locate_error;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Default)]

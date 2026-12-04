@@ -1,6 +1,6 @@
 //! Indexed, authenticated endpoints yield replayable replication changes. No source connection is involved.
 use super::*;
-use culprit_core::locate_error;
+use culprit_model::locate_error;
 
 pub(super) struct ReplicationComparison<'a> {
     before: &'a dyn OriginalProjection,

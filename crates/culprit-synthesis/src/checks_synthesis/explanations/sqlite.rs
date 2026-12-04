@@ -1,5 +1,5 @@
 use super::*;
-use culprit_core::locate_error;
+use culprit_model::locate_error;
 
 pub(super) fn focused_report(
     _fact: &culprit_core::facts::SqliteFact,

@@ -3,13 +3,13 @@ use super::recovery::*;
 use crate::failure::{io_failure, io_failure_at, sqlite_failure};
 use crate::{blocking_state::BlockingState, durable_fs};
 use async_trait::async_trait;
-use culprit_core::telemetry::digest;
 use culprit_evidence::delivery::evidence::*;
 use culprit_evidence::delivery::{contract::*, coverage::coverage_key};
 use culprit_evidence::delivery::{mutations::*, recovery::*};
 use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
+use culprit_model::plan::digest;
 use rusqlite::{Connection, OptionalExtension, params};
 use sha2::{Digest, Sha256};
 use std::{

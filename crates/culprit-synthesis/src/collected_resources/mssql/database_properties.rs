@@ -1,7 +1,7 @@
 use super::super::*;
 use crate::remap_integrity;
 use culprit_core::collected_resource_analysis::CollectedDatabasePropertiesAnalysis;
-use culprit_core::locate_error;
+use culprit_model::locate_error;
 
 pub fn database_properties_in(
     capture: &EvidenceCapture,

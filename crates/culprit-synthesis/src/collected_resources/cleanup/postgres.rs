@@ -1,5 +1,5 @@
 use super::*;
-use culprit_core::locate_error;
+use culprit_model::locate_error;
 pub(super) fn verify(rows: &[&culprit_core::Observation], bounds: &ObservationBounds, database: &str) -> Result<()> {
     for row in rows {
         match &row.body {

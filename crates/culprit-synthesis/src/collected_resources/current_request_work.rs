@@ -2,7 +2,7 @@
 use super::*;
 use crate::remap_integrity;
 use culprit_core::collected_resource_analysis::CollectedCurrentRequestWorkAnalysis;
-use culprit_core::locate_error;
+use culprit_model::locate_error;
 
 pub fn current_request_work(capture: &EvidenceCapture) -> Result<CollectedCurrentRequestWorkAnalysis> {
     let Some((profile, native, result)) = capture.source().observation.current_request_work_result() else {

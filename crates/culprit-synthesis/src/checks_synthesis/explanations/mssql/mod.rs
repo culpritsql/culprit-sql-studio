@@ -1,8 +1,8 @@
 use super::*;
 use culprit_core::local_capture_analysis::MssqlCaptureAnalysis;
 use culprit_core::local_capture_analysis::MssqlSnapshotReport;
-use culprit_core::locate_error;
 use culprit_core::telemetry::MssqlDataset;
+use culprit_model::locate_error;
 pub(super) mod agent_steps;
 
 pub fn request_memory(

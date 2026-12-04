@@ -1,6 +1,6 @@
 //! Select only checked actors from the retained native worker point. SQL and caller labels remain context.
 use super::super::*;
-use culprit_core::locate_error;
+use culprit_model::locate_error;
 
 pub fn append(
     originals: &[&dyn OriginalProjection],

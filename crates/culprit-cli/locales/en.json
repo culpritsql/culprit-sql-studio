@@ -9,6 +9,8 @@
       "cli.live.signal_sent": "ad237c765a080d848e0a41a72beba8c022d69882572f533c116888ee04fc8bd0",
       "cli.live.wrong_observation": "30b50200f13f64e86149997381c9dd63aa12433ce11e68e2af1f150f8b39f003",
       "cli.scan.captured_clerks.observation": "fe66f6e1fc2e6307ec77dcae885cc25fd4c13941ce6c0fefc471a84a8065d05c",
+      "outbox.cli.discard": "48ea6251725f132223a85ca6159cb9fbcebceeaba12af6eed237250cd9dd1508",
+      "outbox.cli.discarded": "8ce0abf00401334d22143aec39b4ba211acce8fa805b2d0ff877f26041a00c25",
       "outbox.cli.overhead": "2c8ac3f8e43b4fd53a9ef5a52d239c25490b3f5ffc269ce737bc936961ab2a4f",
       "outbox.cli.overhead_pending": "3eec4c315458666caae4fb09401f7143b33054d58e3a5a746598da95505f6de8"
     }
@@ -469,6 +471,8 @@
   "outbox.cli.acknowledge": "Record that unconfirmed database work for a capture has stopped.",
   "outbox.cli.acknowledged": "Recorded that database work for capture {observation} has stopped.",
   "outbox.cli.destination": "Existing local outbox to own this capture; use instead of --output.",
+  "outbox.cli.discard": "Discard an unpublished incomplete capture.",
+  "outbox.cli.discarded": "Discarded capture {observation}.",
   "outbox.cli.init": "Create a new local telemetry outbox.",
   "outbox.cli.initialized": "Telemetry outbox created at {directory}.",
   "outbox.cli.max_bytes": "Maximum logical bytes held or reserved for captures; the journal has a separate size limit.",

@@ -2,8 +2,8 @@
 use crate::collected_resources::*;
 use crate::remap_integrity;
 use culprit_core::collected_resource_analysis::CollectedWaitCounterAnalysis;
-use culprit_core::locate_error;
 use culprit_core::telemetry::MssqlDataset;
+use culprit_model::locate_error;
 
 pub fn wait_counters(capture: &EvidenceCapture) -> Result<CollectedWaitCounterAnalysis> {
     wait_counters_impl(capture, None)

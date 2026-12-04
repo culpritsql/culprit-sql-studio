@@ -1,6 +1,6 @@
 //! A held reservation is explained once by the memory interpreter; it does not establish a client/network culprit.
 use super::super::*;
-use culprit_core::locate_error;
+use culprit_model::locate_error;
 pub fn append(
     originals: &[&dyn OriginalProjection],
     answer: &OutputGrantRetentionAnswer,

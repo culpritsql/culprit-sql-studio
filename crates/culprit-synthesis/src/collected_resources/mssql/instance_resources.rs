@@ -1,8 +1,8 @@
 use super::super::*;
 use crate::remap_integrity;
 use culprit_core::collected_resource_analysis::CollectedInstanceResourceAnalysis;
-use culprit_core::locate_error;
 use culprit_core::telemetry::MssqlDataset;
+use culprit_model::locate_error;
 
 pub fn instance_resources(capture: &EvidenceCapture) -> Result<CollectedInstanceResourceAnalysis> {
     let dataset = capture.source().observation.snapshot().ok_or_else(|| locate_error!(invalid()))?.dataset;

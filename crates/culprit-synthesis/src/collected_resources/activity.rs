@@ -1,6 +1,6 @@
 //! Original Activity receipts are derived once for maintenance and page participation, without another read.
 use super::*;
-use culprit_core::locate_error;
+use culprit_model::locate_error;
 use std::collections::BTreeSet;
 
 pub(super) struct CapturedActivity<'a> {

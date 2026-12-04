@@ -1,6 +1,6 @@
 //! Exact native recovery blocking identifies a session role; the observed SQL remains a separate candidate.
 use super::*;
-use culprit_core::locate_error;
+use culprit_model::locate_error;
 pub fn append(
     originals: &[&dyn OriginalProjection],
     answer: &ReadableSecondaryRecoveryAnswer,

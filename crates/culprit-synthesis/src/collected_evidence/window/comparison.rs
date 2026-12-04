@@ -1,7 +1,7 @@
 //! Whole compatible native intervals feed the existing comparison rules. Missing query populations are not zero.
 use super::*;
 use culprit_core::changes::{CompareOptions, Period, PeriodData, PeriodStats, PlanPeriods, QueryPeriods};
-use culprit_core::locate_error;
+use culprit_model::locate_error;
 
 const COMPARISON_RULES_VERSION: &str = "native-interval-comparison-1";
 

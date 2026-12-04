@@ -1,6 +1,6 @@
 //! Consume the one typed native proof. A holder's current SQL is never relabeled as acquiring SQL.
 use super::*;
-use culprit_core::locate_error;
+use culprit_model::locate_error;
 
 pub(super) fn blocking(original: &dyn OriginalProjection, report: &BlockingReport) -> Result<Actors> {
     let Some((_, result)) = original.source().observation.focused_blocking_result() else {

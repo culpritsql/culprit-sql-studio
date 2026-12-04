@@ -1,8 +1,8 @@
 //! Compare qualified retained configuration reads through the existing history owner, never a timestamp detector.
 use super::*;
 use crate::collected_evidence::catalogs;
-use culprit_core::locate_error;
 use culprit_evidence::original_projection::OriginalProjection;
+use culprit_model::locate_error;
 use std::collections::{BTreeMap, BTreeSet};
 
 type Configurations = BTreeMap<Vec<u8>, Setting>;

@@ -28,10 +28,10 @@ const section: ClickHouseSection = {
 test("a section for the current acquisition replaces only its legacy source", () => {
   const prior = { ...section, header: { ...section.header, provenance: { ...section.header.provenance, scan_id: "older" } } };
   const foreign = { ...section, header: { ...section.header, provenance: { ...section.header.provenance, engine: "sqlite" } } };
-  const rows = [
-    { kind: "activity-minute", observation: { node: "fixture", minute: "1", running_queries: "0", merges: "0", mutations: "0", replica_fetches: "0" } },
-    { kind: "disk-space", observation: { node: "fixture", disk: "local", observed_us: "1", available_bytes: "10", total_bytes: "10" } },
-  ] as ClickHouseObservation[];
+  const rows: ClickHouseObservation[] = [
+    { kind: "activity-minute", observation: { node: "fixture", database: "orders", minute: 1n, running_queries: 0n, merges: 0n, mutations: 0n, replica_fetches: 0n } },
+    { kind: "disk-space", observation: { node: "fixture", database: "orders", disk: "local", observed_us: 1n, available_bytes: 10n, total_bytes: 10n } },
+  ];
 
   expect(clickhouseSections({})).toEqual([]);
   const selected = clickhouseSections({ sections: [prior, foreign, section] }, "one");

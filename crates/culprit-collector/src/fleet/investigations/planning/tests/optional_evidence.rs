@@ -1,9 +1,9 @@
 use super::*;
 use crate::delivery::file_store::FileRecoveryStore;
-use culprit_core::telemetry::digest;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::recovery::RecoveryRead;
 use culprit_model::error_detail::OutboxProblem;
+use culprit_model::plan::digest;
 use culprit_protocol::batch_id;
 use culprit_read::cancellation::CollectionCancellation;
 

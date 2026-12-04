@@ -1,11 +1,11 @@
 //! Execution-population membership comes only from the authenticated source's native bindings.
 use super::*;
-use culprit_core::locate_error;
 use culprit_core::telemetry::{
     ExportedRecord, NativeIdentity, QueryExecutionPopulation, QueryHistoryPopulationBinding, RuntimeMeasurement,
     TelemetryRecord, WaitMeasurement,
 };
 use culprit_evidence::original_projection::OriginalProjection;
+use culprit_model::locate_error;
 use std::collections::BTreeMap;
 
 #[derive(Default)]

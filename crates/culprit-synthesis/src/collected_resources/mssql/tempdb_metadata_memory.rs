@@ -3,7 +3,7 @@ use super::super::*;
 use crate::remap_integrity;
 use culprit_checks::tempdb_metadata_memory::TempdbMetadataMemoryEvidence;
 use culprit_core::collected_resource_analysis::CollectedTempdbMetadataMemoryAnalysis;
-use culprit_core::locate_error;
+use culprit_model::locate_error;
 
 pub fn tempdb_metadata_memory(capture: &EvidenceCapture) -> Result<CollectedTempdbMetadataMemoryAnalysis> {
     let input = CapturedState::sources(capture, SnapshotDataset::Operational)?

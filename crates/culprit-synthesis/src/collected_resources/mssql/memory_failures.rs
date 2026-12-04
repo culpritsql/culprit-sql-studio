@@ -1,6 +1,6 @@
 use super::super::*;
-use culprit_core::locate_error;
 use culprit_core::telemetry::MssqlDataset;
+use culprit_model::locate_error;
 fn memory_failures_target(
     source: &CollectionDescription,
 ) -> Result<(&StateSnapshotDescription, &SharedResourceIdentity)> {

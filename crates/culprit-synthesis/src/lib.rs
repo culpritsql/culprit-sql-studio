@@ -22,7 +22,7 @@ fn remap_integrity(cause: &Error, locate: impl FnOnce(Error) -> Error) -> Error 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_core::locate_error;
+    use culprit_model::locate_error;
 
     #[test]
     fn an_unlocated_cause_gets_the_remapping_sites_locator() {

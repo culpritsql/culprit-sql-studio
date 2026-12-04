@@ -1,6 +1,6 @@
 //! A later retained plan supplies context and candidates, never the affected request's executing plan.
 use super::super::*;
-use culprit_core::locate_error;
+use culprit_model::locate_error;
 use culprit_plans::insights::{RetainedParameterMechanism, retained_parameter_mechanism_in};
 
 pub fn append(

@@ -1,6 +1,6 @@
 use super::*;
 use culprit_core::local_capture_analysis::MssqlSnapshotReport;
-use culprit_core::locate_error;
+use culprit_model::locate_error;
 
 pub(super) fn task_space(read: &CapturedOperationalRead, access: EngineAccess) -> Result<LocalSnapshotReport> {
     let (coverage, rows) = single_source(read)?;

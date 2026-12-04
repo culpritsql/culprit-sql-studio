@@ -6,7 +6,6 @@ mod recovery;
 #[cfg(test)]
 pub(crate) mod tests;
 use super::recovery::*;
-use culprit_core::telemetry::digest;
 use culprit_evidence::delivery::{
     contract::*,
     coverage::coverage_key,
@@ -15,6 +14,7 @@ use culprit_evidence::delivery::{
 };
 use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
+use culprit_model::plan::digest;
 use sha2::{Digest, Sha256};
 use std::{path::Path, sync::Arc};
 use tokio::io::AsyncReadExt;

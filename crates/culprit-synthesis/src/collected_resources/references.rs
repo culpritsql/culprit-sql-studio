@@ -1,7 +1,7 @@
 //! Original archive receipts share one validation path across native point and Activity explanations.
 use super::*;
-use culprit_core::locate_error;
 use culprit_evidence::analytical::evidence::VerifiedEvidenceRecord;
+use culprit_model::locate_error;
 
 pub fn validate_capture(capture: &EvidenceCapture) -> Result<()> {
     if !valid_digest(capture.range_id())

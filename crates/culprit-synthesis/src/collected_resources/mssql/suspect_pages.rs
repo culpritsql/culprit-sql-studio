@@ -1,8 +1,8 @@
 use super::super::*;
 use crate::remap_integrity;
 use culprit_core::collected_resource_analysis::CollectedSuspectPageHistoryAnalysis;
-use culprit_core::locate_error;
 use culprit_core::telemetry::MssqlDataset;
+use culprit_model::locate_error;
 pub fn suspect_pages(capture: &EvidenceCapture) -> Result<CollectedSuspectPageHistoryAnalysis> {
     let input = CapturedState::sources(capture, SnapshotDataset::Mssql(MssqlDataset::SuspectPages))?
         .into_iter()

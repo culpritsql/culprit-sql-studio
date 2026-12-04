@@ -19,8 +19,8 @@ use std::{collections::HashSet, path::Path, sync::Arc, time::Duration};
 use tokio::time::Instant;
 use writer::ObservationWriter;
 
-pub use crate::admission::{CollectionAdmissionWindow, SOURCE_ADMISSION_START_WINDOW};
 pub(crate) use crate::admission::{CaptureStop, SOURCE_SHUTDOWN_TIMEOUT};
+pub use crate::admission::{CollectionAdmissionWindow, SOURCE_ADMISSION_START_WINDOW};
 
 /// A sealed artifact and its live diagnostic. Only the manifest goes to disk.
 #[derive(Debug)]

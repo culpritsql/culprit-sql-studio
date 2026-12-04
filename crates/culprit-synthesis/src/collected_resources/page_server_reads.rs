@@ -2,8 +2,8 @@
 use super::query_store_definitions::QueryStoreDefinitionCapture;
 use super::*;
 use culprit_checks::page_server_reads::{PageServerReadEvidence, RuntimeEvidence};
-use culprit_core::locate_error;
 use culprit_core::page_server_read_report::CollectedPageServerReadsAnalysis;
+use culprit_model::locate_error;
 
 pub fn page_server_reads(
     capture: &EvidenceCapture,

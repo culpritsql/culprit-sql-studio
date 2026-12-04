@@ -1,6 +1,6 @@
 //! One output budget and strict original/projected duplicate policy serves every retained finding input.
 use super::*;
-use culprit_core::locate_error;
+use culprit_model::locate_error;
 use std::collections::BTreeMap;
 
 pub(super) struct FindingRows<'a> {

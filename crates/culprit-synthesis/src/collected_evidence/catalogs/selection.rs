@@ -1,6 +1,6 @@
 use super::*;
 use culprit_core::DerivedContextIssue as Issue;
-use culprit_core::locate_error;
+use culprit_model::locate_error;
 
 pub fn dataset(original: &dyn OriginalProjection) -> Option<SnapshotDataset> {
     let dataset = original.source().observation.snapshot()?.dataset;

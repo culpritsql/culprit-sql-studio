@@ -2,8 +2,8 @@
 use super::super::*;
 use culprit_core::PageWaitActivityEvidence;
 use culprit_core::collected_resource_analysis::CollectedPageWaitAnalysis;
-use culprit_core::locate_error;
 use culprit_core::telemetry::MssqlDataset;
+use culprit_model::locate_error;
 
 pub fn page_waits_in(
     capture: &EvidenceCapture,

@@ -1,6 +1,6 @@
 //! The same queue interpreter projects ticket candidates; it cannot manufacture a native pending edge.
 use super::super::*;
-use culprit_core::locate_error;
+use culprit_model::locate_error;
 pub fn append(
     original: &dyn OriginalProjection,
     answer: &MetadataLockContextAnswer,

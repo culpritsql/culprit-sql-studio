@@ -2,7 +2,7 @@
 use super::*;
 use crate::remap_integrity;
 use culprit_core::collected_resource_analysis::CollectedMemoryClerkAnalysis;
-use culprit_core::locate_error;
+use culprit_model::locate_error;
 
 pub fn memory_clerks(capture: &EvidenceCapture) -> Result<CollectedMemoryClerkAnalysis> {
     let input = CapturedState::sources(capture, SnapshotDataset::Operational)?

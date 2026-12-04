@@ -1,5 +1,5 @@
 use super::*;
-use culprit_core::locate_error;
+use culprit_model::locate_error;
 
 pub(in crate::checks_synthesis) fn holder(
     original: &dyn OriginalProjection,

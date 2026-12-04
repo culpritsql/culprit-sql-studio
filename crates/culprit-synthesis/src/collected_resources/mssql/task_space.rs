@@ -1,8 +1,8 @@
 //! Authenticated task counters reuse the same explanation as an explicit scan, without a synthetic workload.
 use super::super::*;
 use culprit_core::collected_resource_analysis::CollectedTaskSpaceAnalysis;
-use culprit_core::locate_error;
 use culprit_core::telemetry::MssqlDataset;
+use culprit_model::locate_error;
 
 pub fn task_space_in(capture: &EvidenceCapture, roster: &culprit_core::Roster) -> Result<CollectedTaskSpaceAnalysis> {
     task_space_impl(capture, roster)

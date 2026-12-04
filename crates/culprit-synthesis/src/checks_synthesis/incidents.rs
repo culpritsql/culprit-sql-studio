@@ -1,6 +1,6 @@
 use super::*;
-use culprit_core::locate_error;
 use culprit_evidence::original_projection::OriginalProjection;
+use culprit_model::locate_error;
 use std::collections::BTreeSet;
 
 fn revision_rows(original: &dyn OriginalProjection) -> Vec<(&ExportedRecord, u32)> {

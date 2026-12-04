@@ -1,6 +1,6 @@
 //! Retained job results and current policy definitions have independent clocks and original receipts.
 use super::super::*;
-use culprit_core::locate_error;
+use culprit_model::locate_error;
 use std::collections::BTreeMap;
 
 pub struct PolicyCatalog<'a> {

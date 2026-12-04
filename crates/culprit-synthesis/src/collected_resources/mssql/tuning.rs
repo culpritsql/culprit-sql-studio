@@ -2,8 +2,8 @@
 use crate::collected_resources::*;
 use crate::remap_integrity;
 use culprit_core::collected_resource_analysis::CollectedTuningAnalysis;
-use culprit_core::locate_error;
 use culprit_core::telemetry::MssqlDataset;
+use culprit_model::locate_error;
 
 pub fn tuning(capture: &EvidenceCapture) -> Result<CollectedTuningAnalysis> {
     if matches!(capture.source().partition, SourcePartition::InstanceLocal { .. }) {

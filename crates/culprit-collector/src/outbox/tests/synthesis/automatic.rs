@@ -311,8 +311,8 @@ impl Synthesizer for IncidentCallerAnalysis {
 
 #[tokio::test]
 async fn scoped_worker_binds_incident_callers_to_authenticated_activity() {
-    use culprit_core::EngineRefusal;
     use culprit_evidence::analytical::test_support::blocking_evidence_with_backend_context;
+    use culprit_model::EngineRefusal;
 
     for (narrow, mismatched) in [(false, false), (true, false), (false, true), (true, true)] {
         let temp = tempfile::tempdir().unwrap();

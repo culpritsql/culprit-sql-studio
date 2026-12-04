@@ -1,7 +1,7 @@
 //! Native stage words and selected producer candidates reuse the one pure view; no source acquisition/detector.
 use super::*;
 use culprit_checks::commit_pipeline::{Original, OriginalRow};
-use culprit_core::locate_error;
+use culprit_model::locate_error;
 
 pub fn append_in(
     originals: &[&dyn OriginalProjection],

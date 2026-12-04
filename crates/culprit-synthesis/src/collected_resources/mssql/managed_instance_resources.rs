@@ -1,7 +1,7 @@
 //! Original resource intervals use the same canonical interpreter as local and saved reads.
 use super::super::*;
 use culprit_core::collected_resource_analysis::CollectedManagedInstanceResourceAnalysis;
-use culprit_core::locate_error;
+use culprit_model::locate_error;
 pub fn managed_instance_resources(capture: &EvidenceCapture) -> Result<CollectedManagedInstanceResourceAnalysis> {
     super::super::references::validate_capture(capture)?;
     let SourceObservation::SampleHistory {

@@ -1,6 +1,6 @@
 //! Native identity and exact interval membership decide selection; arrival time never decides a cause or revision.
 use super::*;
-use culprit_core::locate_error;
+use culprit_model::locate_error;
 use std::collections::BTreeSet;
 
 type DefinitionKey = (u8, String);
