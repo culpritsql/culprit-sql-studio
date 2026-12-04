@@ -440,6 +440,21 @@ fn held_cleanup_words() {
                 ),
             ),
             (
+                "mssql-shrinking",
+                said(
+                    &HeldCleanupCheck,
+                    &holding(
+                        Engine::Mssql,
+                        OpenTransaction {
+                            program: Some("nightly-maintenance".into()),
+                            activity: TransactionActivity::ShrinkingFile,
+                            wrote: Some(false),
+                            ..session("74", 4.0 * 3600.0)
+                        },
+                    ),
+                ),
+            ),
+            (
                 "pg-slot",
                 said(&HeldCleanupCheck, &holding(Engine::Postgres, slot(false, TransactionActivity::SlotInactive))),
             ),
@@ -1016,6 +1031,19 @@ fix: Find out what the application does in that session and make it commit or ro
 sql: -- Ends the session and rolls back its open transaction
 KILL 73;
 cost: Ending the session discards that transaction's uncommitted changes.
+verify: Re-scan: the oldest open transaction should be minutes old, not hours."#,
+    ),
+    (
+        "mssql-shrinking",
+        r#"held-cleanup:74 · High · High · OptionalImprovement · score 45.00
+title: A shrink in session 74 has kept one batch's transaction open for 4 h
+summary: DBCC SHRINKFILE and SHRINKDATABASE move pages in batches, each in a transaction of its own, and a batch that has to move large-object pages can run for hours. While its transaction stays open it can keep row versions that this database's cleanup would otherwise remove: check whether the version store has grown since the batch began. It comes from nightly-maintenance.
+impact: open 4 h
+metric: Open for
+fix: Stop the shrink by ending its session: the batches it finished keep the space they freed, and only the current batch rolls back. Run it again in smaller steps, or with a target that leaves the large-object pages at the end of the file in place.
+sql: -- Stops the shrink: finished batches keep their space, the current batch rolls back
+KILL 74;
+cost: The current batch's page moves are undone and done again when the shrink restarts.
 verify: Re-scan: the oldest open transaction should be minutes old, not hours."#,
     ),
     (

@@ -22,6 +22,7 @@ pub(crate) fn row() -> Rec {
         ("snapshot_isolation", Val::Int(1)),
         ("transaction_sequence_number", Val::Int(9_007_199_254_740_993)),
         ("versioning_age_seconds", Val::Int(30)),
+        ("shrinking_file", Val::Int(0)),
     ])
 }
 #[tokio::test]
@@ -93,6 +94,7 @@ async fn malformed_or_ineligible_native_rows_cannot_become_cleanup_evidence() {
         vec![replace(&row(), &[("transaction_generation", Val::Text("2020-01-01T07:58:30.15333331".into()))])],
         vec![replace(&row(), &[("log_record_count", Val::Int(-1))])],
         vec![replace(&row(), &[("row_version_participant", Val::Int(2))])],
+        vec![replace(&row(), &[("shrinking_file", Val::Int(2))])],
         vec![replace(
             &row(),
             &[
@@ -107,6 +109,30 @@ async fn malformed_or_ineligible_native_rows_cannot_become_cleanup_evidence() {
         assert!(read(&mut reader, Selection::Application).await.is_err());
         assert_eq!(reader.calls.len(), 1);
     }
+}
+#[tokio::test]
+async fn a_shrink_batch_without_logged_work_here_is_this_databases_oldest_holder() {
+    // A shrink batch's own transaction logs nothing here; the pages it moves are logged by sibling transactions.
+    let batch = replace(
+        &row(),
+        &[
+            ("row_version_participant", Val::Int(0)),
+            ("snapshot_isolation", Val::Null),
+            ("transaction_sequence_number", Val::Null),
+            ("versioning_age_seconds", Val::Null),
+            ("shrinking_file", Val::Int(1)),
+        ],
+    );
+    let mut reader = FakeRead::new(vec![Ok(vec![batch])]);
+    let horizon = read(&mut reader, Selection::Application).await.unwrap();
+    let raw = horizon.oldest_confirmed.as_ref().unwrap();
+    assert_eq!(raw.maintenance, Some(MssqlMaintenanceCommand::ShrinkFile));
+    assert_eq!(raw.log_record_count.as_deref(), Some("0"));
+    let app = application(&horizon, Some(1_048_576.0)).unwrap();
+    assert_eq!(app.activity, TransactionActivity::ShrinkingFile);
+    assert_eq!(app.wrote, Some(false));
+    assert_eq!(app.held_bytes, None, "this database's version-store size is not bytes held by the batch");
+    assert!(observation(horizon).is_valid());
 }
 #[tokio::test]
 async fn logged_idle_work_keeps_the_app_projection_without_attributing_database_versions_to_it() {

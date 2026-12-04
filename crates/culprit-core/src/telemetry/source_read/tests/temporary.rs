@@ -42,6 +42,7 @@ fn fixture(snapshot_protector: bool) -> Fixture {
         snapshot_isolation: snapshot_protector.then_some(true),
         transaction_sequence_number: snapshot_protector.then(|| "123".into()),
         versioning_age_seconds: snapshot_protector.then(|| "300".into()),
+        maintenance: None,
     };
     let capture = capture("cleanup-original");
     let original = ExportedRecord::new(

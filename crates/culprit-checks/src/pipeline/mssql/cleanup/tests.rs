@@ -61,6 +61,7 @@ fn transaction() -> MssqlCleanupTransaction {
         snapshot_isolation: None,
         transaction_sequence_number: None,
         versioning_age_seconds: None,
+        maintenance: None,
     }
 }
 

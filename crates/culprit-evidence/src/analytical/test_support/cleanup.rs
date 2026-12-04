@@ -360,6 +360,7 @@ fn transaction(session: &str, transaction: &str) -> MssqlCleanupTransaction {
         snapshot_isolation: Some(false),
         transaction_sequence_number: Some("9007199254740993".into()),
         versioning_age_seconds: Some("12".into()),
+        maintenance: None,
     }
 }
 

@@ -83,13 +83,10 @@ pub(super) fn apply_cleanup_facts(observations: &[culprit_core::Observation], sn
                 session: candidate.session.id.clone(),
                 seconds,
                 program: candidate.program.clone(),
-                activity: if snapshot_reader && !wrote {
-                    TransactionActivity::Snapshot
-                } else {
-                    TransactionActivity::Reported
-                },
+                activity: archived_activity(candidate, snapshot_reader, wrote),
                 state: candidate.native_status.clone(),
-                held_bytes: version_store_bytes,
+                // As in a scan: the database's version-store size is not bytes held by a shrink batch.
+                held_bytes: version_store_bytes.filter(|_| candidate.maintenance.is_none()),
                 holder: CleanupHolder::Session,
                 xid_age: None,
                 wrote: Some(wrote),
@@ -101,6 +98,20 @@ pub(super) fn apply_cleanup_facts(observations: &[culprit_core::Observation], sn
     if oldest.is_some() {
         let pressure = snapshot.pressure.get_or_insert_with(Pressure::default);
         pressure.oldest_transaction = oldest;
+    }
+}
+
+fn archived_activity(
+    candidate: &culprit_core::telemetry::MssqlCleanupTransaction,
+    snapshot_reader: bool,
+    wrote: bool,
+) -> TransactionActivity {
+    if candidate.maintenance == Some(culprit_core::telemetry::MssqlMaintenanceCommand::ShrinkFile) {
+        TransactionActivity::ShrinkingFile
+    } else if snapshot_reader && !wrote {
+        TransactionActivity::Snapshot
+    } else {
+        TransactionActivity::Reported
     }
 }
 
@@ -214,4 +225,85 @@ fn populate_wait_counters(original: &dyn OriginalProjection, snapshot: &mut Snap
     snapshot.waits = waits;
     snapshot.pressure.get_or_insert_with(Pressure::default).wait_counters = Some(Box::new(read));
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use culprit_core::telemetry::{MssqlCleanupTransaction, MssqlMaintenanceCommand, NativeActivityIdentity};
+
+    fn archived(maintenance: Option<MssqlMaintenanceCommand>) -> MssqlCleanupTransaction {
+        let identity =
+            |id: &str| NativeActivityIdentity { id: id.into(), generation: "2020-01-01T10:00:00.003".into() };
+        MssqlCleanupTransaction {
+            session: identity("57"),
+            transaction: identity("42"),
+            observed_time_without_offset: "2020-01-01T11:00:00.003".into(),
+            age_seconds: Some("3600".into()),
+            program: None,
+            native_status: Some("running".into()),
+            log_record_count: Some("0".into()),
+            log_bytes_used: Some("0".into()),
+            begin_lsn: None,
+            row_version_participant: false,
+            snapshot_isolation: None,
+            transaction_sequence_number: None,
+            versioning_age_seconds: None,
+            maintenance,
+        }
+    }
+
+    fn replayed(maintenance: Option<MssqlMaintenanceCommand>) -> OpenTransaction {
+        let mut transaction = archived(maintenance);
+        if maintenance.is_none() {
+            transaction.log_record_count = Some("12".into());
+        }
+        let store = culprit_core::telemetry::NativeCounterSample::gauge(
+            "tempdb-version-store",
+            3 * 1024 * 1024,
+            CounterUnit::Kibibytes,
+            culprit_core::MeasurementScope::Database,
+            "sys.dm_tran_version_store_space_usage",
+            "reserved_space_kb",
+        );
+        let observations = [
+            culprit_core::Observation::sample(
+                source_id::VERSION_STORE,
+                "tempdb-version-store",
+                culprit_core::ObservationBody::CounterSample(store),
+            ),
+            culprit_core::Observation::sample(
+                source_id::OPEN_TRANSACTIONS,
+                "oldest-cleanup-transaction",
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::MssqlCleanupHorizon(culprit_core::telemetry::MssqlCleanupHorizon {
+                        oldest_confirmed: Some(Box::new(transaction)),
+                        oldest_unattributed_versioning: None,
+                    }),
+                )),
+            ),
+        ];
+        let mut snapshot: Snapshot =
+            serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
+        apply_cleanup_facts(&observations, &mut snapshot);
+        snapshot.pressure.unwrap().oldest_transaction.unwrap()
+    }
+
+    #[test]
+    fn a_replayed_shrink_batch_keeps_the_scans_activity_without_the_databases_version_store_bytes() {
+        let batch = replayed(Some(MssqlMaintenanceCommand::ShrinkFile));
+        assert_eq!(batch.activity, TransactionActivity::ShrinkingFile);
+        assert_eq!(batch.held_bytes, None, "a scan never attributes the version store to a shrink batch");
+        let logged = replayed(None);
+        assert_eq!(logged.activity, TransactionActivity::Reported);
+        assert_eq!(logged.held_bytes, Some(3.0 * 1024.0 * 1024.0 * 1024.0));
+    }
+
+    #[test]
+    fn an_archived_shrink_batch_replays_as_the_same_activity_a_scan_reports() {
+        let batch = archived(Some(MssqlMaintenanceCommand::ShrinkFile));
+        assert_eq!(archived_activity(&batch, false, false), TransactionActivity::ShrinkingFile);
+        assert_eq!(archived_activity(&archived(None), false, true), TransactionActivity::Reported);
+        assert_eq!(archived_activity(&archived(None), true, false), TransactionActivity::Snapshot);
+    }
 }
