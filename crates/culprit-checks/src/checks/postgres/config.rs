@@ -1,8 +1,18 @@
 //! PostgreSQL configuration and `pg_stat_statements` eviction checks.
 
+use std::sync::LazyLock;
+
+use culprit_check_kit::{
+    CheckDecl, Decision, Diagnosis, MetricEvidence, MetricValue, Scan, ScoreBasis, Verdict, Wording, Words,
+    evidence::Requirement,
+};
+use culprit_core::{Profile, Workload};
+use culprit_model::{finding::FindingCause, waits::WaitClass};
+
 use crate::checks::config::*;
 
 /// What PostgreSQL's settings establish, one finding each.
+#[derive(Clone)]
 pub enum Case<'s> {
     TrackIoTiming,
     AutovacuumOff,
@@ -29,6 +39,7 @@ pub enum Case<'s> {
     /// WAL buffers filled this many times.
     WalBuffers {
         full: f64,
+        current: Option<&'s str>,
     },
 }
 
@@ -100,7 +111,11 @@ fn health<'s>(
             .as_ref()
             .filter(|b| !b.restarted)
             .and_then(|b| {
-                Some((b.taken_at.as_str(), (rounds - b.count).max(0.0), days_between(&b.taken_at, &snapshot.taken_at)?))
+                Some((
+                    b.taken_at.as_str(),
+                    (rounds - b.count).max(0.0),
+                    days_between(b.taken_at.as_str(), snapshot.taken_at.as_str())?,
+                ))
             })
             .filter(|(_, _, days)| *days >= 1.0 / 24.0);
         // Long enough without a round: the table has had room since, whatever the count says about before. After the
@@ -121,7 +136,8 @@ fn health<'s>(
         && data >= 2.0 * 1024.0 * 1024.0 * 1024.0
     {
         // A miss can be an operating-system cache hit. Only this database's measured I/O time establishes a cost.
-        let io_ms: f64 = snapshot.waits.iter().filter(|w| category_key(&w.category) == "io").map(|w| w.wait_ms).sum();
+        let io_ms: f64 =
+            snapshot.waits.iter().filter(|w| w.category == Some(WaitClass::Io)).filter_map(|w| w.wait_ms).sum();
         let runtime = snapshot.workload.as_ref().map(|w| w.total_time_ms).unwrap_or(0.0);
         let slow_io = runtime > 0.0 && severity_for_time(snapshot, io_ms, io_ms / runtime) >= Severity::Medium;
         out.push(Case::SharedBuffers { shared, data, slow_io });
@@ -131,18 +147,84 @@ fn health<'s>(
         && counter_rate_per_day(snapshot, full).is_some_and(|r| r >= 24_000.0)
         && value(snapshot, &["wal_buffers"]).and_then(bytes).is_none_or(|b| b < 64.0 * 1024.0 * 1024.0)
     {
-        out.push(Case::WalBuffers { full });
+        out.push(Case::WalBuffers { full, current: value(snapshot, &["wal_buffers"]) });
     }
     out
 }
 
 pub(crate) fn render(snapshot: &Snapshot, case: Case<'_>, access: EngineAccess) -> Finding {
-    match case {
+    let words = words(
+        &case,
+        &snapshot.server,
+        access.profile(),
+        snapshot.workload.as_ref(),
+        snapshot.taken_at.as_str(),
+        kit::CounterClock::from_snapshot(snapshot, access),
+    );
+    let verdict = verdict(&case);
+    kit::legacy("config", evidence(case), verdict, words)
+}
+
+fn verdict(case: &Case<'_>) -> Verdict {
+    let (severity, confidence) = match *case {
+        Case::AutovacuumOff => (Severity::High, Confidence::High),
+        Case::StatementsNotTracked => (Severity::Medium, Confidence::Medium),
+        Case::StatementsEvicted { severity, .. } => (severity, Confidence::High),
+        Case::SharedBuffers { slow_io: true, .. } => (Severity::Medium, Confidence::Medium),
+        _ => (Severity::Low, Confidence::Medium),
+    };
+    Verdict { category: Category::Configuration, severity, confidence, actionability: Default::default() }
+}
+
+fn evidence(case: Case<'_>) -> Decision<Case<'_>> {
+    let severity = verdict(&case).severity;
+    let (key, metrics) = match &case {
+        Case::TrackIoTiming => ("track_io_timing", vec![]),
+        Case::AutovacuumOff => ("autovacuum", vec![]),
+        Case::AutovacuumScale { .. } => ("autovacuum-scale", vec![]),
+        Case::StatementsNotTracked => ("pg_stat_statements.track", vec![]),
+        Case::StatementsEvicted { evicted, since, .. } => {
+            let count = |value| MetricEvidence { key: None, value: MetricValue::Number { value, unit: Unit::Count } };
+            let mut metrics = vec![kit::numeric(
+                culprit_core::key!("check.config.statements_evicted.metric.rounds"),
+                evicted.rounds,
+                Unit::Count,
+            )];
+            metrics.extend(recent_rounds(*since).map(|(_, new, _)| count(new)));
+            metrics.push(count(evicted.entries));
+            ("pg_stat_statements.max", metrics)
+        }
+        Case::SharedBuffers { .. } => ("shared_buffers", vec![]),
+        Case::WalBuffers { full, .. } => (
+            "wal_buffers",
+            vec![kit::numeric(culprit_core::key!("check.config.wal_buffers.metric.full_writes"), *full, Unit::Count)],
+        ),
+    };
+    let track_io = matches!(case, Case::TrackIoTiming);
+    let statistics_capture = matches!(case, Case::StatementsNotTracked | Case::StatementsEvicted { .. });
+    let mut decision = kit::setting_decision(case, key, severity);
+    decision.evidence.metrics = metrics;
+    if statistics_capture {
+        decision.facts.cause = Some(FindingCause::StatisticsCapture);
+    }
+    if track_io {
+        decision.evidence.impact.score = ScoreBasis::Explicit(4.0);
+    }
+    decision
+}
+
+fn words(
+    case: &Case<'_>,
+    server: &ServerInfo,
+    profile: &Profile,
+    workload: Option<&Workload>,
+    taken_at: &str,
+    clock: kit::CounterClock,
+) -> Words {
+    match *case {
         Case::TrackIoTiming => {
-            let change = setting_change_in(&snapshot.server, "track_io_timing", "on", access.profile());
-            let mut f = setting_finding(
-                "track_io_timing",
-                Severity::Low,
+            let change = setting_change_in(server, "track_io_timing", "on", profile);
+            kit::setting_words(
                 t!("check.config.track_io_timing.title"),
                 t!("check.config.track_io_timing.summary"),
                 Fix {
@@ -150,27 +232,19 @@ pub(crate) fn render(snapshot: &Snapshot, case: Case<'_>, access: EngineAccess) 
                     sql: change.sql,
                     cost: None,
                 },
-            );
-            f.impact.score = 4.0;
-            f
+            )
         }
         Case::AutovacuumOff => {
-            let change = setting_change_in(&snapshot.server, "autovacuum", "on", access.profile());
-            let mut f = setting_finding(
-                "autovacuum",
-                Severity::High,
+            let change = setting_change_in(server, "autovacuum", "on", profile);
+            kit::setting_words(
                 t!("check.config.autovacuum.title"),
                 t!("check.config.autovacuum.summary"),
                 Fix { summary: [t!("check.config.autovacuum.fix"), change.how].join(" "), sql: change.sql, cost: None },
-            );
-            f.confidence = Confidence::High;
-            f
+            )
         }
-        Case::AutovacuumScale { factor, configured_factor, big, biggest } => {
+        Case::AutovacuumScale { factor, ref configured_factor, ref big, biggest } => {
             let rows = biggest.rows.unwrap_or(0.0);
-            let mut f = setting_finding(
-                "autovacuum-scale",
-                Severity::Low,
+            let mut words = kit::setting_words(
                 t!(
                     "check.config.autovacuum_scale.title",
                     share = format::percent(factor),
@@ -191,7 +265,7 @@ pub(crate) fn render(snapshot: &Snapshot, case: Case<'_>, access: EngineAccess) 
                             .map(|t| {
                                 format!(
                                     "ALTER TABLE {} SET (autovacuum_vacuum_scale_factor = 0.01, autovacuum_analyze_scale_factor = 0.02);",
-                                    qualified_in(access.profile().dialect(), &t.schema, &t.name)
+                                    qualified_in(profile.dialect(), &t.schema, &t.name)
                                 )
                             })
                             .collect::<Vec<_>>()
@@ -200,20 +274,17 @@ pub(crate) fn render(snapshot: &Snapshot, case: Case<'_>, access: EngineAccess) 
                     cost: None,
                 },
             );
-            f.confidence = Confidence::Medium;
             // The SQL names the five biggest: more tables may follow the server's factor after it.
-            f.verify = vec![if big.len() > 5 {
+            words.verify = vec![if big.len() > 5 {
                 t!("check.config.autovacuum_scale.verify.more_tables")
             } else {
                 t!("check.config.autovacuum_scale.verify.gone")
             }];
-            f
+            words
         }
         Case::StatementsNotTracked => {
-            let change = setting_change_in(&snapshot.server, "pg_stat_statements.track", "top", access.profile());
-            setting_finding(
-                "pg_stat_statements.track",
-                Severity::Medium,
+            let change = setting_change_in(server, "pg_stat_statements.track", "top", profile);
+            kit::setting_words(
                 t!("check.config.statements_track.title"),
                 t!("check.config.statements_track.summary"),
                 Fix {
@@ -223,8 +294,8 @@ pub(crate) fn render(snapshot: &Snapshot, case: Case<'_>, access: EngineAccess) 
                 },
             )
         }
-        Case::StatementsEvicted { evicted, since, severity } => {
-            statements_evicted(snapshot, &evicted, since, severity, access)
+        Case::StatementsEvicted { evicted, since, .. } => {
+            statements_evicted_words(server, profile, workload, taken_at, &evicted, since)
         }
         Case::SharedBuffers { shared, data, slow_io } => {
             let title = if (shared - 128.0 * 1024.0 * 1024.0).abs() < 1.0 {
@@ -232,9 +303,7 @@ pub(crate) fn render(snapshot: &Snapshot, case: Case<'_>, access: EngineAccess) 
             } else {
                 t!("check.config.shared_buffers.title", size = format::bytes(shared))
             };
-            let mut f = setting_finding(
-                "shared_buffers",
-                if slow_io { Severity::Medium } else { Severity::Low },
+            let mut words = kit::setting_words(
                 title,
                 t!("check.config.shared_buffers.summary", size = format::bytes(shared), data = format::bytes(data)),
                 Fix {
@@ -248,20 +317,17 @@ pub(crate) fn render(snapshot: &Snapshot, case: Case<'_>, access: EngineAccess) 
                     cost: Some(t!("check.config.shared_buffers.fix_cost")),
                 },
             );
-            f.confidence = Confidence::Medium;
-            after_restart(&mut f);
-            f
+            words.verify = vec![t!("check.config.verify.after_restart")];
+            words
         }
-        Case::WalBuffers { full } => {
-            let current = match value(snapshot, &["wal_buffers"]) {
+        Case::WalBuffers { full, current } => {
+            let current = match current {
                 Some(current) => current.to_string(),
                 None => t!("check.config.wal_buffers.auto_sized"),
             };
-            let change = setting_change_in(&snapshot.server, "wal_buffers", "64MB", access.profile());
-            let (count, since) = (format::count(full), since_phrase_in(snapshot, access));
-            let mut f = setting_finding(
-                "wal_buffers",
-                Severity::Low,
+            let change = setting_change_in(server, "wal_buffers", "64MB", profile);
+            let (count, since) = (format::count(full), clock.words());
+            let mut words = kit::setting_words(
                 t!("check.config.wal_buffers.title", n = full, count = &count, since = &since),
                 t!("check.config.wal_buffers.summary", current = current, n = full, count = &count, since = &since),
                 Fix {
@@ -271,14 +337,9 @@ pub(crate) fn render(snapshot: &Snapshot, case: Case<'_>, access: EngineAccess) 
                     cost: Some(t!("check.config.wal_buffers.fix_cost")),
                 },
             );
-            f.confidence = Confidence::Medium;
-            f.metrics.push(Metric::said(
-                culprit_core::key!("check.config.wal_buffers.metric.full_writes"),
-                full,
-                Unit::Count,
-            ));
-            after_restart(&mut f);
-            f
+            words.metric_labels.push(t!("check.config.wal_buffers.metric.full_writes"));
+            words.verify = vec![t!("check.config.verify.after_restart")];
+            words
         }
     }
 }
@@ -400,24 +461,27 @@ fn evictions_severity(snapshot: &Snapshot, evicted: &Evictions, since: Option<(&
     if fills && losing { Severity::Medium } else { Severity::Low }
 }
 
+fn recent_rounds(since: Option<(&str, f64, f64)>) -> Option<(&str, f64, f64)> {
+    since.filter(|(_, new, _)| *new > 0.0)
+}
+
 /// The finding about pg_stat_statements' evictions.
-fn statements_evicted(
-    snapshot: &Snapshot,
+fn statements_evicted_words(
+    server: &ServerInfo,
+    profile: &Profile,
+    workload: Option<&Workload>,
+    taken_at: &str,
     evicted: &Evictions,
     since: Option<(&str, f64, f64)>,
-    severity: Severity,
-    access: EngineAccess,
-) -> Finding {
+) -> Words {
     let Evictions { rounds, max, default, raised_from, per_round, entries, per_day: entries_per_day, since_reset } =
         *evicted;
     let over_scans = since_reset.is_some();
     let room = max.map_or(20_000.0, |m| (m * 2.0).max(20_000.0));
-    let change = setting_change_in(&snapshot.server, "pg_stat_statements.max", &format!("{room:.0}"), access.profile());
+    let change = setting_change_in(server, "pg_stat_statements.max", &format!("{room:.0}"), profile);
     // An estimate at today's limit where it was never raised; a floor otherwise.
     let estimate = if max.is_some() && raised_from.is_none() { "yes" } else { "no" };
-    let workload = snapshot.workload.as_ref();
-    let reset_on =
-        workload.and_then(|w| w.window_start.as_deref()).map(|start| format::friendly_date(start, &snapshot.taken_at));
+    let reset_on = workload.and_then(|w| w.window_start.as_deref()).map(|start| format::friendly_date(start, taken_at));
     let reset = if reset_on.is_some() { "dated" } else { "undated" };
     let reset_on = reset_on.unwrap_or_default();
     let mine = workload.map(|w| w.query_count).filter(|n| *n > 0.0);
@@ -426,7 +490,7 @@ fn statements_evicted(
     let max_said = max.map(|m| format!("{m:.0}")).unwrap_or_default();
     let per_day = workload.and_then(|w| w.per_day_measured(entries)).filter(|_| !over_scans);
     // The rounds since Culprit's scan: (rounds, entries, when), and the sentence that says them.
-    let recent = since.filter(|(_, new, _)| *new > 0.0).map(|(taken_at, new, days)| {
+    let recent = recent_rounds(since).map(|(taken_at, new, days)| {
         let new_entries = new * per_round;
         let when = crate::queries::when_phrase(taken_at);
         let beside = evicted.beside();
@@ -509,9 +573,7 @@ fn statements_evicted(
         None if fills => summary.push(t!("check.config.statements_evicted.summary.distinct_statements")),
         None => {}
     }
-    let mut f = setting_finding(
-        "pg_stat_statements.max",
-        severity,
+    let mut words = kit::setting_words(
         title,
         summary.join(" "),
         Fix {
@@ -524,28 +586,15 @@ fn statements_evicted(
             )),
         },
     );
-    f.confidence = Confidence::High;
-    f.metrics.push(Metric::said(
-        culprit_core::key!("check.config.statements_evicted.metric.rounds"),
-        rounds,
-        Unit::Count,
-    ));
-    if let Some((new, _, _, when)) = &recent {
-        f.metrics.push(Metric::new(
-            t!("check.config.statements_evicted.metric.rounds_since_scan", when = when),
-            *new,
-            Unit::Count,
-        ));
+    words.metric_labels.push(t!("check.config.statements_evicted.metric.rounds"));
+    if let Some((_, _, _, when)) = &recent {
+        words.metric_labels.push(t!("check.config.statements_evicted.metric.rounds_since_scan", when = when));
     }
-    f.metrics.push(Metric::new(
-        if estimate == "yes" {
-            t!("check.config.statements_evicted.metric.entries_estimate")
-        } else {
-            t!("check.config.statements_evicted.metric.entries_at_least")
-        },
-        entries,
-        Unit::Count,
-    ));
+    words.metric_labels.push(if estimate == "yes" {
+        t!("check.config.statements_evicted.metric.entries_estimate")
+    } else {
+        t!("check.config.statements_evicted.metric.entries_at_least")
+    });
     let added = room - default.filter(|d| *d < room).or(max).unwrap_or(0.0);
     let quiet = evicted.quiet_days(added);
     let span = match quiet.ceil() {
@@ -575,23 +624,25 @@ fn statements_evicted(
         None => verify.push(t!("check.config.statements_evicted.verify.rate_unknown")),
     }
     verify.push(t!("check.config.statements_evicted.verify.count_starts_over"));
-    f.verify = vec![verify.join(" ")];
+    words.verify = vec![verify.join(" ")];
     let mut covers = vec![t!("check.config.statements_evicted.caveat.count_covers", reset = reset, date = &reset_on)];
     if default.is_none() {
         covers.push(t!("check.config.statements_evicted.caveat.raised_after"));
     }
-    f.caveats.push(covers.join(" "));
+    words.caveats.push(covers.join(" "));
     match (max, raised_from) {
-        (Some(m), Some(_)) => f.caveats.push(t!(
+        (Some(m), Some(_)) => words.caveats.push(t!(
             "check.config.statements_evicted.caveat.floor",
             per_round = format::count(per_round),
             max = format!("{m:.0}"),
             per_round_now = format::count(per_round_at(m))
         )),
-        (Some(_), None) if default.is_none() => f.caveats.push(t!("check.config.statements_evicted.caveat.estimated")),
+        (Some(_), None) if default.is_none() => {
+            words.caveats.push(t!("check.config.statements_evicted.caveat.estimated"))
+        }
         _ => {}
     }
-    f
+    words
 }
 
 /// The findings this file makes of `snapshot`.
@@ -599,3 +650,65 @@ fn statements_evicted(
 pub(crate) fn check(snapshot: &Snapshot) -> Vec<Finding> {
     decide(snapshot).into_iter().map(|case| render(snapshot, case, crate::signals::test_access(snapshot))).collect()
 }
+
+pub struct PostgresConfigCase<'a, 's> {
+    case: Case<'a>,
+    clock: kit::CounterClock,
+    profile: &'static Profile,
+    workload: Option<&'s Workload>,
+}
+
+pub struct PostgresConfigDiagnosis<'a>(kit::Bound<Vec<Case<'a>>>, kit::CounterClock);
+
+impl<'a> PostgresConfigDiagnosis<'a> {
+    pub fn from_snapshot(snapshot: &'a Snapshot, access: EngineAccess) -> culprit_model::Result<Self> {
+        access.require_owner(&snapshot.server.engine)?;
+        access.require_owner(culprit_core::engine_ids::POSTGRES)?;
+        Ok(Self(
+            kit::Bound::from_snapshot(snapshot, decide(snapshot))?,
+            kit::CounterClock::from_snapshot(snapshot, access),
+        ))
+    }
+}
+
+static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
+    let mut declaration = kit::declared("config", Category::Configuration, kit::POSTGRES);
+    declaration.requires = &[Requirement::Source(culprit_core::source_id::SETTINGS)];
+    declaration
+});
+
+impl<'a> Diagnosis for PostgresConfigDiagnosis<'a> {
+    type Case<'s> = PostgresConfigCase<'a, 's>;
+
+    fn declaration(&self) -> &CheckDecl {
+        &DECLARATION
+    }
+
+    fn decide<'s>(&self, scan: &Scan<'s>) -> culprit_model::Result<Vec<Decision<Self::Case<'s>>>> {
+        Ok(self
+            .0
+            .read(scan)?
+            .iter()
+            .cloned()
+            .map(evidence)
+            .map(|decision| {
+                kit::map_case(decision, |case| PostgresConfigCase {
+                    case,
+                    clock: self.1,
+                    profile: scan.engine().spec(),
+                    workload: scan.base().fields().workload.as_ref(),
+                })
+            })
+            .collect())
+    }
+
+    fn verdict(&self, case: &Self::Case<'_>) -> Verdict {
+        verdict(&case.case)
+    }
+
+    fn word(&self, wording: &Wording<'_>, case: &Self::Case<'_>) -> Words {
+        words(&case.case, wording.server(), case.profile, case.workload, wording.taken_at().as_str(), case.clock)
+    }
+}
+
+culprit_check_kit::check!(PostgresConfigDiagnosis<'_>);

@@ -2,6 +2,7 @@ use super::*;
 use crate::postgres_settings_fixture::record_settings_acquisition;
 use crate::waits::snapshot_with;
 use culprit_core::{Pressure, Setting, Signal, SignalScope, SignalUnit, TableStorage, WaitStat};
+use culprit_model::waits::WaitClass;
 
 fn set(s: &mut Snapshot, name: &str, value: &str) {
     s.settings.retain(|x| !x.name.eq_ignore_ascii_case(name));
@@ -9,7 +10,7 @@ fn set(s: &mut Snapshot, name: &str, value: &str) {
 }
 
 fn found<'a>(findings: &'a [Finding], id: &str) -> Option<&'a Finding> {
-    findings.iter().find(|f| f.id == id)
+    findings.iter().find(|f| f.id.as_str() == id)
 }
 
 fn fixture(name: &str) -> Snapshot {
@@ -32,9 +33,9 @@ fn rcsi_preserves_lock_symptoms_without_claiming_a_proven_isolation_cure() {
     let read = w.queries.iter_mut().find(|q| q.text.starts_with("SELECT")).unwrap();
     read.waits.push(WaitStat {
         mechanism: None,
-        category: "Lock".into(),
+        category: Some(WaitClass::Lock),
         wait_type: None,
-        wait_ms: 300_000.0,
+        wait_ms: Some(300_000.0),
         tasks: None,
     });
     w.total_time_ms += 300_000.0;
@@ -63,9 +64,9 @@ fn rcsi_candidate_keeps_share_cadence_and_largest_reader_as_observations() {
     let read = w.queries.iter_mut().find(|q| q.text.starts_with("SELECT")).unwrap();
     read.waits.push(WaitStat {
         mechanism: None,
-        category: "Lock".into(),
+        category: Some(WaitClass::Lock),
         wait_type: None,
-        wait_ms: 71_692.0,
+        wait_ms: Some(71_692.0),
         tasks: None,
     });
     (read.first_seen, read.last_seen, read.trend) = (None, None, None);
@@ -98,9 +99,9 @@ fn schema_and_unknown_aggregate_lock_waits_require_resource_investigation_before
         let read = w.queries.iter_mut().find(|query| mssql::row_versioning_candidate(query, None)).unwrap();
         read.waits = vec![WaitStat {
             mechanism: None,
-            category: "Lock".into(),
+            category: Some(WaitClass::Lock),
             wait_type: native_type.map(str::to_owned),
-            wait_ms: 300_000.0,
+            wait_ms: Some(300_000.0),
             tasks: None,
         }];
         read.waits_coverage = Some(culprit_core::QueryWaitCoverage {
@@ -143,8 +144,13 @@ fn rcsi_absence_requires_qualified_lock_measurements_for_every_captured_read() {
     let mut s = fixture("mssql-demo.json");
     let workload = s.workload.as_mut().unwrap();
     let mut read = workload.queries.iter().find(|q| mssql::row_versioning_candidate(q, None)).unwrap().clone();
-    read.waits =
-        vec![WaitStat { mechanism: None, category: "IO".into(), wait_type: None, wait_ms: 100.0, tasks: None }];
+    read.waits = vec![WaitStat {
+        mechanism: None,
+        category: Some(WaitClass::Io),
+        wait_type: None,
+        wait_ms: Some(100.0),
+        tasks: None,
+    }];
     read.waits_coverage = Some(QueryWaitCoverage { classes: vec![WaitClass::Lock], complete: true });
     let mut unqualified = read.clone();
     unqualified.id.push_str("-unqualified");

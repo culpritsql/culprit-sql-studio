@@ -1,11 +1,17 @@
 //! The `table-bloat` check: Tables whose pages hold far fewer rows than they could, estimated from row counts and column widths in pg_stats (no extension needed). Every scan still reads the empty space.
 
+use std::sync::LazyLock;
+
+use culprit_check_kit::{CheckDecl, Decision, Diagnosis, Scan, Verdict, Wording, Words, evidence::Requirement};
+use culprit_model::finding::FindingBloat;
+
+use crate::checks::config::kit;
 use crate::checks::signals::*;
 use crate::evidence::Requirement as Evidence;
 
 pub fn table_bloat_info() -> CheckInfo {
     CheckInfo {
-        id: "table-bloat".into(),
+        id: DECLARATION.id.clone(),
         title: t!("check.table_bloat.info.title"),
         category: Category::Maintenance,
         engines: vec![culprit_core::engine_ids::POSTGRES],
@@ -18,7 +24,7 @@ check!(
     TableBloatCheck: table_bloat_info,
     decide = table_bloat, policy = admitted,
     render = table_bloat_finding,
-    case<'s> = TableBloat<'s>,
+    case<'s> = (EngineAccess, TableBloat<'s>),
     evidence = &[Evidence::Tables(crate::evidence::TableMeasure::Bloat)],
 );
 
@@ -32,6 +38,7 @@ pub(crate) const DEAD_EXPLAINS_BLOAT: f64 = 0.9;
 
 /// What table-bloat finds: a table that is mostly empty space, a DEFAULT partition that holds rows, a range-partitioned
 /// table about to run out of partitions, or a large B-tree a BRIN index could replace.
+#[derive(Clone)]
 pub enum TableBloat<'s> {
     Bloated(Bloated<'s>),
     DefaultPartition(DefaultPartition<'s>),
@@ -51,8 +58,8 @@ impl TableBloat<'_> {
 }
 
 /// A table estimated 40% or more empty space (100 MB or more), or 30% of a gigabyte or more.
+#[derive(Clone)]
 pub struct Bloated<'s> {
-    access: EngineAccess,
     table: &'s TableStat,
     bloat: f64,
     size: f64,
@@ -63,6 +70,7 @@ pub struct Bloated<'s> {
 }
 
 /// A DEFAULT partition holding 100,000 rows or 100 MB or more.
+#[derive(Clone)]
 pub struct DefaultPartition<'s> {
     table: &'s TableStat,
     parent: &'s str,
@@ -73,6 +81,7 @@ pub struct DefaultPartition<'s> {
 
 /// A range-partitioned table whose last partition ends within a week, or ended within one, with no DEFAULT or MAXVALUE
 /// partition to catch what comes after.
+#[derive(Clone)]
 pub struct ExpiringPartition {
     parent: String,
     parts: usize,
@@ -83,8 +92,8 @@ pub struct ExpiringPartition {
 }
 
 /// A large single-column B-tree on an append-only table's time column, which a BRIN index could replace.
+#[derive(Clone)]
 pub struct BrinCandidate<'s> {
-    access: EngineAccess,
     table: &'s TableStat,
     index: &'s IndexStat,
     column: &'s str,
@@ -96,7 +105,11 @@ pub struct BrinCandidate<'s> {
     severity: Severity,
 }
 
-fn table_bloat(snapshot: &Snapshot, access: EngineAccess) -> Vec<TableBloat<'_>> {
+fn table_bloat(snapshot: &Snapshot, access: EngineAccess) -> Vec<(EngineAccess, TableBloat<'_>)> {
+    decide(snapshot, access).into_iter().map(|case| (access, case)).collect()
+}
+
+fn decide(snapshot: &Snapshot, access: EngineAccess) -> Vec<TableBloat<'_>> {
     let mut bloated: Vec<Bloated<'_>> = snapshot
         .tables
         .iter()
@@ -111,7 +124,7 @@ fn table_bloat(snapshot: &Snapshot, access: EngineAccess) -> Vec<TableBloat<'_>>
             // they account for it, VACUUM is the fix, not a rewrite.
             let dead = dead_share(table).filter(|d| *d >= share * DEAD_EXPLAINS_BLOAT);
             let severity = if bloat >= GB && dead.is_none() { Severity::Medium } else { Severity::Low };
-            Bloated { access, table, bloat, size, share, dead, severity }
+            Bloated { table, bloat, size, share, dead, severity }
         })
         .collect();
     bloated.sort_by(|a, b| base_score(b.severity).total_cmp(&base_score(a.severity)));
@@ -124,22 +137,111 @@ fn table_bloat(snapshot: &Snapshot, access: EngineAccess) -> Vec<TableBloat<'_>>
     cases
 }
 
-fn table_bloat_finding(snapshot: &Snapshot, case: TableBloat<'_>) -> Finding {
-    match case {
-        TableBloat::Bloated(b) => bloated_finding(b),
-        TableBloat::DefaultPartition(d) => default_partition_finding(d),
-        TableBloat::Expiring(e) => expiring_partition_finding(snapshot, e),
-        TableBloat::Brin(b) => brin_finding(b),
+fn table_bloat_finding(_: &Snapshot, (access, case): (EngineAccess, TableBloat<'_>)) -> Finding {
+    let dialect = access.profile().dialect();
+    let words = words(&case, |schema, table| dialect.qualified(&[schema, table]), |ident| dialect.quote(ident));
+    let verdict = verdict(&case);
+    kit::legacy("table-bloat", evidence(case), verdict, words)
+}
+
+fn verdict(case: &TableBloat<'_>) -> Verdict {
+    Verdict {
+        category: Category::Maintenance,
+        severity: case.severity(),
+        confidence: match case {
+            TableBloat::DefaultPartition(_) | TableBloat::Expiring(_) => Confidence::High,
+            TableBloat::Bloated(_) | TableBloat::Brin(_) => Confidence::Medium,
+        },
+        actionability: Default::default(),
     }
 }
 
-fn bloated_finding(b: Bloated<'_>) -> Finding {
-    let Bloated { access, table: t, bloat, size, share, dead, severity } = b;
-    let name = t.qualified();
-    let mut f = finding("table-bloat", &name, Category::Maintenance, subject(SubjectKind::Table, &name));
-    f.title =
+fn evidence(case: TableBloat<'_>) -> Decision<TableBloat<'_>> {
+    let (key, kind, name, metrics, bloat) = match &case {
+        TableBloat::Bloated(row) => {
+            let name = row.table.qualified();
+            (
+                name.clone(),
+                SubjectKind::Table,
+                name,
+                vec![
+                    kit::numeric(culprit_core::key!("check.table_bloat.metric.empty"), row.bloat, Unit::Bytes),
+                    kit::numeric(culprit_core::key!("check.table_bloat.metric.size"), row.size, Unit::Bytes),
+                    kit::numeric(culprit_core::key!("check.table_bloat.metric.share"), row.share, Unit::Ratio),
+                ],
+                Some(FindingBloat { bytes: row.bloat, share: row.share }),
+            )
+        }
+        TableBloat::DefaultPartition(row) => {
+            let name = row.table.qualified();
+            let metrics = [
+                (row.rows > 0.0).then(|| {
+                    kit::numeric(culprit_core::key!("check.table_bloat.default.metric.rows"), row.rows, Unit::Rows)
+                }),
+                (row.size > 0.0).then(|| kit::numeric(culprit_core::key!("common.metric.size"), row.size, Unit::Bytes)),
+            ]
+            .into_iter()
+            .flatten()
+            .collect();
+            (format!("default-partition:{name}"), SubjectKind::Table, name, metrics, None)
+        }
+        TableBloat::Expiring(row) => (
+            format!("expiring-partition:{}", row.parent),
+            SubjectKind::Table,
+            row.parent.clone(),
+            vec![
+                kit::numeric(
+                    culprit_core::key!("check.table_bloat.partition.metric.partitions"),
+                    row.parts as f64,
+                    Unit::Count,
+                ),
+                kit::numeric(
+                    culprit_core::key!("check.table_bloat.partition.metric.days"),
+                    row.days_remaining.max(0.0),
+                    Unit::Days,
+                ),
+            ],
+            None,
+        ),
+        TableBloat::Brin(row) => {
+            let name = format!("{}.{}", row.table.qualified(), row.index.name);
+            (
+                format!("brin-candidate:{name}"),
+                SubjectKind::Index,
+                name,
+                vec![
+                    kit::numeric(
+                        culprit_core::key!("check.table_bloat.brin.metric.index_size"),
+                        row.index_bytes,
+                        Unit::Bytes,
+                    ),
+                    kit::numeric(culprit_core::key!("check.table_bloat.brin.metric.rows"), row.rows, Unit::Rows),
+                    kit::numeric(culprit_core::key!("check.table_bloat.brin.metric.inserts"), row.inserts, Unit::Rows),
+                ],
+                None,
+            )
+        }
+    };
+    let mut decision = kit::decision(case, key, subject(kind, name));
+    decision.facts.bloat = bloat;
+    decision.evidence.metrics = metrics;
+    decision
+}
+
+fn words(case: &TableBloat<'_>, qualified: impl Fn(&str, &str) -> String, quote: impl Fn(&str) -> String) -> Words {
+    match case {
+        TableBloat::Bloated(row) => bloated_words(row, qualified),
+        TableBloat::DefaultPartition(row) => default_partition_words(row),
+        TableBloat::Expiring(row) => expiring_partition_words(row),
+        TableBloat::Brin(row) => brin_words(row, qualified, quote),
+    }
+}
+
+fn bloated_words(b: &Bloated<'_>, qualified: impl Fn(&str, &str) -> String) -> Words {
+    let Bloated { table: t, bloat, size, share, dead, .. } = *b;
+    let mut words = Words::default();
+    words.title =
         t!("check.table_bloat.title", table = &t.name, share = format::percent(share), bloat = format::bytes(bloat));
-    f.facts.bloat = Some(culprit_core::FindingBloat { bytes: bloat, share });
     let mut summary = vec![t!(
         "check.table_bloat.summary.estimate",
         table = &t.name,
@@ -149,18 +251,15 @@ fn bloated_finding(b: Bloated<'_>) -> Finding {
     if let Some(d) = dead {
         summary.push(t!("check.table_bloat.summary.dead", share = format::percent(d)));
     }
-    f.summary = summary.join(" ");
-    f.severity = severity;
-    severity_score(&mut f);
-    f.impact.set_label(t!("check.table_bloat.impact", bloat = format::bytes(bloat)));
-    f.confidence = Confidence::Medium;
-    f.metrics = vec![
-        Metric::said(culprit_core::key!("check.table_bloat.metric.empty"), bloat, Unit::Bytes),
-        Metric::said(culprit_core::key!("check.table_bloat.metric.size"), size, Unit::Bytes),
-        Metric::said(culprit_core::key!("check.table_bloat.metric.share"), share, Unit::Ratio),
+    words.summary = summary.join(" ");
+    words.impact_label = t!("check.table_bloat.impact", bloat = format::bytes(bloat));
+    words.metric_labels = vec![
+        t!("check.table_bloat.metric.empty"),
+        t!("check.table_bloat.metric.size"),
+        t!("check.table_bloat.metric.share"),
     ];
-    let target = qualified_in(access.profile().dialect(), &t.schema, &t.name);
-    f.fix = Some(if dead.is_some() {
+    let target = qualified(&t.schema, &t.name);
+    words.fix = Some(if dead.is_some() {
         Fix {
             summary: t!("check.table_bloat.fix.vacuum"),
             sql: Some(format!("VACUUM (ANALYZE) {target};")),
@@ -176,8 +275,8 @@ fn bloated_finding(b: Bloated<'_>) -> Finding {
             cost: Some(t!("check.table_bloat.fix.rewrite_cost")),
         }
     });
-    f.verify = vec![t!("check.table_bloat.verify")];
-    f
+    words.verify = vec![t!("check.table_bloat.verify")];
+    words
 }
 
 /// The range-partitioned tables whose last partition ends, or ended, within a week. sequence-capacity reports them on
@@ -186,7 +285,7 @@ pub(crate) fn expiring_partitions(snapshot: &Snapshot, access: EngineAccess) -> 
     if access.profile().partition_tail() != culprit_core::engines::PartitionTail::FromCatalog {
         return Vec::new();
     }
-    let Some(now_epoch) = parse_epoch_seconds(&snapshot.taken_at) else {
+    let Some(now_epoch) = parse_epoch_seconds(snapshot.taken_at.as_str()) else {
         return Vec::new();
     };
     let mut by_parent: std::collections::BTreeMap<String, Vec<(String, String)>> = std::collections::BTreeMap::new();
@@ -247,54 +346,45 @@ pub(crate) fn expiring_partitions(snapshot: &Snapshot, access: EngineAccess) -> 
 
 /// An expiring partition, worded. Its finding is table-bloat's, whichever check reports it.
 pub(crate) fn expiring_partition_finding(_: &Snapshot, e: ExpiringPartition) -> Finding {
-    let ExpiringPartition { parent, parts, last_part, bound_literal, days_remaining, severity } = e;
-    let parent_short = parent.rsplit('.').next().unwrap_or(&parent);
-    let bound_date = bound_literal.get(..10).unwrap_or(&bound_literal);
-    let mut f = finding(
-        "table-bloat",
-        &format!("expiring-partition:{parent}"),
-        Category::Maintenance,
-        subject(SubjectKind::Table, &parent),
-    );
+    let words = expiring_partition_words(&e);
+    let case = TableBloat::Expiring(e);
+    let verdict = verdict(&case);
+    kit::legacy("table-bloat", evidence(case), verdict, words)
+}
+
+fn expiring_partition_words(e: &ExpiringPartition) -> Words {
+    let parent = &e.parent;
+    let parent_short = parent.rsplit('.').next().unwrap_or(parent);
+    let last_part = &e.last_part;
+    let bound_literal = &e.bound_literal;
+    let bound_date = bound_literal.get(..10).unwrap_or(bound_literal);
+    let (parts, days_remaining) = (e.parts, e.days_remaining);
+    let mut words = Words::default();
     if days_remaining > 0.0 {
-        f.title = t!(
+        words.title = t!(
             "check.table_bloat.partition.title.ends",
             parent = parent_short,
-            part = &last_part,
+            part = last_part,
             date = bound_date,
             days = format::days(days_remaining)
         );
-        f.impact.set_label(t!("check.table_bloat.partition.impact.ends", days = format::days(days_remaining)));
+        words.impact_label = t!("check.table_bloat.partition.impact.ends", days = format::days(days_remaining));
     } else {
-        f.title =
-            t!("check.table_bloat.partition.title.ended", parent = parent_short, part = &last_part, date = bound_date);
-        f.impact.set_label(t!("check.table_bloat.partition.impact.ended", date = bound_date));
+        words.title =
+            t!("check.table_bloat.partition.title.ended", parent = parent_short, part = last_part, date = bound_date);
+        words.impact_label = t!("check.table_bloat.partition.impact.ended", date = bound_date);
     }
-    f.severity = severity;
-    severity_score(&mut f);
-    f.confidence = Confidence::High;
-    f.summary = t!(
-        "check.table_bloat.partition.summary",
-        parent = &parent,
-        n = parts,
-        part = &last_part,
-        bound = &bound_literal
-    );
-    f.metrics = vec![
-        Metric::said(culprit_core::key!("check.table_bloat.partition.metric.partitions"), parts as f64, Unit::Count),
-        Metric::said(
-            culprit_core::key!("check.table_bloat.partition.metric.days"),
-            days_remaining.max(0.0),
-            Unit::Days,
-        ),
-    ];
-    f.fix = Some(Fix {
-        summary: t!("check.table_bloat.partition.fix", parent = &parent, bound = &bound_literal),
+    words.summary =
+        t!("check.table_bloat.partition.summary", parent = parent, n = parts, part = last_part, bound = bound_literal);
+    words.metric_labels =
+        vec![t!("check.table_bloat.partition.metric.partitions"), t!("check.table_bloat.partition.metric.days")];
+    words.fix = Some(Fix {
+        summary: t!("check.table_bloat.partition.fix", parent = parent, bound = bound_literal),
         sql: None,
         cost: Some(t!("check.table_bloat.partition.fix_cost")),
     });
-    f.verify = vec![t!("check.table_bloat.partition.verify", parent = &parent)];
-    f
+    words.verify = vec![t!("check.table_bloat.partition.verify", parent = parent)];
+    words
 }
 
 fn parse_range_upper_bound(bound: &str) -> Option<(String, f64)> {
@@ -359,47 +449,38 @@ fn default_partitions(snapshot: &Snapshot) -> Vec<DefaultPartition<'_>> {
         .collect()
 }
 
-fn default_partition_finding(d: DefaultPartition<'_>) -> Finding {
-    let DefaultPartition { table: t, parent, rows, size, severity } = d;
-    let name = t.qualified();
-    let mut f = finding(
-        "table-bloat",
-        &format!("default-partition:{name}"),
-        Category::Maintenance,
-        subject(SubjectKind::Table, &name),
-    );
+fn default_partition_words(d: &DefaultPartition<'_>) -> Words {
+    let DefaultPartition { table: t, parent, rows, size, .. } = *d;
+    let mut words = Words::default();
     let (count, bytes) = (format::count(rows), format::bytes(size));
-    f.title = if size > 0.0 {
+    words.title = if size > 0.0 {
         t!("check.table_bloat.default.title_size", name = &t.name, rows = &count, size = &bytes)
     } else {
         t!("check.table_bloat.default.title", name = &t.name, rows = &count)
     };
-    f.severity = severity;
-    severity_score(&mut f);
-    f.impact.set_label(if size > 0.0 {
+    words.impact_label = if size > 0.0 {
         t!("check.table_bloat.default.impact_size", size = &bytes)
     } else {
         t!("check.table_bloat.default.impact_rows", rows = &count)
-    });
-    f.confidence = Confidence::High;
-    f.summary = if size > 0.0 {
+    };
+    words.summary = if size > 0.0 {
         t!("check.table_bloat.default.summary_size", name = &t.name, parent = parent, rows = &count, size = &bytes)
     } else {
         t!("check.table_bloat.default.summary", name = &t.name, parent = parent, rows = &count)
     };
     if rows > 0.0 {
-        f.metrics.push(Metric::said(culprit_core::key!("check.table_bloat.default.metric.rows"), rows, Unit::Rows));
+        words.metric_labels.push(t!("check.table_bloat.default.metric.rows"));
     }
     if size > 0.0 {
-        f.metrics.push(Metric::said(culprit_core::key!("common.metric.size"), size, Unit::Bytes));
+        words.metric_labels.push(t!("common.metric.size"));
     }
-    f.fix = Some(Fix {
+    words.fix = Some(Fix {
         summary: t!("check.table_bloat.default.fix", parent = parent, name = &t.name),
         sql: None,
         cost: Some(t!("check.table_bloat.default.fix_cost")),
     });
-    f.verify = vec![t!("check.table_bloat.default.verify", name = &t.name)];
-    f
+    words.verify = vec![t!("check.table_bloat.default.verify", name = &t.name)];
+    words
 }
 
 fn brin_opportunities(snapshot: &Snapshot, access: EngineAccess) -> Vec<BrinCandidate<'_>> {
@@ -474,7 +555,6 @@ fn brin_opportunities(snapshot: &Snapshot, access: EngineAccess) -> Vec<BrinCand
                 continue;
             }
             out.push(BrinCandidate {
-                access,
                 table: t,
                 index: idx,
                 column: col_name,
@@ -490,33 +570,17 @@ fn brin_opportunities(snapshot: &Snapshot, access: EngineAccess) -> Vec<BrinCand
     out
 }
 
-fn brin_finding(b: BrinCandidate<'_>) -> Finding {
-    let BrinCandidate {
-        access,
-        table: t,
-        index: idx,
-        column: col_name,
-        rows,
-        size,
-        index_bytes,
-        inserts,
-        changes,
-        severity,
-    } = b;
-    let table_qual = t.qualified();
-    let mut f = finding(
-        "table-bloat",
-        &format!("brin-candidate:{table_qual}.{}", idx.name),
-        Category::Maintenance,
-        subject(SubjectKind::Index, format!("{table_qual}.{}", idx.name)),
-    );
+fn brin_words(
+    b: &BrinCandidate<'_>,
+    qualified: impl Fn(&str, &str) -> String,
+    quote: impl Fn(&str) -> String,
+) -> Words {
+    let BrinCandidate { table: t, index: idx, column: col_name, rows, size, index_bytes, inserts, changes, .. } = *b;
+    let mut words = Words::default();
     let index_size = format::bytes(index_bytes);
-    f.title = t!("check.table_bloat.brin.title", index = &idx.name, table = &t.name, size = &index_size);
-    f.severity = severity;
-    severity_score(&mut f);
-    f.impact.set_label(t!("check.table_bloat.brin.impact", size = &index_size));
-    f.confidence = Confidence::Medium;
-    f.summary = t!(
+    words.title = t!("check.table_bloat.brin.title", index = &idx.name, table = &t.name, size = &index_size);
+    words.impact_label = t!("check.table_bloat.brin.impact", size = &index_size);
+    words.summary = t!(
         "check.table_bloat.brin.summary",
         table = &t.name,
         rows = format::count(rows),
@@ -528,19 +592,63 @@ fn brin_finding(b: BrinCandidate<'_>) -> Finding {
         index_size = &index_size,
         column = col_name
     );
-    f.metrics = vec![
-        Metric::said(culprit_core::key!("check.table_bloat.brin.metric.index_size"), index_bytes, Unit::Bytes),
-        Metric::said(culprit_core::key!("check.table_bloat.brin.metric.rows"), rows, Unit::Rows),
-        Metric::said(culprit_core::key!("check.table_bloat.brin.metric.inserts"), inserts, Unit::Rows),
+    words.metric_labels = vec![
+        t!("check.table_bloat.brin.metric.index_size"),
+        t!("check.table_bloat.brin.metric.rows"),
+        t!("check.table_bloat.brin.metric.inserts"),
     ];
-    let target = qualified_in(access.profile().dialect(), &t.schema, &t.name);
-    let brin_name = quote_in(access.profile().dialect(), &format!("ix_{}_{}_brin", t.name, col_name));
-    let quoted_col = quote_in(access.profile().dialect(), col_name);
-    f.fix = Some(Fix {
+    let target = qualified(&t.schema, &t.name);
+    let brin_name = quote(&format!("ix_{}_{}_brin", t.name, col_name));
+    let quoted_col = quote(col_name);
+    words.fix = Some(Fix {
         summary: t!("check.table_bloat.brin.fix", column = col_name, index = &idx.name),
         sql: Some(format!("CREATE INDEX CONCURRENTLY {brin_name} ON {target} USING brin ({quoted_col});")),
         cost: Some(t!("check.table_bloat.brin.fix_cost")),
     });
-    f.verify = vec![t!("check.table_bloat.brin.verify", brin = brin_name.trim_matches('"'), index = &idx.name)];
-    f
+    words.verify = vec![t!("check.table_bloat.brin.verify", brin = brin_name.trim_matches('"'), index = &idx.name)];
+    words
 }
+
+pub struct TableBloatDiagnosis<'a>(kit::Bound<Vec<TableBloat<'a>>>);
+
+impl<'a> TableBloatDiagnosis<'a> {
+    pub fn from_snapshot(snapshot: &'a Snapshot, access: EngineAccess) -> culprit_model::Result<Self> {
+        access.require_owner(&snapshot.server.engine)?;
+        access.require_owner(culprit_core::engine_ids::POSTGRES)?;
+        kit::Bound::from_snapshot(snapshot, decide(snapshot, access)).map(Self)
+    }
+}
+
+static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
+    let mut declaration = kit::declared("table-bloat", Category::Maintenance, kit::POSTGRES);
+    declaration.requires = &[Requirement::Observed(|scan| {
+        scan.base()
+            .fields()
+            .tables
+            .iter()
+            .any(|table| table.storage.as_ref().is_some_and(|storage| storage.bloat_bytes.is_some()))
+    })];
+    declaration
+});
+
+impl<'a> Diagnosis for TableBloatDiagnosis<'a> {
+    type Case<'s> = TableBloat<'a>;
+
+    fn declaration(&self) -> &CheckDecl {
+        &DECLARATION
+    }
+
+    fn decide<'s>(&self, scan: &Scan<'s>) -> culprit_model::Result<Vec<Decision<TableBloat<'a>>>> {
+        Ok(self.0.read(scan)?.iter().cloned().map(evidence).collect())
+    }
+
+    fn verdict(&self, case: &TableBloat<'_>) -> Verdict {
+        verdict(case)
+    }
+
+    fn word(&self, wording: &Wording<'_>, case: &TableBloat<'_>) -> Words {
+        words(case, |schema, table| wording.qualified_name(&[schema, table]), |ident| wording.quote_identifier(ident))
+    }
+}
+
+culprit_check_kit::check!(TableBloatDiagnosis<'_>);

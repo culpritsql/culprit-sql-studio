@@ -1,5 +1,9 @@
 //! The `logged-errors` check: SQL errors an application's structured query log recorded, by their code.
 
+use crate::checks::config::kit;
+use culprit_check_kit::{CheckDecl, Decision, Diagnosis, Scan, Verdict, Wording, Words, evidence::Requirement};
+use std::sync::LazyLock;
+
 use crate::checks::queries::*;
 use crate::evidence::{Observation, Requirement as Evidence};
 use culprit_core::operations::LoggedFailure;
@@ -7,7 +11,7 @@ use culprit_core::{Actionability, t};
 
 pub fn logged_errors_info() -> CheckInfo {
     CheckInfo {
-        id: "logged-errors".into(),
+        id: DECLARATION.id.clone(),
         title: t!("check.logged_errors.info.title"),
         category: Category::Queries,
         engines: vec![culprit_core::engine_ids::SQLITE],
@@ -97,9 +101,20 @@ impl ErrorCode {
 
 /// Every code the log recorded at least once; dated storage, integrity and allocation failures need attention.
 fn logged_errors(s: &Snapshot) -> Vec<LoggedError<'_>> {
-    let now = parse_epoch_seconds(&s.taken_at);
-    let window_s = f64::from(s.options.as_ref().map_or(24 * 60, |o| o.window_in_minutes())) * 60.0;
-    s.log_failures()
+    logged_errors_from(s.log_failures(), s.taken_at.as_str(), window_seconds(s))
+}
+
+fn window_seconds(snapshot: &Snapshot) -> f64 {
+    f64::from(snapshot.options.as_ref().map_or(24 * 60, |options| options.window_in_minutes())) * 60.0
+}
+
+fn logged_errors_from<'a>(
+    rows: impl IntoIterator<Item = &'a LoggedFailure>,
+    taken_at: &str,
+    window_s: f64,
+) -> Vec<LoggedError<'a>> {
+    let now = parse_epoch_seconds(taken_at);
+    rows.into_iter()
         .filter(|e| e.count.is_finite() && e.count > 0.0)
         .map(|failure| {
             let recent = failure
@@ -119,43 +134,121 @@ fn logged_errors(s: &Snapshot) -> Vec<LoggedError<'_>> {
 }
 
 fn logged_error_finding(s: &Snapshot, error: LoggedError<'_>) -> Finding {
-    let LoggedError { failure: e, code, critical } = error;
-    let mut f = finding(
-        "logged-errors",
-        &format!("{}:{}", e.query_id, e.code),
-        Category::Queries,
-        subject(SubjectKind::Query, &e.query_id),
-    );
-    f.facts.workload_dependency = Some(culprit_core::WorkloadDependency::Independent);
-    let count = format::count(e.count);
-    f.title = t!("check.logged_errors.title", code = &e.code, count = count.clone());
-    let dated = match e.last_at.as_deref() {
-        Some(at) => t!("check.logged_errors.summary.latest", at = at),
-        None => t!("check.logged_errors.summary.undated"),
-    };
-    f.summary =
-        [code.why(), t!("check.logged_errors.summary.records"), dated, t!("check.logged_errors.summary.durations")]
-            .join(" ");
-    (f.severity, f.actionability) = if critical {
+    let query = s.workload.as_ref().and_then(|w| w.query(&error.failure.query_id));
+    let decision = evidence(error, query);
+    let verdict = verdict(&decision.case);
+    let words = words(&decision.case);
+    kit::legacy("logged-errors", decision, verdict, words)
+}
+
+fn evidence<'a>(error: LoggedError<'a>, query: Option<&QueryStat>) -> Decision<LoggedError<'a>> {
+    let e = error.failure;
+    let mut decision =
+        kit::decision(error, format!("{}:{}", e.query_id, e.code), subject(SubjectKind::Query, &e.query_id));
+    decision.facts.workload_dependency = Some(culprit_model::finding::WorkloadDependency::Independent);
+    decision.evidence.metrics = vec![
+        kit::text("check.logged_errors.metric.code", &e.code),
+        kit::text("check.logged_errors.metric.statement", &e.statement),
+        kit::numeric("check.logged_errors.metric.records", e.count, Unit::Count),
+    ];
+    if let Some(query) = query {
+        decision.evidence.queries = crate::support::query_refs(&[query]);
+    }
+    decision
+}
+
+fn verdict(error: &LoggedError<'_>) -> Verdict {
+    let (severity, actionability) = if error.critical {
         (Severity::Medium, Actionability::NeedsAttention)
     } else {
         (Severity::Low, Actionability::Information)
     };
-    f.confidence = Confidence::High;
-    f.impact.score = base_score(f.severity);
-    f.impact.set_label(t!("check.logged_errors.impact", count = count));
-    f.metrics = vec![
-        Metric::said_text(culprit_core::key!("check.logged_errors.metric.code"), &e.code),
-        Metric::said_text(culprit_core::key!("check.logged_errors.metric.statement"), &e.statement),
-        Metric::said(culprit_core::key!("check.logged_errors.metric.records"), e.count, Unit::Count),
-    ];
-    if let Some(q) = s.workload.as_ref().and_then(|w| w.query(&e.query_id)) {
-        f.queries = crate::support::query_refs(&[q]);
+    Verdict { severity, actionability, confidence: Confidence::High, category: Category::Queries }
+}
+
+fn words(error: &LoggedError<'_>) -> Words {
+    let e = error.failure;
+    let count = format::count(e.count);
+    let dated = match e.last_at.as_deref() {
+        Some(at) => t!("check.logged_errors.summary.latest", at = at),
+        None => t!("check.logged_errors.summary.undated"),
+    };
+    Words {
+        title: t!("check.logged_errors.title", code = &e.code, count = count.clone()),
+        summary: [
+            error.code.why(),
+            t!("check.logged_errors.summary.records"),
+            dated,
+            t!("check.logged_errors.summary.durations"),
+        ]
+        .join(" "),
+        impact_label: t!("check.logged_errors.impact", count = count),
+        metric_labels: vec![
+            t!("check.logged_errors.metric.code"),
+            t!("check.logged_errors.metric.statement"),
+            t!("check.logged_errors.metric.records"),
+        ],
+        fix: Some(Fix { summary: error.code.fix(), sql: None, cost: None }),
+        verify: vec![t!("check.logged_errors.verify")],
+        ..Words::default()
     }
-    f.fix = Some(Fix { summary: code.fix(), sql: None, cost: None });
-    f.verify = vec![t!("check.logged_errors.verify")];
-    f
 }
 
 #[cfg(test)]
 mod tests;
+
+static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
+    let mut declaration = kit::declared("logged-errors", Category::Queries, kit::SQLITE);
+    declaration.capabilities = &[Capability::QueryLog];
+    declaration.requires = &[Requirement::Source(culprit_core::source_id::QUERY_LOG)];
+    declaration.dashboard_slot = Some(culprit_model::finding::DashboardSignalSlot::LoggedErrors);
+    declaration
+});
+
+struct LogInputs<'a> {
+    failures: Vec<&'a LoggedFailure>,
+    window_seconds: f64,
+}
+
+pub struct LoggedErrorsDiagnosis<'a>(kit::Bound<LogInputs<'a>>);
+
+impl<'a> LoggedErrorsDiagnosis<'a> {
+    pub fn from_snapshot(source: &'a Snapshot, access: culprit_core::EngineAccess) -> culprit_model::Result<Self> {
+        access.require_owner(&source.server.engine)?;
+        access.require_owner(culprit_core::engine_ids::SQLITE)?;
+        Ok(Self(kit::Bound::from_snapshot(
+            source,
+            LogInputs { failures: source.log_failures().collect(), window_seconds: window_seconds(source) },
+        )?))
+    }
+}
+
+impl<'a> Diagnosis for LoggedErrorsDiagnosis<'a> {
+    type Case<'s> = LoggedError<'a>;
+
+    fn declaration(&self) -> &CheckDecl {
+        &DECLARATION
+    }
+
+    fn decide<'s>(&self, scan: &Scan<'s>) -> culprit_model::Result<Vec<Decision<Self::Case<'s>>>> {
+        let input = self.0.read(scan)?;
+        let workload = scan.base().fields().workload.as_ref();
+        Ok(logged_errors_from(input.failures.iter().copied(), scan.taken_at().as_str(), input.window_seconds)
+            .into_iter()
+            .map(|error| {
+                let query = workload.and_then(|w| w.query(&error.failure.query_id));
+                evidence(error, query)
+            })
+            .collect())
+    }
+
+    fn verdict(&self, case: &Self::Case<'_>) -> Verdict {
+        verdict(case)
+    }
+
+    fn word(&self, _wording: &Wording<'_>, case: &Self::Case<'_>) -> Words {
+        words(case)
+    }
+}
+
+culprit_check_kit::check!(LoggedErrorsDiagnosis<'_>);

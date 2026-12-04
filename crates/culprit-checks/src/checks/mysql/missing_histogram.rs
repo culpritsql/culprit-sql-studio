@@ -1,12 +1,20 @@
 //! The `missing-histogram` check: Columns that heavy queries filter on with no index leading on them and no histogram (MySQL 8 COLUMN_STATISTICS, MariaDB mysql.column_stats), so the optimizer assumes a fixed share of rows match.
 
+use std::sync::LazyLock;
+
+use culprit_check_kit::{
+    CheckDecl, Decision, Diagnosis, Scan, ScoreBasis, Verdict, Wording, Words, evidence::Requirement,
+};
+use culprit_model::finding::FindingRole;
+
+use crate::checks::config::kit;
 use crate::checks::signals::*;
 use crate::evidence::{QueryMeasure, Requirement as Evidence};
 use culprit_core::engines::HistogramStrategy;
 
 pub fn missing_histogram_info() -> CheckInfo {
     CheckInfo {
-        id: "missing-histogram".into(),
+        id: DECLARATION.id.clone(),
         title: t!("check.missing_histogram.info.title"),
         category: Category::Maintenance,
         engines: vec![culprit_core::engine_ids::MYSQL],
@@ -19,13 +27,13 @@ check!(
     MissingHistogramCheck: missing_histogram_info,
     decide = guessed_filters, policy = plans,
     render = missing_histogram_finding,
-    case<'s> = GuessedFilter<'s>,
+    case<'s> = (EngineAccess, GuessedFilter<'s>),
     evidence = &[Evidence::Query(QueryMeasure::Histograms)],
 );
 
 /// A table whose heavy statements filter on columns the optimizer has only its fixed guess for.
+#[derive(Clone)]
 pub struct GuessedFilter<'s> {
-    access: EngineAccess,
     schema: String,
     table: String,
     /// The columns no index leads with and no histogram describes.
@@ -35,6 +43,7 @@ pub struct GuessedFilter<'s> {
     queries: Vec<&'s QueryStat>,
     histogram_strategy: HistogramStrategy,
     severity: Severity,
+    impact: Option<(f64, Option<f64>)>,
 }
 
 /// The table name a plan node reads, without schema or quotes.
@@ -70,6 +79,14 @@ fn no_choice(snapshot: &Snapshot, q: &QueryStat, plan: &culprit_core::Plan, node
 }
 
 fn guessed_filters<'s>(
+    snapshot: &'s Snapshot,
+    access: EngineAccess,
+    plans: culprit_core::CheckPlans<'_>,
+) -> Vec<(EngineAccess, GuessedFilter<'s>)> {
+    decide(snapshot, access, plans).into_iter().map(|case| (access, case)).collect()
+}
+
+fn decide<'s>(
     snapshot: &'s Snapshot,
     access: EngineAccess,
     plans: culprit_core::CheckPlans<'_>,
@@ -156,32 +173,91 @@ fn guessed_filters<'s>(
                 } else {
                     Severity::Low
                 };
-            GuessedFilter { access, schema, table, columns, guess, queries, histogram_strategy, severity }
+            GuessedFilter {
+                schema,
+                table,
+                columns,
+                guess,
+                impact: query_impact(snapshot, &queries).map(|impact| (impact.share, impact.per_day_ms)),
+                queries,
+                histogram_strategy,
+                severity,
+            }
         })
         .collect()
 }
 
-fn missing_histogram_finding(snapshot: &Snapshot, guessed: GuessedFilter<'_>) -> Finding {
-    let GuessedFilter { access, schema, table, columns, guess, queries, histogram_strategy, .. } = guessed;
-    let engine = engine_name(snapshot, access);
-    let name = format!("{schema}.{table}");
-    let mut f = finding("missing-histogram", &name, Category::Maintenance, subject(SubjectKind::Table, &name));
-    f.facts.focuses_plan_view = true;
-    let list = format::list(&columns);
-    f.title = match histogram_strategy {
+fn missing_histogram_finding(snapshot: &Snapshot, (access, case): (EngineAccess, GuessedFilter<'_>)) -> Finding {
+    let dialect = access.profile().dialect();
+    let words = words(
+        &case,
+        engine_name(snapshot, access),
+        |schema, table| dialect.qualified(&[schema, table]),
+        |name| dialect.quote(name),
+    );
+    let verdict = verdict(&case);
+    kit::legacy("missing-histogram", evidence(case), verdict, words)
+}
+
+fn evidence(case: GuessedFilter<'_>) -> Decision<GuessedFilter<'_>> {
+    let name = format!("{}.{}", case.schema, case.table);
+    let columns = case.columns.clone();
+    let query_refs = query_refs(&case.queries);
+    let guess = case.guess;
+    let impact = case.impact;
+    let severity = case.severity;
+    let mut decision = kit::decision(case, &name, subject(SubjectKind::Table, &name));
+    decision.facts.focuses_plan_view = true;
+    decision.facts.histogram_columns = columns.clone();
+    decision.evidence.queries = query_refs;
+    if let Some((share, per_day_ms)) = impact {
+        decision.evidence.impact.db_time_share = Some(share);
+        decision.evidence.impact.time_ms_per_day = per_day_ms;
+        decision.evidence.impact.score = ScoreBasis::Explicit(score_for_share(share).max(base_score(severity)));
+    }
+    decision.evidence.metrics = vec![
+        kit::text(culprit_core::key!("check.missing_histogram.metric.columns"), columns.join(", ")),
+        kit::numeric(culprit_core::key!("check.missing_histogram.metric.filtered"), guess / 100.0, Unit::Ratio),
+    ];
+    decision
+}
+
+fn verdict(case: &GuessedFilter<'_>) -> Verdict {
+    Verdict {
+        category: Category::Maintenance,
+        severity: case.severity,
+        confidence: Confidence::High,
+        actionability: Default::default(),
+    }
+}
+
+fn words(
+    case: &GuessedFilter<'_>,
+    engine: &str,
+    qualified: impl Fn(&str, &str) -> String,
+    quote: impl Fn(&str) -> String,
+) -> Words {
+    let GuessedFilter { schema, table, columns, guess, queries, histogram_strategy, .. } = case;
+    let mut words = Words::default();
+    if let Some((share, _)) = case.impact {
+        words.impact_label = share_label(share);
+        words.impact_label_key = culprit_core::key!("support.impact.share").to_string();
+    }
+    let list = format::list(columns);
+    words.title = match histogram_strategy {
         HistogramStrategy::AnalyzePersistent => {
-            t!("check.missing_histogram.title.mariadb", engine = engine, table = &table, columns = &list)
+            t!("check.missing_histogram.title.mariadb", engine = engine, table = table, columns = &list)
         }
         HistogramStrategy::AnalyzeUpdateHistogram => {
-            t!("check.missing_histogram.title.mysql", engine = engine, table = &table, columns = &list)
+            t!("check.missing_histogram.title.mysql", engine = engine, table = table, columns = &list)
         }
     };
     // MariaDB doesn't guess a share: without statistics for a column it counts the condition as keeping every row.
-    f.summary = match (histogram_strategy, queries.as_slice()) {
+    words.summary = match (histogram_strategy, queries.as_slice()) {
         (HistogramStrategy::AnalyzePersistent, [one]) => t!(
             "check.missing_histogram.summary.mariadb_one",
             handle = capitalize(&query_handle(one)),
-            table = &table,
+            table = table,
             columns = &list,
             engine = engine,
             guess = format!("{guess:.0}")
@@ -189,7 +265,7 @@ fn missing_histogram_finding(snapshot: &Snapshot, guessed: GuessedFilter<'_>) ->
         (HistogramStrategy::AnalyzePersistent, _) => t!(
             "check.missing_histogram.summary.mariadb_many",
             count = queries.len().to_string(),
-            table = &table,
+            table = table,
             columns = &list,
             engine = engine,
             guess = format!("{guess:.0}")
@@ -197,7 +273,7 @@ fn missing_histogram_finding(snapshot: &Snapshot, guessed: GuessedFilter<'_>) ->
         (HistogramStrategy::AnalyzeUpdateHistogram, [one]) => t!(
             "check.missing_histogram.summary.mysql_one",
             handle = capitalize(&query_handle(one)),
-            table = &table,
+            table = table,
             columns = &list,
             engine = engine,
             guess = format!("{guess:.2}")
@@ -205,28 +281,17 @@ fn missing_histogram_finding(snapshot: &Snapshot, guessed: GuessedFilter<'_>) ->
         (HistogramStrategy::AnalyzeUpdateHistogram, _) => t!(
             "check.missing_histogram.summary.mysql_many",
             count = queries.len().to_string(),
-            table = &table,
+            table = table,
             columns = &list,
             engine = engine,
             guess = format!("{guess:.2}")
         ),
     };
-    f.queries = query_refs(&queries);
-    if let Some(impact) = query_impact(snapshot, &queries) {
-        apply_query_impact(&mut f, &impact);
-    }
-    f.severity = guessed.severity;
-    severity_score(&mut f);
-    f.confidence = Confidence::High;
-    f.metrics = vec![
-        Metric::said_text(culprit_core::key!("check.missing_histogram.metric.columns"), columns.join(", ")),
-        Metric::said(culprit_core::key!("check.missing_histogram.metric.filtered"), guess / 100.0, Unit::Ratio),
-    ];
-    let dialect = access.profile().dialect();
-    let target = dialect.qualified(&[&schema, &table]);
-    f.facts.histogram_columns = columns.clone();
-    let quoted = columns.iter().map(|c| dialect.quote(c)).collect::<Vec<_>>().join(", ");
-    f.fix = Some(match histogram_strategy {
+    words.metric_labels =
+        vec![t!("check.missing_histogram.metric.columns"), t!("check.missing_histogram.metric.filtered")];
+    let target = qualified(schema, table);
+    let quoted = columns.iter().map(|column| quote(column)).collect::<Vec<_>>().join(", ");
+    words.fix = Some(match histogram_strategy {
         HistogramStrategy::AnalyzePersistent => Fix {
             summary: t!("check.missing_histogram.fix.mariadb"),
             sql: Some(format!("ANALYZE TABLE {target} PERSISTENT FOR COLUMNS ({quoted}) INDEXES ();")),
@@ -238,9 +303,73 @@ fn missing_histogram_finding(snapshot: &Snapshot, guessed: GuessedFilter<'_>) ->
             cost: Some(t!("check.missing_histogram.fix.cost_mysql")),
         },
     });
-    f.verify = vec![t!("check.missing_histogram.verify")];
-    f
+    words.verify = vec![t!("check.missing_histogram.verify")];
+    words
 }
+
+struct HistogramInput<'a> {
+    product_name: &'static str,
+    cases: Vec<GuessedFilter<'a>>,
+}
+
+pub struct MissingHistogramDiagnosis<'a>(kit::Bound<HistogramInput<'a>>);
+
+impl<'a> MissingHistogramDiagnosis<'a> {
+    pub fn from_snapshot(
+        snapshot: &'a Snapshot,
+        access: EngineAccess,
+        plans: culprit_core::CheckPlans<'_>,
+    ) -> culprit_model::Result<Self> {
+        access.require_owner(&snapshot.server.engine)?;
+        access.require_owner(culprit_core::engine_ids::MYSQL)?;
+        kit::Bound::from_snapshot(
+            snapshot,
+            HistogramInput { product_name: engine_name(snapshot, access), cases: decide(snapshot, access, plans) },
+        )
+        .map(Self)
+    }
+}
+
+static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
+    let mut declaration = kit::declared("missing-histogram", Category::Maintenance, kit::MYSQL);
+    declaration.refine_role = Some(FindingRole::MissingHistogram);
+    declaration.requires = &[Requirement::Observed(|scan| scan.base().fields().histograms.is_some())];
+    declaration
+});
+
+impl<'a> Diagnosis for MissingHistogramDiagnosis<'a> {
+    type Case<'s> = (&'static str, GuessedFilter<'a>);
+
+    fn declaration(&self) -> &CheckDecl {
+        &DECLARATION
+    }
+
+    fn decide<'s>(&self, scan: &Scan<'s>) -> culprit_model::Result<Vec<Decision<Self::Case<'s>>>> {
+        let input = self.0.read(scan)?;
+        Ok(input
+            .cases
+            .iter()
+            .cloned()
+            .map(evidence)
+            .map(|decision| kit::map_case(decision, |case| (input.product_name, case)))
+            .collect())
+    }
+
+    fn verdict(&self, (_, case): &Self::Case<'_>) -> Verdict {
+        verdict(case)
+    }
+
+    fn word(&self, wording: &Wording<'_>, (product, case): &Self::Case<'_>) -> Words {
+        words(
+            case,
+            product,
+            |schema, table| wording.qualified_name(&[schema, table]),
+            |name| wording.quote_identifier(name),
+        )
+    }
+}
+
+culprit_check_kit::check!(MissingHistogramDiagnosis<'_>);
 
 #[cfg(test)]
 #[test]

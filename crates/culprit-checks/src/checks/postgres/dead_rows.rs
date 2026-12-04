@@ -1,12 +1,20 @@
 //! The `dead-rows` check: Tables carrying many dead tuples, which bloat storage and slow scans.
 
+use std::sync::LazyLock;
+
+use culprit_check_kit::{
+    CheckDecl, Decision, Diagnosis, Scan, ScoreBasis, Verdict, Wording, Words, evidence::Requirement,
+};
+use culprit_model::finding::{Actionability, CatalogObjectRef, FindingCause};
+
+use crate::checks::config::kit;
 use crate::checks::maintenance::*;
 use crate::evidence::Requirement as Evidence;
 use culprit_core::{EngineAccess, OpenTransaction, TableStat, t};
 
 pub fn dead_rows_info() -> CheckInfo {
     CheckInfo {
-        id: "dead-rows".into(),
+        id: DECLARATION.id.clone(),
         title: t!("check.dead_rows.info.title"),
         category: Category::Maintenance,
         engines: vec![culprit_core::engine_ids::POSTGRES],
@@ -46,6 +54,7 @@ pub(super) fn vacuum_trigger(snapshot: &Snapshot, t: &culprit_core::TableStat, l
 }
 
 /// What the dead rows of a table establish.
+#[derive(Clone)]
 pub enum DeadRows<'s> {
     /// Dead rows past twice the table's autovacuum trigger, or piling up with autovacuum off for it.
     Backlog(Backlog<'s>),
@@ -56,6 +65,7 @@ pub enum DeadRows<'s> {
 }
 
 /// A table with more dead rows than autovacuum lets pile up, and why they are there.
+#[derive(Clone)]
 pub struct Backlog<'s> {
     table: &'s TableStat,
     live: f64,
@@ -72,6 +82,7 @@ pub struct Backlog<'s> {
 }
 
 /// What the scan establishes about why the dead rows are there, which also decides the fix and how to verify it.
+#[derive(Clone)]
 enum Cause {
     /// A cleanup holder was observed: it can keep some of them, how many isn't known.
     Held(Vec<OpenTransaction>),
@@ -84,6 +95,7 @@ enum Cause {
 }
 
 /// When the table was last vacuumed.
+#[derive(Clone)]
 enum LastVacuum<'s> {
     /// This many days before the scan.
     DaysAgo(f64),
@@ -93,6 +105,7 @@ enum LastVacuum<'s> {
 }
 
 /// A large, busy table whose scale factor makes autovacuum wait for many dead rows before it starts.
+#[derive(Clone)]
 pub struct ScaleFactor<'s> {
     table: &'s TableStat,
     live: f64,
@@ -102,6 +115,7 @@ pub struct ScaleFactor<'s> {
 }
 
 /// A table whose storage parameters switch autovacuum off.
+#[derive(Clone)]
 pub struct Disabled<'s> {
     table: &'s TableStat,
     /// The option as the table's reloptions say it.
@@ -117,12 +131,16 @@ fn dead_rows_cases(snapshot: &Snapshot, access: EngineAccess) -> Vec<(EngineAcce
     if access.id() != culprit_core::engine_ids::POSTGRES {
         return Vec::new();
     }
+    decide(snapshot).into_iter().map(|case| (access, case)).collect()
+}
+
+fn decide(snapshot: &Snapshot) -> Vec<DeadRows<'_>> {
     let backlogs: Vec<Backlog<'_>> = snapshot.tables.iter().filter_map(|t| backlog(snapshot, t)).collect();
     let behind: Vec<String> = backlogs.iter().map(|b| b.table.qualified()).collect();
     let mut out: Vec<DeadRows<'_>> = backlogs.into_iter().map(DeadRows::Backlog).collect();
     out.extend(large_table_autovacuum_scale(snapshot, &behind).into_iter().map(DeadRows::ScaleFactor));
     out.extend(disabled_autovacuum(snapshot, &behind).into_iter().map(DeadRows::Disabled));
-    out.into_iter().map(|case| (access, case)).collect()
+    out
 }
 
 fn backlog<'s>(snapshot: &'s Snapshot, t: &'s TableStat) -> Option<Backlog<'s>> {
@@ -137,7 +155,7 @@ fn backlog<'s>(snapshot: &'s Snapshot, t: &'s TableStat) -> Option<Backlog<'s>> 
         return None;
     }
     let ratio = dead / (live + dead).max(1.0);
-    let last = t.last_vacuum.as_deref().and_then(|d| days_between(d, &snapshot.taken_at)).filter(|d| *d >= 0.0);
+    let last = t.last_vacuum.as_deref().and_then(|d| days_between(d, snapshot.taken_at.as_str())).filter(|d| *d >= 0.0);
     // A recent vacuum and a dead-row estimate do not prove a blocked horizon: writes may have followed it.
     let recent_vacuum = last.is_some_and(|d| d * 24.0 < 1.0);
     let holders = data_cleanup_holders(snapshot);
@@ -265,23 +283,82 @@ fn disabled_autovacuum<'s>(snapshot: &'s Snapshot, behind: &[String]) -> Vec<Dis
 }
 
 fn dead_rows_finding(_: &Snapshot, (access, case): (EngineAccess, DeadRows<'_>)) -> Finding {
-    let dialect = access.profile().dialect();
+    let words = words(&case, |schema, table| qualified_in(access.profile().dialect(), schema, table));
+    let verdict = verdict(&case);
+    kit::legacy("dead-rows", evidence(case), verdict, words)
+}
+
+fn verdict(case: &DeadRows<'_>) -> Verdict {
+    let (severity, actionability) = match case {
+        DeadRows::Backlog(row) => (row.severity, Actionability::default()),
+        DeadRows::ScaleFactor(_) => (Severity::Low, Actionability::OptionalImprovement),
+        DeadRows::Disabled(row) => (row.severity, Actionability::NeedsAttention),
+    };
+    Verdict { category: Category::Maintenance, severity, confidence: Confidence::High, actionability }
+}
+
+fn evidence(case: DeadRows<'_>) -> Decision<DeadRows<'_>> {
+    let dead = |count| kit::numeric(culprit_core::key!("check.dead_rows.metric.dead"), count, Unit::Rows);
+    let live = |count| kit::numeric(culprit_core::key!("check.dead_rows.metric.live"), count, Unit::Rows);
+    let trigger = |count| kit::numeric(culprit_core::key!("check.dead_rows.metric.trigger"), count, Unit::Rows);
+    let (name, key, metrics, catalog_ref, score) = match &case {
+        DeadRows::Backlog(row) => {
+            let name = row.table.qualified();
+            let mut metrics = vec![
+                dead(row.dead),
+                live(row.live),
+                kit::numeric(culprit_core::key!("check.dead_rows.metric.dead_share"), row.ratio, Unit::Ratio),
+            ];
+            metrics.extend(row.trigger.map(trigger));
+            let catalog_ref =
+                CatalogObjectRef::Table { schema: row.table.schema.clone(), table: row.table.name.clone() };
+            (
+                name.clone(),
+                name,
+                metrics,
+                Some(catalog_ref),
+                ScoreBasis::Explicit(base_score(row.severity) + row.ratio * 10.0),
+            )
+        }
+        DeadRows::ScaleFactor(row) => {
+            let name = row.table.qualified();
+            let mut metrics = vec![live(row.live)];
+            metrics.extend((row.dead > 0.0).then(|| dead(row.dead)));
+            metrics.push(trigger(row.trigger));
+            (name.clone(), format!("scale-factor:{name}"), metrics, None, ScoreBasis::Severity)
+        }
+        DeadRows::Disabled(row) => {
+            let name = row.table.qualified();
+            let metrics = [(row.live > 0.0).then(|| live(row.live)), (row.dead > 0.0).then(|| dead(row.dead))]
+                .into_iter()
+                .flatten()
+                .collect();
+            (name.clone(), format!("autovacuum-disabled:{name}"), metrics, None, ScoreBasis::Severity)
+        }
+    };
+    let mut decision = kit::decision(case, key, subject(SubjectKind::Table, name));
+    if let Some(catalog_ref) = catalog_ref {
+        decision.facts.cause = Some(FindingCause::DeadRows);
+        decision.facts.catalog_refs.push(catalog_ref);
+    }
+    decision.evidence.impact.score = score;
+    decision.evidence.metrics = metrics;
+    decision
+}
+
+fn words(case: &DeadRows<'_>, qualified: impl Fn(&str, &str) -> String) -> Words {
     match case {
-        DeadRows::Backlog(b) => backlog_finding(b, dialect),
-        DeadRows::ScaleFactor(s) => scale_factor_finding(s, dialect),
-        DeadRows::Disabled(d) => disabled_finding(d, dialect),
+        DeadRows::Backlog(row) => backlog_words(row, qualified),
+        DeadRows::ScaleFactor(row) => scale_words(row, qualified),
+        DeadRows::Disabled(row) => disabled_words(row, qualified),
     }
 }
 
-fn backlog_finding(b: Backlog<'_>, dialect: &dyn culprit_core::dialect::Dialect) -> Finding {
+fn backlog_words(b: &Backlog<'_>, qualified: impl Fn(&str, &str) -> String) -> Words {
     let t = b.table;
     let table_name = t.qualified();
-    let mut f = finding("dead-rows", &table_name, Category::Maintenance, subject(SubjectKind::Table, &table_name));
-    f.facts.cause = Some(culprit_core::FindingCause::DeadRows);
-    f.facts
-        .catalog_refs
-        .push(culprit_core::CatalogObjectRef::Table { schema: t.schema.clone(), table: t.name.clone() });
-    f.title = t!("check.dead_rows.title", share = format::percent(b.ratio), table = &t.name);
+    let mut words = Words::default();
+    words.title = t!("check.dead_rows.title", share = format::percent(b.ratio), table = &t.name);
     let mut summary = vec![t!(
         "check.dead_rows.summary.dead",
         table = &table_name,
@@ -305,19 +382,18 @@ fn backlog_finding(b: Backlog<'_>, dialect: &dyn culprit_core::dialect::Dialect)
         LastVacuum::On(date) => t!("check.dead_rows.summary.vacuumed_on", date = short_date(date)),
         LastVacuum::Never => t!("check.dead_rows.summary.never_vacuumed"),
     });
-    f.summary = summary.join(" ");
-    f.severity = b.severity;
-    f.impact.score = base_score(f.severity) + b.ratio * 10.0;
-    f.impact.set_label(t!("check.dead_rows.impact", dead = format::count(b.dead)));
-    f.confidence = Confidence::High;
-    f.metrics.push(Metric::said(culprit_core::key!("check.dead_rows.metric.dead"), b.dead, Unit::Rows));
-    f.metrics.push(Metric::said(culprit_core::key!("check.dead_rows.metric.live"), b.live, Unit::Rows));
-    f.metrics.push(Metric::said(culprit_core::key!("check.dead_rows.metric.dead_share"), b.ratio, Unit::Ratio));
-    if let Some(tr) = b.trigger {
-        f.metrics.push(Metric::said(culprit_core::key!("check.dead_rows.metric.trigger"), tr, Unit::Rows));
+    words.summary = summary.join(" ");
+    words.impact_label = t!("check.dead_rows.impact", dead = format::count(b.dead));
+    words.metric_labels = vec![
+        t!("check.dead_rows.metric.dead"),
+        t!("check.dead_rows.metric.live"),
+        t!("check.dead_rows.metric.dead_share"),
+    ];
+    if b.trigger.is_some() {
+        words.metric_labels.push(t!("check.dead_rows.metric.trigger"));
     }
-    let target = qualified_in(dialect, &t.schema, &t.name);
-    f.fix = Some(match b.cause {
+    let target = qualified(&t.schema, &t.name);
+    words.fix = Some(match b.cause {
         Cause::Held(_) => Fix { summary: t!("check.dead_rows.fix.held"), sql: None, cost: None },
         Cause::RecentVacuum => Fix { summary: t!("check.dead_rows.fix.recent_vacuum"), sql: None, cost: None },
         Cause::Behind(_) | Cause::Off => Fix {
@@ -329,35 +405,26 @@ fn backlog_finding(b: Backlog<'_>, dialect: &dyn culprit_core::dialect::Dialect)
             cost: Some(t!("check.dead_rows.fix_cost.vacuum")),
         },
     });
-    f.verify = vec![match b.cause {
+    words.verify = vec![match b.cause {
         Cause::Held(_) => t!("check.dead_rows.verify.held"),
         Cause::RecentVacuum => t!("check.dead_rows.verify.recent_vacuum"),
         Cause::Behind(_) | Cause::Off => t!("check.dead_rows.verify.vacuum"),
     }];
-    f
+    words
 }
 
-fn scale_factor_finding(s: ScaleFactor<'_>, dialect: &dyn culprit_core::dialect::Dialect) -> Finding {
+fn scale_words(s: &ScaleFactor<'_>, qualified: impl Fn(&str, &str) -> String) -> Words {
     let t = s.table;
     let table_name = t.qualified();
-    let mut f = finding(
-        "dead-rows",
-        &format!("scale-factor:{table_name}"),
-        Category::Maintenance,
-        subject(SubjectKind::Table, &table_name),
-    );
-    f.actionability = culprit_core::Actionability::OptionalImprovement;
-    f.severity = Severity::Low;
-    f.impact.score = base_score(Severity::Low);
-    f.impact.set_label(t!("check.dead_rows.scale_factor.impact", trigger = format::count(s.trigger)));
-    f.confidence = Confidence::High;
-    f.title = t!(
+    let mut words = Words::default();
+    words.impact_label = t!("check.dead_rows.scale_factor.impact", trigger = format::count(s.trigger));
+    words.title = t!(
         "check.dead_rows.scale_factor.title",
         table = &t.name,
         live = format::count(s.live),
         trigger = format::count(s.trigger)
     );
-    f.summary = t!(
+    words.summary = t!(
         "check.dead_rows.scale_factor.summary",
         table = &table_name,
         live = format::count(s.live),
@@ -365,56 +432,89 @@ fn scale_factor_finding(s: ScaleFactor<'_>, dialect: &dyn culprit_core::dialect:
         factor = format::percent(s.factor),
         trigger = format::count(s.trigger)
     );
-    f.metrics.push(Metric::said(culprit_core::key!("check.dead_rows.metric.live"), s.live, Unit::Rows));
+    words.metric_labels.push(t!("check.dead_rows.metric.live"));
     if s.dead > 0.0 {
-        f.metrics.push(Metric::said(culprit_core::key!("check.dead_rows.metric.dead"), s.dead, Unit::Rows));
+        words.metric_labels.push(t!("check.dead_rows.metric.dead"));
     }
-    f.metrics.push(Metric::said(culprit_core::key!("check.dead_rows.metric.trigger"), s.trigger, Unit::Rows));
-    let target = qualified_in(dialect, &t.schema, &t.name);
-    f.fix = Some(Fix {
+    words.metric_labels.push(t!("check.dead_rows.metric.trigger"));
+    let target = qualified(&t.schema, &t.name);
+    words.fix = Some(Fix {
         summary: t!("check.dead_rows.scale_factor.fix", table = &table_name),
         sql: Some(format!(
             "ALTER TABLE {target} SET (autovacuum_vacuum_scale_factor = 0.01, autovacuum_analyze_scale_factor = 0.005);"
         )),
         cost: Some(t!("check.dead_rows.scale_factor.fix_cost")),
     });
-    f.verify = vec![t!("check.dead_rows.scale_factor.verify", table = &table_name)];
-    f
+    words.verify = vec![t!("check.dead_rows.scale_factor.verify", table = &table_name)];
+    words
 }
 
-fn disabled_finding(d: Disabled<'_>, dialect: &dyn culprit_core::dialect::Dialect) -> Finding {
+fn disabled_words(d: &Disabled<'_>, qualified: impl Fn(&str, &str) -> String) -> Words {
     let t = d.table;
     let table_name = t.qualified();
     let param = if d.toast { "toast.autovacuum_enabled" } else { "autovacuum_enabled" };
-    let mut f = finding(
-        "dead-rows",
-        &format!("autovacuum-disabled:{table_name}"),
-        Category::Maintenance,
-        subject(SubjectKind::Table, &table_name),
-    );
-    f.actionability = culprit_core::Actionability::NeedsAttention;
-    f.confidence = Confidence::High;
-    f.severity = d.severity;
-    f.impact.score = base_score(f.severity);
-    f.impact.set_label(t!("check.dead_rows.disabled.impact", param = param));
-    f.title = t!("check.dead_rows.disabled.title", table = &t.name, param = param);
-    f.summary = if d.toast {
+    let mut words = Words::default();
+    words.impact_label = t!("check.dead_rows.disabled.impact", param = param);
+    words.title = t!("check.dead_rows.disabled.title", table = &t.name, param = param);
+    words.summary = if d.toast {
         t!("check.dead_rows.disabled.summary_toast", table = &table_name, option = d.option, param = param)
     } else {
         t!("check.dead_rows.disabled.summary", table = &table_name, option = d.option, param = param, name = &t.name)
     };
     if d.live > 0.0 {
-        f.metrics.push(Metric::said(culprit_core::key!("check.dead_rows.metric.live"), d.live, Unit::Rows));
+        words.metric_labels.push(t!("check.dead_rows.metric.live"));
     }
     if d.dead > 0.0 {
-        f.metrics.push(Metric::said(culprit_core::key!("check.dead_rows.metric.dead"), d.dead, Unit::Rows));
+        words.metric_labels.push(t!("check.dead_rows.metric.dead"));
     }
-    let target = qualified_in(dialect, &t.schema, &t.name);
-    f.fix = Some(Fix {
+    let target = qualified(&t.schema, &t.name);
+    words.fix = Some(Fix {
         summary: t!("check.dead_rows.disabled.fix", table = &table_name, param = param),
         sql: Some(format!("ALTER TABLE {target} RESET ({param});")),
         cost: Some(t!("check.dead_rows.disabled.fix_cost")),
     });
-    f.verify = vec![t!("check.dead_rows.disabled.verify", param = param, option = d.option, table = &table_name)];
-    f
+    words.verify = vec![t!("check.dead_rows.disabled.verify", param = param, option = d.option, table = &table_name)];
+    words
 }
+
+pub struct DeadRowsDiagnosis<'a>(kit::Bound<Vec<DeadRows<'a>>>);
+
+impl<'a> DeadRowsDiagnosis<'a> {
+    pub fn from_snapshot(snapshot: &'a Snapshot, access: EngineAccess) -> culprit_model::Result<Self> {
+        access.require_owner(&snapshot.server.engine)?;
+        access.require_owner(culprit_core::engine_ids::POSTGRES)?;
+        kit::Bound::from_snapshot(snapshot, decide(snapshot)).map(Self)
+    }
+}
+
+static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
+    let mut declaration = kit::declared("dead-rows", Category::Maintenance, kit::POSTGRES);
+    declaration.capabilities = &[Capability::TableStats];
+    declaration.requires = &[
+        Requirement::Source(culprit_core::source_id::SETTINGS),
+        Requirement::Observed(|scan| scan.base().fields().tables.iter().any(|table| table.dead_rows.is_some())),
+    ];
+    declaration
+});
+
+impl<'a> Diagnosis for DeadRowsDiagnosis<'a> {
+    type Case<'s> = DeadRows<'a>;
+
+    fn declaration(&self) -> &CheckDecl {
+        &DECLARATION
+    }
+
+    fn decide<'s>(&self, scan: &Scan<'s>) -> culprit_model::Result<Vec<Decision<DeadRows<'a>>>> {
+        Ok(self.0.read(scan)?.iter().cloned().map(evidence).collect())
+    }
+
+    fn verdict(&self, case: &DeadRows<'_>) -> Verdict {
+        verdict(case)
+    }
+
+    fn word(&self, wording: &Wording<'_>, case: &DeadRows<'_>) -> Words {
+        words(case, |schema, table| wording.qualified_name(&[schema, table]))
+    }
+}
+
+culprit_check_kit::check!(DeadRowsDiagnosis<'_>);

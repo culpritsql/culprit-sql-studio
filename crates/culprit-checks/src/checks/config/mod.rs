@@ -3,11 +3,13 @@
 
 use crate::evidence::Requirement as Evidence;
 pub(crate) use crate::support::*;
-pub(crate) use culprit_core::waits::category_key;
 pub(crate) use culprit_core::{
     Capability, Category, Check, CheckInfo, Confidence, EngineAccess, Finding, Fix, Metric, ServerInfo, Severity,
     Snapshot, SubjectKind, Unit, format, t,
 };
+
+pub(crate) mod kit;
+pub(crate) mod query_store;
 
 #[cfg(test)]
 mod tests;
@@ -24,7 +26,7 @@ pub(crate) const CHECKS: &[&dyn Check] = &[&ConfigCheck];
 
 pub fn config_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
-        id: "config".into(),
+        id: culprit_model::CheckId::parse("config").expect("registered check id"),
         title: t!("check.config.info.title"),
         category: Category::Configuration,
         engines: engines.where_supported(|s| s.config),
@@ -67,32 +69,36 @@ fn config_cases<'s>(
 }
 
 fn config_finding(snapshot: &Snapshot, (access, case): (EngineAccess, ConfigCase<'_>)) -> Finding {
-    let statistics_capture = matches!(
-        &case,
-        ConfigCase::Mssql(
-            mssql::Case::QueryStoreOff
-                | mssql::Case::QueryStoreReadOnly { .. }
-                | mssql::Case::QueryStoreSize { .. }
-                | mssql::Case::QueryStoreCapture { .. }
-                | mssql::Case::QueryStoreWaits
-        ) | ConfigCase::Postgres(postgres::Case::StatementsNotTracked | postgres::Case::StatementsEvicted { .. })
-            | ConfigCase::Mysql(
-                mysql::Case::PerformanceSchemaOff { .. }
-                    | mysql::Case::StatementsDigest
-                    | mysql::Case::DigestsLost { .. }
-                    | mysql::Case::DigestLength { .. }
-            )
-    );
-    let mut finding = match case {
+    match case {
         ConfigCase::Mssql(case) => mssql::render(snapshot, case, access),
         ConfigCase::Postgres(case) => postgres::render(snapshot, case, access),
         ConfigCase::Mysql(case) => mysql::render(snapshot, case, access),
         ConfigCase::Sqlite(case) => sqlite::render(snapshot, case, access),
-    };
-    if statistics_capture {
-        finding.facts.cause = Some(culprit_core::FindingCause::StatisticsCapture);
     }
-    finding
+}
+
+/// Choose the same configuration registration as the retained entry, after the caller admits the scan.
+pub(crate) fn kit_check<'s>(
+    snapshot: &'s Snapshot,
+    access: EngineAccess,
+    plans: culprit_core::CheckPlans<'_>,
+) -> culprit_model::Result<Option<Box<dyn culprit_check_kit::Check + 's>>> {
+    use culprit_core::engine_ids;
+
+    access.require_owner(&snapshot.server.engine)?;
+    let owner = access.id();
+    let check: Box<dyn culprit_check_kit::Check + 's> = if owner == engine_ids::MSSQL {
+        Box::new(mssql::MssqlConfigDiagnosis::from_snapshot(snapshot, access, plans)?)
+    } else if owner == engine_ids::POSTGRES {
+        Box::new(postgres::PostgresConfigDiagnosis::from_snapshot(snapshot, access)?)
+    } else if owner == engine_ids::MYSQL {
+        Box::new(mysql::MysqlConfigDiagnosis::from_snapshot(snapshot, access)?)
+    } else if owner == engine_ids::SQLITE {
+        Box::new(sqlite::SqliteConfigDiagnosis)
+    } else {
+        return Ok(None);
+    };
+    Ok(Some(check))
 }
 
 pub(crate) fn value<'a>(snapshot: &'a Snapshot, names: &[&str]) -> Option<&'a str> {
@@ -105,27 +111,6 @@ pub(crate) fn number(snapshot: &Snapshot, name: &str) -> Option<f64> {
 
 pub(crate) fn is_on(v: &str) -> bool {
     matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "on" | "yes")
-}
-
-pub(crate) fn setting_finding(key: &str, severity: Severity, title: String, summary: String, fix: Fix) -> Finding {
-    let mut f = finding("config", key, Category::Configuration, subject(SubjectKind::Setting, key));
-    f.severity = severity;
-    f.impact.score = base_score(severity) * 0.8;
-    f.impact.set_label(t!("common.impact.setting"));
-    f.confidence = Confidence::Medium;
-    f.title = title;
-    f.summary = summary;
-    f.fix = Some(fix);
-    // A setting's finding reads the setting: once the change is in effect, it no longer fires. A setting read only at
-    // startup says so ([`after_restart`]); a finding that reads a count or a share as well says its own way.
-    f.verify = vec![t!("check.config.verify.in_effect")];
-    f
-}
-
-/// The way to verify a setting the server reads only when it starts: the next scan after the restart (a reboot, on a
-/// managed service) reads it.
-pub(crate) fn after_restart(f: &mut Finding) {
-    f.verify = vec![t!("check.config.verify.after_restart")];
 }
 
 /// Several settings changed together, worded the way [`setting_change_in`] words one: one sentence naming them all, and

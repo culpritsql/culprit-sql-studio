@@ -1,8 +1,17 @@
 //! MySQL and MariaDB configuration, `performance_schema`, buffer pool, and slow query log checks.
 
+use std::sync::LazyLock;
+
+use culprit_check_kit::{
+    CheckDecl, Decision, Diagnosis, Scan, ScoreBasis, Verdict, Wording, Words, evidence::Requirement,
+};
+use culprit_core::Profile;
+use culprit_model::finding::FindingCause;
+
 use crate::checks::config::*;
 
 /// What MySQL's and MariaDB's settings establish, one finding each.
+#[derive(Clone)]
 pub enum Case<'s> {
     /// The buffer pool, smaller than half the InnoDB data, serving under 99% of reads from memory.
     BufferPool {
@@ -20,6 +29,7 @@ pub enum Case<'s> {
     /// performance_schema is off; `logged`: Culprit reads the slow query log instead.
     PerformanceSchemaOff {
         logged: bool,
+        enable_slow_log: Vec<(&'static str, String)>,
     },
     StatementsDigest,
     /// The digest table is full: its size as set, the digests lost, the share of statement time in the anonymous row,
@@ -89,7 +99,10 @@ fn health(snapshot: &Snapshot) -> Vec<Case<'_>> {
     let mut out = Vec::new();
     if value(snapshot, &["performance_schema"]).is_some_and(|v| !is_on(v)) {
         let logged = snapshot.workload.as_ref().is_some_and(|w| w.kind() == Some(culprit_core::WorkloadKind::SlowLog));
-        out.push(Case::PerformanceSchemaOff { logged });
+        out.push(Case::PerformanceSchemaOff {
+            logged,
+            enable_slow_log: if logged { Vec::new() } else { slow_log_changes(snapshot) },
+        });
         return out;
     }
     if value(snapshot, &["performance_schema.consumer.statements_digest"]).is_some_and(|v| v.eq_ignore_ascii_case("NO"))
@@ -121,10 +134,90 @@ fn health(snapshot: &Snapshot) -> Vec<Case<'_>> {
 }
 
 pub(crate) fn render(snapshot: &Snapshot, case: Case<'_>, access: EngineAccess) -> Finding {
-    let name = crate::signals::engine_name(snapshot, access);
-    match case {
-        Case::BufferPool { pool, data, hit, reads } => buffer_pool_finding(snapshot, access, pool, data, hit, reads),
-        Case::SlowQueryLog { lower_already, output } => {
+    let words = words(&case, &snapshot.server, access.profile(), kit::CounterClock::from_snapshot(snapshot, access));
+    let verdict = verdict(&case);
+    kit::legacy("config", evidence(case), verdict, words)
+}
+
+fn verdict(case: &Case<'_>) -> Verdict {
+    let (severity, confidence) = match *case {
+        Case::PerformanceSchemaOff { logged, .. } => {
+            (if logged { Severity::Medium } else { Severity::High }, Confidence::High)
+        }
+        Case::StatementsDigest => (Severity::Medium, Confidence::Medium),
+        Case::DigestsLost { untracked_share, .. } => {
+            (if untracked_share >= 0.2 { Severity::Medium } else { Severity::Low }, Confidence::High)
+        }
+        Case::BufferPoolWaitFree { severity, .. } => (severity, Confidence::Medium),
+        _ => (Severity::Low, Confidence::Medium),
+    };
+    Verdict { category: Category::Configuration, severity, confidence, actionability: Default::default() }
+}
+
+fn evidence(case: Case<'_>) -> Decision<Case<'_>> {
+    let severity = verdict(&case).severity;
+    let (key, metrics) = match &case {
+        Case::BufferPool { hit, reads, .. } => {
+            let mut metrics = vec![kit::numeric(
+                culprit_core::key!("check.config.buffer_pool.metric.from_memory"),
+                *hit / 100.0,
+                Unit::Ratio,
+            )];
+            metrics.extend(reads.map(|reads| {
+                kit::numeric(culprit_core::key!("check.config.buffer_pool.metric.from_disk"), reads, Unit::Count)
+            }));
+            ("innodb_buffer_pool_size", metrics)
+        }
+        Case::SlowQueryLog { .. } => ("slow_query_log", vec![]),
+        Case::PerformanceSchemaOff { .. } => ("performance_schema", vec![]),
+        Case::StatementsDigest => ("statements_digest", vec![]),
+        Case::DigestsLost { lost, untracked_share, .. } => {
+            let mut metrics =
+                vec![kit::numeric(culprit_core::key!("check.config.digests_lost.metric.lost"), *lost, Unit::Count)];
+            metrics.extend((*untracked_share > 0.0).then(|| {
+                kit::numeric(
+                    culprit_core::key!("check.config.digests_lost.metric.untracked"),
+                    *untracked_share,
+                    Unit::Ratio,
+                )
+            }));
+            ("performance_schema_digests_size", metrics)
+        }
+        Case::DigestLength { .. } => ("max_digest_length", vec![]),
+        Case::BufferPoolWaitFree { waits, .. } => (
+            "innodb_buffer_pool_wait_free",
+            vec![kit::numeric(
+                culprit_core::key!("check.config.buffer_pool_wait_free.metric.waits"),
+                *waits,
+                Unit::Count,
+            )],
+        ),
+    };
+    let slow_log = matches!(case, Case::SlowQueryLog { .. });
+    let statistics_capture = matches!(
+        case,
+        Case::PerformanceSchemaOff { .. }
+            | Case::StatementsDigest
+            | Case::DigestsLost { .. }
+            | Case::DigestLength { .. }
+    );
+    let mut decision = kit::setting_decision(case, key, severity);
+    decision.evidence.metrics = metrics;
+    if statistics_capture {
+        decision.facts.cause = Some(FindingCause::StatisticsCapture);
+    }
+    if slow_log {
+        decision.evidence.impact.score = ScoreBasis::Explicit(4.0);
+    }
+    decision
+}
+
+fn words(case: &Case<'_>, server: &ServerInfo, profile: &Profile, clock: kit::CounterClock) -> Words {
+    let product = profile.product(&server.product);
+    let name = product.map_or_else(|| profile.label(), |product| product.label);
+    match *case {
+        Case::BufferPool { pool, data, hit, reads } => buffer_pool_words(server, profile, name, pool, data, hit, reads),
+        Case::SlowQueryLog { lower_already, ref output } => {
             let mut changes = vec![("slow_query_log", "ON")];
             if !lower_already {
                 changes.push(("long_query_time", "1"));
@@ -132,14 +225,12 @@ pub(crate) fn render(snapshot: &Snapshot, case: Case<'_>, access: EngineAccess) 
             if let Some(output) = output.as_deref() {
                 changes.push(("log_output", output));
             }
-            let change = settings_change_in(&snapshot.server, &changes, access.profile());
+            let change = settings_change_in(server, &changes, profile);
             let mut fix = vec![t!("check.config.slow_query_log.fix"), change.how];
             if !lower_already {
                 fix.push(t!("check.config.slow_query_log.fix_new_connections"));
             }
-            let mut f = setting_finding(
-                "slow_query_log",
-                Severity::Low,
+            kit::setting_words(
                 t!("check.config.slow_query_log.title"),
                 t!("check.config.slow_query_log.summary"),
                 Fix {
@@ -147,32 +238,26 @@ pub(crate) fn render(snapshot: &Snapshot, case: Case<'_>, access: EngineAccess) 
                     sql: change.sql,
                     // What the table costs the lock time every check reads: the reason Culprit asks for it said
                     // beside it.
-                    cost: access
-                        .profile()
-                        .product(&snapshot.server.product)
-                        .is_some_and(|product| product.slow_log_table_lock_time_counts_run)
-                        .then(|| {
-                            [
-                                t!("check.config.slow_query_log.fix_cost.mariadb_lock_time"),
-                                t!("check.config.slow_query_log.fix_cost.leaving_table_out"),
-                            ]
-                            .join(" ")
-                        }),
+                    cost: product.is_some_and(|product| product.slow_log_table_lock_time_counts_run).then(|| {
+                        [
+                            t!("check.config.slow_query_log.fix_cost.mariadb_lock_time"),
+                            t!("check.config.slow_query_log.fix_cost.leaving_table_out"),
+                        ]
+                        .join(" ")
+                    }),
                 },
-            );
-            f.impact.score = 4.0;
-            f
+            )
         }
-        Case::PerformanceSchemaOff { logged } => {
-            let (severity, summary) = if logged {
-                (Severity::Medium, t!("check.config.performance_schema.summary_slow_log", server = name))
+        Case::PerformanceSchemaOff { logged, ref enable_slow_log } => {
+            let summary = if logged {
+                t!("check.config.performance_schema.summary_slow_log", server = name)
             } else {
-                (Severity::High, t!("check.config.performance_schema.summary", server = name))
+                t!("check.config.performance_schema.summary", server = name)
             };
-            let restart = restart_change(snapshot, access, &[("performance_schema", "ON")]);
+            let restart = restart_change(server, profile, &[("performance_schema", "ON")]);
             // Where it is set ([`restart_change`]): the server configuration file, or a managed service's own control,
             // which needs a reboot.
-            let at_next_restart = match snapshot.server.platform().and_then(|p| p.settings_control()) {
+            let at_next_restart = match server.platform().and_then(|p| p.settings_control()) {
                 Some(control) => [
                     t!("check.config.performance_schema.fix.at_next_restart_in_control", control = control),
                     t!("check.config.reboot_needed"),
@@ -180,7 +265,9 @@ pub(crate) fn render(snapshot: &Snapshot, case: Case<'_>, access: EngineAccess) 
                 .join(" "),
                 None => t!("check.config.performance_schema.fix.at_next_restart_my_cnf"),
             };
-            let (fix_summary, sql) = match slow_log_change(snapshot, access).filter(|_| !logged) {
+            let changes: Vec<_> = enable_slow_log.iter().map(|(name, value)| (*name, value.as_str())).collect();
+            let now = (!changes.is_empty()).then(|| settings_change_in(server, &changes, profile));
+            let (fix_summary, sql) = match now {
                 Some(now) => (
                     [t!("check.config.performance_schema.fix.slow_log_first"), now.how, at_next_restart].join(" "),
                     match (now.sql, restart.sql) {
@@ -192,20 +279,15 @@ pub(crate) fn render(snapshot: &Snapshot, case: Case<'_>, access: EngineAccess) 
                 ),
                 None => ([t!("check.config.performance_schema.fix.turn_on"), restart.how].join(" "), restart.sql),
             };
-            let mut f = setting_finding(
-                "performance_schema",
-                severity,
+            let mut words = kit::setting_words(
                 t!("check.config.performance_schema.title"),
                 summary,
                 Fix { summary: fix_summary, sql, cost: Some(t!("check.config.performance_schema.fix_cost")) },
             );
-            f.confidence = Confidence::High;
-            after_restart(&mut f);
-            f
+            words.verify = vec![t!("check.config.verify.after_restart")];
+            words
         }
-        Case::StatementsDigest => setting_finding(
-            "statements_digest",
-            Severity::Medium,
+        Case::StatementsDigest => kit::setting_words(
             t!("check.config.statements_digest.title"),
             t!("check.config.statements_digest.summary"),
             Fix {
@@ -217,11 +299,9 @@ pub(crate) fn render(snapshot: &Snapshot, case: Case<'_>, access: EngineAccess) 
                 cost: None,
             },
         ),
-        Case::DigestsLost { size, lost, untracked_share, room } => {
-            let change = restart_change(snapshot, access, &[("performance_schema_digests_size", room.as_str())]);
-            let mut f = setting_finding(
-                "performance_schema_digests_size",
-                if untracked_share >= 0.2 { Severity::Medium } else { Severity::Low },
+        Case::DigestsLost { size, lost, untracked_share, ref room } => {
+            let change = restart_change(server, profile, &[("performance_schema_digests_size", room.as_str())]);
+            let mut words = kit::setting_words(
                 t!("check.config.digests_lost.title"),
                 t!(
                     "check.config.digests_lost.summary",
@@ -244,37 +324,26 @@ pub(crate) fn render(snapshot: &Snapshot, case: Case<'_>, access: EngineAccess) 
                     cost: None,
                 },
             );
-            f.confidence = Confidence::High;
             // Digests lost is a status counter: a restart starts it over; after a truncate alone, its growth is what
             // tells.
-            f.verify = vec![t!("check.config.digests_lost.verify")];
-            f.metrics.push(Metric::said(
-                culprit_core::key!("check.config.digests_lost.metric.lost"),
-                lost,
-                Unit::Count,
-            ));
+            words.verify = vec![t!("check.config.digests_lost.verify")];
+            words.metric_labels.push(t!("check.config.digests_lost.metric.lost"));
             if untracked_share > 0.0 {
-                f.metrics.push(Metric::said(
-                    culprit_core::key!("check.config.digests_lost.metric.untracked"),
-                    untracked_share,
-                    Unit::Ratio,
-                ));
+                words.metric_labels.push(t!("check.config.digests_lost.metric.untracked"));
             }
-            f
+            words
         }
         Case::DigestLength { truncated } => {
             let change = restart_change(
-                snapshot,
-                access,
+                server,
+                profile,
                 &[
                     ("max_digest_length", "4096"),
                     ("performance_schema_max_digest_length", "4096"),
                     ("performance_schema_max_sql_text_length", "4096"),
                 ],
             );
-            let mut f = setting_finding(
-                "max_digest_length",
-                Severity::Low,
+            let mut words = kit::setting_words(
                 t!("check.config.digest_length.title", count = truncated.to_string()),
                 t!("check.config.digest_length.summary"),
                 Fix {
@@ -283,51 +352,35 @@ pub(crate) fn render(snapshot: &Snapshot, case: Case<'_>, access: EngineAccess) 
                     cost: Some(t!("check.config.digest_length.fix_cost")),
                 },
             );
-            f.confidence = Confidence::Medium;
             // The statements already cut off stay as they were recorded: only those recorded after the restart are
             // whole.
-            f.verify = vec![t!("check.config.digest_length.verify")];
-            f
+            words.verify = vec![t!("check.config.digest_length.verify")];
+            words
         }
-        Case::BufferPoolWaitFree { waits, severity } => {
+        Case::BufferPoolWaitFree { waits, .. } => {
             let count = format::count(waits);
-            let mut f = setting_finding(
-                "innodb_buffer_pool_wait_free",
-                severity,
+            let mut words = kit::setting_words(
                 t!("check.config.buffer_pool_wait_free.title", n = waits, count = &count),
-                t!(
-                    "check.config.buffer_pool_wait_free.summary",
-                    count = &count,
-                    since = since_phrase_in(snapshot, access)
-                ),
+                t!("check.config.buffer_pool_wait_free.summary", count = &count, since = clock.words()),
                 Fix { summary: t!("check.config.buffer_pool_wait_free.fix"), sql: None, cost: None },
             );
-            f.confidence = Confidence::Medium;
-            f.metrics.push(Metric::said(
-                culprit_core::key!("check.config.buffer_pool_wait_free.metric.waits"),
-                waits,
-                Unit::Count,
-            ));
-            f.verify = vec![t!("check.config.buffer_pool_wait_free.verify")];
-            f
+            words.metric_labels.push(t!("check.config.buffer_pool_wait_free.metric.waits"));
+            words.verify = vec![t!("check.config.buffer_pool_wait_free.verify")];
+            words
         }
     }
 }
 
-fn buffer_pool_finding(
-    snapshot: &Snapshot,
-    access: EngineAccess,
+fn buffer_pool_words(
+    server: &ServerInfo,
+    profile: &Profile,
+    name: &str,
     pool: f64,
     data: f64,
     hit: f64,
     reads: Option<f64>,
-) -> Finding {
-    // Both counters cover all databases; neither measures this database's delays.
-    let severity = Severity::Low;
-    let name = crate::signals::engine_name(snapshot, access);
-    let mut f = setting_finding(
-        "innodb_buffer_pool_size",
-        severity,
+) -> Words {
+    let mut words = kit::setting_words(
         t!("check.config.buffer_pool.title", share = format::percent((100.0 - hit) / 100.0)),
         t!(
             "check.config.buffer_pool.summary",
@@ -339,12 +392,12 @@ fn buffer_pool_finding(
             reads = reads.map(format::count).unwrap_or_default()
         ),
         Fix {
-            summary: match snapshot.server.platform() {
+            summary: match server.platform() {
                 Some(platform) => t!(
                     "check.config.buffer_pool.fix_managed",
                     controlled = if platform.settings_control().is_some() { "yes" } else { "no" },
                     control = platform.settings_control().unwrap_or_default(),
-                    platform = platform.label_in(access.profile())
+                    platform = platform.label_in(profile)
                 ),
                 None => t!("check.config.buffer_pool.fix"),
             },
@@ -353,22 +406,17 @@ fn buffer_pool_finding(
         },
     );
     // The hit ratio counts since the server started: a pool resized online still carries its misses from before.
-    f.verify = vec![t!("check.config.buffer_pool.verify", hit = format::percent(hit / 100.0), server = name)];
-    f.metrics.push(Metric::said(
-        culprit_core::key!("check.config.buffer_pool.metric.from_memory"),
-        hit / 100.0,
-        Unit::Ratio,
-    ));
-    if let Some(r) = reads {
-        f.metrics.push(Metric::said(culprit_core::key!("check.config.buffer_pool.metric.from_disk"), r, Unit::Count));
+    words.verify = vec![t!("check.config.buffer_pool.verify", hit = format::percent(hit / 100.0), server = name)];
+    words.metric_labels.push(t!("check.config.buffer_pool.metric.from_memory"));
+    if reads.is_some() {
+        words.metric_labels.push(t!("check.config.buffer_pool.metric.from_disk"));
     }
-    f.confidence = Confidence::Medium;
-    f
+    words
 }
 
 /// The settings that have the server log slow statements to the table Culprit reads (and, on MariaDB, count index
-/// reads), without a restart, worded where they are set ([`settings_change`]). `None` when it already does.
-fn slow_log_change(snapshot: &Snapshot, access: EngineAccess) -> Option<crate::support::SettingChange> {
+/// reads), without a restart. Empty when the existing log already does this.
+fn slow_log_changes(snapshot: &Snapshot) -> Vec<(&'static str, String)> {
     let mut changes: Vec<(&str, String)> = Vec::new();
     if value(snapshot, &["userstat"]).is_some_and(|v| !is_on(v)) {
         changes.push(("userstat", "ON".into()));
@@ -385,18 +433,13 @@ fn slow_log_change(snapshot: &Snapshot, access: EngineAccess) -> Option<crate::s
     if number(snapshot, "long_query_time").is_none_or(|t| t > 1.0) {
         changes.push(("long_query_time", "0.1".into()));
     }
-    let changes: Vec<(&str, &str)> = changes.iter().map(|(n, v)| (*n, v.as_str())).collect();
-    (!changes.is_empty()).then(|| settings_change_in(&snapshot.server, &changes, access.profile()))
+    changes
 }
 
 /// Settings read only at startup: the server configuration (my.cnf) and a restart on a server you manage; the
 /// platform's control and a reboot on a managed one.
-fn restart_change(
-    snapshot: &Snapshot,
-    access: EngineAccess,
-    changes: &[(&str, &str)],
-) -> crate::support::SettingChange {
-    let managed = settings_change_in(&snapshot.server, changes, access.profile());
+fn restart_change(server: &ServerInfo, profile: &Profile, changes: &[(&str, &str)]) -> crate::support::SettingChange {
+    let managed = settings_change_in(server, changes, profile);
     if managed.sql.is_none() {
         return crate::support::SettingChange {
             how: [managed.how, t!("check.config.reboot_needed")].join(" "),
@@ -435,3 +478,59 @@ fn innodb_bytes(snapshot: &Snapshot) -> f64 {
         .filter_map(|t| t.total_bytes)
         .sum()
 }
+
+pub struct MysqlConfigCase<'a> {
+    case: Case<'a>,
+    clock: kit::CounterClock,
+    profile: &'static Profile,
+}
+
+pub struct MysqlConfigDiagnosis<'a>(kit::Bound<Vec<Case<'a>>>, kit::CounterClock);
+
+impl<'a> MysqlConfigDiagnosis<'a> {
+    pub fn from_snapshot(snapshot: &'a Snapshot, access: EngineAccess) -> culprit_model::Result<Self> {
+        access.require_owner(&snapshot.server.engine)?;
+        access.require_owner(culprit_core::engine_ids::MYSQL)?;
+        Ok(Self(
+            kit::Bound::from_snapshot(snapshot, decide(snapshot))?,
+            kit::CounterClock::from_snapshot(snapshot, access),
+        ))
+    }
+}
+
+static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
+    let mut declaration = kit::declared("config", Category::Configuration, kit::MYSQL);
+    declaration.requires = &[Requirement::Source(culprit_core::source_id::SETTINGS)];
+    declaration
+});
+
+impl<'a> Diagnosis for MysqlConfigDiagnosis<'a> {
+    type Case<'s> = MysqlConfigCase<'a>;
+
+    fn declaration(&self) -> &CheckDecl {
+        &DECLARATION
+    }
+
+    fn decide<'s>(&self, scan: &Scan<'s>) -> culprit_model::Result<Vec<Decision<Self::Case<'s>>>> {
+        Ok(self
+            .0
+            .read(scan)?
+            .iter()
+            .cloned()
+            .map(evidence)
+            .map(|decision| {
+                kit::map_case(decision, |case| MysqlConfigCase { case, clock: self.1, profile: scan.engine().spec() })
+            })
+            .collect())
+    }
+
+    fn verdict(&self, case: &Self::Case<'_>) -> Verdict {
+        verdict(&case.case)
+    }
+
+    fn word(&self, wording: &Wording<'_>, case: &Self::Case<'_>) -> Words {
+        words(&case.case, wording.server(), case.profile, case.clock)
+    }
+}
+
+culprit_check_kit::check!(MysqlConfigDiagnosis<'_>);

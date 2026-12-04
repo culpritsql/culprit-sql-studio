@@ -1,12 +1,19 @@
 //! The `xid-age` check: Transaction ID age approaching the point where PostgreSQL stops accepting writes to protect data.
 
+use std::sync::LazyLock;
+
+use culprit_check_kit::{
+    CheckDecl, Decision, Diagnosis, Scan, ScoreBasis, Verdict, Wording, Words, evidence::Requirement,
+};
+
+use crate::checks::config::kit;
 use crate::checks::maintenance::*;
 use crate::evidence::Requirement as Evidence;
 use culprit_core::{EngineAccess, OpenTransaction, TableStat, t};
 
 pub fn xid_age_info() -> CheckInfo {
     CheckInfo {
-        id: "xid-age".into(),
+        id: DECLARATION.id.clone(),
         title: t!("check.xid_age.info.title"),
         category: Category::Maintenance,
         engines: vec![culprit_core::engine_ids::POSTGRES],
@@ -19,15 +26,15 @@ check!(
     XidAgeCheck: xid_age_info,
     decide = xid_ages, policy = admitted,
     render = xid_age_finding,
-    case<'s> = XidAge<'s>,
+    case<'s> = (EngineAccess, XidAge<'s>),
     evidence = &[Evidence::Tables(crate::evidence::TableMeasure::Xid)],
 );
 
 pub(super) const WRAPAROUND: f64 = 2_000_000_000.0;
 
 /// The database's oldest unfrozen transaction ID, old enough that freezing is falling behind.
+#[derive(Clone)]
 pub struct XidAge<'s> {
-    access: EngineAccess,
     /// Its age: the database's, else its oldest table's.
     age: f64,
     /// autovacuum_freeze_max_age, when the age is past it: autovacuum should be freezing and isn't keeping up.
@@ -40,10 +47,14 @@ pub struct XidAge<'s> {
     score: f64,
 }
 
-fn xid_ages(snapshot: &Snapshot, access: EngineAccess) -> Vec<XidAge<'_>> {
+fn xid_ages(snapshot: &Snapshot, access: EngineAccess) -> Vec<(EngineAccess, XidAge<'_>)> {
     if access.id() != culprit_core::engine_ids::POSTGRES {
         return Vec::new();
     }
+    decide(snapshot).into_iter().map(|case| (access, case)).collect()
+}
+
+fn decide(snapshot: &Snapshot) -> Vec<XidAge<'_>> {
     let db_age = snapshot.setting("datfrozenxid_age").and_then(|s| s.value.parse::<f64>().ok());
     let oldest = snapshot
         .tables
@@ -61,7 +72,6 @@ fn xid_ages(snapshot: &Snapshot, access: EngineAccess) -> Vec<XidAge<'_>> {
     }
     let holders = data_cleanup_holders(snapshot);
     vec![XidAge {
-        access,
         age,
         past_freeze_max: freeze_max.filter(|m| age >= *m),
         holders,
@@ -77,16 +87,50 @@ fn xid_ages(snapshot: &Snapshot, access: EngineAccess) -> Vec<XidAge<'_>> {
     }]
 }
 
-fn xid_age_finding(snapshot: &Snapshot, xid: XidAge<'_>) -> Finding {
+fn xid_age_finding(snapshot: &Snapshot, (access, case): (EngineAccess, XidAge<'_>)) -> Finding {
+    let words = words(&case, |schema, table| qualified_in(access.profile().dialect(), schema, table));
+    let verdict = verdict(&case);
+    kit::legacy("xid-age", evidence(case, &snapshot.server.database), verdict, words)
+}
+
+fn evidence<'a>(case: XidAge<'a>, database: &str) -> Decision<XidAge<'a>> {
+    let mut metrics = vec![
+        kit::numeric(culprit_core::key!("check.xid_age.metric.age"), case.age, Unit::Count),
+        kit::numeric(
+            culprit_core::key!("check.xid_age.metric.remaining"),
+            (WRAPAROUND - case.age).max(0.0),
+            Unit::Count,
+        ),
+    ];
+    metrics.extend(
+        case.oldest.map(|table| kit::text(culprit_core::key!("check.xid_age.metric.oldest_table"), table.qualified())),
+    );
+    if !case.holders.is_empty() {
+        // Identity is carried in the holder rows. Its display value is produced by words.
+        metrics.push(kit::text(culprit_core::key!("check.xid_age.metric.holder"), ""));
+    }
+    let score = case.score;
+    let mut decision = kit::decision(case, database, subject(SubjectKind::Database, database));
+    decision.evidence.impact.score = ScoreBasis::Explicit(score);
+    decision.evidence.metrics = metrics;
+    decision
+}
+
+fn verdict(case: &XidAge<'_>) -> Verdict {
+    Verdict {
+        category: Category::Maintenance,
+        severity: case.severity,
+        confidence: Confidence::High,
+        actionability: Default::default(),
+    }
+}
+
+fn words(xid: &XidAge<'_>, qualified: impl Fn(&str, &str) -> String) -> Words {
     let age = xid.age;
     let remaining = (WRAPAROUND - age).max(0.0);
-    let mut f = finding(
-        "xid-age",
-        &snapshot.server.database,
-        Category::Maintenance,
-        subject(SubjectKind::Database, &snapshot.server.database),
-    );
-    f.title = t!("check.xid_age.title", share = format::percent(age / WRAPAROUND));
+    let mut words = Words::default();
+    let holder = (!xid.holders.is_empty()).then(|| cleanup_holders_phrase(&xid.holders));
+    words.title = t!("check.xid_age.title", share = format::percent(age / WRAPAROUND));
     let mut summary = vec![t!("check.xid_age.summary.age", age = format::count(age))];
     if let Some(m) = xid.past_freeze_max {
         summary.push(t!(
@@ -95,36 +139,68 @@ fn xid_age_finding(snapshot: &Snapshot, xid: XidAge<'_>) -> Finding {
             times = format!("{:.1}", age / m.max(1.0))
         ));
     }
-    if !xid.holders.is_empty() {
-        summary.push(t!("check.xid_age.summary.holder", holder = cleanup_holders_phrase(&xid.holders)));
+    if let Some(holder) = &holder {
+        summary.push(t!("check.xid_age.summary.holder", holder = holder));
     }
     summary.push(t!("check.xid_age.summary.wraparound", remaining = format::count(remaining)));
-    f.summary = summary.join(" ");
-    f.severity = xid.severity;
-    f.impact.score = xid.score;
-    f.impact.set_label(t!("check.xid_age.impact", remaining = format::count(remaining)));
-    f.confidence = Confidence::High;
-    f.metrics.push(Metric::said(culprit_core::key!("check.xid_age.metric.age"), age, Unit::Count));
-    f.metrics.push(Metric::said(culprit_core::key!("check.xid_age.metric.remaining"), remaining, Unit::Count));
-    if let Some(t) = xid.oldest {
-        f.metrics.push(Metric::said_text(culprit_core::key!("check.xid_age.metric.oldest_table"), t.qualified()));
+    words.summary = summary.join(" ");
+    words.impact_label = t!("check.xid_age.impact", remaining = format::count(remaining));
+    words.metric_labels = vec![t!("check.xid_age.metric.age"), t!("check.xid_age.metric.remaining")];
+    if xid.oldest.is_some() {
+        words.metric_labels.push(t!("check.xid_age.metric.oldest_table"));
     }
-    if !xid.holders.is_empty() {
-        f.metrics.push(Metric::said_text(
-            culprit_core::key!("check.xid_age.metric.holder"),
-            cleanup_holders_phrase(&xid.holders),
-        ));
+    if let Some(holder) = holder {
+        words.metric_texts = vec![None; words.metric_labels.len()];
+        words.metric_labels.push(t!("check.xid_age.metric.holder"));
+        words.metric_texts.push(Some(holder));
     }
-    f.fix = Some(Fix {
+    words.fix = Some(Fix {
         summary: t!("check.xid_age.fix"),
         sql: Some(match xid.oldest {
-            Some(t) => format!(
-                "VACUUM (FREEZE, VERBOSE) {};",
-                qualified_in(xid.access.profile().dialect(), &t.schema, &t.name)
-            ),
+            Some(t) => format!("VACUUM (FREEZE, VERBOSE) {};", qualified(&t.schema, &t.name)),
             None => "VACUUM (FREEZE, VERBOSE);".into(),
         }),
         cost: Some(t!("check.xid_age.fix_cost")),
     });
-    f
+    words
 }
+
+pub struct XidAgeDiagnosis<'a>(kit::Bound<Vec<XidAge<'a>>>);
+
+impl<'a> XidAgeDiagnosis<'a> {
+    pub fn from_snapshot(snapshot: &'a Snapshot, access: EngineAccess) -> culprit_model::Result<Self> {
+        access.require_owner(&snapshot.server.engine)?;
+        access.require_owner(culprit_core::engine_ids::POSTGRES)?;
+        kit::Bound::from_snapshot(snapshot, decide(snapshot)).map(Self)
+    }
+}
+
+static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
+    let mut declaration = kit::declared("xid-age", Category::Maintenance, kit::POSTGRES);
+    declaration.capabilities = &[Capability::TableStats];
+    declaration.requires =
+        &[Requirement::Observed(|scan| scan.base().fields().tables.iter().any(|table| table.xid_age.is_some()))];
+    declaration
+});
+
+impl<'a> Diagnosis for XidAgeDiagnosis<'a> {
+    type Case<'s> = XidAge<'a>;
+
+    fn declaration(&self) -> &CheckDecl {
+        &DECLARATION
+    }
+
+    fn decide<'s>(&self, scan: &Scan<'s>) -> culprit_model::Result<Vec<Decision<XidAge<'a>>>> {
+        Ok(self.0.read(scan)?.iter().cloned().map(|case| evidence(case, &scan.server().database)).collect())
+    }
+
+    fn verdict(&self, case: &XidAge<'_>) -> Verdict {
+        verdict(case)
+    }
+
+    fn word(&self, wording: &Wording<'_>, case: &XidAge<'_>) -> Words {
+        words(case, |schema, table| wording.qualified_name(&[schema, table]))
+    }
+}
+
+culprit_check_kit::check!(XidAgeDiagnosis<'_>);
