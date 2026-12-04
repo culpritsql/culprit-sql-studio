@@ -16,10 +16,9 @@ use ts_rs::TS;
 
 use crate::{connstr, discover, store};
 
-mod json;
 mod pending;
 mod tls;
-use json::Json;
+use crate::json::Json;
 pub(crate) use pending::PendingImports;
 pub use pending::{ImportRequest, ImportSelection};
 use tls::SourceTls;

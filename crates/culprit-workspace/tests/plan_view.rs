@@ -57,21 +57,30 @@ fn landing_two_pin_stopped_catalog_requires_known_and_unambiguous_names() {
     let mut second = first.clone();
     second.schema = "archive".into();
     snapshot.tables = vec![first, second];
-    let inspect = |snapshot: &mut Snapshot, mut plan: Plan, object: &str| {
-        plan.root.object = Some(object.into());
+    let inspect = |snapshot: &mut Snapshot, mut plan: Plan, schema: Option<&str>, table: &str| {
+        plan.edit_portable(|plan_fields| {
+            plan_fields.root.object = Some(schema.map_or_else(|| table.into(), |schema| format!("{schema}.{table}")));
+            plan_fields.root.names.relation = Some(culprit_core::PlanRelationName {
+                catalog: None,
+                schema: schema.map(culprit_core::SqlIdent::new).transpose()?,
+                relation: culprit_core::SqlIdent::new(table)?,
+            });
+            Ok(())
+        })
+        .unwrap();
         snapshot.workload.as_mut().unwrap().queries[0].plan = Some(plan);
         mark_fixture_plans(snapshot, culprit_plans::insights::mark_snapshot_in);
         let facts = snapshot.queries()[0].plan.as_ref().unwrap().root.facts();
         (facts.table_indexes.clone(), facts.table_missing.clone())
     };
-    assert_eq!(inspect(&mut snapshot, case.plan.clone(), "widgets"), (None, None));
-    assert_eq!(inspect(&mut snapshot, case.plan.clone(), "shop.widgets"), (Some(Vec::new()), None));
-    assert_eq!(inspect(&mut snapshot, case.plan.clone(), "shop.removed"), (None, Some("shop.removed".into())),);
+    assert_eq!(inspect(&mut snapshot, case.plan.clone(), None, "widgets"), (None, None));
+    assert_eq!(inspect(&mut snapshot, case.plan.clone(), Some("shop"), "widgets"), (Some(Vec::new()), None));
+    assert_eq!(inspect(&mut snapshot, case.plan.clone(), Some("shop"), "removed"), (None, Some("shop.removed".into())),);
     snapshot.workload.as_mut().unwrap().queries[0].last_seen = None;
-    assert_eq!(inspect(&mut snapshot, case.plan.clone(), "shop.removed"), (None, None));
+    assert_eq!(inspect(&mut snapshot, case.plan.clone(), Some("shop"), "removed"), (None, None));
     snapshot.workload.as_mut().unwrap().queries[0].last_seen = Some("2026-11-20T00:00:00Z".into());
     snapshot.indexes.clear();
-    assert_eq!(inspect(&mut snapshot, case.plan, "shop.removed"), (None, None));
+    assert_eq!(inspect(&mut snapshot, case.plan, Some("shop"), "removed"), (None, None));
 }
 
 use async_trait::async_trait;
@@ -114,7 +123,11 @@ impl Provider for PlanReader {
     async fn last_actual_plan(&self, request: &RetainedActualPlanRequest) -> Result<RetainedActualPlan> {
         request.validate()?;
         let mut plan = self.plan.clone();
-        plan.kind = culprit_core::PlanKind::Actual;
+        plan.edit_portable(|plan_fields| {
+            plan_fields.kind = culprit_core::PlanKind::Actual;
+            Ok(())
+        })
+        .unwrap();
         assert_eq!(request.query_id, self.provenance.query.as_ref().unwrap().query_id);
         let mut provenance = self.provenance.clone();
         provenance.native_plan = request.plan_id.as_ref().and_then(|id| self.native_plans.get(id)).cloned();
@@ -212,7 +225,12 @@ async fn workspace_plan_endpoints_project_the_selected_variant_and_execution_sta
     let query = case.query.take().unwrap();
     let query_id = query.id.clone();
     // Deliberately stale input: all endpoints must replace it with their own context.
-    case.plan.view.as_mut().unwrap().cost_note = Some("obsolete".into());
+    case.plan
+        .edit_portable(|plan_fields| {
+            plan_fields.view.as_mut().unwrap().cost_note = Some("obsolete".into());
+            Ok(())
+        })
+        .unwrap();
     reader.plan = case.plan.clone();
     let ws = culprit_workspace::Workspace::open_in(
         &home,
@@ -246,10 +264,10 @@ async fn workspace_plan_endpoints_project_the_selected_variant_and_execution_sta
     for id in ["slow", "fast", "unmeasured"] {
         {
             let plan = ws.query_plan_at("replayed", &query_id, Some(id), Some(&report.snapshot.id)).await.unwrap();
-            let view = plan.view.unwrap();
+            let view = plan.view.as_ref().unwrap();
             if id == "unmeasured" {
                 assert!(view.query.is_none());
-                assert!(plan.insights.unwrap().note.unwrap().contains("No matching measurements"));
+                assert!(plan.insights.as_ref().unwrap().note.as_deref().unwrap().contains("No matching measurements"));
             } else {
                 assert_eq!(view.query.unwrap().plan_id.as_deref(), Some(id));
                 let note = view.cost_note.unwrap_or_default();
@@ -273,9 +291,9 @@ async fn workspace_plan_endpoints_project_the_selected_variant_and_execution_sta
     }
     let explained = ws.explain("replayed", "SELECT 1", ExplainMode::Estimated, false).await.unwrap();
     assert!(explained.view.is_some());
-    assert!(explained.view.unwrap().query.is_none());
+    assert!(explained.view.as_ref().unwrap().query.is_none());
     let progress = ws.query_progress("replayed", "52", true).await.unwrap().plan.unwrap();
-    let view = progress.view.unwrap();
+    let view = progress.view.as_ref().unwrap();
     assert_eq!(view.kind, culprit_core::PlanKind::Estimated);
     assert!(view.actual.is_none());
     std::fs::remove_dir_all(home).unwrap();
@@ -328,8 +346,14 @@ async fn landing_three_pin_retained_envelope_controls_the_workspace_view() {
     let (case, mut reader, target) = known_retained_fixture();
     let query = case.query.unwrap();
     let query_id = query.id.clone();
-    reader.plan.root.act_rows = Some(7.0);
-    reader.plan.root.act_executions = Some(1.0);
+    reader
+        .plan
+        .edit_portable(|plan_fields| {
+            plan_fields.root.act_rows = Some(7.0);
+            plan_fields.root.act_executions = Some(1.0);
+            Ok(())
+        })
+        .unwrap();
     let (_directory, workspace, report) = retained_workspace(query.clone(), Some(target.clone()), Some(reader.clone()));
     let plan =
         workspace.last_actual_plan_at("replayed", &query_id, Some("slow"), Some(&report.snapshot.id)).await.unwrap();
@@ -337,7 +361,7 @@ async fn landing_three_pin_retained_envelope_controls_the_workspace_view() {
     assert_eq!(view.nodes[0].rows_out, Some(7.0));
     assert!(view.query.is_none());
     assert_eq!(
-        plan.insights.unwrap().note.as_deref(),
+        plan.insights.as_ref().unwrap().note.as_deref(),
         Some(
             "This retained execution has measured rows. Its execution group and relationship to the selected workload period are unverified."
         )
@@ -363,9 +387,15 @@ async fn landing_three_pin_redacted_retained_plan_bytes() {
     let (case, mut reader, target) = known_retained_fixture();
     let query = case.query.unwrap();
     let query_id = query.id.clone();
-    reader.plan.statement = Some("SELECT id FROM shop.widgets WHERE name = N'private-plan-marker'".into());
-    reader.plan.root.act_rows = Some(7.0);
-    reader.plan.root.act_executions = Some(1.0);
+    reader
+        .plan
+        .edit_portable(|plan_fields| {
+            plan_fields.statement = Some("SELECT id FROM shop.widgets WHERE name = N'private-plan-marker'".into());
+            plan_fields.root.act_rows = Some(7.0);
+            plan_fields.root.act_executions = Some(1.0);
+            Ok(())
+        })
+        .unwrap();
     let (_directory, workspace, report) = retained_workspace(query, Some(target), Some(reader));
     let plan =
         workspace.last_actual_plan_at("replayed", &query_id, Some("slow"), Some(&report.snapshot.id)).await.unwrap();
@@ -557,11 +587,16 @@ fn partial_execution_is_not_projected_as_a_completed_actual_run() {
 #[test]
 fn imported_plan_json_cannot_supply_a_stale_or_forged_projection() {
     let mut case = inputs::cases().remove(0);
-    case.plan.view.as_mut().unwrap().cost_note = Some("A stale explanation".into());
-    case.plan.view.as_mut().unwrap().nodes[0].cost_share = Some(999.0);
+    case.plan
+        .edit_portable(|plan_fields| {
+            plan_fields.view.as_mut().unwrap().cost_note = Some("A stale explanation".into());
+            plan_fields.view.as_mut().unwrap().nodes[0].cost_share = Some(999.0);
+            Ok(())
+        })
+        .unwrap();
     let text = serde_json::to_string(&case.plan).unwrap();
     let parsed = crate::fixture_admission::parse_plan_fixture(&text).unwrap();
-    let view = parsed.view.unwrap();
+    let view = parsed.view.as_ref().unwrap();
     assert_ne!(view.cost_note.as_deref(), Some("A stale explanation"));
     assert_ne!(view.nodes[0].cost_share, Some(999.0));
 
@@ -578,11 +613,19 @@ fn imported_plan_json_cannot_supply_a_stale_or_forged_projection() {
 #[test]
 fn projected_runs_keep_zero_and_parallel_execution_semantics() {
     let mut plan = inputs::cases().remove(0).plan;
-    plan.root.act_executions = Some(0.0);
+    plan.edit_portable(|plan_fields| {
+        plan_fields.root.act_executions = Some(0.0);
+        Ok(())
+    })
+    .unwrap();
     let view = crate::plan_view::inputs::plan_view(&plan, None);
     assert_eq!((view.nodes[0].runs, view.nodes[0].estimated_rows_for_runs), (Some(0.0), Some(0.0)));
-    plan.root.act_executions = Some(4.0);
-    plan.root.facts_mut().parallel_threads = Some(4);
+    plan.edit_portable(|plan_fields| {
+        plan_fields.root.act_executions = Some(4.0);
+        plan_fields.root.facts_mut().parallel_threads = Some(4);
+        Ok(())
+    })
+    .unwrap();
     let view = crate::plan_view::inputs::plan_view(&plan, None);
     assert_eq!((view.nodes[0].runs, view.nodes[0].estimated_rows_for_runs), (Some(1.0), Some(plan.root.est_rows)));
 }
@@ -610,12 +653,11 @@ fn browser_plan_view_contracts_match_current_rust_analysis() {
     }
     for frames in actual["progress"].as_object().unwrap().values() {
         for frame in frames.as_array().unwrap().iter().filter(|f| !f["plan"].is_null()) {
-            let mut plan: Plan = serde_json::from_value(frame["plan"].clone()).unwrap();
-            plan.view =
-                Some(culprit_plans::view::present_progress_plan_in(crate::fixture_admission::admit_plan(&plan)));
+            let plan: Plan = serde_json::from_value(frame["plan"].clone()).unwrap();
+            let view = culprit_plans::view::present_progress_plan_in(crate::fixture_admission::admit_plan(&plan));
             crate::invariants::assert_browser_json(
                 &frame["plan"]["view"],
-                &serde_json::to_value(plan.view).unwrap(),
+                &serde_json::to_value(&view).unwrap(),
                 "refresh recorded progress projections",
             );
         }

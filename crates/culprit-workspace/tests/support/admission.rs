@@ -89,3 +89,26 @@ pub(crate) fn parse_native_plan_fixture(text: &str, engine: EngineId) -> culprit
         .parse_retained(text, fixture_engine(engine), |_, _| {})
         .map_err(PlanReadError::into_error)
 }
+
+#[cfg(test)]
+pub(crate) fn plan_with_owner(plan: &Plan, engine: EngineId) -> Plan {
+    let mut portable = plan.portable().clone();
+    portable.engine = engine;
+    Plan::new(portable).unwrap()
+}
+
+#[cfg(test)]
+pub(crate) fn unary_plan_fields(plan: &Plan, depth: usize) -> culprit_core::PortablePlan {
+    assert!(depth > 0);
+    let mut leaf = plan.root.clone();
+    leaf.children.clear();
+    let mut portable = plan.portable().clone();
+    portable.root = leaf.clone();
+    for level in 1..depth {
+        let mut parent = leaf.clone();
+        parent.id = leaf.id + level as u32;
+        parent.children.push(portable.root);
+        portable.root = parent;
+    }
+    portable
+}

@@ -229,7 +229,7 @@ impl Reports<'_> {
             }
         };
         let path = report_path_at(&directory, &route.name, selected)?;
-        let input = reports::load_route_input(&path, selected, route)?;
+        let input = reports::load_route_input(&path, selected, route, self.roster)?;
         if report_id.is_none()
             && (window.is_some_and(|window| {
                 input.snapshot.options.as_ref().map(|options| options.window_in_minutes()) != Some(window)
@@ -273,7 +273,7 @@ impl Reports<'_> {
         path: &std::path::Path,
         select: impl FnOnce(ReportSelection<'_>) -> Result<T>,
     ) -> Result<(Report, T)> {
-        let input = reports::load_analysis_input(path)?;
+        let input = reports::load_analysis_input_in(path, Some(self.roster))?;
         self.select_from_input(path, input, select)
     }
 
@@ -336,7 +336,7 @@ impl Reports<'_> {
         route: Option<&crate::connection::SavedRoute>,
     ) -> Result<culprit_core::Snapshot> {
         let directory = self.paths.reports_dir(route.map_or(name, |route| route.stored.id.as_str()));
-        let snapshot = reports::decode_snapshot(&report_path_at(&directory, name, report_id)?)?;
+        let snapshot = reports::decode_snapshot_in(&report_path_at(&directory, name, report_id)?, Some(self.roster))?;
         if snapshot.id != report_id || route.is_some_and(|route| route.stored.engine != snapshot.server.engine) {
             return Err(EngineRefusal::InvalidSource.into());
         }
@@ -347,7 +347,8 @@ impl Reports<'_> {
     pub(crate) fn latest_snapshot(&self, name: &str) -> Result<Option<culprit_core::Snapshot>> {
         let dir = self.try_reports_dir(name)?;
         let Some(summary) = reports::latest_summary(&dir, None) else { return Ok(None) };
-        let snapshot = reports::load_snapshot(&dir.join(format!("{}.json", summary.id)))?;
+        let snapshot =
+            reports::load_snapshot_for_history(&dir.join(format!("{}.json", summary.id)), Some(self.roster))?;
         resolve_snapshot(&snapshot, self.roster)?;
         Ok(Some(snapshot))
     }
@@ -553,7 +554,7 @@ pub(crate) mod comparison_read_test {
 }
 
 pub(crate) fn analyze_file_in(path: &std::path::Path, roster: &Roster, checks: &[Arc<dyn Check>]) -> Result<Report> {
-    let input = reports::load_analysis_input(path)?;
+    let input = reports::load_analysis_input_in(path, Some(roster))?;
     input.validate_retained_binding()?;
     let (input, engine) = rebase_input(path, input, roster)?;
     analysis::admitted(input, checks, roster, engine)

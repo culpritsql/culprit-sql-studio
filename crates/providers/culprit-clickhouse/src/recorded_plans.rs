@@ -143,7 +143,7 @@ pub(super) async fn comparison(
             return Err(invalid_response());
         }
         let plan = row.plan(max_bytes).map_err(|_| invalid_response())?;
-        Ok(plan.as_ref().and_then(culprit_plans::clickhouse::recorded_operator_shape))
+        Ok(plan.as_ref().and_then(Plan::clickhouse_facts).and_then(|facts| facts.operator_shape.clone()))
     };
     let (Some(earlier_shape), Some(recent_shape)) = (shape(earlier)?, shape(recent)?) else { return Ok(None) };
     Ok(Some(ClickHousePlanComparison {
@@ -185,7 +185,7 @@ fn select(rows: &[TerminalPlan], examples: &[&ClickHouseExecution]) -> Result<Op
             return Err(invalid_response());
         }
         if let Some(mut plan) = row.plan(MAX_SAMPLE_PLAN_BYTES)? {
-            plan.facts.recorded_execution = Some(culprit_core::changes::Period {
+            plan.facts_mut().recorded_execution = Some(culprit_core::changes::Period {
                 start: instant(clock(sample.focus.started_us)?),
                 end: instant(clock(sample.focus.ended_us)?),
             });

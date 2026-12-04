@@ -79,7 +79,7 @@ fn original_module_and_captured_database_bind_a_tvp_beside_an_exact_named_join_i
     let insights = culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(
         culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap(),
     ));
-    assert!(insights.iter().any(|insight| insight.rule == "misestimate"));
+    assert!(insights.iter().any(|insight| insight.rule.as_str() == "misestimate"));
     assert!(
         insights.iter().all(|insight| !insight.detail.contains(&culprit_core::t!(
             "insight.relational_input.completed_input_counts",
@@ -171,7 +171,7 @@ fn healthy_cardinality_and_competing_native_tvf_keep_their_own_evidence() {
             culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap()
         ))
         .iter()
-        .any(|insight| insight.rule == "misestimate")
+        .any(|insight| insight.rule.as_str() == "misestimate")
     );
     let sql = SQL.replace("dbo.Items i", "dbo.Items(r.id) i");
     let tvf = scan(2, ITEMS)
@@ -194,7 +194,7 @@ fn a_proven_tvp_does_not_suppress_native_cartesian_evidence_or_establish_full_in
     let insights = culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(
         culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap(),
     ));
-    assert!(insights.iter().any(|insight| insight.rule == "no-join-predicate"));
+    assert!(insights.iter().any(|insight| insight.rule.as_str() == "no-join-predicate"));
     let full_input =
         culprit_core::t!("insight.relational_input.completed_input_counts", estimated = "100", actual = "20K");
     assert!(insights.iter().all(|insight| !insight.detail.contains(&full_input)));
@@ -260,7 +260,7 @@ fn pre_redaction_bindings_restore_cached_and_retained_named_joins_without_curren
             let insights = culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(
                 culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap(),
             ));
-            assert!(insights.iter().any(|insight| insight.rule == "no-join-predicate"));
+            assert!(insights.iter().any(|insight| insight.rule.as_str() == "no-join-predicate"));
             assert!(insights.iter().all(|insight| !insight.detail.contains(&culprit_core::t!(
                 "insight.relational_input.completed_input_counts",
                 estimated = "100",
@@ -370,7 +370,7 @@ fn native_conversion_of_a_bound_tvp_column_uses_its_structured_type_contract() {
         culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap(),
     ))
     .into_iter()
-    .find(|insight| insight.rule == "implicit-conversion")
+    .find(|insight| insight.rule.as_str() == "implicit-conversion")
     .expect("the native input column is converted");
     assert_eq!(insight.fix, culprit_core::t!("insight.implicit_conversion.fix_tvp", input = "@Rows", column = "r.id"));
     assert_eq!(insight.verify, culprit_core::t!("insight.implicit_conversion.verify_tvp"));
@@ -388,7 +388,7 @@ fn native_missing_or_foreign_input_proof_keeps_generic_conversion_advice() {
             culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap(),
         ))
         .into_iter()
-        .find(|insight| insight.rule == "implicit-conversion")
+        .find(|insight| insight.rule.as_str() == "implicit-conversion")
         .unwrap();
         assert_eq!(insight.fix, culprit_plans::insights::mismatch_fix(Some("r.id"), Some("nvarchar(64)")));
     }
@@ -400,7 +400,7 @@ fn native_missing_or_foreign_input_proof_keeps_generic_conversion_advice() {
             culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap()
         ))
         .iter()
-        .any(|insight| insight.rule == "implicit-conversion")
+        .any(|insight| insight.rule.as_str() == "implicit-conversion")
     );
 }
 
@@ -424,7 +424,7 @@ fn native_tvp_conversion_as_format_keeps_only_a_complete_plain_same_input_refere
             culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap(),
         ))
         .into_iter()
-        .find(|insight| insight.rule == "implicit-conversion")
+        .find(|insight| insight.rule.as_str() == "implicit-conversion")
         .unwrap();
         let expected = if qualified {
             culprit_core::t!("insight.implicit_conversion.fix_tvp", input = "@Rows", column = "@Rows.id")

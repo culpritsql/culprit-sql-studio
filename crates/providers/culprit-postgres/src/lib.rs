@@ -305,7 +305,10 @@ impl Provider for PostgresProvider {
             };
             match planned {
                 Ok(mut plan) => {
-                    plan.raw = None;
+                    plan.edit_portable(|plan| {
+                        plan.raw = None;
+                        Ok(())
+                    })?;
                     progress.plan = Some(plan);
                 }
                 Err(e) => {

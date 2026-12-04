@@ -28,7 +28,7 @@ fn words(dir: &str) -> String {
         for i in culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(
             crate::fixture_admission::admit_plan(&plan),
         )) {
-            let _ = writeln!(out, "[{}] {}", i.rule, i.title);
+            let _ = writeln!(out, "[{}] {}", i.rule.as_str(), i.title);
             let _ = writeln!(out, "  detail: {}", i.detail);
             let _ = writeln!(out, "  fix: {}", i.fix);
             if let Some(sql) = &i.fix_sql {

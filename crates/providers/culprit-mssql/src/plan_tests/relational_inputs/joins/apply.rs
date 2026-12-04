@@ -36,7 +36,7 @@ fn a_closed_apply_uses_the_original_tvp_alias_and_measured_population_without_ne
         )))
         .unwrap()
     );
-    let concern = insights.iter().find(|insight| insight.rule == "misestimate").unwrap();
+    let concern = insights.iter().find(|insight| insight.rule.as_str() == "misestimate").unwrap();
     assert!(concern.fix_sql.is_none());
     assert!(concern.fix.contains(&culprit_core::t!("insight.misestimate.fix.tvp", table = "@Rows")));
     let healthy = xml

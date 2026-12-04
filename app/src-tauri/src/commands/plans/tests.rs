@@ -75,7 +75,11 @@ async fn queued_plan_commands_keep_their_language_boundaries() {
     assert!(app.manage(Arc::new(workspace)));
     let ws = || app.state::<Arc<Workspace>>();
     let mut plan = fixture_parse_plan(r#"[{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}]"#).unwrap();
-    plan.raw = None;
+    plan.edit_portable(|plan_fields| {
+        plan_fields.raw = None;
+        Ok(())
+    })
+    .unwrap();
 
     // Fill the shared pool with real work and wait for both workers to confirm they own a permit.
     let mut blockers = Vec::new();

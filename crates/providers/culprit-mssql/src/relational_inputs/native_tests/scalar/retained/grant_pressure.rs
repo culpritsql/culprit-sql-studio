@@ -593,7 +593,8 @@ fn require_unchanged_execution(original: &RecordedRun, counterpart: &RecordedRun
         let insights = culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(
             culprit_core::engines::PlanView::resolve(plan, &roster).unwrap(),
         ));
-        let contexts = insights.iter().filter(|insight| insight.rule == "parameter-context").collect::<Vec<_>>();
+        let contexts =
+            insights.iter().filter(|insight| insight.rule.as_str() == "parameter-context").collect::<Vec<_>>();
         let [insight] = contexts.as_slice() else { panic!("one real native parameter-context explanation") };
         assert_eq!(insight.severity, Severity::Low);
         assert_eq!(insight.impact, 0.0);

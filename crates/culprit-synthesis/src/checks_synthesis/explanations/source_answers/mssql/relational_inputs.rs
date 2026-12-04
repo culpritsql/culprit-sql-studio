@@ -151,12 +151,12 @@ pub fn append(
 
 fn render_parameter_mechanism(plan: &Plan, mechanism: &RetainedParameterMechanism) -> Option<(String, String, String)> {
     let items = &plan.insights.as_ref()?.items;
-    let param_ctx = items.iter().find(|item| item.rule == "parameter-context")?;
+    let param_ctx = items.iter().find(|item| item.rule.as_str() == "parameter-context")?;
     match mechanism {
         RetainedParameterMechanism::CachedLookup { lookup_nodes } => {
-            let lookup = items
-                .iter()
-                .find(|item| item.rule == "key-lookups" && item.nodes.iter().any(|id| lookup_nodes.contains(id)));
+            let lookup = items.iter().find(|item| {
+                item.rule.as_str() == "key-lookups" && item.nodes.iter().any(|id| lookup_nodes.contains(id))
+            });
             let detail = match lookup {
                 Some(lookup) => format!("{} {}", param_ctx.detail, lookup.detail),
                 None => param_ctx.detail.clone(),
@@ -170,9 +170,9 @@ fn render_parameter_mechanism(plan: &Plan, mechanism: &RetainedParameterMechanis
             Some((param_ctx.detail.clone(), action, param_ctx.verify.clone()))
         }
         RetainedParameterMechanism::CachedSelectiveScan { scan_nodes } => {
-            let scan = items
-                .iter()
-                .find(|item| item.rule == "scan-filter" && item.nodes.iter().any(|id| scan_nodes.contains(id)));
+            let scan = items.iter().find(|item| {
+                item.rule.as_str() == "scan-filter" && item.nodes.iter().any(|id| scan_nodes.contains(id))
+            });
             let detail = match scan {
                 Some(scan) => format!("{} {}", param_ctx.detail, scan.detail),
                 None => param_ctx.detail.clone(),

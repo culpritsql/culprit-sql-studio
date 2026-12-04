@@ -741,13 +741,19 @@ pub fn load_snapshot(path: &Path) -> Result<culprit_core::Snapshot> {
 }
 
 pub(crate) fn decode_snapshot(path: &Path) -> Result<culprit_core::Snapshot> {
+    decode_snapshot_in(path, None)
+}
+
+pub(crate) fn decode_snapshot_in(path: &Path, roster: Option<&Roster>) -> Result<culprit_core::Snapshot> {
     let bytes = fs::read(path).map_err(|e| Error::not_found(format!("{}: {e}", path.display())))?;
+    if let Some(roster) = roster {
+        storage::preflight_history_plans(&bytes, roster)?;
+    }
     decode_snapshot_bytes(path, &bytes)
 }
 
 pub(crate) fn load_snapshot_for_history(path: &Path, roster: Option<&Roster>) -> Result<culprit_core::Snapshot> {
-    let bytes = fs::read(path).map_err(|e| Error::not_found(format!("{}: {e}", path.display())))?;
-    let mut snapshot = decode_snapshot_bytes(path, &bytes)?;
+    let mut snapshot = decode_snapshot_in(path, roster)?;
     admit_history(&snapshot, roster)?;
     snapshot.render_recorded_messages();
     Ok(snapshot)
@@ -895,14 +901,19 @@ pub(crate) fn load_timeline_scan(
 /// Analysis reads retained input, while history's `load_snapshot` continues to read the scan's prepared picture. The
 /// file is a saved report or a bare snapshot (`culprit analyze file.json`).
 pub(crate) fn load_analysis_input(path: &Path) -> Result<crate::analysis::Input> {
+    load_analysis_input_in(path, None)
+}
+
+pub(crate) fn load_analysis_input_in(path: &Path, roster: Option<&Roster>) -> Result<crate::analysis::Input> {
     let bytes = fs::read(path).map_err(|e| Error::not_found(format!("{}: {e}", path.display())))?;
-    decode_analysis_input(path, analysis_json(path, &bytes)?)
+    decode_analysis_input(path, analysis_json(path, &bytes)?, roster)
 }
 
 pub(crate) fn load_route_input(
     path: &Path,
     selected_id: &str,
     route: &crate::connection::SavedRoute,
+    roster: &Roster,
 ) -> Result<crate::analysis::Input> {
     use std::io::Read;
     let read = |file: &Path| {
@@ -915,12 +926,12 @@ pub(crate) fn load_route_input(
     let bytes = read(path).map_err(|error| Error::not_found(format!("{}: {error}", path.display())))?;
     let mut value = analysis_json(path, &bytes)?;
     let owner = value.as_object_mut().and_then(|object| object.remove(storage::OWNER_KEY));
-    let input = decode_analysis_input(path, value)?;
+    let input = decode_analysis_input(path, value, Some(roster))?;
     if input.snapshot.id != selected_id || !input.snapshot.identity_names_this_database() {
         return Err(culprit_core::EngineRefusal::InvalidSource.into());
     }
     input.validate_retained_binding()?;
-    // Existing format-63 files and the public path-based writer use the selected saved directory as their association.
+    // A report from the public path-based writer uses the selected saved directory as its association.
     // A report carrying explicit provenance must match it even when read by the owner.
     if let Some(owner) = owner {
         let owner = owner
@@ -935,14 +946,25 @@ pub(crate) fn load_route_input(
 }
 
 fn analysis_json(path: &Path, bytes: &[u8]) -> Result<serde_json::Value> {
-    serde_json::from_slice(bytes).map_err(|error| malformed_report(path, bytes, &error))
+    crate::json::read_unique(bytes).map_err(|error| malformed_report(path, bytes, &error))
 }
 
-fn decode_analysis_input(path: &Path, value: serde_json::Value) -> Result<crate::analysis::Input> {
+fn decode_analysis_input(
+    path: &Path,
+    value: serde_json::Value,
+    roster: Option<&Roster>,
+) -> Result<crate::analysis::Input> {
+    use storage::SavedInputError;
     if value.get("snapshot").is_some() && value.get("findings").is_some() && value.get("summary").is_some() {
-        return storage::analysis_input(value).map_err(|e| not_a_report(path, e));
+        return storage::analysis_input(value, roster).map_err(|error| match error {
+            SavedInputError::Decode(reason) => not_a_report(path, reason),
+            SavedInputError::Plan(error) => error,
+        });
     }
-    let snapshot = storage::read_snapshot(value).map_err(|e| not_a_snapshot(path, e))?;
+    let snapshot = storage::read_snapshot(value, roster).map_err(|error| match error {
+        SavedInputError::Decode(reason) => not_a_snapshot(path, reason),
+        SavedInputError::Plan(error) => error,
+    })?;
     Ok(crate::analysis::Input::from(snapshot))
 }
 
@@ -1026,10 +1048,10 @@ mod tests {
         assert_eq!(load_analysis_input(&path).err().unwrap().message, stored_error);
 
         report.as_object_mut().unwrap().remove("_culprit_store");
-        report["snapshot"]["format"] = serde_json::json!(0);
+        report["snapshot"]["format"] = serde_json::json!(63);
         fs::write(&path, serde_json::to_vec(&report).unwrap()).unwrap();
         let reason = format!(
-            "This snapshot uses format 0, and this version of Culprit reads format {}",
+            "This snapshot uses format 63, and this version of Culprit reads format {}",
             culprit_core::SNAPSHOT_FORMAT
         );
         let report_error = format!("{} is not a Culprit report: {reason}", path.display());
@@ -1056,7 +1078,7 @@ mod tests {
             serde_json::from_str(include_str!("../../../fixtures/mysql-demo.json")).unwrap();
         let query = snapshot.workload.as_mut().unwrap().queries.iter_mut().find(|q| q.plan.is_some()).unwrap();
         let query_id = query.id.clone();
-        query.plan.as_mut().unwrap().facts.sample_source = Some(PlanSampleSource::Digest);
+        query.plan.as_mut().unwrap().facts_mut().sample_source = Some(PlanSampleSource::Digest);
         scope("fr", || {
             save(&dir, &culprit_checks::analyze_admitted(snapshot.clone(), &[], &roster, engine).unwrap()).unwrap()
         });

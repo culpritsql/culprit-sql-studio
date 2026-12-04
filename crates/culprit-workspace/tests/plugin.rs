@@ -266,12 +266,16 @@ impl Provider for Explains {
 
     async fn explain_hypothetical(&self, sql: &str, _indexes: &[String]) -> Result<Plan> {
         let mut plan = self.explain(sql, ExplainMode::Estimated).await?;
-        plan.root.op = "Index Scan".into();
-        plan.root.kind = culprit_core::NodeKind::Seek;
-        plan.root.index = Some("<13542>btree_hypothetical_ix".into());
-        plan.root.self_cost = (plan.root.self_cost * 0.05).max(1.0);
-        plan.root.subtree_cost = plan.root.self_cost;
-        plan.total_cost = plan.root.self_cost;
+        plan.edit_portable(|plan_fields| {
+            plan_fields.root.op = "Index Scan".into();
+            plan_fields.root.kind = culprit_core::NodeKind::Seek;
+            plan_fields.root.index = Some("<13542>btree_hypothetical_ix".into());
+            plan_fields.root.self_cost = (plan_fields.root.self_cost * 0.05).max(1.0);
+            plan_fields.root.subtree_cost = plan_fields.root.self_cost;
+            plan_fields.total_cost = plan_fields.root.self_cost;
+            Ok(())
+        })
+        .unwrap();
         plan.facts_mut().virtual_indexes = vec!["<13542>btree_hypothetical_ix".into()];
         Ok(plan)
     }
@@ -364,7 +368,7 @@ async fn a_plugin_hands_the_engines_plan_text_to_the_built_in_parser() {
         crate::fixture_admission::admit_plan(&plan),
     ))
     .into_iter()
-    .find(|i| i.rule == "spill")
+    .find(|i| i.rule.as_str() == "spill")
     .expect("the spill");
     assert_eq!(spill.title, "The sort used 20.0 MB of temporary disk space");
     assert!(spill.fix_sql.is_none(), "the native spill does not establish a safe memory-setting value");

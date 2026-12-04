@@ -55,7 +55,7 @@ fn cases() -> Vec<Case> {
     let parallel = capture(include_str!("../../../culprit-workspace/tests/insights/mssql-parallel.sqlplan"));
     let spill = capture(include_str!("../../../culprit-workspace/tests/insights/mssql-sort-spill.sqlplan"));
     let disagree = pg_sort(400, 100, 75);
-    let mut half_timed = disagree.clone();
+    let mut half_timed = disagree.portable().clone();
     half_timed.root.act_time_ms = None;
     let mut untimed = half_timed.clone();
     untimed.root.children[0].act_time_ms = None;
@@ -66,7 +66,7 @@ fn cases() -> Vec<Case> {
     second_scan.id += 20;
     second_scan.self_cost = 10.0;
     below_half.root.children.push(second_scan);
-    let mut single = pg_sort(400, 300, 60);
+    let mut single = pg_sort(400, 300, 60).portable().clone();
     single.root = single.root.children.remove(0);
     single.total_cost = single.root.subtree_cost;
 
@@ -77,12 +77,12 @@ fn cases() -> Vec<Case> {
         ("spill capture with stable winner", spill, 2, Some(383.0 / 409.0)),
         ("stable PostgreSQL winner", pg_sort(400, 300, 60), 1, Some(0.6)),
         ("equal cost and time", pg_sort(400, 200, 50), 1, Some(0.5)),
-        ("estimated", estimated, 0, None),
-        ("actual without timing", untimed, 0, None),
-        ("half timed", half_timed, 1, Some(1.0)),
-        ("less than half timed", below_half, 0, None),
+        ("estimated", Plan::new(estimated).unwrap(), 0, None),
+        ("actual without timing", Plan::new(untimed).unwrap(), 0, None),
+        ("half timed", Plan::new(half_timed).unwrap(), 1, Some(1.0)),
+        ("less than half timed", Plan::new(below_half).unwrap(), 0, None),
         ("exchange owns all measured time", gather_with_untimed_scan(), 1, Some(0.0)),
-        ("one timed operator", single, 1, Some(1.0)),
+        ("one timed operator", Plan::new(single).unwrap(), 1, Some(1.0)),
     ]
     .into_iter()
     .map(|(name, plan, operator, time_share)| Case { name, plan, operator, time_share })

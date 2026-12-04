@@ -20,7 +20,7 @@ fn concern(plan: &Plan) -> Option<culprit_plans::insights::PlanInsight> {
         culprit_core::engines::PlanView::resolve(plan, &roster).unwrap(),
     ))
     .into_iter()
-    .find(|insight| insight.rule == "nested-loops")
+    .find(|insight| insight.rule.as_str() == "nested-loops")
 }
 
 fn wrapped_loop_xml() -> String {

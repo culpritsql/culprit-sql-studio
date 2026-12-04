@@ -110,7 +110,7 @@ fn variable_reference_and_parameter_data_type_do_not_distinguish_tvp_from_typed_
         culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap(),
     ))
     .into_iter()
-    .find(|insight| insight.rule == "misestimate")
+    .find(|insight| insight.rule.as_str() == "misestimate")
     .expect("recorded estimate mismatch remains useful without knowing input kind");
     assert!(concern.title.contains("100"), "{}", concern.title);
     assert!(!concern.title.contains("Expected 1 row"), "{}", concern.title);
@@ -208,7 +208,7 @@ fn filter_output_and_repeated_operator_executions_are_not_input_cardinality() {
                 culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap()
             ))
             .iter()
-            .any(|insight| insight.rule == "misestimate")
+            .any(|insight| insight.rule.as_str() == "misestimate")
         );
     }
 }

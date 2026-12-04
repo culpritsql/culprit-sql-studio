@@ -58,7 +58,9 @@ fn verify_plan(
     }
     let direct = culprit_plans::mssql::parse_retained_definition(native, source).unwrap();
     let plan = entry.plan.as_ref().unwrap();
-    let io = |plan: &culprit_core::Plan| plan.root.runtime.as_ref().and_then(|runtime| runtime.page_server_io.clone());
+    let io = |plan: &culprit_core::Plan| {
+        plan.mssql_facts().and_then(|facts| facts.page_server_io.get(&plan.root.id)).cloned()
+    };
     assert_eq!(io(plan), io(&direct), "same parser and exact original body: {case:?}");
     assert!(plan.raw.is_none() && plan.statement.is_none());
     assert!(plan.facts().last_run_at.is_none());

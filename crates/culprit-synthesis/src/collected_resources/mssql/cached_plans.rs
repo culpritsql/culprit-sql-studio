@@ -186,13 +186,23 @@ fn explain_definition(
         let policy = engine.admitted_owner()?.plan_policy();
         use culprit_plans::insights::{PlanInsights, coverage_note_in, insights_in};
         let input = PlanInput::Resolved(PlanView::open(plan, policy)?);
-        plan.insights =
-            Some(PlanInsights { scan_context: Some(false), items: insights_in(input), note: coverage_note_in(input) });
-        // A captured definition has no current schema, indexes or settings. Withhold executable changes.
-        crate::archived_advice::withhold_plan_sql(plan);
-        plan.view = Some(culprit_plans::view::plan_view_resolved(PlanView::open(plan, policy)?));
-        plan.raw = None;
-        plan.statement = None;
+        let mut items = insights_in(input);
+        // A captured definition has no current schema, indexes or settings to authorize executable changes.
+        for item in &mut items {
+            item.fix_sql = None;
+        }
+        let insights = PlanInsights { scan_context: Some(false), items, note: coverage_note_in(input) };
+        plan.edit_portable(|plan| {
+            plan.insights = Some(insights);
+            Ok(())
+        })?;
+        let view = culprit_plans::view::plan_view_resolved(PlanView::open(plan, policy)?);
+        plan.edit_portable(|plan| {
+            plan.view = Some(view);
+            plan.raw = None;
+            plan.statement = None;
+            Ok(())
+        })?;
         if plan.kind != PlanKind::Actual {
             add_limit(&mut entry, CachedPlanLimit::MissingActualMeasurements);
         }

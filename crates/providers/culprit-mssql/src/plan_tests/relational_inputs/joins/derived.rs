@@ -16,7 +16,7 @@ fn a_closed_derived_input_uses_the_original_inner_alias_and_captured_namespace()
     let insights = culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(
         culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap(),
     ));
-    let concern = insights.iter().find(|insight| insight.rule == "misestimate").unwrap();
+    let concern = insights.iter().find(|insight| insight.rule.as_str() == "misestimate").unwrap();
     assert_eq!(
         concern.fix,
         format!(
@@ -51,7 +51,7 @@ fn a_closed_derived_input_uses_the_original_inner_alias_and_captured_namespace()
             culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap()
         ))
         .iter()
-        .any(|insight| insight.rule == "misestimate")
+        .any(|insight| insight.rule.as_str() == "misestimate")
     );
 }
 

@@ -171,13 +171,22 @@ async fn the_plans_for_a_saved_query_keep_the_original_insights_nodes_and_recomm
 #[tokio::test]
 async fn retained_plan_tools_preserve_the_acquisition_note_and_withheld_sql() {
     let f = disclosure_fixture_with_plan("retained-plan-advice", None, |plan| {
-        plan.index_hints.push(culprit_core::PlanIndexHint {
-            table: "dbo.orders".into(),
-            equality: vec!["status".into()],
-            inequality: vec![],
-            include: vec![],
-            impact_pct: 75.0,
-        });
+        plan.edit_portable(|plan| {
+            use culprit_core::{PlanIndexHint, PlanRelationName, SqlIdent};
+            plan.index_hints.push(PlanIndexHint {
+                target: Some(PlanRelationName {
+                    catalog: None,
+                    schema: Some(SqlIdent::new("dbo")?),
+                    relation: SqlIdent::new("orders")?,
+                }),
+                equality: vec![SqlIdent::new("status")?],
+                inequality: vec![],
+                include: vec![],
+                impact_pct: 75.0,
+            });
+            Ok(())
+        })
+        .unwrap();
         plan.facts_mut().recorded_execution = Some(culprit_core::changes::Period {
             start: "2026-11-22T12:00:00Z".into(),
             end: "2026-11-22T12:01:00Z".into(),

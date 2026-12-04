@@ -12,7 +12,8 @@ pub struct Case {
 fn base() -> (Plan, QueryStat) {
     let snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
     let mut query = snapshot.workload.unwrap().queries.remove(0);
-    let mut plan = query.plan.take().unwrap();
+    let fixture = query.plan.take().unwrap();
+    let mut plan = fixture.portable().clone();
     plan.raw = None;
     plan.view = None;
     plan.insights = None;
@@ -32,6 +33,7 @@ fn base() -> (Plan, QueryStat) {
     n.detail = None;
     n.object = None;
     n.index = None;
+    n.names = Default::default();
     n.predicate = None;
     n.seek_predicate = None;
     n.props.clear();
@@ -71,7 +73,7 @@ fn base() -> (Plan, QueryStat) {
     query.object_name = None;
     query.waits.clear();
     query.trend = None;
-    (plan, query)
+    (Plan::new(plan).unwrap(), query)
 }
 
 fn variant(id: &str, mean: f64, reads: f64) -> PlanVariant {
@@ -123,9 +125,18 @@ pub fn plan_view(plan: &Plan, query: Option<&QueryStat>) -> culprit_core::plan_v
 }
 
 fn finish(name: &str, mut plan: Plan, query: Option<QueryStat>) -> Case {
-    plan.insights =
-        Some(with_plan(&plan, None, |view, _| culprit_plans::insights::insight_set_in(view).insights().clone()));
-    plan.view = Some(plan_view(&plan, query.as_ref()));
+    let insights = with_plan(&plan, None, |view, _| culprit_plans::insights::insight_set_in(view).insights().clone());
+    plan.edit_portable(|plan| {
+        plan.insights = Some(insights);
+        Ok(())
+    })
+    .unwrap();
+    let view = plan_view(&plan, query.as_ref());
+    plan.edit_portable(|plan| {
+        plan.view = Some(view);
+        Ok(())
+    })
+    .unwrap();
     Case { name: name.into(), plan, query }
 }
 
@@ -161,16 +172,21 @@ pub fn cases() -> Vec<Case> {
     outlier.mean_time_ms = 601.0;
     outlier.max_time_ms = Some(2400.0);
     cases.push(finish("outlier", plan.clone(), Some(outlier.clone())));
-    let mut small = plan.clone();
+    let mut small = plan.portable().clone();
     small.root.kind = NodeKind::Scan;
     small.root.op = "Table Scan".into();
     small.root.object = Some("shop.widgets".into());
+    small.root.names.relation = Some(culprit_core::PlanRelationName {
+        catalog: None,
+        schema: Some(culprit_core::SqlIdent::new("shop").unwrap()),
+        relation: culprit_core::SqlIdent::new("widgets").unwrap(),
+    });
     small.root.table_rows = Some(3900.0);
     small.root.rows_read = Some(3900.0);
     outlier.mean_time_ms = 1.0;
     outlier.total_time_ms = 4.0;
     outlier.max_time_ms = None;
-    cases.push(finish("small-scan", small, Some(outlier)));
+    cases.push(finish("small-scan", Plan::new(small).unwrap(), Some(outlier)));
     cases.push(finish("retained-old", plan.clone(), Some(query.clone())));
     let mut newer = query;
     newer.logical_reads = Some(75_000.0);
@@ -178,7 +194,7 @@ pub fn cases() -> Vec<Case> {
     newer.total_time_ms = 5000.0;
     cases.push(finish("retained-new", plan.clone(), Some(newer)));
 
-    let mut trigger = plan.clone();
+    let mut trigger = plan.portable().clone();
     trigger.engine = culprit_core::engine_ids::POSTGRES;
     trigger.kind = PlanKind::Actual;
     trigger.root = timed(&plan.root, 0, Some(10.0), vec![]);
@@ -191,23 +207,23 @@ pub fn cases() -> Vec<Case> {
         r#"[{"Trigger Name":"audit","Relation":"items","Time":120.5,"Calls":10},{"Trigger Name":"invalid","Time":-1}]"#
             .into(),
     );
-    trigger.facts_mut().memory_granted_kb = Some(1024.0);
-    trigger.facts_mut().trigger_timings = vec![culprit_core::actual::TriggerTiming {
+    trigger.facts.memory_granted_kb = Some(1024.0);
+    trigger.facts.trigger_timings = vec![culprit_core::actual::TriggerTiming {
         name: "audit".into(),
         relation: Some("items".into()),
         time_ms: 120.5,
         calls: Some(10.0),
     }];
-    cases.push(finish("triggers", trigger, None));
-    let mut rows_only = plan.clone();
+    cases.push(finish("triggers", Plan::new(trigger).unwrap(), None));
+    let mut rows_only = plan.portable().clone();
     rows_only.kind = PlanKind::Actual;
     rows_only.total_cost = 1.0;
     rows_only.root = timed(&plan.root, 0, Some(0.0), vec![]);
     rows_only.props.insert("CpuMs".into(), "0".into());
-    rows_only.facts_mut().cpu_ms = Some(0.0);
-    cases.push(finish("rows-only", rows_only, None));
+    rows_only.facts.cpu_ms = Some(0.0);
+    cases.push(finish("rows-only", Plan::new(rows_only).unwrap(), None));
 
-    let mut workers = plan.clone();
+    let mut workers = plan.portable().clone();
     workers.kind = PlanKind::Actual;
     workers.total_cost = 1.0;
     workers.root = timed(&plan.root, 0, Some(10.0), vec![]);
@@ -219,10 +235,10 @@ pub fn cases() -> Vec<Case> {
     workers.root.runtime =
         Some(culprit_core::NodeRuntime { thread_rows: vec![95_000.0, 5_000.0], ..Default::default() });
     workers.props.insert("UsedThreads".into(), "2".into());
-    workers.facts_mut().used_threads = Some(2);
-    cases.push(finish("workers", workers, None));
+    workers.facts.used_threads = Some(2);
+    cases.push(finish("workers", Plan::new(workers).unwrap(), None));
 
-    let mut batch = plan.clone();
+    let mut batch = plan.portable().clone();
     batch.kind = PlanKind::Actual;
     batch.total_cost = 10.0;
     let mut join = timed(
@@ -243,9 +259,9 @@ pub fn cases() -> Vec<Case> {
     compute.kind = NodeKind::Compute;
     compute.op = "Compute Scalar".into();
     batch.root = timed(&plan.root, 0, Some(47.0), vec![compute]);
-    cases.push(finish("batch-mode", batch, None));
+    cases.push(finish("batch-mode", Plan::new(batch).unwrap(), None));
 
-    let mut error = plan.clone();
+    let mut error = plan.portable().clone();
     error.engine = culprit_core::engine_ids::POSTGRES;
     error.kind = PlanKind::Actual;
     error.total_cost = 10.0;
@@ -258,9 +274,9 @@ pub fn cases() -> Vec<Case> {
     error.root = timed(&plan.root, 0, Some(100.0), vec![scan]);
     error.root.op = "Aggregate".into();
     error.root.kind = NodeKind::Aggregate;
-    cases.push(finish("estimate-origin", error, None));
+    cases.push(finish("estimate-origin", Plan::new(error).unwrap(), None));
 
-    let mut partial = plan;
+    let mut partial = plan.portable().clone();
     partial.kind = PlanKind::Actual;
     partial.total_cost = 10.0;
     let template = partial.root.clone();
@@ -270,8 +286,15 @@ pub fn cases() -> Vec<Case> {
         Some(100.0),
         vec![timed(&template, 1, None, vec![]), timed(&template, 2, Some(20.0), vec![])],
     );
+    let mut partial = Plan::new(partial).unwrap();
     cases.push(finish("partial-times", partial.clone(), None));
-    partial.view = Some(with_plan(&partial, None, |view, _| culprit_plans::view::present_progress_plan_in(view)));
+    let view = with_plan(&partial, None, |view, _| culprit_plans::view::present_progress_plan_in(view));
+    partial
+        .edit_portable(|plan| {
+            plan.view = Some(view);
+            Ok(())
+        })
+        .unwrap();
     cases.push(Case { name: "in-progress".into(), plan: partial, query: None });
     cases
 }

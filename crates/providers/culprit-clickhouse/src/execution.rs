@@ -76,6 +76,9 @@ pub async fn explain(client: &Client, statement: &str, mode: ExplainMode) -> Res
     let [row] = result.data.as_slice() else { return Err(invalid_response()) };
     let [Value::String(raw)] = row.as_slice() else { return Err(invalid_response()) };
     let mut plan = culprit_plans::clickhouse::parse(raw)?;
-    plan.statement = Some(statement.into());
+    plan.edit_portable(|plan| {
+        plan.statement = Some(statement.into());
+        Ok(())
+    })?;
     Ok(plan)
 }

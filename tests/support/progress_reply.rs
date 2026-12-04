@@ -19,8 +19,11 @@ pub fn configure(workspace: Workspace, foreign_child: bool) -> Workspace {
         .parse(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#, None, |_, _| {})
         .unwrap();
     if foreign_child {
-        plan.facts_mut().current_type_schema =
-            Some(Box::new(MssqlCurrentTypeSchema::unavailable(at.into(), MssqlCurrentTypeSchemaStatus::Restricted)));
+        plan.set_current_type_schema(Some(Box::new(MssqlCurrentTypeSchema::unavailable(
+            at.into(),
+            MssqlCurrentTypeSchemaStatus::Restricted,
+        ))))
+        .unwrap();
     }
     reply.running = Some(true);
     reply.plan = Some(plan);

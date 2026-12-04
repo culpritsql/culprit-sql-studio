@@ -44,7 +44,10 @@ fn replay_rebuilds_chunk_ownership_from_saved_native_plans() {
         .filter(|n| n.facts().table_kind.as_deref() == Some("timescale-chunk"))
         .collect();
     assert!(!chunks.is_empty(), "replayed native plans must retain hypertable context");
-    assert!(chunks.iter().all(|n| n.facts().partition_parent.as_deref() == Some("public.sensor_readings")));
+    assert!(chunks.iter().all(|n| n.names.partition_parent.as_ref().is_some_and(|parent| {
+        parent.schema.as_ref().map(culprit_core::SqlIdent::as_str) == Some("public")
+            && parent.relation.as_str() == "sensor_readings"
+    })));
     for insight in queries.iter().filter_map(|q| q.plan.as_ref()).flat_map(|plan| {
         culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(
             crate::fixture_admission::admit_plan(plan),

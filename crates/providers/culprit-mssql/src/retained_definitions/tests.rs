@@ -158,7 +158,7 @@ fn same_read_original_module_and_selected_statement_reach_actual_tvp_analysis_wi
         culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap(),
     ))
     .into_iter()
-    .find(|insight| insight.rule == "misestimate")
+    .find(|insight| insight.rule.as_str() == "misestimate")
     .unwrap();
     assert!(insight.detail.contains(&culprit_core::t!(
         "insight.relational_input.completed_input_counts",

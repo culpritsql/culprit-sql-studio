@@ -43,7 +43,7 @@ fn schema() -> MssqlCurrentTypeSchema {
 #[test]
 fn native_type_units_and_current_clock_survive_the_compact_plan_projection() {
     let mut plan = plan();
-    plan.facts_mut().current_type_schema = Some(Box::new(schema()));
+    plan.set_current_type_schema(Some(Box::new(schema()))).unwrap();
     let roster = culprit_portable_roster::builtin_roster();
     let view = culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap();
     let output = super::super::plan_in(view);
@@ -71,7 +71,7 @@ fn compact_columns_are_bounded_and_truncation_does_not_become_complete_metadata(
     }
     assert!(schema.is_valid());
     let mut plan = plan();
-    plan.facts_mut().current_type_schema = Some(Box::new(schema));
+    plan.set_current_type_schema(Some(Box::new(schema))).unwrap();
     let output = project(&plan).unwrap();
     assert_eq!(output["types"][0]["columns"].as_array().unwrap().len(), MAX_COLUMNS);
     assert_eq!(output["types"][0]["column_count"], MAX_COLUMNS + 1);
@@ -83,15 +83,16 @@ fn compact_columns_are_bounded_and_truncation_does_not_become_complete_metadata(
 fn unavailable_and_invalid_context_cannot_reveal_partial_catalog_data() {
     let mut plan = plan();
     assert!(project(&plan).is_none());
-    plan.facts_mut().current_type_schema = Some(Box::new(MssqlCurrentTypeSchema::unavailable(
+    plan.set_current_type_schema(Some(Box::new(MssqlCurrentTypeSchema::unavailable(
         "2026-11-19T12:00:00Z".into(),
         MssqlCurrentTypeSchemaStatus::Restricted,
-    )));
+    ))))
+    .unwrap();
     let output = project(&plan).unwrap();
     assert_eq!(output["status"], "restricted");
     assert_eq!(output["types"], json!([]));
     let mut invalid = schema();
     invalid.status = MssqlCurrentTypeSchemaStatus::Restricted;
-    plan.facts_mut().current_type_schema = Some(Box::new(invalid));
-    assert!(project(&plan).is_none());
+    assert!(plan.set_current_type_schema(Some(Box::new(invalid))).is_err());
+    assert_eq!(project(&plan).unwrap(), output);
 }

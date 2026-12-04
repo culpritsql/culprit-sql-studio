@@ -20,11 +20,19 @@ async fn main() {
         "probe" => provider.probe().await.map(|v| serde_json::to_value(v).unwrap()),
         "run" => provider.run(&sql, 200).await.map(|v| serde_json::to_value(v).unwrap()),
         "explain" => provider.explain(&sql, ExplainMode::Estimated).await.map(|mut p| {
-            p.raw = None;
+            p.edit_portable(|plan_fields| {
+                plan_fields.raw = None;
+                Ok(())
+            })
+            .unwrap();
             serde_json::to_value(p).unwrap()
         }),
         "analyze" => provider.explain(&sql, ExplainMode::Analyze).await.map(|mut p| {
-            p.raw = None;
+            p.edit_portable(|plan_fields| {
+                plan_fields.raw = None;
+                Ok(())
+            })
+            .unwrap();
             serde_json::to_value(p).unwrap()
         }),
         "live" => provider.live().await.map(|v| serde_json::to_value(v).unwrap()),

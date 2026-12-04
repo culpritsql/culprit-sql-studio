@@ -1,10 +1,10 @@
-//! JSON import fields retain repeated object members until the TLS agreement check.
+//! Preserve repeated JSON members until the owner of the input decides how to handle them.
 use std::fmt;
 
 use serde::de::{Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde_json::{Number, Value};
 
-pub(super) enum Json {
+pub(crate) enum Json {
     Scalar(Value),
     Array(Vec<Json>),
     Object(Vec<(String, Json)>),
@@ -12,42 +12,67 @@ pub(super) enum Json {
 
 impl Json {
     /// Ordinary profile metadata keeps the JSON map's last-member behavior.
-    pub(super) fn get(&self, name: &str) -> Option<&Self> {
+    pub(crate) fn get(&self, name: &str) -> Option<&Self> {
         self.fields().iter().rfind(|(key, _)| key == name).map(|(_, value)| value)
     }
 
-    pub(super) fn members<'a>(&'a self, name: &'a str) -> impl DoubleEndedIterator<Item = &'a Self> {
+    pub(crate) fn members<'a>(&'a self, name: &'a str) -> impl DoubleEndedIterator<Item = &'a Self> {
         self.fields().iter().filter(move |(key, _)| key == name).map(|(_, value)| value)
     }
 
-    pub(super) fn fields(&self) -> &[(String, Self)] {
+    pub(crate) fn fields(&self) -> &[(String, Self)] {
         match self {
             Self::Object(fields) => fields,
             _ => &[],
         }
     }
 
-    pub(super) fn items(&self) -> &[Self] {
+    pub(crate) fn items(&self) -> &[Self] {
         match self {
             Self::Array(items) => items,
             _ => &[],
         }
     }
 
-    pub(super) fn scalar(&self) -> Option<&Value> {
+    pub(crate) fn scalar(&self) -> Option<&Value> {
         match self {
             Self::Scalar(value) => Some(value),
             _ => None,
         }
     }
 
-    pub(super) fn as_str(&self) -> Option<&str> {
+    pub(crate) fn as_str(&self) -> Option<&str> {
         self.scalar()?.as_str()
     }
 
-    pub(super) fn as_bool(&self) -> Option<bool> {
+    pub(crate) fn as_bool(&self) -> Option<bool> {
         self.scalar()?.as_bool()
     }
+}
+
+/// A stored report's delta encoding needs a Value. Refuse duplicates before that conversion
+/// can erase two different interpretations of a plan owner or per-node native fact.
+pub(crate) fn read_unique(bytes: &[u8]) -> serde_json::Result<Value> {
+    use serde::de::Error as _;
+
+    fn convert(value: Json) -> serde_json::Result<Value> {
+        match value {
+            Json::Scalar(value) => Ok(value),
+            Json::Array(items) => items.into_iter().map(convert).collect::<serde_json::Result<_>>().map(Value::Array),
+            Json::Object(fields) => {
+                let mut object = serde_json::Map::new();
+                for (key, value) in fields {
+                    if object.contains_key(&key) {
+                        return Err(serde_json::Error::custom("duplicate JSON member"));
+                    }
+                    object.insert(key, convert(value)?);
+                }
+                Ok(Value::Object(object))
+            }
+        }
+    }
+
+    convert(serde_json::from_slice(bytes)?)
 }
 
 impl<'de> Deserialize<'de> for Json {

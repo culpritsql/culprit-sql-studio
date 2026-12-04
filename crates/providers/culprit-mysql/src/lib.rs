@@ -140,12 +140,15 @@ impl MysqlProvider {
     }
 
     /// The plan, tagged with the server's version so its notes can say what this version can and can't measure.
-    fn versioned(&self, mut plan: Plan) -> Plan {
+    fn versioned(&self, mut plan: Plan) -> Result<Plan> {
         if let Some(version) = self.connector.version() {
-            plan.facts_mut().server_version = Some(version.to_string());
-            plan.props.insert("server_version".into(), version.to_string());
+            plan.edit_portable(|plan| {
+                plan.facts.server_version = Some(version.to_string());
+                plan.props.insert("server_version".into(), version.to_string());
+                Ok(())
+            })?;
         }
-        plan
+        Ok(plan)
     }
 }
 
@@ -185,7 +188,7 @@ impl MysqlProvider {
                     schema,
                     self.connector.owner.plan_policy(),
                 )
-                .map(|plan| self.versioned(plan))
+                .and_then(|plan| self.versioned(plan))
             }
             ExplainMode::Analyze => {
                 if !self.connector.measures_runs() {
@@ -307,8 +310,11 @@ impl Provider for MysqlProvider {
     async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {
         let mut plan = self.explain_statement(sql, mode).await?;
         if self.connector.flavor() == Flavor::Mariadb {
-            plan.facts_mut().flavor = Some("MariaDB".into());
-            plan.props.insert("flavor".into(), "MariaDB".into());
+            plan.edit_portable(|plan| {
+                plan.facts.flavor = Some("MariaDB".into());
+                plan.props.insert("flavor".into(), "MariaDB".into());
+                Ok(())
+            })?;
         }
         Ok(plan)
     }

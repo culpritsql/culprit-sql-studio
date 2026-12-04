@@ -25,7 +25,7 @@ fn direct_projected_columns_keep_original_tvp_provenance_native_counts_and_healt
         let insights = culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(
             culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap(),
         ));
-        let concern = insights.iter().find(|insight| insight.rule == "misestimate").unwrap();
+        let concern = insights.iter().find(|insight| insight.rule.as_str() == "misestimate").unwrap();
         assert_eq!(
             concern.fix,
             format!(
@@ -47,7 +47,7 @@ fn direct_projected_columns_keep_original_tvp_provenance_native_counts_and_healt
                 culprit_core::engines::PlanView::resolve(&healthy, &roster).unwrap()
             ))
             .iter()
-            .any(|insight| insight.rule == "misestimate")
+            .any(|insight| insight.rule.as_str() == "misestimate")
         );
     }
 }
@@ -126,7 +126,7 @@ fn direct_projections_do_not_supply_missing_completed_scan_or_serial_ancestor_pr
             let insights = culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(
                 culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap(),
             ));
-            let concern = insights.iter().find(|insight| insight.rule == "misestimate").unwrap();
+            let concern = insights.iter().find(|insight| insight.rule.as_str() == "misestimate").unwrap();
             assert_eq!(concern.detail.contains(&expressions::completed_counts()), completed, "{sql}: {xml}");
             assert!(concern.fix_sql.is_none());
         }
@@ -185,7 +185,7 @@ fn explicit_output_column_aliases_keep_original_native_tvp_ownership_counts_and_
             culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap(),
         ));
         let concern =
-            observed.iter().find(|insight| insight.rule == "misestimate" && insight.nodes == vec![1]).unwrap();
+            observed.iter().find(|insight| insight.rule.as_str() == "misestimate" && insight.nodes == vec![1]).unwrap();
         assert!(concern.fix.ends_with(&culprit_core::t!("insight.misestimate.fix.tvp", table = "@Rows")));
         assert!(concern.fix_sql.is_none());
         assert!(!concern.detail.contains(&expressions::completed_counts()));
@@ -315,7 +315,7 @@ fn explicit_column_names_do_not_supply_missing_scan_completion_or_ancestor_runti
             let observed = culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(
                 culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap(),
             ));
-            let concern = observed.iter().find(|insight| insight.rule == "misestimate").unwrap();
+            let concern = observed.iter().find(|insight| insight.rule.as_str() == "misestimate").unwrap();
             assert_eq!(concern.detail.contains(&expressions::completed_counts()), complete);
             assert!(concern.fix_sql.is_none());
         }

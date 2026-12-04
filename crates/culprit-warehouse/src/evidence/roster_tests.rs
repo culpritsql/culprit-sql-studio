@@ -556,7 +556,12 @@ async fn canonical_demo_artifact_and_window_serialize_identically_to_saved_inter
         panic!("expected complete plan")
     };
     let mut old_plan = fixture_native_plan(text, culprit_core::engine_ids::POSTGRES).unwrap();
-    old_plan.raw = None;
+    old_plan
+        .edit_portable(|plan_fields| {
+            plan_fields.raw = None;
+            Ok(())
+        })
+        .unwrap();
     old_plan.facts_mut().constants_redacted = true;
     field.plan = Some(Box::new(old_plan));
     assert_eq!(serde_json::to_vec(&report).unwrap(), serde_json::to_vec(&legacy).unwrap());

@@ -334,8 +334,12 @@ async fn attach_plans(
         let Some(json) = generic_plan_json(client, statement, probe).await else { continue };
         if let Ok(mut plan) = culprit_plans::postgres::parse(&json, PlanKind::Generic, Some(statement)) {
             crate::tables::fill(client, &mut plan).await;
-            culprit_plans::postgres::mark_generic(&mut plan);
-            culprit_plans::postgres::mark_planned_text(&mut plan, &queries[index].id);
+            if culprit_plans::postgres::mark_generic(&mut plan)
+                .and_then(|()| culprit_plans::postgres::mark_planned_text(&mut plan, &queries[index].id))
+                .is_err()
+            {
+                continue;
+            }
             queries[index].plan = Some(plan);
             planned += 1;
         }

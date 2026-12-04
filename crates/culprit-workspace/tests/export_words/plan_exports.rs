@@ -47,9 +47,13 @@ fn a_plan_file_never_puts_markup_into_an_html_page() {
     let mut plan = parse_plan(text).unwrap();
     assert_eq!(plan_engine_label_in(crate::fixture_admission::admit_plan(&plan)), "MariaDB");
     // A plan opened from a saved JSON file can carry any properties.
-    for key in ["flavor", "server_version", "query_cost", "dop"] {
-        plan.props.insert(key.into(), "<img src=x onerror=alert(1)>".into());
-    }
+    plan.edit_portable(|plan| {
+        for key in ["flavor", "server_version", "query_cost", "dop"] {
+            plan.props.insert(key.into(), "<img src=x onerror=alert(1)>".into());
+        }
+        Ok(())
+    })
+    .unwrap();
     plan.facts_mut().flavor = Some("<img src=x onerror=alert(1)>".into());
     plan.facts_mut().server_version = Some("<img src=x onerror=alert(1)>".into());
     assert_eq!(plan_engine_label_in(crate::fixture_admission::admit_plan(&plan)), "MySQL");
@@ -163,20 +167,24 @@ mod redact_plan_tests {
                 .any(|i| i.area == culprit_core::InsightArea::Index)
             })
             .expect("a plan with index advice");
-        plan.insights = Some(culprit_plans::insights::insight_set_in(admit_plan(&plan)).insights().clone());
-        let source = plan.insights.as_mut().unwrap();
+        let mut source = culprit_plans::insights::insight_set_in(admit_plan(&plan)).insights().clone();
         source.scan_context = Some(true);
         for item in &mut source.items {
             item.scan_context = Some(true);
             item.severity = culprit_core::Severity::Low;
             item.fix_sql = None;
         }
+        plan.edit_portable(|plan| {
+            plan.insights = Some(source);
+            Ok(())
+        })
+        .unwrap();
         for language in ["en", "fr", "de"] {
             culprit_core::i18n::scope(language, || {
                 let redacted = culprit_plans::redact_plan_in(admit_plan(&plan));
-                let insights = redacted.insights.unwrap();
+                let insights = redacted.insights.as_ref().unwrap();
                 assert_eq!(insights.scan_context, Some(true));
-                assert!(insights.note.unwrap().contains(&t!("core.redact.plan.scan_context")));
+                assert!(insights.note.as_deref().unwrap().contains(&t!("core.redact.plan.scan_context")));
                 for item in &insights.items {
                     assert_eq!(item.severity, culprit_core::Severity::Low);
                     assert!(item.fix_sql.is_none());

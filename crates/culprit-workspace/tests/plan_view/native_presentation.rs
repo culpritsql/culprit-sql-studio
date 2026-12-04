@@ -1,8 +1,8 @@
 use crate::plan_view::inputs::cheap_plan_runs;
 use culprit_core::engine_ids;
 use culprit_core::{
-    EngineId, NodeKind, Plan, PlanKind, PlanNode, PlanNodeFacts, Properties, QueryStat, Snapshot,
-    telemetry::MssqlIndexParentKind,
+    EngineId, NodeKind, Plan, PlanKind, PlanNode, PlanNodeFacts, PlanRelationKind, PlanRelationName, PortablePlan,
+    Properties, QueryStat, Snapshot, SqlIdent,
 };
 use culprit_plans::insights::*;
 
@@ -16,6 +16,7 @@ fn mark_selected_plan(plan: &mut Plan, snapshot: &Snapshot) {
 
 fn node(id: u32, op: &str, kind: NodeKind) -> PlanNode {
     PlanNode {
+        names: Default::default(),
         facts: Default::default(),
         id,
         op: op.into(),
@@ -42,7 +43,7 @@ fn node(id: u32, op: &str, kind: NodeKind) -> PlanNode {
 }
 
 fn plan(engine: EngineId, root: PlanNode) -> Plan {
-    let mut p = Plan {
+    let mut p = PortablePlan {
         facts: Default::default(),
         view: None,
         engine,
@@ -62,7 +63,15 @@ fn plan(engine: EngineId, root: PlanNode) -> Plan {
         n.subtree_cost
     }
     p.total_cost = sum(&mut p.root);
-    p
+    Plan::new(p).unwrap()
+}
+
+fn relation(schema: &str, name: &str) -> PlanRelationName {
+    PlanRelationName {
+        catalog: None,
+        schema: Some(SqlIdent::new(schema).unwrap()),
+        relation: SqlIdent::new(name).unwrap(),
+    }
 }
 
 fn filtered_scan(id: u32, op: &str, table: &str, predicate: &str) -> PlanNode {
@@ -81,6 +90,7 @@ fn timescale_chunk_advice_targets_the_hypertable_with_native_ddl() {
     let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
     let table = &mut snapshot.tables[0];
     let owner = table.qualified();
+    let parent = relation(&table.schema, &table.name);
     table.kind = Some("hypertable".into());
     table.storage = Some(culprit_core::TableStorage {
         hypertable: Some(culprit_core::signals::HypertableStorage {
@@ -97,6 +107,7 @@ fn timescale_chunk_advice_targets_the_hypertable_with_native_ddl() {
     });
     let mut scan = node(1, "Seq Scan", NodeKind::Scan);
     scan.object = Some("_timescaledb_internal._hyper_1_1_chunk".into());
+    scan.names.relation = Some(relation("_timescaledb_internal", "_hyper_1_1_chunk"));
     scan.predicate = Some("device_id = 42".into());
     scan.est_rows = 100.0;
     scan.act_rows = Some(100.0);
@@ -104,14 +115,18 @@ fn timescale_chunk_advice_targets_the_hypertable_with_native_ddl() {
     scan.rows_read = Some(100000.0);
     scan.self_cost = 100.0;
     let mut p = plan(engine_ids::POSTGRES, scan);
-    p.kind = PlanKind::Actual;
+    p.edit_portable(|plan_fields| {
+        plan_fields.kind = PlanKind::Actual;
+        Ok(())
+    })
+    .unwrap();
     mark_selected_plan(&mut p, &snapshot);
-    assert_eq!(p.root.facts().partition_parent.as_deref(), Some(owner.as_str()));
+    assert_eq!(p.root.names.partition_parent.as_ref(), Some(&parent));
     assert_eq!(p.root.facts().table_kind.as_deref(), Some("timescale-chunk"));
     let found = culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(
         crate::fixture_admission::admit_plan(&p),
     ));
-    let advice = found.iter().find(|i| i.rule == "scan-filter").expect("selective chunk scan is actionable");
+    let advice = found.iter().find(|i| i.rule.as_str() == "scan-filter").expect("selective chunk scan is actionable");
     let sql = advice.fix_sql.as_ref().expect("known chunk owner can be indexed");
     assert!(sql.contains("transaction_per_chunk") && !sql.contains("CONCURRENTLY"), "{sql}");
     assert!(!sql.contains("_timescaledb_internal"), "{sql}");
@@ -153,11 +168,18 @@ fn separately_opened_plans_receive_the_same_catalog_facts_as_snapshot_plans() {
             "nvarchar(64)".into();
         let mut root = node(400, "Index Scan", NodeKind::Scan);
         root.object = Some("shop.orders".into());
+        root.names.relation = Some(relation("shop", "orders"));
         root.index = Some(index_name.clone());
+        root.names.index = Some(SqlIdent::new(&index_name).unwrap());
         root.predicate = Some("CONVERT_IMPLICIT(nvarchar(64),[shop].[orders].[status],0)=[@p1]".into());
         root.facts_mut().possible_index_names = vec![index_name];
         let mut standalone = plan(engine.clone(), root);
-        standalone.statement = Some("SELECT status FROM shop.orders WHERE status = @p1".into());
+        standalone
+            .edit_portable(|plan_fields| {
+                plan_fields.statement = Some("SELECT status FROM shop.orders WHERE status = @p1".into());
+                Ok(())
+            })
+            .unwrap();
         let w = snapshot.workload.as_mut().unwrap();
         w.queries.truncate(1);
         w.queries[0].text = standalone.statement.clone().unwrap();
@@ -200,7 +222,7 @@ fn native_costs_remain_uncalibrated_while_logical_catalog_rows_explain_scans() {
             crate::fixture_admission::admit_plan(plan)
         ))
         .iter()
-        .any(|item| item.rule == "scan-filter" && item.nodes.contains(&scan.id))
+        .any(|item| item.rule.as_str() == "scan-filter" && item.nodes.contains(&scan.id))
     );
     assert!(!culprit_plans::insights::PlanInput::Resolved(crate::fixture_admission::admit_plan(plan)).states_shares());
 }
@@ -319,16 +341,28 @@ fn index_methods_require_one_catalog_identity_and_stale_marks_are_withdrawn() {
     let mut root = catalog_scan();
     root.op = "Bitmap Heap Scan".into();
     root.object = Some("public.events".into());
+    root.names.relation = Some(relation("public", "events"));
     let mut child = catalog_scan();
     child.op = "Bitmap Index Scan".into();
     child.kind = NodeKind::Seek;
     child.object = None;
     child.index = Some("same_name".into());
+    child.names.index = Some(SqlIdent::new("same_name").unwrap());
+    child.id = root.id + 1;
     root.children = vec![child];
-    s.workload.as_mut().unwrap().queries[0].plan.as_mut().unwrap().root = root;
+    s.workload.as_mut().unwrap().queries[0].plan.as_mut().unwrap().replace_tree(root, &Default::default()).unwrap();
     culprit_plans::insights::mark_snapshot_index_kinds(&mut s);
     assert!(s.queries()[0].plan.as_ref().unwrap().root.children[0].reads_brin());
-    s.workload.as_mut().unwrap().queries[0].plan.as_mut().unwrap().root.object = None;
+    s.workload.as_mut().unwrap().queries[0]
+        .plan
+        .as_mut()
+        .unwrap()
+        .edit_portable(|plan| {
+            plan.root.object = None;
+            plan.root.names.relation = None;
+            Ok(())
+        })
+        .unwrap();
     culprit_plans::insights::mark_snapshot_index_kinds(&mut s);
     let child = &s.queries()[0].plan.as_ref().unwrap().root.children[0];
     assert_eq!(child.facts().index_method, None);
@@ -349,7 +383,8 @@ fn candidate_index_columns_are_qualified_and_refresh_removes_obsolete_evidence()
     let mut other = index.clone();
     other.schema = "archive".into();
     other.columns = vec!["unrelated".into()];
-    let mut p = super::fixture_plan();
+    let fixture = super::fixture_plan();
+    let mut p = fixture.portable().clone();
     p.kind = PlanKind::Actual;
     p.facts = Default::default();
     p.props.clear();
@@ -359,10 +394,18 @@ fn candidate_index_columns_are_qualified_and_refresh_removes_obsolete_evidence()
     p.root.act_time_ms = Some(20.0);
     p.engine = engine_ids::MYSQL;
     p.root.object = Some("shop.orders".into());
+    p.root.names.relation = Some(relation("shop", "orders"));
     p.root.facts = PlanNodeFacts { possible_index_names: vec!["same_name".into()], ..Default::default() };
+    let mut p = Plan::new(p).unwrap();
     culprit_plans::insights::mark_possible_keys(&mut p, &[index.clone(), other.clone()]);
     assert_eq!(p.root.facts().possible_index_columns.as_ref().unwrap()[0].columns, vec!["wanted"]);
-    p.root.object = Some("orders".into());
+    p.edit_portable(|p| {
+        p.root.object = Some("orders".into());
+        p.root.names.relation =
+            Some(PlanRelationName { catalog: None, schema: None, relation: SqlIdent::new("orders")? });
+        Ok(())
+    })
+    .unwrap();
     culprit_plans::insights::mark_possible_keys(&mut p, &[index, other]);
     assert_eq!(p.root.facts().possible_index_columns, None);
     assert!(!p.root.props.contains_key("possible_keys_columns"));
@@ -371,7 +414,8 @@ fn candidate_index_columns_are_qualified_and_refresh_removes_obsolete_evidence()
 }
 
 fn catalog_scan() -> PlanNode {
-    let mut n = super::fixture_plan().root;
+    let mut n = super::fixture_plan().root.clone();
+    n.names = Default::default();
     n.kind = NodeKind::Scan;
     n.op = "Table Scan".into();
     n.object = Some("shop.orders".into());
@@ -390,12 +434,13 @@ fn catalog_scan() -> PlanNode {
 }
 
 fn share_plan(engine: EngineId, cost: f64) -> Plan {
-    let mut plan = culprit_plans::postgres::parse(
+    let parsed = culprit_plans::postgres::parse(
         r#"[{"Plan":{"Node Type":"Index Scan","Relation Name":"items","Plan Rows":1,"Total Cost":1}}]"#,
         PlanKind::Estimated,
         None,
     )
     .unwrap();
+    let mut plan = parsed.portable().clone();
     plan.engine = engine;
     plan.total_cost = cost;
     plan.root.subtree_cost = cost;
@@ -405,7 +450,7 @@ fn share_plan(engine: EngineId, cost: f64) -> Plan {
     plan.root.table_rows = None;
     plan.root.est_rows = 1.0;
     plan.root.est_executions = 1.0;
-    plan
+    Plan::new(plan).unwrap()
 }
 
 fn query() -> QueryStat {
@@ -493,14 +538,15 @@ fn current_catalog_enrichment_never_promotes_or_rewrites_original_native_parent_
     snapshot.tables[0].schema = "dbo".into();
     snapshot.tables[0].name = "Revenue".into();
     mark_selected_plan(&mut original, &snapshot);
-    assert_eq!(
-        original.root.facts().mssql_index_parent_kind,
-        None,
-        "a current table is not original native object-kind proof"
-    );
-    original.root.facts_mut().mssql_index_parent_kind = Some(MssqlIndexParentKind::IndexedView);
+    assert_eq!(original.root.facts().relation_kind, None, "a current table is not original native object-kind proof");
+    original
+        .edit_portable(|plan| {
+            plan.root.facts_mut().relation_kind = Some(PlanRelationKind::IndexedView);
+            Ok(())
+        })
+        .unwrap();
     mark_selected_plan(&mut original, &snapshot);
-    assert_eq!(original.root.facts().mssql_index_parent_kind, Some(MssqlIndexParentKind::IndexedView));
+    assert_eq!(original.root.facts().relation_kind, Some(PlanRelationKind::IndexedView));
     assert!(
         !culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(
             crate::fixture_admission::admit_plan(&original)

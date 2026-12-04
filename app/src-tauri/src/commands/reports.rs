@@ -17,7 +17,11 @@ fn for_ui(mut report: Report) -> Report {
             population_labels_for_ui(catalog);
         }
         for plan in workload.queries.iter_mut().filter_map(|q| q.plan.as_mut()) {
-            plan.raw = None;
+            plan.edit_portable(|plan| {
+                plan.raw = None;
+                Ok(())
+            })
+            .expect("clearing raw text preserves the plan shape");
         }
     }
     report
@@ -238,7 +242,11 @@ mod report_projection_tests {
         report.evidence.as_mut().unwrap().collected = Some(Box::new(collected));
         let provenance = serde_json::to_value(&report.provenance).unwrap();
         for plan in report.snapshot.workload.as_mut().unwrap().queries.iter_mut().filter_map(|q| q.plan.as_mut()) {
-            plan.raw = Some("PRIVATE_NATIVE_PLAN".into());
+            plan.edit_portable(|plan_fields| {
+                plan_fields.raw = Some("PRIVATE_NATIVE_PLAN".into());
+                Ok(())
+            })
+            .unwrap();
         }
         let started = std::time::Instant::now();
         let stored_bytes = serde_json::to_vec(&report).unwrap().len();

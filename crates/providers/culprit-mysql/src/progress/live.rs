@@ -91,7 +91,10 @@ pub(super) async fn plan<R: QueryRead>(
             return Ok(PlanEvidence { note: Some(plan_unavailable(&error.message)), ..Default::default() });
         }
     };
-    plan.raw = None;
+    plan.edit_portable(|plan| {
+        plan.raw = None;
+        Ok(())
+    })?;
     Ok(PlanEvidence { plan: Some(Box::new(plan)), note: None })
 }
 

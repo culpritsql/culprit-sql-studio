@@ -252,7 +252,7 @@ fn decode_stored(raw: &str) -> Result<Plan> {
         };
         Error::invalid(culprit_core::message!("provider.yugabyte.error.retained_plan_unreadable")).with_hint(hint)
     })?;
-    culprit_plans::yugabyte::redacted_constants(&mut plan);
+    culprit_plans::yugabyte::redacted_constants(&mut plan)?;
     Ok(plan)
 }
 

@@ -165,7 +165,11 @@ fn plan() -> culprit_core::Plan {
         &std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/plans/pg-analyze.txt")).unwrap(),
     )
     .unwrap();
-    plan.raw = None;
+    plan.edit_portable(|plan_fields| {
+        plan_fields.raw = None;
+        Ok(())
+    })
+    .unwrap();
     plan
 }
 

@@ -48,7 +48,16 @@ async fn retained_tvp_loop_preview_stays_unavailable_until_the_exact_bounded_nat
     assert_eq!(entry.identity, Some(CachedPlanIdentity::Mssql(retained(&records).context.identity.clone())));
     assert_eq!(entry.definition_version, definition(&records[0]).version);
     assert!(
-        entry.plan.as_ref().unwrap().insights.as_ref().unwrap().items.iter().any(|item| item.rule == "nested-loops")
+        entry
+            .plan
+            .as_ref()
+            .unwrap()
+            .insights
+            .as_ref()
+            .unwrap()
+            .items
+            .iter()
+            .any(|item| item.rule.as_str() == "nested-loops")
     );
 }
 
@@ -93,8 +102,9 @@ async fn archived_tvp_loop_cases_share_the_selected_native_parser_and_never_prom
         assert_eq!(entry.identity, Some(CachedPlanIdentity::Mssql(native.context.identity.clone())));
         assert_eq!(entry.definition_version, definition(&records[0]).version);
         assert_eq!(plan.kind, if case == TvpLoopCase::Estimated { PlanKind::Estimated } else { PlanKind::Actual });
-        let expected = expected.iter().find(|insight| insight.rule == "nested-loops");
-        let actual = plan.insights.as_ref().unwrap().items.iter().find(|insight| insight.rule == "nested-loops");
+        let expected = expected.iter().find(|insight| insight.rule.as_str() == "nested-loops");
+        let actual =
+            plan.insights.as_ref().unwrap().items.iter().find(|insight| insight.rule.as_str() == "nested-loops");
         assert_eq!(
             actual.is_some(),
             matches!(

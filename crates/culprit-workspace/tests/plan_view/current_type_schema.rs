@@ -35,7 +35,7 @@ fn current_type_context_has_its_own_clock_without_changing_native_plan_advice() 
         culprit_plans::insights::PlanInput::Resolved(crate::fixture_admission::admit_plan(&plan)),
     ))
     .unwrap();
-    plan.facts_mut().current_type_schema = Some(Box::new(schema()));
+    plan.set_current_type_schema(Some(Box::new(schema()))).unwrap();
     let view = plan_type_schema_in(admit_plan(&plan)).unwrap();
     assert_eq!(view.summary, t!("view.plan_type_schema.available", n = 1, count = "1", at = "2026-11-19T12:00:00Z"));
     assert_eq!(view.limitations, [t!("view.plan_type_schema.limit.current")]);
@@ -55,7 +55,7 @@ fn missing_and_invalid_type_context_cannot_produce_an_empty_success_panel() {
     assert!(plan_type_schema_in(admit_plan(&plan)).is_none());
     let mut invalid = schema();
     invalid.types.clear();
-    plan.facts_mut().current_type_schema = Some(Box::new(invalid));
+    assert!(plan.set_current_type_schema(Some(Box::new(invalid))).is_err());
     assert!(plan_type_schema_in(admit_plan(&plan)).is_none());
 }
 
@@ -68,15 +68,15 @@ fn unavailable_context_preserves_each_reason_without_retaining_partial_schema() 
         (MssqlCurrentTypeSchemaStatus::Oversized, t!("view.plan_type_schema.oversized")),
         (MssqlCurrentTypeSchemaStatus::Changed, t!("view.plan_type_schema.changed")),
     ] {
-        plan.facts_mut().current_type_schema =
-            Some(Box::new(MssqlCurrentTypeSchema::unavailable("2026-11-19T12:00:00Z".into(), status)));
+        plan.set_current_type_schema(Some(Box::new(MssqlCurrentTypeSchema::unavailable(
+            "2026-11-19T12:00:00Z".into(),
+            status,
+        ))))
+        .unwrap();
         assert_eq!(plan_type_schema_in(admit_plan(&plan)).unwrap().summary, expected);
         let mut invalid = schema();
         invalid.status = status;
-        plan.facts_mut().current_type_schema = Some(Box::new(invalid));
-        assert!(
-            plan_type_schema_in(admit_plan(&plan)).is_none(),
-            "partial context must not escape an unavailable status"
-        );
+        assert!(plan.set_current_type_schema(Some(Box::new(invalid))).is_err());
+        assert_eq!(plan_type_schema_in(admit_plan(&plan)).unwrap().summary, expected);
     }
 }

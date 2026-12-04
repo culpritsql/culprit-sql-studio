@@ -296,11 +296,16 @@ async fn agent_and_workspace_progress_share_discard_and_structural_refusal_order
     assert!(agent.current_work_report.is_none());
 
     ws.roster = Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap());
-    let mut excluded =
+    let excluded =
         crate::fixture_admission::parse_plan_fixture(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#)
             .unwrap();
-    excluded.engine = engine_ids::MYSQL;
-    excluded.raw = Some("unreadable excluded native text".into());
+    let mut excluded = crate::fixture_admission::plan_with_owner(&excluded, engine_ids::MYSQL);
+    excluded
+        .edit_portable(|plan| {
+            plan.raw = Some("unreadable excluded native text".into());
+            Ok(())
+        })
+        .unwrap();
     progress.plan = Some(excluded);
     *state.progress.lock().unwrap() = Some(progress.clone());
     let direct = ws.query_progress("pilot", "42", true).await.unwrap();
@@ -359,27 +364,17 @@ async fn progress_checks_a_kept_plan_before_presentation_or_optional_omission() 
             .unwrap();
 
     let mut foreign_child = plan.clone();
-    foreign_child.facts_mut().current_type_schema =
-        Some(Box::new(MssqlCurrentTypeSchema::unavailable(at.into(), MssqlCurrentTypeSchemaStatus::Restricted)));
-    let mut simple = plan.clone();
-    let leaf = simple.root.clone();
+    let schema = MssqlCurrentTypeSchema::unavailable(at.into(), MssqlCurrentTypeSchemaStatus::Restricted);
+    assert!(foreign_child.set_current_type_schema(Some(Box::new(schema))).is_err());
+    assert!(foreign_child.native().is_none());
+
+    use crate::fixture_admission::{plan_with_owner, unary_plan_fields};
     let nominal_depth = usize::from(culprit_core::MAX_OWNER_DEPTH - 2);
     // The full walk must also visit the last operator's kind and facts.
-    for _ in 1..nominal_depth - 1 {
-        simple.root = culprit_core::PlanNode { children: vec![simple.root], ..leaf.clone() };
-    }
-    assert_eq!(simple.depth(), nominal_depth - 1);
-    let mut at_nominal_limit = simple.clone();
-    at_nominal_limit.root = culprit_core::PlanNode { children: vec![at_nominal_limit.root], ..leaf.clone() };
-    assert_eq!(at_nominal_limit.depth(), nominal_depth);
-    let mut deep = at_nominal_limit.clone();
-    deep.engine = engine_ids::MYSQL;
-    deep.root = culprit_core::PlanNode { children: vec![deep.root], ..leaf };
-    assert_eq!(deep.depth(), nominal_depth + 1);
-    let mut deep_foreign = deep.clone();
-    deep_foreign.facts_mut().current_type_schema = foreign_child.facts().current_type_schema.clone();
-    let mut shallow_foreign = plan.clone();
-    shallow_foreign.engine = engine_ids::MYSQL;
+    let simple = Plan::new(unary_plan_fields(&plan, nominal_depth - 1)).unwrap();
+    let at_nominal_limit = Plan::new(unary_plan_fields(&plan, nominal_depth)).unwrap();
+    let shallow_foreign = plan_with_owner(&plan, engine_ids::MYSQL);
+    let deep = Plan::new(unary_plan_fields(&shallow_foreign, nominal_depth + 1)).unwrap();
     for roster in [
         culprit_portable_roster::builtin_roster(),
         culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap(),
@@ -400,12 +395,9 @@ async fn progress_checks_a_kept_plan_before_presentation_or_optional_omission() 
         assert_eq!(reply.plan.is_some(), admits_optional);
         assert_eq!(PLAN_PRESENTATIONS.with(std::cell::Cell::get), usize::from(admits_optional));
 
-        for (invalid, expected) in [
-            (&foreign_child, Error::from(EngineRefusal::InvalidSource)),
-            (&at_nominal_limit, Error::from(EngineRefusal::DepthLimit)),
-            (&deep, culprit_core::plan::too_deep()),
-            (&deep_foreign, culprit_core::plan::too_deep()),
-        ] {
+        for (invalid, expected) in
+            [(&at_nominal_limit, Error::from(EngineRefusal::DepthLimit)), (&deep, culprit_core::plan::too_deep())]
+        {
             progress.plan = Some(invalid.clone());
             *state.progress.lock().unwrap() = Some(progress.clone());
             PLAN_PRESENTATIONS.with(|count| count.set(0));
@@ -415,7 +407,7 @@ async fn progress_checks_a_kept_plan_before_presentation_or_optional_omission() 
         }
 
         // A conflicting session context must never hide an over-deep plan.
-        progress.plan = Some(deep_foreign.clone());
+        progress.plan = Some(deep.clone());
         progress.session_context = Some(Box::new(culprit_core::SessionProgressContext {
             source: "fixture".into(),
             context: NativeReadContext {
@@ -505,7 +497,7 @@ async fn bound_progress_refuses_a_foreign_owner_at_final_publication() {
     let mut progress =
         culprit_core::QueryProgress::unobserved("42", engine_ids::POSTGRES, "2026-01-01T12:00:01Z".into());
     progress.running = Some(true);
-    let mut plan =
+    let plan =
         crate::fixture_admission::parse_plan_fixture(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#)
             .unwrap();
     progress.plan = Some(plan.clone());
@@ -513,7 +505,7 @@ async fn bound_progress_refuses_a_foreign_owner_at_final_publication() {
     let agent = ws.agent_read("pilot").unwrap();
     assert!(agent.query_progress("42").await.unwrap().plan.unwrap().view.is_some());
 
-    plan.engine = engine_ids::MYSQL;
+    let plan = crate::fixture_admission::plan_with_owner(&plan, engine_ids::MYSQL);
     REPLACE_PRESENTED_PLAN.with(|replacement| assert!(replacement.replace(Some(plan)).is_none()));
     let expected = Error::from(ws.roster.resolve(&engine_ids::MYSQL).unwrap_err());
     let reply = agent.query_progress("42").await.unwrap_err();
@@ -522,33 +514,16 @@ async fn bound_progress_refuses_a_foreign_owner_at_final_publication() {
     REPLACE_PRESENTED_PLAN.with(|replacement| assert!(replacement.borrow().is_none()));
 }
 
-#[tokio::test]
-async fn bound_progress_refuses_a_mismatched_native_plan_at_final_publication() {
-    let state = Arc::new(State::default());
-    let home = tempfile::tempdir().unwrap();
-    let mut ws = saved(home.path(), &state);
+#[test]
+fn a_mismatched_native_plan_cannot_be_constructed_for_publication() {
     let at = "2026-01-01T12:00:01Z";
-    let mut progress = culprit_core::QueryProgress::unobserved("42", engine_ids::POSTGRES, at.into());
-    progress.running = Some(true);
     let mut plan =
         crate::fixture_admission::parse_plan_fixture(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#)
             .unwrap();
-    progress.plan = Some(plan.clone());
-    *state.progress.lock().unwrap() = Some(progress);
-    plan.facts_mut().current_type_schema =
-        Some(Box::new(MssqlCurrentTypeSchema::unavailable(at.into(), MssqlCurrentTypeSchemaStatus::Restricted)));
-    let expected = serde_json::to_value(Error::from(culprit_core::EngineRefusal::InvalidSource)).unwrap();
-    for roster in [
-        culprit_portable_roster::builtin_roster(),
-        culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap(),
-    ] {
-        ws.roster = Arc::new(roster);
-        REPLACE_PRESENTED_PLAN.with(|replacement| assert!(replacement.replace(Some(plan.clone())).is_none()));
-        let reply = ws.agent_read("pilot").unwrap().query_progress("42").await.unwrap_err();
-        assert_eq!(serde_json::to_value(reply).unwrap(), expected);
-        REPLACE_PRESENTED_PLAN.with(|replacement| assert!(replacement.borrow().is_none()));
-    }
-    assert_eq!(state.factories.load(Ordering::SeqCst), 2);
+    let schema = MssqlCurrentTypeSchema::unavailable(at.into(), MssqlCurrentTypeSchemaStatus::Restricted);
+    let before = serde_json::to_value(&plan).unwrap();
+    assert!(plan.set_current_type_schema(Some(Box::new(schema))).is_err());
+    assert_eq!(serde_json::to_value(&plan).unwrap(), before);
 }
 
 #[tokio::test]

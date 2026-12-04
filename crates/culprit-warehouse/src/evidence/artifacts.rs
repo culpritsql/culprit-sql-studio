@@ -357,7 +357,10 @@ impl ArtifactProjection {
 fn parsed_plan(text: &str, owner: ResolvedEngine, roster: &Roster) -> Result<(Option<Box<Plan>>, Vec<String>)> {
     Ok(match PlanRoster::new(roster, BUILTIN_PLAN_FORMATS).parse_retained(text, owner, |_, _| {}) {
         Ok(mut plan) => {
-            plan.raw = None;
+            plan.edit_portable(|plan| {
+                plan.raw = None;
+                Ok(())
+            })?;
             plan.facts_mut().constants_redacted = true;
             (Some(Box::new(plan)), vec![])
         }

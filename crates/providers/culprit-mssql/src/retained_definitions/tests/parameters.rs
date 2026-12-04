@@ -65,11 +65,16 @@ fn original_scalar_facts_and_node_access_are_identical_interactive_and_offline_w
     let insights = culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(
         culprit_core::engines::PlanView::resolve(&offline, &roster).unwrap(),
     ));
-    let context = insights.iter().find(|insight| insight.rule == "parameter-context").unwrap();
+    let context = insights.iter().find(|insight| insight.rule.as_str() == "parameter-context").unwrap();
     assert_eq!(context.nodes, vec![7]);
     assert_eq!(context.impact, 0.0);
     assert!(context.fix_sql.is_none());
-    assert!(insights.iter().filter(|insight| insight.rule == "misestimate").all(|insight| insight.fix_sql.is_none()));
+    assert!(
+        insights
+            .iter()
+            .filter(|insight| insight.rule.as_str() == "misestimate")
+            .all(|insight| insight.fix_sql.is_none())
+    );
     let encoded = serde_json::to_string(&definition).unwrap();
     assert!(!encoded.contains("private-compiled-canary") && !encoded.contains("private-runtime-canary"));
 }
@@ -101,7 +106,7 @@ fn missing_or_different_original_statement_never_gets_scalar_proof_from_a_matchi
                 culprit_core::engines::PlanView::resolve(&offline, &roster).unwrap()
             ))
             .iter()
-            .all(|insight| insight.rule != "parameter-context")
+            .all(|insight| insight.rule.as_str() != "parameter-context")
         );
     }
 }

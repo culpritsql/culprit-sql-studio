@@ -148,8 +148,14 @@ async fn original_local_forcing_and_scalar_work_replay_as_independent_context_af
     #[cfg(feature = "mssql")]
     {
         let plan = plan.report.entries[0].plan.as_ref().unwrap();
-        let parameter =
-            plan.insights.as_ref().unwrap().items.iter().find(|insight| insight.rule == "parameter-context").unwrap();
+        let parameter = plan
+            .insights
+            .as_ref()
+            .unwrap()
+            .items
+            .iter()
+            .find(|insight| insight.rule.as_str() == "parameter-context")
+            .unwrap();
         assert_eq!(parameter.severity, culprit_core::Severity::Low);
         assert_eq!(parameter.impact, 0.0);
         assert!(parameter.fix_sql.is_none());

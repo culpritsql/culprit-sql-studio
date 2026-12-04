@@ -224,8 +224,11 @@ impl SqlExecutor {
                 culprit_plans::postgres::parse(&json, PlanKind::Generic, Some(statement))?
             };
             if !virtual_names.is_empty() {
-                plan.facts_mut().virtual_indexes = virtual_names.clone();
-                plan.props.insert("VirtualIndexes".into(), virtual_names.join(", "));
+                plan.edit_portable(|plan| {
+                    plan.facts.virtual_indexes = virtual_names.clone();
+                    plan.props.insert("VirtualIndexes".into(), virtual_names.join(", "));
+                    Ok(())
+                })?;
             }
             Ok(plan)
         }

@@ -167,7 +167,7 @@ impl Out {
                 text,
                 "\n{badge}  {}  {}",
                 self.paint(BOLD, &i.title),
-                self.paint(DIM, &format!("· {share}{} · {operator}", i.rule))
+                self.paint(DIM, &format!("· {share}{} · {operator}", i.rule.as_str()))
             );
             let _ = writeln!(text, "        {}", i.detail);
             let _ = writeln!(text, "        {} {}", self.paint(BOLD, &t!("cli.fix")), i.fix);

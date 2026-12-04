@@ -41,7 +41,7 @@ fn original_native_inner_hash_build_binds_full_tvp_consumption_without_conflatin
         culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap(),
     ))
     .into_iter()
-    .find(|insight| insight.nodes == vec![1] && insight.rule == "misestimate")
+    .find(|insight| insight.nodes == vec![1] && insight.rule.as_str() == "misestimate")
     .unwrap();
     assert!(concern.detail.contains(&input_counts()));
     assert!(concern.detail.contains(&culprit_core::t!("insight.relational_input.root_output", actual = "100")));

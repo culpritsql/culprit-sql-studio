@@ -235,7 +235,11 @@ fn report_with_planted_values() -> Report {
     for q in &mut w.queries {
         q.text = format!("{} /* x */ AND note = N'PLANTED-1'", q.text);
         if let Some(plan) = &mut q.plan {
-            plan.root.predicate = Some("[shop].[t].[c]=N'PLANTED-2' AND [d]=N'a`b'".into());
+            plan.edit_portable(|plan_fields| {
+                plan_fields.root.predicate = Some("[shop].[t].[c]=N'PLANTED-2' AND [d]=N'a`b'".into());
+                Ok(())
+            })
+            .unwrap();
         }
         for p in &mut q.plans {
             p.compiled = Some("@p0 = N'x`y''z', @p1 = N'PLANTED-3', @p2 = (424242)".into());

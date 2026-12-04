@@ -25,7 +25,11 @@ pub fn samples() -> Vec<PlanSample> {
                 let mut plan = plans
                     .parse(&text, None, |_, _| {})
                     .unwrap_or_else(|error| panic!("{file}: {}", error.into_error().message));
-                plan.raw = None;
+                plan.edit_portable(|plan| {
+                    plan.raw = None;
+                    Ok(())
+                })
+                .unwrap();
                 plan
             }),
         })

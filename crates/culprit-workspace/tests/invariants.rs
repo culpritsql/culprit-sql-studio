@@ -1480,8 +1480,8 @@ fn plan_rule_holds(name: &str, report: &Report) -> usize {
             let may = culprit_plans::insights::PlanInput::Resolved(crate::fixture_admission::admit_plan(plan))
                 .states_shares()
                 && !i.nodes.iter().any(|id| guessed.contains(id));
-            assert!(!says || may, "{name} {}: insight {} states a share it can't: {}", q.id, i.rule, i.detail);
-            assert!(view.insights[index].share.is_none() || may, "{name} {} {}", q.id, i.rule);
+            assert!(!says || may, "{name} {}: insight {} states a share it can't: {}", q.id, i.rule.as_str(), i.detail);
+            assert!(view.insights[index].share.is_none() || may, "{name} {} {}", q.id, i.rule.as_str());
         }
         if let Some(note) = crate::plan_view::inputs::with_plan(plan, Some(q), culprit_plans::export::shares_note_in)
             && note.contains("is cheap")
@@ -1658,7 +1658,7 @@ fn every_plan_index_request_is_a_finding_for_its_table_and_key() {
                 .insights
                 .iter()
                 .flat_map(|i| &i.items)
-                .any(|i| i.rule == "missing-index-hint" && i.severity != culprit_core::Severity::Low);
+                .any(|i| i.rule.as_str() == "missing-index-hint" && i.severity != culprit_core::Severity::Low);
             if !weighed || q.total_time_ms / total < 0.02 || culprit_core::sql::is_session_statement(&q.text) {
                 continue;
             }
@@ -1670,13 +1670,19 @@ fn every_plan_index_request_is_a_finding_for_its_table_and_key() {
                 let covered = report.findings.iter().any(|f| {
                     let keys = f.id.rsplit_once('(').map(|(_, k)| k.trim_end_matches(')').to_ascii_lowercase());
                     let first = keys.as_deref().and_then(|k| k.split(',').next()).map(str::trim).map(str::to_string);
-                    let same_table = leaf(&f.subject.name) == leaf(&hint.table);
+                    let same_table =
+                        hint.target.as_ref().is_some_and(|target| leaf(&f.subject.name) == target.relation.as_str());
                     (matches!(f.check.as_str(), "missing-index" | "filtered-scan") && same_table && first == lead)
                         || (f.id.starts_with("plan-insights:missing-index-hint:")
                             && same_table
                             && f.queries.iter().any(|r| r.id == q.id))
                 });
-                assert!(covered, "{name} {}: the plan asks for an index on {} that no finding shows", q.id, hint.table);
+                assert!(
+                    covered,
+                    "{name} {}: the plan asks for an index on {} that no finding shows",
+                    q.id,
+                    hint.target.as_ref().map(|target| target.relation.as_str()).unwrap_or_default()
+                );
             }
         }
     }
@@ -1907,7 +1913,7 @@ fn parallelism_notes_agree_with_the_cost_threshold_advice() {
                 crate::fixture_admission::admit_plan(plan),
             ))
             .into_iter()
-            .any(|i| i.rule == "parallelism-blocked");
+            .any(|i| i.rule.as_str() == "parallelism-blocked");
             assert!(
                 !blocked || plan.total_cost >= 50.0,
                 "{name}: query {}'s plan, costed {:.0}, is told to go parallel beside the advice to raise the threshold to 50",
@@ -2144,7 +2150,9 @@ fn every_covered_plan_insight_on_a_heavy_query_has_a_report_finding() {
                 assert!(
                     has_finding,
                     "{name}: query {} has covered plan insight {} ({:?}) but no report finding references it",
-                    q.id, insight.rule, insight.severity
+                    q.id,
+                    insight.rule.as_str(),
+                    insight.severity
                 );
             }
         }
@@ -2327,10 +2335,14 @@ fn adversarial_and_nan_mutated_snapshots_never_panic_or_emit_nan() {
                 q.mean_time_ms = f64::INFINITY;
                 q.text = "SELECT * FROM \"🔥_orders\" WHERE LOWER(🔥_col) = 'a''b' AND name LIKE '%🔥%'".into();
                 if let Some(p) = q.plan.as_mut() {
-                    p.total_cost = f64::NAN;
-                    p.root.est_rows = f64::NAN;
-                    p.root.act_rows = Some(f64::INFINITY);
-                    p.root.predicate = Some("LOWER(🔥_col) = $1 AND name LIKE '%🔥%'".into());
+                    p.edit_portable(|plan_fields| {
+                        plan_fields.total_cost = f64::NAN;
+                        plan_fields.root.est_rows = f64::NAN;
+                        plan_fields.root.act_rows = Some(f64::INFINITY);
+                        plan_fields.root.predicate = Some("LOWER(🔥_col) = $1 AND name LIKE '%🔥%'".into());
+                        Ok(())
+                    })
+                    .unwrap();
                 }
             }
         }

@@ -188,7 +188,7 @@ fn cached_module_classification_does_not_manufacture_actual_rows_or_a_tvp_proble
             culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap()
         ))
         .iter()
-        .any(|insight| insight.rule == "misestimate")
+        .any(|insight| insight.rule.as_str() == "misestimate")
     );
     let mut foreign = definition;
     foreign.module_parameters.as_mut().unwrap().sql_handle = "0x0506".into();

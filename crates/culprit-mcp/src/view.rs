@@ -493,7 +493,7 @@ fn plan_value(view: PlanView<'_>, found: &culprit_core::PlanInsights) -> Value {
         "current_type_schema": type_schema::value(view),
         "warnings": warnings(plan),
         "index_hints": plan.index_hints.iter().map(|h| json!({
-            "table": h.table,
+            "target": h.target,
             "equality": h.equality,
             "inequality": h.inequality,
             "include": h.include,

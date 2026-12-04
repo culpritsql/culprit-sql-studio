@@ -101,7 +101,11 @@ pub(super) fn present_in(
         let view = PlanView::open(plan, policy)?;
         #[cfg(test)]
         PLAN_PRESENTATIONS.with(|count| count.set(count.get() + 1));
-        plan.view = Some(culprit_plans::view::present_progress_plan_in(view));
+        let presented = culprit_plans::view::present_progress_plan_in(view);
+        plan.edit_portable(|plan| {
+            plan.view = Some(presented);
+            Ok(())
+        })?;
     }
     Ok(progress)
 }

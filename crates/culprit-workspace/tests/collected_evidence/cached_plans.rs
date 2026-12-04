@@ -73,7 +73,7 @@ async fn archived_cached_plan_uses_original_module_kind_without_manufacturing_ru
     assert!(plan.raw.is_none() && plan.statement.is_none());
     assert!(entry.limitations.iter().any(|limit| limit.reason == CachedPlanLimit::MissingActualMeasurements));
     assert!(entry.limitations.iter().any(|limit| limit.reason == CachedPlanLimit::MissingCurrentPrerequisites));
-    assert!(!plan.insights.as_ref().unwrap().items.iter().any(|insight| insight.rule == "misestimate"));
+    assert!(!plan.insights.as_ref().unwrap().items.iter().any(|insight| insight.rule.as_str() == "misestimate"));
     let report = serde_json::to_string(&result.report).unwrap();
     assert!(!report.contains("<ShowPlanXML") && !report.contains("SELECT value FROM"));
     assert!(!report.contains("9264"));
@@ -162,18 +162,19 @@ async fn explicit_hydration_restores_large_native_plans_and_original_tvp_context
                 cartesian
             );
             if cartesian {
-                let expected = direct_insights.iter().find(|insight| insight.rule == "no-join-predicate").unwrap();
-                let observed = insights.iter().find(|insight| insight.rule == "no-join-predicate").unwrap();
+                let expected =
+                    direct_insights.iter().find(|insight| insight.rule.as_str() == "no-join-predicate").unwrap();
+                let observed = insights.iter().find(|insight| insight.rule.as_str() == "no-join-predicate").unwrap();
                 assert_eq!(observed.nodes, expected.nodes);
                 assert_eq!(observed.detail, expected.detail);
             } else {
-                assert!(!insights.iter().any(|insight| insight.rule == "no-join-predicate"));
+                assert!(!insights.iter().any(|insight| insight.rule.as_str() == "no-join-predicate"));
             }
             assert_eq!(
                 entry.limitations.iter().any(|limit| limit.reason == CachedPlanLimit::UnknownRelationalInput),
                 expected_kind == RelationalInputKind::Unknown
             );
-            assert!(!insights.iter().any(|insight| insight.rule == "misestimate"));
+            assert!(!insights.iter().any(|insight| insight.rule.as_str() == "misestimate"));
             assert!(insights.iter().all(|insight| insight.fix_sql.is_none()));
             assert!(entry.limitations.iter().any(|limit| limit.reason == CachedPlanLimit::MissingActualMeasurements));
             assert!(entry.limitations.iter().any(|limit| limit.reason == CachedPlanLimit::MissingCurrentPrerequisites));
@@ -247,8 +248,8 @@ async fn redacted_join_namespaces_cannot_be_reconstructed_from_an_authenticated_
         assert!(entry.limitations.iter().any(|limit| limit.reason == CachedPlanLimit::UnknownRelationalInput));
         assert!(plan.root.warnings.contains(&culprit_core::PlanWarning::NoJoinPredicate));
         let insights = &plan.insights.as_ref().unwrap().items;
-        assert!(insights.iter().any(|insight| insight.rule == "no-join-predicate"));
-        assert!(!insights.iter().any(|insight| insight.rule == "misestimate"));
+        assert!(insights.iter().any(|insight| insight.rule.as_str() == "no-join-predicate"));
+        assert!(!insights.iter().any(|insight| insight.rule.as_str() == "misestimate"));
         assert!(plan.nodes().iter().all(|node| node.act_rows.is_none() && node.act_executions.is_none()));
         assert!(plan.raw.is_none() && plan.statement.is_none());
         let original = ExportedRecord::new(&source, capture.capture(), records[1].clone()).unwrap();
@@ -341,7 +342,7 @@ fn assert_join_proof_explanation(plan: &culprit_core::Plan, entry: &culprit_core
     assert!(!entry.limitations.iter().any(|limit| limit.reason == CachedPlanLimit::UnknownRelationalInput));
     assert!(plan.root.warnings.contains(&culprit_core::PlanWarning::NoJoinPredicate));
     let insights = &plan.insights.as_ref().unwrap().items;
-    assert!(insights.iter().any(|insight| insight.rule == "no-join-predicate"));
+    assert!(insights.iter().any(|insight| insight.rule.as_str() == "no-join-predicate"));
     let completion =
         culprit_core::t!("insight.relational_input.completed_input_counts", estimated = "100", actual = "20K");
     assert!(insights.iter().all(|insight| !insight.detail.contains(&completion) && insight.fix_sql.is_none()));
@@ -400,7 +401,12 @@ async fn omitted_proof_stays_unknown_while_a_false_self_consistent_node_proof_is
                 );
                 assert!(entry.limitations.iter().any(|limit| limit.reason == CachedPlanLimit::UnknownRelationalInput));
                 assert!(
-                    plan.insights.as_ref().unwrap().items.iter().any(|insight| insight.rule == "no-join-predicate")
+                    plan.insights
+                        .as_ref()
+                        .unwrap()
+                        .items
+                        .iter()
+                        .any(|insight| insight.rule.as_str() == "no-join-predicate")
                 );
             }
         }
@@ -807,7 +813,7 @@ async fn missing_current_metadata_withholds_optimizer_requested_index_sql_withou
     let result = collected_resources::cached_plans(&capture).unwrap();
     let entry = result.report.entries.iter().find(|entry| entry.definition_key == key).unwrap();
     let insights = &entry.plan.as_ref().unwrap().insights.as_ref().unwrap().items;
-    assert!(insights.iter().any(|insight| insight.rule == "missing-index-hint"));
+    assert!(insights.iter().any(|insight| insight.rule.as_str() == "missing-index-hint"));
     assert!(insights.iter().all(|insight| insight.fix_sql.is_none()));
     assert!(insights.iter().any(|insight| !insight.fix.is_empty()));
     assert!(entry.limitations.iter().any(|limit| limit.reason == CachedPlanLimit::MissingCurrentPrerequisites));

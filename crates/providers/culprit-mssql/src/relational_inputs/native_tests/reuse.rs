@@ -165,7 +165,7 @@ async fn compare_grant_after_fresh_compilation(fixture: &OwnedSourceFixture, dat
         culprit_core::engines::PlanView::resolve(&reused.plan, &roster).unwrap(),
     ))
     .into_iter()
-    .find(|insight| insight.rule == "memory-grant")
+    .find(|insight| insight.rule.as_str() == "memory-grant")
     .expect("the controlled large-to-small reuse must actually retain an oversized native grant");
     assert!(insight.nodes.contains(&input(&reused.plan).id));
     assert!(insight.fix_sql.is_none());
@@ -187,7 +187,7 @@ async fn compare_grant_after_fresh_compilation(fixture: &OwnedSourceFixture, dat
             culprit_core::engines::PlanView::resolve(&fresh.plan, &roster).unwrap()
         ))
         .iter()
-        .any(|insight| insight.rule == "memory-grant")
+        .any(|insight| insight.rule.as_str() == "memory-grant")
     );
     eprintln!(
         "owned TVP large-to-small/fresh compile: same1-row input; granted KiB {before}->{after}; native identities changed"
@@ -222,7 +222,7 @@ async fn compare_equal_input_different_distribution(fixture: &OwnedSourceFixture
         culprit_core::engines::PlanView::resolve(&after.plan, &roster).unwrap(),
     ));
     let concern =
-        insights.iter().find(|insight| insight.rule == "misestimate").expect("native selectivity discrepancy");
+        insights.iter().find(|insight| insight.rule.as_str() == "misestimate").expect("native selectivity discrepancy");
     assert!(concern.detail.contains(&culprit_core::t!("insight.relational_input.selectivity")));
     assert!(!concern.detail.contains(&culprit_core::t!("insight.relational_input.completed_input_volume")));
     assert!(concern.fix_sql.is_none());
@@ -302,7 +302,7 @@ async fn compare_wrapped_loop_after_fresh_compilation(fixture: &OwnedSourceFixtu
         culprit_core::engines::PlanView::resolve(&reused.plan, &roster).unwrap(),
     ))
     .into_iter()
-    .find(|insight| insight.rule == "nested-loops")
+    .find(|insight| insight.rule.as_str() == "nested-loops")
     .expect("the actual wrapped TVP must retain actionable measured repeated-work advice");
     assert!(concern.nodes.contains(&tvp.id));
     assert!(concern.fix_sql.is_none());
@@ -322,7 +322,7 @@ async fn compare_wrapped_loop_after_fresh_compilation(fixture: &OwnedSourceFixtu
             culprit_core::engines::PlanView::resolve(&fresh.plan, &roster).unwrap()
         ))
         .iter()
-        .any(|insight| insight.rule == "nested-loops"
+        .any(|insight| insight.rule.as_str() == "nested-loops"
             && insight.fix == culprit_core::t!("insight.misestimate.fix.tvp", table = "@Rows"))
     );
     eprintln!(

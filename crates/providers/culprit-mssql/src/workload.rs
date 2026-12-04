@@ -805,7 +805,10 @@ pub(crate) async fn from_plan_cache(
                         },
                     ) {
                         Ok(mut p) => {
-                            p.facts_mut().current_type_schema = detail.current_type_schema.clone().map(Box::new);
+                            if p.set_current_type_schema(detail.current_type_schema.clone().map(Box::new)).is_err() {
+                                plan_errors += 1;
+                                return None;
+                            }
                             plans_parsed += 1;
                             Some(p)
                         }

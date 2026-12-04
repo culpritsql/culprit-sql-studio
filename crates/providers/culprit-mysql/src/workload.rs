@@ -458,16 +458,23 @@ async fn attach_plans(
                     // empty diagram would read as "this query does nothing"; say why instead.
                     Ok(plan) if plan.root.children.is_empty() => outcome.empty += 1,
                     Ok(mut plan) => {
-                        if let Some(version) = connector.version() {
-                            plan.facts_mut().server_version = Some(version.to_string());
-                            plan.props.insert("server_version".into(), version.to_string());
+                        let annotated = plan.edit_portable(|plan| {
+                            if let Some(version) = connector.version() {
+                                plan.facts.server_version = Some(version.to_string());
+                                plan.props.insert("server_version".into(), version.to_string());
+                            }
+                            // The same JSON can come from either flavor. Keep its source on the plan.
+                            if connector.flavor() == Flavor::Mariadb {
+                                plan.facts.flavor = Some("MariaDB".into());
+                                plan.props.insert("flavor".into(), "MariaDB".into());
+                            }
+                            plan.facts.sample_source = Some(digest.sample_from);
+                            Ok(())
+                        });
+                        if annotated.is_err() {
+                            outcome.failed += 1;
+                            continue;
                         }
-                        // A simple MariaDB plan reads like MySQL's JSON; say which server made it so notes name it.
-                        if connector.flavor() == Flavor::Mariadb {
-                            plan.facts_mut().flavor = Some("MariaDB".into());
-                            plan.props.insert("flavor".into(), "MariaDB".into());
-                        }
-                        plan.facts.sample_source = Some(digest.sample_from);
                         plan.render_recorded_messages();
                         digest.stat.plan = Some(plan);
                         outcome.planned += 1;
@@ -503,15 +510,18 @@ fn sample_plan(
 ) -> Result<Plan> {
     let plan = culprit_plans::mysql::parse_in(json, PlanKind::Estimated, Some(sample), Some(database), policy)?;
     let mut clean = culprit_plans::redact_plan_in(culprit_core::engines::PlanView::open(&plan, policy)?);
-    clean.raw = plan.raw.as_deref().map(|raw| culprit_core::redact::redact_native_in(raw, policy).into());
-    clean.statement = Some(digest_text.to_string());
-    if culprit_core::sql::has_limit_for_grammar(digest_text, policy.grammar())
-        && culprit_core::sql::limit_count_for_grammar(digest_text, policy.grammar()).is_none()
-        && let Some(rows) = culprit_core::sql::limit_count_for_grammar(sample, policy.grammar())
-    {
-        clean.facts_mut().sample_limit_rows = culprit_core::plan_facts::nonnegative(rows);
-        clean.props.insert(culprit_plans::insights::LIMIT_ROWS.into(), rows.to_string());
-    }
+    clean.edit_portable(|clean| {
+        clean.raw = plan.raw.as_deref().map(|raw| culprit_core::redact::redact_native_in(raw, policy).into());
+        clean.statement = Some(digest_text.to_string());
+        if culprit_core::sql::has_limit_for_grammar(digest_text, policy.grammar())
+            && culprit_core::sql::limit_count_for_grammar(digest_text, policy.grammar()).is_none()
+            && let Some(rows) = culprit_core::sql::limit_count_for_grammar(sample, policy.grammar())
+        {
+            clean.facts.sample_limit_rows = culprit_core::plan_facts::nonnegative(rows);
+            clean.props.insert(culprit_plans::insights::LIMIT_ROWS.into(), rows.to_string());
+        }
+        Ok(())
+    })?;
     Ok(clean)
 }
 

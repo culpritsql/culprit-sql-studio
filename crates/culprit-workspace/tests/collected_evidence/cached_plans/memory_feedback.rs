@@ -87,9 +87,14 @@ async fn native_feedback_states_and_exact_prior_grant_replay_through_the_same_se
             result.context.read_gaps.is_empty(),
             "native partial visibility is independent from warehouse completeness"
         );
-        let expected = direct_insights.iter().find(|insight| insight.rule == "memory-grant-feedback");
-        let observed =
-            plan.insights.as_ref().unwrap().items.iter().find(|insight| insight.rule == "memory-grant-feedback");
+        let expected = direct_insights.iter().find(|insight| insight.rule.as_str() == "memory-grant-feedback");
+        let observed = plan
+            .insights
+            .as_ref()
+            .unwrap()
+            .items
+            .iter()
+            .find(|insight| insight.rule.as_str() == "memory-grant-feedback");
         assert_eq!(
             observed.is_some(),
             matches!(case, MemoryFeedbackCase::DisabledUnstable | MemoryFeedbackCase::LargePreviousGrant),

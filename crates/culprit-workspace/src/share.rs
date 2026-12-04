@@ -532,9 +532,13 @@ fn selected_comparison_plan<'a>(row: &'a culprit_core::model::QueryStat, plan_id
 fn same_comparison_body(a: &Plan, b: &Plan) -> bool {
     fn original(plan: &Plan) -> Option<serde_json::Value> {
         let mut plan = plan.clone();
-        plan.raw = None;
-        plan.view = None;
-        plan.insights = None;
+        plan.edit_portable(|plan| {
+            plan.raw = None;
+            plan.view = None;
+            plan.insights = None;
+            Ok(())
+        })
+        .ok()?;
         plan.clear_recorded_text();
         serde_json::to_value(plan).ok()
     }
@@ -656,7 +660,12 @@ mod context_tests {
             crate::reports::save(&workspace.paths().reports_dir(&source.connection), &report).unwrap();
 
             let mut unrelated = before.clone();
-            unrelated.total_cost += 1.0;
+            unrelated
+                .edit_portable(|plan_fields| {
+                    plan_fields.total_cost += 1.0;
+                    Ok(())
+                })
+                .unwrap();
             let bad_before = workspace.plan_view(&unrelated).unwrap();
             let valid = workspace.plan_view(&before).unwrap();
             assert!(workspace.diff_plans_in(bad_before, "Before", valid, "After", [Some(&source), None]).is_err());
@@ -665,12 +674,16 @@ mod context_tests {
             let acquired = required_comparison_plan(&snapshot, &source).unwrap();
             // The report writer omits the derived plan view. Every retained field is still present.
             let mut retained = before.clone();
-            retained.view = None;
+            retained
+                .edit_portable(|plan_fields| {
+                    plan_fields.view = None;
+                    Ok(())
+                })
+                .unwrap();
             assert_eq!(serde_json::to_value(acquired).unwrap(), serde_json::to_value(&retained).unwrap());
 
             for second_owner in [engine_ids::POSTGRES, engine_ids::MSSQL] {
-                let mut after = before.clone();
-                after.engine = second_owner;
+                let after = crate::fixture_admission::plan_with_owner(&before, second_owner);
                 let diff = workspace
                     .diff_plans_in(
                         workspace.plan_view(&before).unwrap(),
@@ -787,7 +800,12 @@ mod context_tests {
                 serde_json::from_str(include_str!("../../../fixtures/pg-demo.report.json")).unwrap();
             let before = comparison_plan();
             let mut after = before.clone();
-            after.root.est_rows = 2000.0;
+            after
+                .edit_portable(|plan_fields| {
+                    plan_fields.root.est_rows = 2000.0;
+                    Ok(())
+                })
+                .unwrap();
             let rows = &mut report.snapshot.workload.as_mut().unwrap().queries;
             rows[0].plan = Some(before);
             rows[1].plan = Some(after);
@@ -1009,7 +1027,11 @@ mod context_tests {
             ]
             .map(|xml| crate::fixture_admission::parse_plan_fixture(xml).unwrap());
             let [before, after] = native.clone().map(|mut plan| {
-                plan.raw = None;
+                plan.edit_portable(|plan_fields| {
+                    plan_fields.raw = None;
+                    Ok(())
+                })
+                .unwrap();
                 plan
             });
             let rows = &mut report.snapshot.workload.as_mut().unwrap().queries;

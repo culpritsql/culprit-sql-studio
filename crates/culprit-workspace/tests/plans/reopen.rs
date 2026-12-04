@@ -1,13 +1,8 @@
 use culprit_core::{MAX_PLAN_DEPTH, Plan};
 
 fn unary_plan(depth: usize) -> Plan {
-    let mut plan = culprit_plans::mysql::tree::parse("-> Sort", None, None).unwrap();
-    let leaf = plan.root.clone();
-    for _ in 1..depth {
-        let child = std::mem::replace(&mut plan.root, leaf.clone());
-        plan.root.children.push(child);
-    }
-    plan
+    let plan = culprit_plans::mysql::tree::parse("-> Sort", None, None).unwrap();
+    Plan::new(crate::fixture_admission::unary_plan_fields(&plan, depth)).unwrap()
 }
 
 #[test]

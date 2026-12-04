@@ -153,7 +153,7 @@ fn plan_section(
         let _ = writeln!(
             out,
             "insight {} · {} severity · impact {impact}",
-            i.rule,
+            i.rule.as_str(),
             format!("{:?}", i.severity).to_lowercase()
         );
         line(out, "  ", "title", &i.title);

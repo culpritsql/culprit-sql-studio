@@ -113,7 +113,7 @@ impl Original {
                 culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap()
             ))
             .iter()
-            .filter(|insight| insight.rule == "parameter-context")
+            .filter(|insight| insight.rule.as_str() == "parameter-context")
             .all(|insight| insight.severity == Severity::Low && insight.impact == 0.0 && insight.fix_sql.is_none())
         );
     }
@@ -125,7 +125,7 @@ fn lookup_insights(plan: &Plan) -> Vec<culprit_plans::insights::PlanInsight> {
         culprit_core::engines::PlanView::resolve(plan, &roster).unwrap(),
     ))
     .into_iter()
-    .filter(|insight| insight.rule == "key-lookups")
+    .filter(|insight| insight.rule.as_str() == "key-lookups")
     .collect()
 }
 

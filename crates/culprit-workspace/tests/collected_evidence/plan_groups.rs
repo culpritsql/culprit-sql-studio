@@ -371,7 +371,7 @@ async fn real_native_heap_fetch_advice_keeps_its_evidence_but_no_executable_sql_
         .unwrap()
         .items
         .iter()
-        .find(|insight| insight.rule == "heap-fetches")
+        .find(|insight| insight.rule.as_str() == "heap-fetches")
         .unwrap();
     assert!(insight.fix_sql.is_none());
     assert!(!insight.fix.is_empty() && !insight.verify.is_empty());
@@ -418,7 +418,7 @@ async fn real_native_heap_fetch_advice_keeps_its_evidence_but_no_executable_sql_
         .unwrap()
         .items
         .iter()
-        .find(|insight| insight.rule == "heap-fetches")
+        .find(|insight| insight.rule.as_str() == "heap-fetches")
         .unwrap();
     assert!(direct.fix_sql.as_deref().is_some_and(|sql| sql.starts_with("VACUUM")));
 
@@ -441,8 +441,14 @@ async fn real_native_heap_fetch_advice_keeps_its_evidence_but_no_executable_sql_
         .await;
     let plans = culprit_workspace::collected_resources::cached_plans(&capture).unwrap();
     let retained = plans.report.entries.iter().find_map(|entry| entry.plan.as_ref()).unwrap();
-    let insight =
-        retained.insights.as_ref().unwrap().items.iter().find(|insight| insight.rule == "heap-fetches").unwrap();
+    let insight = retained
+        .insights
+        .as_ref()
+        .unwrap()
+        .items
+        .iter()
+        .find(|insight| insight.rule.as_str() == "heap-fetches")
+        .unwrap();
     assert!(insight.fix_sql.is_none());
     assert_eq!(insight.fix, direct.fix);
     assert_eq!(insight.verify, direct.verify);

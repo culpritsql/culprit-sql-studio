@@ -16,12 +16,12 @@ fn native_docdb_plans_are_imported_as_yugabyte_with_total_rows_and_native_metric
     assert_eq!(plan.engine, engine_ids::YUGABYTE);
     assert_eq!(plan.kind, PlanKind::Actual);
     assert_eq!(plan.root.children[1].rows_read_total(), Some(20.0));
-    assert_eq!(plan.facts().docdb.as_ref().unwrap().read_requests, Some(21.0));
+    assert_eq!(plan.yugabyte_facts().unwrap().docdb.as_ref().unwrap().read_requests, Some(21.0));
     assert!(plan.root.children[1].table_rows.is_none());
     let imported = parse_plan(&serde_json::to_string(&plan).unwrap()).unwrap();
     assert_eq!(imported.engine, engine_ids::YUGABYTE);
     assert_eq!(imported.root.children[1].rows_read_total(), Some(20.0));
-    assert_eq!(imported.facts().docdb, plan.facts().docdb);
+    assert_eq!(imported.yugabyte_facts().unwrap().docdb, plan.yugabyte_facts().unwrap().docdb);
 }
 
 #[test]

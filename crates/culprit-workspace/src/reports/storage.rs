@@ -232,9 +232,97 @@ fn check_snapshot_format(snapshot: &Value) -> ReadResult<()> {
     problem.map_or(Ok(()), Err)
 }
 
-pub(super) fn read_snapshot(snapshot: Value) -> ReadResult<Box<culprit_core::Snapshot>> {
+/// History reads skip retained differences and the rest of the report. Borrow just the prepared
+/// plan JSON so preflight sees the original bytes, including any repeated keys.
+pub(super) fn preflight_history_plans(bytes: &[u8], roster: &culprit_core::Roster) -> culprit_core::Result<()> {
+    use serde_json::value::RawValue;
+
+    #[derive(Deserialize)]
+    struct Retained<'a> {
+        #[serde(borrow)]
+        captured_plan: Option<&'a RawValue>,
+    }
+
+    #[derive(Deserialize)]
+    struct Query<'a> {
+        #[serde(borrow)]
+        plan: Option<&'a RawValue>,
+        #[serde(borrow)]
+        plan_history: Option<Retained<'a>>,
+    }
+
+    #[derive(Deserialize)]
+    struct Workload<'a> {
+        #[serde(borrow)]
+        queries: Vec<Query<'a>>,
+    }
+
+    #[derive(Deserialize)]
+    struct Snapshot<'a> {
+        format: Option<u32>,
+        #[serde(borrow)]
+        workload: Option<Workload<'a>>,
+    }
+
+    #[derive(Deserialize)]
+    struct Report<'a> {
+        #[serde(borrow)]
+        snapshot: Snapshot<'a>,
+    }
+
+    // The usual reader supplies the existing file/format error if the envelope cannot be read.
+    let snapshot = match serde_json::from_slice::<Report<'_>>(bytes) {
+        Ok(report) => report.snapshot,
+        Err(_) => match serde_json::from_slice::<Snapshot<'_>>(bytes) {
+            Ok(snapshot) => snapshot,
+            Err(_) => return Ok(()),
+        },
+    };
+    if snapshot.format != Some(culprit_core::SNAPSHOT_FORMAT) {
+        return Ok(());
+    }
+    for query in snapshot.workload.into_iter().flat_map(|workload| workload.queries) {
+        for plan in [query.plan, query.plan_history.and_then(|history| history.captured_plan)].into_iter().flatten() {
+            culprit_core::Plan::preflight_wire(plan.get().as_bytes(), roster, None)?;
+        }
+    }
+    Ok(())
+}
+
+fn preflight_plans(snapshot: &Value, roster: &culprit_core::Roster) -> culprit_core::Result<()> {
+    for query in snapshot["workload"]["queries"].as_array().into_iter().flatten() {
+        for plan in [&query["plan"], &query["plan_history"]["captured_plan"]] {
+            if !plan.is_null() {
+                let bytes = serde_json::to_vec(plan)
+                    .map_err(|_| culprit_core::Error::invalid(message!("engine.reports.bad_evidence")))?;
+                culprit_core::Plan::preflight_wire(&bytes, roster, None)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+#[derive(Debug)]
+pub(super) enum SavedInputError {
+    Decode(culprit_core::i18n::Message),
+    Plan(culprit_core::Error),
+}
+
+impl From<culprit_core::i18n::Message> for SavedInputError {
+    fn from(error: culprit_core::i18n::Message) -> Self {
+        Self::Decode(error)
+    }
+}
+
+pub(super) fn read_snapshot(
+    snapshot: Value,
+    roster: Option<&culprit_core::Roster>,
+) -> Result<Box<culprit_core::Snapshot>, SavedInputError> {
     check_snapshot_format(&snapshot)?;
-    read_value(snapshot)
+    if let Some(roster) = roster {
+        preflight_plans(&snapshot, roster).map_err(SavedInputError::Plan)?;
+    }
+    read_value(snapshot).map_err(Into::into)
 }
 
 fn check_evidence_format(evidence: &Value) -> ReadResult<()> {
@@ -244,7 +332,7 @@ fn check_evidence_format(evidence: &Value) -> ReadResult<()> {
 
 pub(super) fn decode(bytes: &[u8]) -> ReadResult<Report> {
     let mut value =
-        serde_json::from_slice(bytes).map_err(|error| culprit_plans::json_parse_message(&error, Some(bytes)))?;
+        crate::json::read_unique(bytes).map_err(|error| culprit_plans::json_parse_message(&error, Some(bytes)))?;
     expand(&mut value)?;
     if let Some(object) = value.as_object_mut() {
         object.remove(OWNER_KEY);
@@ -269,12 +357,15 @@ pub(super) fn decode(bytes: &[u8]) -> ReadResult<Report> {
 
 /// Replay needs the retained input and collection, not typed copies of the prepared view or obsolete findings.
 /// Move the prepared JSON into the input difference rather than cloning it into a third snapshot.
-pub(super) fn analysis_input(mut value: Value) -> ReadResult<crate::analysis::Input> {
+pub(super) fn analysis_input(
+    mut value: Value,
+    roster: Option<&culprit_core::Roster>,
+) -> Result<crate::analysis::Input, SavedInputError> {
     let provenance = read_value(value.get_mut("provenance").map(Value::take).unwrap_or(Value::Null))?;
     let mut input = if let Some(stored) = value.as_object_mut().and_then(|o| o.remove(KEY)) {
         let stored: Stored = read_value(stored)?;
         if stored.version != STORAGE_VERSION {
-            return Err(message!("engine.reports.bad_encoding"));
+            return Err(message!("engine.reports.bad_encoding").into());
         }
         let mut snapshot =
             value.get_mut("snapshot").map(Value::take).ok_or_else(|| message!("engine.reports.no_snapshot"))?;
@@ -282,7 +373,7 @@ pub(super) fn analysis_input(mut value: Value) -> ReadResult<crate::analysis::In
         apply(&mut snapshot, stored.input)?;
         let (snapshot, collected) = match stored.collected {
             Some(diff) if diff.changes.is_empty() => {
-                let snapshot: Box<culprit_core::Snapshot> = read_snapshot(snapshot)?;
+                let snapshot: Box<culprit_core::Snapshot> = read_snapshot(snapshot, roster)?;
                 let collected = Some(snapshot.clone());
                 (snapshot, collected)
             }
@@ -294,7 +385,7 @@ pub(super) fn analysis_input(mut value: Value) -> ReadResult<crate::analysis::In
                 } else {
                     None
                 };
-                (read_snapshot(snapshot)?, collected.map(read_snapshot).transpose()?)
+                (read_snapshot(snapshot, roster)?, collected.map(|value| read_snapshot(value, roster)).transpose()?)
             }
         };
         crate::analysis::Input::retained(culprit_core::ReportEvidence {
@@ -307,12 +398,16 @@ pub(super) fn analysis_input(mut value: Value) -> ReadResult<crate::analysis::In
         // input inline rather than as a difference.
         drop(value);
         check_evidence_format(&evidence)?;
+        if let Some(roster) = roster {
+            preflight_plans(&evidence["input"], roster).map_err(SavedInputError::Plan)?;
+            preflight_plans(&evidence["collected"], roster).map_err(SavedInputError::Plan)?;
+        }
         crate::analysis::Input::retained(read_value(evidence)?)
     } else {
         let snapshot =
             value.get_mut("snapshot").map(Value::take).ok_or_else(|| message!("engine.reports.no_snapshot"))?;
         drop(value);
-        crate::analysis::Input::prepared(read_snapshot(snapshot)?)
+        crate::analysis::Input::prepared(read_snapshot(snapshot, roster)?)
     }
     .with_provenance(provenance);
     share_snapshots(std::iter::once(input.snapshot.as_mut()).chain(input.retained.collected.as_deref_mut()));
@@ -331,12 +426,18 @@ fn share_snapshots<'a>(snapshots: impl IntoIterator<Item = &'a mut culprit_core:
     let mut share = |snapshot: &mut culprit_core::Snapshot| {
         for q in snapshot.workload.iter_mut().flat_map(|w| &mut w.queries) {
             for plan in q.plan.iter_mut().chain(q.plan_history.iter_mut().flat_map(|h| h.captured_plan.iter_mut())) {
-                if let Some(raw) = plan.raw.as_mut() {
-                    if let Some(shared) = texts.get(raw.as_ref()) {
-                        *raw = shared.clone();
-                    } else {
-                        texts.insert(raw.clone());
+                let Some(raw) = plan.raw.as_ref() else { continue };
+                if let Some(shared) = texts.get(raw.as_ref()) {
+                    if !Arc::ptr_eq(raw, shared) {
+                        let shared = shared.clone();
+                        plan.edit_portable(|plan| {
+                            plan.raw = Some(shared);
+                            Ok(())
+                        })
+                        .expect("sharing identical raw text preserves the plan shape");
                     }
+                } else {
+                    texts.insert(raw.clone());
                 }
             }
         }
@@ -374,11 +475,49 @@ mod tests {
             |r: &Report| r.snapshot.notes.iter().find(|n| n.collector == "query log").unwrap().message.clone();
         assert_ne!(message(&en), message(&fr));
         let replay = scope("fr", || {
-            let input = analysis_input(serde_json::from_slice(&encoded).unwrap()).unwrap();
+            let input = analysis_input(serde_json::from_slice(&encoded).unwrap(), None).unwrap();
             culprit_checks::analyze_admitted(*input.snapshot, &[], &roster, engine).unwrap()
         });
         assert_eq!(message(&fr), message(&replay));
     }
+    #[test]
+    fn saved_report_and_standalone_plan_require_the_current_wire_versions() {
+        let roster = culprit_portable_roster::builtin_roster();
+        let mut report: Value =
+            serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.report.json")).unwrap();
+        report.as_object_mut().unwrap().remove(KEY);
+        report.as_object_mut().unwrap().remove("evidence");
+        let plan = report["snapshot"]["workload"]["queries"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find_map(|query| query.get_mut("plan").filter(|plan| plan.is_object()))
+            .unwrap();
+        assert_eq!(plan["plan_version"], culprit_core::PLAN_WIRE_VERSION);
+        let wire = serde_json::to_vec(plan).unwrap();
+        assert!(culprit_core::Plan::decode_wire(&wire, &roster, Some(&engine_ids::MSSQL)).is_ok());
+        plan.as_object_mut().unwrap().remove("plan_version").unwrap();
+        let unversioned = serde_json::to_vec(plan).unwrap();
+        assert!(culprit_core::Plan::decode_wire(&unversioned, &roster, Some(&engine_ids::MSSQL)).is_err());
+        assert!(serde_json::from_slice::<culprit_core::Plan>(&unversioned).is_err());
+        assert!(decode(&serde_json::to_vec(&report).unwrap()).is_err());
+        assert!(analysis_input(report.clone(), None).is_err());
+
+        report["snapshot"]["format"] = serde_json::json!(63);
+        assert!(matches!(
+            decode(&serde_json::to_vec(&report).unwrap()),
+            Err(error) if error.render().contains("format 63")
+        ));
+    }
+
+    #[test]
+    fn report_reader_refuses_duplicate_native_node_keys_before_replay() {
+        let bytes = br#"{"snapshot":{"workload":{"queries":[{"plan":{"plan_version":1,
+            "engine":"mssql","native":{"engine":"mssql","facts":{"page_server_io":{"2":{},"2":{}}}}}}]}}}"#;
+        assert!(serde_json::from_slice::<Value>(bytes).is_ok());
+        assert!(crate::json::read_unique(bytes).is_err());
+    }
+
     #[test]
     fn differences_preserve_null_removal_reordering_and_array_length_changes() {
         let values = [
@@ -423,8 +562,12 @@ mod tests {
         let mut snapshot: culprit_core::Snapshot =
             serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
         let native = "retained-native-plan-canary".repeat(20_000);
-        snapshot.workload.as_mut().unwrap().queries.iter_mut().find_map(|q| q.plan.as_mut()).unwrap().raw =
-            Some(native.clone().into());
+        let plan = snapshot.workload.as_mut().unwrap().queries.iter_mut().find_map(|q| q.plan.as_mut()).unwrap();
+        plan.edit_portable(|plan| {
+            plan.raw = Some(native.clone().into());
+            Ok(())
+        })
+        .unwrap();
         let mut report = culprit_checks::analyze_admitted(snapshot.clone(), &[], &roster, engine).unwrap();
         let evidence = report.evidence.as_mut().unwrap();
         evidence.collected = Some(Box::new(snapshot));
@@ -455,7 +598,7 @@ mod tests {
         );
         // Saved compactly, or serialized whole: the retained input is read either way.
         for encoded in [&compact, &full] {
-            let input = analysis_input(serde_json::from_slice(encoded).unwrap()).unwrap();
+            let input = analysis_input(serde_json::from_slice(encoded).unwrap(), None).unwrap();
             assert_eq!(
                 serde_json::to_value(&input.snapshot).unwrap(),
                 serde_json::to_value(decoded.analysis_input()).unwrap()
@@ -483,15 +626,15 @@ mod tests {
         value["findings"] = serde_json::json!({"obsolete": "finding format"});
         value["summary"] = serde_json::json!("obsolete summary format");
         value["assessments"] = serde_json::json!(false);
-        let input = analysis_input(value.clone()).unwrap();
+        let input = analysis_input(value.clone(), None).unwrap();
         assert_eq!(input.snapshot.id, report.analysis_input().id);
         assert_eq!(input.origin, culprit_core::AnalysisOrigin::RetainedInput);
         let mut unsupported = value.clone();
         unsupported[KEY]["version"] = serde_json::json!(STORAGE_VERSION + 1);
-        assert!(analysis_input(unsupported).is_err());
+        assert!(analysis_input(unsupported, None).is_err());
         value[KEY]["input"] =
             serde_json::json!({"changes": [{"kind": "resize", "path": ["tables"], "length": usize::MAX}]});
-        assert!(analysis_input(value).is_err());
+        assert!(analysis_input(value, None).is_err());
     }
 
     #[test]
@@ -505,7 +648,7 @@ mod tests {
         evidence.collected = Some(evidence.input.clone());
         let value: Value = serde_json::from_slice(&encode(&report, None).unwrap()).unwrap();
         assert!(value[KEY]["collected"]["changes"].as_array().unwrap().is_empty());
-        let replay = analysis_input(value).unwrap();
+        let replay = analysis_input(value, None).unwrap();
         let collected = replay.retained.collected.as_ref().unwrap();
         assert_eq!(serde_json::to_value(&replay.snapshot).unwrap(), serde_json::to_value(collected).unwrap());
         assert_eq!(

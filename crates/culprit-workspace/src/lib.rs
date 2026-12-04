@@ -47,6 +47,7 @@ pub mod import;
 pub mod incident_history;
 #[cfg(feature = "collector")]
 pub mod inventory_onboarding;
+mod json;
 mod local_capture_actions;
 mod local_captures;
 #[cfg(feature = "collector")]
@@ -411,7 +412,10 @@ impl Workspace {
             let Some(summary) = self::reports::latest_summary(&directory, None) else {
                 return Ok(Vec::new());
             };
-            let mut snapshot = self::reports::decode_snapshot(&directory.join(format!("{}.json", summary.id)))?;
+            let mut snapshot = self::reports::decode_snapshot_in(
+                &directory.join(format!("{}.json", summary.id)),
+                Some(self.roster()),
+            )?;
             reporting::resolve_snapshot(&snapshot, self.roster())?;
             snapshot.render_recorded_messages();
             let findings = lint_sql_in(&reporting::resolve_snapshot(&snapshot, self.roster())?, sql)?;
@@ -438,7 +442,10 @@ impl Workspace {
         let snapshot = match cached {
             Some(snapshot) => snapshot,
             None => {
-                let mut snapshot = self::reports::decode_snapshot(&directory.join(format!("{}.json", summary.id)))?;
+                let mut snapshot = self::reports::decode_snapshot_in(
+                    &directory.join(format!("{}.json", summary.id)),
+                    Some(self.roster()),
+                )?;
                 #[cfg(test)]
                 if let Some(after_load) = AFTER_LINT_LOAD.take() {
                     after_load();

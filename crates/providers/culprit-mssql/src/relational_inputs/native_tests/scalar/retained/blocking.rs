@@ -216,7 +216,7 @@ async fn competing_blocking(fixture: &OwnedSourceFixture, database: &str) {
             culprit_core::engines::PlanView::resolve(&original.plan, &roster).unwrap()
         ))
         .iter()
-        .filter(|insight| insight.rule == "parameter-context")
+        .filter(|insight| insight.rule.as_str() == "parameter-context")
         .all(|insight| insight.severity == Severity::Low && insight.impact == 0.0 && insight.fix_sql.is_none())
     );
     // The record itself, native edge and completed access work survive both original actors disappearing.

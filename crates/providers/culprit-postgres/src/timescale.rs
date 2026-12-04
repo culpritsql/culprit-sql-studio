@@ -42,7 +42,11 @@ pub async fn collect(client: &mut impl QueryRead, probe: &Probe, snapshot: &mut 
                         unresolved(child);
                     }
                 }
-                unresolved(&mut plan.root);
+                plan.edit_portable(|plan| {
+                    unresolved(&mut plan.root);
+                    Ok(())
+                })
+                .expect("qualifying tables preserves the plan shape");
             }
         }
         strip_managed(snapshot);

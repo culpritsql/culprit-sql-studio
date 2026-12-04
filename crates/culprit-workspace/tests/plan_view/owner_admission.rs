@@ -5,7 +5,7 @@ use async_trait::async_trait;
 use culprit_core::changes::{ChangeRequest, Period, PeriodData, PeriodStats, PlanPeriods, QueryPeriods};
 use culprit_core::{
     Error, ExplainMode, LiveState, Plan, PlanKind, Provider, QueryProgress, Result, ResultSet, Roster, ServerInfo,
-    Snapshot, SnapshotOptions, TimelineSource, signals::DocdbMetrics, telemetry::NativeIdentity,
+    Snapshot, SnapshotOptions, TimelineSource, signals::telemetry::NativeIdentity,
 };
 use culprit_workspace::{NewConnection, ProviderConstructionPolicy, ProviderRegistration, Workspace};
 
@@ -145,16 +145,22 @@ async fn postgres_wire_plans_keep_their_full_explain_and_progress_views() {
         let explained = scoped.explain("sample", "SELECT id FROM orders", ExplainMode::Estimated, false).await.unwrap();
         assert_eq!(explained.depth(), depth);
         assert_eq!(
-            serde_json::to_value(explained.view.unwrap()).unwrap(),
+            serde_json::to_value(explained.view.as_ref().unwrap()).unwrap(),
             serde_json::to_value(crate::plan_view::inputs::plan_view(&plan, None)).unwrap()
         );
         let progress = scoped.query_progress("sample", "42", true).await.unwrap().plan.unwrap();
         assert_eq!(progress.depth(), depth);
         let mut saved = plan;
-        saved.view = Some(culprit_plans::view::present_progress_plan_in(crate::fixture_admission::admit_plan(&saved)));
+        let view = culprit_plans::view::present_progress_plan_in(crate::fixture_admission::admit_plan(&saved));
+        saved
+            .edit_portable(|plan| {
+                plan.view = Some(view);
+                Ok(())
+            })
+            .unwrap();
         assert_eq!(
-            serde_json::to_value(progress.view.unwrap()).unwrap(),
-            serde_json::to_value(saved.view.unwrap()).unwrap(),
+            serde_json::to_value(progress.view.as_ref().unwrap()).unwrap(),
+            serde_json::to_value(saved.view.as_ref().unwrap()).unwrap(),
         );
     }
 }
@@ -170,45 +176,44 @@ async fn postgres_workload_plans_survive_live_analysis_and_saved_snapshot_and_re
             .expect("the workload keeps its deep plan")
     }
 
-    for depth in [56, 57] {
-        let dir = tempfile::tempdir().unwrap();
-        let plan = postgres_wire_plan(depth);
-        let full = workspace(
-            dir.path(),
-            culprit_portable_roster::builtin_roster(),
-            PlanSource { first: plan.clone(), second: None },
-            "postgres://reader@sample.invalid/postgres",
-        );
-        let report = full
-            .scan("sample", &SnapshotOptions::default(), culprit_core::ProviderOperationObservation::unobserved())
-            .await
-            .unwrap()
-            .into_result()
-            .unwrap();
-        plan_at_depth(&report.snapshot, depth);
+    let depth = culprit_core::MAX_PLAN_DEPTH;
+    let dir = tempfile::tempdir().unwrap();
+    let plan = postgres_wire_plan(depth);
+    let full = workspace(
+        dir.path(),
+        culprit_portable_roster::builtin_roster(),
+        PlanSource { first: plan.clone(), second: None },
+        "postgres://reader@sample.invalid/postgres",
+    );
+    let report = full
+        .scan("sample", &SnapshotOptions::default(), culprit_core::ProviderOperationObservation::unobserved())
+        .await
+        .unwrap()
+        .into_result()
+        .unwrap();
+    plan_at_depth(&report.snapshot, depth);
 
-        let postgres = Workspace::open_in(
-            dir.path(),
-            Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap()),
+    let postgres = Workspace::open_in(
+        dir.path(),
+        Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap()),
+    );
+    let snapshot_path = dir.path().join("snapshot.json");
+    let report_path = dir.path().join("report.json");
+    std::fs::write(&snapshot_path, serde_json::to_vec(&postgres_snapshot("sample", &plan)).unwrap()).unwrap();
+    std::fs::write(&report_path, serde_json::to_vec(&report).unwrap()).unwrap();
+    for path in [&snapshot_path, &report_path] {
+        let bytes = std::fs::read(path).unwrap();
+        let loaded = culprit_workspace::reports::load_snapshot(path).unwrap();
+        plan_at_depth(&loaded, depth);
+        let replayed = full.analyze_file(path).unwrap();
+        let narrow = postgres.analyze_file(path).unwrap();
+        assert_eq!(
+            serde_json::to_vec(plan_at_depth(&replayed.snapshot, depth)).unwrap(),
+            serde_json::to_vec(plan_at_depth(&narrow.snapshot, depth)).unwrap(),
+            "{} with {depth} operators",
+            path.display()
         );
-        let snapshot_path = dir.path().join("snapshot.json");
-        let report_path = dir.path().join("report.json");
-        std::fs::write(&snapshot_path, serde_json::to_vec(&postgres_snapshot("sample", &plan)).unwrap()).unwrap();
-        std::fs::write(&report_path, serde_json::to_vec(&report).unwrap()).unwrap();
-        for path in [&snapshot_path, &report_path] {
-            let bytes = std::fs::read(path).unwrap();
-            let loaded = culprit_workspace::reports::load_snapshot(path).unwrap();
-            plan_at_depth(&loaded, depth);
-            let replayed = full.analyze_file(path).unwrap();
-            let narrow = postgres.analyze_file(path).unwrap();
-            assert_eq!(
-                serde_json::to_vec(plan_at_depth(&replayed.snapshot, depth)).unwrap(),
-                serde_json::to_vec(plan_at_depth(&narrow.snapshot, depth)).unwrap(),
-                "{} with {depth} operators",
-                path.display()
-            );
-            assert_eq!(std::fs::read(path).unwrap(), bytes);
-        }
+        assert_eq!(std::fs::read(path).unwrap(), bytes);
     }
 }
 
@@ -217,14 +222,17 @@ fn saved_plan_json_nesting_error_does_not_depend_on_the_roster() {
     use culprit_core::engines::lookup_observer::observe_policy;
 
     let dir = tempfile::tempdir().unwrap();
-    let mut plan = postgres_wire_plan(1);
-    let leaf = plan.root.clone();
-    for _ in 1..160 {
+    let plan = postgres_wire_plan(1);
+    let mut snapshot = serde_json::to_value(postgres_snapshot("sample", &plan)).unwrap();
+    let leaf = serde_json::to_value(&plan.root).unwrap();
+    let mut root = leaf.clone();
+    for id in 1..160 {
         let mut parent = leaf.clone();
-        parent.children = vec![plan.root];
-        plan.root = parent;
+        parent["id"] = id.into();
+        parent["children"] = serde_json::json!([root]);
+        root = parent;
     }
-    let snapshot = postgres_snapshot("sample", &plan);
+    snapshot["workload"]["queries"][0]["plan"]["root"] = root;
     let path = dir.path().join("over-budget.json");
     std::fs::write(&path, serde_json::to_vec(&snapshot).unwrap()).unwrap();
     let errors = [
@@ -244,8 +252,7 @@ fn saved_plan_json_nesting_error_does_not_depend_on_the_roster() {
 #[tokio::test]
 async fn query_store_distinguishes_a_missing_plan_pair_from_a_refused_pair() {
     let first = crate::fixture_admission::parse_plan_fixture(include_str!("../plans/mssql-seek.sqlplan")).unwrap();
-    let mut second = crate::fixture_admission::parse_plan_fixture(include_str!("../plans/mssql-scan.sqlplan")).unwrap();
-    second.facts.docdb = Some(DocdbMetrics { read_requests: Some(0.0), ..Default::default() });
+    let second = crate::fixture_admission::parse_plan_fixture(include_str!("../plans/mssql-scan.sqlplan")).unwrap();
     let request = ChangeRequest { cloud: Some(false), ..Default::default() };
     let input = "mssql://reader@sample.invalid/culprit_demo";
     let dir = tempfile::tempdir().unwrap();
@@ -267,7 +274,8 @@ async fn query_store_distinguishes_a_missing_plan_pair_from_a_refused_pair() {
 
     let root_only = || culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
     let dir = tempfile::tempdir().unwrap();
-    let scoped = workspace(dir.path(), root_only(), PlanSource { first: first.clone(), second: Some(second) }, input);
+    let foreign = crate::fixture_admission::plan_with_owner(&second, engine_ids::YUGABYTE);
+    let scoped = workspace(dir.path(), root_only(), PlanSource { first: first.clone(), second: Some(foreign) }, input);
     let expected = culprit_core::Error::from(root_only().resolve(&engine_ids::YUGABYTE).unwrap_err());
     let refused = scoped.changes("sample", &request).await.unwrap_err();
     assert_eq!(serde_json::to_value(refused).unwrap(), serde_json::to_value(expected).unwrap());

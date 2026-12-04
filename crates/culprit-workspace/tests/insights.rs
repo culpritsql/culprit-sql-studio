@@ -29,7 +29,11 @@ fn with_table_size(mut plan: culprit_core::Plan, table: &str, rows: f64) -> culp
         }
         n.children.iter_mut().for_each(|c| apply(c, table, rows));
     }
-    apply(&mut plan.root, table, rows);
+    plan.edit_portable(|plan_fields| {
+        apply(&mut plan_fields.root, table, rows);
+        Ok(())
+    })
+    .unwrap();
     plan
 }
 
@@ -38,7 +42,7 @@ fn rules_of(plan: &culprit_core::Plan) -> Vec<String> {
         crate::fixture_admission::admit_plan(plan),
     ))
     .into_iter()
-    .map(|i| i.rule)
+    .map(|i| i.rule.as_str().to_owned())
     .collect()
 }
 
@@ -47,7 +51,7 @@ fn find(name: &str, rule: &str) -> PlanInsight {
     let all = culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(
         crate::fixture_admission::admit_plan(&plan),
     ));
-    let found = all.iter().find(|i| i.rule == rule).cloned();
+    let found = all.iter().find(|i| i.rule.as_str() == rule).cloned();
     found.unwrap_or_else(|| {
         panic!("{name}: no {rule} insight; got {:?}", all.iter().map(|i| &i.rule).collect::<Vec<_>>())
     })
@@ -58,7 +62,7 @@ fn rules(name: &str) -> Vec<String> {
         crate::fixture_admission::admit_plan(&load(name)),
     ))
     .into_iter()
-    .map(|i| i.rule)
+    .map(|i| i.rule.as_str().to_owned())
     .collect()
 }
 
@@ -71,7 +75,7 @@ fn complete(name: &str) {
             !i.title.is_empty() && !i.detail.is_empty() && !i.fix.is_empty() && !i.verify.is_empty(),
             "{name}: {i:?}"
         );
-        assert!(!i.nodes.is_empty(), "{name}: {} points at no operator", i.rule);
+        assert!(!i.nodes.is_empty(), "{name}: {} points at no operator", i.rule.as_str());
         assert!((0.0..=1.0).contains(&i.impact), "{name}: impact {}", i.impact);
     }
 }
@@ -159,7 +163,7 @@ fn native_grant_increase_is_statement_context_without_replacing_the_spilling_ope
         crate::fixture_admission::admit_plan(&plan),
     ))
     .into_iter()
-    .find(|insight| insight.rule == "spill")
+    .find(|insight| insight.rule.as_str() == "spill")
     .unwrap();
     assert!(spill.detail.contains(&culprit_core::t!(
         "insight.spill.tempdb.grant.above",
@@ -185,7 +189,7 @@ fn postgres_shapes() {
         crate::fixture_admission::admit_plan(&function),
     ))
     .into_iter()
-    .find(|i| i.rule == "non-sargable")
+    .find(|i| i.rule.as_str() == "non-sargable")
     .expect("non-sargable");
     assert!(nonsargable.title.starts_with("DATE_TRUNC() around created_at"), "{}", nonsargable.title);
     // Without the table's size the estimate can't say how much of it the filter keeps: no index advice.

@@ -309,22 +309,32 @@ mod tests {
         let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/mssql-demo.report.json");
         let demo: Report = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
         let mut plan_a = demo.snapshot.workload.unwrap().queries.into_iter().find_map(|q| q.plan).unwrap();
-        plan_a.root.kind = NodeKind::Seek;
-        plan_a.root.op = "Index Seek".into();
-        plan_a.root.object = Some("dbo.Orders".into());
-        plan_a.root.subtree_cost = 0.5;
-        plan_a.root.self_cost = 0.5;
-        plan_a.root.est_rows = 10.0;
-        plan_a.total_cost = 0.5;
+        plan_a
+            .edit_portable(|plan_fields| {
+                plan_fields.root.kind = NodeKind::Seek;
+                plan_fields.root.op = "Index Seek".into();
+                plan_fields.root.object = Some("dbo.Orders".into());
+                plan_fields.root.subtree_cost = 0.5;
+                plan_fields.root.self_cost = 0.5;
+                plan_fields.root.est_rows = 10.0;
+                plan_fields.total_cost = 0.5;
+                Ok(())
+            })
+            .unwrap();
 
         let mut plan_b = plan_a.clone();
-        plan_b.root.kind = NodeKind::Scan;
-        plan_b.root.op = "Clustered Index Scan".into();
-        plan_b.root.subtree_cost = 48.0;
-        plan_b.root.self_cost = 48.0;
-        plan_b.root.est_rows = 250_000.0;
-        plan_b.root.predicate = Some("CONVERT_IMPLICIT(nvarchar(50), [CustomerCode], 0) = @P1".into());
-        plan_b.total_cost = 48.0;
+        plan_b
+            .edit_portable(|plan_fields| {
+                plan_fields.root.kind = NodeKind::Scan;
+                plan_fields.root.op = "Clustered Index Scan".into();
+                plan_fields.root.subtree_cost = 48.0;
+                plan_fields.root.self_cost = 48.0;
+                plan_fields.root.est_rows = 250_000.0;
+                plan_fields.root.predicate = Some("CONVERT_IMPLICIT(nvarchar(50), [CustomerCode], 0) = @P1".into());
+                plan_fields.total_cost = 48.0;
+                Ok(())
+            })
+            .unwrap();
         (plan_a, plan_b)
     }
 

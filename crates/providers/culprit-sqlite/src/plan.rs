@@ -19,8 +19,11 @@ pub fn explain(conn: &Connection, statement: &str, grammar: &GrammarProfile) -> 
     let mut plan = plan_from_rows_for_grammar(statement, &rows, grammar)?;
     if parameters > 0 {
         let reason = t!("provider.sqlite.plan.without_values");
-        plan.facts_mut().generic_plan_reason = Some(reason.clone());
-        plan.props.insert("Generic Plan".into(), reason);
+        plan.edit_portable(|plan| {
+            plan.facts.generic_plan_reason = Some(reason.clone());
+            plan.props.insert("Generic Plan".into(), reason);
+            Ok(())
+        })?;
     }
     Ok(plan)
 }

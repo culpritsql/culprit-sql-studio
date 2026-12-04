@@ -12,7 +12,7 @@ const MAX_INDEX_COLUMNS: usize = 8;
 
 pub(super) fn value(view: PlanView<'_>) -> Option<Value> {
     let words = culprit_plans::view::plan_type_schema_in(view)?;
-    let schema = view.wire().facts().current_type_schema.as_deref()?;
+    let schema = view.wire().mssql_facts()?.current_type_schema.as_deref()?;
     let available = schema.status == MssqlCurrentTypeSchemaStatus::Available;
     Some(json!({
         "title": words.title,

@@ -32,7 +32,7 @@ fn a_native_count_aggregate_preserves_qualified_consumed_filtered_and_final_outp
     let insights = culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(
         culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap(),
     ));
-    let concern = insights.iter().find(|insight| insight.rule == "misestimate").unwrap();
+    let concern = insights.iter().find(|insight| insight.rule.as_str() == "misestimate").unwrap();
     assert!(concern.detail.contains(&completed_counts()));
     assert!(concern.detail.contains(&culprit_core::t!("insight.relational_input.root_output", actual = "1")));
     assert!(concern.fix_sql.is_none());
@@ -57,7 +57,7 @@ fn reported_runtime_rows_and_a_completed_scan_do_not_supply_missing_serial_ances
         let insights = culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(
             culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap(),
         ));
-        let concern = insights.iter().find(|insight| insight.rule == "misestimate").unwrap();
+        let concern = insights.iter().find(|insight| insight.rule.as_str() == "misestimate").unwrap();
         assert!(!concern.detail.contains(&completed_counts()));
         assert!(concern.detail.contains(&culprit_core::t!(
             "insight.relational_input.access_counts",

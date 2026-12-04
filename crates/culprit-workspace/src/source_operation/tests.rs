@@ -332,8 +332,8 @@ async fn historical_plan_keeps_catalog_marks_without_borrowing_workload_timing()
     let query_id = query.id.clone();
     let mut native =
         crate::fixture_admission::parse_plan_fixture(include_str!("../../tests/insights/mssql-grant.sqlplan")).unwrap();
-    native.facts.recorded_execution = None;
-    native.facts.constants_redacted = false;
+    native.facts_mut().recorded_execution = None;
+    native.facts_mut().constants_redacted = false;
     *state.plan.lock().unwrap() = Some(native);
     let mut report = crate::fixture_admission::analyze_fixture(snapshot.clone());
     report.snapshot = snapshot;
@@ -346,7 +346,7 @@ async fn historical_plan_keeps_catalog_marks_without_borrowing_workload_timing()
     assert_eq!(props[culprit_plans::insights::COST_THRESHOLD], "5");
     assert!(plan.facts.recorded_execution.is_none());
     assert_eq!(
-        plan.insights.unwrap().note.unwrap(),
+        plan.insights.as_ref().unwrap().note.as_deref().unwrap(),
         format!(
             "{} {}",
             culprit_core::t!("engine.execution.retained.no_match"),
@@ -371,26 +371,11 @@ async fn fetched_plan_is_admitted_before_contextual_presentation() {
         crate::fixture_admission::parse_plan_fixture(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#)
             .unwrap();
     let full = workspace(home.path(), &state);
-    let mut foreign_root = plan.clone();
-    foreign_root.engine = engine_ids::MYSQL;
-    let mut foreign_child = plan.clone();
-    foreign_child.facts.current_type_schema =
-        Some(Box::new(culprit_core::telemetry::MssqlCurrentTypeSchema::unavailable(
-            "2026-01-01T00:00:00Z".into(),
-            culprit_core::telemetry::MssqlCurrentTypeSchemaStatus::Restricted,
-        )));
-    let mut deep = foreign_root.clone();
-    let mut leaf = plan.root.clone();
-    leaf.children.clear();
-    for _ in 0..usize::from(culprit_core::MAX_OWNER_DEPTH) {
-        let mut parent = leaf.clone();
-        parent.children.push(deep.root);
-        deep.root = parent;
-    }
+    use crate::fixture_admission::{plan_with_owner, unary_plan_fields};
+    let foreign_root = plan_with_owner(&plan, engine_ids::MYSQL);
+    let deep = Plan::new(unary_plan_fields(&foreign_root, usize::from(culprit_core::MAX_OWNER_DEPTH))).unwrap();
     let mismatch = Error::invalid(culprit_core::t!("collection.invalid_source"));
-    for (response, expected) in
-        [(foreign_root, mismatch.clone()), (foreign_child, mismatch), (deep, culprit_core::too_deep())]
-    {
+    for (response, expected) in [(foreign_root, mismatch), (deep, culprit_core::too_deep())] {
         *state.plan.lock().unwrap() = Some(response);
         for selected in [&narrow, &full] {
             CONTEXTUAL_PLAN_ENTERED.set(false);
@@ -426,8 +411,7 @@ async fn progress_refuses_a_foreign_reply_and_omits_an_excluded_optional_plan() 
     let plan =
         crate::fixture_admission::parse_plan_fixture(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#)
             .unwrap();
-    let mut foreign = plan.clone();
-    foreign.engine = engine_ids::MYSQL;
+    let foreign = crate::fixture_admission::plan_with_owner(&plan, engine_ids::MYSQL);
     reply.plan = Some(foreign);
     *state.progress.lock().unwrap() = Some(reply.clone());
     let shown = workspace.query_progress("pilot", "42", true).await.unwrap();
@@ -467,11 +451,10 @@ async fn progress_validates_the_original_shape_and_the_requested_session() {
         database: "demo".into(),
     }));
     assert!(reply.session_context.as_ref().unwrap().is_valid());
-    let mut plan =
+    let plan =
         crate::fixture_admission::parse_plan_fixture(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#)
             .unwrap();
-    plan.engine = engine_ids::MYSQL;
-    reply.plan = Some(plan);
+    reply.plan = Some(crate::fixture_admission::plan_with_owner(&plan, engine_ids::MYSQL));
     *state.progress.lock().unwrap() = Some(reply.clone());
     for workspace in [&full, &narrow] {
         let error = workspace.query_progress("pilot", "42", true).await.unwrap_err();

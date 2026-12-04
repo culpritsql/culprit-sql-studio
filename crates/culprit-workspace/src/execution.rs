@@ -607,12 +607,16 @@ impl Execution<'_> {
                     if let Some(id) = plan_id {
                         measured.plan_id = Some(id.into());
                     }
-                    plan.insights = Some(culprit_checks::query_plan_insights_in(
+                    let insights = culprit_checks::query_plan_insights_in(
                         snapshot,
                         &measured,
                         plan_input(&plan, policy)?,
                         Some(EngineAccess::admitted(engine)),
-                    ));
+                    );
+                    plan.edit_portable(|plan| {
+                        plan.insights = Some(insights);
+                        Ok(())
+                    })?;
                     present_plan_in(&mut plan, policy, Some((&measured, engine.plan_policy().read_unit())))?;
                     return Ok((plan, false));
                 }
@@ -635,8 +639,11 @@ impl Execution<'_> {
         } else {
             [t!("engine.execution.retained.no_match"), t!("engine.execution.retained.structural")].join(" ")
         };
-        plan.insights =
-            Some(culprit_plans::insights::PlanInsights { scan_context: Some(true), items, note: Some(note) });
+        plan.edit_portable(|plan| {
+            plan.insights =
+                Some(culprit_plans::insights::PlanInsights { scan_context: Some(true), items, note: Some(note) });
+            Ok(())
+        })?;
         present_plan_in(&mut plan, policy, None)?;
         Ok((plan, false))
     }
@@ -1209,11 +1216,15 @@ fn guard_execution_in(
 
 fn present_explained_plan(plan: &mut Plan, policy: PlanPolicy) -> Result<()> {
     let input = plan_input(plan, policy)?;
-    plan.insights = Some(culprit_plans::insights::PlanInsights {
+    let insights = culprit_plans::insights::PlanInsights {
         scan_context: Some(false),
         items: culprit_plans::insights::insights_in(input),
         note: culprit_plans::insights::coverage_note_in(input),
-    });
+    };
+    plan.edit_portable(|plan| {
+        plan.insights = Some(insights);
+        Ok(())
+    })?;
     present_plan_in(plan, policy, None)
 }
 
@@ -1231,9 +1242,11 @@ fn present_plan_in(
     policy: PlanPolicy,
     query: Option<(&culprit_core::QueryStat, culprit_core::engines::ReadUnit)>,
 ) -> Result<()> {
-    plan.view =
-        Some(culprit_plans::view::with_prepared_insights(plan_input(plan, policy)?, query, plan.insights.as_ref()));
-    Ok(())
+    let view = culprit_plans::view::with_prepared_insights(plan_input(plan, policy)?, query, plan.insights.as_ref());
+    plan.edit_portable(|plan| {
+        plan.view = Some(view);
+        Ok(())
+    })
 }
 
 impl crate::Workspace {

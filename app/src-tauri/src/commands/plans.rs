@@ -35,7 +35,11 @@ pub(crate) async fn query_plan(
         .await
         .map_err(DesktopError::for_call(asked_for))?;
     ws.plan_view(&plan).map_err(DesktopError::for_call(asked_for))?;
-    plan.raw = None;
+    plan.edit_portable(|plan| {
+        plan.raw = None;
+        Ok(())
+    })
+    .map_err(DesktopError::for_call(asked_for))?;
     Ok(plan)
 }
 /// The actual plan of a query's last run as the engine kept it; never runs the query.
@@ -53,7 +57,11 @@ pub(crate) async fn last_actual_plan(
         .await
         .map_err(DesktopError::for_call(asked_for))?;
     ws.plan_view(&plan).map_err(DesktopError::for_call(asked_for))?;
-    plan.raw = None;
+    plan.edit_portable(|plan| {
+        plan.raw = None;
+        Ok(())
+    })
+    .map_err(DesktopError::for_call(asked_for))?;
     Ok(plan)
 }
 /// How far along a session's running statement is (polled about once a second while visible).
@@ -249,7 +257,12 @@ mod admission_tests {
         .await
         .unwrap_err();
         let mut no_native = a;
-        no_native.raw = None;
+        no_native
+            .edit_portable(|plan_fields| {
+                plan_fields.raw = None;
+                Ok(())
+            })
+            .unwrap();
         let export = export_plan(ws(), no_native, "Orders".into(), ExportFormat::Native, ExportOptions::default())
             .await
             .unwrap_err();

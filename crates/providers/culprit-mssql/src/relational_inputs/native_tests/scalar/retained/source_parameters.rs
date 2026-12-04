@@ -56,7 +56,7 @@ pub(super) fn assert_own_metadata(definition: &MssqlRetainedPlanDefinition, plan
                 culprit_core::engines::PlanView::resolve(plan, &roster).unwrap()
             ))
             .iter()
-            .any(|insight| insight.rule == "parameter-context"),
+            .any(|insight| insight.rule.as_str() == "parameter-context"),
             "missing source runtime values never become a difference finding"
         );
     }

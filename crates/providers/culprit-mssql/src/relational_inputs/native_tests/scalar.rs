@@ -63,7 +63,7 @@ fn assert_context(run: &RecordedRun, expected: ParameterValues) {
         culprit_core::engines::PlanView::resolve(&run.plan, &roster).unwrap(),
     ))
     .iter()
-    .filter(|insight| insight.rule == "parameter-context")
+    .filter(|insight| insight.rule.as_str() == "parameter-context")
     {
         assert_eq!(insight.severity, Severity::Low);
         assert_eq!(insight.impact, 0.0);
@@ -161,7 +161,7 @@ async fn healthy(fixture: &OwnedSourceFixture, database: &str) {
                 culprit_core::engines::PlanView::resolve(&repeat.plan, &roster).unwrap()
             ))
             .iter()
-            .any(|insight| insight.rule == "parameter-context")
+            .any(|insight| insight.rule.as_str() == "parameter-context")
         );
     }
     // A covering access serves these different demands without a lookup-to-scan intervention. Native access
@@ -197,7 +197,7 @@ async fn counted_lookup(fixture: &OwnedSourceFixture, database: &str) {
         culprit_core::engines::PlanView::resolve(&affected.plan, &roster).unwrap(),
     ))
     .into_iter()
-    .find(|insight| insight.rule == "key-lookups")
+    .find(|insight| insight.rule.as_str() == "key-lookups")
     .unwrap();
     let mut ordinary = affected.plan.clone();
     ordinary.facts_mut().parameter_context = None;
@@ -205,7 +205,7 @@ async fn counted_lookup(fixture: &OwnedSourceFixture, database: &str) {
         culprit_core::engines::PlanView::resolve(&ordinary, &roster).unwrap(),
     ))
     .into_iter()
-    .find(|insight| insight.rule == "key-lookups")
+    .find(|insight| insight.rule.as_str() == "key-lookups")
     .unwrap();
     assert_eq!(
         public.fix,

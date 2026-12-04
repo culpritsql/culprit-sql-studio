@@ -143,9 +143,12 @@ fn plan_from_retained(read: retained::Read, context: &culprit_core::telemetry::N
     }) {
         return Err(culprit_core::telemetry::CollectionStop::SourceChanged.error());
     }
-    plan.facts_mut().current_type_schema = row.current_type_schema.map(Box::new);
-    plan.raw = None;
-    mssql::clear_unrecorded_times(&mut plan);
+    plan.set_current_type_schema(row.current_type_schema.map(Box::new))?;
+    plan.edit_portable(|plan| {
+        plan.raw = None;
+        Ok(())
+    })?;
+    mssql::clear_unrecorded_times(&mut plan)?;
     Ok(plan)
 }
 
@@ -342,7 +345,10 @@ mod tests {
                 Some(MssqlCurrentTypeSchema::unavailable(clock.into(), MssqlCurrentTypeSchemaStatus::Restricted));
             let result = plan_from_retained(retained::Read { setting_on: Some(true), plan: Some(row) }, &context);
             if accepted {
-                assert_eq!(result.unwrap().facts().current_type_schema.as_ref().unwrap().observed_at, clock);
+                assert_eq!(
+                    result.unwrap().mssql_facts().unwrap().current_type_schema.as_ref().unwrap().observed_at,
+                    clock
+                );
             } else {
                 assert_eq!(CollectionStop::from_error(&result.unwrap_err()), CollectionStop::SourceChanged);
             }
@@ -354,23 +360,24 @@ mod tests {
         let roster = culprit_portable_roster::builtin_roster();
         let snapshot: culprit_core::Snapshot =
             serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
-        let mut plan = snapshot.queries()[0].plan.as_ref().unwrap().clone();
-        plan.kind = PlanKind::Actual;
-        plan.root.children.clear();
-        plan.root.act_time_ms = Some(10.0);
-        plan.root.runtime = Some(culprit_core::NodeRuntime { cpu_ms: Some(2.0), ..Default::default() });
-        plan.facts_mut().elapsed_ms = Some(0.0);
-        plan.facts_mut().cpu_ms = Some(0.0);
-        plan.props.insert("ElapsedMs".into(), "0".into());
-        plan.props.insert("CpuMs".into(), "0".into());
-        mssql::clear_unrecorded_times(&mut plan);
+        let mut portable = snapshot.queries()[0].plan.as_ref().unwrap().portable().clone();
+        portable.kind = PlanKind::Actual;
+        portable.root.children.clear();
+        portable.root.act_time_ms = Some(10.0);
+        portable.root.runtime = Some(culprit_core::NodeRuntime { cpu_ms: Some(2.0), ..Default::default() });
+        portable.facts.elapsed_ms = Some(0.0);
+        portable.facts.cpu_ms = Some(0.0);
+        portable.props.insert("ElapsedMs".into(), "0".into());
+        portable.props.insert("CpuMs".into(), "0".into());
+        let mut plan = Plan::new(portable).unwrap();
+        mssql::clear_unrecorded_times(&mut plan).unwrap();
         let actual =
             culprit_core::actual::actual_summary_in(culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap())
                 .unwrap();
         assert_eq!((actual.elapsed_ms, actual.cpu_ms), (Some(10.0), Some(2.0)));
         plan.facts_mut().elapsed_ms = Some(8.0);
         plan.facts_mut().cpu_ms = Some(3.0);
-        mssql::clear_unrecorded_times(&mut plan);
+        mssql::clear_unrecorded_times(&mut plan).unwrap();
         assert_eq!((plan.facts().elapsed_ms, plan.facts().cpu_ms), (Some(8.0), Some(3.0)));
     }
 

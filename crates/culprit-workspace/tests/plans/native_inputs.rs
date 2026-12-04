@@ -226,7 +226,12 @@ fn imported_json_flags_redaction_and_edited_runtime_cannot_supply_the_missing_na
     json["runtime_input_relation"] = "same".into();
     let detached = serde_json::from_value::<Plan>(json).unwrap();
     let mut edited = a.clone();
-    edited.root.children[0].children[1].runtime.as_mut().unwrap().logical_reads = Some(300_000.0);
+    edited
+        .edit_portable(|plan_fields| {
+            plan_fields.root.children[0].children[1].runtime.as_mut().unwrap().logical_reads = Some(300_000.0);
+            Ok(())
+        })
+        .unwrap();
     for unavailable in [detached, culprit_plans::redact_plan_in(crate::fixture_admission::admit_plan(&a)), edited] {
         let comparison = compare_plans_in(
             admit_plan(&unavailable),
@@ -247,7 +252,12 @@ fn imported_json_flags_redaction_and_edited_runtime_cannot_supply_the_missing_na
 fn estimated_and_other_engine_plans_keep_the_ordinary_comparison_without_a_scalar_reuse_verdict() {
     let (a, b) = pair();
     let mut estimated = a.clone();
-    estimated.kind = PlanKind::Estimated;
+    estimated
+        .edit_portable(|plan_fields| {
+            plan_fields.kind = PlanKind::Estimated;
+            Ok(())
+        })
+        .unwrap();
     assert!(!observed(
         &compare_plans_in(
             admit_plan(&estimated),

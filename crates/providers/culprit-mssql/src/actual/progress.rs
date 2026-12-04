@@ -230,10 +230,16 @@ fn present(session: &str, reading: Reading) -> Result<QueryProgress> {
     progress.page_server_reads = crate::activity::page_server_reads::count(row)?;
     let hash = point.check.query_hash().map(|hash| format!("0x{hash}"));
     let parse = |field| row.str(field).and_then(|xml| mssql::parse_native_statement(&xml, hash.as_deref()).ok());
-    progress.plan = parse("live_plan").or_else(|| parse("cached_plan")).map(|mut plan| {
-        plan.raw = None;
-        plan
-    });
+    progress.plan = parse("live_plan")
+        .or_else(|| parse("cached_plan"))
+        .map(|mut plan| {
+            plan.edit_portable(|plan| {
+                plan.raw = None;
+                Ok(())
+            })?;
+            Ok::<_, culprit_core::Error>(plan)
+        })
+        .transpose()?;
     if let Some(plan) = &progress.plan {
         let ids = plan.nodes().into_iter().map(|node| node.id).collect::<std::collections::BTreeSet<_>>();
         if profiles.iter().all(|row| row.f64("node_id").is_some_and(|id| ids.contains(&(id as u32)))) {

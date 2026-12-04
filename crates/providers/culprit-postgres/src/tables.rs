@@ -13,8 +13,9 @@ use crate::read::QueryRead;
 use culprit_core::{NodeKind, Plan, PlanNode, t};
 use culprit_plans::postgres::{guessed_selectivity, parameter_guess};
 
-const SIZES_SQL: &str =
-    "SELECT n.nspname || '.' || c.relname AS qualified, c.relname AS name, c.reltuples::float8 AS rows,
+type TableKey = (Option<String>, String);
+
+const SIZES_SQL: &str = "SELECT n.nspname::text AS schema, c.relname::text AS name, c.reltuples::float8 AS rows,
        c.relispartition AS partition, c.relpages::float8 AS pages,
        ARRAY(SELECT DISTINCT a.attname::text FROM pg_index x
                JOIN pg_attribute a ON a.attrelid = x.indrelid AND a.attnum = ANY(x.indkey)
@@ -48,7 +49,8 @@ pub async fn fill(client: &mut impl QueryRead, plan: &mut Plan) {
         .nodes()
         .into_iter()
         .filter(|n| matches!(n.kind, NodeKind::Scan | NodeKind::Seek))
-        .filter_map(|n| n.object.clone())
+        .filter_map(table_key)
+        .map(|(schema, name)| schema.map_or_else(|| name.clone(), |schema| format!("{schema}.{name}")))
         .collect();
     names.sort();
     names.dedup();
@@ -59,9 +61,9 @@ pub async fn fill(client: &mut impl QueryRead, plan: &mut Plan) {
     let Ok(rows) = client.query_text_array(SIZES_SQL, names, culprit_core::limits::MAX_RESULT_ROWS).await else {
         return;
     };
-    let mut collected: HashMap<String, Option<Size>> = HashMap::new();
+    let mut collected: HashMap<TableKey, Option<Size>> = HashMap::new();
     for row in rows {
-        let (Ok(qualified), Ok(name), Ok(count)) =
+        let (Ok(schema), Ok(name), Ok(count)) =
             (row.try_get::<_, String>(0), row.try_get::<_, String>(1), row.try_get::<_, f64>(2))
         else {
             continue;
@@ -70,12 +72,16 @@ pub async fn fill(client: &mut impl QueryRead, plan: &mut Plan) {
         let pages = row.try_get::<_, f64>(4).ok();
         let indexed = row.try_get::<_, Vec<String>>(5).ok();
         let size = Size { rows: counted_rows(count, pages), partition, indexed };
-        for key in [name, qualified] {
+        for key in [(None, name.clone()), (Some(schema), name)] {
             collected.entry(key).and_modify(|known| *known = None).or_insert_with(|| Some(size.clone()));
         }
     }
     let sizes = collected.into_iter().filter_map(|(key, size)| Some((key, size?))).collect();
-    apply(&mut plan.root, &sizes, false);
+    plan.edit_portable(|plan| {
+        apply(&mut plan.root, &sizes, false);
+        Ok(())
+    })
+    .expect("catalog annotations preserve the plan shape");
 }
 
 /// Whether one of the table's indexes has a column that a condition planned on the guess names in its key: only then
@@ -111,10 +117,18 @@ fn guessed_step() -> String {
     t!("provider.postgres.plan.guessed")
 }
 
-fn apply(node: &mut PlanNode, sizes: &HashMap<String, Size>, under_append: bool) {
+fn table_key(node: &PlanNode) -> Option<TableKey> {
+    let name = node.names.relation.as_ref()?;
+    if name.catalog.is_some() {
+        return None;
+    }
+    Some((name.schema.as_ref().map(|schema| schema.as_str().to_owned()), name.relation.as_str().to_owned()))
+}
+
+fn apply(node: &mut PlanNode, sizes: &HashMap<TableKey, Size>, under_append: bool) {
     // Rows a run measured aren't a guess, whatever the plan was planned with.
     let guessed = parameter_guess(node).is_some();
-    let size = node.object.as_ref().and_then(|o| sizes.get(o));
+    let size = table_key(node).and_then(|name| sizes.get(&name));
     if node.act_rows.is_some() || (!guessed && (node.predicate.is_some() || node.seek_predicate.is_some())) {
         node.facts_mut().selectivity_guess = None;
         node.props.remove(culprit_core::GUESSED_SELECTIVITY);
@@ -170,24 +184,39 @@ mod tests {
         let json = r#"[{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders","Schema":"public",
             "Plan Rows":10,"Total Cost":100,"Filter":"(created_at > $1)"}}]"#;
         let mut plan = culprit_plans::postgres::parse(json, PlanKind::Generic, None).unwrap();
-        apply(&mut plan.root, &sizes(&[("public.orders", 100000.0, true)]), true);
+        plan.edit_portable(|plan_fields| {
+            apply(&mut plan_fields.root, &sizes(&[("public", "orders", 100000.0, true)]), true);
+            Ok(())
+        })
+        .unwrap();
         assert!(plan.root.facts().partition_pruning.is_some());
         assert!(plan.root.facts().selectivity_guess.is_some());
-        plan.kind = PlanKind::Actual;
-        plan.root.act_rows = Some(10.0);
-        plan.root.act_executions = Some(1.0);
-        apply(&mut plan.root, &sizes(&[("public.orders", 100000.0, true)]), true);
+        plan.edit_portable(|plan_fields| {
+            plan_fields.kind = PlanKind::Actual;
+            plan_fields.root.act_rows = Some(10.0);
+            plan_fields.root.act_executions = Some(1.0);
+            Ok(())
+        })
+        .unwrap();
+        plan.edit_portable(|plan_fields| {
+            apply(&mut plan_fields.root, &sizes(&[("public", "orders", 100000.0, true)]), true);
+            Ok(())
+        })
+        .unwrap();
         assert_eq!(plan.root.facts().partition_pruning, None);
         assert_eq!(plan.root.facts().selectivity_guess, None);
         assert!(!plan.root.props.contains_key(culprit_core::NOT_READ_IN_FULL));
         assert!(!plan.root.props.contains_key(culprit_core::GUESSED_SELECTIVITY));
     }
 
-    fn sizes(entries: &[(&str, f64, bool)]) -> HashMap<String, Size> {
+    fn sizes(entries: &[(&str, &str, f64, bool)]) -> HashMap<TableKey, Size> {
         entries
             .iter()
-            .map(|(n, rows, partition)| {
-                (n.to_string(), Size { rows: Some(*rows), partition: *partition, indexed: None })
+            .map(|(schema, name, rows, partition)| {
+                (
+                    (Some((*schema).to_owned()), (*name).to_owned()),
+                    Size { rows: Some(*rows), partition: *partition, indexed: None },
+                )
             })
             .collect()
     }
@@ -198,7 +227,11 @@ mod tests {
         let json = r#"[{"Plan": {"Node Type": "Seq Scan", "Relation Name": "orders", "Schema": "public",
             "Plan Rows": 5, "Total Cost": 4500.0, "Filter": "(customer_id = $1)"}}]"#;
         let mut plan = culprit_plans::postgres::parse(json, PlanKind::Generic, Some("SELECT 1")).unwrap();
-        apply(&mut plan.root, &sizes(&[("public.orders", 2_000_000.0, false)]), false);
+        plan.edit_portable(|plan_fields| {
+            apply(&mut plan_fields.root, &sizes(&[("public", "orders", 2_000_000.0, false)]), false);
+            Ok(())
+        })
+        .unwrap();
         assert_eq!(plan.root.table_rows, Some(2_000_000.0));
         assert_eq!(plan.root.rows_read, Some(2_000_000.0));
         // And the plan's insights now see a scan that throws almost everything away.
@@ -206,7 +239,7 @@ mod tests {
             culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap(),
         ));
         assert!(
-            found.iter().any(|i| i.rule == "scan-filter"),
+            found.iter().any(|i| i.rule.as_str() == "scan-filter"),
             "{:?}",
             found.iter().map(|i| &i.rule).collect::<Vec<_>>()
         );
@@ -224,8 +257,12 @@ mod tests {
              "Total Cost": 4500.0, "Filter": "(tenant_id = $1)"}]}}]"#;
         let mut plan = culprit_plans::postgres::parse(json, PlanKind::Generic, Some("SELECT 1")).unwrap();
         let known =
-            sizes(&[("public.events_2026_09", 2_000_000.0, true), ("public.events_2026_10", 1_500_000.0, true)]);
-        apply(&mut plan.root, &known, false);
+            sizes(&[("public", "events_2026_09", 2_000_000.0, true), ("public", "events_2026_10", 1_500_000.0, true)]);
+        plan.edit_portable(|plan_fields| {
+            apply(&mut plan_fields.root, &known, false);
+            Ok(())
+        })
+        .unwrap();
         for scan in &plan.root.children {
             assert!(scan.table_rows.is_some());
             assert_eq!(scan.rows_read, None);
@@ -235,16 +272,22 @@ mod tests {
             culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap(),
         ));
         assert!(
-            !found.iter().any(|i| i.rule == "scan-filter"),
+            !found.iter().any(|i| i.rule.as_str() == "scan-filter"),
             "{:?}",
             found.iter().map(|i| &i.rule).collect::<Vec<_>>()
         );
 
         // A UNION ALL of two plain tables is an Append too; its scans do read their tables.
         let mut plan = culprit_plans::postgres::parse(json, PlanKind::Generic, Some("SELECT 1")).unwrap();
-        let tables =
-            sizes(&[("public.events_2026_09", 2_000_000.0, false), ("public.events_2026_10", 1_500_000.0, false)]);
-        apply(&mut plan.root, &tables, false);
+        let tables = sizes(&[
+            ("public", "events_2026_09", 2_000_000.0, false),
+            ("public", "events_2026_10", 1_500_000.0, false),
+        ]);
+        plan.edit_portable(|plan_fields| {
+            apply(&mut plan_fields.root, &tables, false);
+            Ok(())
+        })
+        .unwrap();
         assert_eq!(plan.root.children[0].rows_read, Some(2_000_000.0));
     }
 
@@ -253,7 +296,11 @@ mod tests {
         let json = r#"[{"Plan": {"Node Type": "Seq Scan", "Relation Name": "orders", "Schema": "public",
             "Plan Rows": 5, "Total Cost": 4500.0, "Filter": "(created_at > ($1)::timestamp with time zone)"}}]"#;
         let mut plan = culprit_plans::postgres::parse(json, PlanKind::Generic, Some("SELECT 1")).unwrap();
-        apply(&mut plan.root, &sizes(&[("public.orders", 2_000_000.0, false)]), false);
+        plan.edit_portable(|plan_fields| {
+            apply(&mut plan_fields.root, &sizes(&[("public", "orders", 2_000_000.0, false)]), false);
+            Ok(())
+        })
+        .unwrap();
         assert_eq!(plan.root.rows_read, None);
         assert!(plan.root.props.contains_key("Selectivity"));
     }
@@ -272,7 +319,11 @@ mod tests {
         let json = r#"[{"Plan": {"Node Type": "Seq Scan", "Relation Name": "orders", "Schema": "public",
             "Plan Rows": 277777, "Total Cost": 4500.0, "Filter": "(orders.created_at > (now() - $1))"}}]"#;
         let mut plan = culprit_plans::postgres::parse(json, PlanKind::Generic, Some("SELECT 1")).unwrap();
-        apply(&mut plan.root, &sizes(&[("public.orders", 2_000_000.0, false)]), false);
+        plan.edit_portable(|plan_fields| {
+            apply(&mut plan_fields.root, &sizes(&[("public", "orders", 2_000_000.0, false)]), false);
+            Ok(())
+        })
+        .unwrap();
         assert_eq!(plan.root.rows_read, None);
         assert!(plan.root.facts().selectivity_guess.is_some());
     }
@@ -286,7 +337,11 @@ mod tests {
               {"Node Type": "Bitmap Index Scan", "Index Name": "PK_apps", "Total Cost": 38.90, "Plan Rows": 10,
                "Index Cond": "((id)::text = ANY ($1))"}]}}]"#;
         let mut plan = culprit_plans::postgres::parse(json, PlanKind::Generic, Some("SELECT 1")).unwrap();
-        apply(&mut plan.root, &sizes(&[("public.apps", 6_285.0, false)]), false);
+        plan.edit_portable(|plan_fields| {
+            apply(&mut plan_fields.root, &sizes(&[("public", "apps", 6_285.0, false)]), false);
+            Ok(())
+        })
+        .unwrap();
         let index_scan = &plan.root.children[0];
         assert!(index_scan.props[culprit_core::GUESSED_SELECTIVITY].contains("10 values for ANY"));
         assert!(plan.root.facts().selectivity_guess.is_some());
@@ -299,7 +354,11 @@ mod tests {
         let json = r#"[{"Plan": {"Node Type": "Index Scan", "Relation Name": "apps", "Schema": "public",
             "Index Name": "PK_apps", "Total Cost": 8.3, "Plan Rows": 1, "Index Cond": "((id)::text = $1)"}}]"#;
         let mut plan = culprit_plans::postgres::parse(json, PlanKind::Generic, Some("SELECT 1")).unwrap();
-        apply(&mut plan.root, &sizes(&[("public.apps", 6_285.0, false)]), false);
+        plan.edit_portable(|plan_fields| {
+            apply(&mut plan_fields.root, &sizes(&[("public", "apps", 6_285.0, false)]), false);
+            Ok(())
+        })
+        .unwrap();
         assert!(plan.root.facts().selectivity_guess.is_none());
     }
 
@@ -317,7 +376,11 @@ mod tests {
                 partition: false,
                 indexed: Some(indexed.iter().map(|c| c.to_string()).collect()),
             };
-            apply(&mut plan.root, &HashMap::from([("public.orders".to_string(), size)]), false);
+            plan.edit_portable(|plan_fields| {
+                apply(&mut plan_fields.root, &HashMap::from([((Some("public".into()), "orders".into()), size)]), false);
+                Ok(())
+            })
+            .unwrap();
             plan.root.props[culprit_core::GUESSED_SELECTIVITY].clone()
         };
         let none = note(&saved, &["status", "created_at"]);
@@ -360,11 +423,15 @@ mod tests {
                 culprit_core::engines::PlanView::resolve(plan, &roster).unwrap(),
             ))
             .into_iter()
-            .map(|i| i.rule)
+            .map(|i| i.rule.as_str().to_owned())
             .collect::<Vec<_>>()
         };
         assert!(rules(&plan).contains(&"big-sort".to_string()), "{:?}", rules(&plan));
-        apply(&mut plan.root, &sizes(&[("public.orders", 2_000_000.0, false)]), false);
+        plan.edit_portable(|plan_fields| {
+            apply(&mut plan_fields.root, &sizes(&[("public", "orders", 2_000_000.0, false)]), false);
+            Ok(())
+        })
+        .unwrap();
         assert!(!rules(&plan).contains(&"big-sort".to_string()), "{:?}", rules(&plan));
     }
 
@@ -389,7 +456,15 @@ mod tests {
                 partition,
                 indexed: indexed.map(|columns| columns.iter().map(|c| c.to_string()).collect()),
             };
-            apply(&mut plan.root, &HashMap::from([("public.orders".to_string(), size)]), under_append);
+            plan.edit_portable(|plan_fields| {
+                apply(
+                    &mut plan_fields.root,
+                    &HashMap::from([((Some("public".into()), "orders".into()), size)]),
+                    under_append,
+                );
+                Ok(())
+            })
+            .unwrap();
             let facts = plan.root.facts();
             (facts.selectivity_guess.clone(), facts.partition_pruning.clone())
         };

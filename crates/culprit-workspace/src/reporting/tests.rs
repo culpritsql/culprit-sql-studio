@@ -738,7 +738,8 @@ fn reopen_checks_the_decoded_snapshot_before_rebasing_its_history() {
         crate::fixture_admission::parse_plan_fixture(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#)
             .unwrap(),
     );
-    snapshot.workload.as_mut().unwrap().queries[0].plan.as_mut().unwrap().engine = engine_ids::MYSQL;
+    let slot = &mut snapshot.workload.as_mut().unwrap().queries[0].plan;
+    *slot = Some(crate::fixture_admission::plan_with_owner(slot.as_ref().unwrap(), engine_ids::MYSQL));
     write(&snapshot);
     REPLAY_REBASES.with(|count| count.set(0));
     let refused = crate::reading::open_in(&path, &roster).unwrap_err();

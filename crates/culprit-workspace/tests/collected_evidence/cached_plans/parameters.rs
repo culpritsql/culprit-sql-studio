@@ -68,8 +68,14 @@ async fn original_scalar_access_and_independent_native_blocking_survive_recovery
     }
     {
         let plan = before.report.entries[0].plan.as_ref().unwrap();
-        let parameter =
-            plan.insights.as_ref().unwrap().items.iter().find(|insight| insight.rule == "parameter-context").unwrap();
+        let parameter = plan
+            .insights
+            .as_ref()
+            .unwrap()
+            .items
+            .iter()
+            .find(|insight| insight.rule.as_str() == "parameter-context")
+            .unwrap();
         assert_eq!(parameter.severity, culprit_core::Severity::Low);
         assert_eq!(parameter.impact, 0.0);
         assert!(parameter.fix_sql.is_none());
@@ -119,8 +125,14 @@ async fn original_optimizer_statistics_metadata_survives_recovery_without_curren
     );
     {
         let plan = replayed.report.entries[0].plan.as_ref().unwrap();
-        let parameter =
-            plan.insights.as_ref().unwrap().items.iter().find(|insight| insight.rule == "parameter-context").unwrap();
+        let parameter = plan
+            .insights
+            .as_ref()
+            .unwrap()
+            .items
+            .iter()
+            .find(|insight| insight.rule.as_str() == "parameter-context")
+            .unwrap();
         assert_eq!(parameter.severity, culprit_core::Severity::Low);
         assert_eq!(parameter.impact, 0.0);
         assert!(parameter.fix_sql.is_none());
@@ -229,7 +241,8 @@ fn verify_plan(
     assert!(plan.facts().last_run_at.is_none());
     assert!(serde_json::to_value(plan.facts()).unwrap().get("retained").is_none());
     assert!(!plan.props.contains_key("CachedExecutions"));
-    let insight = plan.insights.as_ref().unwrap().items.iter().find(|insight| insight.rule == "parameter-context");
+    let insight =
+        plan.insights.as_ref().unwrap().items.iter().find(|insight| insight.rule.as_str() == "parameter-context");
     let generic = matches!(
         case,
         Case::AccessMismatch
@@ -345,8 +358,14 @@ async fn original_grant_queue_and_completed_scalar_work_recover_independently_wi
     {
         let plan = completed.report.entries[0].plan.as_ref().unwrap();
         assert!(plan.facts().memory_grant_wait_ms.is_some_and(|wait| wait > 0.0));
-        let insight =
-            plan.insights.as_ref().unwrap().items.iter().find(|insight| insight.rule == "parameter-context").unwrap();
+        let insight = plan
+            .insights
+            .as_ref()
+            .unwrap()
+            .items
+            .iter()
+            .find(|insight| insight.rule.as_str() == "parameter-context")
+            .unwrap();
         assert_eq!(insight.severity, culprit_core::Severity::Low);
         assert_eq!(insight.impact, 0.0);
         assert!(insight.fix_sql.is_none());
