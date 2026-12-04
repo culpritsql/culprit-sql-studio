@@ -66,6 +66,8 @@ async fn local_history_rejects_foreign_connection_small_budget_and_changed_origi
 }
 #[tokio::test]
 async fn saved_history_is_independent_idempotent_conflict_checked_and_wholly_withdrawn_when_shared() {
+    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
+    let owner = roster.require(&culprit_core::Engine::Mssql).unwrap();
     let (source, rows) = managed_instance_resource_case(ManagedInstanceResourceCase::Complete);
     let fixture = LocalCaptureFixture::with_shutdown(source.clone(), rows, SourceShutdown::Quiescent).await;
     let reader =
@@ -77,9 +79,14 @@ async fn saved_history_is_independent_idempotent_conflict_checked_and_wholly_wit
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();
     snapshot.server.database = "unrelated-current-db".into();
+    assert_eq!(
+        culprit_core::ResolvedSnapshot::resolve(&snapshot, &roster).err(),
+        Some(culprit_core::EngineRefusal::InvalidSource),
+    );
+    snapshot.identity.as_mut().unwrap().database = "unrelated-current-db".into();
     crate::scan::CapturedScanEvidence::managed_instance_resources(read.clone()).unwrap().attach(&mut snapshot).unwrap();
     crate::scan::CapturedScanEvidence::managed_instance_resources(read.clone()).unwrap().attach(&mut snapshot).unwrap();
-    let analyzed = culprit_checks::analyze(snapshot.clone());
+    let analyzed = culprit_checks::analyze_admitted(snapshot.clone(), &[], &roster, owner).unwrap();
     assert_eq!(analyzed.managed_instance_resources.as_ref().unwrap().observed_rows, 1);
     assert_eq!(
         culprit_core::facts::mssql::managed_instance_resources(&snapshot),
@@ -88,12 +95,13 @@ async fn saved_history_is_independent_idempotent_conflict_checked_and_wholly_wit
     let mut conflict = read;
     conflict.origin.capture.capture.observation_id = "other-original".into();
     assert!(crate::scan::CapturedScanEvidence::managed_instance_resources(conflict).is_err());
-    let shared = culprit_core::redact::redact_snapshot(&snapshot);
+    let checked = culprit_core::ResolvedSnapshot::open(&snapshot, &roster, owner).unwrap();
+    let shared = culprit_core::redact::redact_snapshot_in(&checked).unwrap();
     assert!(matches!(
         culprit_core::facts::mssql::managed_instance_resources(&shared),
         Some(RecordedManagedInstanceResourceRead::Unavailable { .. })
     ));
-    let shared_report = culprit_checks::analyze(shared.clone());
+    let shared_report = culprit_checks::analyze_admitted(shared.clone(), &[], &roster, owner).unwrap();
     let history = shared_report.managed_instance_resources.as_ref().unwrap();
     assert!(history.intervals.is_empty());
     assert!(history.observed_at.is_none());

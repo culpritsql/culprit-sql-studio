@@ -83,6 +83,8 @@ async fn local_pool_settings_refuse_wrong_connection_cancelled_byte_limited_and_
 }
 #[tokio::test]
 async fn independent_saved_pool_original_is_idempotent_never_rebound_to_current_database_and_rejects_replacement() {
+    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
+    let owner = roster.require(&culprit_core::Engine::Mssql).unwrap();
     let (source, rows) = pool_settings_evidence(PoolSettingsCase::Exact);
     let fixture = LocalCaptureFixture::snapshot(source.clone(), rows.clone()).await;
     let reader =
@@ -108,10 +110,11 @@ async fn independent_saved_pool_original_is_idempotent_never_rebound_to_current_
     let replacement =
         analyze(&reader, "local-evidence", &other.manifest.capture.observation_id).await.unwrap().into_read();
     assert!(crate::scan::CapturedScanEvidence::pool_settings(replacement).unwrap().attach(&mut snapshot).is_err());
-    let report = culprit_checks::analyze(snapshot.clone());
+    let report = culprit_checks::analyze_admitted(snapshot.clone(), &[], &roster, owner).unwrap();
     assert_eq!(report.pool_settings.as_ref().unwrap().fields.len(), 6);
-    let shared = culprit_core::redact::redact_snapshot(&snapshot);
-    let report = culprit_checks::analyze(shared);
+    let checked = culprit_core::ResolvedSnapshot::open(&snapshot, &roster, owner).unwrap();
+    let shared = culprit_core::redact::redact_snapshot_in(&checked).unwrap();
+    let report = culprit_checks::analyze_admitted(shared, &[], &roster, owner).unwrap();
     let pool = report.pool_settings.as_ref().unwrap();
     assert_eq!(pool.source_state, culprit_core::SourceState::Unavailable);
     assert!(pool.fields.is_empty() && pool.target.is_none());
