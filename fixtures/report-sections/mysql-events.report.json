@@ -1,0 +1,136 @@
+{
+  "snapshot": {
+    "sources": [
+      {
+        "source": "mysql-scheduled-events",
+        "state": "collected",
+        "reason": null
+      }
+    ],
+    "format": 65,
+    "id": "20261011T120002.000Z",
+    "connection": "mysql-section-fixture",
+    "environment": "local",
+    "taken_at": "2026-10-11T12:00:02Z",
+    "duration_ms": 15.0,
+    "server": {
+      "engine": "mysql",
+      "product": "MySQL 8.4.11",
+      "version": "8.4.11",
+      "edition": "MySQL Community Server - GPL",
+      "cloud": null,
+      "platform": null,
+      "database": "shop",
+      "database_size_bytes": null,
+      "started_at": null,
+      "read_only_session": true,
+      "capabilities": [],
+      "missing": []
+    },
+    "workload": null,
+    "tables": [],
+    "indexes": [],
+    "columns": [],
+    "foreign_keys": [],
+    "missing_indexes": [],
+    "statistics": [],
+    "waits": [],
+    "resources": [],
+    "settings": [],
+    "notes": [],
+    "pressure": null,
+    "query_families": [],
+    "plan_cache": null,
+    "tuning": null,
+    "deadlocks": null,
+    "constraints": [],
+    "histograms": null,
+    "escalations_before": null,
+    "contention_before": null,
+    "evictions_before": null,
+    "sizes_before": null,
+    "identity": {
+      "engine": "mysql",
+      "database": "shop",
+      "location": {
+        "kind": "server",
+        "host": "scheduler.example",
+        "port": 33306,
+        "instance": null
+      },
+      "incarnation": null
+    },
+    "scan_request": null
+  },
+  "findings": [],
+  "locked": [],
+  "assessments": [],
+  "summary": {
+    "opportunities": 0,
+    "by_category": [],
+    "by_severity": [],
+    "top_share": null,
+    "headline": "",
+    "no_workload": null,
+    "runs_said": [],
+    "over_scans": [],
+    "index_notes": [],
+    "index_counting": "",
+    "foreign_key_indexes": []
+  },
+  "job_section": {
+    "header": {
+      "id": "jobs",
+      "title": {
+        "text": "Scheduled events"
+      },
+      "provenance": {
+        "engine": "mysql",
+        "scan_id": "20261011T120002.000Z",
+        "database": {
+          "engine": "mysql",
+          "database": "shop",
+          "location": {
+            "kind": "server",
+            "host": "scheduler.example",
+            "port": 33306,
+            "instance": null
+          },
+          "incarnation": null
+        },
+        "taken_at": "2026-10-11T12:00:02Z"
+      },
+      "status": "collected",
+      "sources": [
+        {
+          "source": "mysql-scheduled-events",
+          "state": "collected"
+        }
+      ],
+      "observed_rows": 1,
+      "unavailable_reasons": [],
+      "limitations": []
+    },
+    "rows": [
+      {
+        "source": "mysql-scheduled-events",
+        "job_id": null,
+        "observation_key": "original-event",
+        "state": null,
+        "occurred_at": null,
+        "entry": {
+          "title": {
+            "text": "Recorded event"
+          },
+          "explanation": {
+            "text": "The event is recorded as enabled. This does not establish that it ran or succeeded."
+          },
+          "values": [],
+          "investigation": [],
+          "verification": []
+        },
+        "metrics": []
+      }
+    ]
+  }
+}

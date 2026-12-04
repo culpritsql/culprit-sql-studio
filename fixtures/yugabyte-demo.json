@@ -1,5 +1,5 @@
 {
-  "format": 64,
+  "format": 65,
   "id": "20261024T065249.190547Z",
   "connection": "yugabyte-demo",
   "environment": "local",
@@ -275,9 +275,9 @@
             "write_ms": 0,
             "wait_ms": 161.38412,
             "catalog_ms": 9.000368,
-            "retries": 0,
-            "conflict_retries": 0,
-            "read_restarts": 0,
+            "retries": "0",
+            "conflict_retries": "0",
+            "read_restarts": "0",
             "obsolete_rows_scanned": 0,
             "seeks": 212,
             "nexts": 600182,
@@ -620,9 +620,9 @@
             "write_ms": 0,
             "wait_ms": 111.65011900000005,
             "catalog_ms": 7.763743,
-            "retries": 0,
-            "conflict_retries": 0,
-            "read_restarts": 0,
+            "retries": "0",
+            "conflict_retries": "0",
+            "read_restarts": "0",
             "obsolete_rows_scanned": 0,
             "seeks": 30,
             "nexts": 600000,
@@ -928,9 +928,9 @@
             "write_ms": 0,
             "wait_ms": 105.357362,
             "catalog_ms": 1.561776,
-            "retries": 0,
-            "conflict_retries": 0,
-            "read_restarts": 0,
+            "retries": "0",
+            "conflict_retries": "0",
+            "read_restarts": "0",
             "obsolete_rows_scanned": 0,
             "seeks": 30,
             "nexts": 600000,
@@ -1334,9 +1334,9 @@
             "write_ms": 0,
             "wait_ms": 49.398397,
             "catalog_ms": 15.34737,
-            "retries": 0,
-            "conflict_retries": 0,
-            "read_restarts": 0,
+            "retries": "0",
+            "conflict_retries": "0",
+            "read_restarts": "0",
             "obsolete_rows_scanned": 0,
             "seeks": 202,
             "nexts": 200562,
@@ -1669,9 +1669,9 @@
             "write_ms": 0,
             "wait_ms": 9.362433,
             "catalog_ms": 6.939964,
-            "retries": 0,
-            "conflict_retries": 0,
-            "read_restarts": 0,
+            "retries": "0",
+            "conflict_retries": "0",
+            "read_restarts": "0",
             "obsolete_rows_scanned": 0,
             "seeks": 30,
             "nexts": 2029,
@@ -3509,11 +3509,6 @@
     }
   ],
   "pressure": null,
-  "options": {
-    "window_minutes": 10080,
-    "top_queries": 60,
-    "plans": 25
-  },
   "query_families": [],
   "plan_cache": null,
   "tuning": null,
@@ -6253,5 +6248,18 @@
         }
       }
     }
-  ]
+  ],
+  "scan_request": {
+    "window_minutes": 10080,
+    "top_queries": 60,
+    "plans": 25,
+    "population": "default",
+    "collect_shared_resources": false,
+    "collect_request_memory": false,
+    "collect_memory_failures": false,
+    "collect_native_failures": false,
+    "collect_session_memory": false,
+    "collect_page_wait_targets": false,
+    "collect_task_space": false
+  }
 }
