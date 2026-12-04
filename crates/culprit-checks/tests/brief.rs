@@ -806,15 +806,7 @@ fn a_findings_whole_table_read_is_said_whatever_the_tables_size() {
     assert!(line.contains("but `Seq Scan` reads all 3.9K rows of public.events on every run."), "{line}");
     let q =
         postgres.snapshot.workload.as_ref().unwrap().queries.iter().find(|q| q.id == "2885972271926804069").unwrap();
-    let note = {
-        let plan: &culprit_core::Plan = q.plan.as_ref().unwrap();
-        let roster = culprit_core::Roster::new([plan.engine]).unwrap();
-        let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
-        let input = culprit_plans::insights::PlanInput::Resolved(view);
-        let runs = culprit_plans::insights::PlanRunContext::for_input(input, q);
-        culprit_plans::export::shares_note_in(input, Some(&runs))
-    }
-    .unwrap();
+    let note = workload_share_note(&postgres.snapshot, q);
     assert_eq!(note, "The plan as a whole is cheap, so no share of its cost is put on one step.");
 }
 
@@ -1304,9 +1296,9 @@ fn a_statement_that_waited_is_not_rewritten() {
 
 #[test]
 fn a_plan_note_does_not_invent_a_row_misestimate_from_large_reads_or_hide_a_few_runs() {
-    let report = report("mssql-demo.json");
-    let mut q = report.snapshot.workload.unwrap().queries[0].clone();
-    let mut plan = q.plan.clone().unwrap();
+    let mut report = report("mssql-demo.json");
+    let q = &mut report.snapshot.workload.as_mut().unwrap().queries[0];
+    let plan = q.plan.as_mut().unwrap();
     plan.root.children.clear();
     plan.root.object = None;
     plan.root.props.clear();
@@ -1320,34 +1312,27 @@ fn a_plan_note_does_not_invent_a_row_misestimate_from_large_reads_or_hide_a_few_
     q.executions = 1.0;
     q.rows = Some(1.0);
     q.logical_reads = Some(72.0);
-    let note = {
-        let plan: &culprit_core::Plan = &plan;
-        let roster = culprit_core::Roster::new([plan.engine]).unwrap();
-        let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
-        let input = culprit_plans::insights::PlanInput::Resolved(view);
-        let runs = culprit_plans::insights::PlanRunContext::for_input(input, &q);
-        culprit_plans::export::shares_note_in(input, Some(&runs))
-    }
-    .unwrap();
+    let note = workload_share_note(&report.snapshot, &report.snapshot.queries()[0]);
     assert!(note.contains("72 pages a run"), "{note}");
     assert!(!note.contains("costs rest on an estimate of 1 row"), "{note}");
+    let q = &mut report.snapshot.workload.as_mut().unwrap().queries[0];
     q.executions = 4.0;
     q.rows = Some(4.0);
     q.logical_reads = Some(4.0);
     q.total_time_ms = 2404.0;
     q.mean_time_ms = 601.0;
     q.max_time_ms = Some(2400.0);
-    let note = {
-        let plan: &culprit_core::Plan = &plan;
-        let roster = culprit_core::Roster::new([plan.engine]).unwrap();
-        let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
-        let input = culprit_plans::insights::PlanInput::Resolved(view);
-        let runs = culprit_plans::insights::PlanRunContext::for_input(input, &q);
-        culprit_plans::export::shares_note_in(input, Some(&runs))
-    }
-    .unwrap();
+    let note = workload_share_note(&report.snapshot, &report.snapshot.queries()[0]);
     assert!(note.contains("4 runs took 2.4 s in all, with the slowest taking 2.4 s"), "{note}");
     assert!(!note.contains("601 ms"), "{note}");
+}
+
+fn workload_share_note(snapshot: &Snapshot, query: &culprit_core::model::QueryStat) -> String {
+    let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+    let snapshot = culprit_core::ResolvedSnapshot::resolve(snapshot, &roster).unwrap();
+    let view = culprit_core::engines::PlanView::resolve(query.plan.as_ref().unwrap(), &roster).unwrap();
+    let row = culprit_plans::insights::WorkloadPlan::open(view, snapshot, query).unwrap();
+    culprit_plans::export::shares_note_in(view, Some(&row)).unwrap()
 }
 
 #[test]
