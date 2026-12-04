@@ -303,7 +303,7 @@ def verify_final_graphs(root=ROOT):
         directory = root / "crates/engines" / owner / "knowledge"
         if sites := list(foundation_engine_sites(root, directory, rust, owners=accepted)):
             raise RuntimeError("\n".join(sites))
-    verify_final_source(root)
+    verify_final_engine_sources(root, rust)
 
 
 def verify_warehouse_compositions(guard):
@@ -326,35 +326,12 @@ def verify_warehouse_compositions(guard):
             raise RuntimeError(f"{features}: unexpected resolved writer adapters")
 
 
-def verify_final_source(root):
-    rust = RustSources(root, strict=True)
-    paths = [root / "Cargo.toml", *root.glob("crates/**/Cargo.toml"), root / "app/src-tauri/Cargo.toml"]
-    generic_paths = []
-    for path in paths:
+def verify_final_engine_sources(root, rust):
+    for path in sorted((root / "crates").rglob("Cargo.toml")):
         manifest = tomllib.loads(path.read_text())
         if manifest.get("package", {}).get("name") in FINAL_ROOTS | {"culprit-plans"}:
-            generic_paths.append(path.parent)
-        features = manifest.get("features", {})
-        if "telemetry" in features or any(
-            name.rsplit("/", 1)[-1] == "telemetry" for values in features.values() for name in values
-        ):
-            raise RuntimeError(f"{path.relative_to(root)} still declares or forwards the telemetry feature")
-        sections = [manifest, manifest.get("workspace", {})]
-        for section in sections:
-            for _, _, _, spec in dependency_entries(section):
-                if isinstance(spec, dict) and "telemetry" in spec.get("features", []):
-                    raise RuntimeError(f"{path.relative_to(root)} still enables the telemetry dependency feature")
-    for path in boundary_source_files(root):
-        code = mask_tokens(path.read_text())
-        syntax = mask_tokens(code, literals=True)
-        for match in ATTR.finditer(syntax):
-            end = after_balanced(syntax, match.end(), BRACKETS, "[")
-            attr = code[match.end():end]
-            if re.match(r"\s*cfg(?:_attr)?\s*\(", attr) and re.search(r'\bfeature\s*=\s*"telemetry"', attr):
-                raise RuntimeError(location(path.relative_to(root), code, match.start(), "retired telemetry cfg"))
-    for directory in generic_paths:
-        if sites := list(foundation_engine_sites(root, directory, rust)):
-            raise RuntimeError("\n".join(sites))
+            if sites := list(foundation_engine_sites(root, path.parent, rust)):
+                raise RuntimeError("\n".join(sites))
 
 
 def verify_owner_derive_target(root=ROOT):
@@ -3279,6 +3256,7 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
 
 
 def verify_source_only():
+    verify_retired_telemetry_feature()
     verify_semantic_boundaries(strict=True)
     subprocess.run([sys.executable, "-B", WAREHOUSE_GUARD], cwd=ROOT, check=True)
 

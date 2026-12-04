@@ -645,6 +645,7 @@ class DependencyBoundaryTests(unittest.TestCase):
             return {"culprit-collector"} if package in BOUNDARIES.STORES | BOUNDARIES.RECOVERY and features is None else set()
         with patch.object(BOUNDARIES, "dependencies", side_effect=graph), \
                 patch.object(BOUNDARIES, "verify_semantic_boundaries") as semantic, \
+                patch.object(BOUNDARIES, "verify_retired_telemetry_feature") as retirement, \
                 patch.object(BOUNDARIES, "verify_owner_derive_target") as owner_derive, \
                 patch.object(BOUNDARIES, "verify_read_features") as read_features, \
                 patch.object(BOUNDARIES, "verify_english_wasm") as english, \
@@ -658,6 +659,7 @@ class DependencyBoundaryTests(unittest.TestCase):
                 patch.object(BOUNDARIES.subprocess, "run") as run, redirect_stdout(StringIO()):
             BOUNDARIES.main()
         semantic.assert_called_once_with(strict=True)
+        retirement.assert_called_once_with()
         owner_derive.assert_called_once_with()
         catalogs.assert_called_once_with()
         portable_owners.assert_called_once_with()
@@ -677,6 +679,16 @@ class DependencyBoundaryTests(unittest.TestCase):
         build_selection.assert_called_once()
         filters.assert_called_once()
         run.assert_called_once_with([sys.executable, "-B", BOUNDARIES.ROOT / "dev/warehouse-read-boundary.py"],
+                                    cwd=BOUNDARIES.ROOT, check=True)
+
+    def test_source_only_keeps_the_retired_feature_guard(self):
+        with patch.object(BOUNDARIES, "verify_retired_telemetry_feature") as retirement, \
+                patch.object(BOUNDARIES, "verify_semantic_boundaries") as semantic, \
+                patch.object(BOUNDARIES.subprocess, "run") as run:
+            BOUNDARIES.verify_source_only()
+        retirement.assert_called_once_with()
+        semantic.assert_called_once_with(strict=True)
+        run.assert_called_once_with([sys.executable, "-B", BOUNDARIES.WAREHOUSE_GUARD],
                                     cwd=BOUNDARIES.ROOT, check=True)
 
     def test_warehouse_reader_rejects_an_ingestion_feature_in_the_evidence_only_composition(self):
