@@ -1,5 +1,6 @@
 //! Shared native acquisition precedes independent, exact-population snapshot projection.
 use super::*;
+use culprit_core::coverage::CoverageExt as _;
 use culprit_core::telemetry::{CollectionStop, NativeIdentity, SourceShutdown};
 use culprit_core::{PopulationSnapshots, QueryStoreScope, RuntimePopulationCatalog, WorkloadKind};
 

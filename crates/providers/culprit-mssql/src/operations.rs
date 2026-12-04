@@ -1,6 +1,7 @@
 //! Native operational reads and their application projection share facts, not rendered labels.
 pub(crate) mod native;
 use crate::{conn::Pool, probe::Probe, read::ReadSession};
+use culprit_core::coverage::CoverageExt as _;
 use culprit_core::{
     Coverage, FileKind, SnapshotDraft as Snapshot,
     operations::{SpacePart, SpaceUsage},

@@ -1,3 +1,4 @@
+use culprit_core::coverage::CoverageExt as _;
 use std::io::Write;
 use std::sync::atomic::{AtomicBool, Ordering};
 

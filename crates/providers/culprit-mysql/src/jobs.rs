@@ -5,6 +5,7 @@ use crate::{
     read::{OwnedRead, ReadSession, confirmed_result},
     sources,
 };
+use culprit_core::coverage::CoverageExt as _;
 use culprit_core::read_adapter::{FrozenObservation, FrozenSource, ObservationReader};
 use culprit_core::{Coverage, Result, SnapshotDraft as Snapshot, SourceState, telemetry::*};
 use std::sync::Arc;

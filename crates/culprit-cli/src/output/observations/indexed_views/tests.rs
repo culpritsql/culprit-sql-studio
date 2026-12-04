@@ -5,7 +5,11 @@ use culprit_evidence::analytical::test_support::indexed_views_evidence;
 fn report(case: IndexedViewsCase) -> IndexedViewsReport {
     let (description, records) = indexed_views_evidence(case);
     let coverage = &description.observation.snapshot().unwrap().sources[0];
-    let source = culprit_core::SourceOutcome { source: coverage.source.clone(), state: coverage.state, reason: None };
+    let source = culprit_core::SourceOutcome {
+        source: culprit_core::coverage::SourceId::parse(&coverage.source).expect("a valid source identifier"),
+        state: coverage.state,
+        reason: None,
+    };
     let rows = records
         .iter()
         .map(|record| {

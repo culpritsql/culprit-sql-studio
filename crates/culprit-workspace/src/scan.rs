@@ -602,7 +602,7 @@ mod tests {
             let reason = culprit_core::message!("provider.optional_source.unreported");
             assert_eq!(source.reason, Some(culprit_core::LocalizedText::new(reason.clone())));
             let note = &snapshot.notes[original_notes];
-            assert_eq!(note.collector, source.source);
+            assert_eq!(note.collector, source.source.as_str());
             assert_eq!(note.message, culprit_core::LocalizedText::new(reason));
         }
     }
@@ -663,7 +663,7 @@ mod tests {
             let owner = roster.require(&engine_ids::POSTGRES).unwrap();
             for source in [TIMESCALE_JOBS_SOURCE, TIMESCALE_JOB_RUNS_SOURCE] {
                 snapshot.sources.push(SourceOutcome {
-                    source: source.into(),
+                    source: culprit_core::coverage::SourceId::parse(source).expect("a valid source identifier"),
                     state,
                     reason: Some(culprit_core::LocalizedText::raw("provider job assessment")),
                 });
@@ -714,7 +714,7 @@ mod tests {
             snapshot.observations.clear();
             snapshot.pressure = None;
             snapshot.sources = vec![SourceOutcome {
-                source: source.into(),
+                source: culprit_core::coverage::SourceId::parse(source).expect("a valid source identifier"),
                 state: SourceState::Unavailable,
                 reason: Some(culprit_core::LocalizedText::raw("provider-owned qualification")),
             }];

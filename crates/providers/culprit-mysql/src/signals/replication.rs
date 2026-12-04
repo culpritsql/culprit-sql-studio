@@ -1,5 +1,6 @@
 //! Provisional scan projection of the same bounded SHOW rows used by retained collection.
 use crate::{connect::Flavor, native, read::QueryRead, sources};
+use culprit_core::coverage::CoverageExt as _;
 use culprit_core::{Coverage, Error, Result, SnapshotDraft as Snapshot, telemetry::*};
 use std::time::SystemTime;
 

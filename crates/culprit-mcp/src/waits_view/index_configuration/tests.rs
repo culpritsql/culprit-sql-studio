@@ -5,7 +5,11 @@ use culprit_evidence::analytical::test_support::index_configuration_evidence;
 fn report() -> IndexConfigurationReport {
     let (description, records) = index_configuration_evidence(IndexConfigurationCase::Partial);
     let coverage = &description.observation.snapshot().unwrap().sources[0];
-    let source = culprit_core::SourceOutcome { source: coverage.source.clone(), state: coverage.state, reason: None };
+    let source = culprit_core::SourceOutcome {
+        source: culprit_core::coverage::SourceId::parse(&coverage.source).expect("a valid source identifier"),
+        state: coverage.state,
+        reason: None,
+    };
     let observations = records
         .iter()
         .map(|record| {

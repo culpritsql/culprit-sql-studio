@@ -45,7 +45,11 @@ async fn authenticated_compiler_context_reuses_scan_explanation_and_keeps_exact_
         }),
     );
     scan.sources.retain(|source| source.source != coverage.source);
-    scan.sources.push(SourceOutcome { source: coverage.source.clone(), state: coverage.state, reason: None });
+    scan.sources.push(SourceOutcome {
+        source: culprit_core::coverage::SourceId::parse(&coverage.source).expect("a valid source identifier"),
+        state: coverage.state,
+        reason: None,
+    });
     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&database.engine)).unwrap();
     assert_eq!(
         culprit_core::ResolvedSnapshot::resolve(&scan, &roster).err(),

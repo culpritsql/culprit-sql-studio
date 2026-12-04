@@ -152,8 +152,9 @@ pub fn evaluate_triage_brief(input: TriageEvaluationInput<'_>) -> Result<Warehou
             sql_candidates.push(sql.clone());
         }
         let verify_command = format!("culprit verify {alias} --finding '{}'", finding.id);
+        let finding = finding.base;
         briefs.push(TriageFindingBrief {
-            id: finding.id,
+            id: finding.id.into_string(),
             severity: finding.severity,
             title: finding.title,
             summary: finding.summary,

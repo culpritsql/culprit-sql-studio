@@ -5,6 +5,7 @@
 mod connection_outcomes;
 mod replication;
 
+use culprit_core::coverage::CoverageExt as _;
 use std::collections::HashMap;
 
 use culprit_core::telemetry::NativeReplicationSample;

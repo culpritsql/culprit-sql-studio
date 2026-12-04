@@ -4,6 +4,7 @@
 //! ([`whole_file_read`]), each table's and index's size and each table's rows. Every read is a SELECT or a read-only
 //! pragma.
 
+use culprit_core::coverage::CoverageExt as _;
 use culprit_core::engine_ids;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;

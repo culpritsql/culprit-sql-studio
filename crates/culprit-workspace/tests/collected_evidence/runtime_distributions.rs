@@ -14,7 +14,11 @@ async fn authenticated_distributions_reuse_the_pure_view_with_exact_native_popul
             .unwrap()
             .sources
             .iter()
-            .map(|coverage| SourceOutcome { source: coverage.source.clone(), state: coverage.state, reason: None })
+            .map(|coverage| SourceOutcome {
+                source: culprit_core::coverage::SourceId::parse(&coverage.source).expect("a valid source identifier"),
+                state: coverage.state,
+                reason: None,
+            })
             .collect::<Vec<_>>();
         let observations = rows
             .iter()

@@ -388,10 +388,10 @@ fn real_saved_check_shapes_share_state_and_bound_large_multi_population_details_
         .collect::<std::collections::BTreeSet<_>>();
     assert_eq!(compact.checks.len(), expected_ids.len());
     for lock in &locked {
-        let state = compact.checks.iter().find(|state| state.check == lock.check.id).unwrap();
+        let state = compact.checks.iter().find(|state| state.check == lock.check.id.as_str()).unwrap();
         assert_eq!(state.status, CheckStatus::Unavailable);
         assert_eq!(state.missing, lock.missing);
-        let original = assessments.iter().find(|assessment| assessment.check == lock.check.id).unwrap();
+        let original = assessments.iter().find(|assessment| assessment.check == lock.check.id.as_str()).unwrap();
         assert_eq!(
             state.reason,
             original.reason.as_ref().map(|reason| culprit_core::redact::redact_prose_for_grammar(
@@ -421,7 +421,7 @@ fn assessment_and_lock_are_one_unavailable_check_while_repeated_or_contradictory
     )
     .unwrap();
     let lock: LockedCheck = serde_json::from_value(report["locked"][0].clone()).unwrap();
-    assert_eq!(assessment.check, lock.check.id);
+    assert_eq!(assessment.check, lock.check.id.as_str());
     let mut analysis = CollectedQueryAnalysisResult {
         runtime_totals: None,
         population: CollectedQueryPopulation::Unknown,

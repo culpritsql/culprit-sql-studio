@@ -1,4 +1,5 @@
 use culprit_core::Secret;
+use culprit_core::coverage::CoverageExt as _;
 use culprit_core::engine_ids;
 use std::{
     path::PathBuf,

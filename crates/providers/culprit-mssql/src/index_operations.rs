@@ -8,6 +8,7 @@ use crate::{
     },
     value::Rec,
 };
+use culprit_core::coverage::CoverageExt as _;
 use culprit_core::{Result, telemetry::*};
 pub(crate) use layout::{Layout, select_sql};
 
