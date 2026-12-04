@@ -85,7 +85,8 @@ pub(super) fn apply_cleanup_facts(observations: &[culprit_core::Observation], sn
                 program: candidate.program.clone(),
                 activity: archived_activity(candidate, snapshot_reader, wrote),
                 state: candidate.native_status.clone(),
-                held_bytes: version_store_bytes,
+                // As in a scan: the database's version-store size is not bytes held by a shrink batch.
+                held_bytes: version_store_bytes.filter(|_| candidate.maintenance.is_none()),
                 holder: CleanupHolder::Session,
                 xid_age: None,
                 wrote: Some(wrote),
@@ -250,6 +251,52 @@ mod tests {
             versioning_age_seconds: None,
             maintenance,
         }
+    }
+
+    fn replayed(maintenance: Option<MssqlMaintenanceCommand>) -> OpenTransaction {
+        let mut transaction = archived(maintenance);
+        if maintenance.is_none() {
+            transaction.log_record_count = Some("12".into());
+        }
+        let store = culprit_core::telemetry::NativeCounterSample::gauge(
+            "tempdb-version-store",
+            3 * 1024 * 1024,
+            CounterUnit::Kibibytes,
+            culprit_core::MeasurementScope::Database,
+            "sys.dm_tran_version_store_space_usage",
+            "reserved_space_kb",
+        );
+        let observations = [
+            culprit_core::Observation::sample(
+                source_id::VERSION_STORE,
+                "tempdb-version-store",
+                culprit_core::ObservationBody::CounterSample(store),
+            ),
+            culprit_core::Observation::sample(
+                source_id::OPEN_TRANSACTIONS,
+                "oldest-cleanup-transaction",
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::MssqlCleanupHorizon(culprit_core::telemetry::MssqlCleanupHorizon {
+                        oldest_confirmed: Some(Box::new(transaction)),
+                        oldest_unattributed_versioning: None,
+                    }),
+                )),
+            ),
+        ];
+        let mut snapshot: Snapshot =
+            serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
+        apply_cleanup_facts(&observations, &mut snapshot);
+        snapshot.pressure.unwrap().oldest_transaction.unwrap()
+    }
+
+    #[test]
+    fn a_replayed_shrink_batch_keeps_the_scans_activity_without_the_databases_version_store_bytes() {
+        let batch = replayed(Some(MssqlMaintenanceCommand::ShrinkFile));
+        assert_eq!(batch.activity, TransactionActivity::ShrinkingFile);
+        assert_eq!(batch.held_bytes, None, "a scan never attributes the version store to a shrink batch");
+        let logged = replayed(None);
+        assert_eq!(logged.activity, TransactionActivity::Reported);
+        assert_eq!(logged.held_bytes, Some(3.0 * 1024.0 * 1024.0 * 1024.0));
     }
 
     #[test]
