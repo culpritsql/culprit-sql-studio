@@ -1,10 +1,11 @@
+use culprit_core::engine_ids;
 use std::{path::PathBuf, sync::Arc};
 
 use async_trait::async_trait;
 use culprit_core::operations::{OperationalCounter, OperationalCounterKind};
 use culprit_core::{
     AnalysisOrigin, AuthKind, BaselinePurpose, CollectionProvenance, ComponentVersion, ContentionBaseline,
-    CountBaseline, DatabaseIdentity, Engine, Error, EscalationBaseline, ExplainMode, FileScope, IndexContention,
+    CountBaseline, DatabaseIdentity, EngineId, Error, EscalationBaseline, ExplainMode, FileScope, IndexContention,
     LiveState, Plan, Provider, Result, ResultSet, Setting, SizeBaseline, Snapshot, SnapshotOptions,
 };
 use culprit_workspace::{
@@ -23,8 +24,8 @@ fn home(tag: &str) -> PathBuf {
 #[test]
 fn saved_readers_replay_original_input_and_keep_collection_without_rewriting_the_file() {
     let home = home("readers");
-    let roster = Arc::new(culprit_core::Roster::new([Engine::Mssql]).unwrap());
-    let engine = roster.require(&Engine::Mssql).unwrap();
+    let roster = Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap());
+    let engine = roster.require(&engine_ids::MSSQL).unwrap();
     let ws = Workspace::open_in(&home, roster.clone());
     let collected = snapshot();
     let expected_tables = collected.tables.len();
@@ -69,8 +70,8 @@ fn saved_readers_replay_original_input_and_keep_collection_without_rewriting_the
 #[test]
 fn snapshot_consumers_skip_replay_metadata_and_replay_skips_obsolete_views() {
     let home = home("focused-readers");
-    let roster = Arc::new(culprit_core::Roster::new([Engine::Mssql]).unwrap());
-    let engine = roster.require(&Engine::Mssql).unwrap();
+    let roster = Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap());
+    let engine = roster.require(&engine_ids::MSSQL).unwrap();
     let ws = Workspace::open_in(&home, roster.clone());
     let snapshot = snapshot();
     let table_count = snapshot.tables.len();
@@ -101,8 +102,8 @@ fn snapshot_consumers_skip_replay_metadata_and_replay_skips_obsolete_views() {
 #[test]
 fn repeated_replay_is_stable_and_does_not_nest_or_accumulate_evidence() {
     let home = home("stable");
-    let roster = Arc::new(culprit_core::Roster::new([Engine::Mssql]).unwrap());
-    let engine = roster.require(&Engine::Mssql).unwrap();
+    let roster = Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap());
+    let engine = roster.require(&engine_ids::MSSQL).unwrap();
     let ws = Workspace::open_in(&home, roster.clone());
     let path = home.join("report.json");
     std::fs::create_dir_all(&home).unwrap();
@@ -120,8 +121,8 @@ fn repeated_replay_is_stable_and_does_not_nest_or_accumulate_evidence() {
 #[test]
 fn legacy_report_and_bare_snapshot_have_explicit_origins_without_invented_collection() {
     let home = home("legacy");
-    let roster = Arc::new(culprit_core::Roster::new([Engine::Mssql]).unwrap());
-    let engine = roster.require(&Engine::Mssql).unwrap();
+    let roster = Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap());
+    let engine = roster.require(&engine_ids::MSSQL).unwrap();
     let ws = Workspace::open_in(&home, roster.clone());
     std::fs::create_dir_all(&home).unwrap();
     let snapshot = snapshot();
@@ -145,8 +146,8 @@ fn legacy_report_and_bare_snapshot_have_explicit_origins_without_invented_collec
 struct ReplicaReplay;
 #[async_trait]
 impl Provider for ReplicaReplay {
-    fn engine(&self) -> Engine {
-        Engine::Postgres
+    fn engine(&self) -> EngineId {
+        engine_ids::POSTGRES
     }
     async fn probe(&self) -> Result<culprit_core::ServerInfo> {
         Ok(replica().server)
@@ -180,8 +181,8 @@ fn replica() -> Snapshot {
 #[tokio::test]
 async fn scan_keeps_provider_counters_before_history_and_does_not_invent_a_runtime_collectors_version() {
     let home = home("collection");
-    let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_core::builtin_roster())).with_provider(
-        Engine::Postgres,
+    let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_portable_roster::builtin_roster())).with_provider(
+        engine_ids::POSTGRES,
         culprit_workspace::ProviderRegistration::new(
             Arc::new(|_, _context| Ok(Box::new(ReplicaReplay) as Box<dyn Provider>)),
             culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
@@ -225,7 +226,7 @@ fn lock_and_growth_baselines_keep_exact_source_ids_and_legacy_dates_do_not_borro
     previous.taken_at = "2026-10-10T00:00:00Z".into();
     previous.server.started_at = Some("2026-10-01T00:00:00Z".into());
     previous.bind_identity(DatabaseIdentity::server(
-        Engine::Mssql,
+        engine_ids::MSSQL,
         &previous.server.database.clone(),
         "locks.invalid",
         1433,
@@ -234,7 +235,7 @@ fn lock_and_growth_baselines_keep_exact_source_ids_and_legacy_dates_do_not_borro
     previous.indexes.truncate(1);
     previous.indexes[0].contention = Some(IndexContention {
         source_owner: Some(SharedResourceIdentity {
-            engine: Engine::Mssql,
+            engine: engine_ids::MSSQL,
             kind: SharedResourceKind::Node,
             namespace: NativeIdentity::new("controlled-native-cluster"),
             native: NativeIdentity::new("controlled-native-member"),
@@ -296,14 +297,14 @@ fn point(host: &str, at: &str, id: &str, runs: f64) -> Snapshot {
     w.queries[0].trend = None;
     w.timeline = None;
     w.history_inputs.clear();
-    s.bind_identity(DatabaseIdentity::server(Engine::Postgres, "shop", host, 5432, None));
+    s.bind_identity(DatabaseIdentity::server(engine_ids::POSTGRES, "shop", host, 5432, None));
     s
 }
 
 #[test]
 fn replay_builds_an_initial_scan_timeline_and_replaces_only_the_history_it_used() {
-    let roster = culprit_core::Roster::new([culprit_core::Engine::Postgres]).unwrap();
-    let engine = roster.require(&culprit_core::Engine::Postgres).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap();
+    let engine = roster.require(&engine_ids::POSTGRES).unwrap();
     let home = home("initial-timeline");
     let old = point("first.invalid", "2026-10-10T00:00:00Z", "20261010T000000.000Z", 10.0);
     let mut current = point("first.invalid", "2026-10-11T00:00:00Z", "20261011T000000.000Z", 20.0);
@@ -406,8 +407,8 @@ fn simultaneous_readings_do_not_make_a_quiet_query_look_recently_active() {
 #[test]
 fn digest_replays_retained_input_and_leaves_archived_private_evidence_out() {
     let home = home("digest");
-    let roster = Arc::new(culprit_core::Roster::new([Engine::Mssql]).unwrap());
-    let engine = roster.require(&Engine::Mssql).unwrap();
+    let roster = Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap());
+    let engine = roster.require(&engine_ids::MSSQL).unwrap();
     let ws = Workspace::open_in(&home, roster.clone());
     std::fs::create_dir_all(&home).unwrap();
     let mut source = snapshot();

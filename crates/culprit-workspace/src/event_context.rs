@@ -346,16 +346,17 @@ mod tests {
     use super::*;
     use culprit_core::changes::{CompareOptions, Period, PeriodData};
     use culprit_core::{
-        ChangeEvent, Engine, EventKind, EventSource, JobAcquisitionReference, JobExecutionEvent, JobExecutionIdentity,
+        ChangeEvent, EventKind, EventSource, JobAcquisitionReference, JobExecutionEvent, JobExecutionIdentity,
         JobExecutionReference, JobExecutionStatus, telemetry::digest,
     };
 
     #[tokio::test]
     async fn invalid_event_range_is_refused_before_selecting_engine_policy() {
         let home = tempfile::tempdir().unwrap();
-        let roster = culprit_core::Roster::new([Engine::Sqlite]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap();
         let narrow = crate::Workspace::open_in(home.path(), std::sync::Arc::new(roster));
-        let full = crate::Workspace::open_in(home.path(), std::sync::Arc::new(culprit_core::builtin_roster()));
+        let full =
+            crate::Workspace::open_in(home.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
         full.add_connection_in(crate::NewConnection {
             name: "orders".into(),
             input: "postgres://reader@fixture.example.test/orders".into(),
@@ -373,7 +374,8 @@ mod tests {
     #[tokio::test]
     async fn malformed_owner_timeline_requests_refuse_before_a_missing_or_stale_route() {
         let home = tempfile::tempdir().unwrap();
-        let workspace = crate::Workspace::open_in(home.path(), std::sync::Arc::new(culprit_core::builtin_roster()));
+        let workspace =
+            crate::Workspace::open_in(home.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
         let request = EventsRequest { start: Some("not a time".into()), ..Default::default() };
         let expected = serde_json::to_value(request.range().unwrap_err()).unwrap();
         let assert_structure = |result| assert_eq!(serde_json::to_value(result).unwrap(), expected);
@@ -398,7 +400,8 @@ mod tests {
     #[tokio::test]
     async fn stale_timeline_grant_cannot_read_the_replacements_marks() {
         let home = tempfile::tempdir().unwrap();
-        let workspace = crate::Workspace::open_in(home.path(), std::sync::Arc::new(culprit_core::builtin_roster()));
+        let workspace =
+            crate::Workspace::open_in(home.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
         let new =
             |input: &str| crate::NewConnection { name: "orders".into(), input: input.into(), ..Default::default() };
         workspace.add_connection_in(new("postgres://reader@original.example.test/orders")).unwrap();
@@ -414,7 +417,8 @@ mod tests {
     #[tokio::test]
     async fn timeline_refuses_a_replacement_before_it_publishes_fallback_history() {
         let home = tempfile::tempdir().unwrap();
-        let workspace = crate::Workspace::open_in(home.path(), std::sync::Arc::new(culprit_core::builtin_roster()));
+        let workspace =
+            crate::Workspace::open_in(home.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
         workspace
             .add_connection_in(crate::NewConnection {
                 name: "orders".into(),
@@ -439,7 +443,8 @@ mod tests {
     #[tokio::test]
     async fn a_foreign_native_job_event_is_refused_before_correlation() {
         let home = tempfile::tempdir().unwrap();
-        let workspace = crate::Workspace::open_in(home.path(), std::sync::Arc::new(culprit_core::builtin_roster()));
+        let workspace =
+            crate::Workspace::open_in(home.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
         let info = workspace
             .add_connection_in(crate::NewConnection {
                 name: "orders".into(),
@@ -447,7 +452,7 @@ mod tests {
                 ..Default::default()
             })
             .unwrap();
-        let engine = workspace.roster().require(&Engine::Postgres).unwrap();
+        let engine = workspace.roster().require(&culprit_core::engine_ids::POSTGRES).unwrap();
         let times = ["2026-01-01T10:00:00Z", "2026-01-01T10:01:00Z", "2026-01-01T10:02:00Z", "2026-01-01T10:03:00Z"];
         let data = PeriodData {
             baseline: Period { start: times[0].into(), end: times[1].into() },

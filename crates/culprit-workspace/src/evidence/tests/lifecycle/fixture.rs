@@ -373,7 +373,7 @@ impl Fixture {
             denied: AtomicBool::new(false),
         });
         let profiles = Arc::new(super::super::profiles::Profiles::default());
-        let runtime = EvidenceRuntime::empty(std::sync::Arc::new(culprit_core::builtin_roster()))
+        let runtime = EvidenceRuntime::empty(std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
             .with_credentials(profiles.clone())
             .with_recovery_provider(Arc::new(Archive(objects.clone())))
             .unwrap()

@@ -11,6 +11,8 @@ use culprit_collector::fleet::onboarding::{
     OnboardedConnection, OnboardingCandidate, OnboardingOptions, OnboardingPlan, PlannedShard, plan_inventory_in,
     validate_onboarding_options,
 };
+#[cfg(test)]
+use culprit_core::engine_ids;
 use culprit_core::{AuthKind, Error, ResolvedEngine, Result, Roster, t, telemetry::OutboxLimits};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -117,7 +119,7 @@ fn candidate_from_discovered_with_owner(d: &DiscoveredDatabase, owner: ResolvedE
     let resolved = crate::connection::resolve_cloud_target_in(d, owner.spec())?;
     Ok(OnboardingCandidate {
         alias: d.alias.clone(),
-        engine: d.engine,
+        engine: d.engine.clone(),
         environment: d.environment,
         server_group: d.server.clone(),
         host: d.host.clone(),
@@ -220,7 +222,7 @@ fn stored_connection_from_onboarded(conn: &OnboardedConnection) -> StoredConnect
     StoredConnection {
         id: String::new(),
         generation: String::new(),
-        engine: conn.engine,
+        engine: conn.engine.clone(),
         environment: conn.environment,
         host: conn.host.clone(),
         port: conn.port,
@@ -413,7 +415,7 @@ impl InventoryRenderer for HelmValuesRenderer {
             for (name, conn) in &shard.connections {
                 let stored = stored_connection_from_onboarded(conn);
                 let mut entry = Map::new();
-                entry.insert("engine".into(), serde_json::to_value(stored.engine).map_err(internal_err)?);
+                entry.insert("engine".into(), serde_json::to_value(&stored.engine).map_err(internal_err)?);
                 entry.insert("environment".into(), serde_json::to_value(stored.environment).map_err(internal_err)?);
                 entry.insert("host".into(), Value::String(stored.host));
                 if let Some(port) = stored.port {
@@ -645,7 +647,7 @@ fn emit_yaml_value(value: &Value, indent: usize, out: &mut String) {
 mod tests {
     use super::*;
     use crate::discover::Cloud;
-    use culprit_core::{Engine, Environment, cloud::aws};
+    use culprit_core::{Environment, cloud::aws};
 
     fn sample_discovery() -> DiscoveryResult {
         DiscoveryResult {
@@ -653,7 +655,7 @@ mod tests {
                 DiscoveredDatabase {
                     alias: "orders-prod".into(),
                     cloud: Cloud::Azure,
-                    engine: Engine::Mssql,
+                    engine: engine_ids::MSSQL,
                     environment: Environment::Production,
                     server: "sql-pool-main".into(),
                     host: "sql-pool-main.database.windows.net".into(),
@@ -672,7 +674,7 @@ mod tests {
                 DiscoveredDatabase {
                     alias: "payments-prod".into(),
                     cloud: Cloud::Azure,
-                    engine: Engine::Mssql,
+                    engine: engine_ids::MSSQL,
                     environment: Environment::Production,
                     server: "sql-pool-main".into(),
                     host: "sql-pool-main.database.windows.net".into(),
@@ -691,7 +693,7 @@ mod tests {
                 DiscoveredDatabase {
                     alias: "users-flex".into(),
                     cloud: Cloud::Azure,
-                    engine: Engine::Postgres,
+                    engine: engine_ids::POSTGRES,
                     environment: Environment::Staging,
                     server: "pg-flex-users".into(),
                     host: "pg-flex-users.postgres.database.azure.com".into(),
@@ -729,10 +731,11 @@ mod tests {
         let discovery = sample_discovery();
         let options = OnboardingOptions::default();
         let expected = plan_discovered_inventory(&discovery, &options).unwrap();
-        let actual = plan_discovered_inventory_in(&discovery, &options, &culprit_core::builtin_roster()).unwrap();
+        let actual =
+            plan_discovered_inventory_in(&discovery, &options, &culprit_portable_roster::builtin_roster()).unwrap();
         assert_eq!(serde_json::to_vec(&actual).unwrap(), serde_json::to_vec(&expected).unwrap());
 
-        let excluded = Roster::new([Engine::Postgres]).unwrap();
+        let excluded = culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap();
         let error = plan_discovered_inventory_in(&discovery, &options, &excluded).unwrap_err();
         assert_eq!(error.message, "Can't tell which database engine this is");
         assert_eq!(error.hint.as_deref(), Some("mssql"));
@@ -751,7 +754,10 @@ mod tests {
             OnboardingOptions { shard_count: 0, ..Default::default() },
             OnboardingOptions { shard_prefix: "Bad prefix".into(), ..Default::default() },
         ] {
-            for roster in [culprit_core::builtin_roster(), Roster::new([Engine::Sqlite]).unwrap()] {
+            for roster in [
+                culprit_portable_roster::builtin_roster(),
+                culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap(),
+            ] {
                 for discovery in [&incomplete, &discovery] {
                     let actual = plan_discovered_inventory_in(discovery, &options, &roster).unwrap_err();
                     assert_eq!(actual.message, t!("onboarding.invalid_options"));
@@ -768,7 +774,7 @@ mod tests {
             row.host = "  ".into();
         }
         let options = OnboardingOptions::default();
-        let roster = Roster::new([Engine::Postgres]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap();
         let actual = plan_discovered_inventory_in(&discovery, &options, &roster).unwrap();
         discovery.items.drain(..2);
         let expected = plan_discovered_inventory(&discovery, &options).unwrap();
@@ -779,7 +785,7 @@ mod tests {
     fn excluded_inventory_rows_refuse_before_any_target_policy_is_read() {
         let mut discovery = sample_discovery();
         discovery.items.rotate_right(1);
-        let roster = Roster::new([Engine::Postgres]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap();
         let calls = std::cell::Cell::new(0);
         let error = plan_inventory_targets(
             &OnboardingOptions::default(),
@@ -811,8 +817,10 @@ mod tests {
         }
 
         let home = tempfile::tempdir().unwrap();
-        let mut ws =
-            crate::Workspace::open_in(home.path(), std::sync::Arc::new(Roster::new([Engine::Postgres]).unwrap()));
+        let mut ws = crate::Workspace::open_in(
+            home.path(),
+            std::sync::Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap()),
+        );
         ws.cloud = ws.cloud.with_discovery_provider(std::sync::Arc::new(Discovery(sample_discovery())));
         let preview = ws.discover_azure_in(&[]).await.unwrap();
         assert_eq!(preview.items.len(), 1);
@@ -921,7 +929,10 @@ mod tests {
 
     fn inventory_workspace(path: &Path, transport: std::sync::Arc<DiscoveryTransport>) -> crate::Workspace {
         use std::sync::Arc;
-        let mut ws = crate::Workspace::open_in(path, Arc::new(Roster::new([Engine::Postgres]).unwrap()));
+        let mut ws = crate::Workspace::open_in(
+            path,
+            Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap()),
+        );
         ws.cloud = culprit_cloud::CloudServices::default()
             .with_azure_discovery(Arc::new(culprit_cloud::AzureCloud::new(
                 transport.clone(),
@@ -956,16 +967,16 @@ mod tests {
             };
             assert_eq!(error.message, t!("onboarding.discovery_incomplete"));
 
-            ws.roster = std::sync::Arc::new(culprit_core::builtin_roster());
+            ws.roster = std::sync::Arc::new(culprit_portable_roster::builtin_roster());
             let complete = ws.plan_cloud_inventory_in(cloud, &regions, &[], &options).await.unwrap();
             assert_eq!(complete.plan.total_targets, 2);
             let connections: Vec<_> =
                 complete.plan.shards.iter().flat_map(|shard| shard.connections.values()).collect();
-            assert!(connections.iter().any(|row| row.engine == Engine::Postgres));
+            assert!(connections.iter().any(|row| row.engine == engine_ids::POSTGRES));
             let (engine, host) = match cloud {
-                Cloud::Azure => (Engine::Mssql, "orders-sql.database.windows.net"),
-                Cloud::Aws if foreign_aws_reader => (Engine::Mysql, "orders-cluster.rds.amazonaws.com"),
-                Cloud::Aws => (Engine::Mysql, "orders-mysql.rds.amazonaws.com"),
+                Cloud::Azure => (engine_ids::MSSQL, "orders-sql.database.windows.net"),
+                Cloud::Aws if foreign_aws_reader => (engine_ids::MYSQL, "orders-cluster.rds.amazonaws.com"),
+                Cloud::Aws => (engine_ids::MYSQL, "orders-mysql.rds.amazonaws.com"),
             };
             assert!(connections.iter().any(|row| row.engine == engine && row.host == host));
         }
@@ -1033,7 +1044,7 @@ mod tests {
         let paths = write_rendered_artifacts(&dir, &artifacts).unwrap();
         let cfg_path = paths.iter().find(|p| p.ends_with("collector.json")).unwrap();
         let cfg = crate::collector_service::config::CollectorConfig::from_file(cfg_path).unwrap();
-        crate::collector_service::CollectorRuntime::new(std::sync::Arc::new(culprit_core::builtin_roster()))
+        crate::collector_service::CollectorRuntime::new(std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
             .validate(&cfg)
             .unwrap();
         let _ = std::fs::remove_dir_all(&dir);
@@ -1048,7 +1059,7 @@ mod tests {
             items: vec![DiscoveredDatabase {
                 alias: "orders-rds".into(),
                 cloud: Cloud::Aws,
-                engine: Engine::Postgres,
+                engine: engine_ids::POSTGRES,
                 environment: Environment::Production,
                 server: "orders-rds".into(),
                 host: "orders-rds.abc123.us-east-1.rds.amazonaws.com".into(),
@@ -1095,7 +1106,7 @@ mod tests {
         let paths = write_rendered_artifacts(&dir, &artifacts).unwrap();
         let cfg_path = paths.iter().find(|p| p.ends_with("collector.json")).unwrap();
         let cfg = crate::collector_service::config::CollectorConfig::from_file(cfg_path).unwrap();
-        crate::collector_service::CollectorRuntime::new(std::sync::Arc::new(culprit_core::builtin_roster()))
+        crate::collector_service::CollectorRuntime::new(std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
             .validate(&cfg)
             .unwrap();
         let _ = std::fs::remove_dir_all(&dir);
@@ -1129,7 +1140,7 @@ mod tests {
         let base = DiscoveredDatabase {
             alias: "db-1".into(),
             cloud: Cloud::Aws,
-            engine: Engine::Postgres,
+            engine: engine_ids::POSTGRES,
             environment: Environment::Production,
             server: "db-1".into(),
             host: "db-1.abc.us-east-1.rds.amazonaws.com".into(),
@@ -1149,16 +1160,16 @@ mod tests {
         assert_eq!((pg.port, pg.auth), (Some(5432), AuthKind::AwsIam));
         assert_eq!(pg.options.get("sslrootcert").map(String::as_str), Some(aws::RDS_CA));
 
-        let my = candidate_from_discovered(&DiscoveredDatabase { engine: Engine::Mysql, ..base.clone() }).unwrap();
+        let my = candidate_from_discovered(&DiscoveredDatabase { engine: engine_ids::MYSQL, ..base.clone() }).unwrap();
         assert_eq!((my.port, my.auth), (Some(3306), AuthKind::AwsIam));
         assert_eq!(my.options.get("ssl-ca").map(String::as_str), Some(aws::RDS_CA));
 
-        let ms = candidate_from_discovered(&DiscoveredDatabase { engine: Engine::Mssql, ..base.clone() }).unwrap();
+        let ms = candidate_from_discovered(&DiscoveredDatabase { engine: engine_ids::MSSQL, ..base.clone() }).unwrap();
         assert_eq!((ms.port, ms.auth), (Some(1433), AuthKind::Password));
         assert_eq!(ms.options.get("trustServerCertificateCA").map(String::as_str), Some(aws::RDS_CA));
 
         for cloud in [Cloud::Aws, Cloud::Azure] {
-            for unsupported in [Engine::Clickhouse, Engine::Yugabyte, Engine::Sqlite] {
+            for unsupported in [engine_ids::CLICKHOUSE, engine_ids::YUGABYTE, engine_ids::SQLITE] {
                 assert!(
                     candidate_from_discovered(&DiscoveredDatabase { cloud, engine: unsupported, ..base.clone() })
                         .is_err(),

@@ -1,17 +1,17 @@
 //! Validate typed replies before surface-specific projection.
 use culprit_core::{
-    Engine, Error, OwnerVisitor, QueryProgress, Result, Roster, WarehouseWindowReport,
+    EngineId, Error, OwnerVisitor, QueryProgress, Result, Roster, WarehouseWindowReport,
     derived_diagnosis::IncidentDatabaseSelector, telemetry::DeliveryProblem,
 };
 
-pub fn admit_progress_reply(roster: &Roster, expected: Engine, progress: &QueryProgress) -> Result<()> {
+pub fn admit_progress_reply(roster: &Roster, expected: EngineId, progress: &QueryProgress) -> Result<()> {
     if let Some(plan) = &progress.plan {
         crate::progress_presentation::require_plan_owner(plan)?;
     }
     roster.admit_value(progress)?;
     // The plan has its own owner. The progress and observation contexts describe this route.
     let route_evidence =
-        (progress.engine, &progress.current_work, &progress.current_work_report, &progress.session_context);
+        (&progress.engine, &progress.current_work, &progress.current_work_report, &progress.session_context);
     OwnerVisitor::walk(&route_evidence, &mut |owner| *owner == expected)
         .map_err(|_| Error::invalid(culprit_core::t!("collection.invalid_source")))
 }

@@ -2,7 +2,7 @@ use super::*;
 use std::collections::BTreeSet;
 
 fn non_index(source: &CollectionDescription, rows: &[TelemetryRecord]) -> bool {
-    source.target.engine() == culprit_core::Engine::Postgres
+    source.target.engine() == culprit_core::engine_ids::POSTGRES
         && rows.iter().any(|row| {
             matches!(
                 row,

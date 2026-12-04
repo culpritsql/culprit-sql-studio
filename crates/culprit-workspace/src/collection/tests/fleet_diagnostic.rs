@@ -5,9 +5,10 @@ use culprit_collector::{
     health::CollectorHealth,
     outbox::Outbox,
 };
+use culprit_core::engine_ids;
 use culprit_core::{
-    AuthKind, Engine, ExplainMode, LiveState, Plan, Provider, Result, ResultSet, ServerInfo, Snapshot, SnapshotOptions,
-    TelemetryProvider, telemetry::*,
+    AuthKind, EngineId, ExplainMode, LiveState, Plan, Provider, Result, ResultSet, ServerInfo, Snapshot,
+    SnapshotOptions, TelemetryProvider, telemetry::*,
 };
 use culprit_read::cancellation::CollectionCancellation;
 use std::sync::Arc;
@@ -27,8 +28,8 @@ impl Provider for CursorProvider {
     fn as_telemetry(&self) -> Option<&dyn TelemetryProvider> {
         Some(self)
     }
-    fn engine(&self) -> Engine {
-        Engine::Mysql
+    fn engine(&self) -> EngineId {
+        engine_ids::MYSQL
     }
     async fn probe(&self) -> Result<ServerInfo> {
         unreachable!()
@@ -81,14 +82,16 @@ async fn workspace_fleet_reports_the_rule_from_an_incomplete_native_capture() {
         vec![],
     )
     .unwrap();
-    let workspace =
-        Workspace::open_in(root.path().join("workspace"), std::sync::Arc::new(culprit_core::builtin_roster()))
-            .with_provider(Engine::Mysql, provider);
+    let workspace = Workspace::open_in(
+        root.path().join("workspace"),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+    )
+    .with_provider(engine_ids::MYSQL, provider);
     workspace
         .add_connection(NewConnection {
             name: "fixture".into(),
             input: "mysql://reader@fixture.invalid:3306/db".into(),
-            engine: Some(Engine::Mysql),
+            engine: Some(engine_ids::MYSQL),
             auth: Some(AuthKind::None),
             ..Default::default()
         })

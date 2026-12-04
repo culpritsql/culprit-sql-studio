@@ -1,12 +1,13 @@
 //! An application embedding the engine can plug in its own checks and its own provider; scans, `checks` and offline analysis
 //! all go through them.
 
+use culprit_core::engine_ids;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use culprit_core::{
-    AuthKind, Capability, Category, Check, CheckInfo, Engine, Environment, Error, ErrorCode, ExplainMode, Finding,
+    AuthKind, Capability, Category, Check, CheckInfo, EngineId, Environment, Error, ErrorCode, ExplainMode, Finding,
     LiveState, Plan, Provider, Result, ResultSet, ServerInfo, Snapshot, SnapshotOptions,
 };
 use culprit_workspace::saved::SaveQuery;
@@ -41,8 +42,8 @@ fn a_runtime_provider_lists_its_own_recipes_without_a_compiled_provider_or_facto
         vec![declaration.clone()],
     )
     .unwrap();
-    let workspace = Workspace::open_in(root.path(), std::sync::Arc::new(culprit_core::builtin_roster()))
-        .with_provider(Engine::Postgres, registration);
+    let workspace = Workspace::open_in(root.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
+        .with_provider(engine_ids::POSTGRES, registration);
     workspace
         .add_connection(NewConnection {
             name: "external".into(),
@@ -58,8 +59,8 @@ fn a_runtime_provider_lists_its_own_recipes_without_a_compiled_provider_or_facto
 #[tokio::test]
 async fn retained_native_plans_open_offline_without_borrowing_current_catalog_or_measurements() {
     let home = temp_home("native-cache");
-    let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_core::builtin_roster())).with_provider(
-        Engine::Yugabyte,
+    let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_portable_roster::builtin_roster())).with_provider(
+        engine_ids::YUGABYTE,
         culprit_workspace::ProviderRegistration::new(
             Arc::new(|_, _context| {
                 Err(Error::internal("Opening this saved plan must not resolve a database provider"))
@@ -94,7 +95,7 @@ async fn retained_native_plans_open_offline_without_borrowing_current_catalog_or
         captured_plan: Some(cached),
     });
     let query = q.id.clone();
-    let engine = ws.roster().require(&Engine::Yugabyte).unwrap();
+    let engine = ws.roster().require(&engine_ids::YUGABYTE).unwrap();
     let report = culprit_checks::analyze_admitted(snapshot, &[], ws.roster(), engine).unwrap();
     culprit_workspace::reports::save(&ws.connection_reports_dir("native-cache"), &report).unwrap();
     let plan = ws.query_plan_at("native-cache", &query, Some("-123"), Some(&report.snapshot.id)).await.unwrap();
@@ -113,15 +114,16 @@ async fn retained_native_plans_open_offline_without_borrowing_current_catalog_or
 #[tokio::test]
 async fn completion_uses_the_registered_catalog_and_retains_columns_when_a_supplement_fails() {
     let root = tempfile::tempdir().unwrap();
-    let workspace = Workspace::open_in(root.path(), std::sync::Arc::new(culprit_core::builtin_roster())).with_provider(
-        Engine::Postgres,
-        culprit_workspace::ProviderRegistration::new(
-            Arc::new(|_, _| Ok(Box::new(Replay) as Box<dyn Provider>)),
-            culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
-            vec![],
-        )
-        .unwrap(),
-    );
+    let workspace = Workspace::open_in(root.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
+        .with_provider(
+            engine_ids::POSTGRES,
+            culprit_workspace::ProviderRegistration::new(
+                Arc::new(|_, _| Ok(Box::new(Replay) as Box<dyn Provider>)),
+                culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
+                vec![],
+            )
+            .unwrap(),
+        );
     workspace
         .add_connection(NewConnection {
             name: "catalog".into(),
@@ -146,7 +148,7 @@ impl Check for Marker {
             id: "acme.marker".into(),
             title: "Marker".into(),
             category: Category::Configuration,
-            engines: vec![Engine::Postgres],
+            engines: vec![engine_ids::POSTGRES],
             requires: vec![Capability::TableStats],
             description: "Proves the plug-in ran.".into(),
         }
@@ -172,8 +174,8 @@ pub(super) struct Replay;
 
 #[async_trait]
 impl Provider for Replay {
-    fn engine(&self) -> Engine {
-        Engine::Postgres
+    fn engine(&self) -> EngineId {
+        engine_ids::POSTGRES
     }
 
     fn editor_catalog_queries(&self) -> Option<culprit_core::engines::EditorCatalogQueries> {
@@ -241,8 +243,8 @@ struct Explains;
 
 #[async_trait]
 impl Provider for Explains {
-    fn engine(&self) -> Engine {
-        Engine::Postgres
+    fn engine(&self) -> EngineId {
+        engine_ids::POSTGRES
     }
 
     async fn probe(&self) -> Result<ServerInfo> {
@@ -305,8 +307,8 @@ const SPILLED_SORT: &str = r#"[{"Plan": {
 #[cfg(feature = "postgres")]
 #[async_trait]
 impl Provider for NativeText {
-    fn engine(&self) -> Engine {
-        Engine::Postgres
+    fn engine(&self) -> EngineId {
+        engine_ids::POSTGRES
     }
 
     async fn probe(&self) -> Result<ServerInfo> {
@@ -336,8 +338,8 @@ impl Provider for NativeText {
 #[tokio::test]
 async fn a_plugin_hands_the_engines_plan_text_to_the_built_in_parser() {
     let home = temp_home("native-text");
-    let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_core::builtin_roster())).with_provider(
-        Engine::Postgres,
+    let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_portable_roster::builtin_roster())).with_provider(
+        engine_ids::POSTGRES,
         culprit_workspace::ProviderRegistration::new(
             Arc::new(|_, _context| Ok(Box::new(NativeText) as Box<dyn Provider>)),
             culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
@@ -381,14 +383,14 @@ enum SharedResourceEvidence {
 }
 
 struct SharedResourceReplay {
-    engine: Engine,
+    engine: EngineId,
     evidence: SharedResourceEvidence,
 }
 
 #[async_trait]
 impl Provider for SharedResourceReplay {
-    fn engine(&self) -> Engine {
-        self.engine
+    fn engine(&self) -> EngineId {
+        self.engine.clone()
     }
 
     async fn probe(&self) -> Result<ServerInfo> {
@@ -443,7 +445,7 @@ fn instance_resources_read() -> culprit_core::telemetry::InstanceResourceRead {
 fn memory_clerk_read() -> culprit_core::telemetry::CapturedOperationalRead {
     use culprit_core::telemetry::*;
     let resource = SharedResourceIdentity {
-        engine: Engine::Mssql,
+        engine: engine_ids::MSSQL,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("fixture-clerk-namespace"),
         native: NativeIdentity::new("fixture-clerk-instance"),
@@ -476,16 +478,17 @@ fn memory_clerk_read() -> culprit_core::telemetry::CapturedOperationalRead {
     CapturedOperationalRead::captured(description, capture, vec![], vec![], true).unwrap()
 }
 
-async fn scan_shared_resource_replay(engine: Engine, evidence: SharedResourceEvidence) -> Box<culprit_core::Report> {
+async fn scan_shared_resource_replay(engine: EngineId, evidence: SharedResourceEvidence) -> Box<culprit_core::Report> {
     let root = tempfile::tempdir().unwrap();
+    let replay_engine = engine.clone();
     let registration = culprit_workspace::ProviderRegistration::new(
-        Arc::new(move |_, _| Ok(Box::new(SharedResourceReplay { engine, evidence }))),
+        Arc::new(move |_, _| Ok(Box::new(SharedResourceReplay { engine: replay_engine.clone(), evidence }))),
         culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
         vec![],
     )
     .unwrap();
-    let workspace = Workspace::open_in(root.path(), std::sync::Arc::new(culprit_core::builtin_roster()))
-        .with_provider(engine, registration);
+    let workspace = Workspace::open_in(root.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
+        .with_provider(engine.clone(), registration);
     workspace
         .add_connection(NewConnection {
             name: "shop".into(),
@@ -526,7 +529,7 @@ fn assert_shared_resource_fallbacks(snapshot: &Snapshot, expected: usize) {
 
 #[tokio::test]
 async fn a_plugged_in_provider_can_answer_shared_resources_with_matching_typed_coverage() {
-    for (engine, count) in [(Engine::Mssql, 0), (Engine::Postgres, 1)] {
+    for (engine, count) in [(engine_ids::MSSQL, 0), (engine_ids::POSTGRES, 1)] {
         let report = scan_shared_resource_replay(engine, SharedResourceEvidence::Instance).await;
         let snapshot = &report.snapshot;
         assert_shared_resource_fallbacks(snapshot, count);
@@ -537,19 +540,19 @@ async fn a_plugged_in_provider_can_answer_shared_resources_with_matching_typed_c
 
 #[tokio::test]
 async fn a_plugged_in_provider_can_answer_shared_resources_with_captured_memory_clerk_coverage() {
-    let report = scan_shared_resource_replay(Engine::Mssql, SharedResourceEvidence::MemoryClerks).await;
+    let report = scan_shared_resource_replay(engine_ids::MSSQL, SharedResourceEvidence::MemoryClerks).await;
     let snapshot = &report.snapshot;
     assert!(culprit_checks::memory_clerks::explain_snapshot(snapshot).unwrap().is_some());
     assert!(snapshot.source_outcome(culprit_core::source_id::MEMORY_CLERKS).is_none());
     assert_shared_resource_fallbacks(snapshot, 0);
-    let no_read = scan_shared_resource_replay(Engine::Mssql, SharedResourceEvidence::None).await;
+    let no_read = scan_shared_resource_replay(engine_ids::MSSQL, SharedResourceEvidence::None).await;
     assert_shared_resource_fallbacks(&no_read.snapshot, 1);
 }
 
 #[test]
 fn plugged_in_checks_reach_listing_and_offline_analysis() {
     let home = temp_home("checks");
-    let roster = Arc::new(culprit_core::Roster::new([Engine::Postgres]).unwrap());
+    let roster = Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap());
     let ws = Workspace::open_in(&home, roster.clone()).with_check(Arc::new(Marker(roster)));
     assert!(ws.checks().iter().any(|c| c.id == "acme.marker"));
     let report = ws.analyze_file(&fixture()).expect("analyze");
@@ -560,8 +563,8 @@ fn plugged_in_checks_reach_listing_and_offline_analysis() {
 #[tokio::test]
 async fn testing_an_unsaved_connection_uses_its_provider_without_persisting_it() {
     let home = temp_home("test-connection");
-    let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_core::builtin_roster())).with_provider(
-        Engine::Postgres,
+    let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_portable_roster::builtin_roster())).with_provider(
+        engine_ids::POSTGRES,
         culprit_workspace::ProviderRegistration::new(
             Arc::new(|_, _context| Ok(Box::new(Replay) as Box<dyn Provider>)),
             culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
@@ -582,7 +585,7 @@ async fn testing_an_unsaved_connection_uses_its_provider_without_persisting_it()
         .await
         .expect("test unsaved connection")
         .engine,
-        Engine::Postgres
+        engine_ids::POSTGRES
     );
     assert!(ws.connections().unwrap().is_empty());
     assert_eq!(
@@ -600,10 +603,10 @@ async fn testing_an_unsaved_connection_uses_its_provider_without_persisting_it()
 #[tokio::test]
 async fn a_plugged_in_provider_serves_a_full_scan() {
     let home = temp_home("provider");
-    let roster = Arc::new(culprit_core::Roster::new([Engine::Postgres]).unwrap());
+    let roster = Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap());
     let ws = Workspace::open_in(&home, roster.clone())
         .with_provider(
-            Engine::Postgres,
+            engine_ids::POSTGRES,
             culprit_workspace::ProviderRegistration::new(
                 Arc::new(|_, _context| Ok(Box::new(Replay) as Box<dyn Provider>)),
                 culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
@@ -627,7 +630,7 @@ async fn a_plugged_in_provider_serves_a_full_scan() {
         .await
         .expect("probe")
         .engine,
-        Engine::Postgres
+        engine_ids::POSTGRES
     );
     let report = crate::observed::run(&ws, culprit_core::ProviderReadKind::Scan, async |operation| {
         ws.scan("replayed", &SnapshotOptions::default(), operation).await
@@ -647,8 +650,8 @@ async fn a_plugged_in_provider_serves_a_full_scan() {
 #[tokio::test]
 async fn a_plan_opened_from_a_report_reads_with_the_reports_catalog() {
     let home = temp_home("plan");
-    let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_core::builtin_roster())).with_provider(
-        Engine::Postgres,
+    let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_portable_roster::builtin_roster())).with_provider(
+        engine_ids::POSTGRES,
         culprit_workspace::ProviderRegistration::new(
             Arc::new(|_, _context| Ok(Box::new(Explains) as Box<dyn Provider>)),
             culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
@@ -686,8 +689,8 @@ async fn a_plan_opened_from_a_report_reads_with_the_reports_catalog() {
 #[tokio::test]
 async fn advice_and_fetched_plans_follow_the_selected_report_not_the_latest_pointer() {
     let home = temp_home("selected-report");
-    let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_core::builtin_roster())).with_provider(
-        Engine::Postgres,
+    let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_portable_roster::builtin_roster())).with_provider(
+        engine_ids::POSTGRES,
         culprit_workspace::ProviderRegistration::new(
             Arc::new(|_, _context| Ok(Box::new(Explains) as Box<dyn Provider>)),
             culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
@@ -705,7 +708,7 @@ async fn advice_and_fetched_plans_follow_the_selected_report_not_the_latest_poin
     let mut snapshot = recorded();
     snapshot.id = "20260828T120000.000Z".into();
     snapshot.connection = "replayed".into();
-    let owner = ws.roster().require(&Engine::Postgres).unwrap();
+    let owner = ws.roster().require(&engine_ids::POSTGRES).unwrap();
     let selected = culprit_checks::analyze_admitted(snapshot.clone(), &[], ws.roster(), owner).unwrap();
     let q = selected.snapshot.queries().iter().find(|q| q.plan.is_some() && q.executions > 1.0).unwrap();
     let dir = ws.connection_reports_dir("replayed");
@@ -743,8 +746,8 @@ async fn reads_run_freely_and_production_writes_need_confirmation() {
         "An external provider must opt into short-budget previews, never fall back to long-running execution"
     );
     let home = temp_home("run");
-    let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_core::builtin_roster())).with_provider(
-        Engine::Postgres,
+    let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_portable_roster::builtin_roster())).with_provider(
+        engine_ids::POSTGRES,
         culprit_workspace::ProviderRegistration::new(
             Arc::new(|_, _context| Ok(Box::new(Replay) as Box<dyn Provider>)),
             culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
@@ -805,8 +808,8 @@ async fn reads_run_freely_and_production_writes_need_confirmation() {
 #[tokio::test]
 async fn verify_index_compares_baseline_and_hypothetical_plans_and_validates_ddl() {
     let home = temp_home("verify-index");
-    let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_core::builtin_roster())).with_provider(
-        Engine::Postgres,
+    let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_portable_roster::builtin_roster())).with_provider(
+        engine_ids::POSTGRES,
         culprit_workspace::ProviderRegistration::new(
             Arc::new(|_, _context| Ok(Box::new(Explains) as Box<dyn Provider>)),
             culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
@@ -848,8 +851,8 @@ struct RecordedRequestProvider {
 }
 #[async_trait]
 impl Provider for RecordedRequestProvider {
-    fn engine(&self) -> Engine {
-        Engine::Postgres
+    fn engine(&self) -> EngineId {
+        engine_ids::POSTGRES
     }
     async fn probe(&self) -> Result<ServerInfo> {
         Replay.probe().await
@@ -905,8 +908,8 @@ async fn recorded_request(query_log: bool) {
     let home = temp_home(if query_log { "recorded-log-request" } else { "recorded-native-request" });
     let requests = Arc::new(std::sync::Mutex::new(Vec::new()));
     let observed = requests.clone();
-    let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_core::builtin_roster())).with_provider(
-        Engine::Postgres,
+    let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_portable_roster::builtin_roster())).with_provider(
+        engine_ids::POSTGRES,
         culprit_workspace::ProviderRegistration::new(
             Arc::new(move |_, _| {
                 Ok(Box::new(RecordedRequestProvider { requests: observed.clone(), query_log }) as Box<dyn Provider>)
@@ -978,8 +981,8 @@ struct DbPostureReplay;
 
 #[async_trait]
 impl Provider for DbPostureReplay {
-    fn engine(&self) -> Engine {
-        Engine::Postgres
+    fn engine(&self) -> EngineId {
+        engine_ids::POSTGRES
     }
     async fn probe(&self) -> Result<ServerInfo> {
         Replay.probe().await
@@ -1007,9 +1010,9 @@ impl Provider for DbPostureReplay {
 #[tokio::test]
 async fn plugged_in_posture_provider_merges_with_db_posture_and_never_fails_scans_on_cloud_error() {
     let home = temp_home("posture-provider");
-    let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_core::builtin_roster()))
+    let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
         .with_provider(
-            Engine::Postgres,
+            engine_ids::POSTGRES,
             culprit_workspace::ProviderRegistration::new(
                 Arc::new(|_, _| Ok(Box::new(DbPostureReplay) as Box<dyn Provider>)),
                 culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
@@ -1040,17 +1043,18 @@ async fn plugged_in_posture_provider_merges_with_db_posture_and_never_fails_scan
     assert!(report.findings.iter().any(|f| f.check == "unencrypted-connections"));
     assert!(report.findings.iter().any(|f| f.check == "backup-retention-short"));
 
-    let failing_ws = Workspace::open_in(home.join("failing"), std::sync::Arc::new(culprit_core::builtin_roster()))
-        .with_provider(
-            Engine::Postgres,
-            culprit_workspace::ProviderRegistration::new(
-                Arc::new(|_, _| Ok(Box::new(DbPostureReplay) as Box<dyn Provider>)),
-                culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
-                Vec::new(),
+    let failing_ws =
+        Workspace::open_in(home.join("failing"), std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
+            .with_provider(
+                engine_ids::POSTGRES,
+                culprit_workspace::ProviderRegistration::new(
+                    Arc::new(|_, _| Ok(Box::new(DbPostureReplay) as Box<dyn Provider>)),
+                    culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
+                    Vec::new(),
+                )
+                .unwrap(),
             )
-            .unwrap(),
-        )
-        .with_posture_provider(Arc::new(CloudPostureStub { fail: true }));
+            .with_posture_provider(Arc::new(CloudPostureStub { fail: true }));
     failing_ws
         .add_connection(NewConnection {
             name: "cloud-denied".into(),

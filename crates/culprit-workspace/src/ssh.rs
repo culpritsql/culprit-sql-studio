@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::Duration;
 
 use culprit_core::{
-    ConnectionAttempt, ConnectionEndpoint, ConnectionSpec, ConnectionTransport, Engine, Error, ErrorCode, Result,
+    ConnectionAttempt, ConnectionEndpoint, ConnectionSpec, ConnectionTransport, EngineId, Error, ErrorCode, Result,
     SshConfig, t,
 };
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
@@ -61,9 +61,9 @@ pub(crate) fn validate_spec_in(
     admitted: Option<culprit_core::ResolvedEngine>,
 ) -> Result<()> {
     if let Some(ssh) = spec.ssh.take() {
-        let engine = spec.engine.ok_or_else(|| Error::invalid(t!("engine.ssh.no_engine")))?;
+        let engine = spec.engine.as_ref().ok_or_else(|| Error::invalid(t!("engine.ssh.no_engine")))?;
         let admitted =
-            admitted.filter(|owner| owner.id() == engine).ok_or(culprit_core::EngineRefusal::InvalidSource)?;
+            admitted.filter(|owner| &owner.id() == engine).ok_or(culprit_core::EngineRefusal::InvalidSource)?;
         let ssh = normalize_in(ssh, admitted.spec())?;
         spec.host = Target::new(&spec.host, spec.port.unwrap_or(1))?.host;
         spec.ssh = Some(ssh);
@@ -73,7 +73,7 @@ pub(crate) fn validate_spec_in(
 
 #[derive(PartialEq, Eq, Hash)]
 struct Key {
-    engine: Option<Engine>,
+    engine: Option<EngineId>,
     host: String,
     port: Option<u16>,
     ssh: SshConfig,
@@ -102,7 +102,7 @@ impl Manager {
         let target = Target::new(spec.host.trim(), spec.port.unwrap_or(1))?;
         // Fail before database credentials are requested when OpenSSH is missing. This constructs a command only.
         (self.factory)(&ssh, &target)?;
-        let key = Key { engine: spec.engine, host: spec.host.clone(), port: spec.port, ssh: ssh.clone() };
+        let key = Key { engine: spec.engine.clone(), host: spec.host.clone(), port: spec.port, ssh: ssh.clone() };
         let mut routes = self.routes.lock().map_err(|_| Error::internal(t!("engine.ssh.registry_unavailable")))?;
         routes.retain(|_, route| route.strong_count() > 0);
         let route = if let Some(route) = routes.get(&key).and_then(Weak::upgrade) {

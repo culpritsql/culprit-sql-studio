@@ -174,7 +174,7 @@ async fn wrong_dataset_family_subject_scope_or_capture_clock_is_rejected() {
             }
             "subject" => {
                 source.target = CollectionTarget::Shared(SharedResourceIdentity {
-                    engine: culprit_core::Engine::Mysql,
+                    engine: culprit_core::engine_ids::MYSQL,
                     kind: SharedResourceKind::Instance,
                     namespace: NativeIdentity::new("namespace"),
                     native: NativeIdentity::new("instance"),

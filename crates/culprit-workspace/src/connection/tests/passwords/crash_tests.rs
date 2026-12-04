@@ -87,7 +87,7 @@ impl SecretStore for DiskKeychain {
 }
 
 fn open(home: &Path, keychain: Arc<DiskKeychain>) -> Workspace {
-    Workspace::open_in(home, Arc::new(culprit_core::builtin_roster())).with_secrets(keychain)
+    Workspace::open_in(home, Arc::new(culprit_portable_roster::builtin_roster())).with_secrets(keychain)
 }
 
 #[derive(Clone, Copy, Debug)]

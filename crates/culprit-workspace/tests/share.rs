@@ -2,9 +2,10 @@
 //! MySQL demo databases: every engine gets the same treatment.
 
 use crate::fixture_admission::parse_plan_fixture as parse_plan;
+use culprit_core::engine_ids;
 use std::collections::HashSet;
 
-use culprit_core::{Engine, Plan, Report, VerifyStatus, compare_reports};
+use culprit_core::{EngineId, Plan, Report, VerifyStatus, compare_reports};
 use culprit_plans::{ChangeKind, ScenarioKind};
 use culprit_workspace::export::{self, ExportFormat, ExportNote, ExportOptions};
 
@@ -18,12 +19,15 @@ fn plan(name: &str) -> Plan {
 
 #[tokio::test]
 async fn saved_query_export_keeps_the_plan_bytes_and_requires_its_own_engine() {
-    use culprit_core::{LocalizedText, PlanHistory, PlanHistoryKind, Roster, Snapshot};
+    use culprit_core::{LocalizedText, PlanHistory, PlanHistoryKind, Snapshot};
     use culprit_workspace::{NewConnection, Workspace, reports};
     use std::sync::Arc;
 
     let home = tempfile::tempdir().unwrap();
-    let ws = Workspace::open_in(home.path(), Arc::new(Roster::new([Engine::Mssql, Engine::Postgres]).unwrap()));
+    let ws = Workspace::open_in(
+        home.path(),
+        Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL, engine_ids::POSTGRES]).unwrap()),
+    );
     ws.add_connection(NewConnection {
         name: "shop".into(),
         input: "mssql://reader@shop.example.test/shop".into(),
@@ -43,7 +47,7 @@ async fn saved_query_export_keeps_the_plan_bytes_and_requires_its_own_engine() {
     });
     let mut foreign_snapshot = snapshot.clone();
     let roster = ws.roster();
-    let owner = roster.require(&Engine::Mssql).unwrap();
+    let owner = roster.require(&engine_ids::MSSQL).unwrap();
     let report = culprit_checks::analyze_admitted(snapshot, &[], roster, owner).unwrap();
     reports::save(&ws.connection_reports_dir("shop"), &report).unwrap();
     let report_id = &report.snapshot.id;
@@ -75,7 +79,10 @@ async fn saved_query_export_keeps_the_plan_bytes_and_requires_its_own_engine() {
     };
     assert_eq!(mismatch.message, culprit_core::t!("collection.invalid_source"));
 
-    let excluded = Workspace::open_in(home.path(), Arc::new(Roster::new([Engine::Mssql]).unwrap()));
+    let excluded = Workspace::open_in(
+        home.path(),
+        Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap()),
+    );
     let refusal = excluded
         .export_query_plan_at("shop", report_id, &query_id, Some("retained"), ExportFormat::Native, &options)
         .await
@@ -90,11 +97,11 @@ fn report(name: &str) -> Report {
 }
 
 /// Seek-vs-scan pairs per engine, captured from the demo databases.
-fn pairs() -> Vec<(Engine, Plan, Plan)> {
+fn pairs() -> Vec<(EngineId, Plan, Plan)> {
     vec![
-        (Engine::Mssql, plan("mssql-seek.sqlplan"), plan("mssql-scan.sqlplan")),
-        (Engine::Postgres, plan("pg-index.json"), plan("pg-seqscan.json")),
-        (Engine::Mysql, plan("mysql-index.json"), plan("mysql-scan.json")),
+        (engine_ids::MSSQL, plan("mssql-seek.sqlplan"), plan("mssql-scan.sqlplan")),
+        (engine_ids::POSTGRES, plan("pg-index.json"), plan("pg-seqscan.json")),
+        (engine_ids::MYSQL, plan("mysql-index.json"), plan("mysql-scan.json")),
     ]
 }
 
@@ -155,12 +162,12 @@ fn an_actual_plan_against_an_estimated_one_says_so() {
 }
 
 /// Literal values that appear in the captured plans, per engine.
-fn literals(engine: Engine) -> &'static [&'static str] {
-    match engine {
-        Engine::Mssql => &["customer42@example.com", "'shipped'"],
-        Engine::Postgres | Engine::Mysql => &["'shipped'", "'returned'"],
-        Engine::Yugabyte => &["'pending'", "'2026-10-10'"],
-        Engine::Sqlite | Engine::Clickhouse => &[],
+fn literals(engine: &EngineId) -> &'static [&'static str] {
+    match engine.as_str() {
+        "mssql" => &["customer42@example.com", "'shipped'"],
+        "postgres" | "mysql" => &["'shipped'", "'returned'"],
+        "yugabyte" => &["'pending'", "'2026-10-10'"],
+        _ => &[],
     }
 }
 
@@ -176,7 +183,7 @@ fn exports_redact_literals_in_every_format_and_engine() {
     let options = ExportOptions::default();
     for (engine, a, b) in pairs() {
         let raw: String = [&a, &b].iter().filter_map(|p| p.raw.as_deref()).collect();
-        let present: Vec<&str> = literals(engine).iter().copied().filter(|l| leaks(&raw, l)).collect();
+        let present: Vec<&str> = literals(&engine).iter().copied().filter(|l| leaks(&raw, l)).collect();
         assert!(!present.is_empty(), "{engine:?}: the fixtures should hold a literal to redact");
         let outputs = [
             crate::fixture_admission::fixture_plan_file(
@@ -353,12 +360,12 @@ fn notes_from_insights_appear_in_every_format() {
 #[test]
 fn finding_exports_never_name_the_connection_and_redact_query_text() {
     for (file, engine) in [
-        ("mssql-demo.report.json", Engine::Mssql),
-        ("pg-demo.report.json", Engine::Postgres),
-        ("mysql-demo.report.json", Engine::Mysql),
+        ("mssql-demo.report.json", engine_ids::MSSQL),
+        ("pg-demo.report.json", engine_ids::POSTGRES),
+        ("mysql-demo.report.json", engine_ids::MYSQL),
     ] {
         // Read the way a saved report is opened now: with today's checks, which the export runs too.
-        let roster = culprit_core::Roster::new([engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine)).unwrap();
         let owner = roster.require(&engine).unwrap();
         let report = culprit_checks::analyze_admitted(report(file).snapshot, &[], &roster, owner).unwrap();
         for finding in &report.findings {
@@ -418,9 +425,9 @@ fn finding_exports_never_name_the_connection_and_redact_query_text() {
 #[test]
 fn verification_reads_fixed_still_present_and_new_for_every_engine() {
     for (file, _engine) in [
-        ("mssql-demo.report.json", Engine::Mssql),
-        ("pg-demo.report.json", Engine::Postgres),
-        ("mysql-demo.report.json", Engine::Mysql),
+        ("mssql-demo.report.json", engine_ids::MSSQL),
+        ("pg-demo.report.json", engine_ids::POSTGRES),
+        ("mysql-demo.report.json", engine_ids::MYSQL),
     ] {
         let before = report(file);
         assert!(before.findings.len() >= 2, "{file}");

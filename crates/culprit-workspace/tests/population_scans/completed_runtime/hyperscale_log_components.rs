@@ -163,7 +163,7 @@ async fn unproven_or_contradictory_current_database_cannot_receive_historical_co
             "unknown" => batch.requested.identity.as_mut().unwrap().incarnation = None,
             "foreign" => batch.requested.identity.as_mut().unwrap().incarnation = Some("replacement-database".into()),
             "missing" => batch.requested.identity = None,
-            "engine" => batch.requested.identity.as_mut().unwrap().engine = Engine::Postgres,
+            "engine" => batch.requested.identity.as_mut().unwrap().engine = culprit_core::engine_ids::POSTGRES,
             "identity-label" => batch.requested.identity.as_mut().unwrap().database = "wrong-database".into(),
             _ => unreachable!(),
         }

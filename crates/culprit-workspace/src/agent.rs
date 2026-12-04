@@ -22,7 +22,7 @@ use std::time::{Duration, Instant, SystemTime};
 use culprit_core::error::AdmittedAgentRoute;
 #[doc(hidden)]
 pub use culprit_core::error::AgentReadFailure;
-use culprit_core::{Engine, Environment, Error, ErrorCode, LiveState, Report, Result, t};
+use culprit_core::{EngineId, Environment, Error, ErrorCode, LiveState, Report, Result, t};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -315,7 +315,7 @@ pub struct AgentConnectionMetadata {
     pub name: String,
     pub agent_access: AgentAccess,
     pub environment: Environment,
-    pub engine: Engine,
+    pub engine: EngineId,
     pub database: Option<String>,
     id: String,
 }
@@ -408,8 +408,8 @@ impl AgentRead<'_> {
         AgentConnectionMetadata::new(route.name.clone(), route.stored.clone())
     }
 
-    pub fn engine(&self) -> Engine {
-        self.admission.route().stored.engine
+    pub fn engine(&self) -> EngineId {
+        self.admission.route().stored.engine.clone()
     }
 
     pub fn access(&self) -> AgentAccess {
@@ -451,7 +451,7 @@ impl AgentRead<'_> {
                 #[cfg(feature = "collector")]
                 roster: self.workspace.roster.clone(),
                 #[cfg(feature = "collector")]
-                engine: route.stored.engine,
+                engine: route.stored.engine.clone(),
             },
             observation_id,
             analysis,
@@ -1083,7 +1083,7 @@ mod tests {
     fn workspace(tag: &str) -> (Workspace, PathBuf) {
         let dir = std::env::temp_dir().join(format!("culprit-agent-{tag}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
-        let ws = Workspace::open_in(&dir, std::sync::Arc::new(culprit_core::builtin_roster()));
+        let ws = Workspace::open_in(&dir, std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
         ws.add_connection(NewConnection {
             name: "pg-demo".into(),
             input: "postgres://app@localhost:55432/shop".into(),

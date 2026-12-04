@@ -1,6 +1,7 @@
 //! Warehouse synthesis for database-scoped Operational, PlanCacheSummary, Cleanup, and enriched FocusedBlocking causes.
 use super::*;
 use crate::collected_evidence::RetainedEvidenceFixture as Fixture;
+use culprit_core::engine_ids;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_evidence::{
     analytical::{
@@ -26,7 +27,7 @@ fn policy() -> ChecksSynthesizer {
     ChecksSynthesizer::new_in(
         Arc::new(culprit_checks::Pipeline::builtin()),
         "controlled-operational-rules-1",
-        std::sync::Arc::new(culprit_core::builtin_roster()),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
     )
     .unwrap()
 }
@@ -453,14 +454,14 @@ fn sample_deadlock_record() -> TelemetryRecord {
         ],
         pattern: culprit_core::DeadlockPattern::KeyLookup,
     };
-    event.redact_for_grammar(crate::fixture_admission::fixture_engine(Engine::Mssql).grammar());
+    event.redact_for_grammar(crate::fixture_admission::fixture_engine(engine_ids::MSSQL).grammar());
     TelemetryRecord::Deadlock(event)
 }
 
 #[test]
 fn shared_and_database_deadlock_captures_project_both_gold_incidents_and_database_findings() {
     let instance = SharedResourceIdentity {
-        engine: Engine::Mssql,
+        engine: engine_ids::MSSQL,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("sql-host").qualified("kind", "sql-server-network-machine"),
         native: NativeIdentity::new("sql-host\\PROD").qualified("kind", "sql-server-instance"),
@@ -640,7 +641,7 @@ async fn database_wait_counters_capture_synthesizes_sync_stats_refresh_in_gold()
 async fn backup_history_and_database_properties_captures_synthesize_posture_findings_while_withholding_hyperscale_and_azure_checkdb()
  {
     // 1. Stale full backup on Azure SQL Database (non-Hyperscale) synthesizes `backup-retention-short`.
-    let mut azure_db = DatabaseIdentity::server(Engine::Mssql, "AppDb", "sql.database.windows.net", 1433, None);
+    let mut azure_db = DatabaseIdentity::server(engine_ids::MSSQL, "AppDb", "sql.database.windows.net", 1433, None);
     azure_db.incarnation = Some("11111111-2222-3333-4444-555555555555".into());
     let scope = MssqlBackupHistoryScope {
         profile: MssqlBackupHistoryProfile::AzureSqlDatabase,

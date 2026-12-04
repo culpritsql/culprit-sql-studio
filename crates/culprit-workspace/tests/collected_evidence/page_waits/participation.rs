@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::engine_ids;
 use culprit_core::{PageWaitActivityEvidence, PageWaitBlockingIssue};
 use culprit_evidence::analytical::evidence::EvidenceCapture;
 use culprit_evidence::analytical::test_support::activity_evidence_cases;
@@ -32,8 +33,8 @@ impl Investigation {
     }
 
     async fn with_context(owner: ActivityWaitOwner, statement: DefinitionPayload, earlier_lock: bool) -> Self {
-        let mssql_payload_roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
-        let mssql_payload_owner = mssql_payload_roster.require(&culprit_core::Engine::Mssql).unwrap();
+        let mssql_payload_roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
+        let mssql_payload_owner = mssql_payload_roster.require(&engine_ids::MSSQL).unwrap();
         let (mut page_source, records) = page_wait_evidence_cases().remove(0);
         let mut page = observations(&records)[0].clone();
         page.request.statement_identity = page.statement_identity.clone();
@@ -113,7 +114,7 @@ impl Investigation {
 fn local_partition() -> SourcePartition {
     SourcePartition::InstanceLocal {
         member: Some(SharedResourceIdentity {
-            engine: culprit_core::Engine::Mssql,
+            engine: engine_ids::MSSQL,
             kind: SharedResourceKind::Instance,
             namespace: NativeIdentity::new("original-native-machine"),
             native: NativeIdentity::new("original-native-member"),
@@ -123,8 +124,8 @@ fn local_partition() -> SourcePartition {
 }
 
 fn owner_context(index: u32) -> ActivityObservation {
-    let mssql_payload_roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
-    let mssql_payload_owner = mssql_payload_roster.require(&culprit_core::Engine::Mssql).unwrap();
+    let mssql_payload_roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
+    let mssql_payload_owner = mssql_payload_roster.require(&engine_ids::MSSQL).unwrap();
     let mut owner =
         culprit_evidence::analytical::test_support::activity_observation(DefinitionPayload::sql_with_grammar(
             "UPDATE dbo.original_owner_context_canary SET field = 17 WHERE field = 19",
@@ -353,8 +354,8 @@ async fn authenticated_primary_cannot_replace_original_capture_manifest_scope_ro
 
 #[tokio::test]
 async fn a_later_native_frame_with_the_same_ids_and_new_sql_cannot_substitute_for_the_original_parent() {
-    let mssql_payload_roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
-    let mssql_payload_owner = mssql_payload_roster.require(&culprit_core::Engine::Mssql).unwrap();
+    let mssql_payload_roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
+    let mssql_payload_owner = mssql_payload_roster.require(&engine_ids::MSSQL).unwrap();
     let investigation = Investigation::new().await;
     let (_, page) = investigation.page_capture().await;
     let mut rows = investigation.parent_rows.clone();
@@ -466,8 +467,8 @@ async fn empty_focused_page_results_still_require_the_exact_original_activity_ro
 
 #[tokio::test]
 async fn recorded_waiter_sql_survives_missing_changed_and_ended_lookup_without_another_archive_read() {
-    let mssql_payload_roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
-    let mssql_payload_owner = mssql_payload_roster.require(&culprit_core::Engine::Mssql).unwrap();
+    let mssql_payload_roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
+    let mssql_payload_owner = mssql_payload_roster.require(&engine_ids::MSSQL).unwrap();
     let sql = DefinitionPayload::sql_with_grammar(
         "SELECT recorded_waiter_payload FROM dbo.orders WHERE customer_id=9264",
         mssql_payload_owner.grammar(),
@@ -523,8 +524,8 @@ async fn recorded_waiter_sql_survives_missing_changed_and_ended_lookup_without_a
 
 #[tokio::test]
 async fn a_present_original_sql_row_in_an_incomplete_frame_cannot_be_promoted_from_its_positive_prefix() {
-    let mssql_payload_roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
-    let mssql_payload_owner = mssql_payload_roster.require(&culprit_core::Engine::Mssql).unwrap();
+    let mssql_payload_roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
+    let mssql_payload_owner = mssql_payload_roster.require(&engine_ids::MSSQL).unwrap();
     let investigation = Investigation::with_statement(
         ActivityWaitOwner::Unknown { native_id: "-5".into(), reason: UnknownWaitOwner::UntrackedLatch },
         DefinitionPayload::sql_with_grammar(
@@ -590,8 +591,8 @@ async fn absent_original_warehouse_row_cannot_authorize_a_changed_focus_copy_or_
 }
 
 async fn task_investigation() -> Investigation {
-    let mssql_payload_roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
-    let mssql_payload_owner = mssql_payload_roster.require(&culprit_core::Engine::Mssql).unwrap();
+    let mssql_payload_roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
+    let mssql_payload_owner = mssql_payload_roster.require(&engine_ids::MSSQL).unwrap();
     let mut investigation = Investigation::with_context(
         ActivityWaitOwner::Session { id: "57".into(), generation: Some("original-owner-login".into()) },
         DefinitionPayload::sql_with_grammar(

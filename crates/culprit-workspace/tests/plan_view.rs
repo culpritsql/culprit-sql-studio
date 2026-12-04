@@ -75,8 +75,9 @@ fn landing_two_pin_stopped_catalog_requires_known_and_unambiguous_names() {
 }
 
 use async_trait::async_trait;
+use culprit_core::engine_ids;
 use culprit_core::{
-    Engine, Error, ExplainMode, LiveState, Plan, Provider, Result, ResultSet, ServerInfo, Snapshot, SnapshotOptions,
+    EngineId, Error, ExplainMode, LiveState, Plan, Provider, Result, ResultSet, ServerInfo, Snapshot, SnapshotOptions,
     telemetry::*,
 };
 
@@ -89,8 +90,8 @@ struct PlanReader {
 
 #[async_trait]
 impl Provider for PlanReader {
-    fn engine(&self) -> Engine {
-        Engine::Mssql
+    fn engine(&self) -> EngineId {
+        engine_ids::MSSQL
     }
     async fn probe(&self) -> Result<ServerInfo> {
         Err(Error::invalid("not needed"))
@@ -122,7 +123,7 @@ impl Provider for PlanReader {
 
     async fn query_progress(&self, session: &str, _: bool) -> Result<culprit_core::QueryProgress> {
         let mut progress =
-            culprit_core::QueryProgress::unobserved(session, Engine::Mssql, "2026-10-10T00:00:00Z".into());
+            culprit_core::QueryProgress::unobserved(session, engine_ids::MSSQL, "2026-10-10T00:00:00Z".into());
         progress.running = Some(true);
         progress.plan = Some(self.plan.clone());
         Ok(progress)
@@ -163,14 +164,14 @@ fn known_retained_fixture() -> (inputs::Case, PlanReader, culprit_core::Database
         .find(|variant| Some(&variant.id) == query.plan_id.as_ref())
         .and_then(|variant| variant.native_identity.clone());
     let mut target =
-        culprit_core::DatabaseIdentity::server(Engine::Mssql, "culprit_demo", "replay.invalid", 1433, None);
+        culprit_core::DatabaseIdentity::server(engine_ids::MSSQL, "culprit_demo", "replay.invalid", 1433, None);
     target.incarnation = Some("owned-test-database-incarnation".into());
     let provenance = RetainedPlanProvenance {
         read: NativeReadContext {
             target: target.clone().into(),
             partition: SourcePartition::InstanceLocal {
                 member: Some(SharedResourceIdentity {
-                    engine: Engine::Mssql,
+                    engine: engine_ids::MSSQL,
                     kind: SharedResourceKind::Instance,
                     namespace: NativeIdentity::new("owned-test-machine"),
                     native: NativeIdentity::new("owned-test-instance"),
@@ -215,10 +216,10 @@ async fn workspace_plan_endpoints_project_the_selected_variant_and_execution_sta
     reader.plan = case.plan.clone();
     let ws = culprit_workspace::Workspace::open_in(
         &home,
-        std::sync::Arc::new(culprit_core::Roster::new([Engine::Mssql]).unwrap()),
+        std::sync::Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap()),
     )
     .with_provider(
-        Engine::Mssql,
+        engine_ids::MSSQL,
         culprit_workspace::ProviderRegistration::new(
             std::sync::Arc::new(move |_, _context| Ok(Box::new(reader.clone()))),
             culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
@@ -239,7 +240,7 @@ async fn workspace_plan_endpoints_project_the_selected_variant_and_execution_sta
     snapshot.identity = Some(target);
     snapshot.workload.as_mut().unwrap().queries = vec![query];
     let roster = ws.roster();
-    let owner = roster.require(&Engine::Mssql).unwrap();
+    let owner = roster.require(&engine_ids::MSSQL).unwrap();
     let report = culprit_checks::analyze_admitted(snapshot, &[], roster, owner).unwrap();
     culprit_workspace::reports::save(&ws.connection_reports_dir("replayed"), &report).unwrap();
     for id in ["slow", "fast", "unmeasured"] {
@@ -288,10 +289,10 @@ fn retained_workspace(
     let directory = tempfile::tempdir().unwrap();
     let workspace = culprit_workspace::Workspace::open_in(
         directory.path(),
-        std::sync::Arc::new(culprit_core::Roster::new([Engine::Mssql]).unwrap()),
+        std::sync::Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap()),
     )
     .with_provider(
-        Engine::Mssql,
+        engine_ids::MSSQL,
         culprit_workspace::ProviderRegistration::new(
             std::sync::Arc::new(move |_, _context| match &reader {
                 Some(reader) => Ok(Box::new(reader.clone())),
@@ -316,7 +317,7 @@ fn retained_workspace(
     snapshot.identity = target;
     snapshot.workload.as_mut().unwrap().queries = vec![query];
     let roster = workspace.roster();
-    let owner = roster.require(&Engine::Mssql).unwrap();
+    let owner = roster.require(&engine_ids::MSSQL).unwrap();
     let report = culprit_checks::analyze_admitted(snapshot, &[], roster, owner).unwrap();
     culprit_workspace::reports::save(&workspace.connection_reports_dir("replayed"), &report).unwrap();
     (directory, workspace, report)
@@ -424,10 +425,10 @@ async fn an_engine_without_retained_plans_keeps_its_capability_refusal_without_r
     let directory = tempfile::tempdir().unwrap();
     let workspace = culprit_workspace::Workspace::open_in(
         directory.path(),
-        std::sync::Arc::new(culprit_core::Roster::new([Engine::Postgres]).unwrap()),
+        std::sync::Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap()),
     )
     .with_provider(
-        Engine::Postgres,
+        engine_ids::POSTGRES,
         culprit_workspace::ProviderRegistration::new(
             std::sync::Arc::new(|_, _context| panic!("a refused capability cannot create a native provider")),
             culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
@@ -448,7 +449,7 @@ async fn an_engine_without_retained_plans_keeps_its_capability_refusal_without_r
     let query_id = snapshot.queries()[0].id.clone();
     assert!(snapshot.queries()[0].native_identity.is_none());
     let roster = workspace.roster();
-    let owner = roster.require(&Engine::Postgres).unwrap();
+    let owner = roster.require(&engine_ids::POSTGRES).unwrap();
     let report = culprit_checks::analyze_admitted(snapshot, &[], roster, owner).unwrap();
     culprit_workspace::reports::save(&workspace.connection_reports_dir("replayed"), &report).unwrap();
     let error =

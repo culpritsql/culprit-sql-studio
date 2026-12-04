@@ -1,4 +1,5 @@
 use super::fixture::Fixture;
+use culprit_core::engine_ids;
 use culprit_core::{Snapshot, SourceState, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
@@ -35,8 +36,8 @@ async fn replayed_database_waits_keep_their_native_categories_and_mechanisms() {
 
 #[tokio::test]
 async fn authentic_wait_captures_and_saved_scans_share_exact_rows_counts_clocks_and_qualification() {
-    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
-    let owner = roster.require(&culprit_core::Engine::Mssql).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
+    let owner = roster.require(&engine_ids::MSSQL).unwrap();
     for case in WaitCounterCase::ALL {
         let (source, records) = test_support::wait_counter_evidence(case);
         let fixture = Fixture::new(source.clone(), records.clone()).await;
@@ -117,8 +118,8 @@ async fn missing_warehouse_wait_rows_keep_original_native_counts_and_read_gap_wi
 
 #[tokio::test]
 async fn pool_current_originals_and_saved_reports_keep_scope_tier_visibility_and_unknown_reset_after_recovery() {
-    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
-    let owner = roster.require(&culprit_core::Engine::Mssql).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
+    let owner = roster.require(&engine_ids::MSSQL).unwrap();
     for case in test_support::PoolWaitCounterCase::ALL {
         let (source, records) = test_support::pool_wait_counter_evidence(case);
         let fixture = Fixture::new(source.clone(), records.clone()).await;

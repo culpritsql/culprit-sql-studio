@@ -2,7 +2,8 @@ use super::*;
 use crate::NewConnection;
 use culprit_collector::analytical::test_support::QualificationFixture;
 use culprit_collector::analytical::test_support::QualificationFixtureCase;
-use culprit_core::{AuthKind, Engine, Error, ErrorCode, RecipeQualificationState};
+use culprit_core::engine_ids;
+use culprit_core::{AuthKind, Error, ErrorCode, RecipeQualificationState};
 use std::{path::Path, sync::Arc};
 
 fn registration(fixture: &QualificationFixture, verifier: bool) -> ProviderRegistration {
@@ -25,7 +26,7 @@ fn registration(fixture: &QualificationFixture, verifier: bool) -> ProviderRegis
     let issuer = fixture.clone();
     registration.with_native_qualification_issuer(
         Arc::new(move |spec, request| {
-            assert_eq!(spec.engine, Some(Engine::Mssql));
+            assert_eq!(spec.engine, Some(engine_ids::MSSQL));
             assert!(source.source.matches_request(request).is_ok());
             Ok(source.telemetry_source())
         }),
@@ -33,8 +34,8 @@ fn registration(fixture: &QualificationFixture, verifier: bool) -> ProviderRegis
     )
 }
 fn workspace(root: &Path, fixture: &QualificationFixture, verifier: bool) -> Workspace {
-    Workspace::open_in(root, std::sync::Arc::new(culprit_core::builtin_roster()))
-        .with_provider(Engine::Mssql, registration(fixture, verifier))
+    Workspace::open_in(root, std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
+        .with_provider(engine_ids::MSSQL, registration(fixture, verifier))
 }
 fn saved(workspace: &Workspace, name: &str) {
     workspace
@@ -335,8 +336,8 @@ async fn measured_profile_refuses_tls_hardening_after_profile_validation() {
         )
         .unwrap();
     let ws = std::rc::Rc::new(
-        Workspace::open_in(root.path(), std::sync::Arc::new(culprit_core::builtin_roster()))
-            .with_provider(Engine::Mssql, registration),
+        Workspace::open_in(root.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
+            .with_provider(engine_ids::MSSQL, registration),
     );
     with_explicit_optional_tls(&ws);
     let mut outbox = Outbox::create(&root.path().join("outbox"), Default::default()).unwrap();

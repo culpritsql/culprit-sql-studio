@@ -308,7 +308,7 @@ async fn gold(
     ChecksSynthesizer::new_in(
         Arc::new(culprit_checks::Pipeline::builtin()),
         crate::checks_synthesis::BUILTIN_RULES_VERSION,
-        std::sync::Arc::new(culprit_core::builtin_roster()),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
     )?
     .analyze_originals(&originals, input.recorded_at(), input.display(), vec![])
 }

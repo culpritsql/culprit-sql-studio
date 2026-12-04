@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use async_trait::async_trait;
 use culprit_core::{
-    AuthKind, Engine, Error, ExplainMode, LiveState, Plan, Provider, Result, ResultSet, ServerInfo, Snapshot,
+    AuthKind, EngineId, Error, ExplainMode, LiveState, Plan, Provider, Result, ResultSet, ServerInfo, Snapshot,
     SnapshotOptions,
 };
 use culprit_workspace::{NewConnection, Workspace};
@@ -31,8 +31,8 @@ struct Replay(Arc<AtomicU64>);
 
 #[async_trait]
 impl Provider for Replay {
-    fn engine(&self) -> Engine {
-        Engine::Mssql
+    fn engine(&self) -> EngineId {
+        culprit_core::engine_ids::MSSQL
     }
 
     async fn probe(&self) -> Result<ServerInfo> {
@@ -65,8 +65,8 @@ async fn each_scan_keeps_the_sizes_a_scan_a_day_before_read() {
     let home = std::env::temp_dir().join(format!("culprit-table-growth-{}", std::process::id()));
     let size = Arc::new(AtomicU64::new(2_331));
     let replay = size.clone();
-    let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_core::builtin_roster())).with_provider(
-        Engine::Mssql,
+    let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_portable_roster::builtin_roster())).with_provider(
+        culprit_core::engine_ids::MSSQL,
         culprit_workspace::ProviderRegistration::new(
             Arc::new(move |_, _context| Ok(Box::new(Replay(replay.clone())) as Box<dyn Provider>)),
             culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,

@@ -4,9 +4,10 @@ use culprit_collector::analytical::test_support::QualificationFixture;
 use culprit_collector::analytical::test_support::QualificationFixtureCase;
 use culprit_collector::fleet::FleetJournal;
 use culprit_collector::outbox::{NativeQualificationSource, Outbox};
+use culprit_core::engine_ids;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{
-    AuthKind, Engine, ExplainMode, LiveState, Plan, Provider, RecipeQualificationState, ResultSet, ServerInfo,
+    AuthKind, EngineId, ExplainMode, LiveState, Plan, Provider, RecipeQualificationState, ResultSet, ServerInfo,
     Snapshot, SnapshotOptions,
 };
 use std::sync::{
@@ -54,8 +55,8 @@ impl Provider for NativeProvider {
     fn as_telemetry(&self) -> Option<&dyn culprit_core::TelemetryProvider> {
         Some(self)
     }
-    fn engine(&self) -> Engine {
-        Engine::Mssql
+    fn engine(&self) -> EngineId {
+        engine_ids::MSSQL
     }
     async fn probe(&self) -> Result<ServerInfo> {
         panic!("no native probe")
@@ -180,8 +181,8 @@ fn setup(
     config.source_credentials.clear();
     config.monitoring = MonitoringPolicy::Standard { budget: fixture.request().budget };
     let native = native_state(fixture);
-    let runtime = CollectorRuntime::empty(std::sync::Arc::new(culprit_core::builtin_roster()))
-        .with_provider(Engine::Mssql, registration(fixture, native.clone(), profile_intake));
+    let runtime = CollectorRuntime::empty(std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
+        .with_provider(engine_ids::MSSQL, registration(fixture, native.clone(), profile_intake));
     let workspace = runtime.workspace(&config.workspace);
     let mut stored = workspace.store.get("fixture").unwrap();
     stored.auth = AuthKind::None;
@@ -303,8 +304,9 @@ async fn a_measured_catalog_copy_without_the_original_issued_binding_cannot_enro
     copied.recipe = workspace.telemetry_recipes("fixture").unwrap().remove(0);
     let other_root = tempfile::tempdir().unwrap();
     config.workspace = other_root.path().join("workspace");
-    let other =
-        runtime.workspace(&config.workspace).with_provider(Engine::Mssql, registration(&copied, native.clone(), true));
+    let other = runtime
+        .workspace(&config.workspace)
+        .with_provider(engine_ids::MSSQL, registration(&copied, native.clone(), true));
     other
         .add_connection(NewConnection {
             name: "fixture".into(),
@@ -643,11 +645,11 @@ fn builtin_pg_workspace(root: &Path) -> (CollectorConfig, Workspace, Arc<AtomicU
         Arc::new(|provider, request, profile| provider.telemetry()?.telemetry_source_for_profile(request, profile)),
     )
     .unwrap();
-    let runtime = CollectorRuntime::empty(std::sync::Arc::new(culprit_core::builtin_roster()))
-        .with_provider(Engine::Postgres, registration);
+    let runtime = CollectorRuntime::empty(std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
+        .with_provider(engine_ids::POSTGRES, registration);
     let workspace = runtime.workspace(&config.workspace);
     let mut stored = workspace.store.get("fixture").unwrap();
-    stored.engine = Engine::Postgres;
+    stored.engine = engine_ids::POSTGRES;
     stored.auth = AuthKind::None;
     workspace.store.put("fixture", stored).unwrap();
     (config, workspace, calls)
@@ -786,11 +788,11 @@ fn standard_builtin_mssql_enrollment_needs_no_operator_receipt_and_never_constru
         Arc::new(|provider, request, profile| provider.telemetry()?.telemetry_source_for_profile(request, profile)),
     )
     .unwrap();
-    let runtime = CollectorRuntime::empty(std::sync::Arc::new(culprit_core::builtin_roster()))
-        .with_provider(Engine::Mssql, registration);
+    let runtime = CollectorRuntime::empty(std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
+        .with_provider(engine_ids::MSSQL, registration);
     let workspace = runtime.workspace(&config.workspace);
     let mut stored = workspace.store.get("fixture").unwrap();
-    stored.engine = Engine::Mssql;
+    stored.engine = engine_ids::MSSQL;
     stored.auth = AuthKind::None;
     workspace.store.put("fixture", stored).unwrap();
 
@@ -824,7 +826,7 @@ fn standard_builtin_mssql_enrollment_needs_no_operator_receipt_and_never_constru
     shared_target.id = "fixture-instance".into();
     shared_target.subject = CollectionSubject::Shared {
         resource: SharedResourceIdentity {
-            engine: Engine::Mssql,
+            engine: engine_ids::MSSQL,
             kind: SharedResourceKind::Instance,
             namespace: NativeIdentity::new("sql-host").qualified("kind", "sql-server-network-machine"),
             native: NativeIdentity::new("sql-host\\PROD").qualified("kind", "sql-server-instance"),
@@ -880,11 +882,11 @@ fn standard_builtin_pg_profile_selectors_enroll_activity_settings_and_text_disab
         Arc::new(|provider, request, profile| provider.telemetry()?.telemetry_source_for_profile(request, profile)),
     )
     .unwrap();
-    let runtime = CollectorRuntime::empty(std::sync::Arc::new(culprit_core::builtin_roster()))
-        .with_provider(Engine::Postgres, registration);
+    let runtime = CollectorRuntime::empty(std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
+        .with_provider(engine_ids::POSTGRES, registration);
     let workspace = runtime.workspace(&config.workspace);
     let mut stored = workspace.store.get("fixture").unwrap();
-    stored.engine = Engine::Postgres;
+    stored.engine = engine_ids::POSTGRES;
     stored.auth = AuthKind::None;
     workspace.store.put("fixture", stored).unwrap();
 

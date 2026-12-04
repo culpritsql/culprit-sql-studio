@@ -1,6 +1,8 @@
 //! Database operations and their execution policy. Connections resolve providers and credentials; Reports supplies
 //! the selected scan for context. This service keeps confirmation, production and read-only guards in one place.
 
+#[cfg(test)]
+use culprit_core::engine_ids;
 use std::borrow::Cow;
 
 use crate::{
@@ -461,7 +463,7 @@ impl Execution<'_> {
         let progress = progress?;
         #[cfg(all(test, feature = "collector"))]
         let progress = crate::provider_reads::tests::progress_before_publication(progress);
-        crate::admit_progress_reply(self.reports.roster, route.stored.engine, &progress)?;
+        crate::admit_progress_reply(self.reports.roster, route.stored.engine.clone(), &progress)?;
         Ok(progress)
     }
 
@@ -553,7 +555,7 @@ impl Execution<'_> {
         self.connections.require_current_route(route)?;
         if let Some(report) = report {
             let engine = self.reports.roster.require(&route.stored.engine)?;
-            EngineAccess::admitted(engine).require_owner(report.snapshot.server.engine)?;
+            EngineAccess::admitted(engine).require_owner(&report.snapshot.server.engine)?;
         }
         let result = self.query_plan_from(route, query_id, plan_id, report).await;
         self.connections.require_current_route(route)?;
@@ -746,7 +748,7 @@ impl Execution<'_> {
         let result = crate::operation::within(std::time::Duration::from_secs(u64::from(seconds) + 15), async {
             let sample =
                 self.connections.forget_rejected_on(&route.name, Some(route), provider.wait_sample(seconds).await)?;
-            owner.require_owner(sample.engine)?;
+            owner.require_owner(&sample.engine)?;
             Ok(sample)
         })
         .await;
@@ -920,6 +922,7 @@ impl Execution<'_> {
         if route.revision != request.route.revision || route.stored.engine != request.target.context.target.engine() {
             return Err(SessionActionTarget::changed());
         }
+        let owner = self.reports.roster.require(&route.stored.engine)?;
         let observed = self.connections.observed_provider_at_route_in(&route, self.reports.roster).await?;
         let provider = observed.provider();
         let action = request.action;
@@ -929,10 +932,10 @@ impl Execution<'_> {
                     ErrorCode::Unsupported,
                     match action {
                         SessionAction::Cancel => {
-                            t!("engine.execution.no_cancel", engine = route.stored.engine.to_string())
+                            t!("engine.execution.no_cancel", engine = owner.label())
                         }
                         SessionAction::Terminate => {
-                            t!("engine.execution.no_terminate", engine = route.stored.engine.to_string())
+                            t!("engine.execution.no_terminate", engine = owner.label())
                         }
                     },
                 )
@@ -1301,7 +1304,7 @@ impl crate::Workspace {
 
 #[cfg(test)]
 fn guard_execution(info: &ConnectionInfo, sql: &str, executes: bool, _confirmed: bool) -> Result<()> {
-    guard_execution_in(info, sql, executes, culprit_core::builtin_roster().require(&info.engine)?)
+    guard_execution_in(info, sql, executes, culprit_portable_roster::builtin_roster().require(&info.engine)?)
 }
 
 #[cfg(test)]
@@ -1311,7 +1314,7 @@ mod tests {
     #[tokio::test]
     async fn one_preview_per_workspace_is_enforced_before_opening_another_connection() {
         let home = std::env::temp_dir().join(format!("culprit-preview-gate-{}", std::process::id()));
-        let ws = crate::Workspace::open_in(&home, std::sync::Arc::new(culprit_core::builtin_roster()));
+        let ws = crate::Workspace::open_in(&home, std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
         let options = culprit_core::TablePreviewOptions {
             schema: "public".into(),
             table: "orders".into(),
@@ -1326,9 +1329,9 @@ mod tests {
         assert_eq!(ws.preview_table("missing", &options).await.unwrap_err().code, ErrorCode::NotFound);
         let _ = std::fs::remove_dir_all(home);
     }
-    use culprit_core::{AuthKind, Engine, Environment, ServerStatement};
+    use culprit_core::{AuthKind, EngineId, Environment, ServerStatement};
 
-    fn info(engine: Engine, environment: Environment) -> ConnectionInfo {
+    fn info(engine: EngineId, environment: Environment) -> ConnectionInfo {
         ConnectionInfo {
             save_warning: None,
             security: None,
@@ -1351,17 +1354,18 @@ mod tests {
 
     #[test]
     fn reads_are_the_select_types_showplan_reports() {
+        let owner = crate::fixture_admission::fixture_engine(engine_ids::MSSQL);
         for t in ["SELECT", "select", "SELECT WITHOUT QUERY", "XML SELECT", "JSON SELECT"] {
-            assert!(ServerStatement::for_engine(Engine::Mssql, t).reads_only, "{t}");
+            assert!(ServerStatement::for_engine(owner, t).reads_only, "{t}");
         }
         for t in ["SELECT INTO", "INSERT", "UPDATE", "DELETE", "MERGE", "EXECUTE PROC", "COND", "SELECT INTO XML", ""] {
-            assert!(!ServerStatement::for_engine(Engine::Mssql, t).reads_only, "{t}");
+            assert!(!ServerStatement::for_engine(owner, t).reads_only, "{t}");
         }
     }
 
     #[test]
     fn production_analyze_only_measures_reads() {
-        let prod = info(Engine::Mssql, Environment::Production);
+        let prod = info(engine_ids::MSSQL, Environment::Production);
         assert!(guard_execution(&prod, "SELECT * FROM t", true, true).is_ok());
         assert!(guard_execution(&prod, "SELECT * FROM t", true, false).is_ok());
         assert!(guard_execution(&prod, "DELETE FROM t", true, true).is_err());
@@ -1369,7 +1373,7 @@ mod tests {
         assert!(guard_execution(&prod, "SELECT * INTO copy FROM t", true, true).is_err());
         // Estimated plans don't execute, so they are never gated.
         assert!(guard_execution(&prod, "DELETE FROM t", false, false).is_ok());
-        let dev = info(Engine::Postgres, Environment::Development);
+        let dev = info(engine_ids::POSTGRES, Environment::Development);
         assert!(guard_execution(&dev, "DELETE FROM t", true, false).is_ok());
     }
 }

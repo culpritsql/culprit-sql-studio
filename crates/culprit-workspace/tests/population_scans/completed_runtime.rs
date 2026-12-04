@@ -5,6 +5,7 @@ use culprit_collector::capture::SourceFactory;
 use culprit_collector::outbox::CompletedCaptureBudget;
 use culprit_collector::outbox::Outbox;
 use culprit_collector::outbox::OutboxDelivery;
+use culprit_core::engine_ids;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{CompletedSpillState, DatabaseLocation, SourceState, telemetry::*};
 use culprit_evidence::analytical::test_support::cached_runtime_evidence_cases;
@@ -24,7 +25,7 @@ fn workspace_with_mysql_originals(
     batch: PopulationSnapshots,
     shutdown: SourceShutdown,
 ) -> (tempfile::TempDir, Workspace, Arc<NativeState>) {
-    let roster = culprit_core::Roster::new([Engine::Mssql, Engine::Mysql]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL, engine_ids::MYSQL]).unwrap();
     workspace_with_roster(batch, shutdown, roster)
 }
 
@@ -312,7 +313,7 @@ async fn unknown_or_conflicting_native_database_authority_refuses_attachment_bef
                     snapshot.identity.as_mut().unwrap().incarnation = Some("replacement-native-database-guid".into())
                 }
                 "missing" => snapshot.identity = None,
-                "engine" => snapshot.identity.as_mut().unwrap().engine = Engine::Postgres,
+                "engine" => snapshot.identity.as_mut().unwrap().engine = engine_ids::POSTGRES,
                 "identity-database" => snapshot.identity.as_mut().unwrap().database = "unrelated-native-label".into(),
                 _ => {}
             }

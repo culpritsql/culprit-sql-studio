@@ -84,7 +84,7 @@ fn plans_that_dont_read_say_what_they_said() {
 async fn refusals_say_what_they_said() {
     let home = home("refusals");
     let dir = home.0.as_path();
-    let ws = Workspace::open_in(dir, std::sync::Arc::new(culprit_core::builtin_roster()));
+    let ws = Workspace::open_in(dir, std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
     ws.add_connection(connection("prod", "postgres://reader@db.invalid/shop", Environment::Production)).unwrap();
     ws.add_connection(connection("dev", "postgres://reader@db.invalid/shop", Environment::Development)).unwrap();
     let mut out = vec![
@@ -173,7 +173,7 @@ fn plan() -> culprit_core::Plan {
 fn files_that_dont_read_say_what_they_said() {
     let home = home("files");
     let dir = home.0.as_path();
-    let ws = Workspace::open_in(dir.join("home"), std::sync::Arc::new(culprit_core::builtin_roster()));
+    let ws = Workspace::open_in(dir.join("home"), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
     let write = |name: &str, text: &str| {
         let path = dir.join(name);
         std::fs::write(&path, text).unwrap();

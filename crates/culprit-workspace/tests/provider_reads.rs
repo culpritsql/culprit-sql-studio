@@ -1,10 +1,11 @@
+use culprit_core::engine_ids;
 use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},
 };
 
 use culprit_core::{
-    ConnectionEndpoint, ConnectionSpec, ConnectionTransport, Engine, Error, ErrorCode, ErrorDetail, Result,
+    ConnectionEndpoint, ConnectionSpec, ConnectionTransport, EngineId, Error, ErrorCode, ErrorDetail, Result,
     sql::StatementProblem, t,
 };
 
@@ -19,10 +20,10 @@ impl ConnectionTransport for UnavailableRoute {
     }
 }
 
-async fn assert_read_boundary(engine: Engine, non_read: &str, extra_batches: &[&str]) {
+async fn assert_read_boundary(engine: EngineId, non_read: &str, extra_batches: &[&str]) {
     let route = Arc::new(UnavailableRoute::default());
     let provider = culprit_workspace::registry::provider(&ConnectionSpec {
-        engine: Some(engine),
+        engine: Some(engine.clone()),
         host: "db.invalid".into(),
         user: Some("reader".into()),
         transport: Some(route.clone()),
@@ -57,7 +58,7 @@ async fn assert_read_boundary(engine: Engine, non_read: &str, extra_batches: &[&
 #[tokio::test]
 async fn sql_server_rejects_non_reads_before_connecting() {
     assert_read_boundary(
-        Engine::Mssql,
+        engine_ids::MSSQL,
         "SELECT NEXT VALUE FOR order_numbers",
         &["COMMIT; UPDATE orders SET total = 0"],
     )
@@ -67,11 +68,11 @@ async fn sql_server_rejects_non_reads_before_connecting() {
 #[cfg(feature = "postgres")]
 #[tokio::test]
 async fn postgres_rejects_non_reads_before_connecting() {
-    assert_read_boundary(Engine::Postgres, "SELECT pg_notify('orders', 'ready')", &[]).await;
+    assert_read_boundary(engine_ids::POSTGRES, "SELECT pg_notify('orders', 'ready')", &[]).await;
 }
 
 #[cfg(feature = "mysql")]
 #[tokio::test]
 async fn mysql_rejects_non_reads_before_connecting() {
-    assert_read_boundary(Engine::Mysql, "SELECT GET_LOCK('orders', 0)", &[]).await;
+    assert_read_boundary(engine_ids::MYSQL, "SELECT GET_LOCK('orders', 0)", &[]).await;
 }

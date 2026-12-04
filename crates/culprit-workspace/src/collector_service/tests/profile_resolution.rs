@@ -47,7 +47,7 @@ fn generic_resolver_receives_each_roles_own_profile_without_acquiring_credential
     let TargetConfig::Adx { delivery, .. } = &mut config.target else { panic!("ADX fixture") };
     delivery.credential = "staging".into();
     let profiles = Arc::new(Profiles::default());
-    CollectorRuntime::new(std::sync::Arc::new(culprit_core::builtin_roster()))
+    CollectorRuntime::new(std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
         .with_credentials(profiles.clone())
         .validate(&config)
         .unwrap();
@@ -59,7 +59,8 @@ fn generic_resolver_receives_each_roles_own_profile_without_acquiring_credential
     ConfiguredAdapters::new(
         &config,
         SourceMode::DeliveryOnly,
-        &CollectorRuntime::new(std::sync::Arc::new(culprit_core::builtin_roster())).with_credentials(profiles.clone()),
+        &CollectorRuntime::new(std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
+            .with_credentials(profiles.clone()),
     )
     .unwrap();
     assert_eq!(*profiles.0.lock().unwrap(), ["bearer:recovery", "bearer:analytics", "bearer:staging"]);
@@ -75,7 +76,7 @@ fn queued_ingestion_resolves_its_own_identity_without_resolving_a_staging_identi
     delivery.credential = "ingestion".into();
     delivery.transport = AdxDeliveryTransport::default();
     let profiles = Arc::new(Profiles::default());
-    CollectorRuntime::new(std::sync::Arc::new(culprit_core::builtin_roster()))
+    CollectorRuntime::new(std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
         .with_credentials(profiles.clone())
         .validate(&config)
         .unwrap();

@@ -9,7 +9,7 @@ fn policy() -> ChecksSynthesizer {
     ChecksSynthesizer::new_in(
         Arc::new(culprit_checks::Pipeline::builtin()),
         "job-record-rules-1",
-        std::sync::Arc::new(culprit_core::builtin_roster()),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
     )
     .unwrap()
 }
@@ -213,8 +213,8 @@ async fn saved_scan_timeline_requires_the_same_original_namespace_and_preserves_
     snapshot.set_jobs_fact(Some(read));
     let expected = culprit_checks::jobs::execution_events_snapshot(&snapshot).unwrap();
     assert_eq!(expected.len(), 1);
-    let id = snapshot.server.engine;
-    let roster = culprit_core::Roster::new([id]).unwrap();
+    let id = snapshot.server.engine.clone();
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&id)).unwrap();
     let access = culprit_core::EngineAccess::admitted(roster.require(&id).unwrap());
     let actual = culprit_checks::history_diff::diff_in(None, &snapshot, vec![], access);
     assert!(actual.iter().any(|event| event == &expected[0]));

@@ -2,8 +2,7 @@ use std::path::Path;
 
 use culprit_core::changes::epoch;
 use culprit_core::{
-    Capability, ChangeEvent, Engine, EventAction, EventKind, EventSource, IndexStat, MissingCapability, SizeBaseline,
-    Snapshot,
+    Capability, ChangeEvent, EventAction, EventKind, EventSource, IndexStat, MissingCapability, SizeBaseline, Snapshot,
 };
 
 use super::{MAX_BACKFILL, SAME_TIME, events_traced, is_usage_reset, same_database};
@@ -165,7 +164,7 @@ pub fn growth_baseline(dir: &Path, current: &Snapshot) -> Option<SizeBaseline> {
 /// reason, and the counters are set aside rather than read as zero. A standby doesn't count the writes it replays
 /// either. Providers say they reached a replica with [`culprit_core::REPLICA_SETTING`].
 pub fn set_aside_replica_usage(snapshot: &mut Snapshot) {
-    let standby = snapshot.server.engine == Engine::Postgres;
+    let standby = snapshot.server.engine == culprit_core::engine_ids::POSTGRES;
     set_aside_replica_usage_with(snapshot, standby);
 }
 

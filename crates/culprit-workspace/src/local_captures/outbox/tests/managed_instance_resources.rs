@@ -66,8 +66,8 @@ async fn local_history_rejects_foreign_connection_small_budget_and_changed_origi
 }
 #[tokio::test]
 async fn saved_history_is_independent_idempotent_conflict_checked_and_wholly_withdrawn_when_shared() {
-    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
-    let owner = roster.require(&culprit_core::Engine::Mssql).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
+    let owner = roster.require(&culprit_core::engine_ids::MSSQL).unwrap();
     let (source, rows) = managed_instance_resource_case(ManagedInstanceResourceCase::Complete);
     let fixture = LocalCaptureFixture::with_shutdown(source.clone(), rows, SourceShutdown::Quiescent).await;
     let reader =

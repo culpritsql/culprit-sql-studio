@@ -1,6 +1,8 @@
 //! Private, versioned disk encoding. Keep the prepared snapshot once and lossless differences for the two retained
 //! observations. Native plans, query text and unchanged catalogs are not repeated in the same file.
 
+#[cfg(test)]
+use culprit_core::engine_ids;
 use culprit_core::{ChangeEvent, Report, i18n::Message, message};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
@@ -350,8 +352,8 @@ mod tests {
 
     #[test]
     fn recorded_notes_keep_raw_arguments_and_render_after_loading_or_replay() {
-        let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
-        let engine = roster.require(&culprit_core::Engine::Mssql).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
+        let engine = roster.require(&engine_ids::MSSQL).unwrap();
         use culprit_core::i18n::{MessageValue, scope};
         let mut snapshot: culprit_core::Snapshot =
             serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
@@ -416,8 +418,8 @@ mod tests {
 
     #[test]
     fn compact_reports_preserve_all_evidence_without_repeating_native_plans() {
-        let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
-        let engine = roster.require(&culprit_core::Engine::Mssql).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
+        let engine = roster.require(&engine_ids::MSSQL).unwrap();
         let mut snapshot: culprit_core::Snapshot =
             serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
         let native = "retained-native-plan-canary".repeat(20_000);
@@ -472,8 +474,8 @@ mod tests {
 
     #[test]
     fn replay_recomputes_output_and_rejects_invalid_retained_data() {
-        let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
-        let engine = roster.require(&culprit_core::Engine::Mssql).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
+        let engine = roster.require(&engine_ids::MSSQL).unwrap();
         let snapshot: culprit_core::Snapshot =
             serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
         let report = culprit_checks::analyze_admitted(snapshot, &[], &roster, engine).unwrap();
@@ -494,8 +496,8 @@ mod tests {
 
     #[test]
     fn identical_collection_is_cloned_after_decoding_and_keeps_shared_native_text() {
-        let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
-        let engine = roster.require(&culprit_core::Engine::Mssql).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
+        let engine = roster.require(&engine_ids::MSSQL).unwrap();
         let snapshot: culprit_core::Snapshot =
             serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
         let mut report = culprit_checks::analyze_admitted(snapshot, &[], &roster, engine).unwrap();

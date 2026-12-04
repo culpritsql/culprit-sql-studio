@@ -1,5 +1,5 @@
 use super::fixture::Fixture;
-use culprit_core::{Engine, ErrorDetail, SourceOutcome, SourceState, telemetry::*};
+use culprit_core::{ErrorDetail, SourceOutcome, SourceState, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
 use culprit_evidence::analytical::test_support::query_compilation;
@@ -238,7 +238,7 @@ async fn compilation_admission_rejects_foreign_subjects_formats_datasets_and_ope
         match shape {
             "shared" => {
                 source.target = CollectionTarget::Shared(SharedResourceIdentity {
-                    engine: Engine::Mssql,
+                    engine: culprit_core::engine_ids::MSSQL,
                     kind: SharedResourceKind::Instance,
                     namespace: NativeIdentity::new("namespace"),
                     native: NativeIdentity::new("instance"),
@@ -246,7 +246,7 @@ async fn compilation_admission_rejects_foreign_subjects_formats_datasets_and_ope
             }
             "foreign-native-format" => {
                 let CollectionTarget::Database(database) = &mut source.target else { panic!() };
-                database.engine = Engine::Postgres;
+                database.engine = culprit_core::engine_ids::POSTGRES;
             }
             "dataset" => {
                 let SourceObservation::Snapshot { snapshot: point, header: None, scope: None } =

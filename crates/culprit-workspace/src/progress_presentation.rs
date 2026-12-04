@@ -1,4 +1,6 @@
 //! Native progress is validated and worded after the provider's read owner finishes.
+#[cfg(test)]
+use culprit_core::engine_ids;
 use culprit_core::{
     EngineAccess, EngineRefusal, Error, OwnerVisitor, OwnerWalkError, Profile, QueryProgress, ResolvedEngine, Result,
     Roster, Session, engines::PlanView, t, telemetry::ActivityFrameEvidence,
@@ -8,7 +10,7 @@ use std::collections::BTreeMap;
 #[cfg(test)]
 fn qualify_live(sessions: &mut [Session], frame: Option<&ActivityFrameEvidence<'_>>) {
     if let Some(frame) = frame {
-        let engine = culprit_core::builtin_roster().resolve(&frame.source().target.engine()).unwrap();
+        let engine = culprit_portable_roster::builtin_roster().resolve(&frame.source().target.engine()).unwrap();
         qualify_live_in(sessions, Some(frame), engine);
     } else {
         for session in sessions {
@@ -52,7 +54,7 @@ pub(super) fn qualify_live_in(
 
 #[cfg(test)]
 fn present(progress: QueryProgress) -> Result<QueryProgress> {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let engine = roster.require(&progress.engine)?;
     let session = progress.session.clone();
     present_in(progress, &session, engine, &roster)
@@ -78,7 +80,7 @@ pub(super) fn present_in(
     OwnerVisitor::walk(&progress, &mut |_| true).map_err(walk_error)?;
 
     let owner = EngineAccess::admitted(engine);
-    owner.require_owner(progress.engine)?;
+    owner.require_owner(&progress.engine)?;
     OwnerVisitor::walk(&(&progress.current_work, &progress.session_context), &mut |id| *id == engine.id())
         .map_err(walk_error)?;
     let plan_policy = admitted_plan_policy(&progress, roster)?;
@@ -189,11 +191,11 @@ mod eligibility_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_core::{DatabaseIdentity, Engine, NodeProgress, NodeState, SessionProgressContext, telemetry::*};
+    use culprit_core::{DatabaseIdentity, NodeProgress, NodeState, SessionProgressContext, telemetry::*};
 
     #[test]
     fn native_request_count_is_reexplained_exactly_and_provider_derived_text_is_never_authority() {
-        let mut input = QueryProgress::unobserved("42", Engine::Mssql, "2020-01-01T12:00:01Z".into());
+        let mut input = QueryProgress::unobserved("42", engine_ids::MSSQL, "2020-01-01T12:00:01Z".into());
         input.running = Some(true);
         input.page_server_reads = Some("9007199254740993".into());
         let mut stale = culprit_checks::page_server_reads::explain_request("0").unwrap();
@@ -216,13 +218,13 @@ mod tests {
     #[test]
     fn unavailable_idle_and_independent_session_points_cannot_supply_request_page_counts() {
         for running in [None, Some(false)] {
-            let mut input = QueryProgress::unobserved("42", Engine::Mssql, "2020-01-01T12:00:01Z".into());
+            let mut input = QueryProgress::unobserved("42", engine_ids::MSSQL, "2020-01-01T12:00:01Z".into());
             input.running = running;
             input.page_server_reads = Some("0".into());
             let output = present(input).unwrap();
             assert!(output.page_server_reads.is_none() && output.page_server_reads_report.is_none());
         }
-        let mut input = QueryProgress::unobserved("42", Engine::Mysql, "2020-01-01T12:00:01Z".into());
+        let mut input = QueryProgress::unobserved("42", engine_ids::MYSQL, "2020-01-01T12:00:01Z".into());
         input.running = Some(true);
         input.session_context = Some(Box::new(session_point()));
         input.page_server_reads = Some("9371".into());
@@ -234,7 +236,7 @@ mod tests {
         SessionProgressContext {
             source: "information_schema.PROCESSLIST".into(),
             context: NativeReadContext {
-                target: DatabaseIdentity::server(Engine::Mysql, "db", "owned.invalid", 3306, None).into(),
+                target: DatabaseIdentity::server(engine_ids::MYSQL, "db", "owned.invalid", 3306, None).into(),
                 partition: SourcePartition::InstanceLocal { member: None, epoch: None },
                 observed_from: "2020-01-01T12:00:00Z".into(),
                 observed_until: "2020-01-01T12:00:01Z".into(),
@@ -260,7 +262,7 @@ mod tests {
 
     #[test]
     fn unavailable_progress_remains_unknown_and_cannot_retain_a_previous_request_cache_or_nodes() {
-        let mut input = QueryProgress::unobserved("42", Engine::Mysql, "2020-01-01T12:00:01Z".into());
+        let mut input = QueryProgress::unobserved("42", engine_ids::MYSQL, "2020-01-01T12:00:01Z".into());
         input.request_key = Some("previous-native-request".into());
         input.nodes.push(stale_node());
         let output = present(input).unwrap();
@@ -271,7 +273,7 @@ mod tests {
 
     #[test]
     fn independent_session_data_never_inherits_request_authority_or_whole_statement_progress() {
-        let mut input = QueryProgress::unobserved("42", Engine::Mysql, "2020-01-01T12:00:01Z".into());
+        let mut input = QueryProgress::unobserved("42", engine_ids::MYSQL, "2020-01-01T12:00:01Z".into());
         input.running = Some(true);
         input.session_context = Some(Box::new(session_point()));
         input.request_key = Some("borrowed-request-key".into());
@@ -288,7 +290,7 @@ mod tests {
 
     #[test]
     fn independent_native_session_cannot_be_presented_as_a_different_session() {
-        let mut input = QueryProgress::unobserved("43", Engine::Mysql, "2020-01-01T12:00:01Z".into());
+        let mut input = QueryProgress::unobserved("43", engine_ids::MYSQL, "2020-01-01T12:00:01Z".into());
         input.running = Some(true);
         input.session_context = Some(Box::new(session_point()));
         assert!(present(input).is_err());
@@ -307,10 +309,10 @@ mod tests {
             panic!()
         };
         let native_session = &point.actor.session;
-        let roster = culprit_core::Roster::new([Engine::Mysql]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MYSQL]).unwrap();
         let owner = roster.require(&source.target.engine()).unwrap();
         let session = owner.spec().live_session_id(&native_session.id, &native_session.generation);
-        let mut input = QueryProgress::unobserved(&session, Engine::Mysql, snapshot.observed_until.clone());
+        let mut input = QueryProgress::unobserved(&session, engine_ids::MYSQL, snapshot.observed_until.clone());
         input.running = Some(true);
         input.current_work = Some(Box::new(CurrentRequestWorkSnapshot {
             profile,

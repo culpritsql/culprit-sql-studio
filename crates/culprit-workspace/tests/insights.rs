@@ -3,8 +3,9 @@
 //! how to fix it, on every engine.
 
 use crate::fixture_admission::parse_plan_fixture as parse_plan;
+use culprit_core::engine_ids;
 use culprit_core::plan_facts::{RelationalInput, RelationalInputKind, RelationalInputProvenance};
-use culprit_core::{Engine, Severity};
+use culprit_core::{EngineId, Severity};
 use culprit_plans::insights::PlanInsight;
 
 fn load(name: &str) -> culprit_core::Plan {
@@ -280,7 +281,7 @@ fn coverage_notes_say_what_each_plan_cannot_show() {
         .unwrap()
         .contains("spills")
     );
-    let engines: Vec<Engine> =
+    let engines: Vec<EngineId> =
         ["mssql-like.sqlplan", "pg-like.json", "mysql-like.json"].iter().map(|f| load(f).engine).collect();
-    assert_eq!(engines, vec![Engine::Mssql, Engine::Postgres, Engine::Mysql]);
+    assert_eq!(engines, vec![engine_ids::MSSQL, engine_ids::POSTGRES, engine_ids::MYSQL]);
 }

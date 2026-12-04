@@ -1,5 +1,7 @@
 use super::*;
 use culprit_core::collected_analysis::CollectedAnalysisLimit as Limit;
+#[cfg(test)]
+use culprit_core::engine_ids;
 use culprit_evidence::{
     analytical::{
         evidence::{EvidenceFamily, EvidenceReadBudget, EvidenceReader},
@@ -87,7 +89,7 @@ fn project(capture: &EvidenceCapture) -> DerivedDiagnosis {
     ChecksSynthesizer::new_in(
         Arc::new(culprit_checks::Pipeline::builtin()),
         "controlled-counter-assessment-1",
-        std::sync::Arc::new(culprit_core::builtin_roster()),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
     )
     .unwrap()
     .synthesize_captures(
@@ -204,7 +206,7 @@ async fn automatic_completed_counter_capture_seals_its_assessment_through_the_ex
     let policy = ChecksSynthesizer::new_in(
         Arc::new(culprit_checks::Pipeline::builtin()),
         "automatic-counter-assessment-1",
-        std::sync::Arc::new(culprit_core::builtin_roster()),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
     )
     .unwrap();
     let automatic = AutomaticSynthesis::new(Arc::new(policy), CompletedCaptureBudget::default()).unwrap();
@@ -380,7 +382,7 @@ fn project_with_context(primary: &EvidenceCapture, context: &[&EvidenceCapture])
     ChecksSynthesizer::new_in(
         Arc::new(culprit_checks::Pipeline::builtin()),
         "controlled-counter-definitions-1",
-        std::sync::Arc::new(culprit_core::builtin_roster()),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
     )
     .unwrap()
     .synthesize_captures(
@@ -439,7 +441,7 @@ async fn same_owner_pg_definitions_and_counters_emit_performance_findings_withou
                 StatementOrigin::Application,
                 DefinitionPayload::sql_with_grammar(
                     "SELECT payload FROM public.orders WHERE tenant_secret = 'private-9264' AND status = 'open'",
-                    crate::fixture_admission::fixture_engine(Engine::Postgres).grammar(),
+                    crate::fixture_admission::fixture_engine(engine_ids::POSTGRES).grammar(),
                 ),
             ),
             (
@@ -447,7 +449,7 @@ async fn same_owner_pg_definitions_and_counters_emit_performance_findings_withou
                 StatementOrigin::Culprit,
                 DefinitionPayload::sql_with_grammar(
                     "/* culprit */ SELECT count(*) FROM pg_stat_activity",
-                    crate::fixture_admission::fixture_engine(Engine::Postgres).grammar(),
+                    crate::fixture_admission::fixture_engine(engine_ids::POSTGRES).grammar(),
                 ),
             ),
             (
@@ -455,7 +457,7 @@ async fn same_owner_pg_definitions_and_counters_emit_performance_findings_withou
                 StatementOrigin::Application,
                 DefinitionPayload::sql_with_grammar(
                     "SELECT inner_step FROM public.audit_log",
-                    crate::fixture_admission::fixture_engine(Engine::Postgres).grammar(),
+                    crate::fixture_admission::fixture_engine(engine_ids::POSTGRES).grammar(),
                 ),
             ),
         ],
@@ -504,7 +506,7 @@ async fn same_owner_pg_definitions_and_counters_emit_performance_findings_withou
             StatementOrigin::Application,
             DefinitionPayload::sql_with_grammar(
                 "SELECT payload FROM public.orders",
-                crate::fixture_admission::fixture_engine(Engine::Postgres).grammar(),
+                crate::fixture_admission::fixture_engine(engine_ids::POSTGRES).grammar(),
             ),
         )],
     );
@@ -609,7 +611,7 @@ async fn restricted_entry_retains_its_measured_denominator_and_paired_counter_de
                 StatementOrigin::Application,
                 DefinitionPayload::sql_with_grammar(
                     "SELECT id FROM public.accounts WHERE id = $1",
-                    crate::fixture_admission::fixture_engine(Engine::Postgres).grammar(),
+                    crate::fixture_admission::fixture_engine(engine_ids::POSTGRES).grammar(),
                 ),
             ),
             (
@@ -694,7 +696,7 @@ async fn automatic_synthesis_selects_retained_same_owner_definitions_and_publish
     let policy = ChecksSynthesizer::new_in(
         Arc::new(culprit_checks::Pipeline::builtin()),
         "automatic-pg-counter-findings-1",
-        std::sync::Arc::new(culprit_core::builtin_roster()),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
     )
     .unwrap();
     let automatic = AutomaticSynthesis::new(Arc::new(policy), CompletedCaptureBudget::default()).unwrap();
@@ -734,7 +736,7 @@ async fn automatic_synthesis_selects_retained_same_owner_definitions_and_publish
             StatementOrigin::Application,
             DefinitionPayload::sql_with_grammar(
                 "SELECT line_total FROM public.invoice_lines WHERE invoice_id = $1",
-                crate::fixture_admission::fixture_engine(Engine::Postgres).grammar(),
+                crate::fixture_admission::fixture_engine(engine_ids::POSTGRES).grammar(),
             ),
         )],
     );
@@ -857,7 +859,7 @@ async fn three_guarded_statement_points_compare_latency_and_per_call_work_with_a
             StatementOrigin::Application,
             DefinitionPayload::sql_with_grammar(
                 "SELECT id FROM public.accounts",
-                crate::fixture_admission::fixture_engine(Engine::Postgres).grammar(),
+                crate::fixture_admission::fixture_engine(engine_ids::POSTGRES).grammar(),
             ),
         )],
     );

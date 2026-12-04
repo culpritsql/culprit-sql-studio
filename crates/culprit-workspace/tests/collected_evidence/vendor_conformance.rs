@@ -1,6 +1,7 @@
 //! Private conformance export from the existing typed corpus through original recovery and shared projection.
 //! No provider opens, SQL, source qualification, replacement model definitions or runtime registry.
-use culprit_core::{Engine, telemetry::*};
+use culprit_core::engine_ids;
+use culprit_core::telemetry::*;
 use culprit_evidence::analytical::catalog::LogicalCatalog;
 use culprit_evidence::analytical::envelope::Envelope;
 use culprit_evidence::analytical::test_support as corpus;
@@ -24,7 +25,7 @@ async fn export_vendor_field_conformance_from_canonical_original_evidence() {
     for (sequence, (family, name, source, rows)) in (10..).zip(inputs()) {
         // Shared corpora also contain other providers. Preserve them as negative controls; they cannot
         // establish coverage for a Microsoft field, whose verifier also checks the original engine.
-        let family = if source.target.engine() == Engine::Mssql { family } else { "foreign-source-controls" };
+        let family = if source.target.engine() == engine_ids::MSSQL { family } else { "foreign-source-controls" };
         let original = rows.clone();
         let recovery = corpus::Recovery::capture("field-conformance", catalog.digest(), source, rows, sequence);
         cases.push(export_case(Case { family, name, recovery }, Some(&original), &catalog).await);
@@ -60,7 +61,9 @@ async fn export_vendor_field_conformance_from_canonical_original_evidence() {
             })
         })
         .collect::<Vec<_>>();
-    let profile = culprit_core::native_spec(Engine::Mssql).performance_counters().unwrap();
+    let profile = culprit_core::native_spec(crate::fixture_admission::fixture_engine(engine_ids::MSSQL))
+        .performance_counters()
+        .unwrap();
     let counters = profile
         .fields
         .iter()
@@ -235,7 +238,7 @@ fn inputs() -> Vec<(&'static str, String, CollectionDescription, Vec<TelemetryRe
         ("query-waits", corpus::query_wait_evidence_cases()),
     ] {
         for (index, (source, records)) in values.into_iter().enumerate() {
-            if source.target.engine() == Engine::Mssql {
+            if source.target.engine() == engine_ids::MSSQL {
                 cases.push((family, index.to_string(), source, records));
             }
         }

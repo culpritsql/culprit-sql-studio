@@ -1,10 +1,11 @@
 use async_trait::async_trait;
+use culprit_core::engine_ids;
 use culprit_core::telemetry::{
     MeasurementValue, NativeDefinitionReference, NativeIdentity, RuntimeMetric, RuntimeMetricKey, RuntimeMetricUnit,
     SourceWorkState, StatementReferences,
 };
 use culprit_core::{
-    AuthKind, DatabaseIdentity, Engine, Error, ErrorCode, ExplainMode, LiveState, Plan, Provider, Result, ResultSet,
+    AuthKind, DatabaseIdentity, EngineId, Error, ErrorCode, ExplainMode, LiveState, Plan, Provider, Result, ResultSet,
     ServerInfo, Snapshot, SnapshotOptions,
     telemetry::{
         CollectionBudget, CollectionDescription, CollectionRead, CollectionRequest, CollectionStatus, CollectionStop,
@@ -165,7 +166,7 @@ impl Drop for ActiveRead {
 fn description() -> CollectionDescription {
     CollectionDescription {
         partition: culprit_core::telemetry::SourcePartition::Target,
-        target: DatabaseIdentity::server(Engine::Postgres, "sample", "fixture.invalid", 5432, None).into(),
+        target: DatabaseIdentity::server(engine_ids::POSTGRES, "sample", "fixture.invalid", 5432, None).into(),
         source: "fixture-statistics".into(),
         observation: culprit_core::telemetry::SourceObservation::QueryHistory(
             culprit_core::telemetry::QueryHistoryDescription {
@@ -226,7 +227,7 @@ fn definition(stream: TelemetryStream) -> TelemetryRecord {
             source_text_bytes: Some("100".into()),
             sql: DefinitionPayload::sql_with_grammar(
                 "SELECT * FROM customer WHERE token = N'secret-value' /* secret-comment */",
-                crate::fixture_admission::fixture_engine(Engine::Mssql).grammar(),
+                crate::fixture_admission::fixture_engine(engine_ids::MSSQL).grammar(),
             ),
         })
     } else {
@@ -237,7 +238,7 @@ fn definition(stream: TelemetryStream) -> TelemetryRecord {
             source_text_bytes: Some("200".into()),
             plan: DefinitionPayload::plan_in(
                 "<ShowPlanXML><StmtSimple StatementText=\"SELECT 'secret-value'\" /></ShowPlanXML>",
-                crate::fixture_admission::fixture_engine(Engine::Mssql).plan_policy(),
+                crate::fixture_admission::fixture_engine(engine_ids::MSSQL).plan_policy(),
             ),
             engine_version: Some("16.0".into()),
             native_properties: [("compatibility_level".into(), "160".to_string())].into(),
@@ -537,7 +538,7 @@ impl culprit_core::TelemetryProvider for TestProvider {
         }
         let mut resource = CollectionResource {
             identity: SharedResourceIdentity {
-                engine: Engine::Postgres,
+                engine: engine_ids::POSTGRES,
                 kind: SharedResourceKind::Instance,
                 namespace: NativeIdentity::new("native-system"),
                 native: NativeIdentity::new("native-instance"),
@@ -547,7 +548,7 @@ impl culprit_core::TelemetryProvider for TestProvider {
         };
         match self.0.scenario {
             Scenario::ResourceDiscoveryWrongKind => resource.identity.kind = SharedResourceKind::Pool,
-            Scenario::ResourceDiscoveryWrongEngine => resource.identity.engine = Engine::Mssql,
+            Scenario::ResourceDiscoveryWrongEngine => resource.identity.engine = engine_ids::MSSQL,
             Scenario::ResourceDiscoveryMalformed => resource.identity.native.id.clear(),
             Scenario::ResourceDiscoveryOversized => {
                 resource.identity.native =
@@ -586,8 +587,8 @@ impl Provider for TestProvider {
             culprit_core::telemetry::SourceShutdown::Quiescent
         }
     }
-    fn engine(&self) -> Engine {
-        Engine::Postgres
+    fn engine(&self) -> EngineId {
+        engine_ids::POSTGRES
     }
     async fn probe(&self) -> Result<ServerInfo> {
         unreachable!("telemetry must not trigger a report probe")
@@ -614,20 +615,22 @@ impl TestDirectory {
         self.0.path().join("observation")
     }
     fn workspace(&self, state: Arc<State>) -> Workspace {
-        let ws =
-            Workspace::open_in(self.0.path().join("workspace"), std::sync::Arc::new(culprit_core::builtin_roster()))
-                .with_provider(
-                    Engine::Postgres,
-                    culprit_workspace::ProviderRegistration::new(
-                        Arc::new(move |_, _context| {
-                            state.factories.fetch_add(1, Ordering::SeqCst);
-                            Ok(Box::new(TestProvider(state.clone())))
-                        }),
-                        culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
-                        Vec::new(),
-                    )
-                    .unwrap(),
-                );
+        let ws = Workspace::open_in(
+            self.0.path().join("workspace"),
+            std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+        )
+        .with_provider(
+            engine_ids::POSTGRES,
+            culprit_workspace::ProviderRegistration::new(
+                Arc::new(move |_, _context| {
+                    state.factories.fetch_add(1, Ordering::SeqCst);
+                    Ok(Box::new(TestProvider(state.clone())))
+                }),
+                culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
+                Vec::new(),
+            )
+            .unwrap(),
+        );
         ws.add_connection(NewConnection {
             name: "pilot".into(),
             input: "postgres://reader@fixture.invalid/sample".into(),
@@ -1004,20 +1007,22 @@ async fn standalone_unconfirmed_work_blocks_native_reads_after_workspace_restart
     drop(workspace);
     let state = State::new(Scenario::Success);
     let provider_state = state.clone();
-    let restarted =
-        Workspace::open_in(dir.0.path().join("workspace"), std::sync::Arc::new(culprit_core::builtin_roster()))
-            .with_provider(
-                Engine::Postgres,
-                culprit_workspace::ProviderRegistration::new(
-                    Arc::new(move |_, _context| {
-                        provider_state.factories.fetch_add(1, Ordering::SeqCst);
-                        Ok(Box::new(TestProvider(provider_state.clone())))
-                    }),
-                    culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
-                    Vec::new(),
-                )
-                .unwrap(),
-            );
+    let restarted = Workspace::open_in(
+        dir.0.path().join("workspace"),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+    )
+    .with_provider(
+        engine_ids::POSTGRES,
+        culprit_workspace::ProviderRegistration::new(
+            Arc::new(move |_, _context| {
+                provider_state.factories.fetch_add(1, Ordering::SeqCst);
+                Ok(Box::new(TestProvider(provider_state.clone())))
+            }),
+            culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
+            Vec::new(),
+        )
+        .unwrap(),
+    );
     let attempt = restarted
         .collect_once("pilot", request(), &dir.0.path().join("after-restart"), &CollectionCancellation::default())
         .await;
@@ -1192,20 +1197,22 @@ async fn unconfirmed_native_work_remains_blocked_after_outbox_and_workspace_rest
     let mut outbox = Outbox::open(&root).unwrap();
     let new_state = State::new(Scenario::Success);
     let provider_state = new_state.clone();
-    let restarted =
-        Workspace::open_in(dir.0.path().join("workspace"), std::sync::Arc::new(culprit_core::builtin_roster()))
-            .with_provider(
-                Engine::Postgres,
-                culprit_workspace::ProviderRegistration::new(
-                    Arc::new(move |_, _context| {
-                        provider_state.factories.fetch_add(1, Ordering::SeqCst);
-                        Ok(Box::new(TestProvider(provider_state.clone())))
-                    }),
-                    culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
-                    Vec::new(),
-                )
-                .unwrap(),
-            );
+    let restarted = Workspace::open_in(
+        dir.0.path().join("workspace"),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+    )
+    .with_provider(
+        engine_ids::POSTGRES,
+        culprit_workspace::ProviderRegistration::new(
+            Arc::new(move |_, _context| {
+                provider_state.factories.fetch_add(1, Ordering::SeqCst);
+                Ok(Box::new(TestProvider(provider_state.clone())))
+            }),
+            culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
+            Vec::new(),
+        )
+        .unwrap(),
+    );
     let error = restarted
         .collect_into_outbox("pilot", request(), &mut outbox, &CollectionCancellation::default())
         .await
@@ -1457,7 +1464,7 @@ fn activity_description(scenario: Scenario, step: usize) -> CollectionDescriptio
     if matches!(scenario, Scenario::ActivityQualifiedSequence) {
         source.partition = SourcePartition::InstanceLocal {
             member: Some(SharedResourceIdentity {
-                engine: Engine::Postgres,
+                engine: engine_ids::POSTGRES,
                 kind: SharedResourceKind::Instance,
                 namespace: NativeIdentity::new("pg-native-test-namespace"),
                 native: NativeIdentity::new("pg-native-test-member"),
@@ -2148,20 +2155,22 @@ async fn fleet_owner_receipt_after_restart_never_calls_an_older_durable_native_d
 
     let fresh = State::new(Scenario::Success);
     let provider = fresh.clone();
-    let restarted =
-        Workspace::open_in(dir.0.path().join("workspace"), std::sync::Arc::new(culprit_core::builtin_roster()))
-            .with_provider(
-                Engine::Postgres,
-                culprit_workspace::ProviderRegistration::new(
-                    Arc::new(move |_, _context| {
-                        provider.factories.fetch_add(1, Ordering::SeqCst);
-                        Ok(Box::new(TestProvider(provider.clone())))
-                    }),
-                    culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
-                    Vec::new(),
-                )
-                .unwrap(),
-            );
+    let restarted = Workspace::open_in(
+        dir.0.path().join("workspace"),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+    )
+    .with_provider(
+        engine_ids::POSTGRES,
+        culprit_workspace::ProviderRegistration::new(
+            Arc::new(move |_, _context| {
+                provider.factories.fetch_add(1, Ordering::SeqCst);
+                Ok(Box::new(TestProvider(provider.clone())))
+            }),
+            culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
+            Vec::new(),
+        )
+        .unwrap(),
+    );
     let mut outbox = Outbox::open(&outbox_path).unwrap();
     let collection = request();
     let admitted = FleetSourceAdmission {

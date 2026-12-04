@@ -1,4 +1,5 @@
 use culprit_core::Secret;
+use culprit_core::engine_ids;
 use std::{
     path::PathBuf,
     sync::{Arc, Mutex},
@@ -6,7 +7,7 @@ use std::{
 
 use async_trait::async_trait;
 use culprit_core::{
-    AuthKind, Engine, Environment, Error, ErrorCode, ExplainMode, LiveState, Plan, Provider, Result, ResultSet,
+    AuthKind, EngineId, Environment, Error, ErrorCode, ExplainMode, LiveState, Plan, Provider, Result, ResultSet,
     ServerInfo, Snapshot, SnapshotOptions,
 };
 use culprit_workspace::{
@@ -28,7 +29,7 @@ async fn live_native_workspace_session_progress_and_cancel() {
     let dir = home("native-session-routing");
     let port: u16 = std::env::var("CULPRIT_YSQL_TEST_PORT").expect("set CULPRIT_YSQL_TEST_PORT").parse().unwrap();
     let mut spec = ConnectionSpec {
-        engine: Some(Engine::Yugabyte),
+        engine: Some(engine_ids::YUGABYTE),
         host: "127.0.0.1".into(),
         port: Some(port),
         user: Some("yugabyte".into()),
@@ -38,7 +39,7 @@ async fn live_native_workspace_session_progress_and_cancel() {
     };
     spec.options.insert("sslmode".into(), "disable".into());
     let wrong = culprit_postgres_provider::PostgresProvider::new(&ConnectionSpec {
-        engine: Some(Engine::Postgres),
+        engine: Some(engine_ids::POSTGRES),
         ..spec.copy_with_credentials()
     })
     .unwrap()
@@ -47,8 +48,8 @@ async fn live_native_workspace_session_progress_and_cancel() {
     .unwrap_err();
     assert_eq!(wrong.code, ErrorCode::InvalidInput);
     assert!(wrong.hint.as_deref().unwrap().contains("--engine yugabyte"));
-    let roster = culprit_core::Roster::new([Engine::Yugabyte]).unwrap();
-    let owner = roster.require(&Engine::Yugabyte).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::YUGABYTE]).unwrap();
+    let owner = roster.require(&engine_ids::YUGABYTE).unwrap();
     let connector = Connector::new_in(culprit_core::ResolvedConnection::open(&spec, owner).unwrap()).unwrap();
     let client = connector.connect_unsettled_for_test(INTERACTIVE).await.unwrap();
     client.batch_execute(&tagged("SET application_name='culprit_native_workspace_test'")).await.unwrap();
@@ -98,7 +99,7 @@ async fn live_native_workspace_session_progress_and_cancel() {
     let _ = std::fs::remove_dir_all(dir);
     let progress = observed.unwrap();
     assert_eq!(progress.session, id);
-    assert_eq!(progress.engine, Engine::Yugabyte);
+    assert_eq!(progress.engine, engine_ids::YUGABYTE);
     assert!(progress.running == Some(true) && progress.statement.as_deref().is_some_and(|s| s.contains("pg_sleep")));
     assert!(
         stopped.is_err_and(|e| e.code().is_some_and(|code| code.code() == "57014")),
@@ -116,8 +117,8 @@ struct ParserProvider {
 
 #[async_trait]
 impl Provider for ParserProvider {
-    fn engine(&self) -> Engine {
-        Engine::Mssql
+    fn engine(&self) -> EngineId {
+        engine_ids::MSSQL
     }
     async fn probe(&self) -> Result<ServerInfo> {
         Err(Error::invalid("not used by these operations"))
@@ -126,7 +127,7 @@ impl Provider for ParserProvider {
         Err(Error::invalid("not used"))
     }
     async fn live(&self) -> Result<LiveState> {
-        Ok(crate::session_actions::support::live(Engine::Mssql, "123"))
+        Ok(crate::session_actions::support::live(engine_ids::MSSQL, "123"))
     }
     async fn explain(&self, sql: &str, _: ExplainMode) -> Result<Plan> {
         self.calls.lock().unwrap().push((format!("explain: {sql}"), 0));
@@ -136,7 +137,12 @@ impl Provider for ParserProvider {
         Ok(Some(
             self.types
                 .iter()
-                .map(|label| culprit_core::ServerStatement::for_engine(Engine::Mssql, label.clone()))
+                .map(|label| {
+                    culprit_core::ServerStatement::for_engine(
+                        crate::fixture_admission::fixture_engine(engine_ids::MSSQL),
+                        label.clone(),
+                    )
+                })
                 .collect(),
         ))
     }
@@ -196,8 +202,8 @@ fn workspace(tag: &str, types: &[&str], reject_read: bool) -> (Workspace, Parser
         period_population: Arc::new(Mutex::new(None)),
     };
     let replay = provider.clone();
-    let ws = Workspace::open_in(&dir, std::sync::Arc::new(culprit_core::builtin_roster())).with_provider(
-        Engine::Mssql,
+    let ws = Workspace::open_in(&dir, std::sync::Arc::new(culprit_portable_roster::builtin_roster())).with_provider(
+        engine_ids::MSSQL,
         culprit_workspace::ProviderRegistration::new(
             Arc::new(move |_, _context| Ok(Box::new(replay.clone()) as Box<dyn Provider>)),
             culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
@@ -401,8 +407,8 @@ fn failed_auxiliary_sessions_leave_checks_unassessed_even_without_a_capability_l
         for source in sources {
             assert_eq!(snapshot.source_outcome(source.name).unwrap().state, culprit_core::SourceState::Unavailable);
         }
-        let engine = snapshot.server.engine;
-        let roster = culprit_core::Roster::new([engine]).unwrap();
+        let engine = snapshot.server.engine.clone();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine)).unwrap();
         let owner = roster.require(&engine).unwrap();
         let report = culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap();
         assert!(report.check_absence_problem(check).is_some(), "{check} cannot claim a clean result");
@@ -441,13 +447,13 @@ fn all_provider_sources_are_registered_in_the_canonical_source_contract() {
             assert!(!same_source(a, b), "duplicate canonical source id: {a} vs {b}");
         }
     }
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     for owner in roster.engines() {
         let engine = owner.id();
-        let sources = culprit_workspace::registry::sources(engine);
+        let sources = culprit_workspace::registry::sources(engine.clone());
         if sources.is_empty() {
             assert!(
-                matches!(culprit_workspace::registry::registration(engine), Err(error) if error.code == ErrorCode::Unsupported),
+                matches!(culprit_workspace::registry::registration(engine.clone()), Err(error) if error.code == ErrorCode::Unsupported),
                 "{engine:?} has a registered provider without source declarations"
             );
         }
@@ -460,7 +466,7 @@ fn all_provider_sources_are_registered_in_the_canonical_source_contract() {
         }
         for &opt_in in SnapshotOptIn::ALL {
             assert!(source_id::ALL.contains(&opt_in.fallback_source()), "{opt_in:?}");
-            for id in culprit_core::native_spec(engine).snapshot_opt_in_sources(opt_in) {
+            for id in culprit_core::native_spec(owner).snapshot_opt_in_sources(opt_in) {
                 assert!(source_id::ALL.contains(id), "{engine:?} {opt_in:?}: {id}");
                 assert!(
                     sources.is_empty()
@@ -497,11 +503,11 @@ fn generated_ui_source_maps_only_contain_canonical_ids() {
 
 #[test]
 fn each_provider_source_has_its_own_description_key() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     for owner in roster.engines() {
         let engine = owner.id();
         let mut keys = std::collections::BTreeSet::new();
-        for source in culprit_workspace::registry::sources(engine) {
+        for source in culprit_workspace::registry::sources(engine.clone()) {
             assert!(keys.insert(source.reads), "{engine:?} reuses {} for {}", source.reads, source.name);
         }
     }
@@ -519,8 +525,8 @@ async fn cloud_posture_success_and_failure_publish_registered_scan_outcomes() {
             vec![],
         )
         .unwrap();
-        let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_core::builtin_roster()))
-            .with_provider(Engine::Postgres, replay)
+        let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
+            .with_provider(engine_ids::POSTGRES, replay)
             .with_posture_provider(Arc::new(CloudPostureStub { fail }));
         ws.add_connection(NewConnection {
             name: "cloud".into(),
@@ -540,7 +546,7 @@ async fn cloud_posture_success_and_failure_publish_registered_scan_outcomes() {
             let id = outcome.source.as_str();
             assert!(
                 culprit_core::source_id::ALL.contains(&id)
-                    || culprit_workspace::registry::sources(snapshot.server.engine)
+                    || culprit_workspace::registry::sources(snapshot.server.engine.clone())
                         .iter()
                         .any(|source| source.name == id),
                 "unregistered scan outcome: {id}"
@@ -552,7 +558,7 @@ async fn cloud_posture_success_and_failure_publish_registered_scan_outcomes() {
 #[cfg(feature = "mssql")]
 #[test]
 fn sql_server_lists_the_native_cpu_sources() {
-    let sources = culprit_workspace::registry::sources(Engine::Mssql);
+    let sources = culprit_workspace::registry::sources(engine_ids::MSSQL);
     for source in [culprit_mssql_provider::sources::CPU_POOLS, culprit_mssql_provider::sources::CPU_HISTORY] {
         assert!(sources.contains(&source), "missing {}", source.name);
     }
@@ -561,13 +567,13 @@ fn sql_server_lists_the_native_cpu_sources() {
 #[cfg(feature = "mysql")]
 #[test]
 fn mysql_lists_the_native_galera_source() {
-    assert!(culprit_workspace::registry::sources(Engine::Mysql).contains(&culprit_mysql_provider::sources::GALERA));
+    assert!(culprit_workspace::registry::sources(engine_ids::MYSQL).contains(&culprit_mysql_provider::sources::GALERA));
 }
 
 #[cfg(feature = "mssql")]
 #[test]
 fn sql_server_lists_the_native_replication_families() {
-    let sources = culprit_workspace::registry::sources(Engine::Mssql);
+    let sources = culprit_workspace::registry::sources(engine_ids::MSSQL);
     for id in ["availability-group-state", "geo-replication-links"] {
         assert!(sources.iter().any(|source| source.name == id), "missing SQL Server listing for {id}");
     }
@@ -577,7 +583,7 @@ fn sql_server_lists_the_native_replication_families() {
 #[test]
 fn native_request_memory_and_the_unsupported_request_share_an_id_but_describe_their_own_reads() {
     let unsupported = culprit_core::Source::CURRENT_REQUEST_MEMORY;
-    let native = culprit_workspace::registry::sources(Engine::Mssql)
+    let native = culprit_workspace::registry::sources(engine_ids::MSSQL)
         .iter()
         .find(|source| source.name == unsupported.name)
         .expect("SQL Server lists its native request memory read");

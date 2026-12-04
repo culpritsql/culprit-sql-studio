@@ -5,7 +5,7 @@ fn history(with_family: bool) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let (_, mut source, mut records) = recorded();
     records.truncate(2);
     let CollectionTarget::Database(database) = &mut source.target else { panic!("database source") };
-    database.engine = culprit_core::Engine::Postgres;
+    database.engine = culprit_core::engine_ids::POSTGRES;
     source.source = "embedding-variant-history".into();
     let SourceObservation::QueryHistory(history) = &mut source.observation else { panic!("query history") };
     history.native_properties.insert(

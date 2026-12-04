@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 fn main() {
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
     let options = ExportOptions::default();
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let plans = PlanRoster::new(&roster, &[]);
     let exported_at = chrono::Utc::now().format("%Y-%m-%d %H:%M UTC").to_string();
     let samples = plan_samples::samples();

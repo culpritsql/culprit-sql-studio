@@ -1,5 +1,7 @@
 use super::*;
 use crate::collected_evidence::{RetainedEvidenceFixture as Fixture, catalogs::CatalogContext};
+#[cfg(test)]
+use culprit_core::engine_ids;
 use culprit_evidence::{
     analytical::{
         evidence::{EvidenceCapture, EvidenceFamily, RecoveryPayloadBudget},
@@ -25,7 +27,7 @@ async fn conflicting_same_id_findings_cannot_choose_or_pool_independent_populati
     let policy = ChecksSynthesizer::new_in(
         Arc::new(pipeline),
         "conflicting-population-policy-1",
-        std::sync::Arc::new(culprit_core::builtin_roster()),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
     )
     .unwrap();
     let result = policy.analyze_originals(&[&primary], "2020-01-01T12:02:00Z", &display(), vec![]);
@@ -72,7 +74,7 @@ async fn retained_catalogs_feed_the_installed_pipeline_once_without_current_sche
     let policy = ChecksSynthesizer::new_in(
         Arc::new(pipeline),
         "retained-catalog-policy-1",
-        std::sync::Arc::new(culprit_core::builtin_roster()),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
     )
     .unwrap();
     let raw = originals.iter().map(|original| serde_json::to_vec(original.source()).unwrap()).collect::<Vec<_>>();
@@ -331,7 +333,7 @@ async fn a_foreign_engine_original_and_hidden_server_settings_never_supply_datab
     let table = table(&primary, "2020-01-01T10:00:00Z", 60, false).await;
     let table = table.verified_original().unwrap();
     let (source, records) = test_support::query_evidence();
-    assert_ne!(source.target.engine(), Engine::Mssql);
+    assert_ne!(source.target.engine(), engine_ids::MSSQL);
     let fixture = Fixture::with_collector_bounds_and_sequence(
         source,
         records,
@@ -499,7 +501,7 @@ async fn standalone_mssql_postgres_and_mysql_catalog_captures_synthesize_schema_
 
     // 2. Standalone PostgreSQL `Tables` capture with severe dead-tuple bloat synthesizes `dead-rows`
     //    without requiring pg_stat_statements.
-    let mut pg_db = DatabaseIdentity::server(Engine::Postgres, "orders_db", "pg.internal", 5432, None);
+    let mut pg_db = DatabaseIdentity::server(engine_ids::POSTGRES, "orders_db", "pg.internal", 5432, None);
     pg_db.incarnation = Some("16384".into());
     let pg_set = NativeCounterSet {
         ratios: vec![],
@@ -581,7 +583,7 @@ async fn standalone_mssql_postgres_and_mysql_catalog_captures_synthesize_schema_
 
     // 3. Standalone MySQL catalog sweep (`Indexes` + `Tables` + `Columns` + `ForeignKeys`) synthesizes
     //    `duplicate-index` without requiring performance_schema statement digests.
-    let mysql_db = DatabaseIdentity::server(Engine::Mysql, "shop", "mysql.internal", 3306, None);
+    let mysql_db = DatabaseIdentity::server(engine_ids::MYSQL, "shop", "mysql.internal", 3306, None);
     let mysql_snap = |dataset: SnapshotDataset, src_name: &str, records: u32| CollectionDescription {
         target: CollectionTarget::Database(mysql_db.clone()),
         partition: SourcePartition::Target,
@@ -748,7 +750,7 @@ async fn standalone_mssql_postgres_and_mysql_catalog_captures_synthesize_schema_
 
 #[tokio::test]
 async fn postgres_archive_index_synthesis_preserves_opclasses_and_isolates_sibling_index_evidence() {
-    let mut pg_db = DatabaseIdentity::server(Engine::Postgres, "shop", "pg.internal", 5432, None);
+    let mut pg_db = DatabaseIdentity::server(engine_ids::POSTGRES, "shop", "pg.internal", 5432, None);
     pg_db.incarnation = Some("16384".into());
     let pg_snap = |dataset: SnapshotDataset, src_name: &str, records: u32| CollectionDescription {
         target: CollectionTarget::Database(pg_db.clone()),
@@ -957,7 +959,7 @@ async fn postgres_archive_index_synthesis_preserves_opclasses_and_isolates_sibli
 #[tokio::test]
 async fn mysql_archive_preserves_mixed_collations_delete_rules_functional_indexes_and_exact_fk_refs() {
     use culprit_core::telemetry::*;
-    let db = DatabaseIdentity::server(Engine::Mysql, "shop", "mysql.example.invalid", 3306, None);
+    let db = DatabaseIdentity::server(engine_ids::MYSQL, "shop", "mysql.example.invalid", 3306, None);
     let my_snap = |dataset: SnapshotDataset, src: &str, records: u32| CollectionDescription {
         target: CollectionTarget::Database(db.clone()),
         partition: SourcePartition::Target,
@@ -1183,7 +1185,7 @@ async fn mysql_archive_preserves_mixed_collations_delete_rules_functional_indexe
 #[tokio::test]
 async fn yugabyte_archive_projects_docdb_tables_indexes_and_deduplicates_unvalidated_constraints() {
     use culprit_core::telemetry::*;
-    let db = DatabaseIdentity::server(Engine::Yugabyte, "shop", "yb.example.invalid", 5433, None);
+    let db = DatabaseIdentity::server(engine_ids::YUGABYTE, "shop", "yb.example.invalid", 5433, None);
     let yb_snap = |dataset: SnapshotDataset, src: &str, records: u32| CollectionDescription {
         target: CollectionTarget::Database(db.clone()),
         partition: SourcePartition::Target,
@@ -1424,9 +1426,9 @@ async fn postgres_and_mysql_settings_history_and_companion_catalogs_project_thro
     use culprit_core::telemetry::*;
 
     // 1. PostgreSQL SnapshotAcquisition Settings comparison + companion CatalogContext
-    let pg_db = DatabaseIdentity::server(Engine::Postgres, "shop", "pg.example.invalid", 5432, None);
+    let pg_db = DatabaseIdentity::server(engine_ids::POSTGRES, "shop", "pg.example.invalid", 5432, None);
     let pg_member = SharedResourceIdentity {
-        engine: Engine::Postgres,
+        engine: engine_ids::POSTGRES,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("pg_control_system"),
         native: NativeIdentity::new("pg-sys-1"),
@@ -1501,9 +1503,9 @@ async fn postgres_and_mysql_settings_history_and_companion_catalogs_project_thro
     assert!(pg_ctx.settings_complete(), "PostgreSQL companion settings must project cleanly: {:?}", pg_ctx.issues());
 
     // 2. MySQL SnapshotAcquisition Settings comparison
-    let my_db = DatabaseIdentity::server(Engine::Mysql, "shop", "mysql.example.invalid", 3306, None);
+    let my_db = DatabaseIdentity::server(engine_ids::MYSQL, "shop", "mysql.example.invalid", 3306, None);
     let my_member = SharedResourceIdentity {
-        engine: Engine::Mysql,
+        engine: engine_ids::MYSQL,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("server_uuid"),
         native: NativeIdentity::new("mysql-uuid-1"),

@@ -1,4 +1,5 @@
 use super::fixture::Fixture;
+use culprit_core::engine_ids;
 use culprit_core::{
     QueryStat,
     collected_analysis::{CollectedAnalysisLimit, CollectedQueryAnalysis},
@@ -269,11 +270,11 @@ async fn a_missing_runtime_fragment_withholds_the_denominator_even_after_cohort_
 #[cfg(feature = "yugabyte")]
 #[tokio::test]
 async fn query_history_uses_its_authenticated_yugabyte_parser_for_unmarked_native_json() {
-    let yugabyte_payload_roster = culprit_core::Roster::new([culprit_core::Engine::Yugabyte]).unwrap();
-    let yugabyte_payload_owner = yugabyte_payload_roster.require(&culprit_core::Engine::Yugabyte).unwrap();
+    let yugabyte_payload_roster = culprit_portable_roster::builtin_subset(&[engine_ids::YUGABYTE]).unwrap();
+    let yugabyte_payload_owner = yugabyte_payload_roster.require(&engine_ids::YUGABYTE).unwrap();
     let (mut source, mut records) = query_cohort_evidence(QueryCohortCase::PlanVariation);
     let CollectionTarget::Database(database) = &mut source.target else { panic!() };
-    database.engine = culprit_core::Engine::Yugabyte;
+    database.engine = engine_ids::YUGABYTE;
     let mut ids = std::collections::BTreeMap::new();
     for record in &mut records {
         match record {
@@ -312,7 +313,7 @@ async fn query_history_uses_its_authenticated_yugabyte_parser_for_unmarked_nativ
     let analysis = collected_evidence::analyze(&capture, None).unwrap();
     let query = one(&analysis);
     let plan = query.plan.as_ref().unwrap();
-    assert_eq!(plan.engine, culprit_core::Engine::Yugabyte);
+    assert_eq!(plan.engine, engine_ids::YUGABYTE);
     assert!(plan.facts().estimated_cost_unavailable);
     assert!(plan.nodes().iter().all(|node| node.facts().estimated_rows_unavailable));
     assert!(plan.root.act_rows.is_none() && plan.facts().elapsed_ms.is_none());
@@ -327,8 +328,8 @@ async fn query_history_uses_its_authenticated_yugabyte_parser_for_unmarked_nativ
 #[cfg(feature = "postgres")]
 #[tokio::test]
 async fn real_native_heap_fetch_advice_keeps_its_evidence_but_no_executable_sql_in_either_archive_output() {
-    let postgres_payload_roster = culprit_core::Roster::new([culprit_core::Engine::Postgres]).unwrap();
-    let postgres_payload_owner = postgres_payload_roster.require(&culprit_core::Engine::Postgres).unwrap();
+    let postgres_payload_roster = culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap();
+    let postgres_payload_owner = postgres_payload_roster.require(&engine_ids::POSTGRES).unwrap();
     let native_plan = include_str!("../insights/pg-heap-fetches.json");
     let (source, mut records) = query_cohort_evidence(QueryCohortCase::PlanVariation);
     for record in &mut records {
@@ -397,14 +398,14 @@ async fn real_native_heap_fetch_advice_keeps_its_evidence_but_no_executable_sql_
         .clone();
     current.text = "SELECT customer_id FROM public.events WHERE customer_id < 2000".into();
     current.plan =
-        Some(crate::fixture_admission::parse_native_plan_fixture(native_plan, culprit_core::Engine::Postgres).unwrap());
+        Some(crate::fixture_admission::parse_native_plan_fixture(native_plan, engine_ids::POSTGRES).unwrap());
     current.plan_history = None;
     current.plans.clear();
     current.last_seen = Some(scan.taken_at.clone());
     scan.workload.as_mut().unwrap().queries = vec![current];
     let direct = {
         let snapshot = scan;
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };

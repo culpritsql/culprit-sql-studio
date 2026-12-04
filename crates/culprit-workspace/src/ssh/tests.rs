@@ -1,5 +1,6 @@
 use super::*;
 use culprit_core::Secret;
+use culprit_core::engine_ids;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -28,7 +29,7 @@ fn ssh(destination: &str) -> SshConfig {
 }
 fn spec() -> ConnectionSpec {
     ConnectionSpec {
-        engine: Some(Engine::Postgres),
+        engine: Some(engine_ids::POSTGRES),
         host: "shop.internal.example".into(),
         ssh: Some(ssh("prod-bastion")),
         ..Default::default()
@@ -54,12 +55,12 @@ fn manager(mode: &'static str, marker: Option<PathBuf>) -> Manager {
     Manager { factory: fixture(mode, marker), ..Manager::default() }
 }
 
-fn normalize_fixture(ssh: SshConfig, id: Engine) -> Result<SshConfig> {
+fn normalize_fixture(ssh: SshConfig, id: EngineId) -> Result<SshConfig> {
     normalize_in(ssh, crate::fixture_admission::fixture_engine(id).spec())
 }
 
 fn attach_fixture(manager: &Manager, spec: &mut ConnectionSpec) -> Result<()> {
-    let owner = spec.engine.map(crate::fixture_admission::fixture_engine);
+    let owner = spec.engine.as_ref().map(crate::fixture_admission::fixture_engine);
     manager.attach_in(spec, owner)
 }
 
@@ -126,8 +127,9 @@ fn static_recipe_listing_never_touches_saved_secrets_tokens_ssh_or_the_provider_
         vec![],
     )
     .unwrap();
-    let workspace = crate::Workspace::open_in(directory.path(), std::sync::Arc::new(culprit_core::builtin_roster()))
-        .with_provider(Engine::Postgres, registration);
+    let workspace =
+        crate::Workspace::open_in(directory.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
+            .with_provider(engine_ids::POSTGRES, registration);
     workspace
         .add_connection(crate::NewConnection {
             name: "catalog".into(),
@@ -174,7 +176,7 @@ fn child_fixture() {
     match mode.as_str() {
         "identity-path" => {
             let config = SshConfig { identity_file: Some("id_ed25519".into()), ..ssh("bastion") };
-            assert!(normalize_fixture(config, Engine::Postgres).unwrap_err().message.contains("'%'"));
+            assert!(normalize_fixture(config, engine_ids::POSTGRES).unwrap_err().message.contains("'%'"));
         }
         "large" => {
             let _ = std::io::stderr().write_all(&vec![b'x'; MAX_STDERR + 1]);
@@ -227,12 +229,12 @@ fn destination_parsing_preserves_aliases_users_ipv6_and_explicit_ports() {
         ("user@example.com@bastion", "user@example.com@bastion", None),
         ("::1", "::1", None),
     ] {
-        let normalized = normalize_fixture(ssh(input), Engine::Postgres).unwrap();
+        let normalized = normalize_fixture(ssh(input), engine_ids::POSTGRES).unwrap();
         assert_eq!((normalized.destination.as_str(), normalized.port), (destination, port));
     }
     let duplicate = SshConfig { port: Some(23), ..ssh("bastion:22") };
-    assert!(normalize_fixture(duplicate, Engine::Postgres).is_err());
-    assert!(normalize_fixture(ssh("bastion"), Engine::Sqlite).is_err());
+    assert!(normalize_fixture(duplicate, engine_ids::POSTGRES).is_err());
+    assert!(normalize_fixture(ssh("bastion"), engine_ids::SQLITE).is_err());
 }
 
 #[test]
@@ -255,7 +257,7 @@ fn commands_and_proxy_expansion_metacharacters_are_rejected_before_persistence()
         "[127.0.0.1]",
         "bástion.example.com",
     ] {
-        assert!(normalize_fixture(ssh(input), Engine::Postgres).is_err(), "accepted {input:?}");
+        assert!(normalize_fixture(ssh(input), engine_ids::POSTGRES).is_err(), "accepted {input:?}");
     }
     for host in ["host;bad", "host bad", "-host", "host\n", "%h", "[bastion]", "[127.0.0.1]", "bástion"] {
         assert!(Target::new(host, 5432).is_err());
@@ -265,17 +267,17 @@ fn commands_and_proxy_expansion_metacharacters_are_rejected_before_persistence()
 
 #[test]
 fn ipv6_destinations_use_openssh_host_syntax_and_database_hosts_are_normalized() {
-    let ssh = normalize_fixture(ssh("reader@[2001:db8::1]:2222"), Engine::Postgres).unwrap();
+    let ssh = normalize_fixture(ssh("reader@[2001:db8::1]:2222"), engine_ids::POSTGRES).unwrap();
     let command = command::configure(Command::new("ssh"), &ssh, &Target::new("[::1]", 5432).unwrap());
     let args: Vec<_> = command.as_std().get_args().map(|arg| arg.to_str().unwrap()).collect();
     assert!(args.ends_with(&["-W", "[::1]:5432", "--", "reader@2001:db8::1"]));
     let mut spec = ConnectionSpec { host: " [::1] ".into(), ..spec() };
-    validate_spec_in(&mut spec, Some(crate::fixture_admission::fixture_engine(Engine::Postgres))).unwrap();
+    validate_spec_in(&mut spec, Some(crate::fixture_admission::fixture_engine(engine_ids::POSTGRES))).unwrap();
     assert_eq!(spec.host, "::1");
     let temp = Temp::new();
     let identity_file = temp.0.join("keys/%h.key").to_string_lossy().into_owned();
     let ssh = SshConfig { identity_file: Some(identity_file), ..ssh };
-    assert!(normalize_fixture(ssh, Engine::Postgres).unwrap_err().message.contains("'%'"));
+    assert!(normalize_fixture(ssh, engine_ids::POSTGRES).unwrap_err().message.contains("'%'"));
 }
 
 #[test]
@@ -436,7 +438,7 @@ async fn redirect_targets_are_capped_and_the_database_identity_remains_unchanged
 #[test]
 fn editing_ssh_preserves_cloud_authentication_and_credentials_and_failed_edits_do_not_persist() {
     let temp = Temp::new();
-    let ws = crate::Workspace::open_in(&temp.0, std::sync::Arc::new(culprit_core::builtin_roster()));
+    let ws = crate::Workspace::open_in(&temp.0, std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
     let saved = ws
         .add_connection(crate::NewConnection {
             name: "cloud".into(),
@@ -459,7 +461,7 @@ fn editing_ssh_preserves_cloud_authentication_and_credentials_and_failed_edits_d
 #[tokio::test]
 async fn testing_a_draft_uses_saved_credentials_and_preserves_the_saved_route() {
     let temp = Temp::new();
-    let mut ws = crate::Workspace::open_in(&temp.0, std::sync::Arc::new(culprit_core::builtin_roster()));
+    let mut ws = crate::Workspace::open_in(&temp.0, std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
     ws.ssh = manager("echo", None);
     ws.add_connection(crate::NewConnection {
         name: "draft".into(),
@@ -471,7 +473,7 @@ async fn testing_a_draft_uses_saved_credentials_and_preserves_the_saved_route() 
     let seen = Arc::new(AtomicUsize::new(0));
     let observed = seen.clone();
     let ws = ws.with_provider(
-        Engine::Postgres,
+        engine_ids::POSTGRES,
         crate::ProviderRegistration::new(
             Arc::new(move |spec, _context| {
                 assert_eq!(spec.host, "db.internal");
@@ -511,7 +513,7 @@ async fn real_openssh_preserves_strict_tls_identity_and_rejects_a_mismatched_hos
     let executable = std::path::PathBuf::from(std::env::var_os("CULPRIT_SSH_LIVE_EXECUTABLE").unwrap());
     assert!(executable.is_absolute() && executable.is_file(), "fixture SSH must be an explicit executable");
     let temp = Temp::new();
-    let mut ws = crate::Workspace::open_in(&temp.0, std::sync::Arc::new(culprit_core::builtin_roster()));
+    let mut ws = crate::Workspace::open_in(&temp.0, std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
     ws.ssh.factory = Arc::new(move |ssh, target| {
         let mut command = Command::new(&executable);
         command
@@ -607,37 +609,40 @@ async fn half_close_drains_the_final_response_and_database_bytes_take_priority_o
 // What a person reads about an SSH route, word for word: its messages come from locales/en.json.
 #[test]
 fn ssh_settings_that_cannot_be_used_say_why_in_english() {
-    let said = |config: SshConfig, engine: Engine| normalize_fixture(config, engine).unwrap_err();
+    let said = |config: SshConfig, engine: EngineId| normalize_fixture(config, engine).unwrap_err();
     assert_eq!(
-        said(ssh("bastion"), Engine::Sqlite).message,
+        said(ssh("bastion"), engine_ids::SQLITE).message,
         "SSH forwarding is available for server databases; SQLite opens a local file"
     );
-    assert_eq!(said(ssh("-x@bastion"), Engine::Postgres).message, "The SSH user name contains unsupported characters");
     assert_eq!(
-        said(ssh("bastion"), Engine::Clickhouse).message,
+        said(ssh("-x@bastion"), engine_ids::POSTGRES).message,
+        "The SSH user name contains unsupported characters"
+    );
+    assert_eq!(
+        said(ssh("bastion"), engine_ids::CLICKHOUSE).message,
         "SSH forwarding is not supported for ClickHouse connections"
     );
-    assert_eq!(said(ssh("[::1"), Engine::Postgres).message, "The SSH IPv6 address needs a closing bracket");
-    let e = said(ssh("bad host!"), Engine::Postgres);
+    assert_eq!(said(ssh("[::1"), engine_ids::POSTGRES).message, "The SSH IPv6 address needs a closing bracket");
+    let e = said(ssh("bad host!"), engine_ids::POSTGRES);
     assert_eq!(e.message, "Enter an SSH host alias or [user@]hostname");
     assert_eq!(
         e.hint.as_deref(),
         Some("Brackets require an IPv6 address. SSH options, commands and passwords do not belong here.")
     );
-    assert_eq!(said(ssh("bastion:0"), Engine::Postgres).message, "The SSH port must be between 1 and 65535");
+    assert_eq!(said(ssh("bastion:0"), engine_ids::POSTGRES).message, "The SSH port must be between 1 and 65535");
     assert_eq!(
-        said(SshConfig { port: Some(2222), ..ssh("bastion:22") }, Engine::Postgres).message,
+        said(SshConfig { port: Some(2222), ..ssh("bastion:22") }, engine_ids::POSTGRES).message,
         "The SSH host and port field specify different ports"
     );
     assert_eq!(
-        said(SshConfig { port: Some(0), ..ssh("bastion") }, Engine::Postgres).message,
+        said(SshConfig { port: Some(0), ..ssh("bastion") }, engine_ids::POSTGRES).message,
         "The SSH port must be between 1 and 65535"
     );
     assert_eq!(
-        said(SshConfig { identity_file: Some("key\u{7}".into()), ..ssh("bastion") }, Engine::Postgres).message,
+        said(SshConfig { identity_file: Some("key\u{7}".into()), ..ssh("bastion") }, engine_ids::POSTGRES).message,
         "The SSH identity file path contains unsupported characters"
     );
-    let e = said(SshConfig { identity_file: Some("/keys/%h".into()), ..ssh("bastion") }, Engine::Postgres);
+    let e = said(SshConfig { identity_file: Some("/keys/%h".into()), ..ssh("bastion") }, engine_ids::POSTGRES);
     assert_eq!(e.message, "The SSH identity file path cannot contain '%' characters");
     assert_eq!(
         e.hint.as_deref(),

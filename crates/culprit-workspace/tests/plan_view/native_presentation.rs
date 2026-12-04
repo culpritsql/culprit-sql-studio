@@ -1,6 +1,7 @@
 use crate::plan_view::inputs::cheap_plan_runs;
+use culprit_core::engine_ids;
 use culprit_core::{
-    Engine, NodeKind, Plan, PlanKind, PlanNode, PlanNodeFacts, Properties, QueryStat, Snapshot,
+    EngineId, NodeKind, Plan, PlanKind, PlanNode, PlanNodeFacts, Properties, QueryStat, Snapshot,
     telemetry::MssqlIndexParentKind,
 };
 use culprit_plans::insights::*;
@@ -40,7 +41,7 @@ fn node(id: u32, op: &str, kind: NodeKind) -> PlanNode {
     }
 }
 
-fn plan(engine: Engine, root: PlanNode) -> Plan {
+fn plan(engine: EngineId, root: PlanNode) -> Plan {
     let mut p = Plan {
         facts: Default::default(),
         view: None,
@@ -102,7 +103,7 @@ fn timescale_chunk_advice_targets_the_hypertable_with_native_ddl() {
     scan.act_executions = Some(1.0);
     scan.rows_read = Some(100000.0);
     scan.self_cost = 100.0;
-    let mut p = plan(Engine::Postgres, scan);
+    let mut p = plan(engine_ids::POSTGRES, scan);
     p.kind = PlanKind::Actual;
     mark_selected_plan(&mut p, &snapshot);
     assert_eq!(p.root.facts().partition_parent.as_deref(), Some(owner.as_str()));
@@ -129,9 +130,9 @@ fn timescale_chunk_advice_targets_the_hypertable_with_native_ddl() {
 
 #[test]
 fn separately_opened_plans_receive_the_same_catalog_facts_as_snapshot_plans() {
-    for engine in [Engine::Mssql, Engine::Mysql] {
+    for engine in [engine_ids::MSSQL, engine_ids::MYSQL] {
         let catalog: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
-        let mut snapshot = if engine == Engine::Mysql {
+        let mut snapshot = if engine == engine_ids::MYSQL {
             let mut mysql: Snapshot =
                 serde_json::from_str(include_str!("../../../../fixtures/mysql-demo.json")).unwrap();
             mysql.tables = catalog.tables;
@@ -170,7 +171,7 @@ fn separately_opened_plans_receive_the_same_catalog_facts_as_snapshot_plans() {
         assert_eq!(standalone.root.facts(), captured.root.facts());
         assert_eq!(standalone.facts(), captured.facts());
         assert_eq!(standalone.root.facts().index_method.as_deref(), Some("btree"));
-        if engine == Engine::Mssql {
+        if engine == engine_ids::MSSQL {
             assert!(!standalone.facts().changed_columns.is_empty());
         } else {
             assert!(standalone.root.facts().possible_index_columns.is_some());
@@ -209,7 +210,7 @@ fn native_costs_remain_uncalibrated_while_logical_catalog_rows_explain_scans() {
 fn a_cheap_plans_runs_say_why_they_are_not_cheap() {
     let mut seek = node(1, "Index Seek", NodeKind::Seek);
     seek.self_cost = 0.0033;
-    let p = plan(Engine::Mssql, seek);
+    let p = plan(engine_ids::MSSQL, seek);
     let mut q: culprit_core::model::QueryStat = serde_json::from_value(serde_json::json!({
         "id": "36649", "query_hash": null, "text": "SELECT id FROM app.sessions WHERE tenant_id = @p0",
         "parameters": null, "object_name": null, "executions": 2026.0, "total_time_ms": 2026.0, "mean_time_ms": 1.0,
@@ -247,7 +248,7 @@ fn a_cheap_plans_runs_say_why_they_are_not_cheap() {
     assert!(!scan.reads_table_whole(), "a scan under a TOP that stops at its first row");
     scan.rows_read = Some(12_621.0);
     assert!(scan.reads_table_whole());
-    let p = plan(Engine::Mssql, scan.clone());
+    let p = plan(engine_ids::MSSQL, scan.clone());
     assert_eq!(cheap_plan_runs(&p, Some(&q)), CheapPlanRuns::ScansTable(1));
     let policy = admit_plan(&p);
     assert!(!runs_cheaply_in(PlanInput::Resolved(policy), &q, policy.policy().read_unit()));
@@ -257,7 +258,7 @@ fn a_cheap_plans_runs_say_why_they_are_not_cheap() {
     let mut small = scan.clone();
     small.table_rows = Some(13.0);
     small.rows_read = Some(13.0);
-    let p = plan(Engine::Mssql, small.clone());
+    let p = plan(engine_ids::MSSQL, small.clone());
     assert!(!culprit_plans::insights::whole_read_matters_in(
         culprit_plans::insights::PlanInput::Resolved(crate::fixture_admission::admit_plan(&p)),
         &p.root
@@ -274,7 +275,7 @@ fn a_cheap_plans_runs_say_why_they_are_not_cheap() {
         read.object = Some(catalog.into());
         read.table_rows = Some(50_000.0);
         read.rows_read = Some(50_000.0);
-        let p = plan(Engine::Postgres, read);
+        let p = plan(engine_ids::POSTGRES, read);
         assert!(
             !culprit_plans::insights::whole_read_matters_in(
                 culprit_plans::insights::PlanInput::Resolved(crate::fixture_admission::admit_plan(&p)),
@@ -287,7 +288,7 @@ fn a_cheap_plans_runs_say_why_they_are_not_cheap() {
     // A small table read whole once for each of a loop's rows reads many rows on a run: that can matter.
     small.est_executions = 1_000.0;
     small.rows_read = Some(13_000.0);
-    let p = plan(Engine::Mssql, small);
+    let p = plan(engine_ids::MSSQL, small);
     assert!(culprit_plans::insights::whole_read_matters_in(
         culprit_plans::insights::PlanInput::Resolved(crate::fixture_admission::admit_plan(&p)),
         &p.root
@@ -295,7 +296,7 @@ fn a_cheap_plans_runs_say_why_they_are_not_cheap() {
     // Of unknown size, a whole read isn't said to matter either.
     let mut unknown = scan;
     (unknown.table_rows, unknown.rows_read) = (None, None);
-    let p = plan(Engine::Mssql, unknown);
+    let p = plan(engine_ids::MSSQL, unknown);
     assert!(!culprit_plans::insights::whole_read_matters_in(
         culprit_plans::insights::PlanInput::Resolved(crate::fixture_admission::admit_plan(&p)),
         &p.root
@@ -356,7 +357,7 @@ fn candidate_index_columns_are_qualified_and_refresh_removes_obsolete_evidence()
     p.root.act_rows = Some(10.0);
     p.root.act_executions = Some(1.0);
     p.root.act_time_ms = Some(20.0);
-    p.engine = culprit_core::Engine::Mysql;
+    p.engine = engine_ids::MYSQL;
     p.root.object = Some("shop.orders".into());
     p.root.facts = PlanNodeFacts { possible_index_names: vec!["same_name".into()], ..Default::default() };
     culprit_plans::insights::mark_possible_keys(&mut p, &[index.clone(), other.clone()]);
@@ -388,7 +389,7 @@ fn catalog_scan() -> PlanNode {
     n
 }
 
-fn share_plan(engine: Engine, cost: f64) -> Plan {
+fn share_plan(engine: EngineId, cost: f64) -> Plan {
     let mut plan = culprit_plans::postgres::parse(
         r#"[{"Plan":{"Node Type":"Index Scan","Relation Name":"items","Plan Rows":1,"Total Cost":1}}]"#,
         PlanKind::Estimated,
@@ -441,7 +442,8 @@ fn measured_read_units_follow_existing_native_metric_facts_and_keep_current_engl
     culprit_core::i18n::scope("en", || {
         let mut query = query();
         query.logical_reads = Some(200.0);
-        for (engine, unit) in [(Engine::Mssql, "pages"), (Engine::Postgres, "pages"), (Engine::Mysql, "rows examined")]
+        for (engine, unit) in
+            [(engine_ids::MSSQL, "pages"), (engine_ids::POSTGRES, "pages"), (engine_ids::MYSQL, "rows examined")]
         {
             let plan = share_plan(engine, 0.01);
             assert_eq!(
@@ -458,7 +460,7 @@ fn measured_read_units_follow_existing_native_metric_facts_and_keep_current_engl
 #[test]
 fn selected_completed_plan_timing_does_not_borrow_overall_or_unselected_variant_means() {
     culprit_core::i18n::scope("en", || {
-        let plan = share_plan(Engine::Mssql, 0.01);
+        let plan = share_plan(engine_ids::MSSQL, 0.01);
         let mut query = slow_query(100.0, 100000.0, 1000.0, Some(90000.0));
         query.plan_id = Some("selected".into());
         query.plans = vec![
@@ -484,7 +486,8 @@ fn selected_completed_plan_timing_does_not_borrow_overall_or_unselected_variant_
 
 #[test]
 fn current_catalog_enrichment_never_promotes_or_rewrites_original_native_parent_kind() {
-    let mut original = plan(Engine::Mssql, filtered_scan(1, "Clustered Index Scan", "dbo.Revenue", "customer_id = 42"));
+    let mut original =
+        plan(engine_ids::MSSQL, filtered_scan(1, "Clustered Index Scan", "dbo.Revenue", "customer_id = 42"));
     let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
     snapshot.tables.truncate(1);
     snapshot.tables[0].schema = "dbo".into();

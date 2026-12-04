@@ -1,16 +1,16 @@
 use std::sync::OnceLock;
 
 use culprit_core::{
-    Engine, Plan, Report, ResolvedEngine, ResolvedReport, ResolvedSnapshot, Roster, Snapshot, engines::PlanView,
+    EngineId, Plan, Report, ResolvedEngine, ResolvedReport, ResolvedSnapshot, Roster, Snapshot, engines::PlanView,
 };
 
 pub(crate) fn fixture_roster() -> &'static Roster {
     static ROSTER: OnceLock<Roster> = OnceLock::new();
-    ROSTER.get_or_init(culprit_core::builtin_roster)
+    ROSTER.get_or_init(culprit_portable_roster::builtin_roster)
 }
 
-pub(crate) fn fixture_engine(id: Engine) -> ResolvedEngine {
-    fixture_roster().require(&id).unwrap()
+pub(crate) fn fixture_engine(id: impl std::borrow::Borrow<EngineId>) -> ResolvedEngine {
+    fixture_roster().require(id.borrow()).unwrap()
 }
 
 pub(crate) fn admit_snapshot(snapshot: &Snapshot) -> ResolvedSnapshot<'_> {
@@ -83,7 +83,7 @@ pub(crate) fn parse_plan_fixture(text: &str) -> culprit_core::Result<Plan> {
         .map_err(PlanReadError::into_error)
 }
 
-pub(crate) fn parse_native_plan_fixture(text: &str, engine: Engine) -> culprit_core::Result<Plan> {
+pub(crate) fn parse_native_plan_fixture(text: &str, engine: EngineId) -> culprit_core::Result<Plan> {
     use culprit_plans::admission::{BUILTIN_PLAN_FORMATS, PlanReadError, PlanRoster};
     PlanRoster::new(fixture_roster(), BUILTIN_PLAN_FORMATS)
         .parse_retained(text, fixture_engine(engine), |_, _| {})

@@ -39,8 +39,8 @@ async fn authenticated_reads_keep_both_original_proofs_and_compute_exact_native_
 
 #[tokio::test]
 async fn matched_original_reads_replay_approximate_elapsed_work_without_borrowing_sql_or_compiler_memory() {
-    let mssql_payload_roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
-    let mssql_payload_owner = mssql_payload_roster.require(&culprit_core::Engine::Mssql).unwrap();
+    let mssql_payload_roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
+    let mssql_payload_owner = mssql_payload_roster.require(&culprit_core::engine_ids::MSSQL).unwrap();
     for (case, available) in [(101031, true), (101041, false)] {
         let [(before_source, mut before_rows), (mut after_source, mut after_rows)] = compilation_interval_evidence();
         native(&mut before_rows[0]).compilations = "10".into();

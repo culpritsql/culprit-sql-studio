@@ -1,5 +1,6 @@
 //! Original database counter populations attach after the one native scan owner settles; no counter query is added.
 use super::*;
+use culprit_core::engine_ids;
 use culprit_core::{PerformanceCounterPopulation as Population, PerformanceCounterReport, Report};
 use culprit_evidence::analytical::test_support::DatabasePerformanceCounterCase as Case;
 use culprit_evidence::analytical::test_support::PerformanceCounterCase;
@@ -174,7 +175,7 @@ async fn saved_connection_association_never_borrows_current_database_route_membe
         let mut batch = with_shared_counters();
         if changed == "database" {
             let current =
-                DatabaseIdentity::server(Engine::Mssql, "current-database", "current-route.invalid", 1433, None);
+                DatabaseIdentity::server(engine_ids::MSSQL, "current-database", "current-route.invalid", 1433, None);
             for snapshot in std::iter::once(&mut batch.requested).chain(batch.populations.iter_mut()) {
                 snapshot.server.database = current.database.clone();
                 snapshot.bind_identity(current.clone());
@@ -278,7 +279,7 @@ async fn sharing_keeps_an_independent_typed_database_gap_and_the_shared_populati
     .await
     .unwrap();
     let roster = workspace.roster();
-    let owner = roster.require(&Engine::Mssql).unwrap();
+    let owner = roster.require(&engine_ids::MSSQL).unwrap();
     let shared = culprit_core::redact::redact_snapshot_in(
         &culprit_core::ResolvedSnapshot::open(&report.snapshot, roster, owner).unwrap(),
     )
@@ -408,7 +409,7 @@ async fn saved_common_inputs_replay_independently_of_selected_database_counters_
     assert_eq!(serde_json::to_value(&restored.performance_counters).unwrap(), expected);
     assert_eq!(state.factories.load(Ordering::SeqCst), 1, "offline replay does not open a provider");
     let roster = workspace.roster();
-    let owner = roster.require(&Engine::Mssql).unwrap();
+    let owner = roster.require(&engine_ids::MSSQL).unwrap();
     let shared_snapshot = culprit_core::redact::redact_snapshot_in(
         &culprit_core::ResolvedSnapshot::open(&restored.snapshot, roster, owner).unwrap(),
     )

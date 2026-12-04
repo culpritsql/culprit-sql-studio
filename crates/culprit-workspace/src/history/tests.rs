@@ -2,7 +2,9 @@ use super::provenance::latest_creation;
 use super::setting_text;
 use super::*;
 use culprit_checks::history_diff::diff_in;
-use culprit_core::{Capability, Engine, EventAction, EventKind, EventSource, Report, Snapshot};
+#[cfg(test)]
+use culprit_core::engine_ids;
+use culprit_core::{Capability, EventAction, EventKind, EventSource, Report, Snapshot};
 
 mod jobs;
 
@@ -26,8 +28,8 @@ fn warm_jobless_history_keeps_the_timeline_and_index_ages_without_full_decodes()
     use reports::HISTORY_FULL_DECODES;
 
     let dir = tempfile::tempdir().unwrap();
-    let roster = culprit_core::builtin_roster();
-    let engine = roster.require(&Engine::Postgres).unwrap();
+    let roster = culprit_portable_roster::builtin_roster();
+    let engine = roster.require(&engine_ids::POSTGRES).unwrap();
     let first = DateTime::parse_from_rfc3339("2026-10-10T08:00:00Z").unwrap();
     let mut snapshot = demo();
     let mut index = snapshot.indexes.remove(snapshot.indexes.iter().position(|index| !index.is_primary_key).unwrap());
@@ -48,7 +50,7 @@ fn warm_jobless_history_keeps_the_timeline_and_index_ages_without_full_decodes()
             previous.as_ref(),
             &snapshot,
             Vec::new(),
-            culprit_core::EngineAccess::admitted(crate::fixture_admission::fixture_engine(snapshot.server.engine)),
+            culprit_core::EngineAccess::admitted(crate::fixture_admission::fixture_engine(&snapshot.server.engine)),
         );
         expected.extend(changes.iter().cloned());
         references.extend(event_inputs(&snapshot, previous.as_ref()));
@@ -83,8 +85,8 @@ fn saved_events_render_for_the_reader_without_changing_their_evidence() {
     let mut previous = current.clone();
     previous.taken_at = "2026-10-01T00:00:00Z".into();
     previous.indexes.pop();
-    let id = current.server.engine;
-    let roster = culprit_core::Roster::new([id]).unwrap();
+    let id = current.server.engine.clone();
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&id)).unwrap();
     let access = culprit_core::EngineAccess::admitted(roster.require(&id).unwrap());
     let mut events = culprit_core::i18n::scope("fr", || diff_in(Some(&previous), &current, Vec::new(), access));
     assert!(!events.is_empty());
@@ -125,8 +127,8 @@ fn saved_events_render_for_the_reader_without_changing_their_evidence() {
 
 #[test]
 fn a_scan_dates_the_index_it_saw_appear() {
-    let roster = culprit_core::Roster::new([Engine::Postgres]).unwrap();
-    let owner = roster.require(&Engine::Postgres).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap();
+    let owner = roster.require(&engine_ids::POSTGRES).unwrap();
     let dir = std::env::temp_dir().join(format!("culprit-history-new-index-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -165,14 +167,14 @@ fn mariadb_userstat_demo() -> Snapshot {
 // first scan that saw them, here this one: no index is old enough to call unused yet.
 #[test]
 fn userstat_counters_count_from_the_scans_that_saw_them() {
-    let roster = culprit_core::Roster::new([Engine::Mysql]).unwrap();
-    let owner = roster.require(&Engine::Mysql).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MYSQL]).unwrap();
+    let owner = roster.require(&engine_ids::MYSQL).unwrap();
     let dir = std::env::temp_dir().join(format!("culprit-history-userstat-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let mut relabelled = demo();
-    relabelled.server.engine = Engine::Mysql;
-    relabelled.identity.as_mut().unwrap().engine = Engine::Mysql;
+    relabelled.server.engine = engine_ids::MYSQL;
+    relabelled.identity.as_mut().unwrap().engine = engine_ids::MYSQL;
     relabelled.server.product = "MariaDB 10.11".into();
     relabelled.server.capabilities.retain(|capability| *capability != Capability::PerformanceSchema);
     relabelled.server.capabilities.push(Capability::IndexUsage);
@@ -198,13 +200,13 @@ fn userstat_counters_count_from_the_scans_that_saw_them() {
 
 #[test]
 fn index_age_uses_its_database_and_past_scans() {
-    let roster = culprit_core::Roster::new([Engine::Postgres]).unwrap();
-    let owner = roster.require(&Engine::Postgres).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap();
+    let owner = roster.require(&engine_ids::POSTGRES).unwrap();
     let dir = std::env::temp_dir().join(format!("culprit-history-scoped-age-{}", std::process::id()));
     let mut current = demo();
     let bind = |s: &mut Snapshot, host: &str| {
         s.bind_identity(culprit_core::DatabaseIdentity::server(
-            s.server.engine,
+            s.server.engine.clone(),
             &s.server.database.clone(),
             host,
             5432,
@@ -261,8 +263,8 @@ fn index_age_uses_its_database_and_past_scans() {
 
 #[test]
 fn missing_event_sidecar_recovers_database_recorded_changes_from_the_report() {
-    let roster = culprit_core::Roster::new([Engine::Postgres]).unwrap();
-    let owner = roster.require(&Engine::Postgres).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap();
+    let owner = roster.require(&engine_ids::POSTGRES).unwrap();
     let dir = std::env::temp_dir().join(format!("culprit-history-recorded-recovery-{}", std::process::id()));
     let mut current = demo();
     current.id = "20261012T080000.000Z".into();
@@ -288,13 +290,13 @@ fn missing_event_sidecar_recovers_database_recorded_changes_from_the_report() {
 
 #[test]
 fn userstat_history_stops_at_a_different_database() {
-    let roster = culprit_core::Roster::new([Engine::Mysql]).unwrap();
-    let owner = roster.require(&Engine::Mysql).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MYSQL]).unwrap();
+    let owner = roster.require(&engine_ids::MYSQL).unwrap();
     let dir = std::env::temp_dir().join(format!("culprit-history-userstat-scope-{}", std::process::id()));
     let mut relabelled = demo();
-    relabelled.server.engine = Engine::Mysql;
+    relabelled.server.engine = engine_ids::MYSQL;
     relabelled.bind_identity(culprit_core::DatabaseIdentity::server(
-        Engine::Mysql,
+        engine_ids::MYSQL,
         &relabelled.server.database.clone(),
         "current.invalid",
         3306,
@@ -306,7 +308,7 @@ fn userstat_history_stops_at_a_different_database() {
     );
     let mut current = mariadb_userstat_demo();
     current.bind_identity(culprit_core::DatabaseIdentity::server(
-        Engine::Mysql,
+        engine_ids::MYSQL,
         &current.server.database.clone(),
         "current.invalid",
         3306,
@@ -321,7 +323,7 @@ fn userstat_history_stops_at_a_different_database() {
     old.id = "20261011T080000.000Z".into();
     old.taken_at = "2026-10-11T08:00:00Z".into();
     old.bind_identity(culprit_core::DatabaseIdentity::server(
-        Engine::Mysql,
+        engine_ids::MYSQL,
         &old.server.database.clone(),
         "foreign.invalid",
         3306,
@@ -355,8 +357,8 @@ fn two_scans() -> (Snapshot, Snapshot) {
 
 #[test]
 fn usage_counters_that_started_over_date_their_indexes() {
-    let roster = culprit_core::Roster::new([Engine::Mssql]).unwrap();
-    let owner = roster.require(&Engine::Mssql).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
+    let owner = roster.require(&engine_ids::MSSQL).unwrap();
     // The database went offline (AUTO_CLOSE, a failover) between two scans: SQL Server dropped every index's usage
     // row, though the server never restarted.
     let (before, mut after) = two_scans();
@@ -410,8 +412,8 @@ fn usage_counters_that_started_over_date_their_indexes() {
 
 #[test]
 fn a_replicas_usage_counters_are_set_aside() {
-    let roster = culprit_core::Roster::new([Engine::Mssql]).unwrap();
-    let owner = roster.require(&Engine::Mssql).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
+    let owner = roster.require(&engine_ids::MSSQL).unwrap();
     let mut s = mssql_demo();
     set_aside_replica_usage_in(&mut s, owner);
     assert!(s.server.has(Capability::IndexUsage), "not a replica: untouched");
@@ -499,8 +501,8 @@ fn scans_notice_schema_settings_and_restarts() {
         )
         .action(EventAction::Changed),
     ];
-    let id = after.server.engine;
-    let roster = culprit_core::Roster::new([id]).unwrap();
+    let id = after.server.engine.clone();
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&id)).unwrap();
     let access = culprit_core::EngineAccess::admitted(roster.require(&id).unwrap());
     let events = diff_in(Some(&before), &after, recorded, access);
     let find = |kind: EventKind| events.iter().filter(move |e| e.kind == kind);
@@ -530,8 +532,8 @@ fn missing_table_data_is_not_a_mass_drop() {
     after.taken_at = "2099-01-01T00:00:00Z".into();
     after.tables.clear();
     after.indexes.clear();
-    let id = after.server.engine;
-    let roster = culprit_core::Roster::new([id]).unwrap();
+    let id = after.server.engine.clone();
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&id)).unwrap();
     let access = culprit_core::EngineAccess::admitted(roster.require(&id).unwrap());
     assert!(
         diff_in(Some(&before), &after, vec![], access)
@@ -560,8 +562,8 @@ fn scans_notice_foreign_key_constraint_and_trigger_changes() {
     let orders = after.tables.iter_mut().find(|t| t.name == "orders").unwrap();
     orders.storage.get_or_insert_with(Default::default).options.push("trigger=trg_orders_audit:IU".into());
 
-    let id = after.server.engine;
-    let roster = culprit_core::Roster::new([id]).unwrap();
+    let id = after.server.engine.clone();
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&id)).unwrap();
     let access = culprit_core::EngineAccess::admitted(roster.require(&id).unwrap());
     let events = diff_in(Some(&before), &after, vec![], access);
     assert!(
@@ -610,8 +612,8 @@ fn scans_notice_foreign_key_constraint_and_trigger_changes() {
 
 #[test]
 fn compact_saved_reports_preserve_event_authority_and_raw_words_for_another_reader_locale() {
-    let roster = culprit_core::Roster::new([Engine::Postgres]).unwrap();
-    let owner = roster.require(&Engine::Postgres).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap();
+    let owner = roster.require(&engine_ids::POSTGRES).unwrap();
     let dir = tempfile::tempdir().unwrap();
     let mut report = culprit_checks::analyze_admitted(demo(), &[], &roster, owner).unwrap();
     let catalog = culprit_core::i18n::scope("en", || {

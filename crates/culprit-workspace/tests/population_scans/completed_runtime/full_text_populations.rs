@@ -89,7 +89,7 @@ async fn imported_exact_repeats_and_late_same_identity_conflicts_follow_the_sing
     culprit_core::facts::mssql::set_full_text_populations(&mut snapshot, vec![original.clone(), original.clone()]);
     let restored = serde_json::from_slice(&serde_json::to_vec(&snapshot).unwrap()).unwrap();
     let roster = workspace.roster();
-    let owner = roster.require(&Engine::Mssql).unwrap();
+    let owner = roster.require(&culprit_core::engine_ids::MSSQL).unwrap();
     let replay = culprit_checks::analyze_admitted(restored, &[], roster, owner).unwrap();
     assert_eq!(replay.full_text_populations.as_ref().unwrap().len(), 1);
     assert_eq!(
@@ -148,7 +148,7 @@ async fn sharing_and_wrong_connection_keep_explicit_original_withdrawal_without_
     .await
     .unwrap();
     let roster = workspace.roster();
-    let owner = roster.require(&Engine::Mssql).unwrap();
+    let owner = roster.require(&culprit_core::engine_ids::MSSQL).unwrap();
     let shared = culprit_core::redact::redact_snapshot_in(
         &culprit_core::ResolvedSnapshot::open(&report.snapshot, roster, owner).unwrap(),
     )

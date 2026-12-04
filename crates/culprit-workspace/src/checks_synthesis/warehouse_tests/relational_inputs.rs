@@ -354,7 +354,7 @@ async fn custom_retained_gold(
     retained.statement = MssqlCachedPayload {
         payload: DefinitionPayload::sql_with_grammar(
             &padded_sql,
-            crate::fixture_admission::fixture_engine(Engine::Mssql).grammar(),
+            crate::fixture_admission::fixture_engine(culprit_core::engine_ids::MSSQL).grammar(),
         ),
         source_utf16_bytes: Some((padded_sql.encode_utf16().count() * 2).to_string()),
         native_sha256: Some(digest(padded_sql.as_bytes())),
@@ -372,7 +372,7 @@ async fn custom_retained_gold(
     retained.batch_plan = MssqlCachedPayload {
         payload: DefinitionPayload::plan_in(
             &padded_xml,
-            crate::fixture_admission::fixture_engine(Engine::Mssql).plan_policy(),
+            crate::fixture_admission::fixture_engine(culprit_core::engine_ids::MSSQL).plan_policy(),
         ),
         source_utf16_bytes: Some((padded_xml.encode_utf16().count() * 2).to_string()),
         native_sha256: Some(digest(padded_xml.as_bytes())),

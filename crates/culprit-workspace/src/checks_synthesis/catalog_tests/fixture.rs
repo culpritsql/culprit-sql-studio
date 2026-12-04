@@ -4,7 +4,7 @@ pub(super) fn policy() -> ChecksSynthesizer {
     ChecksSynthesizer::new_in(
         Arc::new(culprit_checks::Pipeline::builtin()),
         "retained-catalog-policy-1",
-        std::sync::Arc::new(culprit_core::builtin_roster()),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
     )
     .unwrap()
 }
@@ -134,7 +134,7 @@ pub(super) async fn index(
     } else {
         CatalogExpression::sql_for_grammar(
             if other_literal { "[status] = N'other-catalog-canary'" } else { "[status] = N'private-catalog-canary'" },
-            crate::fixture_admission::fixture_engine(Engine::Mssql).grammar(),
+            crate::fixture_admission::fixture_engine(culprit_core::engine_ids::MSSQL).grammar(),
             MAX_CATALOG_EXPRESSION_BYTES,
         )
     });

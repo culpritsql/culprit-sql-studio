@@ -148,7 +148,7 @@ async fn shared_prepare_pipeline_and_plugin_remain_the_only_settings_analysis_ow
         let output = ChecksSynthesizer::new_in(
             Arc::new(pipeline),
             "global-settings-installed-rules",
-            std::sync::Arc::new(culprit_core::builtin_roster()),
+            std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
         )
         .unwrap()
         .synthesize_captures(&capture, &[], RECORDED_AT, &display())

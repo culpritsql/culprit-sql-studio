@@ -1,6 +1,8 @@
 //! Convert discovered Azure and RDS resources into locally saved connection profiles and static collector targets.
 use super::*;
 use culprit_core::connection_security::ConnectionReview;
+#[cfg(test)]
+use culprit_core::engine_ids;
 
 use crate::{ImportSelection, connection_preview::PendingPreview};
 
@@ -19,9 +21,9 @@ pub(crate) fn resolve_cloud_target_in(
     let mut options = std::collections::BTreeMap::new();
     let default_port = profile.default_port();
     let (auth, user) = match d.cloud {
-        discover::Cloud::Azure => match d.engine {
-            Engine::Mssql => (AuthKind::Entra, None),
-            Engine::Postgres | Engine::Mysql => {
+        discover::Cloud::Azure => match d.engine.as_str() {
+            "mssql" => (AuthKind::Entra, None),
+            "postgres" | "mysql" => {
                 let auth = if d.auth == AuthKind::Entra
                     && culprit_core::connection::entra_host_allowed_for_suffixes(
                         &d.host,
@@ -34,28 +36,30 @@ pub(crate) fn resolve_cloud_target_in(
                 let user = if auth == AuthKind::Entra { None } else { d.user.clone() };
                 (auth, user)
             }
-            Engine::Yugabyte => return Err(Error::invalid(t!("engine.connection.yugabyte_not_azure"))),
-            Engine::Clickhouse => return Err(Error::invalid(t!("provider.clickhouse.auth"))),
-            Engine::Sqlite => return Err(Error::invalid(t!("engine.connstr.sqlite_path"))),
+            "yugabyte" => return Err(Error::invalid(t!("engine.connection.yugabyte_not_azure"))),
+            "clickhouse" => return Err(Error::invalid(t!("provider.clickhouse.auth"))),
+            "sqlite" => return Err(Error::invalid(t!("engine.connstr.sqlite_path"))),
+            _ => return Err(culprit_core::EngineRefusal::unknown(d.engine.as_str()).into()),
         },
         discover::Cloud::Aws => {
             if let Some(region) = d.region.as_deref().filter(|r| aws::valid_region(r)) {
                 options.insert("region".into(), region.to_string());
             }
             let iam_allowed = d.auth == AuthKind::AwsIam
-                && matches!(d.engine, Engine::Postgres | Engine::Mysql)
+                && matches!(d.engine.as_str(), "postgres" | "mysql")
                 && culprit_core::aws_iam_host_allowed(&d.host);
             let auth = if iam_allowed { AuthKind::AwsIam } else { AuthKind::Password };
-            match d.engine {
-                Engine::Postgres | Engine::Mysql | Engine::Mssql => {}
-                Engine::Yugabyte => return Err(Error::invalid(t!("engine.connection.yugabyte_not_rds"))),
-                Engine::Clickhouse => return Err(Error::invalid(t!("provider.clickhouse.auth"))),
-                Engine::Sqlite => return Err(Error::invalid(t!("engine.connstr.sqlite_path"))),
+            match d.engine.as_str() {
+                "postgres" | "mysql" | "mssql" => {}
+                "yugabyte" => return Err(Error::invalid(t!("engine.connection.yugabyte_not_rds"))),
+                "clickhouse" => return Err(Error::invalid(t!("provider.clickhouse.auth"))),
+                "sqlite" => return Err(Error::invalid(t!("engine.connstr.sqlite_path"))),
+                _ => return Err(culprit_core::EngineRefusal::unknown(d.engine.as_str()).into()),
             }
             (auth, d.user.clone())
         }
     };
-    let security = profile.connection_security().expect("supported discovery engines declare TLS");
+    let security = profile.connection_security().ok_or(culprit_core::EngineRefusal::InvalidSource)?;
     options.insert(security.mode_option, security.default_mode);
     if d.cloud == discover::Cloud::Aws {
         options.insert(security.ca_option, aws::RDS_CA.into());
@@ -69,7 +73,7 @@ fn prepare_discovered_in(d: &DiscoveredDatabase, roster: &Roster) -> Result<(Sto
     let stored = StoredConnection {
         id: String::new(),
         generation: String::new(),
-        engine: d.engine,
+        engine: d.engine.clone(),
         environment: d.environment,
         host: d.host.clone(),
         port: resolved.port,
@@ -262,27 +266,39 @@ mod tests {
     #[test]
     fn discovered_routes_show_the_same_tls_policy_that_is_saved() {
         let home = tempfile::tempdir().unwrap();
-        let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_core::builtin_roster()));
+        let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
         for cloud in [discover::Cloud::Azure, discover::Cloud::Aws] {
             for (engine, mode_key, mode, ca_key, label_key) in [
-                (Engine::Mssql, "encrypt", "true", "trustServerCertificateCA", "ui.connection_security.mode.required"),
                 (
-                    Engine::Postgres,
+                    engine_ids::MSSQL,
+                    "encrypt",
+                    "true",
+                    "trustServerCertificateCA",
+                    "ui.connection_security.mode.required",
+                ),
+                (
+                    engine_ids::POSTGRES,
                     "sslmode",
                     "verify-full",
                     "sslrootcert",
                     "ui.connection_security.mode.verify_identity",
                 ),
-                (Engine::Mysql, "ssl-mode", "VERIFY_IDENTITY", "ssl-ca", "ui.connection_security.mode.verify_identity"),
+                (
+                    engine_ids::MYSQL,
+                    "ssl-mode",
+                    "VERIFY_IDENTITY",
+                    "ssl-ca",
+                    "ui.connection_security.mode.verify_identity",
+                ),
             ] {
-                let alias = format!("{cloud:?}-{engine:?}");
+                let alias = format!("{cloud:?}-{engine}");
                 let (host, auth) = match cloud {
                     discover::Cloud::Aws => ("orders.abc123.us-east-1.rds.amazonaws.com".into(), AuthKind::AwsIam),
                     discover::Cloud::Azure => {
-                        let suffix = match engine {
-                            Engine::Mssql => "database.windows.net",
-                            Engine::Postgres => "postgres.database.azure.com",
-                            Engine::Mysql => "mysql.database.azure.com",
+                        let suffix = match engine.as_str() {
+                            "mssql" => "database.windows.net",
+                            "postgres" => "postgres.database.azure.com",
+                            "mysql" => "mysql.database.azure.com",
                             _ => unreachable!(),
                         };
                         (format!("orders.{suffix}"), AuthKind::Entra)
@@ -291,7 +307,7 @@ mod tests {
                 let mut candidate = DiscoveredDatabase {
                     alias: alias.clone(),
                     cloud,
-                    engine,
+                    engine: engine.clone(),
                     environment: Environment::Development,
                     server: "orders".into(),
                     host,
@@ -316,7 +332,10 @@ mod tests {
                 assert!(!review.source_tls_not_imported);
                 assert!(!review.weaker_than_default);
                 assert_eq!(review.bundled_rds_ca, cloud == discover::Cloud::Aws);
-                assert_eq!(review.ca_extends_default_roots, cloud == discover::Cloud::Aws && engine == Engine::Mssql);
+                assert_eq!(
+                    review.ca_extends_default_roots,
+                    cloud == discover::Cloud::Aws && engine == engine_ids::MSSQL
+                );
                 assert_eq!(review.aws_region.as_deref(), (cloud == discover::Cloud::Aws).then_some("us-west-2"));
                 let owner = ws.roster().require(&engine).unwrap();
                 assert_eq!(review.default_port, owner.spec().default_port());
@@ -388,7 +407,7 @@ mod preview_tests {
     #[test]
     fn desktop_discovery_refuses_raw_routes_unknown_expired_and_consumed_ids() {
         let home = tempfile::tempdir().unwrap();
-        let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_core::builtin_roster()));
+        let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
         let original = rds_preview(&ws);
         let id = original.candidate_id.as_ref().unwrap();
         for (field, value) in [("cloud", json!("azure")), ("host", json!("changed.example")), ("port", json!(9876))] {
@@ -424,7 +443,7 @@ mod preview_tests {
     #[test]
     fn report_cleanup_failure_returns_a_committed_batch_and_retires_all_ids() {
         let home = tempfile::tempdir().unwrap();
-        let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_core::builtin_roster()));
+        let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
         let legacy = ws.paths().reports_dir("first");
         std::fs::create_dir_all(&legacy).unwrap();
         let removed = ws.paths().removed_reports_dir();

@@ -16,7 +16,7 @@ impl Fixture {
     fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
         let resource = SharedResourceIdentity {
-            engine: Engine::Postgres,
+            engine: culprit_core::engine_ids::POSTGRES,
             kind: SharedResourceKind::Instance,
             namespace: NativeIdentity::new("system-identifier"),
             native: NativeIdentity::new("member"),
@@ -216,13 +216,14 @@ async fn explicit_fleet_capture_needs_only_a_saved_route_and_reopens_the_origina
     use culprit_core::{AuthKind, Environment};
     let fixture = Fixture::new();
     let mut config = super::super::tests::config(fixture.dir.path());
-    let workspace = Workspace::open_in(&config.workspace, std::sync::Arc::new(culprit_core::builtin_roster()));
+    let workspace =
+        Workspace::open_in(&config.workspace, std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
     workspace
         .add_connection(NewConnection {
             name: "postgres".into(),
             input: "postgresql://monitor@127.0.0.1:1/postgres".into(),
             environment: Environment::Development,
-            engine: Some(Engine::Postgres),
+            engine: Some(culprit_core::engine_ids::POSTGRES),
             database: None,
             user: None,
             password: None,
@@ -374,7 +375,8 @@ async fn a_revoked_route_cannot_publish_the_completed_file_page_or_move_its_posi
     let event = line("53200");
     fs::write(fixture.path("first.json"), &event).unwrap();
     fixture.inventory(&[(0, "first.json", None)]);
-    let workspace = Workspace::open_in(fixture.path("workspace"), std::sync::Arc::new(culprit_core::builtin_roster()));
+    let workspace =
+        Workspace::open_in(fixture.path("workspace"), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
     let name = "route";
     workspace
         .add_connection_in(crate::NewConnection {

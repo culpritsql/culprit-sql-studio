@@ -1,8 +1,8 @@
 use super::fixture::Fixture;
+use culprit_core::engine_ids;
 use culprit_core::plan_facts::RelationalInputKind;
 use culprit_core::{
-    CachedPlanIdentity, CachedPlanLimit, CachedPlanPayload, Engine, MeasurementScope, PlanKind, SourceState,
-    telemetry::*,
+    CachedPlanIdentity, CachedPlanLimit, CachedPlanPayload, MeasurementScope, PlanKind, SourceState, telemetry::*,
 };
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
@@ -36,8 +36,8 @@ fn replace_fact(record: &mut TelemetryRecord, change: impl FnOnce(&mut ObjectDef
 }
 
 fn payload(raw: &str) -> MssqlCachedPayload {
-    let mssql_payload_roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
-    let mssql_payload_owner = mssql_payload_roster.require(&culprit_core::Engine::Mssql).unwrap();
+    let mssql_payload_roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
+    let mssql_payload_owner = mssql_payload_roster.require(&engine_ids::MSSQL).unwrap();
     MssqlCachedPayload {
         source_utf16_bytes: Some((raw.encode_utf16().count() * 2).to_string()),
         native_sha256: Some(digest(raw.as_bytes())),
@@ -133,7 +133,7 @@ async fn explicit_hydration_restores_large_native_plans_and_original_tvp_context
             let direct = culprit_plans::mssql::parse_cached_definition(native, capture.source()).unwrap();
             let direct_insights = {
                 let plan: &culprit_core::Plan = &direct;
-                let roster = culprit_core::Roster::new([plan.engine]).unwrap();
+                let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
                 let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
                 culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(view))
             };
@@ -528,7 +528,7 @@ async fn generic_definitions_preserve_unsupported_rows_and_native_counters_witho
             match &native.fact {
                 ObjectDefinitionFact::RetainedPlan(plan) => {
                     assert_eq!(entry.identity, Some(CachedPlanIdentity::Native(plan.definition.identity.clone())));
-                    if source.target.engine() == Engine::Postgres {
+                    if source.target.engine() == engine_ids::POSTGRES {
                         let derived = entry.plan.as_ref().unwrap();
                         assert_eq!(derived.kind, PlanKind::Estimated);
                         assert!(derived.raw.is_none() && derived.statement.is_none());
@@ -554,11 +554,11 @@ async fn generic_definitions_preserve_unsupported_rows_and_native_counters_witho
 
 #[tokio::test]
 async fn authenticated_yugabyte_node_cache_uses_the_native_parser_and_keeps_independent_counter_scope() {
-    let yugabyte_payload_roster = culprit_core::Roster::new([culprit_core::Engine::Yugabyte]).unwrap();
-    let yugabyte_payload_owner = yugabyte_payload_roster.require(&culprit_core::Engine::Yugabyte).unwrap();
+    let yugabyte_payload_roster = culprit_portable_roster::builtin_subset(&[engine_ids::YUGABYTE]).unwrap();
+    let yugabyte_payload_owner = yugabyte_payload_roster.require(&engine_ids::YUGABYTE).unwrap();
     let (mut source, records) = case(2);
     let CollectionTarget::Database(database) = &mut source.target else { panic!("selected database") };
-    database.engine = Engine::Yugabyte;
+    database.engine = engine_ids::YUGABYTE;
     let node = "native-node-1";
     let native_source = "yb_pg_stat_plans";
     source.source = format!("ysql-{native_source}-{node}");
@@ -620,7 +620,7 @@ async fn authenticated_yugabyte_node_cache_uses_the_native_parser_and_keeps_inde
     assert_eq!(entry.identity, Some(CachedPlanIdentity::Native(expected.definition.identity.clone())));
     {
         let plan = entry.plan.as_ref().unwrap();
-        assert_eq!(plan.engine, Engine::Yugabyte);
+        assert_eq!(plan.engine, engine_ids::YUGABYTE);
         assert_eq!(plan.kind, PlanKind::Estimated);
         assert!(plan.facts().estimated_cost_unavailable);
         assert!(plan.nodes().iter().all(|node| node.facts().estimated_rows_unavailable));
@@ -795,7 +795,7 @@ async fn missing_current_metadata_withholds_optimizer_requested_index_sql_withou
     assert!(
         {
             let plan: &culprit_core::Plan = &direct;
-            let roster = culprit_core::Roster::new([plan.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
             let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
             culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(view))
         }
@@ -822,7 +822,7 @@ async fn retained_native_parsing_does_not_require_a_database_provider() {
     let result = collected_resources::cached_plans(&capture).unwrap();
     let entry = result.report.entries.iter().find(|entry| entry.definition_key == key).unwrap();
     let plan = entry.plan.as_ref().expect("the authenticated original uses the always-available pure parser");
-    assert_eq!(plan.engine, Engine::Mssql);
+    assert_eq!(plan.engine, engine_ids::MSSQL);
     assert_eq!(plan.kind, PlanKind::Estimated);
     assert!(!plan.nodes().is_empty());
     assert!(!entry.limitations.iter().any(|limit| limit.reason == CachedPlanLimit::UnusablePlan));

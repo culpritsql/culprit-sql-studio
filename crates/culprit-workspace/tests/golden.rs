@@ -36,7 +36,7 @@ pub(crate) fn demo_files() -> Vec<(String, PathBuf)> {
 }
 
 fn reading(path: &Path) -> String {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let report =
         culprit_workspace::reading::open_in(path, &roster).unwrap_or_else(|e| panic!("{}: {e:?}", path.display()));
     let admitted =

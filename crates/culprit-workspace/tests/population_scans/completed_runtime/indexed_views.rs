@@ -74,7 +74,7 @@ async fn sharing_withdraws_original_view_proof_without_rebinding_it_to_the_curre
     .await
     .unwrap();
     let roster = workspace.roster();
-    let owner = roster.require(&Engine::Mssql).unwrap();
+    let owner = roster.require(&culprit_core::engine_ids::MSSQL).unwrap();
     let snapshot = culprit_core::redact::redact_snapshot_in(
         &culprit_core::ResolvedSnapshot::open(&report.snapshot, roster, owner).unwrap(),
     )

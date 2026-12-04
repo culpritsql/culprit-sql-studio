@@ -28,8 +28,8 @@ fn a_late_native_job_record_keeps_its_original_time_and_completion_in_retained_s
     previous.taken_at = (ended + chrono::Duration::hours(1)).to_rfc3339();
 
     let old_mark = ChangeEvent::new(EventKind::Mark, EventSource::Mark, "older-mark", &expected.at, "Earlier mark");
-    let id = current.server.engine;
-    let roster = culprit_core::Roster::new([id]).unwrap();
+    let id = current.server.engine.clone();
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&id)).unwrap();
     let access = culprit_core::EngineAccess::admitted(roster.require(&id).unwrap());
     let events = diff_in(Some(&previous), &current, vec![old_mark.clone()], access);
     let jobs = events.iter().filter(|event| event.kind == EventKind::JobExecution).collect::<Vec<_>>();

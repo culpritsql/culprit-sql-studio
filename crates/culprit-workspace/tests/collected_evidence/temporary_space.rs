@@ -4,7 +4,7 @@ use culprit_core::{Actionability, StatementTemporaryWork, collected_analysis::Co
 fn history() -> (CollectionDescription, Vec<TelemetryRecord>) {
     let (_, mut source, mut records) = recorded();
     records.truncate(2);
-    let engine = culprit_core::Engine::Postgres;
+    let engine = culprit_core::engine_ids::POSTGRES;
     let CollectionTarget::Database(database) = &mut source.target else { panic!() };
     database.engine = engine;
     source.source = "embedding-native-runtime-history".into();
@@ -15,7 +15,7 @@ fn history() -> (CollectionDescription, Vec<TelemetryRecord>) {
     let sql = "SELECT value FROM readings WHERE id = $1";
     definition.sql = {
         let id = engine;
-        let roster = culprit_core::Roster::new([id]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&id)).unwrap();
         let owner = roster.require(&id).unwrap();
         DefinitionPayload::sql_with_grammar(sql, owner.grammar())
     };

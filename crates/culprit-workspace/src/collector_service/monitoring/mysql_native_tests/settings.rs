@@ -64,7 +64,7 @@ async fn prove(fixture: &mut BlockingFixture) {
     assert_eq!(original.source.partition, SourcePartition::Target);
     assert!(original.source.target.database().unwrap().incarnation.is_none());
     let context = original.source.observation.snapshot_settings_context().unwrap();
-    assert!(context.is_valid_for(Engine::Mysql));
+    assert!(context.is_valid_for(culprit_core::engine_ids::MYSQL));
     let setting = original.settings.iter().find(|setting| setting.name == "slow_query_log").unwrap();
     assert_eq!(setting.scope, culprit_core::MeasurementScope::Server);
     assert_eq!(setting.value, None);

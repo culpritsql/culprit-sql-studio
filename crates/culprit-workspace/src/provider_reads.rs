@@ -7,12 +7,12 @@ use culprit_core::{
 /// Keep the native receipt and finalization while withholding a server that does not own this route.
 pub(crate) fn bind_probe_owner(
     call: culprit_core::ProviderCall<ServerInfo>,
-    expected: Option<culprit_core::Engine>,
+    expected: Option<culprit_core::EngineId>,
 ) -> culprit_core::ProviderCall<ServerInfo> {
     let (original, finalization, acquisition) = call.into_parts();
     let result = original.expect("a probe always records its native result");
     let result = result.and_then(|server| {
-        if Some(server.engine) == expected {
+        if Some(&server.engine) == expected.as_ref() {
             Ok(server)
         } else {
             Err(culprit_core::Error::invalid(culprit_core::t!("collection.invalid_source")))

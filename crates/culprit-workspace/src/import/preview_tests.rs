@@ -46,7 +46,7 @@ fn import_and_read(ws: &Workspace, candidate: &ImportCandidate, alias: &str) -> 
 #[test]
 fn preview_and_save_keep_entra_logins_for_postgres_and_mysql() {
     let home = tempfile::tempdir().unwrap();
-    let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_core::builtin_roster()));
+    let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
     let candidates = preview_dbeaver(
         &ws,
         json!({
@@ -73,7 +73,7 @@ fn preview_and_save_keep_entra_logins_for_postgres_and_mysql() {
 #[test]
 fn next_line_before_mysql_disabled_uses_the_recognized_mode() {
     let home = tempfile::tempdir().unwrap();
-    let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_core::builtin_roster()));
+    let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
     let candidates = preview_dbeaver(
         &ws,
         json!({
@@ -100,7 +100,7 @@ fn next_line_before_mysql_disabled_uses_the_recognized_mode() {
 #[test]
 fn ipv6_looking_host_uses_the_remote_default_for_both_policies() {
     let home = tempfile::tempdir().unwrap();
-    let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_core::builtin_roster()));
+    let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
     let candidates = preview_dbeaver(
         &ws,
         json!({
@@ -148,7 +148,7 @@ fn ipv6_looking_host_uses_the_remote_default_for_both_policies() {
 #[test]
 fn unknown_mode_imports_the_default_without_copying_raw_inputs() {
     let home = tempfile::tempdir().unwrap();
-    let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_core::builtin_roster()));
+    let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
     let candidates = preview_dbeaver(
         &ws,
         json!({
@@ -173,7 +173,7 @@ fn unknown_mode_imports_the_default_without_copying_raw_inputs() {
 #[test]
 fn desktop_selection_rejects_tampered_echoes_and_stale_identifiers() {
     let home = tempfile::tempdir().unwrap();
-    let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_core::builtin_roster()));
+    let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
     let fixture = json!({
         "mssql": {"provider": "sqlserver", "name": "Orders",
             "configuration": {"host": "orders.example", "user": "reader", "port": "1433",
@@ -230,7 +230,7 @@ fn assert_explicit(ws: &Workspace, row: &ImportCandidate, key: &str, mode: &str)
 #[test]
 fn import_preview_is_bounded_expires_and_cannot_replay_or_mix_selections() {
     let home = tempfile::tempdir().unwrap();
-    let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_core::builtin_roster()));
+    let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
     let fixture = json!({"pg": {"provider": "postgresql", "name": "Orders", "configuration": {"host": "localhost"}}});
     let rows = preview_dbeaver(&ws, fixture.clone());
     let row = &rows[0];
@@ -264,7 +264,7 @@ fn import_preview_is_bounded_expires_and_cannot_replay_or_mix_selections() {
 #[test]
 fn every_imported_mode_reaches_the_native_parser_as_reviewed() {
     let home = tempfile::tempdir().unwrap();
-    let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_core::builtin_roster()));
+    let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
     for (profile, scheme, driver, key, modes) in [
         (
             "pg",
@@ -321,7 +321,7 @@ fn every_imported_mode_reaches_the_native_parser_as_reviewed() {
 #[test]
 fn ads_vscode_dbeaver_and_datagrip_carry_declared_named_modes() {
     let home = tempfile::tempdir().unwrap();
-    let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_core::builtin_roster()));
+    let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
     for (provider, mode_key, mode, stored_key, stored_mode) in [
         ("MSSQL", "encrypt", "Mandatory", "encrypt", "true"),
         ("PGSQL", "sslmode", "VERIFY-CA", "sslmode", "verify-ca"),
@@ -400,7 +400,7 @@ fn ads_vscode_dbeaver_and_datagrip_carry_declared_named_modes() {
 #[test]
 fn mysql_family_named_vocabularies_are_canonical_without_driver_identification() {
     let home = tempfile::tempdir().unwrap();
-    let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_core::builtin_roster()));
+    let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
     for (index, (mysql, maria)) in
         [("DISABLED", "disable"), ("REQUIRED", "trust"), ("VERIFY_CA", "verify-ca"), ("VERIFY_IDENTITY", "verify-full")]
             .into_iter()
@@ -436,7 +436,7 @@ fn mysql_family_named_vocabularies_are_canonical_without_driver_identification()
 #[test]
 fn conflicting_or_unrecognized_declared_tls_gets_the_default_and_undeclared_keys_are_ignored() {
     let home = tempfile::tempdir().unwrap();
-    let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_core::builtin_roster()));
+    let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
     for (name, value, omitted) in [
         ("bool", "sslMode=true", true),
         ("digits", "sslMode=1", true),
@@ -506,7 +506,7 @@ fn conflicting_or_unrecognized_declared_tls_gets_the_default_and_undeclared_keys
         let omitted = row.alias == "dbeaver-conflict";
         assert_default(
             row.review.as_ref().unwrap(),
-            if row.engine == Engine::Mysql { "VERIFY_IDENTITY" } else { "verify-full" },
+            if row.engine == culprit_core::engine_ids::MYSQL { "VERIFY_IDENTITY" } else { "verify-full" },
             omitted,
         );
         assert!(import_and_read(&ws, row, &row.alias).options.is_empty());
@@ -532,7 +532,7 @@ fn conflicting_or_unrecognized_declared_tls_gets_the_default_and_undeclared_keys
 #[test]
 fn certificate_options_ride_a_carried_mode_and_conflicts_drop_only_the_option() {
     let home = tempfile::tempdir().unwrap();
-    let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_core::builtin_roster()));
+    let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
     let custom = absolute_test_ca("custom.pem");
     let one = absolute_test_ca("one.pem");
     let two = absolute_test_ca("two.pem");
@@ -577,7 +577,7 @@ fn certificate_options_ride_a_carried_mode_and_conflicts_drop_only_the_option() 
 #[test]
 fn token_routes_store_and_review_the_connector_policy() {
     let home = tempfile::tempdir().unwrap();
-    let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_core::builtin_roster()));
+    let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
     let rows = preview_dbeaver(
         &ws,
         json!({
@@ -619,7 +619,7 @@ fn token_routes_store_and_review_the_connector_policy() {
 #[test]
 fn competing_alias_rejects_the_whole_batch_without_retiring_ids() {
     let home = tempfile::tempdir().unwrap();
-    let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_core::builtin_roster()));
+    let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
     let rows = preview_dbeaver(
         &ws,
         json!({
@@ -652,7 +652,7 @@ fn competing_alias_rejects_the_whole_batch_without_retiring_ids() {
 #[test]
 fn ca_dependent_modes_preserve_the_effective_certificate_policy() {
     let home = tempfile::tempdir().unwrap();
-    let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_core::builtin_roster()));
+    let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
     let custom = absolute_test_ca("ca.pem");
     for (provider, default_mode) in [("postgresql", "verify-full"), ("yugabytedb", "verify-full")] {
         for (name, ca_options, expected_mode, expected_ca, omitted) in [
@@ -705,7 +705,7 @@ fn ca_dependent_modes_preserve_the_effective_certificate_policy() {
 #[test]
 fn declared_ca_cannot_be_combined_with_a_trust_bypass() {
     let home = tempfile::tempdir().unwrap();
-    let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_core::builtin_roster()));
+    let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
     let rows = preview_dbeaver(
         &ws,
         json!({
@@ -726,7 +726,7 @@ fn declared_ca_cannot_be_combined_with_a_trust_bypass() {
 #[test]
 fn raw_json_duplicate_tls_keys_are_compared_across_all_profile_layers() {
     let home = tempfile::tempdir().unwrap();
-    let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_core::builtin_roster()));
+    let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
     for (source, name, template) in [
         (
             ImportSource::Ads,
@@ -789,7 +789,7 @@ fn raw_json_duplicate_tls_keys_are_compared_across_all_profile_layers() {
 #[test]
 fn sql_server_source_tools_cannot_import_ca_files_or_trust_stores() {
     let home = tempfile::tempdir().unwrap();
-    let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_core::builtin_roster()));
+    let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
     for (source, file, text) in [
         (
             ImportSource::Ads,
@@ -833,7 +833,7 @@ fn sql_server_source_tools_cannot_import_ca_files_or_trust_stores() {
 #[test]
 fn the_review_distinguishes_a_missing_source_mode_from_an_omitted_policy() {
     let home = tempfile::tempdir().unwrap();
-    let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_core::builtin_roster()));
+    let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
     let rows = preview_file(
         &ws,
         ImportSource::Datagrip,
@@ -870,7 +870,7 @@ fn mode_ca_applicability_matches_the_saved_row_and_connector() {
     use crate::connection::native_tls_uses_configured_ca;
 
     let home = tempfile::tempdir().unwrap();
-    let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_core::builtin_roster()));
+    let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
     let ca = concat!(env!("CARGO_MANIFEST_DIR"), "/../authentication/culprit-auth-aws/certs/rds-global-bundle.pem");
     let pg_modes = &[
         ("disable", "disable", false),
@@ -942,7 +942,7 @@ fn mode_ca_applicability_matches_the_saved_row_and_connector() {
             assert_eq!(native_tls_uses_configured_ca(&stored.spec()), carried, "{driver} {source_mode}");
         }
     }
-    assert!(ws.roster().require(&Engine::Sqlite).unwrap().spec().connection_security().is_none());
+    assert!(ws.roster().require(&culprit_core::engine_ids::SQLITE).unwrap().spec().connection_security().is_none());
 }
 
 #[test]
@@ -962,7 +962,7 @@ fn absolute_test_ca(name: &str) -> String {
 
 fn asserted_import_ca_policy(case: &str, omitted_ca: &str) {
     let home = tempfile::tempdir().unwrap();
-    let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_core::builtin_roster()));
+    let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
     let absolute =
         concat!(env!("CARGO_MANIFEST_DIR"), "/../authentication/culprit-auth-aws/certs/rds-global-bundle.pem");
     for (scheme, driver, key, mode, ca_key, exclusive) in [
@@ -1003,7 +1003,7 @@ fn asserted_import_ca_policy(case: &str, omitted_ca: &str) {
 #[test]
 fn raw_mode_spellings_do_not_widen_import_aliases() {
     let home = tempfile::tempdir().unwrap();
-    let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_core::builtin_roster()));
+    let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
     let rows = preview_file(
         &ws,
         ImportSource::Datagrip,

@@ -1,7 +1,8 @@
 use super::*;
 use crate::{NewConnection, ProviderConstructionPolicy, ProviderRegistration, Workspace};
+use culprit_core::AuthKind;
 use culprit_core::Secret;
-use culprit_core::{AuthKind, Engine};
+use culprit_core::engine_ids;
 use std::sync::{
     Mutex,
     atomic::{AtomicUsize, Ordering},
@@ -34,12 +35,12 @@ impl SecretStore for UntouchedSecrets {
 async fn an_unregistered_method_refuses_before_secret_or_adapter_work() {
     let registry = AuthenticationRegistry::default();
     for auth in [AuthKind::Entra, AuthKind::AwsIam] {
-        let spec = ConnectionSpec { engine: Some(Engine::Postgres), auth, ..Default::default() };
+        let spec = ConnectionSpec { engine: Some(engine_ids::POSTGRES), auth, ..Default::default() };
         let error = registry
             .credential(
                 culprit_core::ResolvedConnection::open(
                     &spec,
-                    crate::fixture_admission::fixture_engine(spec.engine.unwrap()),
+                    crate::fixture_admission::fixture_engine(spec.engine.as_ref().unwrap()),
                 )
                 .unwrap(),
                 &UntouchedSecrets,
@@ -62,26 +63,27 @@ fn fixture(auth: AuthKind, certificate: Option<&str>) -> Fixture {
     let observed = factories.clone();
     let selected_certificate = Arc::new(Mutex::new(None));
     let captured_certificate = selected_certificate.clone();
-    let workspace = Workspace::open_in(directory.path(), std::sync::Arc::new(culprit_core::builtin_roster()))
-        .with_secrets(Arc::new(UntouchedSecrets))
-        .with_provider(
-            Engine::Postgres,
-            ProviderRegistration::new(
-                Arc::new(move |spec, _| {
-                    observed.fetch_add(1, Ordering::SeqCst);
-                    *captured_certificate.lock().unwrap() = spec.option("sslrootcert").map(str::to_string);
-                    Err(Error::internal("owned provider boundary"))
-                }),
-                ProviderConstructionPolicy::DeferredNativeWork,
-                vec![],
-            )
-            .unwrap(),
-        );
+    let workspace =
+        Workspace::open_in(directory.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
+            .with_secrets(Arc::new(UntouchedSecrets))
+            .with_provider(
+                engine_ids::POSTGRES,
+                ProviderRegistration::new(
+                    Arc::new(move |spec, _| {
+                        observed.fetch_add(1, Ordering::SeqCst);
+                        *captured_certificate.lock().unwrap() = spec.option("sslrootcert").map(str::to_string);
+                        Err(Error::internal("owned provider boundary"))
+                    }),
+                    ProviderConstructionPolicy::DeferredNativeWork,
+                    vec![],
+                )
+                .unwrap(),
+            );
     workspace
         .add_connection(NewConnection {
             name: "fixture".into(),
             input: "postgres://app@fixture.abc.eu-central-1.rds.amazonaws.com/sample".into(),
-            engine: Some(Engine::Postgres),
+            engine: Some(engine_ids::POSTGRES),
             auth: Some(auth),
             ..Default::default()
         })

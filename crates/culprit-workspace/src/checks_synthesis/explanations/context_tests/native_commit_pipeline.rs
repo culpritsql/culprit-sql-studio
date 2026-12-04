@@ -220,7 +220,7 @@ async fn evaluate_arm(
     let query_gen = "2026-01-01T00:00:02Z";
     let mut actor = test_support::activity_observation(DefinitionPayload::sql_with_grammar(
         "INSERT INTO events(id, payload) VALUES (1, 'redacted')",
-        crate::fixture_admission::fixture_engine(Engine::Postgres).grammar(),
+        crate::fixture_admission::fixture_engine(culprit_core::engine_ids::POSTGRES).grammar(),
     ));
     actor.key = ActivityKey {
         session: NativeActivityIdentity { id: pid.into(), generation: backend_gen.into() },
@@ -291,7 +291,7 @@ async fn evaluate_arm(
     let gold = ChecksSynthesizer::new_in(
         Arc::new(culprit_checks::Pipeline::builtin()),
         "native-commit-pipeline-1",
-        std::sync::Arc::new(culprit_core::builtin_roster()),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
     )
     .unwrap()
     .analyze_originals(

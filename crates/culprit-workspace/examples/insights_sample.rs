@@ -12,7 +12,7 @@ fn generate() -> Result<(), Box<dyn std::error::Error>> {
         std::fs::read_dir(&fixtures)?.map(|entry| entry.map(|entry| entry.path())).collect::<Result<Vec<_>, _>>()?;
     paths.retain(|path| path.file_name().is_some_and(|name| name.to_string_lossy().ends_with(".report.json")));
     paths.sort();
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let plans = culprit_plans::admission::PlanRoster::new(&roster, &[]);
     let mut insights = BTreeMap::new();
     for path in paths {

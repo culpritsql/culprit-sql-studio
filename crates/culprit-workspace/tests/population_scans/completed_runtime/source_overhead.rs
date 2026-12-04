@@ -96,7 +96,7 @@ async fn sealed_success_and_failure_history_attach_after_shutdown_and_reread_off
             assert!(!contents.contains(&expected.summary.capture.observation_id));
         }
         let roster = workspace.roster();
-        let owner = roster.require(&Engine::Mssql).unwrap();
+        let owner = roster.require(&culprit_core::engine_ids::MSSQL).unwrap();
         let shared = culprit_core::redact::redact_snapshot_in(
             &culprit_core::ResolvedSnapshot::open(&reopened.snapshot, roster, owner).unwrap(),
         )

@@ -3,7 +3,7 @@
 
 use culprit_core::Secret;
 use culprit_core::{
-    AuthKind, ConnectionSecurity, ConnectionSecurityInfo, Engine, Environment, Error, Result, SshConfig, t,
+    AuthKind, ConnectionSecurity, ConnectionSecurityInfo, EngineId, Environment, Error, Result, SshConfig, t,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -14,7 +14,7 @@ use crate::{AgentAccess, ReportSummary};
 #[ts(export)]
 pub struct ConnectionInfo {
     pub name: String,
-    pub engine: Engine,
+    pub engine: EngineId,
     pub environment: Environment,
     pub host: String,
     pub port: Option<u16>,
@@ -116,7 +116,7 @@ pub struct NewConnection {
     #[ts(as = "String")]
     pub input: Secret,
     pub environment: Environment,
-    pub engine: Option<Engine>,
+    pub engine: Option<EngineId>,
     pub database: Option<String>,
     pub user: Option<String>,
     #[ts(as = "Option<String>")]
@@ -143,7 +143,7 @@ pub fn database_file_input(path: &std::path::Path) -> String {
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
 pub struct ParsedConnection {
-    pub engine: Option<Engine>,
+    pub engine: Option<EngineId>,
     pub host: String,
     pub port: Option<u16>,
     pub database: Option<String>,

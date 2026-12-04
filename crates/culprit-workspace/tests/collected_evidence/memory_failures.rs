@@ -1,7 +1,6 @@
 use super::fixture::Fixture;
-use culprit_core::{
-    Engine, Snapshot, SourceOutcome, SourceState, operations::MemoryFailureSnapshot, source_id, telemetry::*,
-};
+use culprit_core::engine_ids;
+use culprit_core::{Snapshot, SourceOutcome, SourceState, operations::MemoryFailureSnapshot, source_id, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::test_support::{self, memory_failure_evidence};
 use culprit_workspace::collected_resources;
@@ -56,7 +55,7 @@ async fn authenticated_memory_failures_reuse_scan_explanations_without_inventing
     let (source, records) = memory_failure_evidence();
     let mut expected = {
         let snapshot = scan(&source, &records);
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     }
@@ -196,7 +195,7 @@ async fn custom_source_identity_keeps_authenticated_native_coverage_without_an_e
     }
     let mut expected = {
         let snapshot = scan(&source, &records);
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     }
@@ -218,7 +217,8 @@ async fn other_subjects_and_datasets_cannot_acquire_native_memory_failure_semant
         match shape {
             "database" => {
                 source.target =
-                    culprit_core::DatabaseIdentity::server(Engine::Mssql, "db", "fixture.invalid", 1433, None).into()
+                    culprit_core::DatabaseIdentity::server(engine_ids::MSSQL, "db", "fixture.invalid", 1433, None)
+                        .into()
             }
             "node" => {
                 let CollectionTarget::Shared(resource) = &mut source.target else { panic!() };
@@ -226,7 +226,7 @@ async fn other_subjects_and_datasets_cannot_acquire_native_memory_failure_semant
             }
             "other-native-engine" => {
                 let CollectionTarget::Shared(resource) = &mut source.target else { panic!() };
-                resource.engine = Engine::Postgres;
+                resource.engine = engine_ids::POSTGRES;
             }
             "other-dataset" => {
                 let snapshot = native(&mut source);
@@ -260,14 +260,17 @@ fn a_settings_header_cannot_drop_the_original_memory_failure_rows() {
     assert!(!records.is_empty());
     native(&mut source).dataset = SnapshotDataset::Settings;
     let schema = digest(b"memory-failure-stream-refusal");
-    for roster in [culprit_core::Roster::new([Engine::Mssql]).unwrap(), culprit_core::builtin_roster()] {
+    for roster in [
+        culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap(),
+        culprit_portable_roster::builtin_roster(),
+    ] {
         let refusal = test_support::Recovery::try_capture_in(
             "fixture:offline-analysis",
             &schema,
             source.clone(),
             records.clone(),
             100_000,
-            roster.require(&Engine::Mssql).unwrap(),
+            roster.require(&engine_ids::MSSQL).unwrap(),
         )
         .err()
         .expect("the original operational rows cannot be archived as settings");

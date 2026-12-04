@@ -9,10 +9,10 @@ fn snapshot(source: &CollectionDescription, records: &[TelemetryRecord]) -> Snap
     let SourceObservation::Snapshot { snapshot: native, header: None, scope: None } = &source.observation else {
         panic!()
     };
-    let json = match resource.engine {
-        culprit_core::Engine::Mysql => include_str!("../../../../fixtures/mysql-demo.report.json"),
-        culprit_core::Engine::Postgres => include_str!("../../../../fixtures/pg-demo.report.json"),
-        culprit_core::Engine::Mssql => include_str!("../../../../fixtures/mssql-demo.report.json"),
+    let json = match resource.engine.as_str() {
+        "mysql" => include_str!("../../../../fixtures/mysql-demo.report.json"),
+        "postgres" => include_str!("../../../../fixtures/pg-demo.report.json"),
+        "mssql" => include_str!("../../../../fixtures/mssql-demo.report.json"),
         _ => panic!("native fixture engine"),
     };
     let mut snapshot = serde_json::from_str::<culprit_core::Report>(json).unwrap().snapshot;
@@ -24,7 +24,7 @@ fn snapshot(source: &CollectionDescription, records: &[TelemetryRecord]) -> Snap
         })
         .collect();
     let fact = culprit_core::facts::EngineFact::native_failures_from_observations(
-        resource.engine,
+        resource.engine.clone(),
         native.sources[0].source.clone(),
         native.observed_from.clone(),
         native.observed_until.clone(),
@@ -47,7 +47,8 @@ async fn shared_native_errors_reuse_scan_diagnoses_without_provider_credentials_
     for (source, records) in native_failure_evidence_cases() {
         let mut expected = {
             let snapshot = snapshot(&source, &records);
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster =
+                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         }

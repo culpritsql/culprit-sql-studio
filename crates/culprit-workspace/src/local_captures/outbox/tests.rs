@@ -95,7 +95,7 @@ async fn only_an_exact_original_definition_binding_may_provide_a_bounded_redacte
                     "private-literal-canary",
                     vec!["column_name"; 100].join(",")
                 ),
-                crate::fixture_admission::fixture_engine(culprit_core::Engine::Mssql).grammar(),
+                crate::fixture_admission::fixture_engine(culprit_core::engine_ids::MSSQL).grammar(),
             );
         }
     }
@@ -251,7 +251,7 @@ async fn scoped_capture_refuses_replaced_edited_and_unbound_routes_before_projec
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     let home = tempfile::tempdir().unwrap();
-    let workspace = crate::Workspace::open_in(home.path(), Arc::new(culprit_core::builtin_roster()));
+    let workspace = crate::Workspace::open_in(home.path(), Arc::new(culprit_portable_roster::builtin_roster()));
     let connection = "local-evidence";
     let draft =
         |input: &str| crate::NewConnection { name: connection.into(), input: input.into(), ..Default::default() };
@@ -336,7 +336,7 @@ async fn scoped_capture_refuses_replaced_edited_and_unbound_routes_before_projec
 async fn issued_capture_lookup_cannot_use_another_rows_observation_even_while_reads_wait() {
     use culprit_collector::analytical::test_support::SourceAcquisitionCase;
     let home = tempfile::tempdir().unwrap();
-    let workspace = crate::Workspace::open_in(home.path(), Arc::new(culprit_core::builtin_roster()));
+    let workspace = crate::Workspace::open_in(home.path(), Arc::new(culprit_portable_roster::builtin_roster()));
     for name in ["first", "second"] {
         workspace
             .add_connection_in(crate::NewConnection {
@@ -395,7 +395,7 @@ async fn issued_capture_lookup_cannot_use_another_rows_observation_even_while_re
 async fn reassigned_journal_does_not_make_another_rows_sealed_capture_wait_for_a_reader() {
     use culprit_collector::analytical::test_support::SourceAcquisitionCase;
     let home = tempfile::tempdir().unwrap();
-    let workspace = crate::Workspace::open_in(home.path(), Arc::new(culprit_core::builtin_roster()));
+    let workspace = crate::Workspace::open_in(home.path(), Arc::new(culprit_portable_roster::builtin_roster()));
     for name in ["original", "substitute"] {
         workspace
             .add_connection_in(crate::NewConnection {
@@ -445,7 +445,7 @@ async fn reassigned_journal_does_not_make_another_rows_sealed_capture_wait_for_a
 async fn an_observed_revocation_survives_restoring_the_capture_owners_files() {
     use culprit_collector::analytical::test_support::SourceAcquisitionCase;
     let home = tempfile::tempdir().unwrap();
-    let workspace = crate::Workspace::open_in(home.path(), Arc::new(culprit_core::builtin_roster()));
+    let workspace = crate::Workspace::open_in(home.path(), Arc::new(culprit_portable_roster::builtin_roster()));
     let name = "capture-owner";
     workspace
         .add_connection_in(crate::NewConnection {

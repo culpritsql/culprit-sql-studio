@@ -13,7 +13,7 @@ fn automatic() -> AutomaticSynthesis {
             ChecksSynthesizer::new_in(
                 Arc::new(culprit_checks::Pipeline::builtin()),
                 "automatic-resource-context-1",
-                std::sync::Arc::new(culprit_core::builtin_roster()),
+                std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
             )
             .unwrap(),
         ),

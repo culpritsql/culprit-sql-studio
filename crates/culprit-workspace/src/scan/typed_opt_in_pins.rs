@@ -1,6 +1,6 @@
 use super::record_unreported_optional_sources_in;
 use culprit_core::telemetry::{NativeReadContext, RequestMemorySnapshot, SourcePartition};
-use culprit_core::{DatabaseIdentity, Engine, Snapshot, SnapshotOptions, SourceState, source_id};
+use culprit_core::{DatabaseIdentity, Snapshot, SnapshotOptions, SourceState, source_id};
 
 #[test]
 fn scan_backstop_uses_typed_request_memory_when_the_provider_has_no_source_outcome() {
@@ -8,8 +8,14 @@ fn scan_backstop_uses_typed_request_memory_when_the_provider_has_no_source_outco
     let clock = "2026-01-01T00:00:00Z";
     let read = RequestMemorySnapshot {
         context: NativeReadContext {
-            target: DatabaseIdentity::server(Engine::Mssql, &snapshot.server.database, "fixture.invalid", 1433, None)
-                .into(),
+            target: DatabaseIdentity::server(
+                culprit_core::engine_ids::MSSQL,
+                &snapshot.server.database,
+                "fixture.invalid",
+                1433,
+                None,
+            )
+            .into(),
             partition: SourcePartition::InstanceLocal { member: None, epoch: None },
             observed_from: clock.into(),
             observed_until: clock.into(),
@@ -24,7 +30,7 @@ fn scan_backstop_uses_typed_request_memory_when_the_provider_has_no_source_outco
     snapshot.sources.clear();
     let note_count = snapshot.notes.len();
     let request = SnapshotOptions { collect_request_memory: true, ..Default::default() };
-    let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
     let owner = roster.require(&snapshot.server.engine).unwrap();
 
     record_unreported_optional_sources_in(&mut snapshot, &request, owner);

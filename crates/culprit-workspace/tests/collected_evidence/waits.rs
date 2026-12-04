@@ -35,7 +35,7 @@ fn history() -> (CollectionDescription, Vec<TelemetryRecord>) {
     let TelemetryRecord::QueryDefinition(query) = &mut records[0] else { panic!() };
     query.sql = {
         let id = source.target.engine();
-        let roster = culprit_core::Roster::new([id]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&id)).unwrap();
         let owner = roster.require(&id).unwrap();
         DefinitionPayload::sql_with_grammar("SELECT * FROM dbo.Orders WHERE CustomerId=@id", owner.grammar())
     };
@@ -161,7 +161,7 @@ async fn authenticated_dictionary_projects_every_class_and_keeps_native_names_an
 async fn dictionary_disposition_is_authoritative_over_engine_source_native_id_and_display_name() {
     let (mut source, mut records) = history();
     let CollectionTarget::Database(database) = &mut source.target else { panic!() };
-    database.engine = culprit_core::Engine::Postgres;
+    database.engine = culprit_core::engine_ids::POSTGRES;
     source.source = "arbitrary-native-query-history".into();
     dictionary(&mut source).categories = [(
         "3".into(),

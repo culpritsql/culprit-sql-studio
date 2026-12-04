@@ -81,7 +81,7 @@ fn report_display_omits_absent_configuration_and_preserves_the_present_exact_rep
     snapshot.pressure.get_or_insert_with(Default::default).configured_log_rates = None;
     let absent = {
         let snapshot = snapshot.clone();
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
@@ -96,7 +96,7 @@ fn report_display_omits_absent_configuration_and_preserves_the_present_exact_rep
 
     snapshot.pressure.as_mut().unwrap().configured_log_rates = Some(Box::new(read));
     let present = {
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };

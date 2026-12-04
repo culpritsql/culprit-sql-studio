@@ -96,7 +96,8 @@ mod tests {
     #[test]
     fn denied_agent_row_never_touches_qualification_revision() {
         let home = tempfile::tempdir().unwrap();
-        let workspace = crate::Workspace::open_in(home.path(), std::sync::Arc::new(culprit_core::builtin_roster()));
+        let workspace =
+            crate::Workspace::open_in(home.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
         workspace
             .add_connection(crate::NewConnection {
                 name: "shop".into(),
@@ -124,7 +125,8 @@ mod tests {
         use std::sync::Arc;
 
         let home = tempfile::tempdir().unwrap();
-        let workspace = Arc::new(crate::Workspace::open_in(home.path(), Arc::new(culprit_core::builtin_roster())));
+        let workspace =
+            Arc::new(crate::Workspace::open_in(home.path(), Arc::new(culprit_portable_roster::builtin_roster())));
         workspace
             .add_connection(crate::NewConnection {
                 name: "shop".into(),

@@ -1,12 +1,10 @@
 //! Native allocation codes survive the real application-log parser and existing pure diagnosis pipeline.
-use culprit_core::{
-    Actionability, Capability, Engine, Report, Severity, Snapshot, SourceOutcome, SourceState, source_id,
-};
+use culprit_core::{Actionability, Capability, Report, Severity, Snapshot, SourceOutcome, SourceState, source_id};
 use serde_json::{Value, json};
 
 fn analyze_log(code: Value) -> Report {
-    let roster = culprit_core::Roster::new([Engine::Sqlite]).unwrap();
-    let owner = roster.require(&Engine::Sqlite).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap();
+    let owner = roster.require(&culprit_core::engine_ids::SQLITE).unwrap();
     let lines = [
         json!({
             "sql": "SELECT value FROM items WHERE id = ?",

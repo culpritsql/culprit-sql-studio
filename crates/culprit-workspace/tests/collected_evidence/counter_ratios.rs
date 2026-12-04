@@ -50,7 +50,8 @@ async fn captured_counter_ratios_reuse_the_scan_view_and_preserve_original_exact
             scan.sources.push(outcome);
             let report = {
                 let snapshot = scan;
-                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let roster =
+                    culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
                 culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
             }

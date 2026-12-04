@@ -1,6 +1,7 @@
 use super::*;
+use culprit_core::engine_ids;
 use culprit_core::{
-    BaselinePurpose, CompilationComparisonIssue, Engine, Roster, Snapshot, SourceOutcome, SourceState,
+    BaselinePurpose, CompilationComparisonIssue, Roster, Snapshot, SourceOutcome, SourceState,
     telemetry::{CompilationSnapshot, NativeIdentity, NativeReadContext, TelemetryRecord},
 };
 use culprit_evidence::analytical::test_support::compilation_interval_evidence;
@@ -41,7 +42,7 @@ fn snapshot(point: usize) -> Snapshot {
 }
 
 fn comparison(snapshot: Snapshot, roster: &Roster) -> culprit_core::CompilationComparisonReport {
-    let owner = roster.require(&Engine::Mssql).unwrap();
+    let owner = roster.require(&engine_ids::MSSQL).unwrap();
     culprit_checks::analyze_admitted(snapshot, &[], roster, owner)
         .unwrap()
         .operational
@@ -53,12 +54,12 @@ fn comparison(snapshot: Snapshot, roster: &Roster) -> culprit_core::CompilationC
 
 #[test]
 fn history_uses_one_original_default_read_without_summing_runtime_population_copies() {
-    let roster = Roster::new([Engine::Mssql]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
     let directory = tempfile::tempdir().unwrap();
     let previous = snapshot(0);
     save(
         directory.path(),
-        &culprit_checks::analyze_admitted(previous.clone(), &[], &roster, roster.require(&Engine::Mssql).unwrap())
+        &culprit_checks::analyze_admitted(previous.clone(), &[], &roster, roster.require(&engine_ids::MSSQL).unwrap())
             .unwrap(),
     )
     .unwrap();
@@ -68,7 +69,7 @@ fn history_uses_one_original_default_read_without_summing_runtime_population_cop
     selected.options.as_mut().unwrap().workload_population = Some(NativeIdentity::new("native-runtime-group"));
     save(
         directory.path(),
-        &culprit_checks::analyze_admitted(selected.clone(), &[], &roster, roster.require(&Engine::Mssql).unwrap())
+        &culprit_checks::analyze_admitted(selected.clone(), &[], &roster, roster.require(&engine_ids::MSSQL).unwrap())
             .unwrap(),
     )
     .unwrap();
@@ -94,7 +95,7 @@ fn history_uses_one_original_default_read_without_summing_runtime_population_cop
 
 #[test]
 fn a_compact_scan_time_baseline_and_its_provenance_survive_report_pruning() {
-    let roster = Roster::new([Engine::Mssql]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
     let directory = tempfile::tempdir().unwrap();
     let previous = snapshot(0);
     let mut current = snapshot(1);
@@ -102,7 +103,7 @@ fn a_compact_scan_time_baseline_and_its_provenance_survive_report_pruning() {
     let expected = current.compilations_before.clone().unwrap();
     save(
         directory.path(),
-        &culprit_checks::analyze_admitted(current.clone(), &[], &roster, roster.require(&Engine::Mssql).unwrap())
+        &culprit_checks::analyze_admitted(current.clone(), &[], &roster, roster.require(&engine_ids::MSSQL).unwrap())
             .unwrap(),
     )
     .unwrap();
@@ -118,7 +119,7 @@ fn a_compact_scan_time_baseline_and_its_provenance_survive_report_pruning() {
 
 #[test]
 fn original_namespace_changes_stay_explicit_and_do_not_fall_back_to_endpoint_or_older_counts() {
-    let roster = Roster::new([Engine::Mssql]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
     let directory = tempfile::tempdir().unwrap();
     let mut previous = snapshot(0);
     let mut context = culprit_core::facts::mssql::query_compilation(&previous).unwrap().context.clone().unwrap();
@@ -146,7 +147,7 @@ fn a_foreign_source_attached_to_another_snapshot_is_not_a_baseline_candidate() {
 
 #[test]
 fn scan_locator_order_preserves_subsecond_precision_without_supplying_native_counter_time() {
-    let roster = Roster::new([Engine::Mssql]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
     let directory = tempfile::tempdir().unwrap();
     let mut before = snapshot(0);
     let mut after = snapshot(1);
@@ -162,14 +163,14 @@ fn scan_locator_order_preserves_subsecond_precision_without_supplying_native_cou
 
 #[test]
 fn scoped_replay_admits_the_original_compilation_neighbor_before_using_it() {
-    use culprit_core::{Engine, Roster};
+    use culprit_core::Roster;
     use culprit_evidence::analytical::test_support::{ReadableSecondaryCase, readable_secondary_evidence};
 
     let directory = tempfile::tempdir().unwrap();
     let previous = snapshot(0);
     let current = snapshot(1);
     let path = directory.path().join(format!("{}.json", current.id));
-    let roster = Roster::new([Engine::Mssql]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
 
     save(directory.path(), &crate::fixture_admission::analyze_fixture(current)).unwrap();
     let mut previous_report = crate::fixture_admission::analyze_fixture(previous.clone());
@@ -181,10 +182,10 @@ fn scoped_replay_admits_the_original_compilation_neighbor_before_using_it() {
     let (_, mut native) = readable_secondary_evidence(ReadableSecondaryCase::PostgresRelation);
     let TelemetryRecord::Operational(foreign) = native.remove(0) else { panic!("native observation") };
     previous_report.snapshot.observations.push(foreign);
-    assert!(culprit_core::builtin_roster().admit_value(&previous_report.snapshot).is_ok());
+    assert!(culprit_portable_roster::builtin_roster().admit_value(&previous_report.snapshot).is_ok());
     assert!(roster.admit_value(&previous_report.snapshot).is_err());
     save(directory.path(), &previous_report).unwrap();
-    let full = crate::reading::open_in(&path, &culprit_core::builtin_roster()).unwrap();
+    let full = crate::reading::open_in(&path, &culprit_portable_roster::builtin_roster()).unwrap();
     assert_eq!(full.snapshot.compilations_before.as_ref(), Some(baseline));
     let narrow = crate::reading::open_in(&path, &roster).unwrap();
     assert!(narrow.snapshot.compilations_before.is_none());

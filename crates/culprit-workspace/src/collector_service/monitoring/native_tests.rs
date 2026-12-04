@@ -2,7 +2,7 @@
 use super::*;
 use crate::{NewConnection, secrets::Memory};
 use culprit_collector::{fleet::FleetJournal, outbox::DiagnosticInput};
-use culprit_core::{AuthKind, Engine, Environment};
+use culprit_core::{AuthKind, Environment};
 use culprit_postgres_provider::native_test_support::{self as owned, AutomaticCase, MaintenanceFixture, case};
 use std::{future::Future, pin::Pin, sync::Arc, time::Duration};
 
@@ -79,8 +79,9 @@ fn configured_workspace(
     target.connection = connection.into();
     target.admission_group = "owned-native-instance".into();
     target.schedules.clear();
-    let workspace = Workspace::open_in(&config.workspace, std::sync::Arc::new(culprit_core::builtin_roster()))
-        .with_secrets(Arc::new(Memory::default()));
+    let workspace =
+        Workspace::open_in(&config.workspace, std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
+            .with_secrets(Arc::new(Memory::default()));
     workspace
         .add_connection(NewConnection {
             name: connection.into(),
@@ -89,7 +90,7 @@ fn configured_workspace(
                 source.port.unwrap(),
                 source.database.as_ref().unwrap()
             ),
-            engine: Some(Engine::Postgres),
+            engine: Some(culprit_core::engine_ids::POSTGRES),
             environment: Environment::Local,
             auth: Some(AuthKind::Password),
             password_env: Some(password_env.into()),

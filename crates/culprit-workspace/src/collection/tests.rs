@@ -1,6 +1,6 @@
 use super::*;
 use culprit_core::telemetry::MssqlDataset;
-use culprit_core::{Engine, ErrorCode, ErrorDetail, ObservedWaitResource, WaitResourceKind, telemetry::*};
+use culprit_core::{ErrorCode, ErrorDetail, ObservedWaitResource, WaitResourceKind, telemetry::*};
 use culprit_evidence::analytical::test_support::activity_evidence_cases;
 use culprit_evidence::analytical::test_support::activity_observation;
 use culprit_read::{FrozenObservation, FrozenSource, ObservationReader, admission::SourceGate};
@@ -75,7 +75,7 @@ async fn retained_parent_for_route(
     }
     let mut observation = activity_observation(DefinitionPayload::sql_with_grammar(
         "SELECT payload FROM dbo.orders WHERE tenant_id=9264",
-        crate::fixture_admission::fixture_engine(Engine::Mssql).grammar(),
+        crate::fixture_admission::fixture_engine(culprit_core::engine_ids::MSSQL).grammar(),
     ));
     let resource = ObservedWaitResource { kind: WaitResourceKind::MemoryPage, native: NativeIdentity::new("7:1:4144") };
     observation.wait = Some(ActivityWait {
@@ -176,7 +176,7 @@ fn assert_no_workspace_work(workspace: &Workspace, directory: &Path) {
 async fn forged_original_clock_or_receipt_fails_after_owner_admission_and_before_native_work() {
     let root = tempfile::tempdir().unwrap();
     let workspace_path = root.path().join("workspace");
-    let workspace = Workspace::open_in(&workspace_path, std::sync::Arc::new(culprit_core::builtin_roster()));
+    let workspace = Workspace::open_in(&workspace_path, std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
     let route = fixture_collection_route(&workspace);
     let binding =
         culprit_collector::outbox::CaptureRoute { id: &route.stored.id, generation: &route.stored.generation };
@@ -224,7 +224,7 @@ async fn an_authenticated_focus_reaches_route_validation_before_admission_or_res
     let root = tempfile::tempdir().unwrap();
     let (mut outbox, focus, native_calls) = retained_parent(&root.path().join("outbox")).await;
     let workspace_path = root.path().join("workspace");
-    let workspace = Workspace::open_in(&workspace_path, std::sync::Arc::new(culprit_core::builtin_roster()));
+    let workspace = Workspace::open_in(&workspace_path, std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
     let error = workspace
         .collect_into_outbox("missing-route", request(focus), &mut outbox, &CollectionCancellation::default())
         .await
@@ -241,7 +241,7 @@ async fn collect_once_refuses_focused_work_without_an_immutable_parent_resolver(
     let root = tempfile::tempdir().unwrap();
     let (_, focus, native_calls) = retained_parent(&root.path().join("outbox")).await;
     let workspace_path = root.path().join("workspace");
-    let workspace = Workspace::open_in(&workspace_path, std::sync::Arc::new(culprit_core::builtin_roster()));
+    let workspace = Workspace::open_in(&workspace_path, std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
     let output = root.path().join("focused-output");
     let error = workspace
         .collect_once("missing-route", request(focus), &output, &CollectionCancellation::default())

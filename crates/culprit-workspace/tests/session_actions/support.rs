@@ -1,5 +1,5 @@
 use culprit_core::{
-    DatabaseIdentity, Engine, LiveState, Session, SessionAction, SessionActionRequest, SessionActionRoute,
+    DatabaseIdentity, EngineId, LiveState, Session, SessionAction, SessionActionRequest, SessionActionRoute,
     SessionActionTarget,
     telemetry::{
         ActivityKey, CollectionTarget, NativeActivityIdentity, NativeIdentity, NativeReadContext,
@@ -8,8 +8,8 @@ use culprit_core::{
 };
 
 /// Structurally valid synthetic native facts; this fixture supplies no production identity or cost authority.
-pub(crate) fn target(engine: Engine, session: &str) -> SessionActionTarget {
-    let mut database = DatabaseIdentity::server(engine, "shop", "action.fixture.invalid", 5432, None);
+pub(crate) fn target(engine: EngineId, session: &str) -> SessionActionTarget {
+    let mut database = DatabaseIdentity::server(engine.clone(), "shop", "action.fixture.invalid", 5432, None);
     database.incarnation = Some("native-database-generation".into());
     SessionActionTarget {
         context: NativeReadContext {
@@ -39,8 +39,8 @@ pub(crate) fn target(engine: Engine, session: &str) -> SessionActionTarget {
     }
 }
 
-pub(crate) fn live(engine: Engine, id: &str) -> LiveState {
-    let target = target(engine, id);
+pub(crate) fn live(engine: EngineId, id: &str) -> LiveState {
+    let target = target(engine.clone(), id);
     let session = &target.activity.session;
     let displayed =
         crate::fixture_admission::fixture_engine(engine).spec().live_session_id(&session.id, &session.generation);
@@ -69,7 +69,7 @@ pub(crate) fn live(engine: Engine, id: &str) -> LiveState {
 pub(crate) fn unbound_request(connection: &str, action: SessionAction) -> SessionActionRequest {
     SessionActionRequest {
         route: SessionActionRoute { connection: connection.into(), revision: "0".repeat(64) },
-        target: target(Engine::Postgres, "42"),
+        target: target(culprit_core::engine_ids::POSTGRES, "42"),
         action,
     }
 }

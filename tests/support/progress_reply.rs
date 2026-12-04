@@ -1,6 +1,7 @@
 //! A local provider reply used by the desktop and MCP progress entry tests.
+use culprit_core::engine_ids;
 use culprit_core::{
-    AuthKind, Engine, ExplainMode, LiveState, Plan, Provider, QueryProgress, Result, ResultSet, ServerInfo, Snapshot,
+    AuthKind, EngineId, ExplainMode, LiveState, Plan, Provider, QueryProgress, Result, ResultSet, ServerInfo, Snapshot,
     SnapshotOptions,
     telemetry::{MssqlCurrentTypeSchema, MssqlCurrentTypeSchemaStatus},
 };
@@ -13,7 +14,7 @@ pub const SESSION: &str = "42";
 
 pub fn configure(workspace: Workspace, foreign_child: bool) -> Workspace {
     let at = "2026-01-01T12:00:01Z";
-    let mut reply = QueryProgress::unobserved(SESSION, Engine::Postgres, at.into());
+    let mut reply = QueryProgress::unobserved(SESSION, engine_ids::POSTGRES, at.into());
     let mut plan = PlanRoster::new(workspace.roster(), BUILTIN_PLAN_FORMATS)
         .parse(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#, None, |_, _| {})
         .unwrap();
@@ -29,7 +30,7 @@ pub fn configure(workspace: Workspace, foreign_child: bool) -> Workspace {
         Vec::new(),
     )
     .unwrap();
-    let workspace = workspace.with_provider(Engine::Postgres, registration);
+    let workspace = workspace.with_provider(engine_ids::POSTGRES, registration);
     workspace
         .add_connection(NewConnection {
             name: CONNECTION.into(),
@@ -45,8 +46,8 @@ struct ProgressReply(QueryProgress);
 
 #[async_trait::async_trait]
 impl Provider for ProgressReply {
-    fn engine(&self) -> Engine {
-        Engine::Postgres
+    fn engine(&self) -> EngineId {
+        engine_ids::POSTGRES
     }
     async fn probe(&self) -> Result<ServerInfo> {
         unreachable!("only progress is acquired")

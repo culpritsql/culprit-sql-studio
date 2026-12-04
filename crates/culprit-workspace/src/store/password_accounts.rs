@@ -143,7 +143,7 @@ impl PasswordAccounts {
 pub(super) fn destination(spec: &ConnectionSpec) -> Result<String> {
     serde_json::to_vec(&(
         "password-destination-v1",
-        spec.engine,
+        &spec.engine,
         &spec.host,
         spec.port,
         &spec.user,

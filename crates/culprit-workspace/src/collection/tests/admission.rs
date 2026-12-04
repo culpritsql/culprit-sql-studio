@@ -3,6 +3,7 @@ use crate::{NewConnection, ProviderRegistration};
 use culprit_auth::{DatabaseAuthentication, DatabaseCredential};
 use culprit_collector::{capture::CollectionAdmissionWindow, fleet::FleetSourceAdmission};
 use culprit_core::Secret;
+use culprit_core::engine_ids;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{
     AuthKind, ConnectionSpec, Environment, Error, ExplainMode, LiveState, Plan, Provider, ResultSet, ServerInfo,
@@ -13,7 +14,7 @@ use tokio::{sync::Notify, time::Instant};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct SavedRoute {
-    engine: Option<Engine>,
+    engine: Option<EngineId>,
     host: String,
     port: Option<u16>,
     database: Option<String>,
@@ -25,7 +26,7 @@ struct SavedRoute {
 impl From<&ConnectionSpec> for SavedRoute {
     fn from(spec: &ConnectionSpec) -> Self {
         Self {
-            engine: spec.engine,
+            engine: spec.engine.clone(),
             host: spec.host.clone(),
             port: spec.port,
             database: spec.database.clone(),
@@ -120,8 +121,8 @@ impl Provider for ProviderProbe {
     fn as_telemetry(&self) -> Option<&dyn culprit_core::TelemetryProvider> {
         Some(self)
     }
-    fn engine(&self) -> Engine {
-        Engine::Postgres
+    fn engine(&self) -> EngineId {
+        engine_ids::POSTGRES
     }
     async fn probe(&self) -> Result<ServerInfo> {
         Err(unused())
@@ -175,10 +176,10 @@ fn unused() -> Error {
 }
 fn configured(path: &Path, state: &Arc<Boundaries>) -> Workspace {
     let factories = state.clone();
-    let workspace = Workspace::open_in(path, std::sync::Arc::new(culprit_core::builtin_roster()))
+    let workspace = Workspace::open_in(path, std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
         .with_authentication_provider(Arc::new(Credentials(state.clone())))
         .with_provider(
-            Engine::Postgres,
+            engine_ids::POSTGRES,
             ProviderRegistration::new(
                 Arc::new(move |spec, _context| {
                     factories.factories.fetch_add(1, Ordering::SeqCst);
@@ -195,7 +196,7 @@ fn configured(path: &Path, state: &Arc<Boundaries>) -> Workspace {
         .add_connection(NewConnection {
             name: "pilot".into(),
             input: "host=fixture.postgres.database.azure.com port=5432 dbname=orders user=reader".into(),
-            engine: Some(Engine::Postgres),
+            engine: Some(engine_ids::POSTGRES),
             auth: Some(AuthKind::Entra),
             ..Default::default()
         })

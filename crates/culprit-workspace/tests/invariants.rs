@@ -2,12 +2,13 @@
 //! the rule itself (a finding on statements that stopped gives no SQL to create anything, a verify names a number a
 //! later scan can show, …). A new rule adds a test here that iterates over [`demo_reports`].
 
-use culprit_core::{CheckEngines, EngineAccess, Report, ResolvedSnapshot, Roster};
+use culprit_core::engine_ids;
+use culprit_core::{CheckEngines, EngineAccess, Report, ResolvedSnapshot};
 use culprit_workspace::resolve_report;
 
 /// Every demo fixture's report, by name, as `culprit_workspace::reading` opens it (the same files as the golden test).
 pub(crate) fn demo_reports() -> Vec<(String, Report)> {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     crate::golden::demo_files()
         .into_iter()
         .map(|(name, path)| {
@@ -120,7 +121,7 @@ fn browser_demo_outputs_match_current_analysis() {
     let waits = sample("waits.sample.json");
     let mut activity_seen = 0;
     let refresh = "refresh the browser demo with `python3 dev/refresh-demo.py`";
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let checks = culprit_checks::Pipeline::builtin();
     let infos: Vec<_> = checks.checks().iter().map(|check| check.info_in(CheckEngines::Admitted(&roster))).collect();
     assert_browser_json(&sample("checks.sample.json"), &serde_json::json!(infos), refresh);
@@ -214,7 +215,7 @@ fn no_stopped_finding_promises_a_fix_when_only_its_table_grows() {
             q.last_seen = Some((end - chrono::Duration::hours(48)).to_rfc3339());
             q.trend = None;
         }
-        let roster = Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         let report = culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap();
         for f in report.findings.iter().filter(|f| f.inactive) {
@@ -225,7 +226,8 @@ fn no_stopped_finding_promises_a_fix_when_only_its_table_grows() {
                 f.id,
                 f.verify
             );
-            let roster = Roster::new([report.snapshot.server.engine]).unwrap();
+            let roster =
+                culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
             let admitted = resolve_report(&report, &roster).unwrap();
             let code = culprit_workspace::agent_brief_in(&admitted, f).unwrap();
             assert!(
@@ -264,7 +266,8 @@ fn briefs_keep_lock_holders_as_the_fix_when_their_sql_only_logs_waits() {
             let mut diagnostic = f.clone();
             diagnostic.fix.as_mut().unwrap().sql =
                 Some("ALTER SYSTEM SET log_lock_waits = 'on';\nSELECT pg_reload_conf();".into());
-            let roster = Roster::new([report.snapshot.server.engine]).unwrap();
+            let roster =
+                culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
             let admitted = resolve_report(&report, &roster).unwrap();
             let brief = culprit_workspace::agent_brief_in(&admitted, &diagnostic).unwrap();
             let code = brief_section(&brief, "What to do in the codebase");
@@ -326,7 +329,8 @@ fn no_caveat_repeats_the_summary_or_the_fix() {
                 }
             }
             // The brief says the same: its caveats repeat nothing its other sections said.
-            let roster = Roster::new([report.snapshot.server.engine]).unwrap();
+            let roster =
+                culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
             let admitted = resolve_report(&report, &roster).unwrap();
             let brief = culprit_workspace::agent_brief_in(&admitted, f).unwrap();
             let said: std::collections::HashSet<String> = ["What's happening", "Suggested fix"]
@@ -370,7 +374,8 @@ fn an_event_session_is_one_session_created_once_and_stopped() {
                     assert_eq!(other, definition, "{name}: {first} and {} define {session} two ways", f.id);
                 }
             }
-            let roster = Roster::new([report.snapshot.server.engine]).unwrap();
+            let roster =
+                culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
             let admitted = resolve_report(&report, &roster).unwrap();
             let brief = culprit_workspace::agent_brief_in(&admitted, f).unwrap();
             if sql.contains("CREATE EVENT SESSION") {
@@ -397,7 +402,8 @@ fn this_index_is_said_only_beside_sql_that_creates_it() {
             }
         }
         // The index advisor says it the same way.
-        let roster = Roster::new([report.snapshot.server.engine]).unwrap();
+        let roster =
+            culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let admitted = resolve_report(&report, &roster).unwrap();
         for c in culprit_workspace::index_advice_in(&admitted).unwrap().candidates {
             if c.write_cost.as_deref().is_some_and(|w| w.contains("this index")) {
@@ -432,7 +438,8 @@ fn a_findings_share_counts_every_statement_it_lists() {
 fn briefs_point_at_tables_not_indexes_and_at_every_table_of_the_finding() {
     for (name, report) in demo_reports() {
         for f in &report.findings {
-            let roster = Roster::new([report.snapshot.server.engine]).unwrap();
+            let roster =
+                culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
             let admitted = resolve_report(&report, &roster).unwrap();
             let brief = culprit_workspace::agent_brief_in(&admitted, f).unwrap();
             let code = brief_section(&brief, "What to do in the codebase");
@@ -467,7 +474,7 @@ fn index_findings_list_and_verify_what_the_index_serves() {
                 assert!(!f.metrics.iter().any(|m| m.label == "Current plan"), "{name} {}", f.id);
             }
             // scan-heavy on MySQL: a statement that examines a sliver of the table a run reaches it through an index.
-            if f.check == "scan-heavy" && report.snapshot.server.engine == culprit_core::Engine::Mysql {
+            if f.check == "scan-heavy" && report.snapshot.server.engine == engine_ids::MYSQL {
                 let rows = report.snapshot.tables.iter().find(|t| t.qualified() == f.subject.name).and_then(|t| t.rows);
                 for q in f.queries.iter().filter_map(|r| workload.query(&r.id)) {
                     if let (Some(examined), Some(rows)) = (q.reads_per_execution(), rows) {
@@ -531,7 +538,8 @@ fn verify_of_statements_that_stopped_is_nothing_to_check() {
             .unwrap();
             assert!(!md.contains("culprit verify"), "{name} {}: {md}", f.id);
             // Said once: the brief's codebase section doesn't say it again.
-            let roster = Roster::new([report.snapshot.server.engine]).unwrap();
+            let roster =
+                culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
             let admitted = resolve_report(&report, &roster).unwrap();
             let brief = culprit_workspace::agent_brief_in(&admitted, f).unwrap();
             assert_eq!(brief.to_lowercase().matches("nothing to check").count(), 1, "{name} {}:\n{brief}", f.id);
@@ -636,7 +644,8 @@ fn verify_on_running_totals_compares_two_scans_with_what_they_show() {
 fn verify_running_totals_said_once_per_brief() {
     for (name, report) in demo_reports() {
         for f in &report.findings {
-            let roster = Roster::new([report.snapshot.server.engine]).unwrap();
+            let roster =
+                culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
             let admitted = resolve_report(&report, &roster).unwrap();
             let brief = culprit_workspace::agent_brief_in(&admitted, f).unwrap();
             let said: usize = RUNNING_TOTALS.iter().map(|s| brief.matches(s).count()).sum();
@@ -657,7 +666,7 @@ fn demo_reports_quiet_for(hours: f64) -> Vec<(String, Report)> {
         .map(|(name, path)| {
             let mut s = culprit_workspace::reports::load_snapshot(&path).unwrap_or_else(|e| panic!("{name}: {e:?}"));
             quiet_for(&mut s, hours);
-            let roster = Roster::new([s.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&s.server.engine)).unwrap();
             let owner = roster.require(&s.server.engine).unwrap();
             (name, culprit_checks::analyze_admitted(s, &[], &roster, owner).unwrap())
         })
@@ -821,7 +830,7 @@ fn a_floor_is_said_as_one_and_a_scan_named_when_it_is_compared_with() {
     }
     let mut snapshot = reports
         .iter()
-        .find(|(_, report)| report.snapshot.server.engine == culprit_core::Engine::Mysql)
+        .find(|(_, report)| report.snapshot.server.engine == engine_ids::MYSQL)
         .expect("MySQL demo")
         .1
         .snapshot
@@ -836,12 +845,12 @@ fn a_floor_is_said_as_one_and_a_scan_named_when_it_is_compared_with() {
     assert!(
         reports
             .iter()
-            .filter(|(_, report)| report.snapshot.server.engine == culprit_core::Engine::Mysql)
+            .filter(|(_, report)| report.snapshot.server.engine == engine_ids::MYSQL)
             .all(|(_, report)| report.findings.iter().all(|finding| finding.check != "deadlocks"))
     );
     for scope in [Some(culprit_core::MeasurementScope::Server), None, Some(culprit_core::MeasurementScope::Database)] {
         snapshot.deadlocks = Some(culprit_core::DeadlockReport { scope, recent_only: true, ..sample.clone() });
-        let roster = Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         let analyzed = culprit_checks::analyze_admitted(snapshot.clone(), &[], &roster, owner).unwrap();
         let deadlocks: Vec<_> = analyzed.findings.iter().filter(|finding| finding.check == "deadlocks").collect();
@@ -874,7 +883,7 @@ fn demo_reports_up_for(days: f64, digests_too: bool) -> Vec<(String, Report)> {
                 w.window_hours = w.window_hours.max(days * 24.0);
             }
             let label = if digests_too { "with its digests" } else { "its digests as they were" };
-            let roster = Roster::new([s.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&s.server.engine)).unwrap();
             let owner = roster.require(&s.server.engine).unwrap();
             Some((
                 format!("{name}, up {days} days, {label}"),
@@ -908,7 +917,8 @@ fn absence_on_counters_that_may_be_reset_waits_a_week_of_their_own() {
                 assert!(m.value * 24.0 <= w.window_hours + 1e-6, "{name} {}: counting for {} days", f.id, m.value);
             }
         }
-        let roster = Roster::new([report.snapshot.server.engine]).unwrap();
+        let roster =
+            culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let admitted = resolve_report(&report, &roster).unwrap();
         let advice = culprit_workspace::index_advice_in(&admitted).unwrap();
         assert!(
@@ -951,7 +961,7 @@ fn demo_reports_with_scans_stretched(factor: f64) -> Vec<(String, Report)> {
             }
             w.window_hours = w.window_hours.max(30.0 * 24.0);
             w.window_start = Some(iso_from_epoch(end - w.window_hours * 3600.0));
-            let roster = Roster::new([s.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&s.server.engine)).unwrap();
             let owner = roster.require(&s.server.engine).unwrap();
             Some((
                 format!("{name}, scans stretched"),
@@ -1031,7 +1041,7 @@ fn demo_reports_with_long_totals() -> Vec<(String, Report)> {
                 }
             }
             let label = format!("{name}, long totals");
-            let roster = Roster::new([s.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&s.server.engine)).unwrap();
             let owner = roster.require(&s.server.engine).unwrap();
             Some((label, culprit_checks::analyze_admitted(s, &[], &roster, owner).unwrap()))
         })
@@ -1119,7 +1129,7 @@ fn scans_rule_holds(name: &str, report: &Report) -> usize {
     use culprit_core::format;
     let Some(w) = report.snapshot.workload.as_ref() else { return 0 };
     let mut read = 0;
-    let roster = Roster::new([report.snapshot.server.engine]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
     let admitted = resolve_report(report, &roster).unwrap();
     for f in &report.findings {
         let brief = culprit_workspace::agent_brief_in(&admitted, f).unwrap();
@@ -1238,7 +1248,7 @@ fn demo_reports_in_a_burst(hours: f64) -> Vec<(String, Report)> {
         .map(|(name, path)| {
             let mut s = culprit_workspace::reports::load_snapshot(&path).unwrap_or_else(|e| panic!("{name}: {e:?}"));
             in_a_burst(&mut s, hours);
-            let roster = Roster::new([s.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&s.server.engine)).unwrap();
             let owner = roster.require(&s.server.engine).unwrap();
             (name, culprit_checks::analyze_admitted(s, &[], &roster, owner).unwrap())
         })
@@ -1283,7 +1293,7 @@ fn burst_said_as_it_came(name: &str, report: &Report, f: &culprit_core::Finding,
         assert!(!m.label.contains("per day") && !m.label.contains("a day"), "{name} {}: metric {}", f.id, m.label);
     }
     assert_eq!(f.impact.time_ms_per_day, None, "{name} {}: a burst's time spread over a day", f.id);
-    let roster = Roster::new([report.snapshot.server.engine]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
     let admitted = resolve_report(report, &roster).unwrap();
     let brief = culprit_workspace::agent_brief_in(&admitted, f).unwrap();
     for q in queries {
@@ -1387,7 +1397,8 @@ fn one_run_or_two_far_apart_are_said_as_what_they_took() {
     for (name, report) in demo_reports().into_iter().chain(demo_reports_in_a_burst(48.0)) {
         let Some(w) = report.snapshot.workload.as_ref() else { continue };
         for f in &report.findings {
-            let roster = Roster::new([report.snapshot.server.engine]).unwrap();
+            let roster =
+                culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
             let admitted = resolve_report(&report, &roster).unwrap();
             let brief = culprit_workspace::agent_brief_in(&admitted, f).unwrap();
             for q in f.queries.iter().filter_map(|r| w.query(&r.id)).filter(|q| q.few_runs().is_some()) {
@@ -1422,7 +1433,7 @@ fn demo_reports_without_index_requests() -> Vec<(String, Report)> {
         .map(|(name, report)| {
             let mut s = report.snapshot.clone();
             s.missing_indexes.clear();
-            let roster = Roster::new([s.server.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&s.server.engine)).unwrap();
             let owner = roster.require(&s.server.engine).unwrap();
             (format!("{name}, no index requests"), culprit_checks::analyze_admitted(s, &[], &roster, owner).unwrap())
         })
@@ -1498,7 +1509,7 @@ fn plan_rule_holds(name: &str, report: &Report) -> usize {
             }
         }
     }
-    let roster = Roster::new([report.snapshot.server.engine]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
     let admitted = resolve_report(report, &roster).unwrap();
     for f in &report.findings {
         let brief = culprit_workspace::agent_brief_in(&admitted, f).unwrap();
@@ -1602,7 +1613,8 @@ fn a_whole_table_read_is_said_only_where_it_can_matter() {
             }
         }
         for f in &report.findings {
-            let roster = Roster::new([report.snapshot.server.engine]).unwrap();
+            let roster =
+                culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
             let admitted = resolve_report(&report, &roster).unwrap();
             let brief = culprit_workspace::agent_brief_in(&admitted, f).unwrap();
             let md = culprit_workspace::export::finding_markdown_in(
@@ -1703,7 +1715,7 @@ fn a_saved_plan_read_again_knows_its_tables_sizes() {
     let mut seen = 0;
     for (name, report) in demo_reports() {
         let s = &report.snapshot;
-        if s.server.engine != culprit_core::Engine::Postgres {
+        if s.server.engine != engine_ids::POSTGRES {
             continue;
         }
         for plan in s.queries().iter().filter_map(|q| q.plan.as_ref()) {
@@ -1942,7 +1954,8 @@ fn stale_statistics_say_what_uses_them_and_count_changes() {
                     q.id
                 );
             }
-            let roster = Roster::new([report.snapshot.server.engine]).unwrap();
+            let roster =
+                culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
             let admitted = resolve_report(&report, &roster).unwrap();
             let brief = culprit_workspace::agent_brief_in(&admitted, f).unwrap();
             assert!(brief.contains("The fix's upkeep is optional"), "{name} {}: {brief}", f.id);
@@ -1958,7 +1971,7 @@ fn stale_statistics_say_what_uses_them_and_count_changes() {
 fn unstable_queries_read_the_waits_and_rank_recompile_by_its_cost() {
     let mut seen = 0;
     for (name, report) in demo_reports() {
-        let mssql = report.snapshot.server.engine == culprit_core::Engine::Mssql;
+        let mssql = report.snapshot.server.engine == engine_ids::MSSQL;
         for f in report.findings.iter().filter(|f| f.check == "unstable-query" || f.check == "parameter-sensitive") {
             seen += 1;
             assert!(!f.summary.contains("Check the waits for this query"), "{name} {}: {}", f.id, f.summary);
@@ -2035,7 +2048,9 @@ fn a_hint_names_its_index_and_a_fallback_in_the_code_is_briefed_as_one() {
                     .any(|l| l.trim_start().starts_with("--") && l.to_ascii_lowercase().contains("in the application"))
             });
             if offers_code {
-                let roster = Roster::new([report.snapshot.server.engine]).unwrap();
+                let roster =
+                    culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine))
+                        .unwrap();
                 let admitted = resolve_report(&report, &roster).unwrap();
                 let brief = culprit_workspace::agent_brief_in(&admitted, f).unwrap();
                 assert!(
@@ -2068,7 +2083,7 @@ fn an_upsert_is_said_to_insert_or_update() {
 #[test]
 fn a_mariadb_slow_log_in_a_table_says_what_it_does_to_lock_time() {
     for (name, report) in demo_reports() {
-        let roster = culprit_core::builtin_roster();
+        let roster = culprit_portable_roster::builtin_roster();
         let admitted = culprit_core::ResolvedSnapshot::resolve(&report.snapshot, &roster).unwrap();
         if !admitted.server().product_descriptor().is_some_and(|product| product.id == "mariadb") {
             continue;
@@ -2140,7 +2155,8 @@ fn every_covered_plan_insight_on_a_heavy_query_has_a_report_finding() {
 #[test]
 fn no_surface_contains_nan_inf_or_broken_placeholders() {
     for (name, report) in demo_reports() {
-        let roster = Roster::new([report.snapshot.server.engine]).unwrap();
+        let roster =
+            culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let admitted = resolve_report(&report, &roster).unwrap();
         let check_text = |surface: &str, text: &str| {
             for bad in ["NaN", "nan%", "inf%", "Infinity", " ` ` "] {
@@ -2179,7 +2195,8 @@ fn index_advice_and_findings_never_contradict_each_other() {
         for f in &report.findings {
             assert!(ids.insert(&f.id), "{name}: duplicate finding id {}", f.id);
         }
-        let roster = Roster::new([report.snapshot.server.engine]).unwrap();
+        let roster =
+            culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let admitted = resolve_report(&report, &roster).unwrap();
         let advice = culprit_workspace::index_advice_in(&admitted).unwrap();
         // No index flagged as Unused is used by any captured query plan in the snapshot.
@@ -2222,7 +2239,7 @@ fn applying_recommended_index_or_drop_resolves_the_finding() {
                     schema,
                     table,
                     name: "ix_culprit_verified".into(),
-                    kind: if after.server.engine == culprit_core::Engine::Yugabyte { "lsm" } else { "btree" }.into(),
+                    kind: if after.server.engine == engine_ids::YUGABYTE { "lsm" } else { "btree" }.into(),
                     columns: f.facts.index_keys.clone(),
                     include: Vec::new(),
                     filter: None,
@@ -2247,10 +2264,11 @@ fn applying_recommended_index_or_drop_resolves_the_finding() {
                     opclasses: None,
                     counters_since: None,
                     filter_facts: None,
-                    docdb: (after.server.engine == culprit_core::Engine::Yugabyte)
+                    docdb: (after.server.engine == engine_ids::YUGABYTE)
                         .then_some(culprit_core::signals::DocdbIndex { hash_columns: Vec::new(), tablets: None }),
                 });
-                let roster = Roster::new([after.server.engine]).unwrap();
+                let roster =
+                    culprit_portable_roster::builtin_subset(std::slice::from_ref(&after.server.engine)).unwrap();
                 let owner = roster.require(&after.server.engine).unwrap();
                 let next = culprit_checks::analyze_admitted(after, &[], &roster, owner).unwrap();
                 assert!(
@@ -2268,7 +2286,8 @@ fn applying_recommended_index_or_drop_resolves_the_finding() {
                 let fk_before: Vec<String> =
                     report.findings.iter().filter(|g| g.check == "unindexed-fk").map(|g| g.id.clone()).collect();
                 after.indexes.retain(|i| !i.name.eq_ignore_ascii_case(idx_leaf));
-                let roster = Roster::new([after.server.engine]).unwrap();
+                let roster =
+                    culprit_portable_roster::builtin_subset(std::slice::from_ref(&after.server.engine)).unwrap();
                 let owner = roster.require(&after.server.engine).unwrap();
                 let next = culprit_checks::analyze_admitted(after, &[], &roster, owner).unwrap();
                 assert!(!next.findings.iter().any(|g| g.id == f.id), "{name}: dropping index did not resolve {}", f.id);
@@ -2315,7 +2334,7 @@ fn adversarial_and_nan_mutated_snapshots_never_panic_or_emit_nan() {
                 }
             }
         }
-        let roster = Roster::new([s.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&s.server.engine)).unwrap();
         let owner = roster.require(&s.server.engine).unwrap();
         let analyzed = culprit_checks::analyze_admitted(s.clone(), &[], &roster, owner).unwrap();
         let admitted = resolve_report(&analyzed, &roster).unwrap();

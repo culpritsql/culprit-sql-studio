@@ -3,8 +3,9 @@
 
 use culprit_auth::AuthenticationService;
 use culprit_core::cloud::aws;
+use culprit_core::engine_ids;
 use culprit_core::{
-    AuthKind, ConnectionSecurityInfo, ConnectionSpec, Engine, Environment, Error, ErrorCode, Provider,
+    AuthKind, ConnectionSecurityInfo, ConnectionSpec, EngineId, Environment, Error, ErrorCode, Provider,
     ResolvedConnection, ResolvedEngine, Result, Roster, ServerInfo, t,
 };
 use culprit_core::{ConnectionSecurity, ConnectionSecuritySpec, Secret};
@@ -71,7 +72,7 @@ pub(crate) struct Connections<'a> {
     pub connection_tokens:
         &'a std::collections::BTreeMap<String, std::sync::Arc<dyn culprit_auth::DatabaseTokenProvider>>,
     pub database_tokens: Option<&'a dyn culprit_auth::DatabaseTokenProvider>,
-    pub providers: &'a [(Engine, ProviderRegistration)],
+    pub providers: &'a [(EngineId, ProviderRegistration)],
     pub provider_pool: &'a std::sync::Mutex<std::collections::BTreeMap<String, CachedProvider>>,
     pub ssh: &'a crate::ssh::Manager,
     pub source_gate: &'a culprit_read::admission::SourceGate,
@@ -127,18 +128,18 @@ impl Connections<'_> {
     }
 
     pub(crate) fn registration_in(&self, engine: ResolvedEngine) -> Result<ProviderRegistration> {
-        self.selected_driver_registration(engine.id()).map_err(|error| error.for_admitted_engine(engine))
+        self.selected_driver_registration(&engine.id()).map_err(|error| error.for_admitted_engine(engine))
     }
 
-    pub(crate) fn selected_registration(&self, engine: Engine) -> Result<ProviderRegistration> {
+    pub(crate) fn selected_registration(&self, engine: &EngineId) -> Result<ProviderRegistration> {
         self.selected_driver_registration(engine).map_err(|error| error.for_engine(engine))
     }
 
     pub(crate) fn selected_driver_registration(
         &self,
-        engine: Engine,
+        engine: &EngineId,
     ) -> std::result::Result<ProviderRegistration, registry::DriverSelectionError> {
-        match self.providers.iter().find(|(selected, _)| *selected == engine) {
+        match self.providers.iter().find(|(selected, _)| selected == engine) {
             Some((_, registration)) => Ok(registration.clone()),
             None => registry::driver_registration(engine),
         }
@@ -165,7 +166,7 @@ impl Connections<'_> {
     ) -> Result<ProviderRegistration> {
         let registration = match roster {
             Some(roster) => self.registration_in(roster.require(&stored.engine)?)?,
-            None => self.selected_registration(stored.engine)?,
+            None => self.selected_registration(&stored.engine)?,
         };
         #[cfg(feature = "collector")]
         let registration =
@@ -185,7 +186,7 @@ impl Connections<'_> {
         request: &culprit_core::telemetry::CollectionRequest,
         profile: &culprit_core::telemetry::SourceProfileAdmission,
     ) -> Result<ProviderRegistration> {
-        self.profile_registration_in(name, request, profile, &culprit_core::builtin_roster())
+        self.profile_registration_in(name, request, profile, &culprit_portable_roster::builtin_roster())
     }
 
     #[cfg(feature = "collector")]
@@ -230,7 +231,7 @@ impl Connections<'_> {
         request: &culprit_core::telemetry::CollectionRequest,
         requested: &culprit_core::telemetry::SourceProfileAdmission,
     ) -> Result<culprit_core::telemetry::SourceProfileAdmission> {
-        self.bound_profile_in(name, request, requested, &culprit_core::builtin_roster())
+        self.bound_profile_in(name, request, requested, &culprit_portable_roster::builtin_roster())
     }
 
     #[cfg(feature = "collector")]
@@ -270,7 +271,7 @@ impl Connections<'_> {
 
     pub(crate) fn qualification_component(&self, name: &str) -> Result<Option<culprit_core::ComponentVersion>> {
         let engine = self.store.get(name)?.engine;
-        Ok(self.selected_registration(engine)?.qualification_component().cloned())
+        Ok(self.selected_registration(&engine)?.qualification_component().cloned())
     }
 
     #[cfg(feature = "collector")]
@@ -346,7 +347,7 @@ impl Connections<'_> {
             save_warning: None,
             security,
             name: name.to_string(),
-            engine: stored.engine,
+            engine: stored.engine.clone(),
             environment: stored.environment,
             host: stored.host.clone(),
             port: stored.port,
@@ -541,7 +542,7 @@ impl Connections<'_> {
                 .with_hint(t!("engine.connection.replace_hint")));
         }
         let (spec, _) = merge_with_roster(&new, roster.unwrap_or(self.roster))?;
-        let engine = spec.engine.ok_or_else(|| {
+        let engine = spec.engine.clone().ok_or_else(|| {
             Error::invalid(t!("engine.connection.unknown_engine")).with_hint(t!("engine.connection.choose_engine_hint"))
         })?;
         let password_env = new.password_env.clone().filter(|v| !v.is_empty());
@@ -918,7 +919,7 @@ impl Connections<'_> {
     /// Replace the `rds` placeholder in certificate-authority options with the bundled RDS authorities on disk.
     #[cfg(test)]
     fn materialize_certificates(&self, spec: &mut ConnectionSpec) -> Result<()> {
-        let owner = spec.engine.map(crate::fixture_admission::fixture_engine);
+        let owner = spec.engine.as_ref().map(crate::fixture_admission::fixture_engine);
         let security = security_for_route(owner);
         self.materialize_certificates_with_security(spec, security.as_ref())
     }
@@ -1128,7 +1129,7 @@ impl Connections<'_> {
         let spec = self.spec_at_route_in(route, Some(engine)).await?;
         let connection = culprit_core::ResolvedConnection::open(&spec, engine)?;
         let registration = self
-            .selected_driver_registration(connection.engine().id())
+            .selected_driver_registration(&connection.engine().id())
             .map_err(|error| error.for_admitted_engine(connection.engine()))?;
         registration.open_admitted(connection, observation)
     }
@@ -1164,7 +1165,7 @@ impl Connections<'_> {
         name: &str,
         admission: &culprit_collector::fleet::FleetSourceAdmission,
     ) -> Result<std::sync::Arc<dyn Provider>> {
-        self.provider_admitted_in(name, admission, &culprit_core::builtin_roster()).await
+        self.provider_admitted_in(name, admission, &culprit_portable_roster::builtin_roster()).await
     }
 
     #[cfg(feature = "collector")]
@@ -1425,11 +1426,11 @@ impl Connections<'_> {
         if !matches!(spec.auth, AuthKind::Entra | AuthKind::AwsIam) {
             return Ok(());
         }
-        let engine = spec.engine.ok_or_else(|| Error::invalid(t!("engine.connection.unknown_engine")))?;
+        let engine = spec.engine.as_ref().ok_or_else(|| Error::invalid(t!("engine.connection.unknown_engine")))?;
         let owner = match admitted {
-            Some(owner) if owner.id() == engine => owner,
+            Some(owner) if &owner.id() == engine => owner,
             Some(_) => return Err(culprit_core::EngineRefusal::InvalidSource.into()),
-            None => self.roster.require(&engine)?,
+            None => self.roster.require(engine)?,
         };
         let request = DatabaseTokenRequest {
             engine: owner,
@@ -1588,7 +1589,12 @@ impl crate::Workspace {
         })
     }
 
-    pub fn parse_connection_in(&self, input: &str, engine: Option<Engine>, via_ssh: bool) -> Result<ParsedConnection> {
+    pub fn parse_connection_in(
+        &self,
+        input: &str,
+        engine: Option<EngineId>,
+        via_ssh: bool,
+    ) -> Result<ParsedConnection> {
         parse_connection_for_roster(input, engine, via_ssh, self.roster())
     }
 
@@ -1667,7 +1673,7 @@ fn spec_cache_digest(route_revision: &str, spec: &ConnectionSpec, engine: Option
     push(&mut bytes, route_revision.as_bytes());
     let label = match engine {
         Some(engine) => Some(engine.label().to_owned()),
-        None => spec.engine.map(|id| id.to_string()),
+        None => spec.engine.as_ref().map(ToString::to_string),
     };
     push_opt(&mut bytes, label.as_deref());
     push(&mut bytes, format!("{:?}", spec.environment).as_bytes());
@@ -1735,7 +1741,7 @@ fn prepare_security_in(
 
 fn merge_with_roster(new: &NewConnection, roster: &Roster) -> Result<(ConnectionSpec, Option<ResolvedEngine>)> {
     let input = new.input.expose_secret();
-    let (mut spec, engine) = connstr::parse_as_in(input, new.engine, roster)?;
+    let (mut spec, engine) = connstr::parse_as_in(input, new.engine.clone(), roster)?;
     if let Some(var) = new.password_env.as_deref().filter(|v| !v.is_empty()) {
         spec.password = std::env::var(var).ok().map(Into::into).or(spec.password);
     }
@@ -1767,7 +1773,7 @@ fn merge_with_roster(new: &NewConnection, roster: &Roster) -> Result<(Connection
 
 pub(crate) fn parse_connection_for_roster(
     input: &str,
-    engine: Option<Engine>,
+    engine: Option<EngineId>,
     via_ssh: bool,
     roster: &Roster,
 ) -> Result<ParsedConnection> {
@@ -1791,7 +1797,7 @@ fn parsed_connection(spec: ConnectionSpec, engine: Option<ResolvedEngine>, via_s
     };
     Ok(ParsedConnection {
         security: security.as_ref().map(|security| culprit_core::describe_connection_security(security, &spec)),
-        engine: spec.engine,
+        engine: spec.engine.clone(),
         host: spec.host.clone(),
         port: spec.port,
         database: spec.database.clone(),
@@ -1807,7 +1813,7 @@ fn parsed_connection(spec: ConnectionSpec, engine: Option<ResolvedEngine>, via_s
 fn is_file_route(spec: &ConnectionSpec, engine: Option<ResolvedEngine>) -> bool {
     match engine {
         Some(engine) => engine.spec().connection.connect.file,
-        None => spec.engine == Some(Engine::Sqlite),
+        None => spec.engine == Some(engine_ids::SQLITE),
     }
 }
 
@@ -1870,26 +1876,24 @@ fn file_connection_name(path: &str) -> String {
 
 #[cfg(all(test, feature = "connection-tls-tests", debug_assertions))]
 pub(crate) fn native_tls_mode(spec: &ConnectionSpec) -> &'static str {
-    match spec.engine.unwrap() {
-        Engine::Mssql => culprit_mssql_provider::native_test_support::parsed_tls_mode(spec),
-        Engine::Postgres | Engine::Yugabyte => culprit_postgres_provider::native_test_support::parsed_tls_mode(spec),
-        Engine::Mysql => culprit_mysql_provider::native_test_support::parsed_tls_mode(spec),
-        Engine::Clickhouse => culprit_clickhouse_provider::parsed_tls_mode(spec),
-        Engine::Sqlite => unreachable!("a file connection has no TLS mode"),
+    match spec.engine.as_ref().unwrap().as_str() {
+        "mssql" => culprit_mssql_provider::native_test_support::parsed_tls_mode(spec),
+        "postgres" | "yugabyte" => culprit_postgres_provider::native_test_support::parsed_tls_mode(spec),
+        "mysql" => culprit_mysql_provider::native_test_support::parsed_tls_mode(spec),
+        "clickhouse" => culprit_clickhouse_provider::parsed_tls_mode(spec),
+        _ => unreachable!("a file connection has no TLS mode"),
     }
     .unwrap()
 }
 
 #[cfg(all(test, feature = "connection-tls-tests", debug_assertions))]
 pub(crate) fn native_tls_uses_configured_ca(spec: &ConnectionSpec) -> bool {
-    match spec.engine.unwrap() {
-        Engine::Mssql => culprit_mssql_provider::native_test_support::configured_ca_extends_system_roots(spec),
-        Engine::Postgres | Engine::Yugabyte => {
-            culprit_postgres_provider::native_test_support::parsed_tls_uses_configured_ca(spec)
-        }
-        Engine::Mysql => culprit_mysql_provider::native_test_support::parsed_tls_uses_configured_ca(spec),
-        Engine::Clickhouse => culprit_clickhouse_provider::parsed_tls_uses_configured_ca(spec),
-        Engine::Sqlite => unreachable!("a file connection has no verifier"),
+    match spec.engine.as_ref().unwrap().as_str() {
+        "mssql" => culprit_mssql_provider::native_test_support::configured_ca_extends_system_roots(spec),
+        "postgres" | "yugabyte" => culprit_postgres_provider::native_test_support::parsed_tls_uses_configured_ca(spec),
+        "mysql" => culprit_mysql_provider::native_test_support::parsed_tls_uses_configured_ca(spec),
+        "clickhouse" => culprit_clickhouse_provider::parsed_tls_uses_configured_ca(spec),
+        _ => unreachable!("a file connection has no verifier"),
     }
     .unwrap()
 }
@@ -1938,7 +1942,10 @@ mod tests {
     #[test]
     fn scoped_paste_preserves_tls_and_admits_after_structural_validation() {
         let home = tempfile::tempdir().unwrap();
-        let scoped = Workspace::open_in(home.path(), std::sync::Arc::new(Roster::new([Engine::Postgres]).unwrap()));
+        let scoped = Workspace::open_in(
+            home.path(),
+            std::sync::Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap()),
+        );
         let input = "postgres://reader@db.example/orders?sslmode=verify-full";
         let scoped_preview = scoped.parse_connection_in(input, None, false).unwrap();
         let raw_preview = parse_connection_for_roster(input, None, false, fixture_roster()).unwrap();
@@ -1950,7 +1957,7 @@ mod tests {
             parse_connection_for_roster(malformed, None, false, fixture_roster()).unwrap_err().message,
         );
         let excluded = "mssql://reader@db.example/orders?encrypt=st_rict";
-        let refusal = scoped.roster().require(&Engine::Mssql).unwrap_err();
+        let refusal = scoped.roster().require(&engine_ids::MSSQL).unwrap_err();
         let actual = scoped.parse_connection_in(excluded, None, false).unwrap_err();
         assert_eq!((actual.code, actual.message), (refusal.code, refusal.message));
     }
@@ -1968,8 +1975,8 @@ mod tests {
         let opened_modes = Arc::new(Mutex::new(Vec::new()));
         let recorded = opened_modes.clone();
         let ws = Rc::new(
-            Workspace::open_in(home.path(), Arc::new(culprit_core::builtin_roster())).with_provider(
-                Engine::Mysql,
+            Workspace::open_in(home.path(), Arc::new(culprit_portable_roster::builtin_roster())).with_provider(
+                engine_ids::MYSQL,
                 ProviderRegistration::new(
                     Arc::new(move |spec, _| {
                         recorded.lock().unwrap().push(spec.option("ssl-mode").map(str::to_owned));
@@ -2040,8 +2047,8 @@ mod tests {
         use std::{path::Path, sync::Arc};
 
         let home = tempfile::tempdir().unwrap();
-        let ws = Workspace::open_in(home.path(), Arc::new(culprit_core::builtin_roster())).with_provider(
-            Engine::Mysql,
+        let ws = Workspace::open_in(home.path(), Arc::new(culprit_portable_roster::builtin_roster())).with_provider(
+            engine_ids::MYSQL,
             ProviderRegistration::new(
                 Arc::new(|spec, _| {
                     let ca = Path::new(spec.option("SSL_CA").unwrap());
@@ -2103,19 +2110,19 @@ mod tests {
         assert_eq!(parsed.environment, Environment::Development);
     }
 
-    fn rds_row(alias: &str, engine: Engine, auth: AuthKind) -> DiscoveredDatabase {
+    fn rds_row(alias: &str, engine: EngineId, auth: AuthKind) -> DiscoveredDatabase {
         DiscoveredDatabase {
             alias: alias.into(),
             cloud: discover::Cloud::Aws,
-            engine,
+            engine: engine.clone(),
             environment: Environment::Staging,
             server: alias.into(),
             host: format!("{alias}.abc123.eu-central-1.rds.amazonaws.com"),
-            database: if engine == Engine::Mysql { String::new() } else { "shop".into() },
+            database: if engine == engine_ids::MYSQL { String::new() } else { "shop".into() },
             location: "eu-central-1".into(),
             subscription: "111122223333".into(),
             resource_group: String::new(),
-            port: Some(if engine == Engine::Mysql { 3306 } else { 5432 }),
+            port: Some(if engine == engine_ids::MYSQL { 3306 } else { 5432 }),
             user: Some("app".into()),
             region: Some("eu-central-1".into()),
             auth,
@@ -2128,9 +2135,9 @@ mod tests {
     #[test]
     fn discovered_rds_databases_save_with_verified_tls_and_no_secret() {
         let home = std::env::temp_dir().join(format!("culprit-aws-test-{}", std::process::id()));
-        let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_core::builtin_roster()));
+        let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
 
-        let iam = ws.add_discovered(&rds_row("shop-api", Engine::Postgres, AuthKind::AwsIam)).unwrap();
+        let iam = ws.add_discovered(&rds_row("shop-api", engine_ids::POSTGRES, AuthKind::AwsIam)).unwrap();
         assert_eq!((iam.auth, iam.has_secret, iam.port), (AuthKind::AwsIam, false, Some(5432)));
         let stored = ws.store.get("shop-api").unwrap();
         assert_eq!(stored.options.get("region").map(String::as_str), Some("eu-central-1"));
@@ -2149,7 +2156,7 @@ mod tests {
             ErrorCode::Unsupported
         );
 
-        let password = ws.add_discovered(&rds_row("events", Engine::Mysql, AuthKind::Password)).unwrap();
+        let password = ws.add_discovered(&rds_row("events", engine_ids::MYSQL, AuthKind::Password)).unwrap();
         assert_eq!(
             (password.auth, password.has_secret, password.database.as_deref()),
             (AuthKind::Password, false, None)
@@ -2159,7 +2166,7 @@ mod tests {
             Some("VERIFY_IDENTITY")
         );
 
-        let sqlserver = ws.add_discovered(&rds_row("reports", Engine::Mssql, AuthKind::AwsIam)).unwrap();
+        let sqlserver = ws.add_discovered(&rds_row("reports", engine_ids::MSSQL, AuthKind::AwsIam)).unwrap();
         assert_eq!(sqlserver.auth, AuthKind::Password, "RDS for SQL Server has no IAM database auth");
 
         assert_eq!(ws.set_password("shop-api", &"x".into()).unwrap_err().code, ErrorCode::InvalidInput);
@@ -2168,13 +2175,13 @@ mod tests {
             .add_connection(NewConnection {
                 name: "explicit-mysql".into(),
                 input: "mysql://app@db.example:3306/shop".into(),
-                engine: Some(Engine::Postgres),
+                engine: Some(engine_ids::POSTGRES),
                 ..Default::default()
             })
             .unwrap();
         assert_eq!(
             saved_mysql.engine,
-            Engine::Mysql,
+            engine_ids::MYSQL,
             "explicit URL scheme must win over a stale picker engine in add_connection"
         );
         let _ = std::fs::remove_dir_all(home);
@@ -2183,7 +2190,7 @@ mod tests {
     #[test]
     fn a_sqlite_file_is_named_after_itself_or_its_project() {
         let name = |path: &str| {
-            parse_connection_for_roster(path, Some(Engine::Sqlite), false, fixture_roster()).unwrap().suggested_name
+            parse_connection_for_roster(path, Some(engine_ids::SQLITE), false, fixture_roster()).unwrap().suggested_name
         };
         assert_eq!(name("/Users/me/code/shop/db/production.sqlite3"), "shop-production");
         assert_eq!(name("/Users/me/Downloads/Chinook.db"), "chinook");
@@ -2203,8 +2210,8 @@ mod tests {
         }
         #[async_trait::async_trait]
         impl Provider for CountingProvider {
-            fn engine(&self) -> Engine {
-                Engine::Mssql
+            fn engine(&self) -> EngineId {
+                engine_ids::MSSQL
             }
             async fn probe(&self) -> Result<ServerInfo> {
                 unreachable!()
@@ -2266,13 +2273,13 @@ mod tests {
         )
         .unwrap();
         let secrets = Arc::new(RecordingSecrets::default());
-        let ws = Workspace::open_in(dir.path(), std::sync::Arc::new(culprit_core::builtin_roster()))
+        let ws = Workspace::open_in(dir.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
             .with_secrets(secrets.clone())
-            .with_provider(Engine::Mssql, registration);
+            .with_provider(engine_ids::MSSQL, registration);
         ws.add_connection(NewConnection {
             name: "eus-db".into(),
             input: "Server=tcp:rcs-eus.database.windows.net,1433;Database=rcs;User ID=reader;Password=first".into(),
-            engine: Some(Engine::Mssql),
+            engine: Some(engine_ids::MSSQL),
             ..Default::default()
         })
         .unwrap();
@@ -2299,7 +2306,7 @@ mod tests {
         ws.add_connection(NewConnection {
             name: "eus-db".into(),
             input: "Server=replacement,1433;Database=rcs;User ID=reader;Password=third".into(),
-            engine: Some(Engine::Mssql),
+            engine: Some(engine_ids::MSSQL),
             ..Default::default()
         })
         .unwrap();
@@ -2322,7 +2329,7 @@ mod raw_tls_spellings_tests {
 
     #[test]
     fn raw_spellings_agree_between_descriptor_and_native_connector() {
-        let roster = culprit_core::builtin_roster();
+        let roster = culprit_portable_roster::builtin_roster();
         let mut checked = 0;
         for owner in roster.engines() {
             let Some(security) = owner.spec().connection_security() else { continue };
@@ -2337,10 +2344,10 @@ mod raw_tls_spellings_tests {
 
         // These spellings also exercise case, whitespace and separator matching.
         for (engine, raw, canonical) in [
-            (Engine::Clickhouse, "VERIFY_FULL", "verify-full"),
-            (Engine::Clickhouse, "Verify Full", "verify-full"),
-            (Engine::Mysql, " VERIFY-IDENTITY ", "VERIFY_IDENTITY"),
-            (Engine::Mssql, "  YeS  ", "true"),
+            (engine_ids::CLICKHOUSE, "VERIFY_FULL", "verify-full"),
+            (engine_ids::CLICKHOUSE, "Verify Full", "verify-full"),
+            (engine_ids::MYSQL, " VERIFY-IDENTITY ", "VERIFY_IDENTITY"),
+            (engine_ids::MSSQL, "  YeS  ", "true"),
         ] {
             let owner = roster.require(&engine).unwrap();
             let security = owner.spec().connection_security().unwrap();
@@ -2356,11 +2363,11 @@ mod raw_tls_spellings_tests {
         const CHAIN: (bool, bool, bool) = (false, true, false);
         const IDENTITY: (bool, bool, bool) = (false, true, true);
         const OPTIONAL_VERIFIED: (bool, bool, bool) = (true, true, true);
-        let roster = culprit_core::builtin_roster();
-        let pg = &[Engine::Postgres, Engine::Yugabyte][..];
-        let mysql = &[Engine::Mysql][..];
-        let sql_server = &[Engine::Mssql][..];
-        let clickhouse = &[Engine::Clickhouse][..];
+        let roster = culprit_portable_roster::builtin_roster();
+        let pg = &[engine_ids::POSTGRES, engine_ids::YUGABYTE][..];
+        let mysql = &[engine_ids::MYSQL][..];
+        let sql_server = &[engine_ids::MSSQL][..];
+        let clickhouse = &[engine_ids::CLICKHOUSE][..];
         for (engines, spellings, expected) in [
             (pg, &["disable", "prefer", "allow"][..], PLAIN),
             (pg, &["require"][..], ENCRYPTED),
@@ -2375,10 +2382,10 @@ mod raw_tls_spellings_tests {
             (clickhouse, &["disable"][..], PLAIN),
             (clickhouse, &["verify-full", "VERIFY_FULL", "Verify Full"][..], IDENTITY),
         ] {
-            for &engine in engines {
+            for engine in engines {
                 for &raw in spellings {
-                    let spec = raw_spec(roster.require(&engine).unwrap(), raw);
-                    assert_eq!(native_verification(engine, &spec).unwrap(), expected, "{engine:?} {raw}");
+                    let spec = raw_spec(roster.require(engine).unwrap(), raw);
+                    assert_eq!(native_verification(engine.clone(), &spec).unwrap(), expected, "{engine:?} {raw}");
                 }
             }
         }
@@ -2387,16 +2394,20 @@ mod raw_tls_spellings_tests {
             [(&["false", "optional", "no", "0"][..], PLAIN), (&["true", "mandatory", "yes", "1"][..], ENCRYPTED)]
         {
             for &raw in spellings {
-                let mut spec = raw_spec(roster.require(&Engine::Mssql).unwrap(), raw);
+                let mut spec = raw_spec(roster.require(&engine_ids::MSSQL).unwrap(), raw);
                 spec.options.insert("trustServerCertificate".into(), "true".into());
-                assert_eq!(native_verification(Engine::Mssql, &spec).unwrap(), expected, "{raw} with trust override");
+                assert_eq!(
+                    native_verification(engine_ids::MSSQL, &spec).unwrap(),
+                    expected,
+                    "{raw} with trust override"
+                );
             }
         }
     }
 
     #[test]
     fn blank_modes_use_the_default_and_unknown_modes_fail_in_native_configuration() {
-        let roster = culprit_core::builtin_roster();
+        let roster = culprit_portable_roster::builtin_roster();
         for owner in roster.engines().filter(|owner| owner.spec().abilities().sessions) {
             let engine = owner.id();
             for host in ["db.example", "localhost"] {
@@ -2416,23 +2427,23 @@ mod raw_tls_spellings_tests {
                 }
             }
             let spec = raw_spec(owner, "private-test-value");
-            let error = native_verification(engine, &spec).unwrap_err();
+            let error = native_verification(engine.clone(), &spec).unwrap_err();
             assert_eq!(error.code, ErrorCode::InvalidInput, "{engine:?}");
             let key = owner.spec().connection_security().unwrap().mode_option;
             assert_eq!(error.message, format!("The TLS mode in {key} is not one this engine supports."));
             assert!(!error.hint.unwrap().contains("private-test-value"));
         }
-        let postgres = roster.require(&Engine::Postgres).unwrap();
+        let postgres = roster.require(&engine_ids::POSTGRES).unwrap();
         let mut token = raw_spec(postgres, "private-test-value");
         token.auth = AuthKind::AwsIam;
         assert!(ResolvedConnection::open(&token, postgres).unwrap().validate_security().is_err());
-        assert_eq!(native_verification(Engine::Postgres, &token).unwrap_err().code, ErrorCode::InvalidInput);
+        assert_eq!(native_verification(engine_ids::POSTGRES, &token).unwrap_err().code, ErrorCode::InvalidInput);
 
-        let mysql = roster.require(&Engine::Mysql).unwrap();
+        let mysql = roster.require(&engine_ids::MYSQL).unwrap();
         let mut shadowed = raw_spec(mysql, "VERIFY_IDENTITY");
         shadowed.options.insert("ssl_mode".into(), "private-test-value".into());
         assert!(ResolvedConnection::open(&shadowed, mysql).unwrap().validate_security().is_err());
-        assert_eq!(native_verification(Engine::Mysql, &shadowed).unwrap_err().code, ErrorCode::InvalidInput);
+        assert_eq!(native_verification(engine_ids::MYSQL, &shadowed).unwrap_err().code, ErrorCode::InvalidInput);
     }
 
     fn raw_spec(owner: ResolvedEngine, raw: &str) -> ConnectionSpec {
@@ -2447,15 +2458,13 @@ mod raw_tls_spellings_tests {
         spec
     }
 
-    fn native_verification(engine: Engine, spec: &ConnectionSpec) -> Result<(bool, bool, bool)> {
-        match engine {
-            Engine::Mssql => culprit_mssql_provider::native_test_support::parsed_tls_verification(spec),
-            Engine::Postgres | Engine::Yugabyte => {
-                culprit_postgres_provider::native_test_support::parsed_tls_verification(spec)
-            }
-            Engine::Mysql => culprit_mysql_provider::native_test_support::parsed_tls_verification(spec),
-            Engine::Clickhouse => culprit_clickhouse_provider::parsed_tls_verification(spec),
-            Engine::Sqlite => unreachable!("a file connection has no verifier"),
+    fn native_verification(engine: EngineId, spec: &ConnectionSpec) -> Result<(bool, bool, bool)> {
+        match engine.as_str() {
+            "mssql" => culprit_mssql_provider::native_test_support::parsed_tls_verification(spec),
+            "postgres" | "yugabyte" => culprit_postgres_provider::native_test_support::parsed_tls_verification(spec),
+            "mysql" => culprit_mysql_provider::native_test_support::parsed_tls_verification(spec),
+            "clickhouse" => culprit_clickhouse_provider::parsed_tls_verification(spec),
+            _ => unreachable!("a file connection has no verifier"),
         }
     }
 

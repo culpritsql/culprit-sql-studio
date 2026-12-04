@@ -7,8 +7,8 @@ use culprit_core::telemetry::CollectionStop;
 pub use culprit_core::telemetry::PostgresLogFormat as Format;
 use culprit_core::{NativeLogLimits, telemetry::SnapshotDataset};
 
-pub(super) const SOURCE: SourceSpec = SourceSpec {
-    engine: culprit_core::Engine::Postgres,
+pub(super) static SOURCE: SourceSpec = SourceSpec {
+    engine: culprit_core::engine_ids::POSTGRES,
     kind: culprit_core::telemetry::SharedResourceKind::Instance,
     enabled: cfg!(feature = "postgres"),
     dataset: SnapshotDataset::NativeFailures,

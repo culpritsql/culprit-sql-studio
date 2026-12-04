@@ -110,7 +110,7 @@ fn project_at(
     ChecksSynthesizer::new_in(
         Arc::new(culprit_checks::Pipeline::builtin()),
         "incident-context-policy-1",
-        std::sync::Arc::new(culprit_core::builtin_roster()),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
     )?
     .analyze_originals(
         &borrowed,

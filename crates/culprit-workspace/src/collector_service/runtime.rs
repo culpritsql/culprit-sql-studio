@@ -5,7 +5,7 @@ use culprit_collector::delivery::object_store::provider::RecoveryProvider;
 pub struct CollectorRuntime {
     roster: Arc<culprit_core::Roster>,
     pub(super) recovery: recovery::RecoveryRegistry,
-    pub(super) providers: Vec<(culprit_core::Engine, crate::ProviderRegistration)>,
+    pub(super) providers: Vec<(culprit_core::EngineId, crate::ProviderRegistration)>,
     pub(super) credentials: Option<Arc<dyn culprit_auth::CredentialResolver>>,
     synthesizer: Option<Arc<dyn culprit_collector::synthesis::Synthesizer>>,
 }
@@ -36,7 +36,7 @@ impl CollectorRuntime {
         }
     }
     /// Select the same trusted provider registration used by Workspace; configuration files cannot supply it.
-    pub fn with_provider(mut self, engine: culprit_core::Engine, registration: crate::ProviderRegistration) -> Self {
+    pub fn with_provider(mut self, engine: culprit_core::EngineId, registration: crate::ProviderRegistration) -> Self {
         self.providers.retain(|(selected, _)| *selected != engine);
         self.providers.push((engine, registration));
         self
@@ -45,7 +45,7 @@ impl CollectorRuntime {
         self.providers
             .iter()
             .fold(Workspace::open_in(path, self.roster.clone()), |workspace, (engine, registration)| {
-                workspace.with_provider(*engine, registration.clone())
+                workspace.with_provider(engine.clone(), registration.clone())
             })
     }
     pub fn with_recovery_provider(mut self, provider: Arc<dyn RecoveryProvider>) -> Result<Self> {

@@ -1,4 +1,5 @@
 use super::fixture::Fixture;
+use culprit_core::engine_ids;
 use culprit_core::{Snapshot, SourceOutcome, SourceState, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
@@ -35,7 +36,7 @@ async fn authenticated_workload_group_tempdb_replays_shared_history_without_a_qu
         .expect("native-shaped group tempdb corpus");
     let expected = {
         let snapshot = scan(&source, &rows);
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     }
@@ -102,7 +103,8 @@ async fn authenticated_request_memory_reuses_scan_explanations_and_keeps_native_
     {
         let expected = {
             let snapshot = scan(&source, &rows);
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster =
+                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         }
@@ -206,7 +208,8 @@ async fn authenticated_admission_condition_keeps_original_shared_counters_and_ac
         result.report,
         {
             let snapshot = scan(&source, &rows);
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster =
+                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         }
@@ -311,8 +314,8 @@ async fn missing_rows_and_publication_preserve_partial_readback_separately_from_
 
 #[tokio::test]
 async fn restricted_and_recovery_only_statements_do_not_invent_an_allocator_or_bypass_payload_proofs() {
-    let mssql_payload_roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
-    let mssql_payload_owner = mssql_payload_roster.require(&culprit_core::Engine::Mssql).unwrap();
+    let mssql_payload_roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
+    let mssql_payload_owner = mssql_payload_roster.require(&engine_ids::MSSQL).unwrap();
     let columns = (0..400).map(|column| format!("field_{column}")).collect::<Vec<_>>().join(", ");
     for statement in [
         DefinitionPayload::Unavailable { reason: PayloadUnavailable::Restricted },
@@ -402,7 +405,7 @@ async fn wrong_scope_database_dataset_and_observation_bounds_cannot_acquire_requ
         match shape {
             "shared-target" => {
                 source.target = CollectionTarget::Shared(SharedResourceIdentity {
-                    engine: culprit_core::Engine::Mssql,
+                    engine: engine_ids::MSSQL,
                     kind: SharedResourceKind::Instance,
                     namespace: NativeIdentity::new("native-server"),
                     native: NativeIdentity::new("native-instance"),
@@ -462,7 +465,8 @@ async fn authenticated_reservation_sizes_replay_the_original_waiter_without_glob
     for (index, (source, rows)) in reservation_demand_evidence_cases().into_iter().enumerate() {
         let expected = {
             let snapshot = scan(&source, &rows);
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster =
+                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         }
@@ -512,7 +516,8 @@ async fn authenticated_memory_rebuild_roles_keep_the_original_request_and_reserv
     for (index, (source, rows)) in maintenance_memory_evidence_cases().into_iter().enumerate() {
         let expected = {
             let snapshot = scan(&source, &rows);
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster =
+                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         }

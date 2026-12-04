@@ -1,4 +1,5 @@
 use super::fixture::Fixture;
+use culprit_core::engine_ids;
 use culprit_core::{MaintenanceDirection, SourceState, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
@@ -8,8 +9,8 @@ use culprit_evidence::analytical::test_support::maintenance_activity_evidence;
 use culprit_workspace::collected_resources;
 
 fn recorded() -> (CollectionDescription, Vec<TelemetryRecord>) {
-    let mssql_payload_roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
-    let mssql_payload_owner = mssql_payload_roster.require(&culprit_core::Engine::Mssql).unwrap();
+    let mssql_payload_roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
+    let mssql_payload_owner = mssql_payload_roster.require(&engine_ids::MSSQL).unwrap();
     let (mut source, mut records) = activity_evidence_cases().remove(0);
     records.truncate(2);
     let TelemetryRecord::Activity(maintenance) = &mut records[0] else { unreachable!() };
@@ -131,8 +132,8 @@ async fn an_omitted_waiter_preserves_positive_maintenance_without_inventing_an_o
 
 #[tokio::test]
 async fn a_truncated_sql_projection_stays_a_gap_until_explicit_authenticated_payload_hydration() {
-    let mssql_payload_roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
-    let mssql_payload_owner = mssql_payload_roster.require(&culprit_core::Engine::Mssql).unwrap();
+    let mssql_payload_roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
+    let mssql_payload_owner = mssql_payload_roster.require(&engine_ids::MSSQL).unwrap();
     let (source, mut records) = recorded();
     let TelemetryRecord::Activity(row) = &mut records[0] else { unreachable!() };
     let included = (0..200).map(|index| format!("included_{index}")).collect::<Vec<_>>().join(",");

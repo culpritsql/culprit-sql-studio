@@ -1,5 +1,7 @@
 use super::*;
 use culprit_core::SourceState;
+#[cfg(test)]
+use culprit_core::engine_ids;
 use culprit_evidence::analytical::test_support::BlockingCase;
 use culprit_evidence::analytical::test_support::blocking_evidence;
 use culprit_evidence::analytical::test_support::blocking_evidence_cases;
@@ -157,16 +159,15 @@ async fn selected_ticket_context_reopens_the_exact_original_and_keeps_candidates
 
 #[tokio::test]
 async fn scoped_blocking_checks_the_frame_owner_against_the_saved_engine() {
-    use culprit_core::Engine;
     let (source, rows) = blocking_evidence(BlockingCase::Matched);
     let owner = source.target.engine();
-    assert_ne!(owner, Engine::Sqlite);
+    assert_ne!(owner, engine_ids::SQLITE);
     let fixture = LocalCaptureFixture::activity(source, rows).await;
     let reader =
         OutboxCaptureReader::delivery(fixture.outbox.as_ref().unwrap().delivery(), CompletedCaptureBudget::default())
             .unwrap();
-    let roster = Arc::new(culprit_core::builtin_roster());
-    for (engine, accepted) in [(owner, true), (Engine::Sqlite, false)] {
+    let roster = Arc::new(culprit_portable_roster::builtin_roster());
+    for (engine, accepted) in [(owner, true), (engine_ids::SQLITE, false)] {
         let guard = OperationGuard::new(reader.timeout()).unwrap();
         let route = fixture_route("local-evidence");
         let result = reader
@@ -194,14 +195,16 @@ async fn scoped_blocking_checks_the_frame_owner_against_the_saved_engine() {
 
 #[tokio::test]
 async fn scoped_blocking_checks_structure_and_authority_before_engine_policy() {
-    use culprit_core::Engine;
     let (source, rows) = blocking_evidence(BlockingCase::Matched);
     let engine = source.target.engine();
     let fixture = LocalCaptureFixture::activity(source, rows).await;
     let reader =
         OutboxCaptureReader::delivery(fixture.outbox.as_ref().unwrap().delivery(), Default::default()).unwrap();
     let route = fixture_route("local-evidence");
-    for roster in [culprit_core::builtin_roster(), culprit_core::Roster::new([Engine::Sqlite]).unwrap()] {
+    for roster in [
+        culprit_portable_roster::builtin_roster(),
+        culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap(),
+    ] {
         let roster = Arc::new(roster);
         let guard = OperationGuard::new(reader.timeout()).unwrap();
         let checked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -238,7 +241,7 @@ async fn excluded_blocking_owner_is_rejected_before_a_corrupt_body_is_read() {
     let (source, rows) = blocking_evidence(BlockingCase::Matched);
     let engine = source.target.engine();
     let home = tempfile::tempdir().unwrap();
-    let full = crate::Workspace::open_in(home.path(), Arc::new(culprit_core::builtin_roster()));
+    let full = crate::Workspace::open_in(home.path(), Arc::new(culprit_portable_roster::builtin_roster()));
     let name = "blocked";
     full.add_connection_in(crate::NewConnection {
         name: name.into(),
@@ -267,7 +270,7 @@ async fn excluded_blocking_owner_is_rejected_before_a_corrupt_body_is_read() {
 
     let narrow = crate::Workspace::open_in(
         home.path(),
-        Arc::new(culprit_core::Roster::new([culprit_core::Engine::Sqlite]).unwrap()),
+        Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap()),
     );
     let excluded = narrow.agent_read(name).unwrap();
     let error = reader.analyze_authorized(excluded.local_capture_request(id, kind, guard.handle())).await.unwrap_err();

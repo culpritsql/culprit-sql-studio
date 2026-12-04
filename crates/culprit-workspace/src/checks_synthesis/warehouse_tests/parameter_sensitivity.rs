@@ -1,6 +1,7 @@
 //! Canonical warehouse originals exercise Track 6.1 parameter sensitivity, healthy PSP variants,
 //! competing causes, recycled incarnations and Query Store compilation follow-ups into Gold.
 use super::*;
+use culprit_core::engine_ids;
 use culprit_core::telemetry::MssqlQuestion;
 use culprit_core::{
     Actionability, FindingRuntimeVariation, Severity,
@@ -180,7 +181,7 @@ fn build_scalar_retained(
                 statement: MssqlCachedPayload {
                     payload: DefinitionPayload::sql_with_grammar(
                         &sql,
-                        crate::fixture_admission::fixture_engine(Engine::Mssql).grammar(),
+                        crate::fixture_admission::fixture_engine(engine_ids::MSSQL).grammar(),
                     ),
                     source_utf16_bytes: Some((sql.encode_utf16().count() * 2).to_string()),
                     native_sha256: Some(digest(sql.as_bytes())),
@@ -195,7 +196,7 @@ fn build_scalar_retained(
                 batch_plan: MssqlCachedPayload {
                     payload: DefinitionPayload::plan_in(
                         &xml,
-                        crate::fixture_admission::fixture_engine(Engine::Mssql).plan_policy(),
+                        crate::fixture_admission::fixture_engine(engine_ids::MSSQL).plan_policy(),
                     ),
                     source_utf16_bytes: Some((xml.encode_utf16().count() * 2).to_string()),
                     native_sha256: Some(digest(xml.as_bytes())),
@@ -232,7 +233,7 @@ fn build_scalar_retained(
                 statement: MssqlCachedPayload {
                     payload: DefinitionPayload::sql_with_grammar(
                         &sql,
-                        crate::fixture_admission::fixture_engine(Engine::Mssql).grammar(),
+                        crate::fixture_admission::fixture_engine(engine_ids::MSSQL).grammar(),
                     ),
                     source_utf16_bytes: Some((sql.encode_utf16().count() * 2).to_string()),
                     native_sha256: Some(digest(sql.as_bytes())),
@@ -247,7 +248,7 @@ fn build_scalar_retained(
                 batch_plan: MssqlCachedPayload {
                     payload: DefinitionPayload::plan_in(
                         &xml,
-                        crate::fixture_admission::fixture_engine(Engine::Mssql).plan_policy(),
+                        crate::fixture_admission::fixture_engine(engine_ids::MSSQL).plan_policy(),
                     ),
                     source_utf16_bytes: Some((xml.encode_utf16().count() * 2).to_string()),
                     native_sha256: Some(digest(xml.as_bytes())),
@@ -550,7 +551,7 @@ async fn healthy_psp_variants_covering_access_and_equal_integers_never_manufactu
         let synthesizer = ChecksSynthesizer::new_in(
             Arc::new(culprit_checks::Pipeline::builtin()),
             "psp-healthy-gold-1",
-            std::sync::Arc::new(culprit_core::builtin_roster()),
+            std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
         )
         .unwrap();
         let diagnosis = synthesizer.synthesize_captures(&capture, &[], RECORDED_AT, &display()).unwrap();
@@ -751,7 +752,7 @@ async fn competing_forcing_and_same_input_ab_comparisons_keep_conditional_non_ex
     let synthesizer = ChecksSynthesizer::new_in(
         Arc::new(culprit_checks::Pipeline::builtin()),
         "forced-variation-gold-1",
-        std::sync::Arc::new(culprit_core::builtin_roster()),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
     )
     .unwrap();
     let diagnosis = synthesizer.synthesize_captures(&capture, &[], RECORDED_AT, &display()).unwrap();

@@ -90,7 +90,8 @@ async fn authenticated_task_investigation_reuses_pure_explanations_and_keeps_ori
         assert_eq!(
             {
                 let snapshot = scan;
-                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let roster =
+                    culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
                 culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
             }
@@ -223,7 +224,7 @@ async fn task_analysis_rejects_wrong_dataset_subject_scope_and_independent_check
             }
             "shared-target" => {
                 source.target = CollectionTarget::Shared(SharedResourceIdentity {
-                    engine: culprit_core::Engine::Mssql,
+                    engine: culprit_core::engine_ids::MSSQL,
                     kind: SharedResourceKind::Instance,
                     namespace: NativeIdentity::new("native-host"),
                     native: NativeIdentity::new("native-instance"),

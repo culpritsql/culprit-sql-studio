@@ -4,8 +4,8 @@ struct NoEditorCatalog;
 
 #[async_trait]
 impl Provider for NoEditorCatalog {
-    fn engine(&self) -> Engine {
-        Engine::Postgres
+    fn engine(&self) -> EngineId {
+        culprit_core::engine_ids::POSTGRES
     }
 
     fn editor_catalog_queries(&self) -> Option<culprit_core::engines::EditorCatalogQueries> {
@@ -36,15 +36,16 @@ impl Provider for NoEditorCatalog {
 #[tokio::test]
 async fn plugin_catalog_refusal_does_not_fall_back_to_the_built_in_engine_queries() {
     let dir = tempfile::tempdir().unwrap();
-    let workspace = Workspace::open_in(dir.path(), std::sync::Arc::new(culprit_core::builtin_roster())).with_provider(
-        Engine::Postgres,
-        culprit_workspace::ProviderRegistration::new(
-            Arc::new(|_, _| Ok(Box::new(NoEditorCatalog) as Box<dyn Provider>)),
-            culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
-            vec![],
-        )
-        .unwrap(),
-    );
+    let workspace = Workspace::open_in(dir.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
+        .with_provider(
+            culprit_core::engine_ids::POSTGRES,
+            culprit_workspace::ProviderRegistration::new(
+                Arc::new(|_, _| Ok(Box::new(NoEditorCatalog) as Box<dyn Provider>)),
+                culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
+                vec![],
+            )
+            .unwrap(),
+        );
     workspace
         .add_connection(NewConnection {
             name: "no-editor-catalog".into(),

@@ -62,11 +62,11 @@ async fn change_feed_cannot_borrow_cdc_dataset_coherent_foreign_engine_or_change
             }
             "vendor" => {
                 let CollectionTarget::Database(db) = &mut source.target else { unreachable!() };
-                db.engine = culprit_core::Engine::Postgres;
+                db.engine = culprit_core::engine_ids::POSTGRES;
                 let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut source.partition else {
                     unreachable!()
                 };
-                member.engine = culprit_core::Engine::Postgres;
+                member.engine = culprit_core::engine_ids::POSTGRES;
             }
             _ => {
                 let SourceObservation::Snapshot { snapshot: h, header: None, scope: None } = &mut source.observation

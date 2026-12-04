@@ -59,11 +59,11 @@ async fn cdc_sdk_refuses_coherent_foreign_vendor_wrong_dataset_and_altered_origi
         match change {
             "vendor" => {
                 let CollectionTarget::Database(database) = &mut source.target else { unreachable!() };
-                database.engine = culprit_core::Engine::Postgres;
+                database.engine = culprit_core::engine_ids::POSTGRES;
                 let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut source.partition else {
                     unreachable!()
                 };
-                member.engine = culprit_core::Engine::Postgres;
+                member.engine = culprit_core::engine_ids::POSTGRES;
             }
             "dataset" => {
                 let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } =

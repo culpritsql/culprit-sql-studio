@@ -63,7 +63,7 @@ async fn native_feedback_states_and_exact_prior_grant_replay_through_the_same_se
         let direct = culprit_plans::mssql::parse_retained_definition(native, &source).unwrap();
         let direct_insights = {
             let plan: &culprit_core::Plan = &direct;
-            let roster = culprit_core::Roster::new([plan.engine]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
             let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
             culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(view))
         };

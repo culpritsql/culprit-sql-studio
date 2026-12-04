@@ -2,6 +2,7 @@
 //! Microsoft SQL tables (169 fields), Hub PostgreSQL native vs externally measured boundaries, and
 //! CollectorHealth readiness/freshness safety invariants. Runs in normal `cargo test` without I/O.
 use super::*;
+use culprit_core::engine_ids;
 use std::collections::{BTreeMap, BTreeSet};
 
 struct WatcherDatasetSpec {
@@ -928,7 +929,9 @@ async fn hub_13_sql_tables_169_fields_and_hub_postgres_boundaries_are_verified()
     assert_eq!(total_fields, 169, "exact 169 documented Hub Microsoft SQL fields across 13 tables");
 
     let catalog = LogicalCatalog::new().unwrap();
-    let profile = culprit_core::native_spec(Engine::Mssql).performance_counters().unwrap();
+    let profile = culprit_core::native_spec(crate::fixture_admission::fixture_engine(engine_ids::MSSQL))
+        .performance_counters()
+        .unwrap();
     assert_eq!(profile.common_fields.len(), 20, "Common performance counter inventory");
     assert_eq!(profile.detailed_fields.len(), 12, "Detailed performance counter inventory");
     assert_eq!(profile.investigation_fields.len(), 7, "Resource Governor counter inventory");
@@ -963,7 +966,7 @@ async fn hub_13_sql_tables_169_fields_and_hub_postgres_boundaries_are_verified()
 
     let (io_src, io_rows) = corpus::file_io_evidence_cases()
         .into_iter()
-        .find(|(src, rows)| src.target.engine() == Engine::Mssql && !rows.is_empty())
+        .find(|(src, rows)| src.target.engine() == engine_ids::MSSQL && !rows.is_empty())
         .unwrap();
     table_wires.insert(
         "SqlServerStorageIO",
@@ -984,7 +987,7 @@ async fn hub_13_sql_tables_169_fields_and_hub_postgres_boundaries_are_verified()
 
     let (act_src, act_rows) = corpus::activity_evidence_cases()
         .into_iter()
-        .find(|(src, rows)| src.target.engine() == Engine::Mssql && !rows.is_empty())
+        .find(|(src, rows)| src.target.engine() == engine_ids::MSSQL && !rows.is_empty())
         .unwrap();
     table_wires.insert(
         "SqlServerActiveSessions",
@@ -1078,7 +1081,7 @@ async fn hub_13_sql_tables_169_fields_and_hub_postgres_boundaries_are_verified()
         }
     }
     assert!(
-        !culprit_core::builtin_roster()
+        !culprit_portable_roster::builtin_roster()
             .engines()
             .any(|owner| format!("{:?}", owner.id()).to_ascii_lowercase().contains("cosmos")),
         "Cosmos remains explicitly deferred rather than spoofed through SQL branches"

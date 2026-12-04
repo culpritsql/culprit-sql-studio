@@ -349,7 +349,9 @@ impl Workspace {
             let binding =
                 culprit_collector::outbox::CaptureRoute { id: &route.stored.id, generation: &route.stored.generation };
             let mut lease = if observe_connection {
-                outbox.reserve_saved_connection(name, &request, binding, &route.revision, route.stored.engine).await?
+                outbox
+                    .reserve_saved_connection(name, &request, binding, &route.revision, route.stored.engine.clone())
+                    .await?
             } else {
                 outbox.reserve_saved(name, &request, binding).await?
             };

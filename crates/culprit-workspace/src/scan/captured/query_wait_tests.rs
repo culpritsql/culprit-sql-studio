@@ -7,7 +7,8 @@ use crate::{
 };
 use culprit_collector::analytical::test_support::LocalCaptureFixture;
 use culprit_collector::outbox::CompletedCaptureBudget;
-use culprit_core::{Engine, ResolvedSnapshot, Roster, SourceState, limits::OperationGuard, telemetry::*};
+use culprit_core::engine_ids;
+use culprit_core::{ResolvedSnapshot, Roster, SourceState, limits::OperationGuard, telemetry::*};
 use culprit_evidence::analytical::test_support::query_wait_fragment_evidence;
 async fn original() -> Box<CapturedQueryHistoryRead> {
     let (source, rows) = query_wait_fragment_evidence();
@@ -35,13 +36,13 @@ fn snapshot() -> Snapshot {
 
 fn replay_roster() -> Roster {
     // The SQL Server snapshot retains a separately acquired PostgreSQL history fixture.
-    Roster::new([Engine::Mssql, Engine::Postgres]).unwrap()
+    culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL, engine_ids::POSTGRES]).unwrap()
 }
 
 #[tokio::test]
 async fn saved_wait_original_replays_with_original_database_interval_and_fragments_after_route_drift() {
     let roster = replay_roster();
-    let owner = roster.require(&Engine::Mssql).unwrap();
+    let owner = roster.require(&engine_ids::MSSQL).unwrap();
     let read = original().await;
     let expected = read.description.clone();
     let mut snapshot = snapshot();
@@ -71,7 +72,7 @@ async fn saved_wait_original_replays_with_original_database_interval_and_fragmen
 #[tokio::test]
 async fn conflicting_selected_originals_refuse_and_sharing_withdraws_native_history_as_one_indivisible_input() {
     let roster = replay_roster();
-    let owner = roster.require(&Engine::Mssql).unwrap();
+    let owner = roster.require(&engine_ids::MSSQL).unwrap();
     let read = original().await;
     let mut snapshot = snapshot();
     CapturedScanEvidence::query_wait_fragments(read.clone()).unwrap().attach(&mut snapshot).unwrap();
@@ -125,7 +126,7 @@ async fn runtime_original() -> Box<CapturedQueryHistoryRead> {
 #[tokio::test]
 async fn saved_runtime_and_wait_originals_coexist_with_independent_capture_clocks_and_share_withdrawal() {
     let roster = replay_roster();
-    let owner = roster.require(&Engine::Mssql).unwrap();
+    let owner = roster.require(&engine_ids::MSSQL).unwrap();
     let runtime = runtime_original().await;
     let waits = original().await;
     assert_ne!(runtime.read.capture, waits.read.capture);

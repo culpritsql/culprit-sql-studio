@@ -1,7 +1,8 @@
 //! Desktop polling uses the same live projection as the CLI, without reading another window's report.
 use async_trait::async_trait;
+use culprit_core::engine_ids;
 use culprit_core::{
-    AuthKind, Dashboard, Engine, Error, ErrorCode, ExplainMode, LiveState, Plan, Provider, Report, Result, ResultSet,
+    AuthKind, Dashboard, EngineId, Error, ErrorCode, ExplainMode, LiveState, Plan, Provider, Report, Result, ResultSet,
     ServerInfo, Snapshot, SnapshotOptions, TileKey, TileStatus,
 };
 use culprit_workspace::{NewConnection, Workspace};
@@ -22,8 +23,8 @@ struct Reader {
 
 #[async_trait]
 impl Provider for Reader {
-    fn engine(&self) -> Engine {
-        Engine::Postgres
+    fn engine(&self) -> EngineId {
+        engine_ids::POSTGRES
     }
     async fn probe(&self) -> Result<ServerInfo> {
         Err(Error::invalid("a live refresh needs no extra probe"))
@@ -56,7 +57,7 @@ const CHOSEN_REPORT: &str = "20261110T080000Z";
 
 fn dashboard() -> Dashboard {
     let report: Report = serde_json::from_str(include_str!("../../../fixtures/pg-demo.report.json")).unwrap();
-    let roster = culprit_core::Roster::new([Engine::Postgres]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap();
     let admitted = culprit_workspace::resolve_report(&report, &roster).unwrap();
     let mut dashboard = culprit_workspace::dashboard_report_in(&admitted).unwrap();
     dashboard.connection = "replayed".into();
@@ -78,7 +79,7 @@ impl Drop for Fixture {
 }
 
 fn fixture(tag: &str, response: Result<LiveState>) -> Fixture {
-    fixture_in(tag, response, Vec::new(), culprit_core::builtin_roster())
+    fixture_in(tag, response, Vec::new(), culprit_portable_roster::builtin_roster())
 }
 
 fn fixture_in(
@@ -92,7 +93,7 @@ fn fixture_in(
     let factories = Arc::new(AtomicUsize::new(0));
     let reader = Reader { reads: reads.clone(), response, locks };
     let ws = Workspace::open_in(&home, Arc::new(roster)).with_provider(
-        Engine::Postgres,
+        engine_ids::POSTGRES,
         culprit_workspace::ProviderRegistration::new(
             Arc::new({
                 let factories = factories.clone();
@@ -133,7 +134,7 @@ fn nested_session(live: &mut LiveState) -> &mut culprit_core::Session {
     live.blocking.as_mut().unwrap().chains[0].tree.children[0].children[0].context.as_mut().unwrap()
 }
 
-fn with_nested_target(engine: Engine) -> LiveState {
+fn with_nested_target(engine: EngineId) -> LiveState {
     let mut live = recorded();
     let session = nested_session(&mut live);
     session.action_target = Some(culprit_core::SessionActionTarget {
@@ -150,7 +151,7 @@ fn with_nested_target(engine: Engine) -> LiveState {
     let mut frame: culprit_core::telemetry::ActivityCensusRead =
         serde_json::from_str(include_str!("../../../fixtures/session-census.native.json")).unwrap();
     frame.source.target =
-        culprit_core::DatabaseIdentity::server(Engine::Postgres, REPLAY_DATABASE, REPLAY_HOST, 5432, None).into();
+        culprit_core::DatabaseIdentity::server(engine_ids::POSTGRES, REPLAY_DATABASE, REPLAY_HOST, 5432, None).into();
     for row in &mut frame.observations {
         row.session_context = None;
     }
@@ -161,10 +162,11 @@ fn with_nested_target(engine: Engine) -> LiveState {
 
 #[tokio::test]
 async fn a_foreign_nested_blocking_target_refuses_the_live_slot_under_both_rosters() {
-    for (tag, roster) in
-        [("full", culprit_core::builtin_roster()), ("narrow", culprit_core::Roster::new([Engine::Postgres]).unwrap())]
-    {
-        let f = fixture_in(tag, Ok(with_nested_target(Engine::Mssql)), Vec::new(), roster);
+    for (tag, roster) in [
+        ("full", culprit_portable_roster::builtin_roster()),
+        ("narrow", culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap()),
+    ] {
+        let f = fixture_in(tag, Ok(with_nested_target(engine_ids::MSSQL)), Vec::new(), roster);
         let (before, binding) = f.ws.select_dashboard("replayed", None, Some(CHOSEN_REPORT)).unwrap();
         let reply = f.ws.dashboard_live("replayed", &before.report_id, binding.as_deref().unwrap()).await.unwrap();
         assert!(reply.live.is_none());
@@ -193,7 +195,7 @@ async fn a_foreign_native_lock_is_refused_before_fallback_blocking_analysis() {
         )))),
         ..Default::default()
     };
-    let f = fixture_in("fallback-lock", Ok(live), vec![lock], culprit_core::builtin_roster());
+    let f = fixture_in("fallback-lock", Ok(live), vec![lock], culprit_portable_roster::builtin_roster());
     let error = f.ws.live("replayed").await.unwrap_err();
     assert_eq!(error.code, ErrorCode::InvalidInput);
     assert_eq!(error.message, culprit_core::t!("collection.invalid_source"));
@@ -201,7 +203,7 @@ async fn a_foreign_native_lock_is_refused_before_fallback_blocking_analysis() {
 
 #[tokio::test]
 async fn a_production_blocking_subtree_preserves_context_and_clears_its_action_target() {
-    let mut live = with_nested_target(Engine::Postgres);
+    let mut live = with_nested_target(engine_ids::POSTGRES);
     let f = fixture("production-blocking", Ok(live.clone()));
     f.ws.set_environment("replayed", culprit_core::Environment::Production).unwrap();
     nested_session(&mut live).action_target = None;
@@ -216,7 +218,7 @@ async fn a_live_refresh_preserves_the_selected_report_and_ranks_its_new_session_
         session.wait_ms = Some(31_000.0);
     }
     live.blocking = culprit_core::blocking::analyze_in(
-        crate::fixture_admission::fixture_engine(Engine::Postgres).spec(),
+        crate::fixture_admission::fixture_engine(engine_ids::POSTGRES).spec(),
         &live.sessions,
         &[],
         &[],
@@ -257,7 +259,7 @@ async fn a_foreign_activity_frame_fails_the_live_slot_before_projection() {
     let mut live = recorded();
     let frame: culprit_core::telemetry::ActivityCensusRead =
         serde_json::from_str(include_str!("../../../fixtures/session-census.native.json")).unwrap();
-    assert_eq!(frame.source.target.engine(), Engine::Mssql);
+    assert_eq!(frame.source.target.engine(), engine_ids::MSSQL);
     assert!(frame.frame().is_ok());
     live.activity_census = Some(Box::new(frame));
     let f = fixture("foreign-census", Ok(live));
@@ -412,7 +414,7 @@ fn browser_live_views_are_the_shared_backend_assessment_for_each_recorded_state(
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures");
     let samples: std::collections::BTreeMap<String, std::collections::BTreeMap<String, Value>> =
         serde_json::from_slice(&std::fs::read(root.join("dashboard-live.sample.json")).unwrap()).unwrap();
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     for (name, cases) in samples {
         let report = culprit_workspace::reading::open_in(&root.join(format!("{name}.report.json")), &roster).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(&report, &roster).unwrap();

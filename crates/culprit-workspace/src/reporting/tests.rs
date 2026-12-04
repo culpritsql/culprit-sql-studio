@@ -1,4 +1,6 @@
 use super::*;
+#[cfg(test)]
+use culprit_core::engine_ids;
 use culprit_core::{SnapshotOptions, telemetry::NativeIdentity};
 use std::path::{Path, PathBuf};
 
@@ -49,7 +51,7 @@ fn default_digest_keeps_its_anchor_and_baseline_across_interleaved_selected_scan
     save(&paths, "2026-11-01T12:00:00Z", None);
     save(&paths, "2026-11-01T13:00:00Z", Some(NativeIdentity::new("18")));
     let store = crate::store::Store::new(&paths);
-    let roster = Arc::new(culprit_core::builtin_roster());
+    let roster = Arc::new(culprit_portable_roster::builtin_roster());
     let service = Reports { paths: &paths, store: &store, roster: &roster, checks: &[] };
     let latest = service.latest_report("shop", None).unwrap().unwrap();
     let digest = service.digest(Some("shop"), None, None, 5, 5).unwrap();
@@ -65,7 +67,7 @@ fn selected_reports_need_an_explicit_file_when_no_default_digest_exists() {
     let paths = paths(home.path());
     let (path, report) = save(&paths, "2026-11-01T11:00:00Z", Some(NativeIdentity::new("7")));
     let store = crate::store::Store::new(&paths);
-    let roster = Arc::new(culprit_core::builtin_roster());
+    let roster = Arc::new(culprit_portable_roster::builtin_roster());
     let service = Reports { paths: &paths, store: &store, roster: &roster, checks: &[] };
     assert!(service.latest_report("shop", None).unwrap().is_none());
     let error = service.digest(Some("shop"), None, None, 5, 5).unwrap_err();
@@ -83,7 +85,7 @@ fn malformed_current_digest_input_wins_over_a_missing_baseline() {
     let home = tempfile::tempdir().unwrap();
     let paths = paths(home.path());
     let store = crate::store::Store::new(&paths);
-    let roster = Arc::new(culprit_core::builtin_roster());
+    let roster = Arc::new(culprit_portable_roster::builtin_roster());
     let service = Reports { paths: &paths, store: &store, roster: &roster, checks: &[] };
     let malformed = home.path().join("bad.json");
     let missing = home.path().join("missing.json");
@@ -100,7 +102,7 @@ fn explicit_baseline_decode_wins_over_the_excluded_digest_owner() {
     let paths = paths(home.path());
     let (path, _) = save(&paths, "2026-11-01T10:00:00Z", None);
     let store = crate::store::Store::new(&paths);
-    let roster = Arc::new(Roster::new([]).unwrap());
+    let roster = Arc::new(culprit_portable_roster::builtin_subset(&[]).unwrap());
     let service = Reports { paths: &paths, store: &store, roster: &roster, checks: &[] };
     let missing = home.path().join("missing.json");
     let malformed = home.path().join("bad.json");
@@ -118,9 +120,9 @@ fn detached_views_do_not_depend_on_other_admitted_engines() {
     let home = tempfile::tempdir().unwrap();
     let paths = paths(home.path());
     let (path, _) = save(&paths, "2026-11-01T10:00:00Z", None);
-    let full = culprit_core::builtin_roster();
+    let full = culprit_portable_roster::builtin_roster();
     let report = crate::reading::open_in(&path, &full).unwrap();
-    let narrow = Roster::new([report.snapshot.server.engine]).unwrap();
+    let narrow = culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
     let output = |roster| {
         let report = crate::reading::open_in(&path, roster).unwrap();
         let admitted = resolve_report(&report, roster).unwrap();
@@ -141,7 +143,7 @@ fn report_views_and_digest_refuse_an_excluded_owner() {
     let paths = paths(home.path());
     let (path, report) = save(&paths, "2026-11-01T10:00:00Z", None);
     let store = crate::store::Store::new(&paths);
-    let roster = Arc::new(Roster::new([]).unwrap());
+    let roster = Arc::new(culprit_portable_roster::builtin_subset(&[]).unwrap());
     let service = Reports { paths: &paths, store: &store, roster: &roster, checks: &[] };
     for error in [
         resolve_report(&report, &roster).err().unwrap(),
@@ -160,13 +162,13 @@ fn report_views_and_digest_refuse_an_excluded_owner() {
 fn postgres_demo_keeps_its_locked_checks_with_scoped_applicability() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pg-demo.report.json");
     let saved: Report = serde_json::from_str(include_str!("../../../../fixtures/pg-demo.report.json")).unwrap();
-    let roster = Roster::new([culprit_core::Engine::Postgres]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap();
     assert!(resolve_report(&saved, &roster).is_ok());
     let saved_check = saved.locked.iter().find(|locked| locked.check.id == "repeated-request").unwrap();
     assert_eq!(saved_check.check.engines.len(), 5);
     let reopened = crate::reading::open_in(&path, &roster).unwrap();
     let projected = reopened.locked.iter().find(|locked| locked.check.id == "repeated-request").unwrap();
-    assert_eq!(projected.check.engines, [culprit_core::Engine::Postgres]);
+    assert_eq!(projected.check.engines, [engine_ids::POSTGRES]);
 }
 
 #[test]
@@ -177,7 +179,7 @@ fn report_admission_checks_a_nested_plans_own_engine() {
         crate::fixture_admission::parse_plan_fixture(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#)
             .unwrap();
     report.snapshot.workload.as_mut().unwrap().queries[0].plan = Some(plan);
-    let roster = Roster::new([report.snapshot.server.engine]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
     let error = resolve_report(&report, &roster).err().unwrap();
     assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
     assert_eq!(error.message, "Can't tell which database engine this is");
@@ -190,7 +192,7 @@ fn digest_preserves_single_report_redacted_output() {
     let paths = paths(home.path());
     let (path, _) = save(&paths, "2026-11-01T10:00:00Z", None);
     let store = crate::store::Store::new(&paths);
-    let roster = Arc::new(culprit_core::builtin_roster());
+    let roster = Arc::new(culprit_portable_roster::builtin_roster());
     let service = Reports { paths: &paths, store: &store, roster: &roster, checks: &[] };
     let mut input = reports::load_analysis_input(&path).unwrap();
     let roster = crate::fixture_admission::fixture_roster();
@@ -205,7 +207,7 @@ fn digest_preserves_single_report_redacted_output() {
 #[test]
 fn digest_preserves_plan_owner_priority_after_structural_preflight() {
     use culprit_core::{
-        Engine, Observation, ObservationBody,
+        Observation, ObservationBody,
         engines::lookup_observer::observe_policy,
         facts::{EngineFact, PostgresFact},
         operations::FreezeAge,
@@ -227,8 +229,8 @@ fn digest_preserves_plan_owner_priority_after_structural_preflight() {
     let mysql: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mysql-demo.json")).unwrap();
     let plan = mysql.queries().iter().find_map(|query| query.plan.clone()).unwrap();
     snapshot.workload.as_mut().unwrap().queries[0].plan = Some(plan);
-    let sqlite = Arc::new(Roster::new([Engine::Sqlite]).unwrap());
-    let full = Arc::new(culprit_core::builtin_roster());
+    let sqlite = Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap());
+    let full = Arc::new(culprit_portable_roster::builtin_roster());
     let digest =
         |roster| Reports { paths: &paths, store: &store, roster, checks: &[] }.digest(None, Some(&path), None, 5, 5);
     std::fs::write(&path, serde_json::to_vec(&snapshot).unwrap()).unwrap();
@@ -239,7 +241,7 @@ fn digest_preserves_plan_owner_priority_after_structural_preflight() {
     assert_eq!(digest(&full).unwrap().taken_at, snapshot.taken_at);
 
     snapshot.identity = Some(snapshot.database_identity());
-    snapshot.identity.as_mut().unwrap().engine = Engine::Mysql;
+    snapshot.identity.as_mut().unwrap().engine = engine_ids::MYSQL;
     std::fs::write(&path, serde_json::to_vec(&snapshot).unwrap()).unwrap();
     for roster in [&sqlite, &full] {
         let (error, lookups, native, profiles) = observe_policy(|| digest(roster).unwrap_err());
@@ -257,7 +259,7 @@ fn digest_with_a_prior_report_or_digest_preserves_details_and_plan_wording() {
     let (prior_path, _) = save(&paths, "2026-11-01T10:00:00Z", None);
     let (path, _) = save(&paths, "2026-11-01T11:00:00Z", None);
     let store = crate::store::Store::new(&paths);
-    let roster = Arc::new(culprit_core::builtin_roster());
+    let roster = Arc::new(culprit_portable_roster::builtin_roster());
     let service = Reports { paths: &paths, store: &store, roster: &roster, checks: &[] };
     let load = |path: &Path| {
         let mut input = reports::load_analysis_input(path).unwrap();
@@ -315,7 +317,7 @@ fn report_selection_never_returns_unadmitted_provenance_after_selecting() {
     let home = tempfile::tempdir().unwrap();
     let paths = paths(home.path());
     let store = crate::store::Store::new(&paths);
-    let roster = Arc::new(Roster::new([culprit_core::Engine::Sqlite]).unwrap());
+    let roster = Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap());
     let service = Reports { paths: &paths, store: &store, roster: &roster, checks: &[] };
     let mut report: Report =
         serde_json::from_str(include_str!("../../../../fixtures/sqlite-demo.report.json")).unwrap();
@@ -325,7 +327,7 @@ fn report_selection_never_returns_unadmitted_provenance_after_selecting() {
             id: Some("previous".into()),
             taken_at: "2026-10-14T21:01:15Z".into(),
             database: Some(culprit_core::DatabaseIdentity::server(
-                culprit_core::Engine::Mysql,
+                engine_ids::MYSQL,
                 "shop",
                 "fixture.invalid",
                 3306,
@@ -355,7 +357,7 @@ fn report_selection_binds_collected_copy_after_the_selection_succeeds() {
     let home = tempfile::tempdir().unwrap();
     let paths = paths(home.path());
     let store = crate::store::Store::new(&paths);
-    let roster = Arc::new(culprit_core::builtin_roster());
+    let roster = Arc::new(culprit_portable_roster::builtin_roster());
     let service = Reports { paths: &paths, store: &store, roster: &roster, checks: &[] };
     let mut report: Report =
         serde_json::from_str(include_str!("../../../../fixtures/sqlite-demo.report.json")).unwrap();
@@ -385,21 +387,21 @@ fn report_selection_binds_collected_copy_after_the_selection_succeeds() {
 
 #[test]
 fn reopen_binds_collected_evidence_to_the_decoded_acquisition_before_resolving_the_engine() {
-    use culprit_core::{DatabaseIdentity, Engine};
+    use culprit_core::DatabaseIdentity;
 
     let home = tempfile::tempdir().unwrap();
     let paths = paths(home.path());
     let store = crate::store::Store::new(&paths);
-    let roster = Arc::new(culprit_core::builtin_roster());
-    let engine = roster.require(&culprit_core::Engine::Sqlite).unwrap();
-    let excluded = Roster::new([Engine::Mysql]).unwrap();
+    let roster = Arc::new(culprit_portable_roster::builtin_roster());
+    let engine = roster.require(&engine_ids::SQLITE).unwrap();
+    let excluded = culprit_portable_roster::builtin_subset(&[engine_ids::MYSQL]).unwrap();
     let service = Reports { paths: &paths, store: &store, roster: &roster, checks: &[] };
     let collected: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/sqlite-demo.json")).unwrap();
     let query = collected.queries()[0].id.clone();
     let mut report = culprit_checks::analyze_admitted(collected.clone(), &[], &roster, engine).unwrap();
     let mut other_database = collected.clone();
     other_database.identity =
-        Some(DatabaseIdentity::file(Engine::Sqlite, &collected.server.database, "/data/other.db".into()));
+        Some(DatabaseIdentity::file(engine_ids::SQLITE, &collected.server.database, "/data/other.db".into()));
     let mut other_scan = collected.clone();
     other_scan.id = "different-scan".into();
     let mut other_clock = collected.clone();
@@ -435,7 +437,7 @@ fn reopen_binds_collected_evidence_to_the_decoded_acquisition_before_resolving_t
 
     report.evidence.as_mut().unwrap().collected = Some(Box::new(collected));
     reports::save(&directory, &report).unwrap();
-    let excluded_owner = excluded.require(&Engine::Sqlite).err().unwrap();
+    let excluded_owner = excluded.require(&engine_ids::SQLITE).err().unwrap();
     let error = crate::reading::open_in(&path, &excluded).unwrap_err();
     assert_eq!(serde_json::to_value(error).unwrap(), serde_json::to_value(excluded_owner).unwrap());
 }
@@ -466,13 +468,13 @@ fn timescale_replay_event() -> (Snapshot, culprit_core::ChangeEvent) {
 
 #[test]
 fn replay_binds_recorded_job_receipts_to_the_selected_acquisition() {
-    use culprit_core::{Engine, JobExecutionIdentity, JobExecutionStatus};
+    use culprit_core::{JobExecutionIdentity, JobExecutionStatus};
 
     let home = tempfile::tempdir().unwrap();
     let paths = paths(home.path());
     let store = crate::store::Store::new(&paths);
-    let roster = Arc::new(culprit_core::builtin_roster());
-    let narrow = Arc::new(Roster::new([Engine::Postgres]).unwrap());
+    let roster = Arc::new(culprit_portable_roster::builtin_roster());
+    let narrow = Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap());
     let (snapshot, event) = timescale_replay_event();
     let database = snapshot.database_identity();
     let query = snapshot.queries()[0].id.clone();
@@ -576,14 +578,14 @@ fn replay_binds_recorded_job_receipts_to_the_selected_acquisition() {
 
 #[test]
 fn replay_refuses_a_native_job_event_with_its_receipt_stripped() {
-    use culprit_core::{ChangeEvent, Engine, EventKind, EventSource};
+    use culprit_core::{ChangeEvent, EventKind, EventSource};
 
     let (snapshot, mut event) = timescale_replay_event();
     let mark = ChangeEvent::new(EventKind::Mark, EventSource::Mark, "orders", &event.at, "Fixture mark");
     let mut report = crate::fixture_admission::analyze_fixture(snapshot);
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join(format!("{}.json", report.snapshot.id));
-    let roster = Roster::new([Engine::Postgres]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap();
     report.evidence.as_mut().unwrap().recorded_changes = vec![mark.clone(), event.clone()];
     reports::save(dir.path(), &report).unwrap();
     let valid = crate::reading::open_in(&path, &roster).unwrap().evidence.unwrap().recorded_changes;
@@ -602,7 +604,7 @@ fn replay_refuses_a_native_job_event_with_its_receipt_stripped() {
 
 #[test]
 fn replay_requires_an_index_age_database_basis_even_after_the_original_file_is_pruned() {
-    use culprit_core::{BaselinePurpose, Engine, ScanReference};
+    use culprit_core::{BaselinePurpose, ScanReference};
 
     let home = tempfile::tempdir().unwrap();
     let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/sqlite-demo.json")).unwrap();
@@ -612,8 +614,8 @@ fn replay_requires_an_index_age_database_basis_even_after_the_original_file_is_p
     let previous_report = crate::fixture_admission::analyze_fixture(previous.clone());
     reports::save(home.path(), &previous_report).unwrap();
     let previous_file = home.path().join(format!("{}.json", previous.id));
-    let roster = culprit_core::builtin_roster();
-    let engine = roster.require(&Engine::Sqlite).unwrap();
+    let roster = culprit_portable_roster::builtin_roster();
+    let engine = roster.require(&engine_ids::SQLITE).unwrap();
     let baselines =
         crate::history::date_new_indexes_admitted(home.path(), &mut snapshot, &[], engine, &roster).unwrap();
     let baseline = baselines
@@ -644,8 +646,8 @@ fn replay_requires_an_index_age_database_basis_even_after_the_original_file_is_p
 
 #[test]
 fn replay_keeps_authentic_collection_history_and_changes_byte_for_byte() {
-    let roster = culprit_core::Roster::new([culprit_core::Engine::Sqlite]).unwrap();
-    let engine = roster.require(&culprit_core::Engine::Sqlite).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap();
+    let engine = roster.require(&engine_ids::SQLITE).unwrap();
     use culprit_core::{BaselinePurpose, BaselineReference, ChangeEvent, EventKind, EventSource, ScanReference};
 
     let home = tempfile::tempdir().unwrap();
@@ -667,7 +669,7 @@ fn replay_keeps_authentic_collection_history_and_changes_byte_for_byte() {
     let mut superseded = baseline.clone();
     superseded.purpose = BaselinePurpose::WorkloadTrend;
     superseded.scan.database =
-        Some(culprit_core::DatabaseIdentity::server(culprit_core::Engine::Mysql, "shop", "fixture.test", 3306, None));
+        Some(culprit_core::DatabaseIdentity::server(engine_ids::MYSQL, "shop", "fixture.test", 3306, None));
     provenance.baselines.extend([baseline.clone(), superseded.clone()]);
     let change = ChangeEvent::new(EventKind::Table, EventSource::Database, "orders", at, "Fixture table changed");
     let evidence = report.evidence.as_mut().unwrap();
@@ -675,7 +677,7 @@ fn replay_keeps_authentic_collection_history_and_changes_byte_for_byte() {
     evidence.collected = Some(Box::new(collected));
     reports::save(directory, &report).unwrap();
     let path = directory.join(format!("{}.json", report.snapshot.id));
-    let narrow = Roster::new([culprit_core::Engine::Sqlite]).unwrap();
+    let narrow = culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap();
     let expected =
         serde_json::to_vec(&crate::reading::open_in(&path, crate::fixture_admission::fixture_roster()).unwrap())
             .unwrap();
@@ -719,13 +721,12 @@ fn add_mismatched_native_observation(snapshot: &mut Snapshot) {
 
 #[test]
 fn reopen_checks_the_decoded_snapshot_before_rebasing_its_history() {
-    use culprit_core::Engine;
     use reports::REPLAY_REBASES;
 
     let home = tempfile::tempdir().unwrap();
     let path = home.path().join("input.json");
     let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
-    let roster = Roster::new([Engine::Postgres]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap();
     let write = |snapshot: &Snapshot| std::fs::write(&path, serde_json::to_vec(snapshot).unwrap()).unwrap();
 
     write(&snapshot);
@@ -737,7 +738,7 @@ fn reopen_checks_the_decoded_snapshot_before_rebasing_its_history() {
         crate::fixture_admission::parse_plan_fixture(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#)
             .unwrap(),
     );
-    snapshot.workload.as_mut().unwrap().queries[0].plan.as_mut().unwrap().engine = Engine::Mysql;
+    snapshot.workload.as_mut().unwrap().queries[0].plan.as_mut().unwrap().engine = engine_ids::MYSQL;
     write(&snapshot);
     REPLAY_REBASES.with(|count| count.set(0));
     let refused = crate::reading::open_in(&path, &roster).unwrap_err();
@@ -758,7 +759,7 @@ fn reopen_checks_the_decoded_snapshot_before_rebasing_its_history() {
 
     add_mismatched_native_observation(&mut snapshot);
     write(&snapshot);
-    let full = culprit_core::builtin_roster();
+    let full = culprit_portable_roster::builtin_roster();
     let saved = crate::reading::open_in(&path, crate::fixture_admission::fixture_roster()).unwrap_err();
     let scoped = crate::reading::open_in(&path, &full).unwrap_err();
     assert_eq!(serde_json::to_value(saved).unwrap(), structural);
@@ -768,7 +769,6 @@ fn reopen_checks_the_decoded_snapshot_before_rebasing_its_history() {
 
 #[test]
 fn replay_refuses_malformed_identity_before_roster_exclusion_and_rebase() {
-    use culprit_core::Engine;
     use reports::REPLAY_REBASES;
     let home = tempfile::tempdir().unwrap();
     let paths = paths(home.path());
@@ -777,12 +777,12 @@ fn replay_refuses_malformed_identity_before_roster_exclusion_and_rebase() {
     let good: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
     let mut malformed = good.clone();
     malformed.identity.as_mut().unwrap().database = "another-database".into();
-    let full = Arc::new(culprit_core::builtin_roster());
-    let excluding = Arc::new(Roster::new([Engine::Sqlite]).unwrap());
+    let full = Arc::new(culprit_portable_roster::builtin_roster());
+    let excluding = Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap());
     for (input, roster, expected) in [
         (&malformed, &full, Error::from(EngineRefusal::InvalidSource)),
         (&malformed, &excluding, Error::from(EngineRefusal::InvalidSource)),
-        (&good, &excluding, excluding.require(&Engine::Postgres).unwrap_err()),
+        (&good, &excluding, excluding.require(&engine_ids::POSTGRES).unwrap_err()),
     ] {
         std::fs::write(&path, serde_json::to_vec(input).unwrap()).unwrap();
         REPLAY_REBASES.with(|count| count.set(0));
@@ -804,7 +804,7 @@ fn reopen_checks_the_collected_snapshots_typed_children_before_rebase() {
     let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
     let mut report = crate::fixture_admission::analyze_fixture(snapshot.clone());
     let path = home.path().join(format!("{}.json", report.snapshot.id));
-    let full = culprit_core::builtin_roster();
+    let full = culprit_portable_roster::builtin_roster();
     report.evidence.as_mut().unwrap().collected = Some(Box::new(snapshot.clone()));
     reports::save(home.path(), &report).unwrap();
     assert!(crate::reading::open_in(&path, &full).unwrap().evidence.unwrap().collected.is_some());
@@ -827,7 +827,7 @@ fn duplicate_saved_id_blocks_named_report_readers_and_history() {
     let paths = paths(home.path());
     let (_, report) = save(&paths, "2026-11-01T10:00:00Z", None);
     let store = crate::store::Store::new(&paths);
-    let roster = Arc::new(culprit_core::builtin_roster());
+    let roster = Arc::new(culprit_portable_roster::builtin_roster());
     let service = Reports { paths: &paths, store: &store, roster: &roster, checks: &[] };
     let row = "id = 'shop'\nengine = 'mssql'\nenvironment = 'local'\nhost = 'fixture.invalid'\n";
     let good = format!("[connections.shop]\n{row}");

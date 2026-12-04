@@ -687,7 +687,7 @@ mod tests {
         s.settings.clear();
         if identified {
             s.bind_identity(culprit_core::DatabaseIdentity::server(
-                culprit_core::Engine::Postgres,
+                culprit_core::engine_ids::POSTGRES,
                 "shop",
                 "127.0.0.1",
                 5432,

@@ -1,5 +1,7 @@
 //! One boundary for replaying a report without turning its prepared view into collected evidence.
 
+#[cfg(test)]
+use culprit_core::engine_ids;
 use std::sync::Arc;
 
 use culprit_core::{
@@ -303,13 +305,13 @@ fn run_with<T>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_core::{BaselinePurpose, Engine, Roster, ScanReference};
+    use culprit_core::{BaselinePurpose, ScanReference};
 
     #[test]
     fn admitted_replay_refuses_a_foreign_baseline_outside_both_snapshots() {
         let snapshot: Snapshot = serde_json::from_str(include_str!("../../../fixtures/sqlite-demo.json")).unwrap();
-        let roster = Roster::new([Engine::Sqlite]).unwrap();
-        let engine = roster.require(&Engine::Sqlite).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap();
+        let engine = roster.require(&engine_ids::SQLITE).unwrap();
         let mut scan = ScanReference::of(&snapshot);
         scan.id = Some("previous".into());
         scan.taken_at = "2026-10-14T21:01:15Z".into();
@@ -320,16 +322,18 @@ mod tests {
         let report = admitted(input, &[], &roster, engine).unwrap();
         assert!(report.provenance.unwrap().baselines.contains(&baseline));
 
-        let other_database = culprit_core::DatabaseIdentity::file(Engine::Sqlite, "other.db", "/data/other.db".into());
-        let foreign_owner = culprit_core::DatabaseIdentity::server(Engine::Mysql, "shop", "fixture.test", 3306, None);
-        let full = culprit_core::builtin_roster();
+        let other_database =
+            culprit_core::DatabaseIdentity::file(engine_ids::SQLITE, "other.db", "/data/other.db".into());
+        let foreign_owner =
+            culprit_core::DatabaseIdentity::server(engine_ids::MYSQL, "shop", "fixture.test", 3306, None);
+        let full = culprit_portable_roster::builtin_roster();
         for (database, roster) in [(other_database, &full), (foreign_owner, &roster)] {
             let mut input = Input::from(snapshot.clone());
             input.retained.collected = Some(Box::new(snapshot.clone()));
             let mut foreign = baseline.clone();
             foreign.scan.database = Some(database);
             input.retained.baselines.push(foreign);
-            let engine = roster.require(&Engine::Sqlite).unwrap();
+            let engine = roster.require(&engine_ids::SQLITE).unwrap();
             let error = admitted(input, &[], roster, engine).unwrap_err();
             assert_eq!(error.message, culprit_core::t!("collection.invalid_source"));
             assert!(error.hint.is_none());
@@ -366,8 +370,8 @@ mod tests {
     fn admitted_replay_rejects_collected_evidence_owned_by_another_engine() {
         let snapshot: Snapshot = serde_json::from_str(include_str!("../../../fixtures/sqlite-demo.json")).unwrap();
         let collected: Snapshot = serde_json::from_str(include_str!("../../../fixtures/mysql-demo.json")).unwrap();
-        let roster = culprit_core::builtin_roster();
-        let engine = roster.require(&Engine::Sqlite).unwrap();
+        let roster = culprit_portable_roster::builtin_roster();
+        let engine = roster.require(&engine_ids::SQLITE).unwrap();
         let mut input = Input::from(snapshot);
         input.retained.collected = Some(Box::new(collected));
         let Err(error) = admitted(input, &[], &roster, engine) else {
@@ -385,8 +389,8 @@ mod tests {
         };
 
         let snapshot: Snapshot = serde_json::from_str(include_str!("../../../fixtures/sqlite-demo.json")).unwrap();
-        let roster = Roster::new([Engine::Sqlite]).unwrap();
-        let engine = roster.require(&Engine::Sqlite).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap();
+        let engine = roster.require(&engine_ids::SQLITE).unwrap();
         let at = "2026-11-01T10:00:00Z";
         let mut change = ChangeEvent::new(EventKind::JobExecution, EventSource::Database, "refresh", at, "Refresh");
         change.job_execution = Some(JobExecutionEvent {

@@ -162,7 +162,7 @@ fn producer_boundary_rejects_foreign_original_receipts_native_scopes_pointers_an
             }
             "database" => {
                 changed_source.target = culprit_core::DatabaseIdentity::server(
-                    culprit_core::Engine::Mssql,
+                    culprit_core::engine_ids::MSSQL,
                     "other",
                     "fixture.invalid",
                     1433,

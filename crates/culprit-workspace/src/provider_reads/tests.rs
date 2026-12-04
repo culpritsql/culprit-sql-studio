@@ -2,8 +2,9 @@
 use super::*;
 use crate::{ConnectionSettings, NewConnection, ProviderConstructionPolicy, ProviderRegistration, Workspace};
 use async_trait::async_trait;
+use culprit_core::engine_ids;
 use culprit_core::{
-    AuthKind, Engine, Error, ErrorCode, ExplainMode, LiveState, Plan, Provider, ProviderAcquisitionReport,
+    AuthKind, EngineId, Error, ErrorCode, ExplainMode, LiveState, Plan, Provider, ProviderAcquisitionReport,
     ProviderReadContext, ProviderReadKind, Result, ResultSet, Snapshot, SnapshotOptions, telemetry::*,
 };
 use std::sync::{
@@ -29,7 +30,7 @@ struct State {
     fail_finalization: std::sync::Mutex<Option<std::path::PathBuf>>,
 }
 struct FixtureProvider {
-    engine: Engine,
+    engine: EngineId,
     state: Arc<State>,
     context: ProviderReadContext,
 }
@@ -39,8 +40,8 @@ fn failure() -> Error {
 }
 #[async_trait]
 impl Provider for FixtureProvider {
-    fn engine(&self) -> Engine {
-        self.engine
+    fn engine(&self) -> EngineId {
+        self.engine.clone()
     }
     fn source_shutdown(&self) -> SourceShutdown {
         let callback = self.state.after_live.lock().unwrap().take();
@@ -54,10 +55,10 @@ impl Provider for FixtureProvider {
         }
     }
     async fn probe(&self) -> Result<ServerInfo> {
-        let reader = self.context.reader(Engine::Postgres);
+        let reader = self.context.reader(engine_ids::POSTGRES);
         reader.setup_included();
         let metrics = ReadMetricsRecorder::with_grammar(
-            culprit_core::builtin_roster().require(&Engine::Postgres).unwrap().grammar(),
+            culprit_portable_roster::builtin_roster().require(&engine_ids::POSTGRES).unwrap().grammar(),
         );
         let template = metrics.begin("SELECT private_fixture_source");
         reader.checkpoint(1, metrics.snapshot());
@@ -91,7 +92,7 @@ impl Provider for FixtureProvider {
             server.database.clone_from(database);
         }
         if mode >= 5 {
-            server.engine = Engine::Mysql;
+            server.engine = engine_ids::MYSQL;
             server.product = "Unowned server marker".into();
         }
         if mode == 7 {
@@ -139,18 +140,18 @@ impl Provider for FixtureProvider {
     }
 }
 fn workspace(path: &std::path::Path, state: &Arc<State>, policy: ProviderConstructionPolicy) -> Workspace {
-    workspace_for(path, state, policy, Engine::Postgres)
+    workspace_for(path, state, policy, engine_ids::POSTGRES)
 }
 
 fn workspace_for(
     path: &std::path::Path,
     state: &Arc<State>,
     policy: ProviderConstructionPolicy,
-    engine: Engine,
+    engine: EngineId,
 ) -> Workspace {
     let state = state.clone();
-    Workspace::open_in(path, std::sync::Arc::new(culprit_core::builtin_roster())).with_provider(
-        engine,
+    Workspace::open_in(path, std::sync::Arc::new(culprit_portable_roster::builtin_roster())).with_provider(
+        engine.clone(),
         ProviderRegistration::new(
             Arc::new(move |spec, context| {
                 state.probe_hosts.lock().unwrap().push(spec.host.clone());
@@ -159,7 +160,7 @@ fn workspace_for(
                 }
                 context.complete_reader_coverage();
                 state.factories.fetch_add(1, Ordering::SeqCst);
-                Ok(Box::new(FixtureProvider { engine, state: state.clone(), context }))
+                Ok(Box::new(FixtureProvider { engine: engine.clone(), state: state.clone(), context }))
             }),
             policy,
             vec![],
@@ -206,7 +207,10 @@ async fn unsaved_probe_uses_one_actual_admission_without_inventing_a_saved_name(
 #[tokio::test]
 async fn foreign_probe_payload_never_replaces_the_native_finalization_or_escapes() {
     let mut replies = Vec::new();
-    for roster in [Arc::new(culprit_core::builtin_roster()), Arc::new(Roster::new([Engine::Postgres]).unwrap())] {
+    for roster in [
+        Arc::new(culprit_portable_roster::builtin_roster()),
+        Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap()),
+    ] {
         for mode in [5, 6, 7] {
             let home = tempfile::tempdir().unwrap();
             let state = Arc::new(State::default());
@@ -271,7 +275,7 @@ async fn agent_and_workspace_progress_share_discard_and_structural_refusal_order
     let home = tempfile::tempdir().unwrap();
     let mut ws = saved(home.path(), &state);
     let at = "2026-01-01T12:00:01Z";
-    let mut progress = QueryProgress::unobserved("42", Engine::Postgres, at.into());
+    let mut progress = QueryProgress::unobserved("42", engine_ids::POSTGRES, at.into());
     let (source, records) = culprit_evidence::analytical::test_support::current_request_work_evidence_cases().remove(0);
     let (profile, snapshot, result) = source.observation.current_request_work_result().unwrap();
     let [TelemetryRecord::Operational(observation)] = records.as_slice() else { panic!("native work fixture") };
@@ -291,11 +295,11 @@ async fn agent_and_workspace_progress_share_discard_and_structural_refusal_order
     assert_eq!(serde_json::to_vec(&direct).unwrap(), serde_json::to_vec(&agent).unwrap());
     assert!(agent.current_work_report.is_none());
 
-    ws.roster = Arc::new(Roster::new([Engine::Postgres]).unwrap());
+    ws.roster = Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap());
     let mut excluded =
         crate::fixture_admission::parse_plan_fixture(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#)
             .unwrap();
-    excluded.engine = Engine::Mysql;
+    excluded.engine = engine_ids::MYSQL;
     excluded.raw = Some("unreadable excluded native text".into());
     progress.plan = Some(excluded);
     *state.progress.lock().unwrap() = Some(progress.clone());
@@ -307,7 +311,7 @@ async fn agent_and_workspace_progress_share_discard_and_structural_refusal_order
     progress.session_context = Some(Box::new(SessionProgressContext {
         source: "fixture".into(),
         context: NativeReadContext {
-            target: DatabaseIdentity::server(Engine::Postgres, "demo", "fixture.invalid", 5432, None).into(),
+            target: DatabaseIdentity::server(engine_ids::POSTGRES, "demo", "fixture.invalid", 5432, None).into(),
             partition: SourcePartition::Target,
             observed_from: "2026-01-01T12:00:00Z".into(),
             observed_until: at.into(),
@@ -319,7 +323,10 @@ async fn agent_and_workspace_progress_share_discard_and_structural_refusal_order
     }));
     assert!(progress.session_context.as_ref().unwrap().is_valid());
     *state.progress.lock().unwrap() = Some(progress.clone());
-    for roster in [Roster::new([Engine::Postgres]).unwrap(), culprit_core::builtin_roster()] {
+    for roster in [
+        culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap(),
+        culprit_portable_roster::builtin_roster(),
+    ] {
         ws.roster = Arc::new(roster);
         let direct = ws.query_progress("pilot", "42", true).await.unwrap_err();
         let agent = ws.agent_read("pilot").unwrap().query_progress("42").await.unwrap_err();
@@ -345,7 +352,7 @@ async fn progress_checks_a_kept_plan_before_presentation_or_optional_omission() 
     let home = tempfile::tempdir().unwrap();
     let mut ws = saved(home.path(), &state);
     let at = "2026-01-01T12:00:01Z";
-    let mut progress = QueryProgress::unobserved("42", Engine::Postgres, at.into());
+    let mut progress = QueryProgress::unobserved("42", engine_ids::POSTGRES, at.into());
     progress.running = Some(true);
     let plan =
         crate::fixture_admission::parse_plan_fixture(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#)
@@ -366,15 +373,18 @@ async fn progress_checks_a_kept_plan_before_presentation_or_optional_omission() 
     at_nominal_limit.root = culprit_core::PlanNode { children: vec![at_nominal_limit.root], ..leaf.clone() };
     assert_eq!(at_nominal_limit.depth(), nominal_depth);
     let mut deep = at_nominal_limit.clone();
-    deep.engine = Engine::Mysql;
+    deep.engine = engine_ids::MYSQL;
     deep.root = culprit_core::PlanNode { children: vec![deep.root], ..leaf };
     assert_eq!(deep.depth(), nominal_depth + 1);
     let mut deep_foreign = deep.clone();
     deep_foreign.facts_mut().current_type_schema = foreign_child.facts().current_type_schema.clone();
     let mut shallow_foreign = plan.clone();
-    shallow_foreign.engine = Engine::Mysql;
-    for roster in [culprit_core::builtin_roster(), Roster::new([Engine::Postgres]).unwrap()] {
-        let admits_optional = roster.require(&Engine::Mysql).is_ok();
+    shallow_foreign.engine = engine_ids::MYSQL;
+    for roster in [
+        culprit_portable_roster::builtin_roster(),
+        culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap(),
+    ] {
+        let admits_optional = roster.require(&engine_ids::MYSQL).is_ok();
         ws.roster = Arc::new(roster);
         progress.plan = Some(simple.clone());
         *state.progress.lock().unwrap() = Some(progress.clone());
@@ -409,8 +419,14 @@ async fn progress_checks_a_kept_plan_before_presentation_or_optional_omission() 
         progress.session_context = Some(Box::new(culprit_core::SessionProgressContext {
             source: "fixture".into(),
             context: NativeReadContext {
-                target: culprit_core::DatabaseIdentity::server(Engine::Postgres, "demo", "fixture.invalid", 5432, None)
-                    .into(),
+                target: culprit_core::DatabaseIdentity::server(
+                    engine_ids::POSTGRES,
+                    "demo",
+                    "fixture.invalid",
+                    5432,
+                    None,
+                )
+                .into(),
                 partition: SourcePartition::Target,
                 observed_from: "2026-01-01T12:00:00Z".into(),
                 observed_until: at.into(),
@@ -456,7 +472,10 @@ async fn live_provider_checks_the_census_row_cap_before_admitting_its_owner() {
     let mut ws = saved(home.path(), &state);
     let structural = serde_json::to_value(CollectionStop::InvalidPage.error()).unwrap();
     *state.live.lock().unwrap() = Some(live);
-    for roster in [culprit_core::builtin_roster(), Roster::new([Engine::Postgres]).unwrap()] {
+    for roster in [
+        culprit_portable_roster::builtin_roster(),
+        culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap(),
+    ] {
         ws.roster = Arc::new(roster);
         CENSUS_PRESENTATIONS.with(|count| count.set(0));
         let error = ws.live("pilot").await.unwrap_err();
@@ -482,8 +501,9 @@ async fn bound_progress_refuses_a_foreign_owner_at_final_publication() {
     let state = Arc::new(State::default());
     let home = tempfile::tempdir().unwrap();
     let mut ws = saved(home.path(), &state);
-    ws.roster = Arc::new(Roster::new([Engine::Postgres]).unwrap());
-    let mut progress = culprit_core::QueryProgress::unobserved("42", Engine::Postgres, "2026-01-01T12:00:01Z".into());
+    ws.roster = Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap());
+    let mut progress =
+        culprit_core::QueryProgress::unobserved("42", engine_ids::POSTGRES, "2026-01-01T12:00:01Z".into());
     progress.running = Some(true);
     let mut plan =
         crate::fixture_admission::parse_plan_fixture(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#)
@@ -493,9 +513,9 @@ async fn bound_progress_refuses_a_foreign_owner_at_final_publication() {
     let agent = ws.agent_read("pilot").unwrap();
     assert!(agent.query_progress("42").await.unwrap().plan.unwrap().view.is_some());
 
-    plan.engine = Engine::Mysql;
+    plan.engine = engine_ids::MYSQL;
     REPLACE_PRESENTED_PLAN.with(|replacement| assert!(replacement.replace(Some(plan)).is_none()));
-    let expected = Error::from(ws.roster.resolve(&Engine::Mysql).unwrap_err());
+    let expected = Error::from(ws.roster.resolve(&engine_ids::MYSQL).unwrap_err());
     let reply = agent.query_progress("42").await.unwrap_err();
     assert_eq!(serde_json::to_value(reply).unwrap(), serde_json::to_value(expected).unwrap());
     assert_eq!(state.factories.load(Ordering::SeqCst), 2);
@@ -508,7 +528,7 @@ async fn bound_progress_refuses_a_mismatched_native_plan_at_final_publication() 
     let home = tempfile::tempdir().unwrap();
     let mut ws = saved(home.path(), &state);
     let at = "2026-01-01T12:00:01Z";
-    let mut progress = culprit_core::QueryProgress::unobserved("42", Engine::Postgres, at.into());
+    let mut progress = culprit_core::QueryProgress::unobserved("42", engine_ids::POSTGRES, at.into());
     progress.running = Some(true);
     let mut plan =
         crate::fixture_admission::parse_plan_fixture(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#)
@@ -518,7 +538,10 @@ async fn bound_progress_refuses_a_mismatched_native_plan_at_final_publication() 
     plan.facts_mut().current_type_schema =
         Some(Box::new(MssqlCurrentTypeSchema::unavailable(at.into(), MssqlCurrentTypeSchemaStatus::Restricted)));
     let expected = serde_json::to_value(Error::from(culprit_core::EngineRefusal::InvalidSource)).unwrap();
-    for roster in [culprit_core::builtin_roster(), Roster::new([Engine::Postgres]).unwrap()] {
+    for roster in [
+        culprit_portable_roster::builtin_roster(),
+        culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap(),
+    ] {
         ws.roster = Arc::new(roster);
         REPLACE_PRESENTED_PLAN.with(|replacement| assert!(replacement.replace(Some(plan.clone())).is_none()));
         let reply = ws.agent_read("pilot").unwrap().query_progress("42").await.unwrap_err();
@@ -534,7 +557,7 @@ async fn progress_rechecks_the_frozen_route_after_the_provider_finishes() {
     let home = tempfile::tempdir().unwrap();
     let ws = saved(home.path(), &state);
     *state.progress.lock().unwrap() =
-        Some(culprit_core::QueryProgress::unobserved("42", Engine::Postgres, "2026-01-01T12:00:01Z".into()));
+        Some(culprit_core::QueryProgress::unobserved("42", engine_ids::POSTGRES, "2026-01-01T12:00:01Z".into()));
     let replace = async {
         tokio::time::timeout(std::time::Duration::from_secs(5), state.entered.notified())
             .await
@@ -559,7 +582,7 @@ async fn agent_progress_refuses_a_grant_revoked_during_the_provider_read() {
     let ws = saved(home.path(), &state);
     let agent = ws.agent_read("pilot").unwrap();
     *state.progress.lock().unwrap() =
-        Some(culprit_core::QueryProgress::unobserved("42", Engine::Postgres, "2026-01-01T12:00:01Z".into()));
+        Some(culprit_core::QueryProgress::unobserved("42", engine_ids::POSTGRES, "2026-01-01T12:00:01Z".into()));
     let revoke = async {
         tokio::time::timeout(std::time::Duration::from_secs(5), state.entered.notified())
             .await
@@ -621,7 +644,7 @@ async fn dashboard_checks_frame_structure_then_census_ownership() {
     let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut foreign_member.source.partition else {
         panic!("instance census");
     };
-    member.engine = Engine::Mssql;
+    member.engine = engine_ids::MSSQL;
     let mut foreign_lock = census.clone();
     let row = &mut foreign_lock.observations[0];
     let native = culprit_core::blocking::MssqlBlockingSessionPoint {
@@ -641,7 +664,10 @@ async fn dashboard_checks_frame_structure_then_census_ownership() {
     let frame_error = mssql.frame().err().unwrap();
     let owner_error = Error::from(culprit_core::EngineRefusal::InvalidSource);
     assert_ne!(serde_json::to_value(&frame_error).unwrap(), serde_json::to_value(&owner_error).unwrap());
-    for roster in [culprit_core::builtin_roster(), Roster::new([Engine::Postgres]).unwrap()] {
+    for roster in [
+        culprit_portable_roster::builtin_roster(),
+        culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap(),
+    ] {
         ws.roster = Arc::new(roster);
         for (mut census, truncated, expected) in [
             (mssql.clone(), false, &frame_error),
@@ -670,7 +696,10 @@ async fn dashboard_refuses_an_unsaved_report_before_opening_a_provider() {
     let report: culprit_core::Report =
         serde_json::from_str(include_str!("../../../../fixtures/pg-demo.report.json")).unwrap();
     let expected = crate::reporting::no_saved_report_id("pilot", &report.snapshot.id);
-    for roster in [culprit_core::builtin_roster(), Roster::new([Engine::Postgres]).unwrap()] {
+    for roster in [
+        culprit_portable_roster::builtin_roster(),
+        culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap(),
+    ] {
         ws.roster = Arc::new(roster);
         let Err(error) = ws.select_dashboard("pilot", None, Some(&report.snapshot.id)) else {
             panic!("a dashboard without a saved report got a live binding");
@@ -687,20 +716,21 @@ async fn dashboard_presents_yugabyte_census_with_its_postgres_format() {
         serde_json::from_str(include_str!("../../../../fixtures/session-census.sample.json")).unwrap();
     let mut census: ActivityCensusRead = serde_json::from_value(fixtures["postgres-worker"]["read"].clone()).unwrap();
     let CollectionTarget::Database(target) = &mut census.source.target else { panic!("database census") };
-    target.engine = Engine::Yugabyte;
+    target.engine = engine_ids::YUGABYTE;
     let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut census.source.partition else {
         panic!("instance census");
     };
-    member.engine = Engine::Yugabyte;
+    member.engine = engine_ids::YUGABYTE;
 
     let home = tempfile::tempdir().unwrap();
     let state = Arc::new(State::default());
-    let mut ws = workspace_for(home.path(), &state, ProviderConstructionPolicy::DeferredNativeWork, Engine::Yugabyte);
-    ws.roster = Arc::new(Roster::new([Engine::Yugabyte]).unwrap());
+    let mut ws =
+        workspace_for(home.path(), &state, ProviderConstructionPolicy::DeferredNativeWork, engine_ids::YUGABYTE);
+    ws.roster = Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::YUGABYTE]).unwrap());
     ws.add_connection(NewConnection {
         name: "pilot".into(),
         input: "yugabyte://reader@fixture.invalid:5432/db".into(),
-        engine: Some(Engine::Yugabyte),
+        engine: Some(engine_ids::YUGABYTE),
         auth: Some(AuthKind::None),
         ..Default::default()
     })
@@ -735,8 +765,12 @@ async fn dashboard_census_can_qualify_a_session_only_from_the_saved_database_end
     let state = Arc::new(State::default());
     let home = tempfile::tempdir().unwrap();
     let ws = saved(home.path(), &state);
-    let id =
-        ws.roster.require(&Engine::Postgres).unwrap().spec().live_session_id(&key.session.id, &key.session.generation);
+    let id = ws
+        .roster
+        .require(&engine_ids::POSTGRES)
+        .unwrap()
+        .spec()
+        .live_session_id(&key.session.id, &key.session.generation);
     let session: culprit_core::Session = serde_json::from_value(serde_json::json!({
         "id": id, "state": "active", "activity_key": key,
     }))
@@ -788,9 +822,10 @@ async fn live_census_uses_the_native_database_identity_for_sql_server() {
         ("fixture.invalid", "elsewhere.invalid", "Orders", false),
         ("elsewhere.invalid", "elsewhere.invalid", "Orders", false),
     ] {
-        let native = DatabaseIdentity::server(Engine::Mssql, "Orders", native_host, 1433, None);
+        let native = DatabaseIdentity::server(engine_ids::MSSQL, "Orders", native_host, 1433, None);
         let mut census: ActivityCensusRead = serde_json::from_value(fixtures["mars"]["read"].clone()).unwrap();
-        census.source.target = DatabaseIdentity::server(Engine::Mssql, census_database, census_host, 1433, None).into();
+        census.source.target =
+            DatabaseIdentity::server(engine_ids::MSSQL, census_database, census_host, 1433, None).into();
         for row in &mut census.observations {
             row.database = Some(census_database.into());
         }
@@ -809,16 +844,20 @@ async fn live_census_uses_the_native_database_identity_for_sql_server() {
             blocking: None,
         });
         let home = tempfile::tempdir().unwrap();
-        let mut ws = workspace_for(home.path(), &state, ProviderConstructionPolicy::DeferredNativeWork, Engine::Mssql);
+        let mut ws =
+            workspace_for(home.path(), &state, ProviderConstructionPolicy::DeferredNativeWork, engine_ids::MSSQL);
         ws.add_connection(NewConnection {
             name: "pilot".into(),
             input: "Server=fixture.invalid,1433;Database=orders".into(),
-            engine: Some(Engine::Mssql),
+            engine: Some(engine_ids::MSSQL),
             auth: Some(AuthKind::None),
             ..Default::default()
         })
         .unwrap();
-        for roster in [culprit_core::builtin_roster(), Roster::new([Engine::Mssql]).unwrap()] {
+        for roster in [
+            culprit_portable_roster::builtin_roster(),
+            culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap(),
+        ] {
             ws.roster = Arc::new(roster);
             let reply = ws.live("pilot").await;
             if admitted {
@@ -897,7 +936,7 @@ async fn scoped_probe_keeps_the_legacy_server_and_refuses_an_excluded_reply() {
 
     let owner = ws.begin_provider_read(ProviderReadKind::Probe).unwrap();
     let result = ws.test_connection_in(&input(), owner.operation().unwrap()).await;
-    let excluded = Roster::new([Engine::Sqlite]).unwrap();
+    let excluded = culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap();
     let error = project_probe_attempt_in(owner.finish_call(result), &excluded).unwrap_err();
     assert_eq!(error.message, "Can't tell which database engine this is");
     assert_eq!(error.hint.as_deref(), Some("postgres"));
@@ -1044,7 +1083,10 @@ async fn doctor_does_not_publish_a_server_from_a_replaced_or_removed_route() {
 #[tokio::test]
 async fn draft_and_doctor_publish_the_same_server_label_for_a_different_requested_database() {
     let mut replies = Vec::new();
-    for roster in [culprit_core::builtin_roster(), Roster::new([Engine::Postgres]).unwrap()] {
+    for roster in [
+        culprit_portable_roster::builtin_roster(),
+        culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap(),
+    ] {
         let state = Arc::new(State { probe_database: Some("observed-label".into()), ..Default::default() });
         let home = tempfile::tempdir().unwrap();
         let mut ws = saved(home.path(), &state);
@@ -1073,7 +1115,7 @@ async fn doctor_checks_the_observation_kind_before_reading_the_saved_row_or_tls(
     let state = Arc::new(State::default());
     let home = tempfile::tempdir().unwrap();
     let mut ws = saved(home.path(), &state);
-    ws.roster = Arc::new(Roster::new([Engine::Sqlite]).unwrap());
+    ws.roster = Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap());
     let scan = ws.begin_provider_read(ProviderReadKind::Scan).unwrap();
     let expected = scan.operation().unwrap().require_kind(ProviderReadKind::Probe).unwrap_err();
     for alias in ["pilot", "missing"] {

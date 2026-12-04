@@ -50,7 +50,7 @@ fn policy(many: bool) -> ChecksSynthesizer {
     ChecksSynthesizer::new_in(
         Arc::new(pipeline),
         "warehouse-controlled-rules-1",
-        std::sync::Arc::new(culprit_core::builtin_roster()),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
     )
     .unwrap()
 }
@@ -288,7 +288,7 @@ async fn explicit_policy_rejects_duplicate_originals_bad_metadata_and_output_ove
         ChecksSynthesizer::new_in(
             Arc::new(culprit_checks::Pipeline::builtin()),
             "\n",
-            std::sync::Arc::new(culprit_core::builtin_roster())
+            std::sync::Arc::new(culprit_portable_roster::builtin_roster())
         )
         .is_err()
     );

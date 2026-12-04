@@ -1,7 +1,8 @@
 //! Context is enforced at the history/analysis seams, including readers of saved data.
+use culprit_core::engine_ids;
 use culprit_core::{
-    CountBaseline, DatabaseIdentity, Engine, EscalationBaseline, IndexContention, MeasurementPeriod, MeasurementScope,
-    Period, Snapshot, VerifyStatus,
+    CountBaseline, DatabaseIdentity, EscalationBaseline, IndexContention, MeasurementPeriod, MeasurementScope, Period,
+    Snapshot, VerifyStatus,
 };
 use culprit_workspace::{
     history,
@@ -31,7 +32,7 @@ fn snapshot(host: &str, at: &str, time: f64, runs: f64) -> Snapshot {
     q.first_seen = Some("2026-10-01T00:00:00Z".into());
     w.total_time_ms = time;
     w.total_executions = runs;
-    s.bind_identity(DatabaseIdentity::server(Engine::Postgres, "shop", host, 5432, None));
+    s.bind_identity(DatabaseIdentity::server(engine_ids::POSTGRES, "shop", host, 5432, None));
     s
 }
 fn build(s: &mut Snapshot, history: &[Counters]) {
@@ -42,7 +43,7 @@ fn native_contention() -> IndexContention {
     use culprit_core::telemetry::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
     IndexContention {
         source_owner: Some(SharedResourceIdentity {
-            engine: Engine::Postgres,
+            engine: engine_ids::POSTGRES,
             kind: SharedResourceKind::Node,
             namespace: NativeIdentity::new("controlled-native-cluster"),
             native: NativeIdentity::new("controlled-native-member"),
@@ -101,8 +102,8 @@ fn another_endpoints_counters_cannot_make_a_query_look_stopped() {
 
 #[test]
 fn invalid_scope_cannot_enter_database_findings_or_cumulative_trends() {
-    let roster = culprit_core::Roster::new([culprit_core::Engine::Postgres]).unwrap();
-    let engine = roster.require(&culprit_core::Engine::Postgres).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap();
+    let engine = roster.require(&engine_ids::POSTGRES).unwrap();
     let old = snapshot("first.example", "2026-10-10T00:00:00Z", 100.0, 10.0);
     let mut current = snapshot("first.example", "2026-10-11T00:00:00Z", 1_000_000.0, 1_000.0);
     // Counters kept per node, some of which can't say when they started counting: not this database's alone.
@@ -142,7 +143,7 @@ fn every_counter_baseline_checks_database_identity_itself() {
     assert!(CountBaseline::from_setting(&old, &same, "counter").is_some());
     assert!(EscalationBaseline::from_scan(&old, &same).is_some());
     assert!(culprit_core::ContentionBaseline::from_scan(&old, &same).is_some());
-    same.bind_identity(DatabaseIdentity::server(Engine::Postgres, "shop", "second.example", 5432, None));
+    same.bind_identity(DatabaseIdentity::server(engine_ids::POSTGRES, "shop", "second.example", 5432, None));
     assert!(CountBaseline::from_setting(&old, &same, "counter").is_none());
     assert!(EscalationBaseline::from_scan(&old, &same).is_none());
     assert!(culprit_core::ContentionBaseline::from_scan(&old, &same).is_none());
@@ -151,8 +152,8 @@ fn every_counter_baseline_checks_database_identity_itself() {
 
 #[test]
 fn verification_and_digest_do_not_call_another_database_a_fix() {
-    let roster = culprit_core::Roster::new([culprit_core::Engine::Postgres]).unwrap();
-    let engine = roster.require(&culprit_core::Engine::Postgres).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap();
+    let engine = roster.require(&engine_ids::POSTGRES).unwrap();
     let before = culprit_checks::analyze_admitted(
         snapshot("first.example", "2026-10-10T00:00:00Z", 1_000_000.0, 1_000.0),
         &[],
@@ -186,8 +187,8 @@ fn verification_and_digest_do_not_call_another_database_a_fix() {
 
 #[test]
 fn different_selected_windows_do_not_verify_query_findings_as_fixed() {
-    let roster = culprit_core::Roster::new([culprit_core::Engine::Postgres]).unwrap();
-    let engine = roster.require(&culprit_core::Engine::Postgres).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap();
+    let engine = roster.require(&engine_ids::POSTGRES).unwrap();
     let before = culprit_checks::analyze_admitted(
         snapshot("first.example", "2026-10-10T00:00:00Z", 1_000_000.0, 1_000.0),
         &[],
@@ -270,8 +271,8 @@ fn every_selected_window_retains_actual_source_coverage() {
 
 #[test]
 fn persisted_growth_and_reread_baselines_skip_another_endpoint() {
-    let roster = culprit_core::Roster::new([culprit_core::Engine::Postgres]).unwrap();
-    let engine = roster.require(&culprit_core::Engine::Postgres).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap();
+    let engine = roster.require(&engine_ids::POSTGRES).unwrap();
     let dir = std::env::temp_dir().join(format!("culprit-measurement-baselines-{}", std::process::id()));
     let mut old = snapshot("first.example", "2026-10-09T00:00:00Z", 100.0, 10.0);
     old.indexes.truncate(1);
@@ -285,7 +286,7 @@ fn persisted_growth_and_reread_baselines_skip_another_endpoint() {
     culprit_workspace::reports::rebase_on_scans_for_roster(&dir, &mut current, &roster).unwrap();
     assert!(current.contention_before.is_none());
     assert!(current.escalations_before.is_none());
-    current.bind_identity(DatabaseIdentity::server(Engine::Postgres, "shop", "first.example", 5432, None));
+    current.bind_identity(DatabaseIdentity::server(engine_ids::POSTGRES, "shop", "first.example", 5432, None));
     assert!(history::growth_baseline(&dir, &current).is_some());
     culprit_workspace::reports::rebase_on_scans_for_roster(&dir, &mut current, &roster).unwrap();
     assert!(current.contention_before.is_some());
@@ -295,8 +296,8 @@ fn persisted_growth_and_reread_baselines_skip_another_endpoint() {
 
 #[test]
 fn public_comparisons_reject_a_scan_whose_identity_names_another_database() {
-    let roster = culprit_core::Roster::new([culprit_core::Engine::Postgres]).unwrap();
-    let engine = roster.require(&culprit_core::Engine::Postgres).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap();
+    let engine = roster.require(&engine_ids::POSTGRES).unwrap();
     let before = snapshot("db.example", "2026-10-10T00:00:00Z", 100.0, 10.0);
     let mut after = snapshot("db.example", "2026-10-11T00:00:00Z", 200.0, 20.0);
     after.server.database = "orders".into();

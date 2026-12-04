@@ -1,5 +1,6 @@
 use super::fixture::Fixture;
-use culprit_core::{EngineAccess, ErrorDetail, MeasurementScope, ResetMarker, Roster, SourceState, telemetry::*};
+use culprit_core::engine_ids;
+use culprit_core::{EngineAccess, ErrorDetail, MeasurementScope, ResetMarker, SourceState, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
 use culprit_evidence::analytical::test_support::node_statement_work_evidence_cases;
@@ -21,7 +22,7 @@ async fn exact_outcomes_reuse_the_same_pure_view_and_keep_same_digest_schemas_se
     let mut keys = std::collections::BTreeMap::new();
     for (source, rows) in statement_outcome_evidence_cases() {
         let id = source.target.engine();
-        let roster = Roster::new([id]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&id)).unwrap();
         let fixture = Fixture::new(source.clone(), rows.clone()).await;
         let opened = fixture.recovery_object_reads();
         let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
@@ -57,7 +58,7 @@ async fn exact_outcomes_reuse_the_same_pure_view_and_keep_same_digest_schemas_se
 async fn authenticated_statement_work_reuses_pure_explanations_and_keeps_native_rows_once_without_query_definitions() {
     for (source, rows) in statement_work_evidence_cases() {
         let id = source.target.engine();
-        let roster = Roster::new([id]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&id)).unwrap();
         let owner = roster.require(&id).unwrap();
         let snapshot =
             StatementCounterSnapshot::from_source(&source, observations(&rows).into_iter().cloned().collect()).unwrap();
@@ -83,7 +84,7 @@ async fn authenticated_statement_work_reuses_pure_explanations_and_keeps_native_
 async fn exact_native_counts_clocks_and_reset_qualification_survive_without_an_inferred_interval_or_delta() {
     let (source, rows) = statement_work_evidence_cases().remove(0);
     let id = source.target.engine();
-    let roster = Roster::new([id]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&id)).unwrap();
     let fixture = Fixture::new(source, rows).await;
     let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
     let result = collected_resources::statement_work_in(&capture, &roster).unwrap();
@@ -103,7 +104,7 @@ async fn exact_native_counts_clocks_and_reset_qualification_survive_without_an_i
 async fn archived_point_row_loss_remains_a_read_gap_without_upgrading_or_rewriting_native_coverage() {
     let (source, rows) = statement_work_evidence_cases().remove(0);
     let id = source.target.engine();
-    let roster = Roster::new([id]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&id)).unwrap();
     let fixture = Fixture::new(source, rows).await;
     fixture.remove_first_row(TelemetryStream::OperationalSamples);
     let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
@@ -125,7 +126,7 @@ async fn conflicting_subject_scope_clock_family_or_dataset_is_rejected_before_ex
     for shape in ["shared-target", "scope", "clock", "dataset", "wrong-family"] {
         let (mut source, mut rows) = statement_work_evidence_cases().remove(0);
         let id = source.target.engine();
-        let roster = Roster::new([id]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&id)).unwrap();
         let owner = roster.require(&id).unwrap();
         let receipt = CaptureIdentity { observation_id: "original-statement-counter-read".into(), revision: None };
         assert!(ExportedRecord::new_in(&source, &receipt, rows[0].clone(), owner).is_ok());
@@ -139,7 +140,7 @@ async fn conflicting_subject_scope_clock_family_or_dataset_is_rejected_before_ex
         match shape {
             "shared-target" => {
                 source.target = CollectionTarget::Shared(SharedResourceIdentity {
-                    engine: culprit_core::Engine::Mysql,
+                    engine: engine_ids::MYSQL,
                     kind: SharedResourceKind::Instance,
                     namespace: NativeIdentity::new("native-namespace"),
                     native: NativeIdentity::new("native-instance"),
@@ -177,7 +178,7 @@ async fn conflicting_subject_scope_clock_family_or_dataset_is_rejected_before_ex
 async fn authenticated_node_points_keep_native_members_users_top_level_contexts_and_partial_visibility_separate() {
     for (source, rows) in node_statement_work_evidence_cases() {
         let id = source.target.engine();
-        let roster = Roster::new([id]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&id)).unwrap();
         let fixture = Fixture::new(source.clone(), rows.clone()).await;
         let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
         let result = collected_resources::statement_work_in(&capture, &roster).unwrap();
@@ -204,7 +205,7 @@ fn node_scope_and_native_source_identity_require_original_qualification_before_e
     {
         let (mut source, mut rows) = node_statement_work_evidence_cases().remove(0);
         let id = source.target.engine();
-        let roster = Roster::new([id]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&id)).unwrap();
         let owner = roster.require(&id).unwrap();
         let receipt = CaptureIdentity { observation_id: "original-native-node-counter-read".into(), revision: None };
         assert!(ExportedRecord::new_in(&source, &receipt, rows[0].clone(), owner).is_ok());
@@ -246,7 +247,7 @@ fn node_scope_and_native_source_identity_require_original_qualification_before_e
                     // The native producer uses this source-owned helper before signing. Generic replay keeps
                     // opaque qualifiers; it does not reinterpret redacted identities as native OIDs/booleans.
                     assert!(
-                        culprit_core::native_spec(source.target.engine())
+                        culprit_core::native_spec(crate::fixture_admission::fixture_engine(source.target.engine()))
                             .statement_counter_member(&sample.identity)
                             .is_none(),
                         "{changed}"
@@ -272,7 +273,7 @@ fn node_scope_and_native_source_identity_require_original_qualification_before_e
 async fn missing_archived_node_rows_preserve_original_counts_and_never_report_a_healthy_empty_population() {
     let (source, rows) = node_statement_work_evidence_cases().remove(0);
     let id = source.target.engine();
-    let roster = Roster::new([id]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&id)).unwrap();
     let original = source.observation.snapshot().unwrap().sources[0].clone();
     let fixture = Fixture::new(source, rows).await;
     fixture.remove_first_row(TelemetryStream::OperationalSamples);
@@ -292,7 +293,7 @@ async fn missing_archived_node_rows_preserve_original_counts_and_never_report_a_
 async fn archived_statement_retries_preserve_the_exact_node_population_and_separate_native_reasons() {
     let (source, mut rows) = node_statement_work_evidence_cases().remove(0);
     let id = source.target.engine();
-    let roster = Roster::new([id]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&id)).unwrap();
     let TelemetryRecord::Operational(observation) = &mut rows[0] else { panic!() };
     let culprit_core::ObservationBody::StatementCounters(sample) = &mut observation.body else { panic!() };
     let query = sample.identity.clone();
@@ -306,12 +307,10 @@ async fn archived_statement_retries_preserve_the_exact_node_population_and_separ
             total: MeasurementValue::Integer(count.into()),
         });
     }
-    let native = culprit_core::native_spec(culprit_core::Engine::Yugabyte);
+    let native = culprit_core::native_spec(crate::fixture_admission::fixture_engine(engine_ids::YUGABYTE));
     assert!(native.statement_retries("foreign-statement-source", sample).is_none());
-    for engine in culprit_core::builtin_roster()
-        .engines()
-        .map(culprit_core::ResolvedEngine::id)
-        .filter(|engine| *engine != culprit_core::Engine::Yugabyte)
+    for engine in
+        culprit_portable_roster::builtin_roster().engines().filter(|engine| engine.id() != engine_ids::YUGABYTE)
     {
         assert!(culprit_core::native_spec(engine).statement_retries(&native_source, sample).is_none());
     }

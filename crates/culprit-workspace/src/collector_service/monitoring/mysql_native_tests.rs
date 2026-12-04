@@ -3,7 +3,7 @@ use super::native_support::{archive, history, synthesis};
 use super::*;
 use crate::{NewConnection, secrets::Memory};
 use culprit_collector::{fleet::FleetJournal, outbox::DiagnosticInput};
-use culprit_core::{AuthKind, Engine, Environment};
+use culprit_core::{AuthKind, Environment};
 use culprit_mysql_provider::native_test_support::{self as owned, BlockingFixture};
 use std::{path::Path, sync::Arc, time::Duration};
 
@@ -44,8 +44,9 @@ fn configured(source: &culprit_core::ConnectionSpec, directory: &Path) -> (Colle
     target.connection = CONNECTION.into();
     target.admission_group = "owned-mysql-instance".into();
     target.schedules.clear();
-    let workspace = Workspace::open_in(&config.workspace, std::sync::Arc::new(culprit_core::builtin_roster()))
-        .with_secrets(Arc::new(Memory::default()));
+    let workspace =
+        Workspace::open_in(&config.workspace, std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
+            .with_secrets(Arc::new(Memory::default()));
     workspace
         .add_connection(NewConnection {
             name: CONNECTION.into(),
@@ -55,7 +56,7 @@ fn configured(source: &culprit_core::ConnectionSpec, directory: &Path) -> (Colle
                 source.port.unwrap(),
                 source.database.as_ref().unwrap()
             ),
-            engine: Some(Engine::Mysql),
+            engine: Some(culprit_core::engine_ids::MYSQL),
             environment: Environment::Local,
             auth: Some(AuthKind::Password),
             password_env: Some("CULPRIT_SMOKE_PASSWORD".into()),

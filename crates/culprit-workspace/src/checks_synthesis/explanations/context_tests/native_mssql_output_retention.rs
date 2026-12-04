@@ -215,7 +215,7 @@ fn synthesize(
     ChecksSynthesizer::new_in(
         Arc::new(culprit_checks::Pipeline::builtin()),
         "native-mssql-output-retention-1",
-        std::sync::Arc::new(culprit_core::builtin_roster()),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
     )?
     .analyze_originals(&originals, input.recorded_at(), input.display(), vec![])
 }

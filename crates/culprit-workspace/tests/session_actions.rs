@@ -2,6 +2,7 @@
 mod session_authority;
 pub(crate) mod support;
 
+use culprit_core::engine_ids;
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -9,7 +10,7 @@ use std::sync::{
 
 use async_trait::async_trait;
 use culprit_core::{
-    AuthKind, ConnectionSpec, Engine, Environment, Error, ErrorCode, ErrorDetail, ExplainMode, LiveState, Plan,
+    AuthKind, ConnectionSpec, EngineId, Environment, Error, ErrorCode, ErrorDetail, ExplainMode, LiveState, Plan,
     Provider, Result, ResultSet, ServerInfo, SessionAction, SessionActionOutcome, SessionActionRequest,
     SessionActionTarget, Snapshot, SnapshotOptions,
     telemetry::{CollectionStop, SourceShutdown},
@@ -35,7 +36,7 @@ struct State {
 impl Default for State {
     fn default() -> Self {
         Self {
-            current: Mutex::new(support::target(Engine::Postgres, "42")),
+            current: Mutex::new(support::target(engine_ids::POSTGRES, "42")),
             live_override: Mutex::new(None),
             received: Mutex::new(vec![]),
             signals: AtomicUsize::new(0),
@@ -55,8 +56,8 @@ impl Default for State {
 struct NativeAction(Arc<State>);
 #[async_trait]
 impl Provider for NativeAction {
-    fn engine(&self) -> Engine {
-        Engine::Postgres
+    fn engine(&self) -> EngineId {
+        engine_ids::POSTGRES
     }
     fn source_shutdown(&self) -> SourceShutdown {
         if self.0.uncertain.load(Ordering::Acquire) { SourceShutdown::Unconfirmed } else { SourceShutdown::Quiescent }
@@ -72,7 +73,7 @@ impl Provider for NativeAction {
         if let Some(live) = &*self.0.live_override.lock().unwrap() {
             return Ok(live.clone());
         }
-        let mut live = support::live(Engine::Postgres, "42");
+        let mut live = support::live(engine_ids::POSTGRES, "42");
         live.sessions[0].action_target = Some(self.0.current.lock().unwrap().clone());
         live.session_actions = self.session_actions();
         Ok(live)
@@ -118,8 +119,8 @@ fn unused() -> Error {
 
 fn workspace(path: &std::path::Path, state: &Arc<State>) -> Workspace {
     let state = state.clone();
-    Workspace::open_in(path, std::sync::Arc::new(culprit_core::builtin_roster())).with_provider(
-        Engine::Postgres,
+    Workspace::open_in(path, std::sync::Arc::new(culprit_portable_roster::builtin_roster())).with_provider(
+        engine_ids::POSTGRES,
         ProviderRegistration::new(
             Arc::new(move |spec: &ConnectionSpec, _context| {
                 state.factories.fetch_add(1, Ordering::SeqCst);
@@ -301,7 +302,7 @@ async fn changed_native_source_session_request_or_statement_cannot_be_replaced_b
                 _ => {
                     current.context.target =
                         culprit_core::telemetry::CollectionTarget::Database(culprit_core::DatabaseIdentity::server(
-                            Engine::Postgres,
+                            engine_ids::POSTGRES,
                             "other",
                             "other.fixture.invalid",
                             5432,

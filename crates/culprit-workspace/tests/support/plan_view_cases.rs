@@ -1,5 +1,5 @@
 //! Shared inputs for native regression tests and the web renderer's generated contract fixtures.
-use culprit_core::{Engine, NodeKind, Plan, PlanKind, PlanNode, PlanVariant, QueryStat, Snapshot};
+use culprit_core::{NodeKind, Plan, PlanKind, PlanNode, PlanVariant, QueryStat, Snapshot};
 use serde::Serialize;
 
 #[derive(Serialize)]
@@ -88,7 +88,7 @@ pub fn with_plan<R>(
     query: Option<&QueryStat>,
     project: impl FnOnce(culprit_core::engines::PlanView<'_>, Option<&culprit_plans::insights::WorkloadPlan<'_>>) -> R,
 ) -> R {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let owner = roster.require(&plan.engine).unwrap();
     let plan_roster = culprit_plans::admission::PlanRoster::new(&roster, &[]);
     let Some(query) = query else {
@@ -179,7 +179,7 @@ pub fn cases() -> Vec<Case> {
     cases.push(finish("retained-new", plan.clone(), Some(newer)));
 
     let mut trigger = plan.clone();
-    trigger.engine = Engine::Postgres;
+    trigger.engine = culprit_core::engine_ids::POSTGRES;
     trigger.kind = PlanKind::Actual;
     trigger.root = timed(&plan.root, 0, Some(10.0), vec![]);
     trigger.root.kind = NodeKind::Modify;
@@ -246,7 +246,7 @@ pub fn cases() -> Vec<Case> {
     cases.push(finish("batch-mode", batch, None));
 
     let mut error = plan.clone();
-    error.engine = Engine::Postgres;
+    error.engine = culprit_core::engine_ids::POSTGRES;
     error.kind = PlanKind::Actual;
     error.total_cost = 10.0;
     let mut scan = timed(&plan.root, 1, Some(90.0), vec![]);

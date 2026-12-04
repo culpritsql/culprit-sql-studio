@@ -244,9 +244,9 @@ impl Reports<'_> {
             if route.agent_requirement().is_some() { report_route_denied(&route.name) } else { error }
         })?;
         let owner = EngineAccess::admitted(engine);
-        owner.require_owner(input.snapshot.server.engine)?;
+        owner.require_owner(&input.snapshot.server.engine)?;
         if let Some(collected) = &input.retained.collected {
-            owner.require_owner(collected.server.engine)?;
+            owner.require_owner(&collected.server.engine)?;
         }
         Ok(Some((path, input)))
     }
@@ -669,7 +669,7 @@ fn require_same_drift_engine(
     b: &Report,
     labels: impl FnOnce() -> (&'static str, &'static str),
 ) -> Result<()> {
-    let (ea, eb) = (a.snapshot.server.engine, b.snapshot.server.engine);
+    let (ea, eb) = (&a.snapshot.server.engine, &b.snapshot.server.engine);
     if ea != eb {
         let (engine_a, engine_b) = labels();
         return Err(Error::invalid(t!(

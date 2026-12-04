@@ -1,5 +1,7 @@
 use super::*;
 use culprit_core::Secret;
+#[cfg(test)]
+use culprit_core::engine_ids;
 use culprit_core::{AuthKind, ErrorCode, SessionAction};
 
 #[path = "../tests/session_actions/support.rs"]
@@ -12,7 +14,7 @@ fn temp_home(tag: &str) -> std::path::PathBuf {
 #[test]
 fn passwords_live_in_the_workspace_secret_store_not_the_keychain_or_the_file() {
     let home = temp_home("secrets");
-    let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_core::builtin_roster()));
+    let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
     let draft: NewConnection = serde_json::from_value(serde_json::json!({
         "name": "shop", "environment": "development",
         "input": "postgres://app:embedded-password@db.example:5432/shop", "password": "s3cret"
@@ -56,8 +58,8 @@ async fn a_connection_saved_without_a_password_never_sends_one_left_under_its_na
     let home = temp_home("stale-secret");
     let sent = Arc::new(std::sync::Mutex::new(Vec::new()));
     let seen = sent.clone();
-    let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_core::builtin_roster())).with_provider(
-        Engine::Postgres,
+    let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_portable_roster::builtin_roster())).with_provider(
+        engine_ids::POSTGRES,
         crate::ProviderRegistration::new(
             Arc::new(move |spec: &ConnectionSpec, _context| {
                 let observation = match &spec.password {
@@ -66,7 +68,7 @@ async fn a_connection_saved_without_a_password_never_sends_one_left_under_its_na
                     Some(_) => PasswordObservation::Unexpected,
                 };
                 seen.lock().unwrap().push(observation);
-                Ok(Box::new(Sessions(Engine::Postgres, Arc::default())) as Box<dyn Provider>)
+                Ok(Box::new(Sessions(engine_ids::POSTGRES, Arc::default())) as Box<dyn Provider>)
             }),
             crate::ProviderConstructionPolicy::DeferredNativeWork,
             Vec::new(),
@@ -113,7 +115,7 @@ fn last_report_id(ws: &Workspace, name: &str) -> Option<String> {
 #[test]
 fn a_name_given_to_another_connection_never_shows_the_removed_ones_reports() {
     let home = temp_home("retired-reports");
-    let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_core::builtin_roster()));
+    let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
     let add = |name: &str, host: &str| {
         ws.add_connection(NewConnection {
             name: name.into(),
@@ -196,12 +198,12 @@ fn a_name_given_to_another_connection_never_shows_the_removed_ones_reports() {
 }
 
 /// Records interrupts; supports cancelling statements only.
-struct Sessions(Engine, Arc<std::sync::Mutex<Vec<(culprit_core::SessionActionTarget, SessionAction)>>>);
+struct Sessions(EngineId, Arc<std::sync::Mutex<Vec<(culprit_core::SessionActionTarget, SessionAction)>>>);
 
 #[async_trait::async_trait]
 impl Provider for Sessions {
-    fn engine(&self) -> Engine {
-        self.0
+    fn engine(&self) -> EngineId {
+        self.0.clone()
     }
     async fn probe(&self) -> Result<ServerInfo> {
         Err(Error::new(ErrorCode::Unsupported, "test double"))
@@ -245,12 +247,12 @@ async fn sessions_are_never_interrupted_on_production() {
     let home = temp_home("sessions");
     let calls = Arc::new(std::sync::Mutex::new(Vec::new()));
     let recorded = calls.clone();
-    let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_core::builtin_roster())).with_provider(
-        Engine::Postgres,
+    let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_portable_roster::builtin_roster())).with_provider(
+        engine_ids::POSTGRES,
         crate::ProviderRegistration::new(
-            Arc::new(
-                move |_, _context| Ok(Box::new(Sessions(Engine::Postgres, recorded.clone())) as Box<dyn Provider>),
-            ),
+            Arc::new(move |_, _context| {
+                Ok(Box::new(Sessions(engine_ids::POSTGRES, recorded.clone())) as Box<dyn Provider>)
+            }),
             crate::ProviderConstructionPolicy::DeferredNativeWork,
             Vec::new(),
         )
@@ -295,12 +297,12 @@ async fn native_sessions_keep_complete_identity_for_progress_and_actions() {
     let home = temp_home("native-sessions");
     let calls = Arc::new(std::sync::Mutex::new(Vec::new()));
     let recorded = calls.clone();
-    let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_core::builtin_roster())).with_provider(
-        Engine::Yugabyte,
+    let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_portable_roster::builtin_roster())).with_provider(
+        engine_ids::YUGABYTE,
         crate::ProviderRegistration::new(
-            Arc::new(
-                move |_, _context| Ok(Box::new(Sessions(Engine::Yugabyte, recorded.clone())) as Box<dyn Provider>),
-            ),
+            Arc::new(move |_, _context| {
+                Ok(Box::new(Sessions(engine_ids::YUGABYTE, recorded.clone())) as Box<dyn Provider>)
+            }),
             crate::ProviderConstructionPolicy::DeferredNativeWork,
             Vec::new(),
         )
@@ -319,7 +321,7 @@ async fn native_sessions_keep_complete_identity_for_progress_and_actions() {
     let id = "3d2d9e10-555b-4ae2-a683-a8402505e416/42/2026-10-23T21:00:00.123456Z";
     let progress = ws.query_progress("yb-dev", id, false).await.unwrap();
     assert_eq!(progress.session, id);
-    assert_eq!(progress.engine, Engine::Yugabyte);
+    assert_eq!(progress.engine, engine_ids::YUGABYTE);
     for malformed in ["42", "node/42/2026-10-23T21:00:00Z"] {
         assert_eq!(ws.query_progress("yb-dev", malformed, false).await.unwrap_err().code, ErrorCode::InvalidInput);
     }
@@ -341,7 +343,7 @@ async fn native_sessions_keep_complete_identity_for_progress_and_actions() {
 #[tokio::test]
 async fn what_cannot_be_done_with_a_connection_says_why_in_english() {
     let home = temp_home("english");
-    let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_core::builtin_roster()));
+    let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
     let said = |result: Result<ConnectionInfo>| {
         let e = result.unwrap_err();
         (e.message, e.hint)
@@ -382,7 +384,7 @@ async fn what_cannot_be_done_with_a_connection_says_why_in_english() {
         source: ImportSource::Ads,
         origin: "shop".into(),
         file: "settings.json".into(),
-        engine: Engine::Postgres,
+        engine: engine_ids::POSTGRES,
         environment: Environment::Development,
         host: "db.example".into(),
         port: Some(5432),
@@ -403,7 +405,7 @@ async fn what_cannot_be_done_with_a_connection_says_why_in_english() {
     let discovered = |cloud: Cloud| DiscoveredDatabase {
         alias: "yb".into(),
         cloud,
-        engine: Engine::Yugabyte,
+        engine: engine_ids::YUGABYTE,
         environment: Environment::Development,
         server: "yb".into(),
         host: "yb.example".into(),
@@ -517,30 +519,30 @@ pub(crate) async fn observe_provider<T>(
 #[test]
 fn roster_driver_admission_distinguishes_excluded_and_installed_driver() {
     use crate::registry::DriverAdmissionError;
-    use culprit_core::{EngineRefusal, Roster};
+    use culprit_core::EngineRefusal;
 
     let dir = tempfile::tempdir().unwrap();
-    let roster = Arc::new(Roster::new([Engine::Sqlite]).unwrap());
+    let roster = Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap());
     let workspace = Workspace::open_in(dir.path(), roster.clone());
     assert!(Arc::ptr_eq(&roster, &workspace.shared_roster()));
-    let excluded = workspace.resolve_driver(&Engine::Postgres).err().unwrap();
+    let excluded = workspace.resolve_driver(&engine_ids::POSTGRES).err().unwrap();
     assert!(matches!(
         excluded,
         DriverAdmissionError::Refused(EngineRefusal::UnknownEngine { tag }) if tag.as_ref() == "postgres"
     ));
     #[cfg(feature = "sqlite")]
-    assert_eq!(workspace.resolve_driver(&Engine::Sqlite).unwrap().0.id(), Engine::Sqlite);
+    assert_eq!(workspace.resolve_driver(&engine_ids::SQLITE).unwrap().0.id(), engine_ids::SQLITE);
     #[cfg(not(feature = "sqlite"))]
     assert!(matches!(
-        workspace.resolve_driver(&Engine::Sqlite).err(),
-        Some(DriverAdmissionError::Refused(EngineRefusal::DriverNotInstalled { id: Engine::Sqlite }))
+        workspace.resolve_driver(&engine_ids::SQLITE).err(),
+        Some(DriverAdmissionError::Refused(EngineRefusal::DriverNotInstalled { id })) if id == engine_ids::SQLITE
     ));
 }
 
 #[test]
 fn scoped_connection_settings_keep_the_same_reply_and_do_not_write_for_an_excluded_owner() {
     let home = tempfile::tempdir().unwrap();
-    let ws = Workspace::open_in(home.path(), Arc::new(culprit_core::builtin_roster()));
+    let ws = Workspace::open_in(home.path(), Arc::new(culprit_portable_roster::builtin_roster()));
     let draft = NewConnection {
         name: "shop".into(),
         input: "postgres://reader@database.invalid/orders".into(),
@@ -556,7 +558,10 @@ fn scoped_connection_settings_keep_the_same_reply_and_do_not_write_for_an_exclud
         serde_json::to_vec(&ws.connections_in().unwrap()).unwrap()
     );
 
-    let excluded = Workspace::open_in(home.path(), Arc::new(culprit_core::Roster::new([Engine::Sqlite]).unwrap()));
+    let excluded = Workspace::open_in(
+        home.path(),
+        Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap()),
+    );
     let other = ConnectionSettings { environment: Environment::Production, security: None };
     let error = excluded.set_connection_settings_in("shop", &other).unwrap_err();
     assert_eq!(error.message, "Can't tell which database engine this is");

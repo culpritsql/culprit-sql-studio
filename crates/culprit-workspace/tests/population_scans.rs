@@ -3,7 +3,7 @@
 mod completed_runtime;
 use async_trait::async_trait;
 use culprit_core::{
-    AuthKind, Category, Check, CheckEvidence, CheckInfo, DatabaseIdentity, Engine, Error, ExplainMode, Finding,
+    AuthKind, Category, Check, CheckEvidence, CheckInfo, DatabaseIdentity, EngineId, Error, ExplainMode, Finding,
     LiveState, Plan, PopulationSnapshots, Provider, Result, RuntimePopulation, RuntimePopulationCatalog, ServerInfo,
     Snapshot, SnapshotOptions,
     i18n::Message,
@@ -36,8 +36,8 @@ impl Drop for NativeProvider {
 }
 #[async_trait]
 impl Provider for NativeProvider {
-    fn engine(&self) -> Engine {
-        Engine::Mssql
+    fn engine(&self) -> EngineId {
+        culprit_core::engine_ids::MSSQL
     }
     fn source_shutdown(&self) -> SourceShutdown {
         self.0.shutdown
@@ -106,7 +106,7 @@ impl Check for OwnerCheck {
             id: "fixture.owner".into(),
             title: "Native lifecycle".into(),
             category: Category::Configuration,
-            engines: vec![Engine::Mssql],
+            engines: vec![culprit_core::engine_ids::MSSQL],
             requires: vec![],
             description: "Proves the source owner has ended".into(),
         }
@@ -143,7 +143,13 @@ impl Check for OwnerCheck {
 
 fn snapshots() -> PopulationSnapshots {
     let mut requested: Snapshot = serde_json::from_str(include_str!("../../../fixtures/mssql-demo.json")).unwrap();
-    let identity = DatabaseIdentity::server(Engine::Mssql, &requested.server.database, "fixture.invalid", 1433, None);
+    let identity = DatabaseIdentity::server(
+        culprit_core::engine_ids::MSSQL,
+        &requested.server.database,
+        "fixture.invalid",
+        1433,
+        None,
+    );
     let catalog = RuntimePopulationCatalog {
         membership: culprit_core::RuntimePopulationMembership::NativeCatalog,
         source: culprit_core::source_id::QUERY_STORE.into(),
@@ -189,7 +195,11 @@ fn workspace(
     snapshots: PopulationSnapshots,
     shutdown: SourceShutdown,
 ) -> (tempfile::TempDir, Workspace, Arc<NativeState>) {
-    workspace_with_roster(snapshots, shutdown, culprit_core::Roster::new([Engine::Mssql]).unwrap())
+    workspace_with_roster(
+        snapshots,
+        shutdown,
+        culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap(),
+    )
 }
 
 fn workspace_with_roster(
@@ -214,7 +224,7 @@ fn workspace_with_roster(
     let roster = Arc::new(roster);
     let workspace = Workspace::open_in(home.path(), roster.clone())
         .with_provider(
-            Engine::Mssql,
+            culprit_core::engine_ids::MSSQL,
             ProviderRegistration::new(
                 Arc::new(move |_, _context| {
                     source.factories.fetch_add(1, Ordering::SeqCst);
@@ -388,7 +398,7 @@ async fn a_selected_or_automatic_group_cannot_borrow_another_connections_last_ac
         .unwrap();
         let report = if automatic { reports.requested } else { reports.populations.into_iter().last().unwrap() };
         let workspace = workspace.with_provider(
-            Engine::Mssql,
+            culprit_core::engine_ids::MSSQL,
             ProviderRegistration::new(
                 Arc::new(|_, _context| {
                     panic!("unproven execution scope must be rejected before authentication/provider creation")

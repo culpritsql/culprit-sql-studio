@@ -53,7 +53,8 @@ async fn authenticated_session_allocations_reuse_scan_views_without_an_allocatin
     for (source, rows) in session_memory_evidence_cases() {
         let expected = {
             let snapshot = scan(&source, &rows);
-            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let roster =
+                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         }
@@ -131,7 +132,7 @@ async fn conflicting_session_scope_family_and_independent_clock_bounds_are_rejec
         match shape {
             "database-target" => {
                 source.target = culprit_core::DatabaseIdentity::server(
-                    culprit_core::Engine::Mysql,
+                    culprit_core::engine_ids::MYSQL,
                     "context-only-other-db",
                     "fixture.invalid",
                     3306,

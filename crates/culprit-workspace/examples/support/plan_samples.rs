@@ -13,7 +13,7 @@ struct Capture {
 pub fn samples() -> Vec<PlanSample> {
     let catalog: Vec<Capture> = serde_json::from_str(include_str!("../../tests/plans/samples.json")).unwrap();
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/plans/");
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let plans = PlanRoster::new(&roster, BUILTIN_PLAN_FORMATS);
     catalog
         .into_iter()

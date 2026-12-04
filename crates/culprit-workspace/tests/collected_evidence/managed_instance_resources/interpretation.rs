@@ -125,7 +125,7 @@ fn foreign_source_unknown_reader_or_changed_native_values_cannot_supply_the_repo
             "source" => source.source = "resources".into(),
             "engine" => {
                 let CollectionTarget::Shared(owner) = &mut source.target else { panic!() };
-                owner.engine = culprit_core::Engine::Postgres;
+                owner.engine = culprit_core::engine_ids::POSTGRES;
             }
             "reader" => {
                 let SourceObservation::SampleHistory {

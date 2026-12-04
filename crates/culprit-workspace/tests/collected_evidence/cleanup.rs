@@ -145,12 +145,12 @@ async fn local_cleanup_intake_refuses_unqualified_members_target_scope_and_unrel
             fixture.read_families(&[culprit_evidence::analytical::evidence::EvidenceFamily::OperationalSamples]).await;
         assert!(collected_resources::cleanup(&capture).is_err());
     }
-    for engine in [culprit_core::Engine::Postgres, culprit_core::Engine::Mysql] {
+    for engine in [culprit_core::engine_ids::POSTGRES, culprit_core::engine_ids::MYSQL] {
         let mut source = original.clone();
         let CollectionTarget::Database(database) = &mut source.target else { unreachable!() };
-        database.engine = engine;
+        database.engine = engine.clone();
         let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut source.partition else { unreachable!() };
-        member.engine = engine;
+        member.engine = engine.clone();
         assert!(source.partition_is_consistent());
         assert!(
             NativeReadContext::from_snapshot(&source).unwrap().has_qualified_local_owner(),

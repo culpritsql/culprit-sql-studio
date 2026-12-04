@@ -1,6 +1,8 @@
 //! Real collection against a disposable database owned by dev/smoke-providers.py.
+use culprit_core::engine_ids;
 use culprit_core::{
-    AuthKind, ConnectionSpec, Engine, Environment, LocalizedText, Snapshot, SnapshotOptIn, SnapshotOptions, SourceState,
+    AuthKind, ConnectionSpec, EngineId, Environment, LocalizedText, Snapshot, SnapshotOptIn, SnapshotOptions,
+    SourceState,
 };
 use culprit_workspace::{NewConnection, Workspace};
 use std::time::Duration;
@@ -12,10 +14,10 @@ fn configured(name: &str) -> String {
 }
 
 fn connection() -> ConnectionSpec {
-    let engine: Engine =
+    let engine: EngineId =
         serde_json::from_value(serde_json::json!(configured("CULPRIT_SMOKE_ENGINE"))).expect("supported smoke engine");
     let mut spec = ConnectionSpec {
-        engine: Some(engine),
+        engine: Some(engine.clone()),
         host: "127.0.0.1".into(),
         port: Some(configured("CULPRIT_SMOKE_PORT").parse().expect("disposable loopback port")),
         database: Some(configured("CULPRIT_SMOKE_DATABASE")),
@@ -25,49 +27,46 @@ fn connection() -> ConnectionSpec {
         ..Default::default()
     };
     // The runner owns loopback-only servers with disposable development certificates.
-    match engine {
-        Engine::Postgres | Engine::Yugabyte | Engine::Clickhouse => {
+    match engine.as_str() {
+        "postgres" | "yugabyte" | "clickhouse" => {
             spec.options.insert("sslmode".into(), "disable".into());
         }
-        Engine::Mysql => {
+        "mysql" => {
             spec.options.insert("sslmode".into(), "disabled".into());
         }
-        Engine::Mssql => {
+        "mssql" => {
             spec.options.insert("encrypt".into(), "false".into());
             spec.options.insert("trustServerCertificate".into(), "true".into());
         }
-        Engine::Sqlite => panic!("SQLite's real-file tests do not need a container"),
+        _ => panic!("this engine does not use a container in the fixture"),
     }
     spec
 }
 
-fn expected_opt_in_sources(engine: Engine, opt_in: SnapshotOptIn) -> &'static [&'static str] {
+fn expected_opt_in_sources(engine: &EngineId, opt_in: SnapshotOptIn) -> &'static [&'static str] {
     use culprit_core::{source_id::*, telemetry::*};
-    match (engine, opt_in) {
-        (Engine::Mssql, SnapshotOptIn::SharedResources) => &[MEMORY_CLERKS, SCHEDULERS, INSTANCE_RESOURCES_SOURCE],
-        (Engine::Postgres, SnapshotOptIn::SharedResources) => &[SHARED_MEMORY_ALLOCATIONS],
-        (Engine::Mysql | Engine::Yugabyte | Engine::Sqlite, SnapshotOptIn::SharedResources) => {
-            &[SHARED_RESOURCE_DETAILS]
+    match (engine.as_str(), opt_in) {
+        ("mssql", SnapshotOptIn::SharedResources) => &[MEMORY_CLERKS, SCHEDULERS, INSTANCE_RESOURCES_SOURCE],
+        ("postgres", SnapshotOptIn::SharedResources) => &[SHARED_MEMORY_ALLOCATIONS],
+        ("mysql" | "yugabyte" | "sqlite", SnapshotOptIn::SharedResources) => &[SHARED_RESOURCE_DETAILS],
+        ("mssql" | "postgres" | "mysql" | "yugabyte" | "sqlite", SnapshotOptIn::RequestMemory) => {
+            &[CURRENT_REQUEST_MEMORY]
         }
-        (
-            Engine::Mssql | Engine::Postgres | Engine::Mysql | Engine::Yugabyte | Engine::Sqlite,
-            SnapshotOptIn::RequestMemory,
-        ) => &[CURRENT_REQUEST_MEMORY],
-        (Engine::Mysql, SnapshotOptIn::SessionMemory) => &[SESSION_MEMORY],
-        (Engine::Mssql, SnapshotOptIn::PageWaitTargets) => &[PAGE_WAIT_TARGETS],
-        (Engine::Mssql, SnapshotOptIn::TaskSpace) => &[TASK_SPACE],
-        (Engine::Mssql, SnapshotOptIn::MemoryFailures) => &[MEMORY_FAILURES],
-        (Engine::Mssql, SnapshotOptIn::NativeFailures) => &[
+        ("mysql", SnapshotOptIn::SessionMemory) => &[SESSION_MEMORY],
+        ("mssql", SnapshotOptIn::PageWaitTargets) => &[PAGE_WAIT_TARGETS],
+        ("mssql", SnapshotOptIn::TaskSpace) => &[TASK_SPACE],
+        ("mssql", SnapshotOptIn::MemoryFailures) => &[MEMORY_FAILURES],
+        ("mssql", SnapshotOptIn::NativeFailures) => &[
             NATIVE_FAILURES,
             MSSQL_AGENT_JOBS_SOURCE,
             MSSQL_AGENT_STEPS_SOURCE,
             MSSQL_AGENT_HISTORY_SOURCE,
             MSSQL_AGENT_CONTEXT_SOURCE,
         ],
-        (Engine::Postgres, SnapshotOptIn::NativeFailures) => {
+        ("postgres", SnapshotOptIn::NativeFailures) => {
             &[TIMESCALE_JOBS_SOURCE, TIMESCALE_JOB_RUNS_SOURCE, TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE]
         }
-        (Engine::Mysql, SnapshotOptIn::NativeFailures) => &[NATIVE_FAILURES, MYSQL_SCHEDULED_EVENTS_SOURCE],
+        ("mysql", SnapshotOptIn::NativeFailures) => &[NATIVE_FAILURES, MYSQL_SCHEDULED_EVENTS_SOURCE],
         _ => &[],
     }
 }
@@ -90,7 +89,7 @@ fn assert_requested_outcomes(
     requested: &[SnapshotOptIn],
     collector_sources: &std::collections::BTreeSet<&str>,
 ) {
-    let engine = baseline.server.engine;
+    let engine = baseline.server.engine.clone();
     assert_eq!(snapshot.server.engine, engine);
     let generic_reason = LocalizedText::new(culprit_core::message!("provider.optional_source.unreported"));
     let mut collector_outcomes = Vec::new();
@@ -114,8 +113,13 @@ fn assert_requested_outcomes(
     let mut expected_outcomes = Vec::new();
     let mut expected_fallbacks = Vec::new();
     for &opt_in in requested {
-        let sources = expected_opt_in_sources(engine, opt_in);
-        assert_eq!(culprit_core::native_spec(engine).snapshot_opt_in_sources(opt_in), sources, "{engine:?} {opt_in:?}");
+        let sources = expected_opt_in_sources(&engine, opt_in);
+        assert_eq!(
+            culprit_core::native_spec(crate::fixture_admission::fixture_engine(&engine))
+                .snapshot_opt_in_sources(opt_in),
+            sources,
+            "{engine:?} {opt_in:?}"
+        );
         if sources.is_empty() {
             expected_fallbacks.push(opt_in.fallback_source());
         } else {
@@ -171,13 +175,15 @@ async fn scan_opt_ins(workspace: &Workspace, mut options: SnapshotOptions) -> Bo
     Box::new(report.snapshot)
 }
 
-async fn assert_collector_opt_ins(workspace: &Workspace, engine: Engine) {
+async fn assert_collector_opt_ins(workspace: &Workspace, engine: EngineId) {
     let baseline = scan_opt_ins(workspace, SnapshotOptions::default()).await;
     assert_eq!(baseline.server.engine, engine);
     let cases = opt_in_request_cases();
     assert_eq!(cases.each_ref().map(|(opt_in, _)| *opt_in).as_slice(), SnapshotOptIn::ALL);
-    let collector_sources =
-        SnapshotOptIn::ALL.iter().flat_map(|&opt_in| expected_opt_in_sources(engine, opt_in).iter().copied()).collect();
+    let collector_sources = SnapshotOptIn::ALL
+        .iter()
+        .flat_map(|&opt_in| expected_opt_in_sources(&engine, opt_in).iter().copied())
+        .collect();
     for (opt_in, options) in cases {
         let snapshot = scan_opt_ins(workspace, options).await;
         assert_requested_outcomes(&baseline, &snapshot, &[opt_in], &collector_sources);
@@ -200,9 +206,9 @@ async fn assert_collector_opt_ins(workspace: &Workspace, engine: Engine) {
 #[ignore = "requires an owned loopback server and CULPRIT_SMOKE_* fixture settings"]
 async fn live_registered_provider_accounts_for_each_opt_in_from_collector_outcomes() {
     let spec = connection();
-    let engine = spec.engine.unwrap();
+    let engine = spec.engine.clone().unwrap();
     let root = tempfile::tempdir().unwrap();
-    let workspace = Workspace::open_in(root.path(), std::sync::Arc::new(culprit_core::builtin_roster()))
+    let workspace = Workspace::open_in(root.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
         .with_secrets(std::sync::Arc::new(culprit_workspace::secrets::Memory::default()));
     let query = spec.options.iter().map(|(key, value)| format!("{key}={value}")).collect::<Vec<_>>().join("&");
     workspace
@@ -228,7 +234,7 @@ async fn sqlite_scans_account_for_each_opt_in_from_collector_outcomes() {
     let db = rusqlite::Connection::open(&path).unwrap();
     db.execute_batch("CREATE TABLE orders (id INTEGER PRIMARY KEY)").unwrap();
     drop(db);
-    let workspace = Workspace::open_in(root.path(), std::sync::Arc::new(culprit_core::builtin_roster()));
+    let workspace = Workspace::open_in(root.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
     workspace
         .add_connection(NewConnection {
             name: "opt-ins".into(),
@@ -237,7 +243,7 @@ async fn sqlite_scans_account_for_each_opt_in_from_collector_outcomes() {
             ..Default::default()
         })
         .unwrap();
-    assert_collector_opt_ins(&workspace, Engine::Sqlite).await;
+    assert_collector_opt_ins(&workspace, engine_ids::SQLITE).await;
 }
 
 #[cfg(feature = "sqlite")]
@@ -254,7 +260,7 @@ async fn sqlite_scan_and_replay_preserve_the_saved_report() {
     let log = root.path().join("shop.jsonl");
     std::fs::write(&log, "{\"sql\":\"SELECT * FROM orders\",\"ms\":12}\n").unwrap();
     drop(db);
-    let roster = std::sync::Arc::new(culprit_core::builtin_roster());
+    let roster = std::sync::Arc::new(culprit_portable_roster::builtin_roster());
     let live_witness = std::sync::Arc::new(AnalysisWitness { roster: roster.clone(), calls: Default::default() });
     let posture = std::sync::Arc::new(PostureWitness::default());
     let workspace = Workspace::open_in(root.path(), roster.clone())
@@ -281,7 +287,7 @@ async fn sqlite_scan_and_replay_preserve_the_saved_report() {
     .expect("SQLite scan and acquisition finalization succeeded");
     assert_eq!(live_witness.calls.load(std::sync::atomic::Ordering::Relaxed), 1);
     assert_eq!(posture.calls.load(std::sync::atomic::Ordering::Relaxed), 1);
-    assert_eq!(report.snapshot.server.engine, Engine::Sqlite);
+    assert_eq!(report.snapshot.server.engine, engine_ids::SQLITE);
     assert!(report.snapshot.tables.iter().any(|table| table.name == "orders"));
     assert_eq!(report.snapshot.foreign_keys.len(), 1);
     assert_eq!(report.summary.foreign_key_indexes[0].indexed, Some(false));
@@ -298,10 +304,10 @@ async fn sqlite_scan_and_replay_preserve_the_saved_report() {
     let analyzed = replay.analyze_file(&file).unwrap();
     let selected = replay.report_at("opt-ins", &report.snapshot.id).unwrap();
     assert_eq!(analyzed.snapshot.id, report.snapshot.id);
-    assert_eq!(analyzed.snapshot.server.engine, Engine::Sqlite);
+    assert_eq!(analyzed.snapshot.server.engine, engine_ids::SQLITE);
     assert_eq!(serde_json::to_value(&analyzed).unwrap(), serde_json::to_value(&selected).unwrap());
     assert_eq!(serde_json::to_value(&analyzed.findings).unwrap(), serde_json::to_value(&report.findings).unwrap());
-    let allowed = std::sync::Arc::new(culprit_core::Roster::new([Engine::Sqlite]).unwrap());
+    let allowed = std::sync::Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap());
     let witness = std::sync::Arc::new(AnalysisWitness { roster: allowed.clone(), calls: Default::default() });
     let sqlite_root = tempfile::tempdir().unwrap();
     let sqlite_workspace = Workspace::open_in(sqlite_root.path(), allowed.clone()).with_check(witness.clone());
@@ -336,17 +342,17 @@ async fn sqlite_scan_and_replay_preserve_the_saved_report() {
     )
     .unwrap();
     let scoped_replay = Workspace::open_in(root.path(), allowed)
-        .with_provider(Engine::Sqlite, never_open.clone())
+        .with_provider(engine_ids::SQLITE, never_open.clone())
         .with_check(witness.clone());
     assert_eq!(scoped_replay.analyze_file(&file).unwrap().snapshot.id, report.snapshot.id);
     assert_eq!(scoped_replay.report_at("opt-ins", &report.snapshot.id).unwrap().snapshot.id, report.snapshot.id);
     assert_eq!(witness.calls.load(std::sync::atomic::Ordering::Relaxed), 3);
 
-    let excluded = std::sync::Arc::new(culprit_core::Roster::new([Engine::Postgres]).unwrap());
+    let excluded = std::sync::Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap());
     let excluded_replay = Workspace::open_in(root.path(), excluded)
-        .with_provider(Engine::Sqlite, never_open)
+        .with_provider(engine_ids::SQLITE, never_open)
         .with_posture_provider(posture.clone());
-    let unknown = excluded_replay.roster().require(&Engine::Sqlite).unwrap_err();
+    let unknown = excluded_replay.roster().require(&engine_ids::SQLITE).unwrap_err();
     assert_eq!(unknown.hint.as_deref(), Some("sqlite"));
     for result in [excluded_replay.analyze_file(&file), excluded_replay.report_at("opt-ins", &report.snapshot.id)] {
         let error = result.unwrap_err();
@@ -423,7 +429,7 @@ impl culprit_core::Check for AnalysisWitness {
         plans: culprit_core::CheckPlans<'_>,
     ) -> Vec<culprit_core::Finding> {
         let engine = engine.resolved().expect("admitted analysis used the raw engine id");
-        let expected = self.roster.resolve(&Engine::Sqlite).unwrap();
+        let expected = self.roster.resolve(&engine_ids::SQLITE).unwrap();
         assert_eq!(snapshot.server.engine, engine.id());
         assert!(std::ptr::eq(engine.spec(), expected.spec()));
         let plan = snapshot.queries()[0].plan.as_ref().expect("the scan captured a query plan");
@@ -439,7 +445,7 @@ impl culprit_core::Check for AnalysisWitness {
 #[tokio::test]
 async fn scan_admits_an_engine_without_a_driver_as_a_distinct_refusal() {
     let root = tempfile::tempdir().unwrap();
-    let roster = std::sync::Arc::new(culprit_core::Roster::new([Engine::Postgres]).unwrap());
+    let roster = std::sync::Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap());
     let workspace = Workspace::open_in(root.path(), roster);
     workspace
         .add_connection(NewConnection {
@@ -450,10 +456,10 @@ async fn scan_admits_an_engine_without_a_driver_as_a_distinct_refusal() {
         })
         .unwrap();
     assert!(matches!(
-        workspace.resolve_driver(&Engine::Postgres),
+        workspace.resolve_driver(&engine_ids::POSTGRES),
         Err(culprit_workspace::registry::DriverAdmissionError::Refused(
-            culprit_core::EngineRefusal::DriverNotInstalled { id: Engine::Postgres }
-        ))
+            culprit_core::EngineRefusal::DriverNotInstalled { id }
+        )) if id == engine_ids::POSTGRES
     ));
     let options = SnapshotOptions::default();
     let error = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
@@ -479,10 +485,10 @@ fn degraded_from(baseline: &Snapshot, restricted: &Snapshot) -> bool {
 #[ignore = "requires the owned disposable database from dev/smoke-providers.py"]
 async fn live_registered_provider_collects_and_degrades_without_changing_data() {
     let mut spec = connection();
-    let engine = spec.engine.unwrap();
+    let engine = spec.engine.clone().unwrap();
     let provider = culprit_workspace::registry::provider(&spec).unwrap();
     let schema = configured("CULPRIT_SMOKE_SCHEMA");
-    let table = crate::fixture_admission::fixture_engine(engine).spec().dialect().qualified(&[&schema, "smoke_rows"]);
+    let table = crate::fixture_admission::fixture_engine(&engine).spec().dialect().qualified(&[&schema, "smoke_rows"]);
     let rows_sql = format!("SELECT id, value FROM {table} ORDER BY id");
     let before = provider.run(&rows_sql, 101).await.unwrap();
     assert_eq!(before.rows.len(), 100);
@@ -528,7 +534,7 @@ async fn sqlite_telemetry_survives_outbox_restart_and_analytical_projection() {
     let root = tempfile::TempDir::with_prefix("culprit-file-pipeline-").unwrap();
     let path = root.path().join("fixture.sqlite");
     let spec = ConnectionSpec {
-        engine: Some(Engine::Sqlite),
+        engine: Some(engine_ids::SQLITE),
         database: Some(path.to_string_lossy().into_owned()),
         ..Default::default()
     };
@@ -549,23 +555,25 @@ async fn telemetry_roundtrip(spec: ConnectionSpec, activity: bool) {
     use culprit_workspace::{NewConnection, Workspace};
     use std::sync::Arc;
 
-    let engine = spec.engine.unwrap();
-    let input = match engine {
-        Engine::Sqlite => format!("sqlite://{}", spec.database.as_ref().unwrap()),
-        _ => format!("{}://reader@fixture.invalid/sample", serde_json::to_value(engine).unwrap().as_str().unwrap()),
+    let engine = spec.engine.clone().unwrap();
+    let input = match engine.as_str() {
+        "sqlite" => format!("sqlite://{}", spec.database.as_ref().unwrap()),
+        _ => format!("{}://reader@fixture.invalid/sample", serde_json::to_value(&engine).unwrap().as_str().unwrap()),
     };
     let root = tempfile::TempDir::with_prefix("culprit-native-pipeline-").unwrap();
-    let workspace =
-        Workspace::open_in(root.path().join("workspace"), std::sync::Arc::new(culprit_core::builtin_roster()))
-            .with_provider(
-                engine,
-                culprit_workspace::ProviderRegistration::new(
-                    Arc::new(move |_, _context| culprit_workspace::registry::provider(&spec)),
-                    culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
-                    Vec::new(),
-                )
-                .unwrap(),
-            );
+    let workspace = Workspace::open_in(
+        root.path().join("workspace"),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+    )
+    .with_provider(
+        engine,
+        culprit_workspace::ProviderRegistration::new(
+            Arc::new(move |_, _context| culprit_workspace::registry::provider(&spec)),
+            culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
+            Vec::new(),
+        )
+        .unwrap(),
+    );
     workspace
         .add_connection(NewConnection {
             name: "native".into(),
@@ -644,7 +652,7 @@ async fn telemetry_roundtrip(spec: ConnectionSpec, activity: bool) {
                     .map(|(column, value)| column.kind.returned(value, column.nullable).unwrap())
                     .collect::<Vec<_>>();
                 assert_eq!(projection::digest(&normalized).unwrap(), projection::digest(&values).unwrap());
-                assert_eq!(encoded["Engine"], serde_json::to_value(engine).unwrap());
+                assert_eq!(encoded["Engine"], serde_json::to_value(&engine).unwrap());
                 projected += 1;
             }
         }
@@ -657,23 +665,23 @@ async fn telemetry_roundtrip(spec: ConnectionSpec, activity: bool) {
 async fn live_measured_plan_reports_confirmed_protection_without_changing_data() {
     use culprit_core::{ExplainMode, plan_facts::ExecutionProtection};
     let spec = connection();
-    let engine = spec.engine.unwrap();
+    let engine = spec.engine.clone().unwrap();
     let provider = culprit_workspace::registry::provider(&spec).unwrap();
-    let table = crate::fixture_admission::fixture_engine(engine)
+    let table = crate::fixture_admission::fixture_engine(&engine)
         .spec()
         .dialect()
         .qualified(&[&configured("CULPRIT_SMOKE_SCHEMA"), "smoke_rows"]);
     let sql = format!("SELECT id, value FROM {table} WHERE id = 42");
     let before = provider.run(&sql, 2).await.unwrap();
-    if !crate::fixture_admission::fixture_engine(engine).spec().abilities().measures_runs {
+    if !crate::fixture_admission::fixture_engine(&engine).spec().abilities().measures_runs {
         assert!(provider.explain(&sql, ExplainMode::Analyze).await.is_err());
         return;
     }
     let measured = provider.explain(&sql, ExplainMode::Analyze).await.unwrap();
-    let protection = match engine {
-        Engine::Mssql | Engine::Postgres | Engine::Yugabyte => ExecutionProtection::RolledBackTransaction,
-        Engine::Mysql => ExecutionProtection::ReadOnlyTransaction,
-        Engine::Sqlite | Engine::Clickhouse => unreachable!("checked measured execution capability"),
+    let protection = match engine.as_str() {
+        "mssql" | "postgres" | "yugabyte" => ExecutionProtection::RolledBackTransaction,
+        "mysql" => ExecutionProtection::ReadOnlyTransaction,
+        _ => unreachable!("checked measured execution capability"),
     };
     assert_eq!(measured.facts().execution_protection, Some(protection));
     assert_eq!(provider.run(&sql, 2).await.unwrap().rows, before.rows);

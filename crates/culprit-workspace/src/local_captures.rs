@@ -155,7 +155,7 @@ pub(crate) struct CaptureReadAuthority {
     #[cfg(feature = "collector")]
     pub(crate) roster: std::sync::Arc<culprit_core::Roster>,
     #[cfg(feature = "collector")]
-    pub(crate) engine: culprit_core::Engine,
+    pub(crate) engine: culprit_core::EngineId,
 }
 
 /// A denied scope is distinct from an error reading an admitted original.

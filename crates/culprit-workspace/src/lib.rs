@@ -92,7 +92,7 @@ mod types;
 use std::sync::Arc;
 
 use culprit_core::{
-    Check, CheckInfo, ConnectionSpec, DeadlockReport, Drift, Engine, Environment, Error, ExplainMode, LiveState,
+    Check, CheckInfo, ConnectionSpec, DeadlockReport, Drift, EngineId, Environment, Error, ExplainMode, LiveState,
     LockedCheck, Plan, Provider, Report, Result, ResultSet, ServerInfo, SessionActionOutcome, SessionActionRequest,
     SnapshotOptions,
 };
@@ -159,7 +159,7 @@ pub struct Workspace {
     connection_tokens: std::collections::BTreeMap<String, Arc<dyn culprit_auth::DatabaseTokenProvider>>,
     database_tokens: Option<Arc<dyn culprit_auth::DatabaseTokenProvider>>,
     extra_checks: Vec<Arc<dyn Check>>,
-    providers: Vec<(Engine, ProviderRegistration)>,
+    providers: Vec<(EngineId, ProviderRegistration)>,
     provider_pool: std::sync::Mutex<std::collections::BTreeMap<String, connection::CachedProvider>>,
     lint_cache: std::sync::Mutex<Option<LintSnapshot>>,
     ssh: ssh::Manager,
@@ -343,12 +343,12 @@ impl Workspace {
         id: &culprit_core::EngineId,
     ) -> std::result::Result<(culprit_core::ResolvedEngine, ProviderRegistration), registry::DriverAdmissionError> {
         let engine = self.roster.resolve(id).map_err(registry::DriverAdmissionError::Refused)?;
-        let registration = self.connection_service().selected_driver_registration(engine.id())?;
+        let registration = self.connection_service().selected_driver_registration(&engine.id())?;
         Ok((engine, registration))
     }
 
     /// Select a provider's native factory and static recipe catalog together. Overrides never inherit built-in declarations.
-    pub fn with_provider(mut self, engine: Engine, registration: ProviderRegistration) -> Workspace {
+    pub fn with_provider(mut self, engine: EngineId, registration: ProviderRegistration) -> Workspace {
         self.providers.retain(|(e, _)| *e != engine);
         self.providers.push((engine, registration));
         self

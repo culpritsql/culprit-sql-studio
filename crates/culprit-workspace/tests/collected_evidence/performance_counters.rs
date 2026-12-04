@@ -229,7 +229,7 @@ async fn public_report_display_keeps_a_counter_collection_and_present_exact_text
     let snapshot: culprit_core::Snapshot =
         serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
     let mut report = {
-        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };

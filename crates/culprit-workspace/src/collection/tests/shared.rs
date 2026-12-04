@@ -6,7 +6,7 @@ use culprit_evidence::analytical::test_support::shared_investigation_fixture;
 async fn an_admitted_shared_question_requires_its_sealed_owner_before_route_credentials_or_allocation() {
     let root = tempfile::tempdir().unwrap();
     let workspace_path = root.path().join("workspace");
-    let workspace = Workspace::open_in(&workspace_path, std::sync::Arc::new(culprit_core::builtin_roster()));
+    let workspace = Workspace::open_in(&workspace_path, std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
     let route = fixture_collection_route(&workspace);
     let binding =
         culprit_collector::outbox::CaptureRoute { id: &route.stored.id, generation: &route.stored.generation };

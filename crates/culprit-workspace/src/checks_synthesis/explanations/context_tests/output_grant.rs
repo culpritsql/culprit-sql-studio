@@ -215,7 +215,7 @@ async fn scalar_long_running_changed_generation_foreign_scope_or_tampered_native
     edited.result_context.partition = SourcePartition::Target;
     assert!(culprit_checks::output_grant_retention::explain(&edited, &read, None).is_err());
     read.description.target = CollectionTarget::Database(culprit_core::DatabaseIdentity::server(
-        culprit_core::Engine::Mssql,
+        culprit_core::engine_ids::MSSQL,
         "foreign",
         "elsewhere.invalid",
         1,

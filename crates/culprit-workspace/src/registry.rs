@@ -1,7 +1,9 @@
 //! Maps an engine to its provider. New engines plug in here behind a cargo feature.
 
 use crate::ProviderRegistration;
-use culprit_core::{ConnectionSpec, Engine, Error, Provider, Result, Source, t};
+#[cfg(test)]
+use culprit_core::engine_ids;
+use culprit_core::{ConnectionSpec, EngineId, Error, Provider, Result, Source, t};
 #[cfg(any(
     feature = "mssql",
     feature = "postgres",
@@ -14,45 +16,38 @@ use std::sync::Arc;
 
 /// Every source a scan reads on `engine`, as its provider declares them (`<provider>/src/sources.rs`); empty for an
 /// engine this build has no provider for.
-pub fn sources(engine: Engine) -> &'static [Source] {
-    match engine {
+pub fn sources(engine: EngineId) -> &'static [Source] {
+    match engine.as_str() {
         #[cfg(feature = "mssql")]
-        Engine::Mssql => culprit_mssql_provider::sources::ALL,
+        "mssql" => culprit_mssql_provider::sources::ALL,
         #[cfg(feature = "postgres")]
-        Engine::Postgres => culprit_postgres_provider::sources::ALL,
+        "postgres" => culprit_postgres_provider::sources::ALL,
         #[cfg(feature = "clickhouse")]
-        Engine::Clickhouse => culprit_clickhouse_provider::sources::ALL,
+        "clickhouse" => culprit_clickhouse_provider::sources::ALL,
         #[cfg(feature = "yugabyte")]
-        Engine::Yugabyte => culprit_yugabyte_provider::sources::ALL,
+        "yugabyte" => culprit_yugabyte_provider::sources::ALL,
         #[cfg(feature = "mysql")]
-        Engine::Mysql => culprit_mysql_provider::sources::ALL,
+        "mysql" => culprit_mysql_provider::sources::ALL,
         #[cfg(feature = "sqlite")]
-        Engine::Sqlite => culprit_sqlite_provider::sources::ALL,
-        #[cfg(not(all(
-            feature = "mssql",
-            feature = "postgres",
-            feature = "yugabyte",
-            feature = "mysql",
-            feature = "sqlite",
-            feature = "clickhouse"
-        )))]
+        "sqlite" => culprit_sqlite_provider::sources::ALL,
         _ => &[],
     }
 }
 
 pub fn provider(spec: &ConnectionSpec) -> Result<Box<dyn Provider>> {
-    registration(engine(spec)?)?.open(spec)
+    let id = engine(spec)?;
+    driver_registration(id).map_err(|error| error.for_engine(id))?.open(spec)
 }
 
-pub(crate) fn engine(spec: &ConnectionSpec) -> Result<Engine> {
-    spec.engine.ok_or_else(|| {
+pub(crate) fn engine(spec: &ConnectionSpec) -> Result<&EngineId> {
+    spec.engine.as_ref().ok_or_else(|| {
         Error::invalid(t!("engine.connection.unknown_engine")).with_hint(t!("engine.registry.unknown_engine_hint"))
     })
 }
 
 /// Static source declarations and native construction are selected together; no factory runs while listing.
-pub fn registration(engine: Engine) -> Result<ProviderRegistration> {
-    driver_registration(engine).map_err(|error| error.for_engine(engine))
+pub fn registration(engine: EngineId) -> Result<ProviderRegistration> {
+    driver_registration(&engine).map_err(|error| error.for_engine(&engine))
 }
 
 #[derive(Debug)]
@@ -63,7 +58,7 @@ pub enum DriverAdmissionError {
 
 #[derive(Debug)]
 pub(crate) enum DriverSelectionError {
-    NotInstalled(Engine),
+    NotInstalled(EngineId),
     Registration(Error),
 }
 
@@ -79,7 +74,7 @@ impl From<DriverSelectionError> for DriverAdmissionError {
 }
 
 impl DriverSelectionError {
-    pub(crate) fn for_engine(self, engine: Engine) -> Error {
+    pub(crate) fn for_engine(self, engine: &EngineId) -> Error {
         self.for_label(|| engine.to_string())
     }
 
@@ -97,14 +92,16 @@ impl DriverSelectionError {
     }
 }
 
-pub(crate) fn driver_registration(engine: Engine) -> std::result::Result<ProviderRegistration, DriverSelectionError> {
-    let registration: Option<Result<ProviderRegistration>> = match engine {
+pub(crate) fn driver_registration(
+    engine: &EngineId,
+) -> std::result::Result<ProviderRegistration, DriverSelectionError> {
+    let registration: Option<Result<ProviderRegistration>> = match engine.as_str() {
         #[cfg(feature = "mssql")]
-        Engine::Mssql => Some(mssql_registration()),
+        "mssql" => Some(mssql_registration()),
         #[cfg(feature = "postgres")]
-        Engine::Postgres => Some(postgres_registration()),
+        "postgres" => Some(postgres_registration()),
         #[cfg(feature = "yugabyte")]
-        Engine::Yugabyte => Some(ProviderRegistration::new(
+        "yugabyte" => Some(ProviderRegistration::new(
             Arc::new(|spec, context| {
                 Ok(Box::new(culprit_yugabyte_provider::YugabyteProvider::new_with_read_context(spec, context)?))
             }),
@@ -112,30 +109,22 @@ pub(crate) fn driver_registration(engine: Engine) -> std::result::Result<Provide
             culprit_yugabyte_provider::telemetry_recipes(),
         )),
         #[cfg(feature = "mysql")]
-        Engine::Mysql => Some(mysql_registration()),
+        "mysql" => Some(mysql_registration()),
         #[cfg(feature = "clickhouse")]
-        Engine::Clickhouse => Some(clickhouse_registration()),
+        "clickhouse" => Some(clickhouse_registration()),
         #[cfg(feature = "sqlite")]
-        Engine::Sqlite => Some(ProviderRegistration::new(
+        "sqlite" => Some(ProviderRegistration::new(
             Arc::new(|spec, context| {
                 Ok(Box::new(culprit_sqlite_provider::SqliteProvider::new_with_read_context(spec, context)?))
             }),
             crate::ProviderConstructionPolicy::DeferredNativeWork,
             culprit_sqlite_provider::telemetry_recipes(),
         )),
-        #[cfg(not(all(
-            feature = "mssql",
-            feature = "postgres",
-            feature = "yugabyte",
-            feature = "mysql",
-            feature = "sqlite",
-            feature = "clickhouse"
-        )))]
         _ => None,
     };
     match registration {
         Some(registration) => registration.map_err(DriverSelectionError::Registration),
-        None => Err(DriverSelectionError::NotInstalled(engine)),
+        None => Err(DriverSelectionError::NotInstalled(engine.clone())),
     }
 }
 
@@ -239,15 +228,15 @@ mod tests {
 
     #[test]
     fn builtins_declare_only_the_selected_feature_gated_provider_catalog() {
-        let roster = culprit_core::builtin_roster();
+        let roster = culprit_portable_roster::builtin_roster();
         for owner in roster.engines() {
             let engine = owner.id();
-            match registration(engine) {
+            match registration(engine.clone()) {
                 Ok(registration) => {
-                    assert!(!sources(engine).is_empty(), "{engine:?} has no sources");
+                    assert!(!sources(engine.clone()).is_empty(), "{engine:?} has no sources");
                     assert!(culprit_core::telemetry::recipe_catalog_is_valid(registration.telemetry_recipes()));
                     #[cfg(feature = "mssql")]
-                    if engine == Engine::Mssql {
+                    if engine == engine_ids::MSSQL {
                         assert_eq!(registration.telemetry_recipes(), culprit_mssql_provider::telemetry_recipes());
                         assert!(!registration.telemetry_recipes().is_empty());
                     }
@@ -257,7 +246,7 @@ mod tests {
                     );
                 }
                 Err(error) if !cfg!(feature = "default") => {
-                    assert!(sources(engine).is_empty());
+                    assert!(sources(engine.clone()).is_empty());
                     assert_eq!(error.code, ErrorCode::Unsupported);
                 }
                 Err(error) => panic!("missing default registration for {engine:?}: {error}"),
@@ -268,22 +257,22 @@ mod tests {
     #[test]
     fn every_builtin_registration_uses_its_own_native_dispatch_catalog() {
         type Catalog = fn() -> Vec<culprit_core::telemetry::RecipeDescriptor>;
-        let catalogs: &[(Engine, Catalog)] = &[
+        let catalogs: &[(EngineId, Catalog)] = &[
             #[cfg(feature = "clickhouse")]
-            (Engine::Clickhouse, culprit_clickhouse_provider::telemetry_recipes),
+            (engine_ids::CLICKHOUSE, culprit_clickhouse_provider::telemetry_recipes),
             #[cfg(feature = "mssql")]
-            (Engine::Mssql, culprit_mssql_provider::telemetry_recipes),
+            (engine_ids::MSSQL, culprit_mssql_provider::telemetry_recipes),
             #[cfg(feature = "postgres")]
-            (Engine::Postgres, culprit_postgres_provider::telemetry_recipes),
+            (engine_ids::POSTGRES, culprit_postgres_provider::telemetry_recipes),
             #[cfg(feature = "yugabyte")]
-            (Engine::Yugabyte, culprit_yugabyte_provider::telemetry_recipes),
+            (engine_ids::YUGABYTE, culprit_yugabyte_provider::telemetry_recipes),
             #[cfg(feature = "mysql")]
-            (Engine::Mysql, culprit_mysql_provider::telemetry_recipes),
+            (engine_ids::MYSQL, culprit_mysql_provider::telemetry_recipes),
             #[cfg(feature = "sqlite")]
-            (Engine::Sqlite, culprit_sqlite_provider::telemetry_recipes),
+            (engine_ids::SQLITE, culprit_sqlite_provider::telemetry_recipes),
         ];
-        for &(engine, catalog) in catalogs {
-            assert_eq!(registration(engine).unwrap().telemetry_recipes(), catalog(), "{engine:?}");
+        for (engine, catalog) in catalogs {
+            assert_eq!(registration(engine.clone()).unwrap().telemetry_recipes(), catalog(), "{engine:?}");
         }
     }
 
@@ -291,21 +280,21 @@ mod tests {
     #[test]
     fn baseline_profile_intake_names_only_provider_owned_guarded_routes_without_approving_costs() {
         use culprit_core::telemetry::*;
-        let roster = culprit_core::builtin_roster();
+        let roster = culprit_portable_roster::builtin_roster();
         for owner in roster.engines() {
             let engine = owner.id();
-            let Ok(registration) = registration(engine) else {
+            let Ok(registration) = registration(engine.clone()) else {
                 continue;
             };
-            let profiles = match engine {
+            let profiles = match engine.as_str() {
                 #[cfg(feature = "clickhouse")]
-                Engine::Clickhouse => culprit_clickhouse_provider::telemetry_profile_selectors(),
+                "clickhouse" => culprit_clickhouse_provider::telemetry_profile_selectors(),
                 #[cfg(feature = "postgres")]
-                Engine::Postgres => culprit_postgres_provider::telemetry_profile_selectors(),
+                "postgres" => culprit_postgres_provider::telemetry_profile_selectors(),
                 #[cfg(feature = "mssql")]
-                Engine::Mssql => culprit_mssql_provider::telemetry_profile_selectors(),
+                "mssql" => culprit_mssql_provider::telemetry_profile_selectors(),
                 #[cfg(feature = "mysql")]
-                Engine::Mysql => culprit_mysql_provider::telemetry_profile_selectors(),
+                "mysql" => culprit_mysql_provider::telemetry_profile_selectors(),
                 _ => vec![],
             };
             for recipe in registration.telemetry_recipes() {
@@ -317,11 +306,11 @@ mod tests {
 
     #[test]
     fn unresolved_forwarding_never_falls_back_to_a_direct_builtin_provider() {
-        let roster = culprit_core::builtin_roster();
+        let roster = culprit_portable_roster::builtin_roster();
         for owner in roster.engines() {
             let engine = owner.id();
             let spec = ConnectionSpec {
-                engine: Some(engine),
+                engine: Some(engine.clone()),
                 host: "db.example.com".into(),
                 database: Some("shop".into()),
                 user: Some("reader".into()),
@@ -336,13 +325,16 @@ mod tests {
     // and a source's name, which its notes carry, says which one it was.
     #[test]
     fn every_engine_declares_its_sources_once() {
-        let roster = culprit_core::builtin_roster();
+        let roster = culprit_portable_roster::builtin_roster();
         for owner in roster.engines() {
             let engine = owner.id();
-            let list = sources(engine);
+            let list = sources(engine.clone());
             if list.is_empty() {
-                let spec =
-                    ConnectionSpec { engine: Some(engine), host: "fixture.invalid".into(), ..Default::default() };
+                let spec = ConnectionSpec {
+                    engine: Some(engine.clone()),
+                    host: "fixture.invalid".into(),
+                    ..Default::default()
+                };
                 let error = provider(&spec).err().expect("a registered provider must declare its native sources");
                 assert_eq!(error.code, ErrorCode::Unsupported, "{engine:?} lacks sources for a selectable provider");
                 continue;
@@ -496,7 +488,7 @@ mod mysql_safety_tests {
         assert!(profile.qualification().is_none());
         registration.validate_profile(&request, &profile).unwrap();
         let provider = culprit_mysql_provider::MysqlProvider::new(&ConnectionSpec {
-            engine: Some(Engine::Mysql),
+            engine: Some(engine_ids::MYSQL),
             host: "fixture.invalid".into(),
             database: Some("shop".into()),
             user: Some("reader".into()),
@@ -549,12 +541,15 @@ mod driver_admission_tests {
         let error = Error::invalid("controlled-registration");
         let failure = DriverSelectionError::Registration(error.clone());
         assert_eq!(failure.for_label(|| panic!("registration failure has no engine label")).message, error.message);
-        let id = Engine::Sqlite;
-        let failure = DriverSelectionError::NotInstalled(id);
+        let id = engine_ids::SQLITE;
+        let failure = DriverSelectionError::NotInstalled(id.clone());
         assert!(matches!(
             DriverAdmissionError::from(failure),
-            DriverAdmissionError::Refused(culprit_core::EngineRefusal::DriverNotInstalled { id: Engine::Sqlite })
+            DriverAdmissionError::Refused(culprit_core::EngineRefusal::DriverNotInstalled { id }) if id == engine_ids::SQLITE
         ));
-        assert_eq!(DriverSelectionError::NotInstalled(id).for_engine(id).code, culprit_core::ErrorCode::Unsupported);
+        assert_eq!(
+            DriverSelectionError::NotInstalled(id.clone()).for_engine(&id).code,
+            culprit_core::ErrorCode::Unsupported
+        );
     }
 }

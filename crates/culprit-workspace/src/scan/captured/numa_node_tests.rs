@@ -7,13 +7,13 @@ use crate::{
 };
 use culprit_collector::analytical::test_support::LocalCaptureFixture;
 use culprit_collector::outbox::CompletedCaptureBudget;
-use culprit_core::{Engine, Roster, limits::OperationGuard, telemetry::*};
+use culprit_core::{limits::OperationGuard, telemetry::*};
 use culprit_evidence::analytical::test_support::NumaNodeCase;
 use culprit_evidence::analytical::test_support::numa_node_evidence;
 #[tokio::test]
 async fn original_node_attachment_is_idempotent_and_a_changed_same_identity_withdraws_every_measured_survivor() {
-    let roster = Roster::new([Engine::Mssql]).unwrap();
-    let owner = roster.require(&Engine::Mssql).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
+    let owner = roster.require(&culprit_core::engine_ids::MSSQL).unwrap();
     let (source, rows) = numa_node_evidence(NumaNodeCase::Exact);
     let fixture = LocalCaptureFixture::snapshot(source.clone(), rows).await;
     let reader =

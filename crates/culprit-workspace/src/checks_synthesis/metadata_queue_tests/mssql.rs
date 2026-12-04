@@ -100,7 +100,9 @@ fn actual_native_database_resource_namespace_and_both_endpoint_clocks_are_part_o
                 source.observation = SourceObservation::plain_activity(source.observation.activity().unwrap().clone())
             }
             "engine" => {
-                source.target = DatabaseIdentity::server(Engine::Postgres, "db", "fixture.invalid", 5432, None).into()
+                source.target =
+                    DatabaseIdentity::server(culprit_core::engine_ids::POSTGRES, "db", "fixture.invalid", 5432, None)
+                        .into()
             }
             _ => {
                 let TelemetryRecord::Activity(actor) = &mut row else { panic!() };

@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use culprit_core::{AuthKind, ConnectionSpec, Engine, Environment, Error, Result};
+use culprit_core::{AuthKind, ConnectionSpec, EngineId, Environment, Error, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::private_fs;
@@ -24,7 +24,7 @@ pub struct StoredConnection {
     /// Assigned by the workspace's authority state, separate from the declarative connection file.
     #[serde(skip)]
     pub generation: String,
-    pub engine: Engine,
+    pub engine: EngineId,
     pub environment: Environment,
     pub host: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -60,7 +60,7 @@ pub struct StoredConnection {
 impl StoredConnection {
     pub fn spec(&self) -> ConnectionSpec {
         ConnectionSpec {
-            engine: Some(self.engine),
+            engine: Some(self.engine.clone()),
             host: self.host.clone(),
             port: self.port,
             database: self.database.clone(),
@@ -1040,7 +1040,7 @@ mod generation_tests {
 
     fn workspace() -> (tempfile::TempDir, Workspace) {
         let home = tempfile::tempdir().unwrap();
-        let workspace = Workspace::open_in(home.path(), Arc::new(culprit_core::builtin_roster()));
+        let workspace = Workspace::open_in(home.path(), Arc::new(culprit_portable_roster::builtin_roster()));
         for (alias, host) in [("orders", "first.example.test"), ("billing", "second.example.test")] {
             workspace
                 .add_connection_in(NewConnection {
@@ -1123,7 +1123,7 @@ mod generation_tests {
     #[test]
     fn identical_application_writes_revoke_only_the_row_that_was_written() {
         let (home, workspace) = workspace();
-        let second_writer = Workspace::open_in(home.path(), Arc::new(culprit_core::builtin_roster()));
+        let second_writer = Workspace::open_in(home.path(), Arc::new(culprit_portable_roster::builtin_roster()));
         let billing = workspace.agent_read("billing").unwrap();
         let declaration = workspace.paths.connections_file();
         let before = fs::read(&declaration).unwrap();

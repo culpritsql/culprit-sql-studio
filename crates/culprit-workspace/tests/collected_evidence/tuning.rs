@@ -184,11 +184,11 @@ async fn local_tuning_requires_its_vendor_and_complete_original_instance_owner()
         let (mut source, records) = test_support::tuning_evidence(TuningCase::LocalForcedPlan);
         if wrong == "foreign-engine" {
             let CollectionTarget::Database(database) = &mut source.target else { unreachable!() };
-            database.engine = culprit_core::Engine::Postgres;
+            database.engine = culprit_core::engine_ids::POSTGRES;
         }
         let SourcePartition::InstanceLocal { member, epoch } = &mut source.partition else { unreachable!() };
         match wrong {
-            "foreign-engine" => member.as_mut().unwrap().engine = culprit_core::Engine::Postgres,
+            "foreign-engine" => member.as_mut().unwrap().engine = culprit_core::engine_ids::POSTGRES,
             "node" => member.as_mut().unwrap().kind = SharedResourceKind::Node,
             "unknown-epoch" => *epoch = None,
             _ => unreachable!(),

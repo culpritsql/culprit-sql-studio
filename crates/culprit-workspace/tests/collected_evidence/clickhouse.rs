@@ -79,7 +79,7 @@ fn synthesize(capture: &EvidenceCapture) -> culprit_core::DerivedDiagnosis {
     let synth = culprit_workspace::ChecksSynthesizer::new_in(
         pipeline,
         "clickhouse-test",
-        std::sync::Arc::new(culprit_core::builtin_roster()),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
     )
     .unwrap();
     let display = culprit_core::DerivedDisplayContext {

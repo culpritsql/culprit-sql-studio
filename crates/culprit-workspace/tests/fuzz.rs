@@ -4,23 +4,27 @@
 //! `PROPTEST_CASES=20000 cargo test --locked -p culprit-workspace --test all fuzz::`.
 //! A failing case is shrunk to a minimal input and saved under proptest-regressions/ to be replayed first.
 
+use culprit_core::engine_ids;
 use std::path::Path;
 
-use culprit_core::Engine;
+use culprit_core::EngineId;
 use proptest::prelude::*;
 
 fn parse_fixture_connection(
     input: &str,
-    engine: Option<Engine>,
+    engine: Option<EngineId>,
     via_ssh: bool,
 ) -> culprit_core::Result<culprit_workspace::ParsedConnection> {
     let home = tempfile::tempdir().unwrap();
-    let workspace =
-        culprit_workspace::Workspace::open_in(home.path(), std::sync::Arc::new(culprit_core::builtin_roster()));
+    let workspace = culprit_workspace::Workspace::open_in(
+        home.path(),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+    );
     workspace.parse_connection_in(input, engine, via_ssh)
 }
 
-const ENGINES: [Engine; 5] = [Engine::Mssql, Engine::Postgres, Engine::Yugabyte, Engine::Mysql, Engine::Sqlite];
+const ENGINES: [EngineId; 5] =
+    [engine_ids::MSSQL, engine_ids::POSTGRES, engine_ids::YUGABYTE, engine_ids::MYSQL, engine_ids::SQLITE];
 
 fn config(cases: u32) -> ProptestConfig {
     ProptestConfig {
@@ -266,10 +270,10 @@ proptest! {
         engine in prop::sample::select(ENGINES.to_vec()),
     ) {
         let sql = format!("{before} WHERE name = '{secret}' AND id = {number}{after}");
-        let redacted = culprit_core::redact::redact_sql_for_grammar(&sql, crate::fixture_admission::fixture_engine(engine).grammar());
+        let redacted = culprit_core::redact::redact_sql_for_grammar(&sql, crate::fixture_admission::fixture_engine(&engine).grammar());
         prop_assert!(!redacted.contains(&secret), "{engine:?}: {redacted}");
         prop_assert!(!redacted.contains(&number.to_string()), "{engine:?}: {redacted}");
-        prop_assert_eq!(culprit_core::redact::redact_sql_for_grammar(&redacted, crate::fixture_admission::fixture_engine(engine).grammar()), redacted.clone(), "redacting twice changes nothing");
+        prop_assert_eq!(culprit_core::redact::redact_sql_for_grammar(&redacted, crate::fixture_admission::fixture_engine(&engine).grammar()), redacted.clone(), "redacting twice changes nothing");
     }
 
     /// Statements that differ only in their literal values, signs included, are one statement to the workload. (MySQL's
@@ -281,10 +285,10 @@ proptest! {
         b in "[a-z0-9 ]{0,12}",
         x in any::<i64>(),
         y in any::<i64>(),
-        engine in prop::sample::select(vec![Engine::Mssql, Engine::Postgres, Engine::Yugabyte, Engine::Sqlite]),
+        engine in prop::sample::select(vec![engine_ids::MSSQL, engine_ids::POSTGRES, engine_ids::YUGABYTE, engine_ids::SQLITE]),
     ) {
-        let one = culprit_core::fingerprint::fingerprint_for_grammar(&format!("{before} WHERE s = '{a}' AND n = {x}"), crate::fixture_admission::fixture_engine(engine).grammar());
-        let two = culprit_core::fingerprint::fingerprint_for_grammar(&format!("{before} WHERE s = '{b}' AND n = {y}"), crate::fixture_admission::fixture_engine(engine).grammar());
+        let one = culprit_core::fingerprint::fingerprint_for_grammar(&format!("{before} WHERE s = '{a}' AND n = {x}"), crate::fixture_admission::fixture_engine(&engine).grammar());
+        let two = culprit_core::fingerprint::fingerprint_for_grammar(&format!("{before} WHERE s = '{b}' AND n = {y}"), crate::fixture_admission::fixture_engine(&engine).grammar());
         prop_assert_eq!(one.key, two.key);
     }
 
@@ -297,16 +301,16 @@ proptest! {
         engine in prop::sample::select(ENGINES.to_vec()),
     ) {
         let sql = format!("{}{verb}{tail}", lead.concat());
-        prop_assert!(!culprit_core::sql::reads_only_for_grammar(&sql, crate::fixture_admission::fixture_engine(engine)), "{engine:?} took a write for a read: {sql}");
+        prop_assert!(!culprit_core::sql::reads_only_for_grammar(&sql, crate::fixture_admission::fixture_engine(&engine)), "{engine:?} took a write for a read: {sql}");
     }
 
     /// Arbitrary text through the statement checks and the DDL linter: an answer, never a crash.
     #[test]
     fn arbitrary_sql_is_checked_not_a_crash(text in "\\PC{0,300}", engine in prop::sample::select(ENGINES.to_vec())) {
-        let _ = culprit_core::sql::check_for_grammar(&text, crate::fixture_admission::fixture_engine(engine));
-        let _ = culprit_core::sql::reads_only_for_grammar(&text, crate::fixture_admission::fixture_engine(engine));
-        let _ = culprit_core::redact::redact_sql_for_grammar(&text, crate::fixture_admission::fixture_engine(engine).grammar());
-        let _ = culprit_core::fingerprint::fingerprint_for_grammar(&text, crate::fixture_admission::fixture_engine(engine).grammar());
+        let _ = culprit_core::sql::check_for_grammar(&text, crate::fixture_admission::fixture_engine(&engine));
+        let _ = culprit_core::sql::reads_only_for_grammar(&text, crate::fixture_admission::fixture_engine(&engine));
+        let _ = culprit_core::redact::redact_sql_for_grammar(&text, crate::fixture_admission::fixture_engine(&engine).grammar());
+        let _ = culprit_core::fingerprint::fingerprint_for_grammar(&text, crate::fixture_admission::fixture_engine(&engine).grammar());
     }
 
     /// A password in a pasted connection string never comes back in what the form shows.
@@ -322,7 +326,7 @@ proptest! {
         user in "[a-z]{3,10}",
         host in "[a-z]{3,10}\\.example",
         style in 0..4usize,
-        picked in prop::sample::select(vec![None, Some(Engine::Sqlite), Some(Engine::Postgres), Some(Engine::Mssql), Some(Engine::Mysql), Some(Engine::Yugabyte)]),
+        picked in prop::sample::select(vec![None, Some(engine_ids::SQLITE), Some(engine_ids::POSTGRES), Some(engine_ids::MSSQL), Some(engine_ids::MYSQL), Some(engine_ids::YUGABYTE)]),
     ) {
         let uri_password = url_userinfo(&password);
         let ado_password = password.replace('"', "\"\"");
@@ -344,7 +348,7 @@ proptest! {
     #[test]
     fn arbitrary_connection_text_is_not_a_crash(text in "\\PC{0,200}") {
         let _ = parse_fixture_connection(&text, None, false);
-        let _ = parse_fixture_connection(&text, Some(Engine::Postgres), true);
+        let _ = parse_fixture_connection(&text, Some(engine_ids::POSTGRES), true);
     }
 
     /// A damaged framework log (Rails, Django, JSON lines) is read line by line, never a crash.
@@ -360,7 +364,7 @@ proptest! {
             .map(|f| std::fs::read_to_string(root.join(f)).unwrap())
             .collect();
         let text = mutate(&logs, sample, &edits);
-        let engine = crate::fixture_admission::fixture_engine(engine);
+        let engine = crate::fixture_admission::fixture_engine(&engine);
         if let Some(mut reader) = culprit_querylog::Reader::detect_with_grammar(text.lines(), engine.grammar()) {
             for line in text.lines() {
                 reader.line(line);

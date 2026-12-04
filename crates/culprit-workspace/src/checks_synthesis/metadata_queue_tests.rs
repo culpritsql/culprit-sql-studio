@@ -129,7 +129,7 @@ async fn missing_canonical_rows_keep_partial_queue_evidence_and_causal_sql_canno
         .clone();
     holder.sql = DefinitionPayload::sql_with_grammar(
         "SELECT unrelated_current_work",
-        crate::fixture_admission::fixture_engine(Engine::Postgres).grammar(),
+        crate::fixture_admission::fixture_engine(culprit_core::engine_ids::POSTGRES).grammar(),
     );
     assert!(!holder.is_valid());
     let mut gate = actors

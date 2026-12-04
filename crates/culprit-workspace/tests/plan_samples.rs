@@ -8,7 +8,7 @@ pub(crate) mod captured;
 
 #[test]
 fn every_product_has_a_parseable_comparison_from_its_native_parser() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let expected: BTreeMap<_, _> = roster
         .engines()
         .flat_map(|owner| owner.spec().products().iter().map(move |product| (product.id, owner.id())))

@@ -1,11 +1,13 @@
 use crate::{NewConnection, Workspace};
 use culprit_auth::{DatabaseCredential, DatabaseTokenProvider, DatabaseTokenRequest};
-use culprit_core::{AuthKind, Engine, Error, Result};
+#[cfg(test)]
+use culprit_core::engine_ids;
+use culprit_core::{AuthKind, EngineId, Error, Result};
 use std::sync::{Arc, Mutex};
 
 #[derive(Debug, PartialEq, Eq)]
 struct ObservedRequest {
-    engine: Engine,
+    engine: EngineId,
     host: String,
     port: Option<u16>,
     username: Option<String>,
@@ -41,28 +43,29 @@ async fn workspace_uses_the_same_credential_interface_for_entra_and_iam_without_
         let tokens = Arc::new(Tokens { kind, requests: Mutex::new(vec![]) });
         let captured = Arc::new(Mutex::new(None));
         let observed = captured.clone();
-        let workspace = Workspace::open_in(directory.path(), std::sync::Arc::new(culprit_core::builtin_roster()))
-            .with_database_tokens(tokens.clone())
-            .with_provider(
-                Engine::Postgres,
-                crate::ProviderRegistration::new(
-                    Arc::new(move |spec, _context| {
-                        *observed.lock().unwrap() = Some((
-                            spec.token.as_ref().is_some_and(|value| value.expose_secret() == "owned-token-canary"),
-                            spec.user.clone(),
-                        ));
-                        Err(Error::internal("owned provider boundary"))
-                    }),
-                    crate::ProviderConstructionPolicy::DeferredNativeWork,
-                    Vec::new(),
-                )
-                .unwrap(),
-            );
+        let workspace =
+            Workspace::open_in(directory.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
+                .with_database_tokens(tokens.clone())
+                .with_provider(
+                    engine_ids::POSTGRES,
+                    crate::ProviderRegistration::new(
+                        Arc::new(move |spec, _context| {
+                            *observed.lock().unwrap() = Some((
+                                spec.token.as_ref().is_some_and(|value| value.expose_secret() == "owned-token-canary"),
+                                spec.user.clone(),
+                            ));
+                            Err(Error::internal("owned provider boundary"))
+                        }),
+                        crate::ProviderConstructionPolicy::DeferredNativeWork,
+                        Vec::new(),
+                    )
+                    .unwrap(),
+                );
         workspace
             .add_connection(NewConnection {
                 name: "fixture".into(),
                 input: format!("host={host} port=6432 dbname=fixture").into(),
-                engine: Some(Engine::Postgres),
+                engine: Some(engine_ids::POSTGRES),
                 user: user.map(str::to_string),
                 auth: Some(kind),
                 ..Default::default()
@@ -78,7 +81,7 @@ async fn workspace_uses_the_same_credential_interface_for_entra_and_iam_without_
         assert_eq!(
             *tokens.requests.lock().unwrap(),
             vec![ObservedRequest {
-                engine: Engine::Postgres,
+                engine: engine_ids::POSTGRES,
                 host: host.into(),
                 port: Some(6432),
                 username: user.map(str::to_string),
@@ -91,13 +94,14 @@ async fn workspace_uses_the_same_credential_interface_for_entra_and_iam_without_
 async fn an_injected_provider_for_another_authentication_mode_is_rejected_before_acquisition() {
     let directory = tempfile::tempdir().unwrap();
     let tokens = Arc::new(Tokens { kind: AuthKind::AwsIam, requests: Mutex::new(vec![]) });
-    let workspace = Workspace::open_in(directory.path(), std::sync::Arc::new(culprit_core::builtin_roster()))
-        .with_database_tokens(tokens.clone());
+    let workspace =
+        Workspace::open_in(directory.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
+            .with_database_tokens(tokens.clone());
     workspace
         .add_connection(NewConnection {
             name: "fixture".into(),
             input: "host=fixture.postgres.database.azure.com dbname=fixture".into(),
-            engine: Some(Engine::Postgres),
+            engine: Some(engine_ids::POSTGRES),
             auth: Some(AuthKind::Entra),
             ..Default::default()
         })
@@ -143,27 +147,28 @@ impl culprit_auth::DatabaseAuthentication for AuthenticationLifecycle {
 async fn authentication_plugins_own_credential_acquisition_and_the_entire_interactive_lifecycle() {
     let directory = tempfile::tempdir().unwrap();
     let authentication = Arc::new(AuthenticationLifecycle::default());
-    let workspace = Workspace::open_in(directory.path(), std::sync::Arc::new(culprit_core::builtin_roster()))
-        .with_authentication_provider(authentication.clone())
-        .with_sign_in_handler(Arc::new(|_| {}))
-        .with_provider(
-            Engine::Postgres,
-            crate::ProviderRegistration::new(
-                Arc::new(|spec, _context| {
-                    assert_eq!(spec.token.as_ref().map(culprit_core::Secret::expose_secret), Some("plugin-token"));
-                    assert_eq!(spec.user.as_deref(), Some("plugin-user"));
-                    Err(Error::internal("owned provider boundary"))
-                }),
-                crate::ProviderConstructionPolicy::DeferredNativeWork,
-                Vec::new(),
-            )
-            .unwrap(),
-        );
+    let workspace =
+        Workspace::open_in(directory.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
+            .with_authentication_provider(authentication.clone())
+            .with_sign_in_handler(Arc::new(|_| {}))
+            .with_provider(
+                engine_ids::POSTGRES,
+                crate::ProviderRegistration::new(
+                    Arc::new(|spec, _context| {
+                        assert_eq!(spec.token.as_ref().map(culprit_core::Secret::expose_secret), Some("plugin-token"));
+                        assert_eq!(spec.user.as_deref(), Some("plugin-user"));
+                        Err(Error::internal("owned provider boundary"))
+                    }),
+                    crate::ProviderConstructionPolicy::DeferredNativeWork,
+                    Vec::new(),
+                )
+                .unwrap(),
+            );
     workspace
         .add_connection(NewConnection {
             name: "fixture".into(),
             input: "host=fixture.postgres.database.azure.com dbname=fixture".into(),
-            engine: Some(Engine::Postgres),
+            engine: Some(engine_ids::POSTGRES),
             auth: Some(AuthKind::Entra),
             ..Default::default()
         })

@@ -103,8 +103,8 @@ async fn missing_file_body_preserves_original_count_with_no_recovery_hydration_o
 
 #[tokio::test]
 async fn saved_storage_reanalysis_retains_the_original_census_and_withdraws_it_indivisibly_for_sharing() {
-    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
-    let owner = roster.require(&culprit_core::Engine::Mssql).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
+    let owner = roster.require(&culprit_core::engine_ids::MSSQL).unwrap();
     let (source, rows) = test_support::storage_evidence(StorageCase::FileCensus);
     let fixture = Fixture::new(source.clone(), rows.clone()).await;
     let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;

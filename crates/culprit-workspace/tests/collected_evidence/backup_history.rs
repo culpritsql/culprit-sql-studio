@@ -65,11 +65,11 @@ async fn backups_refuse_coherent_foreign_vendor_or_altered_original_scope_before
         match change {
             "vendor" => {
                 let CollectionTarget::Database(database) = &mut source.target else { unreachable!() };
-                database.engine = culprit_core::Engine::Postgres;
+                database.engine = culprit_core::engine_ids::POSTGRES;
                 let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut source.partition else {
                     unreachable!()
                 };
-                member.engine = culprit_core::Engine::Postgres;
+                member.engine = culprit_core::engine_ids::POSTGRES;
             }
             "member" => {
                 let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut source.partition else {

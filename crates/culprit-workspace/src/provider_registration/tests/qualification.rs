@@ -285,9 +285,10 @@ fn replacing_a_selected_registration_does_not_borrow_the_old_cost_verifier() {
     let verifiers = Arc::new(AtomicUsize::new(0));
     let directory = tempfile::tempdir().unwrap();
     let engine = fixture.intent.focus.target().engine();
-    let workspace = Workspace::open_in(directory.path(), std::sync::Arc::new(culprit_core::builtin_roster()))
-        .with_provider(engine, selected(&fixture, factories.clone(), verifiers.clone()))
-        .with_provider(engine, registration(factories.clone(), vec![fixture.recipe.clone()]).unwrap());
+    let workspace =
+        Workspace::open_in(directory.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
+            .with_provider(engine.clone(), selected(&fixture, factories.clone(), verifiers.clone()))
+            .with_provider(engine.clone(), registration(factories.clone(), vec![fixture.recipe.clone()]).unwrap());
     let selected = &workspace.providers.iter().find(|(selected, _)| *selected == engine).unwrap().1;
     assert!(selected.qualification_component().is_none());
     assert!(

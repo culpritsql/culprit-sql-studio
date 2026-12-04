@@ -22,7 +22,7 @@ fn policy() -> ChecksSynthesizer {
     ChecksSynthesizer::new_in(
         Arc::new(culprit_checks::Pipeline::builtin()),
         "controlled-native-settings-rules-1",
-        std::sync::Arc::new(culprit_core::builtin_roster()),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
     )
     .unwrap()
 }
@@ -133,7 +133,7 @@ async fn installed_prepare_checks_and_rules_remain_the_single_settings_analysis_
     let policy = ChecksSynthesizer::new_in(
         Arc::new(pipeline),
         "installed-settings-rules-9",
-        std::sync::Arc::new(culprit_core::builtin_roster()),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
     )
     .unwrap();
     let output = policy.synthesize_captures(&capture, &[], RECORDED_AT, &display()).unwrap();
@@ -229,7 +229,7 @@ async fn a_settings_capture_cannot_erase_or_supply_unresolved_original_query_his
     let policy = ChecksSynthesizer::new_in(
         Arc::new(pipeline),
         "unchanged-unresolved-query-policy",
-        std::sync::Arc::new(culprit_core::builtin_roster()),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
     )
     .unwrap();
     let before = policy.synthesize_captures(&query, &[], RECORDED_AT, &display()).unwrap();
@@ -319,10 +319,10 @@ async fn mssql_and_managed_instance_settings_reach_config_check_with_row_lineage
         [(NativeSettingsFormat::MssqlSettings, "16"), (NativeSettingsFormat::AzureSqlManagedInstanceSettings, "12")]
     {
         let target: CollectionTarget =
-            DatabaseIdentity::server(Engine::Mssql, "shop", "fixture.invalid", 1433, None).into();
+            DatabaseIdentity::server(culprit_core::engine_ids::MSSQL, "shop", "fixture.invalid", 1433, None).into();
         let partition = SourcePartition::InstanceLocal {
             member: Some(SharedResourceIdentity {
-                engine: Engine::Mssql,
+                engine: culprit_core::engine_ids::MSSQL,
                 kind: SharedResourceKind::Instance,
                 namespace: NativeIdentity::new("native-mssql-host"),
                 native: NativeIdentity::new("native-mssql-instance"),

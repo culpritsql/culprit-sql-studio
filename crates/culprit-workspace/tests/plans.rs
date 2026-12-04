@@ -1,7 +1,8 @@
 //! Plan import and comparison on plans captured from the demo databases (dev/mssql, dev/postgres, dev/mysql).
 
 use crate::fixture_admission::parse_plan_fixture as parse_plan;
-use culprit_core::{Engine, ErrorCode, NodeKind, Plan, PlanKind, PlanNode};
+use culprit_core::engine_ids;
+use culprit_core::{ErrorCode, NodeKind, Plan, PlanKind, PlanNode};
 use culprit_plans::ChangeKind;
 use culprit_plans::{PlanFormat, decode, detect};
 mod hash_build;
@@ -12,13 +13,13 @@ fn native_docdb_plans_are_imported_as_yugabyte_with_total_rows_and_native_metric
     let text = include_str!("../../providers/culprit-yugabyte/tests/data/loops.json");
     assert_eq!(detect(text), Some(PlanFormat::YugabyteJson));
     let plan = parse_plan(text).unwrap();
-    assert_eq!(plan.engine, Engine::Yugabyte);
+    assert_eq!(plan.engine, engine_ids::YUGABYTE);
     assert_eq!(plan.kind, PlanKind::Actual);
     assert_eq!(plan.root.children[1].rows_read_total(), Some(20.0));
     assert_eq!(plan.facts().docdb.as_ref().unwrap().read_requests, Some(21.0));
     assert!(plan.root.children[1].table_rows.is_none());
     let imported = parse_plan(&serde_json::to_string(&plan).unwrap()).unwrap();
-    assert_eq!(imported.engine, Engine::Yugabyte);
+    assert_eq!(imported.engine, engine_ids::YUGABYTE);
     assert_eq!(imported.root.children[1].rows_read_total(), Some(20.0));
     assert_eq!(imported.facts().docdb, plan.facts().docdb);
 }
@@ -55,7 +56,7 @@ fn reads_sql_server_plans() {
     let text = fixture("mssql-seek.sqlplan");
     assert_eq!(detect(&text), Some(PlanFormat::ShowplanXml));
     let plan = parse_plan(&text).unwrap();
-    assert_eq!(plan.engine, Engine::Mssql);
+    assert_eq!(plan.engine, engine_ids::MSSQL);
     assert_eq!(plan.kind, PlanKind::Estimated);
     let seek = find(&plan, "Index Seek");
     assert_eq!(seek.index.as_deref(), Some("ix_customers_email"));
@@ -93,7 +94,7 @@ fn pasted_showplans_allow_unicode_across_the_declaration_probe_boundary() {
             let prefix = format!("<?xml version=\"1.0\" encoding={quote}{encoding}{quote}?><!--");
             let plan = format!("{prefix}{}é -->{text}", " ".repeat(119 - prefix.len()));
             assert!(!plan.is_char_boundary(120));
-            assert_eq!(parse_plan(&plan).unwrap().engine, Engine::Mssql);
+            assert_eq!(parse_plan(&plan).unwrap().engine, engine_ids::MSSQL);
         }
     }
 }
@@ -112,7 +113,7 @@ fn reads_postgres_json_and_psql_wrapped_json() {
     let text = fixture("pg-index.json");
     assert_eq!(detect(&text), Some(PlanFormat::PostgresJson));
     let plan = parse_plan(&text).unwrap();
-    assert_eq!(plan.engine, Engine::Postgres);
+    assert_eq!(plan.engine, engine_ids::POSTGRES);
     assert_eq!(plan.kind, PlanKind::Estimated);
     assert_eq!(plan.root.op, "Limit");
     let scan = find(&plan, "Index Scan");
@@ -176,7 +177,7 @@ fn reads_postgres_text_with_subplans_and_never_executed_nodes() {
 #[test]
 fn reads_mysql_json_tree_and_version_2() {
     let v1 = parse_plan(&fixture("mysql-index.json")).unwrap();
-    assert_eq!(v1.engine, Engine::Mysql);
+    assert_eq!(v1.engine, engine_ids::MYSQL);
     assert!(v1.nodes().iter().any(|n| n.index.as_deref() == Some("ix_orders_status_created")));
 
     let v2_text = fixture("mysql-v2.json");
@@ -223,7 +224,7 @@ fn reads_the_sqlite_shells_plans() {
     for text in [tree, list, rows] {
         assert_eq!(detect(text), Some(PlanFormat::SqliteText), "{text}");
         let plan = parse_plan(text).unwrap_or_else(|e| panic!("{text}: {}", e.message));
-        assert_eq!(plan.engine, Engine::Sqlite);
+        assert_eq!(plan.engine, engine_ids::SQLITE);
         assert_eq!(plan.root.children.len(), 2, "{text}");
     }
 }
@@ -309,7 +310,8 @@ fn saved_plan<'a>(snapshot: &'a culprit_core::Snapshot, id: &str) -> &'a Plan {
 fn the_demo_scan_carries_its_plans_as_todays_parsers_read_them() {
     // The parallel sort's rows are the whole plan's (666,665), not one process's (277,777).
     let home = std::env::temp_dir().join(format!("culprit-demo-plans-{}", std::process::id()));
-    let ws = culprit_workspace::Workspace::open_in(&home, std::sync::Arc::new(culprit_core::builtin_roster()));
+    let ws =
+        culprit_workspace::Workspace::open_in(&home, std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
     let path = std::path::PathBuf::from(format!("{}/../../fixtures/postgres-demo.json", env!("CARGO_MANIFEST_DIR")));
     let report = ws.analyze_file(&path).expect("analyze");
     let plan = saved_plan(&report.snapshot, "9065391607317686058");

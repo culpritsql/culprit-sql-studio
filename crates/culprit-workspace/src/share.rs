@@ -1,6 +1,8 @@
 //! Sharing and the verify loop on top of the workspace: compare plans with what the latest scan knows, export findings,
 //! reports, plans and comparisons, and check whether fixes worked.
 
+#[cfg(test)]
+use culprit_core::engine_ids;
 use culprit_core::engines::PlanView;
 use culprit_core::{Error, Plan, Result, SnapshotOptions, Verification, compare_reports, t};
 use culprit_plans::admission::{PlanReadError, PlanRoster};
@@ -546,7 +548,7 @@ mod context_tests {
     #[test]
     fn scoped_comparison_uses_each_plans_owner() {
         let dir = tempfile::tempdir().unwrap();
-        let workspace = Workspace::open_in(dir.path(), std::sync::Arc::new(culprit_core::builtin_roster()));
+        let workspace = Workspace::open_in(dir.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
         let before = crate::fixture_admission::parse_plan_fixture(
             r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#,
         )
@@ -574,7 +576,7 @@ mod context_tests {
     #[test]
     fn selected_comparison_context_propagates_owner_and_read_refusals() {
         let dir = tempfile::tempdir().unwrap();
-        let roster = culprit_core::Roster::new([culprit_core::Engine::Postgres]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap();
         let workspace = Workspace::open_in(dir.path(), std::sync::Arc::new(roster));
         let report: culprit_core::Report =
             serde_json::from_str(include_str!("../../../fixtures/mssql-demo.report.json")).unwrap();
@@ -592,7 +594,7 @@ mod context_tests {
         };
         let error = workspace.diff_plans_in(view, "Before", view, "After", [Some(&source), None]).unwrap_err();
         assert_eq!(serde_json::to_value(error).unwrap(), serde_json::to_value(expected).unwrap());
-        let full = Workspace::open_in(dir.path(), std::sync::Arc::new(culprit_core::builtin_roster()));
+        let full = Workspace::open_in(dir.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
         for workspace in [&workspace, &full] {
             let absent = PlanComparisonSource { query_id: "missing-query".into(), ..source.clone() };
             let error = workspace
@@ -628,7 +630,8 @@ mod context_tests {
     fn comparison_statistics_are_attached_only_to_the_selected_side() {
         culprit_core::i18n::scope("en", || {
             let dir = tempfile::tempdir().unwrap();
-            let workspace = Workspace::open_in(dir.path(), std::sync::Arc::new(culprit_core::builtin_roster()));
+            let workspace =
+                Workspace::open_in(dir.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
             let mut report: culprit_core::Report =
                 serde_json::from_str(include_str!("../../../fixtures/pg-demo.report.json")).unwrap();
             report.snapshot.statistics = vec![culprit_core::model::StatisticsInfo {
@@ -665,7 +668,7 @@ mod context_tests {
             retained.view = None;
             assert_eq!(serde_json::to_value(acquired).unwrap(), serde_json::to_value(&retained).unwrap());
 
-            for second_owner in [culprit_core::Engine::Postgres, culprit_core::Engine::Mssql] {
+            for second_owner in [engine_ids::POSTGRES, engine_ids::MSSQL] {
                 let mut after = before.clone();
                 after.engine = second_owner;
                 let diff = workspace
@@ -695,7 +698,8 @@ mod context_tests {
     fn comparison_keeps_an_exact_report_after_alias_replacement() {
         culprit_core::i18n::scope("en", || {
             let dir = tempfile::tempdir().unwrap();
-            let workspace = Workspace::open_in(dir.path(), std::sync::Arc::new(culprit_core::builtin_roster()));
+            let workspace =
+                Workspace::open_in(dir.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
             let mut first: culprit_core::Report =
                 serde_json::from_str(include_str!("../../../fixtures/pg-demo.report.json")).unwrap();
             let a = comparison_plan();
@@ -777,7 +781,8 @@ mod context_tests {
     fn replacing_a_report_cannot_share_catalogs_across_acquired_revisions() {
         culprit_core::i18n::scope("en", || {
             let directory = tempfile::tempdir().unwrap();
-            let workspace = Workspace::open_in(directory.path(), std::sync::Arc::new(culprit_core::builtin_roster()));
+            let workspace =
+                Workspace::open_in(directory.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
             let mut report: culprit_core::Report =
                 serde_json::from_str(include_str!("../../../fixtures/pg-demo.report.json")).unwrap();
             let before = comparison_plan();
@@ -861,7 +866,8 @@ mod context_tests {
     #[test]
     fn comparisons_refuse_a_foreign_report_or_a_replaced_saved_route() {
         let directory = tempfile::tempdir().unwrap();
-        let workspace = Workspace::open_in(directory.path(), std::sync::Arc::new(culprit_core::builtin_roster()));
+        let workspace =
+            Workspace::open_in(directory.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
         workspace
             .add_connection(crate::NewConnection {
                 name: "saved".into(),
@@ -908,7 +914,8 @@ mod context_tests {
     fn redacted_comparison_keeps_both_parent_documents_without_catalog_wording() {
         culprit_core::i18n::scope("en", || {
             let dir = tempfile::tempdir().unwrap();
-            let workspace = Workspace::open_in(dir.path(), std::sync::Arc::new(culprit_core::builtin_roster()));
+            let workspace =
+                Workspace::open_in(dir.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
             let mut report: culprit_core::Report =
                 serde_json::from_str(include_str!("../../../fixtures/pg-demo.report.json")).unwrap();
             report.snapshot.statistics = vec![culprit_core::model::StatisticsInfo {
@@ -992,7 +999,8 @@ mod context_tests {
     fn redacted_native_comparison_keeps_the_submitted_plan_without_original_text() {
         culprit_core::i18n::scope("en", || {
             let directory = tempfile::tempdir().unwrap();
-            let workspace = Workspace::open_in(directory.path(), std::sync::Arc::new(culprit_core::builtin_roster()));
+            let workspace =
+                Workspace::open_in(directory.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
             let mut report: culprit_core::Report =
                 serde_json::from_str(include_str!("../../../fixtures/mssql-demo.report.json")).unwrap();
             let native = [
@@ -1049,7 +1057,7 @@ mod context_tests {
     fn comparisons_read_prepared_statistics_without_replaying_retained_evidence() {
         let dir = std::env::temp_dir().join(format!("culprit-compare-context-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let workspace = Workspace::open_in(&dir, std::sync::Arc::new(culprit_core::builtin_roster()));
+        let workspace = Workspace::open_in(&dir, std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
         let mut report: culprit_core::Report =
             serde_json::from_str(include_str!("../../../fixtures/mssql-demo.report.json")).unwrap();
         assert!(!report.snapshot.statistics.is_empty(), "the comparison must retain actual prepared statistics");
@@ -1104,7 +1112,7 @@ mod finding_export_tests {
     fn finding_file_names_are_built_from_fixed_check_identity() {
         let mut report: culprit_core::Report =
             serde_json::from_str(include_str!("../../../fixtures/mariadb-demo.report.json")).unwrap();
-        let roster = culprit_core::builtin_roster();
+        let roster = culprit_portable_roster::builtin_roster();
         let title = r#"Observed SELECT "sample-marker" / café \ log"#;
         report.findings[0].title = title.into();
         let check_stem = culprit_plans::export::file_stem(&report.findings[0].check);

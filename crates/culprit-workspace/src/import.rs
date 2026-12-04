@@ -2,11 +2,12 @@
 //! Only metadata is read (engine, host, port, database, user name, sign-in kind, name). Passwords, keychains and credential
 //! stores such as DBeaver's `credentials-config.json` are never opened; imported password connections ask once.
 
+use culprit_core::engine_ids;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use culprit_core::{
-    AuthKind, ConnectionSpec, Engine, Environment, Error, Result, connection_security::ConnectionReview,
+    AuthKind, ConnectionSpec, EngineId, Environment, Error, Result, connection_security::ConnectionReview,
 };
 use culprit_core::{ResolvedConnection, ResolvedEngine, Roster, connection::entra_host_allowed_for_suffixes};
 use serde::{Deserialize, Serialize};
@@ -64,7 +65,7 @@ pub struct ImportCandidate {
     pub origin: String,
     /// The file it was read from.
     pub file: String,
-    pub engine: Engine,
+    pub engine: EngineId,
     pub environment: Environment,
     pub host: String,
     pub port: Option<u16>,
@@ -297,10 +298,10 @@ fn ads_profile(
     roster: &Roster,
 ) -> Option<SourceCandidate> {
     let engine = match provider.to_ascii_uppercase().as_str() {
-        "MSSQL" => Engine::Mssql,
-        "PGSQL" | "POSTGRES" | "POSTGRESQL" => Engine::Postgres,
-        "YSQL" | "YUGABYTE" | "YUGABYTEDB" => Engine::Yugabyte,
-        "MYSQL" => Engine::Mysql,
+        "MSSQL" => engine_ids::MSSQL,
+        "PGSQL" | "POSTGRES" | "POSTGRESQL" => engine_ids::POSTGRES,
+        "YSQL" | "YUGABYTE" | "YUGABYTEDB" => engine_ids::YUGABYTE,
+        "MYSQL" => engine_ids::MYSQL,
         _ => return None,
     };
     let origin = first_str(o, &["connectionName", "profileName", "databaseDisplayName"]);
@@ -308,9 +309,13 @@ fn ads_profile(
         Some(cs) => connstr::parse_with_roster(cs, roster).ok()?,
         None => {
             let server = first_str(o, &["server", "host"])?;
-            let mut spec = match engine {
-                Engine::Mssql => mssql_server(server)?,
-                _ => ConnectionSpec { engine: Some(engine), host: server.trim().to_string(), ..Default::default() },
+            let mut spec = match engine.as_str() {
+                "mssql" => mssql_server(server)?,
+                _ => ConnectionSpec {
+                    engine: Some(engine.clone()),
+                    host: server.trim().to_string(),
+                    ..Default::default()
+                },
             };
             if let Some(port) = o.get("port").and_then(port_of) {
                 spec.port = Some(port);
@@ -320,8 +325,11 @@ fn ads_profile(
             spec
         }
     };
-    let engine =
-        if engine == Engine::Postgres && spec.engine == Some(Engine::Yugabyte) { Engine::Yugabyte } else { engine };
+    let engine = if engine == engine_ids::POSTGRES && spec.engine == Some(engine_ids::YUGABYTE) {
+        engine_ids::YUGABYTE
+    } else {
+        engine
+    };
     spec.engine = Some(engine);
     spec.password = None;
     let auth_type = first_str(o, &["authenticationType", "authentication"]).unwrap_or("SqlLogin").to_ascii_lowercase();
@@ -347,7 +355,7 @@ fn mssql_server(server: &str) -> Option<ConnectionSpec> {
     };
     let host = host.split('\\').next().unwrap_or(host).trim();
     (!host.is_empty()).then(|| ConnectionSpec {
-        engine: Some(Engine::Mssql),
+        engine: Some(engine_ids::MSSQL),
         host: host.to_string(),
         port,
         ..Default::default()
@@ -428,13 +436,13 @@ fn parse_dbeaver(text: &str, file: &str, roster: &Roster) -> Result<Vec<SourceCa
         let driver_id = str_at(c, "driver");
         let provider = format!("{} {}", provider_id.unwrap_or(""), driver_id.unwrap_or("")).to_ascii_lowercase();
         let engine = if yugabyte_driver(&provider) {
-            Engine::Yugabyte
+            engine_ids::YUGABYTE
         } else if provider.contains("postgres") {
-            Engine::Postgres
+            engine_ids::POSTGRES
         } else if provider.contains("mysql") || provider.contains("mariadb") {
-            Engine::Mysql
+            engine_ids::MYSQL
         } else if provider.contains("sqlserver") || provider.contains("mssql") || provider.contains("azure") {
-            Engine::Mssql
+            engine_ids::MSSQL
         } else {
             continue;
         };
@@ -453,7 +461,7 @@ fn parse_dbeaver(text: &str, file: &str, roster: &Roster) -> Result<Vec<SourceCa
             _ => {
                 let Some(host) = str_at(cfg, "host") else { continue };
                 ConnectionSpec {
-                    engine: Some(engine),
+                    engine: Some(engine.clone()),
                     host: host.trim().to_string(),
                     port: cfg.get("port").and_then(port_of),
                     database: str_at(cfg, "database").map(str::to_string),
@@ -461,8 +469,11 @@ fn parse_dbeaver(text: &str, file: &str, roster: &Roster) -> Result<Vec<SourceCa
                 }
             }
         };
-        let engine =
-            if engine == Engine::Postgres && spec.engine == Some(Engine::Yugabyte) { Engine::Yugabyte } else { engine };
+        let engine = if engine == engine_ids::POSTGRES && spec.engine == Some(engine_ids::YUGABYTE) {
+            engine_ids::YUGABYTE
+        } else {
+            engine
+        };
         spec.engine = Some(engine);
         spec.password = None;
         if let Some(user) = str_at(cfg, "user") {
@@ -552,10 +563,10 @@ fn datagrip_sources(
         let Some(url) = child("jdbc-url") else { continue };
         let driver = child("driver-ref").unwrap_or("").to_ascii_lowercase();
         let Some(mut spec) = datagrip_url(url, roster) else { continue };
-        let engine = if spec.engine == Some(Engine::Postgres) && yugabyte_driver(&driver) {
-            Engine::Yugabyte
+        let engine = if spec.engine == Some(engine_ids::POSTGRES) && yugabyte_driver(&driver) {
+            engine_ids::YUGABYTE
         } else {
-            spec.engine.unwrap_or(Engine::Postgres)
+            spec.engine.unwrap_or(engine_ids::POSTGRES)
         };
         if !driver.is_empty()
             && !["postgres", "sqlserver", "azure", "mysql", "mariadb", "yugabyte", "ysql"]
@@ -620,7 +631,7 @@ fn datagrip_url(url: &str, roster: &Roster) -> Option<ConnectionSpec> {
             None => (hostport, None),
         };
         return Some(ConnectionSpec {
-            engine: Some(Engine::Mssql),
+            engine: Some(engine_ids::MSSQL),
             host: host.to_string(),
             port,
             database: Some(db.to_string()).filter(|d| !d.is_empty()),
@@ -716,7 +727,7 @@ fn candidate(
             discover::infer_environment(&format!("{origin} {host} {}", spec.database.as_deref().unwrap_or("")))
         }
     });
-    let user = if auth == AuthKind::Entra && engine == Engine::Mssql { None } else { spec.user.clone() };
+    let user = if auth == AuthKind::Entra && engine == engine_ids::MSSQL { None } else { spec.user.clone() };
     let row = ImportCandidate {
         alias: alias_from(&origin),
         source,
@@ -766,10 +777,11 @@ fn dedupe(list: &mut Vec<SourceCandidate>) {
     let mut kept: Vec<SourceCandidate> = Vec::with_capacity(list.len());
     for SourceCandidate { row: c, tls, engine } in list.drain(..) {
         let port = engine.spec().default_port();
-        let key = target_key_in(c.engine, &c.host, c.port.or(port), c.database.as_deref(), None);
+        let key = target_key_in(&c.engine, &c.host, c.port.or(port), c.database.as_deref(), None);
         let twin = kept.iter_mut().find(|k| {
             k.row.engine == c.engine
-                && target_key_in(k.row.engine, &k.row.host, k.row.port.or(port), k.row.database.as_deref(), None) == key
+                && target_key_in(&k.row.engine, &k.row.host, k.row.port.or(port), k.row.database.as_deref(), None)
+                    == key
                 && (k.row.user.is_none() || c.user.is_none() || k.row.user == c.user)
         });
         match twin {
@@ -791,9 +803,9 @@ fn dedupe(list: &mut Vec<SourceCandidate>) {
 }
 
 #[cfg(test)]
-fn target_key(engine: Engine, host: &str, port: Option<u16>, db: Option<&str>, user: Option<&str>) -> String {
+fn target_key(engine: EngineId, host: &str, port: Option<u16>, db: Option<&str>, user: Option<&str>) -> String {
     target_key_in(
-        engine,
+        &engine,
         host,
         port.or_else(|| crate::fixture_admission::fixture_roster().require(&engine).unwrap().spec().default_port()),
         db,
@@ -801,10 +813,10 @@ fn target_key(engine: Engine, host: &str, port: Option<u16>, db: Option<&str>, u
     )
 }
 
-fn target_key_in(engine: Engine, host: &str, port: Option<u16>, db: Option<&str>, user: Option<&str>) -> String {
+fn target_key_in(engine: &EngineId, host: &str, port: Option<u16>, db: Option<&str>, user: Option<&str>) -> String {
     let port = port.unwrap_or(0);
     format!(
-        "{engine:?}|{}|{port}|{}|{}",
+        "{engine}|{}|{port}|{}|{}",
         host.to_ascii_lowercase(),
         db.unwrap_or("").to_ascii_lowercase(),
         user.unwrap_or("").to_ascii_lowercase()
@@ -828,12 +840,12 @@ pub(crate) fn reconcile_in<'a>(
     let mut taken: std::collections::HashSet<String> = saved.iter().map(|(n, _)| n.clone()).collect();
     for c in list {
         let default_port = roster.resolve(&c.engine).ok().and_then(|owner| owner.spec().default_port());
-        let this = target_key_in(c.engine, &c.host, c.port.or(default_port), c.database.as_deref(), None);
+        let this = target_key_in(&c.engine, &c.host, c.port.or(default_port), c.database.as_deref(), None);
         c.saved_as = saved
             .iter()
             .find(|(_, s)| {
                 s.engine == c.engine
-                    && target_key_in(s.engine, &s.host, s.port.or(default_port), s.database.as_deref(), None) == this
+                    && target_key_in(&s.engine, &s.host, s.port.or(default_port), s.database.as_deref(), None) == this
             })
             .map(|(n, _)| n.clone());
         if c.saved_as.is_some() {
@@ -905,7 +917,7 @@ fn to_stored_in(c: &ImportCandidate, admitted: ResolvedEngine) -> Result<(store:
     let stored = store::StoredConnection {
         id: String::new(),
         generation: String::new(),
-        engine: c.engine,
+        engine: c.engine.clone(),
         environment: c.environment,
         host: host.to_string(),
         port: c.port,
@@ -933,11 +945,11 @@ mod tests {
             {"providerName":"PGSQL","options":{"server":"db.example","sslmode":"verify-full"}},
             {"providerName":"MYSQL","options":{"server":"db.example","sslMode":"VERIFY_IDENTITY"}}
         ]}"#;
-        let roster = Roster::new([Engine::Postgres]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap();
         let rows = super::parse_vscode_settings(ImportSource::Ads, input, "settings.json", &roster).unwrap();
         let rows = finish(rows).unwrap();
         assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].engine, Engine::Postgres);
+        assert_eq!(rows[0].engine, engine_ids::POSTGRES);
         assert_eq!(rows[0].options.get("sslmode").map(String::as_str), Some("verify-full"));
         assert!(rows[0].review.is_some());
     }
@@ -1005,7 +1017,7 @@ mod tests {
         assert_eq!(names, vec!["shop-staging", "orders-local", "10.0.0.5-reports", "shop-prod", "ci-box"]);
 
         let shop = &list[0];
-        assert_eq!((shop.engine, shop.auth, shop.port), (Engine::Mssql, AuthKind::Entra, Some(1433)));
+        assert_eq!((shop.engine.clone(), shop.auth, shop.port), (engine_ids::MSSQL, AuthKind::Entra, Some(1433)));
         assert_eq!(shop.host, "shop-sql-stg.database.windows.net");
         assert_eq!(shop.user, None, "Entra ID uses the signed-in account");
         assert_eq!(shop.environment, Environment::Staging);
@@ -1013,8 +1025,8 @@ mod tests {
 
         let orders = &list[1];
         assert_eq!(
-            (orders.engine, orders.port, orders.database.as_deref()),
-            (Engine::Postgres, Some(5433), Some("orders"))
+            (orders.engine.clone(), orders.port, orders.database.as_deref()),
+            (engine_ids::POSTGRES, Some(5433), Some("orders"))
         );
         assert_eq!((orders.environment, orders.user.as_deref()), (Environment::Local, Some("app")));
         assert_eq!(orders.options.get("sslmode").map(String::as_str), Some("disable"));
@@ -1065,19 +1077,19 @@ mod tests {
         let list = parse_dbeaver(DBEAVER, "data-sources.json").unwrap();
         let names: Vec<&str> = list.iter().map(|c| c.alias.as_str()).collect();
         assert_eq!(names.len(), 3, "{names:?}");
-        let shop = list.iter().find(|c| c.engine == Engine::Postgres).unwrap();
+        let shop = list.iter().find(|c| c.engine == engine_ids::POSTGRES).unwrap();
         assert_eq!(shop.environment, Environment::Production, "listed twice; the production marking wins");
         assert_eq!(shop.options.get("sslmode").map(String::as_str), Some("verify-full"));
         let events = list.iter().find(|c| c.alias == "events").unwrap();
         assert_eq!(
-            (events.engine, events.host.as_str(), events.user.as_deref()),
-            (Engine::Mysql, "events.example", Some("events_ro"))
+            (events.engine.clone(), events.host.as_str(), events.user.as_deref()),
+            (engine_ids::MYSQL, "events.example", Some("events_ro"))
         );
         assert_eq!(events.environment, Environment::Development);
         let billing = list.iter().find(|c| c.alias == "billing-azure").unwrap();
         assert_eq!(
-            (billing.engine, billing.auth, billing.environment),
-            (Engine::Mssql, AuthKind::Entra, Environment::Staging)
+            (billing.engine.clone(), billing.auth, billing.environment),
+            (engine_ids::MSSQL, AuthKind::Entra, Environment::Staging)
         );
         assert_eq!(billing.options.get("encrypt").map(String::as_str), Some("true"));
         assert!(!serde_json::to_string(&list).unwrap().contains("never-read-this"));
@@ -1137,8 +1149,8 @@ mod tests {
             (Some(55432), Some("postgres"), Environment::Local)
         );
         assert_eq!(
-            (list[1].engine, list[1].host.as_str(), list[1].database.as_deref()),
-            (Engine::Mssql, "reports.example", Some("reports"))
+            (list[1].engine.clone(), list[1].host.as_str(), list[1].database.as_deref()),
+            (engine_ids::MSSQL, "reports.example", Some("reports"))
         );
         assert_eq!(list[2].options.get("trustServerCertificate").map(String::as_str), Some("true"));
     }
@@ -1161,7 +1173,7 @@ mod tests {
                     "{alias}"
                 );
                 let spec = stored.spec();
-                let owner = crate::fixture_admission::fixture_engine(stored.engine);
+                let owner = crate::fixture_admission::fixture_engine(&stored.engine);
                 let security =
                     culprit_core::ResolvedConnection::open(&spec, owner).unwrap().connection_security().unwrap();
                 assert_eq!(security.effective_mode, effective_mode, "{alias}");
@@ -1251,14 +1263,14 @@ mod tests {
         let dbeaver = r#"{"connections":{"yb":{"provider":"postgresql","driver":"yugabytedb","name":"YB",
             "configuration":{"url":"jdbc:postgresql://db.example/shop","configurationType":"URL","user":"app"}}}}"#;
         let imported = parse_dbeaver(dbeaver, "dbeaver.json").unwrap();
-        assert_eq!(imported[0].engine, Engine::Yugabyte);
+        assert_eq!(imported[0].engine, engine_ids::YUGABYTE);
         let xml = r#"<project><component><data-source name="YB"><driver-ref>yugabytedb</driver-ref>
             <jdbc-url>jdbc:postgresql://db.example/shop</jdbc-url></data-source></component></project>"#;
         let imported = parse_datagrip(xml, "datasources.xml", &std::collections::BTreeMap::new()).unwrap();
-        assert_eq!(imported[0].engine, Engine::Yugabyte);
+        assert_eq!(imported[0].engine, engine_ids::YUGABYTE);
         assert_eq!(
-            target_key(Engine::Yugabyte, "db.example", None, Some("shop"), Some("app")),
-            target_key(Engine::Yugabyte, "db.example", Some(5433), Some("shop"), Some("app"))
+            target_key(engine_ids::YUGABYTE, "db.example", None, Some("shop"), Some("app")),
+            target_key(engine_ids::YUGABYTE, "db.example", Some(5433), Some("shop"), Some("app"))
         );
     }
 }

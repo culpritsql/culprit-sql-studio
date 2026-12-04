@@ -23,7 +23,7 @@ async fn original_scalar_access_and_independent_native_blocking_survive_recovery
             .collect::<Vec<_>>();
         let frame = ActivityFrameEvidence::new(capture.source(), &rows, capture.is_read_complete()).unwrap();
         let id = capture.source().target.engine();
-        let roster = culprit_core::Roster::new([id]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&id)).unwrap();
         let owner = roster.require(&id).unwrap();
         culprit_core::blocking::analyze_activity_in(&frame, owner).unwrap()
     }

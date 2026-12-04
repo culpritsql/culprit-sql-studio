@@ -1,8 +1,9 @@
 use super::*;
 use crate::{NewConnection, Workspace};
 use async_trait::async_trait;
+use culprit_core::engine_ids;
 use culprit_core::{
-    AuthKind, Engine, Error, ErrorCode, ExplainMode, LiveState, Plan, Provider, ResultSet, ServerInfo, Snapshot,
+    AuthKind, EngineId, Error, ErrorCode, ExplainMode, LiveState, Plan, Provider, ResultSet, ServerInfo, Snapshot,
     SnapshotOptions,
     telemetry::{CollectionRequest, CollectionSelection, SnapshotDataset},
 };
@@ -14,7 +15,7 @@ use std::sync::{
 
 #[derive(Default)]
 struct State {
-    engine: Option<Engine>,
+    engine: Option<EngineId>,
     factories: AtomicUsize,
     writes: AtomicUsize,
     pause_write: AtomicBool,
@@ -28,7 +29,7 @@ struct State {
     after_hypothetical: std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>>,
     plan: std::sync::Mutex<Option<Plan>>,
     progress: std::sync::Mutex<Option<culprit_core::QueryProgress>>,
-    wait_engine: std::sync::Mutex<Option<Engine>>,
+    wait_engine: std::sync::Mutex<Option<EngineId>>,
     enrichments: AtomicUsize,
     uncertain: AtomicBool,
     stop_snapshot: AtomicBool,
@@ -58,7 +59,7 @@ impl culprit_core::TelemetryProvider for FixtureProvider {
         };
         Ok(culprit_core::telemetry::IntervalDiscoveryPage {
             partition: culprit_core::telemetry::SourcePartition::Target,
-            database: culprit_core::DatabaseIdentity::server(Engine::Postgres, "db", "fixture.invalid", 5432, None),
+            database: culprit_core::DatabaseIdentity::server(engine_ids::POSTGRES, "db", "fixture.invalid", 5432, None),
             source: "native-history".into(),
             observed_at: "2026-11-10T08:01:00Z".into(),
             metadata_from: None,
@@ -76,8 +77,8 @@ impl Provider for FixtureProvider {
     fn as_telemetry(&self) -> Option<&dyn culprit_core::TelemetryProvider> {
         Some(self)
     }
-    fn engine(&self) -> Engine {
-        self.0.engine.unwrap_or(Engine::Postgres)
+    fn engine(&self) -> EngineId {
+        self.0.engine.clone().unwrap_or(engine_ids::POSTGRES)
     }
     fn source_shutdown(&self) -> SourceShutdown {
         if self.0.uncertain.load(Ordering::Acquire) { SourceShutdown::Unconfirmed } else { SourceShutdown::Quiescent }
@@ -160,7 +161,7 @@ impl Provider for FixtureProvider {
 
     async fn wait_sample(&self, seconds: u32) -> Result<culprit_core::WaitSample> {
         Ok(culprit_core::WaitSample {
-            engine: self.0.wait_engine.lock().unwrap().ok_or_else(unused)?,
+            engine: self.0.wait_engine.lock().unwrap().clone().ok_or_else(unused)?,
             taken_at: "2026-01-01T00:00:00Z".into(),
             seconds: f64::from(seconds),
             method: String::new(),
@@ -274,13 +275,13 @@ fn unused() -> Error {
     Error::new(ErrorCode::Unsupported, "unused fixture operation")
 }
 fn workspace(home: &std::path::Path, state: &Arc<State>) -> Workspace {
-    workspace_with_roster(home, state, culprit_core::builtin_roster())
+    workspace_with_roster(home, state, culprit_portable_roster::builtin_roster())
 }
 
 fn workspace_with_roster(home: &std::path::Path, state: &Arc<State>, roster: culprit_core::Roster) -> Workspace {
     let state = state.clone();
     Workspace::open_in(home, Arc::new(roster)).with_provider(
-        state.engine.unwrap_or(Engine::Postgres),
+        state.engine.clone().unwrap_or(engine_ids::POSTGRES),
         crate::ProviderRegistration::new(
             Arc::new(move |_, _context| {
                 state.factories.fetch_add(1, Ordering::Relaxed);
@@ -312,7 +313,7 @@ fn add_pilot(workspace: &Workspace) {
 #[tokio::test]
 async fn historical_plan_keeps_catalog_marks_without_borrowing_workload_timing() {
     let home = tempfile::tempdir().unwrap();
-    let state = Arc::new(State { engine: Some(Engine::Mssql), ..Default::default() });
+    let state = Arc::new(State { engine: Some(engine_ids::MSSQL), ..Default::default() });
     let ws = workspace(home.path(), &state);
     ws.add_connection(NewConnection {
         name: "history".into(),
@@ -358,14 +359,18 @@ async fn fetched_plan_is_admitted_before_contextual_presentation() {
 
     let home = tempfile::tempdir().unwrap();
     let state = Arc::new(State::default());
-    let narrow = workspace_with_roster(home.path(), &state, culprit_core::Roster::new([Engine::Postgres]).unwrap());
+    let narrow = workspace_with_roster(
+        home.path(),
+        &state,
+        culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap(),
+    );
     add_pilot(&narrow);
     let plan =
         crate::fixture_admission::parse_plan_fixture(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#)
             .unwrap();
     let full = workspace(home.path(), &state);
     let mut foreign_root = plan.clone();
-    foreign_root.engine = Engine::Mysql;
+    foreign_root.engine = engine_ids::MYSQL;
     let mut foreign_child = plan.clone();
     foreign_child.facts.current_type_schema =
         Some(Box::new(culprit_core::telemetry::MssqlCurrentTypeSchema::unavailable(
@@ -401,22 +406,26 @@ async fn fetched_plan_is_admitted_before_contextual_presentation() {
 async fn progress_refuses_a_foreign_reply_and_omits_an_excluded_optional_plan() {
     let home = tempfile::tempdir().unwrap();
     let state = Arc::new(State::default());
-    let workspace = workspace_with_roster(home.path(), &state, culprit_core::Roster::new([Engine::Postgres]).unwrap());
+    let workspace = workspace_with_roster(
+        home.path(),
+        &state,
+        culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap(),
+    );
     add_pilot(&workspace);
     let progress = |engine| culprit_core::QueryProgress::unobserved("42", engine, "2026-01-01T00:00:00Z".into());
-    *state.progress.lock().unwrap() = Some(progress(Engine::Mysql));
+    *state.progress.lock().unwrap() = Some(progress(engine_ids::MYSQL));
     let error = workspace.query_progress("pilot", "42", true).await.unwrap_err();
     assert_eq!(error.code, ErrorCode::InvalidInput);
     assert_eq!(error.message, culprit_core::t!("collection.invalid_source"));
 
-    let mut reply = progress(Engine::Postgres);
+    let mut reply = progress(engine_ids::POSTGRES);
     reply.running = Some(true);
     reply.elapsed_ms = Some(12.0);
     let plan =
         crate::fixture_admission::parse_plan_fixture(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#)
             .unwrap();
     let mut foreign = plan.clone();
-    foreign.engine = Engine::Mysql;
+    foreign.engine = engine_ids::MYSQL;
     reply.plan = Some(foreign);
     *state.progress.lock().unwrap() = Some(reply.clone());
     let shown = workspace.query_progress("pilot", "42", true).await.unwrap();
@@ -433,14 +442,18 @@ async fn progress_validates_the_original_shape_and_the_requested_session() {
     let home = tempfile::tempdir().unwrap();
     let state = Arc::new(State::default());
     let full = configured(home.path(), &state);
-    let narrow = workspace_with_roster(home.path(), &state, culprit_core::Roster::new([Engine::Postgres]).unwrap());
+    let narrow = workspace_with_roster(
+        home.path(),
+        &state,
+        culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap(),
+    );
     let at = "2026-01-01T00:00:01Z";
-    let mut reply = culprit_core::QueryProgress::unobserved("42", Engine::Postgres, at.into());
+    let mut reply = culprit_core::QueryProgress::unobserved("42", engine_ids::POSTGRES, at.into());
     reply.running = Some(true);
     reply.session_context = Some(Box::new(culprit_core::SessionProgressContext {
         source: "fixture-sessions".into(),
         context: culprit_core::telemetry::NativeReadContext {
-            target: culprit_core::DatabaseIdentity::server(Engine::Postgres, "demo", "fixture.invalid", 5432, None)
+            target: culprit_core::DatabaseIdentity::server(engine_ids::POSTGRES, "demo", "fixture.invalid", 5432, None)
                 .into(),
             partition: culprit_core::telemetry::SourcePartition::InstanceLocal { member: None, epoch: None },
             observed_from: "2026-01-01T00:00:00Z".into(),
@@ -455,7 +468,7 @@ async fn progress_validates_the_original_shape_and_the_requested_session() {
     let mut plan =
         crate::fixture_admission::parse_plan_fixture(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#)
             .unwrap();
-    plan.engine = Engine::Mysql;
+    plan.engine = engine_ids::MYSQL;
     reply.plan = Some(plan);
     *state.progress.lock().unwrap() = Some(reply.clone());
     for workspace in [&full, &narrow] {
@@ -468,7 +481,8 @@ async fn progress_validates_the_original_shape_and_the_requested_session() {
     *state.progress.lock().unwrap() = Some(reply);
     assert!(narrow.query_progress("pilot", "42", true).await.unwrap().plan.is_none());
 
-    *state.progress.lock().unwrap() = Some(culprit_core::QueryProgress::unobserved("43", Engine::Postgres, at.into()));
+    *state.progress.lock().unwrap() =
+        Some(culprit_core::QueryProgress::unobserved("43", engine_ids::POSTGRES, at.into()));
     let error = full.query_progress("pilot", "42", false).await.unwrap_err();
     assert_eq!(error.code, ErrorCode::InvalidInput);
     assert_eq!(error.message, culprit_core::t!("collection.invalid_source"));
@@ -479,12 +493,12 @@ async fn wait_sampling_requires_the_saved_route_owner_even_under_the_full_roster
     let home = tempfile::tempdir().unwrap();
     let state = Arc::new(State::default());
     let workspace = configured(home.path(), &state);
-    *state.wait_engine.lock().unwrap() = Some(Engine::Mssql);
+    *state.wait_engine.lock().unwrap() = Some(engine_ids::MSSQL);
     let error = workspace.wait_sample("pilot", 1).await.unwrap_err();
     assert_eq!(error.code, ErrorCode::InvalidInput);
     assert_eq!(error.message, culprit_core::t!("collection.invalid_source"));
-    *state.wait_engine.lock().unwrap() = Some(Engine::Postgres);
-    assert_eq!(workspace.wait_sample("pilot", 1).await.unwrap().engine, Engine::Postgres);
+    *state.wait_engine.lock().unwrap() = Some(engine_ids::POSTGRES);
+    assert_eq!(workspace.wait_sample("pilot", 1).await.unwrap().engine, engine_ids::POSTGRES);
 }
 
 #[tokio::test]
@@ -815,7 +829,7 @@ impl culprit_core::Check for BlockingAnalysis {
             title: "offline fixture".into(),
             description: "blocks offline analysis".into(),
             category: culprit_core::Category::Configuration,
-            engines: vec![Engine::Postgres],
+            engines: vec![engine_ids::POSTGRES],
             requires: vec![],
         }
     }
@@ -968,7 +982,7 @@ async fn canceled_normal_probe_owner_cannot_claim_quiet_from_a_finished_reader_s
         .await
         .unwrap();
     operation.native_started();
-    let reader = context.reader(Engine::Postgres);
+    let reader = context.reader(engine_ids::POSTGRES);
     reader.finish(SourceShutdown::Quiescent);
     drop(operation);
     let attempt = owner.finish::<()>(Err(CollectionStop::Cancelled.error()));
@@ -1111,12 +1125,16 @@ async fn a_scoped_scan_held_at_the_source_gate_cannot_start_after_revocation() {
 fn lint_cache_does_not_hide_disputed_report_ownership() {
     let home = tempfile::tempdir().unwrap();
     let state = Arc::new(State::default());
-    let ws = workspace_with_roster(home.path(), &state, culprit_core::Roster::new([Engine::Postgres]).unwrap());
+    let ws = workspace_with_roster(
+        home.path(),
+        &state,
+        culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap(),
+    );
     add_pilot(&ws);
     ws.store.update("pilot", |row| row.id = "pilot".into()).unwrap();
     let snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
     let roster = ws.roster();
-    let owner = roster.require(&Engine::Postgres).unwrap();
+    let owner = roster.require(&engine_ids::POSTGRES).unwrap();
     let report = culprit_checks::analyze_admitted(snapshot, &[], roster, owner).unwrap();
     let path = ws.paths().reports_dir("pilot");
     crate::reports::save(&path, &report).unwrap();
@@ -1165,7 +1183,11 @@ fn a_saved_report_refuses_an_invalid_selection_before_engine_admission() {
     let home = tempfile::tempdir().unwrap();
     let state = Arc::new(State::default());
     let full = configured(home.path(), &state);
-    let narrow = workspace_with_roster(home.path(), &state, culprit_core::Roster::new([Engine::Sqlite]).unwrap());
+    let narrow = workspace_with_roster(
+        home.path(),
+        &state,
+        culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap(),
+    );
     let directory = full.connection_reports_dir("pilot");
     let snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
     let report = crate::fixture_admission::analyze_fixture(snapshot);
@@ -1319,13 +1341,13 @@ async fn linking_a_discovered_log_supplies_the_scan_successor_but_a_later_edit_r
 
     for concurrent_edit in [false, true] {
         let home = tempfile::tempdir().unwrap();
-        let ws = Workspace::open_in(home.path(), Arc::new(culprit_core::builtin_roster()));
+        let ws = Workspace::open_in(home.path(), Arc::new(culprit_portable_roster::builtin_roster()));
         let file = home.path().join("orders.sqlite3");
         std::fs::write(&file, b"").unwrap();
         ws.add_connection_in(NewConnection {
             name: "orders".into(),
             input: file.to_string_lossy().into_owned().into(),
-            engine: Some(Engine::Sqlite),
+            engine: Some(engine_ids::SQLITE),
             auth: Some(AuthKind::None),
             ..Default::default()
         })
@@ -1398,7 +1420,7 @@ impl culprit_core::Check for RevokeDuringAnalysis {
             id: "fixture.revoke".into(),
             title: "Revoke access".into(),
             category: culprit_core::Category::Configuration,
-            engines: vec![Engine::Postgres],
+            engines: vec![engine_ids::POSTGRES],
             requires: Vec::new(),
             description: "Revokes the saved route during analysis.".into(),
         }
@@ -1486,13 +1508,13 @@ async fn captured_tool_reads_refuse_changed_and_reassigned_rows() {
 async fn scan_and_verify_return_a_grant_for_the_exact_query_log_successor() {
     for verify in [false, true] {
         let home = tempfile::tempdir().unwrap();
-        let ws = Workspace::open_in(home.path(), Arc::new(culprit_core::builtin_roster()));
+        let ws = Workspace::open_in(home.path(), Arc::new(culprit_portable_roster::builtin_roster()));
         let path = home.path().join("orders.sqlite3");
         std::fs::write(&path, b"").unwrap();
         ws.add_connection_in(NewConnection {
             name: "orders".into(),
             input: path.to_string_lossy().into_owned().into(),
-            engine: Some(Engine::Sqlite),
+            engine: Some(engine_ids::SQLITE),
             auth: Some(AuthKind::None),
             ..Default::default()
         })
@@ -1538,7 +1560,11 @@ fn standalone_saved_report_lint_keeps_findings_and_empty_answers() {
     let home = tempfile::tempdir().unwrap();
     let state = Arc::new(State::default());
     let full = workspace(home.path(), &state);
-    let narrow = workspace_with_roster(home.path(), &state, culprit_core::Roster::new([Engine::Sqlite]).unwrap());
+    let narrow = workspace_with_roster(
+        home.path(),
+        &state,
+        culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap(),
+    );
     let sql = "DROP TABLE public.orders";
     assert!(full.lint_sql_for_connection("offline", sql).unwrap().is_empty());
     assert!(narrow.lint_sql_for_connection("offline", sql).unwrap().is_empty());
@@ -1566,15 +1592,26 @@ fn standalone_saved_report_lint_keeps_findings_and_empty_answers() {
 fn lint_checks_the_saved_owner_even_after_warming_the_cache() {
     let home = tempfile::tempdir().unwrap();
     let state = Arc::new(State::default());
-    let ws = workspace_with_roster(home.path(), &state, culprit_core::Roster::new([Engine::Postgres]).unwrap());
+    let ws = workspace_with_roster(
+        home.path(),
+        &state,
+        culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap(),
+    );
     add_pilot(&ws);
     let id = ws.connection_id("pilot").unwrap();
     let snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
     crate::reports::save(&ws.paths().reports_dir(&id), &crate::fixture_admission::analyze_fixture(snapshot)).unwrap();
 
     ws.lint_sql_for_connection("pilot", "SELECT 1").unwrap();
-    ws.store.update("pilot", |row| row.engine = Engine::Mysql).unwrap();
-    for ws in [ws, workspace_with_roster(home.path(), &state, culprit_core::Roster::new([Engine::Postgres]).unwrap())] {
+    ws.store.update("pilot", |row| row.engine = engine_ids::MYSQL).unwrap();
+    for ws in [
+        ws,
+        workspace_with_roster(
+            home.path(),
+            &state,
+            culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap(),
+        ),
+    ] {
         assert_eq!(ws.lint_sql_for_connection("pilot", "SELECT 1").unwrap_err().hint.as_deref(), Some("mysql"));
         assert_eq!(state.factories.load(Ordering::Acquire), 0);
     }
@@ -1631,7 +1668,11 @@ fn lint_reports_corrupt_snapshot_before_admitting_its_saved_engine() {
     let path = directory.join(format!("{}.json", report.snapshot.id));
     std::fs::write(&path, b"{").unwrap();
     let expected = crate::reports::decode_snapshot(&path).err().unwrap();
-    let excluding = workspace_with_roster(home.path(), &state, culprit_core::Roster::new([Engine::Sqlite]).unwrap());
+    let excluding = workspace_with_roster(
+        home.path(),
+        &state,
+        culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap(),
+    );
     for workspace in [ws, excluding] {
         assert_same_refusal(workspace.lint_sql_for_connection("pilot", "SELECT 1").err().unwrap(), &expected, "lint");
         assert!(workspace.lint_cache.lock().unwrap().is_none());
@@ -1716,7 +1757,11 @@ fn report_structure_is_identical_before_roster_admission() {
     let home = tempfile::tempdir().unwrap();
     let state = Arc::new(State::default());
     let full = configured(home.path(), &state);
-    let narrow = workspace_with_roster(home.path(), &state, culprit_core::Roster::new([Engine::Sqlite]).unwrap());
+    let narrow = workspace_with_roster(
+        home.path(),
+        &state,
+        culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap(),
+    );
     let fixture: culprit_core::Report =
         serde_json::from_str(include_str!("../../../../fixtures/pg-demo.report.json")).unwrap();
     let mut invalid_identity = fixture.clone();

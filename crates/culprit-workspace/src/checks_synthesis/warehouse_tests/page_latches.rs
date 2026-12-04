@@ -8,6 +8,8 @@
 //! 7. Resolved contention before enrichment/publication and cross-provider wait boundaries (PG, MySQL, Yugabyte).
 use super::*;
 use culprit_core::WaitResourceKind;
+#[cfg(test)]
+use culprit_core::engine_ids;
 use culprit_core::telemetry::MssqlDataset;
 use test_support::{
     PageTaskHolderCase, PageWriterCase, page_task_holder_fixture, page_writer_fixture, shared_page_wait_evidence_cases,
@@ -581,7 +583,7 @@ async fn sequential_leaf_inserts_multiple_writers_and_non_rightmost_or_non_leaf_
             Some(NativeActivityIdentity { id: "0".into(), generation: "original-writer-request-second".into() });
         second_writer.statement = DefinitionPayload::sql_with_grammar(
             second_sql,
-            crate::fixture_admission::fixture_engine(Engine::Mssql).grammar(),
+            crate::fixture_admission::fixture_engine(engine_ids::MSSQL).grammar(),
         );
         second_writer.statement_identity = Some(
             NativeIdentity::new("original-native-writer-statement-second")
@@ -670,7 +672,7 @@ async fn sequential_leaf_inserts_multiple_writers_and_non_rightmost_or_non_leaf_
                 ),
                 plan: DefinitionPayload::plan_in(
                     &second_plan_xml,
-                    crate::fixture_admission::fixture_engine(Engine::Mssql).plan_policy(),
+                    crate::fixture_admission::fixture_engine(engine_ids::MSSQL).plan_policy(),
                 ),
                 relation: PageWriterRelation::TargetObjectWrite,
                 binding: None,
@@ -977,15 +979,15 @@ async fn direct_task_holders_resolved_episodes_and_non_mssql_provider_waits_neve
 
     // 3. PostgreSQL LWLock/BufferPin, MySQL wait/synch/mutex, and Yugabyte DocDB waits preserve native wait without inventing SQL Server hot-page owners.
     for (idx, (engine, wait_type)) in [
-        (Engine::Postgres, "LWLock:BufferContent"),
-        (Engine::Mysql, "wait/synch/sxlock/innodb/btr_search_latch"),
-        (Engine::Yugabyte, "DocDB:RocksDBBlockCache"),
+        (engine_ids::POSTGRES, "LWLock:BufferContent"),
+        (engine_ids::MYSQL, "wait/synch/sxlock/innodb/btr_search_latch"),
+        (engine_ids::YUGABYTE, "DocDB:RocksDBBlockCache"),
     ]
     .into_iter()
     .enumerate()
     {
         let (mut act_source, _) = test_support::activity_evidence_cases().remove(0);
-        act_source.target = DatabaseIdentity::server(engine, "db", "fixture.invalid", 5432, None).into();
+        act_source.target = DatabaseIdentity::server(engine.clone(), "db", "fixture.invalid", 5432, None).into();
         act_source.partition = SourcePartition::Target;
         let SourceObservation::Activity { snapshot: frame, header: None, scope: None } = &mut act_source.observation
         else {

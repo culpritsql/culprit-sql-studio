@@ -15,7 +15,7 @@ fn main() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let recorded: BTreeMap<String, LiveState> =
         serde_json::from_slice(&std::fs::read(root.join("fixtures/live.sample.json")).unwrap()).unwrap();
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let mut output: BTreeMap<String, BTreeMap<String, DashboardLive>> = BTreeMap::new();
     for entry in std::fs::read_dir(root.join("fixtures")).unwrap() {
         let path = entry.unwrap().path();

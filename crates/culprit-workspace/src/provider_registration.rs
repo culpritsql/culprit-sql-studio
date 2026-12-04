@@ -399,7 +399,7 @@ impl ProviderRegistration {
                     culprit_core::t!("engine.registry.deferred_native_required"),
                 ));
             }
-            observation.bind_engine(crate::registry::engine(spec)?);
+            observation.bind_engine(crate::registry::engine(spec)?.clone());
             (self.factory)(spec, context)
         })();
         span.finish(&result);

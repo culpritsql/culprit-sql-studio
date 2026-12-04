@@ -1,6 +1,8 @@
 //! One scan's collection, history enrichment and persistence. This service needs a report directory and checks,
 //! never connection configuration or secrets. Workspace resolves the provider and handles rejected credentials.
 
+#[cfg(test)]
+use culprit_core::engine_ids;
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
@@ -445,35 +447,35 @@ impl PreparedScan {
 mod tests {
     use super::*;
 
-    use culprit_core::{Engine, EngineRefusal, ResolvedSnapshot, Roster};
+    use culprit_core::{EngineId, EngineRefusal, ResolvedSnapshot};
 
-    fn recorded(engine: Engine) -> Snapshot {
-        let wire = match engine {
-            Engine::Postgres => include_str!("../../../fixtures/postgres-demo.json"),
-            Engine::Yugabyte => include_str!("../../../fixtures/yugabyte-demo.json"),
-            Engine::Mssql => include_str!("../../../fixtures/mssql-demo.json"),
-            Engine::Mysql => include_str!("../../../fixtures/mysql-demo.json"),
-            Engine::Clickhouse => include_str!("../../../fixtures/clickhouse-demo.json"),
-            Engine::Sqlite => unreachable!("the fixture matrix asks about a server"),
+    fn recorded(engine: EngineId) -> Snapshot {
+        let wire = match engine.as_str() {
+            "postgres" => include_str!("../../../fixtures/postgres-demo.json"),
+            "yugabyte" => include_str!("../../../fixtures/yugabyte-demo.json"),
+            "mssql" => include_str!("../../../fixtures/mssql-demo.json"),
+            "mysql" => include_str!("../../../fixtures/mysql-demo.json"),
+            "clickhouse" => include_str!("../../../fixtures/clickhouse-demo.json"),
+            _ => unreachable!("the fixture matrix asks about a server"),
         };
         serde_json::from_str(wire).unwrap()
     }
 
     #[test]
     fn relabelled_scan_backstop_inputs_do_not_pass_admission() {
-        for engine in [Engine::Clickhouse, Engine::Yugabyte, Engine::Mssql, Engine::Mysql] {
-            let mut snapshot = recorded(Engine::Postgres);
-            snapshot.server.engine = engine;
-            let roster = Roster::new([engine]).unwrap();
+        for engine in [engine_ids::CLICKHOUSE, engine_ids::YUGABYTE, engine_ids::MSSQL, engine_ids::MYSQL] {
+            let mut snapshot = recorded(engine_ids::POSTGRES);
+            snapshot.server.engine = engine.clone();
+            let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine)).unwrap();
             assert_eq!(ResolvedSnapshot::resolve(&snapshot, &roster).err(), Some(EngineRefusal::InvalidSource));
         }
     }
 
     #[tokio::test]
     async fn a_later_population_preparation_error_keeps_the_committed_report_prefix() {
-        use culprit_core::{AuthKind, ComponentVersion, DatabaseIdentity, Engine, Roster};
+        use culprit_core::{AuthKind, ComponentVersion, DatabaseIdentity, EngineId};
         let home = tempfile::tempdir().unwrap();
-        let roster = Arc::new(Roster::new([Engine::Postgres]).unwrap());
+        let roster = Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap());
         let workspace = crate::Workspace::open_in(home.path(), roster.clone());
         workspace
             .add_connection_in(crate::NewConnection {
@@ -489,7 +491,7 @@ mod tests {
             dir: dir.clone(),
             checks: Vec::new(),
             roster: roster.clone(),
-            engine: roster.require(&Engine::Postgres).unwrap(),
+            engine: roster.require(&engine_ids::POSTGRES).unwrap(),
             recorded: Vec::new(),
             previous: None,
             collection: culprit_core::CollectionProvenance {
@@ -499,11 +501,12 @@ mod tests {
             },
             snapshot,
         };
-        let mut requested = recorded(Engine::Postgres);
+        let mut requested = recorded(engine_ids::POSTGRES);
         requested.id = "20261110T080000Z".into();
         let mut rejected = requested.clone();
         rejected.id = "20261110T080001Z".into();
-        rejected.identity = Some(DatabaseIdentity::server(Engine::Mysql, "orders", "fixture.example.test", 3306, None));
+        rejected.identity =
+            Some(DatabaseIdentity::server(engine_ids::MYSQL, "orders", "fixture.example.test", 3306, None));
         let scan = CollectedPopulationScan {
             requested: prepare(requested),
             populations: vec![prepare(rejected)],
@@ -516,9 +519,13 @@ mod tests {
 
     #[test]
     fn clickhouse_backstop_accounts_for_all_opt_ins_with_empty_result_and_no_collector_exercised() {
-        let engine = culprit_core::Engine::Clickhouse;
+        let engine = engine_ids::CLICKHOUSE;
         for &opt_in in SnapshotOptIn::ALL {
-            assert!(culprit_core::native_spec(engine).snapshot_opt_in_sources(opt_in).is_empty());
+            assert!(
+                culprit_core::native_spec(crate::fixture_admission::fixture_engine(&engine))
+                    .snapshot_opt_in_sources(opt_in)
+                    .is_empty()
+            );
         }
         assert_empty_collector_backstop(engine);
     }
@@ -526,21 +533,25 @@ mod tests {
     #[test]
     fn yugabyte_backstop_accounts_for_all_opt_ins_with_empty_result_and_no_collector_exercised() {
         use culprit_core::source_id::{CURRENT_REQUEST_MEMORY, SHARED_RESOURCE_DETAILS};
-        let engine = culprit_core::Engine::Yugabyte;
+        let engine = engine_ids::YUGABYTE;
         for &opt_in in SnapshotOptIn::ALL {
             let expected: &[&str] = match opt_in {
                 SnapshotOptIn::SharedResources => &[SHARED_RESOURCE_DETAILS],
                 SnapshotOptIn::RequestMemory => &[CURRENT_REQUEST_MEMORY],
                 _ => &[],
             };
-            assert_eq!(culprit_core::native_spec(engine).snapshot_opt_in_sources(opt_in), expected);
+            assert_eq!(
+                culprit_core::native_spec(crate::fixture_admission::fixture_engine(&engine))
+                    .snapshot_opt_in_sources(opt_in),
+                expected
+            );
         }
         assert_empty_collector_backstop(engine);
     }
 
-    fn assert_empty_collector_backstop(engine: culprit_core::Engine) {
-        let mut snapshot = recorded(engine);
-        let roster = Roster::new([engine]).unwrap();
+    fn assert_empty_collector_backstop(engine: culprit_core::EngineId) {
+        let mut snapshot = recorded(engine.clone());
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine)).unwrap();
         let owner = roster.require(&engine).unwrap();
         ResolvedSnapshot::open(&snapshot, &roster, owner).unwrap();
         snapshot.sources.clear();
@@ -577,9 +588,9 @@ mod tests {
 
     #[test]
     fn clickhouse_records_unreported_shared_resources_once() {
-        let mut snapshot = recorded(Engine::Clickhouse);
-        let roster = Roster::new([Engine::Clickhouse]).unwrap();
-        let owner = roster.require(&Engine::Clickhouse).unwrap();
+        let mut snapshot = recorded(engine_ids::CLICKHOUSE);
+        let roster = culprit_portable_roster::builtin_subset(&[engine_ids::CLICKHOUSE]).unwrap();
+        let owner = roster.require(&engine_ids::CLICKHOUSE).unwrap();
         let options = SnapshotOptions { collect_shared_resources: true, ..Default::default() };
         let original_sources = snapshot.sources.len();
         let original_notes = snapshot.notes.len();
@@ -600,9 +611,9 @@ mod tests {
 
     #[test]
     fn an_ignored_diagnostic_opt_in_reports_unknown_coverage_without_inventing_an_empty_read() {
-        let mut snapshot = recorded(Engine::Postgres);
-        let roster = Roster::new([Engine::Postgres]).unwrap();
-        let owner = roster.require(&Engine::Postgres).unwrap();
+        let mut snapshot = recorded(engine_ids::POSTGRES);
+        let roster = culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap();
+        let owner = roster.require(&engine_ids::POSTGRES).unwrap();
         let original = snapshot.sources.clone();
         record_unreported_optional_sources_in(&mut snapshot, &SnapshotOptions::default(), owner);
         assert_eq!(snapshot.sources, original, "default scans acquire no new diagnostic source");
@@ -649,9 +660,9 @@ mod tests {
         for state in
             [SourceState::Collected, SourceState::Partial, SourceState::Unavailable, SourceState::NotApplicable]
         {
-            let mut snapshot = recorded(Engine::Postgres);
-            let roster = Roster::new([Engine::Postgres]).unwrap();
-            let owner = roster.require(&Engine::Postgres).unwrap();
+            let mut snapshot = recorded(engine_ids::POSTGRES);
+            let roster = culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap();
+            let owner = roster.require(&engine_ids::POSTGRES).unwrap();
             for source in [TIMESCALE_JOBS_SOURCE, TIMESCALE_JOB_RUNS_SOURCE] {
                 snapshot.sources.push(SourceOutcome {
                     source: source.into(),
@@ -683,23 +694,23 @@ mod tests {
     #[test]
     fn a_single_native_outcome_accounts_for_the_opt_in_without_its_sibling_sources() {
         use culprit_core::{
-            Engine, SnapshotOptIn, SourceOutcome, SourceState,
+            EngineId, SnapshotOptIn, SourceOutcome, SourceState,
             source_id::{MEMORY_CLERKS, SCHEDULERS, SHARED_MEMORY_ALLOCATIONS},
             telemetry::{
                 INSTANCE_RESOURCES_SOURCE, MYSQL_SCHEDULED_EVENTS_SOURCE, TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE,
             },
         };
         let cases = [
-            (Engine::Postgres, SnapshotOptIn::SharedResources, SHARED_MEMORY_ALLOCATIONS),
-            (Engine::Mssql, SnapshotOptIn::SharedResources, MEMORY_CLERKS),
-            (Engine::Mssql, SnapshotOptIn::SharedResources, SCHEDULERS),
-            (Engine::Mssql, SnapshotOptIn::SharedResources, INSTANCE_RESOURCES_SOURCE),
-            (Engine::Postgres, SnapshotOptIn::NativeFailures, TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE),
-            (Engine::Mysql, SnapshotOptIn::NativeFailures, MYSQL_SCHEDULED_EVENTS_SOURCE),
+            (engine_ids::POSTGRES, SnapshotOptIn::SharedResources, SHARED_MEMORY_ALLOCATIONS),
+            (engine_ids::MSSQL, SnapshotOptIn::SharedResources, MEMORY_CLERKS),
+            (engine_ids::MSSQL, SnapshotOptIn::SharedResources, SCHEDULERS),
+            (engine_ids::MSSQL, SnapshotOptIn::SharedResources, INSTANCE_RESOURCES_SOURCE),
+            (engine_ids::POSTGRES, SnapshotOptIn::NativeFailures, TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE),
+            (engine_ids::MYSQL, SnapshotOptIn::NativeFailures, MYSQL_SCHEDULED_EVENTS_SOURCE),
         ];
         for (engine, opt_in, source) in cases {
-            let mut snapshot = recorded(engine);
-            let roster = Roster::new([engine]).unwrap();
+            let mut snapshot = recorded(engine.clone());
+            let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine)).unwrap();
             let owner = roster.require(&engine).unwrap();
             snapshot.observations.clear();
             snapshot.pressure = None;
@@ -726,9 +737,9 @@ mod tests {
         use culprit_core::{SourceOutcome, SourceState, telemetry::MysqlErrorLogSnapshot};
         let options = SnapshotOptions { collect_native_failures: true, ..Default::default() };
         for state in [SourceState::Partial, SourceState::Unavailable, SourceState::NotApplicable, SourceState::Empty] {
-            let mut snapshot = recorded(Engine::Postgres);
-            let roster = Roster::new([Engine::Postgres]).unwrap();
-            let owner = roster.require(&Engine::Postgres).unwrap();
+            let mut snapshot = recorded(engine_ids::POSTGRES);
+            let roster = culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap();
+            let owner = roster.require(&engine_ids::POSTGRES).unwrap();
             snapshot.sources.push(SourceOutcome {
                 source: culprit_core::source_id::NATIVE_FAILURES.into(),
                 state,
@@ -738,9 +749,9 @@ mod tests {
             record_unreported_optional_sources_in(&mut snapshot, &options, owner);
             assert_eq!(snapshot.sources, original);
         }
-        let mut snapshot = recorded(Engine::Mysql);
-        let roster = Roster::new([Engine::Mysql]).unwrap();
-        let owner = roster.require(&Engine::Mysql).unwrap();
+        let mut snapshot = recorded(engine_ids::MYSQL);
+        let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MYSQL]).unwrap();
+        let owner = roster.require(&engine_ids::MYSQL).unwrap();
         snapshot.sources.clear();
         culprit_core::facts::mysql::set_error_log(
             &mut snapshot,
@@ -760,9 +771,9 @@ mod tests {
     #[test]
     fn an_unrelated_source_spelling_cannot_qualify_a_missing_native_observation() {
         use culprit_core::{SourceOutcome, SourceState, source_id};
-        let mut snapshot = recorded(Engine::Postgres);
-        let roster = Roster::new([Engine::Postgres]).unwrap();
-        let owner = roster.require(&Engine::Postgres).unwrap();
+        let mut snapshot = recorded(engine_ids::POSTGRES);
+        let roster = culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap();
+        let owner = roster.require(&engine_ids::POSTGRES).unwrap();
         let unrelated = SourceOutcome { source: "SESSION_MEMORY".into(), state: SourceState::Collected, reason: None };
         snapshot.sources.push(unrelated.clone());
         let options = SnapshotOptions { collect_session_memory: true, ..Default::default() };
@@ -777,7 +788,8 @@ mod tests {
     fn public_scan_futures_leave_stack_space_for_native_decoding_and_nested_consumers() {
         const MAX_INLINE_SCAN_BYTES: usize = 4096;
         let root = tempfile::tempdir().unwrap();
-        let workspace = crate::Workspace::open_in(root.path(), std::sync::Arc::new(culprit_core::builtin_roster()));
+        let workspace =
+            crate::Workspace::open_in(root.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
         let options = SnapshotOptions::default();
         let scan = workspace.scan("unused", &options, culprit_core::ProviderOperationObservation::unobserved());
         let with_log =

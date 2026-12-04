@@ -97,7 +97,8 @@ impl NativeSynthesis {
         cancellation: &CollectionCancellation,
     ) -> Result<Self> {
         case::require_active(cancellation)?;
-        let runtime = super::super::super::CollectorRuntime::new(std::sync::Arc::new(culprit_core::builtin_roster()));
+        let runtime =
+            super::super::super::CollectorRuntime::new(std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
         let real = runtime.synthesizer(workspace)?;
         let expected = Arc::new(Mutex::new(vec![]));
         let runtime = runtime.with_synthesizer(Arc::new(ObservingSynthesizer { real, expected: expected.clone() }));

@@ -1,6 +1,6 @@
 //! Keep the exact admitted dashboard associated with a process-local live selection.
 use super::SavedRoute;
-use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+use base64::{EngineId as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use culprit_core::{Dashboard, Error, Result, t};
 use ring::rand::{SecureRandom, SystemRandom};
 use std::{collections::VecDeque, sync::Mutex};

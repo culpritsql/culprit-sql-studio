@@ -2,10 +2,11 @@
 //! own intervals; sources that only keep running totals (pg_stat_statements, performance_schema) answer from the
 //! differences between Culprit's earlier scans, snapped to the scans it has.
 
+#[cfg(test)]
+use culprit_core::engine_ids;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[cfg(test)]
-use culprit_core::Engine;
 pub use culprit_core::changes::{ChangeRequest, iso, resolve};
 use culprit_core::changes::{CompareOptions, Period, PeriodData, PeriodStats, PlanPeriods, QueryPeriods, epoch};
 use culprit_core::{Changes, ResolvedEngine, Result, Roster, TimelineSource, engines::PlanView, t};
@@ -360,7 +361,7 @@ mod tests {
             // What an identified scan of shop's pg_stat_statements at `at` records, counting since Oct 1.
             measurement: Some(culprit_core::MeasurementContext {
                 population: None,
-                database: culprit_core::DatabaseIdentity::server(Engine::Postgres, "shop", "127.0.0.1", 5432, None),
+                database: culprit_core::DatabaseIdentity::server(engine_ids::POSTGRES, "shop", "127.0.0.1", 5432, None),
                 source: culprit_core::MeasurementSource::Workload(culprit_core::WorkloadKind::StatementStats),
                 scope: culprit_core::MeasurementScope::Database,
                 period: culprit_core::MeasurementPeriod::Cumulative { observed_at: at.into(), hours: None },
@@ -428,7 +429,7 @@ mod tests {
         assert!((data.baseline_coverage - 1.0).abs() < 1e-9);
         let changes = culprit_core::changes::compare_in(
             "shop",
-            crate::fixture_admission::fixture_engine(Engine::Postgres),
+            crate::fixture_admission::fixture_engine(engine_ids::POSTGRES),
             data,
             &CompareOptions::default(),
         );
@@ -474,7 +475,7 @@ mod tests {
         assert_eq!(n.untracked, None, "first seen after the baseline: new, not untracked");
         let changes = culprit_core::changes::compare_in(
             "shop",
-            crate::fixture_admission::fixture_engine(Engine::Postgres),
+            crate::fixture_admission::fixture_engine(engine_ids::POSTGRES),
             data,
             &CompareOptions::default(),
         );
@@ -593,7 +594,7 @@ mod tests {
         assert!(data.unavailable.as_deref().is_some_and(|w| w.contains("at least three scans")));
         let changes = culprit_core::changes::compare_in(
             "shop",
-            crate::fixture_admission::fixture_engine(Engine::Postgres),
+            crate::fixture_admission::fixture_engine(engine_ids::POSTGRES),
             data,
             &CompareOptions::default(),
         );
@@ -625,7 +626,7 @@ mod tests {
         assert_eq!(data.recent_total.executions, 400.0);
         let changes = culprit_core::changes::compare_in(
             "shop",
-            crate::fixture_admission::fixture_engine(Engine::Postgres),
+            crate::fixture_admission::fixture_engine(engine_ids::POSTGRES),
             data,
             &CompareOptions::default(),
         );

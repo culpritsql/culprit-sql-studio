@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use culprit_core::{Engine, Environment, SnapshotOptions, WorkloadKind};
+use culprit_core::{Environment, SnapshotOptions, WorkloadKind};
 use culprit_workspace::{NewConnection, Workspace, database_file_input};
 
 /// A fresh folder with a small application database and the Rails log beside it.
@@ -65,7 +65,7 @@ async fn table_previews_filter_and_order_a_million_rows_without_loading_the_tabl
         )
         .unwrap();
     }
-    let ws = Workspace::open_in(dir.join("home"), std::sync::Arc::new(culprit_core::builtin_roster()));
+    let ws = Workspace::open_in(dir.join("home"), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
     add_file(&ws, "large", &dir.join("app.db")).unwrap();
     let options = culprit_core::TablePreviewOptions {
         schema: "main".into(),
@@ -105,7 +105,7 @@ async fn a_virtual_tables_logged_statements_belong_to_the_database() {
          {\"sql\":\"SELECT rowid FROM search WHERE search MATCH ?\",\"ms\":2.5,\"at\":\"2026-10-15T10:00:00Z\"}\n",
     )
     .unwrap();
-    let ws = Workspace::open_in(dir.join("home"), std::sync::Arc::new(culprit_core::builtin_roster()));
+    let ws = Workspace::open_in(dir.join("home"), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
     add_file(&ws, "app", &dir.join("app.db")).unwrap();
     ws.set_query_log("app", Some(&log)).unwrap();
     let report = crate::observed::run(&ws, culprit_core::ProviderReadKind::Scan, async |operation| {
@@ -137,10 +137,10 @@ fn a_chosen_database_file_is_a_sqlite_connection_whatever_its_name() {
     assert_eq!(database_file_input(Path::new("/srv/APP.SQLITE3")), "/srv/APP.SQLITE3");
     assert_eq!(database_file_input(Path::new("/srv/data.bin")), "sqlite:/srv/data.bin");
     std::fs::copy(dir.join("app.db"), dir.join("data.bin")).unwrap();
-    let ws = Workspace::open_in(dir.join("home"), std::sync::Arc::new(culprit_core::builtin_roster()));
+    let ws = Workspace::open_in(dir.join("home"), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
     for (name, file) in [("app", "app.db"), ("renamed", "data.bin")] {
         let info = add_file(&ws, name, &dir.join(file)).expect("added");
-        assert_eq!(info.engine, Engine::Sqlite, "{name}");
+        assert_eq!(info.engine, culprit_core::engine_ids::SQLITE, "{name}");
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -150,7 +150,7 @@ fn a_chosen_database_file_is_a_sqlite_connection_whatever_its_name() {
 #[tokio::test]
 async fn a_chosen_query_log_is_checked_kept_and_read_by_the_scan() {
     let dir = app_folder("log");
-    let ws = Workspace::open_in(dir.join("home"), std::sync::Arc::new(culprit_core::builtin_roster()));
+    let ws = Workspace::open_in(dir.join("home"), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
     let info = add_file(&ws, "app", &dir.join("app.db")).expect("added");
     // The picker starts beside the database file, or beside the log once there is one.
     assert_eq!(
@@ -201,7 +201,7 @@ async fn jsonl_and_ndjson_query_logs_are_auto_discovered_for_sqlite() {
     )
     .unwrap();
 
-    let ws = Workspace::open_in(dir.join("home"), std::sync::Arc::new(culprit_core::builtin_roster()));
+    let ws = Workspace::open_in(dir.join("home"), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
     let info = add_file(&ws, "app", &dir.join("app.db")).expect("added");
     assert!(info.query_log.as_deref().is_some_and(|p| p.ends_with("queries.ndjson")), "{:?}", info.query_log);
 

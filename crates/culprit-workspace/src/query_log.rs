@@ -370,7 +370,7 @@ mod tests {
     use super::*;
 
     fn sqlite_grammar() -> &'static GrammarProfile {
-        culprit_core::builtin_roster().resolve(&culprit_core::Engine::Sqlite).unwrap().grammar()
+        culprit_portable_roster::builtin_roster().resolve(&culprit_core::engine_ids::SQLITE).unwrap().grammar()
     }
 
     const RAILS: &str = "Started GET \"/\" for 127.0.0.1 at 2026-10-15 12:00:01 +0000\n  Order Load (12.4ms)  SELECT \"orders\".* FROM \"orders\" WHERE \"orders\".\"customer_id\" = ? LIMIT ?  [[\"customer_id\", 3], [\"LIMIT\", 20]]\n";
@@ -402,8 +402,8 @@ mod tests {
         let path = root.join("log/production.log");
         std::fs::write(&path, format!("{{\"sql\":\"SELECT * FROM items\",\"ms\":1}}\n{}", "x".repeat(300 * 1024)))
             .unwrap();
-        let roster = culprit_core::builtin_roster();
-        let engine = roster.resolve(&culprit_core::Engine::Sqlite).unwrap();
+        let roster = culprit_portable_roster::builtin_roster();
+        let engine = roster.resolve(&culprit_core::engine_ids::SQLITE).unwrap();
         attach(&provider, &mut snapshot, &path, &options, false, engine, &|| Ok(())).await.unwrap();
         assert_eq!(snapshot.source_outcome("query log").unwrap().state, culprit_core::SourceState::Partial);
         assert_eq!(snapshot.workload.as_ref().unwrap().total_executions, 1.0);

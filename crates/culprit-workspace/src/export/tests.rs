@@ -20,7 +20,7 @@ fn finding_detail_shared(report: &Report, finding: &Finding) -> culprit_core::Di
 }
 
 use super::*;
-use culprit_core::Engine;
+use culprit_core::engine_ids;
 
 #[test]
 fn report_labels_use_the_same_product_identity_as_the_model() {
@@ -30,7 +30,7 @@ fn report_labels_use_the_same_product_identity_as_the_model() {
     assert_eq!(report_label(&report), "PostgreSQL");
     let mariadb: culprit_core::Report =
         serde_json::from_str(include_str!("../../../../fixtures/mariadb-demo.report.json")).unwrap();
-    assert_eq!(mariadb.snapshot.server.engine, Engine::Mysql);
+    assert_eq!(mariadb.snapshot.server.engine, engine_ids::MYSQL);
     assert_eq!(report_label(&mariadb), "MariaDB");
 }
 
@@ -98,8 +98,8 @@ fn retained_native_exports_preserve_missing_costs_and_row_estimates() {
 /// The demo's report with its first query finding saying which values a plan was compiled for, as the
 /// parameter-sensitivity check does.
 fn report_quoting_values() -> (Report, String) {
-    let roster = culprit_core::Roster::new([Engine::Mssql]).unwrap();
-    let owner = roster.require(&Engine::Mssql).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
+    let owner = roster.require(&engine_ids::MSSQL).unwrap();
     let text = std::fs::read_to_string(format!("{}/../../fixtures/mssql-demo.json", env!("CARGO_MANIFEST_DIR")))
         .expect("fixture");
     let mut report =
@@ -226,8 +226,8 @@ fn shared_findings_explain_deadlock_collection_limits_without_exposing_private_n
 /// The demo's snapshot with values planted everywhere data can reach a scan: in statements, in plan predicates, and
 /// in the values plans were compiled for, one of them holding a backtick and a quote to break naive parsing.
 fn report_with_planted_values() -> Report {
-    let roster = culprit_core::Roster::new([Engine::Mssql]).unwrap();
-    let owner = roster.require(&Engine::Mssql).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
+    let owner = roster.require(&engine_ids::MSSQL).unwrap();
     let text = std::fs::read_to_string(format!("{}/../../fixtures/mssql-demo.json", env!("CARGO_MANIFEST_DIR")))
         .expect("fixture");
     let mut snapshot: culprit_core::Snapshot = serde_json::from_str(&text).expect("snapshot");
@@ -274,8 +274,8 @@ fn shared_text_is_checked_from_a_redacted_snapshot() {
 
 #[test]
 fn a_step_the_plan_puts_no_cost_on_gets_no_share_in_an_export() {
-    let roster = culprit_core::Roster::new([Engine::Mysql]).unwrap();
-    let owner = roster.require(&Engine::Mysql).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MYSQL]).unwrap();
+    let owner = roster.require(&engine_ids::MYSQL).unwrap();
     // MySQL costs the scan and nothing above it: no "100%" for the scan beside an uncosted filesort, and no "0%" for
     // the steps it doesn't cost. The export says why there is no share instead.
     let text = std::fs::read_to_string(format!("{}/../../fixtures/mysql-demo.json", env!("CARGO_MANIFEST_DIR")))
@@ -310,8 +310,8 @@ fn a_step_the_plan_puts_no_cost_on_gets_no_share_in_an_export() {
 
 #[test]
 fn a_total_wait_reads_to_the_second_as_its_title_says_it() {
-    let roster = culprit_core::Roster::new([Engine::Mssql]).unwrap();
-    let owner = roster.require(&Engine::Mssql).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
+    let owner = roster.require(&engine_ids::MSSQL).unwrap();
     // 152 s waiting: "2 min 32 s", as the finding's title says it, not a rounded "3 min" under it.
     let text = std::fs::read_to_string(format!("{}/../../fixtures/mssql-demo.json", env!("CARGO_MANIFEST_DIR")))
         .expect("fixture");
@@ -400,7 +400,7 @@ fn sharing_uses_retained_input_and_never_copies_private_archived_evidence() {
 }
 
 fn report_label(report: &Report) -> &'static str {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let snapshot = crate::resolve_snapshot(&report.snapshot, &roster).unwrap();
     let options = ExportOptions { redact: false, ..Default::default() };
     let scoped = ReportExport::new(report, snapshot, &options).unwrap().label();
@@ -438,7 +438,7 @@ fn scoped_mixed_owner_finding_export_labels_measured_reads_with_the_workload_uni
                 vec![culprit_core::QueryRef { id: row.id.clone(), plan_node: Some(plan.root.id), note: None }];
             row.plan = Some(plan);
 
-            let roster = culprit_core::builtin_roster();
+            let roster = culprit_portable_roster::builtin_roster();
             let admitted = culprit_core::ResolvedReport::resolve(&report, &roster).unwrap();
             let options = ExportOptions { redact: false, ..Default::default() };
             for export in [finding_html_in, finding_markdown_in] {
@@ -472,7 +472,7 @@ fn scoped_report_exports_mask_literals_in_a_referenced_foreign_plan_grammar() {
         finding.queries = vec![culprit_core::QueryRef { id: row.id.clone(), plan_node: None, note: None }];
         report.findings = vec![finding.clone()];
 
-        let roster = culprit_core::builtin_roster();
+        let roster = culprit_portable_roster::builtin_roster();
         let admitted = culprit_core::ResolvedReport::resolve(&report, &roster).unwrap();
         let options = ExportOptions { redact: true, ..Default::default() };
         for text in [
@@ -498,7 +498,7 @@ fn scoped_finding_exports_use_catalog_corroboration_for_plugin_display_names() {
         finding.queries.clear();
         let literal = "orders 'display-marker'";
         let table = report.snapshot.tables.first().unwrap().clone();
-        let roster = culprit_core::builtin_roster();
+        let roster = culprit_portable_roster::builtin_roster();
         let safe = ExportOptions::default();
         let raw = ExportOptions { redact: false, ..Default::default() };
         for (name, corroborate, expected) in
@@ -563,7 +563,7 @@ fn scoped_report_summaries_use_the_masked_impact_beyond_the_detail_limits() {
         assert_eq!(report.findings.len(), 10);
         report.findings.push(finding.clone());
 
-        let roster = culprit_core::builtin_roster();
+        let roster = culprit_portable_roster::builtin_roster();
         let admitted = culprit_core::ResolvedReport::resolve(&report, &roster).unwrap();
         let redacted = ExportOptions { redact: true, ..Default::default() };
         let summary = report_markdown_in(&admitted, &redacted).unwrap();

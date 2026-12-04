@@ -1,4 +1,5 @@
 use super::fixture::Fixture;
+use culprit_core::engine_ids;
 use culprit_core::{Snapshot, SourceOutcome, SourceState, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
@@ -56,8 +57,8 @@ fn scan(source: &CollectionDescription, rows: &[TelemetryRecord]) -> Snapshot {
 
 #[tokio::test]
 async fn authenticated_page_targets_reuse_scan_explanations_and_reference_original_waiters_once() {
-    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
-    let owner = roster.require(&culprit_core::Engine::Mssql).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
+    let owner = roster.require(&engine_ids::MSSQL).unwrap();
     for (source, rows) in page_wait_evidence_cases() {
         let expected = if source.target.database().is_some() {
             culprit_checks::analyze_admitted(scan(&source, &rows), &[], &roster, owner)
@@ -257,8 +258,8 @@ async fn ended_and_changed_tasks_keep_original_page_and_index_points_without_cur
 
 #[tokio::test]
 async fn mismatched_task_request_clock_or_ended_statement_proof_cannot_be_exported_or_explained() {
-    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
-    let owner = roster.require(&culprit_core::Engine::Mssql).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
+    let owner = roster.require(&engine_ids::MSSQL).unwrap();
     let (source, rows) = task_cases().next().unwrap();
     let fixture = Fixture::new(source.clone(), rows.clone()).await;
     let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
@@ -427,7 +428,7 @@ fn page_export_rejects_wrong_subject_dataset_database_and_observation_bounds_bef
         match shape {
             "shared-target" => {
                 source.target = CollectionTarget::Shared(SharedResourceIdentity {
-                    engine: culprit_core::Engine::Mssql,
+                    engine: engine_ids::MSSQL,
                     kind: SharedResourceKind::Instance,
                     namespace: NativeIdentity::new("native-server"),
                     native: NativeIdentity::new("native-instance"),
@@ -690,8 +691,8 @@ async fn an_empty_shared_focused_result_still_requires_the_original_native_membe
 
 #[tokio::test]
 async fn restricted_and_recovery_only_page_sql_follow_the_existing_payload_inventory_and_proof_rules() {
-    let mssql_payload_roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
-    let mssql_payload_owner = mssql_payload_roster.require(&culprit_core::Engine::Mssql).unwrap();
+    let mssql_payload_roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
+    let mssql_payload_owner = mssql_payload_roster.require(&engine_ids::MSSQL).unwrap();
     let columns = (0..400).map(|column| format!("field_{column}")).collect::<Vec<_>>().join(", ");
     for statement in [
         DefinitionPayload::Unavailable { reason: PayloadUnavailable::Restricted },
@@ -755,8 +756,8 @@ async fn unresolved_waiters_from_another_scope_remain_unowned_original_context()
 
 #[tokio::test]
 async fn mismatched_page_coordinates_cannot_enter_authenticated_export_or_a_scan_explanation() {
-    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
-    let owner = roster.require(&culprit_core::Engine::Mssql).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
+    let owner = roster.require(&engine_ids::MSSQL).unwrap();
     let (source, rows) = page_wait_evidence_cases().remove(0);
     let fixture = Fixture::new(source.clone(), rows.clone()).await;
     let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;

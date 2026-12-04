@@ -83,8 +83,8 @@ async fn local_pool_settings_refuse_wrong_connection_cancelled_byte_limited_and_
 }
 #[tokio::test]
 async fn independent_saved_pool_original_is_idempotent_never_rebound_to_current_database_and_rejects_replacement() {
-    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
-    let owner = roster.require(&culprit_core::Engine::Mssql).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
+    let owner = roster.require(&culprit_core::engine_ids::MSSQL).unwrap();
     let (source, rows) = pool_settings_evidence(PoolSettingsCase::Exact);
     let fixture = LocalCaptureFixture::snapshot(source.clone(), rows.clone()).await;
     let reader =

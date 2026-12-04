@@ -1,5 +1,6 @@
 use super::super::*;
 use crate::{Workspace, secrets};
+use culprit_core::engine_ids;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -55,7 +56,7 @@ fn refused_password_deletion_warns_without_blocking_removal_or_reusing_the_secre
     let ws = Workspace::with_paths(
         Paths { config: home.path().into(), data: home.path().into() },
         keychain.clone(),
-        std::sync::Arc::new(culprit_core::builtin_roster()),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
     );
     ws.add_connection(connection("shop", true)).unwrap();
     let old_id = ws.connection_id("shop").unwrap();
@@ -96,7 +97,7 @@ fn replacement_warns_about_the_previous_accounts_password() {
     let ws = Workspace::with_paths(
         Paths { config: home.path().into(), data: home.path().into() },
         keychain.clone(),
-        std::sync::Arc::new(culprit_core::builtin_roster()),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
     );
     ws.add_connection(connection("shop", true)).unwrap();
     let old_id = ws.connection_id("shop").unwrap();
@@ -119,7 +120,7 @@ fn explicit_saved_password_is_cleaned_up_for_non_password_auth() {
         let ws = Workspace::with_paths(
             Paths { config: home.path().into(), data: home.path().into() },
             keychain.clone(),
-            std::sync::Arc::new(culprit_core::builtin_roster()),
+            std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
         );
         ws.add_connection(NewConnection {
             name: "shop".into(),
@@ -152,7 +153,7 @@ fn committed_removal_keeps_its_cleanup_warning_when_report_retirement_fails() {
     let ws = Workspace::with_paths(
         Paths { config: home.path().into(), data: home.path().into() },
         keychain.clone(),
-        std::sync::Arc::new(culprit_core::builtin_roster()),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
     );
     ws.add_connection(connection("shop", true)).unwrap();
     let id = ws.connection_id("shop").unwrap();
@@ -177,7 +178,7 @@ fn committed_removal_keeps_its_cleanup_warning_when_report_retirement_fails() {
 fn password_fixture() -> (tempfile::TempDir, crate::Workspace, std::sync::Arc<Refusing>) {
     let home = tempfile::tempdir().unwrap();
     let secrets = std::sync::Arc::new(Refusing::default());
-    let roster = std::sync::Arc::new(Roster::new([Engine::Postgres]).unwrap());
+    let roster = std::sync::Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap());
     let workspace = crate::Workspace::open_in(home.path(), roster).with_secrets(secrets.clone());
     workspace
         .add_connection_in(NewConnection {
@@ -196,7 +197,7 @@ fn password_edit_does_not_change_the_replacement_row_or_leave_an_old_secret() {
     let original = workspace.store.get("orders").unwrap();
     let replacement = StoredConnection {
         id: store::new_connection_id().unwrap(),
-        engine: Engine::Mysql,
+        engine: engine_ids::MYSQL,
         host: "replacement.example.test".into(),
         options: Default::default(),
         password_account: None,
@@ -215,7 +216,7 @@ fn password_edit_does_not_change_the_replacement_row_or_leave_an_old_secret() {
     assert_eq!((error.code, error.message), (expected.code, expected.message));
     let saved = workspace.store.get("orders").unwrap();
     assert_eq!(saved.id, replacement_id);
-    assert_eq!(saved.engine, Engine::Mysql);
+    assert_eq!(saved.engine, engine_ids::MYSQL);
     assert!(saved.password_account.is_none());
     assert_eq!(saved.password_env.as_deref(), Some("FIXTURE_REPLACEMENT_PASSWORD"));
     assert_eq!(secrets.get(&replacement_id).unwrap().unwrap().expose_secret(), "fixture-replacement-password");
@@ -348,8 +349,8 @@ async fn editing_the_declaration_cannot_transfer_or_retire_another_accounts_secr
 fn a_copied_credential_registry_cannot_authorize_another_workspace() {
     let (_home, original, keychain) = password_fixture();
     let home = tempfile::tempdir().unwrap();
-    let copied =
-        Workspace::open_in(home.path(), Arc::new(culprit_core::builtin_roster())).with_secrets(keychain.clone());
+    let copied = Workspace::open_in(home.path(), Arc::new(culprit_portable_roster::builtin_roster()))
+        .with_secrets(keychain.clone());
     let from = original.paths().connections_file();
     let to = copied.paths().connections_file();
     crate::private_fs::create_dir(to.parent().unwrap()).unwrap();
@@ -449,8 +450,8 @@ async fn editing_the_saved_destination_cannot_redirect_a_saved_password() {
 fn the_registry_alone_cannot_schedule_another_workspaces_password_for_deletion() {
     let (_home, first, keychain) = password_fixture();
     let home = tempfile::tempdir().unwrap();
-    let second =
-        Workspace::open_in(home.path(), Arc::new(culprit_core::builtin_roster())).with_secrets(keychain.clone());
+    let second = Workspace::open_in(home.path(), Arc::new(culprit_portable_roster::builtin_roster()))
+        .with_secrets(keychain.clone());
     second.add_connection_in(connection("other", true)).unwrap();
     let foreign = second.store.get("other").unwrap().password_account.unwrap();
     let from = second.paths().connections_file().with_extension("credentials.json");

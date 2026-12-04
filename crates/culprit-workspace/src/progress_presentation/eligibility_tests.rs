@@ -119,7 +119,7 @@ fn a_negative_peer_clears_action_targets_for_the_exact_whole_identity_but_not_an
         read.observations.push(peer);
         read.source.partition = SourcePartition::InstanceLocal {
             member: Some(SharedResourceIdentity {
-                engine: culprit_core::Engine::Mssql,
+                engine: culprit_core::engine_ids::MSSQL,
                 kind: SharedResourceKind::Instance,
                 namespace: NativeIdentity::new("owned-test-machine"),
                 native: NativeIdentity::new("owned-test-member"),

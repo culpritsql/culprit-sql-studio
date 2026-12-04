@@ -1,6 +1,8 @@
 //! Reports on disk, one JSON file per scan: `<data>/reports/<connection>/<snapshot id>.json`, plus
 //! `<snapshot id>.counters.json` with the running totals that trends for cumulative sources are built from.
 
+#[cfg(test)]
+use culprit_core::engine_ids;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -147,7 +149,7 @@ fn summary_of(report: &Report) -> ReportSummary {
 }
 
 fn report_route(row: &crate::store::StoredConnection) -> Result<String> {
-    let identity = (&row.id, row.engine, &row.host, row.port, &row.database, &row.user, &row.ssh);
+    let identity = (&row.id, &row.engine, &row.host, row.port, &row.database, &row.user, &row.ssh);
     let bytes = serde_json::to_vec(&identity).map_err(|error| Error::internal(error.to_string()))?;
     Ok(culprit_core::telemetry::digest(&bytes))
 }
@@ -1045,8 +1047,8 @@ mod tests {
 
     #[test]
     fn plan_sample_provenance_is_saved_as_a_fact_and_worded_when_read() {
-        let roster = culprit_core::Roster::new([culprit_core::Engine::Mysql]).unwrap();
-        let engine = roster.require(&culprit_core::Engine::Mysql).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MYSQL]).unwrap();
+        let engine = roster.require(&engine_ids::MYSQL).unwrap();
         use culprit_core::{PlanSampleSource, i18n::scope};
         let dir = std::env::temp_dir().join(format!("culprit-sample-language-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
@@ -1072,8 +1074,8 @@ mod tests {
 
     #[test]
     fn saved_source_labels_render_for_the_reader_and_keep_counter_identity() {
-        let roster = culprit_core::Roster::new([culprit_core::Engine::Yugabyte]).unwrap();
-        let engine = roster.require(&culprit_core::Engine::Yugabyte).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[engine_ids::YUGABYTE]).unwrap();
+        let engine = roster.require(&engine_ids::YUGABYTE).unwrap();
         use culprit_core::i18n::scope;
         let dir = std::env::temp_dir().join(format!("culprit-source-language-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
@@ -1188,8 +1190,8 @@ mod tests {
 
     #[test]
     fn compact_summaries_render_nested_cost_and_period_arguments_for_the_reader() {
-        let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
-        let engine = roster.require(&culprit_core::Engine::Mssql).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
+        let engine = roster.require(&engine_ids::MSSQL).unwrap();
         use culprit_core::i18n::scope;
         let dir = std::env::temp_dir().join(format!("culprit-summary-language-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
@@ -1224,8 +1226,8 @@ mod tests {
 
     #[test]
     fn saved_capability_reasons_and_actions_follow_the_reader_while_sql_stays_exact() {
-        let roster = culprit_core::Roster::new([culprit_core::Engine::Postgres]).unwrap();
-        let engine = roster.require(&culprit_core::Engine::Postgres).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap();
+        let engine = roster.require(&engine_ids::POSTGRES).unwrap();
         use culprit_core::i18n::scope;
         let dir = std::env::temp_dir().join(format!("culprit-capability-language-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
@@ -1385,8 +1387,8 @@ mod tests {
 
     #[test]
     fn client_reports_keep_unavailable_replication_evidence_without_retained_replay_copies() {
-        let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
-        let engine = roster.require(&culprit_core::Engine::Mssql).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
+        let engine = roster.require(&engine_ids::MSSQL).unwrap();
         use culprit_core::telemetry::*;
         use std::time::SystemTime;
         let mut snapshot = fixture_report("20261021T100000.000Z", 60).snapshot;
@@ -1419,7 +1421,7 @@ mod tests {
             r.snapshot.server.started_at = Some("2026-10-01T00:00:00Z".into());
             r.snapshot.indexes[0].contention = Some(culprit_core::IndexContention {
                 source_owner: Some(culprit_core::telemetry::SharedResourceIdentity {
-                    engine: culprit_core::Engine::Mssql,
+                    engine: engine_ids::MSSQL,
                     kind: culprit_core::telemetry::SharedResourceKind::Node,
                     namespace: culprit_core::telemetry::NativeIdentity::new("controlled-native-cluster"),
                     native: culprit_core::telemetry::NativeIdentity::new("controlled-native-member"),
@@ -1451,8 +1453,8 @@ mod tests {
         };
         let original = contents();
         let mut current = make("20261018T120000", "2026-10-18T12:00:00Z").snapshot;
-        let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
-        let owner = roster.require(&culprit_core::Engine::Mssql).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
+        let owner = roster.require(&engine_ids::MSSQL).unwrap();
         rebase_on_scans_in(&dir, &mut current, &roster, owner);
         assert_eq!(current.contention_before.as_ref().unwrap().taken_at, old.snapshot.taken_at);
         assert_eq!(current.contention_before.as_ref().unwrap().since(&current.indexes[0]).unwrap().waits, 0.0);
@@ -1568,7 +1570,7 @@ mod tests {
         let mut prev = fixture_report("20261018T090000.000Z", 60);
         prev.snapshot.taken_at = "2026-10-18T09:00:00Z".into();
         prev.snapshot.bind_identity(culprit_core::DatabaseIdentity::server(
-            prev.snapshot.server.engine,
+            prev.snapshot.server.engine.clone(),
             &prev.snapshot.server.database.clone(),
             "stream.invalid",
             5432,

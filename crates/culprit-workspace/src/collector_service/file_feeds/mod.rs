@@ -11,7 +11,7 @@ use culprit_collector::{
     fleet::{FleetCaptureOutcome, FleetSourceAdmission},
     outbox::Outbox,
 };
-use culprit_core::{Engine, NativeLogLimits, Result, telemetry::*};
+use culprit_core::{EngineId, NativeLogLimits, Result, telemetry::*};
 use culprit_read::cancellation::CollectionCancellation;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -38,7 +38,7 @@ struct DecodedPage {
 }
 
 struct SourceSpec {
-    engine: Engine,
+    engine: EngineId,
     kind: SharedResourceKind,
     enabled: bool,
     dataset: SnapshotDataset,

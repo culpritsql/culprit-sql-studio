@@ -5,7 +5,7 @@ mod cases;
 fn main() {
     use serde::Serialize;
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let plans = culprit_plans::admission::PlanRoster::new(&roster, &[]);
     let path = root.join("fixtures/plan-view.sample.json");
     std::fs::write(&path, serde_json::to_vec(&cases::cases()).unwrap()).unwrap();

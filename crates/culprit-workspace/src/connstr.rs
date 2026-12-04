@@ -1,6 +1,7 @@
 //! Turns whatever a person pastes (URL, ADO, JDBC, libpq key/value, bare host) into a `ConnectionSpec`.
 
-use culprit_core::{AuthKind, ConnectionSpec, Engine, Error, ResolvedEngine, Result, Roster, t};
+use culprit_core::engine_ids;
+use culprit_core::{AuthKind, ConnectionSpec, EngineId, Error, ResolvedEngine, Result, Roster, t};
 
 mod properties;
 
@@ -41,7 +42,7 @@ pub fn parse_with_roster(input: &str, roster: &Roster) -> Result<ConnectionSpec>
 }
 
 /// Recognize password syntax even when the complete connection string cannot be parsed.
-pub fn has_password(input: &str, engine: Option<Engine>) -> bool {
+pub fn has_password(input: &str, engine: Option<EngineId>) -> bool {
     has_password_syntax(input)
         || select_engine(input, engine).is_ok_and(|draft| {
             draft.spec.password.is_some()
@@ -83,25 +84,27 @@ fn has_password_syntax(input: &str) -> bool {
 
 pub(crate) fn parse_as_in(
     input: &str,
-    picked: Option<Engine>,
+    picked: Option<EngineId>,
     roster: &Roster,
 ) -> Result<(ConnectionSpec, Option<ResolvedEngine>)> {
     let draft = select_engine(input, picked)?;
-    let engine = draft.spec.engine.map(|id| roster.require(&id)).transpose()?;
-    Ok((draft.complete(engine.map(ResolvedEngine::spec)), engine))
+    let engine = draft.spec.engine.as_ref().map(|id| roster.require(id)).transpose()?;
+    Ok((draft.complete(engine.map(|owner| owner.spec())), engine))
 }
 
-fn select_engine(input: &str, picked: Option<Engine>) -> Result<ConnectionDraft> {
+fn select_engine(input: &str, picked: Option<EngineId>) -> Result<ConnectionDraft> {
     let ParsedInput { syntax, spec } = read(input);
     match (picked, spec) {
         (None, text) => text,
-        (Some(Engine::Yugabyte), Ok(mut draft)) if draft.spec.engine == Some(Engine::Postgres) => {
-            draft.spec.engine = Some(Engine::Yugabyte);
+        (Some(engine), Ok(mut draft))
+            if engine == engine_ids::YUGABYTE && draft.spec.engine == Some(engine_ids::POSTGRES) =>
+        {
+            draft.spec.engine = Some(engine_ids::YUGABYTE);
             Ok(draft)
         }
         (Some(_), text) if syntax == ConnectionSyntax::Explicit => text,
-        (Some(Engine::Sqlite), text) if syntax == ConnectionSyntax::ServerProperties => text,
-        (Some(Engine::Sqlite), _) => parse_sqlite_draft(input),
+        (Some(engine), text) if engine == engine_ids::SQLITE && syntax == ConnectionSyntax::ServerProperties => text,
+        (Some(engine), _) if engine == engine_ids::SQLITE => parse_sqlite_draft(input),
         (Some(engine), text) => text.map(|mut draft| {
             draft.spec.engine = Some(engine);
             draft
@@ -160,7 +163,7 @@ fn read_properties(input: &str) -> ParsedInput {
 #[cfg(test)]
 fn parse_sqlite(input: &str) -> Result<ConnectionSpec> {
     let draft = parse_sqlite_draft(input)?;
-    let owner = crate::fixture_admission::fixture_roster().require(&Engine::Sqlite)?;
+    let owner = crate::fixture_admission::fixture_roster().require(&engine_ids::SQLITE)?;
     Ok(draft.complete(Some(owner.spec())))
 }
 
@@ -175,7 +178,7 @@ fn parse_sqlite_draft(input: &str) -> Result<ConnectionDraft> {
     let ParsedInput { syntax, spec } = read(input);
     if syntax != ConnectionSyntax::Inferred {
         return match spec {
-            Ok(draft) if draft.spec.engine == Some(Engine::Sqlite) => Ok(draft),
+            Ok(draft) if draft.spec.engine == Some(engine_ids::SQLITE) => Ok(draft),
             _ => Err(Error::invalid(t!("engine.connstr.sqlite_path"))),
         };
     }
@@ -204,7 +207,7 @@ fn sqlite(raw_input: &str, path: &str) -> Result<ConnectionDraft> {
     }
     Ok(ConnectionDraft {
         spec: ConnectionSpec {
-            engine: Some(Engine::Sqlite),
+            engine: Some(engine_ids::SQLITE),
             database: Some(path.to_string()),
             auth: AuthKind::None,
             ..Default::default()
@@ -226,36 +229,35 @@ fn has_sqlite_extension(lower: &str) -> bool {
     [".db", ".sqlite", ".sqlite3", ".db3"].iter().any(|extension| lower.ends_with(extension))
 }
 
-#[derive(Clone, Copy)]
 enum ServerUrlGrammar {
-    Authority(Engine),
+    Authority(EngineId),
     SqlServerJdbc,
 }
 
 fn read_server_url(input: &str, lower: &str) -> Option<Result<ConnectionDraft>> {
     use ServerUrlGrammar::{Authority, SqlServerJdbc};
-    const SCHEMES: &[(&str, ServerUrlGrammar)] = &[
+    static SCHEMES: &[(&str, ServerUrlGrammar)] = &[
         ("jdbc:sqlserver:", SqlServerJdbc),
-        ("clickhouse:", Authority(Engine::Clickhouse)),
-        ("yugabyte:", Authority(Engine::Yugabyte)),
-        ("ysql:", Authority(Engine::Yugabyte)),
-        ("jdbc:yugabytedb:", Authority(Engine::Yugabyte)),
-        ("postgres:", Authority(Engine::Postgres)),
-        ("postgresql:", Authority(Engine::Postgres)),
-        ("jdbc:postgresql:", Authority(Engine::Postgres)),
-        ("mssql:", Authority(Engine::Mssql)),
-        ("sqlserver:", Authority(Engine::Mssql)),
-        ("mysql:", Authority(Engine::Mysql)),
-        ("mariadb:", Authority(Engine::Mysql)),
-        ("jdbc:mysql:", Authority(Engine::Mysql)),
-        ("jdbc:mariadb:", Authority(Engine::Mysql)),
+        ("clickhouse:", Authority(engine_ids::CLICKHOUSE)),
+        ("yugabyte:", Authority(engine_ids::YUGABYTE)),
+        ("ysql:", Authority(engine_ids::YUGABYTE)),
+        ("jdbc:yugabytedb:", Authority(engine_ids::YUGABYTE)),
+        ("postgres:", Authority(engine_ids::POSTGRES)),
+        ("postgresql:", Authority(engine_ids::POSTGRES)),
+        ("jdbc:postgresql:", Authority(engine_ids::POSTGRES)),
+        ("mssql:", Authority(engine_ids::MSSQL)),
+        ("sqlserver:", Authority(engine_ids::MSSQL)),
+        ("mysql:", Authority(engine_ids::MYSQL)),
+        ("mariadb:", Authority(engine_ids::MYSQL)),
+        ("jdbc:mysql:", Authority(engine_ids::MYSQL)),
+        ("jdbc:mariadb:", Authority(engine_ids::MYSQL)),
     ];
     let (prefix, grammar) = SCHEMES.iter().find(|(prefix, _)| lower.starts_with(prefix))?;
     let Some(rest) = input[prefix.len()..].strip_prefix("//") else {
         return Some(Err(Error::invalid(t!("engine.connstr.invalid_url"))));
     };
     let parsed = match grammar {
-        Authority(engine) => parse_url(*engine, rest),
+        Authority(engine) => parse_url(engine.clone(), rest),
         SqlServerJdbc => parse_jdbc_sqlserver(rest),
     };
     // A malformed authority can put userinfo where a port was expected. Never echo that token in an error.
@@ -307,7 +309,7 @@ fn url_properties<'a>(query: &'a str, bare_value: &'static str) -> impl Iterator
     })
 }
 
-fn parse_url(engine: Engine, rest: &str) -> Result<ConnectionDraft> {
+fn parse_url(engine: EngineId, rest: &str) -> Result<ConnectionDraft> {
     let (main, query) = rest.split_once('?').unwrap_or((rest, ""));
     let (authority, path) = main.split_once('/').unwrap_or((main, ""));
     let (userinfo, hostport) = match authority.rsplit_once('@') {
@@ -341,7 +343,7 @@ fn parse_url(engine: Engine, rest: &str) -> Result<ConnectionDraft> {
 }
 
 fn parse_ado(input: &str) -> Result<ConnectionDraft> {
-    let mut spec = ConnectionSpec { engine: Some(Engine::Mssql), ..Default::default() };
+    let mut spec = ConnectionSpec { engine: Some(engine_ids::MSSQL), ..Default::default() };
     let mut looks_postgres = false;
     let mut options = Vec::new();
     for (key, value) in properties::parse(input, properties::Grammar::Ado)? {
@@ -365,7 +367,7 @@ fn parse_ado(input: &str) -> Result<ConnectionDraft> {
         }
     }
     if looks_postgres {
-        spec.engine = Some(Engine::Postgres);
+        spec.engine = Some(engine_ids::POSTGRES);
     }
     finish_properties(spec, options)
 }
@@ -373,7 +375,7 @@ fn parse_ado(input: &str) -> Result<ConnectionDraft> {
 fn parse_jdbc_sqlserver(rest: &str) -> Result<ConnectionDraft> {
     let (hostport, props) = rest.split_once(';').unwrap_or((rest, ""));
     let (host, port) = split_url_host_port(hostport)?;
-    let mut spec = ConnectionSpec { engine: Some(Engine::Mssql), host, port, ..Default::default() };
+    let mut spec = ConnectionSpec { engine: Some(engine_ids::MSSQL), host, port, ..Default::default() };
     let mut options = Vec::new();
     for (key, value) in properties::parse(props, properties::Grammar::Ado)? {
         if value.starts_with('{') {
@@ -390,7 +392,7 @@ fn parse_jdbc_sqlserver(rest: &str) -> Result<ConnectionDraft> {
 }
 
 fn parse_libpq(input: &str) -> Result<ConnectionDraft> {
-    let mut spec = ConnectionSpec { engine: Some(Engine::Postgres), ..Default::default() };
+    let mut spec = ConnectionSpec { engine: Some(engine_ids::POSTGRES), ..Default::default() };
     let mut options = Vec::new();
     for (key, value) in properties::parse(input, properties::Grammar::Libpq)? {
         if key.bytes().any(|byte| byte.is_ascii_uppercase()) {
@@ -436,16 +438,16 @@ fn parse_bare(input: &str) -> Result<ConnectionDraft> {
     finish(spec, Vec::new())
 }
 
-fn guess_engine(host: &str, port: Option<u16>) -> Option<Engine> {
+fn guess_engine(host: &str, port: Option<u16>) -> Option<EngineId> {
     let host = host.to_ascii_lowercase();
     if host.ends_with(".database.windows.net") || port == Some(1433) {
-        return Some(Engine::Mssql);
+        return Some(engine_ids::MSSQL);
     }
     if host.contains(".postgres.") || host.contains("postgres") || port == Some(5432) {
-        return Some(Engine::Postgres);
+        return Some(engine_ids::POSTGRES);
     }
     if host.ends_with(".mysql.database.azure.com") || host.contains("mysql") || port == Some(3306) {
-        return Some(Engine::Mysql);
+        return Some(engine_ids::MYSQL);
     }
     None
 }
@@ -544,7 +546,7 @@ fn is_azure_sql(host: &str) -> bool {
 
 /// A display form with no secrets, used in lists and error messages.
 pub fn describe(spec: &ConnectionSpec) -> String {
-    describe_in(spec, spec.engine == Some(Engine::Sqlite))
+    describe_in(spec, spec.engine == Some(engine_ids::SQLITE))
 }
 
 pub(crate) fn describe_in(spec: &ConnectionSpec, file: bool) -> String {
@@ -582,11 +584,11 @@ mod tests {
     #[cfg(feature = "clickhouse")]
     #[test]
     fn ado_clickhouse_pick_retains_and_validates_endpoint_labels() {
-        let roster = Roster::new([Engine::Clickhouse]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[engine_ids::CLICKHOUSE]).unwrap();
         let parse = |labels| {
             parse_as_in(
                 &format!("Server=db.example.test;Database=orders;CulpritEndpoints={labels}"),
-                Some(Engine::Clickhouse),
+                Some(engine_ids::CLICKHOUSE),
                 &roster,
             )
             .unwrap()
@@ -608,40 +610,46 @@ mod tests {
 
     #[test]
     fn scoped_options_use_the_final_engine_after_structural_validation() {
-        let roster = Roster::new([Engine::Postgres, Engine::Yugabyte]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES, engine_ids::YUGABYTE]).unwrap();
         let option = culprit_core::engines::TIMESCALE_FRESHNESS_OPTION;
         let (ado, owner) =
             parse_as_in("Host=db.example.test;Port=5432;Database=orders;CulpritAggregateFreshness=1", None, &roster)
                 .unwrap();
-        assert_eq!(owner.unwrap().id(), Engine::Postgres);
+        assert_eq!(owner.unwrap().id(), engine_ids::POSTGRES);
         assert_eq!(ado.option(option), Some("1"));
 
         let (ysql, owner) = parse_as_in(
             "postgres://db.example.test/orders?culprit_aggregate_freshness=1",
-            Some(Engine::Yugabyte),
+            Some(engine_ids::YUGABYTE),
             &roster,
         )
         .unwrap();
-        assert_eq!(owner.unwrap().id(), Engine::Yugabyte);
+        assert_eq!(owner.unwrap().id(), engine_ids::YUGABYTE);
         assert_eq!(ysql.option(option), None);
 
         let invalid = "postgres:///orders?culprit_aggregate_freshness=1";
-        let error = parse_as_in(invalid, None, &Roster::new([]).unwrap()).err().unwrap();
+        let error = parse_as_in(invalid, None, &culprit_portable_roster::builtin_subset(&[]).unwrap()).err().unwrap();
         assert_eq!(error.message, t!("engine.connstr.invalid_url"));
     }
 
     fn assert_property_credentials(input: &str, password: &str) {
-        let roster =
-            Roster::new([Engine::Mssql, Engine::Postgres, Engine::Yugabyte, Engine::Mysql, Engine::Sqlite]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[
+            engine_ids::MSSQL,
+            engine_ids::POSTGRES,
+            engine_ids::YUGABYTE,
+            engine_ids::MYSQL,
+            engine_ids::SQLITE,
+        ])
+        .unwrap();
         for picked in [
             None,
-            Some(Engine::Mssql),
-            Some(Engine::Postgres),
-            Some(Engine::Mysql),
-            Some(Engine::Sqlite),
-            Some(Engine::Yugabyte),
+            Some(engine_ids::MSSQL),
+            Some(engine_ids::POSTGRES),
+            Some(engine_ids::MYSQL),
+            Some(engine_ids::SQLITE),
+            Some(engine_ids::YUGABYTE),
         ] {
-            let spec = parse_as_in(input, picked, &roster).unwrap().0;
+            let spec = parse_as_in(input, picked.clone(), &roster).unwrap().0;
             assert_eq!(spec.password.as_ref().map(culprit_core::Secret::expose_secret), Some(password));
             let preview =
                 crate::connection::parse_connection_for_roster(input, picked, false, fixture_roster()).unwrap();
@@ -683,12 +691,12 @@ mod tests {
     fn property_values_preserve_quoted_names_and_both_native_separator_grammars() {
         let postgres =
             parse_fixture("host='db.example' user='app user' dbname='shop;scope password=public_name' password='credential_owned_42' ").unwrap();
-        assert_eq!(postgres.engine, Some(Engine::Postgres));
+        assert_eq!(postgres.engine, Some(engine_ids::POSTGRES));
         assert_eq!(postgres.host, "db.example");
         assert_eq!(postgres.user.as_deref(), Some("app user"));
         assert_eq!(postgres.database.as_deref(), Some("shop;scope password=public_name"));
         let ado = parse_fixture("Data Source='db.example,1433';Initial Catalog='shop;scope password=public_name';User ID='app user';Password='credential_owned_42';").unwrap();
-        assert_eq!(ado.engine, Some(Engine::Mssql));
+        assert_eq!(ado.engine, Some(engine_ids::MSSQL));
         assert_eq!(ado.host, "db.example");
         assert_eq!(ado.port, Some(1433));
         assert_eq!(ado.user.as_deref(), postgres.user.as_deref());
@@ -737,11 +745,11 @@ mod tests {
         ] {
             for picked in [
                 None,
-                Some(Engine::Mssql),
-                Some(Engine::Postgres),
-                Some(Engine::Mysql),
-                Some(Engine::Sqlite),
-                Some(Engine::Yugabyte),
+                Some(engine_ids::MSSQL),
+                Some(engine_ids::POSTGRES),
+                Some(engine_ids::MYSQL),
+                Some(engine_ids::SQLITE),
+                Some(engine_ids::YUGABYTE),
             ] {
                 let error =
                     crate::connection::parse_connection_for_roster(input, picked, false, fixture_roster()).unwrap_err();
@@ -756,8 +764,8 @@ mod tests {
     #[test]
     fn sqlite_files() {
         let s = parse_fixture("sqlite:///Users/me/app.db").unwrap();
-        assert_eq!((s.engine, s.database.as_deref()), (Some(Engine::Sqlite), Some("/Users/me/app.db")));
-        assert_eq!(parse_fixture("./data/app.sqlite3").unwrap().engine, Some(Engine::Sqlite));
+        assert_eq!((s.engine, s.database.as_deref()), (Some(engine_ids::SQLITE), Some("/Users/me/app.db")));
+        assert_eq!(parse_fixture("./data/app.sqlite3").unwrap().engine, Some(engine_ids::SQLITE));
         // DBeaver and DataGrip write the JDBC form.
         assert_eq!(parse_fixture("jdbc:sqlite:/data/app.db").unwrap().database.as_deref(), Some("/data/app.db"));
         // Any name, when the person says it's SQLite.
@@ -765,21 +773,24 @@ mod tests {
         assert_eq!(parse_fixture("~/shop.db").unwrap().database.as_deref(), Some("~/shop.db"));
         assert_eq!(describe(&parse_fixture("sqlite:app.db").unwrap()), "app.db");
         // A host that happens to end in .db is still a host when it has a port or a scheme.
-        assert_ne!(parse_fixture("postgres://reports.db:5432/x").unwrap().engine, Some(Engine::Sqlite));
+        assert_ne!(parse_fixture("postgres://reports.db:5432/x").unwrap().engine, Some(engine_ids::SQLITE));
     }
 
     #[test]
     fn server_properties_keep_credentials_out_of_file_paths_even_with_a_sqlite_pick() {
-        let roster = Roster::new([Engine::Mssql, Engine::Postgres]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL, engine_ids::POSTGRES]).unwrap();
         for extension in [".db", ".Db", ".db3", ".sqlite", ".sqlite3"] {
             let password = format!("credential_not_a_file{extension}");
             for (input, engine) in [
-                (format!("host=server.example port=5432 dbname=shop user=app password={password}"), Engine::Postgres),
-                (format!("Server=server.example;Database=shop;User ID=app;Password={password}"), Engine::Mssql),
+                (
+                    format!("host=server.example port=5432 dbname=shop user=app password={password}"),
+                    engine_ids::POSTGRES,
+                ),
+                (format!("Server=server.example;Database=shop;User ID=app;Password={password}"), engine_ids::MSSQL),
             ] {
-                for picked in [None, Some(Engine::Sqlite)] {
-                    let spec = parse_as_in(&input, picked, &roster).unwrap().0;
-                    assert_eq!(spec.engine, Some(engine));
+                for picked in [None, Some(engine_ids::SQLITE)] {
+                    let spec = parse_as_in(&input, picked.clone(), &roster).unwrap().0;
+                    assert_eq!(spec.engine, Some(engine.clone()));
                     assert_eq!(
                         spec.password.as_ref().map(culprit_core::Secret::expose_secret),
                         Some(password.as_str())
@@ -798,7 +809,7 @@ mod tests {
 
     #[test]
     fn malformed_server_syntax_never_falls_back_to_a_literal_database_file() {
-        let roster = Roster::new([Engine::Sqlite]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap();
         for input in [
             "postgres://app:credential_not_a_file@server.example:invalid/shop",
             "postgres://app:credential_not_a_file/not-encoded@server.example/shop",
@@ -811,7 +822,7 @@ mod tests {
         ] {
             for result in [
                 parse_as_in(input, None, &roster).map(|(spec, _)| spec),
-                parse_as_in(input, Some(Engine::Sqlite), &roster).map(|(spec, _)| spec),
+                parse_as_in(input, Some(engine_ids::SQLITE), &roster).map(|(spec, _)| spec),
                 parse_sqlite(input),
             ] {
                 let error = result.err().expect("connection refused");
@@ -826,7 +837,7 @@ mod tests {
             "\\\\server\\files\\user=tenant.db",
         ] {
             let spec = parse_fixture(path).unwrap();
-            assert_eq!(spec.engine, Some(Engine::Sqlite));
+            assert_eq!(spec.engine, Some(engine_ids::SQLITE));
             assert_eq!(spec.database.as_deref(), Some(path));
         }
         for path in
@@ -834,9 +845,9 @@ mod tests {
         {
             for input in [path.to_owned(), format!("file:{path}")] {
                 for spec in
-                    [parse_as_in(&input, Some(Engine::Sqlite), &roster).unwrap().0, parse_sqlite(&input).unwrap()]
+                    [parse_as_in(&input, Some(engine_ids::SQLITE), &roster).unwrap().0, parse_sqlite(&input).unwrap()]
                 {
-                    assert_eq!(spec.engine, Some(Engine::Sqlite));
+                    assert_eq!(spec.engine, Some(engine_ids::SQLITE));
                     assert_eq!(spec.database.as_deref(), Some(path));
                 }
             }
@@ -845,41 +856,49 @@ mod tests {
 
     #[test]
     fn the_engine_picked_settles_only_what_the_text_leaves_open() {
-        let roster = Roster::new([Engine::Postgres, Engine::Mysql, Engine::Sqlite]).unwrap();
+        let roster =
+            culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES, engine_ids::MYSQL, engine_ids::SQLITE])
+                .unwrap();
         // A bare host on a port no engine owns, and an ADO.NET string, which three engines' drivers read.
         assert_eq!(
-            parse_as_in("db.internal:6000/shop", Some(Engine::Postgres), &roster).unwrap().0.engine,
-            Some(Engine::Postgres)
+            parse_as_in("db.internal:6000/shop", Some(engine_ids::POSTGRES), &roster).unwrap().0.engine,
+            Some(engine_ids::POSTGRES)
         );
-        let mysql =
-            parse_as_in("Server=db.internal;Port=3306;Database=shop;Uid=app;Pwd=secret", Some(Engine::Mysql), &roster)
-                .unwrap()
-                .0;
-        assert_eq!(mysql.engine, Some(Engine::Mysql));
+        let mysql = parse_as_in(
+            "Server=db.internal;Port=3306;Database=shop;Uid=app;Pwd=secret",
+            Some(engine_ids::MYSQL),
+            &roster,
+        )
+        .unwrap()
+        .0;
+        assert_eq!(mysql.engine, Some(engine_ids::MYSQL));
         assert_eq!((mysql.user.as_deref(), mysql.database.as_deref()), (Some("app"), Some("shop")));
         // A guess from the port gives way to the pick.
         assert_eq!(
-            parse_as_in("db.internal:1433/shop", Some(Engine::Postgres), &roster).unwrap().0.engine,
-            Some(Engine::Postgres)
+            parse_as_in("db.internal:1433/shop", Some(engine_ids::POSTGRES), &roster).unwrap().0.engine,
+            Some(engine_ids::POSTGRES)
         );
         // What names its engine keeps it, whatever was picked.
         assert_eq!(
-            parse_as_in("postgres://app@h:5432/db", Some(Engine::Mssql), &roster).unwrap().0.engine,
-            Some(Engine::Postgres)
+            parse_as_in("postgres://app@h:5432/db", Some(engine_ids::MSSQL), &roster).unwrap().0.engine,
+            Some(engine_ids::POSTGRES)
         );
         assert_eq!(
-            parse_as_in("host=h dbname=app", Some(Engine::Mysql), &roster).unwrap().0.engine,
-            Some(Engine::Postgres)
+            parse_as_in("host=h dbname=app", Some(engine_ids::MYSQL), &roster).unwrap().0.engine,
+            Some(engine_ids::POSTGRES)
         );
-        assert_eq!(parse_as_in("~/shop.db", Some(Engine::Mssql), &roster).unwrap().0.engine, Some(Engine::Sqlite));
         assert_eq!(
-            parse_as_in("mysql://app@h/db", Some(Engine::Sqlite), &roster).unwrap().0.engine,
-            Some(Engine::Mysql)
+            parse_as_in("~/shop.db", Some(engine_ids::MSSQL), &roster).unwrap().0.engine,
+            Some(engine_ids::SQLITE)
+        );
+        assert_eq!(
+            parse_as_in("mysql://app@h/db", Some(engine_ids::SQLITE), &roster).unwrap().0.engine,
+            Some(engine_ids::MYSQL)
         );
         // Picked SQLite, any path is the file.
         for path in ["db/production", "/var/lib/app/data", "C:\\data\\app", "my data/app"] {
-            let s = parse_as_in(path, Some(Engine::Sqlite), &roster).unwrap().0;
-            assert_eq!((s.engine, s.database.as_deref()), (Some(Engine::Sqlite), Some(path)));
+            let s = parse_as_in(path, Some(engine_ids::SQLITE), &roster).unwrap().0;
+            assert_eq!((s.engine, s.database.as_deref()), (Some(engine_ids::SQLITE), Some(path)));
         }
         // Nothing picked: as before.
         assert_eq!(parse_as_in("db.internal:6000/shop", None, &roster).unwrap().0.engine, None);
@@ -888,7 +907,7 @@ mod tests {
     #[test]
     fn postgres_url() {
         let s = parse_fixture("postgres://app:p%40ss@db.example.com:6432/orders?sslmode=require").unwrap();
-        assert_eq!(s.engine, Some(Engine::Postgres));
+        assert_eq!(s.engine, Some(engine_ids::POSTGRES));
         assert_eq!(s.host, "db.example.com");
         assert_eq!(s.port, Some(6432));
         assert_eq!(s.user.as_deref(), Some("app"));
@@ -900,7 +919,7 @@ mod tests {
     #[test]
     fn ado_azure_with_entra() {
         let s = parse_fixture("Server=tcp:shop-staging.database.windows.net,1433;Initial Catalog=shop;Authentication=Active Directory Default;Encrypt=True").unwrap();
-        assert_eq!(s.engine, Some(Engine::Mssql));
+        assert_eq!(s.engine, Some(engine_ids::MSSQL));
         assert_eq!(s.host, "shop-staging.database.windows.net");
         assert_eq!(s.port, Some(1433));
         assert_eq!(s.database.as_deref(), Some("shop"));
@@ -912,7 +931,7 @@ mod tests {
     fn mssql_url_and_jdbc() {
         let s =
             parse_fixture("mssql://sa:secret@127.0.0.1:14333/shop?encrypt=false&trustServerCertificate=true").unwrap();
-        assert_eq!(s.engine, Some(Engine::Mssql));
+        assert_eq!(s.engine, Some(engine_ids::MSSQL));
         assert_eq!(s.flag("trustServerCertificate"), Some(true));
         assert_eq!(s.flag("encrypt"), Some(false));
         let j = parse_fixture("jdbc:sqlserver://host:1433;databaseName=app;encrypt=true").unwrap();
@@ -923,10 +942,10 @@ mod tests {
     #[test]
     fn libpq_and_bare() {
         let s = parse_fixture("host=localhost port=5432 dbname=app user=me sslmode=disable").unwrap();
-        assert_eq!(s.engine, Some(Engine::Postgres));
+        assert_eq!(s.engine, Some(engine_ids::POSTGRES));
         assert_eq!(s.database.as_deref(), Some("app"));
         let b = parse_fixture("myserver.database.windows.net/shop").unwrap();
-        assert_eq!(b.engine, Some(Engine::Mssql));
+        assert_eq!(b.engine, Some(engine_ids::MSSQL));
         assert_eq!(b.auth, AuthKind::Entra);
         assert!(parse_fixture("").is_err());
     }
@@ -940,10 +959,10 @@ mod tests {
     #[test]
     fn mysql_urls() {
         let s = parse_fixture("mysql://app:secret@db.example.com:3307/shop?ssl-mode=REQUIRED").unwrap();
-        assert_eq!(s.engine, Some(Engine::Mysql));
+        assert_eq!(s.engine, Some(engine_ids::MYSQL));
         assert_eq!(s.port, Some(3307));
         assert_eq!(s.database.as_deref(), Some("shop"));
-        assert_eq!(parse_fixture("db.example.com:3306/shop").unwrap().engine, Some(Engine::Mysql));
+        assert_eq!(parse_fixture("db.example.com:3306/shop").unwrap().engine, Some(engine_ids::MYSQL));
     }
 
     #[test]
@@ -951,7 +970,7 @@ mod tests {
         let spec = parse_fixture("mssql://reader@db.example/orders?encrypt=strict&trustServerCertificateCA=%2Ftmp%2Fcompany.pem&hostNameInCertificate=db.internal").unwrap();
         assert_eq!(spec.option("trustServerCertificateCA"), Some("/tmp/company.pem"));
         assert_eq!(spec.option("hostNameInCertificate"), Some("db.internal"));
-        let owner = fixture_roster().require(&spec.engine.unwrap()).unwrap();
+        let owner = fixture_roster().require(spec.engine.as_ref().unwrap()).unwrap();
         let security = culprit_core::ResolvedConnection::open(&spec, owner).unwrap().connection_security().unwrap();
         assert_eq!(security.settings.ca_certificate.as_deref(), Some("/tmp/company.pem"));
         assert_eq!(security.settings.certificate_hostname.as_deref(), Some("db.internal"));
@@ -976,22 +995,22 @@ mod tests {
 
     #[test]
     fn ysql_protocol_does_not_override_the_selected_native_provider() {
-        let roster = Roster::new([Engine::Yugabyte, Engine::Mysql]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[engine_ids::YUGABYTE, engine_ids::MYSQL]).unwrap();
         for url in ["yugabyte://app@db:5433/shop", "ysql://app@db:5433/shop", "jdbc:yugabytedb://db:5433/shop"] {
-            assert_eq!(parse_as_in(url, None, &roster).unwrap().0.engine, Some(Engine::Yugabyte));
+            assert_eq!(parse_as_in(url, None, &roster).unwrap().0.engine, Some(engine_ids::YUGABYTE));
         }
         for text in
             ["postgres://app@db:5433/shop", "postgresql://app@db/shop", "host=db port=5433 dbname=shop", "db:5433/shop"]
         {
             assert_eq!(
-                parse_as_in(text, Some(Engine::Yugabyte), &roster).unwrap().0.engine,
-                Some(Engine::Yugabyte),
+                parse_as_in(text, Some(engine_ids::YUGABYTE), &roster).unwrap().0.engine,
+                Some(engine_ids::YUGABYTE),
                 "{text}"
             );
         }
         assert_eq!(
-            parse_as_in("mysql://app@db/shop", Some(Engine::Yugabyte), &roster).unwrap().0.engine,
-            Some(Engine::Mysql)
+            parse_as_in("mysql://app@db/shop", Some(engine_ids::YUGABYTE), &roster).unwrap().0.engine,
+            Some(engine_ids::MYSQL)
         );
     }
 
@@ -1013,7 +1032,7 @@ mod credential_boundaries {
 
     #[test]
     fn sqlite_rejects_credentials_before_using_input_as_a_path() {
-        let roster = Roster::new([Engine::Sqlite]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap();
         for input in [
             "sqlite://reader:example-password@db.invalid/shop.db",
             "jdbc:sqlite://reader:example-password@db.invalid/shop.db",
@@ -1021,7 +1040,8 @@ mod credential_boundaries {
             "reader:example-password@db.invalid",
             "file:shop.db?P%77d=example-password",
         ] {
-            for result in [parse_sqlite(input), parse_as_in(input, Some(Engine::Sqlite), &roster).map(|(spec, _)| spec)]
+            for result in
+                [parse_sqlite(input), parse_as_in(input, Some(engine_ids::SQLITE), &roster).map(|(spec, _)| spec)]
             {
                 let error = result.err().expect("credentials must never become part of the database path");
                 assert_eq!(error.message, t!("engine.connstr.sqlite_path"));
@@ -1033,7 +1053,7 @@ mod credential_boundaries {
 
     #[test]
     fn ordinary_sqlite_paths_retain_their_original_spelling() {
-        let roster = Roster::new([Engine::Sqlite]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap();
         for (input, path) in [
             ("shop.db", "shop.db"),
             ("./data/shop.db", "./data/shop.db"),
@@ -1052,11 +1072,11 @@ mod credential_boundaries {
         ] {
             for result in [
                 parse_fixture(input),
-                parse_as_in(input, Some(Engine::Sqlite), &roster).map(|(spec, _)| spec),
+                parse_as_in(input, Some(engine_ids::SQLITE), &roster).map(|(spec, _)| spec),
                 parse_sqlite(input),
             ] {
                 let spec = result.unwrap();
-                assert_eq!(spec.engine, Some(Engine::Sqlite), "{input}");
+                assert_eq!(spec.engine, Some(engine_ids::SQLITE), "{input}");
                 assert_eq!(spec.database.as_deref(), Some(path), "{input}");
             }
         }
@@ -1075,7 +1095,7 @@ mod credential_boundaries {
 
     #[test]
     fn malformed_host_and_database_layouts_return_fixed_errors() {
-        let roster = Roster::new([Engine::Mssql, Engine::Postgres]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL, engine_ids::POSTGRES]).unwrap();
         for input in [
             "postgres://db.invalid/shop;password=example-password",
             "postgres://db.invalid;password=example-password/shop",
@@ -1087,7 +1107,7 @@ mod credential_boundaries {
             "db.invalid example-password",
         ] {
             let error =
-                parse_as_in(input, Some(Engine::Postgres), &roster).err().expect("unsupported layout must fail");
+                parse_as_in(input, Some(engine_ids::POSTGRES), &roster).err().expect("unsupported layout must fail");
             assert_eq!(error.message, t!("engine.connstr.invalid_url"));
         }
         let error = parse_fixture("db.invalid:example-password").err().expect("invalid port must fail");

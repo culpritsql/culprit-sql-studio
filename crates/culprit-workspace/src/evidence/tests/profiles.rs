@@ -67,7 +67,7 @@ fn config(provider: &str, options: serde_json::Value) -> EvidenceConfig {
 fn both_native_read_factories_resolve_only_independent_recovery_and_query_profiles() {
     let profiles = Arc::new(Profiles::default());
     let objects = Arc::new(Blobs::default());
-    let runtime = EvidenceRuntime::new(std::sync::Arc::new(culprit_core::builtin_roster()))
+    let runtime = EvidenceRuntime::new(std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
         .with_credentials(profiles.clone())
         .with_recovery_provider(Arc::new(Recovery { objects: objects.clone() }))
         .unwrap();

@@ -81,7 +81,7 @@ async fn shared_postgres_caller_labels_keep_distinct_native_receipts_and_idle_la
     let analysis = culprit_workspace::collected_resources::session_census(&capture).unwrap();
     let report = &analysis.report;
     assert_eq!((report.observed_sessions, report.observed_requests), (3, 2));
-    assert_eq!(report.context.target.engine(), culprit_core::Engine::Postgres);
+    assert_eq!(report.context.target.engine(), culprit_core::engine_ids::POSTGRES);
     assert!(report.limitations.contains(&culprit_core::t!("view.session_census.limit.client")));
     let mut references = std::collections::BTreeSet::new();
     for entry in &report.entries {
@@ -335,8 +335,9 @@ async fn idle_primary_connection_uses_original_receipts_without_becoming_request
             );
             let mut exported = original.as_ref().clone();
             let key = exported.key.clone();
-            exported
-                .redact_for_grammar(crate::fixture_admission::fixture_engine(culprit_core::Engine::Mssql).grammar());
+            exported.redact_for_grammar(
+                crate::fixture_admission::fixture_engine(culprit_core::engine_ids::MSSQL).grammar(),
+            );
             assert!(exported.is_valid());
             assert_eq!(exported.key, key);
             assert!(

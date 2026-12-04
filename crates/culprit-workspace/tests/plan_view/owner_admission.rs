@@ -1,9 +1,10 @@
+use culprit_core::engine_ids;
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use culprit_core::changes::{ChangeRequest, Period, PeriodData, PeriodStats, PlanPeriods, QueryPeriods};
 use culprit_core::{
-    Engine, Error, ExplainMode, LiveState, Plan, PlanKind, Provider, QueryProgress, Result, ResultSet, Roster,
+    EngineId, Error, ExplainMode, LiveState, Plan, PlanKind, Provider, QueryProgress, Result, ResultSet, Roster,
     ServerInfo, Snapshot, SnapshotOptions, TimelineSource, signals::DocdbMetrics, telemetry::NativeIdentity,
 };
 use culprit_workspace::{NewConnection, ProviderConstructionPolicy, ProviderRegistration, Workspace};
@@ -16,8 +17,8 @@ struct PlanSource {
 
 #[async_trait]
 impl Provider for PlanSource {
-    fn engine(&self) -> Engine {
-        self.first.engine
+    fn engine(&self) -> EngineId {
+        self.first.engine.clone()
     }
 
     async fn probe(&self) -> Result<ServerInfo> {
@@ -137,7 +138,7 @@ async fn postgres_wire_plans_keep_their_full_explain_and_progress_views() {
         let plan = postgres_wire_plan(depth);
         let scoped = workspace(
             dir.path(),
-            Roster::new([Engine::Postgres]).unwrap(),
+            culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap(),
             PlanSource { first: plan.clone(), second: None },
             "postgres://reader@sample.invalid/postgres",
         );
@@ -174,7 +175,7 @@ async fn postgres_workload_plans_survive_live_analysis_and_saved_snapshot_and_re
         let plan = postgres_wire_plan(depth);
         let full = workspace(
             dir.path(),
-            culprit_core::builtin_roster(),
+            culprit_portable_roster::builtin_roster(),
             PlanSource { first: plan.clone(), second: None },
             "postgres://reader@sample.invalid/postgres",
         );
@@ -186,7 +187,10 @@ async fn postgres_workload_plans_survive_live_analysis_and_saved_snapshot_and_re
             .unwrap();
         plan_at_depth(&report.snapshot, depth);
 
-        let postgres = Workspace::open_in(dir.path(), Arc::new(Roster::new([Engine::Postgres]).unwrap()));
+        let postgres = Workspace::open_in(
+            dir.path(),
+            Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap()),
+        );
         let snapshot_path = dir.path().join("snapshot.json");
         let report_path = dir.path().join("report.json");
         std::fs::write(&snapshot_path, serde_json::to_vec(&postgres_snapshot("sample", &plan)).unwrap()).unwrap();
@@ -223,7 +227,11 @@ fn saved_plan_json_nesting_error_does_not_depend_on_the_roster() {
     let snapshot = postgres_snapshot("sample", &plan);
     let path = dir.path().join("over-budget.json");
     std::fs::write(&path, serde_json::to_vec(&snapshot).unwrap()).unwrap();
-    let errors = [culprit_core::builtin_roster(), Roster::new([Engine::Sqlite]).unwrap()].map(|roster| {
+    let errors = [
+        culprit_portable_roster::builtin_roster(),
+        culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap(),
+    ]
+    .map(|roster| {
         let workspace = Workspace::open_in(dir.path(), Arc::new(roster));
         let (error, roster, native, profile) = observe_policy(|| workspace.analyze_file(&path).unwrap_err());
         assert_eq!((roster, native, profile), (0, 0, 0));
@@ -243,7 +251,7 @@ async fn query_store_distinguishes_a_missing_plan_pair_from_a_refused_pair() {
     let dir = tempfile::tempdir().unwrap();
     let full = workspace(
         dir.path(),
-        culprit_core::builtin_roster(),
+        culprit_portable_roster::builtin_roster(),
         PlanSource { first: first.clone(), second: Some(second.clone()) },
         input,
     );
@@ -257,10 +265,10 @@ async fn query_store_distinguishes_a_missing_plan_pair_from_a_refused_pair() {
         Some("customers: Index Seek (ix_customers_email) → Index Scan (ix_customers_email)")
     );
 
-    let root_only = || Roster::new([Engine::Mssql]).unwrap();
+    let root_only = || culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
     let dir = tempfile::tempdir().unwrap();
     let scoped = workspace(dir.path(), root_only(), PlanSource { first: first.clone(), second: Some(second) }, input);
-    let expected = culprit_core::Error::from(root_only().resolve(&Engine::Yugabyte).unwrap_err());
+    let expected = culprit_core::Error::from(root_only().resolve(&engine_ids::YUGABYTE).unwrap_err());
     let refused = scoped.changes("sample", &request).await.unwrap_err();
     assert_eq!(serde_json::to_value(refused).unwrap(), serde_json::to_value(expected).unwrap());
 

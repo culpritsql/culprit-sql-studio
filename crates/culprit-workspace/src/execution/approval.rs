@@ -5,7 +5,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+use base64::{EngineId as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use culprit_core::{Error, ErrorCode, Result, t};
 use ring::{
     hmac,
@@ -140,7 +140,8 @@ mod tests {
     #[test]
     fn expiry_replay_changed_text_and_changed_route_have_one_refusal() {
         let home = tempfile::tempdir().unwrap();
-        let workspace = crate::Workspace::open_in(home.path(), std::sync::Arc::new(culprit_core::builtin_roster()));
+        let workspace =
+            crate::Workspace::open_in(home.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
         workspace
             .add_connection_in(crate::NewConnection {
                 name: "orders".into(),

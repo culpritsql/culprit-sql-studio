@@ -5,8 +5,7 @@
 
 use culprit_checks::history_diff::diff_in;
 use culprit_core::{
-    Capability, ChangeEvent, ConstraintIssue, ConstraintKind, Engine, EngineAccess, ForeignKey, Report, Roster,
-    Setting, Snapshot,
+    Capability, ChangeEvent, ConstraintIssue, ConstraintKind, EngineAccess, ForeignKey, Report, Setting, Snapshot,
 };
 use culprit_workspace::history;
 
@@ -141,7 +140,7 @@ fn pair() -> (Snapshot, Snapshot) {
 #[test]
 fn every_change_between_two_scans_says_what_it_said() {
     let (before, after) = pair();
-    let roster = Roster::new([Engine::Postgres]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::POSTGRES]).unwrap();
     let access = EngineAccess::admitted(roster.require(&after.server.engine).unwrap());
     let mut out = vec![said(&diff_in(Some(&before), &after, Vec::new(), access))];
     // The first scan: the server started, and statistics dated since.
@@ -193,7 +192,7 @@ fn counters_that_started_over_say_what_they_said() {
     let mut reset = after.clone();
     let w = reset.workload.as_mut().unwrap();
     w.window_start = Some("2026-10-11T07:00:00Z".into());
-    let roster = Roster::new([Engine::Postgres]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::POSTGRES]).unwrap();
     let access = EngineAccess::admitted(roster.require(&after.server.engine).unwrap());
     let out = [
         said(&diff_in(Some(&before), &all, Vec::new(), access)),

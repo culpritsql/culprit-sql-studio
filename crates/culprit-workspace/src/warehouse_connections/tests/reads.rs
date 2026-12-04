@@ -163,7 +163,7 @@ async fn configured_with_secrets(
         after_configure: Mutex::new(None),
     });
     let configured = Arc::new(AtomicUsize::new(0));
-    let runtime = EvidenceRuntime::empty(std::sync::Arc::new(culprit_core::builtin_roster()))
+    let runtime = EvidenceRuntime::empty(std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
         .with_evidence_store_provider(Arc::new(WarehouseProvider {
             store: store.clone(),
             configured: configured.clone(),
@@ -171,7 +171,7 @@ async fn configured_with_secrets(
         .unwrap()
         .with_recovery_provider(Arc::new(RecoveryProvider(fixture.transport())))
         .unwrap();
-    let ws = Workspace::open_in(dir, std::sync::Arc::new(culprit_core::builtin_roster()))
+    let ws = Workspace::open_in(dir, std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
         .with_secrets(secrets)
         .with_warehouse_runtime(Arc::new(runtime));
     let saved = ws.add_warehouse_connection(input("archive")).unwrap();

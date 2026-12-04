@@ -1,4 +1,5 @@
 use super::fixture::Fixture;
+use culprit_core::engine_ids;
 use culprit_core::{SourceState, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
@@ -323,11 +324,11 @@ fn foreign_or_unknown_native_node_owner_dataset_or_counter_semantics_cannot_expo
         match change {
             "foreign" => {
                 let CollectionTarget::Shared(resource) = &mut source.target else { panic!() };
-                resource.engine = culprit_core::Engine::Postgres;
+                resource.engine = engine_ids::POSTGRES;
                 let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut source.partition else {
                     panic!()
                 };
-                member.engine = culprit_core::Engine::Postgres;
+                member.engine = engine_ids::POSTGRES;
             }
             "unknown" => source.partition = SourcePartition::InstanceLocal { member: None, epoch: None },
             "dataset" => {
@@ -439,8 +440,8 @@ async fn missing_pool_body_cannot_become_measured_cpu_but_independent_ring_histo
 }
 #[test]
 fn imported_cpu_original_conflicts_withdraw_interval_even_beyond_display_cap_and_sharing_withdraws_proof() {
-    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
-    let owner = roster.require(&culprit_core::Engine::Mssql).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
+    let owner = roster.require(&engine_ids::MSSQL).unwrap();
     let [a, b] = test_support::process_cpu_interval_originals(test_support::ProcessCpuIntervalCase::Exact);
     let mut snapshot: Box<culprit_core::Snapshot> =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
