@@ -1,0 +1,105 @@
+use super::*;
+use crate::authority::fixture::{LOCAL, local, point};
+use culprit_model::EngineId;
+use culprit_protocol::CollectionTarget;
+
+const VERSION: SqlServerVersion = SqlServerVersion { edition: 3, major: 16 };
+
+fn probe() -> ColumnstoreTargetProbe {
+    ColumnstoreTargetProbe {
+        target: ColumnstoreTarget {
+            schema: SqlIdent::new("sales").unwrap(),
+            table: MssqlObjectIdentity { database_id: 7, object_id: 12, created_without_offset: LOCAL.into() },
+            table_modified_without_offset: LOCAL.into(),
+            index_id: 4,
+            partition_number: Some(2),
+        },
+        observed_at: point(2),
+        index_type: 5,
+        can_view_definition: Some(true),
+        partition_present: true,
+        layout_available: true,
+        memory_optimized: false,
+    }
+}
+
+fn row() -> ColumnstoreRowgroup {
+    ColumnstoreRowgroup {
+        database_id: 7,
+        object_id: 12,
+        index_id: 4,
+        partition_number: 2,
+        row_group_id: 0,
+        index_type: 5,
+        observed_at: point(3),
+        delta_store_hobt_id: None,
+        state: 3,
+        total_rows: Some(Counter::new(0)),
+        deleted_rows: None,
+        size_bytes: None,
+    }
+}
+
+#[test]
+fn catalog_owner_and_selected_metadata_must_match_exactly() {
+    assert!(!available(VERSION, ReadRoute::Scan));
+    assert!(!available(VERSION, ReadRoute::OptInScan));
+    assert!(available(VERSION, ReadRoute::Selected));
+
+    let (owner, _) = local();
+    let original = probe();
+    let verified = &original.target;
+    assert!(ColumnstoreWitness::bind(VERSION, owner.clone(), 7, verified, original.clone()).is_ok());
+    assert!(ColumnstoreWitness::bind(VERSION, owner.clone(), 8, verified, original.clone()).is_err());
+    let mut renamed = original.clone();
+    renamed.target.schema = SqlIdent::new("archive").unwrap();
+    assert!(ColumnstoreWitness::bind(VERSION, owner.clone(), 7, verified, renamed).is_err());
+    let mut old = original.clone();
+    old.target.table_modified_without_offset = "2026-10-01T11:00:00.001".into();
+    assert!(ColumnstoreWitness::bind(VERSION, owner.clone(), 7, verified, old).is_err());
+    let mut foreign = owner;
+    let CollectionTarget::Database(database) = &mut foreign.target else { unreachable!() };
+    database.engine = EngineId::from_static("test-engine");
+    assert!(ColumnstoreWitness::bind(VERSION, foreign, 7, verified, original.clone()).is_err());
+}
+
+#[test]
+fn exact_partition_and_clocks_are_checked_on_all_rows_including_lookahead() {
+    let (owner, _) = local();
+    let probe = probe();
+    let witness = ColumnstoreWitness::bind(VERSION, owner, 7, &probe.target, probe.clone()).unwrap();
+    let a = row();
+    let b = ColumnstoreRowgroup { row_group_id: 1, ..row() };
+    let rows = [a.clone(), b.clone()];
+    let retained = witness.retained_prefix(&rows, 1).unwrap();
+    assert_eq!(retained[0].total_rows, Some(Counter::new(0)));
+    assert_eq!(retained[0].deleted_rows, None);
+    assert_eq!(retained.len(), 1);
+    for changed in [
+        ColumnstoreRowgroup { partition_number: 3, ..b.clone() },
+        ColumnstoreRowgroup { object_id: 10, ..b.clone() },
+        ColumnstoreRowgroup { index_id: 8, ..b.clone() },
+        ColumnstoreRowgroup { observed_at: point(1), ..b.clone() },
+        ColumnstoreRowgroup { observed_at: point(6), ..b },
+        a.clone(),
+    ] {
+        assert!(witness.retained_prefix(&[a.clone(), changed], 1).is_err());
+    }
+}
+
+#[test]
+fn final_target_and_database_recheck_cannot_cross_the_read_clock() {
+    let (owner, _) = local();
+    let probe = probe();
+    let witness = ColumnstoreWitness::bind(VERSION, owner.clone(), 7, &probe.target, probe.clone()).unwrap();
+    let after = NativeReadContext { observed_until: point(8).to_string(), ..owner };
+    let new_probe = ColumnstoreTargetProbe { observed_at: point(7), ..probe };
+    assert!(witness.recheck(&new_probe, &after, VERSION).is_ok());
+    let past = ColumnstoreTargetProbe { observed_at: point(4), ..new_probe.clone() };
+    let future = ColumnstoreTargetProbe { observed_at: point(9), ..new_probe.clone() };
+    for bad in [past, future] {
+        assert!(witness.recheck(&bad, &after, VERSION).is_err());
+    }
+    let different_index_kind = ColumnstoreTargetProbe { index_type: 6, ..new_probe };
+    assert!(witness.recheck(&different_index_kind, &after, VERSION).is_err());
+}

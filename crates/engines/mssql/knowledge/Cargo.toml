@@ -8,3 +8,10 @@ publish.workspace = true
 
 [lib]
 doctest = false
+
+[dependencies]
+culprit-model.workspace = true
+culprit-protocol.workspace = true
+culprit-mssql-portable = { path = "../portable", default-features = false }
+serde.workspace = true
+ts-rs.workspace = true
