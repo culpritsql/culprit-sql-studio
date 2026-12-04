@@ -232,7 +232,11 @@ pub(super) fn unquote_ident(raw: &str) -> String {
 /// Delegates to [`culprit_core::Profile::table_dialect`] so ordinary PostgreSQL tables require `CONCURRENTLY` while
 /// TimescaleDB-managed hypertables and chunks (and non-PostgreSQL engines) do not.
 pub(super) fn supports_concurrent_index(profile: &Profile, table: Option<&TableStat>) -> bool {
-    profile.table_dialect(table.and_then(|t| t.kind.as_deref())).drop_index("", "t", "i").contains("CONCURRENTLY")
+    let dialect = match table {
+        Some(table) => crate::indexes::IndexTable::from_catalog(table).dialect(profile),
+        None => profile.table_dialect(None),
+    };
+    dialect.drop_index("", "t", "i").contains("CONCURRENTLY")
 }
 
 pub(super) fn find_table<'a>(snapshot: &'a Snapshot, raw: &str) -> Option<&'a TableStat> {

@@ -2,8 +2,8 @@
 //! read in full over and over. Every engine where the statistics exist.
 
 use culprit_core::{
-    Capability, Category, CheckInfo, Confidence, Finding, Fix, IndexStat, Metric, QueryStat, Severity, Snapshot,
-    SubjectKind, Unit, format,
+    Capability, Category, CheckInfo, Confidence, Finding, Fix, IndexStat, QueryStat, Severity, Snapshot, SubjectKind,
+    Unit, format,
 };
 
 use crate::indexes::{backs_foreign_key, measured_writes, same_keys, scan_groups_in, too_new};
@@ -22,17 +22,35 @@ pub use scan_heavy::*;
 /// The checks this area registers (`crate::all()` runs every area's), in the order their findings tie.
 pub(crate) const CHECKS: &[&dyn Check] = &[&OverlappingIndexCheck, &OverIndexedCheck, &ScanHeavyCheck];
 
-/// Reversible first step: SQL Server disables, MySQL makes invisible, MariaDB ignores (10.6+), Postgres can only drop
-/// (keep the definition). An index that is already disabled, hidden or invalid is ready to drop.
-pub(crate) fn hide_index_sql_in(snapshot: &Snapshot, i: &IndexStat, access: culprit_core::EngineAccess) -> String {
-    hide_index_sql_for(snapshot, i, access.profile())
+/// The operation selected by the admitted table dialect. Keep the role independent of the SQL's spelling.
+pub(crate) struct IndexCleanup {
+    pub sql: String,
+    pub role: culprit_core::FixActionKind,
 }
 
-fn hide_index_sql_for(snapshot: &Snapshot, i: &IndexStat, profile: &culprit_core::Profile) -> String {
+pub(crate) fn shared_cleanup_role<'a>(
+    actions: impl IntoIterator<Item = &'a IndexCleanup>,
+) -> Option<culprit_core::FixActionKind> {
+    let mut actions = actions.into_iter();
+    let role = actions.next()?.role;
+    actions.all(|action| action.role == role).then_some(role)
+}
+
+/// Reversible first step: disable, hide or ignore where available, otherwise drop (keep the definition).
+/// An index that is already disabled, hidden or invalid is ready to drop.
+pub(crate) fn cleanup_sql(snapshot: &Snapshot, i: &IndexStat, access: culprit_core::EngineAccess) -> IndexCleanup {
+    let profile = access.profile();
     if !i.is_disabled
         && let Some(sql) = profile.hide_index(profile.server_policy(&snapshot.server), &i.schema, &i.table, &i.name)
     {
-        return sql;
+        return IndexCleanup { sql, role: culprit_core::FixActionKind::AlterIndex };
     }
-    drop_index_for_snapshot_in(snapshot, &i.schema, &i.table, &i.name, profile)
+    IndexCleanup {
+        sql: drop_index_for_snapshot_in(snapshot, &i.schema, &i.table, &i.name, profile),
+        role: culprit_core::FixActionKind::DropIndex,
+    }
+}
+
+pub(crate) fn hide_index_sql_in(snapshot: &Snapshot, i: &IndexStat, access: culprit_core::EngineAccess) -> String {
+    cleanup_sql(snapshot, i, access).sql
 }

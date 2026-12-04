@@ -1,20 +1,24 @@
 //! The `scan-heavy` check: Large tables that queries read in full many times a day, from the table scan counters.
 
 use super::*;
+use crate::checks::indexes::diagnosis::{
+    IndexCase, IndexDecision, IndexMetric, index_diagnosis, legacy_finding, set_label,
+};
+use crate::checks::indexes::{
+    IndexWriteCost,
+    diagnosis::share_words,
+    wording::{BetweenScans, CounterPeriod, counter_rate_basis},
+};
 use crate::evidence::Requirement as Evidence;
 use crate::support::{check_monitoring_query, check_queries_touching};
+use culprit_check_kit::Tense;
+use culprit_check_kit::{Applicability, CheckDecl, Decision, ScoreBasis, Words};
 use culprit_core::t;
 use culprit_plans::insights::PlanInput;
 
 pub fn scan_heavy_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
-    CheckInfo {
-        id: "scan-heavy".into(),
-        title: t!("check.scan_heavy.info.title"),
-        category: Category::Indexes,
-        engines: engines.where_supported(|s| s.scan_heavy),
-        requires: vec![Capability::TableStats],
-        description: t!("check.scan_heavy.info.description"),
-    }
+    let culprit_core::CheckEngines::Admitted(roster) = engines;
+    declaration().info(roster.engines(), t!("check.scan_heavy.info.title"), t!("check.scan_heavy.info.description"))
 }
 
 check!(
@@ -105,7 +109,10 @@ fn on_purpose(whole: &[&QueryStat]) -> Option<String> {
 
 /// A large table read in full over and over, and what its finding concludes.
 pub struct ScanHeavy<'s> {
-    access: culprit_core::EngineAccess,
+    period: CounterPeriod,
+    between_scans: BetweenScans,
+    write_cost: Option<IndexWriteCost>,
+    generic_plans: bool,
     table: &'s culprit_core::TableStat,
     /// Full reads, and rows read without an index, since the counters started, over these days.
     full_reads: f64,
@@ -217,7 +224,10 @@ fn scan_heavy_tables<'s>(
             None => Severity::Low,
         };
         out.push(ScanHeavy {
-            access,
+            period: CounterPeriod::from_snapshot(snapshot, access),
+            between_scans: BetweenScans::for_snapshot(snapshot),
+            write_cost: IndexWriteCost::from_snapshot(snapshot, access, &t.schema, &t.name),
+            generic_plans: access.profile().plans_may_be_generic(),
             table: t,
             full_reads: scans_total,
             rows_read: read_total,
@@ -238,17 +248,87 @@ fn scan_heavy_tables<'s>(
     out
 }
 
-fn scan_heavy_finding(snapshot: &Snapshot, s: ScanHeavy<'_>) -> Finding {
+fn declaration() -> CheckDecl {
+    let mut declaration =
+        CheckDecl::new(culprit_model::CheckId::parse("scan-heavy").expect("literal check id"), Category::Indexes);
+    declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().scan_heavy);
+    declaration.capabilities = &[Capability::TableStats];
+    declaration.requires =
+        &[culprit_check_kit::evidence::Requirement::Observed(crate::checks::indexes::diagnosis::has_table_scans)];
+    declaration.refine_role = Some(culprit_core::FindingRole::ScanHeavy);
+    declaration.explains_elapsed_time = Some(culprit_core::ElapsedTimeExplanation::Direct);
+    declaration
+}
+
+index_diagnosis!(
+    ScanHeavyDiagnosis,
+    ScanHeavy,
+    declaration,
+    scan_heavy_tables,
+    scan_heavy_finding_decision,
+    word_scan_heavy,
+    plans
+);
+
+fn scan_heavy_finding(snapshot: &Snapshot, case: ScanHeavy<'_>) -> Finding {
+    legacy_finding(&declaration(), scan_heavy_finding_decision(snapshot, case), word_scan_heavy)
+}
+
+fn scan_heavy_finding_decision<'s>(_snapshot: &'s Snapshot, s: ScanHeavy<'s>) -> Decision<IndexCase<ScanHeavy<'s>>> {
     let t = s.table;
     let table_name = t.qualified();
     let (scans, rows_read) = (s.full_reads / s.days, s.rows_read / s.days);
-    let mut f = finding("scan-heavy", &table_name, Category::Indexes, subject(SubjectKind::Table, &table_name));
-    f.facts.refine_role = Some(culprit_core::FindingRole::ScanHeavy);
-    f.facts.focuses_plan_view = true;
-    f.facts.workload_dependency = Some(culprit_core::WorkloadDependency::CurrentStatements);
-    let how_often = how_many_in(snapshot, s.full_reads, s.days, culprit_core::key!("common.noun.time"), s.access);
+    let mut decision = IndexDecision::new(&table_name, subject(SubjectKind::Table, &table_name));
+    decision.facts.focuses_plan_view = true;
+    decision.facts.workload_dependency = Some(culprit_core::WorkloadDependency::CurrentStatements);
+    decision.severity = s.severity;
+    decision.confidence = s.confidence;
+    decision.evidence.impact.score = ScoreBasis::Explicit(s.score);
+    if let Some(impact) = &s.impact {
+        decision.set_query_impact(impact);
+    }
+    decision.rate_basis = counter_rate_basis(s.measured, s.days);
+    decision.tense = if s.stopped { Tense::Historical } else { Tense::Current };
+    decision.evidence.queries = query_refs(&s.proven.iter().chain(&s.unplanned).copied().take(5).collect::<Vec<_>>());
+    if s.measured {
+        decision.metrics.push(IndexMetric::said(
+            culprit_core::key!("check.scan_heavy.metric.full_reads_per_day"),
+            scans,
+            Unit::Count,
+        ));
+        decision.metrics.push(IndexMetric::said(
+            culprit_core::key!("check.scan_heavy.metric.rows_read_per_day"),
+            rows_read,
+            Unit::Rows,
+        ));
+    } else {
+        decision.metrics.push(IndexMetric::said(
+            culprit_core::key!("check.scan_heavy.metric.full_reads"),
+            s.full_reads,
+            Unit::Count,
+        ));
+        decision.metrics.push(IndexMetric::said(
+            culprit_core::key!("check.scan_heavy.metric.rows_read"),
+            s.rows_read,
+            Unit::Rows,
+        ));
+    }
+    if let Some(rows) = t.rows {
+        decision.metrics.push(IndexMetric::said(culprit_core::key!("common.metric.rows_in_table"), rows, Unit::Rows));
+    }
+    decision.facts.advice.disposition = culprit_core::AdviceDisposition::GatherRuntimeEvidence;
+    decision.facts.advice.running_totals_explained = true;
+    decision.finish(s)
+}
+
+fn word_scan_heavy(s: &ScanHeavy<'_>) -> Words {
+    let t = s.table;
+    let table_name = t.qualified();
+    let rows_read = s.rows_read / s.days;
+    let mut words = Words::default();
+    let how_often = s.period.how_many(s.full_reads, s.days, culprit_core::key!("common.noun.time"), s.measured);
     let tense = if s.stopped { "past" } else { "present" };
-    f.title = if s.measured {
+    words.title = if s.measured {
         t!(
             "check.scan_heavy.title.per_day",
             table = &t.name,
@@ -271,7 +351,7 @@ fn scan_heavy_finding(snapshot: &Snapshot, s: ScanHeavy<'_>) -> Finding {
             table = &table_name,
             rows = format::count(t.rows.unwrap_or(0.0)),
             how_many = &how_often,
-            since = since_phrase_in(snapshot, s.access),
+            since = s.period.say(),
             rows_read = format::count(rows_read)
         )
     } else {
@@ -316,52 +396,27 @@ fn scan_heavy_finding(snapshot: &Snapshot, s: ScanHeavy<'_>) -> Finding {
     } else {
         summary.push(t!("check.scan_heavy.summary.unnamed"));
     }
-    f.summary = summary.join(" ");
-    match &s.impact {
-        Some(i) => apply_query_impact(&mut f, i),
-        None => {
-            f.impact.score = s.score;
-            f.impact.set_label(if s.measured {
+    words.summary = summary.join(" ");
+    if let Some(impact) = &s.impact {
+        share_words(&mut words, impact);
+    } else {
+        set_label(
+            &mut words,
+            if s.measured {
                 t!("check.scan_heavy.impact.rows_per_day", rows = format::count(rows_read))
             } else {
                 t!("check.scan_heavy.impact.rows", rows = format::count(s.rows_read))
-            });
-        }
+            },
+        );
     }
-    f.severity = s.severity;
-    f.confidence = s.confidence;
-    f.queries = query_refs(&s.proven.iter().chain(&s.unplanned).copied().take(5).collect::<Vec<_>>());
-    if s.measured {
-        f.metrics.push(Metric::said(
-            culprit_core::key!("check.scan_heavy.metric.full_reads_per_day"),
-            scans,
-            Unit::Count,
-        ));
-        f.metrics.push(Metric::said(
-            culprit_core::key!("check.scan_heavy.metric.rows_read_per_day"),
-            rows_read,
-            Unit::Rows,
-        ));
-    } else {
-        f.metrics.push(Metric::said(
-            culprit_core::key!("check.scan_heavy.metric.full_reads"),
-            s.full_reads,
-            Unit::Count,
-        ));
-        f.metrics.push(Metric::said(culprit_core::key!("check.scan_heavy.metric.rows_read"), s.rows_read, Unit::Rows));
-    }
-    if let Some(rows) = t.rows {
-        f.metrics.push(Metric::said(culprit_core::key!("common.metric.rows_in_table"), rows, Unit::Rows));
-    }
-    let generic = if s.access.profile().plans_may_be_generic() { "yes" } else { "no" };
-    let explain = if f.queries.is_empty() {
+    let generic = if s.generic_plans { "yes" } else { "no" };
+    let has_queries = !(s.proven.is_empty() && s.unplanned.is_empty());
+    let explain = if !has_queries {
         t!("check.scan_heavy.fix.unlisted", generic = generic)
     } else {
         t!("check.scan_heavy.fix.listed", generic = generic)
     };
-    f.facts.advice.disposition = culprit_core::AdviceDisposition::GatherRuntimeEvidence;
-    f.facts.advice.running_totals_explained = true;
-    f.fix = Some(Fix {
+    words.fix = Some(Fix {
         summary: [
             explain,
             t!("check.scan_heavy.fix.measure", share = format::percent(culprit_core::plan::INDEX_KEEPS_AT_MOST)),
@@ -369,17 +424,11 @@ fn scan_heavy_finding(snapshot: &Snapshot, s: ScanHeavy<'_>) -> Finding {
         .join(" "),
         sql: None,
         // No SQL creates an index here: the cost line names the one the reader would add.
-        cost: crate::indexes::write_cost_of_in(
-            snapshot,
-            s.access,
-            &t.schema,
-            &t.name,
-            &t!("check.scan_heavy.fix_cost_index"),
-        ),
+        cost: s.write_cost.as_ref().map(|cost| cost.word(&t!("check.scan_heavy.fix_cost_index"))),
     });
     // The counters keep totals since they started, so a day moves a rate over weeks by a hair: what shows the
     // change is what they grow by between two scans.
-    f.verify = vec![match t.index_scans {
+    words.verify = vec![match t.index_scans {
         Some(n) => t!(
             "check.scan_heavy.verify.counters_with_index_scans",
             table = &t.name,
@@ -388,18 +437,16 @@ fn scan_heavy_finding(snapshot: &Snapshot, s: ScanHeavy<'_>) -> Finding {
         ),
         None => t!("check.scan_heavy.verify.counters", table = &t.name, full_reads = format::count(s.full_reads)),
     }];
-    if !f.queries.is_empty() {
-        let n = f.queries.len();
-        let verify = crate::queries::what_changed_between_scans(
-            snapshot,
-            &t!("check.scan_heavy.verify.queries", n = n),
-            &t!("check.scan_heavy.verify.cheaper", n = n),
-        )
-        .unwrap_or_else(|| t!("check.scan_heavy.verify.rescan", n = n));
-        f.verify.push(t!("check.scan_heavy.verify.either_fix", verify = verify));
+    if has_queries {
+        let n = (s.proven.len() + s.unplanned.len()).min(5);
+        let verify = s
+            .between_scans
+            .verify(&t!("check.scan_heavy.verify.queries", n = n), &t!("check.scan_heavy.verify.cheaper", n = n))
+            .unwrap_or_else(|| t!("check.scan_heavy.verify.rescan", n = n));
+        words.verify.push(t!("check.scan_heavy.verify.either_fix", verify = verify));
     }
-    f.caveats.push(t!("check.scan_heavy.caveat.counters"));
-    f
+    words.caveats.push(t!("check.scan_heavy.caveat.counters"));
+    words
 }
 
 #[cfg(test)]

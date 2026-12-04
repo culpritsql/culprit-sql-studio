@@ -1,19 +1,18 @@
 //! The `over-indexed` check: Tables with many secondary indexes that are written a lot: every insert updates each index.
 
 use super::*;
+use crate::checks::indexes::diagnosis::{
+    IndexCase, IndexDecision, IndexMetric, index_diagnosis, legacy_finding, set_label,
+};
+use crate::checks::indexes::wording::{CounterPeriod, counter_rate_basis};
 use crate::evidence::Requirement as Evidence;
+use culprit_check_kit::{Applicability, CheckDecl, Decision, ScoreBasis, Words};
 use culprit_core::engines::IndexWriteAccounting;
 use culprit_core::t;
 
 pub fn over_indexed_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
-    CheckInfo {
-        id: "over-indexed".into(),
-        title: t!("check.over_indexed.info.title"),
-        category: Category::Indexes,
-        engines: engines.where_supported(|s| s.over_indexed),
-        requires: vec![Capability::TableStats],
-        description: t!("check.over_indexed.info.description"),
-    }
+    let culprit_core::CheckEngines::Admitted(roster) = engines;
+    declaration().info(roster.engines(), t!("check.over_indexed.info.title"), t!("check.over_indexed.info.description"))
 }
 
 check!(
@@ -80,7 +79,8 @@ fn index_writes_for(
 
 /// A write-heavy table with many secondary indexes, and what its finding concludes.
 pub struct OverIndexed<'s> {
-    access: culprit_core::EngineAccess,
+    period: CounterPeriod,
+    cleanup: Vec<IndexCleanup>,
     table: &'s culprit_core::TableStat,
     /// Its secondary indexes that writes maintain.
     secondary: usize,
@@ -138,7 +138,8 @@ fn over_indexed_tables(snapshot: &Snapshot, engine: culprit_core::EngineAccess) 
             .collect();
         let severity = if idle.is_empty() { Severity::Low } else { Severity::Medium };
         out.push(OverIndexed {
-            access: engine,
+            period: CounterPeriod::from_snapshot(snapshot, engine),
+            cleanup: idle.iter().map(|index| cleanup_sql(snapshot, index, engine)).collect(),
             table: t,
             secondary: secondary.len(),
             writes: w,
@@ -153,28 +154,94 @@ fn over_indexed_tables(snapshot: &Snapshot, engine: culprit_core::EngineAccess) 
     out
 }
 
-fn over_indexed_finding(snapshot: &Snapshot, o: OverIndexed<'_>) -> Finding {
+fn declaration() -> CheckDecl {
+    let mut declaration =
+        CheckDecl::new(culprit_model::CheckId::parse("over-indexed").expect("literal check id"), Category::Indexes);
+    declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().over_indexed);
+    declaration.capabilities = &[Capability::TableStats];
+    declaration.requires = &[
+        culprit_check_kit::evidence::Requirement::Observed(crate::checks::indexes::diagnosis::has_index_catalog),
+        culprit_check_kit::evidence::Requirement::Observed(crate::checks::indexes::diagnosis::has_table_writes),
+    ];
+    declaration.refine_role = Some(culprit_core::FindingRole::OverIndexed);
+    declaration
+}
+
+index_diagnosis!(
+    OverIndexedDiagnosis,
+    OverIndexed,
+    declaration,
+    over_indexed_tables,
+    over_indexed_finding_decision,
+    word_over_indexed,
+    admitted
+);
+
+fn over_indexed_finding(snapshot: &Snapshot, case: OverIndexed<'_>) -> Finding {
+    legacy_finding(&declaration(), over_indexed_finding_decision(snapshot, case), word_over_indexed)
+}
+
+fn over_indexed_finding_decision<'s>(
+    _snapshot: &'s Snapshot,
+    o: OverIndexed<'s>,
+) -> Decision<IndexCase<OverIndexed<'s>>> {
+    let t = o.table;
+    let w = &o.writes;
+    let (total, days) = (w.total, w.days);
+    let writes = total / days;
+    let table_name = t.qualified();
+    let mut decision = IndexDecision::new(&table_name, subject(SubjectKind::Table, &table_name));
+    decision.severity = o.severity;
+    decision.confidence = o.confidence;
+    decision.evidence.impact.score = ScoreBasis::Explicit(o.score);
+    decision.rate_basis = counter_rate_basis(o.measured, days);
+    decision.metrics.push(IndexMetric::said(
+        culprit_core::key!("check.over_indexed.metric.secondary"),
+        o.secondary as f64,
+        Unit::Count,
+    ));
+    decision.metrics.push(match (w.statements, o.measured) {
+        (true, true) => {
+            IndexMetric::said(culprit_core::key!("check.over_indexed.metric.statements_per_day"), writes, Unit::Count)
+        }
+        (false, true) => {
+            IndexMetric::said(culprit_core::key!("check.over_indexed.metric.rows_per_day"), writes, Unit::Count)
+        }
+        (true, false) => {
+            IndexMetric::said(culprit_core::key!("check.over_indexed.metric.statements"), total, Unit::Count)
+        }
+        (false, false) => IndexMetric::said(culprit_core::key!("check.over_indexed.metric.rows"), total, Unit::Count),
+    });
+    decision.metrics.push(IndexMetric::said(
+        culprit_core::key!("check.over_indexed.metric.idle"),
+        o.idle.len() as f64,
+        Unit::Count,
+    ));
+    decision.facts.fix_kind = shared_cleanup_role(&o.cleanup);
+    decision.finish(o)
+}
+
+fn word_over_indexed(o: &OverIndexed<'_>) -> Words {
     let t = o.table;
     let w = &o.writes;
     let (total, days) = (w.total, w.days);
     let writes = total / days;
     let count = o.secondary.to_string();
     let table_name = t.qualified();
-    let mut f = finding("over-indexed", &table_name, Category::Indexes, subject(SubjectKind::Table, &table_name));
-    f.facts.refine_role = Some(culprit_core::FindingRole::OverIndexed);
-    f.title = t!(
+    let mut words = Words::default();
+    words.title = t!(
         "check.over_indexed.title",
         table = &t.name,
         count = &count,
-        how_many = how_many_in(snapshot, total, days, w.unit(), o.access)
+        how_many = o.period.how_many(total, days, w.unit(), o.measured)
     );
-    let index_writes = |noun: &str| how_many_in(snapshot, total * o.secondary as f64, days, noun, o.access);
+    let index_writes = |noun: &str| o.period.how_many(total * o.secondary as f64, days, noun, o.measured);
     let upkeep = match o.upkeep {
         IndexWriteAccounting::Statements => t!(
             "check.over_indexed.summary.upkeep_statements",
             table = &table_name,
             count = &count,
-            how_many = how_many_in(snapshot, total, days, w.unit(), o.access)
+            how_many = o.period.how_many(total, days, w.unit(), o.measured)
         ),
         IndexWriteAccounting::NonHotRows => t!(
             "check.over_indexed.summary.upkeep_entries",
@@ -198,39 +265,21 @@ fn over_indexed_finding(snapshot: &Snapshot, o: OverIndexed<'_>) -> Finding {
             indexes = format::list(&many.iter().map(|i| i.name.clone()).collect::<Vec<_>>())
         ),
     };
-    f.summary = [upkeep, start].join(" ");
-    f.severity = o.severity;
-    f.impact.score = o.score;
-    f.impact.set_label(match (w.statements, o.measured) {
-        (true, true) => {
-            t!("check.over_indexed.impact.statements_per_day", count = &count, writes = format::count(writes))
-        }
-        (false, true) => t!("check.over_indexed.impact.rows_per_day", count = &count, writes = format::count(writes)),
-        (true, false) => t!("check.over_indexed.impact.statements", count = &count, writes = format::count(total)),
-        (false, false) => t!("check.over_indexed.impact.rows", count = &count, writes = format::count(total)),
-    });
-    f.confidence = o.confidence;
-    f.metrics.push(Metric::said(
-        culprit_core::key!("check.over_indexed.metric.secondary"),
-        o.secondary as f64,
-        Unit::Count,
-    ));
-    f.metrics.push(match (w.statements, o.measured) {
-        (true, true) => {
-            Metric::said(culprit_core::key!("check.over_indexed.metric.statements_per_day"), writes, Unit::Count)
-        }
-        (false, true) => {
-            Metric::said(culprit_core::key!("check.over_indexed.metric.rows_per_day"), writes, Unit::Count)
-        }
-        (true, false) => Metric::said(culprit_core::key!("check.over_indexed.metric.statements"), total, Unit::Count),
-        (false, false) => Metric::said(culprit_core::key!("check.over_indexed.metric.rows"), total, Unit::Count),
-    });
-    f.metrics.push(Metric::said(
-        culprit_core::key!("check.over_indexed.metric.idle"),
-        o.idle.len() as f64,
-        Unit::Count,
-    ));
-    f.fix = Some(Fix {
+    words.summary = [upkeep, start].join(" ");
+    set_label(
+        &mut words,
+        match (w.statements, o.measured) {
+            (true, true) => {
+                t!("check.over_indexed.impact.statements_per_day", count = &count, writes = format::count(writes))
+            }
+            (false, true) => {
+                t!("check.over_indexed.impact.rows_per_day", count = &count, writes = format::count(writes))
+            }
+            (true, false) => t!("check.over_indexed.impact.statements", count = &count, writes = format::count(total)),
+            (false, false) => t!("check.over_indexed.impact.rows", count = &count, writes = format::count(total)),
+        },
+    );
+    words.fix = Some(Fix {
         summary: if o.idle.is_empty() {
             t!("check.over_indexed.fix.review")
         } else if o.idle.iter().all(|i| i.is_disabled) {
@@ -238,10 +287,10 @@ fn over_indexed_finding(snapshot: &Snapshot, o: OverIndexed<'_>) -> Finding {
         } else {
             t!("check.over_indexed.fix.hide")
         },
-        sql: (!o.idle.is_empty())
-            .then(|| o.idle.iter().map(|i| hide_index_sql_in(snapshot, i, o.access)).collect::<Vec<_>>().join("\n")),
+        sql: (!o.cleanup.is_empty())
+            .then(|| o.cleanup.iter().map(|action| action.sql.as_str()).collect::<Vec<_>>().join("\n")),
         cost: None,
     });
-    f.verify = vec![t!("check.over_indexed.verify", table = &t.name)];
-    f
+    words.verify = vec![t!("check.over_indexed.verify", table = &t.name)];
+    words
 }

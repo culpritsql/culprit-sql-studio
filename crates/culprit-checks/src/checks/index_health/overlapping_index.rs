@@ -1,18 +1,21 @@
 //! The `overlapping-index` check: Two indexes that lead with the same column where one is barely read and the other holds all its key columns: queries that use the first can seek the second and filter the rest there.
 
 use super::*;
+use crate::checks::indexes::diagnosis::{
+    IndexCase, IndexDecision, IndexMetric, index_diagnosis, legacy_finding, set_label,
+};
+use crate::checks::indexes::wording::CounterPeriod;
 use crate::evidence::Requirement as Evidence;
+use culprit_check_kit::{Applicability, CheckDecl, Decision, ScoreBasis, Words};
 use culprit_core::t;
 
 pub fn overlapping_index_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
-    CheckInfo {
-        id: "overlapping-index".into(),
-        title: t!("check.overlapping_index.info.title"),
-        category: Category::Indexes,
-        engines: engines.where_supported(|s| s.index_usage_or_filtered),
-        requires: vec![Capability::IndexUsage],
-        description: t!("check.overlapping_index.info.description"),
-    }
+    let culprit_core::CheckEngines::Admitted(roster) = engines;
+    declaration().info(
+        roster.engines(),
+        t!("check.overlapping_index.info.title"),
+        t!("check.overlapping_index.info.description"),
+    )
 }
 
 check!(
@@ -101,7 +104,8 @@ fn overlapping_pairs_with<'s>(
 /// An index barely read next to a better-used one that leads with the same column ([`overlapping_pairs`]), and what its
 /// finding concludes.
 pub struct OverlappingIndex<'s> {
-    engine: culprit_core::EngineAccess,
+    period: CounterPeriod,
+    cleanup: IndexCleanup,
     /// The index barely read.
     index: &'s IndexStat,
     /// The index that leads with the same column and holds all its keys.
@@ -125,7 +129,8 @@ fn overlapping_indexes(snapshot: &Snapshot, engine: culprit_core::EngineAccess) 
             let size = index.size_bytes.unwrap_or(0.0);
             let severity = Severity::Low;
             OverlappingIndex {
-                engine,
+                period: CounterPeriod::from_snapshot(snapshot, engine),
+                cleanup: cleanup_sql(snapshot, index, engine),
                 index,
                 wider,
                 lead: index.key_names()[0],
@@ -141,17 +146,89 @@ fn overlapping_indexes(snapshot: &Snapshot, engine: culprit_core::EngineAccess) 
         .collect()
 }
 
-fn overlapping_index_finding(snapshot: &Snapshot, o: OverlappingIndex<'_>) -> Finding {
+fn declaration() -> CheckDecl {
+    let mut declaration = CheckDecl::new(
+        culprit_model::CheckId::parse("overlapping-index").expect("literal check id"),
+        Category::Indexes,
+    );
+    declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().index_usage_or_filtered);
+    declaration.capabilities = &[Capability::IndexUsage];
+    declaration.requires = &[
+        culprit_check_kit::evidence::Requirement::Observed(crate::checks::indexes::diagnosis::has_index_catalog),
+        culprit_check_kit::evidence::Requirement::Observed(crate::checks::indexes::diagnosis::has_index_history),
+    ];
+    declaration
+}
+
+index_diagnosis!(
+    OverlappingIndexDiagnosis,
+    OverlappingIndex,
+    declaration,
+    overlapping_indexes,
+    overlapping_index_finding_decision,
+    word_overlapping,
+    admitted
+);
+
+fn overlapping_index_finding(snapshot: &Snapshot, case: OverlappingIndex<'_>) -> Finding {
+    legacy_finding(&declaration(), overlapping_index_finding_decision(snapshot, case), word_overlapping)
+}
+
+fn overlapping_index_finding_decision<'s>(
+    _snapshot: &'s Snapshot,
+    o: OverlappingIndex<'s>,
+) -> Decision<IndexCase<OverlappingIndex<'s>>> {
     let (a, b) = (o.index, o.wider);
     let table_name = format!("{}.{}", a.schema, a.table);
-    let mut f = finding(
-        "overlapping-index",
+    let mut decision = IndexDecision::new(
         &format!("{}.{}", table_name, a.name),
-        Category::Indexes,
         subject(SubjectKind::Index, format!("{}.{}", table_name, a.name)),
     );
-    f.title = t!("check.overlapping_index.title", index = &a.name, wider = &b.name, lead = o.lead);
-    f.summary = [
+    decision.severity = o.severity;
+    decision.confidence = o.confidence;
+    decision.evidence.impact.score = ScoreBasis::Explicit(o.score);
+    decision.metrics.push(IndexMetric::unkeyed(
+        culprit_core::message!("common.metric.reads_of", index = &a.name),
+        o.reads,
+        Unit::Count,
+    ));
+    decision.metrics.push(IndexMetric::unkeyed(
+        culprit_core::message!("common.metric.reads_of", index = &b.name),
+        o.wider_reads,
+        Unit::Count,
+    ));
+    decision.metrics.push(IndexMetric::said(culprit_core::key!("common.metric.size"), o.size, Unit::Bytes));
+    decision.facts.table = Some(table_name.clone());
+    decision.facts.catalog_refs = vec![
+        culprit_core::CatalogObjectRef::Index {
+            schema: a.schema.clone(),
+            table: a.table.clone(),
+            index: a.name.clone(),
+        },
+        culprit_core::CatalogObjectRef::Index {
+            schema: b.schema.clone(),
+            table: b.table.clone(),
+            index: b.name.clone(),
+        },
+        culprit_core::CatalogObjectRef::Table { schema: a.schema.clone(), table: a.table.clone() },
+    ];
+    if let Some(fk) = o.foreign_key {
+        decision.facts.catalog_refs.push(culprit_core::CatalogObjectRef::ForeignKey {
+            schema: fk.schema.clone(),
+            table: fk.table.clone(),
+            name: fk.name.clone(),
+        });
+    }
+    decision.facts.fix_kind = Some(o.cleanup.role);
+    decision.finish(o)
+}
+
+fn word_overlapping(o: &OverlappingIndex<'_>) -> Words {
+    let (a, b) = (o.index, o.wider);
+    let table_name = format!("{}.{}", a.schema, a.table);
+    let mut words = Words::default();
+    words.title = t!("check.overlapping_index.title", index = &a.name, wider = &b.name, lead = o.lead);
+    words.summary = [
         t!(
             "check.overlapping_index.summary.keys",
             index = &a.name,
@@ -166,7 +243,7 @@ fn overlapping_index_finding(snapshot: &Snapshot, o: OverlappingIndex<'_>) -> Fi
             index = &a.name,
             n = o.reads,
             reads = format::count(o.reads),
-            since = since_phrase_in(snapshot, o.engine),
+            since = o.period.say(),
             wider = &b.name,
             wider_n = o.wider_reads,
             wider_reads = format::count(o.wider_reads)
@@ -174,47 +251,22 @@ fn overlapping_index_finding(snapshot: &Snapshot, o: OverlappingIndex<'_>) -> Fi
         t!("check.overlapping_index.summary.seek", lead = o.lead, table = &table_name),
     ]
     .join(" ");
-    f.severity = o.severity;
-    f.impact.score = o.score;
-    f.impact.set_label(t!("check.overlapping_index.impact", size = format::bytes(o.size)));
-    f.confidence = o.confidence;
-    f.metrics.push(Metric::new(t!("common.metric.reads_of", index = &a.name), o.reads, Unit::Count));
-    f.metrics.push(Metric::new(t!("common.metric.reads_of", index = &b.name), o.wider_reads, Unit::Count));
-    f.metrics.push(Metric::said(culprit_core::key!("common.metric.size"), o.size, Unit::Bytes));
-    f.fix = Some(Fix {
+    set_label(&mut words, t!("check.overlapping_index.impact", size = format::bytes(o.size)));
+    words.fix = Some(Fix {
         summary: t!("check.overlapping_index.fix", index = &a.name, wider = &b.name),
-        sql: Some(hide_index_sql_in(snapshot, a, o.engine)),
+        sql: Some(o.cleanup.sql.clone()),
         cost: Some(t!("check.overlapping_index.fix_cost", size = format::bytes(o.size))),
     });
-    f.verify = vec![t!(
+    words.verify = vec![t!(
         "check.overlapping_index.verify",
         index = &a.name,
         table = &a.table,
         wider = &b.name,
         reads = format::count(o.reads)
     )];
-    f.facts.table = Some(table_name.clone());
-    f.facts.catalog_refs = vec![
-        culprit_core::CatalogObjectRef::Index {
-            schema: a.schema.clone(),
-            table: a.table.clone(),
-            index: a.name.clone(),
-        },
-        culprit_core::CatalogObjectRef::Index {
-            schema: b.schema.clone(),
-            table: b.table.clone(),
-            index: b.name.clone(),
-        },
-        culprit_core::CatalogObjectRef::Table { schema: a.schema.clone(), table: a.table.clone() },
-    ];
-    f.caveats.push(t!("check.overlapping_index.caveat.covers", index = &a.name, wider = &b.name));
+    words.caveats.push(t!("check.overlapping_index.caveat.covers", index = &a.name, wider = &b.name));
     if let Some(fk) = o.foreign_key {
-        f.facts.catalog_refs.push(culprit_core::CatalogObjectRef::ForeignKey {
-            schema: fk.schema.clone(),
-            table: fk.table.clone(),
-            name: fk.name.clone(),
-        });
-        f.caveats.push(t!("check.overlapping_index.caveat.foreign_key", index = &a.name, foreign_key = &fk.name));
+        words.caveats.push(t!("check.overlapping_index.caveat.foreign_key", index = &a.name, foreign_key = &fk.name));
     }
-    f
+    words
 }

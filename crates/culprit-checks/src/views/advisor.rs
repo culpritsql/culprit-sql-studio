@@ -12,7 +12,7 @@ use culprit_core::{
 use crate::indexes::{asking_queries, backs_foreign_key, is_unused_in, same_keys, writes_per_day};
 use crate::support::*;
 
-use crate::indexes::MAX_INCLUDE;
+use crate::indexes::{IndexCatalogRows, MAX_INCLUDE};
 
 /// An index the engine builds for itself (`culprit_plans::insights::engine_built_indexes`), with the statements whose
 /// plans build it.
@@ -89,6 +89,7 @@ fn same_table(a_schema: &str, a_table: &str, b_schema: &str, b_table: &str) -> b
 struct AdvisorScope<'a> {
     report: &'a Report,
     snapshot: &'a Snapshot,
+    catalog: IndexCatalogRows<'a>,
     ids: HashSet<&'a str>,
     profile: &'a Profile,
     engine: EngineAccess,
@@ -97,7 +98,14 @@ struct AdvisorScope<'a> {
 impl<'a> AdvisorScope<'a> {
     fn new(report: &'a Report, profile: &'a Profile, engine: EngineAccess) -> Self {
         let ids = report.findings.iter().map(|f| f.id.as_str()).collect();
-        Self { report, snapshot: &report.snapshot, ids, profile, engine }
+        Self {
+            report,
+            snapshot: &report.snapshot,
+            catalog: IndexCatalogRows::from_snapshot(&report.snapshot),
+            ids,
+            profile,
+            engine,
+        }
     }
 
     fn since(&self) -> String {
@@ -106,6 +114,15 @@ impl<'a> AdvisorScope<'a> {
 
     fn counted(&self, total: f64, days: f64, noun: &str) -> String {
         how_many_in(self.snapshot, total, days, noun, self.engine)
+    }
+
+    fn create_index(&self, schema: &str, table: &str, keys: &[String]) -> Option<String> {
+        let online = if supports_online_index_in(self.snapshot, self.profile) {
+            culprit_core::Online::Yes
+        } else {
+            culprit_core::Online::No
+        };
+        self.catalog.target(schema, table).create_index(self.profile, online, keys, &[], None)
     }
 
     fn write_cost(&self, schema: &str, table: &str) -> Option<String> {
@@ -338,7 +355,7 @@ fn collect_optimizer_candidates(
             db_time_share: share,
             lookups: Some(lookups),
             estimated_improvement: Some(c.impact_pct / 100.0),
-            table_rows: s.table(&c.schema, &c.table).and_then(|t| t.rows),
+            table_rows: scope.catalog.rows(&c.schema, &c.table),
             writes_per_day: writes_per_day(s, &c.schema, &c.table),
             write_cost: cost,
             verify,
@@ -401,7 +418,7 @@ fn collect_plan_scan_candidates(
             .replace("  ", " "),
             sql: match disabled {
                 Some(i) => crate::indexes::widen_fix_in(s, scope.engine, i, &[]).sql,
-                None => create_index_sql_in(s, &g.schema, &g.table, &g.keys, &[], scope.profile),
+                None => scope.create_index(&g.schema, &g.table, &g.keys),
             },
             filter: disabled.and_then(|i| i.filter.clone()),
             widens: disabled.map(|i| i.name.clone()),
@@ -410,7 +427,7 @@ fn collect_plan_scan_candidates(
             db_time_share: share,
             lookups: None,
             estimated_improvement: None,
-            table_rows: s.table(&g.schema, &g.table).and_then(|t| t.rows),
+            table_rows: scope.catalog.rows(&g.schema, &g.table),
             writes_per_day: writes_per_day(s, &g.schema, &g.table),
             write_cost: scope.write_cost(&g.schema, &g.table),
             verify: vec![
@@ -467,7 +484,7 @@ fn collect_engine_built_candidates(
             include: Vec::new(),
             source: CandidateSource::EngineBuilt,
             reason: reason.join(" "),
-            sql: create_index_sql_in(s, &g.schema, &g.table, &g.keys, &[], scope.profile),
+            sql: scope.create_index(&g.schema, &g.table, &g.keys),
             filter: None,
             widens: None,
             queries: g.queries.iter().map(|q| advice_query(s, q)).collect(),
@@ -475,7 +492,7 @@ fn collect_engine_built_candidates(
             db_time_share: share,
             lookups: None,
             estimated_improvement: None,
-            table_rows: s.table(&g.schema, &g.table).and_then(|t| t.rows),
+            table_rows: scope.catalog.rows(&g.schema, &g.table),
             writes_per_day: writes_per_day(s, &g.schema, &g.table),
             write_cost: scope.write_cost(&g.schema, &g.table),
             verify: vec![
@@ -495,7 +512,7 @@ fn collect_foreign_key_candidates(
 ) {
     let s = scope.snapshot;
     for fk in crate::indexes::enforced_foreign_keys(s) {
-        let rows = s.table(&fk.schema, &fk.table).and_then(|t| t.rows).unwrap_or(0.0);
+        let rows = scope.catalog.rows(&fk.schema, &fk.table).unwrap_or(0.0);
         if rows < crate::indexes::FK_OWN_FINDING_ROWS {
             continue;
         }
@@ -584,7 +601,7 @@ fn collect_foreign_key_candidates(
             .chain(crate::indexes::parent_never_deletes_in(s, fk, scope.engine))
             .collect::<Vec<_>>()
             .join(" "),
-            sql: create_index_sql_in(s, &fk.schema, &fk.table, &fk.columns, &[], scope.profile),
+            sql: scope.create_index(&fk.schema, &fk.table, &fk.columns),
             filter: None,
             widens: None,
             queries: through_key.iter().take(5).map(|q| advice_query(s, q)).collect(),

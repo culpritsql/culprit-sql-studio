@@ -1,19 +1,20 @@
 //! The `unindexed-fk` check: Foreign key columns with no index starting with them, which makes deletes on the parent and joins from the child slow.
 
+use super::wording::{BetweenScans, CounterPeriod};
 use super::*;
+use crate::checks::indexes::diagnosis::share_words;
+use crate::checks::indexes::diagnosis::{
+    IndexCase, IndexDecision, IndexMetric, index_diagnosis, legacy_finding, set_label,
+};
 use crate::evidence::Requirement as Evidence;
+use culprit_check_kit::Wording;
+use culprit_check_kit::{Applicability, CheckDecl, Decision, ScoreBasis, Words};
 use culprit_core::{ForeignKey, t};
 use culprit_plans::insights::PlanInput;
 
 pub fn unindexed_fk_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
-    CheckInfo {
-        id: "unindexed-fk".into(),
-        title: t!("check.unindexed_fk.info.title"),
-        category: Category::Indexes,
-        engines: engines.where_supported(|s| s.btree_duplicate_or_fk),
-        requires: vec![Capability::TableStats],
-        description: t!("check.unindexed_fk.info.description"),
-    }
+    let culprit_core::CheckEngines::Admitted(roster) = engines;
+    declaration().info(roster.engines(), t!("check.unindexed_fk.info.title"), t!("check.unindexed_fk.info.description"))
 }
 
 check!(
@@ -71,12 +72,53 @@ fn unindexed_fk_cases<'s>(
     out
 }
 
+fn declaration() -> CheckDecl {
+    let mut declaration =
+        CheckDecl::new(culprit_model::CheckId::parse("unindexed-fk").expect("literal check id"), Category::Indexes);
+    declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().btree_duplicate_or_fk);
+    declaration.capabilities = &[Capability::TableStats];
+    declaration.requires = &[
+        culprit_check_kit::evidence::Requirement::Observed(crate::checks::indexes::diagnosis::has_index_catalog),
+        culprit_check_kit::evidence::Requirement::Observed(crate::checks::indexes::diagnosis::has_foreign_keys),
+    ];
+    declaration.refine_role = Some(culprit_core::FindingRole::UnindexedForeignKey);
+    declaration.explains_elapsed_time = Some(culprit_core::ElapsedTimeExplanation::Direct);
+    declaration
+}
+
+index_diagnosis!(
+    UnindexedFkDiagnosis,
+    UnindexedFk,
+    declaration,
+    unindexed_fk_cases,
+    unindexed_fk_finding_decision,
+    word_fk,
+    plans_ddl
+);
+
 fn unindexed_fk_finding(snapshot: &Snapshot, case: UnindexedFk<'_>) -> Finding {
+    legacy_finding(&declaration(), unindexed_fk_finding_decision(snapshot, case), |case| word_fk(case, None))
+}
+
+fn unindexed_fk_finding_decision<'s>(
+    _snapshot: &'s Snapshot,
+    case: UnindexedFk<'s>,
+) -> Decision<IndexCase<UnindexedFk<'s>>> {
+    match &case {
+        UnindexedFk::Key(key) => unindexed_key_decision(key),
+        UnindexedFk::Pattern(pattern) => pattern_decision(pattern),
+        UnindexedFk::TypeMismatch(mismatch) => type_mismatch_finding_decision(mismatch),
+        UnindexedFk::UuidText(uuid) => uuid_text_finding_decision(uuid),
+    }
+    .finish(case)
+}
+
+fn word_fk(case: &UnindexedFk<'_>, wording: Option<&Wording<'_>>) -> Words {
     match case {
-        UnindexedFk::Key(k) => unindexed_key_finding(snapshot, k),
-        UnindexedFk::Pattern(p) => pattern_finding(snapshot, p),
-        UnindexedFk::TypeMismatch(m) => type_mismatch_finding(m),
-        UnindexedFk::UuidText(u) => uuid_text_finding(u),
+        UnindexedFk::Key(key) => word_key(key, wording),
+        UnindexedFk::Pattern(pattern) => word_pattern(pattern, wording),
+        UnindexedFk::TypeMismatch(mismatch) => word_type_mismatch(mismatch),
+        UnindexedFk::UuidText(uuid) => word_uuid_text(uuid),
     }
 }
 
@@ -439,13 +481,13 @@ fn fk_type_mismatches(snapshot: &Snapshot, engine: culprit_core::EngineAccess) -
     out
 }
 
-fn type_mismatch_finding(m: TypeMismatch<'_>) -> Finding {
+fn type_mismatch_finding_decision(m: &TypeMismatch<'_>) -> IndexDecision {
     let (fk, c_col, p_col) = (m.fk, m.child, m.parent);
     let child = format!("{}.{}", fk.schema, fk.table);
     let parent = format!("{}.{}", fk.ref_schema, fk.ref_table);
     let id_key = format!("type-mismatch:{child}({})", c_col.name);
-    let mut f = finding("unindexed-fk", &id_key, Category::Indexes, subject(SubjectKind::Table, &child));
-    f.facts.catalog_refs = vec![
+    let mut decision = IndexDecision::new(&id_key, subject(SubjectKind::Table, &child));
+    decision.facts.catalog_refs = vec![
         culprit_core::CatalogObjectRef::Table { schema: fk.schema.clone(), table: fk.table.clone() },
         culprit_core::CatalogObjectRef::ForeignKey {
             schema: fk.schema.clone(),
@@ -464,7 +506,27 @@ fn type_mismatch_finding(m: TypeMismatch<'_>) -> Finding {
             column: p_col.name.clone(),
         },
     ];
-    f.title = t!(
+    decision.confidence = Confidence::High;
+    decision.metrics.push(IndexMetric::said_text(
+        culprit_core::key!("check.unindexed_fk.metric.child_column"),
+        format!("{}.{} ({})", fk.table, c_col.name, c_col.data_type),
+    ));
+    decision.metrics.push(IndexMetric::said_text(
+        culprit_core::key!("check.unindexed_fk.metric.parent_column"),
+        format!("{}.{} ({})", fk.ref_table, p_col.name, p_col.data_type),
+    ));
+    decision
+        .metrics
+        .push(IndexMetric::said_text(culprit_core::key!("check.unindexed_fk.metric.foreign_key"), fk.name.clone()));
+    decision
+}
+
+fn word_type_mismatch(m: &TypeMismatch<'_>) -> Words {
+    let (fk, c_col, p_col) = (m.fk, m.child, m.parent);
+    let child = format!("{}.{}", fk.schema, fk.table);
+    let parent = format!("{}.{}", fk.ref_schema, fk.ref_table);
+    let mut words = Words::default();
+    words.title = t!(
         "check.unindexed_fk.title.type_mismatch",
         table = &fk.table,
         column = &c_col.name,
@@ -474,7 +536,7 @@ fn type_mismatch_finding(m: TypeMismatch<'_>) -> Finding {
         parent_type = &p_col.data_type,
         foreign_key = &fk.name
     );
-    f.summary = [
+    words.summary = [
         t!(
             "check.unindexed_fk.summary.type_mismatch",
             foreign_key = &fk.name,
@@ -488,24 +550,11 @@ fn type_mismatch_finding(m: TypeMismatch<'_>) -> Finding {
         t!("check.unindexed_fk.summary.type_mismatch_cost"),
     ]
     .join(" ");
-    f.severity = Severity::Low;
-    f.impact.score = base_score(Severity::Low);
-    f.impact.set_label(t!(
-        "check.unindexed_fk.impact.type_mismatch",
-        column_type = &c_col.data_type,
-        parent_type = &p_col.data_type
-    ));
-    f.confidence = Confidence::High;
-    f.metrics.push(Metric::said_text(
-        culprit_core::key!("check.unindexed_fk.metric.child_column"),
-        format!("{}.{} ({})", fk.table, c_col.name, c_col.data_type),
-    ));
-    f.metrics.push(Metric::said_text(
-        culprit_core::key!("check.unindexed_fk.metric.parent_column"),
-        format!("{}.{} ({})", fk.ref_table, p_col.name, p_col.data_type),
-    ));
-    f.metrics.push(Metric::said_text(culprit_core::key!("check.unindexed_fk.metric.foreign_key"), fk.name.clone()));
-    f.fix = Some(Fix {
+    set_label(
+        &mut words,
+        t!("check.unindexed_fk.impact.type_mismatch", column_type = &c_col.data_type, parent_type = &p_col.data_type),
+    );
+    words.fix = Some(Fix {
         summary: t!(
             "check.unindexed_fk.fix.type_mismatch",
             child = &child,
@@ -516,14 +565,14 @@ fn type_mismatch_finding(m: TypeMismatch<'_>) -> Finding {
         sql: None,
         cost: Some(t!("check.unindexed_fk.fix_cost.type_mismatch")),
     });
-    f.verify = vec![t!(
+    words.verify = vec![t!(
         "check.unindexed_fk.verify.type_mismatch",
         table = &fk.table,
         column = &c_col.name,
         parent_table = &fk.ref_table,
         parent_column = &p_col.name
     )];
-    f
+    words
 }
 
 /// An indexed or foreign-key column of a large table that stores UUIDs as text.
@@ -577,13 +626,13 @@ fn uuid_text_indexed_columns(snapshot: &Snapshot, engine: culprit_core::EngineAc
     out
 }
 
-fn uuid_text_finding(u: UuidText<'_>) -> Finding {
+fn uuid_text_finding_decision(u: &UuidText<'_>) -> IndexDecision {
     let (table, col, rows) = (u.table, u.column, u.rows);
     let native_type = u.native.data_type;
     let qual = table.qualified();
     let id_key = format!("uuid-text:{qual}({})", col.name);
-    let mut f = finding("unindexed-fk", &id_key, Category::Indexes, subject(SubjectKind::Table, &qual));
-    f.facts.catalog_refs = vec![
+    let mut decision = IndexDecision::new(&id_key, subject(SubjectKind::Table, &qual));
+    decision.facts.catalog_refs = vec![
         culprit_core::CatalogObjectRef::Table { schema: table.schema.clone(), table: table.name.clone() },
         culprit_core::CatalogObjectRef::Column {
             schema: col.schema.clone(),
@@ -591,12 +640,29 @@ fn uuid_text_finding(u: UuidText<'_>) -> Finding {
             column: col.name.clone(),
         },
     ];
-    f.actionability = culprit_core::Actionability::OptionalImprovement;
-    f.severity = Severity::Low;
-    f.impact.score = base_score(Severity::Low);
-    f.impact.set_label(t!("check.unindexed_fk.impact.uuid_text", column_type = &col.data_type, native = native_type));
-    f.confidence = Confidence::High;
-    f.title = t!(
+    decision.confidence = Confidence::High;
+    decision.metrics.push(IndexMetric::said(culprit_core::key!("common.metric.rows_in_table"), rows, Unit::Rows));
+    decision.metrics.push(IndexMetric::said_text(
+        culprit_core::key!("check.unindexed_fk.metric.column"),
+        format!("{}.{} ({})", table.name, col.name, col.data_type),
+    ));
+    decision.metrics.push(IndexMetric::said_text(
+        culprit_core::key!("check.unindexed_fk.metric.recommended_type"),
+        native_type.to_string(),
+    ));
+    decision
+}
+
+fn word_uuid_text(u: &UuidText<'_>) -> Words {
+    let (table, col, rows) = (u.table, u.column, u.rows);
+    let native_type = u.native.data_type;
+    let qual = table.qualified();
+    let mut words = Words::default();
+    set_label(
+        &mut words,
+        t!("check.unindexed_fk.impact.uuid_text", column_type = &col.data_type, native = native_type),
+    );
+    words.title = t!(
         "check.unindexed_fk.title.uuid_text",
         table = &table.name,
         column = &col.name,
@@ -604,7 +670,7 @@ fn uuid_text_finding(u: UuidText<'_>) -> Finding {
         native = native_type,
         rows = format::count(rows)
     );
-    f.summary = [
+    words.summary = [
         t!(
             "check.unindexed_fk.summary.uuid_text",
             table = &qual,
@@ -615,16 +681,7 @@ fn uuid_text_finding(u: UuidText<'_>) -> Finding {
         t!("check.unindexed_fk.summary.uuid_text_cost", engine = u.native.cost_context),
     ]
     .join(" ");
-    f.metrics.push(Metric::said(culprit_core::key!("common.metric.rows_in_table"), rows, Unit::Rows));
-    f.metrics.push(Metric::said_text(
-        culprit_core::key!("check.unindexed_fk.metric.column"),
-        format!("{}.{} ({})", table.name, col.name, col.data_type),
-    ));
-    f.metrics.push(Metric::said_text(
-        culprit_core::key!("check.unindexed_fk.metric.recommended_type"),
-        native_type.to_string(),
-    ));
-    f.fix = Some(Fix {
+    words.fix = Some(Fix {
         summary: t!(
             "check.unindexed_fk.fix.uuid_text",
             table = &qual,
@@ -635,8 +692,9 @@ fn uuid_text_finding(u: UuidText<'_>) -> Finding {
         sql: None,
         cost: Some(t!("check.unindexed_fk.fix_cost.uuid_text")),
     });
-    f.verify = vec![t!("check.unindexed_fk.verify.uuid_text", table = &qual, column = &col.name, native = native_type)];
-    f
+    words.verify =
+        vec![t!("check.unindexed_fk.verify.uuid_text", table = &qual, column = &col.name, native = native_type)];
+    words
 }
 
 fn is_uuid_text_column(col: &culprit_core::ColumnInfo) -> bool {
@@ -657,7 +715,11 @@ fn is_uuid_text_column(col: &culprit_core::ColumnInfo) -> bool {
 
 /// A foreign key no index serves, on a table large enough for a finding of its own, and what its finding concludes.
 pub struct UnindexedKey<'s> {
-    engine: culprit_core::EngineAccess,
+    period: CounterPeriod,
+    between_scans: BetweenScans,
+    create_index: NewIndexAdvice<'s>,
+    profile: &'static culprit_core::Profile,
+    deletes_per_day: bool,
     fk: &'s ForeignKey,
     rows: f64,
     /// The parent's deletes, each a full read of this table, where they come to an amount ([`FK_MEDIUM_PARENT_DELETES_A_DAY`]
@@ -741,7 +803,11 @@ fn unindexed_key<'s>(
     // otherwise the ones that name the key with no captured plan to say otherwise, as evidence of the relation in use.
     let listed = if slowed.is_empty() { touching } else { slowed.clone() };
     UnindexedKey {
-        engine,
+        period: CounterPeriod::from_snapshot(snapshot, engine),
+        between_scans: BetweenScans::for_snapshot(snapshot),
+        create_index: NewIndexAdvice::for_catalog(snapshot, engine, &fk.schema, &fk.table, false),
+        profile,
+        deletes_per_day: counter_days(snapshot).is_some_and(|days| counters_measure_a_day_in(snapshot, days, profile)),
         fk,
         rows,
         deletes: parent_deletes.filter(|_| measured).zip(counter_days(snapshot)),
@@ -759,19 +825,13 @@ fn unindexed_key<'s>(
     }
 }
 
-fn unindexed_key_finding(snapshot: &Snapshot, k: UnindexedKey<'_>) -> Finding {
+fn unindexed_key_decision(k: &UnindexedKey<'_>) -> IndexDecision {
     let fk = k.fk;
     let child = format!("{}.{}", fk.schema, fk.table);
-    let parent = format!("{}.{}", fk.ref_schema, fk.ref_table);
-    let cols = format::list(&fk.columns);
-    let mut f = finding(
-        "unindexed-fk",
-        &format!("{child}({})", fk.columns.join(",")),
-        Category::Indexes,
-        subject(SubjectKind::Table, &child),
-    );
-    f.facts.index_keys = fk.columns.clone();
-    f.facts.catalog_refs = vec![
+    let mut decision =
+        IndexDecision::new(&format!("{child}({})", fk.columns.join(",")), subject(SubjectKind::Table, &child));
+    decision.facts.index_keys = fk.columns.clone();
+    decision.facts.catalog_refs = vec![
         culprit_core::CatalogObjectRef::Table { schema: fk.schema.clone(), table: fk.table.clone() },
         culprit_core::CatalogObjectRef::ForeignKey {
             schema: fk.schema.clone(),
@@ -780,25 +840,56 @@ fn unindexed_key_finding(snapshot: &Snapshot, k: UnindexedKey<'_>) -> Finding {
         },
     ];
     for col in &fk.columns {
-        f.facts.catalog_refs.push(culprit_core::CatalogObjectRef::Column {
+        decision.facts.catalog_refs.push(culprit_core::CatalogObjectRef::Column {
             schema: fk.schema.clone(),
             table: fk.table.clone(),
             column: col.clone(),
         });
     }
     if let Some(filtered) = k.filtered_index {
-        f.facts.catalog_refs.push(culprit_core::CatalogObjectRef::Index {
+        decision.facts.catalog_refs.push(culprit_core::CatalogObjectRef::Index {
             schema: filtered.schema.clone(),
             table: filtered.table.clone(),
             index: filtered.name.clone(),
         });
     }
     if k.deletes.is_some() || k.parent_cold.is_some() || k.quiet_parent.is_some() || k.lookup_parent_rows.is_some() {
-        f.facts
+        decision
+            .facts
             .catalog_refs
             .push(culprit_core::CatalogObjectRef::Table { schema: fk.ref_schema.clone(), table: fk.ref_table.clone() });
     }
-    f.title = t!("check.unindexed_fk.title", table = &fk.table, columns = &cols, parent_table = &fk.ref_table);
+    decision.severity = k.severity;
+    decision.confidence = k.confidence;
+    decision.evidence.impact.score = ScoreBasis::Explicit(k.score);
+    if let Some(impact) = &k.impact {
+        decision.set_query_impact(impact);
+        decision.evidence.impact.score = ScoreBasis::Explicit(k.score);
+    }
+    decision.facts.advice.disappears_after_rescan = true;
+    decision.facts.advice.running_totals_explained = !k.slowed.is_empty() && k.between_scans.applies();
+    decision.metrics.push(IndexMetric::said(culprit_core::key!("common.metric.rows_in_table"), k.rows, Unit::Rows));
+    decision
+        .metrics
+        .push(IndexMetric::said_text(culprit_core::key!("check.unindexed_fk.metric.foreign_key"), fk.name.clone()));
+    if let Some(rule) = fk.delete_rule.as_deref() {
+        decision.metrics.push(IndexMetric::said_text(
+            culprit_core::key!("check.unindexed_fk.metric.on_delete"),
+            format!("ON DELETE {rule}"),
+        ));
+    }
+    decision.evidence.queries = query_refs(&k.listed.iter().copied().take(5).collect::<Vec<_>>());
+    decision.facts.fix_kind = k.create_index.create_role(&fk.columns, &[]);
+    decision
+}
+
+fn word_key(k: &UnindexedKey<'_>, wording: Option<&Wording<'_>>) -> Words {
+    let fk = k.fk;
+    let child = format!("{}.{}", fk.schema, fk.table);
+    let parent = format!("{}.{}", fk.ref_schema, fk.ref_table);
+    let cols = format::list(&fk.columns);
+    let mut words = Words::default();
+    words.title = t!("check.unindexed_fk.title", table = &fk.table, columns = &cols, parent_table = &fk.ref_table);
     let mut summary = vec![
         t!("check.unindexed_fk.summary.check", parent = &parent, child = &child, rows = format::count(k.rows)),
         t!("check.unindexed_fk.summary.joins", table = &fk.table, parent_table = &fk.ref_table),
@@ -825,27 +916,24 @@ fn unindexed_key_finding(snapshot: &Snapshot, k: UnindexedKey<'_>) -> Finding {
         summary.push(t!(
             "check.unindexed_fk.summary.deletes",
             parent = &parent,
-            how_many = how_many_in(snapshot, deletes, days, culprit_core::key!("common.noun.row"), k.engine),
+            how_many = k.period.how_many(deletes, days, culprit_core::key!("common.noun.row"), k.deletes_per_day),
             child = &child
         ));
     }
     if k.sqlite {
-        f.caveats.push(t!("check.unindexed_fk.caveat.sqlite_key"));
+        words.caveats.push(t!("check.unindexed_fk.caveat.sqlite_key"));
     }
-    f.impact.set_label(t!("check.unindexed_fk.impact", rows = format::count(k.rows)));
+    set_label(&mut words, t!("check.unindexed_fk.impact", rows = format::count(k.rows)));
     if let Some(impact) = &k.impact {
-        apply_query_impact(&mut f, impact);
+        share_words(&mut words, impact);
         summary.push(t!("check.unindexed_fk.summary.share", share = format::percent(impact.share)));
     }
     if let Some(quiet) = &k.quiet_parent {
-        summary.push(quiet_parent_sentence(quiet, since_phrase_in(snapshot, k.engine)));
+        summary.push(quiet_parent_sentence(quiet, k.period.say()));
     }
-    f.summary = summary.join(" ");
-    f.severity = k.severity;
-    f.impact.score = k.score;
-    f.confidence = k.confidence;
+    words.summary = summary.join(" ");
     if let Some(parent_rows) = k.lookup_parent_rows {
-        f.caveats.push(t!(
+        words.caveats.push(t!(
             "check.unindexed_fk.caveat.lookup_parent",
             parent = &parent,
             parent_rows = format::count(parent_rows),
@@ -853,28 +941,16 @@ fn unindexed_key_finding(snapshot: &Snapshot, k: UnindexedKey<'_>) -> Finding {
             child = &child
         ));
     }
-    f.metrics.push(Metric::said(culprit_core::key!("common.metric.rows_in_table"), k.rows, Unit::Rows));
-    f.metrics.push(Metric::said_text(culprit_core::key!("check.unindexed_fk.metric.foreign_key"), fk.name.clone()));
-    if let Some(rule) = fk.delete_rule.as_deref() {
-        f.metrics.push(Metric::said_text(
-            culprit_core::key!("check.unindexed_fk.metric.on_delete"),
-            format!("ON DELETE {rule}"),
-        ));
-    }
-    f.queries = query_refs(&k.listed.iter().copied().take(5).collect::<Vec<_>>());
-    f.fix = Some(Fix {
+    words.fix = Some(Fix {
         summary: t!("check.unindexed_fk.fix", n = fk.columns.len(), child = &child),
-        sql: create_index_sql_in(snapshot, &fk.schema, &fk.table, &fk.columns, &[], k.engine.profile()),
-        cost: write_cost_in(snapshot, k.engine, &fk.schema, &fk.table),
+        sql: k.create_index.sql(wording, &fk.columns, &[]),
+        cost: k.create_index.write_cost(),
     });
-    f.facts.advice.disappears_after_rescan = true;
-    f.facts.advice.running_totals_explained =
-        !k.slowed.is_empty() && crate::queries::running_totals(snapshot).is_some();
-    f.verify = fk_verify(snapshot, fk, &k.slowed, k.engine.profile());
+    words.verify = fk_verify(&k.between_scans, fk, &k.slowed, k.profile);
     if let Some(i) = k.filtered_index {
-        f.caveats.push(filtered_caveat(i, &parent));
+        words.caveats.push(filtered_caveat(i, &parent));
     }
-    f
+    words
 }
 
 /// The statements that go through a foreign key, as its finding and the index advisor list them: those that use the
@@ -910,7 +986,7 @@ fn through_foreign_key_for<'a>(
 /// rows through it, which no scan shows by itself); and those statements' time a run drops, between two scans on a
 /// source of running totals ([`crate::queries::what_changed_between_scans`]).
 fn fk_verify(
-    snapshot: &Snapshot,
+    between_scans: &BetweenScans,
     fk: &ForeignKey,
     slowed: &[&QueryStat],
     profile: &culprit_core::Profile,
@@ -936,12 +1012,12 @@ fn fk_verify(
     // What the statements behind the share show: their time a run, which on running totals only two scans show.
     if !slowed.is_empty() {
         out.push(
-            crate::queries::what_changed_between_scans(
-                snapshot,
-                &t!("check.unindexed_fk.verify.queries", n = n),
-                &t!("check.unindexed_fk.verify.cheaper", n = n),
-            )
-            .unwrap_or_else(|| t!("check.unindexed_fk.verify.workload", n = n)),
+            between_scans
+                .verify(
+                    &t!("check.unindexed_fk.verify.queries", n = n),
+                    &t!("check.unindexed_fk.verify.cheaper", n = n),
+                )
+                .unwrap_or_else(|| t!("check.unindexed_fk.verify.workload", n = n)),
         );
     }
     out
@@ -1008,7 +1084,10 @@ fn filtered_caveat(i: &IndexStat, parent: &str) -> String {
 
 /// Many foreign keys unindexed, mostly on tables too small for a finding of their own.
 pub struct UnindexedPattern<'s> {
-    access: culprit_core::EngineAccess,
+    database: &'s str,
+    targets: Vec<(NewIndexAdvice<'s>, &'s [String])>,
+    opt_in: bool,
+    concurrently: bool,
     /// The keys the database checks, and those no index serves.
     total: usize,
     unindexed: usize,
@@ -1036,7 +1115,15 @@ fn unindexed_fk_pattern<'s>(
         return None;
     }
     Some(UnindexedPattern {
-        access,
+        database: &snapshot.server.database,
+        targets: small
+            .iter()
+            .map(|(fk, _)| {
+                (NewIndexAdvice::for_catalog(snapshot, access, &fk.schema, &fk.table, false), fk.columns.as_slice())
+            })
+            .collect(),
+        opt_in: access.profile().foreign_keys_opt_in_per_connection(),
+        concurrently: access.profile().online_index_ddl() == culprit_core::engines::OnlineIndexDdlKind::Concurrently,
         total,
         unindexed: unindexed.len(),
         small,
@@ -1046,23 +1133,48 @@ fn unindexed_fk_pattern<'s>(
     })
 }
 
-fn pattern_finding(snapshot: &Snapshot, p: UnindexedPattern<'_>) -> Finding {
-    let under = format::count(FK_OWN_FINDING_ROWS);
-    let (total, unindexed) = (p.total.to_string(), p.unindexed.to_string());
-    let mut f =
-        finding("unindexed-fk", "schema", Category::Indexes, subject(SubjectKind::Database, &snapshot.server.database));
-    f.facts.refine_role = Some(culprit_core::FindingRole::UnindexedForeignKey);
+fn pattern_decision(p: &UnindexedPattern<'_>) -> IndexDecision {
+    let mut decision = IndexDecision::new("schema", subject(SubjectKind::Database, p.database));
     for (fk, _) in &p.small {
-        f.facts.catalog_refs.push(culprit_core::CatalogObjectRef::ForeignKey {
+        decision.facts.catalog_refs.push(culprit_core::CatalogObjectRef::ForeignKey {
             schema: fk.schema.clone(),
             table: fk.table.clone(),
             name: fk.name.clone(),
         });
-        f.facts
+        decision
+            .facts
             .catalog_refs
             .push(culprit_core::CatalogObjectRef::Table { schema: fk.schema.clone(), table: fk.table.clone() });
     }
-    f.title = if p.unindexed == p.total {
+    decision.confidence = Confidence::High;
+    decision.evidence.impact.score =
+        ScoreBasis::Explicit(base_score(Severity::Low) + (p.small.len() as f64).log2().min(4.0));
+    decision.metrics.push(IndexMetric::said(
+        culprit_core::key!("check.unindexed_fk.metric.unindexed"),
+        p.unindexed as f64,
+        Unit::Count,
+    ));
+    decision.metrics.push(IndexMetric::said(
+        culprit_core::key!("check.unindexed_fk.metric.foreign_keys"),
+        p.total as f64,
+        Unit::Count,
+    ));
+    if !p.filtered.is_empty() {
+        decision.metrics.push(IndexMetric::said(
+            culprit_core::key!("check.unindexed_fk.metric.filtered"),
+            p.filtered.len() as f64,
+            Unit::Count,
+        ));
+    }
+    decision.facts.fix_kind = p.targets.iter().find_map(|(target, columns)| target.create_role(columns, &[]));
+    decision
+}
+
+fn word_pattern(p: &UnindexedPattern<'_>, wording: Option<&Wording<'_>>) -> Words {
+    let under = format::count(FK_OWN_FINDING_ROWS);
+    let (total, unindexed) = (p.total.to_string(), p.unindexed.to_string());
+    let mut words = Words::default();
+    words.title = if p.unindexed == p.total {
         t!("check.unindexed_fk.title.pattern_all", total = &total)
     } else {
         t!("check.unindexed_fk.title.pattern", unindexed = &unindexed, total = &total)
@@ -1115,50 +1227,25 @@ fn pattern_finding(snapshot: &Snapshot, p: UnindexedPattern<'_>) -> Finding {
         many => summary.push(t!("check.unindexed_fk.summary.pattern_filtered", count = many.len().to_string())),
     }
     summary.push(t!("check.unindexed_fk.summary.pattern_habit"));
-    f.summary = summary.join(" ");
-    f.severity = Severity::Low;
-    f.impact.score = base_score(f.severity) + (p.small.len() as f64).log2().min(4.0);
-    f.impact.set_label(t!("check.unindexed_fk.impact.pattern", unindexed = &unindexed, total = &total));
-    f.confidence = Confidence::High;
-    if p.access.profile().foreign_keys_opt_in_per_connection() {
-        f.caveats.push(t!("check.unindexed_fk.caveat.sqlite_keys"));
-    }
-    f.metrics.push(Metric::said(
-        culprit_core::key!("check.unindexed_fk.metric.unindexed"),
-        p.unindexed as f64,
-        Unit::Count,
-    ));
-    f.metrics.push(Metric::said(
-        culprit_core::key!("check.unindexed_fk.metric.foreign_keys"),
-        p.total as f64,
-        Unit::Count,
-    ));
-    if !p.filtered.is_empty() {
-        f.metrics.push(Metric::said(
-            culprit_core::key!("check.unindexed_fk.metric.filtered"),
-            p.filtered.len() as f64,
-            Unit::Count,
-        ));
+    words.summary = summary.join(" ");
+    set_label(&mut words, t!("check.unindexed_fk.impact.pattern", unindexed = &unindexed, total = &total));
+    if p.opt_in {
+        words.caveats.push(t!("check.unindexed_fk.caveat.sqlite_keys"));
     }
     let mut fix = vec![t!("check.unindexed_fk.fix.pattern")];
-    if p.access.profile().online_index_ddl() == culprit_core::engines::OnlineIndexDdlKind::Concurrently {
+    if p.concurrently {
         fix.push(t!("check.unindexed_fk.fix.pattern_postgres"));
     }
-    let scripts: Vec<String> = p
-        .small
-        .iter()
-        .filter_map(|(fk, _)| {
-            create_index_sql_in(snapshot, &fk.schema, &fk.table, &fk.columns, &[], p.access.profile())
-        })
-        .collect();
-    f.fix = Some(Fix {
+    let scripts: Vec<String> =
+        p.targets.iter().filter_map(|(target, columns)| target.sql(wording, columns, &[])).collect();
+    words.fix = Some(Fix {
         summary: fix.join(" "),
         sql: (!scripts.is_empty()).then(|| scripts.join("\n\n")),
         cost: Some(t!("check.unindexed_fk.fix_cost.pattern")),
     });
-    f.verify = vec![t!("check.unindexed_fk.verify.pattern")];
-    f.caveats.push(t!("check.unindexed_fk.caveat.pattern_never_deleted"));
-    f
+    words.verify = vec![t!("check.unindexed_fk.verify.pattern")];
+    words.caveats.push(t!("check.unindexed_fk.caveat.pattern_never_deleted"));
+    words
 }
 
 #[cfg(test)]
@@ -1226,8 +1313,12 @@ mod admitted_policy_tests {
         let snapshot = crate::waits::snapshot_with(culprit_core::engine_ids::POSTGRES);
         let small: Vec<_> = snapshot.foreign_keys.iter().map(|fk| (fk, Some(100.0))).collect();
         let (postgres, sqlite) = culprit_core::i18n::scope("en", || {
-            let finding =
-                |engine| pattern_finding(&snapshot, unindexed_fk_pattern(&snapshot, &small, access(engine)).unwrap());
+            let finding = |engine| {
+                unindexed_fk_finding(
+                    &snapshot,
+                    UnindexedFk::Pattern(unindexed_fk_pattern(&snapshot, &small, access(engine)).unwrap()),
+                )
+            };
             (finding(culprit_core::engine_ids::POSTGRES), finding(culprit_core::engine_ids::SQLITE))
         });
         let caveat = t!("check.unindexed_fk.caveat.sqlite_keys");

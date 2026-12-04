@@ -1,18 +1,21 @@
 //! The `filtered-scan` check: Heavy queries whose plan reads a large table in full and keeps only the rows matching a filter that no index supports.
 
+use super::wording::BetweenScans;
 use super::*;
+use crate::checks::indexes::diagnosis::share_words;
+use crate::checks::indexes::diagnosis::{IndexCase, IndexDecision, IndexMetric, index_diagnosis, legacy_finding};
 use crate::evidence::Requirement as Evidence;
+use culprit_check_kit::{Applicability, CheckDecl, Decision, Words};
+use culprit_check_kit::{Tense, Wording};
 use culprit_core::t;
 
 pub fn filtered_scan_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
-    CheckInfo {
-        id: "filtered-scan".into(),
-        title: t!("check.filtered_scan.info.title"),
-        category: Category::Indexes,
-        engines: engines.where_supported(|s| s.index_usage_or_filtered),
-        requires: vec![Capability::QueryPlans],
-        description: t!("check.filtered_scan.info.description"),
-    }
+    let culprit_core::CheckEngines::Admitted(roster) = engines;
+    declaration().info(
+        roster.engines(),
+        t!("check.filtered_scan.info.title"),
+        t!("check.filtered_scan.info.description"),
+    )
 }
 
 check!(
@@ -36,8 +39,12 @@ impl ScanGroup<'_> {
     /// Keep compilation-time cardinality apart from the catalog collected for this scan. This value is a basis for
     /// selectivity, not a measurement of every execution's reads (TOP, parameters and repeated scans can differ).
     pub(crate) fn row_basis(&self, snapshot: &Snapshot) -> String {
+        self.word_row_basis(snapshot.table(&self.schema, &self.table).and_then(|t| t.rows))
+    }
+
+    fn word_row_basis(&self, table_rows: Option<f64>) -> String {
         let rows = format::count(self.rows);
-        match snapshot.table(&self.schema, &self.table).and_then(|t| t.rows) {
+        match table_rows {
             Some(table_rows) => {
                 t!("check.filtered_scan.row_basis", rows = rows, table_rows = format::count(table_rows))
             }
@@ -468,6 +475,10 @@ pub(crate) fn leading_index<'a>(
 /// A full scan of a large table that keeps few rows by a filter no index leads with, and what its finding concludes.
 pub struct FilteredScan<'s> {
     access: culprit_core::EngineAccess,
+    server: &'s culprit_core::ServerInfo,
+    catalog_rows: Option<f64>,
+    between_scans: BetweenScans,
+    create_index: NewIndexAdvice<'s>,
     group: ScanGroup<'s>,
     impact: QueryImpact,
     severity: Severity,
@@ -554,8 +565,13 @@ fn decide<'s>(
         }
     }
     let large = large_includes_in(snapshot, access.id(), &g.schema, &g.table, &mut include);
+    let create_index = NewIndexAdvice::for_catalog(snapshot, access, &g.schema, &g.table, gone);
     FilteredScan {
         access,
+        server: &snapshot.server,
+        catalog_rows: snapshot.table(&g.schema, &g.table).and_then(|table| table.rows),
+        between_scans: BetweenScans::for_snapshot(snapshot),
+        create_index,
         group: g,
         impact,
         severity,
@@ -570,29 +586,97 @@ fn decide<'s>(
     }
 }
 
-fn filtered_scan_finding(snapshot: &Snapshot, s: FilteredScan<'_>) -> Finding {
+fn declaration() -> CheckDecl {
+    let mut declaration =
+        CheckDecl::new(culprit_model::CheckId::parse("filtered-scan").expect("literal check id"), Category::Indexes);
+    declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().index_usage_or_filtered);
+    declaration.capabilities = &[Capability::QueryPlans];
+    declaration.requires = &[
+        culprit_check_kit::evidence::Requirement::Observed(crate::checks::indexes::diagnosis::has_index_catalog),
+        culprit_check_kit::evidence::Requirement::Observed(crate::checks::indexes::diagnosis::has_plan_evidence),
+    ];
+    declaration.refine_role = Some(culprit_core::FindingRole::FilteredScan);
+    declaration.explains_elapsed_time = Some(culprit_core::ElapsedTimeExplanation::Direct);
+    declaration
+}
+
+index_diagnosis!(
+    FilteredScanDiagnosis,
+    FilteredScan,
+    declaration,
+    filtered_scans,
+    filtered_scan_finding_decision,
+    word_filtered_scan,
+    plans_ddl
+);
+
+fn filtered_scan_finding(snapshot: &Snapshot, case: FilteredScan<'_>) -> Finding {
+    legacy_finding(&declaration(), filtered_scan_finding_decision(snapshot, case), |case| {
+        word_filtered_scan(case, None)
+    })
+}
+
+fn filtered_scan_finding_decision<'s>(
+    _snapshot: &'s Snapshot,
+    s: FilteredScan<'s>,
+) -> Decision<IndexCase<FilteredScan<'s>>> {
+    let g = &s.group;
+    let table_name = format!("{}.{}", g.schema, g.table);
+    let mut decision =
+        IndexDecision::new(&format!("{table_name}({})", g.keys.join(",")), subject(SubjectKind::Table, &table_name));
+    decision.facts.focuses_plan_view = true;
+    decision.facts.workload_dependency = Some(culprit_core::WorkloadDependency::CurrentStatements);
+    decision.facts.index_keys = g.keys.clone();
+    decision.set_query_impact(&s.impact);
+    decision.severity = s.severity;
+    decision.confidence = s.confidence;
+    decision.tense = if s.history { Tense::Historical } else { Tense::Current };
+    if s.gone {
+        decision.actionability = culprit_core::Actionability::History;
+        decision.facts.nothing_to_check = Some(culprit_core::NothingToCheck::Gone);
+    }
+    decision.facts.advice.running_totals_explained = s.between_scans.applies();
+    decision.evidence.queries = g
+        .queries
+        .iter()
+        .map(|(q, node)| culprit_core::QueryRef { id: q.id.clone(), plan_node: Some(*node), note: None })
+        .collect();
+    decision.metrics.push(IndexMetric::said(
+        culprit_core::key!("common.metric.share_of_db_time"),
+        s.impact.share,
+        Unit::Ratio,
+    ));
+    if let Some(per_day_ms) = s.impact.per_day_ms {
+        decision.metrics.push(IndexMetric::said(
+            culprit_core::key!("common.metric.db_time_per_day"),
+            per_day_ms,
+            Unit::Ms,
+        ));
+    }
+    decision.metrics.push(IndexMetric::said(
+        culprit_core::key!("check.filtered_scan.metric.size_basis"),
+        g.rows,
+        Unit::Rows,
+    ));
+    decision.metrics.push(IndexMetric::said(
+        culprit_core::key!("check.filtered_scan.metric.queries"),
+        g.queries.len() as f64,
+        Unit::Count,
+    ));
+    if s.disabled.is_none() {
+        decision.facts.fix_kind = s.create_index.create_role(&g.keys, &s.include);
+    }
+    decision.finish(s)
+}
+
+fn word_filtered_scan(s: &FilteredScan<'_>, wording: Option<&Wording<'_>>) -> Words {
     let g = &s.group;
     let table_name = format!("{}.{}", g.schema, g.table);
     let key_text = format::list(&g.keys);
-    let queries: Vec<&QueryStat> = g.queries.iter().map(|(q, _)| *q).collect();
-    let n = queries.len().to_string();
+    let n = g.queries.len().to_string();
     let tense = if s.history { "past" } else { "present" };
-    let mut f = finding(
-        "filtered-scan",
-        &format!("{table_name}({})", g.keys.join(",")),
-        Category::Indexes,
-        subject(SubjectKind::Table, &table_name),
-    );
-    f.facts.focuses_plan_view = true;
-    f.facts.workload_dependency = Some(culprit_core::WorkloadDependency::CurrentStatements);
-    f.facts.index_keys = g.keys.clone();
-    apply_query_impact(&mut f, &s.impact);
-    f.severity = s.severity;
-    f.confidence = s.confidence;
-    f.title = t!("check.filtered_scan.title", table = &g.table, tense = tense, keys = &key_text);
-    if s.gone {
-        f.actionability = culprit_core::Actionability::History;
-    }
+    let mut words = Words::default();
+    words.title = t!("check.filtered_scan.title", table = &g.table, tense = tense, keys = &key_text);
     let mut summary = vec![
         t!(
             "check.filtered_scan.summary.reads",
@@ -601,7 +685,7 @@ fn filtered_scan_finding(snapshot: &Snapshot, s: FilteredScan<'_>) -> Finding {
             table = &table_name,
             predicate = g.predicate.trim()
         ),
-        g.row_basis(snapshot),
+        g.word_row_basis(s.catalog_rows),
         match s.disabled {
             Some(i) => t!("check.filtered_scan.summary.disabled", index = &i.name, keys = &key_text, tense = tense),
             None if s.gone => t!("check.filtered_scan.summary.gone_plans", n = &n, keys = &key_text),
@@ -641,40 +725,18 @@ fn filtered_scan_finding(snapshot: &Snapshot, s: FilteredScan<'_>) -> Finding {
             )
         });
     }
-    f.summary = summary.join(" ");
-    f.queries = g
-        .queries
-        .iter()
-        .map(|(q, node)| culprit_core::QueryRef { id: q.id.clone(), plan_node: Some(*node), note: None })
-        .collect();
-    f.metrics.push(Metric::said(culprit_core::key!("common.metric.share_of_db_time"), s.impact.share, Unit::Ratio));
-    if let Some(per_day_ms) = s.impact.per_day_ms {
-        f.metrics.push(Metric::said(culprit_core::key!("common.metric.db_time_per_day"), per_day_ms, Unit::Ms));
-    }
-    f.metrics.push(Metric::said(culprit_core::key!("check.filtered_scan.metric.size_basis"), g.rows, Unit::Rows));
-    f.metrics.push(Metric::said(
-        culprit_core::key!("check.filtered_scan.metric.queries"),
-        queries.len() as f64,
-        Unit::Count,
-    ));
+    words.summary = summary.join(" ");
     if let Some(large) = &s.large {
-        f.caveats.push(large.note(&g.schema, &g.table));
+        words.caveats.push(large.note(&g.schema, &g.table));
     }
-    f.fix = Some(match s.disabled {
-        Some(i) => widen_fix_in(snapshot, s.access, i, &s.include),
-        None => new_index_fix_in(
-            snapshot,
-            s.access,
-            (&g.schema, &g.table),
-            &g.keys,
-            &s.include,
-            &queries,
-            t!("check.filtered_scan.fix", keys = &key_text, n = &n),
-        ),
+    share_words(&mut words, &s.impact);
+    words.fix = Some(match s.disabled {
+        Some(index) => widen_fix_for(s.server, s.access, index, &s.include),
+        None => {
+            s.create_index.word(wording, &g.keys, &s.include, t!("check.filtered_scan.fix", keys = &key_text, n = &n))
+        }
     });
-    f.facts.advice.running_totals_explained = crate::queries::running_totals(snapshot).is_some();
-    f.verify = if s.gone {
-        f.facts.nothing_to_check = Some(culprit_core::NothingToCheck::Gone);
+    words.verify = if s.gone {
         vec![t!("check.filtered_scan.verify.gone", table = &table_name)]
     } else {
         vec![
@@ -683,8 +745,7 @@ fn filtered_scan_finding(snapshot: &Snapshot, s: FilteredScan<'_>) -> Finding {
                 None => t!("check.filtered_scan.verify.plan_new", n = &n, table = &g.table),
             },
             // On running totals the share holds every run from before the index: What changed shows the runs since.
-            match crate::queries::what_changed_between_scans(
-                snapshot,
+            match s.between_scans.verify(
                 &t!("check.filtered_scan.verify.queries", n = &n),
                 &t!("check.filtered_scan.verify.compare", n = &n),
             ) {
@@ -693,5 +754,5 @@ fn filtered_scan_finding(snapshot: &Snapshot, s: FilteredScan<'_>) -> Finding {
             },
         ]
     };
-    f
+    words
 }
