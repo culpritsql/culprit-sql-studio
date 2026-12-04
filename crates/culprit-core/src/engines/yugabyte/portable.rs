@@ -373,6 +373,26 @@ pub(in crate::engines) static REPORTING: ReportingProfile = ReportingProfile {
     unqualified_monitoring_relations: family::MONITORING_RELATIONS,
 };
 
+#[cfg(feature = "telemetry")]
+const ARCHIVE_PLACEHOLDERS: &[&str] = crate::source_id::archive_sources![
+    crate::source_id::TABLES,
+    crate::source_id::INDEXES,
+    crate::source_id::COLUMNS,
+    crate::source_id::FOREIGN_KEYS,
+    crate::source_id::SIZES,
+    crate::source_id::TABLE_STORAGE,
+    crate::source_id::CONSTRAINTS,
+    crate::source_id::DOCDB_EPOCHS,
+    crate::source_id::DOCDB_INDEX_USAGE,
+    crate::source_id::DOCDB_PLAN_HISTORY,
+    crate::source_id::DOCDB_ACTIVITY_HISTORY,
+    crate::source_id::DOCDB_TERMINATIONS,
+    crate::source_id::DOCDB_NODE_RESOURCES,
+    crate::source_id::WORKLOAD,
+    crate::source_id::QUERY_COSTS,
+    crate::source_id::SETTINGS,
+];
+
 pub(in crate::engines) static PROFILE: Profile = Profile {
     products: PRODUCTS,
     connection: &CONNECTION,
@@ -382,6 +402,8 @@ pub(in crate::engines) static PROFILE: Profile = Profile {
     catalog: &CATALOG,
     capabilities: &CAPABILITIES,
     reporting: &REPORTING,
+    #[cfg(feature = "telemetry")]
+    archive_placeholder_sources: ARCHIVE_PLACEHOLDERS,
 };
 
 fn plan_work_threshold(_: PlanCostInput<'_>) -> Option<f64> {

@@ -33,6 +33,7 @@ PROFILE = """
             catalog: postgres.catalog,
             capabilities: postgres.capabilities,
             reporting: postgres.reporting,
+            archive_placeholder_sources: postgres.archive_placeholder_sources,
         };
         CALL;
     }

@@ -417,6 +417,15 @@ pub(in crate::engines) static REPORTING: ReportingProfile = ReportingProfile {
     unqualified_monitoring_relations: &[],
 };
 
+#[cfg(feature = "telemetry")]
+const ARCHIVE_PLACEHOLDERS: &[&str] = crate::source_id::archive_sources![
+    crate::source_id::CATALOG,
+    crate::source_id::STATISTICS,
+    crate::source_id::SIZES,
+    crate::source_id::SETTINGS,
+    crate::source_id::WAL_FILE,
+];
+
 pub(in crate::engines) static PROFILE: Profile = Profile {
     products: PRODUCTS,
     connection: &CONNECTION,
@@ -426,6 +435,8 @@ pub(in crate::engines) static PROFILE: Profile = Profile {
     catalog: &CATALOG,
     capabilities: &CAPABILITIES,
     reporting: &REPORTING,
+    #[cfg(feature = "telemetry")]
+    archive_placeholder_sources: ARCHIVE_PLACEHOLDERS,
 };
 
 fn unused_index_advice(_server: ServerPolicyInput<'_>, _table_kind: Option<&str>) -> String {

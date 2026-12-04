@@ -188,3 +188,22 @@ pub const GALERA: Source = Source {
     reads: culprit_core::key!("provider.mysql.source.galera"),
     delivers: &[],
 };
+
+#[cfg(test)]
+mod archive_sources_tests {
+    use super::*;
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn archive_sources_match_provider_coverage() {
+        let roster = culprit_core::builtin_roster();
+        let owner = roster.require(&culprit_core::Engine::Mysql).unwrap();
+        let declared = owner.spec().archive_placeholder_sources.iter().copied().collect::<BTreeSet<_>>();
+        let mut expected = ALL.iter().map(|source| source.name).collect::<BTreeSet<_>>();
+        // Galera keeps coverage in its own retained report.
+        let dedicated = [GALERA.name];
+        expected.retain(|source| !dedicated.contains(source));
+        expected.extend(culprit_core::source_id::ARCHIVE_FRAMEWORK_SOURCES);
+        assert_eq!(declared, expected);
+    }
+}

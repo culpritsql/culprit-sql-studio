@@ -82,3 +82,19 @@ pub const ALL: &[Source] = &[
     SETTINGS,
     INDEX_USAGE,
 ];
+
+#[cfg(test)]
+mod archive_sources_tests {
+    use super::*;
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn archive_sources_match_provider_coverage() {
+        let roster = culprit_core::builtin_roster();
+        let owner = roster.require(&culprit_core::Engine::Yugabyte).unwrap();
+        let declared = owner.spec().archive_placeholder_sources.iter().copied().collect::<BTreeSet<_>>();
+        let mut expected = ALL.iter().map(|source| source.name).collect::<BTreeSet<_>>();
+        expected.extend(culprit_core::source_id::ARCHIVE_FRAMEWORK_SOURCES);
+        assert_eq!(declared, expected);
+    }
+}

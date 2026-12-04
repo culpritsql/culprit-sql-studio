@@ -27,6 +27,9 @@ pub struct Profile {
     pub catalog: &'static CatalogProfile,
     pub capabilities: &'static CapabilityProfile,
     pub reporting: &'static ReportingProfile,
+    /// Ordered coverage placeholders for retained replay, including the framework sources.
+    #[cfg(feature = "telemetry")]
+    pub archive_placeholder_sources: &'static [&'static str],
 }
 
 pub struct ConnectionProfile {

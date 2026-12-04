@@ -189,7 +189,8 @@ pub(crate) fn settings_snapshot_with(
         origin: culprit_core::AnalysisOrigin::RetainedInput,
         catalogs: &catalogs,
     };
-    let mut snapshot = snapshot(original, database, None, false, &policy, roster);
+    let engine = RetainedAccess::resolve(roster, database.engine)?;
+    let mut snapshot = snapshot(original, database, None, false, &policy, engine)?;
     snapshot.taken_at = taken_at.into();
     snapshot.settings = settings;
     Ok(snapshot)
@@ -294,7 +295,7 @@ fn finish_population(
 ) -> Result<CollectedQueryAnalysisResult> {
     let PreparedPopulation { population, totals, query_inputs, workload, partial, mut limitations } = prepared;
     let runtime_totals = totals.as_ref().map(groups::CapturedTotals::report);
-    let mut snapshot = snapshot(capture, database.clone(), workload, partial, policy, engine.roster());
+    let mut snapshot = snapshot(capture, database.clone(), workload, partial, policy, engine)?;
     policy.catalogs.apply(&mut snapshot);
     if policy.catalogs.settings_complete() {
         limitations.retain(|limitation| limitation.reason != CollectedAnalysisLimit::MissingSettings);
@@ -368,12 +369,13 @@ fn snapshot(
     workload: Option<Workload>,
     partial: bool,
     policy: &AnalysisPolicy<'_>,
-    roster: Option<&Roster>,
-) -> Snapshot {
+    engine: RetainedAccess<'_>,
+) -> Result<Snapshot> {
     let have_plans =
         workload.as_ref().is_some_and(|workload| workload.queries.iter().any(|query| query.plan.is_some()));
     let reason = culprit_core::message!("engine.collected_analysis.not_captured");
-    let mut sources = source_id::ARCHIVE_PLACEHOLDERS
+    let mut sources = engine
+        .archive_placeholder_sources()?
         .iter()
         .map(|source| SourceOutcome {
             source: (*source).into(),
@@ -381,33 +383,33 @@ fn snapshot(
             reason: Some(culprit_core::LocalizedText::new(reason.clone())),
         })
         .collect::<Vec<_>>();
-    if workload.is_some()
-        && let Some(source) = sources.iter_mut().find(|source| source.source == source_id::WORKLOAD)
-    {
-        source.state = if partial { SourceState::Partial } else { SourceState::Collected };
-        source.reason = partial.then(|| {
-            culprit_core::LocalizedText::new(culprit_core::message!("engine.collected_analysis.partial_workload"))
-        });
+    let mut record = |id: &str, partial: bool| {
+        let state = if partial { SourceState::Partial } else { SourceState::Collected };
+        let reason = partial.then(|| culprit_core::message!("engine.collected_analysis.partial_workload").into());
+        if let Some(source) = sources.iter_mut().find(|source| source.source == id) {
+            source.state = state;
+            source.reason = reason;
+        } else {
+            sources.push(SourceOutcome { source: id.into(), state, reason });
+        }
+    };
+    if workload.is_some() {
+        record(source_id::WORKLOAD, partial);
     }
     if let Some(workload) = &workload
         && workload.queries.iter().any(|query| query.waits_coverage.is_some())
-        && let Some(source) = sources.iter_mut().find(|source| source.source == source_id::QUERY_WAITS)
     {
         let complete = workload.queries.iter().all(|query| {
             query.waits_coverage.as_ref().is_some_and(|coverage| coverage.complete && coverage.is_valid())
         });
-        source.state = if complete { SourceState::Collected } else { SourceState::Partial };
-        source.reason = (!complete).then(|| {
-            culprit_core::LocalizedText::new(culprit_core::message!("engine.collected_analysis.partial_workload"))
-        });
+        record(source_id::QUERY_WAITS, !complete);
     }
-    if have_plans && let Some(source) = sources.iter_mut().find(|source| source.source == source_id::RETAINED_PLANS) {
-        source.state = SourceState::Partial;
-        source.reason = Some(culprit_core::message!("engine.collected_analysis.partial_workload").into());
+    if have_plans {
+        record(source_id::RETAINED_PLANS, true);
     }
     // At full scope, retain the saved catalog's wording for extension requirements. The pipeline
     // still determines applicability from the admitted check metadata.
-    let restricted = roster.filter(|roster| roster.engines().len() < culprit_core::Engine::ALL.len());
+    let restricted = engine.roster().filter(|roster| roster.engines().len() < culprit_core::Engine::ALL.len());
     let capabilities = policy
         .pipeline
         .checks()
@@ -438,7 +440,7 @@ fn snapshot(
             .map(|capability| MissingCapability::new(capability, reason.clone()))
             .collect(),
     };
-    Snapshot {
+    Ok(Snapshot {
         format: SNAPSHOT_FORMAT,
         id: policy.analysis_key.into(),
         connection: String::new(),
@@ -475,7 +477,7 @@ fn snapshot(
         observations: Vec::new(),
         sources,
         identity: Some(database),
-    }
+    })
 }
 
 pub fn limit(record_id: Option<String>, reason: CollectedAnalysisLimit) -> CollectedAnalysisLimitation {

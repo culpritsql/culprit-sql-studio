@@ -370,6 +370,13 @@ pub(in crate::engines) static REPORTING: ReportingProfile = ReportingProfile {
     unqualified_monitoring_relations: &[],
 };
 
+#[cfg(feature = "telemetry")]
+const ARCHIVE_PLACEHOLDERS: &[&str] = crate::source_id::archive_sources![
+    crate::source_id::TABLES,
+    crate::source_id::COLUMNS,
+    crate::source_id::WORKLOAD,
+];
+
 pub(in crate::engines) static PROFILE: Profile = Profile {
     products: PRODUCTS,
     connection: &CONNECTION,
@@ -379,6 +386,8 @@ pub(in crate::engines) static PROFILE: Profile = Profile {
     catalog: &CATALOG,
     capabilities: &CAPABILITIES,
     reporting: &REPORTING,
+    #[cfg(feature = "telemetry")]
+    archive_placeholder_sources: ARCHIVE_PLACEHOLDERS,
 };
 
 pub(super) fn validate_session_id(id: &str) -> crate::Result<()> {

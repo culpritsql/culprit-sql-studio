@@ -30,3 +30,19 @@ pub const QUERY_LOG: Source = Source::QUERY_LOG;
 
 /// Every source above, for listings (`culprit sources`).
 pub const ALL: &[Source] = &[CATALOG, PLANNER_STATISTICS, SIZES, SETTINGS, QUERY_LOG, WAL_FILE];
+
+#[cfg(test)]
+mod archive_sources_tests {
+    use super::*;
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn archive_sources_match_provider_coverage() {
+        let roster = culprit_core::builtin_roster();
+        let owner = roster.require(&culprit_core::Engine::Sqlite).unwrap();
+        let declared = owner.spec().archive_placeholder_sources.iter().copied().collect::<BTreeSet<_>>();
+        let mut expected = ALL.iter().map(|source| source.name).collect::<BTreeSet<_>>();
+        expected.extend(culprit_core::source_id::ARCHIVE_FRAMEWORK_SOURCES);
+        assert_eq!(declared, expected);
+    }
+}

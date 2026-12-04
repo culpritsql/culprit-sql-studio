@@ -406,6 +406,36 @@ pub(in crate::engines) static REPORTING: ReportingProfile = ReportingProfile {
     unqualified_monitoring_relations: &[],
 };
 
+#[cfg(feature = "telemetry")]
+const ARCHIVE_PLACEHOLDERS: &[&str] = crate::source_id::archive_sources![
+    crate::source_id::TABLES,
+    crate::source_id::INDEXES,
+    crate::source_id::COLUMNS,
+    crate::source_id::FOREIGN_KEYS,
+    crate::telemetry::MYSQL_SCHEDULED_EVENTS_SOURCE,
+    crate::telemetry::MYSQL_GROUP_REPLICATION_SOURCE,
+    crate::source_id::WORKLOAD,
+    crate::source_id::QUERY_ERRORS,
+    crate::source_id::HISTOGRAMS,
+    crate::source_id::LIVE_LOCKS,
+    crate::source_id::METADATA_LOCKS,
+    crate::source_id::SETTINGS,
+    crate::source_id::SERVER_VARIABLES,
+    crate::source_id::WAITS,
+    crate::source_id::GLOBAL_STATUS,
+    crate::source_id::NATIVE_FAILURES,
+    crate::source_id::CURRENT_REQUEST_WORK,
+    crate::source_id::SESSION_MEMORY,
+    crate::source_id::OPEN_TRANSACTIONS,
+    crate::source_id::FILE_LATENCY,
+    crate::source_id::CONNECTIONS,
+    crate::source_id::REPLICATION,
+    crate::source_id::SIGNALS,
+    crate::source_id::SEQUENCE_CAPACITY,
+    crate::source_id::REDO_PRESSURE,
+    crate::source_id::CLUSTER_HEALTH,
+];
+
 pub(in crate::engines) static PROFILE: Profile = Profile {
     products: PRODUCTS,
     connection: &CONNECTION,
@@ -415,6 +445,8 @@ pub(in crate::engines) static PROFILE: Profile = Profile {
     catalog: &CATALOG,
     capabilities: &CAPABILITIES,
     reporting: &REPORTING,
+    #[cfg(feature = "telemetry")]
+    archive_placeholder_sources: ARCHIVE_PLACEHOLDERS,
 };
 
 fn no_session_advice(_: &str) -> Option<String> {

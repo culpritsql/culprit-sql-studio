@@ -81,8 +81,7 @@ fn analyze_operational_original_impl(
         origin: culprit_core::AnalysisOrigin::RetainedInput,
         catalogs,
     };
-    let mut snapshot =
-        super::snapshot(original, database, None, !original.is_read_complete(), &policy, engine.roster());
+    let mut snapshot = super::snapshot(original, database, None, !original.is_read_complete(), &policy, engine)?;
     snapshot.taken_at = taken_at;
     catalogs.apply(&mut snapshot);
     if catalogs.settings_complete() {

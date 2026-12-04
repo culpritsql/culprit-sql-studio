@@ -89,3 +89,48 @@ pub const ALL: &[Source] = &[
     PART_RETENTION,
     PLAN_COMPARISON,
 ];
+
+#[cfg(test)]
+mod archive_sources_tests {
+    use super::*;
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn archive_sources_match_provider_coverage() {
+        let roster = culprit_core::builtin_roster();
+        let owner = roster.require(&culprit_core::Engine::Clickhouse).unwrap();
+        let declared = owner.spec().archive_placeholder_sources.iter().copied().collect::<BTreeSet<_>>();
+        let mut expected = ALL.iter().map(|source| source.name).collect::<BTreeSet<_>>();
+        // Timeline and node telemetry carry their own retained coverage. The
+        // generic replay supplies placeholders only for the shared scan descriptors.
+        let dedicated = [
+            TIMELINE.name,
+            NODE_MINUTES.name,
+            WORKER_POOL_WINDOW.name,
+            ACTIVITY_MINUTES.name,
+            DISK_SPACE.name,
+            PART_MINUTES.name,
+            LIVE.name,
+            VIEW_EVENTS.name,
+            WORKER_EXECUTIONS.name,
+            DISTRIBUTED_REGRESSIONS.name,
+            EXECUTION_PRESSURE.name,
+            FAILURES.name,
+            PARTS.name,
+            MERGES.name,
+            MUTATIONS.name,
+            REPLICAS.name,
+            REPLICATION_QUEUE.name,
+            DISTRIBUTION_QUEUE.name,
+            ASYNC_INSERTS.name,
+            EXECUTION.name,
+            QUERY_METRICS.name,
+            PART_HISTORY.name,
+            PART_RETENTION.name,
+            PLAN_COMPARISON.name,
+        ];
+        expected.retain(|source| !dedicated.contains(source));
+        expected.extend(culprit_core::source_id::ARCHIVE_FRAMEWORK_SOURCES);
+        assert_eq!(declared, expected);
+    }
+}

@@ -1,9 +1,7 @@
 //! Standalone database catalog, index, constraint, sequence, and statistics captures feed pure schema/maintenance
 //! checks without requiring a QueryHistory or StatementCounters capture.
 use super::*;
-use culprit_core::{
-    Capability, CatalogObjectRef, DerivedContextIssue, Engine, Report, locate_error, source_id, telemetry::*,
-};
+use culprit_core::{Capability, CatalogObjectRef, DerivedContextIssue, Engine, Report, locate_error, telemetry::*};
 use std::collections::BTreeMap;
 
 pub type CatalogProvenance = BTreeMap<CatalogObjectRef, Vec<(u16, usize)>>;
@@ -97,13 +95,8 @@ fn analyze_catalog_originals_impl(
         origin: culprit_core::AnalysisOrigin::RetainedInput,
         catalogs: &empty_catalogs,
     };
-    let mut snapshot = super::snapshot(primary, database, None, !primary.is_read_complete(), &policy, engine.roster());
+    let mut snapshot = super::snapshot(primary, database, None, !primary.is_read_complete(), &policy, engine)?;
     snapshot.taken_at = header.observed_until.clone();
-    if engine.id() != Engine::Sqlite {
-        // Server engines record per-relation catalog sources (`tables`, `indexes`, `columns`, `foreign_keys`)
-        // rather than SQLite's monolithic `catalog` source.
-        snapshot.sources.retain(|entry| entry.source != source_id::CATALOG);
-    }
 
     context.apply(&mut snapshot);
     let admitted_inputs = context.inputs().to_vec();

@@ -397,6 +397,41 @@ pub(in crate::engines) static REPORTING: ReportingProfile = ReportingProfile {
     unqualified_monitoring_relations: family::MONITORING_RELATIONS,
 };
 
+#[cfg(feature = "telemetry")]
+const ARCHIVE_PLACEHOLDERS: &[&str] = crate::source_id::archive_sources![
+    crate::source_id::TABLES,
+    crate::source_id::INDEXES,
+    crate::source_id::COLUMNS,
+    crate::source_id::FOREIGN_KEYS,
+    crate::source_id::TABLE_STORAGE,
+    crate::source_id::CONSTRAINTS,
+    crate::source_id::TIMESCALE_HYPERTABLES,
+    crate::source_id::TIMESCALE_CHUNKS,
+    crate::source_id::TIMESCALE_INDEXES,
+    crate::telemetry::TIMESCALE_JOBS_SOURCE,
+    crate::telemetry::TIMESCALE_JOB_RUNS_SOURCE,
+    crate::telemetry::TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE,
+    crate::source_id::WORKLOAD,
+    crate::source_id::QUERY_COSTS,
+    crate::source_id::SETTINGS,
+    crate::source_id::ADVICE_SETTINGS,
+    crate::source_id::SHARED_MEMORY_ALLOCATIONS,
+    crate::source_id::READABLE_SECONDARY_RECOVERY,
+    crate::source_id::DATABASE_STATS,
+    crate::source_id::CHECKPOINTS,
+    crate::source_id::OPEN_TRANSACTIONS,
+    crate::source_id::CLEANUP_SLOTS,
+    crate::source_id::CLEANUP_PREPARED,
+    crate::source_id::FILE_LATENCY,
+    crate::source_id::SESSIONS,
+    crate::source_id::REPLICATION,
+    crate::source_id::SEQUENCE_CAPACITY,
+    crate::source_id::MULTIXACTS,
+    crate::source_id::ARCHIVER,
+    crate::source_id::SUBSCRIPTION_ERRORS,
+    crate::source_id::STANDBY_CONFLICTS,
+];
+
 pub(in crate::engines) static PROFILE: Profile = Profile {
     products: PRODUCTS,
     connection: &CONNECTION,
@@ -406,6 +441,8 @@ pub(in crate::engines) static PROFILE: Profile = Profile {
     catalog: &CATALOG,
     capabilities: &CAPABILITIES,
     reporting: &REPORTING,
+    #[cfg(feature = "telemetry")]
+    archive_placeholder_sources: ARCHIVE_PLACEHOLDERS,
 };
 
 fn plan_work_threshold(_: PlanCostInput<'_>) -> Option<f64> {

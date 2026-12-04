@@ -38,6 +38,14 @@ impl<'a> RetainedAccess<'a> {
         }
     }
 
+    pub(crate) fn archive_placeholder_sources(self) -> Result<&'static [&'static str]> {
+        let owner = match self {
+            Self::Admitted { owner, .. } => owner,
+            Self::Legacy(id) => culprit_core::builtin_roster().require(&id)?,
+        };
+        Ok(owner.spec().archive_placeholder_sources)
+    }
+
     pub(crate) fn roster(self) -> Option<&'a Roster> {
         match self {
             Self::Admitted { roster, .. } => Some(roster),

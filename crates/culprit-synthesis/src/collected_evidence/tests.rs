@@ -38,15 +38,6 @@ async fn capture_selected_with_budget(
         .unwrap()
 }
 
-#[test]
-fn the_ordered_archive_placeholders_keep_the_existing_snapshot_contract() {
-    // SHA-256 of the historical source IDs, in snapshot order, joined by newlines.
-    assert_eq!(
-        digest(source_id::ARCHIVE_PLACEHOLDERS.join("\n").as_bytes()),
-        "0ca3fe3772a2ea37f009ae1ed3f696b7949b10851e4eee82cc43dd96746cb632"
-    );
-}
-
 #[tokio::test]
 async fn the_cache_archive_reports_the_recorded_child_source() {
     let (source, rows) = test_support::completed_spill_evidence_cases()
@@ -88,6 +79,7 @@ async fn registering_native_ids_does_not_add_unavailable_sources_to_unrelated_ar
     let pipeline = culprit_checks::Pipeline::builtin();
     let mssql_roster = Roster::new([Engine::Mssql]).unwrap();
     let postgres_roster = Roster::new([Engine::Postgres]).unwrap();
+    let full_roster = culprit_core::builtin_roster();
     let (source, rows) = test_support::backup_history_evidence(test_support::BackupHistoryCase::MsdbNative);
     let mssql = capture_selected(source, rows, 1, "2020-01-01T12:00:00Z", &[EvidenceFamily::OperationalSamples]).await;
     let backup = analyze_operational_original_in(
@@ -107,6 +99,12 @@ async fn registering_native_ids_does_not_add_unavailable_sources_to_unrelated_ar
         RetainedAccess::resolve(Some(&postgres_roster), Engine::Postgres).unwrap(),
     )
     .unwrap();
+    let settings_full = settings::analyze_settings_original_impl(
+        &postgres.verified_original().unwrap(),
+        &pipeline,
+        RetainedAccess::resolve(Some(&full_roster), Engine::Postgres).unwrap(),
+    )
+    .unwrap();
 
     let backup_posture = [(culprit_core::POSTURE_SOURCE, SourceState::Collected)];
     for (report, roster, engine, native, state, expected_extra) in [
@@ -119,11 +117,13 @@ async fn registering_native_ids_does_not_add_unavailable_sources_to_unrelated_ar
             backup_posture.as_slice(),
         ),
         (settings.report, &postgres_roster, Engine::Postgres, source_id::SETTINGS, SourceState::Collected, &[]),
+        (settings_full.report, &full_roster, Engine::Postgres, source_id::SETTINGS, SourceState::Collected, &[]),
     ] {
         culprit_core::ResolvedReport::resolve(&report, roster).unwrap();
         let snapshot = &report.snapshot;
         assert_eq!(snapshot.server.engine, engine);
         assert_eq!(snapshot.source_outcome(native).unwrap().state, state);
+        let owns_sections = engine == Engine::Mssql;
         for id in [
             DATABASE_PROPERTIES_SOURCE,
             INSTANCE_RESOURCES_SOURCE,
@@ -131,17 +131,17 @@ async fn registering_native_ids_does_not_add_unavailable_sources_to_unrelated_ar
             source_id::PERFORMANCE_COUNTERS,
             source_id::SUSPECT_PAGES,
         ] {
-            assert_eq!(snapshot.source_outcome(id).unwrap().state, SourceState::Unavailable, "{id}");
+            let expected = owns_sections.then_some(SourceState::Unavailable);
+            assert_eq!(snapshot.source_outcome(id).map(|row| row.state), expected, "{id}");
         }
-        let extra: Vec<_> = snapshot
-            .sources
-            .iter()
-            .filter(|outcome| !source_id::ARCHIVE_PLACEHOLDERS.contains(&outcome.source.as_str()))
-            .map(|outcome| (outcome.source.as_str(), outcome.state))
-            .collect();
-        assert_eq!(extra, expected_extra, "{engine:?} archive sources beyond the historical placeholders");
+        let declared = roster.require(&engine).unwrap().spec().archive_placeholder_sources;
+        let expected: Vec<_> = declared.iter().copied().chain(expected_extra.iter().map(|(id, _)| *id)).collect();
+        let actual: Vec<_> = snapshot.sources.iter().map(|outcome| outcome.source.as_str()).collect();
+        assert_eq!(actual, expected, "{engine:?} archive sources");
+        for (id, state) in expected_extra {
+            assert_eq!(snapshot.source_outcome(id).unwrap().state, *state);
+        }
         let sections = &report.operational;
-        let owns_sections = engine == Engine::Mssql;
         assert_eq!(sections.database_properties.is_some(), owns_sections);
         assert_eq!(sections.memory_clerks.is_some(), owns_sections);
         assert_eq!(sections.instance_resources.is_some(), owns_sections);
@@ -184,7 +184,8 @@ async fn sql_server_archive_reports_keep_the_parent_bytes_of_three_source_states
             catalogs: &catalogs,
         };
         let database = original.source().target.database().unwrap().clone();
-        let mut snapshot = snapshot(&original, database, None, false, &policy, Some(&roster));
+        let engine = RetainedAccess::bind(&roster, owner, database.engine).unwrap();
+        let mut snapshot = snapshot(&original, database, None, false, &policy, engine).unwrap();
         if case.is_some() {
             let raw = original.operational_read().unwrap();
             let read = SuspectPageHistoryRead::from_source(
