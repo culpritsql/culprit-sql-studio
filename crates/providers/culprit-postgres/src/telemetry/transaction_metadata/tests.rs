@@ -125,8 +125,18 @@ async fn request() -> CollectionRequest {
     request
 }
 fn frozen(io: Scripted, request: &CollectionRequest) -> FrozenSource<Reader<Scripted>> {
-    FrozenSource::new(Reader { io, host: "fixture.invalid".into(), port: 9, verified: None, generation: None }, request)
-        .unwrap()
+    FrozenSource::new(
+        Reader {
+            io,
+            host: "fixture.invalid".into(),
+            port: 9,
+            verified: None,
+            generation: None,
+            grammar: crate::fixture_owner().grammar(),
+        },
+        request,
+    )
+    .unwrap()
 }
 #[tokio::test]
 async fn held_source_keeps_real_native_flag_and_separate_shared_counters_without_paging_or_finish_reads() {
@@ -308,7 +318,7 @@ fn actual_concrete_source_futures_and_output_stay_bounded_without_polling_or_a_d
         (std::mem::size_of::<F>(), std::mem::size_of::<F::Output>())
     }
     let (storage, output) = sizes(|(reader, request): (&'static mut ReadSession, &'static CollectionRequest)| {
-        capture(reader, "fixture.invalid", 9, request)
+        capture_with_grammar(reader, "fixture.invalid", 9, request, crate::fixture_owner().grammar())
     });
     assert!(storage <= 4096, "actual held capture future storage: {storage}");
     assert!(output <= 4096, "actual held capture output: {output}");
@@ -319,7 +329,7 @@ fn actual_concrete_source_futures_and_output_stay_bounded_without_polling_or_a_d
             &'static CollectionRequest,
             &'static ActivityKey,
             &'static NativeIdentity,
-        )| observe_point(reader, meta, request, key, statement, 42),
+        )| observe_point(reader, meta, request, key, statement, 42, crate::fixture_owner().grammar()),
     );
     assert!(storage <= 4096, "actual native point future storage: {storage}");
     assert!(output <= 128, "actual native point output: {output}");
@@ -329,7 +339,7 @@ fn actual_concrete_source_futures_and_output_stay_bounded_without_polling_or_a_d
         budget: CollectionBudget::default(),
     };
     let mut io = scripted();
-    let future = capture(&mut io, "fixture.invalid", 9, &request);
+    let future = capture_with_grammar(&mut io, "fixture.invalid", 9, &request, crate::fixture_owner().grammar());
     assert!(std::mem::size_of_val(&future) <= 4096);
     drop(future);
     assert_eq!(io.queries(), 0, "constructing the actual source future performs no fake native work");
@@ -340,7 +350,10 @@ const SECOND_AT: &str = "2026-11-15T10:01:11.000003Z";
 async fn continuation_request() -> CollectionRequest {
     let roster = culprit_core::builtin_roster();
     let first_request = request().await;
-    let first = capture(&mut scripted(), "fixture.invalid", 9, &first_request).await.unwrap();
+    let first =
+        capture_with_grammar(&mut scripted(), "fixture.invalid", 9, &first_request, crate::fixture_owner().grammar())
+            .await
+            .unwrap();
     let capture_id = CaptureIdentity {
         observation_id: "controlled-first-native-point".into(),
         revision: Some(CaptureRevision {

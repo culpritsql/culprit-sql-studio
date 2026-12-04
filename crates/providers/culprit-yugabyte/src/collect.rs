@@ -20,6 +20,7 @@ async fn observe(
 ) -> culprit_core::Result<Snapshot> {
     let started = Instant::now();
     let probe = probe::read_from(session).await?;
+    let profile = session.owner().spec();
     let mut coverage = Coverage::default();
     if options.collect_shared_resources {
         coverage.shared_resource_details_unavailable(culprit_core::Engine::Yugabyte);
@@ -29,18 +30,21 @@ async fn observe(
     }
     let tables = coverage.read_rows(&sources::TABLES, catalog::tables(session).await).unwrap_or_default();
     let indexes = coverage.read_rows(&sources::INDEXES, catalog::indexes(session, &probe).await).unwrap_or_default();
-    let columns = coverage.read_rows(&sources::COLUMNS, catalog::columns(session, &probe).await).unwrap_or_default();
-    let foreign_keys =
-        coverage.read_rows(&sources::FOREIGN_KEYS, catalog::foreign_keys(session, &probe).await).unwrap_or_default();
+    let columns = coverage
+        .read_rows(&sources::COLUMNS, catalog::columns(session, &probe, profile.grammar()).await)
+        .unwrap_or_default();
+    let foreign_keys = coverage
+        .read_rows(&sources::FOREIGN_KEYS, catalog::foreign_keys(session, &probe, profile.grammar()).await)
+        .unwrap_or_default();
     let settings = coverage.read_rows(&sources::SETTINGS, catalog::settings(session).await).unwrap_or_default();
-    let constraints = catalog::constraints(session, probe.compatibility).await;
+    let constraints = catalog::constraints(session, probe.compatibility, profile.grammar()).await;
     let truncated = constraints.as_ref().is_ok_and(|(_, truncated)| *truncated);
     let constraints = coverage.read_rows(&sources::CONSTRAINTS, constraints.map(|(rows, _)| rows)).unwrap_or_default();
     if truncated {
         coverage
             .partial(&sources::CONSTRAINTS, culprit_core::message!("provider.yugabyte.coverage.constraints_truncated"));
     }
-    let workload = workload::read(session, &probe, options.top_queries, &mut coverage).await;
+    let workload = workload::read(session, &probe, options.top_queries, &mut coverage, profile).await;
     let mut snapshot = Snapshot {
         runtime_populations: None,
         format: SNAPSHOT_FORMAT,
@@ -179,7 +183,7 @@ pub(crate) async fn capture_plans(
         }
         let capture = async {
             let text = if elevated.ok_or_else(culprit_pgwire::foreign_statement)? {
-                own_ysql_text_from(session, &q.id, probe.cluster)
+                own_ysql_text_from(session, &q.id, probe.cluster, provider.connector.owner().spec())
                     .await?
                     .ok_or_else(culprit_pgwire::foreign_statement)?
             } else {

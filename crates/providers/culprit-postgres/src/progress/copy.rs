@@ -1,7 +1,7 @@
 //! The selected COPY view is read once on the same actor/context owner as Live and retained work.
 use super::{reader, selected};
 use crate::{native, read::QueryRead, rows::Row};
-use culprit_core::{Engine, ErrorCode, Result, telemetry::*};
+use culprit_core::{ErrorCode, Result, dialect::GrammarProfile, telemetry::*};
 
 pub(super) const SOURCE: &str = "pg_stat_progress_copy";
 pub(super) const MINIMUM_VERSION: u32 = 140_000;
@@ -18,6 +18,7 @@ pub(super) async fn read<R: QueryRead>(
     actor: &ActivityObservation,
     version: u32,
     sql: Option<&str>,
+    grammar: &GrammarProfile,
 ) -> Result<Read> {
     if version < MINIMUM_VERSION {
         return Ok(Read { observation: None, unavailable: Some(ErrorCode::Unsupported) });
@@ -33,7 +34,10 @@ pub(super) async fn read<R: QueryRead>(
     match reader.query(&query, 2).await {
         Ok(rows) if rows.len() > 1 => Err(native::invalid()),
         Ok(rows) => Ok(Read {
-            observation: rows.first().map(|row| decode(row, database_oid, database, actor, sql)).transpose()?,
+            observation: rows
+                .first()
+                .map(|row| decode(row, database_oid, database, actor, sql, grammar))
+                .transpose()?,
             unavailable: None,
         }),
         Err(error) if reader::optional(&error) => Ok(Read { observation: None, unavailable: Some(error.code) }),
@@ -47,6 +51,7 @@ fn decode(
     database: &str,
     actor: &ActivityObservation,
     sql: Option<&str>,
+    grammar: &GrammarProfile,
 ) -> Result<PostgresCopyWorkObservation> {
     let key = selected::actor(row, database_oid, &actor.key)?;
     if actor.database.as_deref() != Some(database) || actor.scope != ActivityScopeBasis::SessionDatabase {
@@ -60,7 +65,7 @@ fn decode(
         scope: actor.scope,
         statement_identity,
         statement: sql
-            .map(|sql| DefinitionPayload::sql(sql, Engine::Postgres))
+            .map(|sql| DefinitionPayload::sql_with_grammar(sql, grammar))
             .unwrap_or_else(|| actor.statement.clone()),
         progress: Box::new(PostgresCopyProgress {
             database_oid: native::text(row, "database_oid")?,

@@ -54,7 +54,14 @@ fn open(
     if let Some(guard) = &profile {
         io = io.with_profile(guard.clone());
     }
-    let reader = Reader { host: connector.host, port: connector.port, io, verified: None, generation: None };
+    let reader = Reader {
+        grammar: connector.owner().grammar(),
+        host: connector.host,
+        port: connector.port,
+        io,
+        verified: None,
+        generation: None,
+    };
     let frozen = FrozenSource::new(reader, &request)?;
     Ok(match profile {
         Some(guard) => Box::new(culprit_read::GuardedTelemetrySource::new(frozen, guard)),
@@ -62,6 +69,7 @@ fn open(
     })
 }
 struct Reader<R = ReadSession> {
+    grammar: &'static culprit_core::dialect::GrammarProfile,
     io: R,
     host: String,
     port: u16,
@@ -71,7 +79,8 @@ struct Reader<R = ReadSession> {
 #[async_trait::async_trait]
 impl<R: NativeRead> ObservationReader for Reader<R> {
     async fn observe(&mut self, request: &CollectionRequest) -> Result<FrozenObservation> {
-        let observation = Box::pin(capture(&mut self.io, &self.host, self.port, request)).await?;
+        let observation =
+            Box::pin(capture_with_grammar(&mut self.io, &self.host, self.port, request, self.grammar)).await?;
         self.generation = self.io.connection_generation();
         self.verified = Some(observation.description.clone());
         Ok(observation)
@@ -141,11 +150,12 @@ fn current(frame: &native_activity::ActivityFrame) -> Result<Option<&ActivityObs
         .map(|row| row.facts.as_ref().ok_or_else(|| CollectionStop::SourceUnavailable.error()))
         .transpose()
 }
-async fn capture<R: NativeRead>(
+async fn capture_with_grammar<R: NativeRead>(
     reader: &mut R,
     host: &str,
     port: u16,
     request: &CollectionRequest,
+    grammar: &culprit_core::dialect::GrammarProfile,
 ) -> Result<FrozenObservation> {
     let (focus, execution) = question(request)?;
     let (key, statement) = participant(focus)?;
@@ -191,7 +201,7 @@ async fn capture<R: NativeRead>(
                 _ => true,
             }
     }) {
-        point = Box::pin(observe_point(reader, &before, request, key, statement, pid)).await?;
+        point = Box::pin(observe_point(reader, &before, request, key, statement, pid, grammar)).await?;
     }
     let completion = Box::pin(local_context::complete(reader, host, port, &before, Some(&owner))).await?;
     let context = completion.context;
@@ -254,6 +264,7 @@ async fn observe_point<R: QueryRead>(
     key: &ActivityKey,
     statement: &NativeIdentity,
     pid: u32,
+    grammar: &culprit_core::dialect::GrammarProfile,
 ) -> Result<Option<Box<PostgresTransactionMetadata>>> {
     let limit = (request.budget.max_snapshot_rows as usize).min(MAX_TRANSACTION_METADATA_BACKENDS);
     let mut reading = native_activity::transaction_metadata::read(reader, meta, pid, limit).await?;
@@ -276,7 +287,7 @@ async fn observe_point<R: QueryRead>(
         .collect::<BTreeSet<_>>();
     let pool = (request.budget.total_bytes as usize / 8).min(request.budget.page_bytes as usize / 4).min(MAX_SQL_POOL);
     let per_statement = (pool / keys.len().max(1)).min(request.budget.max_sql_bytes as usize);
-    native_activity::enrich(reader, &mut reading.frame, &keys, per_statement, false).await?;
+    native_activity::enrich(reader, &mut reading.frame, &keys, per_statement, false, grammar).await?;
     native_activity::transaction_metadata::synchronize(&reading.frame, &mut reading.caches)?;
     let end = actor(reader, meta, pid, &request.budget).await?;
     let request_end = match current(&end)? {

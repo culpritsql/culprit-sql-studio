@@ -51,7 +51,7 @@ fn full_native_entry_returns_only_the_native_text_and_uses_bound_values() {
     let row = current_row(&identity);
     assert_eq!(expected.text(&row, true).unwrap(), "SELECT native_own_copy($1)");
     let columns = NativeColumns::from_row(&catalog(true, true), &expected).unwrap();
-    let sql = columns.query();
+    let sql = columns.query(crate::fixture_owner().spec());
     for predicate in [
         "s.queryid=(($1::text[])[1])::bigint",
         "s.userid=(($1::text[])[2])::oid",
@@ -188,11 +188,27 @@ fn privilege(elevated: bool) -> Row {
 #[tokio::test]
 async fn missing_or_malformed_native_identity_refuses_before_any_dispatch_without_numeric_id_fallback() {
     let mut reader = Reader::new(vec![]);
-    assert!(resolve(&mut reader, RecordedStatement::new("SELECT untrusted_input()", "-777", None)).await.is_err());
+    assert!(
+        resolve(
+            &mut reader,
+            RecordedStatement::new("SELECT untrusted_input()", "-777", None),
+            crate::fixture_owner().spec()
+        )
+        .await
+        .is_err()
+    );
     for key in ["userid", "dbid", "postmaster_started_at"] {
         let mut missing = identity();
         missing.qualifiers.remove(key);
-        assert!(resolve(&mut reader, RecordedStatement::new("SELECT 1", "opaque/id", Some(&missing))).await.is_err());
+        assert!(
+            resolve(
+                &mut reader,
+                RecordedStatement::new("SELECT 1", "opaque/id", Some(&missing)),
+                crate::fixture_owner().spec()
+            )
+            .await
+            .is_err()
+        );
     }
     for (key, value) in [
         ("queryid", "not-a-number"),
@@ -210,7 +226,13 @@ async fn missing_or_malformed_native_identity_refuses_before_any_dispatch_withou
             invalid.qualifiers.insert(key.into(), value.into());
         }
         assert!(
-            resolve(&mut reader, RecordedStatement::new("SELECT 1", "opaque/id", Some(&invalid))).await.is_err(),
+            resolve(
+                &mut reader,
+                RecordedStatement::new("SELECT 1", "opaque/id", Some(&invalid)),
+                crate::fixture_owner().spec()
+            )
+            .await
+            .is_err(),
             "{key}"
         );
     }
@@ -221,7 +243,12 @@ async fn missing_or_malformed_native_identity_refuses_before_any_dispatch_withou
 async fn unscoped_logs_preserve_least_privilege_and_elevated_refusal() {
     for elevated in [false, true] {
         let mut reader = Reader::new(vec![Ok(vec![privilege(elevated)])]);
-        let result = resolve(&mut reader, RecordedStatement::unscoped("SELECT logged_statement($1)")).await;
+        let result = resolve(
+            &mut reader,
+            RecordedStatement::unscoped("SELECT logged_statement($1)"),
+            crate::fixture_owner().spec(),
+        )
+        .await;
         if elevated {
             assert_eq!(result.unwrap_err().code, ErrorCode::PermissionDenied);
         } else {
@@ -240,9 +267,13 @@ async fn an_interrupted_exact_lookup_rolls_back_the_same_reader_and_preserves_th
         Ok(vec![catalog(true, true)]),
         Err(CollectionStop::SourceChanged.error()),
     ]);
-    let error = resolve(&mut reader, RecordedStatement::new("SELECT untrusted_input()", "opaque/id", Some(&native)))
-        .await
-        .unwrap_err();
+    let error = resolve(
+        &mut reader,
+        RecordedStatement::new("SELECT untrusted_input()", "opaque/id", Some(&native)),
+        crate::fixture_owner().spec(),
+    )
+    .await
+    .unwrap_err();
     assert!(matches!(error.detail, Some(culprit_core::ErrorDetail::CollectionStopped(CollectionStop::Cancelled))));
     assert_eq!(reader.entry_calls, 1);
     assert_eq!(reader.calls.last().map(String::as_str), Some("ROLLBACK"));

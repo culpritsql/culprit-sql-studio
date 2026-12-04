@@ -128,8 +128,18 @@ fn scripted() -> NativeReader {
     }
 }
 fn source(io: NativeReader, request: &CollectionRequest) -> FrozenSource<Reader<NativeReader>> {
-    FrozenSource::new(Reader { io, host: "fixture.invalid".into(), port: 9, verified: None, profile: None }, request)
-        .unwrap()
+    FrozenSource::new(
+        Reader {
+            io,
+            host: "fixture.invalid".into(),
+            port: 9,
+            verified: None,
+            profile: None,
+            grammar: crate::fixture_owner().grammar(),
+        },
+        request,
+    )
+    .unwrap()
 }
 
 #[tokio::test]
@@ -532,7 +542,15 @@ async fn builtin_focused_blocking_uses_the_same_native_reader_and_refuses_every_
         assert!(admission.qualification().is_none());
         let guard = culprit_read::SourceProfileGuard::new(&request, &admission).unwrap();
         let mut reader = ProfiledBlockingRead { native: scripted(), guard: guard.clone(), active, retire_after: stop };
-        let capture = capture_with_profile(&mut reader, "fixture.invalid", 9, &request, Some(&guard)).await;
+        let capture = capture_with_profile(
+            &mut reader,
+            "fixture.invalid",
+            9,
+            &request,
+            Some(&guard),
+            crate::fixture_owner().grammar(),
+        )
+        .await;
         if let Some(stop) = stop {
             assert!(capture.is_err(), "retired after native dispatch {stop}");
             assert_eq!(reader.native.calls.len(), stop);
@@ -562,6 +580,17 @@ async fn builtin_focused_blocking_uses_the_same_native_reader_and_refuses_every_
         retire_after: None,
     };
     reader.native.replies[0] = Ok(vec![fixture::metadata_on_version(170_000, "f", PROCESS)]);
-    assert!(capture_with_profile(&mut reader, "fixture.invalid", 9, &request, Some(&guard)).await.is_err());
+    assert!(
+        capture_with_profile(
+            &mut reader,
+            "fixture.invalid",
+            9,
+            &request,
+            Some(&guard),
+            crate::fixture_owner().grammar()
+        )
+        .await
+        .is_err()
+    );
     assert_eq!(reader.native.calls.len(), 1, "unsupported major is refused before member/population work");
 }

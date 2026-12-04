@@ -88,7 +88,18 @@ pub(crate) async fn capture_from<R: NativeRead>(
     budget: &CollectionBudget,
 ) -> Result<MaintenanceProgressSnapshot> {
     let pid = pid(session)?;
-    match reader::capture(reader, host, port, pid, original, budget, reader::Mode::Retained).await?.progress {
+    match reader::capture(
+        reader,
+        (host, port),
+        pid,
+        original,
+        budget,
+        reader::Mode::Retained,
+        crate::fixture_owner().grammar(),
+    )
+    .await?
+    .progress
+    {
         reader::CapturedProgress::Maintenance(snapshot) => Ok(snapshot),
         reader::CapturedProgress::CurrentWork(_) => Err(native::invalid()),
     }
@@ -99,8 +110,16 @@ pub(crate) async fn query_progress(connector: &Connector, session: &str) -> Resu
     let mut budget = bounded_budget(&CollectionBudget::default());
     budget.max_queries = MAX_LIVE_PROGRESS_QUERIES;
     let mut io = ReadSession::new(connector.clone(), budget.clone());
-    let captured =
-        reader::capture(&mut io, &connector.host, connector.port, pid, None, &budget, reader::Mode::Live).await;
+    let captured = reader::capture(
+        &mut io,
+        (&connector.host, connector.port),
+        pid,
+        None,
+        &budget,
+        reader::Mode::Live,
+        connector.owner().grammar(),
+    )
+    .await;
     if io.close().await == SourceShutdown::Unconfirmed {
         return Err(CollectionStop::CancellationUnconfirmed.error());
     }

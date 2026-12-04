@@ -39,10 +39,10 @@ enum Command {
 }
 
 impl Command {
-    fn for_statement(text: &str) -> Option<Self> {
-        let statement = culprit_core::sql::check(text, Engine::Yugabyte);
+    fn for_statement(text: &str, owner: culprit_core::ResolvedEngine) -> Option<Self> {
+        let statement = culprit_core::sql::check_for_grammar(text, owner);
         match statement.verb.as_str() {
-            "CREATE" if culprit_core::sql::creates_index(text, Engine::Yugabyte) => Some(Self::Index),
+            "CREATE" if culprit_core::sql::creates_index_for_grammar(text, owner.grammar()) => Some(Self::Index),
             "REINDEX" => Some(Self::Index),
             "ANALYZE" => Some(Self::Analyze),
             "COPY" => Some(Self::Copy),
@@ -147,7 +147,7 @@ fn copy_step(
 pub(crate) async fn read(connector: &Connector, id: &str, with_plan: bool) -> Result<(QueryProgress, bool)> {
     target(id)?;
     let mut session = crate::read::interactive_observe(connector.clone(), culprit_core::limits::OBSERVE_TIMEOUT);
-    let result = read_from(&mut session, id, with_plan).await;
+    let result = read_from(&mut session, id, with_plan, connector.owner()).await;
     session.finish(result).await
 }
 
@@ -157,12 +157,13 @@ pub(crate) async fn read_session(
     id: &str,
     with_plan: bool,
 ) -> Result<(QueryProgress, bool)> {
-    read_from(&mut culprit_pgwire::BorrowedRead::new(session), id, with_plan).await
+    read_from(&mut culprit_pgwire::BorrowedRead::new(session), id, with_plan, crate::fixture_owner()).await
 }
 pub(crate) async fn read_from(
     session: &mut impl culprit_pgwire::NoticeRead,
     id: &str,
     with_plan: bool,
+    owner: culprit_core::ResolvedEngine,
 ) -> Result<(QueryProgress, bool)> {
     let (node, pid, started) = target(id)?;
     let p = probe::read_from(session).await?;
@@ -218,8 +219,10 @@ pub(crate) async fn read_from(
     if progress.running == Some(true)
         && !worker
         && !partial
-        && let (Some(query_start), Some(command)) =
-            (row.text("query_start"), progress.statement.as_deref().and_then(Command::for_statement))
+        && let (Some(query_start), Some(command)) = (
+            row.text("query_start"),
+            progress.statement.as_deref().and_then(|text| Command::for_statement(text, owner)),
+        )
     {
         let view = command.view();
         let command_relation =
@@ -327,20 +330,26 @@ mod tests {
 
     #[test]
     fn native_progress_requires_an_unambiguous_current_command() {
-        assert_eq!(Command::for_statement("/* CREATE INDEX fake */ COPY t FROM STDIN"), Some(Command::Copy));
         assert_eq!(
-            Command::for_statement("-- application\nCREATE /* nested /* comment */ */ UNIQUE INDEX i ON t(c)"),
+            Command::for_statement("/* CREATE INDEX fake */ COPY t FROM STDIN", crate::fixture_owner()),
+            Some(Command::Copy)
+        );
+        assert_eq!(
+            Command::for_statement(
+                "-- application\nCREATE /* nested /* comment */ */ UNIQUE INDEX i ON t(c)",
+                crate::fixture_owner()
+            ),
             Some(Command::Index)
         );
-        assert_eq!(Command::for_statement("REINDEX INDEX i"), Some(Command::Index));
-        assert_eq!(Command::for_statement("ANALYZE t"), Some(Command::Analyze));
+        assert_eq!(Command::for_statement("REINDEX INDEX i", crate::fixture_owner()), Some(Command::Index));
+        assert_eq!(Command::for_statement("ANALYZE t", crate::fixture_owner()), Some(Command::Analyze));
         for text in [
             "SELECT 'COPY t FROM STDIN'",
             "CREATE TABLE t (copy text)",
             "COPY t FROM STDIN; SELECT 1",
             "COPY t FROM 'truncated",
         ] {
-            assert_eq!(Command::for_statement(text), None, "{text}");
+            assert_eq!(Command::for_statement(text, crate::fixture_owner()), None, "{text}");
         }
     }
 }

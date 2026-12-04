@@ -122,6 +122,10 @@ enum SessionSetup {
     Application(SessionLimits),
 }
 impl ReadSession {
+    pub fn owner(&self) -> culprit_core::ResolvedEngine {
+        self.connector.owner()
+    }
+
     pub fn new(connector: Connector, budget: CollectionBudget) -> Self {
         Self::for_engine(connector, budget, Engine::Postgres)
     }

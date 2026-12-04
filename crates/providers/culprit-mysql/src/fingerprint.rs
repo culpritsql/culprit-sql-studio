@@ -2,17 +2,17 @@
 //! strings, `#` starts a comment), and matching a logged statement to a performance_schema digest
 //! (`SELECT ID , NAME FROM `products` WHERE ID = ?`) to plan it.
 
-use culprit_core::Engine;
+use culprit_core::dialect::GrammarProfile;
 pub use culprit_core::fingerprint::{Fingerprint, id};
 
-pub fn fingerprint(sql: &str) -> Fingerprint {
-    culprit_core::fingerprint::fingerprint(sql, Engine::Mysql)
+pub fn fingerprint(sql: &str, grammar: &GrammarProfile) -> Fingerprint {
+    culprit_core::fingerprint::fingerprint_for_grammar(sql, grammar)
 }
 
 /// Whether a statement from the log has the shape of a digest. The digest may be cut at max_digest_length.
-pub fn matches_digest(statement_key: &str, digest_text: &str) -> bool {
+pub fn matches_digest(statement_key: &str, digest_text: &str, grammar: &GrammarProfile) -> bool {
     let truncated = digest_text.trim_end().ends_with("...") && !digest_text.trim_end().ends_with("(...)");
-    let digest = fingerprint(digest_text.trim_end().trim_end_matches("...")).key;
+    let digest = fingerprint(digest_text.trim_end().trim_end_matches("..."), grammar).key;
     if truncated {
         return !digest.is_empty() && statement_key.starts_with(&digest);
     }
@@ -73,6 +73,14 @@ pub fn has_placeholders(text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn fingerprint(sql: &str) -> Fingerprint {
+        super::fingerprint(sql, crate::fixture_owner().grammar())
+    }
+
+    fn matches_digest(key: &str, text: &str) -> bool {
+        super::matches_digest(key, text, crate::fixture_owner().grammar())
+    }
 
     #[test]
     fn digest_text_runs_again_where_it_can() {

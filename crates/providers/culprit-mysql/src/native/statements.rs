@@ -1,6 +1,6 @@
 //! Digest layout is discovered once; counters never fetch statement bodies or application samples.
 use super::*;
-use culprit_core::{Engine, Error, ErrorCode, ResetMarker, StatementTemporaryWork, telemetry::*};
+use culprit_core::{Error, ErrorCode, ResetMarker, StatementTemporaryWork, telemetry::*};
 use mysql_async::Value;
 use std::collections::{BTreeMap, BTreeSet};
 #[cfg(test)]
@@ -360,11 +360,12 @@ pub(crate) fn definition(
     database: &str,
     source: &CollectionDescription,
     sql_limit: usize,
+    grammar: &culprit_core::dialect::GrammarProfile,
 ) -> Result<QueryDefinition> {
     let identity = identity(row, database)?;
     let bytes = row.unsigned("source_text_bytes")?;
     let sql = match row.native_text("sql_text")? {
-        Some(text) if text.len() <= sql_limit => DefinitionPayload::sql(&text, Engine::Mysql),
+        Some(text) if text.len() <= sql_limit => DefinitionPayload::sql_with_grammar(&text, grammar),
         Some(_) => return Err(invalid()),
         None => DefinitionPayload::Unavailable {
             reason: if bytes.is_some_and(|bytes| bytes > sql_limit as u64) {

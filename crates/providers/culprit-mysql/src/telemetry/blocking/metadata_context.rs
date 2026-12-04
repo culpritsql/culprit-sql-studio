@@ -10,9 +10,10 @@ pub(super) async fn observe<R: QueryRead>(
     meta: &Metadata,
     focus: &ActivityRequestFocus,
     budget: &CollectionBudget,
+    grammar: &culprit_core::dialect::GrammarProfile,
 ) -> Result<Observation> {
     let root_sql = (budget.max_sql_bytes as usize).min(budget.total_bytes as usize / 8);
-    let root = participants::root(reader, meta, focus, true, root_sql).await?;
+    let root = participants::root(reader, meta, focus, true, root_sql, grammar).await?;
     let state = participants::request_state(&root, focus);
     if state != BlockingRequestState::SameStatement {
         return Ok(Observation {
@@ -49,10 +50,10 @@ pub(super) async fn observe<R: QueryRead>(
     let ids = ids.into_iter().collect::<Vec<_>>();
     // Bound combined current SQL, not only each field. Sleeping/completed previous SQL stays uncollected.
     let context_sql = (budget.max_sql_bytes as usize).min(budget.total_bytes as usize / (8 * ids.len().max(1)));
-    let first = participants::selected_with_statements(reader, meta, &ids, context_sql).await?;
+    let first = participants::selected_with_statements(reader, meta, &ids, context_sql, grammar).await?;
     let after = edges::read(reader, meta, focus, budget.max_snapshot_rows).await?;
     let last_tickets = tickets::read(reader, &meta.connection.database_name, native_thread(focus)?, limit).await?;
-    let end = participants::selected_with_statements(reader, meta, &ids, context_sql).await?;
+    let end = participants::selected_with_statements(reader, meta, &ids, context_sql, grammar).await?;
     ordered(&root.at, &first_tickets.at)?;
     ordered(&first_tickets.at, &first.at)?;
     ordered(&first.at, &last_tickets.at)?;

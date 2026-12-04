@@ -4,7 +4,7 @@ use crate::{
     connect::{COLLECTOR, Connector},
     probe::probe,
     read::{ApplicationReadScope, ReadSession},
-    rows::quote_ident,
+    rows::quote_ident_for,
     sources,
     workload::collect_workload,
 };
@@ -25,7 +25,7 @@ pub async fn snapshot(
     let started = Instant::now();
     let scope = ApplicationReadScope::new();
     let mut primary = ReadSession::application(connector.clone(), COLLECTOR, scope.clone());
-    let probe = match probe(&mut primary, &connector.host).await {
+    let probe = match probe(&mut primary, &connector.host, connector.owner()).await {
         Ok(probe) => probe,
         Err(error) => return primary.finish(Err(error)).await,
     };
@@ -37,8 +37,8 @@ pub async fn snapshot(
             let result = Ok::<_, culprit_core::Error>((
                 tables(&mut client, probe.version_num).await,
                 indexes(&mut client, &probe).await,
-                foreign_keys(&mut client).await,
-                columns(&mut client, probe.version_num).await,
+                foreign_keys(&mut client, probe.owner.grammar()).await,
+                columns(&mut client, probe.version_num, probe.owner.grammar()).await,
             ));
             client.finish(result).await
         },
@@ -139,7 +139,10 @@ pub async fn snapshot(
     if !probe.privileged && probe.statements_usable() {
         coverage.partial(
             &sources::STATEMENTS,
-            culprit_core::message!("provider.postgres.coverage.statements_hidden", user = quote_ident(&probe.user)),
+            culprit_core::message!(
+                "provider.postgres.coverage.statements_hidden",
+                user = quote_ident_for(probe.owner.spec(), &probe.user)
+            ),
         );
     }
 

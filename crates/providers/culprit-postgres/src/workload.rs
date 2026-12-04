@@ -10,7 +10,7 @@ use culprit_core::telemetry::{
     CollectionStop, MeasurementValue, RuntimeMetric, RuntimeMetricKey, RuntimeMetricUnit, StatementCounter,
     StatementQueryMetrics,
 };
-use culprit_core::{Engine, PlanKind, QueryFamily, QueryStat, Result, Setting, SnapshotOptions, WaitStat, Workload, t};
+use culprit_core::{PlanKind, QueryFamily, QueryStat, Result, Setting, SnapshotOptions, WaitStat, Workload, t};
 
 pub(crate) struct CollectedWorkload {
     pub(crate) workload: Workload,
@@ -366,13 +366,13 @@ fn plan_notes(planned: u32, attempted: u32, others: u32) -> Option<Message> {
 
 async fn generic_plan_json(client: &mut impl QueryRead, statement: &str, probe: &Probe) -> Option<String> {
     // Statement text was written by whoever ran it; it must lex as exactly one statement before it reaches EXPLAIN.
-    let statement = culprit_core::sql::single_statement(statement, Engine::Postgres).ok()?;
+    let statement = culprit_core::sql::single_statement_for_grammar(statement, probe.owner.grammar()).ok()?;
     let (version_num, elevated) = (probe.version_num, probe.elevated);
     match crate::generic::plan_json(client, statement, version_num, elevated).await {
         Ok(json) => Some(json),
         Err(_) => {
             let rewritten = cast_typed_placeholders(statement)?;
-            let rewritten = culprit_core::sql::single_statement(&rewritten, Engine::Postgres).ok()?;
+            let rewritten = culprit_core::sql::single_statement_for_grammar(&rewritten, probe.owner.grammar()).ok()?;
             crate::generic::plan_json(client, rewritten, version_num, elevated).await.ok()
         }
     }

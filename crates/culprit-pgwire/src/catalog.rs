@@ -4,7 +4,9 @@ use crate::{
     read::QueryRead,
     rows::Row,
 };
-use culprit_core::{ColumnInfo, ConstraintIssue, ConstraintKind, ForeignKey, Result, telemetry::*};
+use culprit_core::{
+    ColumnInfo, ConstraintIssue, ConstraintKind, ForeignKey, Result, dialect::GrammarProfile, telemetry::*,
+};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
@@ -143,7 +145,7 @@ pub fn decode(
     row: Row,
     database_oid: Option<&str>,
     max_sql_bytes: usize,
-    engine: culprit_core::Engine,
+    grammar: &GrammarProfile,
 ) -> Result<CatalogReading> {
     let mut identity = NativeIdentity::new(text(&row, "native_id")?);
     if let Some(database_oid) = database_oid {
@@ -161,7 +163,7 @@ pub fn decode(
         }
     }
     let definition = match row.text("definition") {
-        Some(sql) => Some(CatalogExpression::sql(&sql, engine, max_sql_bytes)),
+        Some(sql) => Some(CatalogExpression::sql_for_grammar(&sql, grammar, max_sql_bytes)),
         None if flag(&row, "has_definition")? => Some(CatalogExpression {
             native_sha256: None,
             payload: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },

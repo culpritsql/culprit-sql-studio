@@ -1,7 +1,7 @@
 //! Shared `pg_stat_activity` reader plus PostgreSQL-specific `pg_locks` blocking and SLRU metadata extensions.
 use super::metadata::Metadata;
 use super::*;
-use culprit_core::{Engine, telemetry::*};
+use culprit_core::{dialect::GrammarProfile, telemetry::*};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub use culprit_pgwire::activity::*;
@@ -35,6 +35,7 @@ pub(crate) async fn enrich<R: QueryRead>(
     selected: &BTreeSet<ActivityKey>,
     max_sql_bytes: usize,
     include_idle: bool,
+    grammar: &GrammarProfile,
 ) -> Result<ActivityDetailStatus> {
-    enrich_for(reader, frame, selected, max_sql_bytes, include_idle, Engine::Postgres).await
+    enrich_for(reader, frame, selected, max_sql_bytes, include_idle, grammar).await
 }

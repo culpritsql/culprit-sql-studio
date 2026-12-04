@@ -219,7 +219,7 @@ fn absent_statement_text_has_unknown_origin_and_no_template() {
     };
     for (bytes, reason) in [(None, PayloadUnavailable::Missing), (Some("1025"), PayloadUnavailable::Oversized)] {
         let native = row(&[("sql", None), ("source_text_bytes", bytes)]);
-        let decoded = definition(&native, &metadata, &source, 1024).unwrap();
+        let decoded = definition(&native, &metadata, &source, 1024, crate::fixture_owner().grammar()).unwrap();
         assert_eq!(decoded.origin, StatementOrigin::Unknown);
         assert_eq!(decoded.monitoring_template_id, None);
         assert_eq!(decoded.sql, DefinitionPayload::Unavailable { reason });

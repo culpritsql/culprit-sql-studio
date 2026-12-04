@@ -38,7 +38,10 @@ async fn main() {
     };
     spec.options.insert("sslmode".into(), sslmode);
 
-    let provider = PostgresProvider::new(&spec).unwrap_or_else(|e| panic!("{e}"));
+    let roster = culprit_core::Roster::new([Engine::Postgres]).unwrap();
+    let owner = roster.require(&Engine::Postgres).unwrap();
+    let reads = culprit_core::ProviderReadContext::unobserved().with_admitted_template_grammar(owner);
+    let provider = PostgresProvider::new_with_read_context(&spec, reads).unwrap_or_else(|e| panic!("{e}"));
     let args: Vec<String> = std::env::args().skip(1).collect();
     let sql = args.get(1).cloned().unwrap_or_default();
     let connection = std::env::var("CULPRIT_CONNECTION").unwrap_or_else(|_| "postgres-demo".into());
@@ -49,9 +52,10 @@ async fn main() {
             .map(|v| serde_json::to_string_pretty(&v).unwrap()),
         Some("probe") => provider.probe().await.map(|v| serde_json::to_string_pretty(&v).unwrap()),
         Some("live") => provider.live().await.map(|v| serde_json::to_string_pretty(&v).unwrap()),
-        Some("deadlocks") => {
-            (&provider as &dyn Provider).deadlocks(24.0).await.map(|v| serde_json::to_string_pretty(&v).unwrap())
-        }
+        Some("deadlocks") => provider
+            .deadlocks_in(24.0, culprit_core::EngineAccess::admitted(owner))
+            .await
+            .map(|v| serde_json::to_string_pretty(&v).unwrap()),
         Some("explain") => {
             provider.explain(&sql, ExplainMode::Estimated).await.map(|v| serde_json::to_string_pretty(&v).unwrap())
         }

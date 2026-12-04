@@ -248,6 +248,7 @@ async fn capture_from<R: QueryRead>(
             &before.connection.database_name,
             before.instrumented,
             budget.max_sql_bytes as usize,
+            connector.owner.grammar(),
         )
         .await
         {
@@ -321,6 +322,7 @@ async fn capture_from<R: QueryRead>(
             &before.connection.database_name,
             before.instrumented,
             budget.max_sql_bytes as usize,
+            connector.owner.grammar(),
         )
         .await?;
         match rechecked {

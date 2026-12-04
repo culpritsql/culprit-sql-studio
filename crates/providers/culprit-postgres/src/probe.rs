@@ -1,7 +1,7 @@
 //! Server identity, capabilities and source availability, before collection begins.
 use crate::{
     read::{QueryRead, query_one},
-    rows::{iso, quote_ident},
+    rows::{iso, quote_ident_for},
 };
 use culprit_core::i18n::Message;
 use culprit_core::{Capability, Engine, MissingCapability, Platform, Result, ServerInfo, t};
@@ -10,6 +10,7 @@ const CREATE_STATEMENTS_EXTENSION: &str = "CREATE EXTENSION pg_stat_statements;"
 
 /// What the probe learned about the server, shared by every collector.
 pub struct Probe {
+    pub(crate) owner: culprit_core::ResolvedEngine,
     pub version_num: u32,
     pub version: String,
     pub timescale_version: Option<String>,
@@ -81,7 +82,7 @@ impl Probe {
             StatementsAccess::Failed(message) => missing.push(MissingCapability::sql(
                 Capability::PgStatStatements,
                 culprit_core::message!("provider.postgres.capability.statements.failed", error = message),
-                format!("GRANT pg_read_all_stats TO {};", quote_ident(&self.user)),
+                format!("GRANT pg_read_all_stats TO {};", quote_ident_for(self.owner.spec(), &self.user)),
             )),
         }
         if self.generic_plans() {
@@ -109,7 +110,7 @@ impl Probe {
             missing.push(MissingCapability::sql(
                 Capability::WaitStats,
                 culprit_core::message!("provider.postgres.capability.waits.hidden"),
-                format!("GRANT pg_monitor TO {};", quote_ident(&self.user)),
+                format!("GRANT pg_monitor TO {};", quote_ident_for(self.owner.spec(), &self.user)),
             ));
         }
         ServerInfo {
@@ -117,7 +118,7 @@ impl Probe {
             product: self.product(),
             version: self.version.clone(),
             edition: None,
-            cloud: self.platform.map(|p| p.label(Engine::Postgres).to_string()),
+            cloud: self.platform.map(|p| p.label_in(self.owner.spec()).to_string()),
             platform: self.platform,
             database: self.database.clone(),
             database_size_bytes: self.size_bytes,
@@ -176,7 +177,7 @@ pub(crate) fn ensure_postgres(build: &str) -> Result<()> {
     Ok(())
 }
 
-pub async fn probe(client: &mut impl QueryRead, spec_host: &str) -> Result<Probe> {
+pub async fn probe(client: &mut impl QueryRead, spec_host: &str, owner: culprit_core::ResolvedEngine) -> Result<Probe> {
     let build = query_one(client, "SELECT version() AS build")
         .await?
         .ok_or_else(|| culprit_core::Error::internal(t!("provider.postgres.error.probe_no_version")))?;
@@ -221,6 +222,7 @@ pub async fn probe(client: &mut impl QueryRead, spec_host: &str) -> Result<Probe
     let version_num = row.number("version_num").unwrap_or(0.0) as u32;
     let platform = detect_platform(&row.string("cloud_settings"), row.flag("aurora"), spec_host);
     let mut probe = Probe {
+        owner,
         version_num,
         version: row.string("version"),
         timescale_version: row.text("timescale_version"),
@@ -239,7 +241,8 @@ pub async fn probe(client: &mut impl QueryRead, spec_host: &str) -> Result<Probe
         elevated: row.flag("elevated"),
     };
     if let Some(schema) = row.text("pgss_schema") {
-        probe.statements = statements_access(client, &schema, version_num, row.flag("pgss_workers")).await;
+        probe.statements =
+            statements_access(client, &schema, version_num, row.flag("pgss_workers"), owner.spec()).await;
     }
     Ok(probe)
 }
@@ -249,15 +252,19 @@ async fn statements_access(
     schema: &str,
     version_num: u32,
     parallel_workers: bool,
+    profile: &culprit_core::Profile,
 ) -> StatementsAccess {
-    let relation = format!("{}.pg_stat_statements", quote_ident(schema));
+    let relation = format!("{}.pg_stat_statements", quote_ident_for(profile, schema));
     if let Err(e) = client.query_with_state(&format!("SELECT 1 FROM {relation} LIMIT 1"), 1).await {
         return statement_access_failure(e);
     }
     let mut info = None;
     if version_num >= 140_000 {
-        let sql =
-            format!("SELECT {} AS reset FROM {}.pg_stat_statements_info", iso("stats_reset"), quote_ident(schema));
+        let sql = format!(
+            "SELECT {} AS reset FROM {}.pg_stat_statements_info",
+            iso("stats_reset"),
+            quote_ident_for(profile, schema)
+        );
         if let Ok(Some(row)) = query_one(client, &sql).await {
             info = row.text("reset");
         }
@@ -339,6 +346,7 @@ mod tests {
 
     fn probe(statements: StatementsAccess) -> Probe {
         Probe {
+            owner: crate::fixture_owner(),
             version_num: 160_000,
             version: "16.2 (Debian 16.2-1)".into(),
             timescale_version: None,

@@ -126,13 +126,14 @@ struct Actor {
 
 pub(super) async fn capture<R: QueryRead>(
     reader: &mut R,
-    host: &str,
-    port: u16,
+    endpoint: (&str, u16),
     pid: u32,
     original: Option<&ActivityRequestFocus>,
     budget: &CollectionBudget,
     mode: Mode,
+    grammar: &culprit_core::dialect::GrammarProfile,
 ) -> Result<Acquired> {
+    let (host, port) = endpoint;
     validate_original(original)?;
     if original.is_some_and(|focus| {
         focus.original.key.session.id != pid.to_string()
@@ -156,7 +157,7 @@ pub(super) async fn capture<R: QueryRead>(
     let may_read = first.as_ref().is_some_and(|actor| actor.facts.key.request.is_some())
         && original.is_none_or(|expected| actor_matches(first.as_ref(), expected));
     let progress = match first.as_ref().filter(|_| may_read) {
-        Some(current) => read_progress(reader, &before, current, mode).await?,
+        Some(current) => read_progress(reader, &before, current, mode, grammar).await?,
         None => NativeProgress::empty(mode),
     };
     let last = actor(reader, &before, pid, budget, mode).await?;
@@ -176,6 +177,7 @@ async fn read_progress<R: QueryRead>(
     before: &metadata::Metadata,
     current: &Actor,
     mode: Mode,
+    grammar: &culprit_core::dialect::GrammarProfile,
 ) -> Result<NativeProgress> {
     if matches!(mode, Mode::CurrentWork) {
         return Ok(NativeProgress::CurrentWork(
@@ -186,6 +188,7 @@ async fn read_progress<R: QueryRead>(
                 &current.facts,
                 before.version,
                 current.sql.as_deref(),
+                grammar,
             )
             .await?,
         ));
@@ -199,6 +202,7 @@ async fn read_progress<R: QueryRead>(
             &current.facts,
             before.version,
             current.sql.as_deref(),
+            grammar,
         )
         .await?;
         if copy.observation.is_some() || copy.unavailable.is_some() {

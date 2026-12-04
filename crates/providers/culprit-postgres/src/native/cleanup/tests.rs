@@ -235,7 +235,7 @@ async fn live_native_cleanup_preserves_lifecycles_and_effective_permissions() {
     limited.password = Some(std::env::var("CULPRIT_SMOKE_LIMITED_PASSWORD").unwrap().into());
     let limited = crate::PostgresProvider::new(&limited).unwrap();
     let client = limited.connector.connect_unsettled_for_test(COLLECTOR).await.unwrap();
-    let probe = crate::probe::probe(&mut &client, "127.0.0.1").await;
+    let probe = crate::probe::probe(&mut &client, "127.0.0.1", crate::fixture_owner()).await;
     let pressure = match &probe {
         Ok(probe) => Some(
             crate::pressure::collect(

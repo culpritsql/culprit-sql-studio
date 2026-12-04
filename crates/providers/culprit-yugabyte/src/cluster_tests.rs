@@ -133,7 +133,9 @@ async fn workload(session: &culprit_pgwire::ObservedSession) -> culprit_core::Wo
     let p = probe::read(&session.client).await.unwrap();
     assert!(p.cluster && p.global);
     let mut coverage = Coverage::default();
-    crate::workload::read(&mut BorrowedRead::new(session), &p, 100, &mut coverage).await.unwrap()
+    crate::workload::read(&mut BorrowedRead::new(session), &p, 100, &mut coverage, crate::fixture_owner().spec())
+        .await
+        .unwrap()
 }
 
 #[tokio::test]
@@ -401,8 +403,15 @@ async fn live_cluster_skipped_node_withdraws_complete_counters_and_marks_native_
         let before = monitor.notices();
         let p = probe::read(&monitor.client).await?;
         let mut coverage = Coverage::default();
-        let mut workload =
-            crate::workload::read(&mut BorrowedRead::new(&monitor), &p, 100, &mut coverage).await.unwrap();
+        let mut workload = crate::workload::read(
+            &mut BorrowedRead::new(&monitor),
+            &p,
+            100,
+            &mut coverage,
+            crate::fixture_owner().spec(),
+        )
+        .await
+        .unwrap();
         eprintln!("Cluster failure workload read: {:?}", began.elapsed());
         assert!(!workload.counter_set.as_ref().unwrap().complete);
         assert!(!workload.counter_set.as_ref().unwrap().epochs_known());

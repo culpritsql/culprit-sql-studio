@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::Engine;
 use std::collections::VecDeque;
 
 const AT: &str = "2020-01-01T06:00:00Z";
@@ -195,7 +196,7 @@ async fn only_reached_cross_database_blockers_join_the_same_native_frame_and_gua
     );
     let keys = selected.observations.iter().map(|row| row.key.clone()).collect();
     reader.replies.push_back(Ok(vec![]));
-    enrich(&mut reader, &mut frame, &keys, 1024, true).await.unwrap();
+    enrich(&mut reader, &mut frame, &keys, 1024, true, crate::fixture_owner().grammar()).await.unwrap();
     let sql = &reader.calls[5].0;
     assert!(
         sql.contains("a.backend_start=t.backend_start")

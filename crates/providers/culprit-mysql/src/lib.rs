@@ -67,6 +67,11 @@ pub fn telemetry_profile_selectors() -> Vec<culprit_core::telemetry::RecipeSelec
     telemetry::profile_selectors()
 }
 
+#[cfg(test)]
+fn fixture_owner() -> culprit_core::ResolvedEngine {
+    culprit_core::Roster::new([Engine::Mysql]).unwrap().require(&Engine::Mysql).unwrap()
+}
+
 pub struct MysqlProvider {
     connector: Arc<Connector>,
     environment: culprit_core::Environment,
@@ -74,24 +79,42 @@ pub struct MysqlProvider {
 
 impl MysqlProvider {
     pub fn new(spec: &ConnectionSpec) -> Result<Self> {
+        Self::build(spec, None)
+    }
+
+    pub fn new_with_read_context(spec: &ConnectionSpec, context: culprit_core::ProviderReadContext) -> Result<Self> {
+        Self::build(spec, context.admitted_engine())?.with_read_context(context)
+    }
+
+    fn build(spec: &ConnectionSpec, owner: Option<culprit_core::ResolvedEngine>) -> Result<Self> {
         if let Some(engine) = spec.engine
             && engine != Engine::Mysql
         {
             return Err(not_mysql(engine));
         }
-        Ok(MysqlProvider { connector: Arc::new(Connector::new(spec)?), environment: spec.environment })
+        let connector = match owner {
+            Some(owner) => Connector::new_in(spec, owner)?,
+            None => Connector::new(spec)?,
+        };
+        Ok(Self { connector: Arc::new(connector), environment: spec.environment })
     }
 
     pub fn with_read_context(mut self, context: culprit_core::ProviderReadContext) -> Result<Self> {
         let connector = Arc::get_mut(&mut self.connector)
             .ok_or_else(|| culprit_core::telemetry::DeliveryProblem::Integrity.error())?;
+        if let Some(owner) = context.admitted_engine() {
+            if owner.id() != connector.owner.id() {
+                return Err(culprit_core::telemetry::DeliveryProblem::Integrity.error());
+            }
+            connector.owner = owner;
+        }
         context.complete_reader_coverage();
         connector.observation = context;
         Ok(self)
     }
 
     async fn read(&self, sql: &str, limit: usize) -> Result<ResultSet> {
-        let statement = culprit_core::sql::read_only_statement(sql, self.engine())?;
+        let statement = culprit_core::sql::read_only_statement_for_grammar(sql, self.connector.owner)?;
         let mut conn = self.connector.connect(Scope::Database).await?;
         let started = Instant::now();
         conn.query_drop(tagged("START TRANSACTION READ ONLY")).await.map_err(map_error)?;
@@ -116,7 +139,7 @@ impl MysqlProvider {
 
 impl MysqlProvider {
     async fn explain_statement(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {
-        let statement = single_statement(sql)?;
+        let statement = culprit_core::sql::single_statement_for_grammar(sql, self.connector.owner.grammar())?;
         let schema = self.connector.database.as_deref();
         let mut conn = self.connector.connect(Scope::Database).await?;
         let flavor = self.connector.flavor();
@@ -150,7 +173,7 @@ impl MysqlProvider {
                 if !self.connector.measures_runs() {
                     return Err(cant_measure(self.connector.version().unwrap_or_default()));
                 }
-                if !reads_only(statement) {
+                if !culprit_core::sql::reads_only_for_grammar(statement, self.connector.owner) {
                     return Err(analyze_reads_only());
                 }
                 // MySQL's EXPLAIN ANALYZE prints a tree; MariaDB's ANALYZE prints the EXPLAIN JSON with measurements.
@@ -233,7 +256,8 @@ impl Provider for MysqlProvider {
 
     async fn probe(&self) -> Result<ServerInfo> {
         let mut conn = crate::read::ReadSession::application(self.connector.clone(), Scope::Server);
-        let result = probe::probe(&mut conn, &self.connector).await.map(|probe| probe.server_info());
+        let result =
+            probe::probe(&mut conn, &self.connector).await.map(|probe| probe.server_info(self.connector.owner.spec()));
         conn.finish(result).await
     }
 
@@ -343,7 +367,7 @@ impl Provider for MysqlProvider {
             )
             .await?;
             let logged_since = runs.iter().map(|r| r.at).reduce(f64::min);
-            Ok(Some(slowlog::periods(&runs, baseline, recent, logged_since)))
+            Ok(Some(slowlog::periods(&runs, baseline, recent, logged_since, self.connector.owner.grammar())))
         }
         .await;
         conn.finish(result).await
@@ -370,7 +394,7 @@ impl Provider for MysqlProvider {
             };
             let rows = sessions::live_rows(&mut conn, &self.connector, self.environment.is_production(), extra).await?;
             let blocking = deadlocks::blocking_evidence(&mut conn, flavor).await;
-            let last_statements = deadlocks::last_statements(&mut conn).await;
+            let last_statements = deadlocks::last_statements(&mut conn, self.connector.owner.grammar()).await;
             Ok((now, rows, blocking, last_statements))
         }
         .await;
@@ -382,7 +406,9 @@ impl Provider for MysqlProvider {
             .iter()
             .filter(|r| {
                 !r.text("info").is_some_and(|i| {
-                    culprit_core::telemetry::StatementOrigin::from_sql(Some(&i), Engine::Mysql).0.is_culprit()
+                    culprit_core::telemetry::StatementOrigin::from_sql_for_grammar(&i, self.connector.owner.grammar())
+                        .0
+                        .is_culprit()
                 })
             })
             .map(|r| {
@@ -450,7 +476,7 @@ impl Provider for MysqlProvider {
         }) {
             notes.push(unresolved_metadata_lock());
         }
-        let blocking = culprit_core::blocking::analyze(Engine::Mysql, &sessions, &locks, &[]);
+        let blocking = culprit_core::blocking::analyze_in(self.connector.owner.spec(), &sessions, &locks, &[]);
         let session_actions = rows.session_actions();
         Ok(LiveState {
             activity_census: None,
@@ -471,12 +497,12 @@ impl Provider for MysqlProvider {
     }
 
     async fn preview(&self, sql: &str, limit: usize) -> Result<ResultSet> {
-        let statement = culprit_core::sql::read_only_statement(sql, self.engine())?;
+        let statement = culprit_core::sql::read_only_statement_for_grammar(sql, self.connector.owner)?;
         preview::read(self.connector.clone(), statement.to_owned(), limit).await
     }
 
     async fn execute(&self, sql: &str, limit: usize) -> Result<ResultSet> {
-        let statement = single_statement(sql)?;
+        let statement = culprit_core::sql::single_statement_for_grammar(sql, self.connector.owner.grammar())?;
         let mut conn = self.connector.connect(Scope::Database).await?;
         let started = Instant::now();
         // Sessions open read-only; a write the person chose to run gets a read-write session and commits (autocommit).
@@ -600,14 +626,6 @@ fn result_messages(count: u64, notice: Option<String>, columns: bool, committed:
 
 /// The driver enables multi-statements. Culprit checks the boundary under both backslash modes and refuses
 /// executable comments before sending SQL.
-fn single_statement(sql: &str) -> Result<&str> {
-    culprit_core::sql::single_statement(sql, Engine::Mysql)
-}
-
-fn reads_only(statement: &str) -> bool {
-    culprit_core::sql::reads_only(statement, Engine::Mysql)
-}
-
 /// `committed`: a change the person ran, which commits as it finishes (autocommit).
 async fn run_in_transaction(conn: &mut Conn, statement: &str, limit: usize, committed: bool) -> Result<ResultSet> {
     read_result(conn, &tagged(statement), limit, committed).await.map_err(map_error)
@@ -755,6 +773,9 @@ mod tests {
 
     #[test]
     fn only_reads_are_analyzed() {
+        let owner = fixture_owner();
+        let reads_only = |text| culprit_core::sql::reads_only_for_grammar(text, owner);
+        let single_statement = |text| culprit_core::sql::single_statement_for_grammar(text, owner.grammar());
         assert!(reads_only("select 1"));
         assert!(reads_only(" WITH x AS (SELECT 1) SELECT * FROM x"));
         assert!(!reads_only("DELETE FROM orders"));

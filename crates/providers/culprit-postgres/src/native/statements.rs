@@ -1,7 +1,7 @@
 //! PostgreSQL statement identities, counters and distributions. Layout and units are native facts, not SQL Server defaults.
 use super::metadata::{Metadata, StatementCatalog};
 use super::*;
-use culprit_core::{Engine, Error, ErrorCode, ResetMarker, StatementTemporaryWork, telemetry::*};
+use culprit_core::{Error, ErrorCode, ResetMarker, StatementTemporaryWork, telemetry::*};
 use std::collections::BTreeMap;
 
 pub(crate) struct Layout {
@@ -331,7 +331,13 @@ fn validate_guarded_entry(identity: &NativeQueryIdentity, observed_at: &str, met
     Ok(())
 }
 
-pub(crate) fn query(meta: &Metadata, definitions: bool, limit: usize, max_sql_bytes: usize) -> Result<String> {
+pub(crate) fn query(
+    meta: &Metadata,
+    definitions: bool,
+    limit: usize,
+    max_sql_bytes: usize,
+    profile: &culprit_core::Profile,
+) -> Result<String> {
     let catalog = catalog(meta)?;
     let layout = Layout::detect(catalog, meta.version)?;
     let mut columns =
@@ -374,7 +380,7 @@ pub(crate) fn query(meta: &Metadata, definitions: bool, limit: usize, max_sql_by
     Ok(format!(
         "SELECT {} FROM {}.pg_stat_statements({definitions}) s WHERE s.dbid={} LIMIT {limit}",
         columns.join(","),
-        crate::rows::quote_ident(&catalog.schema),
+        crate::rows::quote_ident_for(profile, &catalog.schema),
         meta.database_oid
     ))
 }
@@ -485,6 +491,7 @@ pub(crate) fn definition(
     meta: &Metadata,
     source: &CollectionDescription,
     max_sql_bytes: usize,
+    grammar: &culprit_core::dialect::GrammarProfile,
 ) -> Result<QueryDefinition> {
     let identity = identity(row, meta)?;
     let source_text_bytes = row.text("source_text_bytes");
@@ -501,7 +508,7 @@ pub(crate) fn definition(
             ((StatementOrigin::Unknown, None), DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing })
         }
         Some(text) => {
-            (StatementOrigin::from_sql(Some(text), Engine::Postgres), DefinitionPayload::sql(text, Engine::Postgres))
+            (StatementOrigin::from_sql_for_grammar(text, grammar), DefinitionPayload::sql_with_grammar(text, grammar))
         }
         None => (
             (StatementOrigin::Unknown, None),

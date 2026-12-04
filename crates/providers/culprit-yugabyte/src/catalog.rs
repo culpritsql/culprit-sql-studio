@@ -148,33 +148,40 @@ async fn readings(
     probe: &Probe,
     kind: native_catalog::Kind,
     deparse: bool,
+    grammar: &culprit_core::dialect::GrammarProfile,
 ) -> Result<Vec<native_catalog::CatalogReading>> {
     let sql = native_catalog::query(kind, probe.compatibility, deparse, CATALOG_ROW_LIMIT + 1);
-    decode_readings(kind, query(reader, &sql).await?)
+    decode_readings(kind, query(reader, &sql).await?, grammar)
 }
 
-fn decode_readings(kind: native_catalog::Kind, rows: Vec<Row>) -> Result<Vec<native_catalog::CatalogReading>> {
+fn decode_readings(
+    kind: native_catalog::Kind,
+    rows: Vec<Row>,
+    grammar: &culprit_core::dialect::GrammarProfile,
+) -> Result<Vec<native_catalog::CatalogReading>> {
     rows.into_iter()
         .map(|row| {
-            native_catalog::decode(
-                kind,
-                row,
-                None,
-                culprit_core::telemetry::MAX_CATALOG_EXPRESSION_BYTES,
-                culprit_core::Engine::Yugabyte,
-            )
+            native_catalog::decode(kind, row, None, culprit_core::telemetry::MAX_CATALOG_EXPRESSION_BYTES, grammar)
         })
         .collect()
 }
-pub(crate) async fn columns(reader: &mut impl QueryRead, probe: &Probe) -> Result<Vec<ColumnInfo>> {
-    readings(reader, probe, native_catalog::Kind::Columns, true)
+pub(crate) async fn columns(
+    reader: &mut impl QueryRead,
+    probe: &Probe,
+    grammar: &culprit_core::dialect::GrammarProfile,
+) -> Result<Vec<ColumnInfo>> {
+    readings(reader, probe, native_catalog::Kind::Columns, true, grammar)
         .await?
         .into_iter()
         .map(native_catalog::column)
         .collect()
 }
-pub(crate) async fn foreign_keys(reader: &mut impl QueryRead, probe: &Probe) -> Result<Vec<ForeignKey>> {
-    readings(reader, probe, native_catalog::Kind::ForeignKeys, false)
+pub(crate) async fn foreign_keys(
+    reader: &mut impl QueryRead,
+    probe: &Probe,
+    grammar: &culprit_core::dialect::GrammarProfile,
+) -> Result<Vec<ForeignKey>> {
+    readings(reader, probe, native_catalog::Kind::ForeignKeys, false, grammar)
         .await?
         .into_iter()
         .map(native_catalog::foreign_key)
@@ -188,11 +195,12 @@ pub(crate) async fn settings(client: &mut impl QueryRead) -> Result<Vec<Setting>
 pub(crate) async fn constraints(
     reader: &mut impl QueryRead,
     compatibility: u32,
+    grammar: &culprit_core::dialect::GrammarProfile,
 ) -> Result<(Vec<ConstraintIssue>, bool)> {
     let kind = native_catalog::Kind::UnvalidatedConstraints;
     let sql = native_catalog::query(kind, compatibility, false, CATALOG_ROW_LIMIT + 1);
     let (rows, truncated) = query_bounded(reader, &sql, CATALOG_ROW_LIMIT).await?;
-    let constraints = decode_readings(kind, rows)?
+    let constraints = decode_readings(kind, rows, grammar)?
         .into_iter()
         .filter_map(native_catalog::constraint)
         .map(|mut constraint| {
@@ -239,7 +247,8 @@ mod tests {
                 // The sentinel proves truncation and never enters the decoder.
                 rows.push(Row::from_fields([]));
             }
-            let (issues, truncated) = constraints(&mut ConstraintReader(rows), 150_002).await.unwrap();
+            let (issues, truncated) =
+                constraints(&mut ConstraintReader(rows), 150_002, crate::fixture_owner().grammar()).await.unwrap();
             assert_eq!(truncated, extra_row);
             assert_eq!(issues.len(), CATALOG_ROW_LIMIT);
             assert!(issues.iter().all(|issue| !issue.inheritance_child));

@@ -38,7 +38,7 @@ pub async fn collect(client: &mut impl QueryRead, probe: &Probe, snapshot: &mut 
             }
         }
     }
-    if let Some(list) = coverage.read(&sources::CONSTRAINTS, constraints(client, probe.version_num).await) {
+    if let Some(list) = coverage.read(&sources::CONSTRAINTS, constraints(client, probe.owner.grammar()).await) {
         snapshot.constraints = list;
     }
     for setting in coverage.read(&sources::ADVICE_SETTINGS, advice_settings(client).await).unwrap_or_default() {
@@ -376,7 +376,10 @@ fn bloat_estimates(rows: &[Row]) -> HashMap<(String, String), f64> {
 
 /// CHECK constraints added NOT VALID, and whether their table is a legacy inheritance child: the one place the
 /// planner reads CHECK constraints by default (constraint exclusion), and only validated ones.
-async fn constraints(client: &mut impl QueryRead, _version_num: u32) -> culprit_core::Result<Vec<ConstraintIssue>> {
+async fn constraints(
+    client: &mut impl QueryRead,
+    grammar: &culprit_core::dialect::GrammarProfile,
+) -> culprit_core::Result<Vec<ConstraintIssue>> {
     let kind = crate::native::catalog::Kind::UnvalidatedChecks;
     let readings = query(client, &crate::native::catalog::query(kind, 0, false, 100_001))
         .await?
@@ -387,7 +390,7 @@ async fn constraints(client: &mut impl QueryRead, _version_num: u32) -> culprit_
                 row,
                 None,
                 culprit_core::telemetry::MAX_CATALOG_EXPRESSION_BYTES,
-                culprit_core::Engine::Postgres,
+                grammar,
             )
         })
         .collect::<culprit_core::Result<Vec<_>>>()?;

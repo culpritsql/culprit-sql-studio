@@ -118,7 +118,7 @@ impl ObservationReader for Reader {
                         resources: graph.resources,
                         pattern: graph.pattern,
                     };
-                    event.redact(culprit_core::Engine::Mysql);
+                    event.redact_for_grammar(self.connector.owner.grammar());
                     if !event.is_valid() {
                         return Err(native::invalid());
                     }

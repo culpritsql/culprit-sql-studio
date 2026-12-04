@@ -701,7 +701,7 @@ fn provider_rejects_foreign_engines_and_cloud_bearer_credentials() {
     spec.token = None;
     let defaults = YugabyteProvider::new(&spec).unwrap();
     assert_eq!(defaults.connector.port, 5433);
-    let resolved = YugabyteProvider::connection_spec(&spec).unwrap();
+    let resolved = YugabyteProvider::connection_spec(&spec, fixture_owner().spec()).unwrap();
     assert_eq!(resolved.user.as_deref(), Some("yugabyte"));
     assert_eq!(resolved.database.as_deref(), Some("yugabyte"));
     spec.engine = Some(Engine::Postgres);

@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::Engine;
 use culprit_core::{DatabaseIdentity, MeasurementScope};
 use std::collections::BTreeSet;
 
@@ -158,7 +159,7 @@ fn extension_columns_qualify_timers_independently_of_server_version() {
     let projection = temporary_projection(&layout);
     assert!(projection.contains("sum(temp_blk_read_time) AS temp_blk_read_time"));
     assert!(projection.contains("NULL::float8 AS temp_blk_write_time"));
-    let sql = query(&meta, false, 101, 1024).unwrap();
+    let sql = query(&meta, false, 101, 1024, crate::fixture_owner().spec()).unwrap();
     assert!(sql.contains("s.temp_blk_read_time::text AS temp_blk_read_time"));
     assert!(!sql.contains("s.temp_blk_write_time"));
     let old = temporary_projection(&Layout::for_version(140_000));
@@ -183,7 +184,7 @@ fn scan_adds_native_columns_to_the_existing_database_aggregate_without_extra_rea
 
 #[test]
 fn native_capture_omits_text_and_keeps_database_bound_and_limit_with_typed_temp_metrics() {
-    let sql = query(&metadata(170_000), false, 101, 1024).unwrap();
+    let sql = query(&metadata(170_000), false, 101, 1024, crate::fixture_owner().spec()).unwrap();
     assert!(sql.contains("public.pg_stat_statements(false) s WHERE s.dbid=16384 LIMIT 101"));
     assert!(!sql.contains("s.query AS") && !sql.contains("octet_length"));
     for name in ["temp_blks_read", "temp_blks_written", "temp_blk_read_time", "temp_blk_write_time"] {
@@ -342,7 +343,7 @@ fn builtin_statement_definition_decoder_keeps_its_source_id_for_partial_missing_
                     .map(|name| (name.into(), original.text(name)))
                     .chain([("query".into(), text.map(str::to_owned)), ("source_text_bytes".into(), bytes)]),
             );
-            let decoded = definition(&native, &metadata, &source, 1024).unwrap();
+            let decoded = definition(&native, &metadata, &source, 1024, crate::fixture_owner().grammar()).unwrap();
             assert_eq!(decoded.id, decoded.identity.definition_id(&source).unwrap());
             assert_eq!(decoded.identity.qualifiers["userid"], "10");
             assert_eq!(decoded.identity.qualifiers["stats_since"], "2020-01-01T12:00:00.000000000Z");
@@ -457,7 +458,7 @@ fn native_scan_identity_sql_retains_the_same_fractional_epoch_and_reset_columns_
     );
     assert!(scan.contains(&format!("{} AS stats_since", super::super::iso("stats_since"))));
     assert!(!scan.contains(&crate::rows::iso("pg_postmaster_start_time()")));
-    let captured = query(&meta, false, 10, 1024).unwrap();
+    let captured = query(&meta, false, 10, 1024, crate::fixture_owner().spec()).unwrap();
     assert!(captured.contains(&format!("{} AS stats_since", super::super::iso("s.stats_since"))));
     assert!(captured.contains(&format!("{} AS minmax_stats_since", super::super::iso("s.minmax_stats_since"))));
 }
@@ -517,7 +518,7 @@ fn restricted_disabled_and_culprit_tagged_definitions_preserve_honest_origin_and
                 .map(|name| (name.into(), original.text(name)))
                 .chain([("query".into(), Some(raw.into())), ("source_text_bytes".into(), Some(raw.len().to_string()))]),
         );
-        let decoded = definition(&native, &meta, &source, 1024).unwrap();
+        let decoded = definition(&native, &meta, &source, 1024, crate::fixture_owner().grammar()).unwrap();
         assert_eq!(decoded.origin, expected_origin, "{raw}");
         match expected_unavailable {
             Some(reason) => assert_eq!(decoded.sql, DefinitionPayload::Unavailable { reason }, "{raw}"),

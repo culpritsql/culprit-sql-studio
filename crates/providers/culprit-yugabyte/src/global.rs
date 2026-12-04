@@ -2,12 +2,16 @@
 //! foreign views while collecting a production database.
 use crate::probe::node_id;
 use crate::read::{QueryRead, query_one};
-use culprit_core::{Engine, Result};
+use culprit_core::Result;
 #[cfg(test)]
 use culprit_pgwire::ObservedSession;
 use std::collections::BTreeSet;
 
-pub(crate) async fn configured(client: &mut impl QueryRead, base: &str) -> Result<Option<String>> {
+pub(crate) async fn configured(
+    client: &mut impl QueryRead,
+    base: &str,
+    profile: &culprit_core::Profile,
+) -> Result<Option<String>> {
     // Only internal callers select a known catalog name. Qualified names come from the catalog and are quoted.
     let base = base.replace('\'', "''");
     Ok(query_one(
@@ -21,7 +25,7 @@ pub(crate) async fn configured(client: &mut impl QueryRead, base: &str) -> Resul
         ),
     )
     .await?
-    .map(|r| Engine::Yugabyte.dialect().qualified(&[&r.string("schema"), &r.string("name")])))
+    .map(|r| profile.dialect().qualified(&[&r.string("schema"), &r.string("name")])))
 }
 
 #[cfg(test)]

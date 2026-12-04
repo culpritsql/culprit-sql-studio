@@ -227,10 +227,11 @@ async fn capture<R: QueryRead>(
     {
         return Err(CollectionStop::SourceChanged.error());
     }
+    let grammar = connector.owner.grammar();
     let observed = match detail {
-        Detail::Blocking => Box::pin(observe(&mut held, &before, focus, &request.budget)).await?,
+        Detail::Blocking => Box::pin(observe(&mut held, &before, focus, &request.budget, grammar)).await?,
         Detail::MetadataLocks => {
-            Box::pin(metadata_context::observe(&mut held, &before, focus, &request.budget)).await?
+            Box::pin(metadata_context::observe(&mut held, &before, focus, &request.budget, grammar)).await?
         }
     };
     let after = Box::pin(metadata::activity(&mut held, connector)).await?;
@@ -256,9 +257,10 @@ async fn observe<R: QueryRead>(
     meta: &Metadata,
     focus: &ActivityRequestFocus,
     budget: &CollectionBudget,
+    grammar: &culprit_core::dialect::GrammarProfile,
 ) -> Result<Observation> {
     let sql_bytes = (budget.max_sql_bytes as usize).min(budget.total_bytes as usize / 8);
-    let root = participants::root(reader, meta, focus, true, sql_bytes).await?;
+    let root = participants::root(reader, meta, focus, true, sql_bytes, grammar).await?;
     let state = participants::request_state(&root, focus);
     if state != BlockingRequestState::SameStatement {
         return Ok(Observation {

@@ -94,23 +94,30 @@ impl Recipe {
         meta: &Metadata,
         budget: &CollectionBudget,
         memory_access: native::memory::Access,
+        profile: &culprit_core::Profile,
     ) -> Result<String> {
         let limit = budget.max_snapshot_rows as usize + 1;
         match self {
-            Self::Statements | Self::Definitions => {
-                native::statements::query(meta, matches!(self, Self::Definitions), limit, budget.max_sql_bytes as usize)
-            }
+            Self::Statements | Self::Definitions => native::statements::query(
+                meta,
+                matches!(self, Self::Definitions),
+                limit,
+                budget.max_sql_bytes as usize,
+                profile,
+            ),
             Self::Operational => Ok(native::operational::selected_query(
                 meta,
                 limit,
                 native::operational::Selection::Database,
                 memory_access,
+                profile,
             )),
             Self::InstanceOperational => Ok(native::operational::selected_query(
                 meta,
                 limit,
                 native::operational::Selection::Instance,
                 memory_access,
+                profile,
             )),
             Self::Settings => Ok(native::settings::capture_query(limit)),
             Self::Catalog(kind) => Ok(native::catalog::query(kind, meta.version, false, limit)),
@@ -137,6 +144,7 @@ impl Recipe {
         meta: &Metadata,
         source: &CollectionDescription,
         budget: &CollectionBudget,
+        grammar: &culprit_core::dialect::GrammarProfile,
     ) -> Result<(String, TelemetryRecord)> {
         match self {
             Self::Statements => {
@@ -149,7 +157,8 @@ impl Recipe {
                 Ok((record.source.to_string(), TelemetryRecord::Operational(record)))
             }
             Self::Definitions => {
-                let definition = native::statements::definition(row, meta, source, budget.max_sql_bytes as usize)?;
+                let definition =
+                    native::statements::definition(row, meta, source, budget.max_sql_bytes as usize, grammar)?;
                 let record = ObjectDefinitionRecord::new(
                     "pg_stat_statements".into(),
                     ObjectDefinitionFact::Statement(Box::new(definition)),
@@ -162,7 +171,7 @@ impl Recipe {
                     row.clone(),
                     Some(&meta.database_oid),
                     budget.max_sql_bytes as usize,
-                    culprit_core::Engine::Postgres,
+                    grammar,
                 )?
                 .definition;
                 let source = kind.source().to_owned();
@@ -236,7 +245,7 @@ impl Recipe {
                 Ok((row.source.clone(), TelemetryRecord::Replication(row)))
             }
             Self::Indexes => {
-                let index = native::indexes::decode(row.clone(), Some(&meta.database_oid))?.native;
+                let index = native::indexes::decode(row.clone(), Some(&meta.database_oid), grammar)?.native;
                 let record = culprit_core::Observation::sample(
                     "pg_index",
                     index.catalog.key()?,
@@ -313,6 +322,7 @@ fn snapshot_source_with_profile(
         None => io,
     };
     let reader = PostgresSnapshotReader {
+        owner: connector.owner(),
         host: connector.host.clone(),
         port: connector.port,
         io,
@@ -328,6 +338,7 @@ fn snapshot_source_with_profile(
     Ok(Box::new(SnapshotSource::new(reader, request)?))
 }
 struct PostgresSnapshotReader<R = ReadSession> {
+    owner: culprit_core::ResolvedEngine,
     io: R,
     budget: CollectionBudget,
     recipe: Recipe,
@@ -441,7 +452,7 @@ impl<R: SnapshotIo> SnapshotReader for PostgresSnapshotReader<R> {
             native::memory::Access::Unsupported
         };
         // Validate native support and permissions before admitting the statistics statement.
-        self.recipe.query(&meta, &request.budget, memory_access)?;
+        self.recipe.query(&meta, &request.budget, memory_access, self.owner.spec())?;
         if matches!(self.recipe, Recipe::Replication | Recipe::Cleanup) && !meta.full_visibility {
             return Err(Error::new(ErrorCode::PermissionDenied, culprit_core::t!("collection.invalid_source")));
         }
@@ -493,7 +504,7 @@ impl<R: SnapshotIo> SnapshotReader for PostgresSnapshotReader<R> {
     async fn begin(&mut self, request: &CollectionRequest) -> Result<()> {
         self.check_profile()?;
         let meta = self.metadata.as_ref().ok_or_else(native::invalid)?;
-        let query = self.recipe.query(meta, &request.budget, self.memory_access)?;
+        let query = self.recipe.query(meta, &request.budget, self.memory_access, self.owner.spec())?;
         self.io.begin_stream(&query, request.budget.max_snapshot_rows as usize + 1).await
     }
     async fn next_batch(&mut self) -> Result<ReadBatch<Row>> {
@@ -504,7 +515,7 @@ impl<R: SnapshotIo> SnapshotReader for PostgresSnapshotReader<R> {
     }
     fn decode(&self, row: &Row, description: &CollectionDescription) -> Result<SnapshotRecord> {
         let meta = self.metadata.as_ref().ok_or_else(native::invalid)?;
-        let (source, record) = self.recipe.decode(row, meta, description, &self.budget)?;
+        let (source, record) = self.recipe.decode(row, meta, description, &self.budget, self.owner.grammar())?;
         if self.acquisition.is_some() {
             match self.recipe {
                 Recipe::Statements => {

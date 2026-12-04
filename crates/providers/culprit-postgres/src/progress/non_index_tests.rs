@@ -260,10 +260,17 @@ async fn live_copy_retains_native_current_work_without_a_fake_phase_or_completio
             ("bytes_processed", Some("20")),
         ])),
     );
-    let captured =
-        reader::capture(&mut io, "fixture.invalid", 9, 42, None, &CollectionBudget::default(), reader::Mode::Live)
-            .await
-            .unwrap();
+    let captured = reader::capture(
+        &mut io,
+        ("fixture.invalid", 9),
+        42,
+        None,
+        &CollectionBudget::default(),
+        reader::Mode::Live,
+        crate::fixture_owner().grammar(),
+    )
+    .await
+    .unwrap();
     assert_eq!(io.calls.len(), 11, "owned session setup is the twelfth and final admitted query");
     assert_eq!(MAX_LIVE_PROGRESS_QUERIES, 12);
     assert!(io.replies.is_empty());
@@ -292,7 +299,17 @@ async fn live_copy_retains_native_current_work_without_a_fake_phase_or_completio
     assert_eq!(progress.note.as_deref(), Some("COPY FROM FILE · 12 rows so far"));
     assert!(progress.current_work.as_ref().unwrap().is_valid());
     let mut no_io = Reader::default();
-    let unavailable = copy::read(&mut no_io, "16384", "shop", &original_focus().original, 130_000, None).await.unwrap();
+    let unavailable = copy::read(
+        &mut no_io,
+        "16384",
+        "shop",
+        &original_focus().original,
+        130_000,
+        None,
+        crate::fixture_owner().grammar(),
+    )
+    .await
+    .unwrap();
     assert!(unavailable.observation.is_none());
     assert_eq!(unavailable.unavailable, Some(culprit_core::ErrorCode::Unsupported));
     assert!(no_io.calls.is_empty());

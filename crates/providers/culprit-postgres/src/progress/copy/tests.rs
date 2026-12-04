@@ -5,12 +5,12 @@ use culprit_core::{Error, SourceState};
 async fn capture(io: &mut Reader, focus: &ActivityRequestFocus) -> Result<CurrentRequestWorkSnapshot> {
     match progress::reader::capture(
         io,
-        "fixture.invalid",
-        9,
+        ("fixture.invalid", 9),
         42,
         Some(focus),
         &progress::current_work_budget(&CollectionBudget::default()),
         progress::reader::Mode::CurrentWork,
+        crate::fixture_owner().grammar(),
     )
     .await?
     .progress
@@ -240,12 +240,12 @@ async fn live_copy_uses_the_same_typed_point_without_a_fake_phase_or_completion_
     let mut io = progress_reader(180_000, 4, Some(copy_progress(&[])));
     let captured = progress::reader::capture(
         &mut io,
-        "fixture.invalid",
-        9,
+        ("fixture.invalid", 9),
         42,
         None,
         &CollectionBudget::default(),
         progress::reader::Mode::Live,
+        crate::fixture_owner().grammar(),
     )
     .await
     .unwrap();

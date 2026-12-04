@@ -114,7 +114,7 @@ fn reader(statement: Row) -> Reader {
 async fn local_single_native_row_reuses_the_existing_four_reads_and_preserves_exact_temporary_work() {
     let mut reader = reader(statement(&[]));
     let mut coverage = Coverage::default();
-    let result = read(&mut reader, &probe(), 5, &mut coverage).await.unwrap();
+    let result = read(&mut reader, &probe(), 5, &mut coverage, crate::fixture_owner().spec()).await.unwrap();
     assert_eq!(reader.calls.len(), 4);
     assert!(reader.replies.is_empty());
     assert!(
@@ -163,7 +163,8 @@ async fn multiple_contexts_unknown_or_changed_members_processes_and_partial_read
             "process" => reader.replies[3] = Ok(epoch(NODE, "2026-11-16T09:00:00Z")),
             _ => reader.notice_on = Some(3),
         }
-        let result = read(&mut reader, &probe, 5, &mut Coverage::default()).await.unwrap();
+        let result =
+            read(&mut reader, &probe, 5, &mut Coverage::default(), crate::fixture_owner().spec()).await.unwrap();
         assert_eq!(reader.calls.len(), 4, "{changed}");
         assert_eq!(result.queries[0].executions, 2.0, "existing positive runtime remains retained");
         assert!(result.queries[0].temporary_work.is_none(), "{changed}");
@@ -175,7 +176,7 @@ async fn multiple_contexts_unknown_or_changed_members_processes_and_partial_read
 async fn malformed_temporary_work_withdraws_only_that_projection_and_records_partial_coverage() {
     let mut reader = reader(statement(&[("temp_blks_written", Some("1.5"))]));
     let mut coverage = Coverage::default();
-    let result = read(&mut reader, &probe(), 5, &mut coverage).await.unwrap();
+    let result = read(&mut reader, &probe(), 5, &mut coverage, crate::fixture_owner().spec()).await.unwrap();
     assert_eq!(result.queries[0].executions, 2.0);
     assert!(result.queries[0].temporary_work.is_none());
     assert!(
@@ -230,7 +231,7 @@ async fn legacy_layout_and_restricted_optional_reset_metadata_keep_qualified_nat
             reader.replies[2] = Ok(vec![statement(&[("native_toplevel", None), ("temp_blk_write_time", None)])]);
         }
         let mut coverage = Coverage::default();
-        let workload = read(&mut reader, &probe, 5, &mut coverage).await.unwrap();
+        let workload = read(&mut reader, &probe, 5, &mut coverage, crate::fixture_owner().spec()).await.unwrap();
         assert_eq!(reader.calls.len(), 4, "optional reset metadata adds no replacement query");
         for bound in [0, 3] {
             assert!(reader.calls[bound].contains("NULL::text AS reset"));
@@ -273,7 +274,8 @@ async fn absent_reset_metadata_never_bypasses_either_native_member_or_process_gu
             } else {
                 epoch(NODE, "2026-11-16T09:00:00Z")
             });
-            let workload = read(&mut reader, &probe, 5, &mut Coverage::default()).await.unwrap();
+            let workload =
+                read(&mut reader, &probe, 5, &mut Coverage::default(), crate::fixture_owner().spec()).await.unwrap();
             assert_eq!(reader.calls.len(), 4);
             assert!(workload.queries[0].temporary_work.is_none(), "{bound}:{changed}");
             assert!(workload.queries[0].native_identity.is_none(), "{bound}:{changed}");
@@ -298,7 +300,8 @@ async fn typed_terminal_stops_cannot_trigger_optional_reset_fallback_or_followup
                 probe.statement_info = info_available;
                 let mut reader = reader(statement(&[]));
                 reader.replies[at] = Err(stop.error());
-                let result = read(&mut reader, &probe, 5, &mut Coverage::default()).await;
+                let result =
+                    read(&mut reader, &probe, 5, &mut Coverage::default(), crate::fixture_owner().spec()).await;
                 assert!(result.is_none(), "{info_available}:{at}:{stop:?}");
                 assert_eq!(reader.calls.len(), at + 1, "{info_available}:{at}:{stop:?}");
                 assert_eq!(reader.replies.len(), 3 - at, "no retry or unplanned owner query");
@@ -321,7 +324,8 @@ async fn scan_and_native_points_follow_the_same_instruments_without_extra_reads(
             let mut layout = columns();
             layout.extend(values.iter().map(|(name, _)| row(&[("attname", Some(name))])));
             reader.replies[1] = Ok(layout);
-            let snapshot = read(&mut reader, &probe, 5, &mut Coverage::default()).await.unwrap();
+            let snapshot =
+                read(&mut reader, &probe, 5, &mut Coverage::default(), crate::fixture_owner().spec()).await.unwrap();
             let costs = snapshot.queries[0].costs.as_ref().unwrap().docdb.as_ref().unwrap();
             assert_eq!(reader.calls.len(), 4);
             assert!(reader.calls[2].contains("sum(docdb_wait_time::float8) END AS docdb_wait_time"));

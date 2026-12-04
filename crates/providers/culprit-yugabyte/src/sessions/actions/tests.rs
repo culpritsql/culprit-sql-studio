@@ -218,15 +218,21 @@ async fn the_source_offers_actions_only_for_qualified_rows_and_retains_the_produ
         waiting_on_lock: None,
     };
     assert_eq!(
-        offered(std::slice::from_ref(&session), culprit_core::Environment::Local),
+        offered(std::slice::from_ref(&session), culprit_core::Environment::Local, crate::fixture_owner().spec()),
         vec![SessionAction::Cancel, SessionAction::Terminate]
     );
-    assert!(offered(std::slice::from_ref(&session), culprit_core::Environment::Production).is_empty());
+    assert!(
+        offered(std::slice::from_ref(&session), culprit_core::Environment::Production, crate::fixture_owner().spec())
+            .is_empty()
+    );
     session.action_target.as_mut().unwrap().activity.request = None;
     assert_eq!(
-        offered(std::slice::from_ref(&session), culprit_core::Environment::Local),
+        offered(std::slice::from_ref(&session), culprit_core::Environment::Local, crate::fixture_owner().spec()),
         vec![SessionAction::Terminate]
     );
     session.action_target = None;
-    assert!(offered(std::slice::from_ref(&session), culprit_core::Environment::Local).is_empty());
+    assert!(
+        offered(std::slice::from_ref(&session), culprit_core::Environment::Local, crate::fixture_owner().spec())
+            .is_empty()
+    );
 }

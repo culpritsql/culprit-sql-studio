@@ -18,7 +18,11 @@ pub(crate) struct Layout {
     pub total: &'static str,
 }
 impl Layout {
-    pub(crate) async fn read(reader: &mut impl QueryRead, meta: &Metadata) -> Result<Self> {
+    pub(crate) async fn read(
+        reader: &mut impl QueryRead,
+        meta: &Metadata,
+        profile: &culprit_core::Profile,
+    ) -> Result<Self> {
         if meta.probe.statement_role.is_some() {
             return Err(Error::new(ErrorCode::PermissionDenied, culprit_core::t!("collection.invalid_source")));
         }
@@ -27,7 +31,7 @@ impl Layout {
             .statement_schema
             .as_deref()
             .ok_or_else(|| Error::new(ErrorCode::Unsupported, culprit_core::t!("collection.unsupported")))?;
-        let function = Engine::Yugabyte.dialect().qualified(&[schema, "pg_stat_statements"]);
+        let function = profile.dialect().qualified(&[schema, "pg_stat_statements"]);
         let member = one(reader,&format!("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace
             JOIN pg_catalog.pg_depend d ON d.classid='pg_catalog.pg_proc'::regclass AND d.objid=p.oid AND d.deptype='e'
             JOIN pg_catalog.pg_extension e ON e.oid=d.refobjid JOIN pg_catalog.pg_roles r ON r.oid=p.proowner
@@ -156,13 +160,16 @@ pub(crate) fn definition(
     meta: &Metadata,
     source: &CollectionDescription,
     sql_bytes: usize,
+    grammar: &culprit_core::dialect::GrammarProfile,
 ) -> Result<QueryDefinition> {
     let identity = identity(row, meta)?;
     let sql = row.text("sql");
-    let (origin, monitoring_template_id) = StatementOrigin::from_sql(sql.as_deref(), Engine::Yugabyte);
+    let (origin, monitoring_template_id) = sql
+        .as_deref()
+        .map_or((StatementOrigin::Unknown, None), |text| StatementOrigin::from_sql_for_grammar(text, grammar));
     let source_text_bytes = row.text("source_text_bytes");
     let payload = match sql {
-        Some(sql) if sql.len() <= sql_bytes => DefinitionPayload::sql(&sql, Engine::Yugabyte),
+        Some(sql) if sql.len() <= sql_bytes => DefinitionPayload::sql_with_grammar(&sql, grammar),
         Some(_) => return Err(invalid()),
         None => DefinitionPayload::Unavailable {
             reason: if source_text_bytes

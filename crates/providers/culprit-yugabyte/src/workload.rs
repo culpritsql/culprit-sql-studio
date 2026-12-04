@@ -13,14 +13,19 @@ use std::collections::BTreeMap;
 #[cfg(test)]
 mod tests;
 
-async fn epochs(session: &mut impl NoticeRead, probe: &Probe, coverage: &mut Coverage) -> Result<(CounterSet, bool)> {
+async fn epochs(
+    session: &mut impl NoticeRead,
+    probe: &Probe,
+    coverage: &mut Coverage,
+    profile: &culprit_core::Profile,
+) -> Result<(CounterSet, bool)> {
     let mut result = CounterSet {
         scope: if probe.cluster { CounterScope::Cluster } else { CounterScope::Node },
         members: BTreeMap::new(),
         complete: false,
     };
     let relation = if probe.cluster {
-        let found = match crate::global::configured(session, "pg_stat_statements_info").await {
+        let found = match crate::global::configured(session, "pg_stat_statements_info", profile).await {
             Err(error) if terminal(&error) => return Err(error),
             result => result.ok().flatten(),
         };
@@ -35,7 +40,7 @@ async fn epochs(session: &mut impl NoticeRead, probe: &Probe, coverage: &mut Cov
             }
         }
     } else {
-        culprit_core::Engine::Yugabyte
+        profile
             .dialect()
             .qualified(&[probe.statement_schema.as_deref().unwrap_or("pg_catalog"), "pg_stat_statements_info"])
     };
@@ -109,8 +114,9 @@ async fn observed_epochs(
     session: &mut impl NoticeRead,
     probe: &Probe,
     coverage: &mut Coverage,
+    profile: &culprit_core::Profile,
 ) -> Option<(CounterSet, bool)> {
-    match epochs(session, probe, coverage).await {
+    match epochs(session, probe, coverage, profile).await {
         Ok(point) => Some(point),
         Err(error) => {
             let _ = coverage.read::<()>(&sources::EPOCHS, Err(error));
@@ -192,6 +198,7 @@ pub(crate) async fn read(
     probe: &Probe,
     top: u32,
     coverage: &mut Coverage,
+    profile: &culprit_core::Profile,
 ) -> Option<Workload> {
     if !probe.statements {
         coverage.recorded_message(
@@ -209,13 +216,11 @@ pub(crate) async fn read(
     if probe.cluster {
         coverage.read(&sources::WORKLOAD, crate::global::nodes_from(session).await)?;
     }
-    let (mut counter_set, before_owner) = observed_epochs(session, probe, coverage).await?;
+    let (mut counter_set, before_owner) = observed_epochs(session, probe, coverage, profile).await?;
     let relation = if probe.cluster {
         "pg_catalog.\"gv$pg_stat_statements\"".into()
     } else {
-        culprit_core::Engine::Yugabyte
-            .dialect()
-            .qualified(&[probe.statement_schema.as_deref().unwrap_or("pg_catalog"), "pg_stat_statements"])
+        profile.dialect().qualified(&[probe.statement_schema.as_deref().unwrap_or("pg_catalog"), "pg_stat_statements"])
     };
     let before = session.notices();
     let result = statement_rows(session, probe, &relation, top).await;
@@ -246,7 +251,7 @@ pub(crate) async fn read(
         return None;
     }
     let partial = session.notices() != before;
-    let (after, after_owner) = observed_epochs(session, probe, coverage).await?;
+    let (after, after_owner) = observed_epochs(session, probe, coverage, profile).await?;
     let point_owner = before_owner && after_owner && counter_set == after && !partial;
     if counter_set != after || partial {
         counter_set.complete = false;
@@ -265,7 +270,7 @@ pub(crate) async fn read(
             culprit_core::message!("provider.yugabyte.coverage.role_scope", role = role.to_string()),
         );
     }
-    let instruments = metric_settings(session, probe, coverage).await;
+    let instruments = metric_settings(session, probe, coverage, profile).await;
     let mut queries = Vec::new();
     for r in &rows {
         let Some(id) = r.text("id") else {
@@ -377,7 +382,12 @@ fn single_identity(row: &Row, probe: &Probe) -> Option<culprit_core::telemetry::
     culprit_core::native_spec(culprit_core::Engine::Yugabyte).statement_counter_member(&identity).map(|_| identity)
 }
 
-async fn metric_settings(session: &mut impl NoticeRead, probe: &Probe, coverage: &mut Coverage) -> Instruments {
+async fn metric_settings(
+    session: &mut impl NoticeRead,
+    probe: &Probe,
+    coverage: &mut Coverage,
+    profile: &culprit_core::Profile,
+) -> Instruments {
     if !probe.cluster {
         coverage.recorded_message(
             &sources::COSTS,
@@ -390,7 +400,7 @@ async fn metric_settings(session: &mut impl NoticeRead, probe: &Probe, coverage:
         );
         return Instruments { storage: probe.metrics, rpc: probe.rpc_metrics };
     }
-    let Some(relation) = crate::global::configured(session, "pg_settings").await.ok().flatten() else {
+    let Some(relation) = crate::global::configured(session, "pg_settings", profile).await.ok().flatten() else {
         coverage
             .partial(&sources::COSTS, culprit_core::message!("provider.yugabyte.coverage.costs_need_global_settings"));
         return Instruments::default();

@@ -4,8 +4,8 @@ use std::time::Duration;
 
 use culprit_core::i18n::Message;
 use culprit_core::{
-    AuthKind, ConnectionEndpoint, ConnectionSpec, ConnectionTransport, Engine, Error, ErrorCode, Result,
-    aws_iam_host_allowed, entra_host_allowed, t,
+    AuthKind, ConnectionEndpoint, ConnectionSpec, ConnectionTransport, Engine, Error, ErrorCode, ResolvedEngine,
+    Result, aws_iam_host_allowed, connection::entra_host_allowed_for_suffixes, t,
 };
 use mysql_async::prelude::Queryable;
 use mysql_async::{Conn, DriverError, IoError, OptsBuilder, SslOpts};
@@ -123,7 +123,7 @@ fn configured_tls(spec: &ConnectionSpec, security: &culprit_core::ConnectionSecu
 /// Report the native parser's policy without connecting to a server.
 #[cfg(all(feature = "native-test-support", debug_assertions))]
 pub fn parsed_tls_mode(spec: &ConnectionSpec) -> Result<&'static str> {
-    let security = Engine::Mysql.spec().connection_security().expect("MySQL has network security settings");
+    let security = profile.connection_security().expect("MySQL has network security settings");
     Ok(match configured_tls(spec, &security)? {
         Tls::Disabled => "DISABLED",
         Tls::Preferred => "PREFERRED",
@@ -160,6 +160,7 @@ pub enum Scope {
 }
 
 pub struct Connector {
+    pub(crate) owner: ResolvedEngine,
     base: OptsBuilder,
     transport: Option<Arc<dyn ConnectionTransport>>,
     flavor: OnceLock<Flavor>,
@@ -178,18 +179,29 @@ pub struct Connector {
 
 impl Connector {
     pub fn new(spec: &ConnectionSpec) -> Result<Connector> {
+        Self::new_in(spec, culprit_core::builtin_roster().require(&Engine::Mysql)?)
+    }
+
+    pub(crate) fn new_in(spec: &ConnectionSpec, owner: ResolvedEngine) -> Result<Connector> {
+        if owner.id() != Engine::Mysql {
+            return Err(Error::invalid(t!("collection.invalid_source")));
+        }
+        let profile = owner.spec();
         spec.check_transport()?;
         install_crypto_provider();
         let host = spec.host.trim().to_string();
         if host.is_empty() {
             return Err(Error::invalid(t!("provider.mysql.connect.host_required")));
         }
-        let port = culprit_core::Engine::Mysql.network_port(spec.port)?;
+        let port = spec
+            .port
+            .or_else(|| profile.default_port())
+            .ok_or_else(|| Error::new(ErrorCode::Unsupported, t!("core.connection.network_port_unavailable")))?;
         let user = spec.user.clone().filter(|u| !u.is_empty()).ok_or_else(|| {
             Error::invalid(t!("provider.mysql.connect.user_required"))
                 .with_hint(t!("provider.mysql.connect.user_required_hint"))
         })?;
-        let security = Engine::Mysql.spec().connection_security().expect("MySQL has network security settings");
+        let security = profile.connection_security().expect("MySQL has network security settings");
         let tls = configured_tls(spec, &security)?;
         let mut base = OptsBuilder::default()
             .ip_or_hostname(host.clone())
@@ -208,7 +220,7 @@ impl Connector {
             }
             AuthKind::None => {}
             AuthKind::Entra => {
-                if !entra_host_allowed(Engine::Mysql, &host) {
+                if !entra_host_allowed_for_suffixes(&host, profile.entra_allowed_host_suffixes()) {
                     return Err(Error::new(ErrorCode::PermissionDenied, t!("provider.mysql.connect.entra_hosts_only")));
                 }
                 let token = spec.token.as_ref().ok_or_else(|| {
@@ -236,6 +248,7 @@ impl Connector {
             root_cert.filter(|_| matches!(tls, Tls::VerifyCa | Tls::VerifyIdentity)).map(|(key, _)| key);
         let certificate_hint = security.exclusive_ca_hint(spec, verifier_ca_key);
         Ok(Connector {
+            owner,
             base,
             transport: spec.transport.clone(),
             flavor: OnceLock::new(),
@@ -254,6 +267,7 @@ impl Connector {
 
     pub(crate) fn with_profile(&self, profile: culprit_read::SourceProfileGuard) -> Self {
         Self {
+            owner: self.owner,
             base: self.base.clone(),
             transport: self.transport.clone(),
             flavor: OnceLock::new(),

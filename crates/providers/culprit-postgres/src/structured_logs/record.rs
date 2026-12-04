@@ -98,21 +98,22 @@ impl PostgresLogRecord {
     /// Consume private parser output into the safe export contract. Free-form diagnostics and client labels are
     /// deliberately omitted, and retained SQL uses the same redaction boundary as ordinary collected definitions.
     pub fn into_observation(self) -> culprit_core::Result<PostgresLogFailureObservation> {
-        let statement = statement_payload(self.statement.as_deref());
-        self.export(statement)
+        let owner = culprit_core::builtin_roster().require(&culprit_core::Engine::Postgres)?;
+        let grammar = owner.grammar();
+        let statement = statement_payload(self.statement.as_deref(), grammar);
+        self.export(statement, |sql| Some(culprit_core::redact::redact_sql_for_grammar(sql, grammar)))
     }
 
     /// The scheduled reader retains native lock edges and SQLSTATE, with SQL omitted at both locations.
-    pub fn into_feed_observation(mut self) -> culprit_core::Result<PostgresLogFailureObservation> {
-        if let Some(graph) = &mut self.deadlock {
-            for process in &mut graph.processes {
-                process.statement = None;
-            }
-        }
-        self.export(DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected })
+    pub fn into_feed_observation(self) -> culprit_core::Result<PostgresLogFailureObservation> {
+        self.export(DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected }, |_| None)
     }
 
-    fn export(self, statement: DefinitionPayload) -> culprit_core::Result<PostgresLogFailureObservation> {
+    fn export(
+        self,
+        statement: DefinitionPayload,
+        redact_statement: impl Fn(&str) -> Option<String>,
+    ) -> culprit_core::Result<PostgresLogFailureObservation> {
         let mut observation = PostgresLogFailureObservation {
             position: self.position,
             timestamp: self.timestamp,
@@ -135,7 +136,7 @@ impl PostgresLogRecord {
         if !observation.is_valid() {
             return Err(CollectionStop::InvalidPage.error());
         }
-        observation.deadlock = self.deadlock.and_then(|graph| safe_graph(graph).ok());
+        observation.deadlock = self.deadlock.and_then(|graph| safe_graph(graph, redact_statement).ok());
         if !observation.is_valid() {
             // Graph qualification is separate from the positive native SQLSTATE. Unsupported DETAIL must never
             // discard a valid failure condition, its native context or its separately redacted statement.
@@ -145,13 +146,16 @@ impl PostgresLogRecord {
     }
 }
 
-fn statement_payload(statement: Option<&str>) -> DefinitionPayload {
+fn statement_payload(statement: Option<&str>, grammar: &culprit_core::dialect::GrammarProfile) -> DefinitionPayload {
     statement.map_or(DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing }, |statement| {
-        DefinitionPayload::sql(statement, culprit_core::Engine::Postgres)
+        DefinitionPayload::sql_with_grammar(statement, grammar)
     })
 }
 
-fn safe_graph(graph: Deadlock) -> culprit_core::Result<PostgresLogDeadlock> {
+fn safe_graph(
+    graph: Deadlock,
+    redact_statement: impl Fn(&str) -> Option<String>,
+) -> culprit_core::Result<PostgresLogDeadlock> {
     let mut resources = Vec::with_capacity(graph.resources.len());
     for resource in graph.resources {
         let ([holder], [waiter]) = (resource.holders.as_slice(), resource.waiters.as_slice()) else {
@@ -174,10 +178,7 @@ fn safe_graph(graph: Deadlock) -> culprit_core::Result<PostgresLogDeadlock> {
                 process_id: process.id,
                 victim: process.victim,
                 wait_mode: process.wait_mode,
-                statement: process
-                    .statement
-                    .as_deref()
-                    .map(|sql| culprit_core::redact::redact_sql(sql, culprit_core::Engine::Postgres)),
+                statement: process.statement.as_deref().and_then(&redact_statement),
             })
             .collect(),
         resources,

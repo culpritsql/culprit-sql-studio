@@ -137,12 +137,12 @@ pub(crate) fn target(
 pub(crate) fn offered_actions(
     sessions: &[culprit_core::Session],
     environment: culprit_core::Environment,
+    profile: &culprit_core::Profile,
 ) -> Vec<SessionAction> {
     if environment.is_production() {
         return vec![];
     }
-    culprit_core::Engine::Postgres
-        .spec()
+    profile
         .session_actions()
         .into_iter()
         .filter(|action| {

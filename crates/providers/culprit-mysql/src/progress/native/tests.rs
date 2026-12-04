@@ -22,7 +22,9 @@ fn request() -> MysqlCurrentRequestWork {
 #[tokio::test]
 async fn current_statement_counters_use_the_shared_native_actor_projection_and_preserve_exact_unknown_and_zero() {
     let mut io = Read::with(vec![Ok(vec![statement_row(&[])])]);
-    let StatementRead::Observed(point) = super::statement(&mut io, 7, "shop", true, 16 * 1024).await.unwrap() else {
+    let StatementRead::Observed(point) =
+        super::statement(&mut io, 7, "shop", true, 16 * 1024, crate::fixture_owner().grammar()).await.unwrap()
+    else {
         panic!()
     };
     assert_eq!(point.observation.actor.session.generation, "107");
@@ -119,11 +121,11 @@ async fn malformed_counters_and_duplicate_points_fail_without_scalar_or_zero_fal
         statement_row(&[("rows_examined", "1.5".into())]),
     ] {
         let mut io = Read::with(vec![Ok(vec![row])]);
-        assert!(super::statement(&mut io, 7, "shop", true, 16 * 1024).await.is_err());
+        assert!(super::statement(&mut io, 7, "shop", true, 16 * 1024, crate::fixture_owner().grammar()).await.is_err());
         assert_eq!(io.queries.len(), 1);
     }
     let mut io = Read::with(vec![Ok(vec![statement_row(&[]), statement_row(&[])])]);
-    assert!(super::statement(&mut io, 7, "shop", true, 16 * 1024).await.is_err());
+    assert!(super::statement(&mut io, 7, "shop", true, 16 * 1024, crate::fixture_owner().grammar()).await.is_err());
     let mut io = Read::with(vec![Ok(vec![stage_row(&[]), stage_row(&[])])]);
     assert!(super::stage(&mut io, &request(), Flavor::Mysql, "8.4.0").await.is_err());
 }
@@ -131,10 +133,15 @@ async fn malformed_counters_and_duplicate_points_fail_without_scalar_or_zero_fal
 #[tokio::test]
 async fn foreign_schema_is_unavailable_and_oversized_sql_does_not_discard_native_work_or_request_identity() {
     let mut io = Read::with(vec![Ok(vec![statement_row(&[("request_db", "foreign".into())])])]);
-    assert!(matches!(super::statement(&mut io, 7, "shop", true, 16 * 1024).await.unwrap(), StatementRead::Foreign));
+    assert!(matches!(
+        super::statement(&mut io, 7, "shop", true, 16 * 1024, crate::fixture_owner().grammar()).await.unwrap(),
+        StatementRead::Foreign
+    ));
     let mut io =
         Read::with(vec![Ok(vec![statement_row(&[("sql_text", Value::NULL), ("sql_text_bytes", 1000u64.into())])])]);
-    let StatementRead::Observed(point) = super::statement(&mut io, 7, "shop", true, 100).await.unwrap() else {
+    let StatementRead::Observed(point) =
+        super::statement(&mut io, 7, "shop", true, 100, crate::fixture_owner().grammar()).await.unwrap()
+    else {
         panic!()
     };
     assert_eq!(point.observation.statement, DefinitionPayload::Unavailable { reason: PayloadUnavailable::Oversized });
@@ -145,7 +152,9 @@ async fn foreign_schema_is_unavailable_and_oversized_sql_does_not_discard_native
 async fn zero_native_statement_timer_origin_does_not_require_a_duration_or_become_a_utc_clock() {
     let mut io =
         Read::with(vec![Ok(vec![statement_row(&[("timer_start", 0u64.into()), ("elapsed_ps", Value::NULL)])])]);
-    let StatementRead::Observed(point) = super::statement(&mut io, 7, "shop", true, 16 * 1024).await.unwrap() else {
+    let StatementRead::Observed(point) =
+        super::statement(&mut io, 7, "shop", true, 16 * 1024, crate::fixture_owner().grammar()).await.unwrap()
+    else {
         panic!()
     };
     assert_eq!(point.observation.work.timer_start_ps, "0");

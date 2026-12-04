@@ -147,6 +147,7 @@ fn reader_for(
     };
     (
         PostgresSnapshotReader {
+            owner: crate::fixture_owner(),
             io: Read {
                 original,
                 profile: profile.clone(),

@@ -56,6 +56,11 @@ pub fn component_version() -> culprit_core::ComponentVersion {
     )
 }
 
+#[cfg(test)]
+fn fixture_owner() -> culprit_core::ResolvedEngine {
+    culprit_core::Roster::new([Engine::Postgres]).unwrap().require(&Engine::Postgres).unwrap()
+}
+
 pub struct PostgresProvider {
     freshness: jobs::FreshnessObjectives,
     connector: Connector,
@@ -79,7 +84,10 @@ impl PostgresProvider {
             return Err(Error::invalid(t!("provider.postgres.error.other_engine", engine = engine.to_string())));
         }
         let connector = match owner {
-            Some(owner) => Connector::new_in(culprit_core::ResolvedConnection::open(spec, owner)?)?,
+            Some(owner) if owner.id() == Engine::Postgres => {
+                Connector::new_in(culprit_core::ResolvedConnection::open(spec, owner)?)?
+            }
+            Some(_) => return Err(Error::invalid(t!("collection.invalid_source"))),
             None => Connector::new(spec)?,
         };
         Ok(PostgresProvider {
@@ -91,6 +99,9 @@ impl PostgresProvider {
     }
 
     pub fn with_read_context(mut self, context: culprit_core::ProviderReadContext) -> Result<Self> {
+        if context.admitted_engine().is_some_and(|owner| owner.id() != self.connector.owner().id()) {
+            return Err(Error::invalid(t!("collection.invalid_source")));
+        }
         context.complete_reader_coverage();
         self.connector = self.connector.with_read_context(context);
         self.executor = SqlExecutor::from_connector(self.connector.clone(), self.environment);
@@ -100,7 +111,7 @@ impl PostgresProvider {
     async fn recorded_text(&self, statement: culprit_core::RecordedStatement<'_>) -> Result<String> {
         let scope = read::ApplicationReadScope::until(tokio::time::Instant::now() + OBSERVE_TIMEOUT);
         let mut reader = read::ReadSession::application(self.connector.clone(), INTERACTIVE, scope);
-        let result = trust::recorded::resolve(&mut reader, statement).await;
+        let result = trust::recorded::resolve(&mut reader, statement, self.connector.owner().spec()).await;
         reader.finish(result).await
     }
 }
@@ -161,7 +172,9 @@ impl Provider for PostgresProvider {
     async fn probe(&self) -> Result<ServerInfo> {
         let scope = read::ApplicationReadScope::until(tokio::time::Instant::now() + OBSERVE_TIMEOUT);
         let mut reader = read::ReadSession::application(self.connector.clone(), COLLECTOR, scope);
-        let result = probe::probe(&mut reader, &self.connector.host).await.map(|probe| probe.server_info());
+        let result = probe::probe(&mut reader, &self.connector.host, self.connector.owner())
+            .await
+            .map(|probe| probe.server_info());
         reader.finish(result).await
     }
 
@@ -315,7 +328,15 @@ impl Provider for PostgresProvider {
             let cap = (budget.page_bytes as usize / frame.records.len().max(1))
                 .saturating_sub(1024)
                 .min(budget.max_sql_bytes as usize);
-            crate::native::activity::enrich(&mut reader, &mut frame, &keys, cap, true).await?;
+            crate::native::activity::enrich(
+                &mut reader,
+                &mut frame,
+                &keys,
+                cap,
+                true,
+                self.connector.owner().grammar(),
+            )
+            .await?;
             let action_context = match action_context {
                 Some(context) => context.recheck(&mut reader, &self.connector.host, self.connector.port).await?,
                 None => None,
@@ -344,13 +365,13 @@ impl Provider for PostgresProvider {
                 }
             }
             waits.sort_by(|a, b| b.tasks.unwrap_or(0.0).total_cmp(&a.tasks.unwrap_or(0.0)));
-            let blocking = culprit_core::blocking::analyze(
-                Engine::Postgres,
+            let blocking = culprit_core::blocking::analyze_in(
+                self.connector.owner().spec(),
                 &sessions,
                 &frame.locks,
                 &crate::native::activity::unqualified_owner_ids(&frame),
             );
-            let session_actions = sessions::offered_actions(&sessions, self.environment);
+            let session_actions = sessions::offered_actions(&sessions, self.environment, self.connector.owner().spec());
             Ok(LiveState {
                 activity_census: None,
                 session_census: None,
@@ -369,12 +390,12 @@ impl Provider for PostgresProvider {
     }
 
     async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {
-        let statement = culprit_core::sql::read_only_statement(sql, self.engine())?;
+        let statement = culprit_core::sql::read_only_statement_for_grammar(sql, self.connector.owner())?;
         self.executor.run(statement, limit).await
     }
 
     async fn preview(&self, sql: &str, limit: usize) -> Result<ResultSet> {
-        let statement = culprit_core::sql::read_only_statement(sql, self.engine())?;
+        let statement = culprit_core::sql::read_only_statement_for_grammar(sql, self.connector.owner())?;
         self.executor.preview(statement, limit).await
     }
 

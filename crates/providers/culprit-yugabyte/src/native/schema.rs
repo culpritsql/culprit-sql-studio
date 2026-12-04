@@ -1,7 +1,7 @@
 //! Catalog structure and estimates only. DocDB is not a PostgreSQL heap: no relpages, vacuum or physical-size calls.
 use super::metadata::Metadata;
 use super::*;
-use culprit_core::{Engine, MeasurementScope};
+use culprit_core::MeasurementScope;
 use culprit_pgwire::catalog;
 use std::collections::BTreeMap;
 
@@ -94,7 +94,13 @@ impl Kind {
                 JOIN pg_catalog.pg_am am ON am.oid=i.relam WHERE {USER_SCHEMA} LIMIT {limit}"),
         }
     }
-    pub(crate) fn decode(self, row: &Row, meta: &Metadata, sql_bytes: usize) -> Result<TelemetryRecord> {
+    pub(crate) fn decode(
+        self,
+        row: &Row,
+        meta: &Metadata,
+        sql_bytes: usize,
+        grammar: &culprit_core::dialect::GrammarProfile,
+    ) -> Result<TelemetryRecord> {
         if matches!(self, Self::Settings) {
             let mut setting =
                 culprit_pgwire::settings::decode_native(row, SETTINGS.iter().copied(), MeasurementScope::Node)?;
@@ -103,8 +109,7 @@ impl Kind {
         }
         let mut definition = match self {
             Self::Catalog(kind) => {
-                catalog::decode(kind, row.clone(), Some(&meta.probe.oid.to_string()), sql_bytes, Engine::Yugabyte)?
-                    .definition
+                catalog::decode(kind, row.clone(), Some(&meta.probe.oid.to_string()), sql_bytes, grammar)?.definition
             }
             Self::Tables | Self::Indexes => NativeCatalogDefinition {
                 identity: NativeIdentity::new(text(row, "native_id")?)

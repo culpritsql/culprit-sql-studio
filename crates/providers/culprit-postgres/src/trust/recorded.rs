@@ -89,7 +89,7 @@ impl NativeColumns {
         }
         Ok(columns)
     }
-    fn query(&self) -> String {
+    fn query(&self, profile: &culprit_core::Profile) -> String {
         let top = if self.toplevel { "s.toplevel::text" } else { "NULL::text" };
         let since = if self.stats_since { crate::native::iso("s.stats_since") } else { "NULL::text".into() };
         let top_predicate = if self.toplevel { " AND s.toplevel=(($1::text[])[5])::boolean" } else { "" };
@@ -105,7 +105,7 @@ impl NativeColumns {
               AND pg_catalog.pg_postmaster_start_time()=(($1::text[])[4])::timestamptz{top_predicate}{since_predicate}
              LIMIT 2",
             started = crate::native::iso("pg_catalog.pg_postmaster_start_time()"),
-            schema = crate::rows::quote_ident(&self.schema),
+            schema = crate::rows::quote_ident_for(profile, &self.schema),
         )
     }
 }
@@ -126,7 +126,11 @@ fn entry_row(values: Vec<Option<String>>) -> Result<Row> {
     })))
 }
 
-pub(crate) async fn resolve(reader: &mut impl QueryRead, statement: RecordedStatement<'_>) -> Result<String> {
+pub(crate) async fn resolve(
+    reader: &mut impl QueryRead,
+    statement: RecordedStatement<'_>,
+    profile: &culprit_core::Profile,
+) -> Result<String> {
     let expected = ExpectedEntry::from_statement(statement)?;
     let elevated = elevated_read(reader).await?;
     let Some(expected) = expected else {
@@ -136,17 +140,22 @@ pub(crate) async fn resolve(reader: &mut impl QueryRead, statement: RecordedStat
         return Err(not_its_own());
     }
     reader.batch_execute(&format!("BEGIN READ ONLY; {CATALOG_PATH}")).await?;
-    let result = lookup(reader, &expected, elevated).await;
+    let result = lookup(reader, &expected, elevated, profile).await;
     let cleanup = reader.batch_execute("ROLLBACK").await;
     match result {
         Ok(text) => cleanup.map(|_| text),
         Err(error) => Err(error),
     }
 }
-async fn lookup(reader: &mut impl QueryRead, expected: &ExpectedEntry, elevated: bool) -> Result<String> {
+async fn lookup(
+    reader: &mut impl QueryRead,
+    expected: &ExpectedEntry,
+    elevated: bool,
+    profile: &culprit_core::Profile,
+) -> Result<String> {
     let catalog = crate::read::query_one(reader, CATALOG).await?.ok_or_else(not_its_own)?;
     let columns = NativeColumns::from_row(&catalog, expected)?;
-    let mut rows = reader.query_text_array(&columns.query(), expected.parameters(), 2).await?;
+    let mut rows = reader.query_text_array(&columns.query(profile), expected.parameters(), 2).await?;
     if rows.len() != 1 {
         return Err(not_its_own());
     }

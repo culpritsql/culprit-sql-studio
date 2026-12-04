@@ -85,7 +85,10 @@ pub(crate) async fn lock_waits(conn: &mut impl crate::read::QueryRead, flavor: F
 
 /// The most recent statement of each sleeping connection (performance_schema keeps it after it finished). MariaDB
 /// turns the current-statement consumer off by default; the per-thread history, when on, has it too.
-pub(crate) async fn last_statements(conn: &mut impl crate::read::QueryRead) -> HashMap<String, String> {
+pub(crate) async fn last_statements(
+    conn: &mut impl crate::read::QueryRead,
+    grammar: &culprit_core::dialect::GrammarProfile,
+) -> HashMap<String, String> {
     let mut out: HashMap<String, String> = HashMap::new();
     for sql in [
         "SELECT t.PROCESSLIST_ID AS id, s.SQL_TEXT AS sql_text
@@ -102,9 +105,7 @@ pub(crate) async fn last_statements(conn: &mut impl crate::read::QueryRead) -> H
             if let (Some(id), Some(text)) = (
                 r.text("id"),
                 r.text("sql_text").filter(|t| {
-                    !culprit_core::telemetry::StatementOrigin::from_sql(Some(t), culprit_core::Engine::Mysql)
-                        .0
-                        .is_culprit()
+                    !culprit_core::telemetry::StatementOrigin::from_sql_for_grammar(t, grammar).0.is_culprit()
                 }),
             ) {
                 out.entry(id).or_insert(text);

@@ -151,10 +151,17 @@ async fn postgres_11_live_capture_uses_one_compatible_clock_projection_and_only_
     io.replies[0] = Ok(vec![metadata_on_version(110_000, "f", "2026-11-14T00:00:00Z")]);
     io.replies[3] = Ok(vec![vacuum_progress(110_000, &[("heap_blks_total", Some("10"))])]);
     io.replies[5] = Ok(vec![metadata_on_version(110_000, "f", "2026-11-14T00:00:00Z")]);
-    let captured =
-        reader::capture(&mut io, "fixture.invalid", 9, 42, None, &CollectionBudget::default(), reader::Mode::Live)
-            .await
-            .unwrap();
+    let captured = reader::capture(
+        &mut io,
+        ("fixture.invalid", 9),
+        42,
+        None,
+        &CollectionBudget::default(),
+        reader::Mode::Live,
+        crate::fixture_owner().grammar(),
+    )
+    .await
+    .unwrap();
     assert_eq!(io.calls.len(), 7);
     assert!(io.replies.is_empty());
     let actors = io.calls.iter().filter(|sql| sql.starts_with("WITH stamp AS ")).collect::<Vec<_>>();

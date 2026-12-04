@@ -1,6 +1,6 @@
 use crate::probe::{self, node_id};
 use crate::read::query;
-use culprit_core::{Engine, Environment, Error, LiveState, LockWait, Result, Session, t};
+use culprit_core::{Environment, Error, LiveState, LockWait, Result, Session, t};
 use culprit_pgwire::{Connector, ReadSession};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -82,7 +82,7 @@ async fn read_live(observed: &mut ReadSession, connector: &Connector, environmen
             .as_ref()
             .map(|row| {
                 let session = &row.key.session;
-                Engine::Yugabyte.spec().live_session_id(&session.id, &session.generation)
+                connector.owner().spec().live_session_id(&session.id, &session.generation)
             })
             .unwrap_or_else(|| format!("{}/{pid}/{started}", node.as_deref().unwrap_or("unknown")));
         if let Some(node) = &node {
@@ -176,8 +176,8 @@ async fn read_live(observed: &mut ReadSession, connector: &Connector, environmen
     }
     notes.sort();
     notes.dedup();
-    let blocking = culprit_core::blocking::analyze(Engine::Yugabyte, &sessions, &waits, &[]);
-    let session_actions = actions::offered(&sessions, environment);
+    let blocking = culprit_core::blocking::analyze_in(connector.owner().spec(), &sessions, &waits, &[]);
+    let session_actions = actions::offered(&sessions, environment, connector.owner().spec());
     Ok(LiveState {
         activity_census: None,
         session_census: None,

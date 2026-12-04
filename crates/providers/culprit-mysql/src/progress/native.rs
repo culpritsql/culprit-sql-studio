@@ -22,6 +22,7 @@ pub(super) async fn statement<R: QueryRead>(
     database: &str,
     instrumented: bool,
     sql_bytes: usize,
+    grammar: &culprit_core::dialect::GrammarProfile,
 ) -> Result<StatementRead> {
     let sql = native::activity::selected_request_query(
         "NULL AS info,
@@ -35,12 +36,18 @@ pub(super) async fn statement<R: QueryRead>(
     let rows = reader.read(&sql, vec![Value::UInt(sql_bytes as u64), Value::UInt(session), database.into()], 2).await?;
     match rows.as_slice() {
         [] => Ok(StatementRead::NotObserved),
-        [row] => decode(row, database, instrumented, sql_bytes),
+        [row] => decode(row, database, instrumented, sql_bytes, grammar),
         _ => Err(native::invalid()),
     }
 }
 
-fn decode(row: &Rec, database: &str, instrumented: bool, sql_bytes: usize) -> Result<StatementRead> {
+fn decode(
+    row: &Rec,
+    database: &str,
+    instrumented: bool,
+    sql_bytes: usize,
+    grammar: &culprit_core::dialect::GrammarProfile,
+) -> Result<StatementRead> {
     let Some(actor) = native::activity::decode(row, database, instrumented)? else {
         return Ok(StatementRead::Unavailable);
     };
@@ -52,7 +59,7 @@ fn decode(row: &Rec, database: &str, instrumented: bool, sql_bytes: usize) -> Re
     };
     // An explicit foreign request schema cannot inherit the session default database. Missing native request
     // schema remains the weaker SessionDatabase context supplied by the shared Activity decoder.
-    let (statement, sql) = native::activity::payload::decode(row, sql_bytes)?;
+    let (statement, sql) = native::activity::payload::decode(row, sql_bytes, grammar)?;
     let observation = MysqlCurrentRequestWorkObservation {
         observed_at: canonical_time(&native::text(row, "observed_at")?)?,
         actor: actor.key.clone(),

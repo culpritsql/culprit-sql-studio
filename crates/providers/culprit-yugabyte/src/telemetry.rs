@@ -65,10 +65,13 @@ impl Recipe {
         layout: Option<&statements::Layout>,
         source: &CollectionDescription,
         budget: &CollectionBudget,
+        owner: culprit_core::ResolvedEngine,
     ) -> Result<TelemetryRecord> {
         match self {
-            Self::Schema(kind) => kind.decode(row, meta, budget.max_sql_bytes as usize),
-            Self::Plans => native::plans::decode(row, meta, source, budget.max_plan_bytes as usize),
+            Self::Schema(kind) => kind.decode(row, meta, budget.max_sql_bytes as usize, owner.grammar()),
+            Self::Plans => {
+                native::plans::decode(row, meta, source, budget.max_plan_bytes as usize, owner.plan_policy())
+            }
             Self::Statements => {
                 let sample = statements::counters(row, layout.ok_or_else(native::invalid)?, meta)?;
                 Ok(TelemetryRecord::Operational(culprit_core::Observation::sample(
@@ -84,6 +87,7 @@ impl Recipe {
                     meta,
                     source,
                     budget.max_sql_bytes as usize,
+                    owner.grammar(),
                 )?)),
             )?)),
         }
@@ -129,7 +133,8 @@ impl SnapshotReader for Reader {
             return Err(Error::new(ErrorCode::PermissionDenied, culprit_core::t!("collection.invalid_source")));
         }
         if matches!(self.recipe, Recipe::Statements | Recipe::Definitions) {
-            self.layout = Some(statements::Layout::read(&mut self.io, &meta).await?);
+            let profile = self.io.owner().spec();
+            self.layout = Some(statements::Layout::read(&mut self.io, &meta, profile).await?);
         }
         if self.io.notices() != 0 {
             return Err(CollectionStop::SourceUnavailable.error());
@@ -173,6 +178,7 @@ impl SnapshotReader for Reader {
                 self.layout.as_ref(),
                 source,
                 &self.budget,
+                self.io.owner(),
             )?,
             complete_scope: true,
         })

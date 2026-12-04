@@ -123,7 +123,7 @@ impl Probe {
         }
     }
 
-    pub fn server_info(&self) -> ServerInfo {
+    pub fn server_info(&self, profile: &culprit_core::Profile) -> ServerInfo {
         let mut capabilities = vec![Capability::TableStats, Capability::Sessions, Capability::Showplan];
         let mut missing = Vec::new();
         if self.performance_schema {
@@ -172,7 +172,7 @@ impl Probe {
             product: self.product(),
             version: self.version.clone(),
             edition: Some(self.comment.clone()).filter(|c| !c.is_empty()),
-            cloud: self.platform.map(|p| p.label(Engine::Mysql).to_string()),
+            cloud: self.platform.map(|p| p.label_in(profile).to_string()),
             platform: self.platform,
             database: self.database.clone(),
             database_size_bytes: self.size_bytes,
@@ -325,8 +325,12 @@ mod tests {
         let mut p = probe(Flavor::Mysql, false);
         for invalid in ["file's", "TABLE,file's", "", "FILE,"] {
             p.log_output = invalid.into();
-            let missing =
-                p.server_info().missing.into_iter().find(|m| m.capability == Capability::PerformanceSchema).unwrap();
+            let missing = p
+                .server_info(crate::fixture_owner().spec())
+                .missing
+                .into_iter()
+                .find(|m| m.capability == Capability::PerformanceSchema)
+                .unwrap();
             assert!(missing.action.is_none(), "{invalid}");
             assert_eq!(missing.fix.unwrap().text(), p.performance_schema_restart().render());
             assert!(!p.slow_log_table());
@@ -347,7 +351,7 @@ mod tests {
                 "SET GLOBAL userstat = ON, GLOBAL slow_query_log = ON, GLOBAL log_output = 'FILE,TABLE', GLOBAL long_query_time = 0.1;"
             )
         );
-        let info = p.server_info();
+        let info = p.server_info(crate::fixture_owner().spec());
         assert_eq!(info.product, "MariaDB 10.11.6");
         let ps = info.missing.iter().find(|m| m.capability == Capability::PerformanceSchema).unwrap();
         let fix = ps.fix.as_ref().map(culprit_core::LocalizedText::text).unwrap();
@@ -362,7 +366,7 @@ mod tests {
             ..p
         };
         assert_eq!(logging.unlock_statement(), None);
-        let info = logging.server_info();
+        let info = logging.server_info(crate::fixture_owner().spec());
         assert!(info.has(Capability::SlowLog) && info.has(Capability::QueryPlans) && info.has(Capability::IndexUsage));
         let mysql = probe(Flavor::Mysql, false);
         assert!(!mysql.unlock_statement().unwrap().contains("userstat"), "MySQL has no userstat");
@@ -370,7 +374,7 @@ mod tests {
 
     /// Why each capability is missing, and its fix, as a person reads them.
     fn missing(p: &Probe) -> Vec<(Capability, String, Option<String>)> {
-        p.server_info()
+        p.server_info(crate::fixture_owner().spec())
             .missing
             .into_iter()
             .map(|m| (m.capability, m.reason.to_string(), m.fix.as_ref().map(ToString::to_string)))

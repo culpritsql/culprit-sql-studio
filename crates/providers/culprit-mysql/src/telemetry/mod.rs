@@ -92,6 +92,7 @@ impl Recipe {
         layout: Option<&native::statements::Layout>,
         source: &CollectionDescription,
         budget: &CollectionBudget,
+        grammar: &culprit_core::dialect::GrammarProfile,
     ) -> Result<TelemetryRecord> {
         match self {
             Self::Catalog(kind) => kind.decode(row, &meta.connection.database_name),
@@ -118,6 +119,7 @@ impl Recipe {
                     &meta.connection.database_name,
                     source,
                     budget.max_sql_bytes as usize,
+                    grammar,
                 )?)),
             )?)),
             Self::Settings => native::settings::decode(row, meta.connection.flavor).map(TelemetryRecord::Setting),
@@ -414,7 +416,14 @@ impl<R: snapshot_io::SnapshotIo> SnapshotReader for MysqlSnapshotReader<R> {
         let meta = self.metadata.as_ref().ok_or_else(native::invalid)?;
         Ok(SnapshotRecord {
             source: recipe.source().into(),
-            record: recipe.decode(row, meta, self.layout.as_ref(), source, &self.budget)?,
+            record: recipe.decode(
+                row,
+                meta,
+                self.layout.as_ref(),
+                source,
+                &self.budget,
+                self.connector.owner.grammar(),
+            )?,
             complete_scope: !matches!(recipe, Recipe::Catalog(_)) || meta.database_wide,
         })
     }

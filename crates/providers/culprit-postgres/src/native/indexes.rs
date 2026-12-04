@@ -1,7 +1,7 @@
 //! One index relation and decoder for scans and telemetry; background reads never deparse user expressions.
 use super::relations::partition_parent;
 use super::*;
-use culprit_core::{IndexStat, MeasurementScope, telemetry::*};
+use culprit_core::{IndexStat, MeasurementScope, dialect::GrammarProfile, telemetry::*};
 use std::collections::BTreeMap;
 
 pub(crate) struct IndexReading {
@@ -84,9 +84,9 @@ pub(crate) fn query(version_num: u32, timescale: bool, deparse: bool, limit: Opt
     }
 }
 
-fn expression(raw: Option<String>, present: bool) -> Option<CatalogExpression> {
+fn expression(raw: Option<String>, present: bool, grammar: &GrammarProfile) -> Option<CatalogExpression> {
     if let Some(raw) = raw {
-        Some(CatalogExpression::sql(&raw, culprit_core::Engine::Postgres, MAX_CATALOG_EXPRESSION_BYTES))
+        Some(CatalogExpression::sql_for_grammar(&raw, grammar, MAX_CATALOG_EXPRESSION_BYTES))
     } else if present {
         Some(CatalogExpression {
             native_sha256: None,
@@ -96,7 +96,7 @@ fn expression(raw: Option<String>, present: bool) -> Option<CatalogExpression> {
         None
     }
 }
-pub(crate) fn decode(row: Row, database_oid: Option<&str>) -> Result<IndexReading> {
+pub(crate) fn decode(row: Row, database_oid: Option<&str>, grammar: &GrammarProfile) -> Result<IndexReading> {
     let index_oid = integer(&row, "index_oid")?.to_string();
     let table_oid = integer(&row, "table_oid")?.to_string();
     let mut identity = NativeIdentity::new(index_oid).qualified("table_oid", table_oid);
@@ -132,8 +132,8 @@ pub(crate) fn decode(row: Row, database_oid: Option<&str>) -> Result<IndexReadin
         identity: identity.clone(),
         object_type: "pg_index".into(),
         properties,
-        definition: expression(row.text("definition"), true),
-        predicate: expression(row.text("filter"), flag(&row, "has_predicate")?),
+        definition: expression(row.text("definition"), true, grammar),
+        predicate: expression(row.text("filter"), flag(&row, "has_predicate")?, grammar),
     };
     let mut counters = vec![];
     for (column, unit) in [("idx_scan", CounterUnit::Count), ("estimated_bytes", CounterUnit::Bytes)] {

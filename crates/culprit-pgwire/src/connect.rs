@@ -2,13 +2,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use culprit_core::engines::Profile;
 use culprit_core::error::{DatabaseCode, DatabaseFailure, FailureClass};
 use culprit_core::i18n::Message;
 use culprit_core::{
     AuthKind, ConnectionEndpoint, ConnectionSecuritySpec, ConnectionSpec, ConnectionTransport, Engine, Error,
-    ErrorCode, ResolvedConnection, Result, aws_iam_host_allowed, connection::entra_host_allowed_for_suffixes, message,
-    t, transport_error,
+    ErrorCode, ResolvedConnection, ResolvedEngine, Result, aws_iam_host_allowed,
+    connection::entra_host_allowed_for_suffixes, message, t, transport_error,
 };
 use rustls::client::WebPkiServerVerifier;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
@@ -40,7 +39,7 @@ pub const EXECUTION: SessionLimits =
 
 #[derive(Clone)]
 pub struct Connector {
-    wire_profile: &'static Profile,
+    owner: ResolvedEngine,
     config: tokio_postgres::Config,
     tls: MakeRustlsConnect,
     certificate_hint: Option<Message>,
@@ -123,8 +122,12 @@ impl Drop for SettledClient {
 }
 
 impl Connector {
+    pub fn owner(&self) -> ResolvedEngine {
+        self.owner
+    }
+
     pub(crate) fn dialect(&self) -> &'static dyn culprit_core::Dialect {
-        self.wire_profile.dialect()
+        self.owner.spec().dialect()
     }
 
     pub fn with_read_context(mut self, context: culprit_core::ProviderReadContext) -> Self {
@@ -149,13 +152,14 @@ impl Connector {
     }
 
     pub fn new(spec: &ConnectionSpec) -> Result<Self> {
-        let postgres = Engine::Postgres.spec();
+        let roster = culprit_core::builtin_roster();
+        let postgres = roster.require(&Engine::Postgres)?;
         let wire = match spec.engine {
-            Some(Engine::Yugabyte) => Engine::Yugabyte.spec(),
+            Some(Engine::Yugabyte) => roster.require(&Engine::Yugabyte)?,
             _ => postgres,
         };
         // Standalone legacy callers previously used the PostgreSQL Entra host rule for either wire profile.
-        Self::new_with_host_policy(spec, wire, postgres.entra_allowed_host_suffixes())
+        Self::new_with_host_policy(spec, wire, postgres.spec().entra_allowed_host_suffixes())
     }
 
     /// Build the shared wire connector from the native provider's own profile.
@@ -164,11 +168,11 @@ impl Connector {
         if !matches!(engine.id(), Engine::Postgres | Engine::Yugabyte) {
             return Err(Error::invalid(t!("collection.invalid_source")));
         }
-        let wire = engine.spec();
-        Self::new_with_host_policy(connection.wire(), wire, wire.entra_allowed_host_suffixes())
+        Self::new_with_host_policy(connection.wire(), engine, engine.spec().entra_allowed_host_suffixes())
     }
 
-    fn new_with_host_policy(spec: &ConnectionSpec, wire: &'static Profile, entra_suffixes: &[&str]) -> Result<Self> {
+    fn new_with_host_policy(spec: &ConnectionSpec, owner: ResolvedEngine, entra_suffixes: &[&str]) -> Result<Self> {
+        let wire = owner.spec();
         spec.check_transport()?;
         if spec.host.trim().is_empty() {
             return Err(Error::invalid(t!("provider.postgres.connect.no_host")));
@@ -220,7 +224,7 @@ impl Connector {
         let certificate_hint = security.exclusive_ca_hint(spec, verifier_ca.map(|_| "sslrootcert"));
         config.ssl_mode(ssl_mode);
         Ok(Connector {
-            wire_profile: wire,
+            owner,
             fence: culprit_read::ReadFence::default(),
             observation: culprit_core::ProviderReadContext::unobserved(),
             config,
@@ -355,7 +359,8 @@ fn tls_policy_in<'a>(
 
 #[cfg(any(test, all(feature = "native-test-support", debug_assertions)))]
 fn tls_policy(spec: &ConnectionSpec) -> Result<(SslMode, Verification, Option<&str>)> {
-    let security = Engine::Postgres.spec().connection_security().unwrap();
+    let owner = culprit_core::builtin_roster().require(&Engine::Postgres)?;
+    let security = owner.spec().connection_security().unwrap();
     tls_policy_in(spec, &security)
 }
 

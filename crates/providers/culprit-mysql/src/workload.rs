@@ -79,7 +79,9 @@ pub(crate) async fn collect_workload(
         .iter()
         .filter(|r| {
             !r.text("query_sample_text").is_some_and(|s| {
-                culprit_core::telemetry::StatementOrigin::from_sql(Some(&s), Engine::Mysql).0.is_culprit()
+                culprit_core::telemetry::StatementOrigin::from_sql_for_grammar(&s, connector.owner.grammar())
+                    .0
+                    .is_culprit()
             })
         })
         .collect::<Vec<_>>();
@@ -121,7 +123,7 @@ pub(crate) async fn collect_workload(
     if !kept.is_empty() && options.plans > 0 {
         let limit = options.plans as usize;
         let planned_part = limit.min(kept.len());
-        attach_samples(conn, probe, options, &mut kept[..planned_part]).await;
+        attach_samples(conn, probe, options, &mut kept[..planned_part], connector.owner.grammar()).await;
         let outcome = attach_plans(connector, &probe.database, &mut kept, limit).await;
         if let Some(message) = outcome.note() {
             notes.push(("plans", message));
@@ -201,8 +203,15 @@ async fn slow_log_workload(
     if runs.is_empty() {
         return Ok(None);
     }
-    let collected =
-        slowlog::workload(&runs, &since, &probe.now, probe.long_query_time, options.top_queries as usize, truncated);
+    let collected = slowlog::workload(
+        &runs,
+        &since,
+        &probe.now,
+        probe.long_query_time,
+        options.top_queries as usize,
+        truncated,
+        connector.owner.grammar(),
+    );
     let samples: HashMap<String, String> = collected.samples.into_iter().collect();
     let mut kept: Vec<Digest> = collected
         .workload
@@ -424,7 +433,9 @@ async fn attach_plans(
         // Sample text was written by whoever ran the statement: it must lex as exactly one statement, and EXPLAIN goes
         // through a prepared statement, which can't hold a second one.
         let sample = digest.sample.as_deref().filter(|s| plannable(s));
-        let Some(sample) = sample.and_then(|s| culprit_core::sql::single_statement(s, Engine::Mysql).ok()) else {
+        let Some(sample) =
+            sample.and_then(|s| culprit_core::sql::single_statement_for_grammar(s, connector.owner.grammar()).ok())
+        else {
             match (&digest.sample, reads_shape(&digest.stat.text)) {
                 (_, false) => outcome.not_reads += 1,
                 (None, true) => outcome.no_text += 1,
@@ -436,7 +447,7 @@ async fn attach_plans(
         match explain_one(&mut conn, &sql).await {
             Ok(Some(row)) => {
                 let json = row.text("explain").or_else(|| row.first_text()).unwrap_or_default();
-                match sample_plan(&json, sample, database, &digest.stat.text) {
+                match sample_plan(&json, sample, database, &digest.stat.text, connector.owner.plan_policy()) {
                     // Nothing under the query block: the sample's values matched no row and MySQL stopped there. An
                     // empty diagram would read as "this query does nothing"; say why instead.
                     Ok(plan) if plan.root.children.is_empty() => outcome.empty += 1,
@@ -477,14 +488,20 @@ async fn attach_plans(
 /// keep their wildcard shape (`'%?'`), so a leading wildcard is still visible. One number is kept: the row count of
 /// the sample's LIMIT where the digest writes `LIMIT ?` ([`culprit_plans::insights::LIMIT_ROWS`]), the statement's
 /// shape rather than its data, so rows returned can be weighed against it.
-fn sample_plan(json: &str, sample: &str, database: &str, digest_text: &str) -> Result<Plan> {
+fn sample_plan(
+    json: &str,
+    sample: &str,
+    database: &str,
+    digest_text: &str,
+    policy: culprit_core::PlanPolicy,
+) -> Result<Plan> {
     let plan = culprit_plans::mysql::parse(json, PlanKind::Estimated, Some(sample), Some(database))?;
-    let mut clean = culprit_plans::redact_plan(&plan);
-    clean.raw = plan.raw.as_deref().map(|raw| culprit_core::redact::redact_native(raw, Engine::Mysql).into());
+    let mut clean = culprit_plans::redact_plan_in(culprit_core::engines::PlanView::open(&plan, policy)?);
+    clean.raw = plan.raw.as_deref().map(|raw| culprit_core::redact::redact_native_in(raw, policy).into());
     clean.statement = Some(digest_text.to_string());
-    if culprit_core::sql::has_limit(digest_text, Engine::Mysql)
-        && culprit_core::sql::limit_count(digest_text, Engine::Mysql).is_none()
-        && let Some(rows) = culprit_core::sql::limit_count(sample, Engine::Mysql)
+    if culprit_core::sql::has_limit_for_grammar(digest_text, policy.grammar())
+        && culprit_core::sql::limit_count_for_grammar(digest_text, policy.grammar()).is_none()
+        && let Some(rows) = culprit_core::sql::limit_count_for_grammar(sample, policy.grammar())
     {
         clean.facts_mut().sample_limit_rows = culprit_core::plan_facts::nonnegative(rows);
         clean.props.insert(culprit_plans::insights::LIMIT_ROWS.into(), rows.to_string());
@@ -499,6 +516,7 @@ async fn attach_samples(
     probe: &Probe,
     options: &SnapshotOptions,
     kept: &mut [Digest],
+    grammar: &culprit_core::dialect::GrammarProfile,
 ) {
     let wanted = |d: &Digest| reads_shape(&d.stat.text) && !d.sample.as_deref().is_some_and(plannable);
     let digests: Vec<String> = kept.iter().filter(|d| wanted(d)).filter_map(|d| d.stat.query_hash.clone()).collect();
@@ -533,10 +551,11 @@ async fn attach_samples(
         let now = culprit_core::changes::epoch(&probe.now).unwrap_or(0.0);
         let since = slowlog::iso(now - f64::from(options.window_in_minutes()) * 60.0);
         if let Ok(runs) = slowlog::read(conn, &probe.database, &slowlog::sql_time(&since), None).await {
-            let keyed: Vec<(String, &str)> = runs.iter().map(|r| (fingerprint(&r.sql).key, r.sql.as_str())).collect();
+            let keyed: Vec<(String, &str)> =
+                runs.iter().map(|r| (fingerprint(&r.sql, grammar).key, r.sql.as_str())).collect();
             for d in kept.iter_mut().filter(|d| wanted(d)) {
                 if let Some((_, text)) =
-                    keyed.iter().find(|(key, text)| plannable(text) && matches_digest(key, &d.stat.text))
+                    keyed.iter().find(|(key, text)| plannable(text) && matches_digest(key, &d.stat.text, grammar))
                 {
                     d.sample = Some(text.to_string());
                     d.sample_from = SampleFrom::SlowLog;
@@ -1011,9 +1030,14 @@ mod tests {
     fn sample_plans_keep_no_literal_values() {
         let json = r#"{"query_block":{"select_id":1,"cost_info":{"query_cost":"1.20"},"table":{"table_name":"customers","access_type":"ALL","rows_examined_per_scan":100,"rows_produced_per_join":10,"filtered":"10.00","cost_info":{"read_cost":"1.00","eval_cost":"0.20","prefix_cost":"1.20","data_read_per_join":"1K"},"used_columns":["id","email"],"attached_condition":"((`shop`.`customers`.`email` = 'alice@example.com') and (`shop`.`customers`.`note` like '%vip%'))"}}}"#;
         let sample = "SELECT id FROM customers WHERE email = 'alice@example.com' AND note LIKE '%vip%'";
-        let plan =
-            sample_plan(json, sample, "shop", "SELECT `id` FROM `customers` WHERE `email` = ? AND `note` LIKE ?")
-                .unwrap();
+        let plan = sample_plan(
+            json,
+            sample,
+            "shop",
+            "SELECT `id` FROM `customers` WHERE `email` = ? AND `note` LIKE ?",
+            crate::fixture_owner().plan_policy(),
+        )
+        .unwrap();
         let text = serde_json::to_string(&plan).unwrap();
         assert!(!text.contains("alice"), "{text}");
         assert!(!text.contains("vip"), "{text}");
@@ -1028,7 +1052,7 @@ mod tests {
         let json = r#"{"query_block":{"select_id":1,"cost_info":{"query_cost":"50000.20"},"table":{"table_name":"orders","access_type":"ALL","rows_examined_per_scan":500000,"rows_produced_per_join":50000,"filtered":"10.00","cost_info":{"read_cost":"45000.00","eval_cost":"5000.20","prefix_cost":"50000.20","data_read_per_join":"106M"},"used_columns":["id","promo_code"],"attached_condition":"(`shop`.`orders`.`promo_code` = 'SPRING-7')"}}}"#;
         let sample = "SELECT id FROM orders WHERE promo_code = 'SPRING-7' LIMIT 50";
         let digest = "SELECT `id` FROM `orders` WHERE `promo_code` = ? LIMIT ?";
-        let plan = sample_plan(json, sample, "shop", digest).unwrap();
+        let plan = sample_plan(json, sample, "shop", digest, crate::fixture_owner().plan_policy()).unwrap();
         assert_eq!(plan.props.get(culprit_plans::insights::LIMIT_ROWS).map(String::as_str), Some("50"));
         // Redacting the plan again (an export, a share) keeps it: it is a number, not a value from the data.
         let again = culprit_plans::redact_plan_in(culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap());
@@ -1037,7 +1061,7 @@ mod tests {
         // A LIMIT written inside the sample's literal is the application's data, not the statement's shape: it never
         // reaches the plan, which redaction would otherwise leave alone.
         let note = "SELECT id FROM orders WHERE promo_code = 'LIMIT 4242' LIMIT ?";
-        let plan = sample_plan(json, note, "shop", digest).unwrap();
+        let plan = sample_plan(json, note, "shop", digest, crate::fixture_owner().plan_policy()).unwrap();
         assert!(!plan.props.contains_key(culprit_plans::insights::LIMIT_ROWS), "{:?}", plan.props);
         assert!(!serde_json::to_string(&plan).unwrap().contains("4242"));
     }
@@ -1045,9 +1069,14 @@ mod tests {
     #[test]
     fn samples_that_matched_nothing_are_explained() {
         let json = r#"{"query_block":{"select_id":1,"message":"no matching row in const table"}}"#;
-        let plan =
-            sample_plan(json, "SELECT * FROM orders WHERE id = 0", "shop", "SELECT * FROM `orders` WHERE `id` = ?")
-                .unwrap();
+        let plan = sample_plan(
+            json,
+            "SELECT * FROM orders WHERE id = 0",
+            "shop",
+            "SELECT * FROM `orders` WHERE `id` = ?",
+            crate::fixture_owner().plan_policy(),
+        )
+        .unwrap();
         assert!(plan.root.children.is_empty(), "the parser keeps the empty block; attach_plans skips it");
         let outcome = PlanOutcome { planned: 2, empty: 1, ..Default::default() };
         let note = outcome.note().unwrap().render();

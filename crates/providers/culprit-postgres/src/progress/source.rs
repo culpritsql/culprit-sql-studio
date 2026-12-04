@@ -3,6 +3,7 @@ use super::*;
 use culprit_read::{FrozenObservation, FrozenSource, ObservationReader};
 
 struct Reader<R = ReadSession> {
+    grammar: &'static culprit_core::dialect::GrammarProfile,
     io: R,
     host: String,
     port: u16,
@@ -47,7 +48,8 @@ fn open(
     if let Some(guard) = &profile {
         io = io.with_profile(guard.clone());
     }
-    let reader = Reader { host: connector.host, port: connector.port, io, verified: None };
+    let reader =
+        Reader { grammar: connector.owner().grammar(), host: connector.host, port: connector.port, io, verified: None };
     let frozen = FrozenSource::new(reader, &request)?;
     Ok(match profile {
         Some(guard) => Box::new(culprit_read::GuardedTelemetrySource::new(frozen, guard)),
@@ -61,12 +63,12 @@ impl<R: NativeRead> ObservationReader for Reader<R> {
         let (mode, focus) = selection(request)?;
         let captured = reader::capture(
             &mut self.io,
-            &self.host,
-            self.port,
+            (&self.host, self.port),
             pid(&focus.original.key.session.id)?,
             Some(focus),
             &request.budget,
             mode,
+            self.grammar,
         )
         .await?;
         let frozen = export(captured.progress)?;
@@ -161,7 +163,17 @@ fn export(captured: reader::CapturedProgress) -> Result<FrozenObservation> {
 #[cfg(test)]
 pub(crate) fn fixture_source(io: super::test_support::Reader, request: &CollectionRequest) -> Box<dyn TelemetrySource> {
     Box::new(
-        FrozenSource::new(Reader { io, host: "fixture.invalid".into(), port: 9, verified: None }, request).unwrap(),
+        FrozenSource::new(
+            Reader {
+                io,
+                grammar: crate::fixture_owner().grammar(),
+                host: "fixture.invalid".into(),
+                port: 9,
+                verified: None,
+            },
+            request,
+        )
+        .unwrap(),
     )
 }
 

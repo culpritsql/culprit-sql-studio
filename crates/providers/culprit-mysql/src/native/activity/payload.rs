@@ -13,7 +13,11 @@ fn bounded_columns(sql_expression: &str) -> String {
         "NULL AS info,CASE WHEN OCTET_LENGTH({sql_expression})<=? THEN {sql_expression} ELSE NULL END AS sql_text,OCTET_LENGTH({sql_expression}) AS sql_text_bytes"
     )
 }
-pub(crate) fn decode(row: &Rec, max_bytes: usize) -> Result<(DefinitionPayload, Option<String>)> {
+pub(crate) fn decode(
+    row: &Rec,
+    max_bytes: usize,
+    grammar: &culprit_core::dialect::GrammarProfile,
+) -> Result<(DefinitionPayload, Option<String>)> {
     let sql = row.native_text("sql_text")?;
     let source_bytes = row.unsigned("sql_text_bytes")?;
     if sql.as_ref().is_some_and(|text| text.len() > max_bytes)
@@ -22,7 +26,7 @@ pub(crate) fn decode(row: &Rec, max_bytes: usize) -> Result<(DefinitionPayload, 
         return Err(invalid());
     }
     let payload = match &sql {
-        Some(sql) => DefinitionPayload::sql(sql, culprit_core::Engine::Mysql),
+        Some(sql) => DefinitionPayload::sql_with_grammar(sql, grammar),
         None => DefinitionPayload::Unavailable {
             reason: if source_bytes.is_some_and(|bytes| bytes > max_bytes as u64) {
                 PayloadUnavailable::Oversized

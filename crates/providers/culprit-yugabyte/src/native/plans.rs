@@ -1,6 +1,6 @@
 //! Native QPM cache, guarded before touching the view's known unsafe foreign-role redaction path.
 use super::{metadata::Metadata, *};
-use culprit_core::{Engine, MeasurementScope};
+use culprit_core::MeasurementScope;
 use std::collections::BTreeMap;
 pub(crate) const SOURCE: &str = "yb_pg_stat_plans";
 pub(crate) fn query(meta: &Metadata, limit: usize, maximum_bytes: usize) -> Result<String> {
@@ -19,6 +19,7 @@ pub(crate) fn decode(
     meta: &Metadata,
     source: &CollectionDescription,
     maximum_bytes: usize,
+    policy: culprit_core::PlanPolicy,
 ) -> Result<TelemetryRecord> {
     let query_id = text(row, "queryid")?;
     query_id.parse::<i64>().map_err(|_| invalid())?;
@@ -43,7 +44,7 @@ pub(crate) fn decode(
     let id = identity.definition_id(source)?;
     let bytes = row.text("plan_bytes").map(|value| value.parse::<u64>().map_err(|_| invalid())).transpose()?;
     let plan = match row.text("plan") {
-        Some(plan) if plan.len() <= maximum_bytes => DefinitionPayload::plan(&plan, Engine::Yugabyte),
+        Some(plan) if plan.len() <= maximum_bytes => DefinitionPayload::plan_in(&plan, policy),
         Some(_) => return Err(invalid()),
         None => DefinitionPayload::Unavailable {
             reason: if bytes.is_some_and(|bytes| bytes > maximum_bytes as u64) {

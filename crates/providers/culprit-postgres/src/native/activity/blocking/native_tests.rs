@@ -269,7 +269,7 @@ impl Fixture {
                 .any(|owner_ref| owner_ref.session().as_ref() == Some(&owner.key.session))
         );
         let keys = blocked.observations().into_iter().map(|row| row.key).collect();
-        enrich(observer, &mut blocked, &keys, 4096, false).await.unwrap();
+        enrich(observer, &mut blocked, &keys, 4096, false, crate::fixture_owner().grammar()).await.unwrap();
         let waiter = blocked.records[0].facts.as_ref().unwrap();
         assert_eq!(waiter.key, request_key);
         assert!(

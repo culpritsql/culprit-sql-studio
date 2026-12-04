@@ -43,7 +43,7 @@ pub async fn snapshot(
     let waits_result = crate::pressure::waits(&mut reader).await;
     let (pressure, pressure_coverage) = crate::pressure::collect(&mut reader).await;
 
-    let mut server = probe.server_info();
+    let mut server = probe.server_info(connector.owner.spec());
     // What the sources could read, starting from what the probe found (`culprit_core::Coverage`).
     let mut coverage = Coverage::with(std::mem::take(&mut server.capabilities), std::mem::take(&mut server.missing));
     if options.collect_shared_resources {

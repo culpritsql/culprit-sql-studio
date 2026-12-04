@@ -14,7 +14,7 @@ fn managed_schema(schema: &str) -> bool {
 
 pub async fn collect(client: &mut impl QueryRead, probe: &Probe, snapshot: &mut Snapshot) {
     let Some(schema) = probe.timescale_schema.as_deref() else { return };
-    let api = culprit_core::Engine::Postgres.dialect().quote(schema);
+    let api = probe.owner.spec().dialect().quote(schema);
     let mut coverage = Coverage::default();
     let sql = format!(
         "SELECT h.hypertable_schema AS schema_name, h.hypertable_name AS table_name,
@@ -267,7 +267,7 @@ mod tests {
         };
         let provider = crate::PostgresProvider::new(&spec).unwrap();
         let client = provider.connector.connect_unsettled_for_test(crate::connect::COLLECTOR).await.unwrap();
-        let probe = crate::probe::probe(&mut &client, &spec.host).await.unwrap();
+        let probe = crate::probe::probe(&mut &client, &spec.host, provider.connector.owner()).await.unwrap();
         let api = roster
             .require(&Engine::Postgres)
             .unwrap()

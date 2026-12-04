@@ -12,6 +12,7 @@ pub(super) async fn root<R: QueryRead>(
     focus: &ActivityRequestFocus,
     instrumented: bool,
     max_sql: usize,
+    grammar: &culprit_core::dialect::GrammarProfile,
 ) -> Result<Frame> {
     let id = session_id(&focus.original.key.session.id)?;
     let sql = native::activity::selected_request_query(native::activity::payload::COLUMNS, 2);
@@ -25,7 +26,7 @@ pub(super) async fn root<R: QueryRead>(
             .await?,
         meta,
         instrumented,
-        Some(max_sql),
+        Some((max_sql, grammar)),
         1,
     )
 }
@@ -52,6 +53,7 @@ pub(super) async fn selected_with_statements<R: QueryRead>(
     meta: &Metadata,
     ids: &[u64],
     max_sql: usize,
+    grammar: &culprit_core::dialect::GrammarProfile,
 ) -> Result<Frame> {
     let columns = native::activity::payload::current_participant_columns();
     let sql = native::activity::selected_participants_query(&columns, ids.len(), ids.len() + 1)?;
@@ -65,10 +67,16 @@ pub(super) async fn selected_with_statements<R: QueryRead>(
             return Err(CollectionStop::SourceChanged.error());
         }
     }
-    decode(raw, meta, true, Some(max_sql), ids.len())
+    decode(raw, meta, true, Some((max_sql, grammar)), ids.len())
 }
 
-fn decode(raw: Vec<Rec>, meta: &Metadata, instrumented: bool, max_sql: Option<usize>, limit: usize) -> Result<Frame> {
+fn decode(
+    raw: Vec<Rec>,
+    meta: &Metadata,
+    instrumented: bool,
+    sql: Option<(usize, &culprit_core::dialect::GrammarProfile)>,
+    limit: usize,
+) -> Result<Frame> {
     if raw.len() > limit + 1 {
         return Err(native::invalid());
     }
@@ -83,8 +91,8 @@ fn decode(raw: Vec<Rec>, meta: &Metadata, instrumented: bool, max_sql: Option<us
         at = Some(stamp);
         let mut actor = native::activity::decode(row, &meta.connection.database_name, instrumented)?
             .ok_or_else(|| CollectionStop::SourceUnavailable.error())?;
-        if let Some(max_sql) = max_sql.filter(|_| actor.key.request.is_some()) {
-            actor.statement = native::activity::payload::decode(row, max_sql)?.0;
+        if let Some((max_sql, grammar)) = sql.filter(|_| actor.key.request.is_some()) {
+            actor.statement = native::activity::payload::decode(row, max_sql, grammar)?.0;
         }
         if !actor.is_valid() {
             return Err(native::invalid());

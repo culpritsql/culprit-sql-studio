@@ -46,6 +46,11 @@ pub fn component_version() -> culprit_core::ComponentVersion {
     )
 }
 
+#[cfg(test)]
+fn fixture_owner() -> culprit_core::ResolvedEngine {
+    culprit_core::Roster::new([Engine::Yugabyte]).unwrap().require(&Engine::Yugabyte).unwrap()
+}
+
 pub struct YugabyteProvider {
     connector: Connector,
     execution: SqlExecutor,
@@ -54,6 +59,9 @@ pub struct YugabyteProvider {
 
 impl YugabyteProvider {
     pub fn with_read_context(mut self, context: culprit_core::ProviderReadContext) -> Result<Self> {
+        if context.admitted_engine().is_some_and(|owner| owner.id() != self.connector.owner().id()) {
+            return Err(Error::invalid(t!("collection.invalid_source")));
+        }
         context.complete_reader_coverage();
         self.connector = self.connector.with_read_context(context);
         self.execution = SqlExecutor::from_connector(self.connector.clone(), self.environment);
@@ -68,7 +76,12 @@ impl YugabyteProvider {
     }
 
     fn build(spec: &ConnectionSpec, owner: Option<culprit_core::ResolvedEngine>) -> Result<Self> {
-        let spec = Self::connection_spec(spec)?;
+        let defaults = match owner {
+            Some(owner) if owner.id() == Engine::Yugabyte => owner,
+            Some(_) => return Err(Error::invalid(t!("collection.invalid_source"))),
+            None => culprit_core::builtin_roster().require(&Engine::Yugabyte)?,
+        };
+        let spec = Self::connection_spec(spec, defaults.spec())?;
         let connector = match owner {
             Some(owner) => Connector::new_in(culprit_core::ResolvedConnection::open(&spec, owner)?)?,
             None => Connector::new(&spec)?,
@@ -80,7 +93,7 @@ impl YugabyteProvider {
         })
     }
 
-    fn connection_spec(spec: &ConnectionSpec) -> Result<ConnectionSpec> {
+    fn connection_spec(spec: &ConnectionSpec, profile: &culprit_core::Profile) -> Result<ConnectionSpec> {
         if spec.engine.is_some_and(|e| e != Engine::Yugabyte) {
             return Err(Error::invalid(t!("provider.yugabyte.error.other_engine")));
         }
@@ -89,7 +102,9 @@ impl YugabyteProvider {
         }
         let mut spec = spec.copy_with_credentials();
         spec.engine = Some(Engine::Yugabyte);
-        spec.port = Some(culprit_core::Engine::Yugabyte.network_port(spec.port)?);
+        spec.port = Some(spec.port.or_else(|| profile.default_port()).ok_or_else(|| {
+            Error::new(culprit_core::ErrorCode::Unsupported, t!("core.connection.network_port_unavailable"))
+        })?);
         if spec.user.is_none() {
             spec.user = Some("yugabyte".into());
         }
@@ -138,7 +153,9 @@ impl YugabyteProvider {
                 return Ok(statement.sql().into());
             }
             let id = statement.source_id().ok_or_else(culprit_pgwire::foreign_statement)?;
-            trust::own_ysql_text_from(&mut reader, id, false).await?.ok_or_else(culprit_pgwire::foreign_statement)
+            trust::own_ysql_text_from(&mut reader, id, false, self.connector.owner().spec())
+                .await?
+                .ok_or_else(culprit_pgwire::foreign_statement)
         }
         .await;
         reader.finish(result).await
@@ -181,7 +198,7 @@ impl Provider for YugabyteProvider {
     async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {
         if mode == ExplainMode::Analyze
             && self.environment.is_production()
-            && !culprit_core::sql::reads_only(sql, Engine::Yugabyte)
+            && !culprit_core::sql::reads_only_for_grammar(sql, self.connector.owner())
         {
             return Err(Error::new(
                 culprit_core::ErrorCode::PermissionDenied,
@@ -202,7 +219,7 @@ impl Provider for YugabyteProvider {
                 if probe.cluster {
                     global::nodes_from(&mut session).await?;
                 }
-                trust::own_ysql_text_from(&mut session, id, probe.cluster)
+                trust::own_ysql_text_from(&mut session, id, probe.cluster, self.connector.owner().spec())
                     .await?
                     .ok_or_else(culprit_pgwire::foreign_statement)?
             } else {
@@ -227,13 +244,13 @@ impl Provider for YugabyteProvider {
         session.finish(result).await
     }
     async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {
-        if !culprit_core::sql::reads_only(sql, Engine::Yugabyte) {
+        if !culprit_core::sql::reads_only_for_grammar(sql, self.connector.owner()) {
             return Err(Error::invalid(t!("provider.yugabyte.error.run_not_read_only")));
         }
         self.execution.run(sql, limit).await
     }
     async fn preview(&self, sql: &str, limit: usize) -> Result<ResultSet> {
-        if !culprit_core::sql::reads_only(sql, Engine::Yugabyte) {
+        if !culprit_core::sql::reads_only_for_grammar(sql, self.connector.owner()) {
             return Err(Error::invalid(t!("provider.yugabyte.error.preview_not_read_only")));
         }
         self.execution.preview(sql, limit).await

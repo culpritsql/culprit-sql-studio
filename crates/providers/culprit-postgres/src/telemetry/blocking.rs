@@ -61,11 +61,19 @@ fn open(
     if let Some(profile) = &profile {
         io = io.with_profile(profile.clone());
     }
-    let reader = Reader { host: connector.host.clone(), port: connector.port, io, verified: None, profile };
+    let reader = Reader {
+        host: connector.host.clone(),
+        port: connector.port,
+        io,
+        verified: None,
+        profile,
+        grammar: connector.owner().grammar(),
+    };
     Ok(Box::new(FrozenSource::new(reader, &request)?))
 }
 
 struct Reader<R = ReadSession> {
+    grammar: &'static culprit_core::dialect::GrammarProfile,
     io: R,
     host: String,
     port: u16,
@@ -77,7 +85,8 @@ struct Reader<R = ReadSession> {
 impl<R: NativeRead> ObservationReader for Reader<R> {
     async fn observe(&mut self, request: &CollectionRequest) -> Result<FrozenObservation> {
         let observation =
-            capture_with_profile(&mut self.io, &self.host, self.port, request, self.profile.as_ref()).await?;
+            capture_with_profile(&mut self.io, &self.host, self.port, request, self.profile.as_ref(), self.grammar)
+                .await?;
         self.verified = Some(observation.description.clone());
         Ok(observation)
     }
@@ -105,7 +114,7 @@ async fn capture<R: NativeRead>(
     port: u16,
     request: &CollectionRequest,
 ) -> Result<FrozenObservation> {
-    capture_with_profile(reader, host, port, request, None).await
+    capture_with_profile(reader, host, port, request, None, crate::fixture_owner().grammar()).await
 }
 async fn capture_with_profile<R: NativeRead>(
     reader: &mut R,
@@ -113,6 +122,7 @@ async fn capture_with_profile<R: NativeRead>(
     port: u16,
     request: &CollectionRequest,
     profile: Option<&culprit_read::SourceProfileGuard>,
+    grammar: &culprit_core::dialect::GrammarProfile,
 ) -> Result<FrozenObservation> {
     if let Some(profile) = profile {
         profile.ensure_active()?;
@@ -170,7 +180,7 @@ async fn capture_with_profile<R: NativeRead>(
         let keys = frame.observations().into_iter().map(|row| row.key).collect::<BTreeSet<_>>();
         let pool = (request.budget.total_bytes as usize / 8).min(MAX_BLOCKING_SQL_BYTES);
         let per_statement = (pool / keys.len().max(1)).min(request.budget.max_sql_bytes as usize);
-        native_activity::enrich(reader, &mut frame, &keys, per_statement, false).await?;
+        native_activity::enrich(reader, &mut frame, &keys, per_statement, false, grammar).await?;
         let end = actor(reader, &before, pid, &request.budget).await?;
         request_end = match visible_actor(&end)? {
             None => BlockingRequestState::Missing,

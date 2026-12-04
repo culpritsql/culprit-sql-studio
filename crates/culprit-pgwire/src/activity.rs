@@ -4,7 +4,7 @@ use crate::{
     read::QueryRead,
     rows::Row,
 };
-use culprit_core::{Engine, Result, Session, telemetry::*};
+use culprit_core::{Result, Session, dialect::GrammarProfile, telemetry::*};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub struct ActivityRecord {
@@ -293,7 +293,7 @@ pub async fn enrich_for<R: QueryRead>(
     selected: &BTreeSet<ActivityKey>,
     max_sql_bytes: usize,
     include_idle: bool,
-    engine: Engine,
+    grammar: &GrammarProfile,
 ) -> Result<ActivityDetailStatus> {
     let targets = frame
         .records
@@ -323,7 +323,7 @@ pub async fn enrich_for<R: QueryRead>(
             record.sql = row.text("query");
             if facts.key.request.is_some() {
                 facts.statement = if let Some(sql) = &record.sql {
-                    DefinitionPayload::sql(sql, engine)
+                    DefinitionPayload::sql_with_grammar(sql, grammar)
                 } else {
                     DefinitionPayload::Unavailable {
                         reason: if integer(row, "query_bytes").is_ok_and(|bytes| bytes > max_sql_bytes as u64) {

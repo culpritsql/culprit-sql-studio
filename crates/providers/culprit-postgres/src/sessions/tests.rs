@@ -214,16 +214,38 @@ async fn source_offers_only_actions_supported_by_its_retained_native_rows() {
     let target = original().await;
     let record = native::activity::decode_row(activity(BACKEND, REQUEST, "app"), "16384").unwrap();
     let mut session = native::activity::project(&record);
-    assert!(offered_actions(std::slice::from_ref(&session), culprit_core::Environment::Local).is_empty());
+    assert!(
+        offered_actions(
+            std::slice::from_ref(&session),
+            culprit_core::Environment::Local,
+            crate::fixture_owner().spec()
+        )
+        .is_empty()
+    );
     session.action_target = Some(target);
     assert_eq!(
-        offered_actions(std::slice::from_ref(&session), culprit_core::Environment::Local),
+        offered_actions(
+            std::slice::from_ref(&session),
+            culprit_core::Environment::Local,
+            crate::fixture_owner().spec()
+        ),
         vec![SessionAction::Cancel, SessionAction::Terminate]
     );
-    assert!(offered_actions(std::slice::from_ref(&session), culprit_core::Environment::Production).is_empty());
+    assert!(
+        offered_actions(
+            std::slice::from_ref(&session),
+            culprit_core::Environment::Production,
+            crate::fixture_owner().spec()
+        )
+        .is_empty()
+    );
     session.action_target.as_mut().unwrap().activity.request = None;
     assert_eq!(
-        offered_actions(std::slice::from_ref(&session), culprit_core::Environment::Local),
+        offered_actions(
+            std::slice::from_ref(&session),
+            culprit_core::Environment::Local,
+            crate::fixture_owner().spec()
+        ),
         vec![SessionAction::Terminate]
     );
 }

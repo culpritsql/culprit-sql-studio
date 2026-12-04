@@ -50,8 +50,20 @@ fn native_version_and_ownership_select_one_disjoint_source_set() {
         assert_eq!(instance.contains(&"pg_stat_io"), version >= 160_000);
         assert_eq!(instance.contains(&"pg_stat_checkpointer"), version >= 170_000);
         assert_eq!(instance.contains(&super::super::memory::SOURCE_NAME), version >= 130_000);
-        let database_sql = selected_query(&meta, 51, Selection::Database, crate::native::memory::Access::Available);
-        let instance_sql = selected_query(&meta, 51, Selection::Instance, crate::native::memory::Access::Available);
+        let database_sql = selected_query(
+            &meta,
+            51,
+            Selection::Database,
+            crate::native::memory::Access::Available,
+            crate::fixture_owner().spec(),
+        );
+        let instance_sql = selected_query(
+            &meta,
+            51,
+            Selection::Instance,
+            crate::native::memory::Access::Available,
+            crate::fixture_owner().spec(),
+        );
         assert!(database_sql.contains("WHERE s.datid=42") && database_sql.ends_with("LIMIT 51"));
         assert!(!database_sql.contains("pg_stat_bgwriter") && !database_sql.contains("pg_stat_statements_info"));
         assert!(!instance_sql.contains("WHERE s.datid=") && !instance_sql.contains("pg_stat_database"));
@@ -65,7 +77,13 @@ fn denied_shared_memory_remains_declared_but_does_not_remove_other_instance_sour
     let meta = metadata(180_000, true);
     let sources = selected_sources(&meta, Selection::Instance);
     assert!(sources.contains(&super::super::memory::SOURCE_NAME));
-    let query = selected_query(&meta, 51, Selection::Instance, super::super::memory::Access::Restricted);
+    let query = selected_query(
+        &meta,
+        51,
+        Selection::Instance,
+        super::super::memory::Access::Restricted,
+        crate::fixture_owner().spec(),
+    );
     assert!(!query.contains("pg_shmem_allocations"));
     assert!(query.contains("pg_catalog.pg_stat_bgwriter") && query.contains("pg_catalog.pg_stat_wal"));
     let memory = serde_json::json!({"name":"Buffer Blocks","off":"4096","size":"8192","allocated_size":"8192"});
@@ -166,7 +184,13 @@ fn native_subscription_oids_keep_distinct_counter_owners_and_refuse_missing_or_c
 #[test]
 fn recovery_conflicts_use_the_database_reset_only_with_a_consistent_statistics_read() {
     let sql = |version| {
-        selected_query(&metadata(version, false), 32, Selection::Database, super::super::memory::Access::Restricted)
+        selected_query(
+            &metadata(version, false),
+            32,
+            Selection::Database,
+            super::super::memory::Access::Restricted,
+            crate::fixture_owner().spec(),
+        )
     };
     let legacy = sql(140_000);
     assert!(legacy.contains("pg_catalog.pg_stat_get_db_stat_reset_time(s.datid)"));
@@ -224,7 +248,13 @@ fn subscription_conflict_reasons_remain_independent_of_total_apply_and_sync_erro
 fn inaccessible_control_metadata_is_omitted_from_the_statement_before_postgres_checks_function_grants() {
     let mut meta = metadata(180_000, false);
     meta.counter_member_access = false;
-    let sql = selected_query(&meta, 16, Selection::Database, super::super::memory::Access::Restricted);
+    let sql = selected_query(
+        &meta,
+        16,
+        Selection::Database,
+        super::super::memory::Access::Restricted,
+        crate::fixture_owner().spec(),
+    );
     assert!(!sql.contains("pg_control_system"));
     assert!(sql.contains("SELECT NULL::jsonb AS member"));
     assert!(sql.contains("pg_catalog.pg_stat_subscription_stats"));

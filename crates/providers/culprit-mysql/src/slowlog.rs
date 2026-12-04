@@ -253,8 +253,9 @@ pub fn workload(
     threshold_s: Option<f64>,
     top: usize,
     truncated: bool,
+    grammar: &culprit_core::dialect::GrammarProfile,
 ) -> Collected {
-    let prints: Vec<fingerprint::Fingerprint> = runs.iter().map(|r| fingerprint(&r.sql)).collect();
+    let prints: Vec<fingerprint::Fingerprint> = runs.iter().map(|r| fingerprint(&r.sql, grammar)).collect();
     let mut groups = group(runs, &prints);
     groups.sort_by(|a, b| b.runs.iter().sum::<f64>().total_cmp(&a.runs.iter().sum::<f64>()));
     let total_time_ms: f64 = runs.iter().map(|r| r.ms).sum();
@@ -436,7 +437,13 @@ pub fn sql_time(iso: &str) -> String {
 }
 
 /// Each statement shape's runs in two periods, straight from the log.
-pub fn periods(runs: &[Run], baseline: &Period, recent: &Period, logged_since: Option<f64>) -> PeriodData {
+pub fn periods(
+    runs: &[Run],
+    baseline: &Period,
+    recent: &Period,
+    logged_since: Option<f64>,
+    grammar: &culprit_core::dialect::GrammarProfile,
+) -> PeriodData {
     let epoch = |s: &str| culprit_core::changes::epoch(s).unwrap_or(0.0);
     let (b0, b1, r0, r1) = (epoch(&baseline.start), epoch(&baseline.end), epoch(&recent.start), epoch(&recent.end));
     let mut data = PeriodData {
@@ -463,7 +470,7 @@ pub fn periods(runs: &[Run], baseline: &Period, recent: &Period, logged_since: O
         if !in_baseline && !in_recent {
             continue;
         }
-        let print = fingerprint(&run.sql);
+        let print = fingerprint(&run.sql, grammar);
         let q = by_key.entry(print.key.clone()).or_insert_with(|| QueryPeriods {
             query_id: fingerprint::id(&print.key),
             text: print.display.clone(),
@@ -507,7 +514,15 @@ mod tests {
         use culprit_core::telemetry::WaitClass;
         let decode = |value| decode_run(&native_run(value)).unwrap().unwrap();
         let mut runs = vec![decode(Value::NULL)];
-        let collected = workload(&runs, "2026-11-13T07:00:00Z", "2026-11-13T09:00:00Z", None, 10, false);
+        let collected = workload(
+            &runs,
+            "2026-11-13T07:00:00Z",
+            "2026-11-13T09:00:00Z",
+            None,
+            10,
+            false,
+            crate::fixture_owner().grammar(),
+        );
         let q = &collected.workload.queries[0];
         assert_eq!(collected.lock_ms, None);
         assert_eq!(q.spread.as_ref().unwrap().lock_ms, None);
@@ -515,14 +530,30 @@ mod tests {
         assert_eq!(q.measured_wait_ms(WaitClass::Lock), None);
 
         runs.push(decode(Value::from("0.000")));
-        let collected = workload(&runs, "2026-11-13T07:00:00Z", "2026-11-13T09:00:00Z", Some(0.0), 10, false);
+        let collected = workload(
+            &runs,
+            "2026-11-13T07:00:00Z",
+            "2026-11-13T09:00:00Z",
+            Some(0.0),
+            10,
+            false,
+            crate::fixture_owner().grammar(),
+        );
         let q = &collected.workload.queries[0];
         assert_eq!(q.spread.as_ref().unwrap().lock_ms, Some(0.0));
         assert!(q.waits.is_empty());
         assert_eq!(q.measured_wait_ms(WaitClass::Lock), None, "native zero is not complete canonical Lock coverage");
 
         runs.push(decode(Value::from("19.876")));
-        let collected = workload(&runs, "2026-11-13T07:00:00Z", "2026-11-13T09:00:00Z", Some(10.0), 10, false);
+        let collected = workload(
+            &runs,
+            "2026-11-13T07:00:00Z",
+            "2026-11-13T09:00:00Z",
+            Some(10.0),
+            10,
+            false,
+            crate::fixture_owner().grammar(),
+        );
         let q = &collected.workload.queries[0];
         assert_eq!(q.spread.as_ref().unwrap().lock_ms, Some(19.876));
         assert_eq!(q.waits[0].wait_ms, 19.876);
@@ -616,7 +647,7 @@ mod tests {
         runs.push(run(t0 + 90.0, 1.0, "/* culprit */ SELECT 1"));
         runs.retain(|r| !ignored(&r.sql));
         runs.reverse();
-        let c = workload(&runs, &iso(t0), &iso(t0 + 3600.0), Some(0.1), 10, false);
+        let c = workload(&runs, &iso(t0), &iso(t0 + 3600.0), Some(0.1), 10, false, crate::fixture_owner().grammar());
         let w = &c.workload;
         assert_eq!((w.source.as_str(), w.windowed, w.queries.len()), ("slow query log", true, 2));
         assert_eq!(w.total_executions, 41.0);
@@ -656,15 +687,20 @@ mod tests {
             run(now - 1200.0, 2500.0, "SELECT * FROM t WHERE a = 2"),
         ];
         let week = iso(now - 7.0 * 86_400.0);
-        let c = workload(&runs, &week, &iso(now), Some(1.0), 10, false);
+        let c = workload(&runs, &week, &iso(now), Some(1.0), 10, false, crate::fixture_owner().grammar());
         assert_eq!(c.workload.window_start.as_deref(), Some(week.as_str()));
         assert!((c.workload.window_hours - 168.0).abs() < 1e-6);
         // A read cut short at the row limit covers only what it reached.
-        let c = workload(&runs, &week, &iso(now), Some(1.0), 10, true);
+        let c = workload(&runs, &week, &iso(now), Some(1.0), 10, true, crate::fixture_owner().grammar());
         assert_eq!(c.workload.window_start, Some(iso(now - 1200.0)));
         assert!((c.workload.window_hours - 1200.0 / 3600.0).abs() < 1e-6);
         // A zero threshold still does not establish that every session and statement was logged.
-        assert_eq!(workload(&runs, &week, &iso(now), Some(0.0), 10, false).workload.min_logged_ms, None);
+        assert_eq!(
+            workload(&runs, &week, &iso(now), Some(0.0), 10, false, crate::fixture_owner().grammar())
+                .workload
+                .min_logged_ms,
+            None
+        );
     }
 
     #[test]
@@ -677,7 +713,7 @@ mod tests {
         ];
         let baseline = Period { start: iso(t0), end: iso(t0 + 3600.0) };
         let recent = Period { start: iso(t0 + 3600.0), end: iso(t0 + 7200.0) };
-        let data = periods(&runs, &baseline, &recent, Some(t0));
+        let data = periods(&runs, &baseline, &recent, Some(t0), crate::fixture_owner().grammar());
         assert_eq!(data.queries.len(), 1);
         let q = &data.queries[0];
         assert_eq!(q.baseline.as_ref().map(|s| (s.executions, s.mean_ms)), Some((2.0, 110.0)));
@@ -691,7 +727,9 @@ mod tests {
         let t0 = 1_791_734_400.0;
         let runs = vec![run(t0 + 10.0, 2000.0, "SELECT a FROM t WHERE id = 1")];
         let note = |threshold: Option<f64>| {
-            workload(&runs, &iso(t0), &iso(t0 + 3600.0), threshold, 10, false).threshold_note.render()
+            workload(&runs, &iso(t0), &iso(t0 + 3600.0), threshold, 10, false, crate::fixture_owner().grammar())
+                .threshold_note
+                .render()
         };
         assert_eq!(
             note(Some(0.1)),
@@ -719,7 +757,7 @@ mod tests {
         let baseline = Period { start: iso(t0), end: iso(t0 + 3600.0) };
         let recent = Period { start: iso(t0 + 3600.0), end: iso(t0 + 7200.0) };
         assert_eq!(
-            periods(&runs, &baseline, &recent, Some(t0)).notes,
+            periods(&runs, &baseline, &recent, Some(t0), crate::fixture_owner().grammar()).notes,
             [
                 "Both periods count only runs read from the slow query log; logging filters and thresholds may have differed."
             ]

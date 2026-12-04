@@ -4,7 +4,7 @@ use crate::{
     probe::Probe,
     read::{query, query_one},
 };
-use culprit_core::{ColumnInfo, ForeignKey, IndexStat, Result, Setting, TableStat};
+use culprit_core::{ColumnInfo, ForeignKey, IndexStat, Result, Setting, TableStat, dialect::GrammarProfile};
 
 pub(crate) async fn tables(client: &mut impl QueryRead, version_num: u32) -> Result<Vec<TableStat>> {
     let sql = crate::native::relations::table_query;
@@ -26,7 +26,7 @@ pub(crate) async fn indexes(client: &mut impl QueryRead, probe: &Probe) -> Resul
     let rows = query(client, &sql).await?;
     let mut indexes = rows
         .into_iter()
-        .map(|row| crate::native::indexes::decode(row, None))
+        .map(|row| crate::native::indexes::decode(row, None, probe.owner.grammar()))
         .map(|result| result.map(|reading| crate::native::indexes::project(&reading)))
         .collect::<Result<Vec<_>>>()?;
 
@@ -49,7 +49,11 @@ pub(crate) async fn indexes(client: &mut impl QueryRead, probe: &Probe) -> Resul
     Ok(indexes)
 }
 
-pub(crate) async fn columns(client: &mut impl QueryRead, version: u32) -> Result<Vec<ColumnInfo>> {
+pub(crate) async fn columns(
+    client: &mut impl QueryRead,
+    version: u32,
+    grammar: &GrammarProfile,
+) -> Result<Vec<ColumnInfo>> {
     let kind = crate::native::catalog::Kind::Columns;
     query(client, &crate::native::catalog::query(kind, version, true, 100_001))
         .await?
@@ -60,13 +64,13 @@ pub(crate) async fn columns(client: &mut impl QueryRead, version: u32) -> Result
                 row,
                 None,
                 culprit_core::telemetry::MAX_CATALOG_EXPRESSION_BYTES,
-                culprit_core::Engine::Postgres,
+                grammar,
             )
         })
         .map(|result| result.and_then(crate::native::catalog::column))
         .collect()
 }
-pub(crate) async fn foreign_keys(client: &mut impl QueryRead) -> Result<Vec<ForeignKey>> {
+pub(crate) async fn foreign_keys(client: &mut impl QueryRead, grammar: &GrammarProfile) -> Result<Vec<ForeignKey>> {
     let kind = crate::native::catalog::Kind::ForeignKeys;
     query(client, &crate::native::catalog::query(kind, 110_000, false, 100_001))
         .await?
@@ -77,7 +81,7 @@ pub(crate) async fn foreign_keys(client: &mut impl QueryRead) -> Result<Vec<Fore
                 row,
                 None,
                 culprit_core::telemetry::MAX_CATALOG_EXPRESSION_BYTES,
-                culprit_core::Engine::Postgres,
+                grammar,
             )
         })
         .map(|result| result.and_then(crate::native::catalog::foreign_key))

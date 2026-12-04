@@ -2,7 +2,7 @@
 //! Contains zero engine-specific heap table enrichment or YSQL pool error policies.
 use std::time::Instant;
 
-use culprit_core::{ConnectionSpec, Engine, Environment, Error, ExplainMode, Plan, PlanKind, Result, ResultSet, t};
+use culprit_core::{ConnectionSpec, Environment, Error, ExplainMode, Plan, PlanKind, Result, ResultSet, t};
 use tokio_postgres::{Client, types::Type};
 
 use crate::{
@@ -39,7 +39,7 @@ impl SqlExecutor {
     }
 
     pub async fn read_with_limits(&self, sql: &str, limit: usize, limits: SessionLimits) -> Result<ResultSet> {
-        let statement = single_statement(sql)?;
+        let statement = culprit_core::sql::single_statement_for_grammar(sql, self.connector.owner().grammar())?;
         let session = self.connector.connect_settled(limits).await?;
         let outcome = async {
             let client = session.client();
@@ -70,7 +70,7 @@ impl SqlExecutor {
     }
 
     pub async fn execute(&self, sql: &str, limit: usize) -> Result<ResultSet> {
-        let statement = single_statement(sql)?;
+        let statement = culprit_core::sql::single_statement_for_grammar(sql, self.connector.owner().grammar())?;
         let session = self.connector.connect_settled(EXECUTION).await?;
         let outcome = async {
             let client = session.client();
@@ -93,7 +93,7 @@ impl SqlExecutor {
         mode: ExplainMode,
         analyze_option: &'static str,
     ) -> Result<(Plan, Option<SettledClient>)> {
-        let statement = single_statement(sql)?;
+        let statement = culprit_core::sql::single_statement_for_grammar(sql, self.connector.owner().grammar())?;
         match mode {
             ExplainMode::Estimated => {
                 let session = self.connector.connect_settled(INTERACTIVE).await?;
@@ -164,7 +164,8 @@ impl SqlExecutor {
 
     /// Run a HypoPG virtual-index explain on `client` (already opened and preflight-checked by the provider).
     pub async fn hypothetical_on_client(&self, client: &Client, sql: &str, indexes: &[String]) -> Result<Plan> {
-        let statement = single_statement(sql)?;
+        let grammar = self.connector.owner().grammar();
+        let statement = culprit_core::sql::single_statement_for_grammar(sql, grammar)?;
         let hypopg_schema = query_one(
             client,
             "SELECT n.nspname AS schema FROM pg_catalog.pg_extension e JOIN pg_catalog.pg_namespace n ON n.oid = e.extnamespace WHERE e.extname = 'hypopg'",
@@ -185,8 +186,8 @@ impl SqlExecutor {
                 client.batch_execute(&tagged(&reset_sql)).await.map_err(map_error)?;
                 let mut virtual_names = Vec::new();
                 for raw_idx in indexes {
-                    let idx_stmt = single_statement(raw_idx)?;
-                    if !culprit_core::sql::creates_index(idx_stmt, Engine::Postgres) {
+                    let idx_stmt = culprit_core::sql::single_statement_for_grammar(raw_idx, grammar)?;
+                    if !culprit_core::sql::creates_index_for_grammar(idx_stmt, grammar) {
                         return Err(Error::invalid(t!("provider.postgres.error.not_create_index")));
                     }
                     let cleaned = strip_concurrently_keyword(idx_stmt);
@@ -238,10 +239,6 @@ impl SqlExecutor {
         }
         result
     }
-}
-
-pub fn single_statement(sql: &str) -> Result<&str> {
-    culprit_core::sql::single_statement(sql, Engine::Postgres)
 }
 
 pub async fn parameter_count(client: &Client, statement: &str) -> Result<usize> {
@@ -364,6 +361,7 @@ pub fn strip_concurrently_keyword(stmt: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use culprit_core::Engine;
     use serde_json::Value;
 
     #[test]
@@ -377,8 +375,10 @@ mod tests {
 
     #[test]
     fn statements_are_trimmed() {
-        assert_eq!(single_statement("  select 1 ;  ").unwrap(), "select 1");
-        assert!(single_statement(" ; ").is_err());
+        let owner = culprit_core::Roster::new([Engine::Postgres]).unwrap().require(&Engine::Postgres).unwrap();
+        let grammar = owner.grammar();
+        assert_eq!(culprit_core::sql::single_statement_for_grammar("  select 1 ;  ", grammar).unwrap(), "select 1");
+        assert!(culprit_core::sql::single_statement_for_grammar(" ; ", grammar).is_err());
         assert_eq!(
             strip_concurrently_keyword("CREATE INDEX CONCURRENTLY idx_orders_user ON public.orders (user_id)"),
             "CREATE INDEX idx_orders_user ON public.orders (user_id)"

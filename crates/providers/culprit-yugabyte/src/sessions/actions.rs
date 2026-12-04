@@ -176,12 +176,12 @@ pub(super) fn target(
 pub(super) fn offered(
     sessions: &[culprit_core::Session],
     environment: culprit_core::Environment,
+    profile: &culprit_core::Profile,
 ) -> Vec<SessionAction> {
     if environment.is_production() {
         return vec![];
     }
-    culprit_core::Engine::Yugabyte
-        .spec()
+    profile
         .session_actions()
         .into_iter()
         .filter(|action| {

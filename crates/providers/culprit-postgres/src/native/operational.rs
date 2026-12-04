@@ -60,11 +60,12 @@ pub(crate) fn selected_query(
     limit: usize,
     selection: Selection,
     memory_access: super::memory::Access,
+    profile: &culprit_core::Profile,
 ) -> String {
     let branches = selected_sources(meta, selection)
         .into_iter()
         .filter(|name| *name != super::memory::SOURCE_NAME || memory_access == super::memory::Access::Available)
-        .map(|name| branch(name, meta))
+        .map(|name| branch(name, meta, profile))
         .collect::<Vec<_>>();
     let query = format!("SELECT * FROM ({}) native_health LIMIT {limit}", branches.join(" UNION ALL "));
     if matches!(selection, Selection::Database) {
@@ -79,7 +80,7 @@ pub(crate) fn selected_query(
     }
 }
 
-fn branch(name: &str, meta: &Metadata) -> String {
+fn branch(name: &str, meta: &Metadata, profile: &culprit_core::Profile) -> String {
     if name == super::memory::SOURCE_NAME {
         return super::memory::branch_sql();
     }
@@ -100,7 +101,7 @@ fn branch(name: &str, meta: &Metadata) -> String {
         _ => String::new(),
     };
     let namespace = if name == "pg_stat_statements_info" {
-        crate::rows::quote_ident(&meta.statements.as_ref().expect("declared statistics source").schema)
+        crate::rows::quote_ident_for(profile, &meta.statements.as_ref().expect("declared statistics source").schema)
     } else {
         "pg_catalog".into()
     };
