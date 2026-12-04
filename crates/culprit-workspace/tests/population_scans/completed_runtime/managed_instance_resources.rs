@@ -50,8 +50,13 @@ async fn selected_original_mi_history_settles_once_and_survives_source_free_save
             expected
         );
         assert_eq!(state.factories.load(Ordering::SeqCst), 1);
-        let shared = culprit_core::redact::redact_snapshot(&replay.snapshot);
-        let shared = culprit_checks::analyze(shared);
+        let roster = workspace.roster();
+        let owner = roster.require(&Engine::Mssql).unwrap();
+        let shared = culprit_core::redact::redact_snapshot_in(
+            &culprit_core::ResolvedSnapshot::open(&replay.snapshot, roster, owner).unwrap(),
+        )
+        .unwrap();
+        let shared = culprit_checks::analyze_admitted(shared, &[], roster, owner).unwrap();
         let report = shared.operational.managed_instance_resources.unwrap();
         assert_eq!(report.source_state, SourceState::Unavailable);
         assert!(report.intervals.is_empty());

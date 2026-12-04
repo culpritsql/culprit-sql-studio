@@ -277,13 +277,18 @@ async fn sharing_keeps_an_independent_typed_database_gap_and_the_shared_populati
     })
     .await
     .unwrap();
-    let shared = culprit_core::redact::redact_snapshot(&report.snapshot);
+    let roster = workspace.roster();
+    let owner = roster.require(&Engine::Mssql).unwrap();
+    let shared = culprit_core::redact::redact_snapshot_in(
+        &culprit_core::ResolvedSnapshot::open(&report.snapshot, roster, owner).unwrap(),
+    )
+    .unwrap();
     assert!(matches!(
         culprit_core::facts::mssql::database_performance_counters(&shared),
         Some(RecordedPerformanceCounters::Unavailable { .. })
     ));
     let reparsed: Snapshot = serde_json::from_slice(&serde_json::to_vec(&shared).unwrap()).unwrap();
-    let replay = culprit_checks::analyze(reparsed);
+    let replay = culprit_checks::analyze_admitted(reparsed, &[], roster, owner).unwrap();
     assert_eq!(replay.performance_counters.len(), 2);
     assert_eq!(replay.performance_counters[0].population, Population::SharedServer);
     assert_eq!(replay.performance_counters[0].source_state, Some(SourceState::Collected));
@@ -302,7 +307,12 @@ async fn sharing_keeps_an_independent_typed_database_gap_and_the_shared_populati
         assert!(!text.contains(private), "{private}");
     }
     assert_eq!(
-        culprit_core::facts::mssql::database_performance_counters(&culprit_core::redact::redact_snapshot(&shared)),
+        culprit_core::facts::mssql::database_performance_counters(
+            &culprit_core::redact::redact_snapshot_in(
+                &culprit_core::ResolvedSnapshot::open(&shared, roster, owner).unwrap()
+            )
+            .unwrap()
+        ),
         culprit_core::facts::mssql::database_performance_counters(&shared),
     );
 }
@@ -397,8 +407,13 @@ async fn saved_common_inputs_replay_independently_of_selected_database_counters_
     let restored = workspace.report_at("shop", &id).unwrap();
     assert_eq!(serde_json::to_value(&restored.performance_counters).unwrap(), expected);
     assert_eq!(state.factories.load(Ordering::SeqCst), 1, "offline replay does not open a provider");
-    let shared_snapshot = culprit_core::redact::redact_snapshot(&restored.snapshot);
-    let replay = culprit_checks::analyze(shared_snapshot);
+    let roster = workspace.roster();
+    let owner = roster.require(&Engine::Mssql).unwrap();
+    let shared_snapshot = culprit_core::redact::redact_snapshot_in(
+        &culprit_core::ResolvedSnapshot::open(&restored.snapshot, roster, owner).unwrap(),
+    )
+    .unwrap();
+    let replay = culprit_checks::analyze_admitted(shared_snapshot, &[], roster, owner).unwrap();
     assert!(replay.performance_counters[0].fields_withheld);
     assert!(replay.performance_counters[0].entries.is_empty());
     assert_eq!(selected(&replay).source_state, Some(SourceState::Unavailable));

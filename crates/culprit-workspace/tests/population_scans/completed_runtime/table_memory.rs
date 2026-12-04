@@ -215,8 +215,19 @@ async fn sharing_reanalysis_keeps_each_unavailable_original_status_without_nativ
     })
     .await
     .unwrap();
-    let shared = culprit_core::redact::redact_snapshot(&report.snapshot);
-    let replay = culprit_checks::analyze(serde_json::from_slice(&serde_json::to_vec(&shared).unwrap()).unwrap());
+    let roster = workspace.roster();
+    let owner = roster.require(&Engine::Mssql).unwrap();
+    let shared = culprit_core::redact::redact_snapshot_in(
+        &culprit_core::ResolvedSnapshot::open(&report.snapshot, roster, owner).unwrap(),
+    )
+    .unwrap();
+    let replay = culprit_checks::analyze_admitted(
+        serde_json::from_slice(&serde_json::to_vec(&shared).unwrap()).unwrap(),
+        &[],
+        roster,
+        owner,
+    )
+    .unwrap();
     assert_eq!(reports(&replay).len(), 1);
     assert!(reports(&replay)[0].original.is_none());
     assert_eq!(reports(&replay)[0].source.state, SourceState::Unavailable);

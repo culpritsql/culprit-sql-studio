@@ -87,7 +87,13 @@ async fn sealed_success_and_failure_history_attach_after_shutdown_and_reread_off
             assert!(!contents.contains(&expected.fingerprint));
             assert!(!contents.contains(&expected.summary.capture.observation_id));
         }
-        let shared = culprit_checks::analyze(culprit_core::redact::redact_snapshot(&reopened.snapshot));
+        let roster = workspace.roster();
+        let owner = roster.require(&Engine::Mssql).unwrap();
+        let shared = culprit_core::redact::redact_snapshot_in(
+            &culprit_core::ResolvedSnapshot::open(&reopened.snapshot, roster, owner).unwrap(),
+        )
+        .unwrap();
+        let shared = culprit_checks::analyze_admitted(shared, &[], roster, owner).unwrap();
         assert!(matches!(shared.source_acquisitions.as_slice(), [HistoricalSourceOverhead::Unavailable { .. }]));
     }
 }

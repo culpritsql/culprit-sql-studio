@@ -20,6 +20,14 @@ mod source_overhead;
 mod table_memory;
 mod tempdb_metadata_memory;
 
+fn workspace_with_mysql_originals(
+    batch: PopulationSnapshots,
+    shutdown: SourceShutdown,
+) -> (tempfile::TempDir, Workspace, Arc<NativeState>) {
+    let roster = culprit_core::Roster::new([Engine::Mssql, Engine::Mysql]).unwrap();
+    workspace_with_roster(batch, shutdown, roster)
+}
+
 #[derive(Clone)]
 struct CapturedRows {
     source: CollectionDescription,

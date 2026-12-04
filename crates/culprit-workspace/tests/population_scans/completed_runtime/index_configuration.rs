@@ -83,12 +83,23 @@ async fn sharing_withdraws_each_original_catalog_proof_while_scan_configuration_
     })
     .await
     .unwrap();
-    let snapshot = culprit_core::redact::redact_snapshot(&report.snapshot);
+    let roster = workspace.roster();
+    let owner = roster.require(&Engine::Mssql).unwrap();
+    let snapshot = culprit_core::redact::redact_snapshot_in(
+        &culprit_core::ResolvedSnapshot::open(&report.snapshot, roster, owner).unwrap(),
+    )
+    .unwrap();
     assert!(matches!(
         culprit_core::facts::mssql::index_configurations(&snapshot).as_slice(),
         [RecordedOperationalRead::Unavailable { .. }]
     ));
-    let replay = culprit_checks::analyze(serde_json::from_slice(&serde_json::to_vec(&snapshot).unwrap()).unwrap());
+    let replay = culprit_checks::analyze_admitted(
+        serde_json::from_slice(&serde_json::to_vec(&snapshot).unwrap()).unwrap(),
+        &[],
+        roster,
+        owner,
+    )
+    .unwrap();
     let withdrawn = replay.index_configuration.iter().find(|report| report.dataset.is_none()).unwrap();
     assert!(withdrawn.entries.is_empty() && withdrawn.context.is_none());
     assert_eq!(withdrawn.native_rows, None);

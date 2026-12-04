@@ -73,9 +73,9 @@ impl Provider for NativeProvider {
         }
         Ok(self.0.snapshots.clone())
     }
-    async fn deadlocks_in(&self, _: f64, _engine: culprit_core::EngineAccess) -> Result<culprit_core::DeadlockReport> {
+    async fn deadlocks_in(&self, _: f64, engine: culprit_core::EngineAccess) -> Result<culprit_core::DeadlockReport> {
         self.0.deadlocks.fetch_add(1, Ordering::SeqCst);
-        Err(Engine::Mssql.refused(culprit_core::Ability::Deadlocks))
+        Err(engine.refused(culprit_core::Ability::Deadlocks))
     }
     async fn recorded_changes_in(
         &self,
@@ -189,6 +189,14 @@ fn workspace(
     snapshots: PopulationSnapshots,
     shutdown: SourceShutdown,
 ) -> (tempfile::TempDir, Workspace, Arc<NativeState>) {
+    workspace_with_roster(snapshots, shutdown, culprit_core::Roster::new([Engine::Mssql]).unwrap())
+}
+
+fn workspace_with_roster(
+    snapshots: PopulationSnapshots,
+    shutdown: SourceShutdown,
+    roster: culprit_core::Roster,
+) -> (tempfile::TempDir, Workspace, Arc<NativeState>) {
     let home = tempfile::tempdir().unwrap();
     let state = Arc::new(NativeState {
         snapshots,
@@ -203,7 +211,7 @@ fn workspace(
         analyzed: Mutex::new(vec![]),
     });
     let source = state.clone();
-    let roster = Arc::new(culprit_core::Roster::new([Engine::Mssql]).unwrap());
+    let roster = Arc::new(roster);
     let workspace = Workspace::open_in(home.path(), roster.clone())
         .with_provider(
             Engine::Mssql,

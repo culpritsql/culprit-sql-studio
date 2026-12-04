@@ -203,7 +203,12 @@ async fn sharing_withholds_indivisible_original_receipts_and_preserves_a_repeata
     })
     .await
     .unwrap();
-    let shared = culprit_core::redact::redact_snapshot(&report.snapshot);
+    let roster = workspace.roster();
+    let owner = roster.require(&Engine::Mssql).unwrap();
+    let shared = culprit_core::redact::redact_snapshot_in(
+        &culprit_core::ResolvedSnapshot::open(&report.snapshot, roster, owner).unwrap(),
+    )
+    .unwrap();
     assert!(culprit_core::facts::mssql::tempdb_metadata_memory(&shared).is_none());
     assert!(culprit_core::facts::mssql::tempdb_metadata_memory(&report.snapshot).is_some());
     let source =
@@ -213,8 +218,13 @@ async fn sharing_withholds_indivisible_original_receipts_and_preserves_a_repeata
         source.reason.as_ref().and_then(culprit_core::LocalizedText::source).cloned(),
         Some(culprit_core::message!("view.tempdb_metadata_memory.sharing_withheld"))
     );
-    assert!(culprit_checks::analyze(shared.clone()).tempdb_metadata_memory.is_none());
-    let again = culprit_core::redact::redact_snapshot(&shared);
+    assert!(
+        culprit_checks::analyze_admitted(shared.clone(), &[], roster, owner).unwrap().tempdb_metadata_memory.is_none()
+    );
+    let again = culprit_core::redact::redact_snapshot_in(
+        &culprit_core::ResolvedSnapshot::open(&shared, roster, owner).unwrap(),
+    )
+    .unwrap();
     assert_eq!(
         again
             .sources

@@ -5,6 +5,7 @@ use culprit_evidence::analytical::test_support::group_replication_evidence;
 use culprit_workspace::{
     LocalCaptureAnalysisKind, LocalCaptureRequest, LocalCapturedAnalysis, LocalSnapshotAnalysis, OutboxCaptureReader,
 };
+
 async fn analyze(workspace: &Workspace, captured: &Captured) -> LocalSnapshotAnalysis {
     let reader = OutboxCaptureReader::delivery(captured.outbox.delivery(), CompletedCaptureBudget::default()).unwrap();
     let guard = culprit_core::limits::OperationGuard::new(std::time::Duration::from_secs(5)).unwrap();
@@ -45,7 +46,7 @@ async fn native_group_original_attaches_only_after_scan_settlement_and_replays_w
     for case in GroupReplicationCase::ALL {
         let (source, rows) = group_replication_evidence(case);
         let captured = Captured::from_source("shop", source.clone(), rows).await;
-        let (_home, workspace, state) = workspace(snapshots(), SourceShutdown::Quiescent);
+        let (_home, workspace, state) = workspace_with_mysql_originals(snapshots(), SourceShutdown::Quiescent);
         let result = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
             workspace
                 .scan_populations_with_completed_capture(
@@ -91,7 +92,7 @@ async fn independently_scoped_groups_and_members_coexist_without_borrowing_curre
     let (source, rows) = group_replication_evidence(GroupReplicationCase::Queued);
     let first = Captured::from_source("shop", source.clone(), rows).await;
     let mut batch = snapshots();
-    let (_home, preparation, _) = workspace(batch.clone(), SourceShutdown::Quiescent);
+    let (_home, preparation, _) = workspace_with_mysql_originals(batch.clone(), SourceShutdown::Quiescent);
     let prior = analyze(&preparation, &first).await;
     culprit_core::facts::mysql::set_group_replication(
         &mut batch.requested,
@@ -103,7 +104,7 @@ async fn independently_scoped_groups_and_members_coexist_without_borrowing_curre
     *epoch = Some("other-original-process".into());
     next.target = CollectionTarget::Shared(member.clone());
     let second = Captured::from_source("shop", next.clone(), rows).await;
-    let (_home, workspace, state) = workspace(batch, SourceShutdown::Quiescent);
+    let (_home, workspace, state) = workspace_with_mysql_originals(batch, SourceShutdown::Quiescent);
     let original = analyze(&workspace, &second).await;
     let report = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
         workspace.scan_with_captured_group_replication("shop", &options(), None, original, operation).await
@@ -123,7 +124,7 @@ async fn wrong_saved_connection_cancelled_original_or_unconfirmed_scan_never_pub
     for cause in ["connection", "cancelled", "unconfirmed"] {
         let (source, rows) = group_replication_evidence(GroupReplicationCase::Queued);
         let captured = Captured::from_source("shop", source, rows).await;
-        let (_home, workspace, state) = workspace(
+        let (_home, workspace, state) = workspace_with_mysql_originals(
             snapshots(),
             if cause == "unconfirmed" { SourceShutdown::Unconfirmed } else { SourceShutdown::Quiescent },
         );
@@ -171,15 +172,26 @@ async fn wrong_saved_connection_cancelled_original_or_unconfirmed_scan_never_pub
 async fn sharing_reanalysis_keeps_each_unavailable_original_status_without_native_owner_or_measurements() {
     let (source, rows) = group_replication_evidence(GroupReplicationCase::Queued);
     let captured = Captured::from_source("shop", source, rows).await;
-    let (_home, workspace, _) = workspace(snapshots(), SourceShutdown::Quiescent);
+    let (_home, workspace, _) = workspace_with_mysql_originals(snapshots(), SourceShutdown::Quiescent);
     let original = analyze(&workspace, &captured).await;
     let report = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
         workspace.scan_with_captured_group_replication("shop", &options(), None, original, operation).await
     })
     .await
     .unwrap();
-    let shared = culprit_core::redact::redact_snapshot(&report.snapshot);
-    let replay = culprit_checks::analyze(serde_json::from_slice(&serde_json::to_vec(&shared).unwrap()).unwrap());
+    let roster = workspace.roster();
+    let owner = roster.require(&Engine::Mssql).unwrap();
+    let shared = culprit_core::redact::redact_snapshot_in(
+        &culprit_core::ResolvedSnapshot::open(&report.snapshot, roster, owner).unwrap(),
+    )
+    .unwrap();
+    let replay = culprit_checks::analyze_admitted(
+        serde_json::from_slice(&serde_json::to_vec(&shared).unwrap()).unwrap(),
+        &[],
+        roster,
+        owner,
+    )
+    .unwrap();
     assert_eq!(replay.group_replication.as_deref().unwrap().len(), 1);
     assert!(replay.group_replication.as_deref().unwrap()[0].original.is_none());
     assert_eq!(replay.group_replication.as_deref().unwrap()[0].sources[0].state, SourceState::Unavailable);
