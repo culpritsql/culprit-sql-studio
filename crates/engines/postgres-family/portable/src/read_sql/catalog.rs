@@ -83,7 +83,7 @@ pub fn tables(limit: u32) -> String {
     format!("SELECT c.oid::text AS relation_oid,n.nspname AS schema_name,c.relname AS table_name,
         c.relkind::text AS relation_kind,CASE WHEN c.reltuples>=0 AND c.relkind<>'p' THEN c.reltuples::float8 END AS planner_rows
         FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
-        WHERE c.relkind IN ('r','p','m') AND {USER_SCHEMA} ORDER BY c.oid LIMIT {}", crate::session::bounded_rows(limit))
+        WHERE c.relkind IN ('r','p','m') AND {USER_SCHEMA} ORDER BY c.oid LIMIT {}", super::bounded_rows(limit))
 }
 
 pub fn indexes(limit: u32) -> String {
@@ -95,7 +95,7 @@ pub fn indexes(limit: u32) -> String {
         JOIN pg_catalog.pg_class t ON t.oid=i.indrelid JOIN pg_catalog.pg_namespace n ON n.oid=t.relnamespace
         JOIN pg_catalog.pg_am a ON a.oid=c.relam
         WHERE t.relkind IN ('r','p','m') AND {USER_SCHEMA} ORDER BY i.indexrelid LIMIT {}",
-        crate::session::bounded_rows(limit)
+        super::bounded_rows(limit)
     )
 }
 
@@ -126,12 +126,12 @@ pub fn sequences(limit: u32) -> String {
       LIMIT 1
  ) own ON true
  WHERE s.schemaname NOT IN ('pg_catalog', 'information_schema')";
-    format!("{sql} LIMIT {}", crate::session::bounded_rows(limit))
+    format!("{sql} LIMIT {}", super::bounded_rows(limit))
 }
 
 pub const USER_SCHEMA: &str = "n.nspname NOT IN ('pg_catalog','information_schema') AND n.nspname NOT LIKE 'pg\\_toast%' AND n.nspname NOT LIKE 'pg\\_temp%'";
 pub fn definitions(kind: DefinitionKind, version: u32, deparse: bool, limit: u32) -> String {
-    let limit = crate::session::bounded_rows(limit);
+    let limit = super::bounded_rows(limit);
     let generated = if version >= 120_000 { "a.attgenerated::text" } else { "NULL::text" };
     let root_constraint = if version >= 110_000 { "c.conparentid=0" } else { "true" };
     let definition = |expression: &str| if deparse { expression.to_owned() } else { "NULL::text".into() };

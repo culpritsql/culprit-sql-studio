@@ -237,7 +237,7 @@ async fn cancel_completed_rows(fail_after_response: bool) -> culprit_core::Error
     let refused = session.read(&fixture.manifest.range_id, &[EvidenceFamily::OperationalSamples]).await.unwrap_err();
     assert_eq!(
         refused.detail,
-        Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Capacity)),
+        Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Capacity)),
         "the consumed action did not regain its read allowance"
     );
     assert_eq!(store.queries.load(Ordering::SeqCst), queries, "a failed action cannot retry or issue another query");
@@ -247,10 +247,10 @@ async fn cancel_completed_rows(fail_after_response: bool) -> culprit_core::Error
 #[tokio::test]
 async fn cancellation_from_the_completed_final_canonical_row_refuses_success_and_does_not_renew_the_session() {
     let error = cancel_completed_rows(false).await;
-    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::CollectionStopped(CollectionStop::Cancelled)));
+    assert_eq!(error.detail, Some(culprit_model::ErrorDetail::CollectionStopped(CollectionStop::Cancelled)));
 }
 #[tokio::test]
 async fn a_real_final_row_failure_precedes_simultaneous_cancellation_and_keeps_the_session_consumed() {
     let error = cancel_completed_rows(true).await;
-    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+    assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
 }

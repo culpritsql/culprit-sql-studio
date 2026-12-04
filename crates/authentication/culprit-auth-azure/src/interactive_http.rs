@@ -5,7 +5,7 @@
 use std::sync::OnceLock;
 use std::time::Duration;
 
-use culprit_core::{Error, ErrorCode, Result, Secret, error::HttpFailure, t};
+use culprit_model::{Error, ErrorCode, Result, Secret, error::HttpFailure, t};
 use serde_json::Value;
 
 /// One HTTPS request to a cloud's API.
@@ -144,7 +144,7 @@ fn finish(result: std::result::Result<ureq::http::Response<ureq::Body>, ureq::Er
 }
 
 /// POST an `application/x-www-form-urlencoded` body to Microsoft Entra ID's sign-in endpoints.
-pub async fn post_form(url: String, fields: Vec<(&'static str, culprit_core::Secret)>) -> Result<Reply> {
+pub async fn post_form(url: String, fields: Vec<(&'static str, culprit_model::Secret)>) -> Result<Reply> {
     tokio::task::spawn_blocking(move || {
         let form: Vec<(&str, &str)> = fields.iter().map(|(k, v)| (*k, v.expose_secret())).collect();
         finish(agent().post(&url).header("Accept", "application/json").send_form(form))

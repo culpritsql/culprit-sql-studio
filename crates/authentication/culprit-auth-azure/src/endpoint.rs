@@ -1,6 +1,6 @@
 //! Only these fixed identity endpoints receive assertions. Response/error bodies never become diagnostics.
 use super::*;
-use culprit_core::{
+use culprit_model::{
     Secret,
     error::{FailureClass, HttpFailure},
 };

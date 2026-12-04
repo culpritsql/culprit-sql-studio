@@ -12,6 +12,6 @@ doctest = false
 [dependencies]
 culprit-model = { path = "../../../culprit-model", default-features = false }
 culprit-protocol = { path = "../../../culprit-protocol" }
-culprit-postgres-family-portable = { path = "../portable", default-features = false }
+culprit-postgres-family-portable = { path = "../portable", default-features = false, features = ["read-sql"] }
 serde.workspace = true
 ts-rs.workspace = true

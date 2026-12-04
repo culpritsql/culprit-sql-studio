@@ -47,7 +47,7 @@ pub(super) fn append_operational(
     capture: &EvidenceCapture,
     captures: &[&EvidenceCapture],
     native_clock: &WindowNativeClock,
-    roster: &culprit_core::Roster,
+    roster: &culprit_model::Roster,
     telemetry: &mut WindowTelemetry,
 ) -> Result<()> {
     match dataset {

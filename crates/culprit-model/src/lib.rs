@@ -2,6 +2,7 @@
 
 pub mod actual;
 mod auth_kind;
+pub mod authentication_endpoint;
 pub mod capability;
 pub mod catalog;
 pub mod cloud_provider;

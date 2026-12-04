@@ -14,7 +14,7 @@ const MAX_WAIT_DELTAS_PER_INTERVAL: usize = 32;
 
 pub(super) fn project(
     captures: &[&EvidenceCapture],
-    roster: &culprit_core::Roster,
+    roster: &culprit_model::Roster,
     check_cancelled: &dyn Fn() -> Result<()>,
 ) -> Result<Option<WindowTelemetry>> {
     let mut telemetry = WindowTelemetry::default();
@@ -25,7 +25,7 @@ pub(super) fn project(
         String,
         String,
         bool,
-        culprit_core::ResolvedEngine,
+        culprit_model::ResolvedEngine,
         MeasurementScope,
         Vec<&'a WaitCounterObservation>,
     );
@@ -380,14 +380,8 @@ fn project_schema(catalog: &mut WindowSchemaCatalog, dataset: SnapshotDataset, r
         },
         _ => None,
     };
-    let Some(fact) = fact else { return };
-    match fact {
-        EngineFact::Mssql(fact) => super::mssql::project_schema(catalog, dataset, fact),
-        EngineFact::Postgres(fact) => super::postgres::project_schema(catalog, dataset, fact),
-        EngineFact::Mysql(fact) => super::mysql::project_schema(catalog, dataset, fact),
-        EngineFact::Yugabyte(fact) => super::yugabyte::project_schema(catalog, dataset, fact),
-        EngineFact::Clickhouse(fact) => super::clickhouse::project_schema(catalog, dataset, fact),
-        EngineFact::Sqlite(fact) => super::sqlite::project_schema(catalog, dataset, fact),
+    if let Some(EngineFact::Mssql(fact)) = fact {
+        super::mssql::project_schema(catalog, dataset, fact);
     }
 }
 

@@ -66,7 +66,7 @@ async fn missing_foreign_or_tampered_root_never_yields_a_query_binding_and_faile
         let mut session = service.session(EvidenceReadBudget::default(), &token).unwrap();
         assert!(session.query_helper_binding(policy()).await.is_err());
         let error = session.query_helper_binding(policy()).await.unwrap_err();
-        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Capacity)));
+        assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Capacity)));
     }
 }
 #[tokio::test]

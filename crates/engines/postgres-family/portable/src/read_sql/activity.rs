@@ -1,6 +1,6 @@
 //! Current request clocks and waits from the same activity row.
 
-use crate::session::iso_micros;
+use super::iso_micros;
 use culprit_model::{Counter, UtcInstant};
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize, ts_rs::TS, culprit_model::EngineOwners)]
@@ -73,7 +73,7 @@ pub fn target_query(query_id: bool, pid: u32, backend_types: &str, extra_columns
 }
 
 pub fn metadata_query(query_id: bool, extra_columns: &str, selection: &str, limit: u32, ctes: &str) -> String {
-    let limit = crate::session::bounded_rows(limit);
+    let limit = super::bounded_rows(limit);
     let query_id = if query_id { "a.query_id::text" } else { "NULL::text" };
     format!(
         "WITH {ctes}stamp AS (SELECT pg_catalog.clock_timestamp() AS at)

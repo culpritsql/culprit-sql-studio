@@ -128,7 +128,7 @@ async fn read(
     if !report.gaps.is_empty() {
         report.qualifications.push(t!("artifact.reader.partial"));
     }
-    culprit_core::serialization::json_size(&report, MAX_DERIVED_OUTPUT_BYTES).map_err(|_| capacity())?;
+    culprit_model::plan::json_size(&report, MAX_DERIVED_OUTPUT_BYTES).map_err(|_| capacity())?;
     session.check()?;
     let roster = roster.clone();
     session.analyze(move |fence| interpret(report, allowance, &roster, fence)).await
@@ -153,15 +153,14 @@ fn interpret(
                 continue;
             }
             fence.check()?;
-            let before =
-                culprit_core::serialization::json_size(artifact, MAX_DERIVED_OUTPUT_BYTES).map_err(|_| capacity())?;
+            let before = culprit_model::plan::json_size(artifact, MAX_DERIVED_OUTPUT_BYTES).map_err(|_| capacity())?;
             (artifact.plan, artifact.limitations) = parsed_plan(text, owner, roster)?;
             let limit = before.checked_add(allowance.bytes).ok_or_else(capacity)?;
-            let after = culprit_core::serialization::json_size(artifact, limit).map_err(|_| capacity())?;
+            let after = culprit_model::plan::json_size(artifact, limit).map_err(|_| capacity())?;
             allowance.bytes = limit.checked_sub(after).ok_or_else(capacity)?;
         }
     }
-    culprit_core::serialization::json_size(&report, MAX_DERIVED_OUTPUT_BYTES).map_err(|_| capacity())?;
+    culprit_model::plan::json_size(&report, MAX_DERIVED_OUTPUT_BYTES).map_err(|_| capacity())?;
     fence.check()?;
     Ok(report)
 }
@@ -266,11 +265,11 @@ struct ArtifactAllowance {
 }
 impl ArtifactAllowance {
     fn new(query: &WarehouseArtifactQuery) -> Result<Self> {
-        let size = culprit_core::serialization::json_size(query, MAX_DERIVED_OUTPUT_BYTES).map_err(|_| capacity())?;
+        let size = culprit_model::plan::json_size(query, MAX_DERIVED_OUTPUT_BYTES).map_err(|_| capacity())?;
         Ok(Self { bytes: MAX_DERIVED_OUTPUT_BYTES.checked_sub(size).ok_or_else(capacity)?, payloads: 0 })
     }
     fn admit(&mut self, artifact: &WarehouseDefinitionArtifact) -> Result<()> {
-        let bytes = culprit_core::serialization::json_size(artifact, self.bytes).map_err(|_| capacity())?;
+        let bytes = culprit_model::plan::json_size(artifact, self.bytes).map_err(|_| capacity())?;
         self.bytes = self.bytes.checked_sub(bytes).ok_or_else(capacity)?;
         self.payloads = self
             .payloads

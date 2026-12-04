@@ -8,11 +8,10 @@ mod http_fixture;
 mod native;
 use access_keys::CachedKeys;
 use culprit_auth::CommandRunner;
-use culprit_core::engine_ids;
 pub use native::NativeAccessKeys;
 use std::sync::Arc;
 
-use culprit_core::{EngineId, Error, ErrorCode, Profile, ResolvedConnection, Result, aws_iam_host_allowed, t};
+use culprit_model::{Error, ErrorCode, Profile, Result, authentication_endpoint::aws_iam_host_allowed, t};
 
 /// Amazon's public CA bundle for RDS and Aurora endpoints (truststore.pki.rds.amazonaws.com/global/global-bundle.pem).
 const RDS_CA_BUNDLE: &[u8] = include_bytes!("../certs/rds-global-bundle.pem");
@@ -72,11 +71,11 @@ impl AwsCli {
             return Ok(output.stdout);
         }
         let status = culprit_auth::command_failure_status(output.status);
-        Err(Error::new(ErrorCode::QueryFailed, culprit_core::message!("engine.aws.cli_failed", status = status)))
+        Err(Error::new(ErrorCode::QueryFailed, culprit_model::message!("engine.aws.cli_failed", status = status)))
     }
 }
 
-pub use culprit_core::cloud::aws::{region_from_host, region_short, valid_region};
+pub use culprit_model::authentication_endpoint::{aws_region_valid as valid_region, region_from_host, region_short};
 
 pub fn rds_ca_bundle() -> &'static [u8] {
     RDS_CA_BUNDLE
@@ -85,29 +84,31 @@ impl AwsCli {
     /// A 15-minute RDS IAM authentication token for `user` on `host`, refused unless `host` is an RDS endpoint.
     pub async fn iam_token(
         &self,
-        engine: culprit_core::ResolvedEngine,
+        engine: culprit_model::ResolvedEngine,
         host: &str,
         port: u16,
         user: &str,
         region: &str,
-    ) -> Result<culprit_core::Secret> {
-        self.iam_token_for_profile(engine.id(), host, port, user, region, engine.spec()).await
+    ) -> Result<culprit_model::Secret> {
+        self.iam_token_for_profile(host, port, user, region, engine.spec()).await
     }
 
     async fn iam_token_for_profile(
         &self,
-        engine: EngineId,
         host: &str,
         port: u16,
         user: &str,
         region: &str,
         profile: &Profile,
-    ) -> Result<culprit_core::Secret> {
-        if engine == engine_ids::MSSQL {
-            return Err(Error::new(ErrorCode::Unsupported, t!("engine.aws.iam_sql_server"))
-                .with_hint(t!("engine.aws.iam_sql_server_hint")));
+    ) -> Result<culprit_model::Secret> {
+        if let Some(refusal) = &profile.connection.aws_iam_token_refusal {
+            let error = Error::new(ErrorCode::Unsupported, culprit_model::i18n::t(refusal.message, &[]));
+            return Err(match refusal.hint {
+                Some(hint) => error.with_hint(culprit_model::i18n::t(hint, &[])),
+                None => error,
+            });
         }
-        if engine != engine_ids::POSTGRES && engine != engine_ids::MYSQL {
+        if !profile.connection.aws_iam_token_supported {
             return Err(Error::new(ErrorCode::Unsupported, t!("engine.aws.iam_unsupported", engine = profile.label())));
         }
         if !aws_iam_host_allowed(host) {
@@ -141,38 +142,18 @@ impl AwsCli {
         Ok(token.into())
     }
 
-    pub async fn credential_in(&self, connection: ResolvedConnection<'_>) -> Result<culprit_auth::DatabaseCredential> {
-        let spec = connection.wire();
-        let engine = connection.engine();
-        self.database_token_for_profile(
-            culprit_auth::DatabaseTokenRequest {
-                engine,
-                host: &spec.host,
-                port: spec.port,
-                username: spec.user.as_deref(),
-                region: spec.option("region"),
-            },
-            engine.spec(),
-        )
-        .await
-    }
-
     async fn database_token_for_profile(
         &self,
         request: culprit_auth::DatabaseTokenRequest<'_>,
         profile: &Profile,
     ) -> Result<culprit_auth::DatabaseCredential> {
-        let engine = request.engine.id();
         let user = request
             .username
             .map(str::to_string)
             .filter(|u| !u.is_empty())
             .ok_or_else(|| Error::invalid(t!("engine.connection.iam_needs_user")))?;
-        if engine == engine_ids::YUGABYTE {
-            return Err(Error::invalid(t!("engine.connection.iam_not_yugabyte")));
-        }
-        if engine == engine_ids::CLICKHOUSE {
-            return Err(Error::invalid(t!("provider.clickhouse.auth")));
+        if let Some(key) = profile.connection.aws_iam_connection_refusal {
+            return Err(Error::invalid(culprit_model::i18n::t(key, &[])));
         }
         let port = request.port.or_else(|| profile.default_port()).unwrap_or(0);
         let region =
@@ -181,7 +162,7 @@ impl AwsCli {
                     .with_hint(t!("engine.connection.unknown_region_hint"))
             })?;
 
-        let token = self.iam_token_for_profile(engine, request.host, port, &user, &region, profile).await?;
+        let token = self.iam_token_for_profile(request.host, port, &user, &region, profile).await?;
         Ok(culprit_auth::DatabaseCredential { token, username: Some(user) })
     }
 }
@@ -236,7 +217,12 @@ mod tests {
     }
 
     use super::*;
-    use culprit_core::engine_ids;
+    mod engine_ids {
+        use culprit_model::EngineId;
+
+        pub const MSSQL: EngineId = EngineId::from_static("mssql");
+        pub const POSTGRES: EngineId = EngineId::from_static("postgres");
+    }
     struct NoCommands;
     #[async_trait::async_trait]
     impl CommandRunner for NoCommands {
@@ -300,7 +286,7 @@ mod tests {
         use culprit_auth::{DatabaseTokenProvider, DatabaseTokenRequest};
         let commands = Arc::new(SignedRequest::default());
         let provider = AwsCli::new(commands.clone());
-        assert_eq!(provider.auth_kind(), culprit_core::AuthKind::AwsIam);
+        assert_eq!(provider.auth_kind(), culprit_model::AuthKind::AwsIam);
         let credential = provider
             .database_token(DatabaseTokenRequest {
                 engine: culprit_portable_roster::builtin_roster().require(&engine_ids::POSTGRES).unwrap(),

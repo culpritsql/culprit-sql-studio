@@ -1,17 +1,13 @@
 //! One namespace-bound database/window action shares publication, original, ancestry and CPU ownership.
 use super::*;
 use crate::evidence::resources::SelectedPublications;
-use culprit_core::serialization::JsonSizeError;
 use culprit_evidence::analytical::evidence::PublishedResourceClock;
-mod clickhouse;
+use culprit_model::plan::JsonSizeError;
 mod mssql;
 mod mysql;
-mod postgres;
 mod published;
 mod selection;
-mod sqlite;
 mod telemetry;
-mod yugabyte;
 
 impl EvidenceService {
     pub async fn window(
@@ -231,7 +227,7 @@ impl<'a> SelectedWindow<'a> {
 }
 
 fn check_size(value: &impl serde::Serialize) -> Result<()> {
-    culprit_core::serialization::json_size(value, MAX_DERIVED_OUTPUT_BYTES).map_err(|error| match error {
+    culprit_model::plan::json_size(value, MAX_DERIVED_OUTPUT_BYTES).map_err(|error| match error {
         JsonSizeError::LimitExceeded => capacity(),
         JsonSizeError::Serialization => invalid(),
     })?;

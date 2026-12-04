@@ -167,6 +167,16 @@ static CONNECTION: ConnectionProfile = ConnectionProfile {
     waiting_state: "active",
     validates_statements_on_server: false,
     server_read_statements: &["SELECT"],
+    #[cfg(feature = "native-profile")]
+    aws_iam_token_supported: true,
+    #[cfg(feature = "native-profile")]
+    aws_iam_token_refusal: None,
+    #[cfg(feature = "native-profile")]
+    aws_iam_connection_refusal: None,
+    #[cfg(feature = "native-profile")]
+    entra_resource: Some("https://ossrdbms-aad.database.windows.net"),
+    #[cfg(feature = "native-profile")]
+    entra_username_from_token: true,
     entra_allowed_host_suffixes: &[
         ".mysql.database.azure.com",
         ".mysql.database.usgovcloudapi.net",

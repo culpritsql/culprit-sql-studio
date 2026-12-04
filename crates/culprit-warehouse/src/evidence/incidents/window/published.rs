@@ -199,7 +199,7 @@ fn authenticate_rows<'a>(
 
 fn body_fingerprint(capture: &EvidenceCapture) -> Result<String> {
     let records = capture.records().iter().map(|row| &row.row().record).collect::<Vec<_>>();
-    culprit_core::serialization::json_size(&records, MAX_DERIVED_OUTPUT_BYTES).map_err(|error| match error {
+    culprit_model::plan::json_size(&records, MAX_DERIVED_OUTPUT_BYTES).map_err(|error| match error {
         JsonSizeError::LimitExceeded => capacity(),
         JsonSizeError::Serialization => invalid(),
     })?;

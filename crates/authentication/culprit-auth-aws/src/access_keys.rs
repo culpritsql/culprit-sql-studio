@@ -2,7 +2,7 @@
 use super::*;
 use chrono::{DateTime, Utc};
 use culprit_auth::{AccessKeyCredential, AccessKeyProvider};
-use culprit_core::Secret;
+use culprit_model::Secret;
 use serde::Deserialize;
 use std::time::{Duration, SystemTime};
 use zeroize::Zeroizing;

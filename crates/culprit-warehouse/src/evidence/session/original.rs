@@ -36,7 +36,7 @@ impl<'a> OriginalRead<'a> {
         let recovery = ObjectRecoveryReader::open(accounting.clone(), service.contract.clone()).await?;
         let range = match reopen(&recovery, range_id).await {
             Ok(range) => Some(range),
-            Err(error) if error.detail == Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::NotReady)) => None,
+            Err(error) if error.detail == Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::NotReady)) => None,
             Err(error) => return Err(error),
         };
         fence.check()?;

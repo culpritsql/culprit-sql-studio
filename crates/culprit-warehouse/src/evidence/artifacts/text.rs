@@ -19,7 +19,7 @@ impl ArtifactTextRead {
     ) -> Result<Option<WarehouseArtifactText>> {
         match &self.query.text {
             WarehouseArtifactTextRead::Complete => {
-                culprit_core::serialization::json_size(payload, byte_limit).map_err(|_| capacity())?;
+                culprit_model::plan::json_size(payload, byte_limit).map_err(|_| capacity())?;
                 Ok(Some(WarehouseArtifactText::Complete { payload: payload.clone() }))
             }
             WarehouseArtifactTextRead::Inventory { chunk_chars } => {

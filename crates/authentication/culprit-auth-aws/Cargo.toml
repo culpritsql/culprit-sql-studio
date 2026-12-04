@@ -15,7 +15,7 @@ serde.workspace = true
 serde_json.workspace = true
 chrono.workspace = true
 culprit-auth.workspace = true
-culprit-core = { path = "../../culprit-core", default-features = false, features = ["locales"] }
+culprit-model = { path = "../../culprit-model", default-features = false, features = ["locales", "native-profile"] }
 async-trait.workspace = true
 form_urlencoded = "1.2.3"
 quick-xml = { version = "0.42.0", features = ["serialize"] }

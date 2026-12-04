@@ -240,7 +240,7 @@ async fn evaluate_fleet(
         qualifications,
         collector_targets: None,
     };
-    culprit_core::serialization::json_size(&report, MAX_DERIVED_OUTPUT_BYTES).map_err(|error| match error {
+    culprit_model::plan::json_size(&report, MAX_DERIVED_OUTPUT_BYTES).map_err(|error| match error {
         JsonSizeError::LimitExceeded => capacity(),
         JsonSizeError::Serialization => DeliveryProblem::Integrity.error(),
     })?;
@@ -726,7 +726,7 @@ mod tests {
         reply.rows[0].engine = excluded.clone();
         assert_eq!(
             roster.admit_value(&reply),
-            Err(culprit_core::engines::ValueAdmissionError::Refused(roster.resolve(&excluded).unwrap_err()))
+            Err(culprit_model::ValueAdmissionError::Refused(roster.resolve(&excluded).unwrap_err()))
         );
 
         let stale = service

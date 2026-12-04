@@ -377,8 +377,9 @@ fn bracket_list(value: Option<String>) -> Result<Vec<String>> {
         if !remaining.starts_with('[') {
             return Err(invalid_data());
         }
-        let end = culprit_core::sql::quoted_end(remaining.as_bytes(), 0, b']', false).map_err(|_| invalid_data())?;
-        let name = culprit_core::sql::unquote_identifier(&remaining[..end]);
+        let end = culprit_model::dialect::lexical::quoted_end(remaining.as_bytes(), 0, b']', false)
+            .map_err(|_| invalid_data())?;
+        let name = culprit_model::dialect::lexical::unquote_identifier(&remaining[..end]);
         if name.is_empty() {
             return Err(invalid_data());
         }

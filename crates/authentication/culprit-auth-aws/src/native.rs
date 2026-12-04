@@ -5,7 +5,7 @@ mod tests;
 
 use super::access_keys::{EXPIRY_MARGIN, checked_keys, system_expiry};
 use culprit_auth::{AccessKeyCredential, AccessKeyProvider};
-use culprit_core::{Error, ErrorCode, Result, Secret, t};
+use culprit_model::{Error, ErrorCode, Result, Secret, t};
 use http::{Endpoints, RemoteSource};
 use serde::Deserialize;
 use std::{

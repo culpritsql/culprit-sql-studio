@@ -28,7 +28,7 @@ impl SettingRow {
 
 pub fn query(names: &[&str], limit: u32) -> String {
     // Bind the allowlist as text[] in the provider. No names become SQL text.
-    let limit = crate::session::bounded_rows(limit).min(u32::try_from(names.len()).unwrap_or(u32::MAX));
+    let limit = super::bounded_rows(limit).min(u32::try_from(names.len()).unwrap_or(u32::MAX));
     format!(
         "SELECT name,setting,unit,boot_val AS boot_value,source,context,pending_restart
         FROM pg_catalog.pg_settings WHERE name=ANY($1::text[]) ORDER BY name LIMIT {limit}"

@@ -1,7 +1,7 @@
 use super::{TemporaryKeys, auth_error, role_name_is_valid};
 use crate::access_keys::valid_secret;
 use culprit_auth::AccessKeyCredential;
-use culprit_core::{
+use culprit_model::{
     Error, Result, Secret,
     error::{FailureClass, HttpFailure},
     t,
