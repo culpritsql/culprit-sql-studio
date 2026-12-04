@@ -2847,11 +2847,8 @@ fn refused_plan_lint_references_match_missing_plan() {
     q.text = "SELECT * FROM shop.orders".into();
     q.last_seen = None;
     q.executions = q.executions.max(2.0);
-    let mut plan = q.plan.take().unwrap();
-    crate::plan_fixture::edit(&mut plan, |plan| {
-        plan.engine = culprit_core::engine_ids::MYSQL;
-        plan.root.children.clear();
-    });
+    let mut plan = crate::plan_fixture::for_owner(q.plan.take().as_ref().unwrap(), culprit_core::engine_ids::MYSQL);
+    crate::plan_fixture::edit(&mut plan, |plan| plan.root.children.clear());
     *queries = vec![q];
     let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::POSTGRES]).unwrap();
     let access = culprit_core::EngineAccess::admitted(roster.require(&culprit_core::engine_ids::POSTGRES).unwrap());

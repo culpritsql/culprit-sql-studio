@@ -78,11 +78,20 @@ static PLAN: PlanProfile = PlanProfile {
     infer_unqualified_catalog_objects: false,
     date_cast_index_use: DateCastIndexUse::TreatAsWrapped,
     parallel_worker_rows: None,
+    leading_wildcard_advice: Some(culprit_model::LeadingWildcardAdvice::text(culprit_model::catalog_key!(
+        "insight.leading_wildcard.fix.sqlite"
+    ))),
     plan_export_flavor_labels: &[],
     coverage_wording: PlanCoverageWording {
         generic_override: Some(catalog_key!("insight.note.generic_sqlite")),
         regular: Some(|_| Some(catalog_key!("insight.note.sqlite"))),
     },
+    non_sargable_advice: |_, _| culprit_model::NonSargableAdvice {
+        wording: catalog_key!("insight.non_sargable.fix.sqlite"),
+        preserve_function_case: false,
+    },
+    statistics_advice: None,
+    spill_advice: None,
     deadlock_retry_detail: Some(TextSpec {
         key: catalog_key!("core.deadlock.fix.retry.detail_code"),
         args: &[("code", "SQLITE_BUSY")],

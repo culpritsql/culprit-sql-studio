@@ -309,8 +309,8 @@ fn refused_plan_table_links_match_missing_plan() {
         wait_type: None,
     }];
     let plan = query.plan.as_mut().unwrap();
+    *plan = crate::plan_fixture::for_owner(plan, culprit_core::engine_ids::POSTGRES);
     crate::plan_fixture::edit(plan, |plan| {
-        plan.engine = culprit_core::engine_ids::POSTGRES;
         plan.root.object = Some("shop.unrelated".into());
         plan.root.children.clear();
     });

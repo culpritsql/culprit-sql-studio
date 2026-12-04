@@ -69,8 +69,8 @@ pub(super) fn present_in(
     if progress.session != session {
         return Err(invalid());
     }
-    // The reply and plan each consume one level of the owner walk.
-    if progress.plan.as_ref().is_some_and(|plan| plan.depth() > usize::from(culprit_core::MAX_OWNER_DEPTH - 2)) {
+    // The reply, wire envelope and portable plan each consume one level of the owner walk.
+    if progress.plan.as_ref().is_some_and(|plan| plan.depth() > usize::from(culprit_core::MAX_OWNER_DEPTH - 3)) {
         return Err(culprit_core::plan::too_deep());
     }
     validate_session_point(&progress)?;

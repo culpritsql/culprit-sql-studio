@@ -10,6 +10,29 @@ pub(crate) fn edit<R>(plan: &mut Plan, edit: impl FnOnce(&mut PortablePlan) -> R
     result
 }
 
+/// Reuse a tree's portable measurements and identifiers in a synthetic owner fixture.
+pub(crate) fn for_owner(plan: &Plan, owner: culprit_core::EngineId) -> Plan {
+    fn clear_native_node_facts(node: &mut culprit_core::PlanNode) {
+        node.facts = Default::default();
+        node.props.clear();
+        node.runtime = None;
+        for child in &mut node.children {
+            clear_native_node_facts(child);
+        }
+    }
+
+    let mut portable = plan.portable().clone();
+    portable.engine = owner;
+    portable.facts = Default::default();
+    portable.raw = None;
+    portable.props.clear();
+    portable.index_hints.clear();
+    portable.insights = None;
+    portable.view = None;
+    clear_native_node_facts(&mut portable.root);
+    Plan::new(portable).expect("portable test fixture under its selected owner")
+}
+
 /// Decode names explicitly supplied by these synthetic test cases.
 pub(crate) fn relation(fixture_name: &str) -> Option<culprit_core::PlanRelationName> {
     let parts = culprit_core::sql::identifier_parts(fixture_name)?;

@@ -153,13 +153,12 @@ pub(crate) fn catalog_insights_in(
     input: PlanInput<'_>,
     engine: Option<EngineAccess>,
 ) -> Vec<PlanInsight> {
-    let plan = input.wire();
     if native_statistics_note(input, &query.text).is_some() {
         return Vec::new();
     }
     let mut found = crate::plan_presentation::insights_in(input).map_or_else(|_| Vec::new(), |insights| insights.items);
     for insight in &mut found {
-        qualify_catalog_insight(snapshot, query, plan, engine, insight);
+        qualify_catalog_insight(snapshot, query, input, engine, insight);
     }
     found
 }
@@ -176,7 +175,7 @@ pub(crate) fn catalog_insights_with_shares(
     let mut found = crate::plan_presentation::insight_set_in(view)
         .map_or_else(|_| Vec::new(), |insights| insights.into_items_with_shares());
     for (insight, _) in &mut found {
-        qualify_catalog_insight(snapshot, query, view.wire(), engine, insight);
+        qualify_catalog_insight(snapshot, query, PlanInput::from_view(view), engine, insight);
     }
     found
 }
@@ -184,10 +183,11 @@ pub(crate) fn catalog_insights_with_shares(
 fn qualify_catalog_insight(
     snapshot: &Snapshot,
     query: &QueryStat,
-    plan: &Plan,
+    input: PlanInput<'_>,
     engine: Option<EngineAccess>,
     i: &mut PlanInsight,
 ) {
+    let plan = input.wire();
     if i.area == culprit_plans::insights::InsightArea::Index {
         i.scan_context = Some(true);
     }
@@ -200,7 +200,7 @@ fn qualify_catalog_insight(
         return;
     }
     if i.rule == culprit_mssql_portable::plan::MssqlPlanRule::KeyLookups.id() {
-        lookup_advice(snapshot, query, plan, i, engine);
+        lookup_advice(snapshot, query, plan, i, engine, input.portable().grammar());
         return;
     }
     let request = match &i.rule {
@@ -294,10 +294,18 @@ fn lookup_advice(
     plan: &Plan,
     i: &mut PlanInsight,
     engine: Option<EngineAccess>,
+    grammar: &culprit_core::dialect::GrammarProfile,
 ) {
     let nodes = plan.nodes();
     let Some(lookup) = i.nodes.first().and_then(|id| nodes.iter().find(|n| n.id == *id)) else { return };
     let Some((schema, table)) = plan_target(snapshot, lookup) else { return };
+    let catalog: Vec<_> = snapshot
+        .columns
+        .iter()
+        .filter(|column| column.schema.eq_ignore_ascii_case(&schema) && column.table.eq_ignore_ascii_case(&table))
+        .map(|column| column.name.as_str())
+        .collect();
+    let mut unknown = false;
     let mut include: Vec<String> = lookup
         .facts()
         .output_columns
@@ -305,19 +313,18 @@ fn lookup_advice(
         .unwrap_or_default()
         .iter()
         .filter(|s| !s.is_empty() && !s.starts_with("Expr"))
-        .cloned()
+        .map(|column| match lookup_column_name(grammar, &catalog, column) {
+            Some(name) => name.to_owned(),
+            None => {
+                unknown = true;
+                column.clone()
+            }
+        })
         .collect();
     let note = match engine {
         Some(access) => crate::indexes::drop_large_includes_in(snapshot, access.id(), &schema, &table, &mut include),
         None => drop_large_includes(snapshot, &schema, &table, &mut include),
     };
-    let unknown = include.iter().any(|name| {
-        !snapshot.columns.iter().any(|c| {
-            c.schema.eq_ignore_ascii_case(&schema)
-                && c.table.eq_ignore_ascii_case(&table)
-                && c.name.eq_ignore_ascii_case(name)
-        })
-    });
     let wide = include.len() > MAX_INCLUDE;
     // A lookup can be appropriate for large payloads; never recommend copying the entire row blindly.
     let mut fix = vec![t!("view.plan_advice.lookup.fix")];
@@ -356,6 +363,25 @@ fn lookup_advice(
     i.verify = t!("view.plan_advice.lookup.verify");
 }
 
+fn lookup_column_name<'a>(
+    grammar: &culprit_core::dialect::GrammarProfile,
+    catalog: &[&'a str],
+    name: &str,
+) -> Option<&'a str> {
+    let mut direct = catalog.iter().copied().filter(|column| *column == name);
+    if let Some(column) = direct.next() {
+        return direct.next().is_none().then_some(column);
+    }
+    if !name.starts_with(['[', '"', '`']) {
+        return None;
+    }
+    let parts = culprit_model::dialect::catalog_identifier_parts_for_grammar(grammar, name)?;
+    let [identifier] = parts.as_slice() else { return None };
+    let mut candidates = catalog.iter().copied().filter(|column| identifier.could_name(column));
+    let column = candidates.next()?;
+    candidates.next().is_none().then_some(column)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -376,18 +402,11 @@ mod tests {
         q.total_time_ms = mean * q.executions;
         q.text = "SELECT id FROM shop.orders WHERE status = 1".into();
         let p = q.plan.as_mut().unwrap();
-        crate::plan_fixture::edit(p, |p| {
-            p.engine = engine.clone();
-            p.statement = Some(q.text.clone());
-            p.index_hints.clear();
-            p.warnings.clear();
-            p.props.clear();
-            p.insights = None;
-        });
-        // The synthetic statement borrows the fixture's shape, not its native observations.
-        *p.facts_mut() = Default::default();
-        crate::plan_fixture::edit(p, |p| p.total_cost = 100_000.0);
+        *p = crate::plan_fixture::for_owner(p, engine);
         crate::plan_fixture::edit(p, |fixture| {
+            fixture.statement = Some(q.text.clone());
+            fixture.warnings.clear();
+            fixture.total_cost = 100_000.0;
             let n = &mut fixture.root;
             n.op = "Table Scan".into();
             n.kind = NodeKind::Scan;
@@ -819,7 +838,8 @@ mod tests {
                 plan.root.props.insert("OutputList".into(), display.into());
             });
             let mut finding = insight.clone();
-            lookup_advice(&s, q, &plan, &mut finding, Some(crate::test_engine_access(&s)));
+            let access = crate::test_engine_access(&s);
+            lookup_advice(&s, q, &plan, &mut finding, Some(access), access.grammar());
             match expected {
                 Some(column) => {
                     assert!(finding.fix_sql.as_deref().is_some_and(|sql| sql.contains(column)), "{finding:?}")
@@ -1064,7 +1084,8 @@ note: Estimated plan: misestimates, spills, unused memory grants and uneven thre
                 plan.root.facts_mut().output_columns = Some(output.iter().map(|c| c.to_string()).collect())
             });
             let mut finding = insight.clone();
-            lookup_advice(&s, q, &plan, &mut finding, Some(crate::test_engine_access(&s)));
+            let access = crate::test_engine_access(&s);
+            lookup_advice(&s, q, &plan, &mut finding, Some(access), access.grammar());
             out.push(format!("fix: {}\nverify: {}", finding.fix, finding.verify));
         }
         same(
@@ -1092,8 +1113,10 @@ verify: Compare a newly compiled plan, lookup counts, reads and time under equiv
             plan.kind = culprit_core::PlanKind::Actual;
             plan.root.act_time_ms = Some(10.0);
         });
+        let mut leaf = plan.root.clone();
+        leaf.children.clear();
         for (id, time) in [(2, Some(5.0)), (3, None)] {
-            let mut child = plan.root.clone();
+            let mut child = leaf.clone();
             (child.id, child.act_time_ms) = (id, time);
             crate::plan_fixture::edit(&mut plan, |plan| plan.root.children.push(child));
         }

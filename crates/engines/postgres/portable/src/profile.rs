@@ -131,6 +131,22 @@ pub(crate) static CONNECTION: ConnectionProfile = ConnectionProfile {
 static TIMESCALE_PER_CHUNK: Timescale = Timescale { per_chunk: true };
 static TIMESCALE_WITHOUT_PER_CHUNK: Timescale = Timescale { per_chunk: false };
 
+fn trigram_index_sql(input: culprit_model::LeadingWildcardIndexInput<'_>) -> Option<String> {
+    let concurrently = match input.table_kind {
+        Some("timescale-unresolved") => return None,
+        Some("hypertable" | "timescale-chunk") => "",
+        _ => " CONCURRENTLY",
+    };
+    let column = input.column.as_str();
+    let index = format!("ix_{}_{}_trgm", input.table_leaf.to_ascii_lowercase(), column.to_ascii_lowercase());
+    Some(format!(
+        "CREATE EXTENSION IF NOT EXISTS pg_trgm;\nCREATE INDEX{concurrently} {}\n    ON {} USING gin ({} gin_trgm_ops);",
+        input.dialect.quote(&index),
+        input.qualified_table,
+        input.dialect.quote(column),
+    ))
+}
+
 pub(crate) static PLAN: PlanProfile = PlanProfile {
     system_relation: |_, schema, _| {
         schema.is_some_and(|schema| {
@@ -145,6 +161,10 @@ pub(crate) static PLAN: PlanProfile = PlanProfile {
     infer_unqualified_catalog_objects: false,
     date_cast_index_use: DateCastIndexUse::TreatAsWrapped,
     parallel_worker_rows: Some(ParallelWorkerRows { includes_leader: false, unit: ParallelWorkerUnit::Processes }),
+    leading_wildcard_advice: Some(culprit_model::LeadingWildcardAdvice {
+        wording: catalog_key!("insight.leading_wildcard.fix.postgres"),
+        index_sql: Some(trigram_index_sql),
+    }),
     plan_export_flavor_labels: &[],
     coverage_wording: PlanCoverageWording {
         generic_override: None,
@@ -156,6 +176,12 @@ pub(crate) static PLAN: PlanProfile = PlanProfile {
             })
         }),
     },
+    non_sargable_advice: |_, _| culprit_model::NonSargableAdvice {
+        wording: catalog_key!("insight.non_sargable.fix.postgres"),
+        preserve_function_case: false,
+    },
+    statistics_advice: Some(statistics_advice),
+    spill_advice: Some(culprit_model::PlanSpillAdvice::PerOperatorMemory),
     deadlock_retry_detail: Some(family::DEADLOCK_RETRY_DETAIL),
     deadlock_limitation: Some(TextSpec { key: catalog_key!("core.engines.postgres.deadlocks"), args: &[] }),
     dialect: &Postgres,
@@ -594,4 +620,23 @@ fn mutating_function(_: &str) -> bool {
 
 fn unknown_counter_start_key(_: ServerPolicyInput<'_>) -> Option<&'static str> {
     None
+}
+fn statistics_advice(input: culprit_model::StatisticsAdviceInput<'_>) -> (String, Option<String>) {
+    let table = input.table_leaf;
+    if input.on_expression {
+        return (culprit_model::t!("insight.misestimate.fix.postgres_expression", table = table), input.refresh());
+    }
+    if input.columns.len() < 2 {
+        return (culprit_model::t!("insight.misestimate.fix.postgres", table = table), input.refresh());
+    }
+    let sql = input.qualified_table.map(|target| {
+        let statistic = input.statistic_name("", "_stats");
+        let columns = input.quoted_columns();
+        format!(
+            "ANALYZE {target};
+CREATE STATISTICS {statistic} (dependencies, mcv) ON {columns} FROM {target};
+ANALYZE {target};"
+        )
+    });
+    (culprit_model::t!("insight.misestimate.fix.postgres_columns", table = table), sql)
 }

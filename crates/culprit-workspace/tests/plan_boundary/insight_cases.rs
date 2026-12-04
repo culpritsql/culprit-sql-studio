@@ -104,27 +104,140 @@ fn trigram_advice_respects_managed_storage_and_native_engine_support() {
     scan.table_rows = Some(100000.0);
     scan.est_rows = 10.0;
     scan.self_cost = 100.0;
-    for kind in [None, Some("hypertable"), Some("timescale-chunk"), Some("timescale-unresolved")] {
-        let mut p = plan(ids::POSTGRES, scan.clone());
-        crate::plan_fixture::edit(&mut p, |p| p.root.facts_mut().table_kind = kind.map(str::to_string));
-        let advice = insights_in(crate::fixture_plan_input(&p))
+    let advice_for = |plan: &Plan| {
+        insights_in(crate::fixture_plan_input(plan))
             .into_iter()
-            .find(|i| i.rule == PortablePlanRule::LeadingWildcard.id())
-            .unwrap();
-        if kind == Some("timescale-unresolved") {
-            assert!(advice.fix_sql.is_none());
-        } else {
-            let sql = advice.fix_sql.unwrap();
-            assert_eq!(sql.contains("CONCURRENTLY"), kind.is_none(), "{sql}");
-            assert!(sql.contains("USING gin"));
-        }
+            .find(|item| item.rule == PortablePlanRule::LeadingWildcard.id())
+            .unwrap()
+    };
+    for (kind, table, parent, index_clause) in [
+        (None, "public.events", None, Some("CREATE INDEX CONCURRENTLY")),
+        (Some("hypertable"), "public.events", None, Some("CREATE INDEX")),
+        (Some("timescale-chunk"), "archive.events_chunk", Some("public.events"), Some("CREATE INDEX")),
+        (Some("timescale-chunk"), "archive.events_chunk", None, None),
+        (Some("timescale-unresolved"), "public.events", None, None),
+        (None, "events", None, None),
+    ] {
+        let mut p = plan(ids::POSTGRES, scan.clone());
+        crate::plan_fixture::edit(&mut p, |p| {
+            p.root.object = Some(table.into());
+            p.root.facts_mut().table_kind = kind.map(str::to_string);
+            p.root.names.partition_parent = parent.and_then(crate::plan_fixture::relation);
+        });
+        let advice = advice_for(&p);
+        assert_eq!(
+            advice.fix,
+            "A trigram index answers '%…%' searches: enable pg_trgm and index message with gin_trgm_ops. If you only need prefixes, drop the leading %."
+        );
+        assert_eq!(advice.fix_sql, index_clause.map(|clause| format!(
+            "CREATE EXTENSION IF NOT EXISTS pg_trgm;\n{clause} ix_events_message_trgm\n    ON public.events USING gin (message gin_trgm_ops);"
+        )), "{kind:?}, {table}, {parent:?}");
     }
-    let advice = insights_in(crate::fixture_plan_input(&plan(ids::YUGABYTE, scan)))
-        .into_iter()
-        .find(|i| i.rule == PortablePlanRule::LeadingWildcard.id())
-        .unwrap();
+    let advice = advice_for(&plan(ids::YUGABYTE, scan));
     assert!(advice.fix_sql.is_none());
-    assert!(advice.fix.contains("not assumed for DocDB"));
+    assert_eq!(
+        advice.fix,
+        "Use a prefix filter when it preserves the intended search. For substring search, evaluate a supported search index or search service; PostgreSQL trigram GIN support is not assumed for DocDB."
+    );
+}
+
+#[test]
+fn misestimate_remedies_use_the_admitted_owners_and_qualified_targets() {
+    let advice = |engine, table: &str, predicate: &str, version: Option<&str>| {
+        let mut scan = node(1, "Scan", NodeKind::Scan);
+        scan.object = Some(table.into());
+        scan.predicate = Some(predicate.into());
+        scan.est_rows = 10.0;
+        scan.act_rows = Some(2_000.0);
+        scan.act_executions = Some(1.0);
+        let mut plan = plan(engine, scan);
+        crate::plan_fixture::edit(&mut plan, |plan| {
+            plan.kind = PlanKind::Actual;
+            plan.facts.server_version = version.map(str::to_owned);
+        });
+        let item = insights_in(crate::fixture_plan_input(&plan))
+            .into_iter()
+            .find(|item| item.rule == PortablePlanRule::Misestimate.id())
+            .unwrap();
+        (item.fix, item.fix_sql)
+    };
+
+    let filters = "customer_id = 1 AND status = 2";
+    assert_eq!(
+        advice(ids::POSTGRES, "shop.orders", filters, None),
+        (
+            "Analyze orders, and tell PostgreSQL the filtered columns are related with extended statistics.".into(),
+            Some("ANALYZE shop.orders;\nCREATE STATISTICS orders_customer_id_status_stats (dependencies, mcv) ON customer_id, status FROM shop.orders;\nANALYZE shop.orders;".into()),
+        ),
+    );
+    let (fix, sql) = advice(ids::POSTGRES, "shop.orders", "lower(email) = 'sample'", None);
+    assert_eq!(
+        fix,
+        "Analyze orders; on PostgreSQL 14+ statistics on the expression itself help (CREATE STATISTICS … ON (expression) FROM table)."
+    );
+    assert_eq!(sql.as_deref(), Some("ANALYZE shop.orders;"));
+    assert_eq!(advice(ids::POSTGRES, "orders", filters, None).1, None);
+
+    let (fix, sql) = advice(ids::MSSQL, "shop.orders", filters, None);
+    assert_eq!(
+        fix,
+        "Refresh the statistics on orders with a full scan, and create statistics on the filtered columns together."
+    );
+    assert_eq!(
+        sql.as_deref(),
+        Some(
+            "UPDATE STATISTICS [shop].[orders] WITH FULLSCAN;\nCREATE STATISTICS st_orders_customer_id_status ON [shop].[orders] ([customer_id], [status]);"
+        ),
+    );
+    let (fix, sql) = advice(ids::YUGABYTE, "shop.orders", filters, None);
+    assert_eq!(
+        fix,
+        "Refresh YSQL optimizer statistics on orders and compare a measured plan with representative values."
+    );
+    assert_eq!(sql.as_deref(), Some("ANALYZE shop.orders;"));
+
+    let (fix, sql) = advice(ids::MYSQL, "shop.orders", "customer_id = 1", Some("8.0.36"));
+    assert_eq!(fix, "Refresh the statistics on orders and add a histogram on customer_id.");
+    assert_eq!(sql.as_deref(), Some("ANALYZE TABLE `shop`.`orders` UPDATE HISTOGRAM ON `customer_id`;"));
+    let (fix, sql) = advice(ids::MYSQL, "shop.orders", "customer_id = 1", Some("10.11.6-MariaDB"));
+    assert_eq!(fix, "Refresh the statistics on orders, with column statistics (histograms) on customer_id.");
+    assert_eq!(
+        sql.as_deref(),
+        Some("ANALYZE TABLE `shop`.`orders` PERSISTENT FOR COLUMNS (`customer_id`) INDEXES ();")
+    );
+    let (_, sql) = advice(ids::MYSQL, "shop.orders", "customer_id = 1", Some("5.7.44"));
+    assert_eq!(sql.as_deref(), Some("ANALYZE TABLE `shop`.`orders`;"));
+}
+
+#[test]
+fn warning_only_spills_have_no_invented_size_or_merge_passes() {
+    let mut sort = node(1, "Sort", NodeKind::Sort);
+    sort.warnings.push(culprit_model::plan::PlanWarning::Spill);
+    sort.self_cost = 4_000.0;
+    for (engine, advice) in [(ids::POSTGRES, "work_mem"), (ids::YUGABYTE, "work_mem"), (ids::MYSQL, "sort_buffer_size")]
+    {
+        let plan = plan(engine, sort.clone());
+        let item = insights_in(crate::fixture_plan_input(&plan))
+            .into_iter()
+            .find(|item| item.rule == PortablePlanRule::Spill.id())
+            .unwrap();
+        assert_eq!(item.nodes, [1]);
+        assert!(item.fix.contains(advice), "{}", item.fix);
+        assert!(item.fix_sql.is_none());
+        assert!(!item.title.contains("bytes") && !item.title.contains("merge passes"), "{}", item.title);
+    }
+    assert!(!rules(&plan(ids::SQLITE, sort)).contains(&"spill".into()));
+}
+
+#[test]
+fn sqlite_subquery_labels_alone_do_not_prove_repeated_not_in_work() {
+    let mut root = node(0, "SCAN orders", NodeKind::Scan);
+    root.children = vec![node(1, "CORRELATED LIST SUBQUERY", NodeKind::Other)];
+    let mut plan = plan(ids::SQLITE, root);
+    crate::plan_fixture::edit(&mut plan, |plan| {
+        plan.statement = Some("SELECT id FROM orders WHERE id NOT IN (SELECT id FROM archive)".into());
+    });
+    assert!(!rules(&plan).contains(&PortablePlanRule::NotIn.id().to_string()));
 }
 
 #[test]

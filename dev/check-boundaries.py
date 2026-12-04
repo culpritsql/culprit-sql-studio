@@ -1243,7 +1243,7 @@ PROFILE_SURFACE_TYPES = {
     "ConnectionSecuritySpec", "ConstraintValidation", "CounterResetBasis", "CoverageInput", "DateCastIndexUse",
     "Dialect", "EngineAbilities", "EngineId", "DatabaseProduct", "SqlSyntax",
     "EvidencePresentation", "Fix", "FileKind", "IndexState", "IndexWriteAccounting", "LockHistory",
-    "MeasurementScope", "Message", "OnlineIndexDdlKind", "ParallelCatalogSettings", "ParallelWorkerRows", "ParallelWorkerUnit", "PartitionTail",
+    "LeadingWildcardAdvice", "MeasurementScope", "Message", "NonSargableAdvice", "PlanSpillAdvice", "StatisticsAdviceInput", "OnlineIndexDdlKind", "ParallelCatalogSettings", "ParallelWorkerRows", "ParallelWorkerUnit", "PartitionTail",
     "PlanCatalogNumbers", "PlanCoverageWording", "PlanFlavorLabel", "QueryFamilyGrouping", "Refusal",
     "ReplicaLagKind", "Result", "SequenceAllocationAdvice", "SessionAction", "SessionIdFormat", "SettingChange",
     "SignalScope", "StatementMetrics", "StorageFileGrouping", "UnstableQueryGuidance", "UuidStorage", "WaitScope",
@@ -3159,6 +3159,7 @@ if __name__ == "__main__":
     mode.add_argument("--wasm-artifacts", action="store_true", help="Verify the actual built standalone browser distribution")
     mode.add_argument("--browser-catalog-keys", action="store_true", help="Print catalog manifest candidates from the last successful Wasm build")
     mode.add_argument("--plan-viewer-artifacts", action="store_true", help="Verify the built @culpritsql/plan-viewer React distribution")
+    mode.add_argument("--source-only", action="store_true", help="Check Rust, UI and reader manifest boundaries without Cargo")
     options = parser.parse_args()
     if options.report:
         verify_ceilings(ROOT, report=True, rust=RustSources(ROOT, strict=True))
@@ -3173,5 +3174,8 @@ if __name__ == "__main__":
         verify_plan_viewer_artifacts()
     elif options.portable:
         verify_portable_graphs()
+    elif options.source_only:
+        verify_semantic_boundaries(strict=True)
+        subprocess.run([sys.executable, "-B", ROOT / "dev/warehouse-read-boundary.py"], cwd=ROOT, check=True)
     else:
         main()

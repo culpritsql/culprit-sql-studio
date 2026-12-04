@@ -63,6 +63,10 @@ pub struct PlanProfile {
     pub parallel_worker_rows: Option<ParallelWorkerRows>,
     pub plan_export_flavor_labels: &'static [PlanFlavorLabel],
     pub coverage_wording: PlanCoverageWording,
+    pub leading_wildcard_advice: Option<LeadingWildcardAdvice>,
+    pub non_sargable_advice: fn(Option<&str>, Option<&str>) -> NonSargableAdvice,
+    pub statistics_advice: Option<fn(StatisticsAdviceInput<'_>) -> (String, Option<String>)>,
+    pub spill_advice: Option<PlanSpillAdvice>,
     pub deadlock_retry_detail: Option<TextSpec>,
     pub deadlock_limitation: Option<TextSpec>,
     pub dialect: &'static dyn Dialect,
@@ -86,6 +90,74 @@ pub struct PlanProfile {
     pub redact_function_to_two_parts: bool,
     pub redact_parameter_type_schema: bool,
     pub redact_xml_plan: bool,
+}
+
+/// Advice an owner can give for a leading wildcard on a filtered column.
+#[derive(Clone, Copy)]
+pub struct LeadingWildcardAdvice {
+    pub wording: CatalogKey<'static>,
+    pub index_sql: Option<fn(LeadingWildcardIndexInput<'_>) -> Option<String>>,
+}
+
+impl LeadingWildcardAdvice {
+    pub const fn text(wording: CatalogKey<'static>) -> Self {
+        Self { wording, index_sql: None }
+    }
+}
+
+/// SQL generation receives a qualified, quoted target and a decoded column.
+pub struct LeadingWildcardIndexInput<'a> {
+    pub dialect: &'a dyn Dialect,
+    pub qualified_table: &'a str,
+    pub table_leaf: &'a str,
+    pub column: &'a crate::SqlIdent,
+    pub table_kind: Option<&'a str>,
+}
+
+/// Wording for a function around a filtered column.
+pub struct NonSargableAdvice {
+    pub wording: CatalogKey<'static>,
+    pub preserve_function_case: bool,
+}
+
+/// An actionable relation and plain predicate columns, already resolved by the plan rule.
+pub struct StatisticsAdviceInput<'a> {
+    pub dialect: &'a dyn Dialect,
+    pub table_leaf: &'a str,
+    pub qualified_table: Option<&'a str>,
+    pub columns: &'a [crate::SqlIdent],
+    pub on_expression: bool,
+    pub flavor: Option<&'a str>,
+    pub server_version: Option<&'a str>,
+}
+
+impl StatisticsAdviceInput<'_> {
+    pub fn refresh(&self) -> Option<String> {
+        self.dialect.refresh_statistics(self.qualified_table?)
+    }
+
+    pub fn quoted_columns(&self) -> String {
+        self.columns.iter().map(|column| self.dialect.quote(column.as_str())).collect::<Vec<_>>().join(", ")
+    }
+
+    pub fn statistic_name(&self, prefix: &str, suffix: &str) -> String {
+        let columns = self.columns.iter().map(crate::SqlIdent::as_str).collect::<Vec<_>>().join("_");
+        let name = format!("{prefix}{}_{columns}{suffix}", self.table_leaf).to_ascii_lowercase();
+        if name.starts_with(|ch: char| ch.is_ascii_alphabetic() || ch == '_')
+            && name.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+        {
+            name
+        } else {
+            self.dialect.quote(&name)
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub enum PlanSpillAdvice {
+    PerOperatorMemory,
+    SortMergePasses,
+    StatementMemoryGrant,
 }
 
 /// How this engine's own catalog numbers qualify its plans.

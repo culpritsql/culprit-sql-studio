@@ -149,11 +149,20 @@ pub(crate) static PLAN: PlanProfile = PlanProfile {
     infer_unqualified_catalog_objects: true,
     date_cast_index_use: DateCastIndexUse::MaySeek,
     parallel_worker_rows: Some(ParallelWorkerRows { includes_leader: true, unit: ParallelWorkerUnit::Threads }),
+    leading_wildcard_advice: Some(culprit_model::LeadingWildcardAdvice::text(culprit_model::catalog_key!(
+        "insight.leading_wildcard.fix.mssql"
+    ))),
     plan_export_flavor_labels: &[],
     coverage_wording: PlanCoverageWording {
         generic_override: None,
         regular: Some(|input| (!input.observed_actuals).then_some(catalog_key!("insight.note.mssql_estimated"))),
     },
+    non_sargable_advice: |_, _| culprit_model::NonSargableAdvice {
+        wording: catalog_key!("insight.non_sargable.fix.mssql"),
+        preserve_function_case: true,
+    },
+    statistics_advice: Some(statistics_advice),
+    spill_advice: Some(culprit_model::PlanSpillAdvice::StatementMemoryGrant),
     deadlock_retry_detail: Some(TextSpec {
         key: catalog_key!("core.deadlock.fix.retry.detail_error"),
         args: &[("error", "1205")],
@@ -594,6 +603,29 @@ fn connection_churn_spec(server: ServerPolicyInput<'_>) -> Option<ConnectionChur
         detail: ConnectionChurnDetail::PooledReuse,
         fix: ConnectionChurnFix::Static(key!("check.connection_churn.fix.mssql")),
     })
+}
+
+fn statistics_advice(input: culprit_model::StatisticsAdviceInput<'_>) -> (String, Option<String>) {
+    let table = input.table_leaf;
+    let combined = input.columns.len() >= 2;
+    let fix = if combined {
+        culprit_model::t!("insight.misestimate.fix.mssql_columns", table = table)
+    } else {
+        culprit_model::t!("insight.misestimate.fix.mssql", table = table)
+    };
+    let sql = input.qualified_table.map(|target| {
+        let mut sql = format!("UPDATE STATISTICS {target} WITH FULLSCAN;");
+        if combined {
+            let name = input.statistic_name("st_", "");
+            let columns = input.quoted_columns();
+            sql.push_str(&format!(
+                "
+CREATE STATISTICS {name} ON {target} ({columns});"
+            ));
+        }
+        sql
+    });
+    (fix, sql)
 }
 
 #[cfg(test)]

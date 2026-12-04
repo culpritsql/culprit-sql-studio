@@ -100,13 +100,29 @@ fn output_misestimates(cx: &Cx) -> Vec<Draft> {
                 detail.push(t!("insight.misestimate.detail.expression"));
             }
             d.detail = detail.join(" ");
-            let (fix, sql) = match (input, actionable_relation(n)) {
+            let target = actionable_relation(n)
+                .or_else(|| (n.op == "Filter").then(|| first_object_node(n).and_then(actionable_relation)).flatten());
+            let (fix, sql) = match (input, target) {
                 (None, _) if parameters::access_mismatch(cx, n).is_some() => (parameters::access_advice(), None),
                 (Some(kind), _) => (relational_input_advice(kind, &table_leaf(&subject)), None),
-                (None, Some(target)) if !unclassified_cast => (
-                    t!("insight.misestimate.fix.refresh", table = target.relation.as_str()),
-                    cx.input.qualified(target).and_then(|name| cx.input.dialect().refresh_statistics(&name)),
-                ),
+                (None, Some(target)) if !unclassified_cast => {
+                    let qualified = cx.input.qualified(target);
+                    let columns = cols
+                        .iter()
+                        .map(|column| culprit_model::SqlIdent::new(column.as_str()))
+                        .collect::<Result<Vec<_>, _>>()
+                        .unwrap_or_default();
+                    let facts = cx.plan.facts();
+                    cx.input.policy().statistics_advice(culprit_model::StatisticsAdviceInput {
+                        dialect: cx.input.dialect(),
+                        table_leaf: target.relation.as_str(),
+                        qualified_table: qualified.as_deref(),
+                        columns: &columns,
+                        on_expression,
+                        flavor: facts.flavor.as_deref(),
+                        server_version: facts.server_version.as_deref(),
+                    })
+                }
                 (None, _) => (t!("insight.misestimate.fix.below"), None),
             };
             d.fix = fix;

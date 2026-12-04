@@ -1010,8 +1010,6 @@ keys = [
     "engine.plans.format.sqlite_text",
     "insight.leading_wildcard.fix.sqlite",
     "insight.non_sargable.fix.sqlite",
-    "insight.not_in.detail.sqlite",
-    "insight.not_in.title.sqlite",
     "insight.note.generic_sqlite",
     "insight.note.sqlite",
     "provider.sqlite.plan.bad_ids",

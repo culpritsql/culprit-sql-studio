@@ -158,7 +158,12 @@ pub(super) fn missing_index_hint(cx: &Cx) -> Vec<Draft> {
         .take(3)
         .map(|h| {
             let target = h.target.as_ref();
-            let table = target.map(relation_label).unwrap_or_default();
+            let table = target.map_or_else(String::new, |target| {
+                target.schema.as_ref().map_or_else(
+                    || target.relation.as_str().to_owned(),
+                    |schema| format!("{}.{}", schema.as_str(), target.relation.as_str()),
+                )
+            });
             let node = cx
                 .nodes
                 .iter()

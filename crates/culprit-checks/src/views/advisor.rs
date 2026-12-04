@@ -1100,7 +1100,8 @@ mod tests {
         let mut q = queries.iter().find(|q| q.plan.is_some()).unwrap().clone();
         q.last_seen = None;
         q.executions = q.executions.max(2.0);
-        crate::plan_fixture::edit(q.plan.as_mut().unwrap(), |plan| plan.engine = culprit_core::engine_ids::SQLITE);
+        let plan = q.plan.as_mut().unwrap();
+        *plan = crate::plan_fixture::for_owner(plan, culprit_core::engine_ids::SQLITE);
         *queries = vec![q];
 
         let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
