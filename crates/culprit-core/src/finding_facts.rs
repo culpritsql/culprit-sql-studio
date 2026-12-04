@@ -1,33 +1,26 @@
-//! Detector facts used by cross-finding decisions. Human metric labels and prose are presentation, never identifiers.
+//! Core finding evidence with exact native or retained source bindings.
+
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
+
+pub use culprit_model::finding::{
+    AdviceDisposition, AdviceFacts, ApplicationAdvice, CatalogObjectRef, ElapsedTimeExplanation, FindingBloat,
+    FindingCause, FindingLargeRows, FindingLockWait, FindingLogWrite, FindingPlanChange, FindingPlanRecommendation,
+    FindingRole, FindingRuntimeVariation, FixActionKind, NothingToCheck, StatementEvidence, StatementQuote,
+    WorkloadDependency,
+};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
 #[ts(export)]
 #[derive(crate::EngineOwners)]
 pub struct FindingFacts {
-    /// Advice intent selected with the evidence, independent of translated prose or SQL comments.
-    #[serde(default, skip_serializing_if = "AdviceFacts::is_empty")]
-    pub advice: AdviceFacts,
-    /// The evidence's semantic role. Public finding IDs remain opaque identifiers.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub cause: Option<FindingCause>,
-    /// Whether the linked statements establish the finding or merely provide context.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub workload_dependency: Option<WorkloadDependency>,
+    #[serde(flatten)]
+    #[ts(flatten)]
+    pub base: culprit_model::finding::FindingFacts,
     /// An exact original cached grant entry, independent of workload query references or current ownership.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub statement_grant: Option<StatementGrantReference>,
-    /// The affected table when the displayed subject is a particular index instead.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub table: Option<String>,
-    /// Exact typed catalog objects establishing this finding, used to link supporting source rows without guessing.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub catalog_refs: Vec<CatalogObjectRef>,
     /// The cleanup holder's native identity, independent of the database display subject.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -45,120 +38,34 @@ pub struct FindingFacts {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub cleanup_tied_holders: Option<u32>,
-    pub histogram_columns: Vec<String>,
-    pub index_keys: Vec<String>,
-    pub lock_wait: Option<FindingLockWait>,
-    pub plan_change: Option<FindingPlanChange>,
     // A retained fast-plan baseline for verifying recovery after it leaves the selected window.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub plan_baseline: Option<PlanBaseline>,
-    pub recommended_plan: Option<FindingPlanRecommendation>,
-    /// Recorded performance variation selects an investigation; it does not establish parameter sensitivity.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub runtime_variation: Option<FindingRuntimeVariation>,
-    pub bloat: Option<FindingBloat>,
-    pub log_write: Option<FindingLogWrite>,
-    pub large_rows: Option<FindingLargeRows>,
-    /// The files a storage finding is about, including each constituent of a merged log.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub storage_files: Vec<crate::signals::FileReference>,
-    /// Its first verify step says there is nothing to check for now, and why: refine keeps a check's own such step,
-    /// and the brief adds no step of its own to it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub nothing_to_check: Option<NothingToCheck>,
-    // The exact migration statement and its source location. Prose never identifies executable edits.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub statement: Option<StatementEvidence>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub uncosted_plan_explained: Option<bool>,
-    /// Whether and how this finding's `impact.db_time_share` explains query elapsed time for `heavy-query` coverage.
-    /// Defaults to `None` so external plugins and observational findings never accidentally suppress `heavy-query`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub explains_elapsed_time: Option<ElapsedTimeExplanation>,
-    /// Typed refinement role of this finding, eliminating check-ID string switches in `refine/`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub refine_role: Option<FindingRole>,
-    /// Typed action class of `fix.sql`, eliminating ad-hoc SQL string tokenization where the producer knows its action.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub fix_kind: Option<FixActionKind>,
     /// Dashboard tile signal slot this finding headlines, eliminating check-ID string switches in `views/dashboard/`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub signal_slot: Option<DashboardSignalSlot>,
-    /// Whether this finding concerns where a query's plan spends its work (so brief/export views may fall back to the
-    /// plan's working step when no explicit `plan_node` is pinned).
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub focuses_plan_view: bool,
 }
 
-/// How a finding's `impact.db_time_share` explains query elapsed time for `heavy-query` coverage.
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum ElapsedTimeExplanation {
-    /// Direct root cause: covers a `heavy-query` finding of any severity when it accounts for >= 50% of its share.
-    Direct,
-    /// Plan warning or insight: covers `heavy-query` only when its own severity is >= `heavy-query`'s severity.
-    AtOwnSeverity,
+impl FindingFacts {
+    pub fn is_empty(&self) -> bool {
+        self == &Self::default()
+    }
 }
 
-/// Typed refinement role of a finding inside the cross-finding `refine` pipeline.
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum FindingRole {
-    HeavyQuery,
-    ChattyQuery,
-    UnstableQuery,
-    ParameterSensitive,
-    LockTime,
-    FilteredScan,
-    MissingIndex,
-    UnindexedForeignKey,
-    PlanRegression,
-    Regression,
-    MissingHistogram,
-    StaleStats,
-    TuningAdvice,
-    PlanInsights,
-    CompilePressure,
-    HeldCleanup,
-    ReplicaLag,
-    TableBloat,
-    LogVolume,
-    TierLimit,
-    ScanHeavy,
-    HeapTable,
-    OverIndexed,
-    LockEscalations,
+impl std::ops::Deref for FindingFacts {
+    type Target = culprit_model::finding::FindingFacts;
+
+    fn deref(&self) -> &Self::Target {
+        &self.base
+    }
 }
 
-/// Typed action class of a finding's `fix.sql`.
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum FixActionKind {
-    CreateIndex,
-    DropIndex,
-    AlterIndex,
-    RefreshStatistics,
-    ChangeSetting,
-    PinPlan,
-    EndSession,
-    Upkeep,
-    RewriteQuery,
-    Diagnostic,
+impl std::ops::DerefMut for FindingFacts {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.base
+    }
 }
 
 /// Dashboard signal tile slot headlined by a finding.
@@ -178,20 +85,6 @@ pub enum DashboardSignalSlot {
     ClickHouseHealth,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-#[serde(tag = "kind", rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum CatalogObjectRef {
-    Table { schema: String, table: String },
-    Index { schema: String, table: String, index: String },
-    Column { schema: String, table: String, column: String },
-    ForeignKey { schema: String, table: String, name: String },
-    Constraint { schema: String, table: String, name: String },
-    Statistics { schema: String, table: String, name: String },
-    Sequence { name: String },
-}
-
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
 #[derive(crate::EngineOwners)]
@@ -202,131 +95,6 @@ pub struct StatementGrantReference {
     /// Read and native tuple locate a unique original row; consumers do not recreate the opaque hashes.
     pub capture: crate::telemetry::CaptureIdentity,
     pub identity: crate::telemetry::CachedStatementIdentity,
-}
-
-/// Observed runtime shape, independent of translated explanations, suspected causes or proposed plan changes.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(tag = "kind", rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum FindingRuntimeVariation {
-    PlanAverages { faster_plan: String, slower_plan: String },
-    RuntimeTail,
-}
-
-/// Evidence used to relate findings, independent of a check's public naming convention.
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum FindingCause {
-    PredicateRewrite,
-    Sort,
-    Spill,
-    IndexRequest,
-    AutomaticIndex,
-    ForcedPlanScan,
-    TableStatistics,
-    DeadRows,
-    LargeRows,
-    HotUpdates,
-    PlanCache,
-    StatisticsCapture,
-    TableRewrite,
-    VolatileDefault,
-    RequiredColumn,
-    ConstraintValidation,
-    ForeignKeyIndex,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum WorkloadDependency {
-    CurrentStatements,
-    Independent,
-}
-
-/// An exact SQL source range: zero-based UTF-16 start and exclusive end, plus its one-based line number.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct StatementEvidence {
-    pub sql: String,
-    pub start: usize,
-    pub end: usize,
-    pub line: usize,
-}
-
-/// Why a finding's verify step says there is nothing to check for now ([`FindingFacts::nothing_to_check`]).
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum NothingToCheck {
-    /// The tables it is about are gone.
-    Gone,
-    /// Its statements stopped, or the optimizer stopped asking: nothing until they come back.
-    UntilItReturns,
-    /// The table is too small for the change to matter yet.
-    WhileSmall,
-}
-impl FindingFacts {
-    pub fn is_empty(&self) -> bool {
-        self == &Self::default()
-    }
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct FindingLockWait {
-    /// Accumulated native lock waiting, not an exclusive part of statement elapsed time.
-    pub ms: f64,
-    /// SQL shape and the current setting make row versioning worth investigating; lock resources are unproven.
-    pub versioning_candidate: bool,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct FindingPlanChange {
-    pub from: String,
-    pub to: String,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct FindingPlanRecommendation {
-    pub plan: String,
-    pub cpu_saved_share: Option<f64>,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct FindingBloat {
-    pub bytes: f64,
-    pub share: f64,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct FindingLogWrite {
-    pub bytes: f64,
-    pub per_row: Option<f64>,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct FindingLargeRows {
-    pub rows: f64,
-    pub size: f64,
-    pub large: f64,
 }
 
 /// No SQL or parameters: safe to keep in a digest between scans.
@@ -387,53 +155,4 @@ impl PlanBaseline {
         });
         if recovered { None } else { unknown() }
     }
-}
-
-/// Where the application change belongs and what evidence must precede it.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, Eq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct AdviceFacts {
-    pub disposition: AdviceDisposition,
-    pub application: ApplicationAdvice,
-    pub diagnostic_cleanup: bool,
-    pub upkeep_on_connection_close: bool,
-    pub statement_quote: Option<StatementQuote>,
-    pub running_totals_explained: bool,
-    pub disappears_after_rescan: bool,
-}
-impl AdviceFacts {
-    pub fn is_empty(&self) -> bool {
-        self == &Self::default()
-    }
-}
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum AdviceDisposition {
-    #[default]
-    Change,
-    NoChange,
-    GatherRuntimeEvidence,
-    OptionalUpkeep,
-}
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum ApplicationAdvice {
-    #[default]
-    Unspecified,
-    Alternative,
-    Preferred,
-    SessionSettings,
-}
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum StatementQuote {
-    Summary,
-    Caveat,
 }

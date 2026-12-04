@@ -1,0 +1,395 @@
+//! Normalized catalog values and comparisons shared by snapshot readers.
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+use crate::{IndexState, dialect::grammar::strip_direction, i18n::Message};
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, crate::EngineOwners)]
+pub struct TableStat {
+    pub schema: String,
+    pub name: String,
+    pub rows: Option<f64>,
+    pub total_bytes: Option<f64>,
+    pub data_bytes: Option<f64>,
+    pub index_bytes: Option<f64>,
+    pub has_primary_key: bool,
+    pub is_heap: Option<bool>,
+    pub seq_scans: Option<f64>,
+    pub seq_rows_read: Option<f64>,
+    pub index_scans: Option<f64>,
+    pub inserts: Option<f64>,
+    pub updates: Option<f64>,
+    pub deletes: Option<f64>,
+    pub dead_rows: Option<f64>,
+    pub modifications_since_analyze: Option<f64>,
+    pub last_vacuum: Option<String>,
+    pub last_analyze: Option<String>,
+    pub forwarded_records: Option<f64>,
+    pub xid_age: Option<f64>,
+    /// Reads of a heap that followed a forwarding pointer to the row's new page, since the table's metadata was cached
+    /// (SQL Server).
+    pub forwarded_fetches: Option<f64>,
+    /// How updates land on its pages and how much is empty space (PostgreSQL).
+    pub storage: Option<TableStorage>,
+    /// Bytes of the table's own rows (its heap or clustered index) kept in the rows' pages. With `lob_bytes` and
+    /// `overflow_bytes`, how its data splits between the rows and the large values kept apart from them. `None` where
+    /// the engine doesn't say.
+    pub in_row_bytes: Option<f64>,
+    /// Bytes of large values kept apart from the rows: SQL Server's LOB pages (`nvarchar(max)`, `varbinary(max)`,
+    /// `xml`…), PostgreSQL's TOAST table.
+    pub lob_bytes: Option<f64>,
+    /// Bytes of variable-length values pushed off a row that outgrew its page (SQL Server row-overflow pages).
+    pub overflow_bytes: Option<f64>,
+    /// The partitioned table this one is a partition of (`schema.table`, PostgreSQL). Its rows, sizes and counters are
+    /// the partition's own; judge the table as a whole at the parent. `None` for a table that isn't a partition.
+    pub partition_of: Option<String>,
+    /// The latest its usage counters (scans, reads, writes) may have started over (UTC), when a scan saw them shrink
+    /// since the scan before without the server restarting: a statistics reset for the table, a database taken offline,
+    /// restored or failed over. What they count covers the time since then at least. `None`: as old as the server's.
+    pub counters_since: Option<String>,
+    // The engine's table kind (SQLite: "table" or "virtual"). Absent where not collected.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    // The table's original CREATE statement, where collected. Virtual tables must keep their module and options.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub definition: Option<String>,
+}
+
+impl TableStat {
+    pub fn qualified(&self) -> String {
+        format!("{}.{}", self.schema, self.name)
+    }
+
+    pub fn is_virtual(&self) -> bool {
+        self.kind.as_deref().is_some_and(|kind| kind.eq_ignore_ascii_case("virtual"))
+    }
+
+    /// Bytes of this table's rows, including large values kept apart when the source reports that split.
+    pub fn rows_bytes(&self) -> Option<f64> {
+        match (self.in_row_bytes, self.lob_bytes) {
+            (Some(in_row), Some(lob)) => Some(in_row + lob + self.overflow_bytes.unwrap_or(0.0)),
+            _ => self.data_bytes,
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, crate::EngineOwners)]
+pub struct IndexStat {
+    pub schema: String,
+    pub table: String,
+    pub name: String,
+    pub kind: String,
+    pub columns: Vec<String>,
+    pub include: Vec<String>,
+    pub filter: Option<String>,
+    pub is_unique: bool,
+    pub is_primary_key: bool,
+    pub is_clustered: bool,
+    pub is_disabled: bool,
+    /// Engine-specific availability. `is_disabled` remains the compatibility flag for optimizer unavailability.
+    pub state: Option<IndexState>,
+    /// Whether writes maintain it; unknown for an old invalid PostgreSQL index without indisready evidence.
+    pub maintained: Option<bool>,
+    /// Whether this index has a sqlite_stat1 entry; unknown on other engines or an unread catalog.
+    pub has_statistics: Option<bool>,
+    pub size_bytes: Option<f64>,
+    pub reads: Option<f64>,
+    pub writes: Option<f64>,
+    pub seeks: Option<f64>,
+    pub scans: Option<f64>,
+    pub lookups: Option<f64>,
+    pub last_read: Option<String>,
+    pub definition: Option<String>,
+    /// The latest it may have been created (UTC), set by a scan only when something says it may be new: an earlier
+    /// scan saw its table without it, or the database dated a change to its table that no earlier scan was there to
+    /// see, or its usage counters started over (`counters_since`). Its usage counters cover the time since at least.
+    /// `None`: as old as the counters, as far as anyone knows.
+    pub created_at_latest: Option<String>,
+    /// The partitioned index this one is a partition of (`schema.index`, PostgreSQL): every partition of a table gets its
+    /// own copy of the parent's index. Judge it (unused, duplicate) at the parent. `None` for an index of its own.
+    pub partition_of: Option<String>,
+    /// Per key column, what the index compares it by when that isn't the column type's default: an operator class
+    /// (`text_pattern_ops`, `jsonb_path_ops`) and/or a collation (`COLLATE "C"`), empty for a key that uses the
+    /// defaults. Two indexes on the same columns with different ones serve different queries, so neither duplicates
+    /// the other. `None` when every key uses the defaults, or the engine has no such thing.
+    pub opclasses: Option<Vec<String>>,
+    /// The latest its usage counters may have started over (UTC), when a scan saw them shrink or vanish since the scan
+    /// before without the server restarting: a database taken offline, restored or failed over (SQL Server keeps index
+    /// usage per database), an ALTER or OPTIMIZE of its table (MySQL), a statistics reset. No reads says nothing about
+    /// the time before it; `created_at_latest` moves to it too, so a check that waits for a young index waits for these
+    /// counters as well. `None`: as old as the server's counters, as far as anyone knows.
+    pub counters_since: Option<String>,
+    // Predicate relationships retained before shared-copy literal redaction; absent on ordinary collected indexes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub filter_facts: Option<IndexFilterFacts>,
+}
+
+impl IndexStat {
+    pub fn same_filter(&self, other: &Self) -> bool {
+        match (&self.filter_facts, &other.filter_facts) {
+            (Some(a), Some(b)) => a.fingerprint == b.fingerprint,
+            (None, None) => self.filter == other.filter,
+            _ => false,
+        }
+    }
+    pub fn qualified_table(&self) -> String {
+        format!("{}.{}", self.schema, self.table)
+    }
+
+    pub fn key_names(&self) -> Vec<&str> {
+        self.columns.iter().map(|c| strip_direction(c)).collect()
+    }
+
+    /// Requested columns absent from both the key and included columns, in request order.
+    pub fn missing_includes(&self, requested: &[String]) -> Vec<String> {
+        let keys = self.key_names();
+        let mut missing: Vec<String> = Vec::new();
+        for column in requested {
+            if !keys.iter().any(|key| key.eq_ignore_ascii_case(column))
+                && !self.include.iter().chain(&missing).any(|known| known.eq_ignore_ascii_case(column))
+            {
+                missing.push(column.clone());
+            }
+        }
+        missing
+    }
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, crate::EngineOwners)]
+pub struct IndexFilterFacts {
+    pub fingerprint: String,
+    pub matching_queries: Vec<String>,
+    // Only column names and redacted values; positive coverage is retained separately by statement identity.
+    pub equalities: Option<Vec<(String, String)>>,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, crate::EngineOwners)]
+pub struct ColumnInfo {
+    pub schema: String,
+    pub table: String,
+    pub name: String,
+    /// Engine type as the database spells it, with length/precision: `varchar(20)`, `numeric(12,2)`, `timestamptz`.
+    pub data_type: String,
+    pub nullable: bool,
+    pub default: Option<String>,
+    /// Identity / auto-increment / serial-backed column.
+    pub generated: bool,
+    pub ordinal: u32,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, crate::EngineOwners)]
+pub struct ForeignKey {
+    pub name: String,
+    pub schema: String,
+    pub table: String,
+    pub columns: Vec<String>,
+    pub ref_schema: String,
+    pub ref_table: String,
+    pub ref_columns: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub delete_rule: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, crate::EngineOwners)]
+pub struct MissingIndex {
+    pub schema: String,
+    pub table: String,
+    pub equality: Vec<String>,
+    pub inequality: Vec<String>,
+    pub include: Vec<String>,
+    pub seeks: f64,
+    pub scans: f64,
+    pub avg_query_cost: f64,
+    pub avg_impact_pct: f64,
+    pub last_used: Option<String>,
+    pub query_hashes: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, crate::EngineOwners)]
+pub struct Setting {
+    pub name: String,
+    pub value: String,
+    pub default_value: Option<String>,
+    pub scope: String,
+}
+
+impl Setting {
+    /// Find a recorded setting by its case-insensitive name.
+    pub fn named<'a>(settings: &'a [Self], name: &str) -> Option<&'a Self> {
+        settings.iter().find(|setting| setting.name.eq_ignore_ascii_case(name))
+    }
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, crate::EngineOwners)]
+pub struct StatisticsInfo {
+    pub schema: String,
+    pub table: String,
+    pub name: String,
+    pub last_updated: Option<String>,
+    pub rows: Option<f64>,
+    pub rows_sampled: Option<f64>,
+    pub modifications: Option<f64>,
+    pub auto_created: bool,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+#[derive(crate::EngineOwners)]
+pub enum ConstraintKind {
+    ForeignKey,
+    Check,
+}
+
+/// A constraint the engine doesn't rely on: never checked against existing rows (SQL Server WITH NOCHECK, PostgreSQL
+/// NOT VALID) or switched off.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+pub struct ConstraintIssue {
+    pub schema: String,
+    pub table: String,
+    pub name: String,
+    pub kind: ConstraintKind,
+    /// Switched off entirely (SQL Server NOCHECK CONSTRAINT): new rows aren't checked either.
+    pub disabled: bool,
+    /// The table inherits from another (PostgreSQL legacy inheritance, not a declarative partition): the planner reads
+    /// CHECK constraints there to skip it (constraint exclusion), and only validated ones.
+    pub inheritance_child: bool,
+}
+
+/// A column histogram the optimizer can use (MySQL 8 COLUMN_STATISTICS, MariaDB mysql.column_stats).
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+pub struct ColumnHistogram {
+    pub schema: String,
+    pub table: String,
+    pub column: String,
+    /// singleton, equi-height, JSON_HB, DOUBLE_PREC_HB…
+    pub kind: Option<String>,
+    pub buckets: Option<f64>,
+}
+
+/// Normalized table storage and update statistics.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, crate::EngineOwners)]
+pub struct TableStorage {
+    /// Updates that stayed on the same page and wrote no index entries (n_tup_hot_upd).
+    pub hot_updates: Option<f64>,
+    /// Updates whose new row version had to move to another page (n_tup_newpage_upd, PostgreSQL 16+).
+    pub new_page_updates: Option<f64>,
+    /// Percent of each page filled by inserts; 100 unless set.
+    pub fillfactor: Option<f64>,
+    /// Bytes beyond what the live rows need, estimated from column statistics (no pgstattuple needed).
+    pub bloat_bytes: Option<f64>,
+    /// Hours the update counters have been counting: since the database's statistics were last reset. `None` when
+    /// that is unknown: PostgreSQL 15+ leaves `stats_reset` empty until the first reset, and the counters outlive a
+    /// clean restart, so they may be far older than the server's start.
+    pub counter_hours: Option<f64>,
+    /// The planner's row count (pg_class.reltuples), which a statistics reset, crash or failover doesn't zero the way
+    /// it does the live-row counter.
+    pub planner_rows: Option<f64>,
+    /// The table's own storage parameters as set (`autovacuum_vacuum_scale_factor=0.01`, `fillfactor=70`): what
+    /// overrides the server's autovacuum settings for it. Empty when it has none, or the scan predates them.
+    pub options: Vec<String>,
+}
+
+impl TableStorage {
+    /// The value of storage parameter `name` set on the table, when it is set and a number.
+    pub fn option(&self, name: &str) -> Option<f64> {
+        self.options.iter().find_map(|o| {
+            let (key, value) = o.split_once('=')?;
+            key.trim().eq_ignore_ascii_case(name).then(|| value.trim().parse().ok()).flatten()
+        })
+    }
+
+    /// Whether the table turns autovacuum off for itself (`autovacuum_enabled=false`).
+    pub fn autovacuum_off(&self) -> bool {
+        self.options.iter().any(|o| {
+            o.split_once('=').is_some_and(|(k, v)| {
+                k.trim().eq_ignore_ascii_case("autovacuum_enabled")
+                    && matches!(v.trim().to_ascii_lowercase().as_str(), "false" | "off" | "no" | "0")
+            })
+        })
+    }
+
+    /// User-defined triggers recorded on the table (`trigger=<name>:<events>`), as `(name, events)` pairs where
+    /// `events` holds `'I'`, `'U'`, and/or `'D'`.
+    pub fn triggers(&self) -> Vec<(&str, &str)> {
+        self.options
+            .iter()
+            .filter_map(|o| {
+                let rest = o.strip_prefix("trigger=")?;
+                rest.rsplit_once(':')
+            })
+            .collect()
+    }
+
+    /// Partition bound expressions recorded on the table or partition (`partition_bound=<expr>`).
+    pub fn partition_bounds(&self) -> Vec<&str> {
+        self.options.iter().filter_map(|o| o.strip_prefix("partition_bound=")).collect()
+    }
+
+    /// Whether this partition is a declarative `DEFAULT` partition (`partition_bound=DEFAULT`).
+    pub fn is_default_partition(&self) -> bool {
+        self.partition_bounds().iter().any(|b| b.eq_ignore_ascii_case("default"))
+    }
+}
+/// The setting a source records when the connection reached a replica. Its counters describe that replica only.
+pub const REPLICA_SETTING: &str = "replica";
+
+/// One SQL block or localized comment note in a rebuilt table DDL script.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+pub struct TableDdlItem {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub sql: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub note: Option<Message>,
+}
+
+impl TableDdlItem {
+    pub fn sql(sql: String) -> Self {
+        Self { sql: Some(sql), note: None }
+    }
+
+    pub fn note(note: Message) -> Self {
+        Self { sql: None, note: Some(note) }
+    }
+
+    fn render(&self) -> String {
+        if let Some(sql) = &self.sql {
+            sql.clone()
+        } else if let Some(note) = &self.note {
+            sql_note(&note.render())
+        } else {
+            String::new()
+        }
+    }
+}
+
+/// Rebuilt or captured DDL for one catalog table ([`crate::finding::Summary::table_ddls`]).
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+pub struct TableDdl {
+    pub schema: String,
+    pub table: String,
+    pub original: bool,
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub items: Vec<TableDdlItem>,
+}
+
+impl TableDdl {
+    pub fn from_items(schema: &str, table: &str, original: bool, items: Vec<TableDdlItem>) -> Self {
+        let text = items.iter().map(TableDdlItem::render).collect::<Vec<_>>().join("\n\n");
+        Self { schema: schema.into(), table: table.into(), original, text, items }
+    }
+
+    pub fn render_recorded_messages(&mut self) {
+        if !self.items.is_empty() {
+            self.text = self.items.iter().map(TableDdlItem::render).collect::<Vec<_>>().join("\n\n");
+        }
+    }
+}
+
+fn sql_note(note: &str) -> String {
+    note.lines().map(|line| format!("-- {line}")).collect::<Vec<_>>().join("\n")
+}

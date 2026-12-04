@@ -2,10 +2,11 @@
 //! Engines parse their own formats (SQL Server deadlock XML, InnoDB status, Postgres log lines) into this model;
 //! `classify` names the pattern and writes the plain-language story.
 
+use culprit_model::plan::deadlock as portable;
 pub use culprit_model::plan::deadlock::*;
 
 pub(crate) fn redact_in(deadlock: &mut Deadlock, profile: &crate::Profile) {
-    redact_processes_for_grammar(&mut deadlock.processes, profile.grammar());
+    portable::redact_processes_for_grammar(&mut deadlock.processes, profile.grammar());
     classify_in(profile, deadlock);
 }
 
@@ -25,7 +26,7 @@ pub fn classify_postgres(deadlock: &mut Deadlock) {
 }
 
 pub fn classify_in(profile: &crate::Profile, deadlock: &mut Deadlock) {
-    classify_for(
+    portable::classify_for(
         DeadlockPolicy {
             key_lookup_uses_rcsi: profile.deadlock_key_lookup_uses_rcsi(),
             write_lock_hint_sql: profile.deadlock_write_lock_hint_sql(),
