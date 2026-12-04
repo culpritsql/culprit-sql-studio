@@ -51,6 +51,7 @@ BROWSER_CATALOG_RAW = {
     "crates/culprit-plans/src/lib.rs": ("i18n::t(codec.label)",),
     "crates/culprit-plans/src/insights/mod.rs": ("i18n::t(key)",),
     "crates/culprit-plans/src/insights/parallelism.rs": ("i18n::t(message)",),
+    "crates/culprit-plans/src/insights/query.rs": ("i18n::t(advice.wording)",),
     "crates/culprit-plans/src/plan_diff.rs": ("i18n::t(key)", "i18n::t(key)"),
 }
 def browser_catalog_source_dirs(root, manifest):

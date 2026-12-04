@@ -67,10 +67,7 @@
       "provider.mysql.lock_mode.row_and_gap": "8a0ef58633b46dbc300a79e3a5f8739644ef578ad6374c8485225f63f5ed3984",
       "provider.mysql.plan.no_query_block": "7c5d83e51b3d5737c9bfd9f91cf6ab8973bf27c621d96a1b370923db52130cd8",
       "provider.mysql.plan.rows_as_costs": "bd676f7835827fb4d1a870c0e8f7c25ef55a00f78530a3e95781c557b87980ee",
-      "provider.mysql.plan.unreadable": "8bcfe2e6e15d2247a57b5ecf92535424dd0e8f4bcfddf8b8a0cce4025b9cfabc",
-      "provider.mysql.plans.sample.digest": "f62d677a1e4135e0329807e322965e0d094a7af908ec115b8c8bc3309821b0e0",
-      "provider.mysql.plans.sample.history": "5aa76f621948a24101dbe6a3c9555afe44d0153dc7e79c511b0658204258bd38",
-      "provider.mysql.plans.sample.slow_log": "8b947a6b978e5b6d4ec16c79ec078974c8d6e020879a720de976eca8780b68f3"
+      "provider.mysql.plan.unreadable": "8bcfe2e6e15d2247a57b5ecf92535424dd0e8f4bcfddf8b8a0cce4025b9cfabc"
     }
   },
   "core.engines.mysql.mariadb_plan_format": "EXPLAIN FORMAT=JSON ou ANALYZE FORMAT=JSON",
@@ -139,8 +136,5 @@
   "provider.mysql.lock_mode.row_and_gap": "{mode} (ligne et intervalle)",
   "provider.mysql.plan.no_query_block": "Le plan de {server} ne contient pas de query_block",
   "provider.mysql.plan.rows_as_costs": "Lignes examinées : cette version de MariaDB ne fournit pas les coûts de l’optimiseur ; les coûts affichés sont donc des nombres de lignes",
-  "provider.mysql.plan.unreadable": "Le serveur a renvoyé un plan que Culprit ne peut pas lire : {error}",
-  "provider.mysql.plans.sample.digest": "Le plan provient de l’échantillon conservé par performance_schema pour cette instruction : son exécution récente la plus lente. Les valeurs peuvent donc correspondre à un cas atypique plutôt qu’à une exécution habituelle.",
-  "provider.mysql.plans.sample.history": "Le plan provient de la dernière exécution dans l’historique des instructions de performance_schema.",
-  "provider.mysql.plans.sample.slow_log": "Le plan provient d’une exécution du journal des requêtes lentes : une exécution lente, dont les valeurs peuvent donc correspondre à un cas atypique plutôt qu’à une exécution habituelle."
+  "provider.mysql.plan.unreadable": "Le serveur a renvoyé un plan que Culprit ne peut pas lire : {error}"
 }

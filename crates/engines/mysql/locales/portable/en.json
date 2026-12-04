@@ -66,8 +66,5 @@
   "provider.mysql.lock_mode.row_and_gap": "{mode} (row and gap)",
   "provider.mysql.plan.no_query_block": "{server} plan has no query_block",
   "provider.mysql.plan.rows_as_costs": "Rows examined: this MariaDB version reports no optimizer costs, so the costs shown are row counts",
-  "provider.mysql.plan.unreadable": "The server returned a plan Culprit cannot read: {error}",
-  "provider.mysql.plans.sample.digest": "Planned from the sample performance_schema keeps for this statement: its slowest recent run, so the values may be an outlier's rather than a typical run's.",
-  "provider.mysql.plans.sample.history": "Planned from the latest run in performance_schema's statement history.",
-  "provider.mysql.plans.sample.slow_log": "Planned from a run in the slow query log: a slow run, so the values may be an outlier's rather than a typical run's."
+  "provider.mysql.plan.unreadable": "The server returned a plan Culprit cannot read: {error}"
 }
