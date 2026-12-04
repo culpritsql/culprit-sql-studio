@@ -24,7 +24,7 @@ const MAX_SOURCE_QUERIES: u32 = 13;
 pub(crate) fn bounded_budget(caller: &CollectionBudget) -> CollectionBudget {
     caller.intersection(&CollectionBudget {
         page_rows: 64,
-        max_snapshot_rows: MAX_MSSQL_AGENT_JOB_OBSERVATIONS as u32,
+        max_snapshot_rows: culprit_mssql_knowledge::agent_jobs::MAX_ROWS,
         max_queries: MAX_SOURCE_QUERIES,
         max_pages: 32,
         page_bytes: 256 * 1024,
@@ -99,7 +99,7 @@ fn description(read: &MssqlAgentJobsSnapshot) -> CollectionDescription {
     CollectionDescription {
         target: read.context.target.clone(),
         partition: read.context.partition.clone(),
-        source: MSSQL_AGENT_JOBS_SOURCE.into(),
+        source: culprit_mssql_knowledge::agent_jobs::JOBS.into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::engine_snapshot(
             StateSnapshotDescription {
@@ -128,10 +128,10 @@ async fn collect_from<R: NativeRead>(
     port: u16,
 ) -> (Option<MssqlAgentJobsSnapshot>, Coverage) {
     let result = capture(io, ReadSubject::Connected, budget, host, port).await;
-    let shutdown = io.close().await;
+    let shutdown = culprit_protocol::SettledSession::settle_session(&mut crate::read::ReadSettlement(io)).await;
     let mut coverage = Coverage::default();
     let read = match result {
-        Ok(read) if shutdown == SourceShutdown::Quiescent => match source_coverage(&read) {
+        Ok(read) if shutdown == culprit_protocol::SourceShutdown::Quiescent => match source_coverage(&read) {
             Ok(recorded) => {
                 coverage = recorded;
                 Some(read)
@@ -151,7 +151,7 @@ async fn collect_from<R: NativeRead>(
             None
         }
     };
-    if shutdown == SourceShutdown::Unconfirmed {
+    if shutdown == culprit_protocol::SourceShutdown::Unconfirmed {
         for source in SOURCES {
             coverage.source_failed(source, &CollectionStop::CancellationUnconfirmed.error());
         }

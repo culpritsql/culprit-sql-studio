@@ -104,7 +104,7 @@ pub(crate) fn withdraw_for_sharing(fact: &mut MssqlFact) -> FactShareDisposition
         },
         MssqlFact::SuspectPages(_) => FactShareDisposition::DropAndRecordUnavailable {
             order: 4,
-            source: source_id::SUSPECT_PAGES,
+            source: culprit_mssql::suspect_pages::READ.source.name,
             message: crate::message!("view.suspect_pages.sharing_withheld"),
         },
         MssqlFact::DatabasePropertiesRead(_) => FactShareDisposition::DropAndRecordUnavailable {

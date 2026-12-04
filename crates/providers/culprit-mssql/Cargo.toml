@@ -16,6 +16,9 @@ native-test-support = []
 
 [dependencies]
 culprit-checks.workspace = true
+culprit-mssql-knowledge = { package = "culprit-mssql", path = "../../engines/mssql/knowledge" }
+culprit-model.workspace = true
+culprit-protocol.workspace = true
 culprit-mssql-portable = { path = "../../engines/mssql/portable", default-features = false, features = ["native-profile", "plan-codecs"] }
 culprit-plans.workspace = true
 culprit-core.workspace = true

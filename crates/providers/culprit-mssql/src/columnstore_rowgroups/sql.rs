@@ -1,7 +1,7 @@
 //! Exact selected catalog predicates cap returned rows, not internal server work or a complete index footprint.
 pub(super) const TARGET: &str = r#"SELECT TOP(2) /* culprit */
  CONVERT(varchar(40),SYSUTCDATETIME(),127)+'Z' AS observed_at,DB_ID() AS database_id,
- t.object_id,i.index_id,CONVERT(varchar(40),t.create_date,126) AS created_without_offset,
+ s.name AS schema_name,t.object_id,i.index_id,CONVERT(varchar(40),t.create_date,126) AS created_without_offset,
  CONVERT(varchar(40),t.modify_date,126) AS modified_without_offset,i.type AS index_type,t.is_memory_optimized,
  HAS_PERMS_BY_NAME(QUOTENAME(s.name)+N'.'+QUOTENAME(t.name),N'OBJECT',N'VIEW DEFINITION') AS can_view_definition,
  CASE WHEN @P3=0 OR EXISTS(SELECT 1 FROM sys.partitions p WHERE p.object_id=t.object_id AND p.index_id=i.index_id AND p.partition_number=@P3) THEN 1 ELSE 0 END AS partition_present,

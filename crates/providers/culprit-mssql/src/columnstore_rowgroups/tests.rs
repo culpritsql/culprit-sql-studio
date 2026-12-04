@@ -14,6 +14,7 @@ pub(crate) fn selection() -> MssqlColumnstoreTarget {
 }
 pub(crate) fn target_row() -> Rec {
     Rec::of(&[
+        ("schema_name", Val::Text("dbo".into())),
         ("database_id", Val::Int(7)),
         ("object_id", Val::Int(100)),
         ("index_id", Val::Int(1)),

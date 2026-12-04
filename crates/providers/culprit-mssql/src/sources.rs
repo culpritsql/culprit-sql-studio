@@ -63,29 +63,28 @@ pub const CDC_ERRORS: Source = Source {
     delivers: &[],
 };
 pub const AGENT_JOBS: Source = Source {
-    name: culprit_core::telemetry::MSSQL_AGENT_JOBS_SOURCE,
+    name: culprit_mssql_knowledge::agent_jobs::JOBS,
     reads: culprit_core::key!("view.mssql_agent_jobs.source.jobs"),
     delivers: &[],
 };
 pub const AGENT_STEPS: Source = Source {
-    name: culprit_core::telemetry::MSSQL_AGENT_STEPS_SOURCE,
+    name: culprit_mssql_knowledge::agent_jobs::STEPS,
     reads: culprit_core::key!("view.mssql_agent_jobs.source.steps"),
     delivers: &[],
 };
 pub const AGENT_HISTORY: Source = Source {
-    name: culprit_core::telemetry::MSSQL_AGENT_HISTORY_SOURCE,
+    name: culprit_mssql_knowledge::agent_jobs::HISTORY,
     reads: culprit_core::key!("view.mssql_agent_jobs.source.history"),
     delivers: &[],
 };
 pub const AGENT_CONTEXT: Source = Source {
-    name: culprit_core::telemetry::MSSQL_AGENT_CONTEXT_SOURCE,
+    name: culprit_mssql_knowledge::agent_jobs::CONTEXT,
     reads: culprit_core::key!("view.mssql_agent_jobs.source.context"),
     delivers: &[],
 };
-pub const SUSPECT_PAGES: Source = Source {
-    name: source_id::SUSPECT_PAGES,
-    reads: culprit_core::key!("provider.mssql.source.suspect_pages"),
-    delivers: &[],
+pub const SUSPECT_PAGES: Source = {
+    let source = culprit_mssql_knowledge::suspect_pages::READ.source;
+    Source { name: source.name, reads: source.reads, delivers: source.delivers }
 };
 pub const HYPERSCALE_LOG_COMPONENTS: Source = Source {
     name: culprit_core::telemetry::HYPERSCALE_LOG_COMPONENTS_SOURCE,

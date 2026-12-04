@@ -95,8 +95,20 @@ macro_rules! streamed {
         )
     };
 }
+const SUSPECT_RECIPE: culprit_mssql_knowledge::declared_read::CaptureRecipe<
+    culprit_mssql_knowledge::suspect_pages::SuspectPages,
+> = culprit_mssql_knowledge::suspect_pages::READ.recipe;
+const SUSPECT_EDITIONS: &[i64] = &{
+    let mut editions = [0; SUSPECT_RECIPE.editions.len()];
+    let mut index = 0;
+    while index < editions.len() {
+        editions[index] = SUSPECT_RECIPE.editions[index] as i64;
+        index += 1;
+    }
+    editions
+};
 macro_rules! state {
-    ($id:literal, $dataset:expr) => {
+    ($id:expr, $dataset:expr) => {
         Registration::database(
             $id,
             RecipeSelector::Collection(TelemetryCollection::Snapshot($dataset)),
@@ -143,10 +155,10 @@ const REGISTRATIONS: &[Registration] = &[
         .on_editions(&[2, 3, 4])
         .bounded(state::local_point_budget)
         .version(3),
-    state!("mssql.suspect-pages", SnapshotDataset::Mssql(MssqlDataset::SuspectPages))
-        .on_editions(&[2, 3, 4])
-        .bounded(state::local_point_budget)
-        .version(3),
+    state!(SUSPECT_RECIPE.id, SnapshotDataset::Mssql(MssqlDataset::SuspectPages))
+        .on_editions(SUSPECT_EDITIONS)
+        .bounded(state::suspect_pages::bounded_budget)
+        .version(SUSPECT_RECIPE.version),
     Registration::database(
         "mssql.agent-jobs",
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Jobs)),
