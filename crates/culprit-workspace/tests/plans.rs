@@ -244,6 +244,16 @@ fn explains_what_it_cannot_read() {
 }
 
 #[test]
+fn known_unsupported_format_keeps_its_diagnostic_with_a_disjoint_admission_roster() {
+    let input = "- Plan:\n    Node Type: \"Seq Scan\"";
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap();
+    let error = culprit_workspace::plan_io::read(input, &roster).unwrap_err().into_error();
+    assert_eq!(error.code, ErrorCode::InvalidInput);
+    assert_eq!(error.message, culprit_core::t!("engine.plans.unrecognized.postgres_xml_yaml"));
+    assert_eq!(error.hint.as_deref(), Some(culprit_core::t!("engine.plans.unrecognized.hint").as_str()));
+}
+
+#[test]
 fn compares_a_seek_with_the_scan_an_implicit_conversion_forces() {
     let seek = parse_plan(&fixture("mssql-seek.sqlplan")).unwrap();
     let scan = parse_plan(&fixture("mssql-scan.sqlplan")).unwrap();

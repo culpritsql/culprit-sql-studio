@@ -263,7 +263,7 @@ pub fn coverage_note_in(input: PlanInput<'_>) -> Option<String> {
     input.coverage_wording().regular_note(coverage).map(render_plan_key)
 }
 
-fn render_plan_key(key: culprit_model::i18n::CatalogKey<'static>) -> String {
+pub(crate) fn render_plan_key(key: culprit_model::i18n::CatalogKey<'static>) -> String {
     culprit_model::i18n::t(key, &[])
 }
 

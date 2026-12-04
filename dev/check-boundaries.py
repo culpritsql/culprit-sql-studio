@@ -1385,7 +1385,7 @@ PROFILE_SURFACE_TYPES = {
     "Dialect", "EngineAbilities", "EngineId", "DatabaseProduct", "SqlSyntax",
     "EvidencePresentation", "Fix", "FileKind", "IndexState", "IndexWriteAccounting", "LockHistory",
     "LeadingWildcardAdvice", "MeasurementScope", "Message", "NonSargableAdvice", "PlanSpillAdvice", "StatisticsAdviceInput", "OnlineIndexDdlKind", "ParallelCatalogSettings", "ParallelWorkerRows", "ParallelWorkerUnit", "PartitionTail",
-    "PlanCatalogNumbers", "PlanCoverageWording", "PlanFlavorLabel", "QueryFamilyGrouping", "Refusal",
+    "PlanCatalogNumbers", "PlanCoverageWording", "PlanFlavorLabel", "PlanQueryWork", "QueryFamilyGrouping", "Refusal",
     "ReplicaLagKind", "Result", "SequenceAllocationAdvice", "SessionAction", "SessionIdFormat", "SettingChange",
     "SignalScope", "StatementMetrics", "StorageFileGrouping", "UnstableQueryGuidance", "UuidStorage", "WaitScope",
     "WaitSampling",

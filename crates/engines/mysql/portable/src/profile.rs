@@ -192,6 +192,8 @@ static PLAN: PlanProfile = PlanProfile {
     non_sargable_advice: non_sargable_advice,
     statistics_advice: Some(statistics_advice),
     spill_advice: Some(culprit_model::PlanSpillAdvice::SortMergePasses),
+    query_work: &QUERY_WORK,
+    unsupported_format: None,
     deadlock_retry_detail: Some(TextSpec {
         key: catalog_key!("core.deadlock.fix.retry.detail_error"),
         args: &[("error", "1213")],
@@ -812,6 +814,34 @@ fn non_sargable_advice(flavor: Option<&str>, version: Option<&str>) -> culprit_m
         catalog_key!("insight.non_sargable.fix.mysql")
     };
     culprit_model::NonSargableAdvice { wording, preserve_function_case: mariadb }
+}
+
+static QUERY_WORK: culprit_model::PlanQueryWork = culprit_model::PlanQueryWork {
+    not_in: Some(culprit_model::PlanNotInWork {
+        kind: culprit_model::NotInWorkKind::DependentPredicate,
+        repeated_nodes: not_in_subquery,
+        title: catalog_key!("insight.not_in.title.mysql"),
+        detail: catalog_key!("insight.not_in.detail.mysql"),
+    }),
+    correlated_subquery: Some(culprit_model::PlanCorrelatedSubquery {
+        cost_per_use: true,
+        detail: catalog_key!("insight.correlated_subquery.detail.mysql"),
+        detail_with_table: catalog_key!("insight.correlated_subquery.detail.mysql_reading"),
+    }),
+    buffered_loop: Some(culprit_model::PlanBufferedLoop {
+        misjudged_detail: catalog_key!("insight.nested_loops.detail.misjudged_mysql"),
+        estimate_fix: catalog_key!("insight.nested_loops.fix.estimate_mysql"),
+        verify: catalog_key!("insight.nested_loops.verify.mysql"),
+    }),
+    exclude_loop_inner: Some(|node| node.facts().join_buffer.is_some() || node.facts().join_buffer_join_type.is_some()),
+};
+
+fn not_in_subquery(node: &culprit_model::plan::PlanNode) -> Option<Vec<&culprit_model::plan::PlanNode>> {
+    let condition = node.predicate.as_deref()?.to_ascii_lowercase();
+    let negated = condition.contains("<not>(<in_optimizer>") || condition.contains("not(<in_optimizer>");
+    // A materialized subquery builds once and is probed for every row.
+    let per_row = negated && condition.contains("<exists>") && !condition.contains("<materialize>");
+    (per_row && node.facts().anti_join != Some(true)).then(|| node.children.iter().collect())
 }
 
 fn statistics_advice(input: culprit_model::StatisticsAdviceInput<'_>) -> (String, Option<String>) {

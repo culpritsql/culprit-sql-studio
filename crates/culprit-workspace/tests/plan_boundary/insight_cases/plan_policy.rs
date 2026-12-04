@@ -508,6 +508,8 @@ fn fixture_policy(
         non_sargable_advice: base.plan.non_sargable_advice,
         statistics_advice: base.plan.statistics_advice,
         spill_advice: base.plan.spill_advice,
+        query_work: base.plan.query_work,
+        unsupported_format: base.plan.unsupported_format,
         deadlock_retry_detail: base.plan.deadlock_retry_detail,
         deadlock_limitation: base.plan.deadlock_limitation,
         dialect: base.plan.dialect,

@@ -92,6 +92,8 @@ static PLAN: PlanProfile = PlanProfile {
     },
     statistics_advice: None,
     spill_advice: None,
+    query_work: &culprit_model::PlanQueryWork::NONE,
+    unsupported_format: None,
     deadlock_retry_detail: Some(TextSpec {
         key: catalog_key!("core.deadlock.fix.retry.detail_code"),
         args: &[("code", "SQLITE_BUSY")],

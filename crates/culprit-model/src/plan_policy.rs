@@ -134,6 +134,14 @@ impl PlanPolicy {
         self.plan.spill_advice
     }
 
+    pub fn query_work(self) -> &'static crate::PlanQueryWork {
+        self.plan.query_work
+    }
+
+    pub fn unsupported_format(self, text: &str) -> Option<crate::i18n::CatalogKey<'static>> {
+        self.plan.unsupported_format.and_then(|describe| describe(text))
+    }
+
     pub fn nested_loop_conditions_support_cross_join_inference(self) -> bool {
         self.plan.nested_loop_conditions_support_cross_join_inference
     }

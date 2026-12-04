@@ -1453,6 +1453,21 @@ fn not_in_is_only_row_by_row_probing() {
 }
 
 #[test]
+fn native_not_in_signatures_only_explain_work_under_their_own_policy() {
+    let mut scan = node(1, "Table scan", NodeKind::Scan);
+    scan.predicate = Some("not(<in_optimizer>(a.id,<exists>(b.id)))".into());
+    let rule = PortablePlanRule::NotIn.id().to_string();
+    assert!(rules(&plan(ids::MYSQL, scan.clone())).contains(&rule));
+    assert!(!rules(&plan(ids::SQLITE, scan)).contains(&rule));
+
+    let mut join = node(1, "Nested Loops", NodeKind::Join);
+    join.facts_mut().join_kind = Some(culprit_model::PlanJoinKind::Anti);
+    join.children.push(node(2, "Row Count Spool", NodeKind::Spool));
+    assert!(rules(&plan(ids::MSSQL, join.clone())).contains(&rule));
+    assert!(!rules(&plan(ids::POSTGRES, join)).contains(&rule));
+}
+
+#[test]
 fn subqueries_count_the_runs_they_really_make() {
     // A hashed SubPlan runs once, however many rows probe it.
     let mut scan = node(1, "Seq Scan", NodeKind::Scan);

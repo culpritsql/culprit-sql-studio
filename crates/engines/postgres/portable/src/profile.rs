@@ -182,6 +182,8 @@ pub(crate) static PLAN: PlanProfile = PlanProfile {
     },
     statistics_advice: Some(statistics_advice),
     spill_advice: Some(culprit_model::PlanSpillAdvice::PerOperatorMemory),
+    query_work: &family::QUERY_WORK,
+    unsupported_format: Some(family::unsupported_explain_format),
     deadlock_retry_detail: Some(family::DEADLOCK_RETRY_DETAIL),
     deadlock_limitation: Some(TextSpec { key: catalog_key!("core.engines.postgres.deadlocks"), args: &[] }),
     dialect: &Postgres,

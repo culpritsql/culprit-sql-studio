@@ -2,6 +2,14 @@
 //! functions the plan runs row by row.
 
 use super::*;
+use culprit_model::{
+    NotInWorkKind, PlanNotInWork,
+    i18n::{Arg, CatalogKey},
+};
+
+fn word(key: CatalogKey<'_>, args: &[(&str, Arg)]) -> String {
+    culprit_model::i18n::t(key, args)
+}
 
 pub(super) fn non_sargable(cx: &Cx) -> Vec<Draft> {
     let mut out = Vec::new();
@@ -55,7 +63,7 @@ pub(super) fn non_sargable(cx: &Cx) -> Vec<Draft> {
             let advice =
                 cx.input.policy().non_sargable_advice(facts.flavor.as_deref(), facts.server_version.as_deref());
             let function = if advice.preserve_function_case { &func } else { &lower };
-            culprit_model::i18n::t(
+            word(
                 advice.wording,
                 &[
                     ("column", col.as_str().into()),
@@ -93,7 +101,7 @@ pub(super) fn leading_wildcard(cx: &Cx) -> Vec<Draft> {
             rows = format::count(read),
             kept = format::percent(filter_keeps(cx, n).unwrap_or(1.0))
         );
-        d.fix = culprit_model::i18n::t(advice.wording, &[("named", named.into()), ("column", col.into())]);
+        d.fix = word(advice.wording, &[("named", named.into()), ("column", col.into())]);
         d.fix_sql = advice.index_sql.and_then(|sql| {
             let column = culprit_model::SqlIdent::new(column.as_deref()?).ok()?;
             let qualified_table = cx.input.qualified(actionable_relation(n)?)?;
@@ -152,68 +160,43 @@ pub(super) fn cross_joins(cx: &Cx) -> Vec<u32> {
 /// A NOT IN that checks the subquery row by row, and the operators that work exists for (what NOT EXISTS removes).
 /// NOT IN that is one build and a probe per row isn't one: PostgreSQL's hashed SubPlan, MySQL's materialized subquery
 /// and its antijoin (`Not exists`, MySQL 8.0.17+).
-pub(super) fn not_in_work<'a>(cx: &Cx<'a>, n: &'a PlanNode) -> Option<Vec<&'a PlanNode>> {
+fn not_in_work<'a>(cx: &Cx<'_>, node: &'a PlanNode) -> Option<(&'static PlanNotInWork, Vec<&'a PlanNode>)> {
+    let rule = cx.input.policy().query_work().not_in.as_ref()?;
     let statement = cx.statement();
-    // The same plan shapes come from NOT EXISTS under an OR; when the statement is known, it must say NOT IN.
-    let says_not_in = statement.is_empty() || statement.contains("not in");
-    match () {
-        () if n.facts().join_kind == Some(culprit_model::PlanJoinKind::Anti) => {
-            let spools: Vec<&PlanNode> = n
-                .children
-                .iter()
-                .flat_map(|c| std::iter::once(c).chain(c.children.iter()))
-                .filter(|c| c.op == "Row Count Spool")
-                .collect();
-            // NOT EXISTS gets the same spool under an anti semi join (a correlated condition the inner side can't use).
-            (n.facts().join_kind == Some(culprit_model::plan::PlanJoinKind::Anti) && !spools.is_empty() && says_not_in)
-                .then_some(spools)
-        }
-        () if n.children.iter().any(|child| {
-            child.facts().parent_relationship == Some(culprit_model::plan::PlanParentRelationship::SubPlan)
-        }) =>
-        {
-            let l = n.predicate.as_deref()?.to_ascii_lowercase();
-            let per_row = l.contains("not (") && l.contains("subplan") && !l.contains("hashed subplan");
-            let subplans: Vec<&PlanNode> = n
-                .children
-                .iter()
-                .filter(|c| {
-                    matches!(
-                        c.facts().parent_relationship.as_ref(),
-                        Some(culprit_model::plan::PlanParentRelationship::SubPlan)
-                    )
-                })
-                .collect();
-            (per_row && says_not_in).then_some(subplans)
-        }
-        () => {
-            let l = n.predicate.as_deref()?.to_ascii_lowercase();
-            let negated = l.contains("<not>(<in_optimizer>") || l.contains("not(<in_optimizer>");
-            // `<exists>` is the subquery run for each row; `<materialize>` is built once and looked up.
-            let per_row = negated && l.contains("<exists>") && !l.contains("<materialize>");
-            (per_row && says_not_in && n.facts().anti_join != Some(true)).then(|| n.children.iter().collect())
-        }
+    // These shapes also occur under NOT EXISTS. A known statement has to say NOT IN.
+    if !statement.is_empty() && !statement.contains("not in") {
+        return None;
     }
+    let kind =
+        if node.facts().join_kind == Some(culprit_model::PlanJoinKind::Anti) {
+            NotInWorkKind::AntiJoin
+        } else if node.children.iter().any(|child| {
+            child.facts().parent_relationship == Some(culprit_model::plan::PlanParentRelationship::SubPlan)
+        }) {
+            NotInWorkKind::Subplan
+        } else {
+            NotInWorkKind::DependentPredicate
+        };
+    if rule.kind != kind {
+        return None;
+    }
+    (rule.repeated_nodes)(node).map(|work| (rule, work))
 }
 
 pub(super) fn not_in(cx: &Cx) -> Vec<Draft> {
     let mut out = Vec::new();
     for n in &cx.nodes {
-        let Some(work) = not_in_work(cx, n) else { continue };
+        let Some((rule, work)) = not_in_work(cx, n) else { continue };
         // NOT IN's own work: the operator testing each row and the NULL handling or subquery it repeats, not the
         // input it filters, which NOT EXISTS reads all the same.
         let impact = (cx.share(n) + work.iter().map(|w| cx.subtree(w)).sum::<f64>()).min(1.0);
         let mut nodes = vec![n.id];
         nodes.extend(work.iter().map(|w| w.id));
         let mut d = Draft::new(PortablePlanRule::NotIn.id(), InsightArea::Query, impact, nodes);
-        (d.title, d.detail) = if n.facts().join_kind == Some(culprit_model::PlanJoinKind::Anti) {
-            (t!("insight.not_in.title.mssql"), t!("insight.not_in.detail.mssql", op = &n.op))
-        } else if work.iter().any(|child| {
-            child.facts().parent_relationship == Some(culprit_model::plan::PlanParentRelationship::SubPlan)
-        }) {
-            (t!("insight.not_in.title.postgres"), t!("insight.not_in.detail.postgres"))
-        } else {
-            (t!("insight.not_in.title.mysql"), t!("insight.not_in.detail.mysql"))
+        d.title = word(rule.title, &[]);
+        d.detail = match rule.kind {
+            NotInWorkKind::AntiJoin => word(rule.detail, &[("op", n.op.as_str().into())]),
+            _ => word(rule.detail, &[]),
         };
         d.fix = t!("insight.not_in.fix");
         d.verify = t!("insight.not_in.verify");
@@ -243,9 +226,9 @@ pub(super) fn nested_loops(cx: &Cx) -> Vec<Draft> {
         // MariaDB's (`block-nl-join`), is no repeat: the table is read once per buffer fill, not once per row.
         let mut inner_nodes = Vec::new();
         inner.walk(&mut inner_nodes);
-        let buffered = |x: &PlanNode| x.facts().join_buffer.is_some() || x.facts().join_buffer_join_type.is_some();
+        let exclude_inner = cx.input.policy().query_work().exclude_loop_inner;
         if inner.kind == NodeKind::Lookup
-            || inner_nodes.iter().any(|x| x.op == "Row Count Spool" || buffered(x))
+            || exclude_inner.is_some_and(|exclude| inner_nodes.iter().any(|node| exclude(node)))
             || cross.contains(&n.id)
             || inner_nodes.iter().any(|x| not_in_ids.contains(&x.id))
         {
@@ -317,7 +300,7 @@ pub(super) fn nested_loops(cx: &Cx) -> Vec<Draft> {
         let impact = (cx.subtree(inner) + cx.share(n)).min(1.0);
         let mut d = Draft::new(PortablePlanRule::NestedLoops.id(), InsightArea::Query, impact, vec![n.id, inner.id]);
         d.cap = Severity::Medium;
-        let buffer_join = n.facts().join_buffer.is_some();
+        let buffer = cx.input.policy().query_work().buffered_loop.as_ref().filter(|_| n.facts().join_buffer.is_some());
         let inner_op = &inner.op;
         d.title = if repeated {
             t!(
@@ -350,8 +333,8 @@ pub(super) fn nested_loops(cx: &Cx) -> Vec<Draft> {
                     outer = &outer_name,
                     got = rows_text(rows_out(outer))
                 ),
-                if buffer_join {
-                    t!("insight.nested_loops.detail.misjudged_mysql")
+                if let Some(buffer) = buffer {
+                    word(buffer.misjudged_detail, &[])
                 } else {
                     t!("insight.nested_loops.detail.misjudged_hash")
                 },
@@ -393,8 +376,8 @@ pub(super) fn nested_loops(cx: &Cx) -> Vec<Draft> {
         d.fix = if hinted {
             t!("insight.nested_loops.fix.hint")
         } else if misjudged && repeated {
-            if buffer_join {
-                t!("insight.nested_loops.fix.estimate_mysql", outer = &outer_name)
+            if let Some(buffer) = buffer {
+                word(buffer.estimate_fix, &[("outer", outer_name.as_str().into())])
             } else {
                 t!("insight.nested_loops.fix.estimate", outer = &outer_name)
             }
@@ -406,8 +389,8 @@ pub(super) fn nested_loops(cx: &Cx) -> Vec<Draft> {
         } else {
             t!("insight.nested_loops.fix.condition", outer = &outer_name)
         };
-        d.verify = if buffer_join {
-            t!("insight.nested_loops.verify.mysql", inner = &inner_name)
+        d.verify = if let Some(buffer) = buffer {
+            word(buffer.verify, &[("inner", inner_name.as_str().into())])
         } else if hinted {
             t!("insight.nested_loops.verify.hint")
         } else if repeated {
@@ -510,6 +493,7 @@ pub(super) fn slow_compile(cx: &Cx) -> Vec<Draft> {
 }
 
 pub(super) fn correlated_subquery(cx: &Cx) -> Vec<Draft> {
+    let Some(rule) = cx.input.policy().query_work().correlated_subquery.as_ref() else { return Vec::new() };
     let mut out = Vec::new();
     for n in &cx.nodes {
         let Some(parent) = cx.parent(n) else { continue };
@@ -519,9 +503,11 @@ pub(super) fn correlated_subquery(cx: &Cx) -> Vec<Draft> {
         }
         // Without measured runs, the parent's rows bound them from above: "up to" that many.
         let mut at_most = false;
-        let per_use_cost = n.facts().dependent == Some(true);
+        if rule.cost_per_use != (n.facts().dependent == Some(true)) {
+            continue;
+        }
         let (runs, outer, impact) = match () {
-            () if !per_use_cost => {
+            () if !rule.cost_per_use => {
                 if !matches!(
                     n.facts().parent_relationship.as_ref(),
                     Some(culprit_model::plan::PlanParentRelationship::SubPlan)
@@ -598,11 +584,9 @@ pub(super) fn correlated_subquery(cx: &Cx) -> Vec<Draft> {
         } else {
             t!("insight.correlated_subquery.title", n = runs, count = count, named = named, outer = &outer_name)
         };
-        d.detail = match first_object(n).map(|t| table_leaf(&t)) {
-            Some(table) if per_use_cost => t!("insight.correlated_subquery.detail.mysql_reading", table = table),
-            Some(table) => t!("insight.correlated_subquery.detail.postgres_reading", table = table),
-            None if per_use_cost => t!("insight.correlated_subquery.detail.mysql"),
-            None => t!("insight.correlated_subquery.detail.postgres"),
+        d.detail = match first_object(n).map(|table| table_leaf(&table)) {
+            Some(table) => word(rule.detail_with_table, &[("table", table.as_str().into())]),
+            None => word(rule.detail, &[]),
         };
         d.fix = t!("insight.correlated_subquery.fix");
         d.verify = t!("insight.correlated_subquery.verify");

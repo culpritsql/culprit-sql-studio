@@ -191,6 +191,8 @@ static PLAN: PlanProfile = PlanProfile {
     },
     statistics_advice: Some(statistics_advice),
     spill_advice: None,
+    query_work: &culprit_model::PlanQueryWork::NONE,
+    unsupported_format: None,
     deadlock_retry_detail: None,
     deadlock_limitation: None,
     dialect: &ClickHouse,
