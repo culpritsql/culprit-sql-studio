@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use culprit_core::engines::PlanView;
-use culprit_plans::{CompareContext, plan_diff_for_views};
+use culprit_plans::{CompareCatalogs, plan_diff_for_views};
 
 #[path = "../examples/support/plan_samples.rs"]
 pub(crate) mod captured;
@@ -25,7 +25,8 @@ fn every_product_has_a_parseable_comparison_from_its_native_parser() {
         let before = PlanView::resolve(&sample.plans[0], &roster).unwrap();
         let after = PlanView::resolve(&sample.plans[1], &roster).unwrap();
         let comparison =
-            plan_diff_for_views(before, &sample.names[0], after, &sample.names[1], &CompareContext::default());
+            plan_diff_for_views(before, &sample.names[0], after, &sample.names[1], CompareCatalogs::default(), &roster)
+                .unwrap();
         assert!(!comparison.changes.is_empty(), "{:?} needs distinct plans", sample.product);
     }
     assert_eq!(
